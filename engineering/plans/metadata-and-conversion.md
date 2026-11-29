@@ -16,7 +16,7 @@ The order matters. Provenance comes before any lookup so fetched values never mi
 | 6 | Loudness, true peak, and leading-silence reports | 4 optional | Done Nov 27: in the analysis pass (analyzer version 2), shown by `show`; [costs](../decisions/audio-quality-analysis.md#loudness-peaks-and-leading-silence-phase-6-step-6) |
 | 7 | Export copies (downsampled and lossy) | 3 | Done Nov 27: `overtone-cli export` ([docs](../../docs/export.md)); desktop UI pending |
 | 8a | Lossless conversion: audio, verification, tags, Serato tags | 1, 3 | Done Nov 27: `overtone-cli convert` ([decision](../decisions/lossless-conversion.md)); 52 of 64 `local/` files converted, all Serato data identical |
-| 8b | Conversion relocation in DJ apps, one app at a time | 8a, the manual verification pass | Not started |
+| 8b | Conversion relocation in DJ apps, one app at a time, Serato first | 8a, the manual verification pass | Not started |
 
 Each step follows the usual process from [AGENTS.md](../../AGENTS.md): survey crates first, spike and benchmark contested choices on the M3, record decisions in `engineering/decisions/`, add a CHANGELOG line for user-visible changes, and add human-only checks to the [manual verification checklist](../manual-verification.md).
 
@@ -93,7 +93,7 @@ Safety: dry run first, write the FLAC next to the original, keep originals (move
 
 ## Step 8b: relocation in DJ apps
 
-Converting changes the file extension, and accepted library paths are treated as immutable because the DJ apps key cues, loops, and beatgrids to the path. Relocation rewrites each app's references in lockstep, using the existing guarded write paths (app-not-running check, timestamped backup, atomic write or verified copy). Do one app at a time, starting with the one the maintainer uses most (not yet chosen).
+Converting changes the file extension, and accepted library paths are treated as immutable because the DJ apps key cues, loops, and beatgrids to the path. Relocation rewrites each app's references in lockstep, using the existing guarded write paths (app-not-running check, timestamped backup, atomic write or verified copy). Do one app at a time. Serato goes first (the maintainer's choice, November 28, 2026), though it is the hardest: it is the app the maintainer uses most, so its relocation gets the most real use and checking.
 
 | App | Difficulty | Approach |
 |---|---|---|
@@ -124,5 +124,4 @@ Done Nov 27. Fourteen Tauri commands (`commands/metadata.rs` and `commands/files
 
 ## Open questions
 
-- Which DJ app step 8b supports first.
 - How the CLI gets ffmpeg when installed through Homebrew (a formula dependency on `ffmpeg` is the likely answer). The lookup order already covers a system ffmpeg.

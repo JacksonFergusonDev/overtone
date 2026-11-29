@@ -39,6 +39,6 @@ How the work runs: before each feature, a research subagent surveys crates; cont
 Phase 6 is the current work. Follow the [Phase 6 plan](engineering/plans/metadata-and-conversion.md) in order and mark each step done there and here as it lands. Its key rules: provenance (step 2) lands before any lookup (step 5) so fetched values never mix with the DJ's own; OneTagger is a source of ported ideas and code, not a dependency; ffmpeg runs as a bundled child process and Symphonia verifies its output.
 
 1. The manual verification pass ([checklist](engineering/manual-verification.md)), on throwaway DJ libraries, then fix what it turns up. It must happen before step 8b.
-2. Step 8b: conversion relocation in DJ apps, one app at a time. Which app goes first is undecided.
+2. Step 8b: conversion relocation in DJ apps, one app at a time, starting with Serato: repoint the DJ's own crates and Serato's `database V2` from each WAV or AIFF to its verified FLAC ([plan](engineering/plans/metadata-and-conversion.md#step-8b-relocation-in-dj-apps)).
 3. Desktop polish: continuous playback, a target picker for Serato, Comment mirroring, and Traktor collections, and Traktor `INFO/@COMMENT` hashtag mirroring (noted in [vibe tags](engineering/decisions/vibe-tags.md)).
 4. Release packaging: signing, notarization, building and bundling the audio-only ffmpeg sidecar ([configuration](engineering/decisions/ffmpeg.md#the-bundled-build-for-release-packaging)), and Homebrew/GitHub release automation.
