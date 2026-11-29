@@ -15,8 +15,9 @@
 - [Vibe tags in audio files and DJ software](decisions/vibe-tags.md)
 - [Writing Comment tags safely](decisions/tag-writing.md)
 
-## Plans
+## Plans and operations
 
+- [Releasing Overtone](releasing.md)
 - [Manual verification checklist](manual-verification.md)
 - [Implementation roadmap](plans/implementation-roadmap.md)
 - [Desktop UI plan](plans/desktop-ui.md)

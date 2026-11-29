@@ -1,0 +1,38 @@
+name: Feature Request
+description: Suggest an improvement to Overtone.
+title: "feat: <short description>"
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Feature area
+      options:
+        - Library and metadata
+        - Audio quality analysis
+        - DJ software sync
+        - Export and conversion
+        - Desktop app
+        - Command line
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do, and where do you get stuck today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how you would expect the feature to work.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Include any workarounds you already use.

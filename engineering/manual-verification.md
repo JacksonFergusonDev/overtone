@@ -193,3 +193,11 @@ This writes Rekordbox's live database, so do it on a throwaway setup: a spare ma
 - [ ] If you use Rekordbox cloud library sync or a Rekordbox account, note whether the new tags sync to another device or get reverted. Overtone stamps each new row's `rb_local_usn` from `localUpdateCount` the way rbox does, leaves `usn` empty, and sets `rb_local_synced` to 0; whether Rekordbox's cloud sync picks that up is unverified.
 - [ ] Export to a USB stick from Rekordbox after a sync and check that CDJs or XDJs show the Overtone My Tags (if your players support My Tag browsing).
 - [ ] Restoring works: quit Rekordbox, delete `master.db-wal` and `master.db-shm`, copy the backup's files back into `~/Library/Pioneer/rekordbox/`, and Rekordbox opens with the pre-sync state.
+
+## Release packaging and updater
+
+See [Releasing Overtone](releasing.md) for the secret and key setup.
+
+- [ ] Generate the Tauri updater keypair (`pnpm --dir app exec tauri signer generate -w ~/.tauri/overtone-updater.key`), set `TAURI_SIGNING_PRIVATE_KEY` in GitHub Actions secrets, and commit the matching `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`.
+- [ ] Add `TAP_GITHUB_TOKEN` (and optional Apple Developer ID / notarization secrets) in GitHub Actions secrets before cutting `v0.1.0`.
+- [ ] Open the universal `.dmg` from a release dry run on Apple silicon and confirm `Overtone.app` launches cleanly.

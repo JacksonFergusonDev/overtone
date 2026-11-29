@@ -1,0 +1,63 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Overtone.
+title: "bug: <short description>"
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Overtone version
+      description: See the desktop app version, or run `overtone-cli --version`.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and architecture
+      placeholder: "macOS 15.7, Apple silicon"
+    validations:
+      required: true
+  - type: dropdown
+    id: interface
+    attributes:
+      label: Where did it happen?
+      options:
+        - Desktop app
+        - Command line
+        - Audio quality analysis
+        - DJ sync (Serato, Rekordbox, Traktor)
+        - Metadata or conversion
+        - Build or installation
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: dj_software
+    attributes:
+      label: DJ software and version, if relevant
+      placeholder: "Serato DJ Pro 4.0, Rekordbox 7.0.8, Traktor Pro 4"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the steps or the command you ran. Include the audio format if it matters.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Remove personal paths and audio files before posting.
