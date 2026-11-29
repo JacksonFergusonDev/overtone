@@ -71,7 +71,7 @@ fn throttled(send: impl Fn(ScanProgress) + Sync) -> impl Fn(ScanProgress) + Sync
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn app_status(state: State<'_, AppState>) -> Result<AppStatus, CommandError> {
     state.status()
 }
@@ -81,13 +81,13 @@ pub fn list_tracks(state: State<'_, AppState>) -> Result<Vec<Track>, CommandErro
     tracks(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_roots(state: State<'_, AppState>) -> Result<Vec<LibraryRoot>, CommandError> {
     roots(&state)
 }
 
 /// Adds a library folder and lets the webview read audio inside it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_root<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
@@ -98,7 +98,7 @@ pub fn add_root<R: Runtime>(
     Ok(root)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_root(state: State<'_, AppState>, id: i64) -> Result<(), CommandError> {
     // Tauri's asset scope can only grow (a forbidden pattern can't be lifted
     // again if the folder is re-added), so the removed folder stays readable

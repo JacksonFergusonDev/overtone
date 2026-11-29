@@ -142,6 +142,7 @@ Run the desktop app against a copy of your library under `local/` (see AGENTS.md
 - [ ] A removed folder's audio stays playable until the app restarts (Tauri can't narrow the scope again). Confirm that's acceptable.
 - [ ] A full audit can be cancelled from the UI; finished tracks keep their reports and a second audit starts afterwards.
 - [ ] Spectrogram PNGs appear under `~/Library/Caches/com.jacksonferguson.overtone/spectrograms/` and are replaced when the audio file changes.
+- [ ] While a long job runs (mirroring vibes into Comments for a few hundred tracks, or a Serato, Rekordbox, or Traktor sync), the window stays responsive: you can scroll, select tracks and see their details, and tag vibes. The job's result still matches what you see afterwards.
 
 ## Desktop app interface
 

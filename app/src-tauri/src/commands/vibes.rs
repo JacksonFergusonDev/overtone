@@ -33,17 +33,17 @@ pub fn unassign(state: &AppState, tracks: &[TrackId], id: VibeId) -> Result<(), 
     state.with_library(|library| Ok(library.unassign_vibe(tracks, id)?))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_vibes(state: State<'_, AppState>) -> Result<Vec<Vibe>, CommandError> {
     vibes(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_vibe(state: State<'_, AppState>, path: String) -> Result<Vibe, CommandError> {
     create(&state, &path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rename_vibe(
     state: State<'_, AppState>,
     vibe_id: VibeId,
@@ -52,7 +52,7 @@ pub fn rename_vibe(
     rename(&state, vibe_id, &new_path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_vibe(state: State<'_, AppState>, vibe_id: VibeId) -> Result<(), CommandError> {
     delete(&state, vibe_id)
 }
