@@ -81,3 +81,72 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, AudioError> {
 pub fn check_writable(path: &Path) -> Result<(), AudioError> {
     write::prepare(path).map(|_| ())
 }
+
+/// Returns the encoded bytes (JPEG, PNG, ...) of `path`'s embedded cover,
+/// preferring the front cover, or `None` if there is none or the tags can't
+/// be read. Only the tags are parsed, so it is cheap enough to call when a
+/// track starts playing.
+pub fn read_cover_art(path: &Path) -> Option<Vec<u8>> {
+    use lofty::file::TaggedFileExt;
+    use lofty::picture::PictureType;
+
+    let options = read::scan_options()
+        .read_properties(false)
+        .read_cover_art(true);
+    let tagged = lofty::probe::Probe::open(path)
+        .ok()?
+        .options(options)
+        .guess_file_type()
+        .ok()?
+        .read()
+        .ok()?;
+    let pictures = || tagged.tags().iter().flat_map(lofty::tag::Tag::pictures);
+    pictures()
+        .find(|picture| picture.pic_type() == PictureType::CoverFront)
+        .or_else(|| pictures().next())
+        .map(|picture| picture.data().to_vec())
+        .filter(|data| !data.is_empty())
+}
+
+#[cfg(test)]
+mod cover_art_tests {
+    use super::read_cover_art;
+
+    #[test]
+    fn missing_or_untagged_files_have_no_cover() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        assert_eq!(read_cover_art(&dir.path().join("absent.flac")), None);
+        let junk = dir.path().join("junk.mp3");
+        std::fs::write(&junk, b"not audio").expect("write");
+        assert_eq!(read_cover_art(&junk), None);
+    }
+
+    #[test]
+    fn prefers_the_front_cover() {
+        use lofty::config::WriteOptions;
+        use lofty::file::TaggedFileExt;
+        use lofty::picture::{MimeType, Picture, PictureType};
+        use lofty::tag::{Tag, TagExt, TagType};
+        use overtone_testkit::{Fixture, Signal, write_fixture};
+
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let path = dir.path().join("cover.flac");
+        write_fixture(&path, &Signal::cd(16_000.0), Fixture::Flac { bits: 16 }).expect("fixture");
+        assert_eq!(read_cover_art(&path), None);
+
+        let picture = |kind, byte| {
+            Picture::unchecked(vec![byte; 64])
+                .pic_type(kind)
+                .mime_type(MimeType::Png)
+                .build()
+        };
+        let mut tag = Tag::new(TagType::VorbisComments);
+        tag.push_picture(picture(PictureType::Artist, 1));
+        tag.push_picture(picture(PictureType::CoverFront, 2));
+        tag.save_to_path(&path, WriteOptions::default())
+            .expect("save");
+        assert_eq!(lofty::read_from_path(&path).expect("read").tags().len(), 1);
+
+        assert_eq!(read_cover_art(&path), Some(vec![2; 64]));
+    }
+}

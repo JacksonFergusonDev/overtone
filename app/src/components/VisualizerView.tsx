@@ -1,0 +1,492 @@
+import {
+  Activity,
+  AudioWaveform,
+  Boxes,
+  Disc3,
+  Droplets,
+  Eclipse,
+  Infinity as InfinityIcon,
+  Gamepad2,
+  LayoutGrid,
+  Loader2,
+  Mountain,
+  Orbit,
+  Snowflake,
+  Shuffle,
+  Sparkles,
+  Sunset,
+  Zap,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { backend } from "../lib/backend";
+import { trackTitle } from "../lib/format";
+import { VisualizerEngine } from "../lib/visualizer/engine";
+import {
+  createEmptyFrame,
+  evaluateBeatState,
+  parseVisualizerFrame,
+  SECTION_COLORS_CSS,
+} from "../lib/visualizer/frame";
+import type { LoudnessReference } from "../lib/visualizer/loudness";
+import { useDetails } from "../store/details";
+import { useLibrary } from "../store/library";
+import {
+  isCurrentPlaybackRead,
+  keepDisplayAwake,
+  playbackClock,
+  playbackReadRevision,
+  seek,
+  syncClockFromFrame,
+  usePlayer,
+} from "../store/player";
+import { useUi } from "../store/ui";
+import {
+  ensureBeatStructure,
+  setSceneBars,
+  setVisualizerScene,
+  useVisualizer,
+  type VisualizerScene,
+} from "../store/visualizer";
+
+const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
+  { id: "nebula", label: "Core", icon: Orbit },
+  { id: "terrain", label: "Terrain", icon: Mountain },
+  { id: "tunnel", label: "Tunnel", icon: Disc3 },
+  { id: "fractal", label: "Fractal", icon: Snowflake },
+  { id: "attractor", label: "Attractor", icon: InfinityIcon },
+  { id: "blackHole", label: "Black Hole", icon: Eclipse },
+  { id: "pulsar", label: "Pulsar", icon: Zap },
+  { id: "ink", label: "Ink", icon: Droplets },
+  { id: "afterimage", label: "Afterimage", icon: AudioWaveform },
+  { id: "synthwave", label: "Synthwave", icon: Sunset },
+  { id: "pixel", label: "8-Bit", icon: Gamepad2 },
+  { id: "particles", label: "Particles", icon: Sparkles },
+  { id: "lattice", label: "Lattice", icon: Boxes },
+  { id: "mosaic", label: "Mosaic", icon: LayoutGrid },
+];
+
+// Hot-swap the Three.js VisualizerEngine in place during `vite` / `tauri dev`
+// whenever `engine.ts` or any scene shader module changes, so updated shaders
+// appear immediately without restarting the app or interrupting playback.
+let EngineClass = VisualizerEngine;
+const engineHmrListeners = new Set<() => void>();
+
+interface ViteHot {
+  accept(
+    dep: string,
+    cb: (
+      mod: { VisualizerEngine?: typeof VisualizerEngine } | undefined,
+    ) => void,
+  ): void;
+}
+const hot = (import.meta as ImportMeta & { hot?: ViteHot }).hot;
+if (hot) {
+  hot.accept("../lib/visualizer/engine", (mod) => {
+    if (mod?.VisualizerEngine) {
+      EngineClass = mod.VisualizerEngine;
+      for (const listener of engineHmrListeners) listener();
+    }
+  });
+}
+
+/** Full-bleed Three.js 3D visualizer driven by Rust NEON FFT + Beat This! */
+export function VisualizerView() {
+  const active = useUi((s) => s.view === "visualizer");
+  const currentId = usePlayer((s) => s.currentId);
+  const playing = usePlayer((s) => s.playing);
+  const track = useLibrary((s) =>
+    currentId === null ? undefined : s.tracks.get(currentId),
+  );
+  const scene = useVisualizer((s) => s.scene);
+  const sceneBars = useVisualizer((s) => s.sceneBars);
+  const structure = useVisualizer((s) =>
+    currentId === null ? undefined : s.structures.get(currentId),
+  );
+  const analyzing = useVisualizer(
+    (s) => currentId !== null && s.analyzing.has(currentId),
+  );
+  const beatError = useVisualizer((s) =>
+    currentId === null ? undefined : s.errors.get(currentId),
+  );
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<VisualizerEngine | null>(null);
+  const barBeatRef = useRef<HTMLSpanElement | null>(null);
+  const sectionBadgeRef = useRef<HTMLSpanElement | null>(null);
+  const playheadRef = useRef<HTMLDivElement | null>(null);
+  const [webglError, setWebglError] = useState<string | null>(null);
+  const [engineRevision, setEngineRevision] = useState(0);
+
+  // Like a video player, keep the display on while the Visualizer plays.
+  const awake = active && playing;
+  useEffect(() => {
+    keepDisplayAwake(awake);
+    return () => keepDisplayAwake(false);
+  }, [awake]);
+  const loudnessRef = useRef<LoudnessReference | null>(null);
+  // Keep the last frame across visits so reopening the view starts from the
+  // live audio state rather than one silent frame.
+  const [frame] = useState(createEmptyFrame);
+
+  useEffect(() => {
+    const bump = () => setEngineRevision((r) => r + 1);
+    engineHmrListeners.add(bump);
+    return () => {
+      engineHmrListeners.delete(bump);
+    };
+  }, []);
+
+  // Run Beat This! + structural analysis for each track that loads once the
+  // Visualizer has been opened (this view stays mounted after its first
+  // visit), so the grid is usually ready before you switch back to it.
+  useEffect(() => {
+    if (currentId !== null) {
+      void ensureBeatStructure(currentId);
+    }
+  }, [currentId]);
+
+  // Initialize Three.js WebGL2 engine (and rebuild seamlessly on Vite HMR).
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const stage = stageRef.current;
+    if (!canvas || !stage) return;
+
+    let engine: VisualizerEngine | null = null;
+    try {
+      const rect = stage.getBoundingClientRect();
+      engine = new EngineClass(
+        canvas,
+        Math.max(1, rect.width),
+        Math.max(1, rect.height),
+      );
+      engine.setScene(useVisualizer.getState().scene);
+      engine.setSceneBars(useVisualizer.getState().sceneBars);
+      engine.setLoudnessReference(loudnessRef.current);
+      engineRef.current = engine;
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "WebGL2 context unavailable";
+      queueMicrotask(() => setWebglError(msg));
+      return;
+    }
+
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver((entries) => {
+            const rect = entries[0]?.contentRect;
+            if (rect && rect.width > 0 && rect.height > 0) {
+              engine?.resize(rect.width, rect.height);
+            }
+          })
+        : null;
+    observer?.observe(stage);
+
+    return () => {
+      observer?.disconnect();
+      engineRef.current = null;
+      engine?.dispose();
+    };
+  }, [engineRevision]);
+
+  // Start loudness-reactive scenes in this track's audited loudness range.
+  // Uses cached details when the inspector already loaded them, and never
+  // toasts: tracks without an audit simply learn their range as they play.
+  useEffect(() => {
+    let cancelled = false;
+    const apply = (reference: LoudnessReference | null) => {
+      if (cancelled) return;
+      loudnessRef.current = reference;
+      engineRef.current?.setLoudnessReference(reference);
+    };
+    const fromDetails = (
+      loudness: {
+        integrated_lufs: number | null;
+        loudness_range_lu: number | null;
+      } | null,
+    ): LoudnessReference | null =>
+      loudness?.integrated_lufs == null
+        ? null
+        : {
+            integratedLufs: loudness.integrated_lufs,
+            rangeLu: loudness.loudness_range_lu ?? 6,
+          };
+    apply(null);
+    if (currentId !== null) {
+      const cached = useDetails.getState().details.get(currentId);
+      if (cached) {
+        apply(fromDetails(cached.loudness));
+      } else {
+        backend
+          .trackDetails(currentId)
+          .then((details) => apply(fromDetails(details.loudness)))
+          .catch(() => {
+            // No reference: the normalizer adapts during its warmup.
+          });
+      }
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [currentId]);
+
+  // Switch active 3D scene without rebuilding WebGL context.
+  useEffect(() => {
+    engineRef.current?.setScene(scene);
+  }, [scene]);
+
+  // Apply the same bar interval to scene variations and Shuffle.
+  useEffect(() => {
+    engineRef.current?.setSceneBars(sceneBars);
+  }, [sceneBars]);
+
+  // Pull binary NEON FFT frames on rAF only while the Visualizer view is visible.
+  useEffect(() => {
+    if (!active) return;
+
+    let rafId = 0;
+    let inFlight = false;
+    let lastMs = performance.now();
+    let cancelled = false;
+
+    const tick = (nowMs: number) => {
+      if (cancelled) return;
+      const dt = (nowMs - lastMs) / 1000;
+      lastMs = nowMs;
+
+      const revision = playbackReadRevision();
+      if (!inFlight && revision !== null) {
+        inFlight = true;
+        void backend
+          .visualizerFrame()
+          .then((buf) => {
+            if (
+              !cancelled &&
+              buf &&
+              isCurrentPlaybackRead(revision) &&
+              parseVisualizerFrame(buf, frame)
+            ) {
+              syncClockFromFrame(
+                frame.position,
+                frame.duration,
+                frame.playing,
+                frame.ended,
+              );
+            }
+          })
+          .catch(() => {
+            // Keep rendering smoothly even if a frame call fails.
+          })
+          .finally(() => {
+            inFlight = false;
+          });
+      }
+
+      const clock = playbackClock();
+      const { currentId: id, playing } = usePlayer.getState();
+      const struct =
+        id === null ? undefined : useVisualizer.getState().structures.get(id);
+      const beat = evaluateBeatState(struct, clock.position);
+
+      if (!playing) {
+        beat.beatPulse = 0;
+        beat.downbeatPulse = 0;
+      }
+      const grid = struct?.downbeats.length ? struct.downbeats : struct?.beats;
+      const sceneClock =
+        playing &&
+        revision !== null &&
+        grid?.length &&
+        clock.position >= grid[0]
+          ? { bar: beat.barNumber, playbackRevision: revision }
+          : null;
+      engineRef.current?.renderFrame(dt, frame, beat, sceneClock);
+
+      // Update live HUD refs directly (zero React re-renders per frame).
+      if (barBeatRef.current && struct) {
+        barBeatRef.current.textContent = `BAR ${beat.barNumber} · ${beat.beatInBar}/4`;
+      }
+      if (sectionBadgeRef.current) {
+        if (beat.section) {
+          const kind = beat.section.kind;
+          sectionBadgeRef.current.textContent = kind.toUpperCase();
+          sectionBadgeRef.current.style.setProperty(
+            "--section-color",
+            SECTION_COLORS_CSS[kind],
+          );
+          sectionBadgeRef.current.hidden = false;
+        } else {
+          sectionBadgeRef.current.hidden = true;
+        }
+      }
+      if (playheadRef.current && clock.duration > 0) {
+        const pct = Math.min(
+          100,
+          Math.max(0, (clock.position / clock.duration) * 100),
+        );
+        playheadRef.current.style.left = `${pct}%`;
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [active, frame]);
+
+  const totalDuration =
+    structure?.duration_sec ||
+    (track?.properties.duration_ms ? track.properties.duration_ms / 1000 : 0);
+
+  return (
+    <div className="visualizer-view" ref={stageRef}>
+      <canvas ref={canvasRef} className="visualizer-canvas" />
+
+      {webglError && (
+        <div className="visualizer-fallback" role="status">
+          <Activity size={24} aria-hidden="true" />
+          <p>Visualizer requires WebGL2 ({webglError}).</p>
+        </div>
+      )}
+
+      <header className="visualizer-hud-top">
+        <div className="visualizer-meta">
+          <div className="visualizer-title-row">
+            <h2 className="visualizer-title">
+              {track ? trackTitle(track) : "Select a track to play"}
+            </h2>
+            <span
+              ref={sectionBadgeRef}
+              className="visualizer-section-pill"
+              hidden
+            />
+          </div>
+          <div className="visualizer-sub-row">
+            {track?.tags.artist && <span>{track.tags.artist}</span>}
+            {structure && (
+              <>
+                <span
+                  className="visualizer-chip num"
+                  title={
+                    structure.model_used === "beat_this_small"
+                      ? "Beat This! analysis"
+                      : "DSP beat analysis"
+                  }
+                >
+                  {structure.bpm > 0
+                    ? `${structure.bpm.toFixed(1)} BPM`
+                    : "BPM —"}
+                </span>
+                <span ref={barBeatRef} className="visualizer-chip num">
+                  BAR 1 · 1/4
+                </span>
+              </>
+            )}
+            {analyzing && (
+              <span className="visualizer-chip analyzing">
+                <Loader2 size={12} className="spin" aria-hidden="true" />
+                Analyzing beats &amp; structure…
+              </span>
+            )}
+            {beatError && (
+              <span className="visualizer-chip error-text" title={beatError}>
+                Beat analysis failed
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="visualizer-controls-stack">
+          <div className="visualizer-controls" role="group" aria-label="Scene">
+            {SCENES.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className={`visualizer-scene-btn${scene === id ? " active" : ""}`}
+                aria-pressed={scene === id}
+                onClick={() => setVisualizerScene(id)}
+              >
+                <Icon size={14} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+          <div
+            className="visualizer-controls visualizer-subcontrols"
+            role="group"
+            aria-label="Auto-change"
+          >
+            <button
+              type="button"
+              className={`visualizer-scene-btn${scene === "shuffle" ? " active" : ""}`}
+              aria-pressed={scene === "shuffle"}
+              onClick={() => setVisualizerScene("shuffle")}
+            >
+              <Shuffle size={14} aria-hidden="true" />
+              <span>Shuffle</span>
+            </button>
+            <select
+              className="visualizer-bar-select"
+              aria-label="Change scene every"
+              title="Changes follow the track’s beat grid"
+              value={sceneBars}
+              onChange={(event) =>
+                setSceneBars(event.currentTarget.value === "16" ? 16 : 8)
+              }
+            >
+              <option value="8">Every 8 bars</option>
+              <option value="16">Every 16 bars</option>
+            </select>
+          </div>
+        </div>
+      </header>
+
+      {structure && totalDuration > 0 && (
+        <div
+          className="visualizer-timeline"
+          aria-label="Track structure timeline"
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            const frac = Math.min(
+              1,
+              Math.max(
+                0,
+                (event.clientX - rect.left) / Math.max(1, rect.width),
+              ),
+            );
+            seek(frac * totalDuration);
+          }}
+        >
+          <div className="visualizer-sections-bar">
+            {structure.sections.map((sec, idx) => {
+              const left = (sec.start_sec / totalDuration) * 100;
+              const width = Math.max(
+                0.5,
+                ((sec.end_sec - sec.start_sec) / totalDuration) * 100,
+              );
+              return (
+                <div
+                  key={`${sec.start_sec}-${idx}`}
+                  className="visualizer-section-seg"
+                  style={{
+                    left: `${left}%`,
+                    width: `${width}%`,
+                    backgroundColor: SECTION_COLORS_CSS[sec.kind],
+                    opacity: 0.35 + sec.energy * 0.5,
+                  }}
+                  title={`${sec.kind} (${Math.round(sec.start_sec)}s – ${Math.round(sec.end_sec)}s)`}
+                >
+                  {width > 7 && <span>{sec.kind}</span>}
+                </div>
+              );
+            })}
+            <div ref={playheadRef} className="visualizer-playhead" />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

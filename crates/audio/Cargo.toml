@@ -7,7 +7,9 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+beat-this.workspace = true
 blake3.workspace = true
+cpal.workspace = true
 lofty.workspace = true
 colorous.workspace = true
 ebur128.workspace = true
@@ -15,10 +17,14 @@ overtone-ffmpeg.workspace = true
 overtone-fs.workspace = true
 overtone-model.workspace = true
 png.workspace = true
+rtrb.workspace = true
 rusty-chromaprint.workspace = true
 realfft.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 symphonia.workspace = true
 thiserror.workspace = true
+ureq.workspace = true
 xattr.workspace = true
 
 [dev-dependencies]

@@ -5,6 +5,7 @@ import {
   Pencil,
   Plus,
   Settings,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { useMemo, useState, type DragEvent, type ReactNode } from "react";
@@ -244,6 +245,11 @@ export function Sidebar() {
         label="Needs review"
         count={reviewCount}
         highlight
+      />
+      <NavItem
+        view="visualizer"
+        icon={<Sparkles size={16} aria-hidden="true" />}
+        label="Visualizer"
       />
       <div className="sidebar-section">
         <h2 className="sidebar-heading">Vibes</h2>

@@ -26,7 +26,7 @@ pub fn plan_serato(
     state: &AppState,
     serato_dir: Option<&Path>,
 ) -> Result<Vec<SeratoSyncPlan>, CommandError> {
-    state.with_library(|library| sync::plan_serato(library, serato_dir))
+    state.with_own_library(|library| sync::plan_serato(library, serato_dir))
 }
 
 /// Re-plans so the write matches the library now, then applies.
@@ -35,7 +35,7 @@ pub fn apply_serato(
     serato_dir: Option<&Path>,
     roots: &ProtectedRoots,
 ) -> Result<SeratoSyncReport, CommandError> {
-    state.with_library(|library| {
+    state.with_own_library(|library| {
         let plans = sync::plan_serato(library, serato_dir)?;
         sync::apply_serato(library, &plans, roots)
     })
@@ -45,7 +45,7 @@ pub fn plan_rekordbox(
     state: &AppState,
     path: Option<&Path>,
 ) -> Result<RekordboxExportPlan, CommandError> {
-    state.with_library(|library| sync::plan_rekordbox_export(library, path))
+    state.with_own_library(|library| sync::plan_rekordbox_export(library, path))
 }
 
 pub fn export_rekordbox(
@@ -53,14 +53,14 @@ pub fn export_rekordbox(
     path: Option<&Path>,
     roots: &ProtectedRoots,
 ) -> Result<RekordboxExportReport, CommandError> {
-    state.with_library(|library| sync::export_rekordbox_xml(library, path, roots))
+    state.with_own_library(|library| sync::export_rekordbox_xml(library, path, roots))
 }
 
 pub fn plan_rekordbox_my_tags(
     state: &AppState,
     db: Option<&Path>,
 ) -> Result<RekordboxTagPlan, CommandError> {
-    state.with_library(|library| rekordbox_db::plan_rekordbox_tags(library, db))
+    state.with_own_library(|library| rekordbox_db::plan_rekordbox_tags(library, db))
 }
 
 pub fn apply_rekordbox_my_tags(
@@ -68,14 +68,14 @@ pub fn apply_rekordbox_my_tags(
     db: Option<&Path>,
     roots: &ProtectedRoots,
 ) -> Result<RekordboxTagReport, CommandError> {
-    state.with_library(|library| rekordbox_db::apply_rekordbox_tags(library, db, roots))
+    state.with_own_library(|library| rekordbox_db::apply_rekordbox_tags(library, db, roots))
 }
 
 pub fn plan_traktor(
     state: &AppState,
     collection: Option<&Path>,
 ) -> Result<TraktorSyncPlan, CommandError> {
-    state.with_library(|library| traktor_sync::plan_traktor_sync(library, collection))
+    state.with_own_library(|library| traktor_sync::plan_traktor_sync(library, collection))
 }
 
 pub fn apply_traktor(
@@ -83,7 +83,7 @@ pub fn apply_traktor(
     collection: Option<&Path>,
     roots: &ProtectedRoots,
 ) -> Result<TraktorSyncReport, CommandError> {
-    state.with_library(|library| traktor_sync::apply_traktor_sync(library, collection, roots))
+    state.with_own_library(|library| traktor_sync::apply_traktor_sync(library, collection, roots))
 }
 
 pub fn history(state: &AppState, limit: u32) -> Result<Vec<SyncRun>, CommandError> {
@@ -179,7 +179,7 @@ pub fn apply_traktor_sync(
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sync_history(state: State<'_, AppState>, limit: u32) -> Result<Vec<SyncRun>, CommandError> {
     history(&state, limit)
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-analyze-track-beats"
+description = "Enables the analyze_track_beats command without any pre-configured scope."
+commands.allow = ["analyze_track_beats"]
+
+[[permission]]
+identifier = "deny-analyze-track-beats"
+description = "Denies the analyze_track_beats command without any pre-configured scope."
+commands.deny = ["analyze_track_beats"]

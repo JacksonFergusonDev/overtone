@@ -980,6 +980,82 @@ export function createMockBackend(): (
       case "plugin:dialog|open":
         // A pretend USB stick, so folder pickers work in the browser.
         return "/Volumes/USB/Set";
+      case "player_load":
+        return {
+          playing: Boolean(args.autoplay),
+          position_sec: 0,
+          duration_sec: 210,
+          volume: 0.8,
+          ended: false,
+          error: null,
+        };
+      case "player_play":
+        return {
+          playing: true,
+          position_sec: 0,
+          duration_sec: 210,
+          volume: 0.8,
+          ended: false,
+          error: null,
+        };
+      case "player_pause":
+      case "player_state":
+        return {
+          playing: false,
+          position_sec: 0,
+          duration_sec: 210,
+          volume: 0.8,
+          ended: false,
+          error: null,
+        };
+      case "player_seek":
+        return {
+          playing: true,
+          position_sec: Number(args.seconds ?? 0),
+          duration_sec: 210,
+          volume: 0.8,
+          ended: false,
+          error: null,
+        };
+      case "player_set_volume":
+        return {
+          playing: true,
+          position_sec: 0,
+          duration_sec: 210,
+          volume: Number(args.volume ?? 0.8),
+          ended: false,
+          error: null,
+        };
+      case "visualizer_frame":
+        return new ArrayBuffer(272 * 4);
+      case "media_subscribe":
+      case "set_keep_display_awake":
+        return null;
+      case "analyze_track_beats":
+        return {
+          bpm: 128,
+          beats: Array.from({ length: 64 }, (_, i) => i * (60 / 128)),
+          downbeats: Array.from({ length: 16 }, (_, i) => i * 4 * (60 / 128)),
+          phrase_boundaries: [0, 15, 30, 45],
+          sections: [
+            { start_sec: 0, end_sec: 15, kind: "intro", energy: 0.25 },
+            { start_sec: 15, end_sec: 30, kind: "buildup", energy: 0.6 },
+            { start_sec: 30, end_sec: 45, kind: "drop", energy: 0.95 },
+            { start_sec: 45, end_sec: 210, kind: "breakdown", energy: 0.45 },
+          ],
+          duration_sec: 210,
+          model_used: "beat_this_small",
+        };
+      case "import_paths":
+        return {
+          added: 0,
+          updated: 0,
+          unchanged: 0,
+          missing: 0,
+          failed: [],
+          unavailable_roots: [],
+          elapsed_ms: 5,
+        };
       default: {
         const handler = handlers[cmd] ?? metadata.sync[cmd];
         if (!handler) fail("internal", `mock backend has no command ${cmd}`);

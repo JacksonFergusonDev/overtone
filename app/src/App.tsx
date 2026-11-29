@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { HotkeysProvider } from "react-hotkeys-hook";
+import { FileDropZone } from "./components/FileDropZone";
 import { Inspector } from "./components/Inspector";
 import { LibraryView } from "./components/LibraryView";
 import {
@@ -13,18 +14,21 @@ import { QuickTagPalette } from "./components/QuickTagPalette";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
 import { SyncView } from "./components/SyncView";
+import { VisualizerView } from "./components/VisualizerView";
 import {
   BASE_SCOPES,
   useGlobalHotkeys,
   useModalScopes,
 } from "./hooks/useAppHotkeys";
 import { loadLibrary, useLibrary } from "./store/library";
+import { subscribeMediaCommands } from "./store/player";
 import { useUi, type View } from "./store/ui";
 import "./styles.css";
 
 const VIEWS: { view: View; render: () => React.ReactNode }[] = [
   { view: "library", render: () => <LibraryView tableKey="library" /> },
   { view: "review", render: () => <LibraryView tableKey="review" /> },
+  { view: "visualizer", render: () => <VisualizerView /> },
   { view: "sync", render: () => <SyncView /> },
   { view: "settings", render: () => <SettingsView /> },
 ];
@@ -61,6 +65,7 @@ function Shell() {
       <PlayerBar />
       <StatusBar />
       <Toasts />
+      <FileDropZone />
       {modal === "palette" && <QuickTagPalette />}
       {modal === "shortcuts" && <ShortcutsOverlay />}
       <ConfirmDialog />
@@ -74,6 +79,7 @@ export default function App() {
 
   useEffect(() => {
     void loadLibrary();
+    subscribeMediaCommands();
   }, []);
 
   if (load === "error") {

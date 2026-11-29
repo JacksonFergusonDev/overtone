@@ -9,11 +9,12 @@
 mod commands;
 mod error;
 pub mod ipc;
+mod media;
 mod state;
 
 use tauri::Manager;
 
-use commands::{files, library, metadata, quality, sync, tags, vibes};
+use commands::{files, library, metadata, player, quality, sync, tags, vibes};
 pub use error::CommandError;
 pub use state::AppState;
 
@@ -27,6 +28,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         library::add_root,
         library::remove_root,
         library::scan_library,
+        library::import_paths,
         quality::audit_tracks,
         quality::cancel_audit,
         quality::set_review,
@@ -72,6 +74,16 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         files::player_profiles,
         files::plan_player_export,
         files::export_for_players,
+        player::player_load,
+        player::player_play,
+        player::player_pause,
+        player::player_seek,
+        player::player_set_volume,
+        player::player_state,
+        player::visualizer_frame,
+        player::analyze_track_beats,
+        player::media_subscribe,
+        player::set_keep_display_awake,
     ])
 }
 
@@ -98,6 +110,11 @@ pub fn run() {
                 .join("spectrograms");
             let state = AppState::open(None, cache);
             library::allow_startup_directories(app.handle(), &state);
+            let handle = app.handle().clone();
+            state.media().attach(Box::new(move |f| {
+                // Fails only while the app is shutting down.
+                let _ = handle.run_on_main_thread(f);
+            }));
             app.manage(state);
             Ok(())
         })
@@ -161,6 +178,10 @@ mod tests {
             ("plan_tag_writes", serde_json::json!({ "trackIds": [] })),
             ("damaged_tracks", serde_json::json!({})),
             ("player_profiles", serde_json::json!({})),
+            (
+                "set_keep_display_awake",
+                serde_json::json!({ "awake": false }),
+            ),
             (
                 "plan_player_export",
                 serde_json::json!({ "trackIds": [], "folder": "/tmp/overtone-usb", "players": ["cdj-3000"] }),

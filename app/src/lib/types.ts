@@ -58,3 +58,7 @@ export type { MetadataSuggestion } from "../bindings/MetadataSuggestion";
 export type { Provider } from "../bindings/Provider";
 export type { SuggestionId } from "../bindings/SuggestionId";
 export type { TrackDetails } from "../bindings/TrackDetails";
+export type { BeatStructure } from "../bindings/BeatStructure";
+export type { PlaybackState } from "../bindings/PlaybackState";
+export type { SectionKind } from "../bindings/SectionKind";
+export type { TrackSection } from "../bindings/TrackSection";
