@@ -53,18 +53,30 @@ export function DuplicatesView() {
   const [report, setReport] = useState<DuplicateReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [exactOnly, setExactOnly] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const busy = progress !== null;
 
   async function search() {
     setProgress({ done: 0, total: 0 });
     setReport(null);
     setError(null);
+    setCancelling(false);
     try {
       setReport(await backend.findDuplicates(exactOnly, setProgress));
     } catch (err) {
       setError(errorMessage(err));
     } finally {
       setProgress(null);
+    }
+  }
+
+  async function cancel() {
+    setCancelling(true);
+    try {
+      await backend.cancelAudit();
+    } catch (err) {
+      setCancelling(false);
+      setError(errorMessage(err));
     }
   }
 
@@ -87,6 +99,16 @@ export function DuplicatesView() {
           >
             {busy ? "Finding matches…" : "Find matches"}
           </button>
+          {busy && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void cancel()}
+              disabled={cancelling}
+            >
+              {cancelling ? "Stopping…" : "Stop"}
+            </button>
+          )}
           <label>
             <input
               type="checkbox"
@@ -112,11 +134,15 @@ export function DuplicatesView() {
             {report.pairs.length === 0
               ? "No matching pairs found."
               : `${report.pairs.length.toLocaleString()} matching ${report.pairs.length === 1 ? "pair" : "pairs"}`}
+            {report.cancelled &&
+              " The search was stopped, so some groups weren't compared."}
           </p>
           {report.failed.length > 0 && (
             <details className="card">
               <summary>
-                {report.failed.length} files could not be checked
+                {report.failed.length.toLocaleString()}{" "}
+                {report.failed.length === 1 ? "file" : "files"} could not be
+                checked
               </summary>
               <ul className="duplicate-failures">
                 {report.failed.map(({ path, reason }) => (

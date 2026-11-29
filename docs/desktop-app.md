@@ -47,7 +47,7 @@ In the Library view, press `I` to show or hide the inspector for the focused tra
 
 ## Find copies and extended edits
 
-Open **Duplicates** and choose **Find matches**. Each pair shows its two files with a Play button, duration, format, and path. Use **Matching encoded audio only** for a faster search that skips decoding. From the terminal, run `overtone-cli duplicates`, or add `--exact` for the fast search and `--json` for machine-readable results.
+Open **Duplicates** and choose **Find matches**. Each pair shows its two files with a Play button, duration, format, and path. Use **Matching encoded audio only** for a faster search that skips decoding. Choose **Stop** to end a long search early and keep the matches found so far. From the terminal, run `overtone-cli duplicates`, or add `--exact` for the fast search and `--json` for machine-readable results.
 
 Matching encoded audio comes from the scan’s audio hashes, which ignore tags. For files with different encodes, Overtone checks pairs with matching artist and base title and listens for aligned audio throughout the track. A possible extended edit shares almost all of the shorter track but adds material to the longer one. Play both files to decide whether they serve different purposes in your sets. The search only reads your files, and substantially different tags or complicated edits can hide a match.
 

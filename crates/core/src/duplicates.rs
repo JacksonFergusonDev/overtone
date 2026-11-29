@@ -2,10 +2,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use overtone_audio::analysis::duplicates::{self, AcousticMatch, Recording};
 use overtone_ffmpeg::Ffmpeg;
 use overtone_model::{Track, TrackId};
+use rayon::prelude::*;
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -42,6 +44,8 @@ pub struct DuplicateReport {
     pub failed: Vec<DuplicateFailure>,
     /// Number of pairs sent through acoustic comparison after inexpensive checks.
     pub compared: usize,
+    /// The search was stopped before every candidate group was compared.
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, TS)]
@@ -53,10 +57,14 @@ pub struct DuplicateProgress {
 
 /// A snapshot of indexed tracks is enough. No database connection is held
 /// during audio decoding, and no files or database rows are changed.
+///
+/// Title groups are compared in parallel. Setting `cancel` stops the search
+/// before the next pair is decoded and returns the matches found so far.
 pub fn find(
     tracks: &[Track],
     exact_only: bool,
-    on_progress: impl Fn(DuplicateProgress),
+    cancel: Option<&AtomicBool>,
+    on_progress: impl Fn(DuplicateProgress) + Sync,
 ) -> DuplicateReport {
     let mut hashes: BTreeMap<&str, Vec<&Track>> = BTreeMap::new();
     let mut titles = BTreeMap::new();
@@ -85,29 +93,53 @@ pub fn find(
     let total = groups.len();
     on_progress(DuplicateProgress { done: 0, total });
     let ffmpeg = (total > 0).then(|| Ffmpeg::locate().ok()).flatten();
-    for (i, group) in groups.into_iter().enumerate() {
-        review.compare_group(&group, ffmpeg.as_ref());
-        on_progress(DuplicateProgress { done: i + 1, total });
+    let stopped = || cancel.is_some_and(|flag| flag.load(Ordering::Acquire));
+    let done = AtomicUsize::new(0);
+    // Tracks belong to one title group each, so groups share only the
+    // read-only file checks from the payload pass.
+    let checked = &review.current;
+    let parts: Vec<Review> = groups
+        .par_iter()
+        .map(|group| {
+            let mut part = Review {
+                checked: Some(checked),
+                ..Review::default()
+            };
+            if !stopped() {
+                part.compare_group(group, ffmpeg.as_ref(), &stopped);
+            }
+            let done = done.fetch_add(1, Ordering::AcqRel) + 1;
+            on_progress(DuplicateProgress { done, total });
+            part
+        })
+        .collect();
+    let mut report = review.report;
+    for part in parts {
+        report.pairs.extend(part.report.pairs);
+        report.failed.extend(part.report.failed);
+        report.compared += part.report.compared;
     }
-    review
-        .report
+    report.cancelled = stopped();
+    report
         .pairs
         .sort_unstable_by_key(|pair| (pair.kind, pair.first.0, pair.second.0));
-    review
-        .report
-        .failed
-        .sort_unstable_by(|a, b| a.path.cmp(&b.path));
-    review.report
+    report.failed.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    report
 }
 
 #[derive(Default)]
-struct Review {
+struct Review<'a> {
     report: DuplicateReport,
     current: HashMap<TrackId, bool>,
+    /// File checks already made, and reported if they failed.
+    checked: Option<&'a HashMap<TrackId, bool>>,
 }
 
-impl Review {
+impl Review<'_> {
     fn current(&mut self, track: &Track) -> bool {
+        if let Some(&current) = self.checked.and_then(|checked| checked.get(&track.id)) {
+            return current;
+        }
         *self.current.entry(track.id).or_insert_with(|| {
             if let Err(reason) = check_file(track) {
                 self.report.failed.push(DuplicateFailure {
@@ -140,12 +172,20 @@ impl Review {
         });
     }
 
-    fn compare_group(&mut self, group: &[&Track], ffmpeg: Option<&Ffmpeg>) {
+    fn compare_group(
+        &mut self,
+        group: &[&Track],
+        ffmpeg: Option<&Ffmpeg>,
+        stopped: &impl Fn() -> bool,
+    ) {
         let mut recordings = HashMap::new();
         for (i, &a) in group.iter().enumerate() {
             for &b in &group[i + 1..] {
                 if matching_payload(a, b) || !possible_pair(a, b) {
                     continue;
+                }
+                if stopped() {
+                    return;
                 }
                 for track in [a, b] {
                     recordings
@@ -444,7 +484,7 @@ mod tests {
         else {
             panic!("expected seven tracks");
         };
-        let exact = find(&tracks, true, |_| {});
+        let exact = find(&tracks, true, None, |_| {});
         assert_eq!(exact.compared, 0);
         assert_eq!(exact.pairs.len(), 1);
         assert!(matches(
@@ -454,7 +494,7 @@ mod tests {
             DuplicateKind::MatchingPayload
         ));
 
-        let report = find(&tracks, false, |_| {});
+        let report = find(&tracks, false, None, |_| {});
         assert!(report.failed.is_empty(), "{report:?}");
         assert_eq!(report.compared, 10);
         assert!(
@@ -488,8 +528,15 @@ mod tests {
             "{report:?}"
         );
 
+        let stop = AtomicBool::new(true);
+        let stopped = find(&tracks, false, Some(&stop), |_| {});
+        assert!(stopped.cancelled);
+        assert_eq!(stopped.compared, 0);
+        assert_eq!(stopped.pairs.len(), 1, "payload matches come first");
+        assert!(!report.cancelled);
+
         std::fs::write(&copy.path, "changed after scan").expect("change copy");
-        let stale = find(&tracks, true, |_| {});
+        let stale = find(&tracks, true, None, |_| {});
         assert!(stale.pairs.is_empty());
         assert_eq!(stale.failed.len(), 1);
         assert_eq!(stale.failed[0].path, copy.path);
@@ -522,5 +569,78 @@ mod tests {
             duplicates::compare(&a, &b),
             Some(AcousticMatch::SameRecording)
         );
+    }
+
+    // Music with energy above the waveform's Nyquist limit: a bright lead,
+    // upper harmonics, and decaying noise bursts like hi-hats.
+    fn bright(sample_rate: u32, seconds: u32) -> Vec<f32> {
+        let mut noise = 0x2545_f491_u32;
+        (0..sample_rate * seconds)
+            .map(|i| {
+                let time = f64::from(i) / f64::from(sample_rate);
+                let tone = |hz: f64| (std::f64::consts::TAU * hz * time).sin();
+                let chord = (i / (sample_rate * 2) * 7) % 12;
+                let note = 110.0 * 2.0_f64.powf(f64::from(chord) / 12.0);
+                noise ^= noise << 13;
+                noise ^= noise >> 17;
+                noise ^= noise << 5;
+                let white = f64::from(noise) / f64::from(u32::MAX) * 2.0 - 1.0;
+                let hat = (-(time * 8.0).fract() * 30.0).exp();
+                let sample = 0.2 * tone(note)
+                    + 0.1 * tone(note * 1.5)
+                    + 0.08 * tone(note * 16.0)
+                    + 0.08 * tone(note * 24.0)
+                    + 0.15 * hat * white;
+                #[allow(clippy::cast_possible_truncation, reason = "bounded samples")]
+                let sample = sample as f32;
+                sample
+            })
+            .collect()
+    }
+
+    #[test]
+    fn finds_the_same_bright_recording_at_another_sample_rate() {
+        let Ok(ffmpeg) = Ffmpeg::locate() else {
+            eprintln!("skipping: needs ffmpeg");
+            return;
+        };
+        if !ffmpeg.has_encoder("libmp3lame").expect("query encoders") {
+            eprintln!("skipping: needs ffmpeg with libmp3lame");
+            return;
+        }
+        let temp = TempLibrary::new();
+        let wav = temp.music_dir().join("original.wav");
+        let spec = Signal {
+            sample_rate: 48_000,
+            channels: 1,
+            ..Signal::cd(10_000.0)
+        };
+        write_samples(&wav, &bright(48_000, 30), &spec, Fixture::Wav { bits: 16 })
+            .expect("write audio");
+        for (name, args) in [
+            ("resampled.wav", &["-ar", "44100"][..]),
+            (
+                "copy.mp3",
+                &["-c:a", "libmp3lame", "-b:a", "192k", "-ar", "44100"][..],
+            ),
+        ] {
+            let out = temp.music_dir().join(name);
+            let status = ffmpeg
+                .command()
+                .arg("-i")
+                .arg(&wav)
+                .args(args)
+                .arg(&out)
+                .status()
+                .expect("run ffmpeg");
+            assert!(status.success(), "couldn't encode {name}");
+            let a = duplicates::recording(&wav, Some(&ffmpeg)).expect("read original");
+            let b = duplicates::recording(&out, Some(&ffmpeg)).expect("read copy");
+            assert_eq!(
+                duplicates::compare(&a, &b),
+                Some(AcousticMatch::SameRecording),
+                "{name}"
+            );
+        }
     }
 }

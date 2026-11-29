@@ -57,6 +57,7 @@ it("lists duplicate evidence and plays either file", async () => {
     pairs: [{ first: 1, second: 2, kind: "possible_extended_edit" }],
     failed: [],
     compared: 1,
+    cancelled: false,
   });
   await user.click(screen.getByRole("button", { name: "Duplicates" }));
   await user.click(screen.getByRole("button", { name: "Find matches" }));
@@ -71,4 +72,20 @@ it("lists duplicate evidence and plays either file", async () => {
   await user.click(pair.getByRole("button", { name: "Play Alpha" }));
   expect(backend.playerLoad).toHaveBeenCalledWith(1, true);
   expect(pair.getAllByRole("button", { name: /^Play / })).toHaveLength(2);
+});
+
+it("stops a running duplicate search", async () => {
+  const { user } = await renderApp();
+  let finish: (report: unknown) => void = () => {};
+  backend.findDuplicates.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: "Duplicates" }));
+  await user.click(screen.getByRole("button", { name: "Find matches" }));
+  await user.click(screen.getByRole("button", { name: "Stop" }));
+  expect(backend.cancelAudit).toHaveBeenCalled();
+  finish({ pairs: [], failed: [], compared: 0, cancelled: true });
+  expect(await screen.findByText(/The search was stopped/)).toBeInTheDocument();
 });

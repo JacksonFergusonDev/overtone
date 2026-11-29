@@ -46,7 +46,7 @@ Render a spectrogram for any track with `ot spectrogram <id or path> --out <file
 
 - [ ] In a temporary library, index an original track, the same audio with changed tags, a lossy copy, a regular and extended pair, and a remix with a shared drop. In **Duplicates**, run **Find matches** and check the result labels and both Play buttons. Re-run with **Matching encoded audio only** and check that only the payload match appears. Listen to the full pair before deciding whether the extended version is worth keeping.
 - [ ] Check an extended version with an added section in the middle and a radio edit with multiple cuts. Compare the result with what you hear. Check that neither result causes a file or crate change.
-- [ ] Check the **Duplicates** view at the default and minimum window sizes. Confirm paths wrap, controls remain reachable, and you can navigate the library while a search runs.
+- [ ] Check the **Duplicates** view at the default and minimum window sizes. Confirm paths wrap, controls remain reachable, and you can navigate the library while a search runs. Start a search over a large library, choose **Stop**, and check that it ends within a few seconds and keeps the matches found so far.
 
 ## Metadata lookup
 

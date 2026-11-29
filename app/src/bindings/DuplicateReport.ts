@@ -6,4 +6,8 @@ export type DuplicateReport = { pairs: Array<DuplicatePair>, failed: Array<Dupli
 /**
  * Number of pairs sent through acoustic comparison after inexpensive checks.
  */
-compared: number, };
+compared: number, 
+/**
+ * The search was stopped before every candidate group was compared.
+ */
+cancelled: boolean, };

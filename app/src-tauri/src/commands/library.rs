@@ -82,20 +82,28 @@ pub fn list_tracks(state: State<'_, AppState>) -> Result<Vec<Track>, CommandErro
     tracks(&state)
 }
 
+/// Runs in the background job slot (`cancel_audit` stops it).
 #[tauri::command]
 pub async fn find_duplicates(
     state: State<'_, AppState>,
     exact_only: bool,
     on_progress: Channel<DuplicateProgress>,
 ) -> Result<DuplicateReport, CommandError> {
+    let slot = state.start_audit()?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let tracks = Library::open(&library_path)
             .and_then(|library| library.tracks())
             .map_err(CoreError::from)?;
-        Ok(duplicates::find(&tracks, exact_only, |progress| {
-            let _ = on_progress.send(progress);
-        }))
+        let cancel = slot.cancel_flag();
+        Ok(duplicates::find(
+            &tracks,
+            exact_only,
+            Some(&cancel),
+            |progress| {
+                let _ = on_progress.send(progress);
+            },
+        ))
     })
     .await
     .map_err(|err| join_error(&err))?
