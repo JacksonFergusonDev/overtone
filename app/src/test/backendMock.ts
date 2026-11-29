@@ -137,6 +137,15 @@ function createBackend(): Mocked<Backend> {
       duration_sec: 210,
       model_used: "beat_this_small",
     })),
+    importPaths: vi.fn(async () => ({
+      added: 1,
+      updated: 0,
+      unchanged: 0,
+      missing: 0,
+      failed: [],
+      unavailable_roots: [],
+      elapsed_ms: 5,
+    })),
   } as unknown as Mocked<Backend>;
 }
 

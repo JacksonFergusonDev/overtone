@@ -1040,6 +1040,16 @@ export function createMockBackend(): (
           duration_sec: 210,
           model_used: "beat_this_small",
         };
+      case "import_paths":
+        return {
+          added: 0,
+          updated: 0,
+          unchanged: 0,
+          missing: 0,
+          failed: [],
+          unavailable_roots: [],
+          elapsed_ms: 5,
+        };
       default: {
         const handler = handlers[cmd] ?? metadata.sync[cmd];
         if (!handler) fail("internal", `mock backend has no command ${cmd}`);

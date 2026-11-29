@@ -123,6 +123,31 @@ pub async fn scan_library(
     .map_err(|err| join_error(&err))?
 }
 
+/// Imports audio files and/or folders dragged from Finder into the app.
+#[tauri::command]
+pub async fn import_paths<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<ScanReport, CommandError> {
+    let path_bufs: Vec<std::path::PathBuf> =
+        paths.into_iter().map(std::path::PathBuf::from).collect();
+    for path in &path_bufs {
+        if path.is_dir() {
+            allow_asset_directory(&app, path);
+        } else if let Some(parent) = path.parent() {
+            allow_asset_directory(&app, parent);
+        }
+    }
+    let library_path = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut library = Library::open(&library_path).map_err(CoreError::from)?;
+        Ok(scan::import_paths(&mut library, &path_bufs)?)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
 /// Allows the webview to read files under `dir` through the asset protocol.
 pub fn allow_asset_directory<R: Runtime>(app: &AppHandle<R>, dir: &Path) {
     if let Err(err) = app.asset_protocol_scope().allow_directory(dir, true) {

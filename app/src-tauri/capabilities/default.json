@@ -17,6 +17,7 @@
     "allow-add-root",
     "allow-remove-root",
     "allow-scan-library",
+    "allow-import-paths",
     "allow-audit-tracks",
     "allow-cancel-audit",
     "allow-set-review",

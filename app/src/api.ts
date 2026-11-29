@@ -415,4 +415,7 @@ export const commands = {
   visualizerFrame: () => invoke<ArrayBuffer>("visualizer_frame"),
   analyzeTrackBeats: (trackId: TrackId) =>
     invoke<BeatStructure>("analyze_track_beats", { trackId }),
+  /** Imports audio files and/or folders dropped from Finder. */
+  importPaths: (paths: string[]) =>
+    invoke<ScanReport>("import_paths", { paths }),
 };

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { HotkeysProvider } from "react-hotkeys-hook";
+import { FileDropZone } from "./components/FileDropZone";
 import { Inspector } from "./components/Inspector";
 import { LibraryView } from "./components/LibraryView";
 import {
@@ -63,6 +64,7 @@ function Shell() {
       <PlayerBar />
       <StatusBar />
       <Toasts />
+      <FileDropZone />
       {modal === "palette" && <QuickTagPalette />}
       {modal === "shortcuts" && <ShortcutsOverlay />}
       <ConfirmDialog />
