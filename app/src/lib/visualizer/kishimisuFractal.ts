@@ -250,8 +250,8 @@ const KISHIMISU_FRAGMENT = /* glsl */ `
 /**
  * Multi-scene Kishimisu 2D Recursive Fractal visualizer:
  * - Crossfades between eight geometric variations on the shared bar cadence.
- * - Normalizes track loudness adaptively (AGC envelope) and maps normalized
- *   loudness directly across a curated pastel color gradient.
+ * - Maps the engine's shared normalized loudness (see `loudness.ts`) across a
+ *   curated pastel color gradient.
  */
 export function createKishimisuFractalScene(
   ctx: SceneContext,
@@ -298,11 +298,7 @@ export function createKishimisuFractalScene(
   let smoothDownbeat = 0;
   let smoothBreath = 0;
 
-  // Adaptive loudness normalizer (AGC): tracks rolling floor & peak so quiet
-  // and loud masters alike sweep smoothly across the full pastel spectrum.
-  let rawLoudSmooth = 0;
-  let loudFloor = 0.02;
-  let loudCeil = 0.28;
+  // Eases the engine's shared normalized loudness so colors glide.
   let normLoudness = 0.25;
 
   // Forward-flowing integrated phases
@@ -323,6 +319,7 @@ export function createKishimisuFractalScene(
       _intensity: number,
       frame: ParsedVisualizerFrame,
       beat: LiveBeatState,
+      ctx: SceneContext,
     ): void {
       const safeDt = Math.min(Math.max(dt, 0), 0.1);
 
@@ -337,41 +334,9 @@ export function createKishimisuFractalScene(
       smoothBeat += (beat.beatPulse - smoothBeat) * pulseAlpha;
       smoothDownbeat += (beat.downbeatPulse - smoothDownbeat) * pulseAlpha;
 
-      // Adaptive loudness normalization
-      const rawRms = frame.playing
-        ? Math.max(0, 0.5 * (frame.rmsLeft + frame.rmsRight))
-        : 0;
-      const rmsAlpha = 1 - Math.exp(-4.5 * safeDt);
-      rawLoudSmooth += (rawRms - rawLoudSmooth) * rmsAlpha;
-
-      if (frame.playing && rawLoudSmooth > 0.004) {
-        // Fast attack on louder peaks, slow 16s release so dynamic range survives
-        if (rawLoudSmooth > loudCeil) {
-          loudCeil +=
-            (rawLoudSmooth - loudCeil) * (1 - Math.exp(-3.5 * safeDt));
-        } else {
-          loudCeil +=
-            (Math.max(rawLoudSmooth, 0.12) - loudCeil) *
-            (1 - Math.exp(-0.06 * safeDt));
-        }
-        // Track quiet floor gently
-        if (rawLoudSmooth < loudFloor) {
-          loudFloor +=
-            (rawLoudSmooth - loudFloor) * (1 - Math.exp(-1.2 * safeDt));
-        } else {
-          loudFloor +=
-            (Math.min(rawLoudSmooth * 0.5, 0.08) - loudFloor) *
-            (1 - Math.exp(-0.08 * safeDt));
-        }
-      }
-
-      const span = Math.max(loudCeil - loudFloor, 0.08);
-      const targetNorm = frame.playing
-        ? Math.min(Math.max((rawLoudSmooth - loudFloor) / span, 0), 1)
-        : 0.18;
-      // Smoothly ease normalized loudness so pastel colors glide like watercolor
-      const colorAlpha = 1 - Math.exp(-2.2 * safeDt);
-      normLoudness += (targetNorm - normLoudness) * colorAlpha;
+      const targetNorm = frame.playing ? ctx.levels.loudness : 0.18;
+      // The shared level is already eased; this only softens play/pause steps.
+      normLoudness += (targetNorm - normLoudness) * (1 - Math.exp(-8 * safeDt));
 
       // Gentle bass breathing scale
       const targetBreath =

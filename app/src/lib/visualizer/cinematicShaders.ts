@@ -17,6 +17,8 @@ export const sceneLighting = /* glsl */ `
   uniform float uHighs;
   uniform float uBeat;
   uniform float uDownbeat;
+  uniform float uLoudness;
+  uniform float uBassLevel;
   uniform sampler2D uSpectrum;
   uniform vec3 uPrimary;
   uniform vec3 uSecondary;
@@ -183,9 +185,12 @@ export const tunnelFragment = /* glsl */ `
   void main() {
     vec2 p = (vUv - 0.5) * uResolution / min(uResolution.x, uResolution.y);
     float hit = uKickStrength * exp(-uKickAge * 19.0);
-    float vibration = cos(uKickAge * 61.0) * hit;
+    // Shake follows normalized bass loudness alone, so it tracks the low end
+    // of each track whatever its mastering and needs no beat analysis.
+    float shake = pow(smoothstep(0.3, 1.0, uBassLevel), 1.6);
+    float vibration = (sin(uTime * 61.0) + 0.6 * sin(uTime * 43.0 + 1.7)) * 0.625 * shake;
     p *= 1.0 - 0.024 * vibration;
-    p += vec2(sin(uKickAge * 58.0), cos(uKickAge * 64.0)) * hit * 0.004;
+    p += vec2(sin(uTime * 58.0), cos(uTime * 67.0 + 0.9)) * shake * 0.009;
     p -= vec2(sin(uTime * 0.41), cos(uTime * 0.31)) * 0.048;
 
     float radius = max(length(p), 0.001);

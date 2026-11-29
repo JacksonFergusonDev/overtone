@@ -11,6 +11,7 @@ import {
   Orbit,
   Snowflake,
   Shuffle,
+  Sparkles,
   Sunset,
   Zap,
 } from "lucide-react";
@@ -54,6 +55,7 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
   { id: "afterimage", label: "Afterimage", icon: AudioWaveform },
   { id: "synthwave", label: "Synthwave", icon: Sunset },
   { id: "pixel", label: "8-Bit", icon: Gamepad2 },
+  { id: "particles", label: "Particles", icon: Sparkles },
 ];
 
 // Hot-swap the Three.js VisualizerEngine in place during `vite` / `tauri dev`

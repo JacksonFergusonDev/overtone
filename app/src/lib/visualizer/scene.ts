@@ -1,5 +1,6 @@
 import type * as THREE from "three";
 import type { LiveBeatState, ParsedVisualizerFrame } from "./frame";
+import type { AudioLevels } from "./loudness";
 
 export interface SceneContext {
   scene: THREE.Scene;
@@ -8,6 +9,8 @@ export interface SceneContext {
   primaryColor: THREE.Color;
   secondaryColor: THREE.Color;
   accentColor: THREE.Color;
+  /** Normalized levels, updated by the engine before scenes each frame. */
+  levels: Readonly<AudioLevels>;
 }
 
 export interface VisualizerSceneModule {

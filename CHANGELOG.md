@@ -43,3 +43,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 - Added Synthwave and 8-Bit visualizers. Pulsar emits unevenly spaced waves, and Black Hole’s accretion disk speeds up and ripples with bass hits.
 - Set all scene changes to every 8 or 16 bars, or turn on Shuffle to cycle through all visualizers in a random order. Attractor adds Lorenz and Rössler looks, and Tunnel moves more gently on bass hits.
 - You can now drag audio files or folders directly from Finder onto the Overtone window to index them in place; dropping onto the **Visualizer** view starts playing the dropped track right away.
+- Added a Particles visualizer: 65,536 particles swirl through a flowing field, burst outward on bass, and warm in color as the music gets louder.
+- Synthwave drops its palm trees, and its sky now shifts from night blue through magenta to burning orange as each track gets louder. Visualizers that react to loudness adapt to each track's own level, so quiet and loud masters both use the full range.
+- Tunnel now shakes with the loudness of the bass, and Terrain starts filled to the horizon instead of building out over its first seconds. Pausing holds the terrain still.
+- Overtone opens maximized to fill your screen.

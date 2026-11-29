@@ -10,32 +10,25 @@ export const synthwaveFragment = /* glsl */ `
     return max(0.0, 1.0 - abs(chord * 2.0 - 1.0));
   }
 
-  float palm(vec2 p, float scale, float lean) {
-    p /= scale;
-    float x = p.x - lean * p.y * p.y;
-    float trunk = (1.0 - smoothstep(0.020, 0.034, abs(x)))
-      * smoothstep(-0.03, 0.015, p.y) * (1.0 - smoothstep(0.68, 0.72, p.y));
-    vec2 leaf = vec2(x, p.y - 0.69);
-    float crown = 0.0;
-    // Each branch arches out from the top and tapers to a point.
-    for (int i = 0; i < 4; ++i) {
-      float index = float(i);
-      float reach = 0.52 - index * 0.053;
-      float width = abs(leaf.x) / reach;
-      float curve = (0.17 + index * 0.34) * width - (0.75 + index * 0.19) * width * width;
-      float blade = (1.0 - smoothstep(0.019, 0.037, abs(leaf.y - curve)))
-        * (1.0 - smoothstep(0.62, 1.0, width));
-      crown = max(crown, blade);
-    }
-    return max(trunk, crown);
+  // Night blue when quiet, magenta in the middle, burning orange when loud.
+  vec3 skyGlow(float level) {
+    vec3 quiet = vec3(0.025, 0.045, 0.20);
+    vec3 middle = vec3(0.19, 0.016, 0.10);
+    vec3 loud = vec3(0.46, 0.075, 0.026);
+    return level < 0.5 ? mix(quiet, middle, smoothstep(0.0, 0.5, level))
+      : mix(middle, loud, smoothstep(0.5, 1.0, level));
+  }
+
+  vec3 skyZenith(float level) {
+    return mix(vec3(0.002, 0.006, 0.030), vec3(0.014, 0.002, 0.020), level);
   }
 
   void main() {
     vec2 p = (vUv - vec2(0.5, 0.40)) * uResolution / uResolution.y;
     float pixel = 1.0 / uResolution.y;
     float sunset = exp(-abs(p.y) * 4.4 - abs(p.x) * 1.7);
-    vec3 sky = vec3(0.005, 0.003, 0.024)
-      + sunset * vec3(0.19, 0.016, 0.10) * (0.78 + uBeat * 0.21);
+    vec3 sky = skyZenith(uLoudness)
+      + sunset * skyGlow(uLoudness) * (0.78 + uBeat * 0.21);
     sky += vec3(0.47, 0.44, 0.86) * dust(p - vec2(uTime * 0.004, 0.0), 137.0)
       * smoothstep(0.06, 0.33, p.y) * 0.17;
 
@@ -75,10 +68,6 @@ export const synthwaveFragment = /* glsl */ `
       * (0.74 + uBass * 0.5);
     light = mix(light, highway, horizonFade);
 
-    float palms = max(palm(p + vec2(0.52, 0.19), 0.36, 0.26),
-      palm(vec2(-p.x, p.y) + vec2(0.55, 0.22), 0.42, 0.18));
-    palms = max(palms, palm(p + vec2(0.34, 0.09), 0.20, 0.21) * 0.94);
-    light = mix(light, vec3(0.004, 0.002, 0.013), palms);
     gl_FragColor = vec4(film(light), 1.0);
     #include <colorspace_fragment>
   }

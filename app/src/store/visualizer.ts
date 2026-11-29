@@ -14,7 +14,8 @@ export type VisualizerScene =
   | "ink"
   | "afterimage"
   | "synthwave"
-  | "pixel";
+  | "pixel"
+  | "particles";
 
 export type VisualizerSelection = VisualizerScene | "shuffle";
 

@@ -163,7 +163,7 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] **Check files** and batch **Convert to FLAC…** in Settings show progress, Cancel stops them, and an audit can't start while they run.
 - [ ] After **Check files** on `local/music`, the Library shows a **Damaged** chip with the count `ot ls --damaged` reports, and choosing it lists the same tracks.
 - [ ] Native Rust playback plays MP3, AAC/ALAC `.m4a`, WAV, AIFF, and FLAC cleanly at exact pitch across 44.1 kHz and 48 kHz tracks with no clicks or pops on play, pause, seek, or volume change.
-- [ ] Opening the **Visualizer** view (from the sidebar or the sparkle icon in the player bar) renders all eleven visualizers smoothly at 60/120 fps on Apple Silicon, pauses GPU work when switching back to Library, and resizes cleanly at both 1280x860 and 840x560.
+- [ ] Opening the **Visualizer** view (from the sidebar or the sparkle icon in the player bar) renders all twelve visualizers smoothly at 60/120 fps on Apple Silicon, pauses GPU work when switching back to Library, and resizes cleanly at both 1280x860 and 840x560.
 - [ ] While playing a track in the **Visualizer** view, `Beat This!` downloads its ~10 MB small ONNX weights once into `~/Library/Caches/com.jacksonferguson.overtone/models/`, locks the `BAR · BEAT` counter and visual pulses to the actual kicks/downbeats by ear, and displays structural sections (intro, buildup, drop, breakdown, outro) along the clickable bottom timeline.
 - [ ] In Core, Terrain, and Tunnel, listen to a bass-heavy track and a quieter track. Check that kick drums move the core and drive forward motion in Tunnel, that Terrain records changes across the frequency range with smooth ridges and contours, and that playback pauses and seeks settle without stuck pulses or stale terrain.
 - [ ] At both window sizes, check that Attractor stays in frame through a full orbit and sends light through the particle cloud with the music. Check each of the three attractor looks and check that the scene controls leave the track title legible.
@@ -175,6 +175,11 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] In Ink and Afterimage, play a bass-heavy track and a quieter track. Check that ink curls and trails follow the waveform, that pausing lets the previous image fade, and that switching styles, seeking, or resizing clears old trails. Check that the scene buttons stay readable at both window sizes.
 - [ ] Play music in Synthwave, 8-Bit, and Black Hole. Check that the road surges with bass, pixel towers respond to individual frequency bands, and bass hits send a bright pulse through the accretion disk while the shadow stays centered. Verify the scene buttons at both window sizes.
 - [ ] Set the change interval to 8 bars, then to 16. Verify each interval in Shuffle on a track with an analyzed grid, including after a seek and after pausing near a phrase boundary. No visualizer repeats before the shuffle bag has been exhausted.
+- [ ] Play a quiet master and a loud master in Synthwave. Check that the sky moves between night blue (quiet passages), magenta, and orange (loudest passages) on both tracks, glides without flicker, and that no palm trees remain. In Fractal, check that Kishimisu's pastel colors still sweep with loudness.
+- [ ] Play a bass-heavy track and a track with little bass in Tunnel. Check that the shake follows the bass by ear, stays calm on the light track and between kicks, and stops when paused.
+- [ ] Open Particles while playing. Check that the cloud opens already in motion, bursts on kicks and returns without leaving the frame, and runs smoothly at both window sizes.
+- [ ] Start a track in Terrain, and seek within it. Check that the landscape reaches the horizon within a fraction of a second each time, and that pausing holds it still.
+- [ ] Launch the app. Check that the window opens maximized to fill the screen.
 
 ## Traktor collection sync
 
