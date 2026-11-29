@@ -54,13 +54,7 @@ export const inkFragment = /* glsl */ `
     return (vec2(hash(vec2(slot, 3.1)), hash(vec2(7.7, slot))) - 0.5) * extent * 0.7;
   }
 
-  void main() {
-    vec2 extent = screenScale();
-    vec2 p = (vUv - 0.5) * extent;
-    float t = uTime;
-    float drive = 0.7 + uLoudness * 1.1;
-    float kick = pow(smoothstep(0.3, 1.0, uBassLevel), 1.6);
-
+  vec2 flowAt(vec2 p, vec2 extent, float t, float drive) {
     // Four large eddies roam the whole frame, so ink reaches every corner.
     vec2 flow = vec2(0.0);
     for (int i = 0; i < 4; ++i) {
@@ -74,17 +68,13 @@ export const inkFragment = /* glsl */ `
     flow += vec2(sin(q.y * 1.3 + t * 0.9), cos(q.x * 1.1 - t * 0.7)) * 0.16 * drive;
     q = p * 17.0;
     flow += vec2(sin(q.y - t * 1.7), cos(q.x + t * 1.3)) * (0.035 + uHighs * 0.09);
-    // Each kick blasts the ink outward from its landing spot.
-    vec2 fromBurst = p - burstCenter(extent);
-    float burstDistance = length(fromBurst) + 0.001;
-    flow += fromBurst / burstDistance * kick * 1.5 * exp(-burstDistance * 3.0);
+    // Marbling combs the ink sideways into long parallel veins.
+    flow.x += sin(p.y * 9.0 + t * 0.35) * 0.32 * drive * uVariants.y;
+    return flow;
+  }
 
-    vec2 origin = p - flow * uDelta;
-    vec3 ink = previousLight(origin) * exp(-uDelta * mix(1.2, 0.34, uRunning));
-
-    // Six emitters spread across the frame, each painting one part of the spectrum.
-    float punch = 1.0 + uFlux * 1.2 + uBeat * 0.5;
-    float shift = uLoudness * 0.35 + t * 0.015;
+  // Six emitters spread across the frame, each painting one part of the spectrum.
+  vec4 pigmentAt(vec2 p, vec2 extent, float t, float punch, float shift) {
     vec3 paint = vec3(0.0);
     float amount = 0.0;
     for (int i = 0; i < 6; ++i) {
@@ -95,12 +85,49 @@ export const inkFragment = /* glsl */ `
         cos(t * (0.21 + k * 0.027) + k * 1.3) * 0.40);
       float drop = plume(p, source, t * 0.4 + k, 0.05 + energy * 0.12)
         * energy * 10.0 * punch;
-      paint += pigmentHue(band * 0.62 + shift) * drop;
+      vec3 hue = pigmentHue(band * 0.62 + shift);
+      // Marbling: paper whites and greys with one accent band.
+      vec3 marble = k == 2.0 ? mix(uPrimary, uAccent, 0.5) * 1.2 : vec3(0.55 + 0.4 * fract(k * 0.37));
+      paint += mix(hue, marble, uVariants.y) * drop;
       amount += drop;
     }
+    return vec4(paint, amount);
+  }
+
+  void main() {
+    vec2 extent = screenScale();
+    vec2 p = (vUv - 0.5) * extent;
+    float t = uTime;
+    float drive = 0.7 + uLoudness * 1.1;
+    float kick = pow(smoothstep(0.3, 1.0, uBassLevel), 1.6);
+    // Kaleidoscope: everything is mirrored into four quadrants.
+    vec2 mirrored = abs(p);
+    vec2 flip = sign(p + 0.00001);
+
+    vec2 flow = flowAt(p, extent, t, drive) * (1.0 - uVariants.z);
+    if (uVariants.z > 0.0) {
+      flow += flowAt(mirrored, extent, t, drive) * flip * uVariants.z;
+    }
+    // Each kick blasts the ink outward from its landing spot (the center, mirrored).
+    vec2 burst = mix(burstCenter(extent), vec2(0.0), uVariants.z);
+    vec2 fromBurst = p - burst;
+    float burstDistance = length(fromBurst) + 0.001;
+    flow += fromBurst / burstDistance * kick * 1.5 * exp(-burstDistance * 3.0);
+
+    vec2 origin = p - flow * uDelta;
+    vec3 ink = previousLight(origin) * exp(-uDelta * mix(1.2, 0.34, uRunning));
+
+    float punch = 1.0 + uFlux * 1.2 + uBeat * 0.5;
+    float shift = uLoudness * 0.35 + t * 0.015;
+    vec4 pigment = pigmentAt(p, extent, t, punch, shift) * (1.0 - uVariants.z);
+    if (uVariants.z > 0.0) {
+      pigment += pigmentAt(mirrored, extent, t, punch, shift) * uVariants.z;
+    }
+    vec3 paint = pigment.rgb;
+    float amount = pigment.a;
     // A ring of fresh pigment rides out from each kick.
     float ring = exp(-abs(burstDistance - 0.03 - (1.0 - kick) * 0.12) * 70.0) * kick * 7.0;
-    paint += pigmentHue(shift + 0.5) * ring;
+    paint += mix(pigmentHue(shift + 0.5), vec3(0.9), uVariants.y) * ring;
     amount += ring;
 
     // New ink replaces what is beneath it, so colors stay saturated.
@@ -125,11 +152,26 @@ export const afterimageFragment = /* glsl */ `
     return edge * (stroke * 0.88 + exp(-d * 140.0) * 0.34);
   }
 
+  // The waveform wrapped around a circle, folded so the ring closes cleanly.
+  float ringTrace(vec2 p, float radius) {
+    float r = length(p);
+    float x = abs(atan(p.y, p.x + 0.00001)) / (0.5 * TAU);
+    float wave = texture2D(uWaveform, vec2(x * 0.72 + 0.14, 0.5)).r * 2.0 - 1.0;
+    float distanceToTrace = r - radius - wave * (0.06 + uBass * 0.05);
+    float d = abs(distanceToTrace);
+    float aa = max(0.92 / uResolution.y, min(fwidth(distanceToTrace) * 0.55, 0.016));
+    float stroke = 1.0 - smoothstep(0.0007, 0.0007 + aa * 1.9, d);
+    return stroke * 0.88 + exp(-d * 140.0) * 0.34;
+  }
+
   void main() {
     vec2 p = (vUv - 0.5) * screenScale();
     float t = uTime;
-    float yaw = (0.28 + 0.21 * sin(t * 0.51)) * uDelta;
-    vec2 source = rotate(p, yaw) * exp(-uDelta * (0.39 + uBass * 0.24));
+    // Looks: x twin scope drifting outward, y ring scope, z star falling inward.
+    float yaw = (0.28 + 0.21 * sin(t * 0.51)) * uDelta * (1.0 - uVariants.y * 0.7);
+    float zoom = (0.39 + uBass * 0.24) * (uVariants.x + uVariants.y * 1.4)
+      - (0.55 + uBass * 0.3) * uVariants.z;
+    vec2 source = rotate(p, yaw) * exp(-uDelta * zoom);
     source.x += uDelta * 0.018 * sin(source.y * 16.0 + t * 0.83);
     vec3 past = previousLight(source) * exp(-uDelta * 2.8);
     past = mix(past, past.zxy, uDelta * 0.46);
@@ -138,8 +180,24 @@ export const afterimageFragment = /* glsl */ `
     float separation = 0.034 + uBeat * 0.022;
     vec3 mint = vec3(0.075, 0.95, 0.68);
     vec3 amber = vec3(1.0, 0.28, 0.13);
-    vec3 emit = mint * trace(scope, separation, 1.0)
-      + amber * trace(scope, -separation, -1.0) * 0.88;
+    vec3 emit = vec3(0.0);
+    if (uVariants.x > 0.0) {
+      emit += uVariants.x * (mint * trace(scope, separation, 1.0)
+        + amber * trace(scope, -separation, -1.0) * 0.88);
+    }
+    if (uVariants.y > 0.0) {
+      emit += uVariants.y * (vec3(0.35, 0.55, 1.0) * ringTrace(p, 0.16 + uBeat * 0.02)
+        + vec3(1.0, 0.35, 0.65) * ringTrace(rotate(p, 1.57), 0.26) * 0.7);
+    }
+    if (uVariants.z > 0.0) {
+      vec3 star = vec3(0.0);
+      for (int arm = 0; arm < 3; ++arm) {
+        vec2 q = rotate(p, float(arm) * TAU / 3.0 + t * 0.12);
+        star += mix(vec3(1.0, 0.75, 0.2), vec3(0.3, 1.0, 0.85), float(arm) * 0.5)
+          * trace(q * 1.4, 0.0, 1.0);
+      }
+      emit += uVariants.z * star * 0.8;
+    }
     float power = min(1.0, uRunning * (0.23 + uFlux * 0.38 + uBass * 0.48));
     // Composite by maximum to keep a centered waveform sharp at any refresh rate.
     gl_FragColor = storeLight(max(past, emit * power));

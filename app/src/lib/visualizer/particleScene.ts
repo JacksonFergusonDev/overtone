@@ -15,6 +15,7 @@ const simulationCommon = /* glsl */ `
   uniform float uBassLevel;
   uniform float uMids;
   uniform float uHighs;
+  uniform vec3 uVariants;
 
   float hash(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -68,14 +69,28 @@ const velocityShader = /* glsl */ `
     vec3 p = position.xyz;
     float r = max(length(p), 0.001);
     vec3 outward = p / r;
+    // Looks pull the cloud onto a sphere shell, a torus, or a flat galaxy disk.
+    float shell = shellRadius();
+    vec3 ring = normalize(vec3(p.x, 0.0, p.z) + vec3(0.0001, 0.0, 0.0)) * shell;
+    vec3 aroundRing = p - ring;
+    vec3 torus = ring + normalize(aroundRing + vec3(0.0, 0.0001, 0.0)) * (0.7 + uLoudness * 0.3);
+    float diskRadius = length(p.xz);
+    vec3 disk = vec3(p.x, 0.0, p.z) * min(1.0, shell * 1.4 / max(diskRadius, 0.001));
+    vec3 target = outward * shell * uVariants.x + torus * uVariants.y + disk * uVariants.z;
     // Subtracting the field at the center (a constant, so still divergence
     // free) stops the whole cloud drifting off screen.
     float t = uTime * 1.6;
     vec3 force = (flow(p, t) - flow(vec3(0.0), t)) * (0.9 + uMids * 1.3 + uLoudness * 0.8);
-    float stray = r - shellRadius();
-    // Soft inside the shell, stiffening outside it so bursts always return.
-    force -= outward * stray * (0.9 + 1.2 * max(stray, 0.0));
-    force += cross(vec3(0.0, 1.0, 0.0), p) * (0.10 + uLoudness * 0.22);
+    vec3 toTarget = target - p;
+    float stray = length(toTarget);
+    // Soft near the shape, stiffening farther out so bursts always return.
+    // Torus and disk need a firmer pull, and calmer flow, to keep their shape.
+    float shaped = uVariants.y + uVariants.z;
+    force *= 1.0 - 0.55 * shaped;
+    force += toTarget * (0.9 + 1.2 * stray) * (1.0 + 2.0 * shaped);
+    // The galaxy disk spins faster near its core.
+    float swirl = (0.10 + uLoudness * 0.22) * (1.0 + uVariants.z * 2.5 / (1.0 + diskRadius * 0.5));
+    force += cross(vec3(0.0, 1.0, 0.0), p) * swirl;
     float kick = pow(smoothstep(0.35, 1.0, uBassLevel), 2.0);
     force += outward * kick * (2.5 + 2.5 * hash(uv * 7.9));
     velocity += force * uDelta;
@@ -195,6 +210,7 @@ export function createParticleScene(
     uBassLevel: { value: 0 },
     uMids: { value: 0 },
     uHighs: { value: 0 },
+    uVariants: { value: ctx.variants },
   };
   // Both passes share the same uniform objects, so one write updates both.
   Object.assign(positions.material.uniforms, simulation);

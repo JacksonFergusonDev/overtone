@@ -11,6 +11,8 @@ export interface SceneContext {
   accentColor: THREE.Color;
   /** Normalized levels, updated by the engine before scenes each frame. */
   levels: Readonly<AudioLevels>;
+  /** Crossfade weights of the active scene's three looks. */
+  variants: THREE.Vector3;
 }
 
 export interface VisualizerSceneModule {

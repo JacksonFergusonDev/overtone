@@ -170,6 +170,7 @@ export class VisualizerEngine {
     secondaryColor: this.secondaryColor,
     accentColor: this.accentColor,
     levels: this.levels,
+    variants: this.uniforms.uVariants.value,
   };
 
   private readonly fractal = createKishimisuFractalScene(this.sceneCtx);
@@ -202,6 +203,13 @@ export class VisualizerEngine {
     blackHole: new SceneVariations(),
     attractor: new SceneVariations(),
     fractal: new SceneVariations(KISHIMISU_LOOKS),
+    ink: new SceneVariations(),
+    afterimage: new SceneVariations(),
+    synthwave: new SceneVariations(),
+    pixel: new SceneVariations(),
+    particles: new SceneVariations(),
+    lattice: new SceneVariations(),
+    mosaic: new SceneVariations(),
   };
   private readonly tunnelImpact = new BassImpact();
   private readonly diskImpact = new BassImpact();

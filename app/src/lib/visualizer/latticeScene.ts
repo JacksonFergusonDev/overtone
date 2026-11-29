@@ -15,6 +15,8 @@ const vertex = /* glsl */ `
   uniform float uShockStrength;
   uniform float uMaxRadius;
   uniform float uTime;
+  uniform vec3 uVariants;
+  uniform float uBass;
   varying vec3 vLocal;
   varying float vEnergy;
   varying float vShell;
@@ -30,6 +32,14 @@ const vertex = /* glsl */ `
     float drift = 0.04 * sin(uTime * 1.3 + dot(cell, vec3(0.7, 1.3, 0.9)));
     vEnergy = band + shock;
     float size = 0.1 + pow(band, 1.4) * 0.75 + shock * 0.5 + drift;
+    // Shell look: only a hollow sphere that breathes with the loudness remains.
+    float shellRadius = uMaxRadius * (0.42 + uBass * 0.12);
+    float onShell = exp(-pow((distanceFromCore - shellRadius) * 0.9, 2.0));
+    size *= mix(1.0, onShell * 1.5, uVariants.y);
+    // Wave look: only the cubes near a rippling sheet remain, and bass lifts it.
+    float sheet = sin(length(cell.xz) * 0.55 - uTime * 1.6) * (1.5 + uBass * 3.0);
+    float onSheet = exp(-pow(cell.y - sheet, 2.0) * 0.7);
+    size *= mix(1.0, onSheet * 1.4, uVariants.z);
     vLocal = position;
     vec4 view = modelViewMatrix * vec4(cell + position * size, 1.0);
     vDepth = -view.z;
@@ -73,6 +83,8 @@ export function createLatticeScene(ctx: SceneContext): VisualizerSceneModule {
     uMaxRadius: { value: MAX_RADIUS },
     uTime: { value: 0 },
     uLoudness: { value: 0 },
+    uVariants: { value: ctx.variants },
+    uBass: { value: 0 },
     uPrimary: { value: ctx.primaryColor },
     uSecondary: { value: ctx.secondaryColor },
     uAccent: { value: ctx.accentColor },
@@ -138,6 +150,12 @@ export function createLatticeScene(ctx: SceneContext): VisualizerSceneModule {
       uniforms.uShockStrength.value *= Math.exp(-dt * 2.2);
       uniforms.uTime.value = elapsed;
       uniforms.uLoudness.value = ctx.levels.loudness;
+      uniforms.uBass.value = THREE.MathUtils.damp(
+        uniforms.uBass.value,
+        frame.playing ? ctx.levels.bass : 0,
+        6,
+        dt,
+      );
 
       group.rotation.y += dt * (0.05 + ctx.levels.loudness * 0.06);
       // Start off-axis so the grid reads as depth rather than a flat square.

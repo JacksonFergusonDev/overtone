@@ -185,6 +185,7 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] In Pulsar, play a track with quiet and loud sections. Check that rings bunch up in loud passages and spread out in quiet ones.
 - [ ] Play an audited track and an unaudited track in Synthwave from the start. Check that the audited one shows quiet intros as blue and drops as orange from its first seconds, while the unaudited one settles within about three seconds. Check that a bass-heavy and a treble-heavy passage at similar perceived loudness give similar sky colors.
 - [ ] In Ink, check that pigment reaches every edge of the window, each kick throws a visible burst, and the scene settles calmly when paused.
+- [ ] In Synthwave, 8-Bit, Ink, Afterimage, Particles, Lattice, and Mosaic, wait through three bar intervals on a track with an analyzed grid. Check that each moves through its three looks with a smooth crossfade and no flash or jump, and that Mosaic stays calm on a bass-heavy track.
 - [ ] Open the Visualizer once, then switch to each visualizer for the first time. Check that none stalls on its first frame. Go back to Library, play a new track for a few seconds, then return and check that BPM and the bar counter appear right away.
 
 ## Traktor collection sync

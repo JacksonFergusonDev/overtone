@@ -52,4 +52,6 @@ What changed in each release of Overtone, for people using it. Add entries under
 - Pulsar packs its rings closer together as the music gets louder and spreads them out in quiet passages.
 - Visualizers now react to loudness the way you hear it, using the EBU R128 momentary loudness measured as the track plays. Tracks you have audited start in their own loudness range right away instead of taking a few seconds to settle.
 - Ink fills the whole screen with six spectrum-driven colors and bursts of pigment on every kick.
+- Every visualizer now cycles through three looks on the bar interval. Synthwave adds a moonlit night drive and a teal canyon, 8-Bit a desert at dusk and a moonlit sea, Ink black-and-white marbling and a mirrored kaleidoscope, Afterimage a ring scope and a three-armed star, Particles a torus and a spinning galaxy disk, Lattice a breathing hollow shell and a rippling wave, and Mosaic a honeycomb and a rose window.
+- Mosaic is calmer: panes glow gently with their bands and no longer flash or pump on kicks.
 - Visualizers switch faster the first time you open each one, and beat analysis runs for each new track once you've opened the Visualizer, so the beat grid is usually ready when you return to it.
