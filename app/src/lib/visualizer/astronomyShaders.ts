@@ -43,10 +43,17 @@ export const blackHoleFragment = /* glsl */ `
     float grain = cloudNoise(flow * (r * 2.24) + vec2(r * 1.3, 11.0));
     float filaments = sin(r * 5.5 + shear * 5.0 + sin(3.0 * phase - r * 0.72));
     float detail = 0.39 + shear * 0.45 + grain * 0.17 + filaments * 0.10;
+    // Look 3 winds the gas into two trailing spiral arms.
+    float arms = 0.5 + 0.5 * cos(2.0 * phase + log(r) * 7.0);
+    detail *= mix(1.0, 0.28 + 1.35 * pow(arms, 2.2), uVariants.z);
     float band = spectrum(clamp((r - 6.0) / 18.0, 0.0, 1.0));
-    vec3 ember = vec3(0.73, 0.052, 0.014);
-    vec3 gold = vec3(1.0, 0.39, 0.083);
-    vec3 hot = vec3(1.0, 0.87, 0.58);
+    // Looks: amber accretion disk, blue-white quasar, violet spiral.
+    vec3 ember = vec3(0.73, 0.052, 0.014) * uVariants.x
+      + vec3(0.06, 0.16, 0.78) * uVariants.y + vec3(0.42, 0.03, 0.46) * uVariants.z;
+    vec3 gold = vec3(1.0, 0.39, 0.083) * uVariants.x
+      + vec3(0.30, 0.62, 1.0) * uVariants.y + vec3(0.95, 0.22, 0.62) * uVariants.z;
+    vec3 hot = vec3(1.0, 0.87, 0.58) * uVariants.x
+      + vec3(0.86, 0.95, 1.0) * uVariants.y + vec3(0.62, 0.95, 1.0) * uVariants.z;
     vec3 hue = mix(ember, gold, smoothstep(0.07, 0.48, heatShift));
     hue = mix(hue, hot, smoothstep(0.31, 0.69, heatShift));
     hue = mix(hue, vec3(1.0, 0.93, 0.65), clamp(shock * 0.78, 0.0, 1.0));
@@ -56,7 +63,9 @@ export const blackHoleFragment = /* glsl */ `
 
   vec4 traceDisk(vec2 radial, float b) {
     // The orbit plane contains the line of sight and the pixel's impact vector.
-    float tilt = 0.25 + sin(uTime * 0.31) * (0.055 + uBass * 0.075) + uBeat * 0.052;
+    // Each look views the disk from its own angle; crossfades swing the camera.
+    float tilt = dot(vec3(0.25, 0.085, 0.92), uVariants)
+      + sin(uTime * 0.31) * (0.055 + uBass * 0.075) + uBeat * 0.052;
     float crossing = atan(-sin(tilt), cos(tilt) * radial.y);
     if (crossing < 0.0) crossing += 0.5 * TAU;
 
@@ -107,8 +116,20 @@ export const blackHoleFragment = /* glsl */ `
     if (b > 0.35 && b < 28.0) disk = traceDisk(diskPlane / radius, b);
 
     float halo = exp(-length(diskPlane * vec2(1.0, 3.0)) * 7.5);
-    vec3 scatteredLight = vec3(0.26, 0.056, 0.017) * halo * (0.055 + uBass * 0.045);
+    vec3 haloTint = vec3(0.26, 0.056, 0.017) * uVariants.x
+      + vec3(0.05, 0.12, 0.34) * uVariants.y + vec3(0.22, 0.04, 0.26) * uVariants.z;
+    vec3 scatteredLight = haloTint * halo * (0.055 + uBass * 0.045);
     vec3 light = disk.rgb + (starfield(p) + scatteredLight) * disk.a * shadow;
+    if (uVariants.y > 0.0) {
+      // Quasar look: twin polar jets, knotted and pushed outward by the bass.
+      float along = abs(diskPlane.y);
+      float spread = 0.006 + along * 0.075;
+      float beam = exp(-abs(diskPlane.x) / spread) * smoothstep(0.1, 0.16, along)
+        * exp(-along * (1.7 - uBassLevel * 0.7));
+      float knots = 0.55 + 0.45 * sin(along * 46.0 - uTime * 7.0 - uBassLevel * 3.0);
+      light += vec3(0.40, 0.62, 1.0) * beam * knots * uVariants.y
+        * (0.35 + uBassLevel * 0.9 + uBeat * 0.3) * shadow;
+    }
     gl_FragColor = vec4(film(light), 1.0);
     #include <colorspace_fragment>
   }

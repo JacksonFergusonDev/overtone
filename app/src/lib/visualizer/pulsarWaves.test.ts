@@ -53,4 +53,18 @@ describe("pulsar wave history", () => {
     expect(history.radii[1]).toBe(10);
     expect(history.bytes[PULSAR_WAVE_WIDTH]).toBe(0);
   });
+
+  it("packs rings closer when loud and spreads them when quiet", () => {
+    const meanGap = (loudness: number) => {
+      const history = new PulsarWaves();
+      const frame = createEmptyFrame();
+      for (let i = 0; i < 120; i += 1) history.update(1 / 60, frame, loudness);
+      return (history.radii[8] - history.radii[0]) / 8;
+    };
+    const quiet = meanGap(0);
+    const middle = meanGap(0.5);
+    const loud = meanGap(1);
+    expect(quiet / middle).toBeCloseTo(2, 0);
+    expect(middle / loud).toBeCloseTo(2, 0);
+  });
 });

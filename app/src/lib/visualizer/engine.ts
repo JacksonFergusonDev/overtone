@@ -16,6 +16,7 @@ import {
 } from "./cinematicShaders";
 import { FeedbackScene } from "./feedbackScene";
 import { AudioLevelTracker } from "./loudness";
+import { createLatticeScene } from "./latticeScene";
 import { createParticleScene } from "./particleScene";
 import {
   createKishimisuFractalScene,
@@ -32,7 +33,11 @@ import {
   PULSAR_WAVE_WIDTH,
   PulsarWaves,
 } from "./pulsarWaves";
-import { pixelFragment, synthwaveFragment } from "./retroShaders";
+import {
+  mosaicFragment,
+  pixelFragment,
+  synthwaveFragment,
+} from "./retroShaders";
 import type { SceneContext } from "./scene";
 import {
   BarCadence,
@@ -171,6 +176,7 @@ export class VisualizerEngine {
   private readonly attractor = createAttractorScene(this.sceneCtx);
   private readonly terrain = new THREE.Group();
   private readonly particles: ReturnType<typeof createParticleScene>;
+  private readonly lattice = createLatticeScene(this.sceneCtx);
   private readonly scenes: Record<VisualizerScene, THREE.Object3D> = {
     nebula: screen(coreFragment, this.uniforms),
     terrain: this.terrain,
@@ -184,6 +190,8 @@ export class VisualizerEngine {
     synthwave: screen(synthwaveFragment, this.uniforms),
     pixel: screen(pixelFragment, this.uniforms),
     particles: new THREE.Group(),
+    lattice: this.lattice.group,
+    mosaic: screen(mosaicFragment, this.uniforms),
   };
 
   private readonly variations = {
@@ -191,6 +199,7 @@ export class VisualizerEngine {
     terrain: new SceneVariations(),
     tunnel: new SceneVariations(),
     pulsar: new SceneVariations(),
+    blackHole: new SceneVariations(),
     attractor: new SceneVariations(),
     fractal: new SceneVariations(KISHIMISU_LOOKS),
   };
@@ -250,6 +259,21 @@ export class VisualizerEngine {
     this.scene.add(...Object.values(this.scenes));
     this.showScene("nebula");
     this.resize(Math.max(1, width), Math.max(1, height));
+    this.precompile();
+  }
+
+  /**
+   * Compile every scene's shaders when the engine starts, rather than on each
+   * scene's first frame. With KHR_parallel_shader_compile (WebKit has it on
+   * Apple Silicon) the driver compiles them in the background, so switching
+   * to a scene for the first time no longer stalls for its shader build.
+   */
+  private precompile(): void {
+    // `compile` walks hidden objects too, so all scenes are covered.
+    this.renderer.compileAsync(this.scene, this.camera).catch(() => {
+      // Scenes still compile lazily on first render if this fails.
+    });
+    this.feedback.precompile(this.camera);
   }
 
   setScene(selection: VisualizerSelection): void {
@@ -439,13 +463,23 @@ export class VisualizerEngine {
           dt * (frame.playing ? 3.4 + uniforms.uBass.value * 2.4 : 0.65);
         break;
       case "pulsar":
-        if (this.pulsarWaves.update(dt, frame)) {
+        if (this.pulsarWaves.update(dt, frame, this.levels.loudness)) {
           this.pulsarTexture.needsUpdate = true;
         }
         this.pulsarUniforms.uWaveHead.value = this.pulsarWaves.head;
         break;
       case "fractal":
         this.fractal.update(
+          dt,
+          this.elapsed,
+          this.intensity,
+          frame,
+          beat,
+          this.sceneCtx,
+        );
+        break;
+      case "lattice":
+        this.lattice.update(
           dt,
           this.elapsed,
           this.intensity,
@@ -542,6 +576,7 @@ export class VisualizerEngine {
     this.feedback.dispose();
     this.attractor.dispose();
     this.particles.dispose();
+    this.lattice.dispose();
     this.particles.group.removeFromParent();
     this.fractal.group.removeFromParent();
     this.attractor.group.removeFromParent();

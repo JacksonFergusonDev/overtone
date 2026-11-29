@@ -47,3 +47,8 @@ What changed in each release of Overtone, for people using it. Add entries under
 - Synthwave drops its palm trees, and its sky now shifts from night blue through magenta to burning orange as each track gets louder. Visualizers that react to loudness adapt to each track's own level, so quiet and loud masters both use the full range.
 - Tunnel now shakes with the loudness of the bass, and Terrain starts filled to the horizon instead of building out over its first seconds. Pausing holds the terrain still.
 - Overtone opens maximized to fill your screen.
+- Added two visualizers. Lattice flies around a 3D field of glowing cubes, with bass at the core, treble at the edges, and shockwaves rippling out on kicks. Mosaic is a shifting stained-glass window whose panes each light up with one part of the spectrum and flash on kicks.
+- Black Hole now cycles through three looks on the bar interval: the amber accretion disk, a near edge-on blue quasar with jets that pulse with the bass, and a face-on violet spiral.
+- Pulsar packs its rings closer together as the music gets louder and spreads them out in quiet passages.
+- Ink fills the whole screen with six spectrum-driven colors and bursts of pigment on every kick.
+- Visualizers switch faster the first time you open each one, and beat analysis runs for each new track once you've opened the Visualizer, so the beat grid is usually ready when you return to it.

@@ -131,3 +131,69 @@ export const pixelFragment = /* glsl */ `
     #include <colorspace_fragment>
   }
 `;
+
+export const mosaicFragment = /* glsl */ `
+  ${sceneLighting}
+  varying vec2 vUv;
+
+  vec2 hash2(vec2 p) {
+    return vec2(hash(p), hash(p + vec2(19.19, 7.31)));
+  }
+
+  vec3 glassHue(float x) {
+    vec3 hue = 0.5 + 0.5 * cos(TAU * (x + vec3(0.0, 0.33, 0.67)));
+    return hue * hue;
+  }
+
+  void main() {
+    vec2 p = (vUv - 0.5) * uResolution / uResolution.y;
+    p = rotate(p, uTime * 0.025);
+    // The panes swell on bass, like glass flexing in its frame.
+    float scale = 6.5 - uBassLevel * 0.6;
+    vec2 g = p * scale;
+    vec2 base = floor(g);
+    vec2 local = fract(g);
+    float nearest = 8.0;
+    float second = 8.0;
+    vec2 cell = vec2(0.0);
+    vec2 toCenter = vec2(0.0);
+    for (int y = -1; y <= 1; ++y) {
+      for (int x = -1; x <= 1; ++x) {
+        vec2 offset = vec2(float(x), float(y));
+        vec2 seed = hash2(base + offset);
+        vec2 point = offset + 0.5 + 0.38 * sin(uTime * (0.25 + seed * 0.35) + TAU * seed);
+        vec2 d = point - local;
+        float distanceToPoint = dot(d, d);
+        if (distanceToPoint < nearest) {
+          second = nearest;
+          nearest = distanceToPoint;
+          cell = base + offset;
+          toCenter = d;
+        } else if (distanceToPoint < second) {
+          second = distanceToPoint;
+        }
+      }
+    }
+    float border = sqrt(second) - sqrt(nearest);
+    float id = hash(cell);
+    // Each pane is lit by one band; the scatter keeps neighbors on different bands.
+    float band = fract(id * 7.13);
+    float signal = spectrum(0.04 + band * 0.84);
+    vec3 hue = glassHue(band * 0.55 + uLoudness * 0.4 + uTime * 0.012);
+    float lit = 0.06 + pow(signal, 1.3) * 1.5;
+    // Kicks flash a random handful of panes.
+    float flash = step(id, uBassLevel * uBassLevel * 0.45) * uBassLevel;
+    float shade = 0.65 + 0.35 * (1.0 - length(toCenter));
+    vec3 light = hue * (lit + flash * 0.7) * shade;
+    // A radial wave of light washes across the window with the music's loudness.
+    float ripple = 0.5 + 0.5 * sin(length(p) * 9.0 - uTime * 2.2);
+    light *= 0.75 + 0.5 * ripple * uLoudness;
+    float aa = fwidth(border) * 1.5;
+    float lead = 1.0 - smoothstep(0.035, 0.035 + aa, border);
+    vec3 leadGlow = mix(uPrimary, uAccent, uBeat) * exp(-border * 30.0) * (0.03 + uBassLevel * 0.2);
+    light = mix(light, vec3(0.006, 0.005, 0.01) + leadGlow, lead);
+    float vignette = exp(-dot(p, p) * 0.55);
+    gl_FragColor = vec4(film(light * vignette), 1.0);
+    #include <colorspace_fragment>
+  }
+`;

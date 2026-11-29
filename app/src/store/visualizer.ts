@@ -15,7 +15,9 @@ export type VisualizerScene =
   | "afterimage"
   | "synthwave"
   | "pixel"
-  | "particles";
+  | "particles"
+  | "lattice"
+  | "mosaic";
 
 export type VisualizerSelection = VisualizerScene | "shuffle";
 

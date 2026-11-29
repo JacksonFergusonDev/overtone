@@ -1,11 +1,13 @@
 import {
   Activity,
   AudioWaveform,
+  Boxes,
   Disc3,
   Droplets,
   Eclipse,
   Infinity as InfinityIcon,
   Gamepad2,
+  LayoutGrid,
   Loader2,
   Mountain,
   Orbit,
@@ -56,6 +58,8 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
   { id: "synthwave", label: "Synthwave", icon: Sunset },
   { id: "pixel", label: "8-Bit", icon: Gamepad2 },
   { id: "particles", label: "Particles", icon: Sparkles },
+  { id: "lattice", label: "Lattice", icon: Boxes },
+  { id: "mosaic", label: "Mosaic", icon: LayoutGrid },
 ];
 
 // Hot-swap the Three.js VisualizerEngine in place during `vite` / `tauri dev`
@@ -109,6 +113,9 @@ export function VisualizerView() {
   const playheadRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [engineRevision, setEngineRevision] = useState(0);
+  // Keep the last frame across visits so reopening the view starts from the
+  // live audio state rather than one silent frame.
+  const [frame] = useState(createEmptyFrame);
 
   useEffect(() => {
     const bump = () => setEngineRevision((r) => r + 1);
@@ -118,12 +125,14 @@ export function VisualizerView() {
     };
   }, []);
 
-  // Trigger Beat This! + structural analysis when a track is loaded in the visualizer.
+  // Run Beat This! + structural analysis for each track that loads once the
+  // Visualizer has been opened (this view stays mounted after its first
+  // visit), so the grid is usually ready before you switch back to it.
   useEffect(() => {
-    if (active && currentId !== null) {
+    if (currentId !== null) {
       void ensureBeatStructure(currentId);
     }
-  }, [active, currentId]);
+  }, [currentId]);
 
   // Initialize Three.js WebGL2 engine (and rebuild seamlessly on Vite HMR).
   useEffect(() => {
@@ -181,7 +190,6 @@ export function VisualizerView() {
   useEffect(() => {
     if (!active) return;
 
-    const frame = createEmptyFrame();
     let rafId = 0;
     let inFlight = false;
     let lastMs = performance.now();
@@ -273,7 +281,7 @@ export function VisualizerView() {
       cancelled = true;
       cancelAnimationFrame(rafId);
     };
-  }, [active]);
+  }, [active, frame]);
 
   const totalDuration =
     structure?.duration_sec ||

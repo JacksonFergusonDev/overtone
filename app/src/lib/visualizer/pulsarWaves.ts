@@ -31,8 +31,12 @@ export class PulsarWaves {
     this.lastPosition = null;
   }
 
-  /** Returns true when there is new history to upload. */
-  update(dt: number, frame: ParsedVisualizerFrame): boolean {
+  /**
+   * Returns true when there is new history to upload. `loudness` is the
+   * normalized level in 0..1: loud passages pack rings at half the spacing of
+   * a mid-level passage, and quiet ones spread them to double.
+   */
+  update(dt: number, frame: ParsedVisualizerFrame, loudness = 0.5): boolean {
     if (
       this.lastPosition !== null &&
       (frame.position < this.lastPosition ||
@@ -47,7 +51,8 @@ export class PulsarWaves {
     while (this.time >= this.nextEmission) {
       this.head = (this.head + 1) % PULSAR_WAVE_ROWS;
       this.emissionTimes[this.head] = this.nextEmission;
-      this.nextEmission += GAPS[this.gapIndex] * (1 - onset * 0.2);
+      const spacing = 2 ** (1 - 2 * Math.min(1, Math.max(0, loudness)));
+      this.nextEmission += GAPS[this.gapIndex] * spacing * (1 - onset * 0.2);
       this.gapIndex = (this.gapIndex + 1) % GAPS.length;
       const start = this.head * PULSAR_WAVE_WIDTH;
       const rms = (frame.rmsLeft + frame.rmsRight) * 0.5;

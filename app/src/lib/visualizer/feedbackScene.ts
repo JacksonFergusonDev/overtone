@@ -87,6 +87,17 @@ export class FeedbackScene {
     this.mesh.frustumCulled = false;
   }
 
+  /** Start compiling both simulation passes and the display shader. */
+  precompile(camera: THREE.Camera): void {
+    const active = this.pass.material;
+    for (const material of Object.values(this.materials)) {
+      this.pass.material = material;
+      this.renderer.compile(this.simulation, this.camera);
+    }
+    this.pass.material = active;
+    this.renderer.compile(this.mesh, camera, this.simulation);
+  }
+
   resize(width: number, height: number): void {
     const scale = Math.min(0.64, 960 / Math.max(width, height));
     const w = Math.max(1, Math.round(width * scale));

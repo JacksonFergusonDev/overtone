@@ -33,46 +33,80 @@ export const inkFragment = /* glsl */ `
   vec2 eddy(vec2 p, vec2 center, float radius, float strength) {
     vec2 q = p - center;
     float radial = dot(q, q) / (radius * radius);
-    return vec2(-q.y, q.x) * strength / (1.0 + radial);
+    return vec2(-q.y, q.x) * strength / (1.0 + radial * radial);
   }
 
   float plume(vec2 p, vec2 source, float tilt, float width) {
-    vec2 q = rotate(p - source, tilt) * vec2(1.0, 2.75);
-    float strands = sin(q.y * 183.0 + 1.9 * sin(q.x * 96.0 + uTime * 1.9));
-    float fold = pow(0.5 + 0.5 * strands, 2.5);
-    return exp(-dot(q, q) / (width * width)) * (0.43 + 0.57 * fold);
+    vec2 q = rotate(p - source, tilt) * vec2(1.0, 2.2);
+    float strands = sin(q.y * 150.0 + 1.9 * sin(q.x * 80.0 + uTime * 2.3));
+    float fold = pow(0.5 + 0.5 * strands, 2.0);
+    return exp(-dot(q, q) / (width * width)) * (0.45 + 0.55 * fold);
+  }
+
+  vec3 pigmentHue(float x) {
+    vec3 hue = 0.5 + 0.5 * cos(TAU * (x + vec3(0.0, 0.33, 0.67)));
+    return hue * hue * 1.15;
+  }
+
+  // Where the current kick lands: it jumps to a new spot every two seconds.
+  vec2 burstCenter(vec2 extent) {
+    float slot = floor(uTime * 0.5);
+    return (vec2(hash(vec2(slot, 3.1)), hash(vec2(7.7, slot))) - 0.5) * extent * 0.7;
   }
 
   void main() {
-    vec2 p = (vUv - 0.5) * screenScale();
+    vec2 extent = screenScale();
+    vec2 p = (vUv - 0.5) * extent;
     float t = uTime;
-    vec2 a = vec2(-0.11 + cos(t * 1.66) * 0.21, 0.06 + sin(t * 1.39) * 0.18);
-    vec2 b = vec2(0.13 + sin(t * 1.57) * 0.24, -0.04 + cos(t * 1.23) * 0.20);
-    vec2 c = vec2(sin(t * 1.12) * 0.22, sin(t * 1.82) * 0.15);
-    vec2 flow = eddy(p, a, 0.25, 1.42 + uBass * 0.96)
-      + eddy(p, b, 0.29, -1.1 - uMids * 0.54)
-      + eddy(p, c, 0.15, 0.83);
-    flow += eddy(p, vec2(-0.24, -0.16), 0.17, -1.6);
-    flow += eddy(p, vec2(0.20, 0.14), 0.18, 1.9);
-    vec2 q = p * 14.0;
-    flow += vec2(sin(q.y + t * 0.79), cos(q.x - t * 0.65)) * (0.066 + uHighs * 0.035);
-    flow += p * (0.08 + uBeat * 0.18);
+    float drive = 0.7 + uLoudness * 1.1;
+    float kick = pow(smoothstep(0.3, 1.0, uBassLevel), 1.6);
+
+    // Four large eddies roam the whole frame, so ink reaches every corner.
+    vec2 flow = vec2(0.0);
+    for (int i = 0; i < 4; ++i) {
+      float k = float(i);
+      vec2 center = vec2(sin(t * (0.23 + k * 0.05) + k * 1.7) * 0.46 * extent.x,
+        cos(t * (0.19 + k * 0.04) + k * 2.3) * 0.42);
+      float spin = (mod(k, 2.0) < 1.0 ? 1.0 : -1.0) * (1.3 + k * 0.25);
+      flow += eddy(p, center, 0.26 + k * 0.04, spin * drive);
+    }
+    vec2 q = p * 5.0;
+    flow += vec2(sin(q.y * 1.3 + t * 0.9), cos(q.x * 1.1 - t * 0.7)) * 0.16 * drive;
+    q = p * 17.0;
+    flow += vec2(sin(q.y - t * 1.7), cos(q.x + t * 1.3)) * (0.035 + uHighs * 0.09);
+    // Each kick blasts the ink outward from its landing spot.
+    vec2 fromBurst = p - burstCenter(extent);
+    float burstDistance = length(fromBurst) + 0.001;
+    flow += fromBurst / burstDistance * kick * 1.5 * exp(-burstDistance * 3.0);
 
     vec2 origin = p - flow * uDelta;
-    vec3 ink = previousLight(origin) * exp(-uDelta * mix(1.25, 0.57, uRunning));
-    float edge = 1.0 - smoothstep(0.44, 0.58, abs(p.y));
-    float bass = max(uBass - 0.045, 0.0);
-    float mids = max(uMids - 0.085, 0.0);
-    float highs = max(uHighs - 0.095, 0.0);
-    float punch = 1.0 + uFlux * 1.1 + uBeat * 0.4;
-    vec3 copper = vec3(0.98, 0.20, 0.046);
-    vec3 cyan = vec3(0.036, 0.67, 0.99);
-    vec3 violet = mix(vec3(0.40, 0.09, 0.86), uPrimary, 0.19);
-    vec3 pigment = copper * plume(p, a, t * 0.48, 0.073 + 0.035 * bass) * bass * 7.0 * punch
-      + cyan * plume(p, b, -t * 0.36, 0.081 + 0.022 * mids) * mids * 6.4
-      + violet * plume(p, c, t * 0.54, 0.085) * highs * 5.0;
-    ink = mix(ink, vec3(1.0), clamp(pigment * (uRunning * uDelta), 0.0, 1.0));
-    gl_FragColor = storeLight(ink * (1.0 - (1.0 - edge) * 0.18));
+    vec3 ink = previousLight(origin) * exp(-uDelta * mix(1.2, 0.34, uRunning));
+
+    // Six emitters spread across the frame, each painting one part of the spectrum.
+    float punch = 1.0 + uFlux * 1.2 + uBeat * 0.5;
+    float shift = uLoudness * 0.35 + t * 0.015;
+    vec3 paint = vec3(0.0);
+    float amount = 0.0;
+    for (int i = 0; i < 6; ++i) {
+      float k = float(i);
+      float band = (k + 0.5) / 6.0;
+      float energy = max(spectrum(0.04 + band * 0.84) - 0.22, 0.0);
+      vec2 source = vec2(sin(t * (0.17 + k * 0.031) + k * 2.1) * 0.43 * extent.x,
+        cos(t * (0.21 + k * 0.027) + k * 1.3) * 0.40);
+      float drop = plume(p, source, t * 0.4 + k, 0.05 + energy * 0.12)
+        * energy * 10.0 * punch;
+      paint += pigmentHue(band * 0.62 + shift) * drop;
+      amount += drop;
+    }
+    // A ring of fresh pigment rides out from each kick.
+    float ring = exp(-abs(burstDistance - 0.03 - (1.0 - kick) * 0.12) * 70.0) * kick * 7.0;
+    paint += pigmentHue(shift + 0.5) * ring;
+    amount += ring;
+
+    // New ink replaces what is beneath it, so colors stay saturated.
+    float cover = clamp((1.0 - exp(-amount * uDelta * 2.2)) * uRunning, 0.0, 1.0);
+    vec3 fresh = paint / max(amount, 0.0001);
+    gl_FragColor = storeLight(mix(ink, fresh, cover));
   }
 `;
 
@@ -126,10 +160,11 @@ export const feedbackDisplayFragment = /* glsl */ `
       + texture2D(uImage, vUv - vec2(blur.x, 0.0)).rgb
       + texture2D(uImage, vUv + vec2(0.0, blur.y)).rgb
       + texture2D(uImage, vUv - vec2(0.0, blur.y)).rgb;
-    float vignette = exp(-dot(p * vec2(0.75, 1.0), p * vec2(0.75, 1.0)) * 1.65);
+    // Ink fills the frame, so it gets a much gentler vignette.
+    float vignette = exp(-dot(p * vec2(0.75, 1.0), p * vec2(0.75, 1.0)) * mix(1.65, 0.38, uInk));
     vec3 background = mix(vec3(0.0024, 0.0035, 0.0033), vec3(0.0044, 0.0032, 0.0070), uInk);
     vec3 light = BLACK * 0.38 + background * vignette;
-    light += (image * mix(1.02, 1.45, uInk) + halo * mix(0.074, 0.036, uInk)) * vignette;
+    light += (image * mix(1.02, 0.95, uInk) + halo * mix(0.074, 0.06, uInk)) * vignette;
     gl_FragColor = vec4(film(light), 1.0);
     #include <colorspace_fragment>
   }
