@@ -1,6 +1,8 @@
 import type { BeatStructure, SectionKind, TrackSection } from "../types";
 
-export const HEADER_FLOATS = 16;
+export const HEADER_FLOATS = 18;
+/** Loudness Rust reports for silence, pauses, and the meter's first 400 ms. */
+export const SILENT_LUFS = -70;
 export const SPECTRUM_BINS = 128;
 export const WAVEFORM_SAMPLES = 128;
 export const FRAME_FLOATS = HEADER_FLOATS + SPECTRUM_BINS + WAVEFORM_SAMPLES;
@@ -21,11 +23,15 @@ export interface ParsedVisualizerFrame {
   onsetFlux: number;
   centroid: number;
   ended: boolean;
+  /** K-weighted EBU R128 momentary (400 ms) loudness, in LUFS. */
+  momentaryLufs: number;
+  /** K-weighted EBU R128 short-term (3 s) loudness, in LUFS. */
+  shortTermLufs: number;
   spectrum: Float32Array;
   waveform: Float32Array;
 }
 
-/** Zero-copy view over the 1088-byte binary frame returned by Rust. */
+/** Zero-copy view over the 1096-byte binary frame returned by Rust. */
 export function parseVisualizerFrame(
   buffer: ArrayBuffer,
   out: ParsedVisualizerFrame,
@@ -47,6 +53,8 @@ export function parseVisualizerFrame(
   out.onsetFlux = view[13];
   out.centroid = view[14];
   out.ended = view[15] > 0.5;
+  out.momentaryLufs = view[16];
+  out.shortTermLufs = view[17];
   out.spectrum.set(view.subarray(HEADER_FLOATS, HEADER_FLOATS + SPECTRUM_BINS));
   out.waveform.set(view.subarray(HEADER_FLOATS + SPECTRUM_BINS, FRAME_FLOATS));
   return true;
@@ -69,6 +77,8 @@ export function createEmptyFrame(): ParsedVisualizerFrame {
     onsetFlux: 0,
     centroid: 0,
     ended: false,
+    momentaryLufs: SILENT_LUFS,
+    shortTermLufs: SILENT_LUFS,
     spectrum: new Float32Array(SPECTRUM_BINS),
     waveform: new Float32Array(WAVEFORM_SAMPLES),
   };

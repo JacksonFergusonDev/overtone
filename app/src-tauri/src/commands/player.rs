@@ -73,7 +73,7 @@ pub fn player_state(state: State<'_, AppState>) -> PlaybackState {
     state.player().state()
 }
 
-/// Returns the latest binary NEON-FFT visualizer frame (`1088` bytes of little-endian `f32`s)
+/// Returns the latest binary NEON-FFT visualizer frame (`1096` bytes of little-endian `f32`s)
 /// straight as an `ArrayBuffer` over `ipc://localhost` with zero JSON overhead.
 #[tauri::command]
 pub fn visualizer_frame(state: State<'_, AppState>) -> Response {

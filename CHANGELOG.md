@@ -50,5 +50,6 @@ What changed in each release of Overtone, for people using it. Add entries under
 - Added two visualizers. Lattice flies around a 3D field of glowing cubes, with bass at the core, treble at the edges, and shockwaves rippling out on kicks. Mosaic is a shifting stained-glass window whose panes each light up with one part of the spectrum and flash on kicks.
 - Black Hole now cycles through three looks on the bar interval: the amber accretion disk, a near edge-on blue quasar with jets that pulse with the bass, and a face-on violet spiral.
 - Pulsar packs its rings closer together as the music gets louder and spreads them out in quiet passages.
+- Visualizers now react to loudness the way you hear it, using the EBU R128 momentary loudness measured as the track plays. Tracks you have audited start in their own loudness range right away instead of taking a few seconds to settle.
 - Ink fills the whole screen with six spectrum-driven colors and bursts of pigment on every kick.
 - Visualizers switch faster the first time you open each one, and beat analysis runs for each new track once you've opened the Visualizer, so the beat grid is usually ready when you return to it.

@@ -27,6 +27,8 @@ import {
   parseVisualizerFrame,
   SECTION_COLORS_CSS,
 } from "../lib/visualizer/frame";
+import type { LoudnessReference } from "../lib/visualizer/loudness";
+import { useDetails } from "../store/details";
 import { useLibrary } from "../store/library";
 import {
   isCurrentPlaybackRead,
@@ -113,6 +115,7 @@ export function VisualizerView() {
   const playheadRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [engineRevision, setEngineRevision] = useState(0);
+  const loudnessRef = useRef<LoudnessReference | null>(null);
   // Keep the last frame across visits so reopening the view starts from the
   // live audio state rather than one silent frame.
   const [frame] = useState(createEmptyFrame);
@@ -150,6 +153,7 @@ export function VisualizerView() {
       );
       engine.setScene(useVisualizer.getState().scene);
       engine.setSceneBars(useVisualizer.getState().sceneBars);
+      engine.setLoudnessReference(loudnessRef.current);
       engineRef.current = engine;
     } catch (err) {
       const msg =
@@ -175,6 +179,47 @@ export function VisualizerView() {
       engine?.dispose();
     };
   }, [engineRevision]);
+
+  // Start loudness-reactive scenes in this track's audited loudness range.
+  // Uses cached details when the inspector already loaded them, and never
+  // toasts: tracks without an audit simply learn their range as they play.
+  useEffect(() => {
+    let cancelled = false;
+    const apply = (reference: LoudnessReference | null) => {
+      if (cancelled) return;
+      loudnessRef.current = reference;
+      engineRef.current?.setLoudnessReference(reference);
+    };
+    const fromDetails = (
+      loudness: {
+        integrated_lufs: number | null;
+        loudness_range_lu: number | null;
+      } | null,
+    ): LoudnessReference | null =>
+      loudness?.integrated_lufs == null
+        ? null
+        : {
+            integratedLufs: loudness.integrated_lufs,
+            rangeLu: loudness.loudness_range_lu ?? 6,
+          };
+    apply(null);
+    if (currentId !== null) {
+      const cached = useDetails.getState().details.get(currentId);
+      if (cached) {
+        apply(fromDetails(cached.loudness));
+      } else {
+        backend
+          .trackDetails(currentId)
+          .then((details) => apply(fromDetails(details.loudness)))
+          .catch(() => {
+            // No reference: the normalizer adapts during its warmup.
+          });
+      }
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [currentId]);
 
   // Switch active 3D scene without rebuilding WebGL context.
   useEffect(() => {

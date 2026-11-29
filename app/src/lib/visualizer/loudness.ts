@@ -1,7 +1,7 @@
-import type { ParsedVisualizerFrame } from "./frame";
+import { SILENT_LUFS, type ParsedVisualizerFrame } from "./frame";
 
-/** RMS at or below this level maps to 0; full scale maps to 1. */
-const RMS_FLOOR_DB = -60;
+/** Loudness at or below this maps to 0; 0 LUFS maps to 1. */
+const UNIT_FLOOR_LUFS = -60;
 const MAX_DT = 0.1;
 
 export interface AdaptiveLevelOptions {
@@ -32,12 +32,17 @@ function finite(value: number, fallback = 0): number {
   return Number.isFinite(value) ? value : fallback;
 }
 
-/** Map linear RMS to a 0..1 decibel scale, which follows perceived loudness. */
-export function rmsToUnit(rms: number): number {
-  const amplitude = finite(rms);
-  if (amplitude <= 0) return 0;
-  const db = 20 * Math.log10(amplitude);
-  return Math.min(1, Math.max(0, (db - RMS_FLOOR_DB) / -RMS_FLOOR_DB));
+/** Map loudness in LUFS (or any decibel level) onto 0..1, linear in decibels. */
+export function lufsToUnit(lufs: number): number {
+  const level = finite(lufs, SILENT_LUFS);
+  return Math.min(1, Math.max(0, (level - UNIT_FLOOR_LUFS) / -UNIT_FLOOR_LUFS));
+}
+
+/** A track's audited loudness, used to start the normalizer in the right range. */
+export interface LoudnessReference {
+  integratedLufs: number;
+  /** EBU Tech 3342 loudness range. */
+  rangeLu: number;
 }
 
 /**
@@ -67,6 +72,18 @@ export class AdaptiveLevel {
     this.floor = this.options.initialFloor;
     this.ceiling = this.options.initialCeiling;
     this.activeTime = 0;
+  }
+
+  /**
+   * Start from a known range instead of learning one. Skips the warmup, since
+   * the range is already right; adaptation continues normally from here.
+   */
+  seed(floor: number, ceiling: number): void {
+    const o = this.options;
+    if (!Number.isFinite(floor) || !Number.isFinite(ceiling)) return;
+    this.floor = Math.min(Math.max(floor, 0), 1 - o.minSpan);
+    this.ceiling = Math.min(1, Math.max(ceiling, this.floor + o.minSpan));
+    this.activeTime = o.warmup;
   }
 
   update(dtSec: number, input: number, active: boolean): number {
@@ -110,13 +127,18 @@ export class AdaptiveLevel {
   }
 }
 
-/** Overall loudness: a few seconds of memory and a gently eased output for color. */
+/**
+ * Overall loudness from Rust's K-weighted momentary loudness. The meter
+ * already averages 400 ms, so input smoothing is light; output is eased for
+ * color.
+ */
 export const LOUDNESS_OPTIONS: AdaptiveLevelOptions = {
-  gate: rmsToUnit(0.004),
-  minSpan: 0.1,
-  initialFloor: rmsToUnit(0.03),
-  initialCeiling: rmsToUnit(0.25),
-  inputRate: 4.5,
+  gate: lufsToUnit(-50),
+  // 6 LU: steady material never stretches its noise over the full range.
+  minSpan: 6 / -UNIT_FLOOR_LUFS,
+  initialFloor: lufsToUnit(-24),
+  initialCeiling: lufsToUnit(-10),
+  inputRate: 8,
   ceilingAttack: 3.5,
   ceilingRelease: 0.06,
   floorFall: 1.2,
@@ -156,12 +178,40 @@ export class AudioLevelTracker implements AudioLevels {
   private readonly loudnessLevel = new AdaptiveLevel(LOUDNESS_OPTIONS);
   private readonly bassLevel = new AdaptiveLevel(BASS_OPTIONS);
   private duration = Number.NaN;
+  private reference: LoudnessReference | null = null;
 
   reset(): void {
     this.loudnessLevel.reset();
     this.bassLevel.reset();
     this.loudness = 0;
     this.bass = 0;
+    this.applyReference();
+  }
+
+  /**
+   * Use a track's audited integrated loudness and loudness range so its first
+   * seconds already map onto the right range. Pass null for tracks without an
+   * audit; they fall back to learning their range during the warmup.
+   */
+  setReference(reference: LoudnessReference | null): void {
+    this.reference = reference;
+    if (reference) {
+      this.applyReference();
+    } else {
+      this.loudnessLevel.reset();
+    }
+  }
+
+  private applyReference(): void {
+    const ref = this.reference;
+    if (!ref) return;
+    const range = Math.min(Math.max(finite(ref.rangeLu, 6), 3), 20);
+    // Momentary loudness spends most of its time within roughly the loudness
+    // range below the integrated level and a few LU above it.
+    this.loudnessLevel.seed(
+      lufsToUnit(ref.integratedLufs - range * 0.5 - 4),
+      lufsToUnit(ref.integratedLufs + 3),
+    );
   }
 
   update(dt: number, frame: ParsedVisualizerFrame): void {
@@ -175,10 +225,9 @@ export class AudioLevelTracker implements AudioLevels {
         this.duration = duration;
       }
     }
-    const rms = 0.5 * (finite(frame.rmsLeft) + finite(frame.rmsRight));
     this.loudness = this.loudnessLevel.update(
       dt,
-      rmsToUnit(rms),
+      lufsToUnit(frame.momentaryLufs),
       frame.playing,
     );
     this.bass = this.bassLevel.update(

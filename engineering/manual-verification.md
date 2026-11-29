@@ -183,6 +183,7 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] Open Lattice and Mosaic while playing. Check that Lattice's core follows the bass and its edges the treble, that kicks send visible shockwaves, and that Mosaic's panes light by band and flash on kicks. Check both at the default and minimum window sizes.
 - [ ] In Black Hole, wait through two bar intervals. Check that it crossfades from the amber disk to the blue quasar (jets pulse with the bass) and then to the violet spiral, with the camera swinging smoothly and the shadow staying centered.
 - [ ] In Pulsar, play a track with quiet and loud sections. Check that rings bunch up in loud passages and spread out in quiet ones.
+- [ ] Play an audited track and an unaudited track in Synthwave from the start. Check that the audited one shows quiet intros as blue and drops as orange from its first seconds, while the unaudited one settles within about three seconds. Check that a bass-heavy and a treble-heavy passage at similar perceived loudness give similar sky colors.
 - [ ] In Ink, check that pigment reaches every edge of the window, each kick throws a visible burst, and the scene settles calmly when paused.
 - [ ] Open the Visualizer once, then switch to each visualizer for the first time. Check that none stalls on its first frame. Go back to Library, play a new track for a few seconds, then return and check that BPM and the bar counter appear right away.
 

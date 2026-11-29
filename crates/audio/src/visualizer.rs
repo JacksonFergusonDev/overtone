@@ -4,6 +4,10 @@
 //! audio callback, runs a 2048-point windowed real FFT via `realfft` (NEON
 //! SIMD on `aarch64`), and packs a compact little-endian `f32` binary frame
 //! ready to transfer straight into a WebGL2 / Three.js `Float32Array`.
+//!
+//! Loudness comes from an EBU R128 meter (`ebur128`, the same crate the
+//! audit uses): K-weighted momentary (400 ms) and short-term (3 s) loudness
+//! in LUFS, which follows perceived loudness far better than raw RMS.
 
 use std::f32::consts::PI;
 use std::sync::Arc;
@@ -18,8 +22,12 @@ pub const SPECTRUM_BINS: usize = 128;
 /// Number of time-domain waveform samples exported to the frontend.
 pub const WAVEFORM_SAMPLES: usize = 128;
 /// Number of header floats before the spectrum and waveform arrays.
-pub const HEADER_FLOATS: usize = 16;
-/// Total `f32` values in one binary visualizer frame (`272 * 4 = 1088` bytes).
+pub const HEADER_FLOATS: usize = 18;
+/// Binary frame layout version, stored in header slot 0.
+pub const FRAME_VERSION: f32 = 2.0;
+/// Loudness reported for silence or before the meter has 400 ms of audio.
+pub const SILENT_LUFS: f32 = -70.0;
+/// Total `f32` values in one binary visualizer frame (`274 * 4 = 1096` bytes).
 pub const FRAME_FLOATS: usize = HEADER_FLOATS + SPECTRUM_BINS + WAVEFORM_SAMPLES;
 /// Total byte length of one binary visualizer frame.
 pub const FRAME_BYTES: usize = FRAME_FLOATS * 4;
@@ -52,6 +60,8 @@ pub struct VisualizerDsp {
     smoothed_corr: f32,
     smoothed_flux: f32,
     smoothed_centroid: f32,
+    /// K-weighted EBU R128 meter (momentary and short-term windows only).
+    meter: Option<ebur128::EbuR128>,
     /// Reusable output float buffer.
     frame: [f32; FRAME_FLOATS],
 }
@@ -93,6 +103,7 @@ impl VisualizerDsp {
             smoothed_corr: 1.0,
             smoothed_flux: 0.0,
             smoothed_centroid: 0.0,
+            meter: loudness_meter(sr),
             frame: [0.0; FRAME_FLOATS],
         }
     }
@@ -102,6 +113,7 @@ impl VisualizerDsp {
         if (sr - self.sample_rate).abs() > 1.0 {
             self.sample_rate = sr;
             self.bin_ranges = compute_log_bin_ranges(sr);
+            self.meter = loudness_meter(sr);
         }
     }
 
@@ -111,6 +123,9 @@ impl VisualizerDsp {
         self.ring_r.fill(0.0);
         self.prev_mags.fill(0.0);
         self.ring_pos = 0;
+        if let Some(meter) = &mut self.meter {
+            meter.reset();
+        }
     }
 
     /// Feeds interleaved stereo `f32` samples from the audio tap.
@@ -120,6 +135,32 @@ impl VisualizerDsp {
             self.ring_r[self.ring_pos] = r;
             self.ring_pos = (self.ring_pos + 1) % FFT_SIZE;
         }
+        let frames = samples.len() & !1;
+        if let Some(meter) = &mut self.meter
+            && meter.add_frames_f32(&samples[..frames]).is_err()
+        {
+            // A meter error only costs loudness; keep the rest of the frame.
+            self.meter = None;
+        }
+    }
+
+    /// Momentary (400 ms) and short-term (3 s) loudness in LUFS, floored at
+    /// [`SILENT_LUFS`] so silence never becomes `-inf` on the wire.
+    #[allow(clippy::cast_possible_truncation)]
+    fn loudness(&self) -> (f32, f32) {
+        let Some(meter) = &self.meter else {
+            return (SILENT_LUFS, SILENT_LUFS);
+        };
+        let lufs = |value: Result<f64, ebur128::Error>| {
+            value
+                .ok()
+                .filter(|v| v.is_finite())
+                .map_or(SILENT_LUFS, |v| (v as f32).clamp(SILENT_LUFS, 0.0))
+        };
+        (
+            lufs(meter.loudness_momentary()),
+            lufs(meter.loudness_shortterm()),
+        )
     }
 
     /// Computes the latest DSP frame and returns it as a little-endian byte slice.
@@ -138,7 +179,7 @@ impl VisualizerDsp {
         }
 
         // Pack header (16 floats).
-        self.frame[0] = 1.0; // format version
+        self.frame[0] = FRAME_VERSION;
         self.frame[1] = if playing { 1.0 } else { 0.0 };
         self.frame[2] = position_sec as f32;
         self.frame[3] = duration_sec as f32;
@@ -154,6 +195,13 @@ impl VisualizerDsp {
         self.frame[13] = self.smoothed_flux;
         self.frame[14] = self.smoothed_centroid;
         self.frame[15] = if ended { 1.0 } else { 0.0 };
+        let (momentary, short_term) = if playing {
+            self.loudness()
+        } else {
+            (SILENT_LUFS, SILENT_LUFS)
+        };
+        self.frame[16] = momentary;
+        self.frame[17] = short_term;
 
         // Pack spectrum (128 floats).
         self.frame[HEADER_FLOATS..HEADER_FLOATS + SPECTRUM_BINS]
@@ -325,6 +373,16 @@ impl VisualizerDsp {
     }
 }
 
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn loudness_meter(sample_rate: f32) -> Option<ebur128::EbuR128> {
+    ebur128::EbuR128::new(
+        2,
+        sample_rate.round() as u32,
+        ebur128::Mode::M | ebur128::Mode::S,
+    )
+    .ok()
+}
+
 fn hann_window(size: usize) -> Vec<f32> {
     let denom = (size - 1) as f32;
     (0..size)
@@ -389,7 +447,7 @@ mod tests {
             .iter()
             .map(|&c| f32::from_le_bytes(c))
             .collect();
-        assert!((floats[0] - 1.0).abs() < 1e-6); // version
+        assert!((floats[0] - FRAME_VERSION).abs() < 1e-6);
         assert!((floats[1] - 1.0).abs() < 1e-6); // playing
         assert!(floats[4] > 0.25, "rms_left should be strong: {}", floats[4]);
         assert!(
@@ -403,5 +461,66 @@ mod tests {
             "mono sine should have ~1.0 correlation: {}",
             floats[8]
         );
+    }
+
+    fn frame_floats(bytes: &[u8]) -> Vec<f32> {
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&c| f32::from_le_bytes(c))
+            .collect()
+    }
+
+    fn sine(sr: u32, seconds: f32, amplitude: f32) -> Vec<f32> {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let frames = (sr as f32 * seconds) as usize;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let s = (2.0 * PI * 1_000.0 * (i as f32) / (sr as f32)).sin() * amplitude;
+            samples.push(s);
+            samples.push(s);
+        }
+        samples
+    }
+
+    #[test]
+    fn reports_k_weighted_loudness_in_lufs() {
+        let sr = 48_000_u32;
+        let mut dsp = VisualizerDsp::new(sr);
+        // A 1 kHz stereo sine at -20 dBFS reads about -20 LUFS (K-weighting is
+        // ~0 dB at 1 kHz; two channels add about +3 dB, minus 3 dB for the RMS
+        // of a sine).
+        let amplitude = 10_f32.powf(-20.0 / 20.0);
+        dsp.push_interleaved_stereo(&sine(sr, 3.5, amplitude));
+        let floats = frame_floats(&dsp.compute_frame(true, 3.5, 180.0, false));
+        assert!((floats[16] + 20.0).abs() < 0.5, "momentary: {}", floats[16]);
+        assert!(
+            (floats[17] + 20.0).abs() < 0.5,
+            "short-term: {}",
+            floats[17]
+        );
+
+        let quieter = 10_f32.powf(-32.0 / 20.0);
+        dsp.push_interleaved_stereo(&sine(sr, 0.5, quieter));
+        let floats = frame_floats(&dsp.compute_frame(true, 4.0, 180.0, false));
+        assert!((floats[16] + 32.0).abs() < 0.5, "momentary: {}", floats[16]);
+    }
+
+    #[test]
+    fn floors_loudness_for_silence_pauses_and_resets() {
+        let sr = 44_100_u32;
+        let mut dsp = VisualizerDsp::new(sr);
+        let floats = frame_floats(&dsp.compute_frame(true, 0.0, 180.0, false));
+        assert!((floats[16] - SILENT_LUFS).abs() < 1e-6);
+
+        dsp.push_interleaved_stereo(&sine(sr, 1.0, 0.3));
+        let paused = frame_floats(&dsp.compute_frame(false, 1.0, 180.0, false));
+        assert!((paused[16] - SILENT_LUFS).abs() < 1e-6);
+
+        dsp.reset();
+        let reset = frame_floats(&dsp.compute_frame(true, 1.0, 180.0, false));
+        assert!((reset[16] - SILENT_LUFS).abs() < 1e-6);
+        assert!(reset.iter().all(|v| v.is_finite()));
     }
 }

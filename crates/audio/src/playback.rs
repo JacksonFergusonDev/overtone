@@ -225,7 +225,7 @@ impl PlaybackEngine {
     }
 
     /// Drains newly played audio from the lock-free visualizer tap, runs
-    /// `realfft` NEON DSP, and returns the packed binary frame (`1088` bytes).
+    /// `realfft` NEON DSP, and returns the packed binary frame (`1096` bytes).
     pub fn visualizer_frame(&self) -> Vec<u8> {
         let state = self.shared.snapshot();
         let sr = self.shared.sample_rate.load(Ordering::Relaxed);

@@ -15,7 +15,7 @@ import {
   tunnelFragment,
 } from "./cinematicShaders";
 import { FeedbackScene } from "./feedbackScene";
-import { AudioLevelTracker } from "./loudness";
+import { AudioLevelTracker, type LoudnessReference } from "./loudness";
 import { createLatticeScene } from "./latticeScene";
 import { createParticleScene } from "./particleScene";
 import {
@@ -284,6 +284,11 @@ export class VisualizerEngine {
     this.showScene(
       selection === "shuffle" ? this.shuffle.next(this.activeScene) : selection,
     );
+  }
+
+  /** The current track's audited loudness, or null when it has no audit. */
+  setLoudnessReference(reference: LoudnessReference | null): void {
+    this.levels.setReference(reference);
   }
 
   setSceneBars(bars: SceneBars): void {
