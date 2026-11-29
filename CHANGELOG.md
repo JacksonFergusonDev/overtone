@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- The desktop app’s **Duplicates** view and `overtone-cli duplicates` find matching audio, likely copies in different formats, and possible regular and extended edits. You can listen to both tracks and stop a long search in the desktop app. Files stay in place.
 - Visualizers now distinguish sustained bass, drum attacks, and treble detail. Kicks send pulses along Synthwave’s rails and through Lattice, while hats catch the edges of Terrain ridges and selected Mosaic panes.
 - Initial repository scaffold for the Overtone desktop app and CLI.
 - The desktop app and `overtone-cli` share one library database in `~/Library/Application Support/com.jacksonferguson.overtone/`. Pass `--library <path>` (or set `OVERTONE_LIBRARY`) to use a different one.
