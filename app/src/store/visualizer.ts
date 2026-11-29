@@ -3,7 +3,13 @@ import { backend, errorMessage } from "../lib/backend";
 import type { BeatStructure, TrackId } from "../lib/types";
 
 export type VisualizerScene =
-  "nebula" | "terrain" | "tunnel" | "fractal" | "attractor";
+  | "nebula"
+  | "terrain"
+  | "tunnel"
+  | "fractal"
+  | "attractor"
+  | "blackHole"
+  | "pulsar";
 
 export type FractalStyle = "julia" | "kishimisu" | "kali";
 

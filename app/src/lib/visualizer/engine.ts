@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { FractalStyle, VisualizerScene } from "../../store/visualizer";
+import { blackHoleFragment, pulsarFragment } from "./astronomyShaders";
 import { createAttractorScene } from "./attractorScene";
 import {
   attractorBackdropFragment,
@@ -121,6 +122,8 @@ export class VisualizerEngine {
     tunnel: screen(tunnelFragment, this.uniforms),
     fractal: this.fractal.group,
     attractor: new THREE.Group(),
+    blackHole: screen(blackHoleFragment, this.uniforms),
+    pulsar: screen(pulsarFragment, this.uniforms),
   };
 
   private activeScene: VisualizerScene = "nebula";

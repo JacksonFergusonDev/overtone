@@ -1978,7 +1978,7 @@ details summary {
   padding: 4px;
 }
 
-@container (max-width: 720px) {
+@container (max-width: 850px) {
   .visualizer-hud-top {
     left: 12px;
     right: 12px;
@@ -1999,9 +1999,15 @@ details summary {
   }
 }
 
-@container (max-width: 515px) {
+@container (max-width: 690px) {
   .visualizer-hud-top {
     flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .visualizer-meta {
+    align-self: flex-start;
+    max-width: 100%;
   }
 
   .visualizer-controls-stack {

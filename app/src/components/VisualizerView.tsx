@@ -1,11 +1,13 @@
 import {
   Activity,
   Disc3,
+  Eclipse,
   Infinity as InfinityIcon,
   Loader2,
   Mountain,
   Orbit,
   Snowflake,
+  Zap,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { backend } from "../lib/backend";
@@ -40,6 +42,8 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
   { id: "tunnel", label: "Tunnel", icon: Disc3 },
   { id: "fractal", label: "Fractal", icon: Snowflake },
   { id: "attractor", label: "Attractor", icon: InfinityIcon },
+  { id: "blackHole", label: "Black Hole", icon: Eclipse },
+  { id: "pulsar", label: "Pulsar", icon: Zap },
 ];
 
 const FRACTAL_STYLES: { id: FractalStyle; label: string }[] = [
