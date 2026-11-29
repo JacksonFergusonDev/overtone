@@ -132,12 +132,11 @@ pub async fn import_paths<R: Runtime>(
 ) -> Result<ScanReport, CommandError> {
     let path_bufs: Vec<std::path::PathBuf> =
         paths.into_iter().map(std::path::PathBuf::from).collect();
-    for path in &path_bufs {
-        if path.is_dir() {
-            allow_asset_directory(&app, path);
-        } else if let Some(parent) = path.parent() {
-            allow_asset_directory(&app, parent);
-        }
+    // Dropped folders become library folders, readable like ones added in
+    // Settings. Dropped files need no asset access (playback is native), and
+    // allowing their parent folder would expose everything beside them.
+    for path in path_bufs.iter().filter(|path| path.is_dir()) {
+        allow_asset_directory(&app, path);
     }
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {

@@ -4,8 +4,10 @@
 
 use std::f32::consts::PI;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
 
 use beat_this::{BeatThis, RtenRuntime};
 use overtone_model::{BeatStructure, SectionKind, TrackSection};
@@ -15,12 +17,39 @@ use super::decode::Decoder;
 use super::source::Source;
 use crate::AudioError;
 
-const MEL_MODEL_NAME: &str = "mel_spectrogram.onnx";
-const BEAT_MODEL_NAME: &str = "beat_this_small.onnx";
-const MEL_MODEL_URL: &str =
-    "https://raw.githubusercontent.com/danigb/beat-this-rs/main/models/mel_spectrogram.onnx";
-const BEAT_MODEL_URL: &str =
-    "https://raw.githubusercontent.com/danigb/beat-this-rs/main/models/beat_this_small.onnx";
+/// One `Beat This!` model file, pinned to a commit of `danigb/beat-this-rs`
+/// and checked against its BLAKE3 hash before it is used.
+struct ModelFile {
+    name: &'static str,
+    blake3: &'static str,
+}
+
+/// Commit of `danigb/beat-this-rs` the models are downloaded from. Updating
+/// it means updating both hashes below.
+const MODEL_COMMIT: &str = "1ae768e78f1ad83b0ed3886241dc29ffde853c40";
+const MEL_MODEL: ModelFile = ModelFile {
+    name: "mel_spectrogram.onnx",
+    blake3: "78bac7ec06a965e06798b5d0c9e131e40bb055ba90f1a071fb7c51ca7badd1bf",
+};
+const BEAT_MODEL: ModelFile = ModelFile {
+    name: "beat_this_small.onnx",
+    blake3: "b3a96b969e9d46bab8d2964cc3f4498188c54ccacd24bf5a3892a68fcf3a9bef",
+};
+/// Longest a model download may take before it is abandoned.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// `model_used` for the placeholder grid used when the models are unavailable.
+pub const DSP_FALLBACK_MODEL: &str = "dsp_fallback";
+
+/// Serializes model checks and downloads, so concurrent analyses never
+/// write the same file at once.
+static MODEL_LOCK: Mutex<()> = Mutex::new(());
+
+/// Whether `structure` came from the `Beat This!` model rather than the DSP
+/// placeholder grid, and so is worth caching.
+pub fn is_model_result(structure: &BeatStructure) -> bool {
+    structure.model_used != DSP_FALLBACK_MODEL
+}
 
 /// Feature frame hop for structural segmentation (seconds).
 const FEATURE_HOP_SEC: f32 = 0.25;
@@ -36,37 +65,75 @@ struct CoarseFrame {
 }
 
 /// Ensures the MIT-licensed `Beat This!` small ONNX models exist in `model_dir`,
-/// downloading them atomically on first use.
+/// downloading them on first use. A file whose hash doesn't match the pinned
+/// one, such as a partial or corrupted copy, is downloaded again.
 pub fn ensure_models(model_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let _guard = MODEL_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     fs::create_dir_all(model_dir)
         .map_err(|err| format!("failed to create model cache dir: {err}"))?;
-    let mel_path = model_dir.join(MEL_MODEL_NAME);
-    let beat_path = model_dir.join(BEAT_MODEL_NAME);
-
-    if !mel_path.exists() {
-        download_atomic(MEL_MODEL_URL, &mel_path)?;
-    }
-    if !beat_path.exists() {
-        download_atomic(BEAT_MODEL_URL, &beat_path)?;
-    }
+    let mel_path = ensure_model(model_dir, &MEL_MODEL)?;
+    let beat_path = ensure_model(model_dir, &BEAT_MODEL)?;
     Ok((mel_path, beat_path))
 }
 
-fn download_atomic(url: &str, dest: &Path) -> Result<(), String> {
-    let response = ureq::get(url)
+fn ensure_model(model_dir: &Path, model: &ModelFile) -> Result<PathBuf, String> {
+    let path = model_dir.join(model.name);
+    let cached = fs::read(&path).ok();
+    if cached.is_some_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == model.blake3) {
+        return Ok(path);
+    }
+    let url = format!(
+        "https://raw.githubusercontent.com/danigb/beat-this-rs/{MODEL_COMMIT}/models/{}",
+        model.name
+    );
+    download_verified(&url, model.blake3, &path)?;
+    Ok(path)
+}
+
+/// Downloads `url` to a temporary file, checks its BLAKE3 hash, and only
+/// then renames it to `dest`.
+fn download_verified(url: &str, blake3_hex: &str, dest: &Path) -> Result<(), String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(DOWNLOAD_TIMEOUT))
+        .build()
+        .into();
+    let response = agent
+        .get(url)
         .call()
         .map_err(|err| format!("failed to download {url}: {err}"))?;
     let mut reader = response.into_body().into_reader();
-    let tmp = dest.with_extension("onnx.part");
-    let mut file = fs::File::create(&tmp)
-        .map_err(|err| format!("failed to create {}: {err}", tmp.display()))?;
-    std::io::copy(&mut reader, &mut file)
-        .map_err(|err| format!("failed to write {}: {err}", tmp.display()))?;
-    file.flush()
-        .map_err(|err| format!("failed to flush {}: {err}", tmp.display()))?;
-    fs::rename(&tmp, dest)
-        .map_err(|err| format!("failed to move {} into place: {err}", tmp.display()))?;
-    Ok(())
+    let tmp = dest.with_extension(format!("onnx.{}.part", std::process::id()));
+    let result = (|| {
+        let mut file = fs::File::create(&tmp)
+            .map_err(|err| format!("failed to create {}: {err}", tmp.display()))?;
+        let mut hasher = blake3::Hasher::new();
+        let mut chunk = vec![0_u8; 64 * 1024];
+        loop {
+            let n = reader
+                .read(&mut chunk)
+                .map_err(|err| format!("failed to download {url}: {err}"))?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&chunk[..n]);
+            file.write_all(&chunk[..n])
+                .map_err(|err| format!("failed to write {}: {err}", tmp.display()))?;
+        }
+        file.sync_all()
+            .map_err(|err| format!("failed to flush {}: {err}", tmp.display()))?;
+        let actual = hasher.finalize().to_hex();
+        if actual.as_str() != blake3_hex {
+            return Err(format!("downloaded {url} doesn't match its pinned hash"));
+        }
+        fs::rename(&tmp, dest)
+            .map_err(|err| format!("failed to move {} into place: {err}", tmp.display()))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// Runs `Beat This!` + hybrid DSP structural analysis on `path`.
@@ -139,11 +206,11 @@ pub fn analyze_beat_structure(path: &Path, model_dir: &Path) -> Result<BeatStruc
             )
         } else {
             let (b, db) = dsp_fallback_beats(&coarse, duration_sec);
-            (b, db, "dsp_fallback".to_string())
+            (b, db, DSP_FALLBACK_MODEL.to_string())
         }
     } else {
         let (b, db) = dsp_fallback_beats(&coarse, duration_sec);
-        (b, db, "dsp_fallback".to_string())
+        (b, db, DSP_FALLBACK_MODEL.to_string())
     };
 
     let bpm = estimate_bpm(&beats);
@@ -534,6 +601,22 @@ impl CoarseFeatureExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_model_results_are_worth_caching() {
+        let mut structure = BeatStructure {
+            bpm: 124.0,
+            beats: Vec::new(),
+            downbeats: Vec::new(),
+            phrase_boundaries: Vec::new(),
+            sections: Vec::new(),
+            duration_sec: 0.0,
+            model_used: DSP_FALLBACK_MODEL.to_owned(),
+        };
+        assert!(!is_model_result(&structure));
+        structure.model_used = "beat_this_small".to_owned();
+        assert!(is_model_result(&structure));
+    }
 
     #[test]
     fn estimates_128_bpm_from_beats() {

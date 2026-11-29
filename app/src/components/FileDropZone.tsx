@@ -2,8 +2,9 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
+import { droppedTrackId } from "../lib/drop";
 import { reloadTracks, useLibrary } from "../store/library";
-import { playTrack, usePlayer } from "../store/player";
+import { playTrack } from "../store/player";
 import { notify, notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";
 
@@ -70,6 +71,7 @@ export function FileDropZone() {
 }
 
 async function handleDroppedPaths(paths: string[]): Promise<void> {
+  const droppedOnVisualizer = useUi.getState().view === "visualizer";
   try {
     const beforeIds = new Set(useLibrary.getState().tracks.keys());
     const report = await backend.importPaths(paths);
@@ -92,29 +94,14 @@ async function handleDroppedPaths(paths: string[]): Promise<void> {
       return;
     }
 
-    // If dropped while in the Visualizer (or nothing is playing), start playing the first new/matched track.
-    const view = useUi.getState().view;
-    const playing = usePlayer.getState().playing;
-    if (view === "visualizer" || !playing) {
-      const tracks = useLibrary.getState().tracks;
-      let targetId: number | null = null;
-      for (const [id, track] of tracks) {
-        if (!beforeIds.has(id)) {
-          targetId = id;
-          break;
-        }
-        if (
-          paths.some(
-            (p) =>
-              track.path === p || track.path.endsWith(`/${p.split("/").pop()}`),
-          )
-        ) {
-          targetId = id;
-        }
-      }
-      if (targetId !== null) {
-        playTrack(targetId);
-      }
+    // Dropping onto the Visualizer starts playing the dropped track.
+    if (droppedOnVisualizer) {
+      const targetId = droppedTrackId(
+        paths,
+        useLibrary.getState().tracks,
+        beforeIds,
+      );
+      if (targetId !== null) playTrack(targetId);
     }
   } catch (err) {
     notifyError(`Import failed: ${errorMessage(err)}`);

@@ -33,14 +33,14 @@ const PLAYBACK_RING_SAMPLES: usize = 32_768;
 const TAP_RING_SAMPLES: usize = 32_768;
 /// Smoothing step per stereo frame for click-free play/pause/volume (~2.6 ms at 48 kHz).
 const GAIN_RAMP_STEP: f32 = 1.0 / 128.0;
+/// Samples per decoded-buffer chunk (~0.7 s of stereo at 48 kHz, must be even).
+/// Fixed-size chunks mean appending never copies earlier audio while holding
+/// the buffer's write lock, so the feed loop is never stalled by a reallocation.
+const CHUNK_SAMPLES: usize = 65_536;
 
 #[derive(Debug)]
 enum EngineCmd {
-    Load {
-        path: PathBuf,
-        autoplay: bool,
-        duration_hint_sec: f64,
-    },
+    Load { path: PathBuf, autoplay: bool },
     Play,
     Pause,
     Seek(f64),
@@ -62,6 +62,10 @@ struct SharedState {
     duration_ms: AtomicU64,
     /// Incremented on seek/load so the audio callback flushes stale ring samples.
     flush_gen: AtomicU64,
+    /// The last `flush_gen` the audio callback has flushed. The control thread
+    /// writes no new samples until this catches up, so a flush can never
+    /// discard audio from after the seek.
+    flush_ack: AtomicU64,
     error: Mutex<Option<String>>,
 }
 
@@ -75,6 +79,7 @@ impl SharedState {
             sample_rate: AtomicU32::new(48_000),
             duration_ms: AtomicU64::new(0),
             flush_gen: AtomicU64::new(0),
+            flush_ack: AtomicU64::new(0),
             error: Mutex::new(None),
         }
     }
@@ -116,8 +121,10 @@ impl SharedState {
 }
 
 struct DecodedBuffer {
-    /// Interleaved stereo `f32` at the output device's sample rate.
-    samples: Vec<f32>,
+    /// Interleaved stereo `f32` at the output device's sample rate, in chunks
+    /// of at most [`CHUNK_SAMPLES`] that are allocated once and never grow.
+    chunks: Vec<Vec<f32>>,
+    len: usize,
     finished: bool,
     error: Option<String>,
 }
@@ -125,9 +132,43 @@ struct DecodedBuffer {
 impl DecodedBuffer {
     fn new() -> Self {
         Self {
-            samples: Vec::new(),
+            chunks: Vec::new(),
+            len: 0,
             finished: false,
             error: None,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn extend(&mut self, mut samples: &[f32]) {
+        while !samples.is_empty() {
+            if self.chunks.last().is_none_or(|c| c.len() == CHUNK_SAMPLES) {
+                self.chunks.push(Vec::with_capacity(CHUNK_SAMPLES));
+            }
+            let Some(chunk) = self.chunks.last_mut() else {
+                return;
+            };
+            let take = (CHUNK_SAMPLES - chunk.len()).min(samples.len());
+            chunk.extend_from_slice(&samples[..take]);
+            self.len += take;
+            samples = &samples[take..];
+        }
+    }
+
+    /// Copies `out.len()` samples starting at `start`; the caller keeps the
+    /// range within [`Self::len`].
+    fn copy_to(&self, mut start: usize, out: &mut [f32]) {
+        let mut written = 0;
+        while written < out.len() {
+            let chunk = &self.chunks[start / CHUNK_SAMPLES];
+            let offset = start % CHUNK_SAMPLES;
+            let take = (chunk.len() - offset).min(out.len() - written);
+            out[written..written + take].copy_from_slice(&chunk[offset..offset + take]);
+            written += take;
+            start += take;
         }
     }
 }
@@ -143,7 +184,9 @@ struct VisualizerTap {
 pub struct PlaybackEngine {
     cmd_tx: Mutex<mpsc::Sender<EngineRequest>>,
     shared: Arc<SharedState>,
-    tap: Mutex<VisualizerTap>,
+    /// Shared with the control thread, which swaps in a fresh tap consumer
+    /// whenever it opens an output stream.
+    tap: Arc<Mutex<VisualizerTap>>,
 }
 
 impl std::fmt::Debug for PlaybackEngine {
@@ -160,25 +203,26 @@ impl PlaybackEngine {
     /// fail if no audio hardware is attached).
     pub fn new() -> Self {
         let (cmd_tx, cmd_rx) = mpsc::channel();
-        let (tap_tx, tap_rx) = RingBuffer::<f32>::new(TAP_RING_SAMPLES);
+        // Placeholder until the first output stream opens with its own tap.
+        let (_, tap_rx) = RingBuffer::<f32>::new(2);
         let shared = Arc::new(SharedState::new());
-
-        let thread_shared = Arc::clone(&shared);
-        let _ = thread::Builder::new()
-            .name("overtone-audio-ctrl".into())
-            .spawn(move || audio_control_loop(&cmd_rx, &thread_shared, tap_tx));
-
-        let tap = VisualizerTap {
+        let tap = Arc::new(Mutex::new(VisualizerTap {
             consumer: tap_rx,
             dsp: VisualizerDsp::new(48_000),
             scratch: Vec::with_capacity(4096),
             last_flush_gen: 0,
-        };
+        }));
+
+        let thread_shared = Arc::clone(&shared);
+        let thread_tap = Arc::clone(&tap);
+        let _ = thread::Builder::new()
+            .name("overtone-audio-ctrl".into())
+            .spawn(move || audio_control_loop(&cmd_rx, &thread_shared, &thread_tap));
 
         Self {
             cmd_tx: Mutex::new(cmd_tx),
             shared,
-            tap: Mutex::new(tap),
+            tap,
         }
     }
 
@@ -190,11 +234,7 @@ impl PlaybackEngine {
             let ms = (duration_hint_sec * 1000.0).round() as u64;
             self.shared.duration_ms.store(ms, Ordering::Relaxed);
         }
-        self.request_state(EngineCmd::Load {
-            path,
-            autoplay,
-            duration_hint_sec,
-        })
+        self.request_state(EngineCmd::Load { path, autoplay })
     }
 
     pub fn play(&self) -> PlaybackState {
@@ -321,10 +361,14 @@ struct ActiveStream {
     sample_rate: u32,
 }
 
+/// Opens the default output device with a fresh visualizer tap, handing the
+/// tap's consumer to `tap` only once the stream is running. A failure loses
+/// nothing, so the next load simply tries again.
 fn open_output_stream(
     shared: &Arc<SharedState>,
-    tap_tx: Producer<f32>,
+    tap: &Mutex<VisualizerTap>,
 ) -> Result<ActiveStream, String> {
+    let (tap_tx, tap_rx) = RingBuffer::<f32>::new(TAP_RING_SAMPLES);
     let host = cpal::default_host();
     let device = host
         .default_output_device()
@@ -347,6 +391,8 @@ fn open_output_stream(
     let mut tap_tx = tap_tx;
     let mut current_gain = 0.0_f32;
     let mut seen_flush_gen = cb_shared.flush_gen.load(Ordering::Acquire);
+    // The new ring is empty, so everything up to now counts as flushed.
+    shared.flush_ack.store(seen_flush_gen, Ordering::Release);
 
     let stream = device
         .build_output_stream(
@@ -362,6 +408,8 @@ fn open_output_stream(
                     {
                         chunk.commit_all();
                     }
+                    // Only now may the control thread write post-seek samples.
+                    cb_shared.flush_ack.store(flush_gen, Ordering::Release);
                 }
 
                 let playing = cb_shared.playing.load(Ordering::Relaxed);
@@ -412,7 +460,11 @@ fn open_output_stream(
                     }
                 }
 
-                if frames_consumed > 0 {
+                // A seek or load during this callback reset the position, so
+                // these frames belong to the old position and aren't counted.
+                if frames_consumed > 0
+                    && cb_shared.flush_gen.load(Ordering::Acquire) == seen_flush_gen
+                {
                     cb_shared
                         .played_frames
                         .fetch_add(frames_consumed, Ordering::Relaxed);
@@ -429,6 +481,11 @@ fn open_output_stream(
         .play()
         .map_err(|err| format!("failed to start audio output stream: {err}"))?;
 
+    if let Ok(mut guard) = tap.lock() {
+        guard.consumer = tap_rx;
+        guard.dsp.reset();
+    }
+
     Ok(ActiveStream {
         _stream: stream,
         playback_tx,
@@ -439,9 +496,8 @@ fn open_output_stream(
 fn audio_control_loop(
     cmd_rx: &mpsc::Receiver<EngineRequest>,
     shared: &Arc<SharedState>,
-    tap_tx: Producer<f32>,
+    tap: &Mutex<VisualizerTap>,
 ) {
-    let mut tap_tx_slot = Some(tap_tx);
     let mut active_stream: Option<ActiveStream> = None;
     let mut decoded: Option<Arc<RwLock<DecodedBuffer>>> = None;
     let mut decode_cancel: Option<Arc<AtomicBool>> = None;
@@ -461,7 +517,7 @@ fn audio_control_loop(
                     let shutdown = handle_cmd(
                         request.command,
                         shared,
-                        &mut tap_tx_slot,
+                        tap,
                         &mut active_stream,
                         &mut decoded,
                         &mut decode_cancel,
@@ -487,6 +543,11 @@ fn audio_control_loop(
             continue;
         };
 
+        // Wait for the callback to flush pre-seek samples before writing new ones.
+        if shared.flush_ack.load(Ordering::Acquire) != shared.flush_gen.load(Ordering::Acquire) {
+            continue;
+        }
+
         let free_slots = stream.playback_tx.slots() & !1;
         if free_slots == 0 {
             continue;
@@ -496,32 +557,29 @@ fn audio_control_loop(
             continue;
         };
 
-        if let Some(ref err) = buf.error {
-            shared.set_error(Some(err.clone()));
-            shared.playing.store(false, Ordering::Relaxed);
-            continue;
-        }
-
-        let available = buf.samples.len().saturating_sub(read_cursor) & !1;
+        let len = buf.len();
+        let available = len.saturating_sub(read_cursor) & !1;
         let to_push = available.min(free_slots);
-        if to_push > 0
-            && let Ok(mut chunk) = stream.playback_tx.write_chunk(to_push)
-        {
-            let slice = &buf.samples[read_cursor..read_cursor + to_push];
-            let (first, second) = chunk.as_mut_slices();
-            let first_len = first.len();
-            first.copy_from_slice(&slice[..first_len]);
-            if !second.is_empty() {
-                second.copy_from_slice(&slice[first_len..]);
+        if to_push > 0 {
+            if let Ok(mut chunk) = stream.playback_tx.write_chunk(to_push) {
+                let (first, second) = chunk.as_mut_slices();
+                let first_len = first.len();
+                buf.copy_to(read_cursor, first);
+                buf.copy_to(read_cursor + first_len, second);
+                chunk.commit_all();
+                read_cursor += to_push;
             }
-            chunk.commit_all();
-            read_cursor += to_push;
-        } else if buf.finished && read_cursor >= buf.samples.len() {
-            // Wait until the ring drains before marking ended.
-            let total_frames = (buf.samples.len() / 2) as u64;
+        } else if buf.finished && read_cursor >= len {
+            // Play out everything decoded before reporting the end or a
+            // decode error, waiting until the ring drains.
+            let total_frames = (len / 2) as u64;
             if shared.played_frames.load(Ordering::Relaxed) + 256 >= total_frames {
                 shared.playing.store(false, Ordering::Relaxed);
-                shared.ended.store(true, Ordering::Relaxed);
+                if let Some(err) = &buf.error {
+                    shared.set_error(Some(err.clone()));
+                } else {
+                    shared.ended.store(true, Ordering::Relaxed);
+                }
             }
         }
     }
@@ -530,7 +588,7 @@ fn audio_control_loop(
 fn handle_cmd(
     cmd: EngineCmd,
     shared: &Arc<SharedState>,
-    tap_tx_slot: &mut Option<Producer<f32>>,
+    tap: &Mutex<VisualizerTap>,
     active_stream: &mut Option<ActiveStream>,
     decoded: &mut Option<Arc<RwLock<DecodedBuffer>>>,
     decode_cancel: &mut Option<Arc<AtomicBool>>,
@@ -573,9 +631,16 @@ fn handle_cmd(
             let sr = f64::from(shared.sample_rate.load(Ordering::Relaxed).max(1));
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let target_frame = (seconds * sr).round().max(0.0) as u64;
+            // Only clamp once the whole track is decoded: a seek beyond the
+            // decoded part waits there for the decoder to catch up.
             let max_frame = decoded
                 .as_ref()
-                .and_then(|d| d.read().ok().map(|b| (b.samples.len() / 2) as u64))
+                .and_then(|d| {
+                    d.read()
+                        .ok()
+                        .filter(|b| b.finished)
+                        .map(|b| (b.len() / 2) as u64)
+                })
                 .unwrap_or(target_frame);
             let clamped = target_frame.min(max_frame);
             #[allow(clippy::cast_possible_truncation)]
@@ -587,26 +652,22 @@ fn handle_cmd(
             shared.flush_gen.fetch_add(1, Ordering::AcqRel);
             false
         }
-        EngineCmd::Load {
-            path,
-            autoplay,
-            duration_hint_sec,
-        } => {
+        EngineCmd::Load { path, autoplay } => {
             // Stop previous decode immediately.
             if let Some(cancel) = decode_cancel.take() {
                 cancel.store(true, Ordering::Relaxed);
             }
+            *decoded = None;
             shared.playing.store(false, Ordering::Relaxed);
             shared.ended.store(false, Ordering::Relaxed);
             shared.played_frames.store(0, Ordering::Relaxed);
             shared.flush_gen.fetch_add(1, Ordering::AcqRel);
             *read_cursor = 0;
 
-            // Lazily open the CoreAudio / cpal stream on first load.
-            if active_stream.is_none()
-                && let Some(tap_tx) = tap_tx_slot.take()
-            {
-                match open_output_stream(shared, tap_tx) {
+            // Lazily open the CoreAudio / cpal stream, retrying on every load
+            // until it succeeds.
+            if active_stream.is_none() {
+                match open_output_stream(shared, tap) {
                     Ok(stream) => *active_stream = Some(stream),
                     Err(err) => {
                         shared.set_error(Some(err));
@@ -633,14 +694,7 @@ fn handle_cmd(
             let _ = thread::Builder::new()
                 .name("overtone-decode".into())
                 .spawn(move || {
-                    decode_into_buffer(
-                        &path,
-                        target_sr,
-                        duration_hint_sec,
-                        &bg_buf,
-                        &bg_cancel,
-                        &bg_shared,
-                    );
+                    decode_into_buffer(&path, target_sr, &bg_buf, &bg_cancel, &bg_shared);
                 });
 
             if autoplay {
@@ -668,7 +722,6 @@ fn open_source(path: &Path) -> Result<Source, AudioError> {
 fn decode_into_buffer(
     path: &Path,
     target_sr: u32,
-    duration_hint_sec: f64,
     buf: &Arc<RwLock<DecodedBuffer>>,
     cancel: &Arc<AtomicBool>,
     shared: &Arc<SharedState>,
@@ -687,17 +740,6 @@ fn decode_into_buffer(
     let mut resampler = StereoResampler::new(source.info().sample_rate_hz.max(1), target_sr);
     let mut local_chunk = Vec::with_capacity(16_384);
 
-    // Pre-reserve if we have a duration hint to avoid repeated reallocs.
-    if duration_hint_sec.is_finite()
-        && duration_hint_sec > 0.0
-        && duration_hint_sec < 3600.0
-        && let Ok(mut guard) = buf.write()
-    {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let est = (duration_hint_sec * f64::from(target_sr) * 2.0) as usize;
-        guard.samples.reserve(est);
-    }
-
     loop {
         if cancel.load(Ordering::Relaxed) {
             return;
@@ -712,16 +754,16 @@ fn decode_into_buffer(
                 if !local_chunk.is_empty()
                     && let Ok(mut guard) = buf.write()
                 {
-                    guard.samples.extend_from_slice(&local_chunk);
+                    guard.extend(&local_chunk);
                 }
             }
             Ok(None) => {
                 if let Ok(mut guard) = buf.write() {
                     guard.finished = true;
                     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let actual_ms =
-                        ((guard.samples.len() as f64 / 2.0) / f64::from(target_sr.max(1)) * 1000.0)
-                            .round() as u64;
+                    let actual_ms = ((guard.len() as f64 / 2.0) / f64::from(target_sr.max(1))
+                        * 1000.0)
+                        .round() as u64;
                     if actual_ms > 0 {
                         shared.duration_ms.store(actual_ms, Ordering::Relaxed);
                     }
@@ -848,6 +890,29 @@ mod tests {
         engine.shared.playing.store(true, Ordering::Relaxed);
         assert!(!engine.pause().playing);
         assert!((engine.seek(2.0).position_sec - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn decoded_buffer_copies_across_chunk_boundaries() {
+        let mut buf = DecodedBuffer::new();
+        #[allow(clippy::cast_precision_loss)]
+        let samples: Vec<f32> = (0..CHUNK_SAMPLES * 2 + 10).map(|i| i as f32).collect();
+        // Append in odd-sized pieces so chunks fill unevenly.
+        for piece in samples.chunks(7_777) {
+            buf.extend(piece);
+        }
+        assert_eq!(buf.len(), samples.len());
+        assert!(buf.chunks.iter().all(|c| c.capacity() == CHUNK_SAMPLES));
+        let start = CHUNK_SAMPLES - 3;
+        let mut out = vec![0.0; CHUNK_SAMPLES + 8];
+        buf.copy_to(start, &mut out);
+        assert_eq!(out, samples[start..start + out.len()]);
+    }
+
+    #[test]
+    fn seek_before_decoding_keeps_its_target() {
+        let engine = PlaybackEngine::new();
+        assert!((engine.seek(120.0).position_sec - 120.0).abs() < 1e-9);
     }
 
     #[test]

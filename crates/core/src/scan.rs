@@ -259,6 +259,10 @@ pub fn import_paths(library: &mut Library, paths: &[PathBuf]) -> Result<ScanRepo
         }
     }
 
+    // FLACs from conversions waiting for relocation aren't tracks yet, as in a scan.
+    let waiting = library.pending_conversion_outputs()?;
+    found.retain(|file| !waiting.contains(&file.path));
+
     if !found.is_empty() {
         let refs: Vec<&FoundFile> = found.iter().collect();
         let noop = |_: ScanProgress| {};
