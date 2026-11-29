@@ -66,19 +66,26 @@ fn is_executable(path: &Path) -> bool {
 /// per analysis, export, or conversion. Replacing the binary (a Homebrew
 /// upgrade) changes its size or time and probes it again. Failures aren't
 /// cached, so installing a newer ffmpeg works without a restart.
-static PROBED: Mutex<Vec<(PathBuf, u64, Option<SystemTime>, String)>> = Mutex::new(Vec::new());
+static PROBED: Mutex<Vec<Probed>> = Mutex::new(Vec::new());
+
+struct Probed {
+    path: PathBuf,
+    len: u64,
+    modified: Option<SystemTime>,
+    version: String,
+}
 
 pub(crate) fn probe(path: &Path, origin: Origin) -> Result<Ffmpeg, FfmpegError> {
     let stamp = path.metadata().ok().map(|m| (m.len(), m.modified().ok()));
     if let Some((len, modified)) = stamp
         && let Ok(probed) = PROBED.lock()
-        && let Some((.., version)) = probed
+        && let Some(hit) = probed
             .iter()
-            .find(|(p, l, m, _)| p == path && *l == len && *m == modified)
+            .find(|p| p.path == path && p.len == len && p.modified == modified)
     {
         return Ok(Ffmpeg {
             path: path.to_path_buf(),
-            version: version.clone(),
+            version: hit.version.clone(),
             origin,
         });
     }
@@ -86,8 +93,13 @@ pub(crate) fn probe(path: &Path, origin: Origin) -> Result<Ffmpeg, FfmpegError> 
     if let Some((len, modified)) = stamp
         && let Ok(mut probed) = PROBED.lock()
     {
-        probed.retain(|(p, ..)| p != path);
-        probed.push((path.to_path_buf(), len, modified, ffmpeg.version.clone()));
+        probed.retain(|p| p.path != path);
+        probed.push(Probed {
+            path: path.to_path_buf(),
+            len,
+            modified,
+            version: ffmpeg.version.clone(),
+        });
     }
     Ok(ffmpeg)
 }
