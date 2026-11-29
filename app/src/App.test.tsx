@@ -50,3 +50,25 @@ describe("App", () => {
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
   });
 });
+
+it("lists duplicate evidence and plays either file", async () => {
+  const { user } = await renderApp();
+  backend.findDuplicates.mockResolvedValueOnce({
+    pairs: [{ first: 1, second: 2, kind: "possible_extended_edit" }],
+    failed: [],
+    compared: 1,
+  });
+  await user.click(screen.getByRole("button", { name: "Duplicates" }));
+  await user.click(screen.getByRole("button", { name: "Find matches" }));
+  expect(backend.findDuplicates).toHaveBeenCalledWith(
+    false,
+    expect.any(Function),
+  );
+  const result = await screen.findByRole("heading", {
+    name: "Possible extended edit",
+  });
+  const pair = within(result.closest("article")!);
+  await user.click(pair.getByRole("button", { name: "Play Alpha" }));
+  expect(backend.playerLoad).toHaveBeenCalledWith(1, true);
+  expect(pair.getAllByRole("button", { name: /^Play / })).toHaveLength(2);
+});

@@ -608,6 +608,7 @@ export function createMockBackend(): (
   const handlers: Record<string, (args: Args) => unknown> = {
     app_status: summary,
     list_tracks: () => state.tracks,
+    find_duplicates: () => ({ pairs: [], failed: [], compared: 0 }),
     list_vibes: () => state.vibes,
     list_roots: () => state.roots,
     add_root: ({ path }) => {
