@@ -69,6 +69,9 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         metadata::write_tags,
         metadata::restore_original_tags,
         files::damaged_tracks,
+        files::player_profiles,
+        files::plan_player_export,
+        files::export_for_players,
     ])
 }
 
@@ -156,6 +159,11 @@ mod tests {
             ("plan_conversion", serde_json::json!({ "trackIds": [] })),
             ("plan_tag_writes", serde_json::json!({ "trackIds": [] })),
             ("damaged_tracks", serde_json::json!({})),
+            ("player_profiles", serde_json::json!({})),
+            (
+                "plan_player_export",
+                serde_json::json!({ "trackIds": [], "folder": "/tmp/overtone-usb", "players": ["cdj-3000"] }),
+            ),
         ] {
             let response = get_ipc_response(&window, request(&key, cmd, body));
             assert!(response.is_ok(), "{cmd} failed: {:?}", response.err());

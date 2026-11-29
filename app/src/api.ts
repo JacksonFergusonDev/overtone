@@ -9,6 +9,10 @@ import type { ConvertReport } from "./bindings/ConvertReport";
 import type { ExportProgress } from "./bindings/ExportProgress";
 import type { ExportReport } from "./bindings/ExportReport";
 import type { ExportSettings } from "./bindings/ExportSettings";
+import type { PlannedTrack } from "./bindings/PlannedTrack";
+import type { Player } from "./bindings/Player";
+import type { PlayerExportPlan } from "./bindings/PlayerExportPlan";
+import type { PlayerProfile } from "./bindings/PlayerProfile";
 import type { FieldValue } from "./bindings/FieldValue";
 import type { FieldWrite } from "./bindings/FieldWrite";
 import type { TagWritePlan } from "./bindings/TagWritePlan";
@@ -50,6 +54,10 @@ export type {
   ExportProgress,
   ExportReport,
   ExportSettings,
+  PlannedTrack,
+  Player,
+  PlayerExportPlan,
+  PlayerProfile,
   FieldValue,
   FieldWrite,
   IntegrityProgress,
@@ -360,6 +368,28 @@ export const commands = {
       trackIds,
       folder,
       settings,
+      onProgress: channel(onProgress),
+    }),
+  /** The players a USB export can target. */
+  playerProfiles: () => invoke<PlayerProfile[]>("player_profiles"),
+  /** Checks tracks against players and the drive `folder` is on. */
+  planPlayerExport: (trackIds: TrackId[], folder: string, players: Player[]) =>
+    invoke<PlayerExportPlan>("plan_player_export", {
+      trackIds,
+      folder,
+      players,
+    }),
+  /** Copies what the players read, converts the rest; never replaces a file. */
+  exportForPlayers: (
+    trackIds: TrackId[],
+    folder: string,
+    players: Player[],
+    onProgress?: (progress: ExportProgress) => void,
+  ) =>
+    invoke<ExportReport>("export_for_players", {
+      trackIds,
+      folder,
+      players,
       onProgress: channel(onProgress),
     }),
   /** Tracks whose latest integrity check found errors in the music. */

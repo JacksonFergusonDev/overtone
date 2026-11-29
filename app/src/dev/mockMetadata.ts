@@ -13,6 +13,10 @@ import type {
   MetadataField,
   MirrorReport,
   MetadataSuggestion,
+  PlannedTrack,
+  Player,
+  PlayerExportPlan,
+  PlayerProfile,
   Provider,
   TagWritePlan,
   Track,
@@ -117,6 +121,87 @@ export interface MockContext {
 }
 
 type Args = Record<string, unknown>;
+
+/** A copy of the Rust profiles for the browser mock (see `players.rs`). */
+const PLAYER_PROFILES: PlayerProfile[] = (
+  [
+    ["cdj-3000", "CDJ-3000", true, true, true],
+    ["cdj-2000nxs2", "CDJ-2000NXS2", true, true, true],
+    ["cdj-2000nxs", "CDJ-2000NXS", false, false, true],
+    ["cdj-2000", "CDJ-2000", false, false, true],
+    ["cdj-900nxs", "CDJ-900NXS", false, false, true],
+    ["xdj-1000mk2", "XDJ-1000MK2", true, false, true],
+    ["xdj-rx", "XDJ-RX", false, false, false],
+  ] as const
+).map(([id, name, flac_alac, hi_res, hfs_plus]) => ({
+  player: id,
+  id,
+  name,
+  flac_alac,
+  hi_res,
+  hfs_plus,
+  manual: "https://www.manualslib.com/",
+}));
+
+/** A simplified player check: enough to drive the USB card in the mock. */
+function mockPlayerPlan(
+  tracks: Track[],
+  players: Player[],
+  folder: string,
+): PlayerExportPlan {
+  const chosen = PLAYER_PROFILES.filter((p) => players.includes(p.player));
+  const flac = chosen.every((p) => p.flac_alac);
+  const hiRes = chosen.every((p) => p.hi_res);
+  const planned: PlannedTrack[] = tracks.map((t) => {
+    const reasons: string[] = [];
+    const format = t.properties.format;
+    const rate = t.properties.sample_rate_hz ?? 44_100;
+    if ((format === "flac" || format === "alac") && !flac)
+      reasons.push(`These players don't read ${format.toUpperCase()}.`);
+    if (rate > 48_000 && !hiRes)
+      reasons.push(`${rate / 1000} kHz: these players read 44.1 or 48 kHz.`);
+    return {
+      track_id: t.id,
+      path: t.path,
+      action: reasons.length
+        ? {
+            kind: "convert",
+            settings: {
+              format: "aiff",
+              bitrate_kbps: null,
+              sample_rate_hz: rate % 48_000 === 0 ? 48_000 : 44_100,
+              bit_depth: (t.properties.bit_depth ?? 16) > 16 ? 24 : 16,
+            },
+          }
+        : { kind: "copy" },
+      reasons,
+      warnings: [],
+      estimated_bytes: t.file_size,
+    };
+  });
+  const external = folder.startsWith("/Volumes/");
+  return {
+    players,
+    folder,
+    volume: {
+      mount_point: external ? "/Volumes/USB" : "/",
+      file_system: external ? "fat" : "apfs",
+      available_bytes: 16e9,
+      external,
+      depth: 1,
+      existing_files: 0,
+    },
+    problems: players.length ? [] : ["Choose at least one player."],
+    notes: external
+      ? []
+      : ["This folder is on your Mac's own disk. Copy it to a FAT32 stick."],
+    tracks: planned,
+    copy_count: planned.filter((t) => t.action.kind === "copy").length,
+    convert_count: planned.filter((t) => t.action.kind === "convert").length,
+    skip_count: 0,
+    estimated_bytes: planned.reduce((sum, t) => sum + t.estimated_bytes, 0),
+  };
+}
 
 function fileValue(track: Track, field: MetadataField): string | null {
   const t = track.tags;
@@ -580,6 +665,45 @@ export function createMetadataMock(ctx: MockContext) {
         report.skipped = ids.length - report.checked;
         return report;
       }),
+    player_profiles: async () => PLAYER_PROFILES,
+    plan_player_export: async (args) =>
+      mockPlayerPlan(
+        (args.trackIds as TrackId[]).map((id) => ctx.find(id)),
+        args.players as Player[],
+        String(args.folder),
+      ),
+    export_for_players: (args) =>
+      job(async (): Promise<ExportReport> => {
+        const plan = mockPlayerPlan(
+          (args.trackIds as TrackId[]).map((id) => ctx.find(id)),
+          args.players as Player[],
+          String(args.folder),
+        );
+        const report: ExportReport = {
+          exported: [],
+          failures: [],
+          skipped: [],
+          cancelled: false,
+        };
+        for (const [index, t] of plan.tracks.entries()) {
+          await ctx.sleep(4);
+          const name = t.path.split("/").pop() ?? "track";
+          const out =
+            t.action.kind === "convert"
+              ? name.replace(/\.[^.]+$/, ".aiff")
+              : name;
+          report.exported.push({
+            track_id: t.track_id,
+            path: `${plan.folder}/${out}`,
+          });
+          ctx.send(args.onProgress, {
+            done: index + 1,
+            total: plan.tracks.length,
+            track_id: t.track_id,
+          });
+        }
+        return report;
+      }),
     export_tracks: (args) =>
       job(async (): Promise<ExportReport> => {
         const ids = args.trackIds as TrackId[];
@@ -594,6 +718,7 @@ export function createMetadataMock(ctx: MockContext) {
         const report: ExportReport = {
           exported: [],
           failures: [],
+          skipped: [],
           cancelled: false,
         };
         for (const [index, id] of ids.entries()) {

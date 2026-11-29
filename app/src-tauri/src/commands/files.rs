@@ -11,6 +11,7 @@ use overtone_core::export::{self, ExportOptions, ExportProgress, ExportReport, E
 use overtone_core::integrity::{self, IntegrityOptions, IntegrityProgress, IntegrityRunReport};
 use overtone_core::library::Library;
 use overtone_core::model::{AudioFormat, TrackId};
+use overtone_core::players::{self, Player, PlayerExportPlan, PlayerProfile};
 use tauri::State;
 use tauri::ipc::Channel;
 
@@ -122,6 +123,58 @@ pub async fn export_tracks(
             &track_ids,
             &PathBuf::from(folder),
             &settings,
+            &options,
+            &|progress| {
+                let _ = on_progress.send(progress);
+            },
+        )?)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+/// The players a USB export can target, with what each reads.
+#[tauri::command]
+pub fn player_profiles() -> Vec<PlayerProfile> {
+    players::player_profiles()
+}
+
+/// Checks the tracks against the players and the drive `folder` is on.
+/// Writes nothing.
+#[tauri::command(async)]
+pub fn plan_player_export(
+    state: State<'_, AppState>,
+    track_ids: Vec<TrackId>,
+    folder: String,
+    players: Vec<Player>,
+) -> Result<PlayerExportPlan, CommandError> {
+    state.with_library(|library| {
+        players::plan_player_export(library, &track_ids, Path::new(&folder), &players)
+    })
+}
+
+/// Exports for the players: copies what they read, converts the rest.
+#[tauri::command]
+pub async fn export_for_players(
+    state: State<'_, AppState>,
+    track_ids: Vec<TrackId>,
+    folder: String,
+    players: Vec<Player>,
+    on_progress: Channel<ExportProgress>,
+) -> Result<ExportReport, CommandError> {
+    let slot = state.start_audit()?;
+    let library_path = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = Library::open(&library_path).map_err(CoreError::from)?;
+        let options = ExportOptions {
+            threads: 0,
+            cancel: Some(slot.cancel_flag()),
+        };
+        Ok(export::export_for_players(
+            &library,
+            &track_ids,
+            &PathBuf::from(folder),
+            &players,
             &options,
             &|progress| {
                 let _ = on_progress.send(progress);
