@@ -21,6 +21,7 @@ import {
   useModalScopes,
 } from "./hooks/useAppHotkeys";
 import { loadLibrary, useLibrary } from "./store/library";
+import { subscribeMediaCommands } from "./store/player";
 import { useUi, type View } from "./store/ui";
 import "./styles.css";
 
@@ -78,6 +79,7 @@ export default function App() {
 
   useEffect(() => {
     void loadLibrary();
+    subscribeMediaCommands();
   }, []);
 
   if (load === "error") {

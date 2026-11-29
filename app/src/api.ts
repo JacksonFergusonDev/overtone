@@ -22,6 +22,7 @@ import type { IntegrityRunReport } from "./bindings/IntegrityRunReport";
 import type { LookupProgress } from "./bindings/LookupProgress";
 import type { LookupReport } from "./bindings/LookupReport";
 import type { LookupSettings } from "./bindings/LookupSettings";
+import type { MediaCommand } from "./bindings/MediaCommand";
 import type { MetadataField } from "./bindings/MetadataField";
 import type { MetadataSuggestion } from "./bindings/MetadataSuggestion";
 import type { SuggestionId } from "./bindings/SuggestionId";
@@ -445,6 +446,12 @@ export const commands = {
   visualizerFrame: () => invoke<ArrayBuffer>("visualizer_frame"),
   analyzeTrackBeats: (trackId: TrackId) =>
     invoke<BeatStructure>("analyze_track_beats", { trackId }),
+  /** Streams commands from media keys, Control Center, and AirPods. */
+  mediaSubscribe: (onCommand: (command: MediaCommand) => void) =>
+    invoke<void>("media_subscribe", { onCommand: channel(onCommand) }),
+  /** Keeps the display from sleeping while `awake` (the Visualizer plays). */
+  setKeepDisplayAwake: (awake: boolean) =>
+    invoke<void>("set_keep_display_awake", { awake }),
   /** Imports audio files and/or folders dropped from Finder. */
   importPaths: (paths: string[]) =>
     invoke<ScanReport>("import_paths", { paths }),

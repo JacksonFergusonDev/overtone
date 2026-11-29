@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-media-subscribe"
+description = "Enables the media_subscribe command without any pre-configured scope."
+commands.allow = ["media_subscribe"]
+
+[[permission]]
+identifier = "deny-media-subscribe"
+description = "Denies the media_subscribe command without any pre-configured scope."
+commands.deny = ["media_subscribe"]

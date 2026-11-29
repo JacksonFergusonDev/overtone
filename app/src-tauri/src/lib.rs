@@ -9,6 +9,7 @@
 mod commands;
 mod error;
 pub mod ipc;
+mod media;
 mod state;
 
 use tauri::Manager;
@@ -81,6 +82,8 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         player::player_state,
         player::visualizer_frame,
         player::analyze_track_beats,
+        player::media_subscribe,
+        player::set_keep_display_awake,
     ])
 }
 
@@ -106,6 +109,11 @@ pub fn run() {
                 .join("spectrograms");
             let state = AppState::open(None, cache);
             library::allow_startup_directories(app.handle(), &state);
+            let handle = app.handle().clone();
+            state.media().attach(Box::new(move |f| {
+                // Fails only while the app is shutting down.
+                let _ = handle.run_on_main_thread(f);
+            }));
             app.manage(state);
             Ok(())
         })
@@ -169,6 +177,10 @@ mod tests {
             ("plan_tag_writes", serde_json::json!({ "trackIds": [] })),
             ("damaged_tracks", serde_json::json!({})),
             ("player_profiles", serde_json::json!({})),
+            (
+                "set_keep_display_awake",
+                serde_json::json!({ "awake": false }),
+            ),
             (
                 "plan_player_export",
                 serde_json::json!({ "trackIds": [], "folder": "/tmp/overtone-usb", "players": ["cdj-3000"] }),

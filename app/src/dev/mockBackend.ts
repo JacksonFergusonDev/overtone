@@ -1028,6 +1028,9 @@ export function createMockBackend(): (
         };
       case "visualizer_frame":
         return new ArrayBuffer(272 * 4);
+      case "media_subscribe":
+      case "set_keep_display_awake":
+        return null;
       case "analyze_track_beats":
         return {
           bpm: 128,

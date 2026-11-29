@@ -3,8 +3,11 @@ import type { PlaybackState } from "../lib/types";
 import { backend } from "../test/backendMock";
 import { TRACKS } from "../test/fixtures";
 import { useLibrary } from "./library";
+import { currentVisibleIds } from "./selectors";
 import {
+  handleMediaCommand,
   isCurrentPlaybackRead,
+  keepDisplayAwake,
   playbackReadRevision,
   playTrack,
   resetPlayer,
@@ -89,5 +92,64 @@ describe("player transport", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(backend.playerPlay).toHaveBeenCalledOnce();
     expect(usePlayer.getState().playing).toBe(true);
+  });
+});
+
+describe("system media commands", () => {
+  it("plays and pauses only when that changes something", async () => {
+    vi.useFakeTimers();
+    usePlayer.setState({ currentId: TRACKS[0].id, playing: true });
+    handleMediaCommand({ kind: "play" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(backend.playerPlay).not.toHaveBeenCalled();
+
+    handleMediaCommand({ kind: "pause" });
+    expect(usePlayer.getState().playing).toBe(false);
+    handleMediaCommand({ kind: "pause" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(backend.playerPause).toHaveBeenCalledOnce();
+
+    handleMediaCommand({ kind: "toggle_play_pause" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(backend.playerPlay).toHaveBeenCalledOnce();
+  });
+
+  it("seeks the loaded track and ignores seeks with nothing loaded", async () => {
+    vi.useFakeTimers();
+    handleMediaCommand({ kind: "seek", position_sec: 30 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(backend.playerSeek).not.toHaveBeenCalled();
+
+    usePlayer.setState({ currentId: TRACKS[0].id, duration: 210 });
+    handleMediaCommand({ kind: "seek", position_sec: 30 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(backend.playerSeek).toHaveBeenCalledWith(30);
+  });
+
+  it("follows the table order for next and previous", async () => {
+    vi.useFakeTimers();
+    useLibrary.setState({
+      tracks: new Map(TRACKS.map((track) => [track.id, track])),
+      order: TRACKS.map((track) => track.id),
+    });
+    // Missing files are skipped, as with the player bar's buttons.
+    const [first, second] = currentVisibleIds("library").filter(
+      (id) => TRACKS.find((track) => track.id === id)?.missing_since === null,
+    );
+    playTrack(first);
+    handleMediaCommand({ kind: "next_track" });
+    expect(usePlayer.getState().currentId).toBe(second);
+    handleMediaCommand({ kind: "previous_track" });
+    expect(usePlayer.getState().currentId).toBe(first);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(backend.playerLoad).toHaveBeenCalledTimes(3);
+  });
+
+  it("asks to keep the display awake only when that changes", () => {
+    keepDisplayAwake(true);
+    keepDisplayAwake(true);
+    keepDisplayAwake(false);
+    keepDisplayAwake(false);
+    expect(backend.setKeepDisplayAwake.mock.calls).toEqual([[true], [false]]);
   });
 });

@@ -10,6 +10,7 @@ use overtone_core::library::Library;
 use overtone_core::{AppStatus, CoreError};
 
 use crate::error::CommandError;
+use crate::media::MediaSession;
 
 /// The open library, shared by every short command. Long jobs open their own
 /// connection to `library_path` so they never hold this lock.
@@ -21,7 +22,9 @@ pub struct AppState {
     spectrogram_dir: PathBuf,
     model_dir: PathBuf,
     beats_dir: PathBuf,
+    now_playing_dir: PathBuf,
     player: Arc<PlaybackEngine>,
+    media: MediaSession,
     audit_busy: Arc<AtomicBool>,
     audit_cancel: Arc<AtomicBool>,
 }
@@ -44,7 +47,9 @@ impl AppState {
             spectrogram_dir,
             model_dir: cache_root.join("models"),
             beats_dir: cache_root.join("beats"),
+            now_playing_dir: cache_root.join("now-playing"),
             player: Arc::new(PlaybackEngine::new()),
+            media: MediaSession::default(),
             audit_busy: Arc::default(),
             audit_cancel: Arc::default(),
         }
@@ -66,8 +71,18 @@ impl AppState {
         &self.beats_dir
     }
 
+    /// Where the playing track's cover art is written for Now Playing.
+    pub fn now_playing_dir(&self) -> &Path {
+        &self.now_playing_dir
+    }
+
     pub fn player(&self) -> &Arc<PlaybackEngine> {
         &self.player
+    }
+
+    /// Now Playing, remote commands, and display sleep.
+    pub fn media(&self) -> &MediaSession {
+        &self.media
     }
 
     /// Runs `f` with the library locked.

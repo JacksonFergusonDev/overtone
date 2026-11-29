@@ -32,6 +32,7 @@ import { useDetails } from "../store/details";
 import { useLibrary } from "../store/library";
 import {
   isCurrentPlaybackRead,
+  keepDisplayAwake,
   playbackClock,
   playbackReadRevision,
   seek,
@@ -92,6 +93,7 @@ if (hot) {
 export function VisualizerView() {
   const active = useUi((s) => s.view === "visualizer");
   const currentId = usePlayer((s) => s.currentId);
+  const playing = usePlayer((s) => s.playing);
   const track = useLibrary((s) =>
     currentId === null ? undefined : s.tracks.get(currentId),
   );
@@ -115,6 +117,13 @@ export function VisualizerView() {
   const playheadRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [engineRevision, setEngineRevision] = useState(0);
+
+  // Like a video player, keep the display on while the Visualizer plays.
+  const awake = active && playing;
+  useEffect(() => {
+    keepDisplayAwake(awake);
+    return () => keepDisplayAwake(false);
+  }, [awake]);
   const loudnessRef = useRef<LoudnessReference | null>(null);
   // Keep the last frame across visits so reopening the view starts from the
   // live audio state rather than one silent frame.
