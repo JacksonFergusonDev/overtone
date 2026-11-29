@@ -19,9 +19,11 @@ Decided November 26, 2026.
 - **Audio-only content hashes.** Duplicate detection hashes audio content, not whole files, so tag edits do not make a track look new. See [Vibe tags](vibe-tags.md).
 - **File values and overrides are stored apart** (November 27, 2026). `tracks` holds each field exactly as last scanned from the file; `track_field_overrides` holds values the DJ set or accepted from a lookup, and wins when present; `metadata_suggestions` holds lookup results until the DJ decides. A rescan updates only `tracks`, so the DJ's values are never lost. See the [Phase 6 plan, step 2](../plans/metadata-and-conversion.md#step-2-per-field-metadata-provenance).
 
-## Playback
+## Playback and 3D visualizer
 
-Decided November 26, 2026. Playback runs in the webview with an HTML `<audio>` element fed through Tauri's asset protocol, scoped at runtime to the library folders. WKWebView plays FLAC, ALAC, AIFF, WAV, MP3, and AAC natively, which avoids a native audio thread and position events over IPC. This replaces the roadmap's original `rodio` / `cpal` plan. Revisit it only if measured seek latency or format coverage falls short.
+Updated November 28, 2026. Playback now runs on a native Rust audio thread (`cpal` + lock-free `rtrb` ring buffers) decoded through Overtone's existing `symphonia` and `overtone-ffmpeg` pipeline (`crates/audio/src/playback.rs`). This replaces the initial HTML `<audio>` webview player so the audio callback can tap sample-accurate stereo `f32` PCM without `WKWebView` CORS tainting or codec gaps.
+
+Real-time visualization DSP (`crates/audio/src/visualizer.rs`) runs 2048-point windowed real FFTs via `realfft` / `rustfft` (AArch64 NEON SIMD on Apple Silicon, ~2 us per frame) and streams compact 1,088-byte binary frames over pull-on-`rAF` `tauri::ipc::Response` (`ArrayBuffer`, zero JSON) into a Three.js WebGL2 renderer (`app/src/lib/visualizer/engine.ts`), which WebKit backs with Metal via ANGLE. Beat and downbeat tracking uses `Beat This!` (`beat-this` with pure-Rust `rten` on ARM NEON, MIT-licensed small weights cached on demand), paired with a bar-synchronous Foote novelty and multiband energy segmenter (`crates/audio/src/analysis/beats.rs`) for long-form structural transitions.
 
 ## TypeScript bindings
 

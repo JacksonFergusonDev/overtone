@@ -1,7 +1,7 @@
 import { create } from "zustand";
-import { audioSrc, errorMessage } from "../lib/backend";
+import { backend, errorMessage } from "../lib/backend";
 import { trackTitle } from "../lib/format";
-import type { TrackId } from "../lib/types";
+import type { PlaybackState, TrackId } from "../lib/types";
 import { clampTime } from "../lib/waveform";
 import { useLibrary } from "./library";
 import { currentVisibleIds } from "./selectors";
@@ -11,7 +11,7 @@ import { activeTable, useUi } from "./ui";
 export interface PlayerState {
   currentId: TrackId | null;
   playing: boolean;
-  /** Seconds; updated on `timeupdate`. The waveform reads the element directly. */
+  /** Seconds; synced from the native Rust audio engine. */
   position: number;
   duration: number;
   volume: number;
@@ -30,32 +30,114 @@ const initialState: PlayerState = {
 
 export const usePlayer = create<PlayerState>(() => initialState);
 
-let audio: HTMLAudioElement | null = null;
+/**
+ * High-resolution clock anchor synced from Rust so the waveform scrubber and
+ * 3D visualizer can read sub-frame playback time inside `requestAnimationFrame`
+ * without triggering React or Zustand re-renders.
+ */
+let anchorPosition = 0;
+let anchorTimeMs = 0;
+let anchorDuration = 0;
+let anchorPlaying = false;
+let pollTimer: ReturnType<typeof setInterval> | null = null;
 
-/** The player bar registers its single `<audio>` element here. */
-export function registerAudio(element: HTMLAudioElement | null): void {
-  audio = element;
-  if (element) element.volume = usePlayer.getState().volume;
+function nowMs(): number {
+  return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
 
-export function audioElement(): HTMLAudioElement | null {
-  return audio;
+function setClockAnchor(
+  position: number,
+  duration: number,
+  playing: boolean,
+): void {
+  anchorPosition = position;
+  anchorDuration = duration;
+  anchorPlaying = playing;
+  anchorTimeMs = nowMs();
+}
+
+/** Updates the live clock directly from a binary visualizer frame (60-120 fps). */
+export function syncClockFromFrame(
+  position: number,
+  duration: number,
+  playing: boolean,
+  ended: boolean,
+): void {
+  setClockAnchor(position, duration, playing);
+  const state = usePlayer.getState();
+  if (
+    Math.abs(state.position - position) >= 0.25 ||
+    (duration > 0 && Math.abs(state.duration - duration) >= 0.5) ||
+    (ended && state.playing)
+  ) {
+    usePlayer.setState({
+      position,
+      duration: duration > 0 ? duration : state.duration,
+      playing: ended ? false : playing,
+    });
+  }
+}
+
+/** Current interpolated playback position and duration (for `rAF` loops). */
+export function playbackClock(): { position: number; duration: number } {
+  const { position, duration, playing } = usePlayer.getState();
+  const dur = anchorDuration > 0 ? anchorDuration : duration;
+  if (!playing && !anchorPlaying) {
+    return { position, duration: dur };
+  }
+  const elapsed = Math.max(0, (nowMs() - anchorTimeMs) / 1000);
+  const interpolated = anchorPosition + elapsed;
+  return {
+    position: dur > 0 ? Math.min(dur, interpolated) : interpolated,
+    duration: dur,
+  };
+}
+
+function applyNativeState(native: PlaybackState): void {
+  const prev = usePlayer.getState();
+  const duration =
+    native.duration_sec > 0 ? native.duration_sec : prev.duration;
+  const playing = native.ended ? false : native.playing;
+  setClockAnchor(native.position_sec, duration, playing);
+  usePlayer.setState({
+    playing,
+    position: native.position_sec,
+    duration,
+    volume: native.volume,
+    error: native.error,
+  });
+  if (!playing) stopPolling();
+}
+
+function startPolling(): void {
+  if (pollTimer !== null) return;
+  pollTimer = setInterval(() => {
+    if (!usePlayer.getState().playing) {
+      stopPolling();
+      return;
+    }
+    void backend
+      .playerState()
+      .then((native) => {
+        if (native) applyNativeState(native);
+      })
+      .catch(() => {
+        // Ignore transient poll errors.
+      });
+  }, 150);
+}
+
+function stopPolling(): void {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
 }
 
 export function resetPlayer(): void {
+  stopPolling();
+  setClockAnchor(0, 0, false);
   usePlayer.setState(initialState, true);
-}
-
-function startPlayback(): void {
-  if (!audio) return;
-  const result = audio.play();
-  if (result && typeof result.catch === "function") {
-    result.catch((error: unknown) => {
-      // A newer `load()` interrupting this play isn't an error worth showing.
-      if (error instanceof DOMException && error.name === "AbortError") return;
-      usePlayer.setState({ playing: false, error: errorMessage(error) });
-    });
-  }
 }
 
 /** Why a track can't be played, or null if it can. */
@@ -76,21 +158,29 @@ export function playTrack(trackId: TrackId): void {
   }
   const track = useLibrary.getState().tracks.get(trackId);
   if (!track) return;
+  const duration = (track.properties.duration_ms ?? 0) / 1000;
+  setClockAnchor(0, duration, true);
   usePlayer.setState({
     currentId: trackId,
     playing: true,
     position: 0,
-    duration: (track.properties.duration_ms ?? 0) / 1000,
+    duration,
     error: null,
   });
-  if (audio) {
-    audio.src = audioSrc(track.path);
-    startPlayback();
-  }
+  startPolling();
+  void backend
+    .playerLoad(trackId, true)
+    .then((native) => {
+      if (native) applyNativeState(native);
+    })
+    .catch((error: unknown) => {
+      stopPolling();
+      usePlayer.setState({ playing: false, error: errorMessage(error) });
+    });
 }
 
 export function togglePlay(): void {
-  const { currentId, playing } = usePlayer.getState();
+  const { currentId, playing, position, duration } = usePlayer.getState();
   if (currentId === null) {
     // Nothing loaded yet: play the focused row, or the first one.
     const key = activeTable();
@@ -102,32 +192,58 @@ export function togglePlay(): void {
     return;
   }
   if (playing) {
-    audio?.pause();
-    usePlayer.setState({ playing: false });
+    const now = playbackClock().position;
+    stopPolling();
+    setClockAnchor(now, duration, false);
+    usePlayer.setState({ playing: false, position: now });
+    void backend
+      .playerPause()
+      .then((native) => {
+        if (native) applyNativeState(native);
+      })
+      .catch((error: unknown) => {
+        usePlayer.setState({ playing: false, error: errorMessage(error) });
+      });
   } else {
-    usePlayer.setState({ playing: true });
-    startPlayback();
+    setClockAnchor(position, duration, true);
+    usePlayer.setState({ playing: true, error: null });
+    startPolling();
+    void backend
+      .playerPlay()
+      .then((native) => {
+        if (native) applyNativeState(native);
+      })
+      .catch((error: unknown) => {
+        stopPolling();
+        usePlayer.setState({ playing: false, error: errorMessage(error) });
+      });
   }
 }
 
 export function seek(seconds: number): void {
-  const { duration } = usePlayer.getState();
-  const length =
-    audio && Number.isFinite(audio.duration) ? audio.duration : duration;
+  const { duration, playing } = usePlayer.getState();
+  const length = anchorDuration > 0 ? anchorDuration : duration;
   const target = clampTime(seconds, length);
-  if (audio) audio.currentTime = target;
+  setClockAnchor(target, length, playing);
   usePlayer.setState({ position: target });
+  void backend
+    .playerSeek(target)
+    .then((native) => {
+      if (native) applyNativeState(native);
+    })
+    .catch(() => {
+      // Keep optimistic position if seek fails in test mocks.
+    });
 }
 
 export function seekBy(delta: number): void {
-  const now = audio ? audio.currentTime : usePlayer.getState().position;
+  const now = playbackClock().position;
   seek(now + delta);
 }
 
 export function seekFraction(fraction: number): void {
   const { duration } = usePlayer.getState();
-  const length =
-    audio && Number.isFinite(audio.duration) ? audio.duration : duration;
+  const length = anchorDuration > 0 ? anchorDuration : duration;
   seek(length * fraction);
 }
 
@@ -155,6 +271,8 @@ export function skip(direction: 1 | -1): void {
 
 export function setVolume(volume: number): void {
   const value = Math.min(1, Math.max(0, volume));
-  if (audio) audio.volume = value;
   usePlayer.setState({ volume: value });
+  void backend.playerSetVolume(value).catch(() => {
+    // Ignore errors in mock environments.
+  });
 }

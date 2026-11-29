@@ -12,9 +12,10 @@
 //! Verdicts only flag tracks for a human to check by ear and spectrogram.
 //! Nothing here deletes, moves, or rewrites audio.
 
+pub mod beats;
 pub mod decode;
 pub mod fingerprint;
-mod source;
+pub(crate) mod source;
 mod spectrogram;
 mod spectrum;
 pub mod verdict;

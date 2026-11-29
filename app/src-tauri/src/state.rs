@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use overtone_audio::PlaybackEngine;
 use overtone_core::library::Library;
 use overtone_core::{AppStatus, CoreError};
 
@@ -18,6 +19,9 @@ pub struct AppState {
     library: Result<Mutex<Library>, CommandError>,
     library_path: PathBuf,
     spectrogram_dir: PathBuf,
+    model_dir: PathBuf,
+    beats_dir: PathBuf,
+    player: PlaybackEngine,
     audit_busy: Arc<AtomicBool>,
     audit_cancel: Arc<AtomicBool>,
 }
@@ -30,10 +34,17 @@ impl AppState {
         let library = overtone_core::open_library(explicit)
             .map(|(library, _)| Mutex::new(library))
             .map_err(|err| CommandError::from(&err));
+        let cache_root = spectrogram_dir
+            .parent()
+            .unwrap_or(&spectrogram_dir)
+            .to_path_buf();
         Self {
             library,
             library_path,
             spectrogram_dir,
+            model_dir: cache_root.join("models"),
+            beats_dir: cache_root.join("beats"),
+            player: PlaybackEngine::new(),
             audit_busy: Arc::default(),
             audit_cancel: Arc::default(),
         }
@@ -45,6 +56,18 @@ impl AppState {
 
     pub fn spectrogram_dir(&self) -> &Path {
         &self.spectrogram_dir
+    }
+
+    pub fn model_dir(&self) -> &Path {
+        &self.model_dir
+    }
+
+    pub fn beats_dir(&self) -> &Path {
+        &self.beats_dir
+    }
+
+    pub fn player(&self) -> &PlaybackEngine {
+        &self.player
     }
 
     /// Runs `f` with the library locked.

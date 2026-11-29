@@ -51,6 +51,14 @@ const COMMANDS: &[&str] = &[
     "write_tags",
     "restore_original_tags",
     "damaged_tracks",
+    "player_load",
+    "player_play",
+    "player_pause",
+    "player_seek",
+    "player_set_volume",
+    "player_state",
+    "visualizer_frame",
+    "analyze_track_beats",
 ];
 
 fn main() {

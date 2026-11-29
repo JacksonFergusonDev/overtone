@@ -43,6 +43,10 @@ import type { TrackId } from "./bindings/TrackId";
 import type { Vibe } from "./bindings/Vibe";
 import type { VibeId } from "./bindings/VibeId";
 import type { WaveformPeaks } from "./bindings/WaveformPeaks";
+import type { BeatStructure } from "./bindings/BeatStructure";
+import type { PlaybackState } from "./bindings/PlaybackState";
+import type { SectionKind } from "./bindings/SectionKind";
+import type { TrackSection } from "./bindings/TrackSection";
 
 export type {
   ConvertProgress,
@@ -98,6 +102,10 @@ export type {
   Vibe,
   VibeId,
   WaveformPeaks,
+  BeatStructure,
+  PlaybackState,
+  SectionKind,
+  TrackSection,
 };
 export type { AudioFormat } from "./bindings/AudioFormat";
 export type { AudioProperties } from "./bindings/AudioProperties";
@@ -393,4 +401,18 @@ export const commands = {
   /** Puts back the values files had before Overtone wrote them. */
   restoreOriginalTags: (trackIds: TrackId[] | null) =>
     invoke<MirrorReport>("restore_original_tags", { trackIds }),
+
+  /** Native Rust audio playback and real-time NEON DSP visualizer commands. */
+  playerLoad: (trackId: TrackId, autoplay: boolean) =>
+    invoke<PlaybackState>("player_load", { trackId, autoplay }),
+  playerPlay: () => invoke<PlaybackState>("player_play"),
+  playerPause: () => invoke<PlaybackState>("player_pause"),
+  playerSeek: (seconds: number) =>
+    invoke<PlaybackState>("player_seek", { seconds }),
+  playerSetVolume: (volume: number) =>
+    invoke<PlaybackState>("player_set_volume", { volume }),
+  playerState: () => invoke<PlaybackState>("player_state"),
+  visualizerFrame: () => invoke<ArrayBuffer>("visualizer_frame"),
+  analyzeTrackBeats: (trackId: TrackId) =>
+    invoke<BeatStructure>("analyze_track_beats", { trackId }),
 };

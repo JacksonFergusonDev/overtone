@@ -13,6 +13,7 @@ import { QuickTagPalette } from "./components/QuickTagPalette";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
 import { SyncView } from "./components/SyncView";
+import { VisualizerView } from "./components/VisualizerView";
 import {
   BASE_SCOPES,
   useGlobalHotkeys,
@@ -25,6 +26,7 @@ import "./styles.css";
 const VIEWS: { view: View; render: () => React.ReactNode }[] = [
   { view: "library", render: () => <LibraryView tableKey="library" /> },
   { view: "review", render: () => <LibraryView tableKey="review" /> },
+  { view: "visualizer", render: () => <VisualizerView /> },
   { view: "sync", render: () => <SyncView /> },
   { view: "settings", render: () => <SettingsView /> },
 ];

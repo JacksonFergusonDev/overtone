@@ -3,22 +3,18 @@ import {
   Play,
   SkipBack,
   SkipForward,
+  Sparkles,
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useCallback } from "react";
 import { formatClock, trackTitle } from "../lib/format";
+import { goTo } from "../store/actions";
 import { useLibrary } from "../store/library";
-import {
-  registerAudio,
-  setVolume,
-  skip,
-  togglePlay,
-  usePlayer,
-} from "../store/player";
+import { setVolume, skip, togglePlay, usePlayer } from "../store/player";
+import { useUi } from "../store/ui";
 import { Waveform } from "./Waveform";
 
-/** The single `<audio>` element, transport controls, and waveform scrubber. */
+/** Transport controls, native Rust playback status, and waveform scrubber. */
 export function PlayerBar() {
   const currentId = usePlayer((s) => s.currentId);
   const playing = usePlayer((s) => s.playing);
@@ -26,37 +22,13 @@ export function PlayerBar() {
   const duration = usePlayer((s) => s.duration);
   const volume = usePlayer((s) => s.volume);
   const error = usePlayer((s) => s.error);
+  const view = useUi((s) => s.view);
   const track = useLibrary((s) =>
     currentId === null ? undefined : s.tracks.get(currentId),
   );
 
-  const audioRef = useCallback((element: HTMLAudioElement | null) => {
-    registerAudio(element);
-  }, []);
-
   return (
     <footer className="player" aria-label="Player">
-      <audio
-        ref={audioRef}
-        preload="auto"
-        onTimeUpdate={(event) =>
-          usePlayer.setState({ position: event.currentTarget.currentTime })
-        }
-        onLoadedMetadata={(event) => {
-          const length = event.currentTarget.duration;
-          if (Number.isFinite(length)) usePlayer.setState({ duration: length });
-        }}
-        onPlay={() => usePlayer.setState({ playing: true })}
-        onPause={() => usePlayer.setState({ playing: false })}
-        onEnded={() => usePlayer.setState({ playing: false })}
-        onError={() =>
-          usePlayer.setState({
-            playing: false,
-            error:
-              "This file can't be played. The format may be unsupported or the file unreadable.",
-          })
-        }
-      />
       <div className="transport">
         <button
           type="button"
@@ -115,6 +87,15 @@ export function PlayerBar() {
       <span className="clock num" aria-label="Duration">
         {formatClock(duration)}
       </span>
+      <button
+        type="button"
+        className={`icon-button${view === "visualizer" ? " active" : ""}`}
+        aria-label="Open 3D Visualizer"
+        title="3D Visualizer"
+        onClick={() => goTo(view === "visualizer" ? "library" : "visualizer")}
+      >
+        <Sparkles size={16} aria-hidden="true" />
+      </button>
       <div className="volume">
         <button
           type="button"
