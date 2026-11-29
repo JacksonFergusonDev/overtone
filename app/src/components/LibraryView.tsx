@@ -20,6 +20,7 @@ const VERDICTS: QualityVerdict[] = [
 function FilterBar({ tableKey }: { tableKey: TableKey }) {
   const table = useUi((s) => s.tables[tableKey]);
   const damagedCount = useLibrary((s) => s.damaged.size);
+  const importCount = useLibrary((s) => s.importProblems.size);
   const view = useUi((s) => s.view);
   const vibeFilter = useUi((s) => s.vibeFilter);
   const vibes = useVibeMap();
@@ -112,6 +113,19 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
           onClick={() => updateTable(tableKey, { damaged: !table.damaged })}
         >
           Damaged <span className="chip-count">{damagedCount}</span>
+        </button>
+      )}
+      {(importCount > 0 || table.importProblems) && (
+        <button
+          type="button"
+          className="chip"
+          aria-pressed={table.importProblems}
+          title="Tracks DJ apps are likely to refuse to import: wrong extension, truncation, or broken tags"
+          onClick={() =>
+            updateTable(tableKey, { importProblems: !table.importProblems })
+          }
+        >
+          May not import <span className="chip-count">{importCount}</span>
         </button>
       )}
       {vibe && (

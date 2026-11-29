@@ -1,0 +1,46 @@
+# Find files DJ apps may refuse
+
+A file can play in Music or VLC and still be refused when you import it into Serato, Rekordbox, or Traktor. Those players recover from problems that DJ apps' importers don't. Overtone checks every file when it scans and tells you which ones are likely to fail, before you find out mid-import.
+
+The check reads each file's headers and tags, never changes the file, and takes a few seconds for a thousand tracks.
+
+## See what was found
+
+After a scan, `overtone-cli scan` says how many tracks DJ apps may refuse. To list them:
+
+```bash
+overtone-cli ls --import-problems
+```
+
+`overtone-cli show <track>` lists every finding for one track, with the specifics, such as "the header says 6:12, but the frames stop at 4:48". `ls --import-issue <issue>` lists tracks with one kind of finding, such as `ls --import-issue truncated`.
+
+In the desktop app, choose the **May not import** chip in the Library to list those tracks. The inspector's **Sound** section lists each finding for the selected track. The **Sync** view warns when tracks in your vibes may not import. Syncing still includes them, so you decide.
+
+## What the findings mean
+
+These are likely to stop an import:
+
+- **Wrong extension:** the file holds a different format from the one its name says, such as AAC saved as `.mp3`.
+- **Unreadable structure:** no audio structure Overtone recognizes, often a failed download saved as a web page or a file of zero bytes.
+- **Truncated:** the end of the audio is missing, usually from an interrupted download. Download it again.
+- **Tag before FLAC stream:** an MP3-style tag was put in front of a FLAC file.
+- **Repeated tags** and **Junk before audio:** extra tags or stray bytes at the start of an MP3.
+- **Stream changes format:** the sample rate or MPEG version changes partway through, as when files are joined.
+- **Damaged ID3 tag** and **Damaged Serato data:** tags or Serato's cue and beatgrid data that don't parse. Serato rewrites its own data when it analyses the file again.
+
+These are unusual but often fine: a wrong or missing length in the header, a checksum left over from volume tools such as MP3Gain, a bad seek table, an unusual format (such as 32-bit floating-point WAV), large artwork, an APE tag, or an unusual ID3 tag.
+
+## Repair a file
+
+Some findings can be fixed without touching the audio: a wrong extension, a tag in front of a FLAC stream, junk before an MP3's audio, and an MP3's APE tag.
+
+```bash
+overtone-cli repair
+overtone-cli repair --write
+```
+
+The first command previews each repair and what it leaves out. Add `--write` to write the copies. Pass track ids or paths to repair only those. In the desktop app, choose **Repair…** in the inspector.
+
+Overtone writes a repaired copy next to the original, such as `Track (repaired).flac`, or `Track.m4a` when only the extension was wrong. It keeps the copy only if its audio is byte for byte the same as the original's. The original isn't touched and stays the track Overtone and your DJ software use until relocation, a later step that moves them to the copy together so cue points stay attached. `overtone-cli convert --pending` lists the waiting copies, and `overtone-cli convert <track> --discard` deletes a copy.
+
+Truncated files can't be repaired: the missing audio isn't in the file.

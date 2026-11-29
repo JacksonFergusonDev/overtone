@@ -54,6 +54,10 @@ const COMMANDS: &[&str] = &[
     "player_profiles",
     "plan_player_export",
     "export_for_players",
+    "import_problem_tracks",
+    "sync_preflight",
+    "plan_repair",
+    "repair_tracks",
 ];
 
 fn main() {

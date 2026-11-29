@@ -2,8 +2,10 @@ import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { fileName, formatDateTime } from "../lib/format";
+import { hasImportProblems } from "../lib/importCheck";
 import type {
   CommentChange,
+  ImportCheck,
   MirrorReport,
   RekordboxExportPlan,
   RekordboxExportReport,
@@ -21,7 +23,7 @@ import type {
 import { confirmAction } from "../store/confirm";
 import { reloadTracks } from "../store/library";
 import { notify, notifyError } from "../store/toasts";
-import { useUi } from "../store/ui";
+import { setView, updateTable, useUi } from "../store/ui";
 import { UsbExportSection } from "./UsbExportSection";
 
 type AppKey = keyof RunningApps;
@@ -997,10 +999,37 @@ function SyncHistory({ runs }: { runs: SyncRun[] | null }) {
   );
 }
 
+/** Warns about tracks in vibes that DJ apps may refuse to import. */
+function ImportWarning({ checks }: { checks: ImportCheck[] | null }) {
+  if (!checks) return null;
+  const problems = checks.filter(hasImportProblems).length;
+  if (problems === 0) return null;
+  return (
+    <p className="banner banner-warn" role="note">
+      {problems === 1
+        ? "1 track in your vibes may not import into DJ apps"
+        : `${problems} tracks in your vibes may not import into DJ apps`}{" "}
+      (wrong extension, truncation, or broken tags). Syncing still includes
+      them.{" "}
+      <button
+        type="button"
+        className="link-button"
+        onClick={() => {
+          updateTable("library", { importProblems: true });
+          setView("library");
+        }}
+      >
+        Show them
+      </button>
+    </p>
+  );
+}
+
 export function SyncView() {
   const visible = useUi((s) => s.view === "sync");
   const [running, setRunning] = useState<RunningApps | null>(null);
   const [runs, setRuns] = useState<SyncRun[] | null>(null);
+  const [preflight, setPreflight] = useState<ImportCheck[] | null>(null);
 
   const refresh = useCallback(() => {
     backend
@@ -1011,6 +1040,7 @@ export function SyncView() {
         ),
       );
     backend.syncHistory(20).then(setRuns, () => setRuns([]));
+    backend.syncPreflight().then(setPreflight, () => setPreflight(null));
   }, []);
 
   useEffect(() => {
@@ -1027,6 +1057,7 @@ export function SyncView() {
         Preview what changes in each DJ app, then apply. Overtone backs up every
         file before it writes.
       </p>
+      <ImportWarning checks={preflight} />
       <SeratoSection running={running} onApplied={refresh} />
       <RekordboxSection running={running} onApplied={refresh} />
       <RekordboxTagsSection running={running} onApplied={refresh} />

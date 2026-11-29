@@ -1599,6 +1599,14 @@ details summary {
   margin-bottom: 8px;
 }
 
+.import-findings {
+  list-style: none;
+  margin: 4px 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
 .details-actions select,
 .field-edit input {
   min-width: 0;

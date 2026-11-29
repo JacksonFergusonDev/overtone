@@ -9,6 +9,7 @@
 - [Audio-only content hashing](decisions/content-hashing.md)
 - [ffmpeg as a child process](decisions/ffmpeg.md)
 - [Metadata lookup](decisions/metadata-lookup.md)
+- [Import check: what DJ app importers refuse](decisions/import-check.md)
 - [Lossless conversion to FLAC](decisions/lossless-conversion.md)
 - [Player compatibility for USB exports](decisions/player-compatibility.md)
 - [DJ software sync: Serato, Rekordbox, and Traktor Rust ecosystems](decisions/dj-software-sync.md)

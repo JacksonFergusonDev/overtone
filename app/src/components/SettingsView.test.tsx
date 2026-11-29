@@ -51,6 +51,13 @@ describe("Settings view", () => {
       missing: 0,
       failed: [],
       unavailable_roots: [],
+      import: {
+        checked: 0,
+        with_findings: 0,
+        with_problems: 0,
+        failed: [],
+        elapsed_ms: 0,
+      },
       elapsed_ms: 1200,
     });
     expect(

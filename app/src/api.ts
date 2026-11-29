@@ -17,6 +17,7 @@ import type { FieldValue } from "./bindings/FieldValue";
 import type { FieldWrite } from "./bindings/FieldWrite";
 import type { TagWritePlan } from "./bindings/TagWritePlan";
 import type { TagWriteProgress } from "./bindings/TagWriteProgress";
+import type { ImportCheck } from "./bindings/ImportCheck";
 import type { IntegrityProgress } from "./bindings/IntegrityProgress";
 import type { IntegrityRunReport } from "./bindings/IntegrityRunReport";
 import type { LookupProgress } from "./bindings/LookupProgress";
@@ -32,6 +33,7 @@ import type { RekordboxExportPlan } from "./bindings/RekordboxExportPlan";
 import type { RekordboxExportReport } from "./bindings/RekordboxExportReport";
 import type { RekordboxTagPlan } from "./bindings/RekordboxTagPlan";
 import type { RekordboxTagReport } from "./bindings/RekordboxTagReport";
+import type { RepairReport } from "./bindings/RepairReport";
 import type { ReviewStatus } from "./bindings/ReviewStatus";
 import type { RunningApps } from "./bindings/RunningApps";
 import type { ScanProgress } from "./bindings/ScanProgress";
@@ -54,6 +56,7 @@ export type {
   ExportProgress,
   ExportReport,
   ExportSettings,
+  ImportCheck,
   PlannedTrack,
   Player,
   PlayerExportPlan,
@@ -67,6 +70,7 @@ export type {
   LookupSettings,
   MetadataField,
   MetadataSuggestion,
+  RepairReport,
   SuggestionId,
   TagWritePlan,
   TagWriteProgress,
@@ -394,6 +398,16 @@ export const commands = {
     }),
   /** Tracks whose latest integrity check found errors in the music. */
   damagedTracks: () => invoke<TrackId[]>("damaged_tracks"),
+  /** Tracks whose import check found something DJ apps are likely to refuse. */
+  importProblemTracks: () => invoke<TrackId[]>("import_problem_tracks"),
+  /** Tracks in vibes whose import check found something, before a sync. */
+  syncPreflight: () => invoke<ImportCheck[]>("sync_preflight"),
+  /** Previews repaired copies (null: every repairable track). */
+  planRepair: (trackIds: TrackId[] | null) =>
+    invoke<RepairReport>("plan_repair", { trackIds }),
+  /** Writes verified repaired copies next to the originals. */
+  repairTracks: (trackIds: TrackId[] | null) =>
+    invoke<RepairReport>("repair_tracks", { trackIds }),
   /** Previews converting the given tracks, or every WAV and AIFF for null. */
   planConversion: (trackIds: TrackId[] | null) =>
     invoke<ConvertReport>("plan_conversion", { trackIds }),

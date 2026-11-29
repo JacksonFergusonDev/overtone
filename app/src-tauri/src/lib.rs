@@ -72,6 +72,10 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         files::player_profiles,
         files::plan_player_export,
         files::export_for_players,
+        files::import_problem_tracks,
+        files::sync_preflight,
+        files::plan_repair,
+        files::repair_tracks,
     ])
 }
 
@@ -159,6 +163,9 @@ mod tests {
             ("plan_conversion", serde_json::json!({ "trackIds": [] })),
             ("plan_tag_writes", serde_json::json!({ "trackIds": [] })),
             ("damaged_tracks", serde_json::json!({})),
+            ("import_problem_tracks", serde_json::json!({})),
+            ("sync_preflight", serde_json::json!({})),
+            ("plan_repair", serde_json::json!({ "trackIds": [] })),
             ("player_profiles", serde_json::json!({})),
             (
                 "plan_player_export",

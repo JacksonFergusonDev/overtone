@@ -5,6 +5,7 @@ import type {
   ExportSettings,
   FieldSource,
   FieldValue,
+  ImportCheck,
   IntegrityCheck,
   IntegrityRunReport,
   LookupReport,
@@ -18,6 +19,7 @@ import type {
   PlayerExportPlan,
   PlayerProfile,
   Provider,
+  RepairReport,
   TagWritePlan,
   Track,
   TrackDetails,
@@ -246,6 +248,74 @@ export function createMetadataMock(ctx: MockContext) {
     discogs: false,
     contact: null as string | null,
   };
+  /** A few deterministic import findings, so the UI has something to show. */
+  const importCheck = (track: Track): ImportCheck => {
+    const findings: ImportCheck["findings"] = [];
+    const ext = track.path.split(".").pop() ?? "";
+    if (track.id % 29 === 0 && ext === "mp3") {
+      findings.push({
+        issue: "wrong_extension",
+        detail:
+          "the contents are MP4 (AAC or ALAC), not what .mp3 promises; the file should end in .m4a",
+        repairable: true,
+      });
+    } else if (track.id % 31 === 0) {
+      findings.push({
+        issue: "truncated",
+        detail: "the header says 6:12, but the frames stop at 4:48",
+        repairable: false,
+      });
+    }
+    if (track.id % 9 === 0 && ext === "mp3") {
+      findings.push({
+        issue: "ape_tag",
+        detail: "a 0.0 MB APE tag at the end of the file",
+        repairable: true,
+      });
+    }
+    return {
+      track_id: track.id,
+      findings: repaired.has(track.id) ? [] : findings,
+      file_modified_at: track.modified_at,
+      checker_version: 1,
+      checked_at: 0,
+    };
+  };
+  const repaired = new Set<number>();
+  const PROBLEMS = new Set(["wrong_extension", "truncated"]);
+  const planRepair = (ids: TrackId[] | null): RepairReport => {
+    const report: RepairReport = {
+      planned: [],
+      repaired: [],
+      skipped: [],
+      failures: [],
+      written: false,
+    };
+    const tracks = ids ? ids.map((id) => ctx.find(id)) : ctx.tracks();
+    for (const track of tracks) {
+      const check = importCheck(track);
+      const fixes = check.findings.filter((f) => f.repairable);
+      if (fixes.length === 0) {
+        if (ids)
+          report.skipped.push({
+            track_id: track.id,
+            reason: "nothing repairable was found",
+          });
+        continue;
+      }
+      const wrong = fixes.some((f) => f.issue === "wrong_extension");
+      report.planned.push({
+        track_id: track.id,
+        source: track.path,
+        output: wrong
+          ? track.path.replace(/\.[^.]+$/, ".m4a")
+          : track.path.replace(/(\.[^.]+)$/, " (repaired)$1"),
+        fixes: fixes.map((f) => f.issue),
+        dropped: fixes.some((f) => f.issue === "ape_tag") ? ["APE tag"] : [],
+      });
+    }
+    return report;
+  };
   let nextSuggestion = 1;
   let nextConversion = 1;
 
@@ -427,11 +497,27 @@ export function createMetadataMock(ctx: MockContext) {
         suggestions: pending(track.id),
         loudness: loudness(track),
         integrity: integrity.get(track.id) ?? null,
+        import_check: importCheck(track),
         conversion: conversions.get(track.id) ?? null,
         unwritten: tagPlan(track)?.changes.map((c) => c.field) ?? [],
         restorable: originals.has(track.id),
       };
     },
+    import_problem_tracks: () =>
+      ctx
+        .tracks()
+        .filter((t) =>
+          importCheck(t).findings.some((f) => PROBLEMS.has(f.issue)),
+        )
+        .map((t) => t.id),
+    sync_preflight: () =>
+      ctx
+        .tracks()
+        .filter((t) => t.vibes.length > 0)
+        .map(importCheck)
+        .filter((c) => c.findings.length > 0),
+    plan_repair: (args) =>
+      planRepair((args.trackIds as TrackId[] | null) ?? null),
     damaged_tracks: () =>
       [...integrity.values()]
         .filter((check) => !check.clean && !check.edge_only)
@@ -738,6 +824,28 @@ export function createMetadataMock(ctx: MockContext) {
             total: ids.length,
             track_id: id,
           });
+        }
+        return report;
+      }),
+    repair_tracks: (args) =>
+      job(async (): Promise<RepairReport> => {
+        const report = planRepair((args.trackIds as TrackId[] | null) ?? null);
+        report.written = true;
+        for (const plan of report.planned) {
+          await ctx.sleep(6);
+          repaired.add(plan.track_id);
+          conversions.set(plan.track_id, {
+            id: nextConversion++,
+            track_id: plan.track_id,
+            output_path: plan.output,
+            format: plan.output.split(".").pop() ?? "mp3",
+            status: "pending_relocation",
+            dropped: plan.dropped,
+            serato: [],
+            frames: 0,
+            created_at: ctx.now(),
+          });
+          report.repaired.push(plan.track_id);
         }
         return report;
       }),

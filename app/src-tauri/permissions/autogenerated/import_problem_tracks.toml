@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-import-problem-tracks"
+description = "Enables the import_problem_tracks command without any pre-configured scope."
+commands.allow = ["import_problem_tracks"]
+
+[[permission]]
+identifier = "deny-import-problem-tracks"
+description = "Denies the import_problem_tracks command without any pre-configured scope."
+commands.deny = ["import_problem_tracks"]

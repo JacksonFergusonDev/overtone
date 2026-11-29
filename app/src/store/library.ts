@@ -31,6 +31,8 @@ export interface LibraryState {
   spectrograms: ReadonlyMap<string, SpectrogramImage>;
   /** Tracks whose latest integrity check found errors in the music. */
   damaged: ReadonlySet<TrackId>;
+  /** Tracks whose import check found something DJ apps are likely to refuse. */
+  importProblems: ReadonlySet<TrackId>;
 }
 
 const initialState: LibraryState = {
@@ -43,6 +45,7 @@ const initialState: LibraryState = {
   waveforms: new Map(),
   spectrograms: new Map(),
   damaged: new Set(),
+  importProblems: new Set(),
 };
 
 export const useLibrary = create<LibraryState>(() => initialState);
@@ -69,11 +72,12 @@ export async function loadLibrary(): Promise<void> {
   if (useLibrary.getState().load !== "idle") return;
   useLibrary.setState({ load: "loading" });
   try {
-    const [status, tracks, vibes, damaged] = await Promise.all([
+    const [status, tracks, vibes, damaged, importProblems] = await Promise.all([
       backend.appStatus(),
       backend.listTracks(),
       backend.listVibes(),
       backend.damagedTracks(),
+      backend.importProblemTracks(),
     ]);
     useLibrary.setState({
       load: "ready",
@@ -81,6 +85,7 @@ export async function loadLibrary(): Promise<void> {
       vibes,
       ...indexTracks(tracks),
       damaged: new Set(damaged),
+      importProblems: new Set(importProblems),
       error: null,
     });
   } catch (error) {
@@ -91,11 +96,12 @@ export async function loadLibrary(): Promise<void> {
 /** Re-reads every track and the status, for example after a scan or audit. */
 export async function reloadTracks(): Promise<void> {
   try {
-    const [status, tracks, vibes, damaged] = await Promise.all([
+    const [status, tracks, vibes, damaged, importProblems] = await Promise.all([
       backend.appStatus(),
       backend.listTracks(),
       backend.listVibes(),
       backend.damagedTracks(),
+      backend.importProblemTracks(),
     ]);
     // An audit may have produced new reports, so drop cached spectrograms.
     useLibrary.setState({
@@ -103,6 +109,7 @@ export async function reloadTracks(): Promise<void> {
       vibes,
       ...indexTracks(tracks),
       damaged: new Set(damaged),
+      importProblems: new Set(importProblems),
       spectrograms: new Map(),
     });
   } catch (error) {

@@ -13,7 +13,7 @@ Scans and audits run in the background. Their progress shows in the status bar a
 
 ## Browse and play
 
-The **Library** view lists every track. Click a column header to sort by it, and click it again to reverse the order. Use the search field (`/` or `⌘ F`) to find tracks by title, artist, album, or comment, and the chips next to it to show only certain verdicts or missing files. Once **Check files** finds decode errors inside the music of any track, a **Damaged** chip appears with their count; choose it to list only those tracks.
+The **Library** view lists every track. Click a column header to sort by it, and click it again to reverse the order. Use the search field (`/` or `⌘ F`) to find tracks by title, artist, album, or comment, and the chips next to it to show only certain verdicts or missing files. Once **Check files** finds decode errors inside the music of any track, a **Damaged** chip appears with their count; choose it to list only those tracks. Likewise, **May not import** lists tracks DJ apps are likely to refuse ([Find files DJ apps may refuse](import-check.md)).
 
 Click a vibe in the sidebar to show only its tracks, including tracks in vibes nested below it. Choose **Library** to show everything again.
 
@@ -49,16 +49,16 @@ In the Library view, press `I` to show or hide the inspector for the focused tra
 
 The inspector (`I`) also shows, below the quality section, everything Overtone knows about the focused track.
 
-- **Sound:** loudness (LUFS), true peak, loudness range, clipping, and silence before the music, measured by the audit. **Check the file** decodes the whole track with ffmpeg and reports decode errors. Errors only in junk at the very start or end are called out separately, because the music itself is fine.
+- **Sound:** loudness (LUFS), true peak, loudness range, clipping, and silence before the music, measured by the audit. **Check the file** decodes the whole track with ffmpeg and reports decode errors. Errors only in junk at the very start or end are called out separately, because the music itself is fine. Below that, the scan's import check lists anything DJ apps may refuse, and **Repair…** writes a fixed copy when the problem can be fixed without touching the audio.
 - **Metadata:** each field shows where its value came from: **file**, **you**, or the lookup service you accepted it from. Choose **Edit** to set your own value, which rescans never replace, and **Revert** to go back to the file's value. **Show all fields** includes empty ones. A dot marks values the audio file doesn't hold yet; **Write to file…** shows the changes and writes them after you confirm, and **Restore the file's original values** undoes that. See [Write your values into your files](metadata.md#write-your-values-into-your-files).
 - **Suggestions:** **Look this track up** searches MusicBrainz, and AcoustID and Discogs once you add keys in Settings. Each result waits here with its source and match strength. Choose **Accept** (or **Replace** when it would change a value you already have) or **Reject**. Rejected values never come back. Lookups never touch Comment, Grouping, or your Genre.
-- **Files:** pick a format and choose **Export a copy…** to write a copy into a folder you pick, with your tags and artwork ([Export copies](export.md)). For WAV and AIFF tracks, **Convert to FLAC…** shows what carries over and writes a verified FLAC beside the original ([Convert to FLAC](convert.md)). The original stays the track your DJ software uses; **Discard the FLAC** deletes the new file.
+- **Files:** pick a format and choose **Export a copy…** to write a copy into a folder you pick, with your tags and artwork ([Export copies](export.md)). For WAV and AIFF tracks, **Convert to FLAC…** shows what carries over and writes a verified FLAC beside the original ([Convert to FLAC](convert.md)). The original stays the track your DJ software uses; **Discard the copy** deletes the new file.
 
 In **Settings**, **Metadata lookup** holds your AcoustID key, Discogs token, and optional MusicBrainz contact, and **Look up new tracks** looks up every track that hasn't been looked up yet. **Files** has **Check files** to check every track for decode errors, **Convert to FLAC…** for every WAV and AIFF track, and **Write metadata…** to write every track's values you set or accepted into its file. Checks and conversions need ffmpeg. You can cancel any of them; finished tracks keep their results.
 
 ## Sync to your DJ software
 
-Open **Sync** in the sidebar. The top of the view shows whether Serato, Rekordbox, and Traktor are running.
+Open **Sync** in the sidebar. The top of the view shows whether Serato, Rekordbox, and Traktor are running, and warns when tracks in your vibes may not import; **Show them** lists those tracks.
 
 - **Serato:** choose **Preview** to see which crate files Overtone would create, update, or delete in each `_Serato_` folder, and any tracks skipped because they're on another drive. Quit Serato, then choose **Apply**. Overtone backs up each folder before writing.
 - **Rekordbox:** choose **Preview** to see the playlists Overtone would write to `rekordbox.xml`, then **Export**. You can export while Rekordbox is running. In Rekordbox, open Preferences > Advanced > Database and set **rekordbox xml > Imported Library** to the exported file, then import the Overtone playlists from the **rekordbox xml** section of the sidebar. Import again after each export.

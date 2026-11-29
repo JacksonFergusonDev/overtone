@@ -60,6 +60,10 @@
     "allow-damaged-tracks",
     "allow-player-profiles",
     "allow-plan-player-export",
-    "allow-export-for-players"
+    "allow-export-for-players",
+    "allow-import-problem-tracks",
+    "allow-sync-preflight",
+    "allow-plan-repair",
+    "allow-repair-tracks"
   ]
 }

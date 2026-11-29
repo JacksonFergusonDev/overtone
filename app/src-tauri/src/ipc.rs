@@ -46,6 +46,8 @@ pub struct TrackDetails {
     pub suggestions: Vec<overtone_core::model::MetadataSuggestion>,
     pub loudness: Option<overtone_core::model::LoudnessReport>,
     pub integrity: Option<overtone_core::model::IntegrityCheck>,
+    /// What DJ apps' importers may refuse in the file, found at scan time.
+    pub import_check: Option<overtone_core::model::ImportCheck>,
     pub conversion: Option<overtone_core::model::Conversion>,
     /// Your or accepted values the file doesn't hold yet.
     pub unwritten: Vec<overtone_core::model::MetadataField>,

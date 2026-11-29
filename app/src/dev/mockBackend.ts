@@ -888,6 +888,13 @@ export function createMockBackend(): (
       missing: state.tracks.filter((t) => t.missing_since !== null).length,
       failed: [],
       unavailable_roots: [],
+      import: {
+        checked: total,
+        with_findings: 0,
+        with_problems: 0,
+        failed: [],
+        elapsed_ms: 30,
+      },
       elapsed_ms: 420,
     };
   };

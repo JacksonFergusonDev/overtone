@@ -15,6 +15,8 @@ export interface TrackFilter {
   needsReview: boolean;
   /** Only these tracks (with decode errors in the music); null shows all. */
   damagedIds: ReadonlySet<TrackId> | null;
+  /** Only these tracks (DJ apps may refuse to import them); null shows all. */
+  importIds: ReadonlySet<TrackId> | null;
 }
 
 export const EMPTY_FILTER: TrackFilter = {
@@ -24,6 +26,7 @@ export const EMPTY_FILTER: TrackFilter = {
   vibeIds: null,
   needsReview: false,
   damagedIds: null,
+  importIds: null,
 };
 
 export function verdictOf(track: Track): QualityVerdict {
@@ -66,6 +69,7 @@ export function matchesTrack(
 ): boolean {
   if (filter.needsReview && !needsReview(track)) return false;
   if (filter.damagedIds && !filter.damagedIds.has(track.id)) return false;
+  if (filter.importIds && !filter.importIds.has(track.id)) return false;
   if (filter.missing === "missing" && track.missing_since === null)
     return false;
   if (filter.missing === "present" && track.missing_since !== null)
