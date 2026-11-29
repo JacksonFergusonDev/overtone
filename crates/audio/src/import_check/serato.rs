@@ -85,6 +85,41 @@ pub(super) fn check_vorbis(entries: &[Vec<u8>], out: &mut Findings) {
     }
 }
 
+/// Checks the value of an M4A's `----:com.serato.dj:markers` tag: base64
+/// of the same wrapper FLAC fields use, around a `Markers_` block that holds
+/// 14 entries of 19 bytes (22 in ID3 tags).
+pub(super) fn check_mp4_markers(value: &[u8], out: &mut Findings) {
+    let problem = decode_base64_lenient(value)
+        .and_then(|decoded| {
+            let rest = decoded.strip_prefix(FLAC_PREFIX)?;
+            let nul = rest.iter().position(|b| *b == 0)?;
+            Some(mp4_markers(&rest[nul + 1..]))
+        })
+        .unwrap_or(Some("has the wrong header"));
+    if let Some(problem) = problem {
+        out.add(
+            ImportIssue::DamagedSeratoData,
+            format!(
+                "Serato Markers_ (in the M4A's tags) {problem}; Serato rewrites it when it analyses the file again"
+            ),
+        );
+    }
+}
+
+fn mp4_markers(payload: &[u8]) -> Option<&'static str> {
+    if !payload.starts_with(&[0x02, 0x05]) {
+        return Some("has an unknown version");
+    }
+    let Some(count) = payload.get(2..6) else {
+        return Some("is cut off");
+    };
+    let count = u32::from_be_bytes([count[0], count[1], count[2], count[3]]) as usize;
+    // A stray byte from Serato's base64 may follow.
+    let expected = count.checked_mul(19).and_then(|n| n.checked_add(10));
+    (!matches!(expected, Some(n) if payload.len() == n || payload.len() == n + 1))
+        .then_some("doesn't match its own marker count")
+}
+
 fn markers2(payload: &[u8]) -> Option<&'static str> {
     let Some(text) = payload.strip_prefix(&[0x01, 0x01]) else {
         return Some("has an unknown version");

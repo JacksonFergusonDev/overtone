@@ -237,10 +237,23 @@ struct Walk {
     rest_uniform: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Encoder {
+    Lame,
+    /// Lavf or Lavc, FFmpeg's writers.
+    Ffmpeg,
+    Other,
+    /// The slot is zeros or cut off.
+    Missing,
+}
+
 /// A Xing, Info, or VBRI header: what it says about the stream.
 #[derive(Debug, Clone, Copy)]
 struct InfoHeader {
     name: &'static str,
+    /// Whether the encoder slot after the Xing fields names LAME, Lavf or
+    /// Lavc, something else, or nothing.
+    encoder: Encoder,
     frames: Option<u64>,
     bytes: Option<u64>,
 }
@@ -386,7 +399,9 @@ fn walk_frames(src: &mut Source<File>, start: u64, end: u64) -> Result<Walk, Pay
                     walk.first_is_info = false;
                     walk.first = Some(header);
                 } else {
-                    if !first.same_stream(header) && walk.change.is_none() {
+                    if (!first.same_stream(header) || first.mono != header.mono)
+                        && walk.change.is_none()
+                    {
                         walk.change = Some((samples, header));
                     }
                     if header.bitrate_kbps != first.bitrate_kbps {
@@ -521,7 +536,23 @@ fn info_header(frame: &[u8], header: MpegHeader) -> Option<InfoHeader> {
         let frames = (flags & 1 != 0).then(|| field(8)).flatten();
         let bytes_at = if flags & 1 != 0 { 12 } else { 8 };
         let bytes = (flags & 2 != 0).then(|| field(bytes_at)).flatten();
+        // The encoder name follows whichever of frames, bytes, a 100-byte
+        // table of contents, and quality are present.
+        let mut slot = 8;
+        for (bit, len) in [(1, 4), (2, 4), (4, 100), (8, 4)] {
+            if flags & bit != 0 {
+                slot += len;
+            }
+        }
+        let encoder = match frame.get(xing + slot..xing + slot + 4) {
+            Some(b"LAME") => Encoder::Lame,
+            Some(b"Lavf" | b"Lavc") => Encoder::Ffmpeg,
+            Some(name) if name.iter().all(|b| *b == 0) => Encoder::Missing,
+            Some(_) => Encoder::Other,
+            None => Encoder::Missing,
+        };
         return Some(InfoHeader {
+            encoder,
             name: if &tag[..4] == b"Xing" { "Xing" } else { "Info" },
             frames,
             bytes,
@@ -529,6 +560,7 @@ fn info_header(frame: &[u8], header: MpegHeader) -> Option<InfoHeader> {
     }
     let vbri = frame.get(36..54)?;
     (&vbri[..4] == b"VBRI").then(|| InfoHeader {
+        encoder: Encoder::Other,
         name: "VBRI",
         frames: Some(u64::from(u32::from_be_bytes([
             vbri[14], vbri[15], vbri[16], vbri[17],
@@ -571,12 +603,22 @@ fn report(walk: &Walk, first: MpegHeader, out: &mut Findings) {
         );
     }
     if let Some((at, changed)) = walk.change {
+        let what = if first.same_stream(changed) {
+            format!(
+                "switches from {} to {}",
+                if first.mono { "mono" } else { "stereo" },
+                if changed.mono { "mono" } else { "stereo" }
+            )
+        } else {
+            format!(
+                "changes from {} Hz to {} Hz (or changes MPEG version)",
+                first.sample_rate, changed.sample_rate
+            )
+        };
         out.add(
             ImportIssue::StreamChanges,
             format!(
-                "the stream changes from {} Hz to {} Hz (or changes MPEG version) at {}, as joined files do",
-                first.sample_rate,
-                changed.sample_rate,
+                "the stream {what} at {}, as joined files do",
                 clock(at, first.sample_rate)
             ),
         );
@@ -620,6 +662,25 @@ fn report(walk: &Walk, first: MpegHeader, out: &mut Findings) {
 
 /// The Xing, Info, or VBRI header against the stream it heads.
 fn report_info(walk: &Walk, length_reported: bool, out: &mut Findings) {
+    if let Some(info) = walk.info
+        && info.name != "VBRI"
+        && matches!(info.encoder, Encoder::Ffmpeg | Encoder::Missing)
+        && let Some(first) = walk.first
+    {
+        let who = if info.encoder == Encoder::Ffmpeg {
+            "written by FFmpeg (Lavf or Lavc)"
+        } else {
+            "with no encoder named"
+        };
+        out.add(
+            ImportIssue::AmbiguousFirstFrame,
+            format!(
+                "the first frame is an {} frame {who}; Traktor counts it as audio and Rekordbox skips it, so cue points and beatgrids sit {} ms apart between the two apps. DJ apps still import the file",
+                info.name,
+                u64::from(first.samples()) * 1000 / u64::from(first.sample_rate)
+            ),
+        );
+    }
     if let Some((frame, name)) = walk.extra_info {
         let detail = match walk.info {
             Some(info) => format!(
@@ -670,8 +731,9 @@ fn report_frames(walk: &Walk, first: MpegHeader, out: &mut Findings) {
         out.add(
             ImportIssue::UnusualFormat,
             format!(
-                "only {} audio frames ({}), too few for a reader to recognise as MPEG audio",
+                "only {} audio {} ({}), too few for a reader to recognise as MPEG audio",
                 walk.frames,
+                if walk.frames == 1 { "frame" } else { "frames" },
                 clock(walk.frames * u64::from(first.samples()), first.sample_rate)
             ),
         );

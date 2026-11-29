@@ -26,15 +26,16 @@ These are likely to stop an import:
 - **Tag before FLAC stream:** an MP3-style tag was put in front of a FLAC file.
 - **Repeated tags** and **Junk before audio:** extra tags or stray bytes at the start of an MP3.
 - **Stream changes format:** the sample rate or MPEG version changes partway through, as when files are joined.
-- **Damaged ID3 tag** and **Damaged Serato data:** tags or Serato's cue and beatgrid data that don't parse. Serato rewrites its own data when it analyses the file again.
+- **Damaged ID3 tag** and **Damaged Serato data:** tags, or Serato's cue and beatgrid data (in MP3, FLAC, and M4A files), that don't parse. Serato rewrites its own data when it analyses the file again.
 
-These are unusual but often fine: a wrong or missing length in the header, a checksum left over from volume tools such as MP3Gain (or MP3 frames that fail their own CRC), a bad seek table, an unusual format (such as 32-bit floating-point WAV, or an MP3 with fewer than 10 frames), large artwork, an APE tag, or an unusual ID3 tag.
+These are unusual but often fine: a wrong or missing length in the header, a checksum left over from volume tools such as MP3Gain (or MP3 frames that fail their own CRC), a bad seek table, an unusual format (such as 32-bit floating-point WAV, or an MP3 with fewer than 10 frames), large artwork, an APE tag, or an unusual ID3 tag. A FLAC with two Vorbis comment blocks, two seek tables, or two STREAMINFO blocks is an unusual tag too, and so is an MP3 whose channels switch between mono and stereo (a stream change).
 
 These are cautions too, and each says exactly what it found:
 
 - **Junk after audio:** bytes after the last MP3 frame that aren't a tag, or a last frame cut short. Overtone can't remove these without changing the audio it fingerprints, so there is no repair.
 - **Lyrics3 tag:** an old lyrics tag at the end of an MP3 that many readers don't know.
 - **Bad Xing or Info header:** the MP3's length header states the wrong number of bytes, describes a different format from the audio, or appears twice or not in the first frame.
+- **Info frame may shift cues:** the MP3's first frame is an Info or Xing frame written by FFmpeg, or with no encoder named. Traktor counts it as audio and Rekordbox skips it, so the same cue point or beatgrid sits about 26 ms apart in the two apps. **This is not an import problem:** every DJ app still opens the file. It matters when you use both Traktor and Rekordbox. Overtone offers no repair, because removing the frame would change the audio; you can re-encode with `ffmpeg -write_xing 0`.
 - **Invalid FLAC metadata:** a picture, cue sheet, or Vorbis comment that breaks the FLAC format's own rules, such as a field name with unusual characters or text that isn't UTF-8.
 
 ## Repair a file

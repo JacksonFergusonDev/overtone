@@ -74,10 +74,15 @@ pub enum ImportIssue {
     /// invalid picture or cue sheet, or a Vorbis comment with an illegal
     /// field name or text that isn't UTF-8.
     BadFlacMetadata,
+    /// The first MP3 frame is an Info or Xing frame that Traktor counts as
+    /// audio and Rekordbox skips (Lavf or Lavc wrote it, or no encoder is
+    /// named), so the same cue point or beatgrid sits about 26 ms apart in
+    /// the two apps. Not an import refusal.
+    AmbiguousFirstFrame,
 }
 
 impl ImportIssue {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::WrongExtension,
         Self::Unreadable,
         Self::Truncated,
@@ -99,6 +104,7 @@ impl ImportIssue {
         Self::LyricsTag,
         Self::BadInfoHeader,
         Self::BadFlacMetadata,
+        Self::AmbiguousFirstFrame,
     ];
 
     /// How likely the issue is to stop an import.
@@ -124,7 +130,8 @@ impl ImportIssue {
             | Self::TrailingJunk
             | Self::LyricsTag
             | Self::BadInfoHeader
-            | Self::BadFlacMetadata => ImportSeverity::Caution,
+            | Self::BadFlacMetadata
+            | Self::AmbiguousFirstFrame => ImportSeverity::Caution,
         }
     }
 
@@ -152,6 +159,7 @@ impl ImportIssue {
             Self::LyricsTag => "Lyrics3 tag",
             Self::BadInfoHeader => "Bad Xing or Info header",
             Self::BadFlacMetadata => "Invalid FLAC metadata",
+            Self::AmbiguousFirstFrame => "Info frame may shift cues",
         }
     }
 
@@ -178,6 +186,7 @@ impl ImportIssue {
             Self::LyricsTag => "lyrics_tag",
             Self::BadInfoHeader => "bad_info_header",
             Self::BadFlacMetadata => "bad_flac_metadata",
+            Self::AmbiguousFirstFrame => "ambiguous_first_frame",
         }
     }
 

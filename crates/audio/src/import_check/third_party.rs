@@ -11,8 +11,9 @@ use std::path::Path;
 
 use overtone_model::ImportIssue;
 use overtone_model::ImportIssue::{
-    ApeTag, BadFlacMetadata, BadSeekTable, DamagedTag, JunkBeforeAudio, LengthMismatch, LyricsTag,
-    TrailingJunk, Truncated, Unreadable, UnusualFormat,
+    AmbiguousFirstFrame, ApeTag, BadFlacMetadata, BadSeekTable, DamagedTag, JunkBeforeAudio,
+    LengthMismatch, LyricsTag, RepeatedTags, TagBeforeFlac, TrailingJunk, Truncated, Unreadable,
+    UnusualFormat, UnusualTag, WrongExtension,
 };
 
 use super::check_file;
@@ -167,7 +168,7 @@ fn damaged_copies_of_real_files_never_panic() {
         state ^= state << 17;
         state
     };
-    for project in ["mutagen", "libflac"] {
+    for project in ["mutagen", "libflac", "lofty", "taglib"] {
         for entry in std::fs::read_dir(Path::new(THIRD_PARTY).join(project)).expect("dir") {
             let path = entry.expect("entry").path();
             let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
@@ -194,4 +195,169 @@ fn damaged_copies_of_real_files_never_panic() {
             }
         }
     }
+}
+
+#[test]
+fn lofty_files() {
+    let l = "lofty";
+    // 417 zero bytes, then frames. Zeros before the first frame are padding,
+    // not junk, so nothing is reported beyond the file being only a few
+    // frames long.
+    expect(l, "junk.mp3", &[UnusualFormat]);
+    // Four spaces between the ID3v2.3 tag and the first frame.
+    // Written by FFmpeg, so its first frame is a Lavf Info frame.
+    expect(
+        l,
+        "junk_between_id3_and_mp3.mp3",
+        &[JunkBeforeAudio, UnusualFormat, AmbiguousFirstFrame],
+    );
+    let found = check_file(
+        &Path::new(THIRD_PARTY)
+            .join(l)
+            .join("junk_between_id3_and_mp3.mp3"),
+    )
+    .expect("check");
+    let junk = found
+        .iter()
+        .find(|f| f.issue == JunkBeforeAudio)
+        .expect("junk");
+    assert!(junk.repairable && junk.detail.contains("4 bytes"));
+    // Two ID3v2 tags back to back.
+    expect(
+        l,
+        "issue_87_duplicate_id3v2.mp3",
+        &[RepeatedTags, AmbiguousFirstFrame],
+    );
+    // A large tag padding followed by four frames.
+    expect(l, "rev_frame_sync_search.mp3", &[UnusualFormat]);
+    // Lyrics3v2 can be stripped by byte range; Lyrics3v1 has no length and
+    // so can't.
+    expect(l, "lyrics3v2.mp3", &[LyricsTag, AmbiguousFirstFrame]);
+    expect(l, "lyrics3.mp3", &[LyricsTag, AmbiguousFirstFrame]);
+    let v1 = check_file(&Path::new(THIRD_PARTY).join(l).join("lyrics3.mp3")).expect("check");
+    assert!(
+        !v1.iter()
+            .find(|f| f.issue == LyricsTag)
+            .expect("lyrics")
+            .repairable
+    );
+    // An ID3v2.4 tag in front of fLaC.
+    expect(l, "flac_with_id3v2.flac", &[TagBeforeFlac]);
+    // Two VORBIS_COMMENT blocks: Caution, since libFLAC tolerates it.
+    expect(l, "two_vorbis_comments.flac", &[UnusualTag]);
+    assert_eq!(
+        UnusualTag.severity(),
+        overtone_model::ImportSeverity::Caution
+    );
+    // Only the tags of an M4A, with no mdat atom (the file was cut down to
+    // its metadata).
+    expect(l, "ilst_trailing_padding.m4a", &[Unreadable]);
+}
+
+#[test]
+fn taglib_files() {
+    let t = "taglib";
+    // Junk with false MPEG sync patterns in front of real frames. The
+    // checker finds the real first frame (327, 374 or 969 bytes in) and
+    // reports the junk, not a bad stream.
+    expect(t, "invalid-frames1.mp3", &[JunkBeforeAudio]);
+    expect(
+        t,
+        "invalid-frames3.mp3",
+        &[JunkBeforeAudio, UnusualFormat, TrailingJunk],
+    );
+    // A known weakness: the junk before the real frames in this file
+    // contains a run that parses as raw AAC (ADTS), and the first-frame
+    // finder (shared with the payload hash, so not changed here) takes it
+    // for the stream. The result is a wrong-extension finding instead of
+    // junk before an MP3.
+    expect(t, "invalid-frames2.mp3", &[WrongExtension, UnusualFormat]);
+    // 2255 bytes of random data before the audio, a header promising 31
+    // minutes, and bytes after the last frame.
+    expect(
+        t,
+        "garbage.mp3",
+        &[JunkBeforeAudio, Truncated, TrailingJunk],
+    );
+    // Tags that claim more bytes than the file has.
+    for name in [
+        "w000.mp3",
+        "excessive_alloc.mp3",
+        "compressed_id3_frame.mp3",
+        "compressed_id3_frame_invalid.mp3",
+    ] {
+        expect(t, name, &[Unreadable]);
+    }
+    // Only an ID3v2.4 tag with an extended header, no audio.
+    expect(t, "extended-header.mp3", &[Unreadable]);
+    // Two ID3v2 tags, then five frames.
+    expect(t, "duplicate_id3v2.mp3", &[RepeatedTags, UnusualFormat]);
+    // A VBRI header promising 3:42 in an 8 KB slice that ends mid-frame.
+    expect(t, "rare_frames.mp3", &[Truncated, TrailingJunk]);
+    // No VBR header and clean frames.
+    expect(t, "bladeenc.mp3", &[]);
+    // A real FLAC whose frames start with the same bits as an MPEG sync:
+    // still FLAC, nothing to report.
+    expect(t, "mpeg-sync-flac.flac", &[]);
+    // Valid but unusual FLACs: a seek table with no points, and a padding
+    // block of zero bytes. The empty seek table isn't a "bad" one.
+    expect(t, "zero-sized-padding.flac", &[]);
+    expect(t, "empty-seektable.flac", &[Truncated]);
+    // MPEG audio in a WAV wrapper is reported as the wrong kind of file,
+    // as the WAV check does for format tag 0x55, and the file ends inside
+    // a trailing chunk.
+    expect(t, "mpeg-in-wave.wav", &[WrongExtension, Truncated]);
+    // Fuzz-found files: chunks that are too short, impossible, odd sized,
+    // or empty.
+    expect(t, "segfault.wav", &[Unreadable]);
+    expect(t, "segfault.aif", &[Unreadable]);
+    expect(t, "invalid-chunk.wav", &[Unreadable]);
+    expect(t, "zero-size-chunk.wav", &[]);
+    expect(t, "noise_odd.aif", &[]);
+    // MPEG Layer I or II audio under an AIFF name.
+    expect(t, "excessive_alloc.aif", &[WrongExtension, UnusualFormat]);
+    // A QuickTime file that starts with a moov atom, not ftyp.
+    expect(t, "64bit.mp4", &[Unreadable]);
+}
+
+#[test]
+fn reads_id3_tags_that_hold_no_audio() {
+    // These files are only ID3v2 tags, so the file check calls them
+    // unreadable; the tag walker still reads them.
+    let tag = |project: &str, name: &str| {
+        let mut out = super::Findings::default();
+        let bytes = std::fs::read(Path::new(THIRD_PARTY).join(project).join(name)).expect("read");
+        super::id3::inspect_leading(&bytes, &mut out);
+        out.0.into_iter().map(|f| f.issue).collect::<Vec<_>>()
+    };
+    // The extended header flag.
+    assert_eq!(tag("taglib", "extended-header.mp3"), [UnusualTag]);
+    // A zlib-compressed frame, in a tag that is cut off after it.
+    assert!(tag("taglib", "compressed_id3_frame.mp3").contains(&UnusualTag));
+}
+
+#[test]
+fn mixxx_junk_with_false_syncs_before_the_audio() {
+    // 1036 bytes of garbage with many false MPEG sync patterns, then
+    // 320 kbps frames, cut after 12 whole frames. The false syncs must not
+    // be taken for the stream or for a free-format bitrate.
+    let source = Path::new(THIRD_PARTY).join("mixxx/free_mode_garbage_head.mp3");
+    let found = check_file(&source).expect("check");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].issue, JunkBeforeAudio);
+    assert!(found[0].repairable);
+    assert!(
+        found[0].detail.contains("1036 bytes"),
+        "{}",
+        found[0].detail
+    );
+
+    let dir = tempfile::TempDir::new().expect("dir");
+    let copy = dir.path().join("a.mp3");
+    std::fs::copy(&source, &copy).expect("copy");
+    let plan = super::repair::plan_repair(&copy)
+        .expect("plan")
+        .expect("repairable");
+    super::repair::write_repair(&overtone_fs::ProtectedRoots::none(), &plan).expect("repair");
+    assert_eq!(check_file(Path::new(&plan.output)).expect("check"), []);
 }

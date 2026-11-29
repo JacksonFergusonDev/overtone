@@ -90,15 +90,9 @@ fn frames(header: [u8; 4], count: usize) -> Vec<u8> {
     out
 }
 
-/// A 44.1 kHz Info frame stating `stated` frames.
+/// A 44.1 kHz Info frame stating `stated` frames, from LAME.
 fn info_frame(stated: u32) -> Vec<u8> {
-    let mut frame = vec![0u8; 417];
-    frame[..4].copy_from_slice(&HEADER_44K);
-    let at = 4 + 32;
-    frame[at..at + 4].copy_from_slice(b"Info");
-    frame[at + 4..at + 8].copy_from_slice(&1u32.to_be_bytes());
-    frame[at + 8..at + 12].copy_from_slice(&stated.to_be_bytes());
-    frame
+    info_frame_with(HEADER_44K, 417, stated, None)
 }
 
 fn mp3(dir: &TempDir, name: &str, parts: &[&[u8]]) -> PathBuf {
@@ -367,8 +361,19 @@ fn finds_a_truncated_m4a() {
 }
 
 /// An Info frame in `header`'s format that states `frames` and, when given,
-/// `bytes`.
+/// `bytes`, from LAME.
 fn info_frame_with(header: [u8; 4], len: usize, frames: u32, bytes: Option<u32>) -> Vec<u8> {
+    info_frame_by(header, len, frames, bytes, b"LAME3.100")
+}
+
+/// The same from the encoder named `encoder` (empty for none).
+fn info_frame_by(
+    header: [u8; 4],
+    len: usize,
+    frames: u32,
+    bytes: Option<u32>,
+    encoder: &[u8],
+) -> Vec<u8> {
     let mut frame = vec![0u8; len];
     frame[..4].copy_from_slice(&header);
     let at = 4 + 32;
@@ -376,8 +381,16 @@ fn info_frame_with(header: [u8; 4], len: usize, frames: u32, bytes: Option<u32>)
     let flags: u32 = if bytes.is_some() { 3 } else { 1 };
     frame[at + 4..at + 8].copy_from_slice(&flags.to_be_bytes());
     frame[at + 8..at + 12].copy_from_slice(&frames.to_be_bytes());
+    let mut slot = at + 12;
     if let Some(bytes) = bytes {
         frame[at + 12..at + 16].copy_from_slice(&bytes.to_be_bytes());
+        slot += 4;
+    }
+    frame[slot..slot + encoder.len()].copy_from_slice(encoder);
+    if encoder.starts_with(b"LAME") || encoder.starts_with(b"Lav") {
+        // The tag's own CRC, which sits 34 bytes into the LAME tag.
+        let crc = super::mpeg::crc16(0, &frame[..slot + 34]);
+        frame[slot + 34..slot + 36].copy_from_slice(&crc.to_be_bytes());
     }
     frame
 }
@@ -862,4 +875,175 @@ fn the_payload_hash_covers_trailing_junk() {
         hash_payload(&clean).expect("hash").hash,
         hash_payload(&junk).expect("hash").hash
     );
+}
+
+#[test]
+fn flags_info_frames_that_traktor_and_rekordbox_read_differently() {
+    let dir = TempDir::new().expect("dir");
+    let audio = frames(HEADER_44K, 40);
+    let lavf = info_frame_by(HEADER_44K, 417, 40, None, b"Lavf58.76.100");
+    let path = mp3(&dir, "lavf.mp3", &[&lavf, &audio]);
+    assert_eq!(issues(&path), [ImportIssue::AmbiguousFirstFrame]);
+    let found = detail(&path, ImportIssue::AmbiguousFirstFrame);
+    assert!(found.contains("Lavf") && found.contains("26 ms"), "{found}");
+    assert!(found.contains("still import"), "{found}");
+    // It isn't an import refusal, and nothing is offered to fix it.
+    assert_eq!(
+        ImportIssue::AmbiguousFirstFrame.severity(),
+        overtone_model::ImportSeverity::Caution
+    );
+    assert!(plan_repair(&path).expect("plan").is_none());
+
+    // No encoder named at all.
+    let bare = info_frame_by(HEADER_44K, 417, 40, None, b"");
+    let bare = mp3(&dir, "bare.mp3", &[&bare, &audio]);
+    assert_eq!(issues(&bare), [ImportIssue::AmbiguousFirstFrame]);
+    assert!(detail(&bare, ImportIssue::AmbiguousFirstFrame).contains("no encoder named"));
+
+    // LAME's own frame, and a file with no Info frame, are fine.
+    assert_eq!(
+        issues(&mp3(&dir, "lame.mp3", &[&info_frame(40), &audio])),
+        []
+    );
+    assert_eq!(issues(&mp3(&dir, "none.mp3", &[&audio])), []);
+}
+
+#[test]
+fn finds_a_switch_between_mono_and_stereo() {
+    let dir = TempDir::new().expect("dir");
+    let with_mode = |mode: u8, count: usize| {
+        let mut f = frames(HEADER_44K, count);
+        for i in 0..count {
+            f[i * 417 + 3] = mode;
+        }
+        f
+    };
+    // Joint stereo, stereo, and dual channel are all two channels.
+    let two = mp3(
+        &dir,
+        "two.mp3",
+        &[
+            &with_mode(0x40, 10),
+            &with_mode(0x00, 10),
+            &with_mode(0x80, 10),
+        ],
+    );
+    assert_eq!(issues(&two), []);
+    let mono = mp3(
+        &dir,
+        "mono.mp3",
+        &[&with_mode(0x00, 20), &with_mode(0xC0, 20)],
+    );
+    assert_eq!(issues(&mono), [ImportIssue::StreamChanges]);
+    assert!(detail(&mono, ImportIssue::StreamChanges).contains("switches from stereo to mono"));
+}
+
+#[test]
+fn finds_a_second_block_that_flac_allows_once() {
+    let dir = TempDir::new().expect("dir");
+    let comment = [0u8, 0, 0, 0, 0, 0, 0, 0];
+    let one = flac_with_block(&dir, "one.flac", 4, &comment);
+    assert_eq!(issues(&one), []);
+    let mut bytes = std::fs::read(one).expect("read");
+    let block: Vec<u8> = [4u8, 0, 0, 8].into_iter().chain(comment).collect();
+    bytes.splice(42..42, block);
+    let one = write(&dir, "two-comments.flac", &bytes);
+    let found = detail(&one, ImportIssue::UnusualTag);
+    assert!(found.contains("VORBIS_COMMENT blocks"), "{found}");
+    assert_eq!(
+        ImportIssue::UnusualTag.severity(),
+        overtone_model::ImportSeverity::Caution
+    );
+    // A second STREAMINFO and a second seek table.
+    let source = fixture(&dir, "src.flac", 1.0, Fixture::Flac { bits: 16 });
+    let mut bytes = std::fs::read(source).expect("read");
+    // A copy of STREAMINFO takes over the "last block" flag.
+    let second = bytes[4..42].to_vec();
+    bytes[4] &= 0x7F;
+    bytes.splice(42..42, second);
+    let twice = write(&dir, "twice.flac", &bytes);
+    assert!(detail(&twice, ImportIssue::UnusualTag).starts_with("2 STREAMINFO blocks"));
+    let table = [0xFF; 18];
+    let first = flac_with_block(&dir, "t1.flac", 3, &table);
+    let mut bytes = std::fs::read(first).expect("read");
+    // Another seek table before the first, which keeps the "last block" flag.
+    bytes.splice(42..42, [3u8, 0, 0, 18].into_iter().chain(table));
+    let tables = write(&dir, "t2.flac", &bytes);
+    assert!(detail(&tables, ImportIssue::UnusualTag).starts_with("2 SEEKTABLE blocks"));
+}
+
+/// Base64 for tests, with no line breaks.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        for i in 0..=chunk.len() {
+            out.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]));
+        }
+    }
+    out
+}
+
+fn atom(kind: [u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut out = u32::try_from(body.len() + 8)
+        .expect("small")
+        .to_be_bytes()
+        .to_vec();
+    out.extend_from_slice(&kind);
+    out.extend_from_slice(body);
+    out
+}
+
+/// The M4A fixture with Serato's `markers` tag added to its `moov` atom.
+fn m4a_with_markers(dir: &TempDir, name: &str, payload: &[u8]) -> PathBuf {
+    let mut value = b"application/octet-stream\0\0Serato Markers_\0".to_vec();
+    value.extend_from_slice(payload);
+    let item = atom(
+        *b"----",
+        &[
+            atom(*b"mean", &[&[0u8; 4][..], b"com.serato.dj"].concat()),
+            atom(*b"name", &[&[0u8; 4][..], b"markers"].concat()),
+            atom(
+                *b"data",
+                &[&[0, 0, 0, 1, 0, 0, 0, 0][..], base64(&value).as_bytes()].concat(),
+            ),
+        ]
+        .concat(),
+    );
+    let ilst = atom(*b"ilst", &item);
+    let meta = atom(*b"meta", &[&[0u8; 4][..], &ilst].concat());
+    let udta = atom(*b"udta", &meta);
+    let mut bytes = std::fs::read(Path::new(FIXTURES).join("noise-aac-128k.m4a")).expect("read");
+    // The fixture's moov atom follows its 28-byte ftyp atom.
+    let size = u32::from_be_bytes(bytes[28..32].try_into().expect("size")) as usize;
+    assert_eq!(&bytes[32..36], b"moov");
+    let new_size = u32::try_from(size + udta.len()).expect("small");
+    bytes[28..32].copy_from_slice(&new_size.to_be_bytes());
+    bytes.splice(28 + size..28 + size, udta);
+    write(dir, name, &bytes)
+}
+
+fn markers_payload(count: u32, entries: usize) -> Vec<u8> {
+    let mut payload = vec![0x02, 0x05];
+    payload.extend_from_slice(&count.to_be_bytes());
+    payload.resize(6 + entries * 19 + 4, 0);
+    payload
+}
+
+#[test]
+fn checks_serato_markers_in_an_m4a() {
+    let dir = TempDir::new().expect("dir");
+    let good = m4a_with_markers(&dir, "good.m4a", &markers_payload(14, 14));
+    assert_eq!(issues(&good), []);
+    let short = m4a_with_markers(&dir, "short.m4a", &markers_payload(14, 10));
+    assert_eq!(issues(&short), [ImportIssue::DamagedSeratoData]);
+    assert!(detail(&short, ImportIssue::DamagedSeratoData).contains("marker count"));
+    let mut wrong = markers_payload(14, 14);
+    wrong[1] = 0x09;
+    let wrong = m4a_with_markers(&dir, "wrong.m4a", &wrong);
+    assert_eq!(issues(&wrong), [ImportIssue::DamagedSeratoData]);
 }

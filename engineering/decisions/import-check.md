@@ -106,8 +106,30 @@ Everything else maps onto existing issues with a specific detail: a second strea
 
 ### Not done
 
-- A first-frame bitrate rule was kept: it is silent on `local/` and fires only when all later frames share one bitrate that the first doesn't, so variable bitrate files are exempt.
-- The Xing header's missing byte field (Mixxx issue 7768), Serato's M4A `markers` atom, TagLib's test data, Lofty's fixtures, and forum-reported causes were left to separate verification.
+- The Xing header's missing byte field, TagLib's trailing second ID3 chunks in WAV and AIFF, and the Rekordbox strictness question have no evidence that any importer refuses them, so they have no rules.
+
+## Second round of prior art
+
+A verifier read the remaining sources and the accepted items were added. `CHECKER_VERSION` stays at 2 (version 2 had not shipped).
+
+- **Fixtures.** Lofty (MIT OR Apache-2.0, commit `0dad332`), TagLib (LGPL-2.1 or MPL-1.1, `f151d86`), and a copy of Mixxx's `free_mode_garbage.mp3` cut to 13,575 bytes (GPL-2.0-or-later, `1a79b8f`) are in `crates/audio/tests/fixtures/third_party/`, with a README for sources and licenses. `import_check/third_party.rs` records what the checker really reports for each, run once before locking the assertion. Where the verifier's reading of the code disagreed with the run, the run was checked: `mpeg-in-wave.wav` is **Wrong extension** (the WAV check treats format tag 0x55 as MP3 in a wrapper, by design), Lofty's `junk.mp3` has 417 zero bytes before the frames, which aren't reported as junk (only non-zero bytes are), and the Mixxx file needed cutting at a whole frame to come out clean after repair. `tests/import_check_fuzz.rs` runs the check over every fixture, fuzz crash and out-of-memory cases included, under five extensions, and fails if any takes 500 ms or panics. Allocation by a claimed size isn't measured, because the workspace forbids the unsafe code a counting allocator needs; `Source::read_up_to` never reads past the end of the file, and every capacity in the parsers comes from a byte or is capped.
+- **Duplicate once-only FLAC blocks** (Lofty's strict mode and Symphonia's demuxer both refuse them, libFLAC doesn't): two STREAMINFO, SEEKTABLE, or VORBIS_COMMENT blocks are an **Unusual ID3 tag** (Caution), naming the block and the count. Lofty's `two_vorbis_comments.flac` triggers it.
+- **`ambiguous_first_frame`** (Caution, label "Info frame may shift cues"). The first MP3 frame is an Info or Xing frame whose encoder slot is Lavf, Lavc, or empty. Traktor counts it as audio and Rekordbox skips it, so cues and grids sit about 26 ms apart between the apps (the dj-data-converter issue 3 write-up of the two apps' behaviour, corroborated by Mixxx pull request 2119; its author measured 6 percent of one library affected). **This is not an import refusal**, so it is a Caution, the label says "may shift cues", the detail says DJ apps still import the file, and the docs say so. There is no repair, since removing the frame changes the payload hash; the user's route is re-encoding with `-write_xing 0`. LAME's own frame gives no finding. On `local/`: 162 of 651 MP3s (25 percent), all written by FFmpeg (161 Info frames and 1 Xing frame, none with an empty slot), 6 of them among the 27 Serato flags, which is about the base rate. That is noisy for a warning, but it is only a cue-offset note and never counts toward "may not import", and a quarter of this library really is affected for anyone who uses both apps.
+- **Channel mode.** A stream that switches between mono and stereo (joint stereo, stereo, and dual channel count as one) is a **Stream changes format** finding. Nothing on `local/` does.
+- **Serato M4A markers.** A small walker in `import_check/mp4.rs` (`moov` > `udta` > `meta` > `ilst` > `----` with `com.serato.dj` and `markers`) feeds the value to `serato.rs`: after the base64 and the wrapper, the payload must start `02 05` and be 6 + 19 per marker + 4 bytes long (one stray byte is allowed, as in the other Serato fields). It is **Damaged Serato data**, as for ID3 and FLAC. All 69 `.m4a` files on `local/` pass. Serato isn't known to refuse a file for this; the rule is consistency with the ID3 and FLAC ones, from the serato-tags docs (MIT) and the fixed length they describe.
+
+### Findings from the verifier that were rejected
+
+- Serato forum post that blames APE tags: a one-line guess with no analysis; the APE caution rests on our own 26 of 27 measurement.
+- Mixxx issue 5927 (a Xing header disagreeing with the stream): speculation from 2011 about TagLib, with no file and no importer involved.
+- Mixxx issue 7768 (Xing header without a byte count): a 2014 TagLib and Mixxx duration bug; the field is optional, and TagLib itself falls back to scanning frames.
+- Traktor "ID3 tags could not be read" threads: no thread names a file-level cause (old Traktor tags, WaveLab stripping metadata).
+- mp3check: its checks are the mp3val ones already ported; the only extra was channel-mode switching, taken as above.
+- mpck (Checkmate): every check maps to one we have, and it has no fixtures.
+- eyeD3: no test audio in the repository, and its LAME tag CRC offset is right only for MPEG-1 stereo; ours is computed per header.
+- MediaInfo: one conformance check (a padding bit), which a cut last frame already covers.
+- samples.ffmpeg.org: no license, and its defects are in the decoder, not the headers.
+- Symphonia code: ideas only; the duplicate-block rule came from it and from Lofty, and nothing else was new.
 
 ## Not covered
 

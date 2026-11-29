@@ -78,6 +78,9 @@ pub(super) fn check(
     let mut pos = marker + 4;
     let mut info = None;
     let mut seektable = None;
+    // STREAMINFO, SEEKTABLE, and VORBIS_COMMENT blocks seen: the format
+    // allows each once.
+    let mut once_only = [0u32; 3];
     loop {
         let header: [u8; 4] = src.array_at(CONTAINER, pos)?;
         let last = header[0] & 0x80 != 0;
@@ -104,6 +107,12 @@ pub(super) fn check(
                 "the file ends inside its metadata, before any audio",
             );
             return Ok(());
+        }
+        match kind {
+            STREAMINFO => once_only[0] += 1,
+            SEEKTABLE => once_only[1] += 1,
+            VORBIS_COMMENT => once_only[2] += 1,
+            _ => {}
         }
         match kind {
             STREAMINFO => {
@@ -161,6 +170,19 @@ pub(super) fn check(
         pos = body + len;
         if last {
             break;
+        }
+    }
+    for (count, name) in once_only
+        .into_iter()
+        .zip(["STREAMINFO", "SEEKTABLE", "VORBIS_COMMENT"])
+    {
+        if count > 1 {
+            out.add(
+                ImportIssue::UnusualTag,
+                format!(
+                    "{count} {name} blocks; the FLAC format allows one, so readers disagree on which they use"
+                ),
+            );
         }
     }
     let info = info.expect("the loop returns unless STREAMINFO was read");

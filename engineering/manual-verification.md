@@ -72,6 +72,8 @@ Use clones in a throwaway Serato library. `ot scan local/music`, then `ot ls --i
 - [ ] Download a file and interrupt it partway (or `head -c` a copy), scan, and check that it is listed as Truncated and that Serato refuses or misreads it.
 - [ ] Import the MP3s the new rules flag on `local/` (trailing junk, a Lyrics3 tag, the Xing byte count on `Tom Santa - Rainfall`) into a throwaway Serato library and note whether Serato flags or misreads any. If none does, the Caution severity is right.
 - [ ] Repair clones of the three Lyrics3 MP3s and import the copies into Serato: they play, and the cue points still line up.
+- [ ] Import a file whose first frame is an FFmpeg Info frame (any file flagged **Info frame may shift cues**) into Rekordbox and into Traktor, analyse it in both, and compare the beatgrid's first beat and a cue point placed in one app: they should sit about 26 ms apart. Then re-encode a copy with `ffmpeg -i in.mp3 -c copy -write_xing 0 out.mp3` and check that the offset is gone.
+- [ ] Open an M4A that Overtone flags for damaged Serato markers (if any appear) in Serato and check that it reanalyses.
 - [ ] In the desktop app, the **May not import** chip, the findings in the inspector, **Repair…**, and the warning in **Sync** read clearly at 1280x860 and 840x560.
 
 ## Export copies

@@ -23,6 +23,7 @@ export const ISSUE_LABELS: Record<ImportIssue, string> = {
   lyrics_tag: "Lyrics3 tag",
   bad_info_header: "Bad Xing or Info header",
   bad_flac_metadata: "Invalid FLAC metadata",
+  ambiguous_first_frame: "Info frame may shift cues",
 };
 
 /** Issues likely to stop an import (`ImportSeverity::Problem`). */
