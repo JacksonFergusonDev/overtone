@@ -130,9 +130,7 @@ fn key_text(track: &Track) -> Option<String> {
 }
 
 fn source_note(source: Option<KeyBpmSource>, disagrees: bool) -> String {
-    let mut note = source
-        .map(|s| format!(" (from {})", s.display_name()))
-        .unwrap_or_default();
+    let mut note = source.map_or_default(|s| format!(" (from {})", s.display_name()));
     if disagrees {
         note.push_str(", other sources differ");
     }

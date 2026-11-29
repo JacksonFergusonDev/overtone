@@ -70,6 +70,9 @@ fn passphrase() -> String {
     MAGIC.bytes().map(|b| char::from(b - 1)).collect()
 }
 
+/// A track's BPM and key (`djmdKey.ScaleName`), either possibly missing.
+pub type KeyBpm = (Option<f64>, Option<String>);
+
 /// One `djmdMyTag` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MyTagRow {
@@ -237,9 +240,7 @@ impl MasterDb {
     /// stored times 100 (`12800` is 128 BPM) and 0 when not analyzed. The
     /// key is `djmdKey.ScaleName`, in whichever notation Rekordbox was set
     /// to show (`8A` or `Am`). Rows marked deleted are left out.
-    pub fn key_bpm_by_path(
-        &self,
-    ) -> Result<HashMap<String, (Option<f64>, Option<String>)>, RekordboxError> {
+    pub fn key_bpm_by_path(&self) -> Result<HashMap<String, KeyBpm>, RekordboxError> {
         let mut stmt = self.conn.prepare(
             "SELECT c.FolderPath, c.BPM, k.ScaleName FROM djmdContent AS c \
              LEFT JOIN djmdKey AS k ON k.ID = c.KeyID AND COALESCE(k.rb_local_deleted, 0) = 0 \

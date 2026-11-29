@@ -123,6 +123,8 @@ struct Found {
 /// when no library was there.
 type Read = Option<(Vec<String>, Vec<Found>)>;
 
+type Reader = fn(&KeyBpmSources) -> Result<Read, CoreError>;
+
 fn nfc(path: &Path) -> String {
     path.to_string_lossy().nfc().collect()
 }
@@ -226,7 +228,7 @@ pub fn import_key_bpm(
         .into_iter()
         .map(|(id, path)| (master_db::normalize_path(&path), id))
         .collect();
-    let readers: [(KeyBpmSource, fn(&KeyBpmSources) -> Result<Read, CoreError>); 3] = [
+    let readers: [(KeyBpmSource, Reader); 3] = [
         (KeyBpmSource::Serato, read_serato),
         (KeyBpmSource::Traktor, read_traktor),
         (KeyBpmSource::Rekordbox, read_rekordbox),

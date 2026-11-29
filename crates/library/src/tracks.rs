@@ -457,7 +457,7 @@ pub(crate) mod tests {
                 key: Some("8A".into()),
                 ..TrackTags::default()
             },
-            embedded: Default::default(),
+            embedded: overtone_model::EmbeddedKeyBpm::default(),
         }
     }
 

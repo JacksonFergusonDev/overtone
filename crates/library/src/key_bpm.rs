@@ -18,9 +18,9 @@ pub struct DjKeyBpm {
     pub key: Option<String>,
 }
 
-fn reading(source: String, bpm: Option<f64>, key: Option<String>) -> Option<KeyBpmReading> {
+fn reading(source: &str, bpm: Option<f64>, key: Option<String>) -> Option<KeyBpmReading> {
     Some(KeyBpmReading {
-        source: KeyBpmSource::parse(&source)?,
+        source: KeyBpmSource::parse(source)?,
         bpm,
         key,
     })
@@ -68,11 +68,13 @@ impl Library {
             "SELECT source, bpm, musical_key FROM dj_key_bpm WHERE track_id = ?1 ORDER BY source",
         )?;
         let rows = stmt
-            .query_map([track.0], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .query_map([track.0], |row| {
+                Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows
             .into_iter()
-            .filter_map(|(source, bpm, key)| reading(source, bpm, key))
+            .filter_map(|(source, bpm, key)| reading(&source, bpm, key))
             .collect())
     }
 
@@ -92,7 +94,7 @@ impl Library {
             ))
         })? {
             let (track, source, bpm, key) = row?;
-            if let Some(reading) = reading(source, bpm, key) {
+            if let Some(reading) = reading(&source, bpm, key) {
                 out.entry(track).or_default().push(reading);
             }
         }
