@@ -58,7 +58,7 @@ jobs:
 
       - name: Restore full macOS Rust cache
         if: runner.os == 'macOS'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@9191e6cfc82f70ee77878546e7600bfb52978efc # main
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@9191e6cfc82f70ee77878546e7600bfb52978efc # v1.0.0
         with:
           target: ${{ matrix.target }}
           rust-version: ${{ steps.rust.outputs.cachekey }}
@@ -81,4 +81,4 @@ jobs:
 
       - name: Mark the completed build for caching
         if: runner.os == 'macOS'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@9191e6cfc82f70ee77878546e7600bfb52978efc # main
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@9191e6cfc82f70ee77878546e7600bfb52978efc # v1.0.0
