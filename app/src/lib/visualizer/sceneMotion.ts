@@ -1,38 +1,46 @@
-import type { LiveBeatState, ParsedVisualizerFrame } from "./frame";
+import type { ParsedVisualizerFrame } from "./frame";
 
-export const VARIATION_COUNT = 3;
-const TRANSITION_SECONDS = 2.2;
+export type SceneBars = 8 | 16;
+const TRANSITION_SECONDS = 1.2;
+
+export interface SceneClock {
+  bar: number;
+  playbackRevision: number;
+}
+
+/** Fire at track-aligned phrase boundaries, skipping seeks and missed bars. */
+export class BarCadence {
+  private previous: SceneClock | null = null;
+
+  reset(): void {
+    this.previous = null;
+  }
+
+  advance(clock: SceneClock | null, bars: SceneBars): boolean {
+    if (!clock) return false;
+    const previous = this.previous;
+    this.previous = clock;
+    return (
+      previous !== null &&
+      previous.playbackRevision === clock.playbackRevision &&
+      clock.bar === previous.bar + 1 &&
+      (clock.bar - 1) % bars === 0
+    );
+  }
+}
 
 export class SceneVariations {
   current = 0;
   next = 0;
   blend = 0;
-  private age = 0;
   private transition = 0;
-  private lastBar = 0;
-  private lastSectionStart: number | undefined;
 
-  update(dt: number, playing: boolean, beat: LiveBeatState): void {
-    this.age += dt;
-    const sectionStart = beat.section?.start_sec;
-    const sectionChanged =
-      this.lastSectionStart !== undefined &&
-      sectionStart !== undefined &&
-      sectionStart !== this.lastSectionStart;
-    this.lastSectionStart = sectionStart;
-    const phraseStart =
-      beat.downbeatPulse > 0.55 &&
-      this.lastBar !== beat.barNumber &&
-      beat.barNumber > 1 &&
-      (beat.barNumber - 1) % 8 === 0;
-    if (beat.downbeatPulse > 0.55) this.lastBar = beat.barNumber;
+  constructor(private readonly count = 3) {}
 
-    if (
-      this.next === this.current &&
-      (this.age >= 17 ||
-        (playing && this.age >= 6 && (sectionChanged || phraseStart)))
-    ) {
-      this.next = (this.current + 1) % VARIATION_COUNT;
+  update(dt: number, advance: boolean): void {
+    if (advance) {
+      this.current = this.next;
+      this.next = (this.current + 1) % this.count;
       this.transition = 0;
     }
     if (this.next !== this.current) {
@@ -42,14 +50,33 @@ export class SceneVariations {
       if (this.transition === 1) {
         this.current = this.next;
         this.blend = 0;
-        this.age = 0;
       }
     }
   }
 }
 
+export class SceneShuffle<T> {
+  private remaining: T[] = [];
+
+  constructor(private readonly scenes: readonly T[]) {}
+
+  reset(): void {
+    this.remaining = [];
+  }
+
+  next(current: T): T {
+    if (this.remaining.length === 0) this.remaining = [...this.scenes];
+    // Keep the bag exhaustive and avoid an immediate repeat across refills.
+    const eligible = this.remaining.filter((scene) => scene !== current);
+    const choices = eligible.length > 0 ? eligible : this.remaining;
+    const selected = choices[Math.floor(Math.random() * choices.length)];
+    this.remaining.splice(this.remaining.indexOf(selected), 1);
+    return selected;
+  }
+}
+
 /** A brief impact from low-frequency attacks, with no dependency on beat analysis. */
-export class TunnelImpact {
+export class BassImpact {
   age = 1;
   strength = 0;
   private lastBass = 0;

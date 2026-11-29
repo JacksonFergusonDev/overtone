@@ -19,11 +19,22 @@ describe("pulsar wave history", () => {
 
     frame.playing = false;
     expect(history.update(0.0375, frame)).toBe(false);
-    expect(history.phase).toBeCloseTo(0.5);
+    expect(history.radii[0]).toBeGreaterThan(0.014);
     expect(history.update(0.0375, frame)).toBe(true);
     expect(history.head).toBe(1);
     expect(history.bytes[PULSAR_WAVE_WIDTH]).toBe(0);
     expect(history.bytes.slice(0, 3)).toEqual(firstWave);
+  });
+
+  it("emits unevenly spaced rings and preserves their gaps as they expand", () => {
+    const history = new PulsarWaves();
+    const frame = createEmptyFrame();
+    history.update(0.2, frame);
+    const firstGap = history.radii[1] - history.radii[0];
+    const secondGap = history.radii[2] - history.radii[1];
+    expect(firstGap).toBeGreaterThan(secondGap * 1.8);
+    expect(history.update(0.02, frame)).toBe(false);
+    expect(history.radii[1] - history.radii[0]).toBeCloseTo(firstGap);
   });
 
   it("clears earlier fronts after a seek", () => {
@@ -39,6 +50,7 @@ describe("pulsar wave history", () => {
     frame.position = 8;
     history.update(0.01, frame);
     expect(history.head).toBe(0);
+    expect(history.radii[1]).toBe(10);
     expect(history.bytes[PULSAR_WAVE_WIDTH]).toBe(0);
   });
 });

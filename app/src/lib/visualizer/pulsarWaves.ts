@@ -2,23 +2,32 @@ import { WAVEFORM_SAMPLES, type ParsedVisualizerFrame } from "./frame";
 
 export const PULSAR_WAVE_ROWS = 28;
 export const PULSAR_WAVE_WIDTH = WAVEFORM_SAMPLES + 1;
-const EMISSION_INTERVAL = 0.075;
+const GAPS = [0.055, 0.119, 0.061, 0.098];
+const EXPANSION_SPEED = 0.49;
+const EMITTER_RADIUS = 0.014;
 
 /** Each row holds the loudness and waveform of one outgoing front. */
 export class PulsarWaves {
   readonly bytes = new Uint8Array(PULSAR_WAVE_WIDTH * PULSAR_WAVE_ROWS);
+  /** Sorted by age, with unused rings beyond the visible field. */
+  readonly radii = new Float32Array(PULSAR_WAVE_ROWS).fill(10);
   head = -1;
+  private readonly emissionTimes = new Float64Array(PULSAR_WAVE_ROWS).fill(
+    -Infinity,
+  );
   private time = 0;
+  private nextEmission = 0;
+  private gapIndex = 0;
   private lastPosition: number | null = null;
-
-  get phase(): number {
-    return this.time / EMISSION_INTERVAL;
-  }
 
   reset(): void {
     this.bytes.fill(0);
+    this.emissionTimes.fill(-Infinity);
+    this.radii.fill(10);
     this.head = -1;
     this.time = 0;
+    this.nextEmission = 0;
+    this.gapIndex = 0;
     this.lastPosition = null;
   }
 
@@ -34,14 +43,17 @@ export class PulsarWaves {
     this.lastPosition = frame.position;
     this.time += dt;
     let changed = false;
-    while (this.time >= EMISSION_INTERVAL || this.head === -1) {
-      this.time = Math.max(0, this.time - EMISSION_INTERVAL);
+    const onset = frame.playing ? frame.onsetFlux : 0;
+    while (this.time >= this.nextEmission) {
       this.head = (this.head + 1) % PULSAR_WAVE_ROWS;
+      this.emissionTimes[this.head] = this.nextEmission;
+      this.nextEmission += GAPS[this.gapIndex] * (1 - onset * 0.2);
+      this.gapIndex = (this.gapIndex + 1) % GAPS.length;
       const start = this.head * PULSAR_WAVE_WIDTH;
       const rms = (frame.rmsLeft + frame.rmsRight) * 0.5;
       const peak = Math.max(frame.peakLeft, frame.peakRight);
       const energy = frame.playing
-        ? Math.min(1, rms * (2.8 + frame.onsetFlux) + peak * 0.18)
+        ? Math.min(1, rms * (2.8 + onset) + peak * 0.18)
         : 0;
       this.bytes[start] = Math.round(energy * 255);
       if (this.bytes[start] > 0) {
@@ -51,6 +63,14 @@ export class PulsarWaves {
         }
       }
       changed = true;
+    }
+    for (let age = 0; age < PULSAR_WAVE_ROWS; age += 1) {
+      const row = (this.head - age + PULSAR_WAVE_ROWS) % PULSAR_WAVE_ROWS;
+      this.radii[age] = Math.min(
+        10,
+        EMITTER_RADIUS +
+          (this.time - this.emissionTimes[row]) * EXPANSION_SPEED,
+      );
     }
     return changed;
   }

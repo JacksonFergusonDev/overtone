@@ -1,5 +1,8 @@
 import * as THREE from "three";
-import type { FractalStyle, VisualizerScene } from "../../store/visualizer";
+import type {
+  VisualizerScene,
+  VisualizerSelection,
+} from "../../store/visualizer";
 import { blackHoleFragment, pulsarFragment } from "./astronomyShaders";
 import { createAttractorScene } from "./attractorScene";
 import {
@@ -11,7 +14,11 @@ import {
   terrainVertex,
   tunnelFragment,
 } from "./cinematicShaders";
-import { createFractalScene } from "./fractalScene";
+import { FeedbackScene } from "./feedbackScene";
+import {
+  createKishimisuFractalScene,
+  KISHIMISU_LOOKS,
+} from "./kishimisuFractal";
 import {
   SECTION_PALETTES,
   SPECTRUM_BINS,
@@ -23,8 +30,16 @@ import {
   PULSAR_WAVE_WIDTH,
   PulsarWaves,
 } from "./pulsarWaves";
+import { pixelFragment, synthwaveFragment } from "./retroShaders";
 import type { SceneContext } from "./scene";
-import { SceneVariations, TunnelImpact } from "./sceneMotion";
+import {
+  BarCadence,
+  SceneShuffle,
+  SceneVariations,
+  BassImpact,
+  type SceneBars,
+  type SceneClock,
+} from "./sceneMotion";
 
 const HISTORY_ROWS = 96;
 const TERRAIN_LENGTH = 43;
@@ -69,6 +84,7 @@ function screen(
 
 export class VisualizerEngine {
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly feedback: FeedbackScene;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 160);
   private readonly spectrumBytes = new Uint8Array(SPECTRUM_BINS);
@@ -98,6 +114,10 @@ export class VisualizerEngine {
     uVariants: { value: new THREE.Vector3(1, 0, 0) },
     uKickAge: { value: 1 },
     uKickStrength: { value: 0 },
+    uDiskSpin: { value: 0 },
+    uDiskKick: { value: 0 },
+    uDiskKickAge: { value: 1 },
+    uDrive: { value: 0 },
     uTravel: { value: 0 },
     uBass: { value: 0 },
     uMids: { value: 0 },
@@ -128,7 +148,7 @@ export class VisualizerEngine {
     ...this.uniforms,
     uWaves: { value: this.pulsarTexture },
     uWaveHead: { value: 0 },
-    uWavePhase: { value: 0 },
+    uWaveRadii: { value: this.pulsarWaves.radii },
   };
   private readonly sceneCtx: SceneContext = {
     scene: this.scene,
@@ -139,7 +159,7 @@ export class VisualizerEngine {
     accentColor: this.accentColor,
   };
 
-  private readonly fractal = createFractalScene(this.sceneCtx);
+  private readonly fractal = createKishimisuFractalScene(this.sceneCtx);
   private readonly attractor = createAttractorScene(this.sceneCtx);
   private readonly terrain = new THREE.Group();
   private readonly scenes: Record<VisualizerScene, THREE.Object3D> = {
@@ -150,6 +170,10 @@ export class VisualizerEngine {
     attractor: new THREE.Group(),
     blackHole: screen(blackHoleFragment, this.uniforms),
     pulsar: screen(pulsarFragment, this.pulsarUniforms),
+    ink: new THREE.Group(),
+    afterimage: new THREE.Group(),
+    synthwave: screen(synthwaveFragment, this.uniforms),
+    pixel: screen(pixelFragment, this.uniforms),
   };
 
   private readonly variations = {
@@ -157,9 +181,18 @@ export class VisualizerEngine {
     terrain: new SceneVariations(),
     tunnel: new SceneVariations(),
     pulsar: new SceneVariations(),
+    attractor: new SceneVariations(),
+    fractal: new SceneVariations(KISHIMISU_LOOKS),
   };
-  private readonly tunnelImpact = new TunnelImpact();
+  private readonly tunnelImpact = new BassImpact();
+  private readonly diskImpact = new BassImpact();
 
+  private readonly cadence = new BarCadence();
+  private readonly shuffle = new SceneShuffle(
+    Object.keys(this.scenes) as VisualizerScene[],
+  );
+  private selection: VisualizerSelection = "nebula";
+  private bars: SceneBars = 8;
   private activeScene: VisualizerScene = "nebula";
   private elapsed = 0;
   private intensity = 0.9;
@@ -174,6 +207,7 @@ export class VisualizerEngine {
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.scene.background = new THREE.Color(0x06080f);
+    this.feedback = new FeedbackScene(this.renderer, this.uniforms);
     // Smooth interpolation can sample across the circular history seam.
     this.historyTexture.wrapT = THREE.RepeatWrapping;
 
@@ -202,11 +236,34 @@ export class VisualizerEngine {
     );
 
     this.scene.add(...Object.values(this.scenes));
-    this.setScene("nebula");
+    this.showScene("nebula");
     this.resize(Math.max(1, width), Math.max(1, height));
   }
 
-  setScene(scene: VisualizerScene): void {
+  setScene(selection: VisualizerSelection): void {
+    if (this.selection === selection) return;
+    this.selection = selection;
+    this.cadence.reset();
+    if (selection === "shuffle") this.shuffle.reset();
+    this.showScene(
+      selection === "shuffle" ? this.shuffle.next(this.activeScene) : selection,
+    );
+  }
+
+  setSceneBars(bars: SceneBars): void {
+    if (this.bars === bars) return;
+    this.bars = bars;
+    this.cadence.reset();
+  }
+
+  private showScene(scene: VisualizerScene): void {
+    if (
+      (scene === "ink" || scene === "afterimage") &&
+      scene !== this.activeScene
+    ) {
+      this.feedback.reset();
+      this.scenes[scene].add(this.feedback.mesh);
+    }
     if (scene === "pulsar" && this.activeScene !== scene) {
       this.pulsarWaves.reset();
     }
@@ -221,10 +278,6 @@ export class VisualizerEngine {
     }
   }
 
-  setFractalStyle(style: FractalStyle): void {
-    this.fractal.setStyle(style);
-  }
-
   resize(width: number, height: number): void {
     if (this.disposed || width <= 0 || height <= 0) return;
     this.camera.aspect = width / height;
@@ -234,6 +287,7 @@ export class VisualizerEngine {
       this.uniforms.uResolution.value,
     );
     this.fractal.resize?.(resolution.x, resolution.y);
+    this.feedback.resize(resolution.x, resolution.y);
     this.attractor.resize?.(width, height);
   }
 
@@ -241,6 +295,7 @@ export class VisualizerEngine {
     dtSec: number,
     frame: ParsedVisualizerFrame,
     beat: LiveBeatState,
+    clock: SceneClock | null = null,
   ): void {
     if (this.disposed) return;
     const dt = Math.min(0.05, Math.max(0.001, dtSec));
@@ -293,29 +348,47 @@ export class VisualizerEngine {
       dt,
     );
 
+    const advance = this.cadence.advance(clock, this.bars);
+    if (advance && this.selection === "shuffle") {
+      this.showScene(this.shuffle.next(this.activeScene));
+    }
     const { activeScene } = this;
-    if (
-      activeScene === "nebula" ||
-      activeScene === "terrain" ||
-      activeScene === "tunnel" ||
-      activeScene === "pulsar"
-    ) {
-      const variations = this.variations[activeScene];
-      variations.update(dt, frame.playing, beat);
-      uniforms.uVariants.value.setScalar(0);
-      uniforms.uVariants.value.setComponent(
-        variations.current,
-        1 - variations.blend,
-      );
-      if (variations.next !== variations.current) {
-        uniforms.uVariants.value.setComponent(
+    if (activeScene in this.variations) {
+      const variations =
+        this.variations[activeScene as keyof typeof this.variations];
+      variations.update(dt, advance && this.selection !== "shuffle");
+      if (activeScene === "fractal") {
+        this.fractal.setVariation(
+          variations.current,
           variations.next,
           variations.blend,
         );
+      } else if (activeScene === "attractor") {
+        this.attractor.setVariation(
+          variations.current,
+          variations.next,
+          variations.blend,
+        );
+      } else {
+        uniforms.uVariants.value.setScalar(0);
+        uniforms.uVariants.value.setComponent(
+          variations.current,
+          1 - variations.blend,
+        );
+        if (variations.next !== variations.current) {
+          uniforms.uVariants.value.setComponent(
+            variations.next,
+            variations.blend,
+          );
+        }
       }
     }
 
     switch (activeScene) {
+      case "ink":
+      case "afterimage":
+        this.feedback.update(activeScene, dt, frame);
+        break;
       case "terrain":
         this.updateTerrain(dt, frame.position);
         break;
@@ -329,14 +402,29 @@ export class VisualizerEngine {
             uniforms.uBass.value * 1.5 +
             this.tunnelImpact.strength *
               Math.exp(-this.tunnelImpact.age * 18) *
-              3.0);
+              1.5);
+        break;
+      case "blackHole":
+        this.diskImpact.update(dt, frame, beat.beatPulse);
+        uniforms.uDiskKick.value = this.diskImpact.strength;
+        uniforms.uDiskKickAge.value = this.diskImpact.age;
+        uniforms.uDiskSpin.value +=
+          dt *
+          (0.48 +
+            uniforms.uBass.value * 2 +
+            this.diskImpact.strength *
+              Math.exp(-this.diskImpact.age * 12) *
+              3.5);
+        break;
+      case "synthwave":
+        uniforms.uDrive.value +=
+          dt * (frame.playing ? 3.4 + uniforms.uBass.value * 2.4 : 0.65);
         break;
       case "pulsar":
         if (this.pulsarWaves.update(dt, frame)) {
           this.pulsarTexture.needsUpdate = true;
         }
         this.pulsarUniforms.uWaveHead.value = this.pulsarWaves.head;
-        this.pulsarUniforms.uWavePhase.value = this.pulsarWaves.phase;
         break;
       case "fractal":
         this.fractal.update(
@@ -397,6 +485,7 @@ export class VisualizerEngine {
   dispose(): void {
     this.disposed = true;
     this.fractal.dispose();
+    this.feedback.dispose();
     this.attractor.dispose();
     this.fractal.group.removeFromParent();
     this.attractor.group.removeFromParent();

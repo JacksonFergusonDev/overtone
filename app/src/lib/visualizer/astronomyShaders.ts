@@ -22,6 +22,9 @@ export const blackHoleFragment = /* glsl */ `
   ${sceneLighting}
   ${deepSky}
   varying vec2 vUv;
+  uniform float uDiskSpin;
+  uniform float uDiskKick;
+  uniform float uDiskKickAge;
 
   vec3 diskEmission(float r, float longitude) {
     float inner = smoothstep(6.0, 6.85, r);
@@ -30,7 +33,10 @@ export const blackHoleFragment = /* glsl */ `
     // Gravitational redshift is radial. The disk has no directional boost.
     float redshift = sqrt(1.0 - 2.0 / r);
     float heatShift = heat * redshift;
-    float phase = longitude - uTime * 0.52 * pow(6.0 / r, 1.5);
+    float phase = longitude - uDiskSpin * pow(6.0 / r, 1.5);
+    float shock = uDiskKick * exp(-uDiskKickAge * 3.9)
+      * exp(-abs(r - (6.3 + uDiskKickAge * 43.0)) * 0.74);
+    phase += sin(r * 0.87 + longitude * 3.0) * (uMids * 0.25 + shock * 0.95);
     vec2 flow = vec2(cos(phase), sin(phase));
     // Sample turbulence in a continuous 2D plane to avoid an angular seam.
     float shear = cloudNoise(flow * (r * 0.92) + vec2(r * 0.55, 0.0));
@@ -43,13 +49,14 @@ export const blackHoleFragment = /* glsl */ `
     vec3 hot = vec3(1.0, 0.87, 0.58);
     vec3 hue = mix(ember, gold, smoothstep(0.07, 0.48, heatShift));
     hue = mix(hue, hot, smoothstep(0.31, 0.69, heatShift));
-    float illumination = 1.65 + uBass * 0.36 + uDownbeat * 0.25 + band * 0.55;
+    hue = mix(hue, vec3(1.0, 0.93, 0.65), clamp(shock * 0.78, 0.0, 1.0));
+    float illumination = 1.54 + uBass * 0.78 + uBeat * 0.52 + shock * 2.1 + band * 0.82;
     return hue * inner * outer * heatShift * detail * illumination;
   }
 
   vec4 traceDisk(vec2 radial, float b) {
     // The orbit plane contains the line of sight and the pixel's impact vector.
-    float tilt = 0.245 + sin(uTime * 0.12) * 0.032;
+    float tilt = 0.25 + sin(uTime * 0.31) * (0.055 + uBass * 0.075) + uBeat * 0.052;
     float crossing = atan(-sin(tilt), cos(tilt) * radial.y);
     if (crossing < 0.0) crossing += 0.5 * TAU;
 
@@ -90,7 +97,7 @@ export const blackHoleFragment = /* glsl */ `
 
   void main() {
     vec2 p = (vUv - 0.5) * uResolution / min(uResolution.x, uResolution.y);
-    vec2 diskPlane = rotate(p, 0.11);
+    vec2 diskPlane = rotate(p, 0.11 + sin(uTime * 0.39) * (0.065 + uBass * 0.090));
     float radius = length(diskPlane);
     float b = radius * 43.0;
     float edge = 0.5 * fwidth(b);
@@ -113,37 +120,48 @@ export const pulsarFragment = /* glsl */ `
   varying vec2 vUv;
   uniform sampler2D uWaves;
   uniform float uWaveHead;
-  uniform float uWavePhase;
+  uniform float uWaveRadii[${PULSAR_WAVE_ROWS}];
   const float WAVE_ROWS = ${PULSAR_WAVE_ROWS.toFixed(1)};
   const float WAVE_WIDTH = ${PULSAR_WAVE_WIDTH.toFixed(1)};
 
-  vec3 soundFront(vec2 p, float colorShift) {
-    float radius = length(p);
-    const float SPACING = 0.037;
-    const float EMITTER_RADIUS = 0.014;
-    float progress = (radius - EMITTER_RADIUS) / SPACING - uWavePhase;
-    float age = floor(progress + 0.5);
-    if (age < 0.0 || age >= WAVE_ROWS) return vec3(0.0);
-    float row = (mod(uWaveHead - age, WAVE_ROWS) + 0.5) / WAVE_ROWS;
+  vec3 waveAt(int age, float radius, float samplePosition, float colorShift) {
+    if (age < 0 || age >= ${PULSAR_WAVE_ROWS}) return vec3(0.0);
+    float distanceToRing = radius - uWaveRadii[age];
+    if (abs(distanceToRing) > 0.035) return vec3(0.0);
+    float row = (mod(uWaveHead - float(age), WAVE_ROWS) + 0.5) / WAVE_ROWS;
     float energy = texture2D(uWaves, vec2(0.5 / WAVE_WIDTH, row)).r;
-    // Fold the waveform over the circumference so each ring closes cleanly.
-    float angle = atan(p.y, p.x + 0.00001);
-    float samplePosition = abs(angle) / (0.5 * TAU);
     float column = (1.5 + samplePosition * (WAVE_WIDTH - 2.0)) / WAVE_WIDTH;
     float waveform = texture2D(uWaves, vec2(column, row)).r * 2.0 - 1.0;
     float displacement = waveform * 0.009 * sqrt(energy);
-    float distanceToFront = (progress - age) * SPACING - displacement;
+    float distanceToFront = distanceToRing - displacement;
     float width = 0.0018 + energy * 0.002;
     float edge = min(uResolution.x, uResolution.y);
     float crest = 1.0 - smoothstep(width, width + 1.4 / edge, abs(distanceToFront));
     float wake = exp(-abs(distanceToFront + 0.003) * 250.0);
     float fade = smoothstep(0.014, 0.056, radius) * exp(-radius * 3.8);
-    fade *= 1.0 - smoothstep((WAVE_ROWS - 4.0) * SPACING, (WAVE_ROWS - 1.0) * SPACING, radius);
+    fade *= 1.0 - smoothstep(0.93, 1.03, radius);
     vec3 cyan = mix(vec3(0.15, 0.72, 1.0), uAccent, 0.21);
     vec3 violet = vec3(0.29, 0.12, 0.81);
     vec3 color = mix(cyan, violet, smoothstep(0.14, 0.68, radius) * 0.74);
     color = mix(color, mix(vec3(0.72, 0.24, 0.08), vec3(1.0, 0.68, 0.24), energy), colorShift);
     return color * (crest * 0.76 + wake * 0.23) * energy * fade;
+  }
+
+  vec3 soundFront(vec2 p, float colorShift) {
+    float radius = length(p);
+    int lower = 0;
+    int upper = ${PULSAR_WAVE_ROWS};
+    // Find the two neighboring fronts in the list of increasing radii.
+    for (int step = 0; step < 5; ++step) {
+      if (lower >= upper) break;
+      int mid = (lower + upper) / 2;
+      if (uWaveRadii[mid] < radius) lower = mid + 1;
+      else upper = mid;
+    }
+    // Fold the waveform over the circumference so each ring closes cleanly.
+    float samplePosition = abs(atan(p.y, p.x + 0.00001)) / (0.5 * TAU);
+    return waveAt(lower - 1, radius, samplePosition, colorShift)
+      + waveAt(lower, radius, samplePosition, colorShift);
   }
 
   vec3 emitter(vec2 p, vec2 rings, float hue, float strength) {

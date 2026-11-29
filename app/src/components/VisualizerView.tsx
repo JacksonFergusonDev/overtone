@@ -1,12 +1,17 @@
 import {
   Activity,
+  AudioWaveform,
   Disc3,
+  Droplets,
   Eclipse,
   Infinity as InfinityIcon,
+  Gamepad2,
   Loader2,
   Mountain,
   Orbit,
   Snowflake,
+  Shuffle,
+  Sunset,
   Zap,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -31,10 +36,9 @@ import {
 import { useUi } from "../store/ui";
 import {
   ensureBeatStructure,
-  setFractalStyle,
+  setSceneBars,
   setVisualizerScene,
   useVisualizer,
-  type FractalStyle,
   type VisualizerScene,
 } from "../store/visualizer";
 
@@ -46,12 +50,10 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
   { id: "attractor", label: "Attractor", icon: InfinityIcon },
   { id: "blackHole", label: "Black Hole", icon: Eclipse },
   { id: "pulsar", label: "Pulsar", icon: Zap },
-];
-
-const FRACTAL_STYLES: { id: FractalStyle; label: string }[] = [
-  { id: "julia", label: "Julia DE" },
-  { id: "kishimisu", label: "Kishimisu" },
-  { id: "kali", label: "Kali Flame" },
+  { id: "ink", label: "Ink", icon: Droplets },
+  { id: "afterimage", label: "Afterimage", icon: AudioWaveform },
+  { id: "synthwave", label: "Synthwave", icon: Sunset },
+  { id: "pixel", label: "8-Bit", icon: Gamepad2 },
 ];
 
 // Hot-swap the Three.js VisualizerEngine in place during `vite` / `tauri dev`
@@ -86,7 +88,7 @@ export function VisualizerView() {
     currentId === null ? undefined : s.tracks.get(currentId),
   );
   const scene = useVisualizer((s) => s.scene);
-  const fractalStyle = useVisualizer((s) => s.fractalStyle);
+  const sceneBars = useVisualizer((s) => s.sceneBars);
   const structure = useVisualizer((s) =>
     currentId === null ? undefined : s.structures.get(currentId),
   );
@@ -136,7 +138,7 @@ export function VisualizerView() {
         Math.max(1, rect.height),
       );
       engine.setScene(useVisualizer.getState().scene);
-      engine.setFractalStyle(useVisualizer.getState().fractalStyle);
+      engine.setSceneBars(useVisualizer.getState().sceneBars);
       engineRef.current = engine;
     } catch (err) {
       const msg =
@@ -168,10 +170,10 @@ export function VisualizerView() {
     engineRef.current?.setScene(scene);
   }, [scene]);
 
-  // Switch active 2D fractal style without rebuilding WebGL context.
+  // Apply the same bar interval to scene variations and Shuffle.
   useEffect(() => {
-    engineRef.current?.setFractalStyle(fractalStyle);
-  }, [fractalStyle]);
+    engineRef.current?.setSceneBars(sceneBars);
+  }, [sceneBars]);
 
   // Pull binary NEON FFT frames on rAF only while the Visualizer view is visible.
   useEffect(() => {
@@ -226,7 +228,15 @@ export function VisualizerView() {
         beat.beatPulse = 0;
         beat.downbeatPulse = 0;
       }
-      engineRef.current?.renderFrame(dt, frame, beat);
+      const grid = struct?.downbeats.length ? struct.downbeats : struct?.beats;
+      const sceneClock =
+        playing &&
+        revision !== null &&
+        grid?.length &&
+        clock.position >= grid[0]
+          ? { bar: beat.barNumber, playbackRevision: revision }
+          : null;
+      engineRef.current?.renderFrame(dt, frame, beat, sceneClock);
 
       // Update live HUD refs directly (zero React re-renders per frame).
       if (barBeatRef.current && struct) {
@@ -340,25 +350,33 @@ export function VisualizerView() {
               </button>
             ))}
           </div>
-          {scene === "fractal" && (
-            <div
-              className="visualizer-controls visualizer-subcontrols"
-              role="group"
-              aria-label="Fractal style"
+          <div
+            className="visualizer-controls visualizer-subcontrols"
+            role="group"
+            aria-label="Auto-change"
+          >
+            <button
+              type="button"
+              className={`visualizer-scene-btn${scene === "shuffle" ? " active" : ""}`}
+              aria-pressed={scene === "shuffle"}
+              onClick={() => setVisualizerScene("shuffle")}
             >
-              {FRACTAL_STYLES.map(({ id, label }) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={`visualizer-scene-btn${fractalStyle === id ? " active" : ""}`}
-                  aria-pressed={fractalStyle === id}
-                  onClick={() => setFractalStyle(id)}
-                >
-                  <span>{label}</span>
-                </button>
-              ))}
-            </div>
-          )}
+              <Shuffle size={14} aria-hidden="true" />
+              <span>Shuffle</span>
+            </button>
+            <select
+              className="visualizer-bar-select"
+              aria-label="Change scene every"
+              title="Changes follow the track’s beat grid"
+              value={sceneBars}
+              onChange={(event) =>
+                setSceneBars(event.currentTarget.value === "16" ? 16 : 8)
+              }
+            >
+              <option value="8">Every 8 bars</option>
+              <option value="16">Every 16 bars</option>
+            </select>
+          </div>
         </div>
       </header>
 

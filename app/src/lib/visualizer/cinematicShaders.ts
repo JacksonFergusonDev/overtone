@@ -76,7 +76,7 @@ export const coreFragment = /* glsl */ `
     n.xz = rotate(n.xz, uTime * 0.09);
     float warp = sin(n.y * 7.0 + n.z * 4.0 - uTime * 0.32)
                + sin(n.z * 9.0 - n.x * 6.0 + uTime * 0.17) * 0.48;
-    float field = sin(n.x * 13.0 + n.y * 8.0 + n.z * 5.0 + warp * (2.5 + uMids));
+    float field = sin(n.x * 13.0 + n.y * 8.0 + n.z * 5.0 + warp * (2.5 + 2.1 * uMids + 1.1 * uBass));
     float loops = sin(8.0 * atan(n.y, n.x + 0.00001) + 14.0 * n.z + warp * 1.8);
     field = mix(field, loops, magnetic);
     float threads = exp(-abs(field) * 17.0) * (1.0 - smoothstep(0.14, 0.62, fwidth(field)));
@@ -90,16 +90,20 @@ export const coreFragment = /* glsl */ `
         * (0.58 + max(light, 0.0) * 0.42);
   }
 
+  float orbitTilt() {
+    return 0.34 + sin(uTime * 0.36) * (0.21 + 0.15 * uBass);
+  }
+
   vec3 disk(vec2 p, float front) {
-    vec2 orbit = rotate(p, 0.34 + sin(uTime * 0.18) * 0.12);
-    orbit.y /= 0.37 + sin(uTime * 0.22) * 0.06;
+    vec2 orbit = rotate(p, orbitTilt());
+    orbit.y /= 0.37 + sin(uTime * 0.35) * 0.094 + 0.055 * uBeat;
     float r = length(orbit);
     float angle = atan(orbit.y, orbit.x);
-    float radius = 0.34 + 0.018 * uBass;
+    float radius = 0.325 + 0.064 * uBass + 0.034 * uBeat;
     // Fold at the ends so the spectrum remains continuous around the disk.
     float band = 0.5 + 0.5 * cos(angle - uTime * 0.08);
     float signal = spectrum(band);
-    float wave = r - radius - signal * 0.095;
+    float wave = r - radius - signal * 0.165;
     float curve = lineMask(wave, 0.0013);
     float gas = exp(-abs(wave) * 34.0);
     float arcs = pow(0.5 + 0.5 * cos(angle * 3.0 + uTime * 0.42 + signal * 1.8), 3.0);
@@ -116,11 +120,11 @@ export const coreFragment = /* glsl */ `
 
   vec3 orb(vec2 p, float magnetic) {
     float r = length(p);
-    float radius = 0.225 + uBass * 0.014 + uBeat * 0.007;
+    float radius = 0.219 + uBass * 0.053 + uBeat * 0.031;
     float surface = r / radius;
     float limb = exp(-abs(surface - 1.0) * 13.0);
     float visible = 1.0 - smoothstep(radius - fwidth(r), radius + fwidth(r), r);
-    float front = step(0.0, -rotate(p, 0.34 + sin(uTime * 0.18) * 0.12).y);
+    float front = step(0.0, -rotate(p, orbitTilt()).y);
     vec3 normal = vec3(p / radius, sqrt(max(0.0, 1.0 - surface * surface)));
     vec3 rim = mix(mix(uSecondary, uPrimary, 0.55), vec3(0.97, 0.15, 0.18), magnetic);
     vec3 orbital = disk(p, front);
@@ -134,8 +138,8 @@ export const coreFragment = /* glsl */ `
     vec2 field = rotate(p, -0.75 + uTime * 0.08);
     float angle = atan(field.y, field.x + 0.00001);
     float radius = length(field);
-    float lobes = abs(cos(angle * 2.0)) * (0.11 + uBass * 0.024);
-    float offset = radius - 0.24 - lobes - 0.032 * spectrum(abs(cos(angle)));
+    float lobes = abs(cos(angle * 2.0)) * (0.11 + uBass * 0.058);
+    float offset = radius - 0.24 - lobes - 0.069 * spectrum(abs(cos(angle)));
     float filament = lineMask(offset, 0.0012) + 0.38 * lineMask(offset - 0.028, 0.0010);
     vec3 corona = mix(vec3(0.87, 0.10, 0.21), vec3(1.0, 0.59, 0.22), abs(sin(angle * 2.0)));
     return orb(p, 1.0) + corona * (filament * (0.22 + uHighs * 0.25) + exp(-abs(offset) * 36.0) * 0.11);
@@ -150,7 +154,7 @@ export const coreFragment = /* glsl */ `
     if (uVariants.x > 0.0) light += uVariants.x * orb(p, 0.0);
     if (uVariants.y > 0.0) light += uVariants.y * magneticCore(p);
     if (uVariants.z > 0.0) {
-      vec2 axis = rotate(vec2(0.168 + uBass * 0.018, 0.0), uTime * 0.19);
+      vec2 axis = rotate(vec2(0.168 + uBass * 0.060, 0.0), uTime * 0.23);
       light += uVariants.z * (orb((p - axis) * 1.88, 0.0) * 0.89
         + orb(rotate((p + axis) * 2.15, 1.28), 1.0) * 0.74);
     }
@@ -179,9 +183,9 @@ export const tunnelFragment = /* glsl */ `
   void main() {
     vec2 p = (vUv - 0.5) * uResolution / min(uResolution.x, uResolution.y);
     float hit = uKickStrength * exp(-uKickAge * 19.0);
-    float vibration = cos(uKickAge * 94.0) * hit;
-    p *= 1.0 - 0.070 * vibration;
-    p += vec2(sin(uKickAge * 91.0), cos(uKickAge * 73.0)) * hit * 0.015;
+    float vibration = cos(uKickAge * 61.0) * hit;
+    p *= 1.0 - 0.024 * vibration;
+    p += vec2(sin(uKickAge * 58.0), cos(uKickAge * 64.0)) * hit * 0.004;
     p -= vec2(sin(uTime * 0.41), cos(uTime * 0.31)) * 0.048;
 
     float radius = max(length(p), 0.001);
@@ -189,7 +193,7 @@ export const tunnelFragment = /* glsl */ `
     float depth = 0.94 / radius;
     float twist = angle + depth * (0.14 + 0.12 * uVariants.y)
       + uTime * 0.19 + 0.32 * sin(uTime * 0.84) * uVariants.z
-      + 0.056 * vibration * sin(depth * 1.3 + angle * 3.0);
+      + 0.025 * vibration * sin(depth * 1.3 + angle * 3.0);
     float square = fold(twist, 4.0);
     float hex = fold(twist, 6.0);
     float oct = fold(twist, 8.0);
@@ -227,6 +231,50 @@ export const tunnelFragment = /* glsl */ `
 `;
 
 const terrainAtmosphere = /* glsl */ `
+  vec3 terrainMoon(vec2 p, float aa) {
+    vec2 moon = (p - vec2(0.27, 0.238)) / 0.074;
+    float r = length(moon);
+    float disk = 1.0 - smoothstep(1.0 - aa * 14.0, 1.0 + aa * 14.0, r);
+    float depth = sqrt(max(0.0, 1.0 - dot(moon, moon)));
+    float illumination = dot(vec3(moon, depth), vec3(0.78, 0.12, -0.60));
+    float sunlit = smoothstep(-0.02, 0.09, illumination);
+    float craters = 0.16 * exp(-dot(moon - vec2(0.64, 0.25), moon - vec2(0.64, 0.25)) * 28.0)
+      + 0.11 * exp(-dot(moon - vec2(0.35, -0.42), moon - vec2(0.35, -0.42)) * 15.0)
+      + 0.12 * exp(-dot(moon - vec2(0.24, 0.67), moon - vec2(0.24, 0.67)) * 42.0);
+    vec3 silver = vec3(0.42, 0.61, 0.90);
+    return silver * (disk * (0.004 + sunlit * (0.17 + max(0.0, illumination) * 0.41 - craters * 0.72))
+      + 0.075 * exp(-r * 1.8) + 0.024 * exp(-r * 0.73));
+  }
+
+  vec3 terrainSun(vec2 p, float aa) {
+    vec2 position = (p - vec2(0.01, 0.129)) / 0.122;
+    float r = length(position);
+    float edge = aa * 8.2;
+    float disk = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, r);
+    float stripe = abs(fract((position.y + 0.12) * 5.0) - 0.5);
+    float slit = smoothstep(0.10, 0.10 + aa * 42.0, stripe);
+    disk *= mix(slit, 1.0, smoothstep(-0.40, 0.05, position.y));
+    vec3 sun = mix(vec3(0.92, 0.055, 0.22), vec3(1.0, 0.48, 0.09),
+      smoothstep(-0.85, 0.82, position.y));
+    return sun * (disk * (0.62 + uBass * 0.12) + 0.15 * exp(-r * 1.45));
+  }
+
+  vec3 terrainAurora(vec2 p) {
+    vec3 light = vec3(0.0);
+    for (int band = 0; band < 3; ++band) {
+      float layer = float(band);
+      float x = p.x + layer * 0.12;
+      float curve = 0.255 + layer * 0.052 + 0.042 * sin(x * 6.8 + layer * 0.94 + uTime * 0.29)
+        + 0.029 * cos(x * 12.4 + layer - uTime * 0.16);
+      float y = p.y - curve;
+      float threads = 0.46 + 0.54 * pow(0.5 + 0.5 * sin(x * 112.0 + sin(x * 12.0) * 4.0), 2.0);
+      float ribbon = exp(-abs(y) * mix(43.0, 13.0, smoothstep(-0.015, 0.04, y)));
+      vec3 tint = mix(vec3(0.018, 0.58, 0.30), vec3(0.24, 0.12, 0.65), smoothstep(0.0, 0.105, y));
+      light += tint * ribbon * threads * exp(-abs(x) * 1.75) * (0.26 + uHighs * 0.14);
+    }
+    return light;
+  }
+
   vec3 terrainSky(vec2 uv) {
     vec2 p = (uv - vec2(0.5, 0.55)) * uResolution / uResolution.y;
     float horizon = exp(-abs(p.y) * 14.0) * exp(-p.x * p.x * 1.15);
@@ -236,6 +284,12 @@ const terrainAtmosphere = /* glsl */ `
     light += vec3(0.75, 0.18, 0.08) * horizon * uVariants.y * 0.22;
     light += vec3(0.13, 0.42, 0.23) * air * uVariants.z * 0.10;
     light += uAccent * dust(p, 98.0) * smoothstep(-0.04, 0.4, p.y) * 0.13;
+    if (p.y > -0.055) {
+      float aa = 1.0 / uResolution.y;
+      if (uVariants.x > 0.0) light += terrainMoon(p, aa) * uVariants.x;
+      if (uVariants.y > 0.0) light += terrainSun(p, aa) * uVariants.y;
+      if (uVariants.z > 0.0) light += terrainAurora(p) * uVariants.z;
+    }
     return light;
   }
 `;

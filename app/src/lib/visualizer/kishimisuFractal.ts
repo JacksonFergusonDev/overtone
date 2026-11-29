@@ -1,13 +1,9 @@
 import * as THREE from "three";
-import type { SectionKind } from "../types";
 import type { LiveBeatState, ParsedVisualizerFrame } from "./frame";
 import type { SceneContext, VisualizerSceneModule } from "./scene";
 
 const TAU = Math.PI * 2;
-const SCENE_COUNT = 8;
-const TRANSITION_SEC = 2.2;
-const MIN_SCENE_DWELL_SEC = 7.0;
-const FALLBACK_SCENE_SEC = 13.5;
+export const KISHIMISU_LOOKS = 8;
 
 const KISHIMISU_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -253,14 +249,15 @@ const KISHIMISU_FRAGMENT = /* glsl */ `
 
 /**
  * Multi-scene Kishimisu 2D Recursive Fractal visualizer:
- * - Automatically cycles and smoothly crossfades across 8 distinct geometric
- *   Kishimisu scenes on structural changes, 8-bar downbeats, or a calm timer.
+ * - Crossfades between eight geometric variations on the shared bar cadence.
  * - Normalizes track loudness adaptively (AGC envelope) and maps normalized
  *   loudness directly across a curated pastel color gradient.
  */
 export function createKishimisuFractalScene(
   ctx: SceneContext,
-): VisualizerSceneModule {
+): VisualizerSceneModule & {
+  setVariation(current: number, next: number, blend: number): void;
+} {
   const group = new THREE.Group();
 
   const initialAspect = Math.max(ctx.camera.aspect || 16 / 9, 0.1);
@@ -312,27 +309,13 @@ export function createKishimisuFractalScene(
   let phase = 0;
   let rotation = 0;
 
-  // Auto-switching 8-scene crossfade state
-  let currentScene = 0;
-  let nextScene = 0;
-  let blend = 0;
-  let transitioning = false;
-  let sceneAge = 0;
-  let lastBar = -1;
-  let lastSectionKind: SectionKind | null = null;
-
-  function triggerNextScene(): void {
-    if (transitioning) {
-      currentScene = nextScene;
-    }
-    nextScene = (currentScene + 1) % SCENE_COUNT;
-    blend = 0;
-    transitioning = true;
-    sceneAge = 0;
-  }
-
   return {
     group,
+    setVariation(current, next, blend) {
+      uniforms.uSceneA.value = current;
+      uniforms.uSceneB.value = next;
+      uniforms.uBlend.value = blend;
+    },
 
     update(
       dt: number,
@@ -406,42 +389,6 @@ export function createKishimisuFractalScene(
       const rotRate = 0.055 + normLoudness * 0.035 + smoothBass * 0.025;
       rotation = (rotation + safeDt * rotRate) % TAU;
 
-      // Automatic scene switching across the 8 Kishimisu variations
-      sceneAge += safeDt;
-      const sectionKind = beat.section?.kind ?? null;
-      const sectionChanged =
-        sectionKind !== null &&
-        lastSectionKind !== null &&
-        sectionKind !== lastSectionKind;
-      lastSectionKind = sectionKind;
-
-      const isEightBarDownbeat =
-        beat.barNumber > 1 &&
-        beat.barNumber !== lastBar &&
-        beat.barNumber % 8 === 0 &&
-        beat.downbeatPulse > 0.82;
-      if (beat.downbeatPulse > 0.82) {
-        lastBar = beat.barNumber;
-      }
-
-      if (
-        !transitioning &&
-        ((sectionChanged && sceneAge >= MIN_SCENE_DWELL_SEC) ||
-          (isEightBarDownbeat && sceneAge >= MIN_SCENE_DWELL_SEC) ||
-          sceneAge >= FALLBACK_SCENE_SEC)
-      ) {
-        triggerNextScene();
-      }
-
-      if (transitioning) {
-        blend += safeDt / TRANSITION_SEC;
-        if (blend >= 1) {
-          currentScene = nextScene;
-          blend = 0;
-          transitioning = false;
-        }
-      }
-
       uniforms.uPhase.value = phase;
       uniforms.uRotation.value = rotation;
       uniforms.uBreath.value = smoothBreath;
@@ -449,9 +396,6 @@ export function createKishimisuFractalScene(
       uniforms.uBass.value = smoothBass;
       uniforms.uBeat.value = smoothBeat;
       uniforms.uDownbeat.value = smoothDownbeat;
-      uniforms.uSceneA.value = currentScene;
-      uniforms.uSceneB.value = nextScene;
-      uniforms.uBlend.value = transitioning ? blend : 0;
     },
 
     resize(width: number, height: number): void {

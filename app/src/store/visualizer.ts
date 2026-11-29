@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
 import type { BeatStructure, TrackId } from "../lib/types";
+import type { SceneBars } from "../lib/visualizer/sceneMotion";
 
 export type VisualizerScene =
   | "nebula"
@@ -9,13 +10,17 @@ export type VisualizerScene =
   | "fractal"
   | "attractor"
   | "blackHole"
-  | "pulsar";
+  | "pulsar"
+  | "ink"
+  | "afterimage"
+  | "synthwave"
+  | "pixel";
 
-export type FractalStyle = "julia" | "kishimisu" | "kali";
+export type VisualizerSelection = VisualizerScene | "shuffle";
 
 export interface VisualizerState {
-  scene: VisualizerScene;
-  fractalStyle: FractalStyle;
+  scene: VisualizerSelection;
+  sceneBars: SceneBars;
   structures: ReadonlyMap<TrackId, BeatStructure>;
   analyzing: ReadonlySet<TrackId>;
   errors: ReadonlyMap<TrackId, string>;
@@ -23,7 +28,7 @@ export interface VisualizerState {
 
 const initialState: VisualizerState = {
   scene: "nebula",
-  fractalStyle: "kishimisu",
+  sceneBars: 8,
   structures: new Map(),
   analyzing: new Set(),
   errors: new Map(),
@@ -35,12 +40,12 @@ export function resetVisualizer(): void {
   useVisualizer.setState(initialState, true);
 }
 
-export function setVisualizerScene(scene: VisualizerScene): void {
+export function setVisualizerScene(scene: VisualizerSelection): void {
   useVisualizer.setState({ scene });
 }
 
-export function setFractalStyle(fractalStyle: FractalStyle): void {
-  useVisualizer.setState({ fractalStyle });
+export function setSceneBars(sceneBars: SceneBars): void {
+  useVisualizer.setState({ sceneBars });
 }
 
 /** Runs `Beat This!` + structural segmentation once per track and caches it. */
