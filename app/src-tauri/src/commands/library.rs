@@ -71,7 +71,7 @@ fn throttled(send: impl Fn(ScanProgress) + Sync) -> impl Fn(ScanProgress) + Sync
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn app_status(state: State<'_, AppState>) -> Result<AppStatus, CommandError> {
     state.status()
 }
@@ -81,13 +81,13 @@ pub fn list_tracks(state: State<'_, AppState>) -> Result<Vec<Track>, CommandErro
     tracks(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_roots(state: State<'_, AppState>) -> Result<Vec<LibraryRoot>, CommandError> {
     roots(&state)
 }
 
 /// Adds a library folder and lets the webview read audio inside it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_root<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
@@ -98,7 +98,7 @@ pub fn add_root<R: Runtime>(
     Ok(root)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_root(state: State<'_, AppState>, id: i64) -> Result<(), CommandError> {
     // Tauri's asset scope can only grow (a forbidden pattern can't be lifted
     // again if the folder is re-added), so the removed folder stays readable
@@ -118,6 +118,30 @@ pub async fn scan_library(
             let _ = on_progress.send(progress);
         });
         run_scan(&library_path, refresh, &send)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+/// Imports audio files and/or folders dragged from Finder into the app.
+#[tauri::command]
+pub async fn import_paths<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<ScanReport, CommandError> {
+    let path_bufs: Vec<std::path::PathBuf> =
+        paths.into_iter().map(std::path::PathBuf::from).collect();
+    // Dropped folders become library folders, readable like ones added in
+    // Settings. Dropped files need no asset access (playback is native), and
+    // allowing their parent folder would expose everything beside them.
+    for path in path_bufs.iter().filter(|path| path.is_dir()) {
+        allow_asset_directory(&app, path);
+    }
+    let library_path = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut library = Library::open(&library_path).map_err(CoreError::from)?;
+        Ok(scan::import_paths(&mut library, &path_bufs)?)
     })
     .await
     .map_err(|err| join_error(&err))?

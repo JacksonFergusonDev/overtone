@@ -10,6 +10,7 @@ const COMMANDS: &[&str] = &[
     "add_root",
     "remove_root",
     "scan_library",
+    "import_paths",
     "audit_tracks",
     "cancel_audit",
     "set_review",
@@ -56,8 +57,20 @@ const COMMANDS: &[&str] = &[
     "export_for_players",
     "import_problem_tracks",
     "sync_preflight",
+    "show_info_frame_caution",
+    "set_show_info_frame_caution",
     "plan_repair",
     "repair_tracks",
+    "player_load",
+    "player_play",
+    "player_pause",
+    "player_seek",
+    "player_set_volume",
+    "player_state",
+    "visualizer_frame",
+    "analyze_track_beats",
+    "media_subscribe",
+    "set_keep_display_awake",
 ];
 
 fn main() {

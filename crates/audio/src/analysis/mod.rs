@@ -12,11 +12,13 @@
 //! Verdicts only flag tracks for a human to check by ear and spectrogram.
 //! Nothing here deletes, moves, or rewrites audio.
 
+pub mod beats;
 pub mod decode;
 pub mod fingerprint;
-mod source;
+pub(crate) mod source;
 mod spectrogram;
 mod spectrum;
+mod true_peak;
 pub mod verdict;
 mod waveform;
 mod window;
@@ -57,6 +59,10 @@ pub struct AnalysisOptions {
     /// ffmpeg to decode with when Symphonia can't (HE-AAC, Opus, WMA,
     /// damaged files). `None` records such files as Unchecked.
     pub fallback: Option<Ffmpeg>,
+    /// Leave out loudness, true peak, and sample peak, which cost about as
+    /// much as the rest of the pass. For re-renders of a track whose stored
+    /// loudness is still current; [`Analysis::loudness`] is then empty.
+    pub skip_loudness: bool,
 }
 
 /// Everything one analysis pass produces.
@@ -159,6 +165,7 @@ fn analyze_source(
     let mut clipped_runs = 0_u64;
     let mut mono = Vec::new();
     let mut meter: Option<ebur128::EbuR128> = None;
+    let mut true_peak: Option<true_peak::TruePeak> = None;
     let mut frames_seen = 0_u64;
     let mut first_sound: Option<u64> = None;
 
@@ -184,23 +191,29 @@ fn analyze_source(
                 .clone()
                 .map(|o| spectrogram::SpectrogramBuilder::new(o, w.bins(), w.bin_hz()));
             welch = Some(w);
-            meter = ebur128::EbuR128::new(
-                u32::try_from(channels).unwrap_or(2),
-                sample_rate,
-                ebur128::Mode::I
-                    | ebur128::Mode::LRA
-                    | ebur128::Mode::TRUE_PEAK
-                    | ebur128::Mode::SAMPLE_PEAK,
-            )
-            .ok();
+            if !options.skip_loudness {
+                // True and sample peak come from `true_peak` and `peaks`,
+                // which match ebur128's values at a fraction of the cost.
+                meter = ebur128::EbuR128::new(
+                    u32::try_from(channels).unwrap_or(2),
+                    sample_rate,
+                    ebur128::Mode::I | ebur128::Mode::LRA,
+                )
+                .ok();
+                true_peak = meter
+                    .is_some()
+                    .then(|| true_peak::TruePeak::new(sample_rate, channels));
+            }
         }
-        if let Some(m) = meter.as_mut() {
+        if let (Some(m), Some(tp)) = (meter.as_mut(), true_peak.as_mut()) {
             // A channel-count change mid-stream (rare, broken files) stops
             // the meter rather than mixing layouts.
-            if m.channels() as usize == channels {
+            if m.channels() as usize == channels && tp.channels() == channels {
                 let _ = m.add_frames_f32(block.samples);
+                tp.push(block.samples);
             } else {
                 meter = None;
+                true_peak = None;
             }
         }
         if first_sound.is_none()
@@ -281,6 +294,14 @@ fn analyze_source(
         },
     );
 
+    let loudness = loudness_report(
+        meter.as_ref().zip(true_peak.as_ref()),
+        &peaks,
+        clipped_runs,
+        first_sound,
+        frames,
+        sample_rate,
+    );
     Ok(Analysis {
         report: QualityReport {
             verdict: judgement.verdict,
@@ -302,13 +323,7 @@ fn analyze_source(
         clipped_runs,
         skipped_packets: decoder.skipped_packets(),
         decoded_by_ffmpeg: decoder.decoded_by_ffmpeg(),
-        loudness: loudness_report(
-            meter.as_ref(),
-            clipped_runs,
-            first_sound,
-            frames,
-            sample_rate,
-        ),
+        loudness,
     })
 }
 
@@ -317,23 +332,33 @@ fn to_db(linear: f64) -> Option<f64> {
 }
 
 fn loudness_report(
-    meter: Option<&ebur128::EbuR128>,
+    meter: Option<(&ebur128::EbuR128, &true_peak::TruePeak)>,
+    sample_peaks: &[f32],
     clipped_runs: u64,
     first_sound: Option<u64>,
     frames: u64,
     sample_rate: u32,
 ) -> LoudnessReport {
     let finite = |v: f64| v.is_finite().then_some(v);
-    let peak = |f: &dyn Fn(&ebur128::EbuR128, u32) -> Result<f64, ebur128::Error>| {
-        meter.and_then(|m| {
-            (0..m.channels())
-                .filter_map(|ch| f(m, ch).ok())
-                .fold(None, |acc: Option<f64>, v| {
-                    Some(acc.map_or(v, |a| a.max(v)))
-                })
-                .and_then(to_db)
-        })
+    let peak = |values: &[f64]| {
+        values
+            .iter()
+            .copied()
+            .fold(None, |acc: Option<f64>, v| {
+                Some(acc.map_or(v, |a| a.max(v)))
+            })
+            .and_then(to_db)
     };
+    let true_peak = meter.and_then(|(_, tp)| peak(&tp.finish(sample_peaks)));
+    let sample_peak = meter.and_then(|_| {
+        peak(
+            &sample_peaks
+                .iter()
+                .map(|&p| f64::from(p))
+                .collect::<Vec<_>>(),
+        )
+    });
+    let meter = meter.map(|(m, _)| m);
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -347,8 +372,8 @@ fn loudness_report(
             .and_then(|m| m.loudness_global().ok())
             .and_then(finite),
         loudness_range_lu: meter.and_then(|m| m.loudness_range().ok()).and_then(finite),
-        true_peak_dbtp: peak(&|m, ch| m.true_peak(ch)),
-        sample_peak_dbfs: peak(&|m, ch| m.sample_peak(ch)),
+        true_peak_dbtp: true_peak,
+        sample_peak_dbfs: sample_peak,
         clipped_runs,
         leading_silence_ms,
     }

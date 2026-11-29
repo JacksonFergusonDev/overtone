@@ -46,6 +46,10 @@ fn parse_issue(value: &str) -> Result<ImportIssue, String> {
 pub struct ShowArgs {
     /// Track id or file path.
     track: String,
+    /// Also list import findings hidden by default, such as an FFmpeg
+    /// Info frame that may shift cues between DJ apps.
+    #[arg(long)]
+    all_findings: bool,
 }
 
 pub fn ls(library: &Library, args: &LsArgs, out: &Output) -> Result<(), CoreError> {
@@ -145,7 +149,11 @@ pub fn show(library: &Library, args: &ShowArgs, out: &Output) -> Result<(), Core
         vibes,
         duplicates,
         integrity: library.integrity_check(track.id)?,
-        import_check: library.import_check(track.id)?,
+        import_check: if args.all_findings {
+            library.import_check(track.id)?
+        } else {
+            overtone_core::import_check::visible_check(library, track.id)?
+        },
         loudness: library.loudness(track.id)?,
     };
     out.emit(&payload, || {

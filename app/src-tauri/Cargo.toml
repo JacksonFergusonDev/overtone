@@ -30,6 +30,10 @@ tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
 ts-rs.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+keepawake = { version = "0.6.1", default-features = false }
+playwire = "2.1.0"
+
 [dev-dependencies]
 overtone-testkit.workspace = true
 tempfile.workspace = true

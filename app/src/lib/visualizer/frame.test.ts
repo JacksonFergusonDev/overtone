@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import type { BeatStructure } from "../types";
+import {
+  createEmptyFrame,
+  evaluateBeatState,
+  FRAME_FLOATS,
+  HEADER_FLOATS,
+  parseVisualizerFrame,
+  SPECTRUM_BINS,
+} from "./frame";
+
+describe("visualizer frame parsing & beat evaluation", () => {
+  it("parses binary float32 frames with header, spectrum, and waveform", () => {
+    const buf = new ArrayBuffer(FRAME_FLOATS * 4);
+    const f32 = new Float32Array(buf);
+    f32[0] = 1.0;
+    f32[1] = 1.0; // playing
+    f32[2] = 42.5; // position
+    f32[3] = 180.0; // duration
+    f32[9] = 0.88; // subBass
+    f32[16] = -9.5; // momentary LUFS
+    f32[17] = -11.25; // short-term LUFS
+    f32[HEADER_FLOATS + 3] = 0.75; // spectrum[3]
+    f32[HEADER_FLOATS + SPECTRUM_BINS + 5] = -0.5; // waveform[5]
+
+    const out = createEmptyFrame();
+    expect(parseVisualizerFrame(buf, out)).toBe(true);
+    expect(out.playing).toBe(true);
+    expect(out.position).toBeCloseTo(42.5);
+    expect(out.duration).toBeCloseTo(180.0);
+    expect(out.subBass).toBeCloseTo(0.88);
+    expect(out.momentaryLufs).toBeCloseTo(-9.5);
+    expect(out.shortTermLufs).toBeCloseTo(-11.25);
+    expect(out.spectrum[3]).toBeCloseTo(0.75);
+    expect(out.waveform[5]).toBeCloseTo(-0.5);
+  });
+
+  it("rejects frames in the older, shorter layout", () => {
+    const out = createEmptyFrame();
+    expect(parseVisualizerFrame(new ArrayBuffer(1088), out)).toBe(false);
+  });
+
+  it("evaluates beat pulse, downbeat shockwave, and active section", () => {
+    const structure: BeatStructure = {
+      bpm: 120,
+      beats: [0, 0.5, 1.0, 1.5, 2.0, 2.5],
+      downbeats: [0, 2.0],
+      phrase_boundaries: [0],
+      sections: [
+        { start_sec: 0, end_sec: 2.0, kind: "intro", energy: 0.3 },
+        { start_sec: 2.0, end_sec: 10.0, kind: "drop", energy: 0.95 },
+      ],
+      duration_sec: 10.0,
+      model_used: "beat_this_small",
+    };
+
+    const onDownbeat = evaluateBeatState(structure, 2.01);
+    expect(onDownbeat.barNumber).toBe(2);
+    expect(onDownbeat.beatInBar).toBe(1);
+    expect(onDownbeat.downbeatPulse).toBeGreaterThan(0.9);
+    expect(onDownbeat.beatPulse).toBeGreaterThan(0.85);
+    expect(onDownbeat.section?.kind).toBe("drop");
+
+    const onBeatTwo = evaluateBeatState(structure, 2.52);
+    expect(onBeatTwo.barNumber).toBe(2);
+    expect(onBeatTwo.beatInBar).toBe(2);
+    expect(onBeatTwo.beatPulse).toBeGreaterThan(0.7);
+    expect(onBeatTwo.downbeatPulse).toBeLessThan(0.15);
+  });
+});

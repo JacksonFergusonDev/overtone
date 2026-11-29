@@ -18,6 +18,10 @@ pub struct DecodeOptions {
     pub sample_rate: Option<u32>,
     /// Mix to this many channels. `None` keeps the stream's own.
     pub channels: Option<u16>,
+    /// Start this far into the stream. ffmpeg seeks the input, then decodes
+    /// and discards up to the exact position, so the first sample is the one
+    /// at `start`.
+    pub start: Option<std::time::Duration>,
 }
 
 /// Interleaved float samples streamed from a running ffmpeg. Dropping it
@@ -62,6 +66,9 @@ pub(crate) fn start(
     options: &DecodeOptions,
 ) -> Result<PcmReader, FfmpegError> {
     let mut command = ffmpeg.command();
+    if let Some(start) = options.start {
+        command.args(["-ss", &format!("{:.6}", start.as_secs_f64())]);
+    }
     command
         .arg("-i")
         .arg(input)
@@ -303,10 +310,39 @@ mod tests {
                 &DecodeOptions {
                     sample_rate: Some(22_050),
                     channels: Some(1),
+                    ..DecodeOptions::default()
                 },
             )
             .expect("decode");
         assert_eq!((pcm.sample_rate(), pcm.channels()), (22_050, 1));
+    }
+
+    #[test]
+    fn starts_at_the_exact_requested_sample() {
+        let Some(ffmpeg) = ffmpeg() else { return };
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("a.wav");
+        let signal = Signal::cd(16_000.0);
+        write_fixture(&path, &signal, Fixture::Wav { bits: 24 }).expect("fixture");
+        let full = ffmpeg
+            .decode(&path, &DecodeOptions::default())
+            .expect("decode")
+            .read_to_end()
+            .expect("read");
+        let start_frame = 44_100 / 2;
+        let tail = ffmpeg
+            .decode(
+                &path,
+                &DecodeOptions {
+                    start: Some(std::time::Duration::from_millis(500)),
+                    ..DecodeOptions::default()
+                },
+            )
+            .expect("decode")
+            .read_to_end()
+            .expect("read");
+        assert_eq!(tail.len(), full.len() - start_frame * 2);
+        assert_eq!(tail[..64], full[start_frame * 2..start_frame * 2 + 64]);
     }
 
     #[test]

@@ -15,7 +15,10 @@ pub mod convert;
 mod error;
 pub mod hash;
 pub mod import_check;
+pub mod playback;
 pub mod tags;
+pub mod visualizer;
 
 pub use error::AudioError;
-pub use overtone_model::{QualityReport, QualityVerdict};
+pub use overtone_model::{BeatStructure, PlaybackState, QualityReport, QualityVerdict};
+pub use playback::PlaybackEngine;

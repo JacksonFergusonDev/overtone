@@ -127,6 +127,14 @@ repos:
       - id: rumdl-check
         args: [--fix]
       - id: rumdl-fmt
+      # Link fragments are checked against the linked file only when rumdl
+      # lints the whole workspace, so a renamed heading would otherwise
+      # break links in files this commit doesn't touch.
+      - id: rumdl-check
+        name: rumdl check (cross-file links)
+        args: [.]
+        pass_filenames: false
+        types: [markdown]
 
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
     rev: v1.32.0

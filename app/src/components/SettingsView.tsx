@@ -5,6 +5,7 @@ import { backend, errorMessage } from "../lib/backend";
 import { formatDateTime } from "../lib/format";
 import type { LibraryRoot } from "../lib/types";
 import { confirmAction } from "../store/confirm";
+import { refreshCached } from "../store/details";
 import {
   cancelAudit,
   runAudit,
@@ -212,6 +213,60 @@ function Scan() {
   );
 }
 
+/** Opt-in import check findings, stored at every scan and shown on request. */
+function ImportCheckCard() {
+  const visible = useUi((s) => s.view === "settings");
+  const [show, setShow] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!visible) return;
+    backend
+      .showInfoFrameCaution()
+      .then(setShow, (error: unknown) =>
+        notifyError(
+          `Couldn't read import check settings: ${errorMessage(error)}`,
+        ),
+      );
+  }, [visible]);
+
+  const change = async (next: boolean) => {
+    try {
+      setShow(await backend.setShowInfoFrameCaution(next));
+      await refreshCached();
+    } catch (error) {
+      notifyError(`Couldn't save: ${errorMessage(error)}`);
+    }
+  };
+
+  return (
+    <section className="card" aria-labelledby="settings-import-check">
+      <header className="card-header">
+        <div>
+          <h2 id="settings-import-check">Import check</h2>
+          <p className="dim">
+            Each scan checks files for what DJ apps may refuse to import.
+          </p>
+        </div>
+      </header>
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          checked={show ?? false}
+          disabled={show === null}
+          onChange={(event) => void change(event.target.checked)}
+        />
+        Show when an MP3's Info frame may shift cues between Traktor and
+        Rekordbox
+      </label>
+      <p className="dim small">
+        Common in MP3s encoded with FFmpeg. These files import fine, but Traktor
+        plays the first frame as audio and Rekordbox skips it, so cues can sit
+        26 ms apart between the two apps.
+      </p>
+    </section>
+  );
+}
+
 function Audit() {
   const audit = useJobs((s) => s.audit);
   const progress = audit.progress;
@@ -300,6 +355,7 @@ export function SettingsView() {
       </header>
       <Folders />
       <Scan />
+      <ImportCheckCard />
       <Audit />
       <LookupCard />
       <FilesCard />

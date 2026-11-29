@@ -23,6 +23,7 @@ import type { IntegrityRunReport } from "./bindings/IntegrityRunReport";
 import type { LookupProgress } from "./bindings/LookupProgress";
 import type { LookupReport } from "./bindings/LookupReport";
 import type { LookupSettings } from "./bindings/LookupSettings";
+import type { MediaCommand } from "./bindings/MediaCommand";
 import type { MetadataField } from "./bindings/MetadataField";
 import type { MetadataSuggestion } from "./bindings/MetadataSuggestion";
 import type { SuggestionId } from "./bindings/SuggestionId";
@@ -49,6 +50,10 @@ import type { TrackId } from "./bindings/TrackId";
 import type { Vibe } from "./bindings/Vibe";
 import type { VibeId } from "./bindings/VibeId";
 import type { WaveformPeaks } from "./bindings/WaveformPeaks";
+import type { BeatStructure } from "./bindings/BeatStructure";
+import type { PlaybackState } from "./bindings/PlaybackState";
+import type { SectionKind } from "./bindings/SectionKind";
+import type { TrackSection } from "./bindings/TrackSection";
 
 export type {
   ConvertProgress,
@@ -110,6 +115,10 @@ export type {
   Vibe,
   VibeId,
   WaveformPeaks,
+  BeatStructure,
+  PlaybackState,
+  SectionKind,
+  TrackSection,
 };
 export type { AudioFormat } from "./bindings/AudioFormat";
 export type { AudioProperties } from "./bindings/AudioProperties";
@@ -402,6 +411,10 @@ export const commands = {
   importProblemTracks: () => invoke<TrackId[]>("import_problem_tracks"),
   /** Tracks in vibes whose import check found something, before a sync. */
   syncPreflight: () => invoke<ImportCheck[]>("sync_preflight"),
+  /** Whether the import check shows the opt-in Info-frame caution. */
+  showInfoFrameCaution: () => invoke<boolean>("show_info_frame_caution"),
+  setShowInfoFrameCaution: (show: boolean) =>
+    invoke<boolean>("set_show_info_frame_caution", { show }),
   /** Previews repaired copies (null: every repairable track). */
   planRepair: (trackIds: TrackId[] | null) =>
     invoke<RepairReport>("plan_repair", { trackIds }),
@@ -437,4 +450,27 @@ export const commands = {
   /** Puts back the values files had before Overtone wrote them. */
   restoreOriginalTags: (trackIds: TrackId[] | null) =>
     invoke<MirrorReport>("restore_original_tags", { trackIds }),
+
+  /** Native Rust audio playback and real-time NEON DSP visualizer commands. */
+  playerLoad: (trackId: TrackId, autoplay: boolean) =>
+    invoke<PlaybackState>("player_load", { trackId, autoplay }),
+  playerPlay: () => invoke<PlaybackState>("player_play"),
+  playerPause: () => invoke<PlaybackState>("player_pause"),
+  playerSeek: (seconds: number) =>
+    invoke<PlaybackState>("player_seek", { seconds }),
+  playerSetVolume: (volume: number) =>
+    invoke<PlaybackState>("player_set_volume", { volume }),
+  playerState: () => invoke<PlaybackState>("player_state"),
+  visualizerFrame: () => invoke<ArrayBuffer>("visualizer_frame"),
+  analyzeTrackBeats: (trackId: TrackId) =>
+    invoke<BeatStructure>("analyze_track_beats", { trackId }),
+  /** Streams commands from media keys, Control Center, and AirPods. */
+  mediaSubscribe: (onCommand: (command: MediaCommand) => void) =>
+    invoke<void>("media_subscribe", { onCommand: channel(onCommand) }),
+  /** Keeps the display from sleeping while `awake` (the Visualizer plays). */
+  setKeepDisplayAwake: (awake: boolean) =>
+    invoke<void>("set_keep_display_awake", { awake }),
+  /** Imports audio files and/or folders dropped from Finder. */
+  importPaths: (paths: string[]) =>
+    invoke<ScanReport>("import_paths", { paths }),
 };

@@ -9,11 +9,12 @@
 mod commands;
 mod error;
 pub mod ipc;
+mod media;
 mod state;
 
 use tauri::Manager;
 
-use commands::{files, library, metadata, quality, sync, tags, vibes};
+use commands::{files, library, metadata, player, quality, sync, tags, vibes};
 pub use error::CommandError;
 pub use state::AppState;
 
@@ -27,6 +28,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         library::add_root,
         library::remove_root,
         library::scan_library,
+        library::import_paths,
         quality::audit_tracks,
         quality::cancel_audit,
         quality::set_review,
@@ -74,8 +76,20 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         files::export_for_players,
         files::import_problem_tracks,
         files::sync_preflight,
+        files::show_info_frame_caution,
+        files::set_show_info_frame_caution,
         files::plan_repair,
         files::repair_tracks,
+        player::player_load,
+        player::player_play,
+        player::player_pause,
+        player::player_seek,
+        player::player_set_volume,
+        player::player_state,
+        player::visualizer_frame,
+        player::analyze_track_beats,
+        player::media_subscribe,
+        player::set_keep_display_awake,
     ])
 }
 
@@ -101,6 +115,11 @@ pub fn run() {
                 .join("spectrograms");
             let state = AppState::open(None, cache);
             library::allow_startup_directories(app.handle(), &state);
+            let handle = app.handle().clone();
+            state.media().attach(Box::new(move |f| {
+                // Fails only while the app is shutting down.
+                let _ = handle.run_on_main_thread(f);
+            }));
             app.manage(state);
             Ok(())
         })
@@ -165,8 +184,17 @@ mod tests {
             ("damaged_tracks", serde_json::json!({})),
             ("import_problem_tracks", serde_json::json!({})),
             ("sync_preflight", serde_json::json!({})),
+            ("show_info_frame_caution", serde_json::json!({})),
+            (
+                "set_show_info_frame_caution",
+                serde_json::json!({ "show": true }),
+            ),
             ("plan_repair", serde_json::json!({ "trackIds": [] })),
             ("player_profiles", serde_json::json!({})),
+            (
+                "set_keep_display_awake",
+                serde_json::json!({ "awake": false }),
+            ),
             (
                 "plan_player_export",
                 serde_json::json!({ "trackIds": [], "folder": "/tmp/overtone-usb", "players": ["cdj-3000"] }),

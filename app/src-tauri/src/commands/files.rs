@@ -151,7 +151,7 @@ pub fn plan_player_export(
     folder: String,
     players: Vec<Player>,
 ) -> Result<PlayerExportPlan, CommandError> {
-    state.with_library(|library| {
+    state.with_own_library(|library| {
         players::plan_player_export(library, &track_ids, Path::new(&folder), &players)
     })
 }
@@ -230,7 +230,7 @@ pub async fn convert_tracks(
     .map_err(|err| join_error(&err))?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn discard_conversion(
     state: State<'_, AppState>,
     track_id: TrackId,
@@ -254,6 +254,23 @@ pub fn import_problem_tracks(state: State<'_, AppState>) -> Result<Vec<TrackId>,
 #[tauri::command(async)]
 pub fn sync_preflight(state: State<'_, AppState>) -> Result<Vec<ImportCheck>, CommandError> {
     state.with_library(|library| import_check::sync_preflight(library))
+}
+
+/// Whether the import check shows the opt-in Info-frame caution.
+#[tauri::command(async)]
+pub fn show_info_frame_caution(state: State<'_, AppState>) -> Result<bool, CommandError> {
+    state.with_library(|library| import_check::shows_info_frame(library))
+}
+
+#[tauri::command(async)]
+pub fn set_show_info_frame_caution(
+    state: State<'_, AppState>,
+    show: bool,
+) -> Result<bool, CommandError> {
+    state.with_library(|library| {
+        import_check::set_shows_info_frame(library, show)?;
+        import_check::shows_info_frame(library)
+    })
 }
 
 /// Previews repaired copies of the given tracks (or every repairable one).
