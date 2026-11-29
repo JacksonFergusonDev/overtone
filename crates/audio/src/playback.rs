@@ -6,15 +6,18 @@
 //!   applies click-free smoothed volume/pause gain, and mirrors the exact played
 //!   samples into a second `rtrb::Producer<f32>` tap for [`VisualizerDsp`].
 //! - A dedicated audio-control thread owns the `cpal::Stream` (which is `!Send`
-//!   on some targets) and feeds `playback_ring` from the decoded track buffer.
+//!   on some targets) and feeds `playback_ring` from the current decode session.
 //! - A background decode thread streams blocks out of Overtone's existing
 //!   `Decoder` (`symphonia`, with `overtone-ffmpeg` fallback), resamples to the
-//!   output device rate, and appends them to the track buffer so playback starts
-//!   within milliseconds while random seeks become instant.
+//!   output device rate, and keeps at most [`DECODE_AHEAD_SAMPLES`] decoded
+//!   ahead of playback, so memory stays at a few MB however long the track is.
+//!   Like mpv (which IINA plays through), a seek reopens decoding at the
+//!   container position and decodes forward to the exact sample, instead of
+//!   holding the whole track decoded in memory.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -33,10 +36,12 @@ const PLAYBACK_RING_SAMPLES: usize = 32_768;
 const TAP_RING_SAMPLES: usize = 32_768;
 /// Smoothing step per stereo frame for click-free play/pause/volume (~2.6 ms at 48 kHz).
 const GAIN_RAMP_STEP: f32 = 1.0 / 128.0;
-/// Samples per decoded-buffer chunk (~0.7 s of stereo at 48 kHz, must be even).
-/// Fixed-size chunks mean appending never copies earlier audio while holding
-/// the buffer's write lock, so the feed loop is never stalled by a reallocation.
-const CHUNK_SAMPLES: usize = 65_536;
+/// Decoded audio buffered ahead of playback: ~5.5 s of stereo f32 at 48 kHz
+/// (2 MiB, must be even). Decoding runs far faster than real time, so this
+/// only has to cover scheduling hiccups, not the whole track.
+const DECODE_AHEAD_SAMPLES: usize = 1 << 19;
+/// How long the decode thread waits for room in a full decode-ahead ring.
+const DECODE_BACKOFF: Duration = Duration::from_millis(5);
 
 #[derive(Debug)]
 enum EngineCmd {
@@ -66,6 +71,10 @@ struct SharedState {
     /// writes no new samples until this catches up, so a flush can never
     /// discard audio from after the seek.
     flush_ack: AtomicU64,
+    /// Set by the stream's error callback when the output device went away
+    /// with no default to fall back to. cpal reroutes to a new default on its
+    /// own (like mpv's `audio-device=auto` in IINA); this is the case it can't.
+    stream_lost: AtomicBool,
     error: Mutex<Option<String>>,
 }
 
@@ -80,6 +89,7 @@ impl SharedState {
             duration_ms: AtomicU64::new(0),
             flush_gen: AtomicU64::new(0),
             flush_ack: AtomicU64::new(0),
+            stream_lost: AtomicBool::new(false),
             error: Mutex::new(None),
         }
     }
@@ -120,56 +130,82 @@ impl SharedState {
     }
 }
 
-struct DecodedBuffer {
-    /// Interleaved stereo `f32` at the output device's sample rate, in chunks
-    /// of at most [`CHUNK_SAMPLES`] that are allocated once and never grow.
-    chunks: Vec<Vec<f32>>,
-    len: usize,
-    finished: bool,
-    error: Option<String>,
+/// What a decode thread reports back to the control thread.
+#[derive(Default)]
+struct DecodeStatus {
+    /// Stereo frames written to the session's ring so far.
+    produced_frames: AtomicU64,
+    /// Set (after the last write) when the stream ended or failed.
+    finished: AtomicBool,
+    error: Mutex<Option<String>>,
 }
 
-impl DecodedBuffer {
-    fn new() -> Self {
+impl DecodeStatus {
+    fn finish(&self, error: Option<String>) {
+        if let Ok(mut guard) = self.error.lock() {
+            *guard = error;
+        }
+        self.finished.store(true, Ordering::Release);
+    }
+}
+
+/// One run of the decode thread, from a start position to the end of the
+/// track. A seek replaces the session; dropping it stops its thread.
+struct DecodeSession {
+    consumer: Consumer<f32>,
+    status: Arc<DecodeStatus>,
+    cancel: Arc<AtomicBool>,
+    /// The output frame the session's first sample plays at.
+    start_frame: u64,
+}
+
+impl DecodeSession {
+    fn start(path: &Path, start_frame: u64, target_sr: u32) -> Self {
+        Self::start_with_capacity(path, start_frame, target_sr, DECODE_AHEAD_SAMPLES)
+    }
+
+    fn start_with_capacity(path: &Path, start_frame: u64, target_sr: u32, capacity: usize) -> Self {
+        let (producer, consumer) = RingBuffer::<f32>::new(capacity);
+        let status = Arc::new(DecodeStatus::default());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let path = path.to_path_buf();
+        let bg_status = Arc::clone(&status);
+        let bg_cancel = Arc::clone(&cancel);
+        let spawned = thread::Builder::new()
+            .name("overtone-decode".into())
+            .spawn(move || {
+                decode_session(
+                    &path,
+                    start_frame,
+                    target_sr,
+                    producer,
+                    &bg_status,
+                    &bg_cancel,
+                );
+            });
+        if let Err(err) = spawned {
+            status.finish(Some(format!("couldn't start decoding: {err}")));
+        }
         Self {
-            chunks: Vec::new(),
-            len: 0,
-            finished: false,
-            error: None,
+            consumer,
+            status,
+            cancel,
+            start_frame,
         }
     }
 
-    fn len(&self) -> usize {
-        self.len
+    /// Output frame just past the session's last sample, once it has finished.
+    fn end_frame(&self) -> Option<u64> {
+        self.status
+            .finished
+            .load(Ordering::Acquire)
+            .then(|| self.start_frame + self.status.produced_frames.load(Ordering::Acquire))
     }
+}
 
-    fn extend(&mut self, mut samples: &[f32]) {
-        while !samples.is_empty() {
-            if self.chunks.last().is_none_or(|c| c.len() == CHUNK_SAMPLES) {
-                self.chunks.push(Vec::with_capacity(CHUNK_SAMPLES));
-            }
-            let Some(chunk) = self.chunks.last_mut() else {
-                return;
-            };
-            let take = (CHUNK_SAMPLES - chunk.len()).min(samples.len());
-            chunk.extend_from_slice(&samples[..take]);
-            self.len += take;
-            samples = &samples[take..];
-        }
-    }
-
-    /// Copies `out.len()` samples starting at `start`; the caller keeps the
-    /// range within [`Self::len`].
-    fn copy_to(&self, mut start: usize, out: &mut [f32]) {
-        let mut written = 0;
-        while written < out.len() {
-            let chunk = &self.chunks[start / CHUNK_SAMPLES];
-            let offset = start % CHUNK_SAMPLES;
-            let take = (chunk.len() - offset).min(out.len() - written);
-            out[written..written + take].copy_from_slice(&chunk[offset..offset + take]);
-            written += take;
-            start += take;
-        }
+impl Drop for DecodeSession {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
     }
 }
 
@@ -388,6 +424,8 @@ fn open_output_stream(
 
     let (playback_tx, mut playback_rx) = RingBuffer::<f32>::new(PLAYBACK_RING_SAMPLES);
     let cb_shared = Arc::clone(shared);
+    let err_shared = Arc::clone(shared);
+    shared.stream_lost.store(false, Ordering::Release);
     let mut tap_tx = tap_tx;
     let mut current_gain = 0.0_f32;
     let mut seen_flush_gen = cb_shared.flush_gen.load(Ordering::Acquire);
@@ -470,8 +508,14 @@ fn open_output_stream(
                         .fetch_add(frames_consumed, Ordering::Relaxed);
                 }
             },
-            move |err| {
+            move |err: cpal::Error| {
                 eprintln!("overtone audio output stream error: {err}");
+                if matches!(
+                    err.kind(),
+                    cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated
+                ) {
+                    err_shared.stream_lost.store(true, Ordering::Release);
+                }
             },
             None,
         )
@@ -493,15 +537,23 @@ fn open_output_stream(
     })
 }
 
+/// What the control thread is playing.
+#[derive(Default)]
+struct Transport {
+    track: Option<PathBuf>,
+    session: Option<DecodeSession>,
+    /// Output frame to (re)start decoding at once this batch of commands is
+    /// handled, so a burst of seeks while scrubbing opens the file once.
+    pending_start: Option<u64>,
+}
+
 fn audio_control_loop(
     cmd_rx: &mpsc::Receiver<EngineRequest>,
     shared: &Arc<SharedState>,
     tap: &Mutex<VisualizerTap>,
 ) {
     let mut active_stream: Option<ActiveStream> = None;
-    let mut decoded: Option<Arc<RwLock<DecodedBuffer>>> = None;
-    let mut decode_cancel: Option<Arc<AtomicBool>> = None;
-    let mut read_cursor: usize = 0; // sample index (stereo interleaved, always even)
+    let mut transport = Transport::default();
 
     loop {
         let timeout = if shared.playing.load(Ordering::Relaxed) {
@@ -510,7 +562,9 @@ fn audio_control_loop(
             Duration::from_millis(25)
         };
 
-        // Drain all pending commands before feeding more audio.
+        // Drain all pending commands before feeding more audio. Replies go
+        // out after the batch, once any new decode session has started.
+        let mut replies = Vec::new();
         match cmd_rx.recv_timeout(timeout) {
             Ok(first) => {
                 for request in std::iter::once(first).chain(cmd_rx.try_iter()) {
@@ -519,27 +573,41 @@ fn audio_control_loop(
                         shared,
                         tap,
                         &mut active_stream,
-                        &mut decoded,
-                        &mut decode_cancel,
-                        &mut read_cursor,
+                        &mut transport,
                     );
-                    if let Some(reply) = request.reply {
-                        let _ = reply.send(shared.snapshot());
-                    }
                     if shutdown {
                         return;
                     }
+                    replies.extend(request.reply);
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }
+        if shared.stream_lost.swap(false, Ordering::AcqRel) && active_stream.is_some() {
+            // Drop the dead stream and pause where we are; the next play
+            // reopens output on whatever device is the default by then.
+            active_stream = None;
+            shared.playing.store(false, Ordering::Relaxed);
+            shared.set_error(Some("The audio output device was disconnected".into()));
+            let frame = shared.played_frames.load(Ordering::Relaxed);
+            restart_at(frame, shared, &mut transport);
+        }
+        if let Some(start_frame) = transport.pending_start.take()
+            && let (Some(path), Some(stream)) = (transport.track.as_ref(), active_stream.as_ref())
+        {
+            transport.session = Some(DecodeSession::start(path, start_frame, stream.sample_rate));
+        }
+        for reply in replies {
+            let _ = reply.send(shared.snapshot());
+        }
 
-        // Feed the lock-free playback ring from the decoded stereo buffer.
+        // Feed the lock-free playback ring from the decode-ahead ring.
         if !shared.playing.load(Ordering::Relaxed) {
             continue;
         }
-        let (Some(stream), Some(buf_arc)) = (active_stream.as_mut(), decoded.as_ref()) else {
+        let (Some(stream), Some(session)) = (active_stream.as_mut(), transport.session.as_mut())
+        else {
             continue;
         };
 
@@ -549,36 +617,39 @@ fn audio_control_loop(
         }
 
         let free_slots = stream.playback_tx.slots() & !1;
-        if free_slots == 0 {
-            continue;
-        }
-
-        let Ok(buf) = buf_arc.read() else {
-            continue;
-        };
-
-        let len = buf.len();
-        let available = len.saturating_sub(read_cursor) & !1;
+        let available = session.consumer.slots() & !1;
         let to_push = available.min(free_slots);
         if to_push > 0 {
-            if let Ok(mut chunk) = stream.playback_tx.write_chunk(to_push) {
-                let (first, second) = chunk.as_mut_slices();
-                let first_len = first.len();
-                buf.copy_to(read_cursor, first);
-                buf.copy_to(read_cursor + first_len, second);
-                chunk.commit_all();
-                read_cursor += to_push;
+            if let (Ok(mut out), Ok(input)) = (
+                stream.playback_tx.write_chunk(to_push),
+                session.consumer.read_chunk(to_push),
+            ) {
+                let (out_a, out_b) = out.as_mut_slices();
+                let (in_a, in_b) = input.as_slices();
+                for (dst, src) in out_a.iter_mut().chain(out_b).zip(in_a.iter().chain(in_b)) {
+                    *dst = *src;
+                }
+                input.commit_all();
+                out.commit_all();
             }
-        } else if buf.finished && read_cursor >= len {
+        } else if available == 0
+            && let Some(end_frame) = session.end_frame()
+        {
             // Play out everything decoded before reporting the end or a
-            // decode error, waiting until the ring drains.
-            let total_frames = (len / 2) as u64;
-            if shared.played_frames.load(Ordering::Relaxed) + 256 >= total_frames {
+            // decode error, waiting until the playback ring drains.
+            if shared.played_frames.load(Ordering::Relaxed) + 256 >= end_frame {
                 shared.playing.store(false, Ordering::Relaxed);
-                if let Some(err) = &buf.error {
-                    shared.set_error(Some(err.clone()));
+                let error = session.status.error.lock().ok().and_then(|e| e.clone());
+                if let Some(err) = error {
+                    shared.set_error(Some(err));
                 } else {
                     shared.ended.store(true, Ordering::Relaxed);
+                    let sr = f64::from(stream.sample_rate.max(1));
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let actual_ms = ((end_frame as f64) / sr * 1000.0).round() as u64;
+                    if end_frame > session.start_frame {
+                        shared.duration_ms.store(actual_ms, Ordering::Relaxed);
+                    }
                 }
             }
         }
@@ -590,34 +661,42 @@ fn handle_cmd(
     shared: &Arc<SharedState>,
     tap: &Mutex<VisualizerTap>,
     active_stream: &mut Option<ActiveStream>,
-    decoded: &mut Option<Arc<RwLock<DecodedBuffer>>>,
-    decode_cancel: &mut Option<Arc<AtomicBool>>,
-    read_cursor: &mut usize,
+    transport: &mut Transport,
 ) -> bool {
     match cmd {
         EngineCmd::Shutdown => {
-            if let Some(cancel) = decode_cancel.take() {
-                cancel.store(true, Ordering::Relaxed);
-            }
+            *transport = Transport::default();
             shared.playing.store(false, Ordering::Relaxed);
             true
         }
         EngineCmd::Stop => {
-            if let Some(cancel) = decode_cancel.take() {
-                cancel.store(true, Ordering::Relaxed);
-            }
+            *transport = Transport::default();
             shared.playing.store(false, Ordering::Relaxed);
             shared.played_frames.store(0, Ordering::Relaxed);
             shared.flush_gen.fetch_add(1, Ordering::AcqRel);
-            *read_cursor = 0;
             false
         }
         EngineCmd::Play => {
-            if decoded.is_some() {
+            if transport.track.is_some() {
+                if active_stream.is_none() {
+                    // Positions count output frames, so carry the position
+                    // over to the new device's rate.
+                    let old_sr = u128::from(shared.sample_rate.load(Ordering::Relaxed).max(1));
+                    match open_output_stream(shared, tap) {
+                        Ok(stream) => *active_stream = Some(stream),
+                        Err(err) => {
+                            shared.set_error(Some(err));
+                            return false;
+                        }
+                    }
+                    shared.set_error(None);
+                    let new_sr = u128::from(shared.sample_rate.load(Ordering::Relaxed).max(1));
+                    let frame = u128::from(shared.played_frames.load(Ordering::Relaxed));
+                    let frame = u64::try_from(frame * new_sr / old_sr).unwrap_or(u64::MAX);
+                    restart_at(frame, shared, transport);
+                }
                 if shared.ended.swap(false, Ordering::Relaxed) {
-                    *read_cursor = 0;
-                    shared.played_frames.store(0, Ordering::Relaxed);
-                    shared.flush_gen.fetch_add(1, Ordering::AcqRel);
+                    restart_at(0, shared, transport);
                 }
                 shared.playing.store(true, Ordering::Relaxed);
             }
@@ -631,38 +710,16 @@ fn handle_cmd(
             let sr = f64::from(shared.sample_rate.load(Ordering::Relaxed).max(1));
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let target_frame = (seconds * sr).round().max(0.0) as u64;
-            // Only clamp once the whole track is decoded: a seek beyond the
-            // decoded part waits there for the decoder to catch up.
-            let max_frame = decoded
-                .as_ref()
-                .and_then(|d| {
-                    d.read()
-                        .ok()
-                        .filter(|b| b.finished)
-                        .map(|b| (b.len() / 2) as u64)
-                })
-                .unwrap_or(target_frame);
-            let clamped = target_frame.min(max_frame);
-            #[allow(clippy::cast_possible_truncation)]
-            {
-                *read_cursor = (clamped as usize) * 2;
-            }
-            shared.played_frames.store(clamped, Ordering::Relaxed);
             shared.ended.store(false, Ordering::Relaxed);
-            shared.flush_gen.fetch_add(1, Ordering::AcqRel);
+            restart_at(target_frame, shared, transport);
             false
         }
         EngineCmd::Load { path, autoplay } => {
-            // Stop previous decode immediately.
-            if let Some(cancel) = decode_cancel.take() {
-                cancel.store(true, Ordering::Relaxed);
-            }
-            *decoded = None;
+            *transport = Transport::default();
             shared.playing.store(false, Ordering::Relaxed);
             shared.ended.store(false, Ordering::Relaxed);
             shared.played_frames.store(0, Ordering::Relaxed);
             shared.flush_gen.fetch_add(1, Ordering::AcqRel);
-            *read_cursor = 0;
 
             // Lazily open the CoreAudio / cpal stream, retrying on every load
             // until it succeeds.
@@ -676,27 +733,8 @@ fn handle_cmd(
                 }
             }
 
-            let Some(stream) = active_stream.as_ref() else {
-                shared.set_error(Some("audio output stream unavailable".into()));
-                return false;
-            };
-
-            let target_sr = stream.sample_rate;
-            let buf = Arc::new(RwLock::new(DecodedBuffer::new()));
-            let cancel = Arc::new(AtomicBool::new(false));
-            *decoded = Some(Arc::clone(&buf));
-            *decode_cancel = Some(Arc::clone(&cancel));
-
-            let bg_buf = Arc::clone(&buf);
-            let bg_cancel = Arc::clone(&cancel);
-            let bg_shared = Arc::clone(shared);
-
-            let _ = thread::Builder::new()
-                .name("overtone-decode".into())
-                .spawn(move || {
-                    decode_into_buffer(&path, target_sr, &bg_buf, &bg_cancel, &bg_shared);
-                });
-
+            transport.track = Some(path);
+            transport.pending_start = Some(0);
             if autoplay {
                 shared.playing.store(true, Ordering::Relaxed);
             }
@@ -705,34 +743,56 @@ fn handle_cmd(
     }
 }
 
-fn open_source(path: &Path) -> Result<Source, AudioError> {
+/// Moves playback to `frame`: stops the current decode session, flushes the
+/// playback ring, and starts decoding there once the command batch is done.
+fn restart_at(frame: u64, shared: &SharedState, transport: &mut Transport) {
+    transport.session = None;
+    shared.played_frames.store(frame, Ordering::Relaxed);
+    shared.flush_gen.fetch_add(1, Ordering::AcqRel);
+    if transport.track.is_some() {
+        transport.pending_start = Some(frame);
+    }
+}
+
+/// Opens `path` with its first block starting `seconds` into the track.
+fn open_source_at(path: &Path, seconds: f64) -> Result<Source, AudioError> {
     match Decoder::open(path) {
-        Ok(d) => Ok(Source::Symphonia(d)),
+        Ok(mut decoder) => {
+            if seconds > 0.0 {
+                let rate = f64::from(decoder.info().sample_rate_hz);
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                decoder.seek_to_frame((seconds * rate).round() as u64)?;
+            }
+            Ok(Source::Symphonia(decoder))
+        }
         Err(AudioError::UnsupportedCodec { .. }) => {
             let ffmpeg = overtone_ffmpeg::Ffmpeg::locate().map_err(|err| AudioError::Decode {
                 path: path.to_path_buf(),
                 message: err.to_string(),
             })?;
-            Source::ffmpeg(&ffmpeg, path)
+            let start = (seconds > 0.0).then(|| Duration::from_secs_f64(seconds));
+            Source::ffmpeg_from(&ffmpeg, path, start)
         }
         Err(err) => Err(err),
     }
 }
 
-fn decode_into_buffer(
+/// Decodes `path` from `start_frame` (at `target_sr`) to the end into
+/// `producer`, waiting whenever the ring is full.
+fn decode_session(
     path: &Path,
+    start_frame: u64,
     target_sr: u32,
-    buf: &Arc<RwLock<DecodedBuffer>>,
-    cancel: &Arc<AtomicBool>,
-    shared: &Arc<SharedState>,
+    mut producer: Producer<f32>,
+    status: &DecodeStatus,
+    cancel: &AtomicBool,
 ) {
-    let mut source = match open_source(path) {
+    #[allow(clippy::cast_precision_loss)]
+    let seconds = start_frame as f64 / f64::from(target_sr.max(1));
+    let mut source = match open_source_at(path, seconds) {
         Ok(s) => s,
         Err(err) => {
-            if let Ok(mut guard) = buf.write() {
-                guard.error = Some(err.to_string());
-                guard.finished = true;
-            }
+            status.finish(Some(err.to_string()));
             return;
         }
     };
@@ -751,34 +811,47 @@ fn decode_into_buffer(
                 }
                 local_chunk.clear();
                 resampler.push_interleaved(block.samples, block.channels, &mut local_chunk);
-                if !local_chunk.is_empty()
-                    && let Ok(mut guard) = buf.write()
-                {
-                    guard.extend(&local_chunk);
+                if !push_all(&mut producer, &local_chunk, cancel) {
+                    return;
                 }
+                status
+                    .produced_frames
+                    .fetch_add((local_chunk.len() / 2) as u64, Ordering::Release);
             }
             Ok(None) => {
-                if let Ok(mut guard) = buf.write() {
-                    guard.finished = true;
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let actual_ms = ((guard.len() as f64 / 2.0) / f64::from(target_sr.max(1))
-                        * 1000.0)
-                        .round() as u64;
-                    if actual_ms > 0 {
-                        shared.duration_ms.store(actual_ms, Ordering::Relaxed);
-                    }
-                }
+                status.finish(None);
                 return;
             }
             Err(err) => {
-                if let Ok(mut guard) = buf.write() {
-                    guard.error = Some(err.to_string());
-                    guard.finished = true;
-                }
+                status.finish(Some(err.to_string()));
                 return;
             }
         }
     }
+}
+
+/// Writes all of `samples` (an even count) into `producer`, waiting for room.
+/// Returns `false` if the session was cancelled first.
+fn push_all(producer: &mut Producer<f32>, mut samples: &[f32], cancel: &AtomicBool) -> bool {
+    while !samples.is_empty() {
+        if cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        let n = (producer.slots() & !1).min(samples.len());
+        if n == 0 {
+            thread::sleep(DECODE_BACKOFF);
+            continue;
+        }
+        if let Ok(mut chunk) = producer.write_chunk(n) {
+            let (a, b) = chunk.as_mut_slices();
+            let split = a.len();
+            a.copy_from_slice(&samples[..split]);
+            b.copy_from_slice(&samples[split..n]);
+            chunk.commit_all();
+            samples = &samples[n..];
+        }
+    }
+    true
 }
 
 /// Fast, stateful linear stereo resampler so 44.1 kHz, 48 kHz, 88.2 kHz, and
@@ -882,7 +955,115 @@ impl StereoResampler {
 
 #[cfg(test)]
 mod tests {
+    use overtone_testkit::{Fixture, Signal, write_fixture};
+    use tempfile::TempDir;
+
     use super::*;
+
+    /// Reads a session to its end, checking it never holds more decoded
+    /// audio than its ring, however long the track.
+    fn drain(mut session: DecodeSession, capacity: usize) -> Vec<f32> {
+        let mut out = Vec::new();
+        loop {
+            let produced = usize::try_from(session.status.produced_frames.load(Ordering::Acquire))
+                .expect("fits");
+            assert!(
+                produced * 2 <= out.len() + capacity,
+                "decoded too far ahead"
+            );
+            let avail = session.consumer.slots();
+            if avail > 0 {
+                let chunk = session.consumer.read_chunk(avail).expect("chunk");
+                let (a, b) = chunk.as_slices();
+                out.extend_from_slice(a);
+                out.extend_from_slice(b);
+                chunk.commit_all();
+            } else if session.end_frame().is_some() && session.consumer.slots() == 0 {
+                let error = session.status.error.lock().expect("lock").clone();
+                assert_eq!(error, None);
+                return out;
+            } else {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    fn decode_from(path: &Path, start_frame: u64, capacity: usize) -> Vec<f32> {
+        let session = DecodeSession::start_with_capacity(path, start_frame, 44_100, capacity);
+        drain(session, capacity)
+    }
+
+    #[test]
+    fn a_seek_starts_on_the_exact_sample() {
+        let dir = TempDir::new().expect("tempdir");
+        for fixture in [Fixture::Wav { bits: 24 }, Fixture::Flac { bits: 16 }] {
+            let path = dir.path().join(format!("a.{}", fixture.extension()));
+            write_fixture(&path, &Signal::cd(16_000.0), fixture).expect("fixture");
+            let full = decode_from(&path, 0, DECODE_AHEAD_SAMPLES);
+            assert_eq!(full.len(), 44_100 * 2 * 2, "{fixture:?}");
+            for start in [1_u64, 4_095, 22_050, 60_001] {
+                let tail = decode_from(&path, start, DECODE_AHEAD_SAMPLES);
+                let skip = usize::try_from(start).expect("fits") * 2;
+                assert_eq!(tail.len(), full.len() - skip, "{fixture:?} from {start}");
+                assert_eq!(tail, full[skip..], "{fixture:?} from {start}");
+            }
+            // Past the end, a session ends at once with nothing to play.
+            assert!(decode_from(&path, 1_000_000, DECODE_AHEAD_SAMPLES).is_empty());
+        }
+    }
+
+    #[test]
+    fn lossy_seeks_land_on_the_requested_sample() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        for name in ["noise-128k.mp3", "noise-aac-128k.m4a"] {
+            let path = fixtures.join(name);
+            let rate = Decoder::open(&path).expect("open").info().sample_rate_hz;
+            let session = DecodeSession::start_with_capacity(&path, 0, rate, DECODE_AHEAD_SAMPLES);
+            let full = drain(session, DECODE_AHEAD_SAMPLES);
+            let start = u64::from(rate) * 3 / 2 + 7;
+            let session =
+                DecodeSession::start_with_capacity(&path, start, rate, DECODE_AHEAD_SAMPLES);
+            let tail = drain(session, DECODE_AHEAD_SAMPLES);
+            let skip = usize::try_from(start).expect("fits") * 2;
+            assert_eq!(tail.len(), full.len() - skip, "{name}");
+            let worst = tail
+                .iter()
+                .zip(&full[skip..])
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0_f32, f32::max);
+            assert!(
+                worst < 1e-4,
+                "{name}: differs by {worst} from a full decode"
+            );
+        }
+    }
+
+    #[test]
+    fn decoding_stays_a_bounded_distance_ahead() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("a.flac");
+        write_fixture(&path, &Signal::noise(16_000.0), Fixture::Flac { bits: 16 })
+            .expect("fixture");
+        // A ring far smaller than the track and than one decoded block.
+        let samples = decode_from(&path, 0, 1_024);
+        assert_eq!(samples.len(), 44_100 * 4 * 2);
+    }
+
+    #[test]
+    fn dropping_a_session_stops_its_decoder() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("a.flac");
+        write_fixture(&path, &Signal::noise(16_000.0), Fixture::Flac { bits: 16 })
+            .expect("fixture");
+        let session = DecodeSession::start_with_capacity(&path, 0, 44_100, 1_024);
+        let status = Arc::clone(&session.status);
+        drop(session);
+        thread::sleep(Duration::from_millis(50));
+        let stopped_at = status.produced_frames.load(Ordering::Acquire);
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(status.produced_frames.load(Ordering::Acquire), stopped_at);
+        assert!(!status.finished.load(Ordering::Acquire));
+    }
 
     #[test]
     fn transport_replies_after_the_command_is_applied() {
@@ -890,23 +1071,6 @@ mod tests {
         engine.shared.playing.store(true, Ordering::Relaxed);
         assert!(!engine.pause().playing);
         assert!((engine.seek(2.0).position_sec - 2.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn decoded_buffer_copies_across_chunk_boundaries() {
-        let mut buf = DecodedBuffer::new();
-        #[allow(clippy::cast_precision_loss)]
-        let samples: Vec<f32> = (0..CHUNK_SAMPLES * 2 + 10).map(|i| i as f32).collect();
-        // Append in odd-sized pieces so chunks fill unevenly.
-        for piece in samples.chunks(7_777) {
-            buf.extend(piece);
-        }
-        assert_eq!(buf.len(), samples.len());
-        assert!(buf.chunks.iter().all(|c| c.capacity() == CHUNK_SAMPLES));
-        let start = CHUNK_SAMPLES - 3;
-        let mut out = vec![0.0; CHUNK_SAMPLES + 8];
-        buf.copy_to(start, &mut out);
-        assert_eq!(out, samples[start..start + out.len()]);
     }
 
     #[test]
