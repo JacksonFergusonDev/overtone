@@ -266,12 +266,9 @@ fn taglib_files() {
         "invalid-frames3.mp3",
         &[JunkBeforeAudio, UnusualFormat, TrailingJunk],
     );
-    // A known weakness: the junk before the real frames in this file
-    // contains a run that parses as raw AAC (ADTS), and the first-frame
-    // finder (shared with the payload hash, so not changed here) takes it
-    // for the stream. The result is a wrong-extension finding instead of
-    // junk before an MP3.
-    expect(t, "invalid-frames2.mp3", &[WrongExtension, UnusualFormat]);
+    // The junk here includes an ADTS header at byte 352 whose frame length
+    // runs past the end of the file, so it isn't taken for a stream.
+    expect(t, "invalid-frames2.mp3", &[JunkBeforeAudio]);
     // 2255 bytes of random data before the audio, a header promising 31
     // minutes, and bytes after the last frame.
     expect(
@@ -314,8 +311,9 @@ fn taglib_files() {
     expect(t, "invalid-chunk.wav", &[Unreadable]);
     expect(t, "zero-size-chunk.wav", &[]);
     expect(t, "noise_odd.aif", &[]);
-    // MPEG Layer I or II audio under an AIFF name.
-    expect(t, "excessive_alloc.aif", &[WrongExtension, UnusualFormat]);
+    // A damaged AIFF header over bytes with one MP2-like header, whose
+    // frame runs past the end of the file.
+    expect(t, "excessive_alloc.aif", &[Unreadable]);
     // A QuickTime file that starts with a moov atom, not ftyp.
     expect(t, "64bit.mp4", &[Unreadable]);
 }

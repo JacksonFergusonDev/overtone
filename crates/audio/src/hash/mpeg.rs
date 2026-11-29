@@ -139,7 +139,9 @@ fn find_first_frame<R: Read + Seek>(
 
 /// Whether frames follow each other from `pos`, each header exactly where
 /// the previous frame ends and of the same kind. Reaching the end of the
-/// stream counts as success, so very short files still hash.
+/// stream counts as success, so very short files still hash, but only after
+/// the first frame: one that runs past the end has nothing vouching for it,
+/// and junk that looks like an ADTS header often claims such a length.
 fn confirm_chain<R: Read + Seek>(
     src: &mut Source<R>,
     pos: u64,
@@ -147,6 +149,9 @@ fn confirm_chain<R: Read + Seek>(
     end: u64,
 ) -> Result<bool, PayloadError> {
     let mut next = pos + first.len;
+    if next > end {
+        return Ok(false);
+    }
     for _ in 1..FRAMES_TO_CONFIRM {
         if end.saturating_sub(next) < HEADER_BYTES as u64 {
             // The stream ends here, possibly mid-frame (a truncated last

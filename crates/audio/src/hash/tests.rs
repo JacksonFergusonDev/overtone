@@ -280,6 +280,31 @@ fn adts_hash_ignores_tags() {
 }
 
 #[test]
+fn junk_that_looks_like_an_overlong_adts_frame_is_not_the_stream() {
+    let scratch = Scratch::new();
+    let audio = mp3_frames(10, 0);
+    // An ADTS header claiming 8191 bytes, more than the rest of the file.
+    let junk = [0xFF, 0xF1, 0x50, 0x83, 0xFF, 0xFF, 0x00, 0x13];
+    let junky = [&junk[..], &audio].concat();
+    let result = hash_payload(&scratch.file(&junky)).expect("hash");
+    assert_eq!(result.format, Some(AudioFormat::Mp3));
+    assert_eq!(result.hash, scratch.hash(&audio));
+}
+
+#[test]
+fn a_short_stream_needs_one_whole_frame() {
+    let scratch = Scratch::new();
+    for audio in [mp3_frames(1, 0), adts_frames(1)] {
+        assert!(is_hash(&scratch.hash(&audio)));
+        assert!(scratch.hash_result(&audio[..audio.len() - 1]).is_err());
+    }
+    // A cut-off frame after a whole one is still part of the stream.
+    let two = mp3_frames(2, 0);
+    let result = hash_payload(&scratch.file(&two[..two.len() - 1])).expect("hash");
+    assert_eq!(result.payload_len, two.len() as u64 - 1);
+}
+
+#[test]
 fn mpeg_garbage_is_rejected_without_panicking() {
     let scratch = Scratch::new();
     let tagged = [id3v2("A", 10), mp3_frames(4, 0), ape("B"), id3v1("C")].concat();
