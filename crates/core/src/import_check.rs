@@ -24,6 +24,50 @@ use crate::CoreError;
 
 const SAVE_BATCH: usize = 500;
 
+/// Whether to show the [`ImportIssue::AmbiguousFirstFrame`] caution. Off
+/// by default: it fires on most FFmpeg-encoded MP3s and doesn't stop an
+/// import, so it would bury the findings that matter. The finding is
+/// always stored, so turning this on needs no rescan.
+pub const SETTING_SHOW_INFO_FRAME: &str = "import_check.show_info_frame";
+
+/// Findings that are stored but hidden unless the user opts in.
+pub const OPT_IN_ISSUES: &[ImportIssue] = &[ImportIssue::AmbiguousFirstFrame];
+
+/// Whether the opt-in Info-frame caution is shown.
+pub fn shows_info_frame(library: &Library) -> Result<bool, CoreError> {
+    Ok(library
+        .setting::<bool>(SETTING_SHOW_INFO_FRAME)?
+        .unwrap_or(false))
+}
+
+pub fn set_shows_info_frame(library: &Library, show: bool) -> Result<(), CoreError> {
+    library.set_setting(SETTING_SHOW_INFO_FRAME, &show)?;
+    Ok(())
+}
+
+/// The issues hidden under the current settings.
+pub fn hidden_issues(library: &Library) -> Result<Vec<ImportIssue>, CoreError> {
+    Ok(if shows_info_frame(library)? {
+        Vec::new()
+    } else {
+        OPT_IN_ISSUES.to_vec()
+    })
+}
+
+/// Drops findings of the `hidden` issues from `check`.
+pub fn hide_findings(check: &mut ImportCheck, hidden: &[ImportIssue]) {
+    check.findings.retain(|f| !hidden.contains(&f.issue));
+}
+
+/// One track's stored check, with hidden findings removed.
+pub fn visible_check(library: &Library, id: TrackId) -> Result<Option<ImportCheck>, CoreError> {
+    let hidden = hidden_issues(library)?;
+    Ok(library.import_check(id)?.map(|mut check| {
+        hide_findings(&mut check, &hidden);
+        check
+    }))
+}
+
 fn now_millis() -> UnixMillis {
     let since_epoch = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -65,6 +109,7 @@ pub fn check_tracks(
             Ok((id, PathBuf::from(track.path), track.modified_at))
         })
         .collect::<Result<_, CoreError>>()?;
+    let hidden = hidden_issues(library)?;
     let mut report = ImportCheckReport::default();
     for batch in jobs.chunks(SAVE_BATCH) {
         let results: Vec<Result<ImportCheck, (TrackId, String)>> = batch
@@ -86,7 +131,8 @@ pub fn check_tracks(
             match result {
                 Ok(check) => {
                     report.checked += 1;
-                    report.with_findings += u32::from(!check.findings.is_empty());
+                    report.with_findings +=
+                        u32::from(check.findings.iter().any(|f| !hidden.contains(&f.issue)));
                     report.with_problems += u32::from(check.has_problems());
                     checks.push(check);
                 }
@@ -108,10 +154,15 @@ pub fn sync_preflight(library: &Library) -> Result<Vec<ImportCheck>, CoreError> 
         .filter(|t| !t.vibes.is_empty())
         .map(|t| t.id)
         .collect();
+    let hidden = hidden_issues(library)?;
     Ok(library
         .import_checks_with_findings()?
         .into_iter()
         .filter(|check| in_vibes.contains(&check.track_id))
+        .filter_map(|mut check| {
+            hide_findings(&mut check, &hidden);
+            (!check.findings.is_empty()).then_some(check)
+        })
         .collect())
 }
 
@@ -232,6 +283,33 @@ mod tests {
     use overtone_testkit::{Fixture, Signal, TempLibrary};
 
     use super::*;
+    use overtone_model::ImportFinding;
+
+    #[test]
+    fn the_info_frame_caution_is_hidden_until_turned_on() {
+        let library = Library::open_in_memory().expect("open");
+        let finding = |issue| ImportFinding {
+            issue,
+            detail: String::new(),
+            repairable: false,
+        };
+        let mut check = ImportCheck {
+            track_id: TrackId(1),
+            findings: vec![
+                finding(ImportIssue::AmbiguousFirstFrame),
+                finding(ImportIssue::ApeTag),
+            ],
+            file_modified_at: 0,
+            checker_version: CHECKER_VERSION,
+            checked_at: 0,
+        };
+        assert!(!shows_info_frame(&library).expect("default"));
+        hide_findings(&mut check, &hidden_issues(&library).expect("hidden"));
+        assert_eq!(check.findings, [finding(ImportIssue::ApeTag)]);
+
+        set_shows_info_frame(&library, true).expect("set");
+        assert!(hidden_issues(&library).expect("hidden").is_empty());
+    }
 
     #[test]
     fn scans_check_files_and_repairs_wait_for_relocation() {

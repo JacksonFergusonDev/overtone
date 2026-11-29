@@ -45,7 +45,7 @@ export async function loadDetails(trackId: TrackId): Promise<void> {
 
 /** Reloads every cached track's details, keeping the old ones on screen
  * until the new ones arrive. */
-async function refreshCached(): Promise<void> {
+export async function refreshCached(): Promise<void> {
   const ids = [...useDetails.getState().details.keys()];
   await Promise.all(ids.map((id) => loadDetails(id)));
 }

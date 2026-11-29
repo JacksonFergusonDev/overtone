@@ -256,6 +256,23 @@ pub fn sync_preflight(state: State<'_, AppState>) -> Result<Vec<ImportCheck>, Co
     state.with_library(|library| import_check::sync_preflight(library))
 }
 
+/// Whether the import check shows the opt-in Info-frame caution.
+#[tauri::command(async)]
+pub fn show_info_frame_caution(state: State<'_, AppState>) -> Result<bool, CommandError> {
+    state.with_library(|library| import_check::shows_info_frame(library))
+}
+
+#[tauri::command(async)]
+pub fn set_show_info_frame_caution(
+    state: State<'_, AppState>,
+    show: bool,
+) -> Result<bool, CommandError> {
+    state.with_library(|library| {
+        import_check::set_shows_info_frame(library, show)?;
+        import_check::shows_info_frame(library)
+    })
+}
+
 /// Previews repaired copies of the given tracks (or every repairable one).
 #[tauri::command(async)]
 pub fn plan_repair(

@@ -273,6 +273,14 @@ export function createMetadataMock(ctx: MockContext) {
         repairable: true,
       });
     }
+    if (showInfoFrame && track.id % 4 === 0 && ext === "mp3") {
+      findings.push({
+        issue: "ambiguous_first_frame",
+        detail:
+          "the first frame is an Info frame written by Lavf, which Traktor plays as audio and Rekordbox skips, so cues may sit 26 ms apart between them; DJ apps still import the file",
+        repairable: false,
+      });
+    }
     return {
       track_id: track.id,
       findings: repaired.has(track.id) ? [] : findings,
@@ -282,6 +290,7 @@ export function createMetadataMock(ctx: MockContext) {
     };
   };
   const repaired = new Set<number>();
+  let showInfoFrame = false;
   const PROBLEMS = new Set(["wrong_extension", "truncated"]);
   const planRepair = (ids: TrackId[] | null): RepairReport => {
     const report: RepairReport = {
@@ -516,6 +525,11 @@ export function createMetadataMock(ctx: MockContext) {
         .filter((t) => t.vibes.length > 0)
         .map(importCheck)
         .filter((c) => c.findings.length > 0),
+    show_info_frame_caution: () => showInfoFrame,
+    set_show_info_frame_caution: (args) => {
+      showInfoFrame = Boolean(args.show);
+      return showInfoFrame;
+    },
     plan_repair: (args) =>
       planRepair((args.trackIds as TrackId[] | null) ?? null),
     damaged_tracks: () =>

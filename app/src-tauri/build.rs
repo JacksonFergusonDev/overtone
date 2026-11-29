@@ -56,6 +56,8 @@ const COMMANDS: &[&str] = &[
     "export_for_players",
     "import_problem_tracks",
     "sync_preflight",
+    "show_info_frame_caution",
+    "set_show_info_frame_caution",
     "plan_repair",
     "repair_tracks",
 ];

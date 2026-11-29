@@ -63,6 +63,8 @@
     "allow-export-for-players",
     "allow-import-problem-tracks",
     "allow-sync-preflight",
+    "allow-show-info-frame-caution",
+    "allow-set-show-info-frame-caution",
     "allow-plan-repair",
     "allow-repair-tracks"
   ]

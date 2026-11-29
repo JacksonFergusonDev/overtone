@@ -74,6 +74,8 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         files::export_for_players,
         files::import_problem_tracks,
         files::sync_preflight,
+        files::show_info_frame_caution,
+        files::set_show_info_frame_caution,
         files::plan_repair,
         files::repair_tracks,
     ])
@@ -165,6 +167,11 @@ mod tests {
             ("damaged_tracks", serde_json::json!({})),
             ("import_problem_tracks", serde_json::json!({})),
             ("sync_preflight", serde_json::json!({})),
+            ("show_info_frame_caution", serde_json::json!({})),
+            (
+                "set_show_info_frame_caution",
+                serde_json::json!({ "show": true }),
+            ),
             ("plan_repair", serde_json::json!({ "trackIds": [] })),
             ("player_profiles", serde_json::json!({})),
             (

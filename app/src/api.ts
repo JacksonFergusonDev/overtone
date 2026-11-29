@@ -402,6 +402,10 @@ export const commands = {
   importProblemTracks: () => invoke<TrackId[]>("import_problem_tracks"),
   /** Tracks in vibes whose import check found something, before a sync. */
   syncPreflight: () => invoke<ImportCheck[]>("sync_preflight"),
+  /** Whether the import check shows the opt-in Info-frame caution. */
+  showInfoFrameCaution: () => invoke<boolean>("show_info_frame_caution"),
+  setShowInfoFrameCaution: (show: boolean) =>
+    invoke<boolean>("set_show_info_frame_caution", { show }),
   /** Previews repaired copies (null: every repairable track). */
   planRepair: (trackIds: TrackId[] | null) =>
     invoke<RepairReport>("plan_repair", { trackIds }),

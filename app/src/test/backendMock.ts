@@ -17,6 +17,8 @@ function createBackend(): Mocked<Backend> {
     damagedTracks: vi.fn(async () => []),
     importProblemTracks: vi.fn(async () => []),
     syncPreflight: vi.fn(async () => []),
+    showInfoFrameCaution: vi.fn(async () => false),
+    setShowInfoFrameCaution: vi.fn(async (show: boolean) => show),
     planRepair: vi.fn(),
     repairTracks: vi.fn(),
     listRoots: vi.fn(async () => []),
