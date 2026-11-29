@@ -67,3 +67,20 @@ pub struct LookupSettings {
     /// Providers a lookup would use now.
     pub providers: Vec<overtone_core::lookup::Provider>,
 }
+
+/// A command from the system's media controls (media keys, Control Center,
+/// AirPods), for the player store to carry out like its own buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
+#[ts(export)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MediaCommand {
+    Play,
+    Pause,
+    TogglePlayPause,
+    NextTrack,
+    PreviousTrack,
+    /// Scrubbing in Control Center: seek to this position.
+    Seek {
+        position_sec: f64,
+    },
+}

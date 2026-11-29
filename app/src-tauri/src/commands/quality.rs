@@ -135,7 +135,7 @@ pub fn spectrogram(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_review(
     state: State<'_, AppState>,
     track_id: TrackId,
@@ -144,7 +144,7 @@ pub fn set_review(
     mark_review(&state, track_id, review)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn track_waveform(
     state: State<'_, AppState>,
     track_id: TrackId,

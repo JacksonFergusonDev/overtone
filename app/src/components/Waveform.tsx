@@ -3,7 +3,7 @@ import { formatClock } from "../lib/format";
 import type { TrackId } from "../lib/types";
 import { canvasSize, resamplePeaks, timeToX, xToTime } from "../lib/waveform";
 import { loadWaveform, useLibrary } from "../store/library";
-import { audioElement, seek, usePlayer } from "../store/player";
+import { playbackClock, seek, usePlayer } from "../store/player";
 
 const BAR = 2;
 const GAP = 1;
@@ -98,10 +98,9 @@ export function Waveform({ trackId }: { trackId: TrackId | null }) {
     if (canvas.width !== backing.width) canvas.width = backing.width;
     if (canvas.height !== backing.height) canvas.height = backing.height;
     const render = () => {
-      const audio = audioElement();
-      const now = audio && trackId !== null ? audio.currentTime : position;
-      const length =
-        audio && Number.isFinite(audio.duration) ? audio.duration : duration;
+      const clock = playbackClock();
+      const now = trackId !== null ? clock.position : position;
+      const length = clock.duration > 0 ? clock.duration : duration;
       draw(
         canvas,
         columns,
@@ -121,9 +120,8 @@ export function Waveform({ trackId }: { trackId: TrackId | null }) {
 
   const seekTo = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
-    const audio = audioElement();
-    const length =
-      audio && Number.isFinite(audio.duration) ? audio.duration : duration;
+    const clock = playbackClock();
+    const length = clock.duration > 0 ? clock.duration : duration;
     seek(xToTime(event.clientX - rect.left, rect.width, length));
   };
 

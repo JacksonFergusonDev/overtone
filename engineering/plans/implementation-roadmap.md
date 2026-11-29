@@ -32,7 +32,7 @@ Goal: compile Overtone's vibe groupings out to Serato and Rekordbox safely witho
 
 Goal: build a fast, dark-first desktop UI for auditioning tracks, verifying flagged quality suspects, and assigning vibes at keyboard speed.
 
-- **Audio playback (`app/`):** webview `<audio>` playback through Tauri's runtime-scoped asset protocol (play, pause, seek, volume, skip). See [Playback](../decisions/architecture-and-ui.md#playback).
+- **Audio playback (`app/`, `crates/audio`):** native Rust playback on its own audio thread (play, pause, seek, volume, skip). See [Playback and 3D visualizer](../decisions/architecture-and-ui.md#playback-and-3d-visualizer).
 - **Main library & inbox triage views (`app/src/`):**
   - Filterable track table with quality verdict badges, BPM, key, format, and multi-vibe tag pills.
   - Interactive clickable canvas waveform scrubber and keyboard shortcuts (`Space` play/pause, `J`/`K` next/prev track, arrow/number jump-to-section, quick-tag palette for assigning multiple vibes).

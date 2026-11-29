@@ -1,0 +1,43 @@
+# System media integration: Now Playing, media keys, and display sleep
+
+Decided November 29, 2026. Implemented in `app/src-tauri/src/media/` (the session and its macOS backend), `app/src-tauri/src/commands/player.rs` (where Now Playing is published), and `app/src/store/player.ts` (`handleMediaCommand`, `keepDisplayAwake`).
+
+## Why
+
+Native playback (`crates/audio/src/playback.rs`) replaced the webview's `<audio>` element. WKWebView used to publish Now Playing and take media keys for that element, so the move left Overtone with neither: the menu bar and Control Center showed nothing, and the play/pause key went to whatever else had played last. IINA, the mpv-based macOS player, solves the same problem for a non-AVPlayer engine, and this follows its design:
+
+- `NowPlayingInfoManager.swift` publishes `MPNowPlayingInfoCenter` info (title, artist, album, duration, elapsed time, rate, artwork) when the file, pause state, or position changes, not on a timer. macOS extrapolates elapsed time from the rate.
+- `MediaPlayerIntegration.swift` registers `MPRemoteCommandCenter` handlers for play, pause, toggle, next, previous, and change playback position, and routes them to the player's own commands.
+- `SleepPreventer.swift` takes an IOKit `PreventUserIdleDisplaySleep` assertion while video plays.
+
+## Decision
+
+- Use [`playwire`](https://crates.io/crates/playwire) 2.1 for Now Playing and remote commands, and [`keepawake`](https://crates.io/crates/keepawake) 0.6 for the display-sleep assertion. Both are macOS-only dependencies of the app crate, and nothing macOS-specific is in `crates/audio`.
+- Remote commands reach the webview over a Tauri `Channel` (`media_subscribe`), and the player store carries them out with the same functions as the player bar. Next and previous therefore follow the current table order and skip missing files, and play, pause, and seek go through the existing transport queue and `player_*` commands.
+- The `player_load`, `player_play`, `player_pause`, and `player_seek` commands publish Now Playing after the engine answers. `player_state`, which the webview polls every 150 ms while playing, republishes only when playback stopped or started on its own (the track ended or the device failed), so Now Playing is never republished on a timer.
+- Cover art is read from the file's tags (`overtone_audio::tags::read_cover_art`, front cover first) after playback starts, written to `~/Library/Caches/com.jacksonferguson.overtone/now-playing/` (only the current track's), and handed to `playwire` as a `file://` URL. Only the tags are parsed (no audio), and it runs after the engine has started playing, so it never delays the first sound.
+- All `playwire` calls run on the main thread through `AppHandle::run_on_main_thread`, because AppKit and MediaPlayer objects belong there and `playwire` doesn't dispatch for you.
+- The display stays awake only while the **Visualizer** view is showing and a track is playing. Pausing, a track ending, or leaving the view releases the assertion. Listening in the library views never keeps the display on.
+
+## Candidates
+
+| Crate | Version, updated | Downloads (90 days) | License | macOS bindings | Fits |
+|---|---|---|---|---|---|
+| `objc2-media-player` | 0.3.2, Oct 2025 | 137k | Zlib, Apache-2.0, or MIT | itself | Every call is `unsafe`, which the workspace forbids (`unsafe_code = "forbid"`) |
+| `souvlaki` | 0.9.3, Oct 2026 | 179k | MIT | legacy `objc` 0.2 and `block` 0.1 | Never sets `MPNowPlayingInfoPropertyPlaybackRate`, so Control Center's scrubber doesn't advance; reads the seek position from the private `_positionTime` ivar; a second Objective-C binding stack beside Tauri's `objc2` |
+| `playwire` | 2.1.0, Nov 2026 | 8k | MIT or Apache-2.0 | `objc2` 0.6 and `objc2-media-player` 0.3, the versions Tauri already uses | Sets rate and elapsed time, the macOS `playbackState`, artwork from a URL, and the public `positionTime` accessor |
+| `keepawake` | 0.6.1, Aug 2026 | 257k | MIT | `objc2-io-kit` | IOKit display assertion with a drop guard, as IINA does |
+
+All four are compatible with GPL-3.0-only. MSRVs (1.69 to 1.87) are below the pinned toolchain.
+
+Writing the bindings ourselves on `objc2-media-player` would take about 250 lines, but needs a carve-out from the workspace's `forbid(unsafe_code)`. A crate keeps that `unsafe` out of this repository, the same reason `blake3` hashing avoids memory mapping (see [content hashing](content-hashing.md)). There is nothing to benchmark: each choice makes the same few Objective-C calls on rare events.
+
+`playwire` is young (first release August 2026, one maintainer). Its macOS backend is 330 lines and was read in full before adopting it. The risks, and what limits them:
+
+- Its handle claims `Send` but touches MediaPlayer objects from whatever thread calls it. Overtone only calls it from the main thread.
+- It loads artwork URLs on a background thread. Overtone only passes local `file://` URLs, so the load is a fast disk read.
+- It also enables stop, shuffle, and repeat commands. Overtone ignores them (`media::macos::command` maps them to nothing).
+
+If `playwire` stalls, replacing it means either `souvlaki` with the scrubber limitation, or a small audited module on `objc2-media-player` with a reviewed exception to the `unsafe` lint.
+
+`NSProcessInfo.beginActivity(.idleDisplaySleepDisabled)`, which the first plan named, needs `unsafe` to end the activity in `objc2-foundation`. The IOKit assertion `keepawake` takes is what IINA's `SleepPreventer` uses and shows up the same way in `pmset -g assertions`.

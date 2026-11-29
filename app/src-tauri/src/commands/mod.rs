@@ -14,6 +14,7 @@ use crate::error::CommandError;
 pub mod files;
 pub mod library;
 pub mod metadata;
+pub mod player;
 pub mod quality;
 pub mod sync;
 pub mod tags;

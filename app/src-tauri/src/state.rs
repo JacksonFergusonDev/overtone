@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use overtone_audio::PlaybackEngine;
 use overtone_core::library::Library;
 use overtone_core::{AppStatus, CoreError};
 
 use crate::error::CommandError;
+use crate::media::MediaSession;
 
 /// The open library, shared by every short command. Long jobs open their own
 /// connection to `library_path` so they never hold this lock.
@@ -18,6 +20,11 @@ pub struct AppState {
     library: Result<Mutex<Library>, CommandError>,
     library_path: PathBuf,
     spectrogram_dir: PathBuf,
+    model_dir: PathBuf,
+    beats_dir: PathBuf,
+    now_playing_dir: PathBuf,
+    player: Arc<PlaybackEngine>,
+    media: MediaSession,
     audit_busy: Arc<AtomicBool>,
     audit_cancel: Arc<AtomicBool>,
 }
@@ -30,10 +37,19 @@ impl AppState {
         let library = overtone_core::open_library(explicit)
             .map(|(library, _)| Mutex::new(library))
             .map_err(|err| CommandError::from(&err));
+        let cache_root = spectrogram_dir
+            .parent()
+            .unwrap_or(&spectrogram_dir)
+            .to_path_buf();
         Self {
             library,
             library_path,
             spectrogram_dir,
+            model_dir: cache_root.join("models"),
+            beats_dir: cache_root.join("beats"),
+            now_playing_dir: cache_root.join("now-playing"),
+            player: Arc::new(PlaybackEngine::new()),
+            media: MediaSession::default(),
             audit_busy: Arc::default(),
             audit_cancel: Arc::default(),
         }
@@ -47,6 +63,28 @@ impl AppState {
         &self.spectrogram_dir
     }
 
+    pub fn model_dir(&self) -> &Path {
+        &self.model_dir
+    }
+
+    pub fn beats_dir(&self) -> &Path {
+        &self.beats_dir
+    }
+
+    /// Where the playing track's cover art is written for Now Playing.
+    pub fn now_playing_dir(&self) -> &Path {
+        &self.now_playing_dir
+    }
+
+    pub fn player(&self) -> &Arc<PlaybackEngine> {
+        &self.player
+    }
+
+    /// Now Playing, remote commands, and display sleep.
+    pub fn media(&self) -> &MediaSession {
+        &self.media
+    }
+
     /// Runs `f` with the library locked.
     pub fn with_library<T>(
         &self,
@@ -56,6 +94,26 @@ impl AppState {
         let mut library = mutex
             .lock()
             .map_err(|_| CommandError::internal("library lock poisoned"))?;
+        f(&mut library).map_err(CommandError::from)
+    }
+
+    /// Opens a separate connection to the library, for jobs that read or
+    /// write files for seconds or minutes. Using it instead of
+    /// [`Self::with_library`] keeps the shared lock free, so short commands
+    /// (selecting a track, tagging a vibe) answer while the job runs. The
+    /// library's own writes are short transactions, and WAL lets readers
+    /// and one writer proceed together.
+    pub fn open_library(&self) -> Result<Library, CommandError> {
+        self.library.as_ref().map_err(Clone::clone)?;
+        Library::open(&self.library_path).map_err(CommandError::from)
+    }
+
+    /// Runs `f` on its own library connection; see [`Self::open_library`].
+    pub fn with_own_library<T>(
+        &self,
+        f: impl FnOnce(&mut Library) -> Result<T, CoreError>,
+    ) -> Result<T, CommandError> {
+        let mut library = self.open_library()?;
         f(&mut library).map_err(CommandError::from)
     }
 

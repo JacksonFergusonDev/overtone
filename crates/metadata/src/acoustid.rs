@@ -158,14 +158,10 @@ mod tests {
         let lookup = r#"{"status":"ok","results":[
             {"id":"a","score":0.62,"recordings":[{"id":"low"}]},
             {"id":"b","score":0.97,"recordings":[{"id":"1611a62a-bc3b-491f-bc56-75565ca42c38"}]}]}"#;
-        let recording = std::fs::read_to_string(format!(
-            "{}/tests/fixtures/mb_recording.json",
-            env!("CARGO_MANIFEST_DIR")
-        ))
-        .expect("fixture");
+        let recording = include_str!("../tests/fixtures/mb_recording.json");
         let http = FakeHttp::new(vec![
             ("acoustid.org", 200, lookup.into()),
-            ("musicbrainz.org/ws/2/recording/", 200, recording),
+            ("musicbrainz.org/ws/2/recording/", 200, recording.into()),
         ]);
         let acoustid = AcoustId::new(&http, "key").expect("key");
         let fingerprint = Fingerprint {

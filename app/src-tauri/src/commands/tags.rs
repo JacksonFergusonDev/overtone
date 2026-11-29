@@ -34,7 +34,7 @@ fn mirror_selection(library: &Library, vibe: Option<&str>) -> Result<Vec<TrackId
 }
 
 pub fn plan(state: &AppState, vibe: Option<&str>) -> Result<Vec<CommentChange>, CommandError> {
-    state.with_library(|library| {
+    state.with_own_library(|library| {
         let ids = mirror_selection(library, vibe)?;
         tags::plan_vibe_mirroring(library, &ids)
     })
@@ -46,7 +46,7 @@ pub fn apply(
     vibe: Option<&str>,
     roots: &ProtectedRoots,
 ) -> Result<MirrorReport, CommandError> {
-    state.with_library(|library| {
+    state.with_own_library(|library| {
         let ids = mirror_selection(library, vibe)?;
         let changes = tags::plan_vibe_mirroring(library, &ids)?;
         Ok(tags::apply_vibe_mirroring(library, &changes, roots))
@@ -54,7 +54,7 @@ pub fn apply(
 }
 
 pub fn restore(state: &AppState, roots: &ProtectedRoots) -> Result<MirrorReport, CommandError> {
-    state.with_library(|library| {
+    state.with_own_library(|library| {
         let ids = library.tracks_with_tag_snapshot(COMMENT_FIELD)?;
         Ok(tags::restore_original_comments(library, &ids, roots))
     })
@@ -130,5 +130,51 @@ mod tests {
         let restored = restore(&state, &none).expect("restore");
         assert_eq!(restored.written, vec![ids[0]]);
         assert_eq!(plan(&state, None).expect("replan").len(), 1);
+    }
+
+    /// How long a short command (reading one track, as selecting a row
+    /// does) waits while a tag mirror writes `TRACKS` files. Run with
+    /// `cargo test --release -p overtone-app lock_wait -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "benchmark"]
+    fn lock_wait_during_tag_mirror() {
+        const TRACKS: usize = 300;
+        let dir = TempDir::new().expect("tempdir");
+        let state = scanned_state(&dir, TRACKS);
+        let ids: Vec<TrackId> = tracks(&state)
+            .expect("tracks")
+            .iter()
+            .map(|t| t.id)
+            .collect();
+        let vibe = vibes::create(&state, "Bench").expect("vibe");
+        vibes::assign(&state, &ids, vibe.id).expect("assign");
+
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let (job_ms, waits) = std::thread::scope(|scope| {
+            let job = scope.spawn(|| {
+                let started = std::time::Instant::now();
+                let report = apply(&state, None, &ProtectedRoots::none()).expect("apply");
+                assert_eq!(report.written.len(), TRACKS);
+                done.store(true, std::sync::atomic::Ordering::Release);
+                started.elapsed().as_secs_f64() * 1000.0
+            });
+            // Let the job take the lock first, as it would in the app.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let mut waits = Vec::new();
+            while !done.load(std::sync::atomic::Ordering::Acquire) {
+                let started = std::time::Instant::now();
+                state
+                    .with_library(|library| Ok(library.track(ids[0])?))
+                    .expect("track");
+                waits.push(started.elapsed().as_secs_f64() * 1000.0);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            (job.join().expect("job"), waits)
+        });
+        let max = waits.iter().copied().fold(0.0, f64::max);
+        println!(
+            "tag mirror of {TRACKS} files: {job_ms:.0} ms | {} reads, longest wait {max:.1} ms",
+            waits.len()
+        );
     }
 }

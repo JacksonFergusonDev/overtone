@@ -28,8 +28,21 @@ pub(crate) struct FfmpegSource {
 
 impl Source {
     pub(crate) fn ffmpeg(ffmpeg: &Ffmpeg, path: &Path) -> Result<Self, AudioError> {
+        Self::ffmpeg_from(ffmpeg, path, None)
+    }
+
+    /// Like [`Self::ffmpeg`], with the first block starting `start` into the stream.
+    pub(crate) fn ffmpeg_from(
+        ffmpeg: &Ffmpeg,
+        path: &Path,
+        start: Option<std::time::Duration>,
+    ) -> Result<Self, AudioError> {
+        let options = DecodeOptions {
+            start,
+            ..DecodeOptions::default()
+        };
         let pcm = ffmpeg
-            .decode(path, &DecodeOptions::default())
+            .decode(path, &options)
             .map_err(|err| AudioError::Decode {
                 path: path.to_path_buf(),
                 message: err.to_string(),
