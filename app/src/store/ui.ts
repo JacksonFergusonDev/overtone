@@ -9,7 +9,7 @@ import {
 import type { SortSpec } from "../lib/sort";
 import type { QualityVerdict, TrackId, VibeId } from "../lib/types";
 
-export type View = "library" | "review" | "sync" | "settings";
+export type View = "library" | "review" | "visualizer" | "sync" | "settings";
 export type TableKey = "library" | "review";
 export type Modal = "palette" | "shortcuts" | "confirm" | null;
 

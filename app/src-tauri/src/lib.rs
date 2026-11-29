@@ -13,7 +13,7 @@ mod state;
 
 use tauri::Manager;
 
-use commands::{files, library, metadata, quality, sync, tags, vibes};
+use commands::{files, library, metadata, player, quality, sync, tags, vibes};
 pub use error::CommandError;
 pub use state::AppState;
 
@@ -27,6 +27,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         library::add_root,
         library::remove_root,
         library::scan_library,
+        library::import_paths,
         quality::audit_tracks,
         quality::cancel_audit,
         quality::set_review,
@@ -72,6 +73,14 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         files::player_profiles,
         files::plan_player_export,
         files::export_for_players,
+        player::player_load,
+        player::player_play,
+        player::player_pause,
+        player::player_seek,
+        player::player_set_volume,
+        player::player_state,
+        player::visualizer_frame,
+        player::analyze_track_beats,
     ])
 }
 

@@ -283,20 +283,24 @@ mod tests {
     use crate::http::fake::FakeHttp;
     use crate::{best_match, matching::DEFAULT_STRICTNESS};
 
-    fn fixture(name: &str) -> String {
-        std::fs::read_to_string(format!(
-            "{}/tests/fixtures/{name}",
-            env!("CARGO_MANIFEST_DIR")
-        ))
-        .expect("fixture")
-    }
-
     #[test]
     fn searches_and_matches_by_title_artist_and_duration() {
         let http = FakeHttp::new(vec![
-            ("/recording?query=", 200, fixture("mb_search.json")),
-            ("/recording/", 200, fixture("mb_recording.json")),
-            ("/release/", 200, fixture("mb_release.json")),
+            (
+                "/recording?query=",
+                200,
+                include_str!("../tests/fixtures/mb_search.json").into(),
+            ),
+            (
+                "/recording/",
+                200,
+                include_str!("../tests/fixtures/mb_recording.json").into(),
+            ),
+            (
+                "/release/",
+                200,
+                include_str!("../tests/fixtures/mb_release.json").into(),
+            ),
         ]);
         let mb = MusicBrainz::new(&http);
         let query = Query {
@@ -324,7 +328,11 @@ mod tests {
 
     #[test]
     fn prefers_the_original_single_over_compilations() {
-        let http = FakeHttp::new(vec![("/recording/", 200, fixture("mb_recording.json"))]);
+        let http = FakeHttp::new(vec![(
+            "/recording/",
+            200,
+            include_str!("../tests/fixtures/mb_recording.json").into(),
+        )]);
         let candidate = MusicBrainz::new(&http)
             .recording("1611a62a-bc3b-491f-bc56-75565ca42c38")
             .expect("lookup");

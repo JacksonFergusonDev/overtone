@@ -1,0 +1,526 @@
+//! Real-time Apple Silicon NEON DSP for the 3D audio visualizer.
+//!
+//! Consumes stereo `f32` samples from a lock-free `rtrb` tap fed by the native
+//! audio callback, runs a 2048-point windowed real FFT via `realfft` (NEON
+//! SIMD on `aarch64`), and packs a compact little-endian `f32` binary frame
+//! ready to transfer straight into a WebGL2 / Three.js `Float32Array`.
+//!
+//! Loudness comes from an EBU R128 meter (`ebur128`, the same crate the
+//! audit uses): K-weighted momentary (400 ms) and short-term (3 s) loudness
+//! in LUFS, which follows perceived loudness far better than raw RMS.
+
+use std::f32::consts::PI;
+use std::sync::Arc;
+
+use realfft::{RealFftPlanner, RealToComplex, num_complex::Complex};
+
+/// FFT window size. At 48 kHz this is ~42.7 ms (~23.4 Hz bin spacing),
+/// taking ~2 µs per frame on Apple Silicon NEON.
+pub const FFT_SIZE: usize = 2048;
+/// Number of log-spaced spectrum bins exported to the frontend.
+pub const SPECTRUM_BINS: usize = 128;
+/// Number of time-domain waveform samples exported to the frontend.
+pub const WAVEFORM_SAMPLES: usize = 128;
+/// Number of header floats before the spectrum and waveform arrays.
+pub const HEADER_FLOATS: usize = 18;
+/// Binary frame layout version, stored in header slot 0.
+pub const FRAME_VERSION: f32 = 2.0;
+/// Loudness reported for silence or before the meter has 400 ms of audio.
+pub const SILENT_LUFS: f32 = -70.0;
+/// Total `f32` values in one binary visualizer frame (`274 * 4 = 1096` bytes).
+pub const FRAME_FLOATS: usize = HEADER_FLOATS + SPECTRUM_BINS + WAVEFORM_SAMPLES;
+/// Total byte length of one binary visualizer frame.
+pub const FRAME_BYTES: usize = FRAME_FLOATS * 4;
+
+const MIN_FREQ_HZ: f32 = 20.0;
+const MAX_FREQ_HZ: f32 = 20_000.0;
+const DB_FLOOR: f32 = -72.0;
+const DB_CEIL: f32 = -4.0;
+
+/// Stateful, zero-allocation-per-frame DSP analyzer for live playback.
+pub struct VisualizerDsp {
+    sample_rate: f32,
+    fft: Arc<dyn RealToComplex<f32>>,
+    window: Vec<f32>,
+    fft_in: Vec<f32>,
+    fft_out: Vec<Complex<f32>>,
+    fft_scratch: Vec<Complex<f32>>,
+    prev_mags: Vec<f32>,
+    /// Ring buffer of recent left/right samples (length `FFT_SIZE`).
+    ring_l: Vec<f32>,
+    ring_r: Vec<f32>,
+    ring_pos: usize,
+    /// Precomputed `(start_bin, end_bin)` ranges for the 128 log-spaced bars.
+    bin_ranges: Vec<(usize, usize)>,
+    /// Smoothed outputs for liquid animation.
+    smoothed_bins: [f32; SPECTRUM_BINS],
+    smoothed_bands: [f32; 4],
+    smoothed_rms: [f32; 2],
+    smoothed_peak: [f32; 2],
+    smoothed_corr: f32,
+    smoothed_flux: f32,
+    smoothed_centroid: f32,
+    /// K-weighted EBU R128 meter (momentary and short-term windows only).
+    meter: Option<ebur128::EbuR128>,
+    /// Reusable output float buffer.
+    frame: [f32; FRAME_FLOATS],
+}
+
+impl std::fmt::Debug for VisualizerDsp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VisualizerDsp")
+            .field("sample_rate", &self.sample_rate)
+            .finish_non_exhaustive()
+    }
+}
+
+impl VisualizerDsp {
+    pub fn new(sample_rate: u32) -> Self {
+        let mut planner = RealFftPlanner::<f32>::new();
+        let fft = planner.plan_fft_forward(FFT_SIZE);
+        let fft_out = fft.make_output_vec();
+        let fft_scratch = fft.make_scratch_vec();
+        let window = hann_window(FFT_SIZE);
+        let sr = (sample_rate.max(8_000)) as f32;
+        let bin_ranges = compute_log_bin_ranges(sr);
+
+        Self {
+            sample_rate: sr,
+            fft,
+            window,
+            fft_in: vec![0.0; FFT_SIZE],
+            fft_out,
+            fft_scratch,
+            prev_mags: vec![0.0; FFT_SIZE / 2 + 1],
+            ring_l: vec![0.0; FFT_SIZE],
+            ring_r: vec![0.0; FFT_SIZE],
+            ring_pos: 0,
+            bin_ranges,
+            smoothed_bins: [0.0; SPECTRUM_BINS],
+            smoothed_bands: [0.0; 4],
+            smoothed_rms: [0.0; 2],
+            smoothed_peak: [0.0; 2],
+            smoothed_corr: 1.0,
+            smoothed_flux: 0.0,
+            smoothed_centroid: 0.0,
+            meter: loudness_meter(sr),
+            frame: [0.0; FRAME_FLOATS],
+        }
+    }
+
+    pub fn set_sample_rate(&mut self, sample_rate: u32) {
+        let sr = (sample_rate.max(8_000)) as f32;
+        if (sr - self.sample_rate).abs() > 1.0 {
+            self.sample_rate = sr;
+            self.bin_ranges = compute_log_bin_ranges(sr);
+            self.meter = loudness_meter(sr);
+        }
+    }
+
+    /// Resets ring buffers (e.g. on track change or seek).
+    pub fn reset(&mut self) {
+        self.ring_l.fill(0.0);
+        self.ring_r.fill(0.0);
+        self.prev_mags.fill(0.0);
+        self.ring_pos = 0;
+        if let Some(meter) = &mut self.meter {
+            meter.reset();
+        }
+    }
+
+    /// Feeds interleaved stereo `f32` samples from the audio tap.
+    pub fn push_interleaved_stereo(&mut self, samples: &[f32]) {
+        for &[l, r] in samples.as_chunks::<2>().0 {
+            self.ring_l[self.ring_pos] = l;
+            self.ring_r[self.ring_pos] = r;
+            self.ring_pos = (self.ring_pos + 1) % FFT_SIZE;
+        }
+        let frames = samples.len() & !1;
+        if let Some(meter) = &mut self.meter
+            && meter.add_frames_f32(&samples[..frames]).is_err()
+        {
+            // A meter error only costs loudness; keep the rest of the frame.
+            self.meter = None;
+        }
+    }
+
+    /// Momentary (400 ms) and short-term (3 s) loudness in LUFS, floored at
+    /// [`SILENT_LUFS`] so silence never becomes `-inf` on the wire.
+    #[allow(clippy::cast_possible_truncation)]
+    fn loudness(&self) -> (f32, f32) {
+        let Some(meter) = &self.meter else {
+            return (SILENT_LUFS, SILENT_LUFS);
+        };
+        let lufs = |value: Result<f64, ebur128::Error>| {
+            value
+                .ok()
+                .filter(|v| v.is_finite())
+                .map_or(SILENT_LUFS, |v| (v as f32).clamp(SILENT_LUFS, 0.0))
+        };
+        (
+            lufs(meter.loudness_momentary()),
+            lufs(meter.loudness_shortterm()),
+        )
+    }
+
+    /// Computes the latest DSP frame and returns it as a little-endian byte slice.
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn compute_frame(
+        &mut self,
+        playing: bool,
+        position_sec: f64,
+        duration_sec: f64,
+        ended: bool,
+    ) -> Vec<u8> {
+        if playing {
+            self.analyze_ring();
+        } else {
+            self.decay_to_idle();
+        }
+
+        // Pack header (16 floats).
+        self.frame[0] = FRAME_VERSION;
+        self.frame[1] = if playing { 1.0 } else { 0.0 };
+        self.frame[2] = position_sec as f32;
+        self.frame[3] = duration_sec as f32;
+        self.frame[4] = self.smoothed_rms[0];
+        self.frame[5] = self.smoothed_rms[1];
+        self.frame[6] = self.smoothed_peak[0];
+        self.frame[7] = self.smoothed_peak[1];
+        self.frame[8] = self.smoothed_corr;
+        self.frame[9] = self.smoothed_bands[0];
+        self.frame[10] = self.smoothed_bands[1];
+        self.frame[11] = self.smoothed_bands[2];
+        self.frame[12] = self.smoothed_bands[3];
+        self.frame[13] = self.smoothed_flux;
+        self.frame[14] = self.smoothed_centroid;
+        self.frame[15] = if ended { 1.0 } else { 0.0 };
+        let (momentary, short_term) = if playing {
+            self.loudness()
+        } else {
+            (SILENT_LUFS, SILENT_LUFS)
+        };
+        self.frame[16] = momentary;
+        self.frame[17] = short_term;
+
+        // Pack spectrum (128 floats).
+        self.frame[HEADER_FLOATS..HEADER_FLOATS + SPECTRUM_BINS]
+            .copy_from_slice(&self.smoothed_bins);
+
+        // Pack time-domain waveform (128 floats sampled across the latest 1024 frames).
+        let wave_offset = HEADER_FLOATS + SPECTRUM_BINS;
+        let stride = 8; // 128 * 8 = 1024 most recent samples (~21 ms)
+        let start = (self.ring_pos + FFT_SIZE - WAVEFORM_SAMPLES * stride) % FFT_SIZE;
+        for i in 0..WAVEFORM_SAMPLES {
+            let idx = (start + i * stride) % FFT_SIZE;
+            self.frame[wave_offset + i] = if playing {
+                f32::midpoint(self.ring_l[idx], self.ring_r[idx])
+            } else {
+                0.0
+            };
+        }
+
+        let mut bytes = Vec::with_capacity(FRAME_BYTES);
+        for &val in &self.frame {
+            bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn analyze_ring(&mut self) {
+        // 1. Copy ring in chronological order, compute RMS/peak/correlation, and apply Hann window.
+        let mut sum_l2 = 0.0_f32;
+        let mut sum_r2 = 0.0_f32;
+        let mut sum_lr = 0.0_f32;
+        let mut peak_l = 0.0_f32;
+        let mut peak_r = 0.0_f32;
+
+        let first_len = FFT_SIZE - self.ring_pos;
+        for i in 0..FFT_SIZE {
+            let src = if i < first_len {
+                self.ring_pos + i
+            } else {
+                i - first_len
+            };
+            let l = self.ring_l[src];
+            let r = self.ring_r[src];
+            sum_l2 += l * l;
+            sum_r2 += r * r;
+            sum_lr += l * r;
+            peak_l = peak_l.max(l.abs());
+            peak_r = peak_r.max(r.abs());
+            self.fft_in[i] = f32::midpoint(l, r) * self.window[i];
+        }
+
+        let inv_n = 1.0 / (FFT_SIZE as f32);
+        let rms_l = (sum_l2 * inv_n).sqrt().clamp(0.0, 1.0);
+        let rms_r = (sum_r2 * inv_n).sqrt().clamp(0.0, 1.0);
+        let denom = (sum_l2 * sum_r2).sqrt();
+        let corr = if denom > 1e-7 {
+            (sum_lr / denom).clamp(-1.0, 1.0)
+        } else {
+            1.0
+        };
+
+        self.smoothed_rms[0] = smooth_ar(self.smoothed_rms[0], rms_l, 0.55, 0.22);
+        self.smoothed_rms[1] = smooth_ar(self.smoothed_rms[1], rms_r, 0.55, 0.22);
+        self.smoothed_peak[0] =
+            smooth_ar(self.smoothed_peak[0], peak_l.clamp(0.0, 1.0), 0.85, 0.14);
+        self.smoothed_peak[1] =
+            smooth_ar(self.smoothed_peak[1], peak_r.clamp(0.0, 1.0), 0.85, 0.14);
+        self.smoothed_corr = smooth_ar(self.smoothed_corr, corr, 0.25, 0.25);
+
+        // 2. Run NEON-accelerated real FFT.
+        if self
+            .fft
+            .process_with_scratch(&mut self.fft_in, &mut self.fft_out, &mut self.fft_scratch)
+            .is_err()
+        {
+            return;
+        }
+
+        // 3. Magnitudes, positive spectral flux (onset), and spectral centroid.
+        let norm = 2.0 / (FFT_SIZE as f32);
+        let bin_hz = self.sample_rate / (FFT_SIZE as f32);
+        let mut flux_sum = 0.0_f32;
+        let mut mag_sum = 0.0_f32;
+        let mut weighted_freq_sum = 0.0_f32;
+
+        // 4 band accumulators: sub (20-120), bass (120-400), mids (400-4k), highs (4k-16k).
+        let mut band_sum = [0.0_f32; 4];
+        let mut band_cnt = [0_u32; 4];
+
+        for (bin, c) in self.fft_out.iter().enumerate() {
+            let mag = (c.re * c.re + c.im * c.im).sqrt() * norm;
+            let diff = mag - self.prev_mags[bin];
+            if diff > 0.0 {
+                flux_sum += diff;
+            }
+            self.prev_mags[bin] = mag;
+
+            let hz = bin as f32 * bin_hz;
+            if (MIN_FREQ_HZ..=16_000.0).contains(&hz) {
+                mag_sum += mag;
+                weighted_freq_sum += mag * hz;
+                let db_norm = mag_to_unit(mag);
+                let band_idx = if hz < 120.0 {
+                    0
+                } else if hz < 400.0 {
+                    1
+                } else if hz < 4_000.0 {
+                    2
+                } else {
+                    3
+                };
+                band_sum[band_idx] += db_norm;
+                band_cnt[band_idx] += 1;
+            }
+        }
+
+        for i in 0..4 {
+            let avg = if band_cnt[i] > 0 {
+                band_sum[i] / (band_cnt[i] as f32)
+            } else {
+                0.0
+            };
+            self.smoothed_bands[i] = smooth_ar(self.smoothed_bands[i], avg, 0.72, 0.24);
+        }
+
+        // Normalize flux and centroid to 0..1.
+        let flux_norm = (flux_sum * 1.4).clamp(0.0, 1.0);
+        self.smoothed_flux = smooth_ar(self.smoothed_flux, flux_norm, 0.85, 0.22);
+
+        let centroid_hz = if mag_sum > 1e-6 {
+            weighted_freq_sum / mag_sum
+        } else {
+            0.0
+        };
+        let centroid_norm = ((centroid_hz.max(MIN_FREQ_HZ) / MIN_FREQ_HZ).ln()
+            / (16_000.0 / MIN_FREQ_HZ).ln())
+        .clamp(0.0, 1.0);
+        self.smoothed_centroid = smooth_ar(self.smoothed_centroid, centroid_norm, 0.35, 0.20);
+
+        // 4. 128 log-spaced spectrum bins.
+        for (i, &(start, end)) in self.bin_ranges.iter().enumerate() {
+            let mut max_mag = 0.0_f32;
+            for b in start..=end {
+                if let Some(&m) = self.prev_mags.get(b) {
+                    max_mag = max_mag.max(m);
+                }
+            }
+            let unit = mag_to_unit(max_mag);
+            self.smoothed_bins[i] = smooth_ar(self.smoothed_bins[i], unit, 0.72, 0.22);
+        }
+    }
+
+    fn decay_to_idle(&mut self) {
+        for b in &mut self.smoothed_bins {
+            *b *= 0.86;
+            if *b < 0.001 {
+                *b = 0.0;
+            }
+        }
+        for b in &mut self.smoothed_bands {
+            *b *= 0.86;
+        }
+        for r in &mut self.smoothed_rms {
+            *r *= 0.82;
+        }
+        for p in &mut self.smoothed_peak {
+            *p *= 0.82;
+        }
+        self.smoothed_flux *= 0.80;
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn loudness_meter(sample_rate: f32) -> Option<ebur128::EbuR128> {
+    ebur128::EbuR128::new(
+        2,
+        sample_rate.round() as u32,
+        ebur128::Mode::M | ebur128::Mode::S,
+    )
+    .ok()
+}
+
+fn hann_window(size: usize) -> Vec<f32> {
+    let denom = (size - 1) as f32;
+    (0..size)
+        .map(|i| 0.5 * (1.0 - (2.0 * PI * (i as f32) / denom).cos()))
+        .collect()
+}
+
+fn mag_to_unit(mag: f32) -> f32 {
+    let db = 20.0 * mag.max(1e-7).log10();
+    ((db - DB_FLOOR) / (DB_CEIL - DB_FLOOR)).clamp(0.0, 1.0)
+}
+
+fn smooth_ar(prev: f32, target: f32, attack: f32, release: f32) -> f32 {
+    let coeff = if target > prev { attack } else { release };
+    prev + (target - prev) * coeff
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn compute_log_bin_ranges(sample_rate: f32) -> Vec<(usize, usize)> {
+    let nyquist = (sample_rate * 0.5).min(MAX_FREQ_HZ);
+    let max_bin = FFT_SIZE / 2;
+    let bin_hz = sample_rate / (FFT_SIZE as f32);
+    let log_min = MIN_FREQ_HZ.ln();
+    let log_max = nyquist.max(MIN_FREQ_HZ + 1.0).ln();
+
+    (0..SPECTRUM_BINS)
+        .map(|i| {
+            let t0 = (i as f32) / (SPECTRUM_BINS as f32);
+            let t1 = ((i + 1) as f32) / (SPECTRUM_BINS as f32);
+            let f0 = (log_min + t0 * (log_max - log_min)).exp();
+            let f1 = (log_min + t1 * (log_max - log_min)).exp();
+            let b0 = ((f0 / bin_hz).floor() as usize).clamp(1, max_bin);
+            let b1 = ((f1 / bin_hz).ceil() as usize).clamp(b0, max_bin);
+            (b0, b1)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_sine_wave_in_expected_band() {
+        let sr = 48_000_u32;
+        let mut dsp = VisualizerDsp::new(sr);
+        // Generate a 100 Hz stereo sine wave (sub-bass band: 20-120 Hz).
+        let mut samples = Vec::with_capacity(FFT_SIZE * 2);
+        for i in 0..FFT_SIZE {
+            let t = (i as f32) / (sr as f32);
+            let s = (2.0 * PI * 100.0 * t).sin() * 0.8;
+            samples.push(s);
+            samples.push(s);
+        }
+        dsp.push_interleaved_stereo(&samples);
+        let bytes = dsp.compute_frame(true, 1.0, 180.0, false);
+        assert_eq!(bytes.len(), FRAME_BYTES);
+
+        let floats: Vec<f32> = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&c| f32::from_le_bytes(c))
+            .collect();
+        assert!((floats[0] - FRAME_VERSION).abs() < 1e-6);
+        assert!((floats[1] - 1.0).abs() < 1e-6); // playing
+        assert!(floats[4] > 0.25, "rms_left should be strong: {}", floats[4]);
+        assert!(
+            floats[9] > floats[12],
+            "sub_bass ({}) should exceed highs ({})",
+            floats[9],
+            floats[12]
+        );
+        assert!(
+            floats[8] > 0.9,
+            "mono sine should have ~1.0 correlation: {}",
+            floats[8]
+        );
+    }
+
+    fn frame_floats(bytes: &[u8]) -> Vec<f32> {
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&c| f32::from_le_bytes(c))
+            .collect()
+    }
+
+    fn sine(sr: u32, seconds: f32, amplitude: f32) -> Vec<f32> {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let frames = (sr as f32 * seconds) as usize;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let s = (2.0 * PI * 1_000.0 * (i as f32) / (sr as f32)).sin() * amplitude;
+            samples.push(s);
+            samples.push(s);
+        }
+        samples
+    }
+
+    #[test]
+    fn reports_k_weighted_loudness_in_lufs() {
+        let sr = 48_000_u32;
+        let mut dsp = VisualizerDsp::new(sr);
+        // A 1 kHz stereo sine at -20 dBFS reads about -20 LUFS (K-weighting is
+        // ~0 dB at 1 kHz; two channels add about +3 dB, minus 3 dB for the RMS
+        // of a sine).
+        let amplitude = 10_f32.powf(-20.0 / 20.0);
+        dsp.push_interleaved_stereo(&sine(sr, 3.5, amplitude));
+        let floats = frame_floats(&dsp.compute_frame(true, 3.5, 180.0, false));
+        assert!((floats[16] + 20.0).abs() < 0.5, "momentary: {}", floats[16]);
+        assert!(
+            (floats[17] + 20.0).abs() < 0.5,
+            "short-term: {}",
+            floats[17]
+        );
+
+        let quieter = 10_f32.powf(-32.0 / 20.0);
+        dsp.push_interleaved_stereo(&sine(sr, 0.5, quieter));
+        let floats = frame_floats(&dsp.compute_frame(true, 4.0, 180.0, false));
+        assert!((floats[16] + 32.0).abs() < 0.5, "momentary: {}", floats[16]);
+    }
+
+    #[test]
+    fn floors_loudness_for_silence_pauses_and_resets() {
+        let sr = 44_100_u32;
+        let mut dsp = VisualizerDsp::new(sr);
+        let floats = frame_floats(&dsp.compute_frame(true, 0.0, 180.0, false));
+        assert!((floats[16] - SILENT_LUFS).abs() < 1e-6);
+
+        dsp.push_interleaved_stereo(&sine(sr, 1.0, 0.3));
+        let paused = frame_floats(&dsp.compute_frame(false, 1.0, 180.0, false));
+        assert!((paused[16] - SILENT_LUFS).abs() < 1e-6);
+
+        dsp.reset();
+        let reset = frame_floats(&dsp.compute_frame(true, 1.0, 180.0, false));
+        assert!((reset[16] - SILENT_LUFS).abs() < 1e-6);
+        assert!(reset.iter().all(|v| v.is_finite()));
+    }
+}

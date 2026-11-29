@@ -198,6 +198,81 @@ pub fn scan_roots_with(
     Ok(report)
 }
 
+/// Imports arbitrary audio files and/or folders dropped into the app.
+///
+/// Folders are added as library roots and walked recursively; individual audio
+/// files are indexed in place without moving or copying them and without
+/// adding their parent folder as a root.
+pub fn import_paths(library: &mut Library, paths: &[PathBuf]) -> Result<ScanReport, CoreError> {
+    let started = Instant::now();
+    let mut report = ScanReport::default();
+    let mut found: Vec<FoundFile> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    for path in paths {
+        let Ok(canonical) = std::fs::canonicalize(path) else {
+            report
+                .failed
+                .push(ScanFailure::new(path, "file or folder could not be found"));
+            continue;
+        };
+        if canonical.is_dir() {
+            let _ = add_root(library, &canonical);
+            let mut noop = |_: usize| {};
+            if let Some(mut walk) = walk_root(&canonical, &mut noop) {
+                report.failed.append(&mut walk.failures);
+                for file in walk.files {
+                    if seen.insert(file.path.clone()) {
+                        found.push(file);
+                    }
+                }
+            }
+        } else if canonical.is_file() {
+            let ext = canonical.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !overtone_model::is_audio_extension(ext) {
+                continue;
+            }
+            let Some(path_str) = canonical.to_str().map(ToOwned::to_owned) else {
+                report
+                    .failed
+                    .push(ScanFailure::new(&canonical, "path is not valid UTF-8"));
+                continue;
+            };
+            if !seen.insert(path_str.clone()) {
+                continue;
+            }
+            match std::fs::metadata(&canonical) {
+                Ok(meta) => {
+                    let modified_at = meta.modified().ok().map_or(0, unix_millis);
+                    found.push(FoundFile {
+                        path: path_str,
+                        file_size: meta.len(),
+                        modified_at,
+                    });
+                }
+                Err(err) => {
+                    report
+                        .failed
+                        .push(ScanFailure::new(&canonical, &err.to_string()));
+                }
+            }
+        }
+    }
+
+    // FLACs from conversions waiting for relocation aren't tracks yet, as in a scan.
+    let waiting = library.pending_conversion_outputs()?;
+    found.retain(|file| !waiting.contains(&file.path));
+
+    if !found.is_empty() {
+        let refs: Vec<&FoundFile> = found.iter().collect();
+        let noop = |_: ScanProgress| {};
+        read_and_save(library, &refs, false, &noop, &mut report)?;
+    }
+
+    report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    Ok(report)
+}
+
 fn walk_all(
     roots: &[PathBuf],
     on_progress: &(dyn Fn(ScanProgress) + Sync),

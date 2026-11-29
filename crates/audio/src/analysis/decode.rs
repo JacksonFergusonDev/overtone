@@ -22,11 +22,12 @@ use symphonia::core::codecs::audio::well_known::{
     CODEC_ID_AAC, CODEC_ID_ALAC, CODEC_ID_FLAC, CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3,
 };
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
-use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::errors::{Error as SymphoniaError, SeekErrorKind};
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
+use symphonia::core::units::{Time, TimeBase, Timestamp};
 
 use crate::AudioError;
 
@@ -37,6 +38,12 @@ const READ_BUFFER_BYTES: usize = 1 << 20;
 /// Consecutive undecodable packets tolerated before the file counts as
 /// corrupt. Isolated bad packets (a damaged MP3 frame) are skipped.
 const MAX_CONSECUTIVE_DECODE_ERRORS: u32 = 100_000;
+
+/// Frames decoded and dropped before a lossy seek target. MDCT codecs
+/// (AAC, MP3) build each frame from overlap with the previous one, so the
+/// first packet after a seek is wrong until the decoder has warmed up; two
+/// AAC frames cover it, like mpv's audio preroll.
+const LOSSY_SEEK_PREROLL_FRAMES: u64 = 2_048;
 
 /// What the container and codec headers declare about a stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,8 +75,14 @@ pub struct Decoder {
     reader: Box<dyn FormatReader>,
     codec: Box<dyn AudioDecoder>,
     track_id: u32,
+    time_base: Option<TimeBase>,
     info: StreamInfo,
     samples: Vec<f32>,
+    /// Frames still to discard after a seek, so playback starts on the
+    /// exact requested sample rather than the packet before it.
+    skip_frames: u64,
+    /// Set when a seek lands past the end of the stream.
+    at_end: bool,
     packet_bytes: u64,
     decoded_frames: u64,
     skipped_packets: u64,
@@ -118,6 +131,7 @@ impl Decoder {
                 message: "no audio track".into(),
             })?;
         let track_id = track.id;
+        let time_base = track.time_base;
         let frames_hint = track.num_frames;
         let params = track
             .codec_params
@@ -189,8 +203,11 @@ impl Decoder {
             reader,
             codec: decoder,
             track_id,
+            time_base,
             info,
             samples: Vec::new(),
+            skip_frames: 0,
+            at_end: false,
             packet_bytes: 0,
             decoded_frames: 0,
             skipped_packets: 0,
@@ -216,12 +233,97 @@ impl Decoder {
         self.skipped_packets
     }
 
+    /// Moves so the next block starts exactly at `frame` (counted at the
+    /// stream's sample rate from the start of the track).
+    ///
+    /// The container seeks to the packet at or before `frame`, and the frames
+    /// in between are decoded and dropped, like mpv's precise seeks. A
+    /// stream that can't seek is reopened and decoded forward from the start.
+    pub fn seek_to_frame(&mut self, frame: u64) -> Result<(), AudioError> {
+        self.at_end = false;
+        let preroll = if self.info.format.is_lossless() {
+            0
+        } else {
+            LOSSY_SEEK_PREROLL_FRAMES.min(frame)
+        };
+        let Some((seek, rest)) = self.seek_target(frame - preroll) else {
+            return self.reopen_and_skip(frame);
+        };
+        match self.reader.seek(SeekMode::Accurate, seek) {
+            Ok(seeked) => {
+                self.codec.reset();
+                let gap = seeked
+                    .required_ts
+                    .get()
+                    .saturating_sub(seeked.actual_ts.get())
+                    .max(0);
+                self.skip_frames = self.ts_to_frames(gap) + rest + preroll;
+                Ok(())
+            }
+            Err(SymphoniaError::SeekError(SeekErrorKind::OutOfRange)) => {
+                self.at_end = true;
+                Ok(())
+            }
+            Err(_) => self.reopen_and_skip(frame),
+        }
+    }
+
+    /// `frame` as a seek target in the track's own timebase, rounded down,
+    /// plus the frames from that target to `frame`. Without a timebase, as a
+    /// time in nanoseconds.
+    fn seek_target(&self, frame: u64) -> Option<(SeekTo, u64)> {
+        let rate = u128::from(self.info.sample_rate_hz);
+        if rate == 0 {
+            return None;
+        }
+        let frame = u128::from(frame);
+        let track_id = self.track_id;
+        if let Some(tb) = self.time_base {
+            // One tick is numer / denom seconds, or numer * rate / denom frames.
+            let (numer, denom) = (u128::from(tb.numer.get()), u128::from(tb.denom.get()));
+            let ts = frame * denom / (numer * rate);
+            let rest = frame - ts * numer * rate / denom;
+            let to = SeekTo::Timestamp {
+                ts: Timestamp::new(i64::try_from(ts).ok()?),
+                track_id,
+            };
+            return Some((to, u64::try_from(rest).ok()?));
+        }
+        let nanos = frame * 1_000_000_000 / rate;
+        let rest = frame - nanos * rate / 1_000_000_000;
+        let to = SeekTo::Time {
+            time: Time::try_from_nanos_u128(nanos)?,
+            track_id: Some(track_id),
+        };
+        Some((to, u64::try_from(rest).ok()?))
+    }
+
+    fn reopen_and_skip(&mut self, frame: u64) -> Result<(), AudioError> {
+        *self = Self::open(&self.path)?;
+        self.skip_frames = frame;
+        Ok(())
+    }
+
+    /// Converts a span in the track's timebase to frames at its sample rate.
+    fn ts_to_frames(&self, ts: i64) -> u64 {
+        let rate = self.info.sample_rate_hz;
+        let Some(time_base) = self.time_base else {
+            return u64::try_from(ts).unwrap_or(0);
+        };
+        let time = time_base.calc_time_saturating(Timestamp::new(ts));
+        let nanos = time.as_nanos();
+        u64::try_from((nanos * i128::from(rate) + 500_000_000) / 1_000_000_000).unwrap_or(0)
+    }
+
     /// Decodes the next block, or returns `None` at the end of the stream.
     ///
     /// A truncated file ends the stream early rather than failing, so a file
     /// cut short still gets analyzed on what it holds.
     pub fn next_block(&mut self) -> Result<Option<Block<'_>>, AudioError> {
         let mut consecutive_errors = 0;
+        if self.at_end {
+            return Ok(None);
+        }
         loop {
             let packet = match self.reader.next_packet() {
                 Ok(Some(packet)) => packet,
@@ -258,7 +360,17 @@ impl Decoder {
                         self.info.channels = u16::try_from(channels).unwrap_or(u16::MAX);
                     }
                     buffer.copy_to_vec_interleaved(&mut self.samples);
-                    self.decoded_frames += buffer.frames() as u64;
+                    let frames = buffer.frames() as u64;
+                    self.decoded_frames += frames;
+                    if self.skip_frames > 0 {
+                        let drop = self.skip_frames.min(frames);
+                        self.skip_frames -= drop;
+                        #[allow(clippy::cast_possible_truncation, reason = "at most one block")]
+                        self.samples.drain(..drop as usize * channels);
+                        if self.samples.is_empty() {
+                            continue;
+                        }
+                    }
                     return Ok(Some(Block {
                         samples: &self.samples,
                         channels,
