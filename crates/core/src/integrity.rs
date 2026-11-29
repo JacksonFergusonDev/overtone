@@ -222,6 +222,7 @@ mod tests {
                     audio_hash: None,
                     properties: overtone_model::AudioProperties::default(),
                     tags: overtone_model::TrackTags::default(),
+                    embedded: Default::default(),
                 })
                 .expect("insert");
             ids.push(id);

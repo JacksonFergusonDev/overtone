@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
 use overtone_model::{
-    AudioFormat, AudioProperties, QualityReport, Track, TrackId, TrackTags, UnixMillis, VibeId,
+    AudioFormat, AudioProperties, EmbeddedKeyBpm, KeyBpm, KeyBpmSource, QualityReport, Track,
+    TrackId, TrackTags, UnixMillis, VibeId,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,9 @@ pub struct ScannedTrack {
     pub audio_hash: Option<String>,
     pub properties: AudioProperties,
     pub tags: TrackTags,
+    /// Key and BPM found in the file outside the standard tags.
+    #[serde(default)]
+    pub embedded: EmbeddedKeyBpm,
 }
 
 /// What `upsert_scanned` did.
@@ -46,7 +50,8 @@ pub struct StoredFileState {
 const TRACK_COLUMNS: &str = "id, path, file_size, modified_at, audio_hash, format, \
     sample_rate_hz, bit_depth, channels, bitrate_kbps, duration_ms, title, artist, album, \
     album_artist, remixer, label, genre, year, bpm, musical_key, comment, grouping, added_at, \
-    missing_since, catalog_number, isrc, release_date, track_number, disc_number";
+    missing_since, catalog_number, isrc, release_date, track_number, disc_number, embedded_bpm, \
+    embedded_bpm_source, embedded_key, embedded_key_source";
 
 impl Library {
     /// Inserts or refreshes the record for a scanned file, matched by exact path.
@@ -98,6 +103,10 @@ impl Library {
             })??;
         track.vibes = self.vibe_ids_for(id)?;
         track.quality = quality::report_for(&self.conn, id)?;
+        let imported = self.dj_key_bpm_for(id)?;
+        if !imported.is_empty() {
+            track.key_bpm = track.key_bpm.with_readings(&imported);
+        }
         Ok(track)
     }
 
@@ -131,9 +140,13 @@ impl Library {
             vibes.entry(track).or_default().push(VibeId(vibe));
         }
         let mut reports = quality::all_reports(&self.conn)?;
+        let mut imported = self.all_dj_key_bpm()?;
         for track in &mut tracks {
             track.vibes = vibes.remove(&track.id.0).unwrap_or_default();
             track.quality = reports.remove(&track.id);
+            if let Some(readings) = imported.remove(&track.id) {
+                track.key_bpm = track.key_bpm.with_readings(&readings);
+            }
         }
         Ok(tracks)
     }
@@ -240,6 +253,7 @@ fn upsert_in(
 
     let p = &scanned.properties;
     let t = &scanned.tags;
+    let e = &scanned.embedded;
     let format = p.format.map(AudioFormat::as_str);
     match existing {
         Some((id, size, modified))
@@ -259,7 +273,8 @@ fn upsert_in(
                  remixer = ?15, label = ?16, genre = ?17, year = ?18, bpm = ?19, musical_key = ?20, \
                  comment = ?21, grouping = ?22, updated_at = ?23, catalog_number = ?24, \
                  isrc = ?25, release_date = ?26, track_number = ?27, disc_number = ?28, \
-                 missing_since = NULL WHERE id = ?1",
+                 embedded_bpm = ?29, embedded_bpm_source = ?30, embedded_key = ?31, \
+                 embedded_key_source = ?32, missing_since = NULL WHERE id = ?1",
                 params![
                     id,
                     scanned.file_size,
@@ -289,6 +304,10 @@ fn upsert_in(
                     t.release_date,
                     t.track_number,
                     t.disc_number,
+                    e.bpm,
+                    e.bpm_source.map(KeyBpmSource::as_str),
+                    e.key,
+                    e.key_source.map(KeyBpmSource::as_str),
                 ],
             )?;
             Ok((TrackId(id), UpsertOutcome::Updated))
@@ -299,8 +318,10 @@ fn upsert_in(
                  sample_rate_hz, bit_depth, channels, bitrate_kbps, duration_ms, title, artist, \
                  album, album_artist, remixer, label, genre, year, bpm, musical_key, comment, \
                  grouping, added_at, updated_at, catalog_number, isrc, release_date, track_number, \
-                 disc_number) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, \
-                 ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?23, ?24, ?25, ?26, ?27, ?28)",
+                 disc_number, embedded_bpm, embedded_bpm_source, embedded_key, \
+                 embedded_key_source) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, \
+                 ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?23, ?24, ?25, ?26, ?27, \
+                 ?28, ?29, ?30, ?31, ?32)",
                 params![
                     scanned.path,
                     scanned.file_size,
@@ -330,6 +351,10 @@ fn upsert_in(
                     t.release_date,
                     t.track_number,
                     t.disc_number,
+                    e.bpm,
+                    e.bpm_source.map(KeyBpmSource::as_str),
+                    e.key,
+                    e.key_source.map(KeyBpmSource::as_str),
                 ],
             )?;
             Ok((TrackId(tx.last_insert_rowid()), UpsertOutcome::Inserted))
@@ -353,6 +378,37 @@ fn track_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Track, LibraryError>
             }
         },
     };
+    let source = |index: usize| -> rusqlite::Result<Option<KeyBpmSource>> {
+        Ok(row
+            .get::<_, Option<String>>(index)?
+            .as_deref()
+            .and_then(KeyBpmSource::parse))
+    };
+    let embedded = EmbeddedKeyBpm {
+        bpm: row.get(30)?,
+        bpm_source: source(31)?,
+        key: row.get(32)?,
+        key_source: source(33)?,
+    };
+    let tags = TrackTags {
+        title: row.get(11)?,
+        artist: row.get(12)?,
+        album: row.get(13)?,
+        album_artist: row.get(14)?,
+        remixer: row.get(15)?,
+        label: row.get(16)?,
+        genre: row.get(17)?,
+        year: row.get(18)?,
+        bpm: row.get(19)?,
+        key: row.get(20)?,
+        comment: row.get(21)?,
+        grouping: row.get(22)?,
+        catalog_number: row.get(25)?,
+        isrc: row.get(26)?,
+        release_date: row.get(27)?,
+        track_number: row.get(28)?,
+        disc_number: row.get(29)?,
+    };
     Ok(Ok(Track {
         id: TrackId(row.get(0)?),
         path: row.get(1)?,
@@ -367,25 +423,8 @@ fn track_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Track, LibraryError>
             bitrate_kbps: row.get(9)?,
             duration_ms: row.get(10)?,
         },
-        tags: TrackTags {
-            title: row.get(11)?,
-            artist: row.get(12)?,
-            album: row.get(13)?,
-            album_artist: row.get(14)?,
-            remixer: row.get(15)?,
-            label: row.get(16)?,
-            genre: row.get(17)?,
-            year: row.get(18)?,
-            bpm: row.get(19)?,
-            key: row.get(20)?,
-            comment: row.get(21)?,
-            grouping: row.get(22)?,
-            catalog_number: row.get(25)?,
-            isrc: row.get(26)?,
-            release_date: row.get(27)?,
-            track_number: row.get(28)?,
-            disc_number: row.get(29)?,
-        },
+        key_bpm: KeyBpm::resolve(&tags, &embedded, &[]),
+        tags,
         vibes: Vec::new(),
         quality: None::<QualityReport>,
         added_at: row.get(23)?,
@@ -418,6 +457,7 @@ pub(crate) mod tests {
                 key: Some("8A".into()),
                 ..TrackTags::default()
             },
+            embedded: Default::default(),
         }
     }
 

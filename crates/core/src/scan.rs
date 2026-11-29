@@ -373,6 +373,7 @@ fn read_file(file: &FoundFile) -> (ScannedTrack, Option<ScanFailure>) {
     let FileMetadata {
         mut properties,
         tags,
+        embedded,
     } = match read_metadata(path) {
         Ok(metadata) => metadata,
         // Tag reading lands in a separate work package; until then, a
@@ -406,6 +407,7 @@ fn read_file(file: &FoundFile) -> (ScannedTrack, Option<ScanFailure>) {
         audio_hash,
         properties,
         tags,
+        embedded,
     };
     (track, failure)
 }

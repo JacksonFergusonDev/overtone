@@ -722,6 +722,7 @@ mod tests {
             quality: None,
             added_at: 0,
             missing_since: None,
+            key_bpm: Default::default(),
         }
     }
 

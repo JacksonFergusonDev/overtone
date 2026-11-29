@@ -38,6 +38,7 @@ import type { RepairReport } from "./bindings/RepairReport";
 import type { ReviewStatus } from "./bindings/ReviewStatus";
 import type { RunningApps } from "./bindings/RunningApps";
 import type { ScanProgress } from "./bindings/ScanProgress";
+import type { KeyBpmImportReport } from "./bindings/KeyBpmImportReport";
 import type { ScanReport } from "./bindings/ScanReport";
 import type { SeratoSyncPlan } from "./bindings/SeratoSyncPlan";
 import type { SeratoSyncReport } from "./bindings/SeratoSyncReport";
@@ -256,6 +257,12 @@ export const commands = {
       refresh,
       onProgress: channel(onProgress),
     }),
+
+  /**
+   * Reads key and BPM from Serato's, Traktor's, and Rekordbox's libraries.
+   * Their files are only read, so this is safe while they run.
+   */
+  importKeyBpm: () => invoke<KeyBpmImportReport>("import_key_bpm"),
 
   /**
    * Analyzes the given tracks, or every track still pending when `trackIds`

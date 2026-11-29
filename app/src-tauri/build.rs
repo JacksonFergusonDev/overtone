@@ -10,6 +10,7 @@ const COMMANDS: &[&str] = &[
     "add_root",
     "remove_root",
     "scan_library",
+    "import_key_bpm",
     "import_paths",
     "audit_tracks",
     "cancel_audit",

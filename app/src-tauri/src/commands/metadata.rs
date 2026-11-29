@@ -303,6 +303,7 @@ mod tests {
                     title: Some("T".into()),
                     ..TrackTags::default()
                 },
+                embedded: Default::default(),
             })
             .expect("insert");
         library

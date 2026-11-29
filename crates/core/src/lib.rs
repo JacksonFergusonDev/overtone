@@ -17,6 +17,7 @@ pub mod convert;
 pub mod export;
 pub mod import_check;
 pub mod integrity;
+pub mod key_bpm;
 pub mod lookup;
 pub mod players;
 pub mod rekordbox_db;

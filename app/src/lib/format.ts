@@ -1,5 +1,7 @@
 import type {
   AudioProperties,
+  KeyBpm,
+  KeyBpmSource,
   QualityVerdict,
   ReviewStatus,
   Track,
@@ -24,6 +26,50 @@ export function formatClock(seconds: number): string {
 export function formatBpm(bpm: number | null | undefined): string {
   if (bpm == null || !Number.isFinite(bpm) || bpm <= 0) return "";
   return Number.isInteger(bpm) ? String(bpm) : bpm.toFixed(1);
+}
+
+const SOURCE_NAMES: Record<KeyBpmSource, string> = {
+  file: "file tags",
+  mixed_in_key: "Mixed In Key",
+  serato: "Serato",
+  traktor: "Traktor",
+  rekordbox: "Rekordbox",
+};
+
+export function sourceName(source: KeyBpmSource): string {
+  return SOURCE_NAMES[source];
+}
+
+/** The key in Camelot notation, or as written when it isn't one Overtone reads. */
+export function formatKey(keyBpm: KeyBpm): string {
+  const key = keyBpm.key;
+  if (!key) return "";
+  return key.camelot ?? key.raw;
+}
+
+/**
+ * Hover text for the key or BPM cell: the value's other spellings, where
+ * it came from, and what the other sources say when they differ.
+ */
+export function keyBpmTitle(keyBpm: KeyBpm, field: "key" | "bpm"): string {
+  const lines: string[] = [];
+  const source = field === "key" ? keyBpm.key_source : keyBpm.bpm_source;
+  if (field === "key" && keyBpm.key) {
+    const { name, open_key: openKey, raw } = keyBpm.key;
+    const spellings = [name, openKey].filter((s): s is string => !!s);
+    lines.push(spellings.length > 0 ? spellings.join(" · ") : raw);
+  }
+  if (source) lines.push(`From ${sourceName(source)}`);
+  const disagrees =
+    field === "key" ? keyBpm.key_disagrees : keyBpm.bpm_disagrees;
+  if (disagrees) {
+    for (const reading of keyBpm.readings) {
+      if (reading.source === source) continue;
+      const value = field === "key" ? reading.key : formatBpm(reading.bpm);
+      if (value) lines.push(`${sourceName(reading.source)} says ${value}`);
+    }
+  }
+  return lines.join("\n");
 }
 
 const LOSSY = new Set(["mp3", "aac"]);

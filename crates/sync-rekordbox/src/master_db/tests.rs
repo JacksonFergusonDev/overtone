@@ -119,6 +119,17 @@ fn reads_contents_by_nfc_path() {
 }
 
 #[test]
+fn reads_key_and_bpm_by_nfc_path() {
+    let dir = TempDir::new().expect("tempdir");
+    let (path, tracks) = fixture_db(&dir);
+    let db = MasterDb::open(&path).expect("open");
+    let found = db.key_bpm_by_path().expect("key and bpm");
+    let path_of = |i: usize| tracks[i].to_str().expect("utf8").to_string();
+    assert_eq!(found[&path_of(0)], (Some(128.0), Some("8A".to_string())));
+    assert_eq!(found[&path_of(1)], (Some(128.0), None));
+}
+
+#[test]
 fn creates_assigns_and_is_idempotent() {
     let dir = TempDir::new().expect("tempdir");
     let (path, t) = fixture_db(&dir);

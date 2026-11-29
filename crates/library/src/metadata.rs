@@ -464,6 +464,7 @@ mod tests {
             audio_hash: None,
             properties: AudioProperties::default(),
             tags,
+            embedded: Default::default(),
         };
         lib.upsert_scanned(&scanned).expect("insert");
         let id = lib
@@ -678,6 +679,7 @@ mod tests {
                 title: Some("New in file".into()),
                 ..TrackTags::default()
             },
+            embedded: Default::default(),
         };
         lib.upsert_scanned(&rescanned).expect("rescan");
         let title = lib.field_value(id, MetadataField::Title).expect("value");

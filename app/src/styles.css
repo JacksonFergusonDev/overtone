@@ -657,6 +657,12 @@ kbd {
   text-align: right;
 }
 
+/* Another source has a different key or BPM; the hover text says which. */
+.cell.disagrees {
+  text-decoration: underline dotted var(--warn);
+  text-underline-offset: 3px;
+}
+
 .col-state {
   display: flex;
   align-items: center;

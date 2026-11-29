@@ -4,7 +4,8 @@ use clap::Args;
 use overtone_core::CoreError;
 use overtone_core::library::Library;
 use overtone_core::model::{
-    AudioFormat, ImportCheck, ImportIssue, QualityVerdict, ReviewStatus, Track, Vibe, VibeId,
+    AudioFormat, ImportCheck, ImportIssue, KeyBpmSource, QualityVerdict, ReviewStatus, Track, Vibe,
+    VibeId,
 };
 use serde::Serialize;
 
@@ -109,8 +110,8 @@ pub fn ls(library: &Library, args: &LsArgs, out: &Output) -> Result<(), CoreErro
                 track.id.0.to_string(),
                 or_blank(track.tags.artist.as_deref()),
                 or_blank(track.tags.title.as_deref()).or_file_name(&track.path),
-                or_blank(track.tags.bpm.map(|bpm| format!("{bpm:.0}"))),
-                or_blank(track.tags.key.as_deref()),
+                or_blank(track.key_bpm.bpm.map(|bpm| format!("{bpm:.0}"))),
+                or_blank(key_text(track)),
                 or_blank(track.properties.format.map(AudioFormat::as_str)),
                 quality_label(track),
                 vibe_list(&track.vibes, &names),
@@ -120,6 +121,41 @@ pub fn ls(library: &Library, args: &LsArgs, out: &Output) -> Result<(), CoreErro
         println!("{} tracks", tracks.len());
     });
     Ok(())
+}
+
+/// The key as Camelot, or as written when it isn't a key Overtone reads.
+fn key_text(track: &Track) -> Option<String> {
+    let key = track.key_bpm.key.as_ref()?;
+    Some(key.camelot.clone().unwrap_or_else(|| key.raw.clone()))
+}
+
+fn source_note(source: Option<KeyBpmSource>, disagrees: bool) -> String {
+    let mut note = source
+        .map(|s| format!(" (from {})", s.display_name()))
+        .unwrap_or_default();
+    if disagrees {
+        note.push_str(", other sources differ");
+    }
+    note
+}
+
+fn bpm_detail(track: &Track) -> String {
+    let k = &track.key_bpm;
+    k.bpm.map_or_else(String::new, |bpm| {
+        format!("{bpm}{}", source_note(k.bpm_source, k.bpm_disagrees))
+    })
+}
+
+fn key_detail(track: &Track) -> String {
+    let k = &track.key_bpm;
+    let Some(key) = &k.key else {
+        return String::new();
+    };
+    let text = match (&key.camelot, &key.name) {
+        (Some(camelot), Some(name)) => format!("{camelot} ({name})"),
+        _ => key.raw.clone(),
+    };
+    format!("{text}{}", source_note(k.key_source, k.key_disagrees))
 }
 
 #[derive(Serialize)]
@@ -169,8 +205,8 @@ pub fn show(library: &Library, args: &ShowArgs, out: &Output) -> Result<(), Core
             ("Artist", or_blank(t.artist.as_deref())),
             ("Album", or_blank(t.album.as_deref())),
             ("Genre", or_blank(t.genre.as_deref())),
-            ("BPM", or_blank(t.bpm)),
-            ("Key", or_blank(t.key.as_deref())),
+            ("BPM", bpm_detail(&track)),
+            ("Key", key_detail(&track)),
             ("Format", or_blank(p.format.map(AudioFormat::as_str))),
             (
                 "Sample rate",
