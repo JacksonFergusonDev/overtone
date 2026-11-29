@@ -7,6 +7,7 @@
 - [Architecture, data model, and UI stack](decisions/architecture-and-ui.md)
 - [Audio quality analysis and spectral forensics](decisions/audio-quality-analysis.md)
 - [Audio-only content hashing](decisions/content-hashing.md)
+- [Library duplicate detection](decisions/duplicate-detection.md)
 - [ffmpeg as a child process](decisions/ffmpeg.md)
 - [Metadata lookup](decisions/metadata-lookup.md)
 - [Import check: what DJ app importers refuse](decisions/import-check.md)

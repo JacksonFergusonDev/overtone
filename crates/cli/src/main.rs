@@ -13,7 +13,8 @@ use clap::{Parser, Subcommand};
 use overtone_core::CoreError;
 
 use crate::commands::{
-    audit, convert, export, key_bpm, meta, repair, roots, scan, sync, tag, tracks, vibes,
+    audit, convert, duplicates, export, key_bpm, meta, repair, roots, scan, sync, tag, tracks,
+    vibes,
 };
 use crate::output::Output;
 
@@ -52,6 +53,8 @@ enum Command {
     Review(audit::ReviewArgs),
     /// Render a track's spectrogram to a PNG for visual inspection.
     Spectrogram(audit::SpectrogramArgs),
+    /// Find copies and possible extended edits in the indexed library.
+    Duplicates(duplicates::DuplicatesArgs),
     /// List tracks.
     Ls(tracks::LsArgs),
     /// Show one track in detail.
@@ -123,6 +126,7 @@ fn run(cli: &Cli, out: &Output) -> Result<(), CoreError> {
         Command::Spectrogram(args) => audit::spectrogram(&library, args, out),
         Command::Meta(command) => meta::run(&mut library, command, out),
         Command::Tag(command) => tag::run(&mut library, command, out),
+        Command::Duplicates(args) => duplicates::run(&library, args, out),
         Command::Ls(args) => tracks::ls(&library, args, out),
         Command::Show(args) => tracks::show(&library, args, out),
         Command::Vibe(command) => vibes::run(&mut library, command, out),

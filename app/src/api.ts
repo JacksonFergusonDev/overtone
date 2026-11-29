@@ -1,3 +1,5 @@
+import type { DuplicateProgress } from "./bindings/DuplicateProgress";
+import type { DuplicateReport } from "./bindings/DuplicateReport";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { AppStatus } from "./bindings/AppStatus";
 import type { AuditProgress } from "./bindings/AuditProgress";
@@ -241,6 +243,14 @@ export const commands = {
 
   /** Every track in the library, including missing ones. */
   listTracks: () => invoke<Track[]>("list_tracks"),
+  findDuplicates: (
+    exactOnly: boolean,
+    onProgress: (progress: DuplicateProgress) => void,
+  ) =>
+    invoke<DuplicateReport>("find_duplicates", {
+      exactOnly,
+      onProgress: channel(onProgress),
+    }),
   listVibes: () => invoke<Vibe[]>("list_vibes"),
   listRoots: () => invoke<LibraryRoot[]>("list_roots"),
   /** Also lets the webview read audio inside the folder. */

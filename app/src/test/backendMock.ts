@@ -12,6 +12,12 @@ type Mocked<T> = { [K in keyof T]: T[K] & ReturnType<typeof vi.fn> };
 function createBackend(): Mocked<Backend> {
   return {
     appStatus: vi.fn(async () => STATUS),
+    findDuplicates: vi.fn(async () => ({
+      pairs: [],
+      failed: [],
+      compared: 0,
+      cancelled: false,
+    })),
     listTracks: vi.fn(async () => TRACKS),
     listVibes: vi.fn(async () => VIBES),
     damagedTracks: vi.fn(async () => []),

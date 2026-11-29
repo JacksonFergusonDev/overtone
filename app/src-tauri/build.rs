@@ -5,6 +5,7 @@
 const COMMANDS: &[&str] = &[
     "app_status",
     "list_tracks",
+    "find_duplicates",
     "list_vibes",
     "list_roots",
     "add_root",

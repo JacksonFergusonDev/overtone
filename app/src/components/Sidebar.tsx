@@ -1,5 +1,6 @@
 import {
   ArrowLeftRight,
+  Copy,
   Flag,
   Library,
   Pencil,
@@ -245,6 +246,11 @@ export function Sidebar() {
         label="Needs review"
         count={reviewCount}
         highlight
+      />
+      <NavItem
+        view="duplicates"
+        icon={<Copy size={16} aria-hidden="true" />}
+        label="Duplicates"
       />
       <NavItem
         view="visualizer"

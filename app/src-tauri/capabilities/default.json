@@ -12,6 +12,7 @@
     "dialog:allow-save",
     "allow-app-status",
     "allow-list-tracks",
+    "allow-find-duplicates",
     "allow-list-vibes",
     "allow-list-roots",
     "allow-add-root",

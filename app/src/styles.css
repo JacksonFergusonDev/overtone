@@ -2044,3 +2044,18 @@ details summary {
     flex-wrap: wrap;
   }
 }
+
+.duplicate-track {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.duplicate-track-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.duplicate-failures {
+  overflow-wrap: anywhere;
+}
