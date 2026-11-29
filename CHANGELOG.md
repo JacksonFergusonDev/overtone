@@ -62,3 +62,4 @@ What changed in each release of Overtone, for people using it. Add entries under
 - Every visualizer now cycles through three looks on the bar interval. Synthwave adds a moonlit night drive and a teal canyon, 8-Bit a desert at dusk and a moonlit sea, Ink black-and-white marbling and a mirrored kaleidoscope, Afterimage a ring scope and a three-armed star, Particles a torus and a spinning galaxy disk, Lattice a breathing hollow shell and a rippling wave, and Mosaic a honeycomb and a rose window.
 - Mosaic is calmer: panes glow gently with their bands and no longer flash or pump on kicks.
 - Visualizers switch faster the first time you open each one, and beat analysis runs for each new track once you've opened the Visualizer, so the beat grid is usually ready when you return to it.
+- Junk before the audio in a short MP3 is no longer mistaken for a raw AAC stream, so the file is read as MP3 and the junk can be repaired.
