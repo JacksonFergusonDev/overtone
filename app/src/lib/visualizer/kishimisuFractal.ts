@@ -1,8 +1,13 @@
 import * as THREE from "three";
+import type { SectionKind } from "../types";
 import type { LiveBeatState, ParsedVisualizerFrame } from "./frame";
 import type { SceneContext, VisualizerSceneModule } from "./scene";
 
 const TAU = Math.PI * 2;
+const SCENE_COUNT = 8;
+const TRANSITION_SEC = 2.2;
+const MIN_SCENE_DWELL_SEC = 7.0;
+const FALLBACK_SCENE_SEC = 13.5;
 
 const KISHIMISU_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -18,23 +23,23 @@ const KISHIMISU_FRAGMENT = /* glsl */ `
 
   uniform vec2 uResolution;
   uniform float uPhase;
-  uniform float uPalettePhase;
   uniform float uRotation;
   uniform float uBreath;
-  uniform float uIntensity;
+  uniform float uLoudness;
   uniform float uBass;
   uniform float uBeat;
   uniform float uDownbeat;
+  uniform float uSceneA;
+  uniform float uSceneB;
+  uniform float uBlend;
   uniform sampler2D uSpectrum;
-  uniform vec3 uPrimary;
-  uniform vec3 uSecondary;
-  uniform vec3 uAccent;
 
   varying vec2 vUv;
 
+  const float PI = 3.14159265359;
   const float TAU = 6.28318530718;
-  // Deep velvet dark background (#04060c)
-  const vec3 VELVET_BG = vec3(0.0157, 0.0235, 0.0471);
+  // Deep velvet dark background (#05070e) so pastel filaments pop softly
+  const vec3 VELVET_BG = vec3(0.0196, 0.0275, 0.0549);
 
   mat2 rot2(float a) {
     float c = cos(a);
@@ -42,120 +47,214 @@ const KISHIMISU_FRAGMENT = /* glsl */ `
     return mat2(c, -s, s, c);
   }
 
-  // Inigo Quilez cosine palette
-  vec3 cosPalette(float t, vec3 a, vec3 b, vec3 c, vec3 d) {
-    return a + b * cos(TAU * (c * t + d));
+  // Smooth, bounded shoulder compression so overlapping pastel rings glow
+  // cleanly without clipping to harsh white
+  vec3 softToneMap(vec3 x) {
+    return x / (1.0 + x * 1.12);
   }
 
-  // Smooth, bounded shoulder compression so overlapping rings stay luminous
-  // without ever blowing out to harsh white
-  vec3 softToneMap(vec3 x) {
-    return x / (1.0 + x * 1.08);
+  // Curated 6-stop luminous pastel gradient driven by normalized loudness [0..1]:
+  // periwinkle -> powder sky -> soft mint -> buttercream -> peach -> sakura rose
+  vec3 pastelGradient(float t) {
+    float x = clamp(t, 0.0, 1.0) * 5.0;
+    vec3 c0 = vec3(0.62, 0.71, 1.00); // misty periwinkle
+    vec3 c1 = vec3(0.58, 0.84, 1.00); // powder sky
+    vec3 c2 = vec3(0.62, 0.94, 0.85); // soft mint
+    vec3 c3 = vec3(0.99, 0.91, 0.62); // warm buttercream
+    vec3 c4 = vec3(1.00, 0.75, 0.65); // pastel peach
+    vec3 c5 = vec3(0.97, 0.66, 0.88); // sakura lilac-rose
+
+    if (x < 1.0) return mix(c0, c1, smoothstep(0.0, 1.0, x));
+    if (x < 2.0) return mix(c1, c2, smoothstep(0.0, 1.0, x - 1.0));
+    if (x < 3.0) return mix(c2, c3, smoothstep(0.0, 1.0, x - 2.0));
+    if (x < 4.0) return mix(c3, c4, smoothstep(0.0, 1.0, x - 3.0));
+    return mix(c4, c5, smoothstep(0.0, 1.0, x - 4.0));
+  }
+
+  // Distance primitives for the 8 Kishimisu fractal variations
+  float sdHex(vec2 p) {
+    p = abs(p);
+    return max(p.x * 0.8660254 + p.y * 0.5, p.y);
+  }
+
+  float sdDiamond(vec2 p) {
+    p = abs(p);
+    return (p.x + p.y) * 0.70710678;
+  }
+
+  float sdRoundBox(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+  }
+
+  float sdTriangle(vec2 p) {
+    const float k = 1.7320508; // sqrt(3)
+    p.x = abs(p.x) - 0.35;
+    p.y = p.y + 0.35 / k;
+    if (p.x + k * p.y > 0.0) {
+      p = vec2(p.x - k * p.y, -k * p.x - p.y) * 0.5;
+    }
+    p.x -= clamp(p.x, -0.7, 0.0);
+    return -length(p) * sign(p.y);
+  }
+
+  vec2 polarFold(vec2 p, float sectors) {
+    float a = atan(p.y, p.x);
+    float r = length(p);
+    float sector = TAU / sectors;
+    a = mod(a + sector * 0.5, sector) - sector * 0.5;
+    a = abs(a);
+    return vec2(cos(a), sin(a)) * r;
+  }
+
+  vec3 renderKishimisuScene(
+    int sceneId,
+    vec2 baseUv,
+    float r0,
+    float radialAtten,
+    float specRadial
+  ) {
+    vec2 uv = baseUv;
+    if (sceneId == 3) {
+      // 6-petal rose mandala symmetry before folding
+      uv = polarFold(uv, 6.0);
+    } else if (sceneId == 4) {
+      // Log-polar spiral vortex domain
+      float a = atan(uv.y, uv.x);
+      float lr = log(max(r0, 0.035));
+      uv = vec2(lr * 0.58 - uPhase * 0.06, a / PI * 1.5);
+    }
+
+    vec3 acc = vec3(0.0);
+
+    for (int i = 0; i < 4; i++) {
+      float fi = float(i);
+      float d = 0.0;
+
+      if (sceneId == 0) {
+        // 0: Classic Kishimisu circular interference rings
+        uv = fract(uv * 1.5) - 0.5;
+        d = length(uv) * radialAtten;
+      } else if (sceneId == 1) {
+        // 1: Hexagonal honeycomb lattice
+        uv = rot2(0.2618 * (fi + 1.0)) * uv;
+        uv = fract(uv * 1.48) - 0.5;
+        d = sdHex(uv) * exp(-r0 * 0.85);
+      } else if (sceneId == 2) {
+        // 2: Crystalline diamond starburst
+        uv = rot2(0.7854) * uv;
+        uv = fract(uv * 1.52) - 0.5;
+        d = sdDiamond(uv) * exp(-r0 * 0.9);
+      } else if (sceneId == 3) {
+        // 3: Kaleidoscopic rose mandala
+        uv = fract(uv * 1.45) - 0.5;
+        d = (length(uv) * 0.72 + sdHex(uv) * 0.28) * exp(-r0 * 0.78);
+      } else if (sceneId == 4) {
+        // 4: Hyperbolic spiral ribbons
+        uv = fract(uv * 1.42) - 0.5;
+        d = length(uv) * exp(-r0 * 0.55);
+      } else if (sceneId == 5) {
+        // 5: Nested rounded-square architectural portal
+        uv = rot2(0.35 * fi * (mod(fi, 2.0) < 0.5 ? 1.0 : -1.0)) * uv;
+        uv = fract(uv * 1.5) - 0.5;
+        d = abs(sdRoundBox(uv, vec2(0.24), 0.06)) * exp(-r0 * 0.85);
+      } else if (sceneId == 6) {
+        // 6: Equilateral triangle prism tessellation
+        uv = rot2(1.0472 * fi) * uv;
+        uv = fract(uv * 1.46) - 0.5;
+        d = abs(sdTriangle(uv)) * exp(-r0 * 0.82);
+      } else {
+        // 7: Astral star-cross bloom
+        uv = rot2(0.3927 * fi) * uv;
+        uv = fract(uv * 1.54) - 0.5;
+        float crossD = min(abs(uv.x), abs(uv.y));
+        d = mix(length(uv), crossD, 0.42) * exp(-r0 * 0.88);
+      }
+
+      float layerSpecU = clamp(r0 * 0.34 + fi * 0.17, 0.02, 0.96);
+      float layerSpec = texture2D(uSpectrum, vec2(layerSpecU, 0.5)).r;
+      float specMod = mix(specRadial, layerSpec, 0.45);
+
+      // Pastel hue driven primarily by normalized loudness, with soft radial
+      // and per-layer harmonic spread so each frame has rich pastel depth
+      float pastelT = clamp(
+        uLoudness * 0.84 +
+          (r0 * 0.12 - 0.08) +
+          (fi - 1.5) * 0.045 +
+          specMod * 0.06,
+        0.0,
+        1.0
+      );
+      vec3 layerCol = pastelGradient(pastelT);
+
+      // Continuous forward-flowing sine-wave ripples
+      float freq = sceneId == 4 ? 7.0 : 8.0;
+      d = sin(d * freq - uPhase + fi * 0.34) / freq;
+      d = abs(d);
+
+      float glowWidth =
+        0.0076 +
+        uLoudness * 0.0038 +
+        specMod * 0.0028 +
+        uBeat * 0.0014 +
+        uDownbeat * 0.0020;
+
+      float ring = pow(glowWidth / max(d, 0.0022), 1.24);
+      ring = ring / (1.0 + ring * 0.58);
+
+      float layerWeight = mix(1.0, 0.72, fi / 3.0);
+      acc += layerCol * ring * layerWeight;
+    }
+
+    return acc;
   }
 
   void main() {
     float minDim = max(min(uResolution.x, uResolution.y), 1.0);
     vec2 uv = (vUv - 0.5) * 2.0 * (uResolution / minDim);
 
-    // Subtle slow rotation and gentle bass breathing scale
+    // Subtle slow rotation and gentle loudness/bass breathing scale
     uv = rot2(uRotation) * uv;
-    uv /= 1.0 + uBreath * 0.085;
+    uv /= 1.0 + uBreath * 0.08;
 
-    vec2 uv0 = uv;
-    float r0 = length(uv0);
+    float r0 = length(uv);
     float radialAtten = exp(-r0);
 
-    // Smooth 3-tap radial spectrum sampling across low -> mid -> high rings
     float baseSpecU = clamp(r0 * 0.42, 0.03, 0.95);
     float specRadial =
       texture2D(uSpectrum, vec2(baseSpecU - 0.02, 0.5)).r * 0.25 +
       texture2D(uSpectrum, vec2(baseSpecU, 0.5)).r * 0.50 +
       texture2D(uSpectrum, vec2(baseSpecU + 0.02, 0.5)).r * 0.25;
 
-    vec3 acc = vec3(0.0);
-
-    for (int i = 0; i < 4; i++) {
-      float fi = float(i);
-
-      // Iconic Kishimisu recursive spatial fold
-      uv = fract(uv * 1.5) - 0.5;
-
-      float d = length(uv) * radialAtten;
-
-      // Softly modulate each recursive layer with radial spectrum energy
-      float layerSpecU = clamp(r0 * 0.34 + fi * 0.17, 0.02, 0.96);
-      float layerSpec = texture2D(uSpectrum, vec2(layerSpecU, 0.5)).r;
-      float specMod = mix(specRadial, layerSpec, 0.45);
-
-      // Smooth cosine palette harmonized with structural section colors
-      vec3 iqCol = cosPalette(
-        r0 + fi * 0.4 + uPalettePhase,
-        vec3(0.50, 0.50, 0.50),
-        vec3(0.50, 0.50, 0.50),
-        vec3(1.00, 1.00, 1.00),
-        vec3(0.263, 0.416, 0.557)
-      );
-
-      vec3 sectionGrad = mix(
-        uSecondary,
-        uPrimary,
-        smoothstep(0.0, 1.3, r0 * 0.65 + fi * 0.22)
-      );
-      sectionGrad = mix(
-        sectionGrad,
-        uAccent,
-        clamp(0.16 + specMod * 0.22 + uDownbeat * 0.18, 0.0, 0.52)
-      );
-
-      vec3 layerCol = mix(
-        iqCol,
-        iqCol * (0.45 + 0.82 * sectionGrad) + sectionGrad * 0.26,
-        0.58
-      );
-
-      // Continuous forward-flowing sine-wave rings
-      d = sin(d * 8.0 - uPhase + fi * 0.32) / 8.0;
-      d = abs(d);
-
-      // Restrained glow width modulated by intensity, radial spectrum, and soft beat pulse
-      float glowWidth =
-        0.0082 +
-        uIntensity * 0.0036 +
-        specMod * 0.0032 +
-        uBeat * 0.0016 +
-        uDownbeat * 0.0022;
-
-      float ring = pow(glowWidth / max(d, 0.002), 1.25);
-
-      // Per-layer soft clamp prevents harsh clipping at multi-ring intersections
-      ring = ring / (1.0 + ring * 0.55);
-
-      // Gentle depth weighting keeps foreground symmetry crisp and hypnotic
-      float layerWeight = mix(1.0, 0.72, fi / 3.0);
-      acc += layerCol * ring * layerWeight;
+    int idA = int(uSceneA + 0.5);
+    int idB = int(uSceneB + 0.5);
+    vec3 acc = renderKishimisuScene(idA, uv, r0, radialAtten, specRadial);
+    if (uBlend > 0.001 && idB != idA) {
+      vec3 accB = renderKishimisuScene(idB, uv, r0, radialAtten, specRadial);
+      acc = mix(acc, accB, smoothstep(0.0, 1.0, uBlend));
     }
 
-    // Subtle radial vignette anchoring the deep velvet edges
+    // Subtle vignette anchoring the deep velvet edges
     float vignette = 1.0 - smoothstep(0.85, 2.35, r0);
     acc *= mix(0.68, 1.0, vignette);
 
-    // Soft exposure lift on structural intensity and beats
-    float exposure = 0.56 + uIntensity * 0.26 + uBeat * 0.06 + uDownbeat * 0.09;
-    vec3 neon = softToneMap(acc * exposure);
+    float exposure =
+      0.56 + uLoudness * 0.24 + uBeat * 0.05 + uDownbeat * 0.08;
+    vec3 pastelGlow = softToneMap(acc * exposure);
 
-    // Anchor on deep velvet dark background (#04060c) with subtle low-end warmth
-    vec3 bg = VELVET_BG + uSecondary * (0.012 * vignette * (0.55 + uBass * 0.45));
-    vec3 finalColor = clamp(bg + neon * (1.0 - bg * 0.45), 0.0, 0.96);
+    vec3 bgTint = pastelGradient(uLoudness) * (0.018 * vignette * (0.5 + uBass * 0.5));
+    vec3 finalColor = clamp(VELVET_BG + bgTint + pastelGlow * 0.96, 0.0, 0.96);
 
     gl_FragColor = vec4(finalColor, 1.0);
   }
 `;
 
 /**
- * Calm, hypnotic Kishimisu-style 2D Recursive Neon Folding Fractal scene.
- * Renders 4 recursive spatial folding iterations on a fullscreen clip-space quad
- * with heavily damped audio reactivity, continuous forward ring flow, and soft
- * tone mapping over a deep velvet dark background.
+ * Multi-scene Kishimisu 2D Recursive Fractal visualizer:
+ * - Automatically cycles and smoothly crossfades across 8 distinct geometric
+ *   Kishimisu scenes on structural changes, 8-bar downbeats, or a calm timer.
+ * - Normalizes track loudness adaptively (AGC envelope) and maps normalized
+ *   loudness directly across a curated pastel color gradient.
  */
 export function createKishimisuFractalScene(
   ctx: SceneContext,
@@ -168,17 +267,16 @@ export function createKishimisuFractalScene(
   const uniforms = {
     uResolution: { value: resolution },
     uPhase: { value: 0 },
-    uPalettePhase: { value: 0 },
     uRotation: { value: 0 },
     uBreath: { value: 0 },
-    uIntensity: { value: 0.35 },
+    uLoudness: { value: 0.25 },
     uBass: { value: 0 },
     uBeat: { value: 0 },
     uDownbeat: { value: 0 },
+    uSceneA: { value: 0 },
+    uSceneB: { value: 0 },
+    uBlend: { value: 0 },
     uSpectrum: { value: ctx.spectrumTexture },
-    uPrimary: { value: ctx.primaryColor },
-    uSecondary: { value: ctx.secondaryColor },
-    uAccent: { value: ctx.accentColor },
   };
 
   const geometry = new THREE.PlaneGeometry(2, 2);
@@ -194,19 +292,42 @@ export function createKishimisuFractalScene(
   quad.frustumCulled = false;
   group.add(quad);
 
-  // Heavily damped primitive state -> zero per-frame allocations
+  // Damped audio state (zero allocations per frame)
   let smoothSubBass = 0;
   let smoothBass = 0;
-  let smoothMids = 0;
   let smoothBeat = 0;
   let smoothDownbeat = 0;
-  let smoothIntensity = 0.9;
   let smoothBreath = 0;
 
-  // Strictly monotonic forward-flowing integrated phases
+  // Adaptive loudness normalizer (AGC): tracks rolling floor & peak so quiet
+  // and loud masters alike sweep smoothly across the full pastel spectrum.
+  let rawLoudSmooth = 0;
+  let loudFloor = 0.02;
+  let loudCeil = 0.28;
+  let normLoudness = 0.25;
+
+  // Forward-flowing integrated phases
   let phase = 0;
-  let palettePhase = 0;
   let rotation = 0;
+
+  // Auto-switching 8-scene crossfade state
+  let currentScene = 0;
+  let nextScene = 0;
+  let blend = 0;
+  let transitioning = false;
+  let sceneAge = 0;
+  let lastBar = -1;
+  let lastSectionKind: SectionKind | null = null;
+
+  function triggerNextScene(): void {
+    if (transitioning) {
+      currentScene = nextScene;
+    }
+    nextScene = (currentScene + 1) % SCENE_COUNT;
+    blend = 0;
+    transitioning = true;
+    sceneAge = 0;
+  }
 
   return {
     group,
@@ -214,78 +335,127 @@ export function createKishimisuFractalScene(
     update(
       dt: number,
       _elapsed: number,
-      intensity: number,
+      _intensity: number,
       frame: ParsedVisualizerFrame,
       beat: LiveBeatState,
-      sceneCtx: SceneContext,
     ): void {
       const safeDt = Math.min(Math.max(dt, 0), 0.1);
 
-      // Heavily damped exponential smoothing for silky, non-strobing motion
-      const ultraSlowAlpha = 1 - Math.exp(-1.4 * safeDt);
       const slowAlpha = 1 - Math.exp(-2.8 * safeDt);
       const pulseAlpha = 1 - Math.exp(-5.5 * safeDt);
 
       const subBass = Math.min(Math.max(frame.subBass, 0), 1.5);
       const bass = Math.min(Math.max(frame.bass, 0), 1.5);
-      const mids = Math.min(Math.max(frame.mids, 0), 1.5);
 
       smoothSubBass += (subBass - smoothSubBass) * slowAlpha;
       smoothBass += (bass - smoothBass) * slowAlpha;
-      smoothMids += (mids - smoothMids) * slowAlpha;
       smoothBeat += (beat.beatPulse - smoothBeat) * pulseAlpha;
       smoothDownbeat += (beat.downbeatPulse - smoothDownbeat) * pulseAlpha;
-      smoothIntensity += (intensity - smoothIntensity) * ultraSlowAlpha;
 
-      // Map structural intensity (~0.65 outro/intro -> ~1.35 drop) into [0, 1]
-      const intensityNorm = Math.min(
-        Math.max((smoothIntensity - 0.65) / 0.7, 0),
-        1,
-      );
+      // Adaptive loudness normalization
+      const rawRms = frame.playing
+        ? Math.max(0, 0.5 * (frame.rmsLeft + frame.rmsRight))
+        : 0;
+      const rmsAlpha = 1 - Math.exp(-4.5 * safeDt);
+      rawLoudSmooth += (rawRms - rawLoudSmooth) * rmsAlpha;
+
+      if (frame.playing && rawLoudSmooth > 0.004) {
+        // Fast attack on louder peaks, slow 16s release so dynamic range survives
+        if (rawLoudSmooth > loudCeil) {
+          loudCeil +=
+            (rawLoudSmooth - loudCeil) * (1 - Math.exp(-3.5 * safeDt));
+        } else {
+          loudCeil +=
+            (Math.max(rawLoudSmooth, 0.12) - loudCeil) *
+            (1 - Math.exp(-0.06 * safeDt));
+        }
+        // Track quiet floor gently
+        if (rawLoudSmooth < loudFloor) {
+          loudFloor +=
+            (rawLoudSmooth - loudFloor) * (1 - Math.exp(-1.2 * safeDt));
+        } else {
+          loudFloor +=
+            (Math.min(rawLoudSmooth * 0.5, 0.08) - loudFloor) *
+            (1 - Math.exp(-0.08 * safeDt));
+        }
+      }
+
+      const span = Math.max(loudCeil - loudFloor, 0.08);
+      const targetNorm = frame.playing
+        ? Math.min(Math.max((rawLoudSmooth - loudFloor) / span, 0), 1)
+        : 0.18;
+      // Smoothly ease normalized loudness so pastel colors glide like watercolor
+      const colorAlpha = 1 - Math.exp(-2.2 * safeDt);
+      normLoudness += (targetNorm - normLoudness) * colorAlpha;
 
       // Gentle bass breathing scale
       const targetBreath =
-        smoothBass * 0.55 + smoothSubBass * 0.45 + smoothDownbeat * 0.18;
+        smoothBass * 0.55 + smoothSubBass * 0.45 + smoothDownbeat * 0.16;
       smoothBreath += (targetBreath - smoothBreath) * slowAlpha;
 
-      // Continuous, forward-flowing ring phase (never reverses)
-      const phaseSpeed =
-        0.58 + intensityNorm * 0.48 + smoothBass * 0.32 + smoothSubBass * 0.16;
-      phase += safeDt * phaseSpeed;
-      if (phase > TAU * 64) {
-        phase -= TAU * 64;
+      // Monotonic forward wave & slow hypnotic rotation
+      const phaseRate =
+        0.92 +
+        normLoudness * 0.72 +
+        smoothSubBass * 0.45 +
+        smoothDownbeat * 0.25;
+      phase = (phase + safeDt * phaseRate) % (TAU * 64);
+
+      const rotRate = 0.055 + normLoudness * 0.035 + smoothBass * 0.025;
+      rotation = (rotation + safeDt * rotRate) % TAU;
+
+      // Automatic scene switching across the 8 Kishimisu variations
+      sceneAge += safeDt;
+      const sectionKind = beat.section?.kind ?? null;
+      const sectionChanged =
+        sectionKind !== null &&
+        lastSectionKind !== null &&
+        sectionKind !== lastSectionKind;
+      lastSectionKind = sectionKind;
+
+      const isEightBarDownbeat =
+        beat.barNumber > 1 &&
+        beat.barNumber !== lastBar &&
+        beat.barNumber % 8 === 0 &&
+        beat.downbeatPulse > 0.82;
+      if (beat.downbeatPulse > 0.82) {
+        lastBar = beat.barNumber;
       }
 
-      // Slow, meditative palette drift (wraps seamlessly at integer period)
-      const paletteSpeed = 0.075 + intensityNorm * 0.045 + smoothMids * 0.025;
-      palettePhase += safeDt * paletteSpeed;
-      if (palettePhase > 1000) {
-        palettePhase -= 1000;
+      if (
+        !transitioning &&
+        ((sectionChanged && sceneAge >= MIN_SCENE_DWELL_SEC) ||
+          (isEightBarDownbeat && sceneAge >= MIN_SCENE_DWELL_SEC) ||
+          sceneAge >= FALLBACK_SCENE_SEC)
+      ) {
+        triggerNextScene();
       }
 
-      // Subtle slow rotation (~0.06 rad/s)
-      const rotSpeed = 0.055 + intensityNorm * 0.02 + smoothMids * 0.012;
-      rotation += safeDt * rotSpeed;
-      if (rotation > TAU * 64) {
-        rotation -= TAU * 64;
+      if (transitioning) {
+        blend += safeDt / TRANSITION_SEC;
+        if (blend >= 1) {
+          currentScene = nextScene;
+          blend = 0;
+          transitioning = false;
+        }
       }
 
       uniforms.uPhase.value = phase;
-      uniforms.uPalettePhase.value = palettePhase;
       uniforms.uRotation.value = rotation;
       uniforms.uBreath.value = smoothBreath;
-      uniforms.uIntensity.value = intensityNorm;
+      uniforms.uLoudness.value = normLoudness;
       uniforms.uBass.value = smoothBass;
       uniforms.uBeat.value = smoothBeat;
       uniforms.uDownbeat.value = smoothDownbeat;
-      uniforms.uSpectrum.value = sceneCtx.spectrumTexture;
-      uniforms.uPrimary.value = sceneCtx.primaryColor;
-      uniforms.uSecondary.value = sceneCtx.secondaryColor;
-      uniforms.uAccent.value = sceneCtx.accentColor;
+      uniforms.uSceneA.value = currentScene;
+      uniforms.uSceneB.value = nextScene;
+      uniforms.uBlend.value = transitioning ? blend : 0;
     },
 
     resize(width: number, height: number): void {
-      resolution.set(Math.max(1, width), Math.max(1, height));
+      if (width > 0 && height > 0) {
+        resolution.set(width, height);
+      }
     },
 
     dispose(): void {
