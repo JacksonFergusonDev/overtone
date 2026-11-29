@@ -52,7 +52,7 @@ jobs:
     name: Check the tag and notes
     permissions:
       contents: read
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@9191e6cfc82f70ee77878546e7600bfb52978efc # main
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@9191e6cfc82f70ee77878546e7600bfb52978efc # v1.0.0
     with:
       dry_run: ${{ github.event_name != 'push' }}
 
@@ -301,7 +301,7 @@ jobs:
     if: needs.verify.outputs.prerelease == 'false'
     permissions:
       contents: read
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew-binary.yml@9191e6cfc82f70ee77878546e7600bfb52978efc # main
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew-binary.yml@9191e6cfc82f70ee77878546e7600bfb52978efc # v1.0.0
     with:
       tag: v${{ needs.verify.outputs.version }}
       formula_path: Formula/overtone-cli.rb
