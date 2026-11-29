@@ -47,28 +47,32 @@ const KISHIMISU_FRAGMENT = /* glsl */ `
     return mat2(c, -s, s, c);
   }
 
-  // Smooth, bounded shoulder compression so overlapping pastel rings glow
-  // cleanly without clipping to harsh white
+  // Chroma-preserving shoulder compression so overlapping pastel rings stay
+  // richly colorful instead of bleaching out toward flat white
   vec3 softToneMap(vec3 x) {
-    return x / (1.0 + x * 1.12);
+    float lum = dot(x, vec3(0.2126, 0.7152, 0.0722));
+    vec3 mapped = x / (1.0 + lum * 0.95);
+    float mLum = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
+    return mix(vec3(mLum), mapped, 1.18);
   }
 
-  // Curated 6-stop luminous pastel gradient driven by normalized loudness [0..1]:
-  // periwinkle -> powder sky -> soft mint -> buttercream -> peach -> sakura rose
+  // Vivid 6-stop pastel gradient driven by normalized loudness [0..1]:
+  // lavender-periwinkle -> bright sky -> aqua mint -> buttercup -> coral peach -> sakura rose
   vec3 pastelGradient(float t) {
-    float x = clamp(t, 0.0, 1.0) * 5.0;
-    vec3 c0 = vec3(0.62, 0.71, 1.00); // misty periwinkle
-    vec3 c1 = vec3(0.58, 0.84, 1.00); // powder sky
-    vec3 c2 = vec3(0.62, 0.94, 0.85); // soft mint
-    vec3 c3 = vec3(0.99, 0.91, 0.62); // warm buttercream
-    vec3 c4 = vec3(1.00, 0.75, 0.65); // pastel peach
-    vec3 c5 = vec3(0.97, 0.66, 0.88); // sakura lilac-rose
+    float x = fract(t) * 6.0;
+    vec3 c0 = vec3(0.62, 0.56, 1.00); // pastel lavender-periwinkle
+    vec3 c1 = vec3(0.42, 0.84, 1.00); // pastel sky cyan
+    vec3 c2 = vec3(0.44, 0.95, 0.80); // pastel aqua mint
+    vec3 c3 = vec3(1.00, 0.88, 0.48); // pastel buttercup gold
+    vec3 c4 = vec3(1.00, 0.62, 0.56); // pastel coral peach
+    vec3 c5 = vec3(0.98, 0.54, 0.88); // pastel sakura rose
 
     if (x < 1.0) return mix(c0, c1, smoothstep(0.0, 1.0, x));
     if (x < 2.0) return mix(c1, c2, smoothstep(0.0, 1.0, x - 1.0));
     if (x < 3.0) return mix(c2, c3, smoothstep(0.0, 1.0, x - 2.0));
     if (x < 4.0) return mix(c3, c4, smoothstep(0.0, 1.0, x - 3.0));
-    return mix(c4, c5, smoothstep(0.0, 1.0, x - 4.0));
+    if (x < 5.0) return mix(c4, c5, smoothstep(0.0, 1.0, x - 4.0));
+    return mix(c5, c0, smoothstep(0.0, 1.0, x - 5.0));
   }
 
   // Distance primitives for the 8 Kishimisu fractal variations
@@ -175,16 +179,14 @@ const KISHIMISU_FRAGMENT = /* glsl */ `
       float layerSpec = texture2D(uSpectrum, vec2(layerSpecU, 0.5)).r;
       float specMod = mix(specRadial, layerSpec, 0.45);
 
-      // Pastel hue driven primarily by normalized loudness, with soft radial
-      // and per-layer harmonic spread so each frame has rich pastel depth
-      float pastelT = clamp(
-        uLoudness * 0.84 +
-          (r0 * 0.12 - 0.08) +
-          (fi - 1.5) * 0.045 +
-          specMod * 0.06,
-        0.0,
-        1.0
-      );
+      // Pastel hue anchored by normalized loudness, fanned across radius,
+      // recursive layers, and spectrum so multiple pastel hues shimmer together
+      float pastelT =
+        uLoudness * 0.78 +
+        r0 * 0.26 +
+        fi * 0.145 +
+        specMod * 0.14 +
+        uPhase * 0.015;
       vec3 layerCol = pastelGradient(pastelT);
 
       // Continuous forward-flowing sine-wave ripples
