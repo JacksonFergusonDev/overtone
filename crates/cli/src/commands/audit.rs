@@ -173,6 +173,8 @@ pub fn spectrogram(
         &AnalysisOptions {
             spectrogram: Some(options),
             fallback: overtone_core::ffmpeg::Ffmpeg::locate().ok(),
+            // Only the image and verdict are shown.
+            skip_loudness: true,
         },
     )?;
     let payload = serde_json::json!({

@@ -238,18 +238,29 @@ pub fn analyze_one(
     spectrogram: Option<SpectrogramOptions>,
 ) -> Result<QualityReport, CoreError> {
     let track = library.track(id)?;
+    let path = Path::new(&track.path);
+    // Rendering a spectrogram doesn't need loudness again when the stored
+    // one came from this analyzer and the file hasn't changed since.
+    let skip_loudness = spectrogram.is_some()
+        && track.quality.as_ref().is_some_and(|report| {
+            report.analyzer_version == ANALYZER_VERSION
+                && std::fs::metadata(path)
+                    .is_ok_and(|m| crate::tags::modified_millis(&m) <= report.analyzed_at)
+        })
+        && library.loudness(id)?.is_some();
     let analysis = analyze(
-        Path::new(&track.path),
+        path,
         &AnalysisOptions {
             spectrogram,
             fallback: overtone_ffmpeg::Ffmpeg::locate().ok(),
+            skip_loudness,
         },
     )?;
     library.save_analysis_batch(&[AnalysisRecord {
         track: id,
         report: analysis.report.clone(),
         waveform: Some(analysis.waveform.encode()),
-        loudness: Some(analysis.loudness),
+        loudness: (!skip_loudness).then_some(analysis.loudness),
     }])?;
     Ok(library.track(id)?.quality.unwrap_or(analysis.report))
 }
@@ -372,5 +383,24 @@ mod tests {
         assert!(png.exists());
         assert!(temp.library.waveform(id).expect("query").is_some());
         assert_eq!(temp.library.track(id).expect("track").quality, Some(report));
+    }
+
+    #[test]
+    fn rendering_again_keeps_the_stored_loudness() {
+        let mut temp = TempLibrary::new();
+        let id = add(&mut temp, "loud", &Signal::noise(16_000.0));
+        analyze_one(&mut temp.library, id, None).expect("analyze");
+        let measured = temp.library.loudness(id).expect("query").expect("loudness");
+        assert!(measured.true_peak_dbtp.is_some());
+
+        let png = temp.dir.path().join("loud.png");
+        analyze_one(
+            &mut temp.library,
+            id,
+            Some(SpectrogramOptions::new(png.clone())),
+        )
+        .expect("render");
+        assert!(png.exists());
+        assert_eq!(temp.library.loudness(id).expect("query"), Some(measured));
     }
 }
