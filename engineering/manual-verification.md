@@ -189,6 +189,15 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] In Synthwave, 8-Bit, Ink, Afterimage, Particles, Lattice, and Mosaic, wait through three bar intervals on a track with an analyzed grid. Check that each moves through its three looks with a smooth crossfade and no flash or jump, and that Mosaic stays calm on a bass-heavy track.
 - [ ] Open the Visualizer once, then switch to each visualizer for the first time. Check that none stalls on its first frame. Go back to Library, play a new track for a few seconds, then return and check that BPM and the bar counter appear right away.
 
+## System media controls (Now Playing, media keys, AirPods)
+
+- [ ] Play a track with embedded artwork. Control Center's Now Playing and the menu bar show its title, artist, album, and cover, and the progress bar advances in real time. Pause: the bar stops at the right spot. Seek on the waveform: Now Playing jumps to the new position. Play a track without artwork: no stale cover from the previous track.
+- [ ] Press the keyboard's play/pause key with Overtone in the background, and again with another app focused: playback toggles and the player bar's button follows. Press next and previous: playback moves through the current table's order, skipping missing files, exactly as `J` and `K` do. Press play/pause before playing anything: the focused row starts.
+- [ ] Drag Control Center's scrubber to the middle of a track: playback jumps there, and the waveform playhead follows. Use Control Center's play/pause, next, and previous buttons.
+- [ ] With AirPods (or other Bluetooth headphones) connected, double-tap or squeeze to pause and resume, and use the next and previous gestures. Take one AirPod out: note whether playback pauses (macOS sends a pause command) and whether Now Playing stays correct.
+- [ ] Let a track play to its end: Now Playing shows it paused, not still counting. Start Apple Music, play something, then play in Overtone again: the media keys come back to Overtone.
+- [ ] Play in the **Visualizer** with the display set to sleep after 1 minute (System Settings > Lock Screen): the display stays on. `pmset -g assertions` lists Overtone's `PreventUserIdleDisplaySleep` "Playing the Visualizer". Pause, or switch to Library while playing: the assertion is gone and the display sleeps as usual.
+
 ## Traktor collection sync
 
 Use a throwaway Traktor setup: a spare macOS user account, or back up `~/Documents/Native Instruments/Traktor <version>/` first. Quit Traktor before each sync. Debug builds refuse to write under `~/Documents/Native Instruments`, so use a release build or a copy of the folder for this pass.

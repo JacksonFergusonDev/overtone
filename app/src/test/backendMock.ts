@@ -129,6 +129,8 @@ function createBackend(): Mocked<Backend> {
       error: null,
     })),
     visualizerFrame: vi.fn(async () => new ArrayBuffer(272 * 4)),
+    mediaSubscribe: vi.fn(async () => undefined),
+    setKeepDisplayAwake: vi.fn(async () => undefined),
     analyzeTrackBeats: vi.fn(async () => ({
       bpm: 128,
       beats: [0, 0.46875, 0.9375, 1.40625],

@@ -69,6 +69,8 @@
     "allow-player-set-volume",
     "allow-player-state",
     "allow-visualizer-frame",
-    "allow-analyze-track-beats"
+    "allow-analyze-track-beats",
+    "allow-media-subscribe",
+    "allow-set-keep-display-awake"
   ]
 }

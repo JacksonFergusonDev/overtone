@@ -1,0 +1,350 @@
+//! System media integration for native playback: the Now Playing info that
+//! Control Center and the menu bar show, remote commands from media keys,
+//! Control Center, and AirPods, and keeping the display awake while the
+//! Visualizer plays. Modeled on IINA's `NowPlayingInfoManager`,
+//! `MediaPlayerIntegration`, and `SleepPreventer`; see
+//! `engineering/decisions/system-media-integration.md`.
+//!
+//! Remote commands go to the webview over a [`Channel`], so the player store
+//! handles them exactly like its own buttons and next/previous follow the
+//! app's queue. Now Playing is published from the player commands on load,
+//! play, pause, seek, and when a track ends, never on a timer: macOS
+//! extrapolates the elapsed time from the playback rate.
+//!
+//! Now Playing calls run on the main thread through the dispatcher
+//! [`MediaSession::attach`] receives. Before that (in tests) the session
+//! publishes nothing.
+
+#[cfg(target_os = "macos")]
+mod macos;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use overtone_core::model::{PlaybackState, TrackId};
+use tauri::ipc::Channel;
+
+use crate::ipc::MediaCommand;
+
+/// Runs a closure on the app's main thread.
+pub type MainThread = Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
+
+/// Where remote commands go: the webview's subscription, if it has one.
+type Listener = Arc<Mutex<Option<Channel<MediaCommand>>>>;
+
+/// What Now Playing shows about the loaded track.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NowPlayingTrack {
+    pub id: TrackId,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    /// The embedded cover, written out by [`cache_artwork`].
+    pub artwork: Option<PathBuf>,
+}
+
+/// The transport part of Now Playing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NowPlayingTransport {
+    pub elapsed_sec: f64,
+    pub duration_sec: f64,
+    pub playing: bool,
+}
+
+impl NowPlayingTransport {
+    pub fn from_state(state: &PlaybackState) -> Self {
+        Self {
+            elapsed_sec: finite_seconds(state.position_sec),
+            duration_sec: finite_seconds(state.duration_sec),
+            playing: state.playing && !state.ended,
+        }
+    }
+}
+
+fn finite_seconds(value: f64) -> f64 {
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+/// What was last published, so play, pause, and seek republish the track
+/// with a new transport, and polling can tell when playback stopped on its
+/// own.
+#[derive(Debug, Clone, Default)]
+struct Published {
+    track: Option<NowPlayingTrack>,
+    playing: Option<bool>,
+}
+
+/// The app's connection to the system's media controls.
+#[derive(Default)]
+pub struct MediaSession {
+    main: OnceLock<MainThread>,
+    listener: Listener,
+    published: Mutex<Published>,
+    #[cfg(target_os = "macos")]
+    platform: Arc<Mutex<macos::Platform>>,
+}
+
+impl MediaSession {
+    /// Connects the session to the main thread and registers for remote
+    /// commands. Call once, from setup.
+    pub fn attach(&self, main: MainThread) {
+        if self.main.set(main).is_err() {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let listener = Arc::clone(&self.listener);
+            let platform = Arc::clone(&self.platform);
+            self.on_main(move || {
+                lock(&platform).start(move |command| dispatch(&listener, command));
+            });
+        }
+    }
+
+    /// Sends remote commands to `channel` from now on, replacing any earlier
+    /// subscriber (a webview reload subscribes again).
+    pub fn subscribe(&self, channel: Channel<MediaCommand>) {
+        *lock(&self.listener) = Some(channel);
+    }
+
+    /// Publishes a newly loaded track with its transport.
+    pub fn set_track(&self, track: NowPlayingTrack, state: &PlaybackState) {
+        lock(&self.published).track = Some(track);
+        self.set_transport(state);
+    }
+
+    /// Publishes the transport after play, pause, or seek.
+    pub fn set_transport(&self, state: &PlaybackState) {
+        let transport = NowPlayingTransport::from_state(state);
+        let track = {
+            let mut published = lock(&self.published);
+            published.playing = Some(transport.playing);
+            published.track.clone()
+        };
+        let Some(track) = track else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
+        {
+            let platform = Arc::clone(&self.platform);
+            self.on_main(move || lock(&platform).publish(&track, transport));
+        }
+        #[cfg(not(target_os = "macos"))]
+        self.on_main(move || drop((track, transport)));
+    }
+
+    /// Publishes polled state only if it stopped or started playing on its
+    /// own, such as at the end of a track.
+    pub fn sync_transport(&self, state: &PlaybackState) {
+        let playing = NowPlayingTransport::from_state(state).playing;
+        let published = lock(&self.published).playing;
+        if published.is_some_and(|was| was != playing) {
+            self.set_transport(state);
+        }
+    }
+
+    /// Keeps the display from sleeping while `awake`, as a video player does.
+    pub fn keep_display_awake(&self, awake: bool) {
+        #[cfg(target_os = "macos")]
+        lock(&self.platform).keep_display_awake(awake);
+        #[cfg(not(target_os = "macos"))]
+        let _ = awake;
+    }
+
+    fn on_main(&self, f: impl FnOnce() + Send + 'static) {
+        if let Some(main) = self.main.get() {
+            main(Box::new(f));
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Sends `command` to the webview. Returns whether anyone was listening.
+fn dispatch(listener: &Listener, command: MediaCommand) -> bool {
+    lock(listener)
+        .as_ref()
+        .is_some_and(|channel| channel.send(command).is_ok())
+}
+
+/// Writes `track`'s cover art into `dir` for Now Playing to load, removing
+/// the previous track's. Returns the file, or `None` if there is no cover or
+/// it can't be written.
+pub fn cache_artwork(dir: &Path, track: TrackId, bytes: &[u8]) -> Option<PathBuf> {
+    let extension = image_extension(bytes)?;
+    fs::create_dir_all(dir).ok()?;
+    let name = format!("{}.{extension}", track.0);
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if entry.file_name() != name.as_str() {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+    let path = dir.join(&name);
+    let tmp = dir.join(format!("{name}.part"));
+    fs::write(&tmp, bytes).ok()?;
+    fs::rename(&tmp, &path).ok()?;
+    Some(path)
+}
+
+/// The extension for an image format AppKit decodes, from its magic bytes.
+fn image_extension(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0xFF, 0xD8, 0xFF, ..] => Some("jpg"),
+        [0x89, b'P', b'N', b'G', ..] => Some("png"),
+        [b'G', b'I', b'F', b'8', ..] => Some("gif"),
+        [b'B', b'M', ..] => Some("bmp"),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some("webp"),
+        _ => None,
+    }
+}
+
+/// A `file://` URL for `path`, percent-encoding everything but unreserved
+/// characters and separators, so paths with spaces survive `NSURL`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn file_url(path: &Path) -> String {
+    let mut url = String::from("file://");
+    for &byte in path.as_os_str().as_encoded_bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            url.push(char::from(byte));
+        } else {
+            url.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    url
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    fn state(playing: bool, ended: bool, position_sec: f64) -> PlaybackState {
+        PlaybackState {
+            playing,
+            position_sec,
+            duration_sec: 300.0,
+            volume: 1.0,
+            ended,
+            error: None,
+        }
+    }
+
+    /// A session whose main-thread dispatcher counts calls instead of running
+    /// them, so nothing reaches the real Now Playing center.
+    fn counting_session() -> (MediaSession, Arc<AtomicUsize>) {
+        let session = MediaSession::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&calls);
+        session.attach(Box::new(move |f| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            drop(f);
+        }));
+        calls.store(0, Ordering::SeqCst);
+        (session, calls)
+    }
+
+    #[test]
+    fn transport_stops_when_paused_or_ended() {
+        assert!(NowPlayingTransport::from_state(&state(true, false, 1.0)).playing);
+        assert!(!NowPlayingTransport::from_state(&state(false, false, 1.0)).playing);
+        assert!(!NowPlayingTransport::from_state(&state(true, true, 300.0)).playing);
+        let clamped = NowPlayingTransport::from_state(&state(false, false, f64::NAN));
+        assert!(clamped.elapsed_sec.abs() < f64::EPSILON);
+        let clamped = NowPlayingTransport::from_state(&state(false, false, -2.0));
+        assert!(clamped.elapsed_sec.abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn polled_state_republishes_only_when_playback_changes_on_its_own() {
+        let (session, calls) = counting_session();
+        let published = || calls.load(Ordering::SeqCst);
+
+        // Nothing loaded: neither polling nor transport changes publish.
+        session.sync_transport(&state(true, false, 1.0));
+        session.set_transport(&state(true, false, 1.0));
+        assert_eq!(published(), 0);
+
+        let track = NowPlayingTrack {
+            id: TrackId(1),
+            title: "Track".into(),
+            artist: None,
+            album: None,
+            artwork: None,
+        };
+        session.set_track(track, &state(true, false, 0.0));
+        assert_eq!(published(), 1);
+
+        // Still playing: polls at 150 ms don't republish.
+        session.sync_transport(&state(true, false, 1.2));
+        session.sync_transport(&state(true, false, 1.4));
+        assert_eq!(published(), 1);
+
+        // The track ended: publish once with rate 0, then stay quiet.
+        session.sync_transport(&state(true, true, 300.0));
+        assert_eq!(published(), 2);
+        session.sync_transport(&state(false, true, 300.0));
+        assert_eq!(published(), 2);
+
+        // Pause, play, and seek always publish.
+        session.set_transport(&state(true, false, 10.0));
+        session.set_transport(&state(true, false, 20.0));
+        assert_eq!(published(), 4);
+    }
+
+    #[test]
+    fn commands_without_a_subscriber_are_not_handled() {
+        let session = MediaSession::default();
+        assert!(!dispatch(&session.listener, MediaCommand::Play));
+    }
+
+    #[test]
+    fn artwork_cache_keeps_only_the_current_cover() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let covers = dir.path().join("now-playing");
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A];
+
+        let first = cache_artwork(&covers, TrackId(1), &jpeg).expect("jpeg");
+        assert_eq!(first.file_name().unwrap(), "1.jpg");
+        assert_eq!(fs::read(&first).unwrap(), jpeg);
+
+        let second = cache_artwork(&covers, TrackId(2), &png).expect("png");
+        assert_eq!(second.file_name().unwrap(), "2.png");
+        assert!(!first.exists());
+        assert_eq!(fs::read_dir(&covers).unwrap().count(), 1);
+
+        assert_eq!(cache_artwork(&covers, TrackId(3), b"not an image"), None);
+    }
+
+    #[test]
+    fn file_urls_escape_spaces_and_unicode() {
+        assert_eq!(
+            file_url(Path::new("/Users/dj/Library/Caches/Over tone/1é.jpg")),
+            "file:///Users/dj/Library/Caches/Over%20tone/1%C3%A9.jpg"
+        );
+    }
+}

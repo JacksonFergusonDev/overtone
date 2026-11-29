@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
 import { trackTitle } from "../lib/format";
+import type { MediaCommand } from "../bindings/MediaCommand";
 import type { PlaybackState, TrackId } from "../lib/types";
 import { clampTime } from "../lib/waveform";
 import { useLibrary } from "./library";
@@ -280,5 +281,53 @@ export function setVolume(volume: number): void {
   usePlayer.setState({ volume: value });
   void backend.playerSetVolume(value).catch(() => {
     // Ignore errors in mock environments.
+  });
+}
+
+/**
+ * Carries out a command from media keys, Control Center, or AirPods the
+ * same way the player bar's buttons do, so next and previous follow the
+ * current table order.
+ */
+export function handleMediaCommand(command: MediaCommand): void {
+  const { currentId, playing } = usePlayer.getState();
+  switch (command.kind) {
+    case "play":
+      if (!playing) togglePlay();
+      break;
+    case "pause":
+      if (playing) togglePlay();
+      break;
+    case "toggle_play_pause":
+      togglePlay();
+      break;
+    case "next_track":
+      skip(1);
+      break;
+    case "previous_track":
+      skip(-1);
+      break;
+    case "seek":
+      if (currentId !== null) seek(command.position_sec);
+      break;
+  }
+}
+
+/** Starts receiving system media commands. Call once at startup. */
+export function subscribeMediaCommands(): void {
+  void backend.mediaSubscribe(handleMediaCommand).catch(() => {
+    // Media keys are a convenience; playback works without them.
+  });
+}
+
+/** Whether a call to keep the display awake is in effect. */
+let displayAwake = false;
+
+/** Keeps the display awake while `awake`; repeated calls are free. */
+export function keepDisplayAwake(awake: boolean): void {
+  if (awake === displayAwake) return;
+  displayAwake = awake;
+  void backend.setKeepDisplayAwake(awake).catch(() => {
+    displayAwake = false;
   });
 }

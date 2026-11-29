@@ -6,12 +6,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use overtone_audio::analysis::beats::{analyze_beat_structure, is_model_result};
+use overtone_audio::tags::read_cover_art;
 use overtone_core::model::{BeatStructure, PlaybackState, TrackId};
 use tauri::State;
-use tauri::ipc::Response;
+use tauri::ipc::{Channel, Response};
 
 use super::join_error;
 use crate::error::CommandError;
+use crate::ipc::MediaCommand;
+use crate::media::{NowPlayingTrack, cache_artwork};
 use crate::state::AppState;
 
 /// Loads a library track into the native Rust audio engine and optionally starts playback.
@@ -21,34 +24,60 @@ pub async fn player_load(
     track_id: TrackId,
     autoplay: bool,
 ) -> Result<PlaybackState, CommandError> {
-    let (path, duration_sec) = state.with_library(|library| {
+    let (path, duration_sec, mut now_playing) = state.with_library(|library| {
         let track = library.track(track_id)?;
         let duration = track
             .properties
             .duration_ms
             .map_or(0.0, |ms| (ms as f64) / 1000.0);
-        Ok((PathBuf::from(track.path), duration))
+        let path = PathBuf::from(&track.path);
+        let title = track.tags.title.clone().unwrap_or_else(|| {
+            path.file_stem()
+                .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned())
+        });
+        let now_playing = NowPlayingTrack {
+            id: track_id,
+            title,
+            artist: track.tags.artist.clone(),
+            album: track.tags.album.clone(),
+            artwork: None,
+        };
+        Ok((path, duration, now_playing))
     })?;
     let player = Arc::clone(state.player());
-    tauri::async_runtime::spawn_blocking(move || player.load(path, autoplay, duration_sec))
-        .await
-        .map_err(|err| join_error(&err))
+    let artwork_dir = state.now_playing_dir().to_path_buf();
+    let (playback, artwork) = tauri::async_runtime::spawn_blocking(move || {
+        let playback = player.load(path.clone(), autoplay, duration_sec);
+        // Only the tags are read, after playback has started.
+        let artwork =
+            read_cover_art(&path).and_then(|bytes| cache_artwork(&artwork_dir, track_id, &bytes));
+        (playback, artwork)
+    })
+    .await
+    .map_err(|err| join_error(&err))?;
+    now_playing.artwork = artwork;
+    state.media().set_track(now_playing, &playback);
+    Ok(playback)
 }
 
 #[tauri::command]
 pub async fn player_play(state: State<'_, AppState>) -> Result<PlaybackState, CommandError> {
     let player = Arc::clone(state.player());
-    tauri::async_runtime::spawn_blocking(move || player.play())
+    let playback = tauri::async_runtime::spawn_blocking(move || player.play())
         .await
-        .map_err(|err| join_error(&err))
+        .map_err(|err| join_error(&err))?;
+    state.media().set_transport(&playback);
+    Ok(playback)
 }
 
 #[tauri::command]
 pub async fn player_pause(state: State<'_, AppState>) -> Result<PlaybackState, CommandError> {
     let player = Arc::clone(state.player());
-    tauri::async_runtime::spawn_blocking(move || player.pause())
+    let playback = tauri::async_runtime::spawn_blocking(move || player.pause())
         .await
-        .map_err(|err| join_error(&err))
+        .map_err(|err| join_error(&err))?;
+    state.media().set_transport(&playback);
+    Ok(playback)
 }
 
 #[tauri::command]
@@ -57,9 +86,11 @@ pub async fn player_seek(
     seconds: f64,
 ) -> Result<PlaybackState, CommandError> {
     let player = Arc::clone(state.player());
-    tauri::async_runtime::spawn_blocking(move || player.seek(seconds))
+    let playback = tauri::async_runtime::spawn_blocking(move || player.seek(seconds))
         .await
-        .map_err(|err| join_error(&err))
+        .map_err(|err| join_error(&err))?;
+    state.media().set_transport(&playback);
+    Ok(playback)
 }
 
 #[tauri::command]
@@ -70,7 +101,24 @@ pub fn player_set_volume(state: State<'_, AppState>, volume: f32) -> PlaybackSta
 
 #[tauri::command]
 pub fn player_state(state: State<'_, AppState>) -> PlaybackState {
-    state.player().state()
+    let playback = state.player().state();
+    // The webview polls this while playing; it republishes only when the
+    // track ends or fails.
+    state.media().sync_transport(&playback);
+    playback
+}
+
+/// Sends commands from media keys, Control Center, and AirPods to
+/// `on_command` from now on.
+#[tauri::command]
+pub fn media_subscribe(state: State<'_, AppState>, on_command: Channel<MediaCommand>) {
+    state.media().subscribe(on_command);
+}
+
+/// Keeps the display awake while the Visualizer plays.
+#[tauri::command]
+pub fn set_keep_display_awake(state: State<'_, AppState>, awake: bool) {
+    state.media().keep_display_awake(awake);
 }
 
 /// Returns the latest binary NEON-FFT visualizer frame (`1096` bytes of little-endian `f32`s)
