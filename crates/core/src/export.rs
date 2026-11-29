@@ -289,7 +289,7 @@ fn ffmpeg_args(job: &Job, ffmpeg_caps: &Caps, temp: &Path) -> Vec<OsString> {
             match format {
                 AudioFormat::Mp3 => args.extend(["-id3v2_version", "3"].map(OsString::from)),
                 AudioFormat::Aiff => {
-                    args.extend(["-write_id3v2", "1", "-id3v2_version", "3"].map(OsString::from))
+                    args.extend(["-write_id3v2", "1", "-id3v2_version", "3"].map(OsString::from));
                 }
                 _ => {}
             }
