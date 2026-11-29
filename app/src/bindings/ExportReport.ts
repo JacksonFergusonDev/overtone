@@ -2,4 +2,8 @@
 import type { ExportFailure } from "./ExportFailure";
 import type { ExportedFile } from "./ExportedFile";
 
-export type ExportReport = { exported: Array<ExportedFile>, failures: Array<ExportFailure>, cancelled: boolean, };
+export type ExportReport = { exported: Array<ExportedFile>, failures: Array<ExportFailure>, 
+/**
+ * Tracks a player export left out, with the reason.
+ */
+skipped: Array<ExportFailure>, cancelled: boolean, };

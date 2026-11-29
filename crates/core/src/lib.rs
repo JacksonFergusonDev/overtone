@@ -17,6 +17,7 @@ pub mod convert;
 pub mod export;
 pub mod integrity;
 pub mod lookup;
+pub mod players;
 pub mod rekordbox_db;
 pub mod scan;
 pub mod sync;
@@ -52,6 +53,9 @@ pub enum CoreError {
     InvalidRoot { path: PathBuf, reason: String },
     #[error("couldn't start worker threads: {0}")]
     Worker(String),
+    /// A player export whose check found problems with the drive or folder.
+    #[error("{0}")]
+    ExportRefused(String),
 }
 
 impl CoreError {
@@ -96,6 +100,7 @@ impl CoreError {
             Self::NoDataDir => "no_data_dir",
             Self::InvalidRoot { .. } => "invalid_root",
             Self::Worker(_) => "worker",
+            Self::ExportRefused(_) => "export_refused",
         }
     }
 }

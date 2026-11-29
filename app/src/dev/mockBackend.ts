@@ -977,6 +977,9 @@ export function createMockBackend(): (
       case "cancel_audit":
         state.cancelAudit = true;
         return null;
+      case "plugin:dialog|open":
+        // A pretend USB stick, so folder pickers work in the browser.
+        return "/Volumes/USB/Set";
       default: {
         const handler = handlers[cmd] ?? metadata.sync[cmd];
         if (!handler) fail("internal", `mock backend has no command ${cmd}`);

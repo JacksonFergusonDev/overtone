@@ -51,6 +51,9 @@ const COMMANDS: &[&str] = &[
     "write_tags",
     "restore_original_tags",
     "damaged_tracks",
+    "player_profiles",
+    "plan_player_export",
+    "export_for_players",
 ];
 
 fn main() {

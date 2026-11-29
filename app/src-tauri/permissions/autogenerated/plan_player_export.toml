@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-plan-player-export"
+description = "Enables the plan_player_export command without any pre-configured scope."
+commands.allow = ["plan_player_export"]
+
+[[permission]]
+identifier = "deny-plan-player-export"
+description = "Denies the plan_player_export command without any pre-configured scope."
+commands.deny = ["plan_player_export"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-export-for-players"
+description = "Enables the export_for_players command without any pre-configured scope."
+commands.allow = ["export_for_players"]
+
+[[permission]]
+identifier = "deny-export-for-players"
+description = "Denies the export_for_players command without any pre-configured scope."
+commands.deny = ["export_for_players"]
