@@ -163,8 +163,10 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] **Check files** and batch **Convert to FLAC…** in Settings show progress, Cancel stops them, and an audit can't start while they run.
 - [ ] After **Check files** on `local/music`, the Library shows a **Damaged** chip with the count `ot ls --damaged` reports, and choosing it lists the same tracks.
 - [ ] Native Rust playback plays MP3, AAC/ALAC `.m4a`, WAV, AIFF, and FLAC cleanly at exact pitch across 44.1 kHz and 48 kHz tracks with no clicks or pops on play, pause, seek, or volume change.
-- [ ] Opening the **Visualizer** view (from the sidebar or the sparkle icon in the player bar) renders all three 3D scenes (**Core**, **Terrain**, **Tunnel**) smoothly at 60/120 fps on Apple Silicon, pauses GPU work when switching back to Library, and resizes cleanly at both 1280x860 and 840x560.
+- [ ] Opening the **Visualizer** view (from the sidebar or the sparkle icon in the player bar) renders all five scenes and three fractal styles smoothly at 60/120 fps on Apple Silicon, pauses GPU work when switching back to Library, and resizes cleanly at both 1280x860 and 840x560.
 - [ ] While playing a track in the **Visualizer** view, `Beat This!` downloads its ~10 MB small ONNX weights once into `~/Library/Caches/com.jacksonferguson.overtone/models/`, locks the `BAR · BEAT` counter and visual pulses to the actual kicks/downbeats by ear, and displays structural sections (intro, buildup, drop, breakdown, outro) along the clickable bottom timeline.
+- [ ] In Core, Terrain, and Tunnel, listen to a bass-heavy track and a quieter track. Check that kick drums move the core and drive forward motion in Tunnel, that Terrain records changes across the frequency range, and that playback pauses and seeks settle without stuck pulses or stale terrain.
+- [ ] At both window sizes, check Attractor through a camera transition and Julia and Kali through a full rotation. Check for washed-out crossings, excessive shimmer, and scene controls that overlap the track title.
 
 ## Traktor collection sync
 

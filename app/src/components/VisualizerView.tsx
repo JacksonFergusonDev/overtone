@@ -205,11 +205,15 @@ export function VisualizerView() {
       }
 
       const clock = playbackClock();
-      const id = usePlayer.getState().currentId;
+      const { currentId: id, playing } = usePlayer.getState();
       const struct =
         id === null ? undefined : useVisualizer.getState().structures.get(id);
       const beat = evaluateBeatState(struct, clock.position);
 
+      if (!playing) {
+        beat.beatPulse = 0;
+        beat.downbeatPulse = 0;
+      }
       engineRef.current?.renderFrame(dt, frame, beat);
 
       // Update live HUD refs directly (zero React re-renders per frame).
@@ -258,7 +262,7 @@ export function VisualizerView() {
       {webglError && (
         <div className="visualizer-fallback" role="status">
           <Activity size={24} aria-hidden="true" />
-          <p>3D Visualizer requires WebGL2 ({webglError}).</p>
+          <p>Visualizer requires WebGL2 ({webglError}).</p>
         </div>
       )}
 
@@ -275,24 +279,23 @@ export function VisualizerView() {
             />
           </div>
           <div className="visualizer-sub-row">
-            <span className="visualizer-artist">
-              {track?.tags.artist ??
-                "Native Rust Audio + Apple Silicon NEON DSP"}
-            </span>
+            {track?.tags.artist && <span>{track.tags.artist}</span>}
             {structure && (
               <>
-                <span className="visualizer-chip num">
+                <span
+                  className="visualizer-chip num"
+                  title={
+                    structure.model_used === "beat_this_small"
+                      ? "Beat This! analysis"
+                      : "DSP beat analysis"
+                  }
+                >
                   {structure.bpm > 0
                     ? `${structure.bpm.toFixed(1)} BPM`
                     : "BPM —"}
                 </span>
                 <span ref={barBeatRef} className="visualizer-chip num">
                   BAR 1 · 1/4
-                </span>
-                <span className="visualizer-chip dim">
-                  {structure.model_used === "beat_this_small"
-                    ? "Beat This! AI"
-                    : "DSP Beats"}
                 </span>
               </>
             )}

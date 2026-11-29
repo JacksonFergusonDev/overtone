@@ -83,13 +83,12 @@ const KALI_FRAGMENT = /* glsl */ `
 
     float prevLen = length(p);
     float avgChange = 0.0;
-    float weightSum = 0.0;
 
     float coreCloud = 0.0;
     float midRibbon = 0.0;
     float outerWisp = 0.0;
-    float minAxisTrap = 1e5;
-    float minRingTrap = 1e5;
+    float silkCrest = 0.0;
+    float footprint = 2.0 * uZoom / max(uResolution.y, 1.0);
 
     for (int i = 0; i < KALI_ITER; i++) {
       float fi = float(i);
@@ -98,6 +97,10 @@ const KALI_FRAGMENT = /* glsl */ `
       // Kali 2D circle-inversion folding step
       float d = max(dot(p, p), 0.001);
       p = abs(p) / d - c;
+      // Circle inversion scales small distances by 1/d. Fade traps once their
+      // detail falls below pixel size instead of accumulating sparkling noise.
+      footprint = min(footprint / d, 1e6);
+      float detail = 1.0 - smoothstep(0.022, 0.35, footprint);
 
       float len = length(p);
       float delta = min(abs(len - prevLen), 5.5);
@@ -105,38 +108,36 @@ const KALI_FRAGMENT = /* glsl */ `
 
       // Smooth average change (classic Kali volumetric field)
       float changeW = mix(1.0, 0.35, tIter);
-      avgChange += delta * changeW;
-      weightSum += changeW;
+      avgChange += delta * changeW * detail;
 
       // Multi-layer orbital traps for nebular depth and silky filaments
       float axisTrap = min(abs(p.x), abs(p.y));
       float diagTrap = min(abs(p.x - p.y), abs(p.x + p.y)) * 0.70710678;
       float ringTrap = abs(len - 0.58);
 
-      minAxisTrap = min(minAxisTrap, axisTrap);
-      minRingTrap = min(minRingTrap, ringTrap);
+      silkCrest = max(silkCrest, detail *
+        (exp(-12.0 * axisTrap) * 0.55 + exp(-9.0 * ringTrap) * 0.45));
 
       // Layer 1: Broad velvety core clouds (early-to-mid iterations)
       float coreWeight = (1.0 - smoothstep(0.15, 0.78, tIter));
-      coreCloud += exp(-2.2 * ringTrap) * exp(-0.42 * len) * coreWeight;
+      coreCloud += exp(-2.2 * ringTrap) * exp(-0.42 * len) * coreWeight * detail;
 
       // Layer 2: Flowing gossamer orbital ribbons (mid iterations)
       float midWeight = smoothstep(0.08, 0.35, tIter) * (1.0 - smoothstep(0.68, 1.0, tIter));
-      midRibbon += exp(-6.2 * axisTrap) * exp(-0.48 * len) * midWeight;
+      midRibbon += exp(-6.2 * axisTrap) * exp(-0.48 * len) * midWeight * detail;
 
       // Layer 3: Fine shimmering outer wisps (later iterations)
       float wispWeight = smoothstep(0.32, 0.85, tIter);
-      outerWisp += exp(-9.5 * diagTrap) * exp(-0.62 * len) * wispWeight;
+      outerWisp += exp(-9.5 * diagTrap) * exp(-0.62 * len) * wispWeight * detail;
     }
 
     // Normalize accumulated fields into smooth [0..1+] ranges
-    float meanDelta = avgChange / max(weightSum, 1e-4);
+    float meanDelta = avgChange / (float(KALI_ITER) * 0.675);
     float veilField = 1.0 - exp(-meanDelta * 0.52);
 
     float coreDensity = 1.0 - exp(-coreCloud * 0.36);
     float ribbonDensity = 1.0 - exp(-midRibbon * 0.58);
     float wispDensity = 1.0 - exp(-outerWisp * 0.72);
-    float silkCrest = exp(-12.0 * minAxisTrap) * 0.55 + exp(-9.0 * minRingTrap) * 0.45;
 
     // Sample 128-bin FFT spectrum softly across low/mid/high filament bands
     float specLowU = clamp(0.06 + coreDensity * 0.14, 0.02, 0.24);
@@ -153,7 +154,7 @@ const KALI_FRAGMENT = /* glsl */ `
     float highEnergy = clamp(uHighs * 0.70 + specHigh * 0.36, 0.0, 1.4);
 
     // Blend emission-nebula palette with structural section colors
-    vec3 deepSpace = vec3(0.008, 0.007, 0.020);
+    vec3 deepSpace = vec3(0.009, 0.012, 0.024);
     vec3 coreTint = mix(
       nebulaGradient(0.18 + coreDensity * 0.48),
       mix(uSecondary, uPrimary, 0.45),
@@ -179,16 +180,16 @@ const KALI_FRAGMENT = /* glsl */ `
     vec3 col = deepSpace;
 
     // Deep violet/cyan volumetric core gently breathing with bass
-    col += coreTint * coreDensity * (0.42 + bassEnergy * 0.34);
+    col += coreTint * coreDensity * (0.30 + bassEnergy * 0.34);
 
     // Smooth Kali average-change gossamer veil
-    col += veilTint * smoothstep(0.12, 0.95, veilField) * (0.28 + uIntensity * 0.14);
+    col += veilTint * smoothstep(0.12, 0.95, veilField) * (0.15 + uIntensity * 0.10);
 
     // Flowing magenta/cyan orbital ribbons driven by mids
     col += ribbonTint * pow(ribbonDensity, 1.15) * (0.52 + midEnergy * 0.42);
 
     // Fine outer wisps and soft gold highlights illuminated by highs
-    col += wispTint * pow(wispDensity, 1.35) * (0.34 + highEnergy * 0.48);
+    col += wispTint * pow(wispDensity, 1.6) * (0.20 + highEnergy * 0.42);
 
     // Delicate silk crest highlights along tightest orbital filaments
     vec3 goldHighlight = mix(vec3(1.0, 0.86, 0.58), uAccent, 0.35);
@@ -200,7 +201,7 @@ const KALI_FRAGMENT = /* glsl */ `
 
     // Gentle radial vignette framing the dark space canvas
     float vignette = 1.0 - smoothstep(0.68, 2.15, screenRad);
-    col *= mix(0.36, 1.0, vignette);
+    col *= mix(0.16, 1.0, vignette);
 
     // Clean ACES filmic tone mapping
     col = acesFilm(col);

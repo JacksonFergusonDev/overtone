@@ -124,8 +124,8 @@ const JULIA_FRAGMENT = /* glsl */ `
       float dPx = d / max(px, 1e-7);
 
       // Multi-scale anti-aliased boundary filaments
-      float coreFilament = exp(-pow(dPx / 1.25, 1.15));
-      float innerCorona = exp(-dPx / 5.5);
+      float coreFilament = exp(-pow(dPx / 0.91, 1.25));
+      float innerCorona = exp(-dPx / 4.1);
       float outerHalo = exp(-sqrt(max(dPx, 0.0)) * 0.68);
 
       // Faint smooth-iteration depth aura fading into velvet black
@@ -133,18 +133,20 @@ const JULIA_FRAGMENT = /* glsl */ `
       float mist = pow(normIter, 1.35) * (0.18 + uBass * 0.08 + specSample * 0.12);
 
       vec3 haloColor = mix(uSecondary, uPrimary, clamp(0.35 + normIter * 0.55 + specSample * 0.25, 0.0, 1.0));
-      vec3 coreColor = mix(filamentTint, vec3(0.95, 0.98, 1.0), 0.28 + uDownbeat * 0.14);
+      vec3 coral = vec3(0.94, 0.48, 0.24);
+      vec3 coreColor = mix(filamentTint, coral, smoothstep(0.07, 0.72, normIter) * 0.60);
+      coreColor = mix(coreColor, vec3(0.95, 0.98, 1.0), 0.16 + uDownbeat * 0.12);
 
       col = mix(VELVET_BG, deepTint, outerHalo * 0.38);
       col += haloColor * mist * 0.45;
       col += trapTint * outerHalo * (0.24 + specSample * 0.22 + uMids * 0.08);
-      col += filamentTint * innerCorona * (0.58 + uIntensity * 0.16) * beatLift;
-      col += coreColor * coreFilament * (1.05 + uIntensity * 0.18) * beatLift;
+      col += filamentTint * innerCorona * (0.34 + uIntensity * 0.11) * beatLift;
+      col += coreColor * coreFilament * (0.64 + uIntensity * 0.14) * beatLift;
     }
 
     // Gentle radial vignette toward deep velvet black
     float rad2 = dot(centered, centered);
-    float vignette = smoothstep(1.65, 0.18, rad2);
+    float vignette = 1.0 - smoothstep(0.18, 1.65, rad2);
     col = mix(VELVET_BG, col, mix(0.62, 1.0, vignette));
 
     // Clean ACES filmic tone mapping preserving the deep #04060c velvet floor

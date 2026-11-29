@@ -77,7 +77,7 @@ const SHOTS: readonly CameraShot[] = [
     pitch: 0.14,
     pitchNutation: 0.09,
     pitchFreq: 0.28,
-    distance: 11.4,
+    distance: 14.0,
     bankAngle: 0.12,
     bankOscAmp: 0.03,
     bankOscFreq: 0.32,
@@ -111,7 +111,7 @@ const SHOTS: readonly CameraShot[] = [
     pitch: -0.44,
     pitchNutation: 0.08,
     pitchFreq: 0.3,
-    distance: 10.8,
+    distance: 12.3,
     bankAngle: -0.15,
     bankOscAmp: 0.03,
     bankOscFreq: 0.35,
@@ -193,6 +193,7 @@ uniform vec3 uPrimary;
 uniform vec3 uAccent;
 
 varying vec3 vColor;
+varying float vOpacity;
 
 // Wide iridescent bioluminescent sweep:
 // deep indigo -> cyan/teal -> electric violet -> magenta
@@ -205,7 +206,8 @@ vec3 iridescentPalette(float t) {
 }
 
 void main() {
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec4 view = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * view;
 
   float normIdx = aIndex / NUM_POINTS;
   float tailAttenuation = exp(-normIdx * 1.85);
@@ -278,14 +280,18 @@ void main() {
   vec3 headColor = mix(warmGold, uAccent, 0.45) * headGlow;
 
   vColor = baseBody + activeWave + headColor;
+  // Keep crossing strands translucent so nearby detail survives overlaps.
+  float depth = smoothstep(5.0, 27.0, -view.z);
+  vOpacity = mix(0.40, 0.13, depth) * (0.6 + tailAttenuation * 0.4);
 }
 `;
 
 const ATTRACTOR_FRAGMENT = /* glsl */ `
 varying vec3 vColor;
+varying float vOpacity;
 
 void main() {
-  gl_FragColor = vec4(vColor, 1.0);
+  gl_FragColor = vec4(vColor, vOpacity);
 }
 `;
 
@@ -491,6 +497,7 @@ export function createAttractorScene(ctx: SceneContext): VisualizerSceneModule {
   let smoothDownbeat = 0;
   let smoothGradeMix = 0.24;
   let smoothSubSteps = BASE_SUB_STEPS;
+  let stepBudget = 0;
 
   function glideToNextShot(): void {
     shotTime = 0;
@@ -592,11 +599,16 @@ export function createAttractorScene(ctx: SceneContext): VisualizerSceneModule {
       smoothSubSteps +=
         (targetSubSteps - smoothSubSteps) * (1 - Math.exp(-dt * 2.4));
 
-      const subSteps = Math.min(
-        MAX_SUB_STEPS,
-        Math.max(BASE_SUB_STEPS, Math.round(smoothSubSteps)),
-      );
-      stepAttractor(subSteps);
+      // Integrate at the same rate on 60 and 120 Hz displays.
+      stepBudget +=
+        dt *
+        60 *
+        THREE.MathUtils.clamp(smoothSubSteps, BASE_SUB_STEPS, MAX_SUB_STEPS);
+      const subSteps = Math.floor(stepBudget);
+      if (subSteps > 0) {
+        stepAttractor(subSteps);
+        stepBudget -= subSteps;
+      }
 
       // Smoothly integrate dual-harmonic soliton phase
       const waveSpeed =
