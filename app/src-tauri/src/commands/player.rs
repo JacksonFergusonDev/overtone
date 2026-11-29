@@ -121,7 +121,7 @@ pub fn set_keep_display_awake(state: State<'_, AppState>, awake: bool) {
     state.media().keep_display_awake(awake);
 }
 
-/// Returns the latest binary NEON-FFT visualizer frame (`1096` bytes of little-endian `f32`s)
+/// Returns the latest binary NEON-FFT visualizer frame (`1104` bytes of little-endian `f32`s)
 /// straight as an `ArrayBuffer` over `ipc://localhost` with zero JSON overhead.
 #[tauri::command]
 pub fn visualizer_frame(state: State<'_, AppState>) -> Response {

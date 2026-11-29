@@ -75,41 +75,29 @@ export class SceneShuffle<T> {
   }
 }
 
-/** A brief impact from low-frequency attacks, with no dependency on beat analysis. */
+/** Latch one impact per low-frequency attack for effects that travel over time. */
 export class BassImpact {
   age = 1;
   strength = 0;
-  private lastBass = 0;
-  private backgroundBass = 0;
-  private lastBeat = 0;
+  private previous = 0;
+  private position = 0;
 
-  update(dt: number, frame: ParsedVisualizerFrame, beatPulse: number): void {
-    this.age = Math.min(1, this.age + dt);
-    if (!frame.playing) {
-      this.lastBass = 0;
-      this.lastBeat = 0;
-      this.backgroundBass = 0;
-      return;
+  update(dt: number, frame: ParsedVisualizerFrame): void {
+    const jumped =
+      frame.position < this.position || frame.position - this.position > 0.35;
+    this.position = frame.position;
+    if (!frame.playing || jumped) {
+      this.age = 1;
+      this.strength = 0;
+      this.previous = 0;
+      if (!frame.playing) return;
     }
-
-    const bass = frame.subBass * 0.76 + frame.bass * 0.24;
-    const rise = bass - this.lastBass;
-    const contrast = bass - this.backgroundBass;
-    const lowAttack =
-      rise > 0.027 ||
-      (rise > 0.004 && contrast > 0.04 && frame.onsetFlux > 0.09);
-    const beatAttack =
-      beatPulse - this.lastBeat > 0.16 && bass >= this.backgroundBass * 0.86;
-    if (this.age >= 0.1 && bass > 0.09 && (lowAttack || beatAttack)) {
+    this.age += dt;
+    const kick = frame.kick;
+    if (this.age >= 0.08 && kick > 0.12 && kick - this.previous > 0.035) {
       this.age = 0;
-      this.strength = Math.min(
-        1,
-        0.22 + bass * 0.48 + Math.max(0, contrast) * 0.85,
-      );
+      this.strength = kick;
     }
-    this.lastBass = bass;
-    this.lastBeat = beatPulse;
-    this.backgroundBass +=
-      (bass - this.backgroundBass) * (1 - Math.exp(-dt * 4));
+    this.previous = kick;
   }
 }

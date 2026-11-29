@@ -13,13 +13,15 @@ describe("visualizer frame parsing & beat evaluation", () => {
   it("parses binary float32 frames with header, spectrum, and waveform", () => {
     const buf = new ArrayBuffer(FRAME_FLOATS * 4);
     const f32 = new Float32Array(buf);
-    f32[0] = 1.0;
+    f32[0] = 3;
     f32[1] = 1.0; // playing
     f32[2] = 42.5; // position
     f32[3] = 180.0; // duration
     f32[9] = 0.88; // subBass
     f32[16] = -9.5; // momentary LUFS
     f32[17] = -11.25; // short-term LUFS
+    f32[18] = 0.25;
+    f32[19] = 0.75;
     f32[HEADER_FLOATS + 3] = 0.75; // spectrum[3]
     f32[HEADER_FLOATS + SPECTRUM_BINS + 5] = -0.5; // waveform[5]
 
@@ -31,13 +33,15 @@ describe("visualizer frame parsing & beat evaluation", () => {
     expect(out.subBass).toBeCloseTo(0.88);
     expect(out.momentaryLufs).toBeCloseTo(-9.5);
     expect(out.shortTermLufs).toBeCloseTo(-11.25);
+    expect(out.kick).toBe(0.25);
+    expect(out.hiHat).toBe(0.75);
     expect(out.spectrum[3]).toBeCloseTo(0.75);
     expect(out.waveform[5]).toBeCloseTo(-0.5);
   });
 
   it("rejects frames in the older, shorter layout", () => {
     const out = createEmptyFrame();
-    expect(parseVisualizerFrame(new ArrayBuffer(1088), out)).toBe(false);
+    expect(parseVisualizerFrame(new ArrayBuffer(1096), out)).toBe(false);
   });
 
   it("evaluates beat pulse, downbeat shockwave, and active section", () => {

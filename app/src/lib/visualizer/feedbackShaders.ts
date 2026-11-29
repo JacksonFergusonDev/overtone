@@ -7,7 +7,6 @@ const feedbackInputs = /* glsl */ `
   uniform float uDelta;
   uniform float uReset;
   uniform float uRunning;
-  uniform float uFlux;
   uniform float uQuantize;
 
   vec2 screenScale() {
@@ -99,7 +98,7 @@ export const inkFragment = /* glsl */ `
     vec2 p = (vUv - 0.5) * extent;
     float t = uTime;
     float drive = 0.7 + uLoudness * 1.1;
-    float kick = pow(smoothstep(0.3, 1.0, uBassLevel), 1.6);
+    float kick = uKick;
     // Kaleidoscope: everything is mirrored into four quadrants.
     vec2 mirrored = abs(p);
     vec2 flip = sign(p + 0.00001);
@@ -117,7 +116,7 @@ export const inkFragment = /* glsl */ `
     vec2 origin = p - flow * uDelta;
     vec3 ink = previousLight(origin) * exp(-uDelta * mix(1.2, 0.34, uRunning));
 
-    float punch = 1.0 + uFlux * 1.2 + uBeat * 0.5;
+    float punch = 1.0 + uOnset * 1.2 + uBeat * 0.5;
     float shift = uLoudness * 0.35 + t * 0.015;
     vec4 pigment = pigmentAt(p, extent, t, punch, shift) * (1.0 - uVariants.z);
     if (uVariants.z > 0.0) {
@@ -126,7 +125,7 @@ export const inkFragment = /* glsl */ `
     vec3 paint = pigment.rgb;
     float amount = pigment.a;
     // A ring of fresh pigment rides out from each kick.
-    float ring = exp(-abs(burstDistance - 0.03 - (1.0 - kick) * 0.12) * 70.0) * kick * 7.0;
+    float ring = exp(-abs(burstDistance - 0.03 - uKickAge * 0.60) * 70.0) * uKickStrength * exp(-uKickAge * 10.0) * 7.0;
     paint += mix(pigmentHue(shift + 0.5), vec3(0.9), uVariants.y) * ring;
     amount += ring;
 
@@ -177,7 +176,7 @@ export const afterimageFragment = /* glsl */ `
     past = mix(past, past.zxy, uDelta * 0.46);
 
     vec2 scope = rotate(p, sin(t * 0.71) * 0.32);
-    float separation = 0.034 + uBeat * 0.022;
+    float separation = 0.034 + uKick * 0.032;
     vec3 mint = vec3(0.075, 0.95, 0.68);
     vec3 amber = vec3(1.0, 0.28, 0.13);
     vec3 emit = vec3(0.0);
@@ -186,7 +185,7 @@ export const afterimageFragment = /* glsl */ `
         + amber * trace(scope, -separation, -1.0) * 0.88);
     }
     if (uVariants.y > 0.0) {
-      emit += uVariants.y * (vec3(0.35, 0.55, 1.0) * ringTrace(p, 0.16 + uBeat * 0.02)
+      emit += uVariants.y * (vec3(0.35, 0.55, 1.0) * ringTrace(p, 0.16 + uKick * 0.028)
         + vec3(1.0, 0.35, 0.65) * ringTrace(rotate(p, 1.57), 0.26) * 0.7);
     }
     if (uVariants.z > 0.0) {
@@ -198,9 +197,9 @@ export const afterimageFragment = /* glsl */ `
       }
       emit += uVariants.z * star * 0.8;
     }
-    float power = min(1.0, uRunning * (0.23 + uFlux * 0.38 + uBass * 0.48));
+    float power = min(1.0, uRunning * (0.23 + uOnset * 0.38 + uBass * 0.48));
     // Composite by maximum to keep a centered waveform sharp at any refresh rate.
-    gl_FragColor = storeLight(max(past, emit * power));
+    gl_FragColor = storeLight(max(past, emit * power + emit * emit * uHiHat * 0.22 * uRunning));
   }
 `;
 

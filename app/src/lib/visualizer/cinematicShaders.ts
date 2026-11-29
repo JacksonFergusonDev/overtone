@@ -15,6 +15,13 @@ export const sceneLighting = /* glsl */ `
   uniform float uBass;
   uniform float uMids;
   uniform float uHighs;
+  uniform float uKick;
+  uniform float uHiHat;
+  uniform float uSubBass;
+  uniform float uBrightness;
+  uniform float uOnset;
+  uniform float uKickAge;
+  uniform float uKickStrength;
   uniform float uBeat;
   uniform float uDownbeat;
   uniform float uLoudness;
@@ -98,10 +105,10 @@ export const coreFragment = /* glsl */ `
 
   vec3 disk(vec2 p, float front) {
     vec2 orbit = rotate(p, orbitTilt());
-    orbit.y /= 0.37 + sin(uTime * 0.35) * 0.094 + 0.055 * uBeat;
+    orbit.y /= 0.37 + sin(uTime * 0.35) * 0.094 + 0.055 * uKick;
     float r = length(orbit);
     float angle = atan(orbit.y, orbit.x);
-    float radius = 0.325 + 0.064 * uBass + 0.034 * uBeat;
+    float radius = 0.325 + 0.064 * uBass + 0.034 * uKick;
     // Fold at the ends so the spectrum remains continuous around the disk.
     float band = 0.5 + 0.5 * cos(angle - uTime * 0.08);
     float signal = spectrum(band);
@@ -116,13 +123,13 @@ export const coreFragment = /* glsl */ `
     vec3 tint = mix(mix(uSecondary, uPrimary, 0.36), copper, 0.22 + arcs * 0.50);
     vec3 light = tint * gas * (0.035 + arcs * 0.13)
       + mix(tint, uAccent, 0.24) * curve * (0.13 + arcs * 0.24 + signal * 0.40)
-      + uAccent * (pulse * 0.15 + flecks * (0.27 + uHighs * 0.4));
+      + uAccent * (pulse * 0.15 + flecks * (0.21 + uHiHat * 0.62));
     return light * mix(0.72, 1.0, front);
   }
 
   vec3 orb(vec2 p, float magnetic) {
     float r = length(p);
-    float radius = 0.219 + uBass * 0.053 + uBeat * 0.031;
+    float radius = 0.219 + uBass * 0.053 + uKick * 0.031;
     float surface = r / radius;
     float limb = exp(-abs(surface - 1.0) * 13.0);
     float visible = 1.0 - smoothstep(radius - fwidth(r), radius + fwidth(r), r);
@@ -167,8 +174,6 @@ export const coreFragment = /* glsl */ `
 
 export const tunnelFragment = /* glsl */ `
   ${sceneLighting}
-  uniform float uKickAge;
-  uniform float uKickStrength;
   varying vec2 vUv;
 
   float fold(float angle, float sides) {
@@ -185,9 +190,8 @@ export const tunnelFragment = /* glsl */ `
   void main() {
     vec2 p = (vUv - 0.5) * uResolution / min(uResolution.x, uResolution.y);
     float hit = uKickStrength * exp(-uKickAge * 19.0);
-    // Shake follows normalized bass loudness alone, so it tracks the low end
-    // of each track whatever its mastering and needs no beat analysis.
-    float shake = pow(smoothstep(0.3, 1.0, uBassLevel), 1.6);
+    // The kick sets the timing. Sustained bass adds weight beneath it.
+    float shake = uKick * (0.55 + 0.45 * uBassLevel);
     float vibration = (sin(uTime * 61.0) + 0.6 * sin(uTime * 43.0 + 1.7)) * 0.625 * shake;
     p *= 1.0 - 0.024 * vibration;
     p += vec2(sin(uTime * 58.0), cos(uTime * 67.0 + 0.9)) * shake * 0.009;
@@ -228,7 +232,7 @@ export const tunnelFragment = /* glsl */ `
     light += tint * visibility * (0.008 + 0.014 * panel + exp(-rib * 19.0) * (0.08 + shock * 0.29));
     light += mix(tint, uAccent, 0.24) * visibility * ribs * (0.19 + signal * 0.53 + shock * 0.92);
     light += cold * visibility * rails * (0.10 + signal * 0.18 + hit * 0.42);
-    light += hot * visibility * led * (0.11 + chase * 0.34 + uHighs * 0.50 + hit * 0.34);
+    light += hot * visibility * led * (0.11 + chase * 0.34 + uHiHat * 0.50 + uHighs * 0.12);
     light += vec3(0.32, 0.40, 0.66) * exp(-radius * 39.0) * (0.10 + shock);
     gl_FragColor = vec4(film(light), 1.0);
     #include <colorspace_fragment>
@@ -402,6 +406,8 @@ export const terrainFragment = /* glsl */ `
     light += tint * falloff * gridDetail * meridians * 0.044;
     light += mix(tint, uAccent, vEnergy * 0.65) * falloff * gridDetail * contours
       * (0.11 + vEnergy * 0.8);
+    // Catch the light on exposed ridge crests while the recorded terrain scrolls.
+    light += uAccent * falloff * gridDetail * contours * elevation * slopeLight * uHiHat * 0.38;
     float haze = smoothstep(15.0, 37.0, depth);
     float border = smoothstep(0.0, 2.6, min(vGrid.x, 24.0 - vGrid.x));
     vec3 sky = terrainSky(gl_FragCoord.xy / uResolution);

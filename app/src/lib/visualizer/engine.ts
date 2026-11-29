@@ -124,8 +124,11 @@ export class VisualizerEngine {
     uKickAge: { value: 1 },
     uKickStrength: { value: 0 },
     uDiskSpin: { value: 0 },
-    uDiskKick: { value: 0 },
-    uDiskKickAge: { value: 1 },
+    uKick: { value: 0 },
+    uHiHat: { value: 0 },
+    uBrightness: { value: 0 },
+    uOnset: { value: 0 },
+    uSubBass: { value: 0 },
     uDrive: { value: 0 },
     uTravel: { value: 0 },
     uBass: { value: 0 },
@@ -170,6 +173,7 @@ export class VisualizerEngine {
     secondaryColor: this.secondaryColor,
     accentColor: this.accentColor,
     levels: this.levels,
+    audioUniforms: this.uniforms,
     variants: this.uniforms.uVariants.value,
   };
 
@@ -211,8 +215,7 @@ export class VisualizerEngine {
     lattice: new SceneVariations(),
     mosaic: new SceneVariations(),
   };
-  private readonly tunnelImpact = new BassImpact();
-  private readonly diskImpact = new BassImpact();
+  private readonly kickImpact = new BassImpact();
 
   private readonly cadence = new BarCadence();
   private readonly shuffle = new SceneShuffle(
@@ -377,21 +380,20 @@ export class VisualizerEngine {
     uniforms.uBassLevel.value = this.levels.bass;
     uniforms.uBass.value = damp(
       uniforms.uBass.value,
-      frame.playing
-        ? (frame.subBass * 0.75 + frame.bass * 0.25) * this.intensity
-        : 0,
+      (this.levels.subBass * 0.75 + this.levels.lowMids * 0.25) *
+        this.intensity,
       dt,
     );
-    uniforms.uMids.value = damp(
-      uniforms.uMids.value,
-      frame.playing ? frame.mids : 0,
-      dt,
-    );
-    uniforms.uHighs.value = damp(
-      uniforms.uHighs.value,
-      frame.playing ? frame.highs : 0,
-      dt,
-    );
+    uniforms.uMids.value = this.levels.mids;
+    uniforms.uHighs.value = this.levels.highs;
+    uniforms.uKick.value = this.levels.kick;
+    uniforms.uHiHat.value = this.levels.hiHat;
+    uniforms.uBrightness.value = this.levels.brightness;
+    uniforms.uOnset.value = this.levels.onset;
+    uniforms.uSubBass.value = this.levels.subBass;
+    this.kickImpact.update(dt, frame);
+    uniforms.uKickAge.value = this.kickImpact.age;
+    uniforms.uKickStrength.value = this.kickImpact.strength;
     uniforms.uBeat.value = damp(
       uniforms.uBeat.value,
       frame.playing ? beat.beatPulse : 0,
@@ -448,27 +450,21 @@ export class VisualizerEngine {
         this.updateTerrain(dt, frame);
         break;
       case "tunnel":
-        this.tunnelImpact.update(dt, frame, beat.beatPulse);
-        uniforms.uKickAge.value = this.tunnelImpact.age;
-        uniforms.uKickStrength.value = this.tunnelImpact.strength;
         uniforms.uTravel.value +=
           dt *
           ((frame.playing ? 2.0 : 0.3) +
             uniforms.uBass.value * 1.5 +
-            this.tunnelImpact.strength *
-              Math.exp(-this.tunnelImpact.age * 18) *
+            this.kickImpact.strength *
+              Math.exp(-this.kickImpact.age * 18) *
               1.5);
         break;
       case "blackHole":
-        this.diskImpact.update(dt, frame, beat.beatPulse);
-        uniforms.uDiskKick.value = this.diskImpact.strength;
-        uniforms.uDiskKickAge.value = this.diskImpact.age;
         uniforms.uDiskSpin.value +=
           dt *
           (0.48 +
             uniforms.uBass.value * 2 +
-            this.diskImpact.strength *
-              Math.exp(-this.diskImpact.age * 12) *
+            this.kickImpact.strength *
+              Math.exp(-this.kickImpact.age * 12) *
               3.5);
         break;
       case "synthwave":

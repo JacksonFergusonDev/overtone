@@ -7,12 +7,11 @@ const SPACING = 1;
 const HALF = ((SIDE - 1) * SPACING) / 2;
 const MAX_RADIUS = Math.sqrt(3) * HALF;
 const SHOCK_SPEED = 15;
-const SHOCK_TRIGGER = 0.78;
 
 const vertex = /* glsl */ `
   uniform sampler2D uSpectrum;
-  uniform float uShockRadius;
-  uniform float uShockStrength;
+  uniform float uKickAge;
+  uniform float uKickStrength;
   uniform float uMaxRadius;
   uniform float uTime;
   uniform vec3 uVariants;
@@ -28,7 +27,7 @@ const vertex = /* glsl */ `
     // Bass at the core, treble at the corners.
     vShell = distanceFromCore / uMaxRadius;
     float band = texture2D(uSpectrum, vec2(0.03 + vShell * 0.86, 0.5)).r;
-    float shock = uShockStrength * exp(-abs(distanceFromCore - uShockRadius) * 1.1);
+    float shock = uKickStrength * exp(-uKickAge * 2.2 - abs(distanceFromCore - uKickAge * ${SHOCK_SPEED.toFixed(1)}) * 1.1);
     float drift = 0.04 * sin(uTime * 1.3 + dot(cell, vec3(0.7, 1.3, 0.9)));
     vEnergy = band + shock;
     float size = 0.1 + pow(band, 1.4) * 0.75 + shock * 0.5 + drift;
@@ -78,11 +77,11 @@ export function createLatticeScene(ctx: SceneContext): VisualizerSceneModule {
   const group = new THREE.Group();
   const uniforms = {
     uSpectrum: { value: ctx.spectrumTexture },
-    uShockRadius: { value: 100 },
-    uShockStrength: { value: 0 },
+    uKickAge: ctx.audioUniforms.uKickAge,
+    uKickStrength: ctx.audioUniforms.uKickStrength,
     uMaxRadius: { value: MAX_RADIUS },
     uTime: { value: 0 },
-    uLoudness: { value: 0 },
+    uLoudness: ctx.audioUniforms.uLoudness,
     uVariants: { value: ctx.variants },
     uBass: { value: 0 },
     uPrimary: { value: ctx.primaryColor },
@@ -131,28 +130,13 @@ export function createLatticeScene(ctx: SceneContext): VisualizerSceneModule {
   mesh.frustumCulled = false;
   group.add(mesh);
 
-  let lastBass = 0;
-
   return {
     group,
-    update(dt, elapsed, _intensity, frame) {
-      const bass = frame.playing ? ctx.levels.bass : 0;
-      if (
-        bass >= SHOCK_TRIGGER &&
-        lastBass < SHOCK_TRIGGER &&
-        uniforms.uShockRadius.value > 3
-      ) {
-        uniforms.uShockRadius.value = 0;
-        uniforms.uShockStrength.value = 0.7 + bass * 0.5;
-      }
-      lastBass = bass;
-      uniforms.uShockRadius.value += dt * SHOCK_SPEED;
-      uniforms.uShockStrength.value *= Math.exp(-dt * 2.2);
+    update(dt, elapsed) {
       uniforms.uTime.value = elapsed;
-      uniforms.uLoudness.value = ctx.levels.loudness;
       uniforms.uBass.value = THREE.MathUtils.damp(
         uniforms.uBass.value,
-        frame.playing ? ctx.levels.bass : 0,
+        ctx.levels.bass,
         6,
         dt,
       );

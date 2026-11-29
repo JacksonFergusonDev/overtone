@@ -18,9 +18,8 @@ describe("tunnel impacts", () => {
     for (let i = 0; i < 120; i += 1) {
       const time = i * dt;
       const pulse = Math.exp(-25 * (time % spacing));
-      frame.subBass = 0.15 + 0.35 * pulse;
-      frame.bass = pulse * 0.15;
-      impact.update(dt, frame, 0);
+      frame.kick = pulse;
+      impact.update(dt, frame);
       if (impact.age === 0) hits.push(time);
     }
     expect(hits).toHaveLength(6);
@@ -29,13 +28,30 @@ describe("tunnel impacts", () => {
     }
   });
 
+  it("lets a wave travel past one second and clears it on a seek", () => {
+    const impact = new BassImpact();
+    const frame = createEmptyFrame();
+    frame.playing = true;
+    frame.kick = 0.8;
+    impact.update(0.01, frame);
+    frame.kick = 0;
+    for (let i = 0; i < 12; i++) {
+      frame.position += 0.1;
+      impact.update(0.1, frame);
+    }
+    expect(impact.age).toBeGreaterThan(1);
+    frame.position = 8;
+    impact.update(0.01, frame);
+    expect(impact.strength).toBe(0);
+  });
+
   it("ignores high-frequency attacks with no bass", () => {
     const impact = new BassImpact();
     const frame = createEmptyFrame();
     frame.playing = true;
     frame.onsetFlux = 1;
     frame.highs = 1;
-    impact.update(0.02, frame, 1);
+    impact.update(0.02, frame);
     expect(impact.strength).toBe(0);
   });
 });

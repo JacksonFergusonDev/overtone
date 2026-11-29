@@ -26,6 +26,22 @@ describe("pulsar wave history", () => {
     expect(history.bytes.slice(0, 3)).toEqual(firstWave);
   });
 
+  it("stores an intervening kick in the next ring and leaves older rings alone", () => {
+    const history = new PulsarWaves();
+    const frame = createEmptyFrame();
+    frame.playing = true;
+    history.update(0, frame);
+    frame.kick = 0.8;
+    history.update(0.02, frame);
+    frame.kick = 0;
+    expect(history.update(0.04, frame)).toBe(true);
+    const energy = history.bytes[PULSAR_WAVE_WIDTH];
+    expect(energy).toBeGreaterThan(0);
+    history.update(0.12, frame);
+    expect(history.bytes[PULSAR_WAVE_WIDTH * 2]).toBe(0);
+    expect(history.bytes[PULSAR_WAVE_WIDTH]).toBe(energy);
+  });
+
   it("emits unevenly spaced rings and preserves their gaps as they expand", () => {
     const history = new PulsarWaves();
     const frame = createEmptyFrame();

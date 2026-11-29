@@ -23,6 +23,7 @@ const KISHIMISU_FRAGMENT = /* glsl */ `
   uniform float uBreath;
   uniform float uLoudness;
   uniform float uBass;
+  uniform float uHiHat;
   uniform float uBeat;
   uniform float uDownbeat;
   uniform float uSceneA;
@@ -194,6 +195,7 @@ const KISHIMISU_FRAGMENT = /* glsl */ `
         0.0076 +
         uLoudness * 0.0038 +
         specMod * 0.0028 +
+        uHiHat * smoothstep(0.55, 0.9, layerSpecU) * 0.0035 +
         uBeat * 0.0014 +
         uDownbeat * 0.0020;
 
@@ -270,6 +272,7 @@ export function createKishimisuFractalScene(
     uBreath: { value: 0 },
     uLoudness: { value: 0.25 },
     uBass: { value: 0 },
+    uHiHat: ctx.audioUniforms.uHiHat,
     uBeat: { value: 0 },
     uDownbeat: { value: 0 },
     uSceneA: { value: 0 },
@@ -326,8 +329,8 @@ export function createKishimisuFractalScene(
       const slowAlpha = 1 - Math.exp(-2.8 * safeDt);
       const pulseAlpha = 1 - Math.exp(-5.5 * safeDt);
 
-      const subBass = Math.min(Math.max(frame.subBass, 0), 1.5);
-      const bass = Math.min(Math.max(frame.bass, 0), 1.5);
+      const subBass = ctx.levels.subBass;
+      const bass = ctx.levels.lowMids;
 
       smoothSubBass += (subBass - smoothSubBass) * slowAlpha;
       smoothBass += (bass - smoothBass) * slowAlpha;

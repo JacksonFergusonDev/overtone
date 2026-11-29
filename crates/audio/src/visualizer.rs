@@ -22,12 +22,12 @@ pub const SPECTRUM_BINS: usize = 128;
 /// Number of time-domain waveform samples exported to the frontend.
 pub const WAVEFORM_SAMPLES: usize = 128;
 /// Number of header floats before the spectrum and waveform arrays.
-pub const HEADER_FLOATS: usize = 18;
+pub const HEADER_FLOATS: usize = 20;
 /// Binary frame layout version, stored in header slot 0.
-pub const FRAME_VERSION: f32 = 2.0;
+pub const FRAME_VERSION: f32 = 3.0;
 /// Loudness reported for silence or before the meter has 400 ms of audio.
 pub const SILENT_LUFS: f32 = -70.0;
-/// Total `f32` values in one binary visualizer frame (`274 * 4 = 1096` bytes).
+/// Total `f32` values in one binary visualizer frame.
 pub const FRAME_FLOATS: usize = HEADER_FLOATS + SPECTRUM_BINS + WAVEFORM_SAMPLES;
 /// Total byte length of one binary visualizer frame.
 pub const FRAME_BYTES: usize = FRAME_FLOATS * 4;
@@ -50,6 +50,8 @@ pub struct VisualizerDsp {
     ring_l: Vec<f32>,
     ring_r: Vec<f32>,
     ring_pos: usize,
+    hop_samples: usize,
+    until_analysis: usize,
     /// Precomputed `(start_bin, end_bin)` ranges for the 128 log-spaced bars.
     bin_ranges: Vec<(usize, usize)>,
     /// Smoothed outputs for liquid animation.
@@ -59,6 +61,7 @@ pub struct VisualizerDsp {
     smoothed_peak: [f32; 2],
     smoothed_corr: f32,
     smoothed_flux: f32,
+    percussion: [f32; 2],
     smoothed_centroid: f32,
     /// K-weighted EBU R128 meter (momentary and short-term windows only).
     meter: Option<ebur128::EbuR128>,
@@ -95,6 +98,8 @@ impl VisualizerDsp {
             ring_l: vec![0.0; FFT_SIZE],
             ring_r: vec![0.0; FFT_SIZE],
             ring_pos: 0,
+            hop_samples: analysis_hop(sample_rate),
+            until_analysis: analysis_hop(sample_rate),
             bin_ranges,
             smoothed_bins: [0.0; SPECTRUM_BINS],
             smoothed_bands: [0.0; 4],
@@ -102,6 +107,7 @@ impl VisualizerDsp {
             smoothed_peak: [0.0; 2],
             smoothed_corr: 1.0,
             smoothed_flux: 0.0,
+            percussion: [0.0; 2],
             smoothed_centroid: 0.0,
             meter: loudness_meter(sr),
             frame: [0.0; FRAME_FLOATS],
@@ -113,7 +119,9 @@ impl VisualizerDsp {
         if (sr - self.sample_rate).abs() > 1.0 {
             self.sample_rate = sr;
             self.bin_ranges = compute_log_bin_ranges(sr);
+            self.hop_samples = analysis_hop(sample_rate);
             self.meter = loudness_meter(sr);
+            self.reset();
         }
     }
 
@@ -123,6 +131,15 @@ impl VisualizerDsp {
         self.ring_r.fill(0.0);
         self.prev_mags.fill(0.0);
         self.ring_pos = 0;
+        self.until_analysis = self.hop_samples;
+        self.percussion.fill(0.0);
+        self.smoothed_bands.fill(0.0);
+        self.smoothed_bins.fill(0.0);
+        self.smoothed_rms.fill(0.0);
+        self.smoothed_peak.fill(0.0);
+        self.smoothed_flux = 0.0;
+        self.smoothed_corr = 1.0;
+        self.smoothed_centroid = 0.0;
         if let Some(meter) = &mut self.meter {
             meter.reset();
         }
@@ -134,6 +151,11 @@ impl VisualizerDsp {
             self.ring_l[self.ring_pos] = l;
             self.ring_r[self.ring_pos] = r;
             self.ring_pos = (self.ring_pos + 1) % FFT_SIZE;
+            self.until_analysis -= 1;
+            if self.until_analysis == 0 {
+                self.analyze_ring();
+                self.until_analysis = self.hop_samples;
+            }
         }
         let frames = samples.len() & !1;
         if let Some(meter) = &mut self.meter
@@ -172,13 +194,11 @@ impl VisualizerDsp {
         duration_sec: f64,
         ended: bool,
     ) -> Vec<u8> {
-        if playing {
-            self.analyze_ring();
-        } else {
+        if !playing {
             self.decay_to_idle();
         }
 
-        // Pack header (16 floats).
+        // Pack header.
         self.frame[0] = FRAME_VERSION;
         self.frame[1] = if playing { 1.0 } else { 0.0 };
         self.frame[2] = position_sec as f32;
@@ -202,6 +222,9 @@ impl VisualizerDsp {
         };
         self.frame[16] = momentary;
         self.frame[17] = short_term;
+
+        self.frame[18..HEADER_FLOATS].copy_from_slice(&self.percussion);
+        self.percussion.fill(0.0);
 
         // Pack spectrum (128 floats).
         self.frame[HEADER_FLOATS..HEADER_FLOATS + SPECTRUM_BINS]
@@ -288,6 +311,10 @@ impl VisualizerDsp {
 
         // 4 band accumulators: sub (20-120), bass (120-400), mids (400-4k), highs (4k-16k).
         let mut band_sum = [0.0_f32; 4];
+        // Positive spectral flux relative to current energy in each percussion range.
+        // Summing power keeps broadband hats from gaining merely by spanning more bins.
+        let mut attack_power = [0.0_f32; 2];
+        let mut band_power = [0.0_f32; 2];
         let mut band_cnt = [0_u32; 4];
 
         for (bin, c) in self.fft_out.iter().enumerate() {
@@ -299,6 +326,17 @@ impl VisualizerDsp {
             self.prev_mags[bin] = mag;
 
             let hz = bin as f32 * bin_hz;
+            let percussion_band = if (35.0..160.0).contains(&hz) {
+                Some(0)
+            } else if (6_000.0..16_000.0).contains(&hz) {
+                Some(1)
+            } else {
+                None
+            };
+            if let Some(i) = percussion_band {
+                attack_power[i] += diff.max(0.0).powi(2);
+                band_power[i] += mag * mag;
+            }
             if (MIN_FREQ_HZ..=16_000.0).contains(&hz) {
                 mag_sum += mag;
                 weighted_freq_sum += mag * hz;
@@ -315,6 +353,13 @@ impl VisualizerDsp {
                 band_sum[band_idx] += db_norm;
                 band_cnt[band_idx] += 1;
             }
+        }
+
+        for i in 0..2 {
+            // A soft amplitude floor prevents tiny spectral fluctuations in quiet passages
+            // from looking like full-scale hits. A steady tone has zero positive flux.
+            let attack = attack_power[i].sqrt() / (0.012 + band_power[i].sqrt());
+            self.percussion[i] = self.percussion[i].max(attack);
         }
 
         for i in 0..4 {
@@ -370,6 +415,7 @@ impl VisualizerDsp {
             *p *= 0.82;
         }
         self.smoothed_flux *= 0.80;
+        self.percussion.fill(0.0);
     }
 }
 
@@ -381,6 +427,12 @@ fn loudness_meter(sample_rate: f32) -> Option<ebur128::EbuR128> {
         ebur128::Mode::M | ebur128::Mode::S,
     )
     .ok()
+}
+
+// Use an audio clock so rendering at 30 or 120 Hz sees the same attacks.
+// Keep the strongest attack between polls and overlap adjacent FFT windows.
+fn analysis_hop(sample_rate: u32) -> usize {
+    ((sample_rate.max(8_000) / 100) as usize).min(FFT_SIZE / 2)
 }
 
 fn hann_window(size: usize) -> Vec<f32> {
@@ -482,6 +534,29 @@ mod tests {
             samples.push(s);
         }
         samples
+    }
+
+    #[test]
+    fn separates_hat_attacks_from_a_sustained_sub() {
+        let sr = 48_000;
+        let mut dsp = VisualizerDsp::new(sr);
+        let block = |start, hat| {
+            (start..start + 4800)
+                .flat_map(|i| {
+                    let phase = 2.0 * PI * i as f32 / sr as f32;
+                    let sample = 0.5 * (60.0 * phase).sin() + hat * (9000.0 * phase).sin();
+                    [sample, sample]
+                })
+                .collect::<Vec<f32>>()
+        };
+        dsp.push_interleaved_stereo(&block(0, 0.0));
+        let kick = frame_floats(&dsp.compute_frame(true, 0.1, 10.0, false));
+        assert!(kick[18] > 0.15 && kick[19] < 0.02);
+        dsp.push_interleaved_stereo(&block(4800, 0.4));
+        let hat = frame_floats(&dsp.compute_frame(true, 0.2, 10.0, false));
+        assert!(hat[19] > 0.15 && hat[18] < 0.03);
+        let repoll = frame_floats(&dsp.compute_frame(true, 0.2, 10.0, false));
+        assert_eq!(&repoll[18..20], &[0.0, 0.0]);
     }
 
     #[test]

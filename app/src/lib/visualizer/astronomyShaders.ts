@@ -23,8 +23,6 @@ export const blackHoleFragment = /* glsl */ `
   ${deepSky}
   varying vec2 vUv;
   uniform float uDiskSpin;
-  uniform float uDiskKick;
-  uniform float uDiskKickAge;
 
   vec3 diskEmission(float r, float longitude) {
     float inner = smoothstep(6.0, 6.85, r);
@@ -34,15 +32,15 @@ export const blackHoleFragment = /* glsl */ `
     float redshift = sqrt(1.0 - 2.0 / r);
     float heatShift = heat * redshift;
     float phase = longitude - uDiskSpin * pow(6.0 / r, 1.5);
-    float shock = uDiskKick * exp(-uDiskKickAge * 3.9)
-      * exp(-abs(r - (6.3 + uDiskKickAge * 43.0)) * 0.74);
+    float shock = uKickStrength * exp(-uKickAge * 3.9)
+      * exp(-abs(r - (6.3 + uKickAge * 43.0)) * 0.74);
     phase += sin(r * 0.87 + longitude * 3.0) * (uMids * 0.25 + shock * 0.95);
     vec2 flow = vec2(cos(phase), sin(phase));
     // Sample turbulence in a continuous 2D plane to avoid an angular seam.
     float shear = cloudNoise(flow * (r * 0.92) + vec2(r * 0.55, 0.0));
     float grain = cloudNoise(flow * (r * 2.24) + vec2(r * 1.3, 11.0));
     float filaments = sin(r * 5.5 + shear * 5.0 + sin(3.0 * phase - r * 0.72));
-    float detail = 0.39 + shear * 0.45 + grain * 0.17 + filaments * 0.10;
+    float detail = 0.39 + shear * 0.45 + grain * (0.12 + uBrightness * 0.12) + filaments * 0.10;
     // Look 3 winds the gas into two trailing spiral arms.
     float arms = 0.5 + 0.5 * cos(2.0 * phase + log(r) * 7.0);
     detail *= mix(1.0, 0.28 + 1.35 * pow(arms, 2.2), uVariants.z);
@@ -57,7 +55,7 @@ export const blackHoleFragment = /* glsl */ `
     vec3 hue = mix(ember, gold, smoothstep(0.07, 0.48, heatShift));
     hue = mix(hue, hot, smoothstep(0.31, 0.69, heatShift));
     hue = mix(hue, vec3(1.0, 0.93, 0.65), clamp(shock * 0.78, 0.0, 1.0));
-    float illumination = 1.54 + uBass * 0.78 + uBeat * 0.52 + shock * 2.1 + band * 0.82;
+    float illumination = 1.54 + uBass * 0.78 + uLoudness * 0.38 + shock * 2.1 + band * 0.82;
     return hue * inner * outer * heatShift * detail * illumination;
   }
 
@@ -192,7 +190,7 @@ export const pulsarFragment = /* glsl */ `
     vec3 halo = mix(vec3(0.24, 0.53, 1.0), vec3(0.91, 0.40, 0.12), hue);
     vec3 light = halo * nebula * 0.10 + soundFront(rings, hue);
     light += halo * exp(-radius * 54.0) * (0.28 + uBass * 0.27);
-    light += mix(halo, vec3(1.0), 0.68) * exp(-radius * radius * 28000.0) * (1.8 + uBeat * 0.8);
+    light += mix(halo, vec3(1.0), 0.68) * exp(-radius * radius * 28000.0) * (1.8 + uKick * 1.3);
     return light * strength;
   }
 

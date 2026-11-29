@@ -78,8 +78,11 @@ export const synthwaveFragment = /* glsl */ `
       * (0.058 + max(stripes, bars) * (0.25 + uBass * 0.38));
     vec3 rail = vec3(0.81, 0.059, 0.58) * uVariants.x + vec3(0.22, 0.55, 0.95) * uVariants.y
       + vec3(0.62, 0.95, 0.24) * uVariants.z;
-    highway += (rail * railing + vec3(0.46, 0.52, 0.88) * center * 0.50)
-      * (0.74 + uBass * 0.5);
+    // Paired rail lights travel from the foreground toward the vanishing point.
+    float packet = exp(-abs(depth - 0.7 - uKickAge * 15.0) * 1.8)
+      * uKickStrength * exp(-uKickAge * 4.0);
+    highway += rail * railing * (0.74 + uBass * 0.32 + packet * 1.8);
+    highway += vec3(0.46, 0.52, 0.88) * center * (0.37 + uHiHat * 0.46);
     light = mix(light, highway, horizonFade);
 
     gl_FragColor = vec4(film(light), 1.0);
@@ -100,7 +103,7 @@ export const pixelFragment = /* glsl */ `
     float starSeed = hash(starCell + vec2(17.0, 31.0));
     vec2 position = floor(vec2(hash(starCell - 7.0), hash(starCell + 13.0)) * 7.0);
     float star = step(0.72, starSeed) * step(length(mod(p, 7.0) - position), 0.1);
-    return star * (0.21 + 0.20 * step(0.7, fract(time * 0.55 + starSeed)));
+    return star * (0.21 + (0.15 + uHiHat * 0.30) * step(0.7, fract(time * 0.55 + starSeed)));
   }
 
   vec3 city(vec2 p, float time) {
@@ -172,7 +175,7 @@ export const pixelFragment = /* glsl */ `
       light += vec3(0.20, 0.55, 0.75) * crest * (0.35 + signal * 0.8);
       // The moon's reflection breaks into flickering pixels on the water.
       float glint = step(abs(p.x), 3.0 + row) * step(0.55, hash(vec2(row, floor(time * 6.0) + p.x)));
-      light += vec3(0.75, 0.80, 0.90) * glint * 0.6;
+      light += vec3(0.75, 0.80, 0.90) * glint * (0.36 + uHiHat * 0.52);
     }
     return light;
   }
@@ -193,7 +196,7 @@ export const pixelFragment = /* glsl */ `
     light = mix(light, vec3(0.22, 0.83, 0.69), max(max(hull, nose), fin));
     float cockpit = step(abs(ship.y), 0.0) * step(-1.0, ship.x) * step(ship.x, 3.0);
     light = mix(light, vec3(0.94, 0.85, 0.58), cockpit);
-    float flame = step(abs(ship.y), 0.0) * step(-7.0 - floor(uBass * 11.0), ship.x) * step(ship.x, -6.0);
+    float flame = step(abs(ship.y), 0.0) * step(-7.0 - floor(uBass * 4.0 + uKick * 9.0), ship.x) * step(ship.x, -6.0);
     light = mix(light, vec3(0.91, 0.29, 0.20), flame);
 
     gl_FragColor = vec4(light, 1.0);
@@ -248,11 +251,13 @@ export const mosaicFragment = /* glsl */ `
     float signal = spectrum(0.04 + band * 0.84);
     vec3 hue = glassHue(band * 0.45 + tint + uLoudness * 0.25 + uTime * 0.006);
     float lit = 0.08 + smoothstep(0.15, 0.95, signal) * 0.55;
+    // Only bass panes catch the impact. Treble panes catch a narrow highlight on the lead.
+    lit += (1.0 - smoothstep(0.08, 0.30, band)) * uKick * 0.13;
     float shade = 0.72 + 0.28 * (1.0 - length(toCenter));
     vec3 light = hue * lit * shade;
     float aa = fwidth(border) * 1.5;
     float lead = 1.0 - smoothstep(0.04, 0.04 + aa, border);
-    vec3 leadGlow = mix(uPrimary, uAccent, 0.3) * exp(-border * 34.0) * (0.02 + uBass * 0.05);
+    vec3 leadGlow = mix(uPrimary, uAccent, 0.3) * exp(-border * 34.0) * (0.02 + uHiHat * smoothstep(0.70, 0.92, band) * 0.22);
     return mix(light, vec3(0.006, 0.005, 0.01) + leadGlow, lead);
   }
 

@@ -1,6 +1,6 @@
 import type { BeatStructure, SectionKind, TrackSection } from "../types";
 
-export const HEADER_FLOATS = 18;
+export const HEADER_FLOATS = 20;
 /** Loudness Rust reports for silence, pauses, and the meter's first 400 ms. */
 export const SILENT_LUFS = -70;
 export const SPECTRUM_BINS = 128;
@@ -20,6 +20,9 @@ export interface ParsedVisualizerFrame {
   bass: number;
   mids: number;
   highs: number;
+  /** Low (35–160 Hz) and treble (6–16 kHz) attack estimates from the mix. */
+  kick: number;
+  hiHat: number;
   onsetFlux: number;
   centroid: number;
   ended: boolean;
@@ -31,13 +34,14 @@ export interface ParsedVisualizerFrame {
   waveform: Float32Array;
 }
 
-/** Zero-copy view over the 1096-byte binary frame returned by Rust. */
+/** Decode the versioned binary frame into reusable scene buffers. */
 export function parseVisualizerFrame(
   buffer: ArrayBuffer,
   out: ParsedVisualizerFrame,
 ): boolean {
-  if (buffer.byteLength < FRAME_FLOATS * 4) return false;
+  if (buffer.byteLength !== FRAME_FLOATS * 4) return false;
   const view = new Float32Array(buffer);
+  if (view[0] !== 3) return false;
   out.playing = view[1] > 0.5;
   out.position = view[2];
   out.duration = view[3];
@@ -55,6 +59,8 @@ export function parseVisualizerFrame(
   out.ended = view[15] > 0.5;
   out.momentaryLufs = view[16];
   out.shortTermLufs = view[17];
+  out.kick = view[18];
+  out.hiHat = view[19];
   out.spectrum.set(view.subarray(HEADER_FLOATS, HEADER_FLOATS + SPECTRUM_BINS));
   out.waveform.set(view.subarray(HEADER_FLOATS + SPECTRUM_BINS, FRAME_FLOATS));
   return true;
@@ -75,6 +81,8 @@ export function createEmptyFrame(): ParsedVisualizerFrame {
     mids: 0,
     highs: 0,
     onsetFlux: 0,
+    kick: 0,
+    hiHat: 0,
     centroid: 0,
     ended: false,
     momentaryLufs: SILENT_LUFS,

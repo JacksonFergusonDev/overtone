@@ -49,7 +49,7 @@ const vertex = /* glsl */ `
   uniform float uPhase;
   uniform float uTime;
   uniform float uBeat;
-  uniform float uHighs;
+  uniform float uHiHat;
   uniform float uPixelRatio;
   uniform float uLook;
   uniform sampler2D uSpectrum;
@@ -87,7 +87,7 @@ const vertex = /* glsl */ `
     vec3 tint = mix(copper, violet, smoothstep(0.16, 0.90, chroma));
     vLight = mix(tint, gold, crest * 0.72) * (0.13 + 0.20 * depth)
       * (0.65 + crest * (0.64 + 0.42 * uBeat) + band * 0.42);
-    gl_PointSize = uPixelRatio * (1.35 + 1.10 * depth + crest * (0.65 + uHighs));
+    gl_PointSize = uPixelRatio * (1.35 + 1.10 * depth + crest * (0.65 + smoothstep(0.68, 1.0, lane) * uHiHat * 1.4));
     gl_Position = projectionMatrix * view;
   }
 `;
@@ -141,8 +141,8 @@ export function createAttractorScene(
   const uniforms = {
     uPhase: { value: 0 },
     uTime: { value: 0 },
-    uBeat: { value: 0 },
-    uHighs: { value: 0 },
+    uBeat: ctx.audioUniforms.uBeat,
+    uHiHat: ctx.audioUniforms.uHiHat,
     uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
     uSpectrum: { value: ctx.spectrumTexture },
   };
@@ -178,18 +178,11 @@ export function createAttractorScene(
         cloud.material.uniforms.uWeight.value = alpha;
       }
     },
-    update(dt, elapsed, _intensity, frame, beat) {
+    update(dt, elapsed) {
       uniforms.uTime.value = elapsed;
-      const bass = frame.playing ? frame.subBass : 0;
+      const bass = ctx.levels.subBass;
       uniforms.uPhase.value =
         (uniforms.uPhase.value + dt * (0.18 + bass * 0.29)) % 1;
-      uniforms.uBeat.value = frame.playing ? beat.beatPulse : 0;
-      uniforms.uHighs.value = THREE.MathUtils.damp(
-        uniforms.uHighs.value,
-        frame.playing ? frame.highs : 0,
-        11,
-        dt,
-      );
 
       const yaw = 0.76 + elapsed * 0.13;
       const framing = 1.29 * Math.max(1, 1.25 / ctx.camera.aspect);

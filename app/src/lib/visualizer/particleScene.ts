@@ -12,7 +12,7 @@ const simulationCommon = /* glsl */ `
   uniform float uDelta;
   uniform float uTime;
   uniform float uLoudness;
-  uniform float uBassLevel;
+  uniform float uKick;
   uniform float uMids;
   uniform float uHighs;
   uniform vec3 uVariants;
@@ -91,7 +91,7 @@ const velocityShader = /* glsl */ `
     // The galaxy disk spins faster near its core.
     float swirl = (0.10 + uLoudness * 0.22) * (1.0 + uVariants.z * 2.5 / (1.0 + diskRadius * 0.5));
     force += cross(vec3(0.0, 1.0, 0.0), p) * swirl;
-    float kick = pow(smoothstep(0.35, 1.0, uBassLevel), 2.0);
+    float kick = uKick;
     force += outward * kick * (2.5 + 2.5 * hash(uv * 7.9));
     velocity += force * uDelta;
     velocity *= exp(-uDelta * 1.4);
@@ -118,7 +118,7 @@ const pointVertex = /* glsl */ `
   uniform sampler2D uVelocities;
   uniform sampler2D uSpectrum;
   uniform float uPixelRatio;
-  uniform float uHighs;
+  uniform float uHiHat;
   attribute vec2 reference;
   varying float vLife;
   varying float vSignal;
@@ -133,7 +133,7 @@ const pointVertex = /* glsl */ `
     vSignal = texture2D(uSpectrum, vec2(0.04 + vBand * 0.8, 0.5)).r;
     vLife = state.w;
     vSpeed = length(velocity);
-    gl_PointSize = uPixelRatio * (1.2 + vSignal * 2.2 + uHighs * 0.8) * (9.0 / -view.z);
+    gl_PointSize = uPixelRatio * (1.2 + vSignal * 2.2 + uHiHat * smoothstep(0.70, 0.95, vBand) * 1.5) * (9.0 / -view.z);
     gl_Position = projectionMatrix * view;
   }
 `;
@@ -207,7 +207,7 @@ export function createParticleScene(
     uDelta: { value: 0 },
     uTime: { value: 0 },
     uLoudness: { value: 0 },
-    uBassLevel: { value: 0 },
+    uKick: { value: 0 },
     uMids: { value: 0 },
     uHighs: { value: 0 },
     uVariants: { value: ctx.variants },
@@ -240,7 +240,7 @@ export function createParticleScene(
       uVelocities: { value: null as THREE.Texture | null },
       uSpectrum: { value: ctx.spectrumTexture },
       uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
-      uHighs: simulation.uHighs,
+      uHiHat: ctx.audioUniforms.uHiHat,
       uLoudness: simulation.uLoudness,
       uPrimary: { value: ctx.primaryColor },
       uSecondary: { value: ctx.secondaryColor },
@@ -259,7 +259,7 @@ export function createParticleScene(
 
   return {
     group,
-    update(dt, elapsed, _intensity, frame) {
+    update(dt, elapsed) {
       if (!warmed) {
         warmed = true;
         simulation.uDelta.value = PREWARM_STEP;
@@ -271,19 +271,9 @@ export function createParticleScene(
       simulation.uDelta.value = dt;
       simulation.uTime.value = elapsed;
       simulation.uLoudness.value = ctx.levels.loudness;
-      simulation.uBassLevel.value = ctx.levels.bass;
-      simulation.uMids.value = THREE.MathUtils.damp(
-        simulation.uMids.value,
-        frame.playing ? frame.mids : 0,
-        6,
-        dt,
-      );
-      simulation.uHighs.value = THREE.MathUtils.damp(
-        simulation.uHighs.value,
-        frame.playing ? frame.highs : 0,
-        10,
-        dt,
-      );
+      simulation.uKick.value = ctx.levels.kick;
+      simulation.uMids.value = ctx.levels.mids;
+      simulation.uHighs.value = ctx.levels.highs;
       compute.compute();
       material.uniforms.uPositions.value =
         compute.getCurrentRenderTarget(positions).texture;

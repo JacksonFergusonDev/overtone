@@ -33,7 +33,6 @@ export class FeedbackScene {
     uDelta: { value: 0 },
     uReset: { value: 1 },
     uRunning: { value: 0 },
-    uFlux: { value: 0 },
     uQuantize: { value: 0 },
     uWaveform: { value: this.waveform },
   };
@@ -138,7 +137,6 @@ export class FeedbackScene {
     this.inputs.uDelta.value = dt;
     this.inputs.uReset.value = this.resetPending ? 1 : 0;
     this.inputs.uRunning.value = frame.playing ? 1 : 0;
-    this.inputs.uFlux.value = frame.playing ? frame.onsetFlux : 0;
     this.pass.material = this.materials[style];
 
     const previousTarget = this.renderer.getRenderTarget();

@@ -17,6 +17,7 @@ export class PulsarWaves {
   );
   private time = 0;
   private nextEmission = 0;
+  private pendingKick = 0;
   private gapIndex = 0;
   private lastPosition: number | null = null;
 
@@ -27,6 +28,7 @@ export class PulsarWaves {
     this.head = -1;
     this.time = 0;
     this.nextEmission = 0;
+    this.pendingKick = 0;
     this.gapIndex = 0;
     this.lastPosition = null;
   }
@@ -48,6 +50,9 @@ export class PulsarWaves {
     this.time += dt;
     let changed = false;
     const onset = frame.playing ? frame.onsetFlux : 0;
+    this.pendingKick = frame.playing
+      ? Math.max(this.pendingKick, frame.kick)
+      : 0;
     while (this.time >= this.nextEmission) {
       this.head = (this.head + 1) % PULSAR_WAVE_ROWS;
       this.emissionTimes[this.head] = this.nextEmission;
@@ -58,8 +63,12 @@ export class PulsarWaves {
       const rms = (frame.rmsLeft + frame.rmsRight) * 0.5;
       const peak = Math.max(frame.peakLeft, frame.peakRight);
       const energy = frame.playing
-        ? Math.min(1, rms * (2.8 + onset) + peak * 0.18)
+        ? Math.min(
+            1,
+            rms * (2.3 + onset) + peak * 0.18 + this.pendingKick * 0.38,
+          )
         : 0;
+      this.pendingKick = 0;
       this.bytes[start] = Math.round(energy * 255);
       if (this.bytes[start] > 0) {
         for (let i = 0; i < WAVEFORM_SAMPLES; i += 1) {

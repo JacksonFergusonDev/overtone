@@ -169,12 +169,29 @@ export interface AudioLevels {
   loudness: number;
   /** Normalized low-frequency loudness in 0..1. */
   bass: number;
+  subBass: number;
+  /** Energy from 120 to 400 Hz. */
+  lowMids: number;
+  mids: number;
+  highs: number;
+  kick: number;
+  hiHat: number;
+  brightness: number;
+  onset: number;
 }
 
 /** One normalizer per signal, shared by every scene so switching scenes never starts cold. */
 export class AudioLevelTracker implements AudioLevels {
   loudness = 0;
   bass = 0;
+  subBass = 0;
+  lowMids = 0;
+  mids = 0;
+  highs = 0;
+  kick = 0;
+  hiHat = 0;
+  brightness = 0;
+  onset = 0;
   private readonly loudnessLevel = new AdaptiveLevel(LOUDNESS_OPTIONS);
   private readonly bassLevel = new AdaptiveLevel(BASS_OPTIONS);
   private duration = Number.NaN;
@@ -185,6 +202,14 @@ export class AudioLevelTracker implements AudioLevels {
     this.bassLevel.reset();
     this.loudness = 0;
     this.bass = 0;
+    this.subBass = 0;
+    this.lowMids = 0;
+    this.mids = 0;
+    this.highs = 0;
+    this.kick = 0;
+    this.hiHat = 0;
+    this.brightness = 0;
+    this.onset = 0;
     this.applyReference();
   }
 
@@ -225,6 +250,20 @@ export class AudioLevelTracker implements AudioLevels {
         this.duration = duration;
       }
     }
+    const unit = (value: number) =>
+      frame.playing ? Math.max(0, Math.min(1, finite(value))) : 0;
+    this.subBass = unit(frame.subBass);
+    this.lowMids = unit(frame.bass);
+    this.mids = unit(frame.mids);
+    this.highs = unit(frame.highs);
+    this.brightness = unit(frame.centroid);
+    this.onset = unit(frame.onsetFlux);
+    // Keep a short visible tail when the renderer polls between FFT hops.
+    const decay = frame.playing
+      ? Math.exp(-Math.max(0, finite(dt)) / 0.045)
+      : 0;
+    this.kick = Math.max(unit(frame.kick), this.kick * decay);
+    this.hiHat = Math.max(unit(frame.hiHat), this.hiHat * decay);
     this.loudness = this.loudnessLevel.update(
       dt,
       lufsToUnit(frame.momentaryLufs),
@@ -232,7 +271,7 @@ export class AudioLevelTracker implements AudioLevels {
     );
     this.bass = this.bassLevel.update(
       dt,
-      finite(frame.subBass) * 0.7 + finite(frame.bass) * 0.3,
+      this.subBass * 0.7 + this.lowMids * 0.3,
       frame.playing,
     );
   }
