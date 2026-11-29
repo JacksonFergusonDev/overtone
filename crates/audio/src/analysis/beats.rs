@@ -548,11 +548,10 @@ mod tests {
         // Synthetic 64-bar track (120 BPM => 2s/bar => 128s):
         // Bars 0-15: intro (low), 16-31: drop (high + sub), 32-47: breakdown (low sub), 48-63: outro (low).
         let mut coarse = Vec::new();
-        for i in 0..(128 * 4) {
+        for i in 0_usize..(128 * 4) {
             let t = (i as f32) * FEATURE_HOP_SEC;
-            let bar = (t / 2.0) as usize;
+            let bar = i / 8;
             let (rms, sub, high) = match bar {
-                0..=15 => (0.2, 0.1, 0.2),
                 16..=31 => (0.95, 0.9, 0.5),
                 32..=47 => (0.4, 0.08, 0.6),
                 _ => (0.2, 0.1, 0.2),

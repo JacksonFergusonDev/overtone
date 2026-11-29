@@ -384,8 +384,10 @@ mod tests {
         assert_eq!(bytes.len(), FRAME_BYTES);
 
         let floats: Vec<f32> = bytes
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&c| f32::from_le_bytes(c))
             .collect();
         assert!((floats[0] - 1.0).abs() < 1e-6); // version
         assert!((floats[1] - 1.0).abs() < 1e-6); // playing
