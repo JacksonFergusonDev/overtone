@@ -19,6 +19,10 @@ export const ISSUE_LABELS: Record<ImportIssue, string> = {
   damaged_tag: "Damaged ID3 tag",
   unusual_tag: "Unusual ID3 tag",
   damaged_serato_data: "Damaged Serato data",
+  trailing_junk: "Junk after audio",
+  lyrics_tag: "Lyrics3 tag",
+  bad_info_header: "Bad Xing or Info header",
+  bad_flac_metadata: "Invalid FLAC metadata",
 };
 
 /** Issues likely to stop an import (`ImportSeverity::Problem`). */

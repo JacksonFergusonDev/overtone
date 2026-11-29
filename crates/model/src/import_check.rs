@@ -59,10 +59,25 @@ pub enum ImportIssue {
     /// Serato's own data in the file (cue points, beatgrid, overview)
     /// doesn't parse. Serato is known to fail on these.
     DamagedSeratoData,
+    /// Bytes after the last MP3 frame that aren't a tag, or a last frame
+    /// that is cut short. They sit inside the audio as far as a strict
+    /// reader can tell.
+    TrailingJunk,
+    /// A Lyrics3 tag at the end of an MP3, which many readers don't know
+    /// and some mistake for audio.
+    LyricsTag,
+    /// An MP3's Xing, Info, or VBRI header contradicts the stream: the
+    /// stated byte count is wrong, its format differs from the audio's, or
+    /// there is more than one.
+    BadInfoHeader,
+    /// A FLAC metadata block that breaks the format's own rules, such as an
+    /// invalid picture or cue sheet, or a Vorbis comment with an illegal
+    /// field name or text that isn't UTF-8.
+    BadFlacMetadata,
 }
 
 impl ImportIssue {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 21] = [
         Self::WrongExtension,
         Self::Unreadable,
         Self::Truncated,
@@ -80,6 +95,10 @@ impl ImportIssue {
         Self::DamagedTag,
         Self::UnusualTag,
         Self::DamagedSeratoData,
+        Self::TrailingJunk,
+        Self::LyricsTag,
+        Self::BadInfoHeader,
+        Self::BadFlacMetadata,
     ];
 
     /// How likely the issue is to stop an import.
@@ -101,7 +120,11 @@ impl ImportIssue {
             | Self::UnusualFormat
             | Self::LargeArtwork
             | Self::ApeTag
-            | Self::UnusualTag => ImportSeverity::Caution,
+            | Self::UnusualTag
+            | Self::TrailingJunk
+            | Self::LyricsTag
+            | Self::BadInfoHeader
+            | Self::BadFlacMetadata => ImportSeverity::Caution,
         }
     }
 
@@ -125,6 +148,10 @@ impl ImportIssue {
             Self::DamagedTag => "Damaged ID3 tag",
             Self::UnusualTag => "Unusual ID3 tag",
             Self::DamagedSeratoData => "Damaged Serato data",
+            Self::TrailingJunk => "Junk after audio",
+            Self::LyricsTag => "Lyrics3 tag",
+            Self::BadInfoHeader => "Bad Xing or Info header",
+            Self::BadFlacMetadata => "Invalid FLAC metadata",
         }
     }
 
@@ -147,6 +174,10 @@ impl ImportIssue {
             Self::DamagedTag => "damaged_tag",
             Self::UnusualTag => "unusual_tag",
             Self::DamagedSeratoData => "damaged_serato_data",
+            Self::TrailingJunk => "trailing_junk",
+            Self::LyricsTag => "lyrics_tag",
+            Self::BadInfoHeader => "bad_info_header",
+            Self::BadFlacMetadata => "bad_flac_metadata",
         }
     }
 

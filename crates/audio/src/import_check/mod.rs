@@ -22,8 +22,11 @@ mod mp4;
 mod mpeg;
 pub mod repair;
 mod serato;
+mod tail;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod third_party;
 
 use std::fs::File;
 use std::path::Path;
@@ -37,7 +40,7 @@ use crate::hash::tag_blocks::{id3v2_len, skip_id3v2_tags};
 
 /// Bumped whenever a rule changes, so stored results for unchanged files
 /// are recomputed.
-pub const CHECKER_VERSION: u32 = 1;
+pub const CHECKER_VERSION: u32 = 2;
 
 /// One embedded picture larger than this is reported. Not a documented
 /// limit of any app; large artwork is a commonly reported cause of slow or

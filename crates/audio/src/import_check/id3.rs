@@ -200,6 +200,21 @@ fn inspect_frame(major: u8, frame: &RawFrame, out: &mut Findings) {
         );
         return;
     }
+    if major == 3
+        && frame_starts_with_encoding(&frame.id)
+        && matches!(frame.body.first(), Some(2 | 3))
+    {
+        out.add(
+            ImportIssue::UnusualTag,
+            format!(
+                "the {} frame is marked as UTF-8 or UTF-16BE text, which ID3v2.3 doesn't allow (only ISO-8859-1 and UTF-16 with a byte order mark), so readers show garbled text",
+                frame.id
+            ),
+        );
+    }
+    if major == 4 && frame.flags & DATA_LENGTH_INDICATOR != 0 {
+        check_data_length(frame, out);
+    }
     match frame.id.as_str() {
         "APIC" if frame.body.len() > LARGE_ARTWORK_BYTES => out.add(
             ImportIssue::LargeArtwork,
@@ -211,6 +226,50 @@ fn inspect_frame(major: u8, frame: &RawFrame, out: &mut Findings) {
             }
         }
         _ => {}
+    }
+}
+
+/// ID3v2.4 format flag: the frame body starts with a synchsafe length of
+/// the data as it was before unsynchronisation.
+const DATA_LENGTH_INDICATOR: u16 = 0x0001;
+/// ID3v2.4 format flag: the frame body is unsynchronised.
+const FRAME_UNSYNCHRONISED: u16 = 0x0002;
+
+/// Whether frames with this ID start with a text encoding byte.
+fn frame_starts_with_encoding(id: &str) -> bool {
+    id.starts_with('T')
+        || matches!(
+            id,
+            "COMM" | "USLT" | "SYLT" | "WXXX" | "APIC" | "GEOB" | "USER" | "COMR"
+        )
+}
+
+/// Checks a v2.4 frame's data length indicator against the bytes it holds:
+/// equal when the frame isn't unsynchronised, and at most the stored length
+/// when it is (unsynchronisation only adds bytes).
+fn check_data_length(frame: &RawFrame, out: &mut Findings) {
+    let stored = frame.body.len().saturating_sub(4);
+    let indicated = frame
+        .body
+        .get(..4)
+        .filter(|b| b.iter().all(|x| x & 0x80 == 0));
+    let problem = match indicated {
+        None => Some("is missing or isn't synchsafe".to_owned()),
+        Some(bytes) => {
+            let value = synchsafe(bytes);
+            let ok = if frame.flags & FRAME_UNSYNCHRONISED != 0 {
+                value <= stored
+            } else {
+                value == stored
+            };
+            (!ok).then(|| format!("says {value} bytes, but the frame holds {stored}"))
+        }
+    };
+    if let Some(problem) = problem {
+        out.add(
+            ImportIssue::UnusualTag,
+            format!("the {} frame's data length indicator {problem}", frame.id),
+        );
     }
 }
 

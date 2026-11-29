@@ -16,7 +16,7 @@ DJ app importers read headers strictly and refuse instead of recovering. None of
 - A separate, header-level check asks whether the file is built the way a strict reader expects. It never decodes samples, so it runs on every new or changed file at the end of each scan (2.3 to 3.5 s for the 1,151 files on `local/`, against 12.7 s for the whole scan) and stores one row per track. `CHECKER_VERSION` rechecks unchanged files when a rule changes.
 - Findings have a severity. **Problem** means the structure is wrong and strict importers are likely to refuse it: wrong extension, unreadable structure, truncation, a tag in front of FLAC, repeated ID3v2 tags, junk before MP3 audio, a stream that changes format, a damaged ID3 tag, or damaged Serato data. **Caution** means the file is valid but unusual: length disagreements, no length in the header, a LAME checksum mismatch, a bad seek table, an unusual format, large artwork, an APE tag, or an unusual ID3 tag.
 - Truncation is found from what the headers promise, not from decoding. For FLAC, the end of the last frame is compared with STREAMINFO's total samples. That frame is found by scanning the last 256 KiB for frame headers with a valid CRC-8 whose fields agree with STREAMINFO, and keeping the last header that an earlier header leads straight into, which rules out false syncs in compressed audio. For MP3, the frames walked are compared with the Xing, Info, or VBRI frame count, resyncing past damage so a damaged middle isn't mistaken for a missing end.
-- Some findings can be fixed without touching the audio: a wrong extension, an ID3v2 tag in front of `fLaC`, junk between an MP3's tags and its first frame, and an MP3's APE tag. A repair writes a new file next to the original, built only from byte ranges of the original. It keeps the copy only if its audio payload hash (`blake3-payload-v1`) equals the original's and the check no longer reports the fixed issues. `create_new_via_temp` never replaces an existing file.
+- Some findings can be fixed without touching the audio: a wrong extension, an ID3v2 tag in front of `fLaC`, junk between an MP3's tags and its first frame, and an MP3's APE and Lyrics3v2 tags. A repair writes a new file next to the original, built only from byte ranges of the original. It keeps the copy only if its audio payload hash (`blake3-payload-v1`) equals the original's and the check no longer reports the fixed issues. `create_new_via_temp` never replaces an existing file.
 - The original is never changed. A repaired copy is recorded as a conversion waiting for relocation, exactly like a FLAC conversion, so scans skip it and relocation (Phase 6 step 8b) moves Overtone and the DJ apps to it in lockstep. `convert --pending` and `--discard` cover repairs too.
 - Syncing still includes tracks with findings. The Sync view and `overtone-cli sync` warn about tracks in vibes with Problem findings, and the DJ decides.
 
@@ -48,6 +48,66 @@ APE tags stay a caution because most files with one aren't flagged (137 of 163),
 ### Repairs
 
 Each of the 173 repairable files on `local/` was cloned with `cp -c` into a scratch folder and repaired there (`cargo run --release -p overtone-audio --example import_check_corpus -- local/music --repair-into <dir>`). All 173 verified, with matching payload hashes and the fixed issues gone, and none failed. The copies were deleted afterwards.
+
+## Prior-art additions
+
+A survey of other validators and parsers (mp3val, MP3 Diags, Mutagen, libFLAC, and others) found checks we lacked. Those verified against source were added. `CHECKER_VERSION` is now 2, so every library is rechecked once.
+
+### What came from where
+
+- **mp3val** (GPL-2.0-or-later, so its ideas and algorithms can go into GPL-3.0-only code). Read through the Rust port at `kourylape/mp3val` (README: "GNU General Public License v2.0 or later") to confirm what each check compares. No code is copied: the checks are reimplemented in `import_check/mpeg.rs` and `import_check/tail.rs`, and the module header credits the source. Ported: bytes after the last frame that aren't a tag, and a last frame cut short (**Junk after audio**); the Xing or VBRI byte count against the frames walked, counting the info frame and excluding tags (**Bad Xing or Info header**); frame CRC-16 for protected Layer III frames, which covers the last two header bytes and the side information (polynomial 0x8005, start value 0xFFFF; reported as **Audio checksum mismatch**); several APE tags in one file. A RIFF-wrapped MP3 was already reported as **Wrong extension** by the WAV check when the format tag is 0x50 or 0x55.
+- **MP3 Diags** (GPL-2.0-only, not compatible with GPL-3.0-only). Ideas only, written from the idea without reading its code or reusing its message text: a second MPEG stream after the first (**Stream changes format**, found by searching 64 KiB past the last frame for three chained frames of another format), a first frame at a different bitrate than every other frame, fewer than 10 frames, a duplicate Xing, Info, or VBRI header or one that isn't in the first frame, an info frame whose format disagrees with the audio, ID3v2.4 data-length-indicator mismatches, UTF-8 text in an ID3v2.3 tag, an ID3v1 tag before the audio, Lyrics3 tags (**Lyrics3 tag**), and APE tags whose header and footer disagree.
+- **libFLAC** `src/libFLAC/format.c` (BSD-3-Clause, Copyright (C) 2000-2009 Josh Coalson, 2011-2025 Xiph.Org Foundation). `FLAC__format_picture_is_legal`, `FLAC__format_cuesheet_is_legal`, and the Vorbis comment entry rules are reimplemented in `import_check/flac.rs` for blocks read from bytes, with the copyright notice kept in the module header. They are reported as **Invalid FLAC metadata**. Beyond libFLAC's checks, a picture block whose field lengths don't add up and a cue sheet whose tracks don't fill the block are also reported. Values must be valid UTF-8 without U+FFFE and U+FFFF; libFLAC also accepts five- and six-byte sequences that UTF-8 forbids, which we don't.
+- **Mutagen** `tests/data` (GPL-2.0-or-later) and **libFLAC** `test/` (BSD-3-Clause): 25 and 11 small files in `crates/audio/tests/fixtures/third_party/`, with a README giving sources, commits, and licenses. `import_check/third_party.rs` asserts what each produces and why. The same module damages every one of them (cuts and random byte changes) and checks that the checker never panics. `ooming-header.flac`, a Vorbis comment claiming gigabytes, is answered without reading them.
+
+### New issues
+
+All four are Caution: none is a structure that strict importers are known to refuse.
+
+| Issue | Label | Covers |
+|---|---|---|
+| `trailing_junk` | Junk after audio | Bytes after the last frame that aren't a tag, or a last frame cut short |
+| `lyrics_tag` | Lyrics3 tag | Lyrics3v1 or v2 at the end of an MP3 |
+| `bad_info_header` | Bad Xing or Info header | Wrong byte count, an info frame in another format than the audio, duplicate or misplaced headers |
+| `bad_flac_metadata` | Invalid FLAC metadata | Illegal picture, cue sheet, or Vorbis comment |
+
+Everything else maps onto existing issues with a specific detail: a second stream is `stream_changes`, CRC failures are `audio_checksum`, several or broken APE tags are `ape_tag`, ID3v2.4 length indicator and v2.3 UTF-8 problems are `unusual_tag`, an ID3v1 tag before the audio is `junk_before_audio`, and too few frames or an odd first frame is `unusual_format`.
+
+### Repairs
+
+- Stripping trailing garbage is **not offered**. The payload hash (`blake3-payload-v1`) runs from the first frame to where the trailing *tags* begin, so garbage that isn't a tag, and a cut final frame, are inside the payload. A copy without them hashes differently, and a repair is only kept when the hash is unchanged. A test (`the_payload_hash_covers_trailing_junk`) pins this down. Widening the hash to skip garbage would change every stored hash, and weakening the gate for one repair is not acceptable. The finding stays non-repairable, and the detail says what is there.
+- mp3val's fix that drops a frame before a desync is not ported: it removes audio.
+- New: the repair strips Lyrics3v2 tags with the APE tags, and now strips every APE tag when there are several. Both are inside the stripped tag run, so the payload hash is unchanged. Lyrics3v1 has no length field, so it sits inside the payload and isn't repairable.
+
+### Calibration on `local/`
+
+| | before | after |
+|---|---|---|
+| Files with findings | 200 of 1,151 | 208 |
+| `ape_tag` | 171 | 171 |
+| `audio_checksum` | 21 | 21 |
+| `large_artwork` | 3 | 3 |
+| `unusual_format` | 5 | 5 |
+| `unusual_tag` | 3 | 3 |
+| `junk_before_audio` | 2 | 2 |
+| `damaged_tag` | 1 | 1 |
+| `trailing_junk` | | 7 |
+| `lyrics_tag` | | 3 |
+| `bad_info_header` | | 1 |
+| `bad_flac_metadata` | | 0 |
+
+- The new rules add findings to 11 files and none to any FLAC, so FLAC legality has no false positives on the library's FLACs. No file has a frame failing its CRC, fewer than 10 frames, a duplicate Xing header, a first frame at another bitrate, a mismatched length indicator, or UTF-8 in a v2.3 tag, and those rules cost nothing there.
+- Xing byte counts: 539 MP3s state one. 537 match the frames walked exactly. One is off by exactly one frame (the cut last frame, which the encoder counted). One is 182,841 bytes over: `Tom Santa - Rainfall`, which also carries a 0.2 MB APE tag and fails its LAME checksum, so something rewrote the file after encoding. That is the only `bad_info_header`. Because 99.6 percent match exactly, the check allows two frames of difference and reports beyond that. It is skipped when the frame count already disagrees or the last frame is cut short, since those are reported on their own.
+- Trailing junk: of 7 files, 2 are a cut last frame (877 of 1,045 and 293 of 1,044 bytes), 1 is 461 zero bytes, and 4 are 2 to 126 stray bytes. None is among the 27 files Serato flags with `bcrt`, and the base rate is 4 percent, so the finding doesn't predict that flag. That fits Caution.
+- Lyrics3: 3 files, none flagged by Serato. All three repair cleanly.
+- Of the 11 files with new findings, one (`Tom Santa`) is flagged by Serato, and it already was by its APE tag.
+- Repair run: 175 of 175 repairable files verified (up from 173: the 3 Lyrics3 files, one of which also has an APE tag), none failed, copies deleted.
+- Scan-time cost is unchanged within noise (3.4 to 4.5 s for 1,151 files, against 3.6 s before). The CRC loop runs only on protected frames.
+
+### Not done
+
+- A first-frame bitrate rule was kept: it is silent on `local/` and fires only when all later frames share one bitrate that the first doesn't, so variable bitrate files are exempt.
+- The Xing header's missing byte field (Mixxx issue 7768), Serato's M4A `markers` atom, TagLib's test data, Lofty's fixtures, and forum-reported causes were left to separate verification.
 
 ## Not covered
 

@@ -70,6 +70,8 @@ Use clones in a throwaway Serato library. `ot scan local/music`, then `ot ls --i
 - [ ] Import a repaired FLAC that had an ID3 tag in front of it and a repaired `.mp3` renamed to `.m4a` into Serato, Rekordbox, and Traktor: all three read and play them.
 - [ ] Import `Tokyo Drift (Keenan Mathias Remix).wav` (empty `LIST` chunk, which ffmpeg refuses) into each app and note which refuse it.
 - [ ] Download a file and interrupt it partway (or `head -c` a copy), scan, and check that it is listed as Truncated and that Serato refuses or misreads it.
+- [ ] Import the MP3s the new rules flag on `local/` (trailing junk, a Lyrics3 tag, the Xing byte count on `Tom Santa - Rainfall`) into a throwaway Serato library and note whether Serato flags or misreads any. If none does, the Caution severity is right.
+- [ ] Repair clones of the three Lyrics3 MP3s and import the copies into Serato: they play, and the cue points still line up.
 - [ ] In the desktop app, the **May not import** chip, the findings in the inspector, **Repair…**, and the warning in **Sync** read clearly at 1280x860 and 840x560.
 
 ## Export copies

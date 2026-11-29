@@ -1,5 +1,13 @@
-//! FLAC: STREAMINFO, the seek table, artwork, Serato fields, a tag in front
-//! of the stream, and whether the audio runs as long as STREAMINFO says.
+//! FLAC: STREAMINFO, the seek table, artwork, Serato fields, the legality of
+//! picture, cue sheet, and Vorbis comment blocks, a tag in front of the
+//! stream, and whether the audio runs as long as STREAMINFO says.
+//!
+//! The legality rules for pictures, cue sheets, and Vorbis comments are
+//! those of libFLAC's `format.c` (`FLAC__format_picture_is_legal`,
+//! `FLAC__format_cuesheet_is_legal`, and the Vorbis comment entry checks),
+//! reimplemented here for blocks that are read from bytes instead of
+//! built in memory. libFLAC is BSD-3-Clause licensed, Copyright (C)
+//! 2000-2009 Josh Coalson and 2011-2025 Xiph.Org Foundation.
 
 use std::fs::File;
 
@@ -14,6 +22,7 @@ const CONTAINER: &str = "FLAC";
 const STREAMINFO: u8 = 0;
 const SEEKTABLE: u8 = 3;
 const VORBIS_COMMENT: u8 = 4;
+const CUESHEET: u8 = 5;
 const PICTURE: u8 = 6;
 const INVALID: u8 = 127;
 /// A seek point with this sample number is a placeholder.
@@ -102,14 +111,45 @@ pub(super) fn check(
                 info = Some(parse_streaminfo(&bytes));
             }
             SEEKTABLE => seektable = Some((body, len)),
-            PICTURE if len > LARGE_ARTWORK_BYTES as u64 => out.add(
-                ImportIssue::LargeArtwork,
-                format!("a {} embedded picture", megabytes(len)),
-            ),
+            PICTURE => {
+                if len > LARGE_ARTWORK_BYTES as u64 {
+                    out.add(
+                        ImportIssue::LargeArtwork,
+                        format!("a {} embedded picture", megabytes(len)),
+                    );
+                }
+                let head =
+                    src.read_up_to(body, usize::try_from(len.min(PICTURE_HEAD)).unwrap_or(0))?;
+                if let Some(problem) = picture_problem(&head, len) {
+                    out.add(
+                        ImportIssue::BadFlacMetadata,
+                        format!("the picture block {problem}"),
+                    );
+                }
+            }
+            CUESHEET => {
+                let bytes =
+                    src.read_up_to(body, usize::try_from(len.min(CUESHEET_MAX)).unwrap_or(0))?;
+                if let Some(problem) = cuesheet_problem(&bytes, len) {
+                    out.add(
+                        ImportIssue::BadFlacMetadata,
+                        format!("the cue sheet {problem}"),
+                    );
+                }
+            }
             VORBIS_COMMENT => {
                 let bytes = src.read_up_to(body, usize::try_from(len).unwrap_or(0))?;
                 match parse_vorbis_comment(&bytes) {
-                    Ok(comment) => serato::check_vorbis(&comment.entries, out),
+                    Ok(comment) => {
+                        if let Some(problem) = comment.entries.iter().find_map(|e| entry_problem(e))
+                        {
+                            out.add(
+                                ImportIssue::BadFlacMetadata,
+                                format!("the Vorbis comment {problem}"),
+                            );
+                        }
+                        serato::check_vorbis(&comment.entries, out);
+                    }
                     Err(err) => out.add(
                         ImportIssue::DamagedTag,
                         format!("the Vorbis comment block doesn't parse: {err}"),
@@ -173,6 +213,182 @@ pub(super) fn check(
         return Ok(());
     }
     check_length(src, audio_start, audio_end, &info, out)
+}
+
+/// Bytes of a picture block read to check its text fields.
+const PICTURE_HEAD: u64 = 64 * 1024;
+/// The largest cue sheet worth reading: 100 tracks with 255 indices each is
+/// well under this.
+const CUESHEET_MAX: u64 = 1024 * 1024;
+
+fn be32(bytes: &[u8], at: usize) -> Option<u64> {
+    let b = bytes.get(at..at + 4)?;
+    Some(u64::from(u32::from_be_bytes([b[0], b[1], b[2], b[3]])))
+}
+
+/// Whether `bytes` is UTF-8 that libFLAC accepts: well formed, without
+/// surrogates, overlong forms, or the non-characters U+FFFE and U+FFFF.
+fn legal_utf8(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok_and(|s| !s.contains(['\u{FFFE}', '\u{FFFF}']))
+}
+
+/// What is wrong with a PICTURE block, given its first bytes and its full
+/// length: a MIME type outside printable ASCII, a description that isn't
+/// UTF-8, or field lengths that don't add up to the block.
+fn picture_problem(head: &[u8], len: u64) -> Option<String> {
+    let truncated = || Some("is too short for its own fields".to_owned());
+    let Some(mime_len) = be32(head, 4) else {
+        return truncated();
+    };
+    let mime_end = 8 + mime_len;
+    if mime_end + 4 > len {
+        return truncated();
+    }
+    // The text fields are small; give up checking them past what was read.
+    let mime = usize::try_from(mime_end)
+        .ok()
+        .and_then(|end| head.get(8..end))?;
+    if mime.iter().any(|b| !(0x20..=0x7E).contains(b)) {
+        return Some("has a MIME type with characters outside printable ASCII".to_owned());
+    }
+    let desc_len = be32(head, usize::try_from(mime_end).ok()?)?;
+    let desc_start = mime_end + 4;
+    // Width, height, depth, colour count, and the data length follow.
+    let data_len_at = desc_start + desc_len + 16;
+    if data_len_at + 4 > len {
+        return Some("has a description that runs past the end of the block".to_owned());
+    }
+    if let Some(desc) =
+        head.get(usize::try_from(desc_start).ok()?..usize::try_from(desc_start + desc_len).ok()?)
+        && !legal_utf8(desc)
+    {
+        return Some("has a description that isn't valid UTF-8".to_owned());
+    }
+    // The data length sits too far in to have been read for a long description.
+    let data_len = be32(head, usize::try_from(data_len_at).ok()?)?;
+    (data_len_at + 4 + data_len != len).then(|| {
+        format!(
+            "says its picture is {data_len} bytes, but the block holds {}",
+            len.saturating_sub(data_len_at + 4)
+        )
+    })
+}
+
+/// One cue sheet track, as far as legality needs it.
+struct CueTrack {
+    offset: u64,
+    number: u8,
+    indices: Vec<(u64, u8)>,
+}
+
+/// What is wrong with a CUESHEET block, by libFLAC's rules for a cue sheet
+/// that is (or isn't) CD-DA.
+fn cuesheet_problem(bytes: &[u8], len: u64) -> Option<String> {
+    const HEADER: usize = 128 + 8 + 1 + 258;
+    if bytes.len() < HEADER + 1 {
+        return Some("is too short for its own fields".to_owned());
+    }
+    let lead_in = u64::from_be_bytes(bytes[128..136].try_into().ok()?);
+    let is_cd = bytes[136] & 0x80 != 0;
+    let count = usize::from(bytes[HEADER]);
+    // A block read in full that stops inside its tracks is damaged; one cut
+    // short by the read limit is only too big to check.
+    let cut = || (bytes.len() as u64 == len).then(|| "ends inside its tracks".to_owned());
+    let mut pos = HEADER + 1;
+    let mut tracks = Vec::with_capacity(count);
+    for _ in 0..count {
+        let Some(head) = bytes.get(pos..pos + 36) else {
+            return cut();
+        };
+        let indices = usize::from(head[35]);
+        let offset = u64::from_be_bytes(head[..8].try_into().ok()?);
+        pos += 36;
+        let mut list = Vec::with_capacity(indices);
+        for _ in 0..indices {
+            let Some(index) = bytes.get(pos..pos + 12) else {
+                return cut();
+            };
+            list.push((u64::from_be_bytes(index[..8].try_into().ok()?), index[8]));
+            pos += 12;
+        }
+        tracks.push(CueTrack {
+            offset,
+            number: head[8],
+            indices: list,
+        });
+    }
+    if pos as u64 != len {
+        return Some(format!(
+            "has {count} tracks that take {pos} bytes, but the block is {len}"
+        ));
+    }
+    if is_cd {
+        if lead_in < 2 * 44_100 {
+            return Some("is a CD-DA cue sheet with a lead-in shorter than 2 seconds".to_owned());
+        }
+        if lead_in % 588 != 0 {
+            return Some(
+                "is a CD-DA cue sheet whose lead-in isn't a whole number of 588-sample frames"
+                    .to_owned(),
+            );
+        }
+    }
+    let Some(last) = tracks.last() else {
+        return Some("has no tracks, not even the lead-out".to_owned());
+    };
+    if is_cd && last.number != 170 {
+        return Some("is a CD-DA cue sheet whose lead-out isn't track 170".to_owned());
+    }
+    for (i, track) in tracks.iter().enumerate() {
+        let n = track.number;
+        if n == 0 {
+            return Some("has a track numbered 0".to_owned());
+        }
+        if is_cd && !((1..=99).contains(&n) || n == 170) {
+            return Some(format!("is a CD-DA cue sheet with a track numbered {n}"));
+        }
+        if is_cd && track.offset % 588 != 0 {
+            return Some(format!(
+                "is a CD-DA cue sheet where track {n} doesn't start on a 588-sample boundary"
+            ));
+        }
+        if i + 1 < tracks.len() {
+            match track.indices.first() {
+                None => return Some(format!("has track {n} without an index point")),
+                Some((_, first)) if *first > 1 => {
+                    return Some(format!("has track {n} whose first index isn't 0 or 1"));
+                }
+                _ => {}
+            }
+        }
+        for (j, (offset, number)) in track.indices.iter().enumerate() {
+            if is_cd && offset % 588 != 0 {
+                return Some(format!(
+                    "is a CD-DA cue sheet where an index of track {n} isn't on a 588-sample boundary"
+                ));
+            }
+            if j > 0 && *number != track.indices[j - 1].1.wrapping_add(1) {
+                return Some(format!(
+                    "has track {n} whose index numbers don't count up by 1"
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// What is wrong with one Vorbis comment `NAME=value` entry: a name outside
+/// printable ASCII (0x20 to 0x7D), or a value that isn't UTF-8.
+fn entry_problem(entry: &[u8]) -> Option<String> {
+    let eq = entry.iter().position(|b| *b == b'=')?;
+    let name = &entry[..eq];
+    let shown = String::from_utf8_lossy(&name[..name.len().min(40)]).into_owned();
+    if name.iter().any(|b| !(0x20..=0x7D).contains(b)) {
+        return Some(format!(
+            "has a field name ({shown:?}) with characters outside printable ASCII"
+        ));
+    }
+    (!legal_utf8(&entry[eq + 1..])).then(|| format!("has a {shown} value that isn't valid UTF-8"))
 }
 
 fn check_seektable(

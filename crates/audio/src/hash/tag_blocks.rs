@@ -43,7 +43,7 @@ fn id3v2_len_with_magic(bytes: &[u8], magic: [u8; 3]) -> Option<u64> {
 
 /// If `bytes` is an ID3v2.4 footer (`3DI`), the whole tag's length. Only
 /// v2.4 defines footers, and the footer must carry the footer flag.
-fn id3v2_footer_len(bytes: &[u8]) -> Option<u64> {
+pub(crate) fn id3v2_footer_len(bytes: &[u8]) -> Option<u64> {
     let len = id3v2_len_with_magic(bytes, *b"3DI")?;
     (bytes[3] == 4 && bytes[5] & 0x10 != 0).then_some(len)
 }

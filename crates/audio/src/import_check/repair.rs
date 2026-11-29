@@ -76,14 +76,14 @@ pub fn plan_repair(path: &Path) -> Result<Option<RepairPlan>, AudioError> {
             if fixes.contains(&ImportIssue::JunkBeforeAudio) {
                 remove.push(tags_end..first_frame);
             }
-            if fixes.contains(&ImportIssue::ApeTag) {
+            if fixes.contains(&ImportIssue::ApeTag) || fixes.contains(&ImportIssue::LyricsTag) {
                 let audio_end = trailing_tags_start(&mut src, first_frame, len)
                     .map_err(|e| payload_error(path, e))?;
-                if let Some(ape) = super::mpeg::ape_range(&mut src, audio_end)
+                for range in super::mpeg::strippable_tail(&mut src, audio_end)
                     .map_err(|e| payload_error(path, e))?
                 {
-                    dropped.push("APE tag".to_owned());
-                    remove.push(ape);
+                    dropped.push(tail_name(&mut src, &range).map_err(|e| payload_error(path, e))?);
+                    remove.push(range);
                 }
             }
             fixes.retain(|f| {
@@ -91,6 +91,7 @@ pub fn plan_repair(path: &Path) -> Result<Option<RepairPlan>, AudioError> {
                     f,
                     ImportIssue::JunkBeforeAudio
                         | ImportIssue::ApeTag
+                        | ImportIssue::LyricsTag
                         | ImportIssue::WrongExtension
                 )
             });
@@ -168,6 +169,18 @@ pub fn write_repair(roots: &ProtectedRoots, plan: &RepairPlan) -> Result<(), Aud
         Ok(())
     })?;
     Ok(())
+}
+
+/// What the tag block at `range` is called, for the list of what a repair
+/// leaves out.
+fn tail_name(src: &mut Source<File>, range: &Range<u64>) -> Result<String, PayloadError> {
+    let end = src.read_up_to(range.end - 9, 9)?;
+    Ok(if end == b"LYRICS200" {
+        "Lyrics3 tag"
+    } else {
+        "APE tag"
+    }
+    .to_owned())
 }
 
 fn copy_ranges(source: &Path, ranges: &[Range<u64>], target: &Path) -> io::Result<()> {

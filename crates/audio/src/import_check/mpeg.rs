@@ -1,12 +1,24 @@
 //! MP3: leading tags, junk before the first frame, a walk over every frame
-//! header (format changes, free format, variable bitrate), the Xing or VBRI
-//! frame count against the frames actually present, and trailing APE tags.
+//! header (format changes, free format, variable bitrate, frame checksums,
+//! the Xing, Info, or VBRI header against the stream), what follows the last
+//! frame, and trailing tags.
+//!
+//! The checks for junk or a cut frame after the audio, the byte count in a
+//! Xing or VBRI header, failed frame CRCs, and several APE tags follow what
+//! mp3val reports (<https://mp3val.sourceforge.net>, GPL-2.0-or-later). The
+//! checks for a second stream, a duplicate or misplaced Xing header, a Xing
+//! header that disagrees with the stream, a first frame at a different
+//! bitrate, and Lyrics3 tags follow the defect list of MP3 Diags
+//! (GPL-2.0-only), reimplemented from the idea alone. Neither project's
+//! code or message text is used here.
 
 use std::fs::File;
+use std::ops::Range;
 
 use overtone_model::ImportIssue;
 
-use super::{Findings, clock};
+use super::tail::{self, TailKind};
+use super::{Findings, clock, megabytes};
 use crate::hash::mpeg::{MpegHeader, parse_mpeg_header};
 use crate::hash::source::{PayloadError, Source};
 use crate::hash::tag_blocks::trailing_tags_start;
@@ -18,37 +30,29 @@ const MAX_TAG_BYTES: u64 = 64 * 1024 * 1024;
 /// Frames of slack before a frame-count disagreement is reported: encoders
 /// differ on whether they count the info frame and a cut final frame.
 const FRAME_SLACK: u64 = 2;
+/// Fewer audio frames than this are too few for a reader to recognise the
+/// file as MPEG audio.
+const MIN_FRAMES: u64 = 10;
+/// Frames at the start searched for Xing, Info, or VBRI headers.
+const INFO_SEARCH_FRAMES: u64 = 6;
 
 /// An APE tag larger than this almost always holds cover art.
 const LARGE_APE_BYTES: u64 = 100 * 1024;
+/// Longest Lyrics3 v1 tag: 5100 bytes of text plus its markers.
+const LYRICS3V1_MAX: u64 = 5100 + 20;
 
-/// Where the APEv2 tag at the end of an MP3 sits (header to footer), if
-/// there is one, given where the audio ends. ID3v1 may follow it.
-pub(super) fn ape_range(
+/// The tags after the audio that a repair can strip without touching the
+/// audio payload: APE tags and Lyrics3v2 tags.
+pub(super) fn strippable_tail(
     src: &mut Source<File>,
     audio_end: u64,
-) -> Result<Option<std::ops::Range<u64>>, PayloadError> {
+) -> Result<Vec<Range<u64>>, PayloadError> {
     let len = src.len();
-    let mut end = len;
-    if len >= audio_end + 128 && src.read_up_to(len - 128, 3)? == b"TAG" {
-        end -= 128;
-    }
-    if end < audio_end + 32 {
-        return Ok(None);
-    }
-    let footer = src.read_up_to(end - 32, 32)?;
-    if !footer.starts_with(b"APETAGEX") {
-        return Ok(None);
-    }
-    let size = u64::from(u32::from_le_bytes([
-        footer[12], footer[13], footer[14], footer[15],
-    ]));
-    let flags = u32::from_le_bytes([footer[20], footer[21], footer[22], footer[23]]);
-    let header = if flags & 0x8000_0000 != 0 { 32 } else { 0 };
-    let start = end
-        .checked_sub(size + header)
-        .filter(|start| *start >= audio_end);
-    Ok(start.map(|start| start..end))
+    Ok(tail::scan(src, audio_end, len)?
+        .into_iter()
+        .filter(|b| matches!(b.kind, TailKind::Ape { .. } | TailKind::Lyrics3v2))
+        .map(|b| b.range)
+        .collect())
 }
 
 pub(super) fn check(
@@ -74,40 +78,42 @@ pub(super) fn check(
             usize::try_from(first_frame - tags_end).unwrap_or(0),
         )?;
         if gap.iter().any(|b| *b != 0) {
-            out.add_repairable(
-                ImportIssue::JunkBeforeAudio,
-                format!(
-                    "{} bytes of unexplained data between {} and the first audio frame",
-                    gap.len(),
-                    if tags_end > 0 {
-                        "the tags"
-                    } else {
-                        "the start of the file"
-                    }
-                ),
-            );
+            let place = if tags_end > 0 {
+                "the tags"
+            } else {
+                "the start of the file"
+            };
+            if let Some(detail) = info_frame_in_other_format(src, &gap, first_frame)? {
+                out.add(ImportIssue::BadInfoHeader, detail);
+            } else if gap.starts_with(b"TAG") && gap.len() >= 128 {
+                // ID3v1 belongs at the end; at the start a reader sees junk.
+                out.add_repairable(
+                    ImportIssue::JunkBeforeAudio,
+                    format!(
+                        "an ID3v1 tag ({} bytes in all) between {place} and the first audio frame, where ID3v1 isn't read",
+                        gap.len()
+                    ),
+                );
+            } else {
+                out.add_repairable(
+                    ImportIssue::JunkBeforeAudio,
+                    format!(
+                        "{} bytes of unexplained data between {place} and the first audio frame",
+                        gap.len()
+                    ),
+                );
+            }
         }
     }
     let audio_end = trailing_tags_start(src, first_frame, src.len())?;
-    if let Some(ape) = ape_range(src, audio_end)? {
-        out.add_repairable(
-            ImportIssue::ApeTag,
-            format!(
-                "a {} APE tag at the end of the file{}",
-                super::megabytes(ape.end - ape.start),
-                if ape.end - ape.start > LARGE_APE_BYTES {
-                    ", probably holding artwork"
-                } else {
-                    ""
-                }
-            ),
-        );
-    }
+    let len = src.len();
+    report_tail_tags(&tail::scan(src, audio_end, len)?, out);
     let walk = walk_frames(src, first_frame, audio_end)?;
     let Some(first) = walk.first else {
         return Ok(());
     };
     report(&walk, first, out);
+    check_after_audio(src, &walk, first, audio_end, out)?;
     if let Some((at, len, tag)) = walk.lame {
         let (tag_ok, music_ok) = lame_checks(src, at, len, tag)?;
         if music_ok == Some(false) {
@@ -125,13 +131,81 @@ pub(super) fn check(
     Ok(())
 }
 
+/// When the bytes before the first audio frame are exactly one Xing, Info,
+/// or VBRI frame whose format differs from the audio's (so the frame finder
+/// can't chain it to the audio and counts it as junk), what that says.
+fn info_frame_in_other_format(
+    src: &mut Source<File>,
+    gap: &[u8],
+    first_frame: u64,
+) -> Result<Option<String>, PayloadError> {
+    let Some(info) = parse_mpeg_header(gap) else {
+        return Ok(None);
+    };
+    if info.len != gap.len() as u64 || info_header(gap, info).is_none() {
+        return Ok(None);
+    }
+    let Some(audio) = parse_mpeg_header(&src.read_up_to(first_frame, 4)?) else {
+        return Ok(None);
+    };
+    Ok(Some(format!(
+        "the info frame is {}, but the audio after it is {}, so apps that read the sample rate from it show the wrong length",
+        describe(info),
+        describe(audio)
+    )))
+}
+
+/// What the tag blocks after the audio say: APE tags (how many, how big,
+/// whether header and footer agree) and Lyrics3v2.
+fn report_tail_tags(blocks: &[tail::TailBlock], out: &mut Findings) {
+    let apes: Vec<&tail::TailBlock> = blocks
+        .iter()
+        .filter(|b| matches!(b.kind, TailKind::Ape { .. }))
+        .collect();
+    if !apes.is_empty() {
+        let bytes: u64 = apes.iter().map(|b| b.range.end - b.range.start).sum();
+        let broken = apes.iter().find_map(|b| match b.kind {
+            TailKind::Ape { broken } => broken,
+            _ => None,
+        });
+        let mut detail = if let [one] = apes.as_slice() {
+            format!(
+                "a {} APE tag at the end of the file",
+                megabytes(one.range.end - one.range.start)
+            )
+        } else {
+            format!(
+                "{} APE tags ({} in all) at the end of the file; readers use one and ignore the rest",
+                apes.len(),
+                megabytes(bytes)
+            )
+        };
+        if bytes > LARGE_APE_BYTES {
+            detail.push_str(", probably holding artwork");
+        }
+        if let Some(broken) = broken {
+            detail.push_str(&format!("; {broken}"));
+        }
+        out.add_repairable(ImportIssue::ApeTag, detail);
+    }
+    if blocks.iter().any(|b| b.kind == TailKind::Lyrics3v2) {
+        out.add_repairable(
+            ImportIssue::LyricsTag,
+            "a Lyrics3 tag after the audio, which many readers don't know and some mistake for audio",
+        );
+    }
+}
+
 #[derive(Debug, Default)]
 struct Walk {
+    /// The first audio frame, or the info frame until the audio starts.
     first: Option<MpegHeader>,
     /// Frames counted, excluding a Xing, Info, or VBRI frame.
     frames: u64,
-    /// Frames the Xing, Info, or VBRI header says the stream has.
-    stated_frames: Option<u64>,
+    /// The Xing, Info, or VBRI header in the first frame.
+    info: Option<InfoHeader>,
+    /// Whether `first` is still the info frame's own header.
+    first_is_info: bool,
     variable_bitrate: bool,
     /// Where the stream first changes version, layer, or sample rate.
     change: Option<(u64, MpegHeader)>,
@@ -139,6 +213,36 @@ struct Walk {
     /// The LAME extension of the info frame: where the frame starts, its
     /// length, and what the tag says.
     lame: Option<(u64, u64, LameTag)>,
+    /// A Xing, Info, or VBRI header found in a later frame: its frame
+    /// number (the first frame is 1) and name.
+    extra_info: Option<(u64, &'static str)>,
+    /// Bytes of every frame walked, info frame included, as the Xing and
+    /// VBRI byte counts measure them.
+    mpeg_bytes: u64,
+    /// Where the last complete frame ends.
+    end: u64,
+    /// The last frame runs past the end of the audio: bytes present and
+    /// bytes the frame needs.
+    partial: Option<(u64, u64)>,
+    /// The walk stopped before the end of the audio (damage it couldn't
+    /// resync past, or free format).
+    stopped_early: bool,
+    /// Frames with a CRC, and how many of those fail it.
+    crc_checked: u64,
+    crc_failed: u64,
+    /// Bitrate of the first audio frame, of the second, and whether every
+    /// frame after the first matches the second.
+    first_bitrate: Option<u32>,
+    rest_bitrate: Option<u32>,
+    rest_uniform: bool,
+}
+
+/// A Xing, Info, or VBRI header: what it says about the stream.
+#[derive(Debug, Clone, Copy)]
+struct InfoHeader {
+    name: &'static str,
+    frames: Option<u64>,
+    bytes: Option<u64>,
 }
 
 /// The checksums in a LAME (or Lavc, which writes the same layout) tag.
@@ -224,60 +328,136 @@ fn lame_checks(
 /// `start`. Stops at the first gap: damage inside the stream is the
 /// integrity check's job, and a strict reader sees the same stop.
 fn walk_frames(src: &mut Source<File>, start: u64, end: u64) -> Result<Walk, PayloadError> {
-    let mut walk = Walk::default();
+    let mut walk = Walk {
+        rest_uniform: true,
+        end: start,
+        ..Walk::default()
+    };
     let mut buf = Vec::new();
     let mut buf_start = start;
     let mut pos = start;
     let mut samples = 0u64;
+    // Frames seen, info frame included.
+    let mut seen = 0u64;
     loop {
         if end.saturating_sub(pos) < 4 {
             break;
         }
-        // Keep the whole next header (and a Xing header, for the first
-        // frame) in the buffer.
-        let need = if walk.first.is_none() { 256 } else { 4 };
+        // Keep the whole next header, the side information after it, and a
+        // Xing or VBRI header in the buffer (more of it for the first frame,
+        // which holds a LAME tag).
+        let need = if walk.first.is_none() { 256 } else { 64 };
         if pos + need > buf_start + buf.len() as u64 {
             buf = src.read_up_to(pos, CHUNK.min(usize::try_from(end - pos).unwrap_or(CHUNK)))?;
             buf_start = pos;
         }
         let at = usize::try_from(pos - buf_start).unwrap_or(usize::MAX);
         let Some(header) = buf.get(at..).and_then(parse_mpeg_header) else {
-            match resync(src, pos, end, walk.first)? {
-                Some(next) => {
-                    pos = next;
-                    continue;
-                }
-                None => break,
+            if let Some(next) = resync(src, pos, end, walk.first)? {
+                pos = next;
+                continue;
             }
+            walk.stopped_early = true;
+            break;
         };
         if header.len == 0 {
             walk.free_format = true;
+            walk.stopped_early = true;
             break;
         }
+        seen += 1;
+        let frame = &buf[at..];
+        let mut is_info_frame = false;
         match walk.first {
             None => {
                 walk.first = Some(header);
-                if let Some(stated) = info_frame_count(&buf[at..], header) {
-                    walk.stated_frames = Some(stated);
-                    walk.lame = lame_tag(&buf[at..], header).map(|tag| (pos, header.len, tag));
-                    pos += header.len;
-                    continue;
+                if let Some(info) = info_header(frame, header) {
+                    walk.info = Some(info);
+                    walk.first_is_info = true;
+                    walk.lame = lame_tag(frame, header).map(|tag| (pos, header.len, tag));
+                    is_info_frame = true;
                 }
             }
             Some(first) => {
-                if !first.same_stream(header) && walk.change.is_none() {
-                    walk.change = Some((samples, header));
+                if walk.first_is_info {
+                    // The first audio frame. The frame finder only accepts
+                    // a first frame that chains into the audio, so the info
+                    // frame is in the same format.
+                    walk.first_is_info = false;
+                    walk.first = Some(header);
+                } else {
+                    if !first.same_stream(header) && walk.change.is_none() {
+                        walk.change = Some((samples, header));
+                    }
+                    if header.bitrate_kbps != first.bitrate_kbps {
+                        walk.variable_bitrate = true;
+                    }
                 }
-                if header.bitrate_kbps != first.bitrate_kbps {
-                    walk.variable_bitrate = true;
+                if seen <= INFO_SEARCH_FRAMES
+                    && walk.extra_info.is_none()
+                    && let Some(extra) = info_header(frame, header)
+                {
+                    walk.extra_info = Some((seen, extra.name));
                 }
             }
         }
+        let next = pos + header.len;
+        if next > end {
+            // The last frame is cut short.
+            walk.partial = Some((end - pos, header.len));
+            walk.end = pos;
+            break;
+        }
+        walk.mpeg_bytes += header.len;
+        walk.end = next;
+        if is_info_frame {
+            pos = next;
+            continue;
+        }
+        if header.layer == 3 && frame[1] & 1 == 0 {
+            check_frame_crc(frame, header, &mut walk);
+        }
+        match walk.frames {
+            0 => walk.first_bitrate = Some(header.bitrate_kbps),
+            1 => walk.rest_bitrate = Some(header.bitrate_kbps),
+            _ => walk.rest_uniform &= walk.rest_bitrate == Some(header.bitrate_kbps),
+        }
         walk.frames += 1;
         samples += u64::from(header.samples());
-        pos += header.len;
+        pos = next;
     }
     Ok(walk)
+}
+
+/// Checks the CRC-16 of a protected Layer III frame: it covers the last two
+/// header bytes and the side information, and sits right after the header.
+fn check_frame_crc(frame: &[u8], header: MpegHeader, walk: &mut Walk) {
+    let side = header.side_info_len();
+    let Some(covered) = frame.get(..6 + side) else {
+        return;
+    };
+    let stored = u16::from_be_bytes([covered[4], covered[5]]);
+    walk.crc_checked += 1;
+    if mpeg_crc(&covered[2..4], &covered[6..]) != stored {
+        walk.crc_failed += 1;
+    }
+}
+
+/// The CRC-16 of MPEG audio (polynomial 0x8005, start value 0xFFFF, most
+/// significant bit first) over `parts` in order.
+fn mpeg_crc(head: &[u8], side_info: &[u8]) -> u16 {
+    let mut crc = 0xFFFF_u16;
+    for &byte in head.iter().chain(side_info) {
+        crc ^= u16::from(byte) << 8;
+        for _ in 0..8 {
+            crc = if crc & 0x8000 != 0 {
+                (crc << 1) ^ 0x8005
+            } else {
+                crc << 1
+            };
+        }
+    }
+    crc
 }
 
 /// Bytes searched past a damaged spot for the stream to pick up again.
@@ -321,25 +501,52 @@ fn resync(
     Ok(None)
 }
 
-/// The frame count from a Xing, Info, or VBRI header in the first frame.
-fn info_frame_count(frame: &[u8], header: MpegHeader) -> Option<u64> {
-    let crc = if frame[1] & 1 == 0 { 2 } else { 0 };
+/// The Xing, Info, or VBRI header in an MPEG frame, if it has one.
+fn info_header(frame: &[u8], header: MpegHeader) -> Option<InfoHeader> {
+    if header.layer != 3 {
+        return None;
+    }
+    let crc = if frame.get(1)? & 1 == 0 { 2 } else { 0 };
     let xing = 4 + crc + header.side_info_len();
-    if let Some(tag) = frame.get(xing..xing + 12)
+    if let Some(tag) = frame.get(xing..xing + 8)
         && matches!(&tag[..4], b"Xing" | b"Info")
     {
         let flags = u32::from_be_bytes([tag[4], tag[5], tag[6], tag[7]]);
-        // Bit 0: the frame count is present. A header without it still
-        // marks this as an info frame, with no count.
-        return Some(if flags & 1 != 0 {
-            u64::from(u32::from_be_bytes([tag[8], tag[9], tag[10], tag[11]]))
-        } else {
-            u64::MAX
+        let field = |at: usize| {
+            let bytes = frame.get(xing + at..xing + at + 4)?;
+            Some(u64::from(u32::from_be_bytes(bytes.try_into().ok()?)))
+        };
+        // Bit 0: the frame count is present. Bit 1: the byte count follows
+        // it, or comes first when the frame count is left out.
+        let frames = (flags & 1 != 0).then(|| field(8)).flatten();
+        let bytes_at = if flags & 1 != 0 { 12 } else { 8 };
+        let bytes = (flags & 2 != 0).then(|| field(bytes_at)).flatten();
+        return Some(InfoHeader {
+            name: if &tag[..4] == b"Xing" { "Xing" } else { "Info" },
+            frames,
+            bytes,
         });
     }
     let vbri = frame.get(36..54)?;
-    (&vbri[..4] == b"VBRI")
-        .then(|| u64::from(u32::from_be_bytes([vbri[14], vbri[15], vbri[16], vbri[17]])))
+    (&vbri[..4] == b"VBRI").then(|| InfoHeader {
+        name: "VBRI",
+        frames: Some(u64::from(u32::from_be_bytes([
+            vbri[14], vbri[15], vbri[16], vbri[17],
+        ]))),
+        bytes: Some(u64::from(u32::from_be_bytes([
+            vbri[10], vbri[11], vbri[12], vbri[13],
+        ]))),
+    })
+}
+
+/// "MPEG-1 at 44.1 kHz", for saying how two headers differ.
+fn describe(header: MpegHeader) -> String {
+    let version = ["MPEG-1", "MPEG-2", "MPEG-2.5"][usize::from(header.version.min(2))];
+    format!(
+        "{version} Layer {} at {} kHz",
+        header.layer,
+        f64::from(header.sample_rate) / 1000.0
+    )
 }
 
 fn report(walk: &Walk, first: MpegHeader, out: &mut Findings) {
@@ -375,11 +582,12 @@ fn report(walk: &Walk, first: MpegHeader, out: &mut Findings) {
         );
     }
     let samples = u64::from(first.samples());
-    match walk.stated_frames {
-        Some(u64::MAX) => {}
+    let mut length_reported = false;
+    match walk.info.and_then(|info| info.frames) {
         Some(stated) => {
             let slack = FRAME_SLACK.max(stated / 200);
             if walk.frames + slack < stated {
+                length_reported = true;
                 out.add(
                     ImportIssue::Truncated,
                     format!(
@@ -389,6 +597,7 @@ fn report(walk: &Walk, first: MpegHeader, out: &mut Findings) {
                     ),
                 );
             } else if walk.frames > stated + slack {
+                length_reported = true;
                 out.add(
                     ImportIssue::LengthMismatch,
                     format!(
@@ -399,10 +608,174 @@ fn report(walk: &Walk, first: MpegHeader, out: &mut Findings) {
                 );
             }
         }
-        None if walk.variable_bitrate => out.add(
+        None if walk.info.is_none() && walk.variable_bitrate => out.add(
             ImportIssue::UnknownLength,
             "variable bitrate with no Xing or VBRI header, so apps that estimate the length from the first frame show the wrong length and seek to the wrong place",
         ),
         None => {}
+    }
+    report_info(walk, length_reported, out);
+    report_frames(walk, first, out);
+}
+
+/// The Xing, Info, or VBRI header against the stream it heads.
+fn report_info(walk: &Walk, length_reported: bool, out: &mut Findings) {
+    if let Some((frame, name)) = walk.extra_info {
+        let detail = match walk.info {
+            Some(info) => format!(
+                "a second {name} header in frame {frame}, after the {} header in the first",
+                info.name
+            ),
+            None => format!(
+                "a {name} header in frame {frame} instead of the first frame, where readers look for it"
+            ),
+        };
+        out.add(ImportIssue::BadInfoHeader, detail);
+    }
+    // A byte count that is off by a few frames follows from a cut or
+    // padded file, which the frame count and tail checks already report.
+    if let Some(info) = walk.info
+        && let Some(stated) = info.bytes
+        && !length_reported
+        && walk.partial.is_none()
+    {
+        let slack = BYTES_SLACK_FRAMES * walk.first.map_or(0, |f| f.len);
+        if stated.abs_diff(walk.mpeg_bytes) > slack {
+            out.add(
+                ImportIssue::BadInfoHeader,
+                format!(
+                    "the {} header says the audio is {} bytes, but the frames add up to {}",
+                    info.name, stated, walk.mpeg_bytes
+                ),
+            );
+        }
+    }
+}
+
+/// Frames' worth of difference allowed between a header's byte count and
+/// the frames walked.
+const BYTES_SLACK_FRAMES: u64 = 2;
+
+fn report_frames(walk: &Walk, first: MpegHeader, out: &mut Findings) {
+    if walk.crc_failed > 0 {
+        out.add(
+            ImportIssue::AudioChecksum,
+            format!(
+                "{} of {} checksummed frames fail their own CRC",
+                walk.crc_failed, walk.crc_checked
+            ),
+        );
+    }
+    if walk.frames < MIN_FRAMES && !walk.stopped_early {
+        out.add(
+            ImportIssue::UnusualFormat,
+            format!(
+                "only {} audio frames ({}), too few for a reader to recognise as MPEG audio",
+                walk.frames,
+                clock(walk.frames * u64::from(first.samples()), first.sample_rate)
+            ),
+        );
+    }
+    if walk.frames >= MIN_FRAMES
+        && walk.rest_uniform
+        && let (Some(head), Some(rest)) = (walk.first_bitrate, walk.rest_bitrate)
+        && head != rest
+    {
+        out.add(
+            ImportIssue::UnusualFormat,
+            format!("the first frame is {head} kbps but every other frame is {rest} kbps"),
+        );
+    }
+}
+
+/// Bytes searched past the last frame for another stream.
+const SECOND_STREAM_WINDOW: usize = 64 * 1024;
+
+/// What sits between the last complete frame and the trailing tags: a cut
+/// frame, a Lyrics3 v1 tag, another MPEG stream, or bytes that belong to
+/// nothing. The payload hash counts all of these as audio.
+fn check_after_audio(
+    src: &mut Source<File>,
+    walk: &Walk,
+    first: MpegHeader,
+    audio_end: u64,
+    out: &mut Findings,
+) -> Result<(), PayloadError> {
+    let left = audio_end.saturating_sub(walk.end);
+    if walk.free_format || left == 0 {
+        return Ok(());
+    }
+    if let Some((have, needed)) = walk.partial {
+        out.add(
+            ImportIssue::TrailingJunk,
+            format!("the last audio frame is cut short ({have} of its {needed} bytes)"),
+        );
+        return Ok(());
+    }
+    // Lyrics3 v1 has no length, so the payload hash can't strip it.
+    let lookback = left.min(LYRICS3V1_MAX);
+    let tail = src.read_up_to(audio_end - lookback, usize::try_from(lookback).unwrap_or(0))?;
+    if tail.ends_with(b"LYRICSEND") && tail.windows(11).any(|w| w == b"LYRICSBEGIN") {
+        out.add(
+            ImportIssue::LyricsTag,
+            "an old Lyrics3 tag after the audio, which many readers don't know and some mistake for audio",
+        );
+        return Ok(());
+    }
+    let window = src.read_up_to(
+        walk.end,
+        usize::try_from(left.min(SECOND_STREAM_WINDOW as u64)).unwrap_or(0),
+    )?;
+    if let Some(at) = second_stream(&window, first) {
+        out.add(
+            ImportIssue::StreamChanges,
+            format!(
+                "a second MPEG stream ({}) starts {at} bytes after the first one ends",
+                describe(parse_mpeg_header(&window[at..]).unwrap_or(first))
+            ),
+        );
+        return Ok(());
+    }
+    let zeros = window.iter().all(|b| *b == 0);
+    out.add(
+        ImportIssue::TrailingJunk,
+        format!(
+            "{left} bytes of {} after the last audio frame, inside the audio as far as a strict reader can tell",
+            if zeros { "zeros" } else { "unexplained data" }
+        ),
+    );
+    Ok(())
+}
+
+/// Where in `window` a run of frames in a different format starts.
+fn second_stream(window: &[u8], first: MpegHeader) -> Option<usize> {
+    (0..window.len().saturating_sub(4)).find(|&i| {
+        let Some(head) = parse_mpeg_header(&window[i..]) else {
+            return false;
+        };
+        if head.len == 0 || first.same_stream(head) {
+            return false;
+        }
+        // Three frames in a row, each where the last ends.
+        let mut at = i;
+        (0..3).all(|_| {
+            let Some(h) = window.get(at..).and_then(parse_mpeg_header) else {
+                return false;
+            };
+            at += usize::try_from(h.len).unwrap_or(usize::MAX).max(1);
+            h.len != 0 && head.same_stream(h)
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mpeg_crc;
+
+    #[test]
+    fn crc_matches_the_published_check_value() {
+        // CRC-16/CMS (polynomial 0x8005, start 0xFFFF, no reflection, no
+        // final xor) has the catalogued check value 0xAEE7 for "123456789".
+        assert_eq!(mpeg_crc(b"12345", b"6789"), 0xAEE7);
     }
 }

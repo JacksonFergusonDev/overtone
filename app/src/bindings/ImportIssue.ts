@@ -4,4 +4,4 @@
  * Something about a file's structure that a strict reader, such as a DJ
  * app's importer, may refuse even though tolerant players play the file.
  */
-export type ImportIssue = "wrong_extension" | "unreadable" | "truncated" | "tag_before_flac" | "repeated_tags" | "junk_before_audio" | "stream_changes" | "length_mismatch" | "unknown_length" | "audio_checksum" | "bad_seek_table" | "unusual_format" | "large_artwork" | "ape_tag" | "damaged_tag" | "unusual_tag" | "damaged_serato_data";
+export type ImportIssue = "wrong_extension" | "unreadable" | "truncated" | "tag_before_flac" | "repeated_tags" | "junk_before_audio" | "stream_changes" | "length_mismatch" | "unknown_length" | "audio_checksum" | "bad_seek_table" | "unusual_format" | "large_artwork" | "ape_tag" | "damaged_tag" | "unusual_tag" | "damaged_serato_data" | "trailing_junk" | "lyrics_tag" | "bad_info_header" | "bad_flac_metadata";
