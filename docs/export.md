@@ -8,7 +8,50 @@ overtone-cli export --vibe "Dubs/Deep" --to /Volumes/USB/Dubs
 
 Name tracks by id or path, or pass `--vibe` to export every track in a vibe. Exporting needs ffmpeg (`brew install ffmpeg`).
 
+## Export for the players you'll play on
+
+Name the players with `--player` and Overtone checks every track against them before it writes anything:
+
+```bash
+overtone-cli export --vibe "Dubs/Deep" --player cdj-2000nxs --to /Volumes/USB/Dubs --dry-run
+```
+
+`--dry-run` prints the check and writes nothing. Run it again without `--dry-run` to export. For each track:
+
+- **Plays as it is:** the file is copied with its audio untouched. Only the tags change, to your values in Overtone.
+- **Converted:** a format, sample rate, bit depth, or bitrate the players don't read becomes AIFF, which every player reads. AIFF keeps 24-bit when the source has it. 88.2 and 96 kHz drop to 44.1 and 48 kHz for players that don't read them. Converting an MP3 or AAC to AIFF loses nothing more.
+- **Left out:** missing files, and files too big for a FAT32 stick (4 GB).
+
+Overtone also checks the stick, and refuses to export until you fix a problem:
+
+- Its format. Every player reads FAT32, and most read Mac OS Extended (HFS+). No player manual lists exFAT or NTFS.
+- Free space for the whole export.
+- The folder is at most 7 folders below the top of the stick, because players don't play files more than 8 levels deep.
+- At most 10,000 files in the folder, the most a player shows.
+
+Tracks with errors found by the integrity check are exported with a warning, so listen to them first. File names lose characters FAT32 doesn't allow, such as `:` and `?`.
+
+Repeat `--player` for a booth with different models; tracks then have to play on all of them. The players Overtone knows are:
+
+| `--player` | FLAC and Apple Lossless | 88.2 and 96 kHz | Mac OS Extended sticks |
+|---|---|---|---|
+| `cdj-3000` | Yes | Yes | Yes |
+| `cdj-2000nxs2` | Yes | Yes | Yes |
+| `cdj-2000nxs` | No | No | Yes |
+| `cdj-2000` | No | No | Yes |
+| `cdj-900nxs` | No | No | Yes |
+| `xdj-1000mk2` | Yes | No | Yes |
+| `xdj-rx` | No | No | No |
+
+These come from each player's manual. MP3 and AAC must be 44.1 or 48 kHz and at most 320 kbps, as every manual lists. The sources are in [Player compatibility](../engineering/decisions/player-compatibility.md).
+
+In the desktop app, use the **USB stick** card in **Sync**.
+
+The players browse a stick written this way by folder. Your cue points, loops, and beatgrids aren't on it. For those, use your DJ software's own USB export.
+
 ## Formats
+
+Without `--player`, `--format` picks one format for every track:
 
 | `--format` | What you get | Use it for |
 |---|---|---|

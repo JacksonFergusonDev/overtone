@@ -6,6 +6,11 @@
 //! Tags come from the source plus the track's current values in Overtone,
 //! so a value the DJ set or accepted is in the copy. DJ software data
 //! (Serato cues and beatgrids in GEOB frames) is not carried over.
+//!
+//! A player export ([`export_for_players`]) first checks each track against
+//! the chosen players (see [`crate::players`]): a file they already read is
+//! copied with its audio untouched (ffmpeg stream copy, new tags only), and
+//! the rest are converted to AIFF.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -23,6 +28,7 @@ use ts_rs::TS;
 
 use crate::CoreError;
 use crate::audit::DEFAULT_AUDIT_THREADS;
+use crate::players::{self, Player, PlayerAction, PlayerExportPlan};
 
 /// What to export to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS, Deserialize)]
@@ -127,6 +133,9 @@ pub struct ExportFailure {
 pub struct ExportReport {
     pub exported: Vec<ExportedFile>,
     pub failures: Vec<ExportFailure>,
+    /// Tracks a player export left out, with the reason.
+    #[serde(default)]
+    pub skipped: Vec<ExportFailure>,
     pub cancelled: bool,
 }
 
@@ -138,18 +147,48 @@ pub struct ExportProgress {
     pub track_id: TrackId,
 }
 
+/// How a job makes its copy.
+#[derive(Debug, Clone)]
+enum Mode {
+    Encode(ExportSettings),
+    /// The audio stream copied unchanged into the same container, with
+    /// new tags.
+    Copy(AudioFormat),
+}
+
 struct Job {
     track: TrackId,
     source: PathBuf,
     dest: PathBuf,
     source_rate: Option<u32>,
     source_bits: Option<u8>,
+    /// MP3, AAC, or unknown: decoders trim encoder padding, so lengths
+    /// differ by more than a lossless round trip.
+    source_lossy: bool,
     duration_ms: Option<u64>,
     tags: Vec<(String, String)>,
+    mode: Mode,
 }
 
-fn failed(message: impl Into<String>) -> FsError {
-    FsError::io(PathBuf::new(), std::io::Error::other(message.into()))
+/// The ffmpeg muxer and file extension for a stream copy of `format`.
+fn copy_container(format: AudioFormat) -> Option<(&'static str, &'static str)> {
+    Some(match format {
+        AudioFormat::Mp3 => ("mp3", "mp3"),
+        AudioFormat::Aac | AudioFormat::Alac => ("ipod", "m4a"),
+        AudioFormat::Flac => ("flac", "flac"),
+        AudioFormat::Wav => ("wav", "wav"),
+        AudioFormat::Aiff => ("aiff", "aiff"),
+        AudioFormat::Other => return None,
+    })
+}
+
+/// Whether `format` takes ID3 frames (and so BPM, key, and ISRC).
+fn uses_id3(format: AudioFormat) -> bool {
+    matches!(format, AudioFormat::Mp3 | AudioFormat::Aiff)
+}
+
+fn failed(path: &Path, message: impl Into<String>) -> FsError {
+    FsError::io(path, std::io::Error::other(message.into()))
 }
 
 /// The ffmpeg tag keys for the track's current values. ID3 formats also
@@ -157,10 +196,10 @@ fn failed(message: impl Into<String>) -> FsError {
 fn tags_for(
     library: &Library,
     track: TrackId,
-    format: ExportFormat,
+    container: AudioFormat,
 ) -> Result<Vec<(String, String)>, CoreError> {
     let mut tags = Vec::new();
-    let id3 = matches!(format, ExportFormat::Mp3 | ExportFormat::Aiff);
+    let id3 = uses_id3(container);
     for value in library.field_values(track)? {
         let Some(text) = value.value else { continue };
         let key = match value.field {
@@ -187,10 +226,20 @@ fn tags_for(
 
 /// A destination path in `dir` named after the source, with " (2)" and so
 /// on when taken by an existing file or another export in this batch.
-fn destination(dir: &Path, source: &Path, extension: &str, taken: &mut Vec<PathBuf>) -> PathBuf {
-    let stem = source
+/// With `portable`, the name is cleaned for FAT drives and players.
+fn destination(
+    dir: &Path,
+    source: &Path,
+    extension: &str,
+    portable: bool,
+    taken: &mut Vec<PathBuf>,
+) -> PathBuf {
+    let mut stem = source
         .file_stem()
         .map_or_else(|| "track".into(), |s| s.to_string_lossy().into_owned());
+    if portable {
+        stem = players::portable_name(&stem);
+    }
     let mut n = 1;
     loop {
         let name = if n == 1 {
@@ -207,17 +256,13 @@ fn destination(dir: &Path, source: &Path, extension: &str, taken: &mut Vec<PathB
     }
 }
 
-fn ffmpeg_args(
-    job: &Job,
-    settings: &ExportSettings,
-    ffmpeg_caps: &Caps,
-    temp: &Path,
-) -> Vec<OsString> {
+fn ffmpeg_args(job: &Job, ffmpeg_caps: &Caps, temp: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["-y".into(), "-i".into(), job.source.clone().into()];
-    let artwork = matches!(
-        settings.format,
-        ExportFormat::Aac | ExportFormat::Mp3 | ExportFormat::Flac | ExportFormat::Aiff
-    );
+    let container = match &job.mode {
+        Mode::Encode(settings) => settings.format.decoded_as(),
+        Mode::Copy(format) => *format,
+    };
+    let artwork = container != AudioFormat::Wav;
     args.extend(["-map", "0:a:0"].map(OsString::from));
     if artwork {
         args.extend(
@@ -237,6 +282,23 @@ fn ffmpeg_args(
         args.push("-metadata".into());
         args.push(format!("{key}={value}").into());
     }
+    let settings = match &job.mode {
+        Mode::Encode(settings) => settings,
+        Mode::Copy(format) => {
+            args.extend(["-c:a", "copy"].map(OsString::from));
+            match format {
+                AudioFormat::Mp3 => args.extend(["-id3v2_version", "3"].map(OsString::from)),
+                AudioFormat::Aiff => {
+                    args.extend(["-write_id3v2", "1", "-id3v2_version", "3"].map(OsString::from));
+                }
+                _ => {}
+            }
+            let (muxer, _) = copy_container(*format).unwrap_or(("wav", "wav"));
+            args.extend(["-f", muxer].map(OsString::from));
+            args.push(temp.into());
+            return args;
+        }
+    };
 
     let rate = settings.sample_rate_hz.or(job.source_rate);
     let resample = settings
@@ -321,13 +383,25 @@ struct Caps {
 }
 
 /// Decodes the copy with Symphonia and checks it is what was asked for.
-fn verify(job: &Job, settings: &ExportSettings, temp: &Path) -> Result<(), String> {
+fn verify(job: &Job, temp: &Path) -> Result<(), String> {
     let mut decoder = Decoder::open(temp).map_err(|e| format!("the copy doesn't decode: {e}"))?;
     let info = decoder.info().clone();
-    if info.format != settings.format.decoded_as() {
+    let (format, expected_rate, lossless) = match &job.mode {
+        Mode::Encode(settings) => (
+            settings.format.decoded_as(),
+            settings.sample_rate_hz,
+            settings.format.is_lossless(),
+        ),
+        Mode::Copy(format) => (
+            *format,
+            job.source_rate,
+            !matches!(format, AudioFormat::Mp3 | AudioFormat::Aac),
+        ),
+    };
+    if info.format != format {
         return Err(format!("the copy decodes as {:?}", info.format));
     }
-    if let Some(rate) = settings.sample_rate_hz
+    if let Some(rate) = expected_rate
         && info.sample_rate_hz != rate
     {
         return Err(format!(
@@ -342,8 +416,9 @@ fn verify(job: &Job, settings: &ExportSettings, temp: &Path) -> Result<(), Strin
     {}
     let ms = decoder.decoded_frames() * 1000 / u64::from(info.sample_rate_hz.max(1));
     if let Some(expected) = job.duration_ms {
-        // Lossy encoders add or trim up to a few frames of delay.
-        let tolerance = if settings.format.is_lossless() {
+        // Lossy encoders add or trim up to a few frames of delay, and
+        // decoders trim it again when the source is lossy.
+        let tolerance = if lossless && !job.source_lossy {
             50
         } else {
             500
@@ -367,7 +442,118 @@ pub fn export_tracks(
     on_progress: &(dyn Fn(ExportProgress) + Sync),
 ) -> Result<ExportReport, CoreError> {
     let ffmpeg = Ffmpeg::locate()?;
-    if settings.format == ExportFormat::Mp3 && !ffmpeg.has_encoder("libmp3lame")? {
+    std::fs::create_dir_all(dir).map_err(|source| FsError::io(dir, source))?;
+    let mut taken = Vec::new();
+    let mut jobs = Vec::with_capacity(ids.len());
+    for &id in ids {
+        jobs.push(job(
+            library,
+            id,
+            dir,
+            Mode::Encode(settings.clone()),
+            false,
+            &mut taken,
+        )?);
+    }
+    run_jobs(&ffmpeg, &jobs, dir, options, on_progress, Vec::new())
+}
+
+/// Checks `ids` against `players` and the drive, then exports: files the
+/// players read are copied with their audio untouched, the rest converted,
+/// and those that can't play left out. Refuses when the check found a
+/// problem with the drive or folder. Never replaces an existing file.
+pub fn export_for_players(
+    library: &Library,
+    ids: &[TrackId],
+    dir: &Path,
+    player_list: &[Player],
+    options: &ExportOptions,
+    on_progress: &(dyn Fn(ExportProgress) + Sync),
+) -> Result<ExportReport, CoreError> {
+    let plan = players::plan_player_export(library, ids, dir, player_list)?;
+    export_planned(library, &plan, dir, options, on_progress)
+}
+
+fn export_planned(
+    library: &Library,
+    plan: &PlayerExportPlan,
+    dir: &Path,
+    options: &ExportOptions,
+    on_progress: &(dyn Fn(ExportProgress) + Sync),
+) -> Result<ExportReport, CoreError> {
+    if !plan.can_export() {
+        return Err(CoreError::ExportRefused(plan.problems.join(" ")));
+    }
+    let ffmpeg = Ffmpeg::locate()?;
+    std::fs::create_dir_all(dir).map_err(|source| FsError::io(dir, source))?;
+    let mut taken = Vec::new();
+    let mut jobs = Vec::new();
+    let mut skipped = Vec::new();
+    for planned in &plan.tracks {
+        let mode = match &planned.action {
+            PlayerAction::Skip => {
+                skipped.push(ExportFailure {
+                    track_id: planned.track_id,
+                    message: planned.reasons.join(" "),
+                });
+                continue;
+            }
+            PlayerAction::Convert { settings } => Mode::Encode(settings.clone()),
+            PlayerAction::Copy => {
+                let format = library.track(planned.track_id)?.properties.format;
+                match format.filter(|f| copy_container(*f).is_some()) {
+                    Some(format) => Mode::Copy(format),
+                    None => Mode::Encode(ExportSettings::cdj()),
+                }
+            }
+        };
+        jobs.push(job(library, planned.track_id, dir, mode, true, &mut taken)?);
+    }
+    run_jobs(&ffmpeg, &jobs, dir, options, on_progress, skipped)
+}
+
+fn job(
+    library: &Library,
+    id: TrackId,
+    dir: &Path,
+    mode: Mode,
+    portable: bool,
+    taken: &mut Vec<PathBuf>,
+) -> Result<Job, CoreError> {
+    let track = library.track(id)?;
+    let source = PathBuf::from(&track.path);
+    let (container, extension) = match &mode {
+        Mode::Encode(settings) => (settings.format.decoded_as(), settings.format.extension()),
+        Mode::Copy(format) => (*format, copy_container(*format).map_or("wav", |(_, e)| e)),
+    };
+    Ok(Job {
+        track: id,
+        dest: destination(dir, &source, extension, portable, taken),
+        source,
+        source_rate: track.properties.sample_rate_hz,
+        source_bits: track.properties.bit_depth,
+        source_lossy: !matches!(
+            track.properties.format,
+            Some(AudioFormat::Flac | AudioFormat::Wav | AudioFormat::Aiff | AudioFormat::Alac)
+        ),
+        duration_ms: track.properties.duration_ms,
+        tags: tags_for(library, id, container)?,
+        mode,
+    })
+}
+
+fn run_jobs(
+    ffmpeg: &Ffmpeg,
+    jobs: &[Job],
+    dir: &Path,
+    options: &ExportOptions,
+    on_progress: &(dyn Fn(ExportProgress) + Sync),
+    skipped: Vec<ExportFailure>,
+) -> Result<ExportReport, CoreError> {
+    let encodes_mp3 = jobs
+        .iter()
+        .any(|j| matches!(&j.mode, Mode::Encode(s) if s.format == ExportFormat::Mp3));
+    if encodes_mp3 && !ffmpeg.has_encoder("libmp3lame")? {
         return Err(CoreError::Ffmpeg(overtone_ffmpeg::FfmpegError::Failed {
             input: dir.to_path_buf(),
             message: "this ffmpeg has no MP3 encoder (libmp3lame)".into(),
@@ -377,23 +563,7 @@ pub fn export_tracks(
         aac_at: ffmpeg.has_encoder("aac_at")?,
         soxr: ffmpeg.has_soxr()?,
     };
-    std::fs::create_dir_all(dir).map_err(|source| FsError::io(dir, source))?;
     let roots = ProtectedRoots::global();
-    let mut taken = Vec::new();
-    let mut jobs = Vec::with_capacity(ids.len());
-    for &id in ids {
-        let track = library.track(id)?;
-        let source = PathBuf::from(&track.path);
-        jobs.push(Job {
-            track: id,
-            dest: destination(dir, &source, settings.format.extension(), &mut taken),
-            source,
-            source_rate: track.properties.sample_rate_hz,
-            source_bits: track.properties.bit_depth,
-            duration_ms: track.properties.duration_ms,
-            tags: tags_for(library, id, settings.format)?,
-        });
-    }
     let total = u32::try_from(jobs.len()).unwrap_or(u32::MAX);
     let done = std::sync::atomic::AtomicU32::new(0);
     let pool = rayon::ThreadPoolBuilder::new()
@@ -417,12 +587,12 @@ pub fn export_tracks(
                     return None;
                 }
                 let outcome = overtone_fs::create_new_via_temp(roots, &job.dest, |temp| {
-                    let args = ffmpeg_args(job, settings, &caps, temp);
+                    let args = ffmpeg_args(job, &caps, temp);
                     ffmpeg
                         .job(&job.source, args)
                         .run(&AtomicBool::new(false), |_| {})
-                        .map_err(|e| failed(e.to_string()))?;
-                    verify(job, settings, temp).map_err(failed)
+                        .map_err(|e| failed(&job.source, e.to_string()))?;
+                    verify(job, temp).map_err(|e| failed(&job.source, e))
                 });
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                 on_progress(ExportProgress {
@@ -446,6 +616,7 @@ pub fn export_tracks(
     let mut report = ExportReport {
         exported: Vec::new(),
         failures: Vec::new(),
+        skipped,
         cancelled: false,
     };
     for result in results {
@@ -544,6 +715,91 @@ mod tests {
         )
         .expect("export again");
         assert!(again.exported[0].path.ends_with("Source Track (2).aiff"));
+    }
+
+    #[test]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a fixture length in milliseconds"
+    )]
+    fn player_export_copies_what_plays_and_converts_the_rest() {
+        if Ffmpeg::locate().is_err() {
+            eprintln!("skipping: needs ffmpeg");
+            return;
+        }
+        let mut temp = TempLibrary::new();
+        let hi_res = library_with_fixture(&mut temp, 24, 96_000);
+        let signal = Signal::cd(16_000.0);
+        let wav_path = temp.add_fixture("Club: Mix?", &signal, Fixture::Wav { bits: 16 });
+        let (wav, _) = temp
+            .library
+            .upsert_scanned(&ScannedTrack {
+                path: wav_path.display().to_string(),
+                file_size: std::fs::metadata(&wav_path).expect("size").len(),
+                modified_at: 1,
+                audio_hash: None,
+                properties: AudioProperties {
+                    format: Some(AudioFormat::Wav),
+                    sample_rate_hz: Some(44_100),
+                    bit_depth: Some(16),
+                    channels: Some(2),
+                    bitrate_kbps: None,
+                    duration_ms: Some((f64::from(signal.seconds) * 1000.0) as u64),
+                },
+                tags: TrackTags::default(),
+            })
+            .expect("insert");
+        temp.library
+            .set_user_field(wav, MetadataField::Title, Some("Tagged in Overtone"))
+            .expect("set");
+        let out = temp.dir.path().join("usb");
+        let report = export_for_players(
+            &temp.library,
+            &[hi_res, wav],
+            &out,
+            &[Player::Cdj2000Nxs],
+            &ExportOptions::default(),
+            &|_| {},
+        )
+        .expect("export");
+        assert!(report.failures.is_empty(), "{report:?}");
+        assert!(report.skipped.is_empty());
+
+        // The 2000NXS reads neither FLAC nor 96 kHz: 24-bit AIFF at 48 kHz.
+        let converted = PathBuf::from(&report.exported[0].path);
+        assert_eq!(converted.file_name().expect("name"), "Source Track.aiff");
+        let info = Decoder::open(&converted).expect("open").info().clone();
+        assert_eq!(info.format, AudioFormat::Aiff);
+        assert_eq!(info.sample_rate_hz, 48_000);
+        assert_eq!(info.bits_per_sample, Some(24));
+
+        // The WAV plays as it is: same samples, new tags, a FAT-safe name.
+        let copied = PathBuf::from(&report.exported[1].path);
+        assert_eq!(copied.file_name().expect("name"), "Club_ Mix_.wav");
+        assert_eq!(
+            overtone_audio::hash::audio_hash(&copied).expect("hash"),
+            overtone_audio::hash::audio_hash(&wav_path).expect("hash"),
+        );
+        let tags = overtone_audio::tags::read_metadata(&copied)
+            .expect("tags")
+            .tags;
+        assert_eq!(tags.title.as_deref(), Some("Tagged in Overtone"));
+    }
+
+    #[test]
+    fn player_export_refuses_when_the_check_finds_a_problem() {
+        let temp = TempLibrary::new();
+        let err = export_for_players(
+            &temp.library,
+            &[],
+            &temp.dir.path().join("usb"),
+            &[],
+            &ExportOptions::default(),
+            &|_| {},
+        )
+        .expect_err("no players");
+        assert_eq!(err.code(), "export_refused");
     }
 
     #[test]

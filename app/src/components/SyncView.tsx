@@ -22,6 +22,7 @@ import { confirmAction } from "../store/confirm";
 import { reloadTracks } from "../store/library";
 import { notify, notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";
+import { UsbExportSection } from "./UsbExportSection";
 
 type AppKey = keyof RunningApps;
 
@@ -1030,6 +1031,7 @@ export function SyncView() {
       <RekordboxSection running={running} onApplied={refresh} />
       <RekordboxTagsSection running={running} onApplied={refresh} />
       <TraktorSection running={running} onApplied={refresh} />
+      <UsbExportSection />
       <TagMirrorSection onApplied={refresh} />
       <SyncHistory runs={runs} />
     </div>

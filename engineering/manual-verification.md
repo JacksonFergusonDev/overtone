@@ -67,6 +67,18 @@ Convert clones only: `cp -c` a few Serato-analysed WAV and AIFF files into a scr
 - [ ] `ot export <tracks> --to /tmp/phone --format aac`: the copies play in Apple Music on a phone with tags and artwork.
 - [ ] Listen to a 24-bit/96 kHz track exported with `--format cdj` against the original: no audible difference beyond the lower resolution, no clicks or pitch change.
 
+## USB export for players
+
+Use a spare stick. Format it as FAT32 (MS-DOS) in Disk Utility.
+
+- [ ] `ot export --vibe <vibe> --player cdj-2000nxs --to /Volumes/<USB>/Set --dry-run` lists FLAC and hi-res tracks as converted and the stick as FAT32, and writes nothing.
+- [ ] Export for real and plug the stick into a CDJ-2000NXS (or any player without FLAC). Every track loads and plays, with title, artist, and artwork. Copied MP3s and WAVs sound identical to the originals.
+- [ ] On a CDJ-3000 or CDJ-2000NXS2, export with `--player cdj-3000`. FLAC and 96 kHz files are copied, not converted, and play.
+- [ ] Copy an AAC above 320 kbps (`097 - MJ Cole - Crazy Love.m4a` is 367 kbps) to the stick in Finder and play it on a CDJ. If it plays, the manuals' 320 kbps limit is conservative and Overtone could copy these instead of converting them.
+- [ ] Format a stick as exFAT and confirm Overtone refuses it. If you have a CDJ-3000, check whether it reads exFAT sticks with current firmware.
+- [ ] On an XDJ-RX (or note if unavailable), confirm an HFS+ stick isn't read, as the manual says.
+- [ ] In the desktop app's **USB stick** card, check and export a vibe to a stick. The table lists converted tracks with reasons, and **Export** stays disabled after you change a player until you check again.
+
 ## Tag writing (Comment hashtags)
 
 Do this on clones, never originals: `cp -c -R local/music /tmp/tag-test`, then `ot scan /tmp/tag-test`, add vibes with `ot vibe add <vibe> <tracks…>`, preview with `ot tag mirror`, and write with `ot tag mirror --write`. Include at least one ID3v2.3 MP3, one ID3v2.4 MP3, a FLAC, a WAV, and an AIFF, each previously analyzed in the DJ app (so it carries cues and beatgrids).

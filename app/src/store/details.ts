@@ -5,6 +5,7 @@ import type {
   MetadataField,
   MetadataSuggestion,
   MirrorReport,
+  Player,
   TrackDetails,
   TrackId,
 } from "../lib/types";
@@ -174,6 +175,19 @@ export const runExport = (
       backend.exportTracks(trackIds, folder, settings, onProgress),
     (r) =>
       `Exported ${r.exported.length} copy(ies)${r.failures.length ? `, ${r.failures.length} failed` : ""}`,
+  );
+
+export const runPlayerExport = (
+  trackIds: TrackId[],
+  folder: string,
+  players: Player[],
+) =>
+  run(
+    "export",
+    (onProgress) =>
+      backend.exportForPlayers(trackIds, folder, players, onProgress),
+    (r) =>
+      `Exported ${r.exported.length} track(s)${r.skipped.length ? `, ${r.skipped.length} left out` : ""}${r.failures.length ? `, ${r.failures.length} failed` : ""}`,
   );
 
 export const runConvert = (trackIds: TrackId[] | null) =>
