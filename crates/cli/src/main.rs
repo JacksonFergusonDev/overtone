@@ -12,7 +12,9 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use overtone_core::CoreError;
 
-use crate::commands::{audit, convert, export, meta, roots, scan, sync, tag, tracks, vibes};
+use crate::commands::{
+    audit, convert, export, meta, repair, roots, scan, sync, tag, tracks, vibes,
+};
 use crate::output::Output;
 
 #[derive(Debug, Parser)]
@@ -68,6 +70,11 @@ enum Command {
     /// sample for sample, with tags, artwork, and Serato cues carried over.
     /// Previews unless --write.
     Convert(convert::ConvertArgs),
+    /// Write repaired copies of tracks that DJ apps may refuse (a wrong
+    /// extension, a tag in front of FLAC audio, junk before MP3 audio, an
+    /// APE tag), verified to hold identical audio. Originals stay the
+    /// tracks until relocation. Previews unless --write.
+    Repair(repair::RepairArgs),
     /// Write copies of tracks in another format (CDJ-safe AIFF, AAC, MP3,
     /// FLAC, WAV) into a folder. Originals are only read.
     Export(export::ExportArgs),
@@ -117,6 +124,7 @@ fn run(cli: &Cli, out: &Output) -> Result<(), CoreError> {
         Command::Vibe(command) => vibes::run(&mut library, command, out),
         Command::Convert(args) => convert::run(&library, args, out),
         Command::Export(args) => export::run(&library, args, out),
+        Command::Repair(args) => repair::run(&mut library, args, out),
         Command::Sync(command) => sync::run(&library, command, out),
     }
 }

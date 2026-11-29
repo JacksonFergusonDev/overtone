@@ -19,6 +19,7 @@ interface FilterCache {
   vibes: readonly Vibe[];
   vibeFilter: VibeId | null;
   damaged: ReadonlySet<TrackId>;
+  importProblems: ReadonlySet<TrackId>;
   table: UiState["tables"][TableKey];
   result: TrackId[];
 }
@@ -61,6 +62,7 @@ export interface VisibleInputs {
   table: UiState["tables"][TableKey];
   vibeFilter: VibeId | null;
   damaged: ReadonlySet<TrackId>;
+  importProblems: ReadonlySet<TrackId>;
 }
 
 function sortedIds(
@@ -96,6 +98,7 @@ export function tableFilter(
   vibes: readonly Vibe[],
   vibeFilter: VibeId | null,
   damaged: ReadonlySet<TrackId> = new Set(),
+  importProblems: ReadonlySet<TrackId> = new Set(),
 ): TrackFilter {
   return {
     query: table.query,
@@ -107,6 +110,7 @@ export function tableFilter(
         : null,
     needsReview: key === "review",
     damagedIds: table.damaged ? damaged : null,
+    importIds: table.importProblems ? importProblems : null,
   };
 }
 
@@ -130,14 +134,23 @@ export function visibleIds(key: TableKey, input: VisibleInputs): TrackId[] {
     cached.table.verdicts === table.verdicts &&
     cached.table.missing === table.missing &&
     cached.table.damaged === table.damaged &&
-    cached.damaged === library.damaged
+    cached.damaged === library.damaged &&
+    cached.table.importProblems === table.importProblems &&
+    cached.importProblems === library.importProblems
   ) {
     return cached.result;
   }
   const result = filterTracks(
     sorted,
     library.tracks,
-    tableFilter(key, table, library.vibes, ui.vibeFilter, library.damaged),
+    tableFilter(
+      key,
+      table,
+      library.vibes,
+      ui.vibeFilter,
+      library.damaged,
+      library.importProblems,
+    ),
   );
   filterCaches.set(key, {
     sorted,
@@ -145,6 +158,7 @@ export function visibleIds(key: TableKey, input: VisibleInputs): TrackId[] {
     vibes: library.vibes,
     vibeFilter: ui.vibeFilter,
     damaged: library.damaged,
+    importProblems: library.importProblems,
     table,
     result,
   });
@@ -163,6 +177,7 @@ function inputsFrom(
     table: ui.tables[key],
     vibeFilter: ui.vibeFilter,
     damaged: library.damaged,
+    importProblems: library.importProblems,
   };
 }
 
@@ -181,9 +196,19 @@ export function useVisibleIds(key: TableKey): TrackId[] {
   const table = useUi((s) => s.tables[key]);
   const vibeFilter = useUi((s) => s.vibeFilter);
   const damaged = useLibrary((s) => s.damaged);
+  const importProblems = useLibrary((s) => s.importProblems);
   return useMemo(
-    () => visibleIds(key, { tracks, order, vibes, table, vibeFilter, damaged }),
-    [key, tracks, order, vibes, table, vibeFilter, damaged],
+    () =>
+      visibleIds(key, {
+        tracks,
+        order,
+        vibes,
+        table,
+        vibeFilter,
+        damaged,
+        importProblems,
+      }),
+    [key, tracks, order, vibes, table, vibeFilter, damaged, importProblems],
   );
 }
 

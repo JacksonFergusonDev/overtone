@@ -45,7 +45,7 @@ export async function loadDetails(trackId: TrackId): Promise<void> {
 
 /** Reloads every cached track's details, keeping the old ones on screen
  * until the new ones arrive. */
-async function refreshCached(): Promise<void> {
+export async function refreshCached(): Promise<void> {
   const ids = [...useDetails.getState().details.keys()];
   await Promise.all(ids.map((id) => loadDetails(id)));
 }
@@ -89,7 +89,7 @@ export async function decideSuggestion(
 }
 
 export type BackgroundKind =
-  "lookup" | "integrity" | "export" | "convert" | "write";
+  "lookup" | "integrity" | "export" | "convert" | "write" | "repair";
 
 const LABEL: Record<BackgroundKind, string> = {
   lookup: "Looking up",
@@ -97,6 +97,7 @@ const LABEL: Record<BackgroundKind, string> = {
   export: "Exporting",
   convert: "Converting",
   write: "Writing tags",
+  repair: "Repairing",
 };
 
 /** The running background job's progress line, or null. */
@@ -202,6 +203,48 @@ function failures(r: MirrorReport): string {
   if (!r.failed.length) return "";
   const first = r.failed[0];
   return `; ${r.failed.length} not written, unchanged (${first.message})`;
+}
+
+export const runRepair = (trackIds: TrackId[] | null) =>
+  run(
+    "repair",
+    () => backend.repairTracks(trackIds),
+    (r) =>
+      `Repaired and verified ${r.repaired.length} track(s); the copies wait for relocation${r.failures.length ? `, ${r.failures.length} failed` : ""}`,
+  );
+
+/** Shows what a repair writes and leaves out, then repairs on confirm. */
+export async function repairWithConfirm(
+  trackIds: TrackId[] | null,
+): Promise<void> {
+  let plan;
+  try {
+    plan = await backend.planRepair(trackIds);
+  } catch (error) {
+    notifyError(errorMessage(error));
+    return;
+  }
+  if (plan.planned.length === 0) {
+    notifyError(plan.skipped[0]?.reason ?? "Nothing to repair.");
+    return;
+  }
+  const lines =
+    plan.planned.length === 1
+      ? [
+          `Writes ${plan.planned[0].output.split("/").pop() ?? "a copy"} next to the original, with the audio verified byte for byte. The original isn't touched and stays the track your DJ software uses until relocation.`,
+        ]
+      : [
+          `Writes ${plan.planned.length} repaired copies next to their originals, with the audio verified byte for byte. The originals aren't touched and stay the tracks your DJ software uses until relocation.`,
+        ];
+  const dropped = [...new Set(plan.planned.flatMap((p) => p.dropped))];
+  if (dropped.length) lines.push(`Left out: ${dropped.join(", ")}.`);
+  const ok = await confirmAction({
+    title:
+      plan.planned.length === 1 ? "Repair this file?" : "Repair these files?",
+    body: lines.join("\n\n"),
+    confirmLabel: "Repair",
+  });
+  if (ok) await runRepair(trackIds);
 }
 
 export const runWriteTags = (trackIds: TrackId[] | null) =>

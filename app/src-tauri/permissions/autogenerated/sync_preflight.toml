@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sync-preflight"
+description = "Enables the sync_preflight command without any pre-configured scope."
+commands.allow = ["sync_preflight"]
+
+[[permission]]
+identifier = "deny-sync-preflight"
+description = "Denies the sync_preflight command without any pre-configured scope."
+commands.deny = ["sync_preflight"]

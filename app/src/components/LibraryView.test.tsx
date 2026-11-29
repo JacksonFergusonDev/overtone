@@ -125,6 +125,17 @@ describe("Library view", () => {
     expect(titles()).toHaveLength(5);
   });
 
+  it("shows only tracks DJ apps may refuse with the May not import chip", async () => {
+    backend.importProblemTracks.mockResolvedValue([2]);
+    const { user } = await renderApp();
+    const chip = screen.getByRole("button", { name: /^May not import/ });
+    expect(chip).toHaveTextContent("1");
+    await user.click(chip);
+    expect(titles()).toEqual(["Bravo"]);
+    await user.click(chip);
+    expect(titles()).toHaveLength(5);
+  });
+
   it("hides the Damaged chip when no check found errors", async () => {
     await renderApp();
     expect(

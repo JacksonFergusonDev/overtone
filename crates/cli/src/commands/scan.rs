@@ -79,6 +79,14 @@ pub fn run(library: &mut Library, args: &ScanArgs, out: &Output) -> Result<(), C
             report.missing,
             report.elapsed_ms as f64 / 1000.0
         );
+        let import = &report.import;
+        if import.with_findings > 0 {
+            println!(
+                "  Import check: {} track(s) DJ apps may refuse, {} more with cautions. List them with `overtone-cli ls --import-problems`.",
+                import.with_problems,
+                import.with_findings - import.with_problems
+            );
+        }
         for root in &report.unavailable_roots {
             println!("  Not found (drive unplugged?): {root}. Its tracks were left as they were.");
         }

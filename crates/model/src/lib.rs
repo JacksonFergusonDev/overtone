@@ -6,6 +6,7 @@
 //! dependencies so every other crate can depend on it.
 
 mod conversion;
+mod import_check;
 mod integrity;
 mod metadata;
 mod quality;
@@ -14,6 +15,7 @@ mod vibe;
 mod visualizer;
 
 pub use conversion::{Conversion, ConversionStatus};
+pub use import_check::{ImportCheck, ImportFinding, ImportIssue, ImportSeverity};
 pub use integrity::IntegrityCheck;
 pub use metadata::{
     FieldSource, FieldValue, MetadataField, MetadataSuggestion, NewSuggestion, SuggestionId,

@@ -4,6 +4,7 @@ import { errorMessage } from "../lib/backend";
 import type {
   ExportFormat,
   FieldValue,
+  ImportCheck,
   MetadataField,
   MetadataSuggestion,
   Track,
@@ -16,6 +17,7 @@ import {
   resetField,
   runConvert,
   runExport,
+  repairWithConfirm,
   runIntegrity,
   runLookup,
   runRestoreTags,
@@ -23,6 +25,7 @@ import {
   useDetails,
   writeTagsWithConfirm,
 } from "../store/details";
+import { ISSUE_LABELS, IMPORT_PROBLEMS } from "../lib/importCheck";
 import { useJobs } from "../store/jobs";
 import { notifyError } from "../store/toasts";
 import { backend } from "../lib/backend";
@@ -297,7 +300,7 @@ function FilesSection({
       </div>
       {conversion ? (
         <p className="small">
-          FLAC written and verified:{" "}
+          Verified copy written:{" "}
           <span className="mono">
             {conversion.output_path.split("/").pop()}
           </span>
@@ -311,7 +314,7 @@ function FilesSection({
                 .then(() => loadDetails(track.id))
             }
           >
-            Discard the FLAC
+            Discard the copy
           </button>
         </p>
       ) : (
@@ -330,6 +333,51 @@ function FilesSection({
   );
 }
 
+/** What DJ apps' importers may refuse in the file, from the scan. */
+function ImportFindings({
+  check,
+  disabled,
+  onRepair,
+}: {
+  check: ImportCheck | null;
+  disabled: boolean;
+  onRepair: () => void;
+}) {
+  if (check === null) return null;
+  if (check.findings.length === 0) {
+    return <p className="small">Nothing DJ apps are likely to refuse.</p>;
+  }
+  const repairable = check.findings.some((f) => f.repairable);
+  return (
+    <div className="small" aria-label="Import check">
+      <ul className="import-findings">
+        {check.findings.map((finding) => (
+          <li key={finding.issue}>
+            <span
+              className={
+                IMPORT_PROBLEMS.has(finding.issue) ? "error-text" : undefined
+              }
+            >
+              {ISSUE_LABELS[finding.issue]}:
+            </span>{" "}
+            {finding.detail}
+          </li>
+        ))}
+      </ul>
+      {repairable && (
+        <button
+          type="button"
+          className="btn btn-small"
+          disabled={disabled}
+          onClick={onRepair}
+        >
+          Repair…
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** Sound, integrity, metadata sources, suggestions, and file actions. */
 export function TrackDetailsPanel({ track }: { track: Track }) {
   const details = useDetails((s) => s.details.get(track.id));
@@ -345,6 +393,7 @@ export function TrackDetailsPanel({ track }: { track: Track }) {
   );
   const loudness = details?.loudness ?? null;
   const integrity = details?.integrity ?? null;
+  const importCheck = details?.import_check ?? null;
   const suggestions = details?.suggestions ?? [];
   const unwritten = details?.unwritten ?? [];
 
@@ -411,6 +460,11 @@ export function TrackDetailsPanel({ track }: { track: Track }) {
             </span>
           )}
         </p>
+        <ImportFindings
+          check={importCheck}
+          disabled={busy || track.missing_since !== null}
+          onRepair={() => void repairWithConfirm([track.id])}
+        />
       </section>
 
       <section className="details-section" aria-label="Metadata">

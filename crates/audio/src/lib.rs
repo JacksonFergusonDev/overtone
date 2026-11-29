@@ -4,6 +4,7 @@
 //! - [`hash`]: audio-only content hashing for duplicate detection.
 //! - [`tags`]: reading tags and stream properties, and safe Comment writes.
 //! - [`analysis`]: decoding, spectral quality verdicts, waveform peaks, spectrograms.
+//! - [`import_check`]: structural checks for whether DJ apps will import a file.
 //!
 //! See `engineering/decisions/audio-quality-analysis.md` and
 //! `engineering/decisions/vibe-tags.md`. Results use the shared types in
@@ -13,6 +14,7 @@ pub mod analysis;
 pub mod convert;
 mod error;
 pub mod hash;
+pub mod import_check;
 pub mod playback;
 pub mod tags;
 pub mod visualizer;

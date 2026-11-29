@@ -31,6 +31,7 @@ pub fn details(library: &Library, track_id: TrackId) -> Result<TrackDetails, Cor
         suggestions: library.suggestions(Some(track_id), Some(SuggestionStatus::Pending))?,
         loudness: library.loudness(track_id)?,
         integrity: library.integrity_check(track_id)?,
+        import_check: overtone_core::import_check::visible_check(library, track_id)?,
         conversion: library.pending_conversion(track_id)?,
         unwritten: writeback::plan_tag_writes(library, &[track_id])?
             .into_iter()

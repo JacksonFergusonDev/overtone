@@ -53,6 +53,7 @@ function details(trackId: number, extra: Partial<TrackDetails>): TrackDetails {
     suggestions: [],
     loudness: null,
     integrity: null,
+    import_check: null,
     conversion: null,
     unwritten: [],
     restorable: false,
@@ -285,5 +286,68 @@ describe("Writing values into the file", () => {
     expect(
       within(metadata).queryByLabelText("Not in the file yet"),
     ).not.toBeInTheDocument();
+  });
+
+  it("lists import findings and repairs after confirming", async () => {
+    backend.trackDetails.mockImplementation(async (id: number) =>
+      details(id, {
+        import_check: {
+          track_id: id,
+          findings: [
+            {
+              issue: "tag_before_flac",
+              detail: "an ID3v2 tag (42 bytes) in front of the FLAC stream",
+              repairable: true,
+            },
+            {
+              issue: "large_artwork",
+              detail: "a 6.4 MB embedded picture",
+              repairable: false,
+            },
+          ],
+          file_modified_at: 0,
+          checker_version: 1,
+          checked_at: 0,
+        },
+      }),
+    );
+    backend.planRepair.mockResolvedValue({
+      planned: [
+        {
+          track_id: 1,
+          source: "/m/a.flac",
+          output: "/m/a (repaired).flac",
+          fixes: ["tag_before_flac"],
+          dropped: ["TIT2"],
+        },
+      ],
+      repaired: [],
+      skipped: [],
+      failures: [],
+      written: false,
+    });
+    backend.repairTracks.mockResolvedValue({
+      planned: [],
+      repaired: [1],
+      skipped: [],
+      failures: [],
+      written: true,
+    });
+    const { user } = await openFirstReviewTrack();
+    const findings = await within(inspector()).findByLabelText("Import check");
+    expect(
+      within(findings).getByText(/in front of the FLAC stream/),
+    ).toBeInTheDocument();
+    expect(
+      within(findings).getByText(/6.4 MB embedded picture/),
+    ).toBeInTheDocument();
+    await user.click(within(findings).getByRole("button", { name: "Repair…" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(
+      within(dialog).getByText(/a \(repaired\)\.flac/),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText(/Left out: TIT2/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Repair" }));
+    await waitFor(() => expect(backend.repairTracks).toHaveBeenCalledTimes(1));
   });
 });

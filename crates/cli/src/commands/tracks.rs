@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use clap::Args;
 use overtone_core::CoreError;
 use overtone_core::library::Library;
-use overtone_core::model::{AudioFormat, QualityVerdict, ReviewStatus, Track, Vibe, VibeId};
+use overtone_core::model::{
+    AudioFormat, ImportCheck, ImportIssue, QualityVerdict, ReviewStatus, Track, Vibe, VibeId,
+};
 use serde::Serialize;
 
 use super::{find_vibe, parse_vibe, resolve_track};
@@ -23,12 +25,31 @@ pub struct LsArgs {
     /// Only tracks whose integrity check (`audit --integrity`) found errors.
     #[arg(long)]
     damaged: bool,
+    /// Only tracks whose import check found something DJ apps are likely
+    /// to refuse (wrong extension, truncation, broken tags).
+    #[arg(long)]
+    import_problems: bool,
+    /// Only tracks with this import check finding, such as `ape_tag` or
+    /// `truncated`.
+    #[arg(long, value_name = "ISSUE", value_parser = parse_issue)]
+    import_issue: Option<ImportIssue>,
+}
+
+fn parse_issue(value: &str) -> Result<ImportIssue, String> {
+    ImportIssue::parse(value).ok_or_else(|| {
+        let names: Vec<&str> = ImportIssue::ALL.iter().map(|i| i.as_str()).collect();
+        format!("unknown issue; use one of: {}", names.join(", "))
+    })
 }
 
 #[derive(Debug, Args)]
 pub struct ShowArgs {
     /// Track id or file path.
     track: String,
+    /// Also list import findings hidden by default, such as an FFmpeg
+    /// Info frame that may shift cues between DJ apps.
+    #[arg(long)]
+    all_findings: bool,
 }
 
 pub fn ls(library: &Library, args: &LsArgs, out: &Output) -> Result<(), CoreError> {
@@ -46,6 +67,23 @@ pub fn ls(library: &Library, args: &LsArgs, out: &Output) -> Result<(), CoreErro
     } else {
         std::collections::HashSet::new()
     };
+    let import_filter: Option<std::collections::HashSet<_>> =
+        if args.import_problems || args.import_issue.is_some() {
+            Some(
+                library
+                    .import_checks_with_findings()?
+                    .into_iter()
+                    .filter(|c| !args.import_problems || c.has_problems())
+                    .filter(|c| {
+                        args.import_issue
+                            .is_none_or(|issue| c.findings.iter().any(|f| f.issue == issue))
+                    })
+                    .map(|c| c.track_id)
+                    .collect(),
+            )
+        } else {
+            None
+        };
     let tracks: Vec<Track> = library
         .tracks()?
         .into_iter()
@@ -53,6 +91,7 @@ pub fn ls(library: &Library, args: &LsArgs, out: &Output) -> Result<(), CoreErro
         .filter(|t| args.missing || t.missing_since.is_none())
         .filter(|t| !args.needs_review || needs_review(t))
         .filter(|t| !args.damaged || damaged.contains(&t.id))
+        .filter(|t| import_filter.as_ref().is_none_or(|ids| ids.contains(&t.id)))
         .filter(|t| vibe_filter.as_ref().is_none_or(|v| t.vibes.contains(&v.id)))
         .collect();
 
@@ -89,6 +128,7 @@ struct ShowOutput<'a> {
     vibes: Vec<&'a Vibe>,
     duplicates: Vec<i64>,
     integrity: Option<overtone_core::model::IntegrityCheck>,
+    import_check: Option<ImportCheck>,
     loudness: Option<overtone_core::model::LoudnessReport>,
 }
 
@@ -109,6 +149,11 @@ pub fn show(library: &Library, args: &ShowArgs, out: &Output) -> Result<(), Core
         vibes,
         duplicates,
         integrity: library.integrity_check(track.id)?,
+        import_check: if args.all_findings {
+            library.import_check(track.id)?
+        } else {
+            overtone_core::import_check::visible_check(library, track.id)?
+        },
         loudness: library.loudness(track.id)?,
     };
     out.emit(&payload, || {
@@ -182,6 +227,24 @@ pub fn show(library: &Library, args: &ShowArgs, out: &Output) -> Result<(), Core
                 for error in &check.errors {
                     println!("  {:<12} {error}", "");
                 }
+            }
+        }
+        if let Some(check) = &payload.import_check {
+            if check.findings.is_empty() {
+                println!("  {:<12} nothing DJ apps are likely to refuse", "Import");
+            }
+            for finding in &check.findings {
+                let repair = if finding.repairable {
+                    " (repairable: `overtone-cli repair`)"
+                } else {
+                    ""
+                };
+                println!(
+                    "  {:<12} {}: {}{repair}",
+                    "Import",
+                    finding.issue.label(),
+                    finding.detail
+                );
             }
         }
         if !payload.vibes.is_empty() {

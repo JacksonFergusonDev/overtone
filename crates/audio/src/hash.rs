@@ -18,10 +18,10 @@
 mod aiff;
 mod flac;
 mod mp4;
-mod mpeg;
+pub(crate) mod mpeg;
 mod riff;
-mod source;
-mod tag_blocks;
+pub(crate) mod source;
+pub(crate) mod tag_blocks;
 #[cfg(test)]
 mod tests;
 

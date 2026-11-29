@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-show-info-frame-caution"
+description = "Enables the show_info_frame_caution command without any pre-configured scope."
+commands.allow = ["show_info_frame_caution"]
+
+[[permission]]
+identifier = "deny-show-info-frame-caution"
+description = "Denies the show_info_frame_caution command without any pre-configured scope."
+commands.deny = ["show_info_frame_caution"]

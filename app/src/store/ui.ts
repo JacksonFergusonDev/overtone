@@ -20,6 +20,8 @@ export interface TableState {
   missing: MissingFilter;
   /** Only tracks whose integrity check found errors in the music. */
   damaged: boolean;
+  /** Only tracks whose import check found something DJ apps may refuse. */
+  importProblems: boolean;
   selection: SelectionState;
 }
 
@@ -42,6 +44,7 @@ const table = (sort: SortSpec): TableState => ({
   verdicts: [],
   missing: "any",
   damaged: false,
+  importProblems: false,
   selection: EMPTY_SELECTION,
 });
 

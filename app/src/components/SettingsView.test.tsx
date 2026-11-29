@@ -51,6 +51,13 @@ describe("Settings view", () => {
       missing: 0,
       failed: [],
       unavailable_roots: [],
+      import: {
+        checked: 0,
+        with_findings: 0,
+        with_problems: 0,
+        failed: [],
+        elapsed_ms: 0,
+      },
       elapsed_ms: 1200,
     });
     expect(
@@ -100,5 +107,21 @@ describe("Metadata lookup settings", () => {
       ).toBeInTheDocument(),
     );
     expect(within(card).getByLabelText(/AcoustID key/)).toHaveValue("");
+  });
+});
+
+describe("Import check settings", () => {
+  it("keeps the Info-frame caution off until turned on", async () => {
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const card = screen.getByRole("region", { name: "Import check" });
+    const toggle = within(card).getByRole("checkbox", {
+      name: /Info frame may shift cues/,
+    });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    expect(backend.setShowInfoFrameCaution).toHaveBeenCalledWith(true);
+    await waitFor(() => expect(toggle).toBeChecked());
   });
 });

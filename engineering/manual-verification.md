@@ -61,6 +61,21 @@ Convert clones only: `cp -c` a few Serato-analysed WAV and AIFF files into a scr
 - [ ] Listen to a converted FLAC against its WAV: identical (the converter already compares every sample; this checks playback).
 - [ ] `ot convert <track> --discard` removes only the FLAC.
 
+## Import check
+
+Use clones in a throwaway Serato library. `ot scan local/music`, then `ot ls --import-problems` and `ot ls --import-issue ape_tag`.
+
+- [ ] Confirm what Serato's `bcrt` track flag means: open three of the MP3s with `bcrt` set in `local/serato/_Serato_/database V2` (see [import check](decisions/import-check.md#seratos-own-flags)) in Serato DJ and check whether they show as corrupt.
+- [ ] Repair clones of three flagged MP3s with APE tags (`ot repair <track> --write`) and import the repaired copies into a throwaway Serato library. If Serato no longer marks them corrupt, APE tags should become a Problem finding and the repair offered for them by default.
+- [ ] Import a repaired FLAC that had an ID3 tag in front of it and a repaired `.mp3` renamed to `.m4a` into Serato, Rekordbox, and Traktor: all three read and play them.
+- [ ] Import `Tokyo Drift (Keenan Mathias Remix).wav` (empty `LIST` chunk, which ffmpeg refuses) into each app and note which refuse it.
+- [ ] Download a file and interrupt it partway (or `head -c` a copy), scan, and check that it is listed as Truncated and that Serato refuses or misreads it.
+- [ ] Import the MP3s the new rules flag on `local/` (trailing junk, a Lyrics3 tag, the Xing byte count on `Tom Santa - Rainfall`) into a throwaway Serato library and note whether Serato flags or misreads any. If none does, the Caution severity is right.
+- [ ] Repair clones of the three Lyrics3 MP3s and import the copies into Serato: they play, and the cue points still line up.
+- [ ] Import a file whose first frame is an FFmpeg Info frame (any file flagged **Info frame may shift cues**) into Rekordbox and into Traktor, analyse it in both, and compare the beatgrid's first beat and a cue point placed in one app: they should sit about 26 ms apart. Then re-encode a copy with `ffmpeg -i in.mp3 -c copy -write_xing 0 out.mp3` and check that the offset is gone.
+- [ ] Open an M4A that Overtone flags for damaged Serato markers (if any appear) in Serato and check that it reanalyses.
+- [ ] In the desktop app, the **May not import** chip, the findings in the inspector, **Repair…**, and the warning in **Sync** read clearly at 1280x860 and 840x560.
+
 ## Export copies
 
 - [ ] `ot export --vibe <vibe> --to /Volumes/<USB>` (the default `cdj` format): the AIFF copies play on a CDJ, including an older one without FLAC support, with title, artist, and artwork showing.
