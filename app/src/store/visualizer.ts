@@ -5,8 +5,11 @@ import type { BeatStructure, TrackId } from "../lib/types";
 export type VisualizerScene =
   "nebula" | "terrain" | "tunnel" | "fractal" | "attractor";
 
+export type FractalStyle = "julia" | "kishimisu" | "kali";
+
 export interface VisualizerState {
   scene: VisualizerScene;
+  fractalStyle: FractalStyle;
   structures: ReadonlyMap<TrackId, BeatStructure>;
   analyzing: ReadonlySet<TrackId>;
   errors: ReadonlyMap<TrackId, string>;
@@ -14,6 +17,7 @@ export interface VisualizerState {
 
 const initialState: VisualizerState = {
   scene: "nebula",
+  fractalStyle: "julia",
   structures: new Map(),
   analyzing: new Set(),
   errors: new Map(),
@@ -27,6 +31,10 @@ export function resetVisualizer(): void {
 
 export function setVisualizerScene(scene: VisualizerScene): void {
   useVisualizer.setState({ scene });
+}
+
+export function setFractalStyle(fractalStyle: FractalStyle): void {
+  useVisualizer.setState({ fractalStyle });
 }
 
 /** Runs `Beat This!` + structural segmentation once per track and caches it. */

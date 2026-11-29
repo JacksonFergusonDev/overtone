@@ -1,7 +1,7 @@
 import * as THREE from "three";
-import type { VisualizerScene } from "../../store/visualizer";
+import type { FractalStyle, VisualizerScene } from "../../store/visualizer";
 import { createAttractorScene } from "./attractorScene";
-import { createFractalScene } from "./fractalScene";
+import { createFractalScene, type FractalSceneModule } from "./fractalScene";
 import {
   SECTION_PALETTES,
   SPECTRUM_BINS,
@@ -133,7 +133,7 @@ export class VisualizerEngine {
   private readonly terrainGroup = new THREE.Group();
   private readonly tunnelGroup = new THREE.Group();
   private readonly sceneCtx: SceneContext;
-  private readonly fractalScene: VisualizerSceneModule;
+  private readonly fractalScene: FractalSceneModule;
   private readonly attractorScene: VisualizerSceneModule;
 
   // Nebula objects
@@ -393,6 +393,10 @@ export class VisualizerEngine {
         this.camera.updateProjectionMatrix();
       }
     }
+  }
+
+  setFractalStyle(style: FractalStyle): void {
+    this.fractalScene.setStyle(style);
   }
 
   resize(width: number, height: number): void {

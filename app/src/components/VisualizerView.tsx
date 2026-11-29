@@ -27,8 +27,10 @@ import {
 import { useUi } from "../store/ui";
 import {
   ensureBeatStructure,
+  setFractalStyle,
   setVisualizerScene,
   useVisualizer,
+  type FractalStyle,
   type VisualizerScene,
 } from "../store/visualizer";
 
@@ -40,6 +42,12 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
   { id: "attractor", label: "Attractor", icon: InfinityIcon },
 ];
 
+const FRACTAL_STYLES: { id: FractalStyle; label: string }[] = [
+  { id: "julia", label: "Julia DE" },
+  { id: "kishimisu", label: "Kishimisu" },
+  { id: "kali", label: "Kali Flame" },
+];
+
 /** Full-bleed Three.js 3D visualizer driven by Rust NEON FFT + Beat This! */
 export function VisualizerView() {
   const active = useUi((s) => s.view === "visualizer");
@@ -48,6 +56,7 @@ export function VisualizerView() {
     currentId === null ? undefined : s.tracks.get(currentId),
   );
   const scene = useVisualizer((s) => s.scene);
+  const fractalStyle = useVisualizer((s) => s.fractalStyle);
   const structure = useVisualizer((s) =>
     currentId === null ? undefined : s.structures.get(currentId),
   );
@@ -88,6 +97,7 @@ export function VisualizerView() {
         Math.max(1, rect.height),
       );
       engine.setScene(useVisualizer.getState().scene);
+      engine.setFractalStyle(useVisualizer.getState().fractalStyle);
       engineRef.current = engine;
     } catch (err) {
       setWebglError(
@@ -118,6 +128,11 @@ export function VisualizerView() {
   useEffect(() => {
     engineRef.current?.setScene(scene);
   }, [scene]);
+
+  // Switch active 2D fractal style without rebuilding WebGL context.
+  useEffect(() => {
+    engineRef.current?.setFractalStyle(fractalStyle);
+  }, [fractalStyle]);
 
   // Pull binary NEON FFT frames on rAF only while the Visualizer view is visible.
   useEffect(() => {
@@ -262,19 +277,40 @@ export function VisualizerView() {
           </div>
         </div>
 
-        <div className="visualizer-controls" role="group" aria-label="3D Scene">
-          {SCENES.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              className={`visualizer-scene-btn${scene === id ? " active" : ""}`}
-              aria-pressed={scene === id}
-              onClick={() => setVisualizerScene(id)}
+        <div className="visualizer-controls-stack">
+          <div className="visualizer-controls" role="group" aria-label="Scene">
+            {SCENES.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className={`visualizer-scene-btn${scene === id ? " active" : ""}`}
+                aria-pressed={scene === id}
+                onClick={() => setVisualizerScene(id)}
+              >
+                <Icon size={14} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+          {scene === "fractal" && (
+            <div
+              className="visualizer-controls visualizer-subcontrols"
+              role="group"
+              aria-label="Fractal style"
             >
-              <Icon size={14} aria-hidden="true" />
-              <span>{label}</span>
-            </button>
-          ))}
+              {FRACTAL_STYLES.map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`visualizer-scene-btn${fractalStyle === id ? " active" : ""}`}
+                  aria-pressed={fractalStyle === id}
+                  onClick={() => setFractalStyle(id)}
+                >
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </header>
 

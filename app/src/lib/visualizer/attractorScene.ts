@@ -17,9 +17,9 @@ const NUM_STRANDS = 4;
 
 const TOTAL_VERTICES = NUM_STRANDS * NUM_POINTS;
 
-/** Baseline and peak RK4 substeps per frame for high-velocity kinetic flow. */
-const BASE_SUB_STEPS = 4;
-const MAX_SUB_STEPS = 10;
+/** Smooth RK4 substep bounds: 2 (calm/intro) up to 4 (drops/high energy). */
+const BASE_SUB_STEPS = 2;
+const MAX_SUB_STEPS = 4;
 
 /** Fixed RK4 integration step size (stable for Halvorsen at A = 1.4). */
 const DT = 0.012;
@@ -30,10 +30,12 @@ const MAX_STATE_L1 = 60.0;
 /** Burn-in iterations to settle initial seeds onto the chaotic manifold. */
 const BURN_IN_STEPS = 2500;
 
-/** Plasma head-orbs per strand (leading comet head + fast trailing sparks). */
-const ORB_OFFSETS: readonly number[] = [0, 8, 20, 36, 56, 82];
-const ORBS_PER_STRAND = ORB_OFFSETS.length;
-const TOTAL_ORBS = NUM_STRANDS * ORBS_PER_STRAND;
+/** Maximum camera banking roll (±12 degrees in radians). */
+const MAX_ROLL_RAD = (12 * Math.PI) / 180;
+
+/** Camera FOV bounds (gentle musical breath, never dizzying). */
+const BASE_FOV = 58;
+const MAX_FOV = 66;
 
 interface StrandState {
   x: number;
@@ -50,166 +52,123 @@ const INITIAL_SEEDS: readonly Readonly<StrandState>[] = [
 
 interface CameraShot {
   readonly duration: number;
-  readonly baseYaw: number;
+  readonly yawDelta: number;
   readonly yawSpeed: number;
   readonly pitch: number;
   readonly pitchNutation: number;
   readonly pitchFreq: number;
   readonly distance: number;
-  readonly baseRoll: number;
-  readonly rollSpeed: number;
-  readonly rollOscAmp: number;
-  readonly rollOscFreq: number;
+  readonly bankAngle: number;
+  readonly bankOscAmp: number;
+  readonly bankOscFreq: number;
   readonly fovBias: number;
   readonly lookOffsetX: number;
   readonly lookOffsetY: number;
   readonly lookOffsetZ: number;
 }
 
-/** 8 high-energy shots: tight core fly-throughs, vortex dives, Dutch angles, and whip-orbits. */
+/** 6 varied, scenic camera angles gliding smoothly around the Halvorsen wings. */
 const SHOTS: readonly CameraShot[] = [
   {
-    // 1. Fly-inside-the-core whip: glowing ribbons tear right past the lens
-    duration: 4.2,
-    baseYaw: 0.42,
-    yawSpeed: 0.68,
-    pitch: 0.16,
-    pitchNutation: 0.24,
-    pitchFreq: 0.9,
-    distance: 6.2,
-    baseRoll: 0.34,
-    rollSpeed: 0.42,
-    rollOscAmp: 0.18,
-    rollOscFreq: 1.4,
-    fovBias: 10,
-    lookOffsetX: 0.35,
-    lookOffsetY: -0.2,
-    lookOffsetZ: 0.0,
-  },
-  {
-    // 2. Vertiginous top-down vortex dive with rapid counter-spin
-    duration: 4.0,
-    baseYaw: 1.92,
-    yawSpeed: -0.88,
-    pitch: 1.28,
-    pitchNutation: 0.14,
-    pitchFreq: 0.75,
+    // 1. Wing skim panorama sweeping close along the luminous butterfly folds
+    duration: 11.0,
+    yawDelta: 0.95,
+    yawSpeed: 0.15,
+    pitch: 0.14,
+    pitchNutation: 0.09,
+    pitchFreq: 0.28,
     distance: 11.4,
-    baseRoll: 0.0,
-    rollSpeed: 0.95,
-    rollOscAmp: 0.12,
-    rollOscFreq: 1.1,
-    fovBias: 6,
+    bankAngle: 0.12,
+    bankOscAmp: 0.03,
+    bankOscFreq: 0.32,
+    fovBias: 1.5,
+    lookOffsetX: 0.22,
+    lookOffsetY: -0.1,
+    lookOffsetZ: 0.0,
+  },
+  {
+    // 2. Graceful high-angle spiral revealing the 3-fold chaotic symmetry
+    duration: 11.5,
+    yawDelta: -1.05,
+    yawSpeed: -0.13,
+    pitch: 0.86,
+    pitchNutation: 0.07,
+    pitchFreq: 0.24,
+    distance: 14.6,
+    bankAngle: -0.1,
+    bankOscAmp: 0.025,
+    bankOscFreq: 0.26,
+    fovBias: 0.8,
     lookOffsetX: 0.0,
     lookOffsetY: 0.0,
     lookOffsetZ: 0.0,
   },
   {
-    // 3. Dutch low-angle underpass sweeping beneath the chaotic wings
-    duration: 4.6,
-    baseYaw: -0.92,
-    yawSpeed: 0.56,
-    pitch: -0.58,
-    pitchNutation: 0.18,
-    pitchFreq: 0.85,
-    distance: 8.8,
-    baseRoll: -0.54,
-    rollSpeed: -0.28,
-    rollOscAmp: 0.22,
-    rollOscFreq: 1.25,
-    fovBias: 4,
-    lookOffsetX: -0.45,
-    lookOffsetY: 0.4,
-    lookOffsetZ: 0.15,
+    // 3. Low-angle wing sweep soaring beneath the glowing ribbons
+    duration: 10.5,
+    yawDelta: 1.15,
+    yawSpeed: 0.16,
+    pitch: -0.44,
+    pitchNutation: 0.08,
+    pitchFreq: 0.3,
+    distance: 10.8,
+    bankAngle: -0.15,
+    bankOscAmp: 0.03,
+    bankOscFreq: 0.35,
+    fovBias: 2.0,
+    lookOffsetX: -0.24,
+    lookOffsetY: 0.26,
+    lookOffsetZ: 0.1,
   },
   {
-    // 4. Hyper-close core skim: extreme proximity inside the attractor throat
-    duration: 3.6,
-    baseYaw: 2.74,
-    yawSpeed: -0.78,
-    pitch: -0.08,
-    pitchNutation: 0.28,
-    pitchFreq: 1.15,
-    distance: 5.6,
-    baseRoll: 0.68,
-    rollSpeed: -0.58,
-    rollOscAmp: 0.24,
-    rollOscFreq: 1.65,
-    fovBias: 12,
-    lookOffsetX: 0.25,
-    lookOffsetY: 0.25,
-    lookOffsetZ: -0.25,
-  },
-  {
-    // 5. Inverted barrel-roll whip-orbit
-    duration: 4.8,
-    baseYaw: 3.82,
-    yawSpeed: 0.74,
-    pitch: 0.42,
-    pitchNutation: 0.22,
-    pitchFreq: 0.8,
-    distance: 12.6,
-    baseRoll: Math.PI * 0.75,
-    rollSpeed: 0.86,
-    rollOscAmp: 0.16,
-    rollOscFreq: 1.0,
-    fovBias: 3,
-    lookOffsetX: 0.0,
-    lookOffsetY: -0.15,
-    lookOffsetZ: 0.0,
-  },
-  {
-    // 6. Swooping diagonal slingshot through the mirror wing junction
-    duration: 4.0,
-    baseYaw: -2.14,
-    yawSpeed: -0.66,
-    pitch: 0.66,
-    pitchNutation: 0.32,
-    pitchFreq: 1.05,
-    distance: 7.3,
-    baseRoll: -0.46,
-    rollSpeed: 0.48,
-    rollOscAmp: 0.2,
-    rollOscFreq: 1.35,
-    fovBias: 8,
-    lookOffsetX: -0.3,
-    lookOffsetY: -0.25,
-    lookOffsetZ: 0.3,
-  },
-  {
-    // 7. Abyssal upward spiral looking straight up the luminous funnel
-    duration: 4.4,
-    baseYaw: 0.96,
-    yawSpeed: 0.94,
-    pitch: -1.14,
-    pitchNutation: 0.16,
-    pitchFreq: 0.95,
-    distance: 9.8,
-    baseRoll: 0.26,
-    rollSpeed: -0.82,
-    rollOscAmp: 0.15,
-    rollOscFreq: 1.2,
-    fovBias: 6,
-    lookOffsetX: 0.0,
-    lookOffsetY: 0.35,
-    lookOffsetZ: 0.0,
-  },
-  {
-    // 8. Wide psychedelic panorama whip framing both interlocking manifolds
-    duration: 5.2,
-    baseYaw: 4.62,
-    yawSpeed: -0.54,
-    pitch: 0.28,
-    pitchNutation: 0.26,
-    pitchFreq: 0.7,
-    distance: 15.0,
-    baseRoll: -0.22,
-    rollSpeed: 0.32,
-    rollOscAmp: 0.14,
-    rollOscFreq: 0.9,
-    fovBias: 0,
+    // 4. Wide cosmic vista framing all four trails in full balance
+    duration: 12.0,
+    yawDelta: 0.9,
+    yawSpeed: 0.11,
+    pitch: 0.26,
+    pitchNutation: 0.1,
+    pitchFreq: 0.22,
+    distance: 16.8,
+    bankAngle: 0.08,
+    bankOscAmp: 0.025,
+    bankOscFreq: 0.24,
+    fovBias: 0.0,
     lookOffsetX: 0.0,
     lookOffsetY: 0.0,
+    lookOffsetZ: 0.0,
+  },
+  {
+    // 5. Diagonal wing glide descending across the outer ribbon arcs
+    duration: 10.8,
+    yawDelta: -1.1,
+    yawSpeed: -0.15,
+    pitch: 0.52,
+    pitchNutation: 0.1,
+    pitchFreq: 0.27,
+    distance: 12.2,
+    bankAngle: 0.15,
+    bankOscAmp: 0.03,
+    bankOscFreq: 0.31,
+    fovBias: 1.4,
+    lookOffsetX: 0.18,
+    lookOffsetY: -0.16,
+    lookOffsetZ: -0.14,
+  },
+  {
+    // 6. Hypnotic upward gaze into the attractor's luminous funnel
+    duration: 11.2,
+    yawDelta: 1.05,
+    yawSpeed: 0.13,
+    pitch: -0.66,
+    pitchNutation: 0.07,
+    pitchFreq: 0.25,
+    distance: 13.4,
+    bankAngle: -0.11,
+    bankOscAmp: 0.028,
+    bankOscFreq: 0.28,
+    fovBias: 1.0,
+    lookOffsetX: 0.0,
+    lookOffsetY: 0.22,
     lookOffsetZ: 0.0,
   },
 ];
@@ -224,124 +183,101 @@ attribute float aStrand;
 uniform float uTime;
 uniform float uWavePhase;
 uniform float uSubBass;
-uniform float uBass;
-uniform float uHighs;
-uniform float uOnsetFlux;
+uniform float uMids;
 uniform float uBeat;
 uniform float uDownbeat;
 uniform float uIntensity;
 uniform float uGradeMix;
-uniform float uLayerPhase;
-uniform float uLayerGain;
-uniform float uMirrorSign;
 uniform sampler2D uSpectrum;
 uniform vec3 uPrimary;
-uniform vec3 uSecondary;
 uniform vec3 uAccent;
 
 varying vec3 vColor;
 
-// Iridescent ultraviolet -> magenta -> cyan -> gold -> acid-lime spectral palette
-vec3 psychedelicPalette(float t) {
-  vec3 a = vec3(0.52, 0.44, 0.56);
-  vec3 b = vec3(0.48, 0.46, 0.44);
+// Wide iridescent bioluminescent sweep:
+// deep indigo -> cyan/teal -> electric violet -> magenta
+vec3 iridescentPalette(float t) {
+  vec3 a = vec3(0.44, 0.40, 0.76);
+  vec3 b = vec3(0.42, 0.38, 0.22);
   vec3 c = vec3(1.0, 1.0, 1.0);
-  vec3 d = vec3(0.78, 0.14, 0.42);
+  vec3 d = vec3(0.80, 0.38, 0.95);
   return a + b * cos(TAU * (c * t + d));
 }
 
 void main() {
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+
   float normIdx = aIndex / NUM_POINTS;
-  float tailAttenuation = exp(-normIdx * 1.95);
+  float tailAttenuation = exp(-normIdx * 1.85);
 
-  // Sample real-time 128-bin NEON FFT along the chaotic strand
-  float specU1 = fract(normIdx * 2.6 + aStrand * 0.23 - uWavePhase * 0.08 * uMirrorSign);
-  float specU2 = clamp(normIdx * 0.78 + 0.04, 0.0, 1.0);
-  float specFast = texture2D(uSpectrum, vec2(specU1, 0.5)).r;
-  float specBand = texture2D(uSpectrum, vec2(specU2, 0.5)).r;
-  float specEnergy = max(specFast, specBand * 0.85);
+  // Subtle FFT shimmer sampled smoothly along the ribbon
+  float specU1 = clamp(normIdx * 0.85 + 0.03, 0.0, 1.0);
+  float specU2 = fract(normIdx * 1.4 + aStrand * 0.25 - uWavePhase * 0.035);
+  float specBand = texture2D(uSpectrum, vec2(specU1, 0.5)).r;
+  float specDrift = texture2D(uSpectrum, vec2(specU2, 0.5)).r;
+  float specEnergy = mix(specBand, specDrift, 0.35);
 
-  // 3D audio-reactive harmonic ripple so strands physically vibrate on kicks & snares
-  float rippleAmp =
-    (uBass * 0.22 + uBeat * 0.20 + uOnsetFlux * 0.22 + specEnergy * 0.24) *
-    (0.32 + 0.68 * tailAttenuation);
-  vec3 harmonicDisp = vec3(
-    sin(position.y * 0.55 + uTime * 4.4 * uMirrorSign + normIdx * 26.0 + aStrand * 1.7),
-    cos(position.z * 0.55 - uTime * 3.8 * uMirrorSign + normIdx * 22.0 + aStrand * 2.3),
-    sin(position.x * 0.55 + uTime * 4.1 * uMirrorSign - normIdx * 24.0 + aStrand * 1.1)
-  ) * rippleAmp;
-
-  vec3 displaced = position + harmonicDisp;
-  vec4 mvPosition = modelViewMatrix * vec4(displaced, 1.0);
-  gl_Position = projectionMatrix * mvPosition;
-
-  // Counter-propagating double soliton waves
-  float r = length(displaced);
+  // Smooth dual-harmonic soliton wave modulated by damped audio & beats
+  float r = length(position);
   float spatialWarp =
-    sin(r * 0.14 - uTime * 1.6 * uMirrorSign) *
-    (0.18 + uSubBass * 0.16 + uDownbeat * 0.14 + specEnergy * 0.12);
+    sin(r * 0.11 - uTime * 0.55) *
+    (0.12 + uSubBass * 0.08 + uMids * 0.06);
 
-  float phaseFwd = normIdx * 10.5 - uWavePhase + aStrand * 0.27 + spatialWarp + uLayerPhase;
-  float phaseRev = normIdx * 7.5 + uWavePhase * 1.32 + aStrand * 0.43 - spatialWarp * 0.85 - uLayerPhase;
+  float phase1 = normIdx * 6.0 - uWavePhase + aStrand * 0.25 + spatialWarp;
+  float phase2 = normIdx * 11.5 - uWavePhase * 1.5 + aStrand * 0.38 - spatialWarp * 0.6;
 
-  float solitonFwd = pow(0.5 + 0.5 * sin(TAU * phaseFwd), 3.4);
-  float solitonRev = pow(0.5 + 0.5 * sin(TAU * phaseRev), 4.2);
-  float interference = solitonFwd * solitonRev;
-  float solitonEnergy = clamp(solitonFwd * 0.85 + solitonRev * 0.72 + interference * 1.65, 0.0, 2.2);
+  float soliton1 = pow(0.5 + 0.5 * sin(TAU * phase1), 2.8);
+  float soliton2 = pow(0.5 + 0.5 * sin(TAU * phase2), 3.6);
+  float solitonPeak = soliton1 * soliton2;
+  float solitonEnergy = clamp(soliton1 * 0.78 + soliton2 * 0.42 + solitonPeak * 0.95, 0.0, 1.85);
 
-  // High-frequency iridescent spectral cycling modulated by FFT & transients
-  float dispersion = 0.92 + uOnsetFlux * 0.42 + uBeat * 0.24 + uHighs * 0.35;
+  // Iridescent spectral sweep with warm gold highlights on luminous peaks
   float colorPhase =
-    phaseFwd * dispersion +
-    specEnergy * 0.42 +
-    uTime * 0.22 * uMirrorSign +
-    uDownbeat * 0.25 +
-    uLayerPhase;
-  vec3 iridA = psychedelicPalette(colorPhase);
-  vec3 iridB = psychedelicPalette(phaseRev * 0.75 + uLayerPhase + 0.35 + uTime * 0.14);
-  vec3 spectralColor = mix(iridA, iridB, clamp(solitonRev * 0.55 + specFast * 0.35, 0.0, 1.0));
+    normIdx * 1.35 +
+    phase1 * 0.18 +
+    uTime * 0.045 +
+    aStrand * 0.18 +
+    uMids * 0.12 +
+    specEnergy * 0.16;
+  vec3 iridA = iridescentPalette(colorPhase);
+  vec3 iridB = iridescentPalette(colorPhase + 0.28 + soliton2 * 0.15);
+  vec3 spectralColor = mix(iridA, iridB, clamp(soliton2 * 0.45 + specDrift * 0.25, 0.0, 1.0));
 
-  // Strong structural color-grade on buildups & drops using primary/secondary/accent
-  vec3 sectionBase = mix(uSecondary, uPrimary, clamp(solitonFwd * 0.75 + specEnergy * 0.55, 0.0, 1.0));
-  vec3 sectionHot = mix(
-    sectionBase,
+  vec3 warmGold = vec3(1.0, 0.82, 0.38);
+  float goldFactor = clamp(
+    solitonPeak * (0.55 + uBeat * 0.35 + uDownbeat * 0.55) + specEnergy * soliton1 * 0.25,
+    0.0,
+    0.78
+  );
+  vec3 richSpectral = mix(spectralColor, warmGold, goldFactor * 0.68);
+
+  // Smoothly blend structural section primary/accent colors (~20-38%)
+  vec3 sectionColor = mix(
+    uPrimary,
     uAccent,
-    clamp(interference * 0.95 + uDownbeat * 0.45 + specFast * 0.35, 0.0, 1.0)
+    clamp(solitonPeak * 0.7 + uDownbeat * 0.35 + specEnergy * 0.25, 0.0, 1.0)
   );
-  vec3 gradedPulse = mix(spectralColor, sectionHot, uGradeMix);
+  vec3 gradedColor = mix(richSpectral, sectionColor, uGradeMix);
 
-  // Luminous quiescent manifold body with subtle FFT shimmer
-  vec3 manifoldHue = mix(
-    psychedelicPalette(normIdx * 1.6 + uLayerPhase + uTime * 0.08),
-    uSecondary,
-    uGradeMix * 0.65
+  // Quiescent bioluminescent manifold body
+  vec3 bodyHue = mix(
+    iridescentPalette(normIdx * 0.9 + aStrand * 0.2 + uTime * 0.02),
+    uPrimary,
+    uGradeMix * 0.5
   );
-  vec3 baseColor =
-    manifoldHue *
-    (0.11 + 0.26 * tailAttenuation + specBand * 0.24) *
-    (0.85 + uBass * 0.35);
+  vec3 baseBody = bodyHue * (0.09 + 0.22 * tailAttenuation + specBand * 0.14);
 
-  // Active double-soliton plasma pulse boosted by audio, FFT, and beat peaks
-  float pulseBoost =
-    0.95 +
-    uSubBass * 0.45 +
-    uOnsetFlux * 0.42 +
-    uBeat * 0.38 +
-    uDownbeat * 0.58 +
-    specEnergy * 0.55;
+  // Active dual-harmonic soliton glow
+  float pulseGain =
+    (0.78 + uSubBass * 0.28 + uMids * 0.22 + uBeat * 0.24 + uDownbeat * 0.38 + specEnergy * 0.26) *
+    clamp(uIntensity, 0.75, 1.32);
+  vec3 activeWave = gradedColor * solitonEnergy * (0.28 + 0.58 * tailAttenuation) * pulseGain;
 
-  // Leading-head hot flash so fast tips burn visibly along the trajectories
-  float headFlash = exp(-normIdx * 42.0) * (0.65 + uBeat * 0.5 + uDownbeat * 0.7);
-  vec3 headTint = mix(gradedPulse, uAccent, 0.65) * headFlash;
+  // Soft silk highlight at the leading ribbon tip
+  float headGlow = exp(-normIdx * 55.0) * (0.35 + uBeat * 0.2 + uDownbeat * 0.3);
+  vec3 headColor = mix(warmGold, uAccent, 0.45) * headGlow;
 
-  vec3 activePulse =
-    gradedPulse *
-    solitonEnergy *
-    (0.36 + 0.62 * tailAttenuation) *
-    pulseBoost *
-    clamp(uIntensity, 0.75, 1.48);
-
-  vColor = (baseColor + activePulse + headTint) * uLayerGain;
+  vColor = baseBody + activeWave + headColor;
 }
 `;
 
@@ -353,97 +289,15 @@ void main() {
 }
 `;
 
-const HEAD_ORB_VERTEX = /* glsl */ `
-#define TAU 6.2831853
-
-attribute float aOrbRank;
-attribute float aStrand;
-
-uniform float uTime;
-uniform float uSubBass;
-uniform float uHighs;
-uniform float uBeat;
-uniform float uDownbeat;
-uniform float uIntensity;
-uniform float uGradeMix;
-uniform float uLayerPhase;
-uniform float uLayerGain;
-uniform float uPixelRatio;
-uniform vec3 uPrimary;
-uniform vec3 uAccent;
-
-varying vec3 vColor;
-varying float vCoreWeight;
-
-vec3 psychedelicPalette(float t) {
-  vec3 a = vec3(0.54, 0.46, 0.58);
-  vec3 b = vec3(0.46, 0.44, 0.42);
-  vec3 c = vec3(1.0, 1.0, 1.0);
-  vec3 d = vec3(0.78, 0.14, 0.42);
-  return a + b * cos(TAU * (c * t + d));
-}
-
-void main() {
-  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-  gl_Position = projectionMatrix * mvPosition;
-
-  // Leading tip (rank 0) is a blazing plasma comet head; trailing sparks taper off
-  float rankFade = exp(-aOrbRank * 0.58);
-  float sizeBase =
-    (115.0 * rankFade + 22.0) *
-    (1.0 + uSubBass * 0.42 + uBeat * 0.45 + uDownbeat * 0.65 + uHighs * 0.25) *
-    clamp(uIntensity, 0.8, 1.45);
-  float dist = max(1.8, -mvPosition.z);
-  gl_PointSize = clamp((sizeBase * uPixelRatio) / dist, 3.0, 68.0 * uPixelRatio);
-
-  float huePhase = uTime * 0.35 + aStrand * 0.26 + uLayerPhase + aOrbRank * 0.08;
-  vec3 orbSpectrum = psychedelicPalette(huePhase);
-  vec3 graded = mix(orbSpectrum, mix(uPrimary, uAccent, 0.65), uGradeMix * 0.78);
-  vec3 hotCore = mix(graded, vec3(1.0, 0.98, 1.0), 0.35 * rankFade + uDownbeat * 0.25);
-
-  vColor = hotCore * (0.75 + 0.95 * rankFade) * uLayerGain;
-  vCoreWeight = rankFade;
-}
-`;
-
-const HEAD_ORB_FRAGMENT = /* glsl */ `
-varying vec3 vColor;
-varying float vCoreWeight;
-
-void main() {
-  vec2 c = gl_PointCoord - vec2(0.5);
-  float d2 = dot(c, c);
-  if (d2 > 0.25) discard;
-
-  // Hot plasma core + wide luminous additive halo
-  float core = exp(-d2 * 36.0) * (0.85 + 0.55 * vCoreWeight);
-  float halo = exp(-d2 * 10.5) * 0.75;
-  float alpha = clamp(core + halo, 0.0, 1.0);
-  vec3 rgb = vColor * (halo + core * 1.55) + vec3(core * 0.55 * vCoreWeight);
-
-  gl_FragColor = vec4(rgb, alpha);
-}
-`;
-
 /**
- * High-energy, psychedelic Three.js Halvorsen strange attractor with 4 fast
- * RK4-integrated chaotic strands, a counter-rotating inverted mirror manifold,
- * 128-bin NEON FFT double-soliton waves, plasma head-orbs, and 8 dynamic
- * beat-cut camera angles with live roll and FOV pumping.
+ * Hypnotic, bioluminescent Three.js Halvorsen strange attractor with 4 smooth
+ * RK4-integrated chaotic strands, iridescent dual-harmonic soliton waves with
+ * subtle FFT reactivity, and 6 smoothly gliding cinematic camera angles.
  */
 export function createAttractorScene(ctx: SceneContext): VisualizerSceneModule {
   const group = new THREE.Group();
-  const primaryPivot = new THREE.Group();
-  const primaryCentered = new THREE.Group();
-  const mirrorPivot = new THREE.Group();
-  const mirrorCentered = new THREE.Group();
-
-  // Mirror manifold is inverted across X and Z so its chaotic wings interlock
-  mirrorPivot.scale.set(-1, 1, -1);
-
-  primaryPivot.add(primaryCentered);
-  mirrorPivot.add(mirrorCentered);
-  group.add(primaryPivot, mirrorPivot);
+  const centered = new THREE.Group();
+  group.add(centered);
 
   const initialCameraFov = ctx.camera.fov;
 
@@ -566,53 +420,26 @@ export function createAttractorScene(ctx: SceneContext): VisualizerSceneModule {
   let centroidX = sumX / TOTAL_VERTICES;
   let centroidY = sumY / TOTAL_VERTICES;
   let centroidZ = sumZ / TOTAL_VERTICES;
-  primaryCentered.position.set(-centroidX, -centroidY, -centroidZ);
-  mirrorCentered.position.set(-centroidX, -centroidY, -centroidZ);
+  centered.position.set(-centroidX, -centroidY, -centroidZ);
 
-  // Shared uniform factory for primary & psychedelic mirror line materials
-  function createLineUniforms(
-    layerPhase: number,
-    layerGain: number,
-    mirrorSign: number,
-  ): Record<string, THREE.IUniform> {
-    return {
-      uTime: { value: 0 },
-      uWavePhase: { value: 0 },
-      uSubBass: { value: 0 },
-      uBass: { value: 0 },
-      uHighs: { value: 0 },
-      uOnsetFlux: { value: 0 },
-      uBeat: { value: 0 },
-      uDownbeat: { value: 0 },
-      uIntensity: { value: 1.0 },
-      uGradeMix: { value: 0.24 },
-      uLayerPhase: { value: layerPhase },
-      uLayerGain: { value: layerGain },
-      uMirrorSign: { value: mirrorSign },
-      uSpectrum: { value: ctx.spectrumTexture },
-      uPrimary: { value: ctx.primaryColor },
-      uSecondary: { value: ctx.secondaryColor },
-      uAccent: { value: ctx.accentColor },
-    };
-  }
+  const uniforms: Record<string, THREE.IUniform> = {
+    uTime: { value: 0 },
+    uWavePhase: { value: 0 },
+    uSubBass: { value: 0 },
+    uMids: { value: 0 },
+    uBeat: { value: 0 },
+    uDownbeat: { value: 0 },
+    uIntensity: { value: 1.0 },
+    uGradeMix: { value: 0.24 },
+    uSpectrum: { value: ctx.spectrumTexture },
+    uPrimary: { value: ctx.primaryColor },
+    uAccent: { value: ctx.accentColor },
+  };
 
-  const primaryUniforms = createLineUniforms(0.0, 1.0, 1.0);
-  const mirrorUniforms = createLineUniforms(0.47, 0.78, -1.0);
-
-  const primaryMaterial = new THREE.ShaderMaterial({
+  const material = new THREE.ShaderMaterial({
     vertexShader: ATTRACTOR_VERTEX,
     fragmentShader: ATTRACTOR_FRAGMENT,
-    uniforms: primaryUniforms,
-    blending: THREE.AdditiveBlending,
-    depthTest: false,
-    depthWrite: false,
-    transparent: true,
-  });
-
-  const mirrorMaterial = new THREE.ShaderMaterial({
-    vertexShader: ATTRACTOR_VERTEX,
-    fragmentShader: ATTRACTOR_FRAGMENT,
-    uniforms: mirrorUniforms,
+    uniforms,
     blending: THREE.AdditiveBlending,
     depthTest: false,
     depthWrite: false,
@@ -634,125 +461,41 @@ export function createAttractorScene(ctx: SceneContext): VisualizerSceneModule {
     geo.setAttribute("aStrand", strandAttr);
     geometries.push(geo);
 
-    const primaryLine = new THREE.Line(geo, primaryMaterial);
-    primaryLine.frustumCulled = false;
-    primaryCentered.add(primaryLine);
-
-    // Reuse the exact same BufferGeometry for the counter-rotating mirror layer
-    const mirrorLine = new THREE.Line(geo, mirrorMaterial);
-    mirrorLine.frustumCulled = false;
-    mirrorCentered.add(mirrorLine);
+    const line = new THREE.Line(geo, material);
+    line.frustumCulled = false;
+    centered.add(line);
   }
 
-  // Additive plasma head-orbs riding the leading tips of all 4 strands (both layers)
-  const headPositions = new Float32Array(TOTAL_ORBS * 3);
-  const headRanks = new Float32Array(TOTAL_ORBS);
-  const headStrands = new Float32Array(TOTAL_ORBS);
-
-  for (let s = 0; s < NUM_STRANDS; s += 1) {
-    const buf = strandPositions[s];
-    for (let o = 0; o < ORBS_PER_STRAND; o += 1) {
-      const idx = s * ORBS_PER_STRAND + o;
-      const src = ORB_OFFSETS[o] * 3;
-      headPositions[idx * 3] = buf[src];
-      headPositions[idx * 3 + 1] = buf[src + 1];
-      headPositions[idx * 3 + 2] = buf[src + 2];
-      headRanks[idx] = o;
-      headStrands[idx] = s;
-    }
-  }
-
-  const headPosAttr = new THREE.BufferAttribute(headPositions, 3);
-  headPosAttr.setUsage(THREE.DynamicDrawUsage);
-  const headGeo = new THREE.BufferGeometry();
-  headGeo.setAttribute("position", headPosAttr);
-  headGeo.setAttribute("aOrbRank", new THREE.BufferAttribute(headRanks, 1));
-  headGeo.setAttribute("aStrand", new THREE.BufferAttribute(headStrands, 1));
-
-  const pixelRatio =
-    typeof window !== "undefined"
-      ? Math.min(window.devicePixelRatio || 1, 2)
-      : 1;
-
-  function createHeadUniforms(
-    layerPhase: number,
-    layerGain: number,
-  ): Record<string, THREE.IUniform> {
-    return {
-      uTime: { value: 0 },
-      uSubBass: { value: 0 },
-      uHighs: { value: 0 },
-      uBeat: { value: 0 },
-      uDownbeat: { value: 0 },
-      uIntensity: { value: 1.0 },
-      uGradeMix: { value: 0.24 },
-      uLayerPhase: { value: layerPhase },
-      uLayerGain: { value: layerGain },
-      uPixelRatio: { value: pixelRatio },
-      uPrimary: { value: ctx.primaryColor },
-      uAccent: { value: ctx.accentColor },
-    };
-  }
-
-  const primaryHeadUniforms = createHeadUniforms(0.0, 1.0);
-  const mirrorHeadUniforms = createHeadUniforms(0.47, 0.82);
-
-  const primaryHeadMaterial = new THREE.ShaderMaterial({
-    vertexShader: HEAD_ORB_VERTEX,
-    fragmentShader: HEAD_ORB_FRAGMENT,
-    uniforms: primaryHeadUniforms,
-    blending: THREE.AdditiveBlending,
-    depthTest: false,
-    depthWrite: false,
-    transparent: true,
-  });
-
-  const mirrorHeadMaterial = new THREE.ShaderMaterial({
-    vertexShader: HEAD_ORB_VERTEX,
-    fragmentShader: HEAD_ORB_FRAGMENT,
-    uniforms: mirrorHeadUniforms,
-    blending: THREE.AdditiveBlending,
-    depthTest: false,
-    depthWrite: false,
-    transparent: true,
-  });
-
-  const primaryHeads = new THREE.Points(headGeo, primaryHeadMaterial);
-  primaryHeads.frustumCulled = false;
-  primaryCentered.add(primaryHeads);
-
-  const mirrorHeads = new THREE.Points(headGeo, mirrorHeadMaterial);
-  mirrorHeads.frustumCulled = false;
-  mirrorCentered.add(mirrorHeads);
-
-  // Camera hard-cut choreography state
+  // Smooth gliding camera choreography state
+  const firstShot = SHOTS[0];
   let currentShotIdx = 0;
   let shotTime = 0;
-  let shotYaw = SHOTS[0].baseYaw;
-  let shotRoll = SHOTS[0].baseRoll;
-  let currentFov = 64;
-  let lastCutBar = -1;
+  let targetYaw = 0.4;
+  let curYaw = targetYaw;
+  let curPitch = firstShot.pitch;
+  let curDistance = firstShot.distance;
+  let curRoll = firstShot.bankAngle;
+  let curLookX = firstShot.lookOffsetX;
+  let curLookY = firstShot.lookOffsetY;
+  let curLookZ = firstShot.lookOffsetZ;
+  let currentFov = BASE_FOV;
+  let lastTransitionBar = -1;
   let lastSectionKind: string | null = null;
   let lastSectionStart = -1;
 
-  // Smoothed audio / soliton / rotational state
+  // Heavily damped audio / soliton state
   let wavePhase = 0;
   let smoothSubBass = 0;
-  let smoothBass = 0;
-  let smoothHighs = 0;
-  let smoothFlux = 0;
+  let smoothMids = 0;
+  let smoothBeat = 0;
+  let smoothDownbeat = 0;
   let smoothGradeMix = 0.24;
-  let mirrorSpinY = 0;
-  let mirrorSpinX = 0;
-  let mirrorSpinZ = 0;
-  let primarySpinZ = 0;
+  let smoothSubSteps = BASE_SUB_STEPS;
 
-  function cutToNextShot(): void {
+  function glideToNextShot(): void {
     shotTime = 0;
     currentShotIdx = (currentShotIdx + 1) % SHOTS.length;
-    const nextShot = SHOTS[currentShotIdx];
-    shotYaw = nextShot.baseYaw;
-    shotRoll = nextShot.baseRoll;
+    targetYaw += SHOTS[currentShotIdx].yawDelta;
   }
 
   function stepAttractor(subSteps: number): void {
@@ -771,7 +514,7 @@ export function createAttractorScene(ctx: SceneContext): VisualizerSceneModule {
         sumZ -= buf[off + 2];
       }
 
-      // Single bulk shift per strand per frame (4-10x less memory bandwidth than per-substep)
+      // Single bulk shift per strand per frame
       buf.copyWithin(shiftFloats, 0, keepFloats);
 
       // Write new RK4 points in [Newest -> Oldest] order at indices [0 .. subSteps - 1]
@@ -787,64 +530,12 @@ export function createAttractorScene(ctx: SceneContext): VisualizerSceneModule {
       }
 
       positionAttributes[s].needsUpdate = true;
-
-      // Sync plasma head-orbs to the leading tips & trailing sparks
-      for (let o = 0; o < ORBS_PER_STRAND; o += 1) {
-        const dst = (s * ORBS_PER_STRAND + o) * 3;
-        const src = ORB_OFFSETS[o] * 3;
-        headPositions[dst] = buf[src];
-        headPositions[dst + 1] = buf[src + 1];
-        headPositions[dst + 2] = buf[src + 2];
-      }
     }
-
-    headPosAttr.needsUpdate = true;
 
     centroidX = sumX / TOTAL_VERTICES;
     centroidY = sumY / TOTAL_VERTICES;
     centroidZ = sumZ / TOTAL_VERTICES;
-    primaryCentered.position.set(-centroidX, -centroidY, -centroidZ);
-    mirrorCentered.position.set(-centroidX, -centroidY, -centroidZ);
-  }
-
-  function syncLineUniforms(
-    u: Record<string, THREE.IUniform>,
-    elapsed: number,
-    intensity: number,
-    beat: LiveBeatState,
-    sceneCtx: SceneContext,
-  ): void {
-    u.uTime.value = elapsed;
-    u.uWavePhase.value = wavePhase;
-    u.uSubBass.value = smoothSubBass;
-    u.uBass.value = smoothBass;
-    u.uHighs.value = smoothHighs;
-    u.uOnsetFlux.value = smoothFlux;
-    u.uBeat.value = beat.beatPulse;
-    u.uDownbeat.value = beat.downbeatPulse;
-    u.uIntensity.value = intensity;
-    u.uGradeMix.value = smoothGradeMix;
-    u.uPrimary.value = sceneCtx.primaryColor;
-    u.uSecondary.value = sceneCtx.secondaryColor;
-    u.uAccent.value = sceneCtx.accentColor;
-  }
-
-  function syncHeadUniforms(
-    u: Record<string, THREE.IUniform>,
-    elapsed: number,
-    intensity: number,
-    beat: LiveBeatState,
-    sceneCtx: SceneContext,
-  ): void {
-    u.uTime.value = elapsed;
-    u.uSubBass.value = smoothSubBass;
-    u.uHighs.value = smoothHighs;
-    u.uBeat.value = beat.beatPulse;
-    u.uDownbeat.value = beat.downbeatPulse;
-    u.uIntensity.value = intensity;
-    u.uGradeMix.value = smoothGradeMix;
-    u.uPrimary.value = sceneCtx.primaryColor;
-    u.uAccent.value = sceneCtx.accentColor;
+    centered.position.set(-centroidX, -centroidY, -centroidZ);
   }
 
   function update(
@@ -855,181 +546,167 @@ export function createAttractorScene(ctx: SceneContext): VisualizerSceneModule {
     beat: LiveBeatState,
     sceneCtx: SceneContext,
   ): void {
-    const smoothRate = Math.min(1, dt * 12);
-    smoothSubBass += (frame.subBass - smoothSubBass) * smoothRate;
-    smoothBass += (frame.bass - smoothBass) * smoothRate;
-    smoothHighs += (frame.highs - smoothHighs) * smoothRate;
-    smoothFlux += (frame.onsetFlux - smoothFlux) * smoothRate;
+    // Heavily damped audio envelopes for silky, hypnotic modulation
+    const audioDamp = 1 - Math.exp(-dt * 4.5);
+    const pulseDamp = 1 - Math.exp(-dt * 7.5);
+    smoothSubBass += (frame.subBass - smoothSubBass) * audioDamp;
+    smoothMids += (frame.mids - smoothMids) * audioDamp;
+    smoothBeat += (beat.beatPulse - smoothBeat) * pulseDamp;
+    smoothDownbeat += (beat.downbeatPulse - smoothDownbeat) * pulseDamp;
 
     const section = beat.section;
     const sectionKind = section ? section.kind : null;
     const sectionStart = section ? section.start_sec : -1;
     const isDrop = sectionKind === "drop";
     const isBuildup = sectionKind === "buildup";
+    const isCalm =
+      sectionKind === "intro" ||
+      sectionKind === "outro" ||
+      sectionKind === "breakdown";
 
-    // Strong structural color grading during buildups & drops
+    // Smoothly blend structural section primary/accent colors (~20-38%)
     let targetGradeMix = 0.24;
     if (isDrop) {
-      targetGradeMix = 0.68;
+      targetGradeMix = 0.38;
     } else if (isBuildup) {
-      targetGradeMix = 0.54;
-    } else if (sectionKind === "breakdown") {
-      targetGradeMix = 0.36;
+      targetGradeMix = 0.32;
     } else if (sectionKind === "verse") {
-      targetGradeMix = 0.28;
+      targetGradeMix = 0.26;
+    } else if (sectionKind === "breakdown") {
+      targetGradeMix = 0.24;
     } else if (sectionKind === "intro" || sectionKind === "outro") {
-      targetGradeMix = 0.22;
+      targetGradeMix = 0.2;
     }
-    smoothGradeMix += (targetGradeMix - smoothGradeMix) * Math.min(1, dt * 4.5);
+    smoothGradeMix +=
+      (targetGradeMix - smoothGradeMix) * (1 - Math.exp(-dt * 2.2));
 
-    // Advance Halvorsen RK4 simulation: dynamically scale from 4 up to 10 substeps
+    // Advance Halvorsen RK4 simulation smoothly between 2 and 4 substeps
     if (dt > 0) {
-      const kineticEnergy =
-        smoothSubBass * 2.4 +
-        smoothBass * 1.4 +
-        smoothFlux * 1.6 +
-        beat.beatPulse * 1.3 +
-        beat.downbeatPulse * 1.8 +
-        (isDrop ? 2.2 : isBuildup ? 1.1 : 0) +
-        Math.max(0, intensity - 0.9) * 2.0;
+      const targetSubSteps =
+        BASE_SUB_STEPS +
+        smoothSubBass * 0.9 +
+        smoothMids * 0.45 +
+        smoothDownbeat * 0.65 +
+        (isDrop ? 0.95 : isBuildup ? 0.45 : isCalm ? -0.2 : 0.15) +
+        Math.max(0, intensity - 0.95) * 0.6;
+      smoothSubSteps +=
+        (targetSubSteps - smoothSubSteps) * (1 - Math.exp(-dt * 2.4));
 
       const subSteps = Math.min(
         MAX_SUB_STEPS,
-        Math.max(BASE_SUB_STEPS, Math.round(BASE_SUB_STEPS + kineticEnergy)),
+        Math.max(BASE_SUB_STEPS, Math.round(smoothSubSteps)),
       );
       stepAttractor(subSteps);
 
-      // Integrate double-soliton phase continuously at high kinetic energy
+      // Smoothly integrate dual-harmonic soliton phase
       const waveSpeed =
-        0.95 +
-        smoothSubBass * 1.15 +
-        smoothFlux * 0.95 +
-        beat.beatPulse * 0.72 +
-        beat.downbeatPulse * 0.85 +
-        (isDrop ? 0.65 : 0);
+        0.42 +
+        smoothSubBass * 0.35 +
+        smoothMids * 0.22 +
+        smoothBeat * 0.18 +
+        smoothDownbeat * 0.28 +
+        (isDrop ? 0.22 : isBuildup ? 0.1 : 0);
       wavePhase += dt * waveSpeed;
-
-      // Counter-rotating psychedelic mirror manifold + subtle primary twist
-      const spinBoost =
-        1.0 +
-        smoothSubBass * 1.1 +
-        beat.beatPulse * 0.8 +
-        beat.downbeatPulse * 1.2 +
-        (isDrop ? 0.85 : 0);
-      mirrorSpinY -= dt * 0.34 * spinBoost;
-      mirrorSpinX += dt * 0.21 * spinBoost;
-      mirrorSpinZ += dt * 0.27 * spinBoost;
-      primarySpinZ += dt * 0.11 * spinBoost;
-
-      primaryPivot.rotation.set(
-        Math.sin(elapsed * 0.45) * 0.12,
-        0,
-        primarySpinZ,
-      );
-      mirrorPivot.rotation.set(mirrorSpinX, mirrorSpinY, mirrorSpinZ);
     }
 
-    // Update all shader uniforms (zero allocation)
-    syncLineUniforms(primaryUniforms, elapsed, intensity, beat, sceneCtx);
-    syncLineUniforms(mirrorUniforms, elapsed, intensity, beat, sceneCtx);
-    syncHeadUniforms(primaryHeadUniforms, elapsed, intensity, beat, sceneCtx);
-    syncHeadUniforms(mirrorHeadUniforms, elapsed, intensity, beat, sceneCtx);
+    // Update shader uniforms (zero allocation)
+    uniforms.uTime.value = elapsed;
+    uniforms.uWavePhase.value = wavePhase;
+    uniforms.uSubBass.value = smoothSubBass;
+    uniforms.uMids.value = smoothMids;
+    uniforms.uBeat.value = smoothBeat;
+    uniforms.uDownbeat.value = smoothDownbeat;
+    uniforms.uIntensity.value = intensity;
+    uniforms.uGradeMix.value = smoothGradeMix;
+    uniforms.uPrimary.value = sceneCtx.primaryColor;
+    uniforms.uAccent.value = sceneCtx.accentColor;
 
-    // Camera hard-cut choreography:
-    // - Immediate cut on structural section transitions
-    // - Cut every 2 bars on drops, every 4 bars otherwise
-    // - 3.6–5.2s fallback timer when no beat structure is loaded
+    // Smooth camera shot transitions:
+    // - On structural section changes
+    // - On 8-bar downbeats
+    // - Fallback ~10-12s timer when no beat structure is active (or long static passages)
     shotTime += dt;
-    let didCut = false;
-
-    const hasBeatStructure =
-      section !== null ||
-      beat.downbeatPulse > 0 ||
-      beat.beatPulse > 0 ||
-      beat.barNumber > 1;
-    const cutIntervalBars = isDrop ? 2 : 4;
 
     if (
       sectionKind !== null &&
       lastSectionKind !== null &&
       (sectionKind !== lastSectionKind || sectionStart !== lastSectionStart)
     ) {
-      cutToNextShot();
-      didCut = true;
-      lastCutBar = beat.barNumber;
+      glideToNextShot();
+      lastTransitionBar = beat.barNumber;
     } else if (
       beat.downbeatPulse > 0.85 &&
       beat.barNumber > 0 &&
-      beat.barNumber % cutIntervalBars === 0 &&
-      beat.barNumber !== lastCutBar &&
-      shotTime > 0.75
+      beat.barNumber % 8 === 0 &&
+      beat.barNumber !== lastTransitionBar &&
+      shotTime > 2.5
     ) {
-      cutToNextShot();
-      didCut = true;
-      lastCutBar = beat.barNumber;
-    } else if (
-      !hasBeatStructure &&
-      shotTime >= SHOTS[currentShotIdx].duration
-    ) {
-      cutToNextShot();
-      didCut = true;
+      glideToNextShot();
+      lastTransitionBar = beat.barNumber;
+    } else if (shotTime >= SHOTS[currentShotIdx].duration) {
+      glideToNextShot();
     }
 
     lastSectionKind = sectionKind;
     lastSectionStart = sectionStart;
 
     const currentShot = SHOTS[currentShotIdx];
-    const motionBoost =
+    const orbitFlow =
       1.0 +
-      smoothSubBass * 0.65 +
-      beat.beatPulse * 0.55 +
-      (isDrop ? 0.52 : isBuildup ? 0.25 : 0);
+      smoothSubBass * 0.2 +
+      smoothMids * 0.1 +
+      (isDrop ? 0.18 : isBuildup ? 0.08 : 0);
+    targetYaw += currentShot.yawSpeed * orbitFlow * dt;
 
-    if (!didCut) {
-      shotYaw += currentShot.yawSpeed * motionBoost * dt;
-      shotRoll += currentShot.rollSpeed * motionBoost * dt;
-    }
-
-    const pitch =
+    const targetPitch =
       currentShot.pitch +
       Math.sin(elapsed * currentShot.pitchFreq) * currentShot.pitchNutation;
 
-    // Beat-locked camera punch-in & roll kick alternating on every beat
-    const zoomKick =
-      beat.beatPulse * 0.88 +
-      beat.downbeatPulse * 1.7 +
-      smoothSubBass * 0.95 +
-      (isDrop ? 0.55 : 0);
-    const r = Math.max(4.2, currentShot.distance - zoomKick);
+    const distanceBreath =
+      smoothSubBass * 0.45 + smoothDownbeat * 0.4 + (isDrop ? 0.35 : 0);
+    const targetDistance = Math.max(
+      10.0,
+      currentShot.distance - distanceBreath,
+    );
 
-    const cosPitch = Math.cos(pitch);
+    const rawTargetRoll =
+      currentShot.bankAngle +
+      Math.sin(elapsed * currentShot.bankOscFreq) * currentShot.bankOscAmp;
+    const targetRoll = Math.max(
+      -MAX_ROLL_RAD,
+      Math.min(MAX_ROLL_RAD, rawTargetRoll),
+    );
+
+    // Smooth ~2.5s glide damping between shots (1 - exp(-2.5 * 1.35) ≈ 0.966)
+    const glideDamp = 1 - Math.exp(-dt * 1.35);
+    curYaw += (targetYaw - curYaw) * glideDamp;
+    curPitch += (targetPitch - curPitch) * glideDamp;
+    curDistance += (targetDistance - curDistance) * glideDamp;
+    curRoll += (targetRoll - curRoll) * glideDamp;
+    curLookX += (currentShot.lookOffsetX - curLookX) * glideDamp;
+    curLookY += (currentShot.lookOffsetY - curLookY) * glideDamp;
+    curLookZ += (currentShot.lookOffsetZ - curLookZ) * glideDamp;
+
+    const cosPitch = Math.cos(curPitch);
     camPos.set(
-      r * cosPitch * Math.sin(shotYaw),
-      r * Math.sin(pitch),
-      r * cosPitch * Math.cos(shotYaw),
+      curDistance * cosPitch * Math.sin(curYaw),
+      curDistance * Math.sin(curPitch),
+      curDistance * cosPitch * Math.cos(curYaw),
     );
+    lookTarget.set(curLookX, curLookY, curLookZ);
 
-    lookTarget.set(
-      currentShot.lookOffsetX,
-      currentShot.lookOffsetY,
-      currentShot.lookOffsetZ,
-    );
-
-    // Gimbal-lock-free Dutch-angle & spinning camera roll via orthonormal basis
+    // Gimbal-lock-free gentle banking roll via orthonormal basis
     camForward.subVectors(lookTarget, camPos).normalize();
     const refUp = Math.abs(camForward.y) > 0.95 ? worldUpZ : worldUpY;
     camRight.crossVectors(camForward, refUp).normalize();
     camUpBase.crossVectors(camRight, camForward).normalize();
 
-    const beatSign = beat.beatInBar % 2 === 0 ? 1 : -1;
-    const rollKick =
-      beatSign * (beat.beatPulse * 0.14 + beat.downbeatPulse * 0.28);
-    const rollAngle =
-      shotRoll +
-      Math.sin(elapsed * currentShot.rollOscFreq) * currentShot.rollOscAmp +
-      rollKick;
-    const cosRoll = Math.cos(rollAngle);
-    const sinRoll = Math.sin(rollAngle);
+    const clampedRoll = Math.max(
+      -MAX_ROLL_RAD,
+      Math.min(MAX_ROLL_RAD, curRoll),
+    );
+    const cosRoll = Math.cos(clampedRoll);
+    const sinRoll = Math.sin(clampedRoll);
 
     sceneCtx.camera.up.set(
       camUpBase.x * cosRoll + camRight.x * sinRoll,
@@ -1039,21 +716,23 @@ export function createAttractorScene(ctx: SceneContext): VisualizerSceneModule {
     sceneCtx.camera.position.copy(camPos);
     sceneCtx.camera.lookAt(lookTarget);
 
-    // Dynamic FOV pumping: 64 deg base surging to 82-90 deg on drops & hits
+    // Gentle musical FOV breath: 58 deg base up to 66 deg max on big drops/downbeats
     const targetFov = Math.min(
-      91,
-      64 +
-        currentShot.fovBias * 0.6 +
-        smoothSubBass * 10.5 +
-        beat.beatPulse * 5.8 +
-        beat.downbeatPulse * 11.5 +
-        (isDrop ? 7.5 : isBuildup ? 3.5 : 0),
+      MAX_FOV,
+      Math.max(
+        BASE_FOV,
+        BASE_FOV +
+          currentShot.fovBias +
+          smoothSubBass * 2.2 +
+          smoothBeat * 0.9 +
+          smoothDownbeat * 2.1 +
+          (isDrop ? 1.8 : isBuildup ? 0.8 : 0),
+      ),
     );
-    const fovRate =
-      targetFov > currentFov ? Math.min(1, dt * 16) : Math.min(1, dt * 6.5);
-    currentFov += (targetFov - currentFov) * fovRate;
+    const fovDamp = 1 - Math.exp(-dt * 3.0);
+    currentFov += (targetFov - currentFov) * fovDamp;
 
-    if (Math.abs(sceneCtx.camera.fov - currentFov) > 0.08) {
+    if (Math.abs(sceneCtx.camera.fov - currentFov) > 0.05) {
       sceneCtx.camera.fov = currentFov;
       sceneCtx.camera.updateProjectionMatrix();
     }
@@ -1063,16 +742,8 @@ export function createAttractorScene(ctx: SceneContext): VisualizerSceneModule {
     for (let s = 0; s < geometries.length; s += 1) {
       geometries[s].dispose();
     }
-    headGeo.dispose();
-    primaryMaterial.dispose();
-    mirrorMaterial.dispose();
-    primaryHeadMaterial.dispose();
-    mirrorHeadMaterial.dispose();
-
-    primaryCentered.clear();
-    mirrorCentered.clear();
-    primaryPivot.clear();
-    mirrorPivot.clear();
+    material.dispose();
+    centered.clear();
     group.clear();
 
     // Restore default camera orientation & FOV cleanly
