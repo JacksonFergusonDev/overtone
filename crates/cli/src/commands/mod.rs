@@ -2,6 +2,7 @@ pub mod audit;
 pub mod convert;
 pub mod export;
 pub mod meta;
+pub mod repair;
 pub mod roots;
 pub mod scan;
 pub mod sync;

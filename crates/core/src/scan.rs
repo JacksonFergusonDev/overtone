@@ -56,6 +56,9 @@ pub struct ScanReport {
     /// Library folders that couldn't be reached, such as an unplugged
     /// drive. Their tracks were left as they were, not marked missing.
     pub unavailable_roots: Vec<String>,
+    /// The structural import check of new, changed, and not yet checked
+    /// files, run after they are saved.
+    pub import: crate::import_check::ImportCheckReport,
     pub elapsed_ms: u64,
 }
 
@@ -190,6 +193,7 @@ pub fn scan_roots_with(
 
     read_and_save(library, &to_read, refresh, on_progress, &mut report)?;
     mark_missing(library, &walks, &found, &stored, &mut report)?;
+    report.import = crate::import_check::check_pending(library)?;
     if stored_version < reader_version {
         library.set_setting(READER_VERSION_SETTING, &reader_version)?;
     }

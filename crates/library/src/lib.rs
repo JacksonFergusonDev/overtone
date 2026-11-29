@@ -6,6 +6,7 @@
 
 mod conversions;
 mod error;
+mod import_checks;
 mod integrity;
 mod metadata;
 mod migrations;

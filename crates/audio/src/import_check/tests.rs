@@ -343,6 +343,11 @@ fn checks_wav_and_aiff_structure() {
     let mp3_in_wav = write(&dir, "mp3.wav", &mp3_in_wav);
     assert_eq!(issues(&mp3_in_wav), [ImportIssue::WrongExtension]);
 
+    let mut empty_list = bytes.clone();
+    empty_list.extend_from_slice(b"LIST\0\0\0\0");
+    let empty_list = write(&dir, "list.wav", &empty_list);
+    assert_eq!(issues(&empty_list), [ImportIssue::DamagedTag]);
+
     let aiff = fixture(&dir, "a.aiff", 2.0, Fixture::Aiff { bits: 16 });
     let bytes = std::fs::read(&aiff).expect("read");
     let cut = write(&dir, "cut.aiff", &bytes[..bytes.len() / 2]);

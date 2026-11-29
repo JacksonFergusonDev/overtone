@@ -62,8 +62,33 @@ fn check_id3(
         .min(chunk.claimed)
         .min(MAX_TAG_BYTES);
     let bytes = src.read_up_to(chunk.body, usize::try_from(available).unwrap_or(0))?;
+    if let Some(claimed) = crate::hash::tag_blocks::id3v2_len(&bytes)
+        && claimed > chunk.claimed
+    {
+        out.add(
+            ImportIssue::DamagedTag,
+            format!(
+                "the ID3 tag claims {claimed} bytes but its chunk holds {}",
+                chunk.claimed
+            ),
+        );
+    }
     super::id3::inspect_tag(&bytes, out);
     Ok(())
+}
+
+/// A `LIST` chunk must start with a four-byte list type; ffmpeg refuses
+/// to open a file with a shorter one.
+fn check_lists(list: &[Chunk], out: &mut Findings) {
+    if let Some(short) = list.iter().find(|c| &c.id == b"LIST" && c.claimed < 4) {
+        out.add(
+            ImportIssue::DamagedTag,
+            format!(
+                "a LIST chunk of {} bytes, too short to hold anything; ffmpeg refuses to open the file",
+                short.claimed
+            ),
+        );
+    }
 }
 
 /// Reports a data chunk claiming more than the file holds.
@@ -195,6 +220,7 @@ pub(super) fn check_wav(src: &mut Source<File>, out: &mut Findings) -> Result<()
             ),
         );
     }
+    check_lists(&list, out);
     for chunk in list.iter().filter(|c| matches!(&c.id, b"id3 " | b"ID3 ")) {
         check_id3(src, chunk, out)?;
     }

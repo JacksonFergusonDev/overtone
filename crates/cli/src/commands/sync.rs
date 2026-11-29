@@ -64,12 +64,28 @@ pub struct SeratoArgs {
 }
 
 pub fn run(library: &Library, command: &SyncCommand, out: &Output) -> Result<(), CoreError> {
+    if !out.is_json() {
+        warn_about_imports(library)?;
+    }
     match command {
         SyncCommand::Serato(args) => serato(library, args, out),
         SyncCommand::Rekordbox(args) => rekordbox(library, args, out),
         SyncCommand::Traktor(args) => traktor_sync(library, args, out),
         SyncCommand::RekordboxTags(args) => rekordbox_tags(library, args, out),
     }
+}
+
+/// Warns, on stderr, about tracks in vibes that DJ apps may refuse to
+/// import. Syncing still goes ahead: the DJ decides.
+fn warn_about_imports(library: &Library) -> Result<(), CoreError> {
+    let checks = overtone_core::import_check::sync_preflight(library)?;
+    let problems = checks.iter().filter(|c| c.has_problems()).count();
+    if problems > 0 {
+        eprintln!(
+            "Warning: {problems} track(s) in your vibes may not import (wrong extension, truncation, or broken tags). See `overtone-cli ls --import-problems`; `overtone-cli repair` fixes some."
+        );
+    }
+    Ok(())
 }
 
 fn rekordbox_tags(
