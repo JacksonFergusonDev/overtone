@@ -106,6 +106,11 @@ const PARTICLE_FRAGMENT = /* glsl */ `
 const TERRAIN_ROWS = 64;
 const TERRAIN_COLS = 96;
 const TUNNEL_RINGS = 28;
+const TUNNEL_OUTER_RINGS = 18;
+const TUNNEL_RAIL_LANES = 6;
+const TUNNEL_RAIL_SEGMENTS = 14;
+const TUNNEL_RAIL_COUNT = TUNNEL_RAIL_LANES * TUNNEL_RAIL_SEGMENTS;
+const TUNNEL_STAR_COUNT = 900;
 
 /**
  * Hardware-accelerated Three.js WebGL2 visualizer engine (Metal via ANGLE on
@@ -153,7 +158,12 @@ export class VisualizerEngine {
   // Tunnel objects
   private readonly tunnelRings: THREE.InstancedMesh;
   private readonly tunnelZ: Float32Array;
-  private readonly tunnelWaveLine: THREE.Line;
+  private readonly tunnelOuterRings: THREE.InstancedMesh;
+  private readonly tunnelOuterZ: Float32Array;
+  private readonly tunnelRails: THREE.InstancedMesh;
+  private readonly tunnelRailZ: Float32Array;
+  private readonly tunnelStars: THREE.Points;
+  private readonly tunnelStarMat: THREE.PointsMaterial;
   private readonly tunnelLight: THREE.PointLight;
 
   private activeScene: VisualizerScene = "nebula";
@@ -331,7 +341,7 @@ export class VisualizerEngine {
     this.horizonWaveLine.position.set(0, 4.8, -16);
     this.terrainGroup.add(this.horizonWaveLine);
 
-    // --- Scene 3: Beat-Locked Hyper-Tunnel + 3D Oscilloscope ---
+    // --- Scene 3: Beat-Locked Hyper-Tunnel + Architectural Outer Corridor ---
     const ringGeo = new THREE.TorusGeometry(4.2, 0.075, 10, 6);
     const ringMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -346,16 +356,67 @@ export class VisualizerEngine {
     }
     this.tunnelGroup.add(this.tunnelRings);
 
-    const tunnelWaveGeo = new THREE.BufferGeometry();
-    tunnelWaveGeo.setAttribute(
-      "position",
-      new THREE.BufferAttribute(new Float32Array(WAVEFORM_SAMPLES * 3), 3),
+    // Supporting layer 1: larger, counter-rotating outer architectural halo rings
+    const outerRingGeo = new THREE.TorusGeometry(7.4, 0.045, 8, 12);
+    const outerRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.38,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.tunnelOuterRings = new THREE.InstancedMesh(
+      outerRingGeo,
+      outerRingMat,
+      TUNNEL_OUTER_RINGS,
     );
-    this.tunnelWaveLine = new THREE.Line(
-      tunnelWaveGeo,
-      new THREE.LineBasicMaterial({ color: 0x38bdf8 }),
+    this.tunnelOuterZ = new Float32Array(TUNNEL_OUTER_RINGS);
+    for (let i = 0; i < TUNNEL_OUTER_RINGS; i += 1) {
+      this.tunnelOuterZ[i] = -i * 3.6;
+    }
+    this.tunnelGroup.add(this.tunnelOuterRings);
+
+    // Supporting layer 2: 6 longitudinal glowing equalizer guide rails framing the corridor
+    const railGeo = new THREE.BoxGeometry(0.08, 0.08, 2.1);
+    const railMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.tunnelRails = new THREE.InstancedMesh(
+      railGeo,
+      railMat,
+      TUNNEL_RAIL_COUNT,
     );
-    this.tunnelGroup.add(this.tunnelWaveLine);
+    this.tunnelRailZ = new Float32Array(TUNNEL_RAIL_SEGMENTS);
+    for (let s = 0; s < TUNNEL_RAIL_SEGMENTS; s += 1) {
+      this.tunnelRailZ[s] = -s * 4.4;
+    }
+    this.tunnelGroup.add(this.tunnelRails);
+
+    // Supporting layer 3: hollow-cylinder warp starfield streaming outside the rings
+    const starPos = new Float32Array(TUNNEL_STAR_COUNT * 3);
+    for (let i = 0; i < TUNNEL_STAR_COUNT; i += 1) {
+      const angle = Math.random() * Math.PI * 2;
+      const radius = 5.4 + Math.random() * 8.5;
+      starPos[i * 3] = Math.cos(angle) * radius;
+      starPos[i * 3 + 1] = Math.sin(angle) * radius;
+      starPos[i * 3 + 2] = 10 - Math.random() * 72;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+    this.tunnelStarMat = new THREE.PointsMaterial({
+      color: 0xa5f3fc,
+      size: 0.14,
+      transparent: true,
+      opacity: 0.75,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.tunnelStars = new THREE.Points(starGeo, this.tunnelStarMat);
+    this.tunnelGroup.add(this.tunnelStars);
 
     this.sceneCtx = {
       scene: this.scene,
@@ -658,24 +719,102 @@ export class VisualizerEngine {
       this.tunnelRings.instanceColor.needsUpdate = true;
     }
 
-    // 3D stereo waveform ribbon weaving down the tunnel center
-    const wPos = this.tunnelWaveLine.geometry.getAttribute(
+    // Supporting layer 1: counter-rotating outer architectural halo rings
+    const outerSpan = TUNNEL_OUTER_RINGS * 3.6;
+    for (let i = 0; i < TUNNEL_OUTER_RINGS; i += 1) {
+      this.tunnelOuterZ[i] += dt * speed * 0.55;
+      if (this.tunnelOuterZ[i] > 10) {
+        this.tunnelOuterZ[i] -= outerSpan;
+      }
+      const z = this.tunnelOuterZ[i];
+      const bin = Math.min(
+        SPECTRUM_BINS - 1,
+        Math.floor((i / TUNNEL_OUTER_RINGS) * (SPECTRUM_BINS * 0.8)),
+      );
+      const spec = frame.spectrum[bin];
+      const scale = 0.96 + spec * 0.28 + beat.downbeatPulse * 0.14;
+      this.dummy.position.set(
+        Math.sin(z * 0.06 + this.elapsed * 0.7) * 0.45,
+        Math.cos(z * 0.06 + this.elapsed * 0.6) * 0.45,
+        z,
+      );
+      this.dummy.rotation.set(0, 0, -this.elapsed * 0.22 - i * 0.14);
+      this.dummy.scale.set(scale, scale, 1);
+      this.dummy.updateMatrix();
+      this.tunnelOuterRings.setMatrixAt(i, this.dummy.matrix);
+
+      this.scratchColor
+        .copy(this.secondaryColor)
+        .lerp(this.accentColor, 0.25 + spec * 0.55 + beat.downbeatPulse * 0.2);
+      this.tunnelOuterRings.setColorAt(i, this.scratchColor);
+    }
+    this.tunnelOuterRings.instanceMatrix.needsUpdate = true;
+    if (this.tunnelOuterRings.instanceColor) {
+      this.tunnelOuterRings.instanceColor.needsUpdate = true;
+    }
+
+    // Supporting layer 2: 6 longitudinal equalizer guide rails along the corridor walls
+    const railSpan = TUNNEL_RAIL_SEGMENTS * 4.4;
+    for (let s = 0; s < TUNNEL_RAIL_SEGMENTS; s += 1) {
+      this.tunnelRailZ[s] += dt * speed * 0.92;
+      if (this.tunnelRailZ[s] > 10) {
+        this.tunnelRailZ[s] -= railSpan;
+      }
+      const z = this.tunnelRailZ[s];
+      const cx = Math.sin(z * 0.08 + this.elapsed) * 0.65;
+      const cy = Math.cos(z * 0.08 + this.elapsed * 0.8) * 0.65;
+      const bin = Math.min(
+        SPECTRUM_BINS - 1,
+        Math.floor((s / TUNNEL_RAIL_SEGMENTS) * (SPECTRUM_BINS * 0.75)),
+      );
+      const spec = frame.spectrum[bin];
+
+      for (let lane = 0; lane < TUNNEL_RAIL_LANES; lane += 1) {
+        const idx = s * TUNNEL_RAIL_LANES + lane;
+        const angle =
+          (lane / TUNNEL_RAIL_LANES) * Math.PI * 2 + this.elapsed * 0.18;
+        const radius = 5.65 + spec * 0.55 + beat.beatPulse * 0.2;
+        this.dummy.position.set(
+          cx + Math.cos(angle) * radius,
+          cy + Math.sin(angle) * radius,
+          z,
+        );
+        this.dummy.rotation.set(0, 0, angle);
+        this.dummy.scale.set(
+          0.7 + spec * 1.4,
+          0.7 + spec * 1.4,
+          0.65 + spec * 1.15 + beat.beatPulse * 0.35,
+        );
+        this.dummy.updateMatrix();
+        this.tunnelRails.setMatrixAt(idx, this.dummy.matrix);
+
+        this.scratchColor
+          .copy(this.primaryColor)
+          .lerp(this.accentColor, spec * 0.6 + beat.downbeatPulse * 0.4);
+        this.tunnelRails.setColorAt(idx, this.scratchColor);
+      }
+    }
+    this.tunnelRails.instanceMatrix.needsUpdate = true;
+    if (this.tunnelRails.instanceColor) {
+      this.tunnelRails.instanceColor.needsUpdate = true;
+    }
+
+    // Supporting layer 3: warp starfield streaming outside the central corridor
+    const starPos = this.tunnelStars.geometry.getAttribute(
       "position",
     ) as THREE.BufferAttribute;
-    for (let i = 0; i < WAVEFORM_SAMPLES; i += 1) {
-      const t = i / (WAVEFORM_SAMPLES - 1);
-      const s = frame.waveform[i];
-      wPos.setXYZ(
-        i,
-        s * 2.6 + Math.sin(t * 8 + this.elapsed * 2) * 0.35,
-        Math.cos(t * 8 + this.elapsed * 1.6) * 0.35 + s * 1.4,
-        8 - t * 44,
-      );
+    const starStep = dt * speed * 1.45;
+    for (let i = 0; i < TUNNEL_STAR_COUNT; i += 1) {
+      let z = starPos.getZ(i) + starStep;
+      if (z > 10) z -= 72;
+      starPos.setZ(i, z);
     }
-    wPos.needsUpdate = true;
-    (this.tunnelWaveLine.material as THREE.LineBasicMaterial).color.copy(
-      this.accentColor,
-    );
+    starPos.needsUpdate = true;
+    this.tunnelStarMat.color
+      .copy(this.primaryColor)
+      .lerp(this.accentColor, 0.45 + beat.downbeatPulse * 0.5);
+    this.tunnelStarMat.opacity =
+      0.45 + frame.highs * 0.35 + beat.beatPulse * 0.2;
 
     this.camera.position.set(
       Math.sin(this.elapsed * 0.6) * 0.5,
