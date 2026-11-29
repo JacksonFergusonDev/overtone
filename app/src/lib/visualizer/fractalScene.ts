@@ -25,7 +25,7 @@ export function createFractalScene(ctx: SceneContext): FractalSceneModule {
 
   group.add(styles.julia.group, styles.kishimisu.group, styles.kali.group);
 
-  let activeStyle: FractalStyle = "julia";
+  let activeStyle: FractalStyle = "kishimisu";
 
   function applyVisibility(): void {
     styles.julia.group.visible = activeStyle === "julia";

@@ -38,4 +38,5 @@ What changed in each release of Overtone, for people using it. Add entries under
 - Added Black Hole and Pulsar visualizers. Watch an accretion disk bend around a black hole or see a pulsar send your music outward in expanding waveform rings.
 - Smoothed Terrain’s ridges and replaced Attractor with a glowing particle cloud based on the Thomas attractor.
 - Fixed the play/pause button so it reflects your first click, including while the Visualizer is open.
+- Core, Terrain, Tunnel, and Pulsar now cycle through three looks each. Tunnel’s lights and walls react to bass hits, Attractor slowly warps, and Fractal opens on Kishimisu.
 - You can now drag audio files or folders directly from Finder onto the Overtone window to index them in place; dropping onto the **Visualizer** view starts playing the dropped track right away.

@@ -169,6 +169,8 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] At both window sizes, check that Attractor stays in frame through a full orbit and sends light through the particle cloud with the music. Check Julia and Kali through a full rotation for excessive shimmer, and check that the scene controls leave the track title legible.
 - [ ] In Black Hole, check that the turbulent disk bends around the shadow, both sides remain visible, and beats brighten the disk without moving the shadow. In Pulsar, check that the shape of each audio ring travels outward with it, kicks generate brighter rings, pausing lets existing rings dissipate, and a large seek clears the earlier rings. Check both at 1280x860 and 840x560 with a track loaded, and verify that switching scenes keeps playback running.
 - [ ] In both Library and Visualizer, click Pause and then Play. Check that one click updates the button and audio together. Repeat with Space and with quick pause/resume clicks.
+- [ ] Play a drum-and-bass track and a slower track in Tunnel. Check that the walls vibrate briefly on individual kicks, recover before closely spaced kicks, and keep moving between hits. Listen once before beat analysis finishes to check the low-frequency trigger by ear.
+- [ ] In Core, Terrain, Tunnel, and Pulsar, watch all three looks and check that transitions continue smoothly through section changes and while paused. In Attractor, watch the shapes bend and stretch during the camera orbit. Open Fractal and check that Kishimisu is the initial style.
 
 ## Traktor collection sync
 

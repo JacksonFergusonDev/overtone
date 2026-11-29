@@ -117,7 +117,7 @@ export const pulsarFragment = /* glsl */ `
   const float WAVE_ROWS = ${PULSAR_WAVE_ROWS.toFixed(1)};
   const float WAVE_WIDTH = ${PULSAR_WAVE_WIDTH.toFixed(1)};
 
-  vec3 soundFront(vec2 p) {
+  vec3 soundFront(vec2 p, float colorShift) {
     float radius = length(p);
     const float SPACING = 0.037;
     const float EMITTER_RADIUS = 0.014;
@@ -142,20 +142,38 @@ export const pulsarFragment = /* glsl */ `
     vec3 cyan = mix(vec3(0.15, 0.72, 1.0), uAccent, 0.21);
     vec3 violet = vec3(0.29, 0.12, 0.81);
     vec3 color = mix(cyan, violet, smoothstep(0.14, 0.68, radius) * 0.74);
+    color = mix(color, mix(vec3(0.72, 0.24, 0.08), vec3(1.0, 0.68, 0.24), energy), colorShift);
     return color * (crest * 0.76 + wake * 0.23) * energy * fade;
+  }
+
+  vec3 emitter(vec2 p, vec2 rings, float hue, float strength) {
+    float radius = length(p);
+    float cloud = cloudNoise(rings * 11.0) * 0.73 + cloudNoise(rings * 31.0) * 0.27;
+    float nebula = pow(cloud, 2.0) * exp(-length(rings) * 9.5);
+    vec3 halo = mix(vec3(0.24, 0.53, 1.0), vec3(0.91, 0.40, 0.12), hue);
+    vec3 light = halo * nebula * 0.10 + soundFront(rings, hue);
+    light += halo * exp(-radius * 54.0) * (0.28 + uBass * 0.27);
+    light += mix(halo, vec3(1.0), 0.68) * exp(-radius * radius * 28000.0) * (1.8 + uBeat * 0.8);
+    return light * strength;
   }
 
   void main() {
     vec2 p = (vUv - 0.5) * uResolution / min(uResolution.x, uResolution.y);
-    vec2 equator = rotate(p, -0.29) * vec2(1.0, 1.58);
-    float radius = length(p);
-    float cloud = cloudNoise(equator * 11.0) * 0.73 + cloudNoise(equator * 31.0) * 0.27;
-    float nebula = pow(cloud, 2.0) * exp(-length(equator) * 9.5);
-
-    vec3 light = starfield(p) + vec3(0.19, 0.09, 0.43) * nebula * 0.31;
-    light += soundFront(equator);
-    light += vec3(0.24, 0.53, 1.0) * exp(-radius * 54.0) * (0.28 + uBass * 0.27);
-    light += vec3(0.69, 0.85, 1.0) * exp(-radius * radius * 28000.0) * (1.8 + uBeat * 0.8);
+    vec3 light = starfield(p);
+    if (uVariants.x > 0.0) {
+      vec2 equator = rotate(p, -0.29) * vec2(1.0, 1.58);
+      light += uVariants.x * emitter(p, equator, 0.0, 1.0);
+    }
+    if (uVariants.y > 0.0) {
+      light += uVariants.y * emitter(p, p * 0.94, 1.0, 1.04);
+    }
+    if (uVariants.z > 0.0) {
+      vec2 axis = rotate(vec2(0.143, 0.0), uTime * 0.135);
+      vec2 left = p - axis;
+      vec2 right = p + axis;
+      light += uVariants.z * (emitter(left, left * 1.58, 0.0, 0.74)
+        + emitter(right, right * 1.82, 0.83, 0.74));
+    }
     gl_FragColor = vec4(film(light), 1.0);
     #include <colorspace_fragment>
   }

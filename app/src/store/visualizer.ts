@@ -23,7 +23,7 @@ export interface VisualizerState {
 
 const initialState: VisualizerState = {
   scene: "nebula",
-  fractalStyle: "julia",
+  fractalStyle: "kishimisu",
   structures: new Map(),
   analyzing: new Set(),
   errors: new Map(),

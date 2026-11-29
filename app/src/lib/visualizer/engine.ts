@@ -24,6 +24,7 @@ import {
   PulsarWaves,
 } from "./pulsarWaves";
 import type { SceneContext } from "./scene";
+import { SceneVariations, TunnelImpact } from "./sceneMotion";
 
 const HISTORY_ROWS = 96;
 const TERRAIN_LENGTH = 43;
@@ -94,6 +95,9 @@ export class VisualizerEngine {
   private readonly uniforms = {
     uResolution: { value: new THREE.Vector2() },
     uTime: { value: 0 },
+    uVariants: { value: new THREE.Vector3(1, 0, 0) },
+    uKickAge: { value: 1 },
+    uKickStrength: { value: 0 },
     uTravel: { value: 0 },
     uBass: { value: 0 },
     uMids: { value: 0 },
@@ -147,6 +151,14 @@ export class VisualizerEngine {
     blackHole: screen(blackHoleFragment, this.uniforms),
     pulsar: screen(pulsarFragment, this.pulsarUniforms),
   };
+
+  private readonly variations = {
+    nebula: new SceneVariations(),
+    terrain: new SceneVariations(),
+    tunnel: new SceneVariations(),
+    pulsar: new SceneVariations(),
+  };
+  private readonly tunnelImpact = new TunnelImpact();
 
   private activeScene: VisualizerScene = "nebula";
   private elapsed = 0;
@@ -281,17 +293,43 @@ export class VisualizerEngine {
       dt,
     );
 
-    switch (this.activeScene) {
+    const { activeScene } = this;
+    if (
+      activeScene === "nebula" ||
+      activeScene === "terrain" ||
+      activeScene === "tunnel" ||
+      activeScene === "pulsar"
+    ) {
+      const variations = this.variations[activeScene];
+      variations.update(dt, frame.playing, beat);
+      uniforms.uVariants.value.setScalar(0);
+      uniforms.uVariants.value.setComponent(
+        variations.current,
+        1 - variations.blend,
+      );
+      if (variations.next !== variations.current) {
+        uniforms.uVariants.value.setComponent(
+          variations.next,
+          variations.blend,
+        );
+      }
+    }
+
+    switch (activeScene) {
       case "terrain":
         this.updateTerrain(dt, frame.position);
         break;
       case "tunnel":
+        this.tunnelImpact.update(dt, frame, beat.beatPulse);
+        uniforms.uKickAge.value = this.tunnelImpact.age;
+        uniforms.uKickStrength.value = this.tunnelImpact.strength;
         uniforms.uTravel.value +=
           dt *
-          (0.35 +
-            uniforms.uBass.value * 1.4 +
-            uniforms.uDownbeat.value * 0.5 +
-            (frame.playing ? 0.46 : 0));
+          ((frame.playing ? 2.0 : 0.3) +
+            uniforms.uBass.value * 1.5 +
+            this.tunnelImpact.strength *
+              Math.exp(-this.tunnelImpact.age * 18) *
+              3.0);
         break;
       case "pulsar":
         if (this.pulsarWaves.update(dt, frame)) {

@@ -31,6 +31,7 @@ function advance([x, y, z]: Point): Point {
 const vertex = /* glsl */ `
   attribute float aOrbit;
   uniform float uPhase;
+  uniform float uTime;
   uniform float uBeat;
   uniform float uHighs;
   uniform float uPixelRatio;
@@ -38,7 +39,16 @@ const vertex = /* glsl */ `
   varying vec3 vLight;
 
   void main() {
-    vec4 view = modelViewMatrix * vec4(position, 1.0);
+    // Uneven, low-frequency deformation of the cloud itself.
+    vec3 p = position;
+    float t = uTime * 0.33;
+    p *= vec3(1.0 + 0.19 * sin(t), 1.0 + 0.16 * cos(t * 0.73), 1.0 + 0.22 * sin(t * 0.89 + 1.7));
+    p += vec3(
+      sin(position.y * 0.93 + t) * (0.40 + 0.29 * sin(t * 0.62)),
+      sin(position.z * 0.86 - t * 1.13) * 0.51,
+      sin(position.x * 0.78 + t * 0.81) * (0.42 + 0.23 * cos(t))
+    );
+    vec4 view = modelViewMatrix * vec4(p, 1.0);
     float lane = fract(aOrbit * 14.0);
     float band = texture2D(uSpectrum, vec2(lane, 0.5)).r;
     float wave = 0.5 + 0.5 * cos(6.2831853 * (aOrbit * 8.0 - uPhase));
@@ -84,6 +94,7 @@ export function createAttractorScene(ctx: SceneContext): VisualizerSceneModule {
   geometry.setAttribute("aOrbit", new THREE.BufferAttribute(orbit, 1));
   const uniforms = {
     uPhase: { value: 0 },
+    uTime: { value: 0 },
     uBeat: { value: 0 },
     uHighs: { value: 0 },
     uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
@@ -103,6 +114,7 @@ export function createAttractorScene(ctx: SceneContext): VisualizerSceneModule {
   return {
     group,
     update(dt, elapsed, _intensity, frame, beat) {
+      uniforms.uTime.value = elapsed;
       const bass = frame.playing ? frame.subBass : 0;
       uniforms.uPhase.value =
         (uniforms.uPhase.value + dt * (0.18 + bass * 0.29)) % 1;
@@ -115,7 +127,7 @@ export function createAttractorScene(ctx: SceneContext): VisualizerSceneModule {
       );
 
       const yaw = 0.76 + elapsed * 0.13;
-      const framing = 1.24 * Math.max(1, 1.25 / ctx.camera.aspect);
+      const framing = 1.29 * Math.max(1, 1.25 / ctx.camera.aspect);
       ctx.camera.position.set(
         Math.sin(yaw) * framing * 8.9,
         framing * (6.2 + Math.sin(elapsed * 0.16) * 1.3),
