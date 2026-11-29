@@ -1,0 +1,318 @@
+# Releases Overtone when a version tag is pushed (`just release 0.1.0` pushes
+# `main` and the tag together). It reruns CI on the tagged commit, builds a
+# universal Mac app and the CLI for each Mac architecture, publishes them as a
+# GitHub release with CHANGELOG.md's notes, and updates the Homebrew formula.
+#
+# Run it by hand (Actions > Release > Run workflow, or `gh workflow run
+# release.yml --ref BRANCH`), or open a pull request that changes the release
+# files listed under `pull_request`, for a dry run: it checks the manifests
+# agree, reruns CI, builds and signs the app and both CLIs, writes latest.json
+# and the Homebrew formula, and uploads them all as workflow artifacts, but
+# creates no release and pushes nothing to the tap. It builds the version the
+# manifests say, with the changelog's Unreleased notes.
+#
+# Secrets (engineering/releasing.md says how to make each):
+# - TAURI_SIGNING_PRIVATE_KEY: signs the update archive. Required for real
+#   releases; without it installed copies couldn't verify the update.
+# - APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
+#   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID: Developer ID signing and
+#   notarization. Optional; without them the app is signed ad hoc, and macOS
+#   makes people allow it in System Settings > Privacy & Security.
+# - TAP_GITHUB_TOKEN: pushes to JacksonFergusonDev/homebrew-tap. Optional;
+#   without it the formula update is skipped.
+name: Release
+
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch:
+  # Pull requests that change how a release is built get a dry run too.
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "app/src-tauri/tauri*.conf.json"
+
+permissions: {}
+
+# A newer push to a pull request replaces its dry run; releases never cancel.
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Only a pushed tag publishes. Every other run is a dry run.
+  DRY_RUN: ${{ github.event_name != 'push' }}
+
+jobs:
+  verify:
+    name: Check the tag and notes
+    permissions:
+      contents: read
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@9191e6cfc82f70ee77878546e7600bfb52978efc # main
+    with:
+      dry_run: ${{ github.event_name != 'push' }}
+
+  ci:
+    name: CI
+    needs: verify
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository] actionlint resolves the local workflow with this syntax.
+
+  # One app for Apple silicon and Intel, so downloads need one universal DMG.
+  app:
+    name: Build the Mac app
+    needs: verify
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust for both Mac architectures
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.100.0
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+
+      - name: Install frontend dependencies
+        run: pnpm --dir app install --frozen-lockfile
+
+      # Tauri signs and notarizes when the APPLE_* variables are set, and
+      # signs ad hoc with the identity "-" otherwise. A release must sign its
+      # update with the real key and declare the matching public key; a dry run
+      # without it signs with a throwaway key so the signing step is exercised.
+      - name: Choose how to sign
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$UPDATE_KEY" ]]; then
+            if [[ "$DRY_RUN" != "true" ]]; then
+              echo "::error::TAURI_SIGNING_PRIVATE_KEY isn't set, so installed copies couldn't verify this update."
+              exit 1
+            fi
+            pnpm --dir app exec tauri signer generate --ci --password "" --write-keys "$RUNNER_TEMP/dry-run.key"
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY isn't set: this dry run signs the update with a throwaway key."
+          fi
+          if [[ "$DRY_RUN" != "true" ]] && ! jq -e '.plugins.updater.pubkey | type == "string" and length > 0' app/src-tauri/tauri.conf.json >/dev/null; then
+            echo "::error::plugins.updater.pubkey in app/src-tauri/tauri.conf.json is empty. Generate the updater keypair before releasing."
+            exit 1
+          fi
+          if [[ -z "$APPLE_CERTIFICATE" ]]; then
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+            echo "::warning::No Developer ID certificate: the app is signed ad hoc and not notarized."
+          fi
+
+      - name: Build the app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          # Tauri skips the Finder step that lays out the disk image window
+          # whenever CI is set, unless this is.
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
+        run: |
+          extra_configs=()
+          if [[ -n "$SIGNING_IDENTITY" ]]; then export APPLE_SIGNING_IDENTITY="$SIGNING_IDENTITY"; fi
+          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/dry-run.key")"
+            export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+            jq -n --rawfile pubkey "$RUNNER_TEMP/dry-run.key.pub" \
+              '{plugins: {updater: {pubkey: ($pubkey | rtrimstr("\n"))}}}' \
+              > "$RUNNER_TEMP/dry-run-updater.conf.json"
+            extra_configs+=(--config "$RUNNER_TEMP/dry-run-updater.conf.json")
+          fi
+          # Empty variables would read as set; leave the missing ones unset.
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!name}" ]]; then unset "$name"; fi
+          done
+          pnpm --dir app tauri build --target universal-apple-darwin --bundles app,dmg \
+            --config src-tauri/tauri.release.conf.json "${extra_configs[@]}"
+
+      - name: Collect the release files
+        run: |
+          bundle=target/universal-apple-darwin/release/bundle
+          out="$RUNNER_TEMP/app"
+          mkdir -p "$out"
+          cp "$bundle/dmg/Overtone_${VERSION}_universal.dmg" "$out/"
+          cp "$bundle/macos/Overtone.app.tar.gz" "$out/Overtone_${VERSION}_universal.app.tar.gz"
+          cp "$bundle/macos/Overtone.app.tar.gz.sig" "$out/Overtone_${VERSION}_universal.app.tar.gz.sig"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: app
+          path: ${{ runner.temp }}/app/
+          if-no-files-found: error
+
+  cli:
+    name: Build the CLI / ${{ matrix.target }}
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install native Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.100.0-${{ matrix.target }}
+
+      - name: Build the CLI
+        run: cargo build --locked --release -p overtone-cli --target "$TARGET"
+
+      - name: Package the CLI
+        run: |
+          stage="$RUNNER_TEMP/stage"
+          mkdir -p "$stage" "$RUNNER_TEMP/cli"
+          cp "target/$TARGET/release/overtone-cli" "$stage/"
+          cp LICENSE "$stage/"
+          "$stage/overtone-cli" --version | grep -F "$VERSION"
+          archive="$RUNNER_TEMP/cli/overtone-cli-${VERSION}-${TARGET}.tar.gz"
+          tar -czf "$archive" -C "$stage" overtone-cli LICENSE
+          (cd "$RUNNER_TEMP/cli" && shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256")
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cli-${{ matrix.target }}
+          path: ${{ runner.temp }}/cli/
+          if-no-files-found: error
+
+  # In a dry run this writes latest.json and checks every file is there, then
+  # uploads it as an artifact instead of publishing.
+  publish:
+    name: Publish the GitHub release
+    needs: [ verify, ci, app, cli ]
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+      TAG: v${{ needs.verify.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
+
+      # The updater reads this from the latest release. Apple silicon and
+      # Intel Macs both install the universal app.
+      - name: Write the update manifest
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          archive="Overtone_${VERSION}_universal.app.tar.gz"
+          url="https://github.com/${GH_REPO}/releases/download/${TAG}/${archive}"
+          jq -n \
+            --arg version "$VERSION" \
+            --rawfile notes notes.md \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --rawfile signature "${archive}.sig" \
+            --arg url "$url" \
+            '{version: $version, notes: $notes, pub_date: $date,
+              platforms: {
+                "darwin-aarch64": {signature: $signature, url: $url},
+                "darwin-x86_64": {signature: $signature, url: $url}}}' \
+            > latest.json
+
+      - name: Check every release file is there
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          for file in "Overtone_${VERSION}_universal.dmg" "Overtone_${VERSION}_universal.app.tar.gz" \
+            "Overtone_${VERSION}_universal.app.tar.gz.sig" latest.json \
+            "overtone-cli-${VERSION}-aarch64-apple-darwin.tar.gz" "overtone-cli-${VERSION}-x86_64-apple-darwin.tar.gz"; do
+            [[ -s "$file" ]] || { echo "::error::Missing ${file}"; exit 1; }
+          done
+          jq . latest.json
+          ls -l
+
+      - name: Keep the dry run's files
+        if: env.DRY_RUN == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dry-run-release
+          path: ${{ runner.temp }}/release/latest.json
+          if-no-files-found: error
+
+      # A draft until every file is up, so nobody sees a release half there.
+      # A prerelease never becomes "latest", so the updater keeps offering the
+      # newest stable version.
+      - name: Publish
+        if: env.DRY_RUN != 'true'
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          flags=(--draft --verify-tag --title "Overtone ${VERSION}" --notes-file notes.md)
+          if [[ "$PRERELEASE" == "true" ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" "${flags[@]}" \
+            Overtone_*_universal.dmg Overtone_*_universal.app.tar.gz Overtone_*_universal.app.tar.gz.sig \
+            overtone-cli-*.tar.gz overtone-cli-*.tar.gz.sha256 latest.json
+          if [[ "$PRERELEASE" == "true" ]]; then
+            gh release edit "$TAG" --draft=false
+          else
+            gh release edit "$TAG" --draft=false --latest
+          fi
+
+  # A dry run updates the formula and keeps it as an artifact, without pushing.
+  homebrew:
+    name: Update the Homebrew formula
+    needs: [ verify, publish ]
+    if: needs.verify.outputs.prerelease == 'false'
+    permissions:
+      contents: read
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew-binary.yml@9191e6cfc82f70ee77878546e7600bfb52978efc # main
+    with:
+      tag: v${{ needs.verify.outputs.version }}
+      formula_path: Formula/overtone-cli.rb
+      artifact_pattern: cli-*
+      archive_template: overtone-cli-{version}-{target}.tar.gz
+      targets: aarch64-apple-darwin,x86_64-apple-darwin
+      desc: DJ library manager for audio quality checks and multi-app crate sync
+      license: GPL-3.0-only
+      binary_name: overtone-cli
+      version_pattern: '^overtone-cli \d+\.\d+\.\d+'
+      cargo_path: crates/cli
+      dry_run: ${{ github.event_name != 'push' }}
+    secrets:
+      TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}

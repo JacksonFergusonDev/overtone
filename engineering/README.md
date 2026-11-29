@@ -17,8 +17,9 @@
 - [Writing Comment tags safely](decisions/tag-writing.md)
 - [System media integration: Now Playing, media keys, and display sleep](decisions/system-media-integration.md)
 
-## Plans
+## Plans and operations
 
+- [Releasing Overtone](releasing.md)
 - [Manual verification checklist](manual-verification.md)
 - [Implementation roadmap](plans/implementation-roadmap.md)
 - [Desktop UI plan](plans/desktop-ui.md)

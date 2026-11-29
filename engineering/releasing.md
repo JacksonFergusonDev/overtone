@@ -1,0 +1,49 @@
+# Releasing Overtone
+
+A release is one pushed tag. [`.github/workflows/release.yml`](../.github/workflows/release.yml) verifies the tag and changelog via `ci-cd-release-infrastructure`, reruns CI on the tagged commit, and builds the universal macOS app and dual-arch CLI in parallel. Once all checks and builds pass, it publishes a GitHub release with `latest.json` and updates the Homebrew formula. Nothing about a version is edited by hand outside `CHANGELOG.md`.
+
+## Cutting a release
+
+1. Add user-visible changes under **Unreleased** in [`CHANGELOG.md`](../CHANGELOG.md) in the same commit as each change. Before releasing, compare the notes with `git log --oneline $(git describe --tags --abbrev=0)..` (once a first tag exists) and add any missing `feat` or `fix` entries.
+2. On `main`, run `just release 0.1.0` (or `patch`, `minor`, `major`) with Git hooks installed (`prek install`). Preflight checks that the checkout is clean and matches `origin/main`, the manifests agree, the changelog has unreleased notes, and the requested version is unused in the changelog and in local and remote tags.
+3. The script updates `Cargo.toml`, `Cargo.lock`, `app/package.json`, `app/src-tauri/tauri.conf.json`, and `CHANGELOG.md`, commits `chore(release): v0.1.0`, creates an annotated `v0.1.0` tag, and pushes `main` and the tag together in one atomic push. If any step fails or is interrupted, it removes the tag and resets to the starting commit.
+
+Add `--dry-run` to stop after preflight. Add `--no-push` to stop after committing and tagging.
+
+To test a release build without publishing, run the **Release** workflow manually from the Actions tab (`gh workflow run release.yml --ref BRANCH`), or open a pull request that edits `.github/workflows/release.yml` or `app/src-tauri/tauri*.conf.json`. Dry runs check that manifests agree, rerun CI, build and sign the app and CLIs, write `latest.json` and the rendered Homebrew formula, and upload them as workflow artifacts without publishing or pushing to the tap.
+
+A version with a hyphen, such as `0.2.0-beta.1`, is published as a prerelease. Prereleases are never marked latest and do not update Homebrew, so the in-app updater keeps offering the newest stable version.
+
+## What a release contains
+
+| File | Used by |
+| --- | --- |
+| `Overtone_<version>_universal.dmg` | Direct macOS downloads for Apple silicon and Intel Macs. |
+| `Overtone_<version>_universal.app.tar.gz` and `.sig` | The in-app updater, verified against `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`. |
+| `latest.json` | The updater manifest read from `releases/latest/download/latest.json`. |
+| `overtone-cli-<version>-<target>.tar.gz` and `.sha256` | Homebrew (`Formula/overtone-cli.rb`) and manual CLI installs. Each archive contains `overtone-cli` and `LICENSE`. |
+
+## Secrets
+
+Configure these under **Settings > Secrets and variables > Actions**:
+
+| Secret | Needed for | Without it |
+| --- | --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | Signing update archives | Real releases fail; dry runs sign with a throwaway key. |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for the updater key, if encrypted | Leave unset if the key has no password. |
+| `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` | Developer ID signing | The app is signed ad hoc and macOS Gatekeeper requires allowing it in **System Settings > Privacy & Security**. |
+| `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` | Apple notarization (`APPLE_PASSWORD` is an app-specific password) | The app is not notarized. |
+| `TAP_GITHUB_TOKEN` | Pushing `Formula/overtone-cli.rb` to `JacksonFergusonDev/homebrew-tap` | The Homebrew tap push is skipped with a warning. Use a fine-grained token with **Contents: read and write** on the tap only. |
+
+### Generating the updater signing key
+
+Before cutting the first release (`v0.1.0`):
+
+1. Generate the keypair locally: `pnpm --dir app exec tauri signer generate -w ~/.tauri/overtone-updater.key`.
+2. Store the contents of `~/.tauri/overtone-updater.key` in GitHub Actions secret `TAURI_SIGNING_PRIVATE_KEY` (and its password in `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, if you set one).
+3. Copy the contents of `~/.tauri/overtone-updater.key.pub` into `plugins.updater.pubkey` in [`app/src-tauri/tauri.conf.json`](../app/src-tauri/tauri.conf.json).
+
+## Installing the CLI
+
+- **Homebrew:** `brew install jacksonfergusondev/tap/overtone-cli` installs the prebuilt binary archive for your Mac architecture. `brew install --HEAD` builds `main` from source via Cargo. Stable releases delegate formula rendering and updates to `ci-cd-release-infrastructure`'s `update-homebrew-binary.yml`.
+- **Cargo:** `cargo install --locked --git https://github.com/JacksonFergusonDev/overtone overtone-cli` builds from source.

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Overtone documentation
+    url: https://github.com/JacksonFergusonDev/overtone#readme
+    about: See setup instructions, supported audio formats, and DJ sync docs.

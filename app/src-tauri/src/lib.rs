@@ -107,6 +107,7 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
 pub fn run() {
     builder::<tauri::Wry>()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let cache = app
                 .path()
