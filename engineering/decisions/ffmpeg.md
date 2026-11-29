@@ -48,7 +48,7 @@ MacBook Air M3, ffmpeg 9.1 (Homebrew), `cargo run --release -p overtone-audio --
 2. `ffmpeg` next to the running executable, where Tauri puts an `externalBin` sidecar.
 3. `PATH`, then `/opt/homebrew/bin` and `/usr/local/bin`, because apps opened from Finder don't inherit the shell's `PATH`.
 
-Versions older than 6.0 are refused. Tests that need ffmpeg skip with a note when none is installed, so CI runners without it still pass; the pre-push hooks on the development machine run them.
+Versions older than 6.0 are refused. Each binary's version is read once per process and cached by path, size, and modification time, so finding ffmpeg again costs a few `stat` calls rather than a 24 ms `ffmpeg -version` spawn (`cargo run --release -p overtone-ffmpeg --example locate_bench`: 23.5 ms per call before, 0.01 ms after). Failures aren't cached, so installing ffmpeg works without restarting. Tests that need ffmpeg skip with a note when none is installed, so CI runners without it still pass; the pre-push hooks on the development machine run them.
 
 ## The bundled build (for release packaging)
 

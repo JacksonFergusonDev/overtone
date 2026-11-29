@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 use crate::{Ffmpeg, FfmpegError};
 
@@ -59,7 +61,38 @@ fn is_executable(path: &Path) -> bool {
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
+/// Versions already read, by binary path, size, and modification time, so
+/// each ffmpeg is spawned for `-version` once per process rather than once
+/// per analysis, export, or conversion. Replacing the binary (a Homebrew
+/// upgrade) changes its size or time and probes it again. Failures aren't
+/// cached, so installing a newer ffmpeg works without a restart.
+static PROBED: Mutex<Vec<(PathBuf, u64, Option<SystemTime>, String)>> = Mutex::new(Vec::new());
+
 pub(crate) fn probe(path: &Path, origin: Origin) -> Result<Ffmpeg, FfmpegError> {
+    let stamp = path.metadata().ok().map(|m| (m.len(), m.modified().ok()));
+    if let Some((len, modified)) = stamp
+        && let Ok(probed) = PROBED.lock()
+        && let Some((.., version)) = probed
+            .iter()
+            .find(|(p, l, m, _)| p == path && *l == len && *m == modified)
+    {
+        return Ok(Ffmpeg {
+            path: path.to_path_buf(),
+            version: version.clone(),
+            origin,
+        });
+    }
+    let ffmpeg = probe_uncached(path, origin)?;
+    if let Some((len, modified)) = stamp
+        && let Ok(mut probed) = PROBED.lock()
+    {
+        probed.retain(|(p, ..)| p != path);
+        probed.push((path.to_path_buf(), len, modified, ffmpeg.version.clone()));
+    }
+    Ok(ffmpeg)
+}
+
+fn probe_uncached(path: &Path, origin: Origin) -> Result<Ffmpeg, FfmpegError> {
     let output = Command::new(path)
         .args(["-hide_banner", "-version"])
         .stdin(Stdio::null())
