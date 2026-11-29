@@ -21,7 +21,9 @@ import {
 } from "../lib/visualizer/frame";
 import { useLibrary } from "../store/library";
 import {
+  isCurrentPlaybackRead,
   playbackClock,
+  playbackReadRevision,
   seek,
   syncClockFromFrame,
   usePlayer,
@@ -186,12 +188,18 @@ export function VisualizerView() {
       const dt = (nowMs - lastMs) / 1000;
       lastMs = nowMs;
 
-      if (!inFlight) {
+      const revision = playbackReadRevision();
+      if (!inFlight && revision !== null) {
         inFlight = true;
         void backend
           .visualizerFrame()
           .then((buf) => {
-            if (buf && parseVisualizerFrame(buf, frame)) {
+            if (
+              !cancelled &&
+              buf &&
+              isCurrentPlaybackRead(revision) &&
+              parseVisualizerFrame(buf, frame)
+            ) {
               syncClockFromFrame(
                 frame.position,
                 frame.duration,

@@ -48,6 +48,11 @@ enum EngineCmd {
     Shutdown,
 }
 
+struct EngineRequest {
+    command: EngineCmd,
+    reply: Option<mpsc::Sender<PlaybackState>>,
+}
+
 struct SharedState {
     playing: AtomicBool,
     ended: AtomicBool,
@@ -136,7 +141,7 @@ struct VisualizerTap {
 
 /// Thread-safe handle to the native Rust audio playback engine.
 pub struct PlaybackEngine {
-    cmd_tx: Mutex<mpsc::Sender<EngineCmd>>,
+    cmd_tx: Mutex<mpsc::Sender<EngineRequest>>,
     shared: Arc<SharedState>,
     tap: Mutex<VisualizerTap>,
 }
@@ -177,7 +182,7 @@ impl PlaybackEngine {
         }
     }
 
-    pub fn load(&self, path: PathBuf, autoplay: bool, duration_hint_sec: f64) {
+    pub fn load(&self, path: PathBuf, autoplay: bool, duration_hint_sec: f64) -> PlaybackState {
         self.shared.set_error(None);
         self.shared.ended.store(false, Ordering::Relaxed);
         if duration_hint_sec.is_finite() && duration_hint_sec > 0.0 {
@@ -185,25 +190,26 @@ impl PlaybackEngine {
             let ms = (duration_hint_sec * 1000.0).round() as u64;
             self.shared.duration_ms.store(ms, Ordering::Relaxed);
         }
-        self.send(EngineCmd::Load {
+        self.request_state(EngineCmd::Load {
             path,
             autoplay,
             duration_hint_sec,
-        });
+        })
     }
 
-    pub fn play(&self) {
-        self.send(EngineCmd::Play);
+    pub fn play(&self) -> PlaybackState {
+        self.request_state(EngineCmd::Play)
     }
 
-    pub fn pause(&self) {
-        self.send(EngineCmd::Pause);
+    pub fn pause(&self) -> PlaybackState {
+        self.request_state(EngineCmd::Pause)
     }
 
-    pub fn seek(&self, seconds: f64) {
+    pub fn seek(&self, seconds: f64) -> PlaybackState {
         if seconds.is_finite() {
-            self.send(EngineCmd::Seek(seconds.max(0.0)));
+            return self.request_state(EngineCmd::Seek(seconds.max(0.0)));
         }
+        self.state()
     }
 
     pub fn stop(&self) {
@@ -267,9 +273,32 @@ impl PlaybackEngine {
         )
     }
 
-    fn send(&self, cmd: EngineCmd) {
+    // Read the snapshot on the control thread after the command is applied.
+    fn request_state(&self, command: EngineCmd) -> PlaybackState {
+        let (reply, response) = mpsc::channel();
+        self.send_request(EngineRequest {
+            command,
+            reply: Some(reply),
+        });
+        response
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|_| {
+                let mut state = self.state();
+                state.error = Some("The audio engine did not acknowledge the command".into());
+                state
+            })
+    }
+
+    fn send(&self, command: EngineCmd) {
+        self.send_request(EngineRequest {
+            command,
+            reply: None,
+        });
+    }
+
+    fn send_request(&self, request: EngineRequest) {
         if let Ok(tx) = self.cmd_tx.lock() {
-            let _ = tx.send(cmd);
+            let _ = tx.send(request);
         }
     }
 }
@@ -408,7 +437,7 @@ fn open_output_stream(
 }
 
 fn audio_control_loop(
-    cmd_rx: &mpsc::Receiver<EngineCmd>,
+    cmd_rx: &mpsc::Receiver<EngineRequest>,
     shared: &Arc<SharedState>,
     tap_tx: Producer<f32>,
 ) {
@@ -427,28 +456,21 @@ fn audio_control_loop(
 
         // Drain all pending commands before feeding more audio.
         match cmd_rx.recv_timeout(timeout) {
-            Ok(cmd) => {
-                if handle_cmd(
-                    cmd,
-                    shared,
-                    &mut tap_tx_slot,
-                    &mut active_stream,
-                    &mut decoded,
-                    &mut decode_cancel,
-                    &mut read_cursor,
-                ) {
-                    return;
-                }
-                while let Ok(next_cmd) = cmd_rx.try_recv() {
-                    if handle_cmd(
-                        next_cmd,
+            Ok(first) => {
+                for request in std::iter::once(first).chain(cmd_rx.try_iter()) {
+                    let shutdown = handle_cmd(
+                        request.command,
                         shared,
                         &mut tap_tx_slot,
                         &mut active_stream,
                         &mut decoded,
                         &mut decode_cancel,
                         &mut read_cursor,
-                    ) {
+                    );
+                    if let Some(reply) = request.reply {
+                        let _ = reply.send(shared.snapshot());
+                    }
+                    if shutdown {
                         return;
                     }
                 }
@@ -819,6 +841,14 @@ impl StereoResampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transport_replies_after_the_command_is_applied() {
+        let engine = PlaybackEngine::new();
+        engine.shared.playing.store(true, Ordering::Relaxed);
+        assert!(!engine.pause().playing);
+        assert!((engine.seek(2.0).position_sec - 2.0).abs() < 1e-9);
+    }
 
     #[test]
     fn resampler_preserves_length_ratio() {

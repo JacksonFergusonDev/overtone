@@ -21,7 +21,7 @@ pub struct AppState {
     spectrogram_dir: PathBuf,
     model_dir: PathBuf,
     beats_dir: PathBuf,
-    player: PlaybackEngine,
+    player: Arc<PlaybackEngine>,
     audit_busy: Arc<AtomicBool>,
     audit_cancel: Arc<AtomicBool>,
 }
@@ -44,7 +44,7 @@ impl AppState {
             spectrogram_dir,
             model_dir: cache_root.join("models"),
             beats_dir: cache_root.join("beats"),
-            player: PlaybackEngine::new(),
+            player: Arc::new(PlaybackEngine::new()),
             audit_busy: Arc::default(),
             audit_cancel: Arc::default(),
         }
@@ -66,7 +66,7 @@ impl AppState {
         &self.beats_dir
     }
 
-    pub fn player(&self) -> &PlaybackEngine {
+    pub fn player(&self) -> &Arc<PlaybackEngine> {
         &self.player
     }
 

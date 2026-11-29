@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use overtone_audio::analysis::beats::analyze_beat_structure;
 use overtone_core::model::{BeatStructure, PlaybackState, TrackId};
@@ -15,7 +16,7 @@ use crate::state::AppState;
 
 /// Loads a library track into the native Rust audio engine and optionally starts playback.
 #[tauri::command]
-pub fn player_load(
+pub async fn player_load(
     state: State<'_, AppState>,
     track_id: TrackId,
     autoplay: bool,
@@ -28,26 +29,37 @@ pub fn player_load(
             .map_or(0.0, |ms| (ms as f64) / 1000.0);
         Ok((PathBuf::from(track.path), duration))
     })?;
-    state.player().load(path, autoplay, duration_sec);
-    Ok(state.player().state())
+    let player = Arc::clone(state.player());
+    tauri::async_runtime::spawn_blocking(move || player.load(path, autoplay, duration_sec))
+        .await
+        .map_err(|err| join_error(&err))
 }
 
 #[tauri::command]
-pub fn player_play(state: State<'_, AppState>) -> PlaybackState {
-    state.player().play();
-    state.player().state()
+pub async fn player_play(state: State<'_, AppState>) -> Result<PlaybackState, CommandError> {
+    let player = Arc::clone(state.player());
+    tauri::async_runtime::spawn_blocking(move || player.play())
+        .await
+        .map_err(|err| join_error(&err))
 }
 
 #[tauri::command]
-pub fn player_pause(state: State<'_, AppState>) -> PlaybackState {
-    state.player().pause();
-    state.player().state()
+pub async fn player_pause(state: State<'_, AppState>) -> Result<PlaybackState, CommandError> {
+    let player = Arc::clone(state.player());
+    tauri::async_runtime::spawn_blocking(move || player.pause())
+        .await
+        .map_err(|err| join_error(&err))
 }
 
 #[tauri::command]
-pub fn player_seek(state: State<'_, AppState>, seconds: f64) -> PlaybackState {
-    state.player().seek(seconds);
-    state.player().state()
+pub async fn player_seek(
+    state: State<'_, AppState>,
+    seconds: f64,
+) -> Result<PlaybackState, CommandError> {
+    let player = Arc::clone(state.player());
+    tauri::async_runtime::spawn_blocking(move || player.seek(seconds))
+        .await
+        .map_err(|err| join_error(&err))
 }
 
 #[tauri::command]

@@ -215,24 +215,41 @@ export const terrainVertex = /* glsl */ `
   uniform float uHead;
   uniform float uScroll;
   uniform float uRows;
+  uniform float uBins;
   uniform float uLength;
 
   varying vec2 vGrid;
   varying float vEnergy;
   varying vec3 vView;
 
+  // Group four cubic B-spline weights into two linear texture reads.
+  vec4 spline(float sampleIndex) {
+    float cell = floor(sampleIndex);
+    float t = fract(sampleIndex);
+    float t2 = t * t;
+    float t3 = t2 * t;
+    float inv = 1.0 - t;
+    vec4 w = vec4(inv * inv * inv, 3.0 * t3 - 6.0 * t2 + 4.0,
+      -3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0, t3) / 6.0;
+    float left = w.x + w.y;
+    float right = w.z + w.w;
+    return vec4(cell - 1.0 + w.y / left, cell + 1.0 + w.w / right, left, right);
+  }
+
   void main() {
     float age = uv.y * (uRows - 1.0);
-    float past = floor(age);
-    float phase = fract(age);
-    // Each row is one spectrum sample. Interpolate explicitly across the ring seam.
-    float y = fract((uHead - past + 0.5) / uRows);
-    float previousY = fract(y - 1.0 / uRows);
-    float energy = mix(
-      texture2D(uHistory, vec2(uv.x, y)).r,
-      texture2D(uHistory, vec2(uv.x, previousY)).r,
-      phase
-    );
+    vec4 along = spline(uv.x * (uBins - 1.0));
+    vec4 across = spline(age);
+    vec2 x = (along.xy + 0.5) / uBins;
+    // Bound the history kernels so the oldest row is never blended into the newest.
+    // At the endpoints read inward, repeating the boundary texel.
+    vec2 ages = clamp(across.xy, 0.0, uRows - 1.0);
+    vec2 y = (uHead - ages + 0.5) / uRows;
+    float nearEnergy = texture2D(uHistory, vec2(x.x, y.x)).r * along.z
+      + texture2D(uHistory, vec2(x.y, y.x)).r * along.w;
+    float farEnergy = texture2D(uHistory, vec2(x.x, y.y)).r * along.z
+      + texture2D(uHistory, vec2(x.y, y.y)).r * along.w;
+    float energy = nearEnergy * across.z + farEnergy * across.w;
     float border = smoothstep(0.0, 0.16, uv.x) * smoothstep(0.0, 0.16, 1.0 - uv.x);
     float shape = 0.18 * sin(uv.x * 25.0 + (age - uScroll) * 0.18)
       + 0.12 * cos(uv.x * 37.0 - (age - uScroll) * 0.1);
@@ -254,16 +271,23 @@ export const terrainFragment = /* glsl */ `
   varying float vEnergy;
   varying vec3 vView;
 
+  float gridLine(float coordinate, float width) {
+    float distanceToLine = abs(fract(coordinate + 0.5) - 0.5);
+    float aa = max(fwidth(coordinate) * 0.5, 0.001);
+    return (1.0 - smoothstep(max(0.0, width - aa), width + aa, distanceToLine))
+      * min(1.0, width / aa);
+  }
+
   void main() {
-    float contours = lineMask(abs(fract(vGrid.y + 0.5) - 0.5), 0.023);
-    float meridians = lineMask(abs(fract(vGrid.x + 0.5) - 0.5), 0.013);
+    float contours = gridLine(vGrid.y, 0.027);
+    float meridians = gridLine(vGrid.x, 0.017);
     float depth = -vView.z;
     float falloff = exp(-depth * 0.034);
     vec3 normal = normalize(cross(dFdx(vView), dFdy(vView)));
     float slopeLight = clamp(dot(normal, normalize(vec3(-0.45, 0.65, 0.35))), 0.0, 1.0);
     float gridDetail = 1.0 - smoothstep(0.18, 0.58, fwidth(vGrid.y));
     vec3 tint = mix(uSecondary, uPrimary, smoothstep(0.02, 0.73, vEnergy));
-    vec3 light = BLACK + tint * falloff * (0.014 + 0.033 * slopeLight + vEnergy * 0.13);
+    vec3 light = BLACK + tint * falloff * (0.025 + 0.019 * slopeLight + vEnergy * 0.13);
     light += tint * falloff * gridDetail * meridians * 0.044;
     light += mix(tint, uAccent, vEnergy * 0.65) * falloff * gridDetail * contours
       * (0.11 + vEnergy * 0.8);
@@ -281,9 +305,9 @@ export const attractorBackdropFragment = /* glsl */ `
 
   void main() {
     vec2 p = (vUv - 0.5) * uResolution / uResolution.y;
-    vec2 halo = rotate(p, -0.38) * vec2(1.1, 2.0);
+    vec2 halo = rotate(p + vec2(0.11, -0.07), 0.47) * vec2(1.4, 2.15);
     float air = exp(-dot(halo, halo) * 4.0);
-    vec3 light = BLACK * 0.8 + mix(uSecondary, uPrimary, 0.2) * air * 0.017;
+    vec3 light = BLACK * 0.66 + vec3(0.066, 0.025, 0.023) * air * 0.22;
     gl_FragColor = vec4(film(light), 1.0);
     #include <colorspace_fragment>
   }

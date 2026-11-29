@@ -111,6 +111,7 @@ export class VisualizerEngine {
     uHead: { value: 0 },
     uScroll: { value: 0 },
     uRows: { value: HISTORY_ROWS },
+    uBins: { value: SPECTRUM_BINS },
     uLength: { value: TERRAIN_LENGTH },
   };
   private readonly pulsarWaves = new PulsarWaves();
@@ -161,12 +162,14 @@ export class VisualizerEngine {
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.scene.background = new THREE.Color(0x06080f);
+    // Smooth interpolation can sample across the circular history seam.
+    this.historyTexture.wrapT = THREE.RepeatWrapping;
 
     const terrainGeometry = new THREE.PlaneGeometry(
       30,
       TERRAIN_LENGTH,
-      SPECTRUM_BINS - 1,
-      HISTORY_ROWS * 2 - 2,
+      191,
+      255,
     );
     const terrainSurface = new THREE.Mesh(
       terrainGeometry,

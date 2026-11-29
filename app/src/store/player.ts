@@ -40,6 +40,17 @@ let anchorTimeMs = 0;
 let anchorDuration = 0;
 let anchorPlaying = false;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let transport = Promise.resolve();
+let transportRevision = 0;
+let transportPending = false;
+
+export function playbackReadRevision(): number | null {
+  return transportPending ? null : transportRevision;
+}
+
+export function isCurrentPlaybackRead(revision: number | null): boolean {
+  return revision !== null && revision === playbackReadRevision();
+}
 
 function nowMs(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -63,17 +74,19 @@ export function syncClockFromFrame(
   playing: boolean,
   ended: boolean,
 ): void {
-  setClockAnchor(position, duration, playing);
   const state = usePlayer.getState();
+  if (state.currentId === null) return;
+  playing = playing && !ended;
+  setClockAnchor(position, duration, playing);
   if (
     Math.abs(state.position - position) >= 0.25 ||
     (duration > 0 && Math.abs(state.duration - duration) >= 0.5) ||
-    (ended && state.playing)
+    state.playing !== playing
   ) {
     usePlayer.setState({
       position,
       duration: duration > 0 ? duration : state.duration,
-      playing: ended ? false : playing,
+      playing,
     });
   }
 }
@@ -106,7 +119,28 @@ function applyNativeState(native: PlaybackState): void {
     volume: native.volume,
     error: native.error,
   });
-  if (!playing) stopPolling();
+  if (playing) startPolling();
+  else stopPolling();
+}
+
+function queueTransport(command: () => Promise<PlaybackState | null>): void {
+  const revision = ++transportRevision;
+  transportPending = true;
+  // Keep load, seek and rapid play/pause clicks in the order they were issued.
+  transport = transport.then(async () => {
+    try {
+      const native = await command();
+      if (revision === transportRevision && native) applyNativeState(native);
+    } catch (error) {
+      if (revision !== transportRevision) return;
+      const native = await backend.playerState().catch(() => null);
+      if (revision !== transportRevision) return;
+      if (native) applyNativeState(native);
+      usePlayer.setState({ error: errorMessage(error) });
+    } finally {
+      if (revision === transportRevision) transportPending = false;
+    }
+  });
 }
 
 function startPolling(): void {
@@ -116,10 +150,12 @@ function startPolling(): void {
       stopPolling();
       return;
     }
+    const revision = playbackReadRevision();
+    if (revision === null) return;
     void backend
       .playerState()
       .then((native) => {
-        if (native) applyNativeState(native);
+        if (native && isCurrentPlaybackRead(revision)) applyNativeState(native);
       })
       .catch(() => {
         // Ignore transient poll errors.
@@ -135,6 +171,8 @@ function stopPolling(): void {
 }
 
 export function resetPlayer(): void {
+  transportRevision += 1;
+  transportPending = false;
   stopPolling();
   setClockAnchor(0, 0, false);
   usePlayer.setState(initialState, true);
@@ -167,16 +205,7 @@ export function playTrack(trackId: TrackId): void {
     duration,
     error: null,
   });
-  startPolling();
-  void backend
-    .playerLoad(trackId, true)
-    .then((native) => {
-      if (native) applyNativeState(native);
-    })
-    .catch((error: unknown) => {
-      stopPolling();
-      usePlayer.setState({ playing: false, error: errorMessage(error) });
-    });
+  queueTransport(() => backend.playerLoad(trackId, true));
 }
 
 export function togglePlay(): void {
@@ -196,27 +225,11 @@ export function togglePlay(): void {
     stopPolling();
     setClockAnchor(now, duration, false);
     usePlayer.setState({ playing: false, position: now });
-    void backend
-      .playerPause()
-      .then((native) => {
-        if (native) applyNativeState(native);
-      })
-      .catch((error: unknown) => {
-        usePlayer.setState({ playing: false, error: errorMessage(error) });
-      });
+    queueTransport(() => backend.playerPause());
   } else {
     setClockAnchor(position, duration, true);
     usePlayer.setState({ playing: true, error: null });
-    startPolling();
-    void backend
-      .playerPlay()
-      .then((native) => {
-        if (native) applyNativeState(native);
-      })
-      .catch((error: unknown) => {
-        stopPolling();
-        usePlayer.setState({ playing: false, error: errorMessage(error) });
-      });
+    queueTransport(() => backend.playerPlay());
   }
 }
 
@@ -226,14 +239,7 @@ export function seek(seconds: number): void {
   const target = clampTime(seconds, length);
   setClockAnchor(target, length, playing);
   usePlayer.setState({ position: target });
-  void backend
-    .playerSeek(target)
-    .then((native) => {
-      if (native) applyNativeState(native);
-    })
-    .catch(() => {
-      // Keep optimistic position if seek fails in test mocks.
-    });
+  queueTransport(() => backend.playerSeek(target));
 }
 
 export function seekBy(delta: number): void {
