@@ -187,7 +187,7 @@ fn parse_field(name: &str) -> Result<MetadataField, CommandError> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn track_details(
     state: State<'_, AppState>,
     track_id: TrackId,
@@ -195,7 +195,7 @@ pub fn track_details(
     state.with_library(|library| details(library, track_id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_track_field(
     state: State<'_, AppState>,
     track_id: TrackId,
@@ -206,7 +206,7 @@ pub fn set_track_field(
     state.with_library(|library| Ok(library.set_user_field(track_id, field, value.as_deref())?))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reset_track_field(
     state: State<'_, AppState>,
     track_id: TrackId,
@@ -219,14 +219,14 @@ pub fn reset_track_field(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_suggestions(
     state: State<'_, AppState>,
 ) -> Result<Vec<MetadataSuggestion>, CommandError> {
     state.with_library(|library| Ok(library.suggestions(None, Some(SuggestionStatus::Pending))?))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn accept_suggestion(
     state: State<'_, AppState>,
     suggestion_id: SuggestionId,
@@ -235,7 +235,7 @@ pub fn accept_suggestion(
     state.with_library(|library| Ok(library.accept_suggestion(suggestion_id, replace)?))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reject_suggestion(
     state: State<'_, AppState>,
     suggestion_id: SuggestionId,
@@ -243,12 +243,12 @@ pub fn reject_suggestion(
     state.with_library(|library| Ok(library.reject_suggestion(suggestion_id)?))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn lookup_settings(state: State<'_, AppState>) -> Result<LookupSettings, CommandError> {
     state.with_library(|library| settings(library))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_lookup_settings(
     state: State<'_, AppState>,
     acoustid_key: Option<String>,

@@ -59,6 +59,26 @@ impl AppState {
         f(&mut library).map_err(CommandError::from)
     }
 
+    /// Opens a separate connection to the library, for jobs that read or
+    /// write files for seconds or minutes. Using it instead of
+    /// [`Self::with_library`] keeps the shared lock free, so short commands
+    /// (selecting a track, tagging a vibe) answer while the job runs. The
+    /// library's own writes are short transactions, and WAL lets readers
+    /// and one writer proceed together.
+    pub fn open_library(&self) -> Result<Library, CommandError> {
+        self.library.as_ref().map_err(Clone::clone)?;
+        Library::open(&self.library_path).map_err(CommandError::from)
+    }
+
+    /// Runs `f` on its own library connection; see [`Self::open_library`].
+    pub fn with_own_library<T>(
+        &self,
+        f: impl FnOnce(&mut Library) -> Result<T, CoreError>,
+    ) -> Result<T, CommandError> {
+        let mut library = self.open_library()?;
+        f(&mut library).map_err(CommandError::from)
+    }
+
     pub fn status(&self) -> Result<AppStatus, CommandError> {
         self.with_library(|library| overtone_core::status(library, &self.library_path))
     }

@@ -148,7 +148,7 @@ pub fn plan_player_export(
     folder: String,
     players: Vec<Player>,
 ) -> Result<PlayerExportPlan, CommandError> {
-    state.with_library(|library| {
+    state.with_own_library(|library| {
         players::plan_player_export(library, &track_ids, Path::new(&folder), &players)
     })
 }
@@ -227,7 +227,7 @@ pub async fn convert_tracks(
     .map_err(|err| join_error(&err))?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn discard_conversion(
     state: State<'_, AppState>,
     track_id: TrackId,
