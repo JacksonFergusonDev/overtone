@@ -48,6 +48,30 @@ const FRACTAL_STYLES: { id: FractalStyle; label: string }[] = [
   { id: "kali", label: "Kali Flame" },
 ];
 
+// Hot-swap the Three.js VisualizerEngine in place during `vite` / `tauri dev`
+// whenever `engine.ts` or any scene shader module changes, so updated shaders
+// appear immediately without restarting the app or interrupting playback.
+let EngineClass = VisualizerEngine;
+const engineHmrListeners = new Set<() => void>();
+
+interface ViteHot {
+  accept(
+    dep: string,
+    cb: (
+      mod: { VisualizerEngine?: typeof VisualizerEngine } | undefined,
+    ) => void,
+  ): void;
+}
+const hot = (import.meta as ImportMeta & { hot?: ViteHot }).hot;
+if (hot) {
+  hot.accept("../lib/visualizer/engine", (mod) => {
+    if (mod?.VisualizerEngine) {
+      EngineClass = mod.VisualizerEngine;
+      for (const listener of engineHmrListeners) listener();
+    }
+  });
+}
+
 /** Full-bleed Three.js 3D visualizer driven by Rust NEON FFT + Beat This! */
 export function VisualizerView() {
   const active = useUi((s) => s.view === "visualizer");
@@ -74,6 +98,15 @@ export function VisualizerView() {
   const sectionBadgeRef = useRef<HTMLSpanElement | null>(null);
   const playheadRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [engineRevision, setEngineRevision] = useState(0);
+
+  useEffect(() => {
+    const bump = () => setEngineRevision((r) => r + 1);
+    engineHmrListeners.add(bump);
+    return () => {
+      engineHmrListeners.delete(bump);
+    };
+  }, []);
 
   // Trigger Beat This! + structural analysis when a track is loaded in the visualizer.
   useEffect(() => {
@@ -82,7 +115,7 @@ export function VisualizerView() {
     }
   }, [active, currentId]);
 
-  // Initialize Three.js WebGL2 engine once when mounted.
+  // Initialize Three.js WebGL2 engine (and rebuild seamlessly on Vite HMR).
   useEffect(() => {
     const canvas = canvasRef.current;
     const stage = stageRef.current;
@@ -91,7 +124,7 @@ export function VisualizerView() {
     let engine: VisualizerEngine | null = null;
     try {
       const rect = stage.getBoundingClientRect();
-      engine = new VisualizerEngine(
+      engine = new EngineClass(
         canvas,
         Math.max(1, rect.width),
         Math.max(1, rect.height),
@@ -100,9 +133,9 @@ export function VisualizerView() {
       engine.setFractalStyle(useVisualizer.getState().fractalStyle);
       engineRef.current = engine;
     } catch (err) {
-      setWebglError(
-        err instanceof Error ? err.message : "WebGL2 context unavailable",
-      );
+      const msg =
+        err instanceof Error ? err.message : "WebGL2 context unavailable";
+      queueMicrotask(() => setWebglError(msg));
       return;
     }
 
@@ -122,7 +155,7 @@ export function VisualizerView() {
       engineRef.current = null;
       engine?.dispose();
     };
-  }, []);
+  }, [engineRevision]);
 
   // Switch active 3D scene without rebuilding WebGL context.
   useEffect(() => {
