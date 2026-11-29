@@ -115,9 +115,9 @@ impl VisualizerDsp {
 
     /// Feeds interleaved stereo `f32` samples from the audio tap.
     pub fn push_interleaved_stereo(&mut self, samples: &[f32]) {
-        for pair in samples.chunks_exact(2) {
-            self.ring_l[self.ring_pos] = pair[0];
-            self.ring_r[self.ring_pos] = pair[1];
+        for &[l, r] in samples.as_chunks::<2>().0 {
+            self.ring_l[self.ring_pos] = l;
+            self.ring_r[self.ring_pos] = r;
             self.ring_pos = (self.ring_pos + 1) % FFT_SIZE;
         }
     }
@@ -166,7 +166,7 @@ impl VisualizerDsp {
         for i in 0..WAVEFORM_SAMPLES {
             let idx = (start + i * stride) % FFT_SIZE;
             self.frame[wave_offset + i] = if playing {
-                0.5 * (self.ring_l[idx] + self.ring_r[idx])
+                f32::midpoint(self.ring_l[idx], self.ring_r[idx])
             } else {
                 0.0
             };
@@ -201,7 +201,7 @@ impl VisualizerDsp {
             sum_lr += l * r;
             peak_l = peak_l.max(l.abs());
             peak_r = peak_r.max(r.abs());
-            self.fft_in[i] = 0.5 * (l + r) * self.window[i];
+            self.fft_in[i] = f32::midpoint(l, r) * self.window[i];
         }
 
         let inv_n = 1.0 / (FFT_SIZE as f32);
@@ -251,7 +251,7 @@ impl VisualizerDsp {
             self.prev_mags[bin] = mag;
 
             let hz = bin as f32 * bin_hz;
-            if hz >= MIN_FREQ_HZ && hz <= 16_000.0 {
+            if (MIN_FREQ_HZ..=16_000.0).contains(&hz) {
                 mag_sum += mag;
                 weighted_freq_sum += mag * hz;
                 let db_norm = mag_to_unit(mag);

@@ -131,16 +131,15 @@ pub fn analyze_beat_structure(path: &Path, model_dir: &Path) -> Result<BeatStruc
     let coarse = feature_extractor.finish();
 
     let (beats, downbeats, model_used) = if let Some(stream) = beat_stream {
-        match stream.finish() {
-            Ok(analysis) => (
+        if let Ok(analysis) = stream.finish() {
+            (
                 analysis.beats,
                 analysis.downbeats,
                 "beat_this_small".to_string(),
-            ),
-            Err(_) => {
-                let (b, db) = dsp_fallback_beats(&coarse, duration_sec);
-                (b, db, "dsp_fallback".to_string())
-            }
+            )
+        } else {
+            let (b, db) = dsp_fallback_beats(&coarse, duration_sec);
+            (b, db, "dsp_fallback".to_string())
         }
     } else {
         let (b, db) = dsp_fallback_beats(&coarse, duration_sec);
@@ -206,13 +205,21 @@ fn dsp_fallback_beats(coarse: &[CoarseFrame], duration_sec: f32) -> (Vec<f32>, V
     let mut i = 0_usize;
     while t < duration_sec {
         beats.push(t);
-        if i % 4 == 0 {
+        if i.is_multiple_of(4) {
             downbeats.push(t);
         }
         t += step;
         i += 1;
     }
     (beats, downbeats)
+}
+
+struct RawSection {
+    start_sec: f32,
+    end_sec: f32,
+    energy: f32,
+    sub_bass: f32,
+    slope: f32,
 }
 
 /// Bar-aligned hybrid DSP structural segmentation using a Foote checkerboard
@@ -340,14 +347,6 @@ fn segment_structure(
     let phrase_boundaries: Vec<f32> = boundary_bars.iter().map(|&idx| bars[idx]).collect();
 
     // Compute per-section stats and classify.
-    struct RawSection {
-        start_sec: f32,
-        end_sec: f32,
-        energy: f32,
-        sub_bass: f32,
-        slope: f32,
-    }
-
     let mut raw_sections = Vec::with_capacity(boundary_bars.len());
     for (s_idx, &b_start) in boundary_bars.iter().enumerate() {
         let b_end = boundary_bars.get(s_idx + 1).copied().unwrap_or(n);

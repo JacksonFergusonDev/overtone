@@ -161,7 +161,7 @@ impl PlaybackEngine {
         let thread_shared = Arc::clone(&shared);
         let _ = thread::Builder::new()
             .name("overtone-audio-ctrl".into())
-            .spawn(move || audio_control_loop(cmd_rx, thread_shared, tap_tx));
+            .spawn(move || audio_control_loop(&cmd_rx, &thread_shared, tap_tx));
 
         let tap = VisualizerTap {
             consumer: tap_rx,
@@ -366,7 +366,7 @@ fn open_output_stream(
                     let out_r = r * current_gain;
                     let base = frame_idx * channels;
                     if channels == 1 {
-                        output[base] = 0.5 * (out_l + out_r);
+                        output[base] = f32::midpoint(out_l, out_r);
                     } else {
                         output[base] = out_l;
                         output[base + 1] = out_r;
@@ -408,8 +408,8 @@ fn open_output_stream(
 }
 
 fn audio_control_loop(
-    cmd_rx: mpsc::Receiver<EngineCmd>,
-    shared: Arc<SharedState>,
+    cmd_rx: &mpsc::Receiver<EngineCmd>,
+    shared: &Arc<SharedState>,
     tap_tx: Producer<f32>,
 ) {
     let mut tap_tx_slot = Some(tap_tx);
@@ -430,7 +430,7 @@ fn audio_control_loop(
             Ok(cmd) => {
                 if handle_cmd(
                     cmd,
-                    &shared,
+                    shared,
                     &mut tap_tx_slot,
                     &mut active_stream,
                     &mut decoded,
@@ -442,7 +442,7 @@ fn audio_control_loop(
                 while let Ok(next_cmd) = cmd_rx.try_recv() {
                     if handle_cmd(
                         next_cmd,
-                        &shared,
+                        shared,
                         &mut tap_tx_slot,
                         &mut active_stream,
                         &mut decoded,
