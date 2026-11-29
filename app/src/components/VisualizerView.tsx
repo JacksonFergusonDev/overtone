@@ -1,4 +1,12 @@
-import { Activity, Disc3, Loader2, Mountain, Orbit } from "lucide-react";
+import {
+  Activity,
+  Disc3,
+  Infinity as InfinityIcon,
+  Loader2,
+  Mountain,
+  Orbit,
+  Snowflake,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { backend } from "../lib/backend";
 import { trackTitle } from "../lib/format";
@@ -28,6 +36,8 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
   { id: "nebula", label: "Core", icon: Orbit },
   { id: "terrain", label: "Terrain", icon: Mountain },
   { id: "tunnel", label: "Tunnel", icon: Disc3 },
+  { id: "fractal", label: "Fractal", icon: Snowflake },
+  { id: "attractor", label: "Attractor", icon: InfinityIcon },
 ];
 
 /** Full-bleed Three.js 3D visualizer driven by Rust NEON FFT + Beat This! */

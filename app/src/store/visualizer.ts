@@ -2,7 +2,8 @@ import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
 import type { BeatStructure, TrackId } from "../lib/types";
 
-export type VisualizerScene = "nebula" | "terrain" | "tunnel";
+export type VisualizerScene =
+  "nebula" | "terrain" | "tunnel" | "fractal" | "attractor";
 
 export interface VisualizerState {
   scene: VisualizerScene;

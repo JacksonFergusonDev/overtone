@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import type { VisualizerScene } from "../../store/visualizer";
+import { createAttractorScene } from "./attractorScene";
+import { createFractalScene } from "./fractalScene";
 import {
   SECTION_PALETTES,
   SPECTRUM_BINS,
@@ -7,6 +9,7 @@ import {
   type LiveBeatState,
   type ParsedVisualizerFrame,
 } from "./frame";
+import type { SceneContext, VisualizerSceneModule } from "./scene";
 
 const NEBULA_VERTEX = /* glsl */ `
   uniform float uTime;
@@ -125,10 +128,13 @@ export class VisualizerEngine {
   private readonly scratchColor = new THREE.Color();
   private readonly dummy = new THREE.Object3D();
 
-  // Scene groups
+  // Scene groups & pluggable scene modules
   private readonly nebulaGroup = new THREE.Group();
   private readonly terrainGroup = new THREE.Group();
   private readonly tunnelGroup = new THREE.Group();
+  private readonly sceneCtx: SceneContext;
+  private readonly fractalScene: VisualizerSceneModule;
+  private readonly attractorScene: VisualizerSceneModule;
 
   // Nebula objects
   private readonly nebulaUniforms: Record<string, THREE.IUniform>;
@@ -351,7 +357,25 @@ export class VisualizerEngine {
     );
     this.tunnelGroup.add(this.tunnelWaveLine);
 
-    this.scene.add(this.nebulaGroup, this.terrainGroup, this.tunnelGroup);
+    this.sceneCtx = {
+      scene: this.scene,
+      camera: this.camera,
+      spectrumTexture: this.spectrumTexture,
+      primaryColor: this.primaryColor,
+      secondaryColor: this.secondaryColor,
+      accentColor: this.accentColor,
+    };
+    this.fractalScene = createFractalScene(this.sceneCtx);
+    this.fractalScene.resize?.(Math.max(1, width), Math.max(1, height));
+    this.attractorScene = createAttractorScene(this.sceneCtx);
+
+    this.scene.add(
+      this.nebulaGroup,
+      this.terrainGroup,
+      this.tunnelGroup,
+      this.fractalScene.group,
+      this.attractorScene.group,
+    );
     this.setScene("nebula");
   }
 
@@ -360,6 +384,8 @@ export class VisualizerEngine {
     this.nebulaGroup.visible = scene === "nebula";
     this.terrainGroup.visible = scene === "terrain";
     this.tunnelGroup.visible = scene === "tunnel";
+    this.fractalScene.group.visible = scene === "fractal";
+    this.attractorScene.group.visible = scene === "attractor";
   }
 
   resize(width: number, height: number): void {
@@ -367,6 +393,8 @@ export class VisualizerEngine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
+    this.fractalScene.resize?.(width, height);
+    this.attractorScene.resize?.(width, height);
   }
 
   renderFrame(
@@ -410,8 +438,26 @@ export class VisualizerEngine {
       this.updateNebula(frame, beat);
     } else if (this.activeScene === "terrain") {
       this.updateTerrain(frame, beat);
-    } else {
+    } else if (this.activeScene === "tunnel") {
       this.updateTunnel(dt, frame, beat);
+    } else if (this.activeScene === "fractal") {
+      this.fractalScene.update(
+        dt,
+        this.elapsed,
+        this.intensity,
+        frame,
+        beat,
+        this.sceneCtx,
+      );
+    } else {
+      this.attractorScene.update(
+        dt,
+        this.elapsed,
+        this.intensity,
+        frame,
+        beat,
+        this.sceneCtx,
+      );
     }
 
     this.renderer.render(this.scene, this.camera);
@@ -630,6 +676,8 @@ export class VisualizerEngine {
 
   dispose(): void {
     this.disposed = true;
+    this.fractalScene.dispose();
+    this.attractorScene.dispose();
     this.spectrumTexture.dispose();
     this.scene.traverse((obj) => {
       if (
