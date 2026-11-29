@@ -329,7 +329,7 @@ pub fn flac_metadata_for(source: &Path, layout: &Layout) -> Result<FlacMetadata,
 }
 
 /// A GEOB frame's description and payload.
-fn geob_parts(frame: &RawFrame) -> Option<(String, Vec<u8>)> {
+pub(crate) fn geob_parts(frame: &RawFrame) -> Option<(String, Vec<u8>)> {
     let body = &frame.body;
     let encoding = *body.first()?;
     let mut pos = 1;

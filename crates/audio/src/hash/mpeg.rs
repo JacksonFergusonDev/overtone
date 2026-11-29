@@ -236,3 +236,121 @@ fn parse_adts(bytes: &[u8]) -> Option<Frame> {
         len,
     })
 }
+
+/// Every field of an MPEG audio frame header, for the import check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MpegHeader {
+    /// 0, 1, 2 for MPEG-1, MPEG-2, MPEG-2.5.
+    pub version: u8,
+    /// 1 to 3.
+    pub layer: u8,
+    pub sample_rate: u32,
+    /// Zero for free-format frames, whose length can't be computed.
+    pub bitrate_kbps: u32,
+    /// Channel mode 3 is mono.
+    pub mono: bool,
+    /// Frame length in bytes, header included; zero for free format.
+    pub len: u64,
+}
+
+impl MpegHeader {
+    /// Bytes of side information after the 4-byte header (and CRC), where
+    /// a Layer III Xing or Info header starts.
+    pub(crate) fn side_info_len(self) -> usize {
+        match (self.version, self.mono) {
+            (0, false) => 32,
+            (0, true) | (_, false) => 17,
+            (_, true) => 9,
+        }
+    }
+
+    /// Samples per channel in one frame.
+    pub(crate) fn samples(self) -> u32 {
+        match (self.version, self.layer) {
+            (_, 1) => 384,
+            (0, _) | (_, 2) => 1152,
+            _ => 576,
+        }
+    }
+
+    /// Whether two frames belong to the same stream.
+    pub(crate) fn same_stream(self, other: Self) -> bool {
+        self.version == other.version
+            && self.layer == other.layer
+            && self.sample_rate == other.sample_rate
+    }
+}
+
+/// Parses an MPEG audio (not ADTS) frame header from at least 4 bytes,
+/// keeping free-format frames, which [`parse_header`] rejects.
+pub(crate) fn parse_mpeg_header(bytes: &[u8]) -> Option<MpegHeader> {
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] & 0xE0 != 0xE0 || bytes[1] & 0b0110 == 0 {
+        return None;
+    }
+    let version: u8 = match (bytes[1] >> 3) & 0b11 {
+        0b11 => 0,
+        0b10 => 1,
+        0b00 => 2,
+        _ => return None,
+    };
+    let layer = 4 - ((bytes[1] >> 1) & 0b11);
+    let bitrate_index = usize::from(bytes[2] >> 4);
+    let rate = usize::from((bytes[2] >> 2) & 0b11);
+    if bitrate_index == 15 || rate == 3 {
+        return None;
+    }
+    let mono = bytes[3] >> 6 == 0b11;
+    let table = match (version, layer) {
+        (0, layer) => usize::from(layer - 1),
+        (_, 1) => 3,
+        _ => 4,
+    };
+    let bitrate_kbps = BITRATES[table][bitrate_index];
+    let sample_rate = SAMPLE_RATES[usize::from(version)][rate];
+    let len = if bitrate_index == 0 {
+        0
+    } else {
+        let padding = u64::from((bytes[2] >> 1) & 1);
+        let bitrate = u64::from(bitrate_kbps) * 1000;
+        let rate = u64::from(sample_rate);
+        match (version, layer) {
+            (_, 1) => (12 * bitrate / rate + padding) * 4,
+            (0, _) | (_, 2) => 144 * bitrate / rate + padding,
+            _ => 72 * bitrate / rate + padding,
+        }
+    };
+    Some(MpegHeader {
+        version,
+        layer,
+        sample_rate,
+        bitrate_kbps,
+        mono,
+        len,
+    })
+}
+
+/// Whether `head` begins with an ADTS (raw AAC) frame header.
+pub(crate) fn starts_with_adts(head: &[u8]) -> bool {
+    head.len() >= HEADER_BYTES
+        && head[0] == 0xFF
+        && head[1] & 0b0110 == 0
+        && parse_adts(&head[..HEADER_BYTES]).is_some()
+}
+
+/// Finds the first confirmed frame at or after `start` (just past the
+/// leading ID3v2 tags), with its kind: `Some(layer)` for MPEG audio, or
+/// `None` for ADTS.
+pub(crate) fn first_frame<R: Read + Seek>(
+    src: &mut Source<R>,
+    start: u64,
+) -> Result<(u64, Option<u8>), PayloadError> {
+    let end = trailing_tags_start(src, start, src.len())?;
+    let (pos, kind) = find_first_frame(src, start, end)?;
+    Ok((
+        pos,
+        match kind {
+            StreamKind::Mpeg { layer, .. } => Some(layer),
+            StreamKind::Adts { .. } => None,
+        },
+    ))
+}

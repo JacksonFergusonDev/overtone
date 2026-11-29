@@ -22,7 +22,7 @@ const LYRICS3V2_TRAILER: u64 = 15;
 ///
 /// The size field is "syncsafe" (7 bits per byte, high bit always clear),
 /// which doubles as a validity check against random data.
-pub(super) fn id3v2_len(bytes: &[u8]) -> Option<u64> {
+pub(crate) fn id3v2_len(bytes: &[u8]) -> Option<u64> {
     id3v2_len_with_magic(bytes, *b"ID3")
 }
 
@@ -57,7 +57,7 @@ fn syncsafe(bytes: &[u8]) -> Option<u64> {
 /// Skips consecutive ID3v2 tags starting at `pos` and returns the first
 /// offset after them. Several tags in a row happen when tools prepend a new
 /// tag instead of replacing the old one.
-pub(super) fn skip_id3v2_tags<R: Read + Seek>(
+pub(crate) fn skip_id3v2_tags<R: Read + Seek>(
     src: &mut Source<R>,
     mut pos: u64,
 ) -> Result<u64, PayloadError> {
@@ -80,7 +80,7 @@ pub(super) fn skip_id3v2_tags<R: Read + Seek>(
 ///
 /// Lyrics3 v1 is not stripped: it has no length field and has been
 /// obsolete since 2000.
-pub(super) fn trailing_tags_start<R: Read + Seek>(
+pub(crate) fn trailing_tags_start<R: Read + Seek>(
     src: &mut Source<R>,
     start: u64,
     mut end: u64,
