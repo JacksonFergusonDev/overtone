@@ -138,17 +138,22 @@ jobs:
           # whenever CI is set, unless this is.
           TAURI_BUNDLER_DMG_IGNORE_CI: "true"
         run: |
+          extra_configs=()
           if [[ -n "$SIGNING_IDENTITY" ]]; then export APPLE_SIGNING_IDENTITY="$SIGNING_IDENTITY"; fi
           if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
             TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/dry-run.key")"
             export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+            jq -n --rawfile pubkey "$RUNNER_TEMP/dry-run.key.pub" \
+              '{plugins: {updater: {pubkey: ($pubkey | rtrimstr("\n"))}}}' \
+              > "$RUNNER_TEMP/dry-run-updater.conf.json"
+            extra_configs+=(--config "$RUNNER_TEMP/dry-run-updater.conf.json")
           fi
           # Empty variables would read as set; leave the missing ones unset.
           for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             if [[ -z "${!name}" ]]; then unset "$name"; fi
           done
           pnpm --dir app tauri build --target universal-apple-darwin --bundles app,dmg \
-            --config src-tauri/tauri.release.conf.json
+            --config src-tauri/tauri.release.conf.json "${extra_configs[@]}"
 
       - name: Collect the release files
         run: |
