@@ -386,6 +386,13 @@ export class VisualizerEngine {
     this.tunnelGroup.visible = scene === "tunnel";
     this.fractalScene.group.visible = scene === "fractal";
     this.attractorScene.group.visible = scene === "attractor";
+    if (scene !== "attractor") {
+      this.camera.up.set(0, 1, 0);
+      if (Math.abs(this.camera.fov - 58) > 0.01) {
+        this.camera.fov = 58;
+        this.camera.updateProjectionMatrix();
+      }
+    }
   }
 
   resize(width: number, height: number): void {

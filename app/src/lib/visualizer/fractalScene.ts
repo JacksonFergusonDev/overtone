@@ -16,18 +16,23 @@ const FRACTAL_FRAGMENT = /* glsl */ `
 
   uniform vec2 uResolution;
   uniform float uTime;
-  uniform float uPower;
+  uniform vec2 uJuliaC;
   uniform float uBeat;
   uniform float uDownbeat;
   uniform float uFlux;
   uniform float uIntensity;
+  uniform float uSubBass;
   uniform float uBass;
   uniform float uMids;
   uniform float uHighs;
-  uniform float uOrbitAngle;
-  uniform float uCamDist;
-  uniform float uJuliaMix;
-  uniform float uFold;
+  uniform float uCentroid;
+  uniform float uRotation;
+  uniform float uZoomFlow;
+  uniform float uBreathZoom;
+  uniform float uSymmetryMix;
+  uniform float uSpiralTwist;
+  uniform float uShockRadius;
+  uniform float uShockStrength;
   uniform sampler2D uSpectrum;
   uniform vec3 uPrimary;
   uniform vec3 uSecondary;
@@ -35,10 +40,11 @@ const FRACTAL_FRAGMENT = /* glsl */ `
 
   varying vec2 vUv;
 
-  const int MAX_STEPS = 68;
-  const int BULB_ITERS = 7;
-  const float BOUND_RADIUS = 1.65;
-  const float MAX_DIST = 6.5;
+  const float PI = 3.14159265;
+  const float TAU = 6.2831853;
+  const int MAX_ITER = 60;
+  const float ESCAPE_R2 = 256.0;
+  const float INV_LOG2 = 1.44269504;
 
   mat2 rot2(float a) {
     float c = cos(a);
@@ -46,93 +52,8 @@ const FRACTAL_FRAGMENT = /* glsl */ `
     return mat2(c, -s, s, c);
   }
 
-  vec2 intersectSphere(vec3 ro, vec3 rd, float rad) {
-    float b = dot(ro, rd);
-    float c = dot(ro, ro) - rad * rad;
-    float h = b * b - c;
-    if (h < 0.0) return vec2(-1.0);
-    h = sqrt(h);
-    return vec2(-b - h, -b + h);
-  }
-
-  float map(vec3 pos, out vec4 trap) {
-    // Slow sculptural spin plus subtle vertical twist driven by mids
-    vec3 p = pos;
-    p.xz = rot2(uTime * 0.14 + p.y * (0.12 + uMids * 0.18)) * p.xz;
-    p.xy = rot2(sin(uTime * 0.21) * 0.24) * p.xy;
-
-    // Smooth Julia-like perturbation orbiting gently in 3D
-    vec3 juliaOffset = vec3(
-      sin(uTime * 0.31) * 0.16,
-      cos(uTime * 0.27) * 0.14,
-      sin(uTime * 0.23 + 1.4) * 0.16
-    );
-
-    vec3 z = p;
-    float dr = 1.0;
-    float r = 0.0;
-    vec4 orbitTrap = vec4(1e4);
-    float power = uPower;
-    float twistPhase = uMids * 0.22 + uFlux * 0.14;
-    float phiDrift = uTime * 0.11;
-
-    for (int i = 0; i < BULB_ITERS; i++) {
-      r = length(z);
-      if (r > 2.2) break;
-
-      float invR = 1.0 / max(r, 1e-5);
-      float theta = acos(clamp(z.y * invR, -1.0, 1.0));
-      float phi = atan(z.z, z.x);
-
-      float rPowMinus1 = pow(r, power - 1.0);
-      dr = rPowMinus1 * power * dr + 1.0;
-
-      float zr = rPowMinus1 * r;
-      theta = theta * power + twistPhase;
-      phi = phi * power + phiDrift;
-
-      float sinT = sin(theta);
-      z = zr * vec3(sinT * cos(phi), cos(theta), sinT * sin(phi));
-      z += mix(p, p * 0.86 + juliaOffset, uJuliaMix);
-
-      // Gentle soft-fold modulation on energetic transients
-      if (uFold > 0.002) {
-        vec3 folded = abs(z) - vec3(0.06, 0.03, 0.06);
-        z = mix(z, folded, uFold * 0.12);
-      }
-
-      orbitTrap.x = min(orbitTrap.x, r);
-      orbitTrap.y = min(orbitTrap.y, abs(z.x));
-      orbitTrap.z = min(orbitTrap.z, abs(z.y));
-      orbitTrap.w = min(orbitTrap.w, dot(z, z));
-    }
-
-    trap = orbitTrap;
-    return 0.5 * log(max(r, 1e-5)) * r / max(dr, 1e-5);
-  }
-
-  vec3 calcNormal(vec3 p, float eps) {
-    const vec2 k = vec2(1.0, -1.0);
-    vec4 dummy;
-    return normalize(
-      k.xyy * map(p + k.xyy * eps, dummy) +
-      k.yyx * map(p + k.yyx * eps, dummy) +
-      k.yxy * map(p + k.yxy * eps, dummy) +
-      k.xxx * map(p + k.xxx * eps, dummy)
-    );
-  }
-
-  float calcSoftAO(vec3 p, vec3 n) {
-    vec4 dummy;
-    float occ = 0.0;
-    float sca = 1.0;
-    for (int i = 1; i <= 3; i++) {
-      float h = 0.025 + 0.055 * float(i);
-      float d = map(p + n * h, dummy);
-      occ += (h - d) * sca;
-      sca *= 0.62;
-    }
-    return clamp(1.0 - 2.6 * occ, 0.08, 1.0);
+  vec3 cosPalette(float t, vec3 a, vec3 b, vec3 c, vec3 d) {
+    return a + b * cos(TAU * (c * t + d));
   }
 
   vec3 acesFilm(vec3 x) {
@@ -144,171 +65,238 @@ const FRACTAL_FRAGMENT = /* glsl */ `
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
   }
 
+  // Seamless integer-sector kaleidoscopic fold with smooth mirror creases
+  vec2 kaleidoscopeFold(vec2 p, float sectors, float spin) {
+    float r = length(p);
+    float a = atan(p.y, p.x) + spin;
+    float sector = TAU / sectors;
+    float folded = mod(a + PI, sector) - 0.5 * sector;
+    // Smooth absolute value avoids hard seam lines along mirror axes
+    folded = sqrt(folded * folded + 0.0022) - 0.047;
+    return vec2(cos(folded), sin(folded)) * r;
+  }
+
+  // Transform screen-space UV into the breathing, log-spiral kaleidoscopic Julia plane
+  vec2 mapFractalPlane(vec2 uv) {
+    vec2 p = rot2(uRotation) * uv;
+    float r = max(length(p), 1e-4);
+    float a = atan(p.y, p.x);
+
+    // Infinite seamless breathing log-radius fold keeps the entire viewport
+    // immersed in the rich fractal boundary without harsh wrap seams
+    float logR = log(r) * (0.68 + uBreathZoom * 0.14) - uZoomFlow;
+    float tri = fract(logR * 0.5) * 2.0 - 1.0;
+    float smoothTri = sqrt(tri * tri + 0.018);
+    float mappedR = mix(0.24, 1.34, smoothTri) * (1.0 - uBeat * 0.055);
+
+    // Continuous log-spiral flow modulated by intensity and mids
+    float spiralAngle = a + log(r) * uSpiralTwist + sin(uTime * 0.37 + r * 1.4) * 0.12;
+    vec2 spiraled = vec2(cos(spiralAngle), sin(spiralAngle)) * mappedR;
+
+    // Blend between 6-fold and 8-fold kaleidoscopic symmetry as intensity rises
+    vec2 fold6 = kaleidoscopeFold(spiraled, 6.0, uTime * 0.08);
+    vec2 fold8 = kaleidoscopeFold(spiraled, 8.0, -uTime * 0.11);
+    vec2 folded = mix(fold6, fold8, smoothstep(0.45, 1.0, uSymmetryMix));
+
+    // Smoothly blend unfolded spiral Julia with full kaleidoscope
+    vec2 z0 = mix(spiraled * 0.92, folded, 0.52 + 0.42 * uSymmetryMix);
+
+    // Gentle organic drift so symmetry axes never feel rigid
+    z0 += vec2(sin(uTime * 0.23), cos(uTime * 0.19)) * (0.045 + uMids * 0.03);
+    return z0;
+  }
+
+  // Evaluate 2D continuous Julia set with multi-trap orbit traps & NEON spectrum coloring
+  vec3 evalJulia(vec2 uv, float specRing, float specLow) {
+    vec2 z = mapFractalPlane(uv);
+    vec2 c = uJuliaC;
+
+    float ringRad = 0.52 + specRing * 0.34 + uBeat * 0.16 + sin(uTime * 0.9) * 0.07;
+
+    float trapOrigin = 1e6;
+    float trapCross = 1e6;
+    float trapRing = 1e6;
+    float trapGlow = 0.0;
+    float smoothIter = 0.0;
+    bool escaped = false;
+
+    for (int i = 0; i < MAX_ITER; i++) {
+      float x2 = z.x * z.x;
+      float y2 = z.y * z.y;
+      float r2 = x2 + y2;
+
+      if (r2 > ESCAPE_R2) {
+        float logZn = 0.5 * log(r2);
+        float nu = log(max(logZn * INV_LOG2, 1e-5)) * INV_LOG2;
+        smoothIter = float(i) + 1.0 - nu;
+        escaped = true;
+        break;
+      }
+
+      z = vec2(x2 - y2, 2.0 * z.x * z.y) + c;
+
+      float r = sqrt(r2);
+      trapOrigin = min(trapOrigin, r);
+      trapCross = min(trapCross, min(abs(z.x), abs(z.y)));
+      trapRing = min(trapRing, abs(r - ringRad));
+      trapGlow += exp(-r * 1.85);
+    }
+
+    float normIter = escaped ? clamp(smoothIter / float(MAX_ITER), 0.0, 1.0) : 1.0;
+
+    // Sample 128-bin NEON FFT spectrum using orbit traps for audio-locked iridescence
+    float specU1 = clamp(fract(trapOrigin * 0.72 + normIter * 0.42 + uTime * 0.025), 0.01, 0.99);
+    float specU2 = clamp(fract(trapRing * 1.35 + uCentroid * 0.35), 0.01, 0.99);
+    float specTrap = texture2D(uSpectrum, vec2(specU1, 0.5)).r;
+    float specVein = texture2D(uSpectrum, vec2(specU2, 0.5)).r;
+
+    // Vivid psychedelic spectral cosine palette blended with structural section colors
+    float palPhase =
+      normIter * (2.6 + uIntensity * 0.9) +
+      trapOrigin * 0.55 +
+      specTrap * 0.32 +
+      uTime * 0.075;
+
+    vec3 spectral = cosPalette(
+      palPhase,
+      vec3(0.46, 0.42, 0.52),
+      vec3(0.48, 0.44, 0.50),
+      vec3(1.0, 0.92, 0.84),
+      vec3(0.02 + uCentroid * 0.14, 0.28 + uMids * 0.10, 0.58 - uBass * 0.08)
+    );
+
+    // Blend cosine spectrum with section primary / secondary / accent
+    vec3 sectionGrad = mix(uSecondary, uPrimary, smoothstep(0.05, 0.85, normIter));
+    sectionGrad = mix(sectionGrad, uAccent, clamp(specTrap * 0.52 + uBeat * 0.25, 0.0, 1.0));
+    vec3 baseHue = mix(sectionGrad, spectral * (0.45 + 0.85 * sectionGrad + 0.25 * uPrimary), 0.58);
+
+    // Deep velvet dark-first backdrop & interior contrast
+    vec3 velvetDark = vec3(0.012, 0.014, 0.032) + uSecondary * (0.07 + specLow * 0.08);
+
+    // Multi-trap glowing filaments:
+    // 1. Cross-axis jewel veins
+    float crossVein = exp(-trapCross * (24.0 - uBeat * 5.0));
+    // 2. Pulsing spectrum ring filament
+    float ringFilament = exp(-trapRing * (22.0 - specVein * 6.0));
+    // 3. Origin core bloom
+    float originGem = exp(-trapOrigin * 6.5);
+
+    vec3 col;
+    if (escaped) {
+      // Smooth luminous ridges rising toward the Julia boundary
+      float ridge = pow(normIter, 0.72);
+      float boundaryGlow = smoothstep(0.18, 0.96, normIter);
+
+      col = mix(velvetDark, baseHue * (0.65 + 0.95 * ridge), smoothstep(0.02, 0.48, normIter));
+
+      // Beat-pulsed glowing fractal ridges
+      float ridgePulse = (0.35 + uBeat * 0.85 + uIntensity * 0.28) * boundaryGlow;
+      col += mix(uPrimary, uAccent, 0.55) * ridge * ridgePulse * 0.55;
+
+      // Onset flux sparks crisp electric highlights right along the escape boundary
+      float fluxSpark = pow(boundaryGlow, 2.2) * (uFlux * 1.45 + uHighs * 0.35);
+      col += mix(uAccent, vec3(1.0), 0.6) * fluxSpark * (0.65 + specVein * 0.85);
+    } else {
+      // Deep velvet interior veined with glowing jewel orbit traps (never flat dead black)
+      float innerEnergy = clamp(trapGlow * 0.085, 0.0, 1.0);
+      col = velvetDark * (0.65 + 0.65 * innerEnergy);
+      col += mix(uSecondary, uPrimary, 0.55) * originGem * (0.45 + uSubBass * 0.55);
+    }
+
+    // Add luminous orbit-trap veins across both escaped and interior regions
+    vec3 veinColor = mix(uPrimary, uAccent, clamp(0.45 + specVein * 0.55, 0.0, 1.0));
+    vec3 ringColor = mix(uSecondary, spectral, 0.65);
+
+    col += veinColor * crossVein * (0.38 + specTrap * 0.85 + uBeat * 0.55 + uFlux * 0.65);
+    col += ringColor * ringFilament * (0.32 + specVein * 0.95 + uIntensity * 0.25);
+    col += mix(uAccent, spectral, 0.4) * originGem * (0.22 + uBeat * 0.38);
+
+    return col;
+  }
+
   void main() {
     float minDim = max(min(uResolution.x, uResolution.y), 1.0);
     vec2 uv = (vUv - 0.5) * 2.0 * (uResolution / minDim);
 
-    // Smooth orbital camera with beat-locked radial push-in
-    float camElev = sin(uTime * 0.24) * 0.55 + cos(uTime * 0.13) * 0.2;
-    vec3 ro = vec3(
-      cos(uOrbitAngle) * uCamDist,
-      camElev,
-      sin(uOrbitAngle) * uCamDist
-    );
-    vec3 target = vec3(0.0);
-    vec3 fw = normalize(target - ro);
-    vec3 worldUp = vec3(sin(uTime * 0.11) * 0.12, 1.0, 0.0);
-    vec3 rt = normalize(cross(fw, worldUp));
-    vec3 up = cross(rt, fw);
-
-    float fov = 1.55 - uBeat * 0.06 - uDownbeat * 0.08;
-    vec3 rd = normalize(uv.x * rt + uv.y * up + fov * fw);
-
-    // Polar spectrum sampling for deep cosmic backdrop & outer aura
     float screenRad = length(uv);
-    float polarAngle = atan(uv.y, uv.x) / 6.2831853 + 0.5;
-    float bgSpec = texture2D(uSpectrum, vec2(clamp(fract(polarAngle * 2.0), 0.01, 0.99), 0.5)).r;
-    float lowSpec = texture2D(uSpectrum, vec2(0.07, 0.5)).r;
+    vec2 radialDir = screenRad > 1e-4 ? uv / screenRad : vec2(1.0, 0.0);
 
-    vec3 bgBase = vec3(0.018, 0.024, 0.052);
-    vec3 bgTint = mix(uSecondary, uPrimary, clamp(0.35 + bgSpec * 0.65, 0.0, 1.0));
-    float radialGlow = exp(-screenRad * (1.85 - uBass * 0.35 - uDownbeat * 0.25));
-    vec3 col = bgBase + bgTint * radialGlow * (0.18 + bgSpec * 0.28 + uIntensity * 0.14);
+    // Pre-sample spectrum bands for ring trap & low-end velvet glow
+    float specRing = texture2D(
+      uSpectrum,
+      vec2(clamp(fract(screenRad * 0.42 + uTime * 0.03), 0.01, 0.99), 0.5)
+    ).r;
+    float specLow = texture2D(uSpectrum, vec2(0.06, 0.5)).r;
 
-    // Bounding-sphere acceleration skips raymarching on outer background pixels
-    vec2 bounds = intersectSphere(ro, rd, BOUND_RADIUS);
-    float glow = 0.0;
-    float minDist = 10.0;
-    bool hit = false;
-    float t = 0.0;
-    vec4 trap = vec4(0.0);
+    // Downbeat expanding radial shockwave ripple
+    float ringDelta = screenRad - uShockRadius;
+    float shockBand = exp(-ringDelta * ringDelta * 28.0) * uShockStrength;
+    float rippleWarp = shockBand * sin(ringDelta * 26.0) * 0.065;
+    vec2 warpedUv = uv + radialDir * rippleWarp;
 
-    if (bounds.y > 0.0) {
-      t = max(0.0, bounds.x);
-      float tMax = min(bounds.y, MAX_DIST);
+    // Chromatic aberration / RGB split driven by the downbeat shockwave + subtle beat dispersion
+    float caAmount = shockBand * 0.052 + uDownbeat * screenRad * 0.008 + uBeat * screenRad * 0.0025;
 
-      for (int i = 0; i < MAX_STEPS; i++) {
-        vec3 p = ro + rd * t;
-        float d = map(p, trap);
-        minDist = min(minDist, d);
-
-        // Adaptive hit threshold scales with distance for crisp edges and fast convergence
-        float eps = max(0.00075, 0.00105 * t);
-        if (d < eps) {
-          hit = true;
-          break;
-        }
-
-        // Exponential volumetric halo accumulation near the fractal surface
-        glow += exp(-d * 10.5) * (0.017 + 0.014 * uIntensity + 0.02 * uBeat);
-
-        // Conservative step factor prevents overstepping under soft-fold morphing
-        t += d * 0.82;
-        if (t > tMax) break;
-      }
+    vec3 col;
+    if (caAmount > 0.0025) {
+      vec2 caShift = radialDir * caAmount;
+      float rChan = evalJulia(warpedUv + caShift, specRing, specLow).r;
+      vec3 gSample = evalJulia(warpedUv, specRing, specLow);
+      float bChan = evalJulia(warpedUv - caShift, specRing, specLow).b;
+      col = vec3(rChan, gSample.g, bChan);
+    } else {
+      col = evalJulia(warpedUv, specRing, specLow);
     }
 
-    if (hit) {
-      vec3 p = ro + rd * t;
-      float eps = max(0.0008, 0.0012 * t);
-      vec3 n = calcNormal(p, eps);
-      vec3 v = -rd;
-
-      // Sample 128-bin NEON FFT spectrum using orbit traps for iridescent micro-detail
-      float specU = clamp(fract(trap.x * 0.62 + trap.y * 0.45 + uTime * 0.035), 0.01, 0.99);
-      float specVal = texture2D(uSpectrum, vec2(specU, 0.5)).r;
-      float specHi = texture2D(uSpectrum, vec2(clamp(fract(trap.z * 0.8 + 0.5), 0.01, 0.99), 0.5)).r;
-
-      // Subtle spectrum-driven surface micro-detail normal shimmer
-      vec3 microDetail = sin(p * 26.0 + vec3(uTime * 1.4, trap.x * 8.0, trap.y * 8.0));
-      n = normalize(n + microDetail * (0.028 + specVal * 0.065 + uHighs * 0.035));
-
-      float ao = calcSoftAO(p, n);
-      float cavity = clamp(pow(trap.w, 0.35), 0.0, 1.0);
-      ao *= mix(0.42, 1.0, cavity);
-
-      // Orbit-trap iridescent palette blending section colors
-      float trapMix = clamp(trap.x * 0.95 + specVal * 0.45, 0.0, 1.0);
-      float iridPhase = trap.y * 4.5 + trap.z * 3.2 + specVal * 2.4 + uTime * 0.35;
-      vec3 iridShift = 0.5 + 0.5 * cos(iridPhase + vec3(0.0, 2.094, 4.188));
-
-      vec3 albedo = mix(uSecondary, uPrimary, trapMix);
-      albedo = mix(albedo, uAccent, clamp(specVal * 0.55 + (1.0 - cavity) * 0.35, 0.0, 1.0));
-      albedo = mix(albedo, albedo * (0.65 + 0.7 * iridShift), 0.38 + uHighs * 0.22);
-
-      // Key light + rim back light
-      vec3 keyDir = normalize(vec3(cos(uTime * 0.32) * 0.8 + 0.4, 0.85, sin(uTime * 0.32) * 0.8 + 0.5));
-      vec3 fillDir = normalize(vec3(-0.7, -0.4, -0.6));
-
-      float diff = max(dot(n, keyDir), 0.0);
-      float fill = max(dot(n, fillDir), 0.0);
-
-      vec3 hVec = normalize(keyDir + v);
-      float specPow = mix(28.0, 72.0, clamp(specHi + uHighs * 0.5, 0.0, 1.0));
-      float specLight = pow(max(dot(n, hVec), 0.0), specPow);
-
-      float fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-
-      // Emissive orbit-trap veins pulsing with spectrum and beat
-      float vein = smoothstep(0.18, 0.02, trap.y) + smoothstep(0.16, 0.015, trap.z) * 0.65;
-      vec3 emissive = mix(uPrimary, uAccent, clamp(specVal + uBeat * 0.4, 0.0, 1.0))
-        * vein * (0.35 + specVal * 1.15 + uBeat * 0.65 + uFlux * 0.45);
-
-      vec3 rimColor = mix(uPrimary, uAccent, clamp(0.45 + uDownbeat * 0.55 + uBeat * 0.35, 0.0, 1.0));
-      float rimStrength = 0.75 + uBeat * 0.85 + uDownbeat * 1.35 + uFlux * 0.55;
-
-      vec3 surf = albedo * (0.14 + diff * 0.92 + fill * 0.22) * ao;
-      surf += mix(uAccent, vec3(1.0), 0.35) * specLight * (0.55 + uIntensity * 0.45 + uBeat * 0.65);
-      surf += rimColor * fresnel * rimStrength;
-      surf += emissive * (0.55 + 0.45 * ao);
-
-      // Subtle atmospheric depth blend into background
-      float fogFactor = smoothstep(1.2, MAX_DIST, t);
-      col = mix(surf, col, fogFactor * 0.42);
+    // Luminous prismatic shockwave crest on downbeats
+    if (shockBand > 0.005) {
+      vec3 shockTint = mix(uAccent, vec3(0.45, 0.92, 1.0), 0.35);
+      col += shockTint * shockBand * (0.48 + uFlux * 0.35);
     }
 
-    // Volumetric exponential halo + tight silhouette corona
-    float corona = exp(-minDist * 14.0) * (0.28 + uBeat * 0.42 + uDownbeat * 0.68 + lowSpec * 0.35);
-    vec3 haloColor = mix(uSecondary, uPrimary, clamp(0.4 + bgSpec * 0.5, 0.0, 1.0));
-    haloColor = mix(haloColor, uAccent, clamp(uDownbeat * 0.65 + uFlux * 0.35, 0.0, 1.0));
-    col += haloColor * (glow * (0.65 + uIntensity * 0.45) + corona * 0.85);
+    // Subtle radial vignette preserving deep dark-first framing
+    float vignette = 1.0 - smoothstep(0.95, 2.35, screenRad);
+    col *= mix(0.68, 1.0, vignette);
 
-    // Gentle radial vignette to keep focus centered on the fractal
-    float vignette = 1.0 - smoothstep(0.85, 2.35, screenRad);
-    col *= mix(0.72, 1.0, vignette);
-
-    // Filmic tone curve for rich contrast without harsh clipping on drops
-    col = acesFilm(col * (1.05 + uDownbeat * 0.14));
+    // Filmic ACES tone mapping for vivid psychedelic color without harsh drop clipping
+    col = acesFilm(col * (1.06 + uBeat * 0.08 + uDownbeat * 0.12));
     gl_FragColor = vec4(col, 1.0);
   }
 `;
 
 /**
- * Real-time GPU-raymarched 3D Mandelbulb fractal visualizer scene.
- * Renders via a clip-space fullscreen quad with bounding-sphere acceleration,
- * smooth Beat This! / NEON FFT morphing, and zero per-frame heap allocations.
+ * High-energy 2D GPU animated Julia fractal visualizer scene.
+ * Combines a continuous Mandelbrot-boundary Julia orbit, seamless kaleidoscopic
+ * polar symmetry folding, infinite breathing log-spiral zoom, multi-trap NEON
+ * spectrum filaments, and Beat This! downbeat RGB-split shockwave ripples.
  */
 export function createFractalScene(ctx: SceneContext): VisualizerSceneModule {
   const group = new THREE.Group();
 
   const initialAspect = Math.max(ctx.camera.aspect || 16 / 9, 0.1);
   const resolution = new THREE.Vector2(initialAspect * 1000, 1000);
+  const juliaC = new THREE.Vector2(-0.52, 0.52);
 
   const uniforms = {
     uResolution: { value: resolution },
     uTime: { value: 0 },
-    uPower: { value: 8.0 },
+    uJuliaC: { value: juliaC },
     uBeat: { value: 0 },
     uDownbeat: { value: 0 },
     uFlux: { value: 0 },
     uIntensity: { value: 0.9 },
+    uSubBass: { value: 0 },
     uBass: { value: 0 },
     uMids: { value: 0 },
     uHighs: { value: 0 },
-    uOrbitAngle: { value: 0 },
-    uCamDist: { value: 2.55 },
-    uJuliaMix: { value: 0.12 },
-    uFold: { value: 0 },
+    uCentroid: { value: 0.5 },
+    uRotation: { value: 0 },
+    uZoomFlow: { value: 0 },
+    uBreathZoom: { value: 0 },
+    uSymmetryMix: { value: 0.4 },
+    uSpiralTwist: { value: 0.45 },
+    uShockRadius: { value: 4.0 },
+    uShockStrength: { value: 0 },
     uSpectrum: { value: ctx.spectrumTexture },
     uPrimary: { value: ctx.primaryColor },
     uSecondary: { value: ctx.secondaryColor },
@@ -328,19 +316,27 @@ export function createFractalScene(ctx: SceneContext): VisualizerSceneModule {
   quad.frustumCulled = false;
   group.add(quad);
 
-  // Smoothed state variables (primitives only -> zero per-frame allocations)
-  let smoothPower = 8.0;
+  // Smoothed primitive state variables -> zero per-frame heap allocations
   let smoothBeat = 0;
   let smoothDownbeat = 0;
   let smoothFlux = 0;
+  let smoothSubBass = 0;
   let smoothBass = 0;
   let smoothMids = 0;
   let smoothHighs = 0;
+  let smoothCentroid = 0.5;
   let smoothIntensity = 0.9;
-  let smoothCamDist = 2.55;
-  let smoothJuliaMix = 0.12;
-  let smoothFold = 0;
-  let orbitAngle = 0;
+  let smoothSymmetry = 0.4;
+  let smoothSpiral = 0.45;
+
+  // Integrated motion phases
+  let cTheta = 2.25; // Start in the lush Douady-rabbit / Seahorse boundary arc
+  let rotation = 0;
+  let zoomFlow = 0;
+
+  // Downbeat expanding shockwave state
+  let prevDownbeatPulse = 0;
+  let shockAge = 10.0;
 
   return {
     group,
@@ -355,84 +351,117 @@ export function createFractalScene(ctx: SceneContext): VisualizerSceneModule {
     ): void {
       const safeDt = Math.min(Math.max(dt, 0), 0.1);
 
-      // Exponential smoothing rates tuned for liquid, non-jittery motion
-      const slowAlpha = 1 - Math.exp(-3.2 * safeDt);
-      const medAlpha = 1 - Math.exp(-7.5 * safeDt);
-      const fastAlpha = 1 - Math.exp(-14.0 * safeDt);
+      const slowAlpha = 1 - Math.exp(-3.0 * safeDt);
+      const medAlpha = 1 - Math.exp(-8.0 * safeDt);
+      const fastAlpha = 1 - Math.exp(-16.0 * safeDt);
 
       const subBass = Math.min(Math.max(frame.subBass, 0), 1.5);
       const bass = Math.min(Math.max(frame.bass, 0), 1.5);
       const mids = Math.min(Math.max(frame.mids, 0), 1.5);
       const highs = Math.min(Math.max(frame.highs, 0), 1.5);
       const flux = Math.min(Math.max(frame.onsetFlux, 0), 1.5);
+      const centroid = Math.min(Math.max(frame.centroid, 0), 1.0);
 
+      smoothSubBass += (subBass - smoothSubBass) * medAlpha;
       smoothBass += (bass - smoothBass) * medAlpha;
       smoothMids += (mids - smoothMids) * medAlpha;
       smoothHighs += (highs - smoothHighs) * medAlpha;
+      smoothCentroid += (centroid - smoothCentroid) * slowAlpha;
       smoothFlux += (flux - smoothFlux) * fastAlpha;
       smoothBeat += (beat.beatPulse - smoothBeat) * fastAlpha;
       smoothDownbeat += (beat.downbeatPulse - smoothDownbeat) * medAlpha;
       smoothIntensity += (intensity - smoothIntensity) * slowAlpha;
 
-      // Mandelbulb exponent smoothly morphing around ~7.0-9.0
-      const idleWave = Math.sin(elapsed * 0.28) * 0.35;
-      const targetPower = Math.min(
-        9.4,
-        Math.max(
-          6.8,
-          7.85 +
-            idleWave +
-            subBass * 0.65 -
-            mids * 0.45 +
-            beat.beatPulse * 0.48 +
-            beat.downbeatPulse * 0.32,
-        ),
-      );
-      smoothPower += (targetPower - smoothPower) * slowAlpha;
+      // Detect fresh downbeat impulse to launch an expanding radial shockwave ripple
+      if (
+        beat.downbeatPulse > prevDownbeatPulse + 0.22 &&
+        beat.downbeatPulse > 0.45
+      ) {
+        shockAge = 0;
+      }
+      prevDownbeatPulse = beat.downbeatPulse;
+      shockAge += safeDt;
 
-      // Subtle Julia-like morphing & soft-fold driven by mids, flux, and drops
-      const targetJulia = Math.min(
-        0.34,
-        0.08 + smoothMids * 0.16 + smoothIntensity * 0.06,
-      );
-      smoothJuliaMix += (targetJulia - smoothJuliaMix) * slowAlpha;
+      // Shockwave expands smoothly from center across the entire viewport over ~0.95s
+      const shockSpeed = 2.15 + smoothIntensity * 0.45;
+      const shockRadius = shockAge * shockSpeed;
+      const shockStrength =
+        shockAge < 1.25
+          ? Math.exp(-shockAge * 2.8) * (0.78 + smoothIntensity * 0.35)
+          : 0;
 
-      const targetFold = Math.min(
-        0.45,
-        Math.max(0, smoothFlux * 0.28 + smoothDownbeat * 0.24),
-      );
-      smoothFold += (targetFold - smoothFold) * medAlpha;
+      // Orbit Julia parameter c along the Mandelbrot main cardioid boundary:
+      // c(theta) = 0.5 * e^(i*theta) - 0.25 * e^(2*i*theta)
+      // Glide slightly faster past the simple theta=0 cusp and linger in the
+      // intricate Seahorse Valley (theta ~ pi) and Douady-rabbit arcs.
+      const cuspBoost = 1.0 + 0.85 * Math.max(0, Math.cos(cTheta));
+      const cSpeed =
+        (0.14 + smoothIntensity * 0.11 + smoothMids * 0.08) * cuspBoost;
+      cTheta += safeDt * cSpeed;
 
-      // Smooth orbital motion with beat-locked camera push-in
-      const orbitSpeed = 0.2 + smoothIntensity * 0.14 + smoothBeat * 0.08;
-      orbitAngle += safeDt * orbitSpeed;
+      const cardioidX = 0.5 * Math.cos(cTheta) - 0.25 * Math.cos(2 * cTheta);
+      const cardioidY = 0.5 * Math.sin(cTheta) - 0.25 * Math.sin(2 * cTheta);
 
-      const targetCamDist = Math.min(
-        2.85,
-        Math.max(
-          2.08,
-          2.64 -
-            smoothBeat * 0.22 -
-            smoothDownbeat * 0.26 -
-            smoothBass * 0.14 -
-            (smoothIntensity - 0.8) * 0.12,
-        ),
+      // Offset slightly outward from cardioid center (-0.25, 0) so the Julia set
+      // stays lacy, luminous, and richly detailed without collapsing to black
+      const boundaryScale =
+        1.008 +
+        smoothSubBass * 0.016 +
+        smoothCentroid * 0.012 +
+        Math.sin(elapsed * 0.41) * 0.008;
+      const cx =
+        -0.25 +
+        (cardioidX + 0.25) * boundaryScale +
+        Math.cos(elapsed * 0.53) * smoothMids * 0.014;
+      const cy =
+        cardioidY * boundaryScale +
+        Math.sin(elapsed * 0.47) * (smoothMids * 0.014 + smoothSubBass * 0.01);
+      juliaC.set(cx, cy);
+
+      // Continuous beat-reactive rotation and infinite log-spiral zoom flow
+      const rotSpeed = 0.12 + smoothIntensity * 0.18 + smoothBeat * 0.24;
+      rotation += safeDt * rotSpeed;
+
+      const flowSpeed =
+        0.22 + smoothIntensity * 0.34 + smoothBass * 0.22 + smoothBeat * 0.28;
+      zoomFlow += safeDt * flowSpeed;
+
+      const breathZoom =
+        Math.sin(elapsed * 0.65) * 0.5 +
+        smoothSubBass * 0.45 +
+        smoothBeat * 0.35;
+
+      // Higher intensity (buildup / drop) intensifies kaleidoscopic symmetry and spiral twist
+      const targetSymmetry = Math.min(
+        1.0,
+        Math.max(0.0, (smoothIntensity - 0.62) * 1.15 + smoothMids * 0.2),
       );
-      smoothCamDist += (targetCamDist - smoothCamDist) * medAlpha;
+      smoothSymmetry += (targetSymmetry - smoothSymmetry) * slowAlpha;
+
+      const targetSpiral =
+        0.34 +
+        smoothIntensity * 0.38 +
+        smoothMids * 0.24 +
+        Math.sin(elapsed * 0.29) * 0.16;
+      smoothSpiral += (targetSpiral - smoothSpiral) * slowAlpha;
 
       uniforms.uTime.value = elapsed;
-      uniforms.uPower.value = smoothPower;
       uniforms.uBeat.value = smoothBeat;
       uniforms.uDownbeat.value = smoothDownbeat;
       uniforms.uFlux.value = smoothFlux;
       uniforms.uIntensity.value = smoothIntensity;
+      uniforms.uSubBass.value = smoothSubBass;
       uniforms.uBass.value = smoothBass;
       uniforms.uMids.value = smoothMids;
       uniforms.uHighs.value = smoothHighs;
-      uniforms.uOrbitAngle.value = orbitAngle;
-      uniforms.uCamDist.value = smoothCamDist;
-      uniforms.uJuliaMix.value = smoothJuliaMix;
-      uniforms.uFold.value = smoothFold;
+      uniforms.uCentroid.value = smoothCentroid;
+      uniforms.uRotation.value = rotation;
+      uniforms.uZoomFlow.value = zoomFlow;
+      uniforms.uBreathZoom.value = breathZoom;
+      uniforms.uSymmetryMix.value = smoothSymmetry;
+      uniforms.uSpiralTwist.value = smoothSpiral;
+      uniforms.uShockRadius.value = shockRadius;
+      uniforms.uShockStrength.value = shockStrength;
       uniforms.uSpectrum.value = sceneCtx.spectrumTexture;
       uniforms.uPrimary.value = sceneCtx.primaryColor;
       uniforms.uSecondary.value = sceneCtx.secondaryColor;
