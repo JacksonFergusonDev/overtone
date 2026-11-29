@@ -35,5 +35,5 @@ What changed in each release of Overtone, for people using it. Add entries under
 - Playback in the desktop app now runs on a native Rust CoreAudio thread (`cpal` + `rtrb` + Symphonia/ffmpeg) with lock-free real-time Apple Silicon NEON FFT analysis.
 - Added a **Visualizer** view powered by Three.js (WebGL2 over Metal) with five 3D scenes (**Core**, **Terrain**, **Tunnel**, **Fractal**, and **Attractor**), driven by real-time spectrum/waveform frames and on-demand `Beat This!` AI beat/downbeat detection with hybrid structural segmentation (intro, buildup, drop, breakdown, outro).
 - Redesigned Core, Terrain, and Tunnel with a glowing orbital spectrum, rolling frequency contours, and a layered corridor that moves with the beat. Refined Attractor and the Julia and Kali fractals to make their fine detail easier to see.
-- Added Black Hole and Pulsar visualizers. Watch an accretion disk bend around a black hole or rotating magnetic beams sweep through a pulsar wind nebula as the music plays.
+- Added Black Hole and Pulsar visualizers. Watch an accretion disk bend around a black hole or see a pulsar send your music outward in expanding waveform rings.
 - You can now drag audio files or folders directly from Finder onto the Overtone window to index them in place; dropping onto the **Visualizer** view starts playing the dropped track right away.

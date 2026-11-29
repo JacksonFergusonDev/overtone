@@ -18,6 +18,11 @@ import {
   type LiveBeatState,
   type ParsedVisualizerFrame,
 } from "./frame";
+import {
+  PULSAR_WAVE_ROWS,
+  PULSAR_WAVE_WIDTH,
+  PulsarWaves,
+} from "./pulsarWaves";
 import type { SceneContext } from "./scene";
 
 const HISTORY_ROWS = 96;
@@ -29,13 +34,12 @@ function damp(current: number, target: number, dt: number): number {
   return THREE.MathUtils.damp(current, target, 1 / timeConstant, dt);
 }
 
-function spectrumTexture(bytes: Uint8Array, rows: number): THREE.DataTexture {
-  const texture = new THREE.DataTexture(
-    bytes,
-    SPECTRUM_BINS,
-    rows,
-    THREE.RedFormat,
-  );
+function signalTexture(
+  bytes: Uint8Array,
+  width: number,
+  rows: number,
+): THREE.DataTexture {
+  const texture = new THREE.DataTexture(bytes, width, rows, THREE.RedFormat);
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
@@ -68,10 +72,15 @@ export class VisualizerEngine {
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 160);
   private readonly spectrumBytes = new Uint8Array(SPECTRUM_BINS);
   private readonly smoothedSpectrum = new Float32Array(SPECTRUM_BINS);
-  private readonly spectrumTexture = spectrumTexture(this.spectrumBytes, 1);
+  private readonly spectrumTexture = signalTexture(
+    this.spectrumBytes,
+    SPECTRUM_BINS,
+    1,
+  );
   private readonly historyBytes = new Uint8Array(SPECTRUM_BINS * HISTORY_ROWS);
-  private readonly historyTexture = spectrumTexture(
+  private readonly historyTexture = signalTexture(
     this.historyBytes,
+    SPECTRUM_BINS,
     HISTORY_ROWS,
   );
   private historyHead = -1;
@@ -104,6 +113,18 @@ export class VisualizerEngine {
     uRows: { value: HISTORY_ROWS },
     uLength: { value: TERRAIN_LENGTH },
   };
+  private readonly pulsarWaves = new PulsarWaves();
+  private readonly pulsarTexture = signalTexture(
+    this.pulsarWaves.bytes,
+    PULSAR_WAVE_WIDTH,
+    PULSAR_WAVE_ROWS,
+  );
+  private readonly pulsarUniforms = {
+    ...this.uniforms,
+    uWaves: { value: this.pulsarTexture },
+    uWaveHead: { value: 0 },
+    uWavePhase: { value: 0 },
+  };
   private readonly sceneCtx: SceneContext = {
     scene: this.scene,
     camera: this.camera,
@@ -123,7 +144,7 @@ export class VisualizerEngine {
     fractal: this.fractal.group,
     attractor: new THREE.Group(),
     blackHole: screen(blackHoleFragment, this.uniforms),
-    pulsar: screen(pulsarFragment, this.uniforms),
+    pulsar: screen(pulsarFragment, this.pulsarUniforms),
   };
 
   private activeScene: VisualizerScene = "nebula";
@@ -171,6 +192,9 @@ export class VisualizerEngine {
   }
 
   setScene(scene: VisualizerScene): void {
+    if (scene === "pulsar" && this.activeScene !== scene) {
+      this.pulsarWaves.reset();
+    }
     this.activeScene = scene;
     for (const [id, group] of Object.entries(this.scenes)) {
       group.visible = scene === id;
@@ -266,6 +290,13 @@ export class VisualizerEngine {
             uniforms.uDownbeat.value * 0.5 +
             (frame.playing ? 0.46 : 0));
         break;
+      case "pulsar":
+        if (this.pulsarWaves.update(dt, frame)) {
+          this.pulsarTexture.needsUpdate = true;
+        }
+        this.pulsarUniforms.uWaveHead.value = this.pulsarWaves.head;
+        this.pulsarUniforms.uWavePhase.value = this.pulsarWaves.phase;
+        break;
       case "fractal":
         this.fractal.update(
           dt,
@@ -330,6 +361,7 @@ export class VisualizerEngine {
     this.attractor.group.removeFromParent();
     this.spectrumTexture.dispose();
     this.historyTexture.dispose();
+    this.pulsarTexture.dispose();
     this.scene.traverse((object) => {
       if (object instanceof THREE.Mesh) {
         object.geometry.dispose();
