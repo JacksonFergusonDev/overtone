@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use thiserror::Error;
 
 mod key;
+mod key_bpm;
 mod locate;
 mod patch;
 mod render;
@@ -24,6 +25,7 @@ pub use key::{
     DEFAULT_STARTUP_VOLUME, Location, NML_DIR_SEPARATOR, decode_name, encode_name, encode_nml_dir,
     location_for, nfc, path_from_key, traktor_key, volume_for,
 };
+pub use key_bpm::{TraktorKeyBpm, read_key_bpm};
 pub use locate::{COLLECTION_FILE_NAME, find_collections};
 pub use patch::{patch, verify};
 pub use render::{PlaylistNode, playlist_uuid, render_overtone_folder};

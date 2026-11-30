@@ -23,7 +23,7 @@ pub struct AudioFingerprint {
     pub duration_secs: u64,
 }
 
-fn to_i16(samples: &[f32], out: &mut Vec<i16>) {
+pub(super) fn to_i16(samples: &[f32], out: &mut Vec<i16>) {
     out.clear();
     #[allow(clippy::cast_possible_truncation, reason = "clamped to the i16 range")]
     out.extend(
@@ -45,7 +45,7 @@ pub fn fingerprint(path: &Path, fallback: Option<&Ffmpeg>) -> Result<AudioFinger
     }
 }
 
-fn config() -> Configuration {
+pub(super) fn config() -> Configuration {
     Configuration::preset_test2()
 }
 
@@ -63,7 +63,7 @@ fn finish(
     }
 }
 
-fn start_error(path: &Path, err: impl std::fmt::Debug) -> AudioError {
+pub(super) fn start_error(path: &Path, err: impl std::fmt::Debug) -> AudioError {
     AudioError::Decode {
         path: path.to_path_buf(),
         message: format!("couldn't start fingerprinting: {err:?}"),

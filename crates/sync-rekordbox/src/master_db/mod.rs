@@ -70,6 +70,9 @@ fn passphrase() -> String {
     MAGIC.bytes().map(|b| char::from(b - 1)).collect()
 }
 
+/// A track's BPM and key (`djmdKey.ScaleName`), either possibly missing.
+pub type KeyBpm = (Option<f64>, Option<String>);
+
 /// One `djmdMyTag` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MyTagRow {
@@ -229,6 +232,34 @@ impl MasterDb {
         for row in rows {
             let (path, id) = row?;
             out.entry(normalize_path(&path)).or_default().push(id);
+        }
+        Ok(out)
+    }
+
+    /// Every track's BPM and key, by NFC-normalized `FolderPath`. `BPM` is
+    /// stored times 100 (`12800` is 128 BPM) and 0 when not analyzed. The
+    /// key is `djmdKey.ScaleName`, in whichever notation Rekordbox was set
+    /// to show (`8A` or `Am`). Rows marked deleted are left out.
+    pub fn key_bpm_by_path(&self) -> Result<HashMap<String, KeyBpm>, RekordboxError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.FolderPath, c.BPM, k.ScaleName FROM djmdContent AS c \
+             LEFT JOIN djmdKey AS k ON k.ID = c.KeyID AND COALESCE(k.rb_local_deleted, 0) = 0 \
+             WHERE c.FolderPath IS NOT NULL AND COALESCE(c.rb_local_deleted, 0) = 0 ORDER BY c.ID",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (path, bpm, key) = row?;
+            #[allow(clippy::cast_precision_loss, reason = "BPM times 100 is small")]
+            let bpm = bpm.filter(|b| *b > 0).map(|b| b as f64 / 100.0);
+            let key = key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+            out.entry(normalize_path(&path)).or_insert((bpm, key));
         }
         Ok(out)
     }

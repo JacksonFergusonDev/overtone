@@ -303,6 +303,7 @@ mod tests {
                     title: Some("T".into()),
                     ..TrackTags::default()
                 },
+                embedded: overtone_core::model::EmbeddedKeyBpm::default(),
             })
             .expect("insert");
         library
