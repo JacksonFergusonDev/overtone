@@ -6,8 +6,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use overtone_audio::analysis::beats::{analyze_beat_structure, is_model_result};
+use overtone_audio::playback::output_devices;
 use overtone_audio::tags::read_cover_art;
-use overtone_core::model::{BeatStructure, PlaybackState, TrackId};
+use overtone_core::model::{BeatStructure, OutputDevice, OutputDevices, PlaybackState, TrackId};
 use tauri::State;
 use tauri::ipc::{Channel, Response};
 
@@ -97,6 +98,44 @@ pub async fn player_seek(
 pub fn player_set_volume(state: State<'_, AppState>, volume: f32) -> PlaybackState {
     state.player().set_volume(volume);
     state.player().state()
+}
+
+/// Where the chosen output device is stored in the library's settings.
+const OUTPUT_DEVICE_SETTING: &str = "player.output_device";
+
+/// The connected output devices and the one playback is set to use.
+#[tauri::command(async)]
+pub fn audio_output_devices(state: State<'_, AppState>) -> Result<OutputDevices, CommandError> {
+    let selected = state.with_library(|library| Ok(library.setting(OUTPUT_DEVICE_SETTING)?))?;
+    let (devices, default_id) = output_devices();
+    Ok(OutputDevices {
+        devices,
+        default_id,
+        selected,
+    })
+}
+
+/// Plays through `device` from now on, or the system default with `None`,
+/// and remembers the choice.
+#[tauri::command(async)]
+pub fn set_audio_output_device(
+    state: State<'_, AppState>,
+    device: Option<OutputDevice>,
+) -> Result<OutputDevices, CommandError> {
+    state.with_library(|library| Ok(library.set_setting(OUTPUT_DEVICE_SETTING, &device)?))?;
+    state
+        .player()
+        .set_output_device(device.map(|device| device.id));
+    audio_output_devices(state)
+}
+
+/// Points the engine at the output device chosen in an earlier session.
+pub fn restore_output_device(state: &AppState) {
+    if let Ok(Some(device)) =
+        state.with_library(|library| Ok(library.setting::<OutputDevice>(OUTPUT_DEVICE_SETTING)?))
+    {
+        state.player().set_output_device(Some(device.id));
+    }
 }
 
 #[tauri::command]

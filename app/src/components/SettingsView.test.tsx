@@ -125,3 +125,49 @@ describe("Import check settings", () => {
     await waitFor(() => expect(toggle).toBeChecked());
   });
 });
+
+describe("Playback settings", () => {
+  it("chooses an output device and marks a disconnected one", async () => {
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const card = screen.getByRole("region", { name: "Playback" });
+    const select = within(card).getByRole("combobox", {
+      name: "Output device",
+    });
+    await waitFor(() => expect(select).toBeEnabled());
+    expect(
+      within(select).getByRole("option", {
+        name: "System default (MacBook Pro Speakers)",
+      }),
+    ).toBeInTheDocument();
+
+    await user.selectOptions(select, "DDJ-FLX4");
+    expect(backend.setAudioOutputDevice).toHaveBeenCalledWith({
+      id: "coreaudio:ddj",
+      name: "DDJ-FLX4",
+    });
+    await waitFor(() => expect(select).toHaveValue("coreaudio:ddj"));
+
+    await user.selectOptions(select, "System default (MacBook Pro Speakers)");
+    expect(backend.setAudioOutputDevice).toHaveBeenLastCalledWith(null);
+  });
+
+  it("keeps a chosen device that isn't connected", async () => {
+    backend.audioOutputDevices.mockResolvedValue({
+      devices: [{ id: "coreaudio:speakers", name: "MacBook Pro Speakers" }],
+      default_id: "coreaudio:speakers",
+      selected: { id: "coreaudio:ddj", name: "DDJ-FLX4" },
+    });
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const card = screen.getByRole("region", { name: "Playback" });
+    const select = within(card).getByRole("combobox", {
+      name: "Output device",
+    });
+    await waitFor(() => expect(select).toHaveValue("coreaudio:ddj"));
+    expect(
+      within(select).getByRole("option", { name: "DDJ-FLX4 (disconnected)" }),
+    ).toBeInTheDocument();
+    expect(within(card).getByText(/isn't connected/)).toBeInTheDocument();
+  });
+});

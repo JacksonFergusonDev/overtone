@@ -51,6 +51,8 @@ import type { Vibe } from "./bindings/Vibe";
 import type { VibeId } from "./bindings/VibeId";
 import type { WaveformPeaks } from "./bindings/WaveformPeaks";
 import type { BeatStructure } from "./bindings/BeatStructure";
+import type { OutputDevice } from "./bindings/OutputDevice";
+import type { OutputDevices } from "./bindings/OutputDevices";
 import type { PlaybackState } from "./bindings/PlaybackState";
 import type { SectionKind } from "./bindings/SectionKind";
 import type { TrackSection } from "./bindings/TrackSection";
@@ -116,6 +118,8 @@ export type {
   VibeId,
   WaveformPeaks,
   BeatStructure,
+  OutputDevice,
+  OutputDevices,
   PlaybackState,
   SectionKind,
   TrackSection,
@@ -461,6 +465,11 @@ export const commands = {
   playerSetVolume: (volume: number) =>
     invoke<PlaybackState>("player_set_volume", { volume }),
   playerState: () => invoke<PlaybackState>("player_state"),
+  /** The connected output devices and the one playback uses. */
+  audioOutputDevices: () => invoke<OutputDevices>("audio_output_devices"),
+  /** Plays through `device` from now on, or the system default with null. */
+  setAudioOutputDevice: (device: OutputDevice | null) =>
+    invoke<OutputDevices>("set_audio_output_device", { device }),
   visualizerFrame: () => invoke<ArrayBuffer>("visualizer_frame"),
   analyzeTrackBeats: (trackId: TrackId) =>
     invoke<BeatStructure>("analyze_track_beats", { trackId }),

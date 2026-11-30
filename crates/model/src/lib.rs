@@ -26,7 +26,9 @@ pub use track::{
     AUDIO_EXTENSIONS, AudioFormat, AudioProperties, Track, TrackId, TrackTags, is_audio_extension,
 };
 pub use vibe::{MAX_VIBE_PATH_CHARS, VIBE_SEPARATOR, Vibe, VibeId, VibePath, VibePathError};
-pub use visualizer::{BeatStructure, PlaybackState, SectionKind, TrackSection};
+pub use visualizer::{
+    BeatStructure, OutputDevice, OutputDevices, PlaybackState, SectionKind, TrackSection,
+};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

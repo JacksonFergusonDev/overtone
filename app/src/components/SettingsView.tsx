@@ -3,7 +3,7 @@ import { FolderPlus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { formatDateTime } from "../lib/format";
-import type { LibraryRoot } from "../lib/types";
+import type { LibraryRoot, OutputDevices } from "../lib/types";
 import { confirmAction } from "../store/confirm";
 import { refreshCached } from "../store/details";
 import {
@@ -267,6 +267,81 @@ function ImportCheckCard() {
   );
 }
 
+/** The output device Overtone plays through, apart from the system's. */
+function PlaybackCard() {
+  const visible = useUi((s) => s.view === "settings");
+  const [outputs, setOutputs] = useState<OutputDevices | null>(null);
+
+  useEffect(() => {
+    if (!visible) return;
+    // Read again on every visit: devices come and go.
+    backend
+      .audioOutputDevices()
+      .then(setOutputs, (error: unknown) =>
+        notifyError(`Couldn't list output devices: ${errorMessage(error)}`),
+      );
+  }, [visible]);
+
+  const selected = outputs?.selected ?? null;
+  const missing =
+    selected !== null &&
+    !outputs?.devices.some((device) => device.id === selected.id);
+  const defaultName = outputs?.devices.find(
+    (device) => device.id === outputs.default_id,
+  )?.name;
+
+  const change = async (id: string) => {
+    if (!outputs) return;
+    const device =
+      id === "" ? null : (outputs.devices.find((d) => d.id === id) ?? selected);
+    try {
+      setOutputs(await backend.setAudioOutputDevice(device));
+    } catch (error) {
+      notifyError(`Couldn't change the output device: ${errorMessage(error)}`);
+    }
+  };
+
+  return (
+    <section className="card" aria-labelledby="settings-playback">
+      <header className="card-header">
+        <div>
+          <h2 id="settings-playback">Playback</h2>
+          <p className="dim">
+            Choose a device to preview through, such as a controller's headphone
+            output, without changing the system output for other apps.
+          </p>
+        </div>
+      </header>
+      <div className="details-actions">
+        <select
+          aria-label="Output device"
+          value={selected?.id ?? ""}
+          disabled={outputs === null}
+          onChange={(event) => void change(event.target.value)}
+        >
+          <option value="">
+            System default{defaultName ? ` (${defaultName})` : ""}
+          </option>
+          {outputs?.devices.map((device) => (
+            <option key={device.id} value={device.id}>
+              {device.name}
+            </option>
+          ))}
+          {missing && (
+            <option value={selected.id}>{selected.name} (disconnected)</option>
+          )}
+        </select>
+      </div>
+      {missing && (
+        <p className="dim small">
+          {selected.name} isn't connected, so Overtone plays through the system
+          default until you reconnect it and press play.
+        </p>
+      )}
+    </section>
+  );
+}
+
 function Audit() {
   const audit = useJobs((s) => s.audit);
   const progress = audit.progress;
@@ -356,6 +431,7 @@ export function SettingsView() {
       <Folders />
       <Scan />
       <ImportCheckCard />
+      <PlaybackCard />
       <Audit />
       <LookupCard />
       <FilesCard />
