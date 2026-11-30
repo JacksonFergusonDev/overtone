@@ -66,3 +66,8 @@ export type { BeatStructure } from "../bindings/BeatStructure";
 export type { PlaybackState } from "../bindings/PlaybackState";
 export type { SectionKind } from "../bindings/SectionKind";
 export type { TrackSection } from "../bindings/TrackSection";
+export type { KeyBpm } from "../bindings/KeyBpm";
+export type { KeyBpmImportReport } from "../bindings/KeyBpmImportReport";
+export type { KeyBpmReading } from "../bindings/KeyBpmReading";
+export type { KeyBpmSource } from "../bindings/KeyBpmSource";
+export type { KeyDisplay } from "../bindings/KeyDisplay";

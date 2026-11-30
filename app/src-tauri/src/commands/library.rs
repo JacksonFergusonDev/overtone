@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use overtone_core::duplicates::{self, DuplicateProgress, DuplicateReport};
+use overtone_core::key_bpm::{self, KeyBpmImportReport, KeyBpmSources};
 use overtone_core::library::{Library, LibraryRoot};
 use overtone_core::model::Track;
 use overtone_core::scan::{self, ScanOptions, ScanProgress, ScanReport};
@@ -146,6 +147,23 @@ pub async fn scan_library(
             let _ = on_progress.send(progress);
         });
         run_scan(&library_path, refresh, &send)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+/// Reads key and BPM from Serato's, Traktor's, and Rekordbox's libraries
+/// at their default locations, on its own connection. The apps' files are
+/// only read (databases through copies), so this is safe while they run.
+#[tauri::command]
+pub async fn import_key_bpm(
+    state: State<'_, AppState>,
+) -> Result<KeyBpmImportReport, CommandError> {
+    let library_path = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut library = Library::open(&library_path).map_err(CoreError::from)?;
+        let sources = KeyBpmSources::default_locations()?;
+        Ok(key_bpm::import_key_bpm(&mut library, &sources)?)
     })
     .await
     .map_err(|err| join_error(&err))?

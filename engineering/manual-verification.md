@@ -236,6 +236,18 @@ Use a throwaway Traktor setup: a spare macOS user account, or back up `~/Documen
 - [ ] After Traktor quits and rewrites `collection.nml`, a dry run reports "Up to date" (Traktor kept Overtone's layout and UUIDs). If it reports a change, record how Traktor rewrote the folder.
 - [ ] Each changed sync leaves a copy under `~/Library/Application Support/com.jacksonferguson.overtone/backups/traktor/`, and restoring that copy restores the old collection.
 
+## Key and BPM
+
+These compare what Overtone shows with what each app shows for the same tracks. Reading the DJ apps' libraries never writes, so this pass can use your real libraries with the apps open. See [Key and BPM](../docs/key-bpm.md).
+
+- [ ] For 10 tracks across MP3, FLAC, WAV, AIFF, and M4A, the key and BPM in Overtone's table match Serato's (after converting Serato's `Fm` to `4A`). Hovering names the source.
+- [ ] A track analyzed only in Rekordbox (no key in its file tags) shows Rekordbox's key and BPM in Overtone after the next launch. Switch Rekordbox's key display between Camelot and musical names, relaunch Overtone, and check both notations read as the same key.
+- [ ] A track on an external drive that Serato 4 has analyzed shows Serato's values. This checks the unverified assumption that Serato 4's `location.path` for a drive is `/Volumes/<Drive>`; if it isn't, record what it holds (`sqlite3 -readonly` on a copy of `master.sqlite`: `select id, path from location`).
+- [ ] With a Traktor install, a track analyzed in Traktor but not in Serato shows Traktor's key. Check that Traktor's `MUSICAL_KEY` numbers map to the keys Traktor shows (0 is C major, 21 is A minor), and whether `INFO/@KEY` changes with Traktor's key display setting.
+- [ ] For a track Mixed In Key analyzed, the inspector's **Key and BPM by source** lists Mixed In Key's key, and it matches what Mixed In Key shows.
+- [ ] Listen to two tracks Overtone flags as disagreeing (dotted underline) and judge which source's key is right. Note which app tends to be right, in case the priority order should change.
+- [ ] Launching Overtone while Serato, Rekordbox, and Traktor are open doesn't disturb them: no warnings in the apps, and their libraries open normally afterwards.
+
 ## Rekordbox My Tags (master.db)
 
 This writes Rekordbox's live database, so do it on a throwaway setup: a spare macOS user account with its own Rekordbox library, or first copy all of `~/Library/Pioneer/rekordbox/` somewhere safe yourself. Debug builds refuse to write under `~/Library/Pioneer` (protected roots), so use a release build (`cargo build --release -p overtone-cli`) for the real-path checks. Try `--db` against a copy first: `cp -c ~/Library/Pioneer/rekordbox/master.db* /tmp/overtone-rb/` with Rekordbox closed, then `ot sync rekordbox-tags --db /tmp/overtone-rb/master.db`.

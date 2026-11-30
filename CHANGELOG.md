@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- The library now shows a key and BPM for tracks analyzed by Serato, Traktor, Rekordbox, or Mixed In Key, even when the file's own key and BPM tags are empty. Keys show in Camelot notation whatever notation the source used, and sort around the wheel. Hover over a key or BPM to see where it came from; a dotted underline means another source disagrees, and the inspector lists every source's value. The desktop app reads the DJ apps' libraries at launch and after each scan, only reading them, and `overtone-cli key-bpm` does the same from the command line. See [Key and BPM](docs/key-bpm.md).
 - The desktop app’s **Duplicates** view and `overtone-cli duplicates` find matching audio, likely copies in different formats, and possible regular and extended edits. You can listen to both tracks and stop a long search in the desktop app. Files stay in place.
 - Visualizers now distinguish sustained bass, drum attacks, and treble detail. Kicks send pulses along Synthwave’s rails and through Lattice, while hats catch the edges of Terrain ridges and selected Mosaic panes.
 - Initial repository scaffold for the Overtone desktop app and CLI.

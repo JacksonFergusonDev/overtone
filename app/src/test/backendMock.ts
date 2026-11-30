@@ -31,6 +31,7 @@ function createBackend(): Mocked<Backend> {
     addRoot: vi.fn(),
     removeRoot: vi.fn(async () => null),
     scanLibrary: vi.fn(),
+    importKeyBpm: vi.fn(async () => ({ imports: [] })),
     auditTracks: vi.fn(),
     cancelAudit: vi.fn(async () => null),
     setReview: vi.fn(),

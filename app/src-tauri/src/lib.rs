@@ -29,6 +29,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         library::add_root,
         library::remove_root,
         library::scan_library,
+        library::import_key_bpm,
         library::import_paths,
         quality::audit_tracks,
         quality::cancel_audit,

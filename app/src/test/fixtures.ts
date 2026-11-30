@@ -1,3 +1,4 @@
+import { mockKeyBpm } from "../dev/keyBpm";
 import type {
   AppStatus,
   QualityReport,
@@ -47,6 +48,8 @@ export function track(
     duration_ms?: number;
   } = {},
 ): Track {
+  const bpm = overrides.bpm === undefined ? 120 + id : overrides.bpm;
+  const key = overrides.key === undefined ? "8A" : overrides.key;
   return {
     id,
     path: `/music/track-${id}.flac`,
@@ -71,8 +74,8 @@ export function track(
       label: null,
       genre: null,
       year: null,
-      bpm: overrides.bpm === undefined ? 120 + id : overrides.bpm,
-      key: overrides.key === undefined ? "8A" : overrides.key,
+      bpm,
+      key,
       comment: overrides.comment ?? null,
       grouping: null,
       catalog_number: null,
@@ -81,6 +84,7 @@ export function track(
       track_number: null,
       disc_number: null,
     },
+    key_bpm: mockKeyBpm(bpm, key),
     vibes: overrides.vibes ?? [],
     quality: overrides.quality === undefined ? null : overrides.quality,
     added_at: 1_700_000_000_000 + id,

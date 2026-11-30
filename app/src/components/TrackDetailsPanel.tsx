@@ -29,6 +29,7 @@ import { ISSUE_LABELS, IMPORT_PROBLEMS } from "../lib/importCheck";
 import { useJobs } from "../store/jobs";
 import { notifyError } from "../store/toasts";
 import { backend } from "../lib/backend";
+import { formatBpm, sourceName } from "../lib/format";
 
 const FIELD_LABEL: Record<MetadataField, string> = {
   title: "Title",
@@ -379,6 +380,45 @@ function ImportFindings({
 }
 
 /** Sound, integrity, metadata sources, suggestions, and file actions. */
+/**
+ * Every source's key and BPM, so a disagreement between the file, Mixed
+ * In Key, and the DJ apps can be checked. The first row is what the
+ * library shows. Hidden when only the file tags have values.
+ */
+function KeyBpmSources({ track }: { track: Track }) {
+  const readings = track.key_bpm.readings;
+  if (readings.length === 0 || readings.every((r) => r.source === "file")) {
+    return null;
+  }
+  return (
+    <section className="details-section" aria-label="Key and BPM by source">
+      <h4>Key and BPM by source</h4>
+      <dl className="fields">
+        {readings.map((reading) => (
+          <div className="field-row" key={reading.source}>
+            <dt>
+              {sourceName(reading.source).replace(/^./, (c) => c.toUpperCase())}
+            </dt>
+            <dd>
+              {[
+                reading.key,
+                formatBpm(reading.bpm) && `${formatBpm(reading.bpm)} BPM`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {(track.key_bpm.key_disagrees || track.key_bpm.bpm_disagrees) && (
+        <p className="dim small">
+          The sources disagree. The library shows the first one with a value.
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function TrackDetailsPanel({ track }: { track: Track }) {
   const details = useDetails((s) => s.details.get(track.id));
   const busy = useJobs((s) => s.background.running || s.audit.running);
@@ -520,6 +560,8 @@ export function TrackDetailsPanel({ track }: { track: Track }) {
           </p>
         )}
       </section>
+
+      <KeyBpmSources track={track} />
 
       <section className="details-section" aria-label="Suggestions">
         <h4>

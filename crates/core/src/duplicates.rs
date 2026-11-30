@@ -465,6 +465,7 @@ mod tests {
                                 artist: Some("DJ Name".into()),
                                 ..TrackTags::default()
                             },
+                            embedded: overtone_model::EmbeddedKeyBpm::default(),
                         }],
                         true,
                     )
