@@ -1,3 +1,5 @@
+import type { DuplicateProgress } from "./bindings/DuplicateProgress";
+import type { DuplicateReport } from "./bindings/DuplicateReport";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { AppStatus } from "./bindings/AppStatus";
 import type { AuditProgress } from "./bindings/AuditProgress";
@@ -38,6 +40,7 @@ import type { RepairReport } from "./bindings/RepairReport";
 import type { ReviewStatus } from "./bindings/ReviewStatus";
 import type { RunningApps } from "./bindings/RunningApps";
 import type { ScanProgress } from "./bindings/ScanProgress";
+import type { KeyBpmImportReport } from "./bindings/KeyBpmImportReport";
 import type { ScanReport } from "./bindings/ScanReport";
 import type { SeratoSyncPlan } from "./bindings/SeratoSyncPlan";
 import type { SeratoSyncReport } from "./bindings/SeratoSyncReport";
@@ -240,6 +243,14 @@ export const commands = {
 
   /** Every track in the library, including missing ones. */
   listTracks: () => invoke<Track[]>("list_tracks"),
+  findDuplicates: (
+    exactOnly: boolean,
+    onProgress: (progress: DuplicateProgress) => void,
+  ) =>
+    invoke<DuplicateReport>("find_duplicates", {
+      exactOnly,
+      onProgress: channel(onProgress),
+    }),
   listVibes: () => invoke<Vibe[]>("list_vibes"),
   listRoots: () => invoke<LibraryRoot[]>("list_roots"),
   /** Also lets the webview read audio inside the folder. */
@@ -256,6 +267,12 @@ export const commands = {
       refresh,
       onProgress: channel(onProgress),
     }),
+
+  /**
+   * Reads key and BPM from Serato's, Traktor's, and Rekordbox's libraries.
+   * Their files are only read, so this is safe while they run.
+   */
+  importKeyBpm: () => invoke<KeyBpmImportReport>("import_key_bpm"),
 
   /**
    * Analyzes the given tracks, or every track still pending when `trackIds`

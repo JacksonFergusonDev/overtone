@@ -42,6 +42,12 @@ Render a spectrogram for any track with `ot spectrogram <id or path> --out <file
 - [ ] Integrity check: run `ot audit --integrity`, then `ot ls --damaged`. On `local/` expect about 16 tracks. Listen to the 14 MP3s whose `ot show` lists `bits_left` errors and note whether any audibly glitch; if none do, those warnings should become edge-only or ignored. Listen to the one MP3 with corrupt frames and confirm the damage is audible.
 - [ ] Re-run `ot audit --all` after reviewing: your Verified OK and replace decisions are kept.
 
+## Duplicate detection
+
+- [ ] In a temporary library, index an original track, the same audio with changed tags, a lossy copy, a regular and extended pair, and a remix with a shared drop. In **Duplicates**, run **Find matches** and check the result labels and both Play buttons. Re-run with **Matching encoded audio only** and check that only the payload match appears. Listen to the full pair before deciding whether the extended version is worth keeping.
+- [ ] Check an extended version with an added section in the middle and a radio edit with multiple cuts. Compare the result with what you hear. Check that neither result causes a file or crate change.
+- [ ] Check the **Duplicates** view at the default and minimum window sizes. Confirm paths wrap, controls remain reachable, and you can navigate the library while a search runs. Start a search over a large library, choose **Stop**, and check that it ends within a few seconds and keeps the matches found so far.
+
 ## Metadata lookup
 
 Use a scratch library (`OVERTONE_LIBRARY=/tmp/lookup.sqlite`) over a few clones from `local/music`.
@@ -230,6 +236,18 @@ Use a throwaway Traktor setup: a spare macOS user account, or back up `~/Documen
 - [ ] Syncing again with no vibe changes reports "Already up to date" and doesn't touch the file. Changing a vibe and syncing again updates the folder in place, and Traktor keeps it in the same spot.
 - [ ] After Traktor quits and rewrites `collection.nml`, a dry run reports "Up to date" (Traktor kept Overtone's layout and UUIDs). If it reports a change, record how Traktor rewrote the folder.
 - [ ] Each changed sync leaves a copy under `~/Library/Application Support/com.jacksonferguson.overtone/backups/traktor/`, and restoring that copy restores the old collection.
+
+## Key and BPM
+
+These compare what Overtone shows with what each app shows for the same tracks. Reading the DJ apps' libraries never writes, so this pass can use your real libraries with the apps open. See [Key and BPM](../docs/key-bpm.md).
+
+- [ ] For 10 tracks across MP3, FLAC, WAV, AIFF, and M4A, the key and BPM in Overtone's table match Serato's (after converting Serato's `Fm` to `4A`). Hovering names the source.
+- [ ] A track analyzed only in Rekordbox (no key in its file tags) shows Rekordbox's key and BPM in Overtone after the next launch. Switch Rekordbox's key display between Camelot and musical names, relaunch Overtone, and check both notations read as the same key.
+- [ ] A track on an external drive that Serato 4 has analyzed shows Serato's values. This checks the unverified assumption that Serato 4's `location.path` for a drive is `/Volumes/<Drive>`; if it isn't, record what it holds (`sqlite3 -readonly` on a copy of `master.sqlite`: `select id, path from location`).
+- [ ] With a Traktor install, a track analyzed in Traktor but not in Serato shows Traktor's key. Check that Traktor's `MUSICAL_KEY` numbers map to the keys Traktor shows (0 is C major, 21 is A minor), and whether `INFO/@KEY` changes with Traktor's key display setting.
+- [ ] For a track Mixed In Key analyzed, the inspector's **Key and BPM by source** lists Mixed In Key's key, and it matches what Mixed In Key shows.
+- [ ] Listen to two tracks Overtone flags as disagreeing (dotted underline) and judge which source's key is right. Note which app tends to be right, in case the priority order should change.
+- [ ] Launching Overtone while Serato, Rekordbox, and Traktor are open doesn't disturb them: no warnings in the apps, and their libraries open normally afterwards.
 
 ## Rekordbox My Tags (master.db)
 

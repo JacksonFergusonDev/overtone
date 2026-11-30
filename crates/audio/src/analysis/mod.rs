@@ -14,6 +14,7 @@
 
 pub mod beats;
 pub mod decode;
+pub mod duplicates;
 pub mod fingerprint;
 pub(crate) mod source;
 mod spectrogram;
@@ -118,10 +119,7 @@ pub fn analyze(path: &Path, options: &AnalysisOptions) -> Result<Analysis, Audio
     .map_err(|_| first.expect_err("checked above"))
 }
 
-fn guarded(
-    path: &Path,
-    work: impl FnOnce() -> Result<Analysis, AudioError>,
-) -> Result<Analysis, AudioError> {
+fn guarded<T>(path: &Path, work: impl FnOnce() -> Result<T, AudioError>) -> Result<T, AudioError> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|payload| {
         let message = payload
             .downcast_ref::<&str>()

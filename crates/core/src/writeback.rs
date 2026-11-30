@@ -305,6 +305,7 @@ mod tests {
                 audio_hash: Some("audio".into()),
                 properties: metadata.properties,
                 tags: metadata.tags,
+                embedded: metadata.embedded,
             })
             .expect("upsert")
     }
