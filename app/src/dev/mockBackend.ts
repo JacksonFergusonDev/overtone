@@ -1,5 +1,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { mockKeyBpm } from "./keyBpm";
 import { createMetadataMock } from "./mockMetadata";
+import type { KeyBpmImportReport, KeyBpmReading } from "../lib/types";
 import type {
   AppStatus,
   AuditProgress,
@@ -269,6 +271,16 @@ function generate(): Internal {
         vibeIds.push(vibe.id);
     }
     const bpm = 120 + Math.floor(rand() * 56);
+    const tagBpm = rand() < 0.97 ? bpm : null;
+    const tagKey = rand() < 0.95 ? pick(KEYS) : null;
+    // Tracks without tags get Serato's analysis; a few disagree with
+    // Rekordbox, as real libraries do.
+    const others: KeyBpmReading[] = [];
+    if (tagKey === null || tagBpm === null) {
+      others.push({ source: "serato", bpm, key: pick(KEYS) });
+    } else if (rand() < 0.05) {
+      others.push({ source: "rekordbox", bpm: bpm / 2, key: pick(KEYS) });
+    }
     tracks.push({
       id: i as TrackId,
       path: `mock://music/${artist} - ${title.replace(/[()]/g, "")}.${format}`,
@@ -295,8 +307,8 @@ function generate(): Internal {
         label: pick(LABELS),
         genre: pick(["Drum & Bass", "Liquid", "Neurofunk", "Jungle"]),
         year: 2015 + Math.floor(rand() * 11),
-        bpm: rand() < 0.97 ? bpm : null,
-        key: rand() < 0.95 ? pick(KEYS) : null,
+        bpm: tagBpm,
+        key: tagKey,
         comment:
           rand() < 0.2
             ? pick([
@@ -312,6 +324,7 @@ function generate(): Internal {
         track_number: null,
         disc_number: null,
       },
+      key_bpm: mockKeyBpm(tagBpm, tagKey, "file", others),
       vibes: vibeIds,
       quality,
       added_at: NOW - Math.floor(rand() * 200) * DAY,
@@ -608,6 +621,12 @@ export function createMockBackend(): (
   const handlers: Record<string, (args: Args) => unknown> = {
     app_status: summary,
     list_tracks: () => state.tracks,
+    find_duplicates: () => ({
+      pairs: [],
+      failed: [],
+      compared: 0,
+      cancelled: false,
+    }),
     list_vibes: () => state.vibes,
     list_roots: () => state.roots,
     add_root: ({ path }) => {
@@ -759,6 +778,34 @@ export function createMockBackend(): (
         recordSync("serato", plan.serato_dir, `${plan.files.length} crates`);
       return { folders };
     },
+    import_key_bpm: (): KeyBpmImportReport => ({
+      imports: [
+        {
+          source: "serato",
+          status: "imported",
+          paths: ["/mock/Serato/Library/master.sqlite"],
+          tracks_read: state.tracks.length,
+          matched: state.tracks.length,
+          message: null,
+        },
+        {
+          source: "traktor",
+          status: "not_found",
+          paths: [],
+          tracks_read: 0,
+          matched: 0,
+          message: null,
+        },
+        {
+          source: "rekordbox",
+          status: "imported",
+          paths: ["/mock/Pioneer/rekordbox/master.db"],
+          tracks_read: 40,
+          matched: 40,
+          message: null,
+        },
+      ],
+    }),
     plan_rekordbox_export: ({ path }) => planRekordbox(path),
     export_rekordbox_xml: ({ path }): RekordboxExportReport => {
       const plan = planRekordbox(path);
@@ -1096,7 +1143,7 @@ export function createMockBackend(): (
 
 export function installMockBackend(): void {
   const handler = createMockBackend();
-  // The drop zone asks for the current webview, which needs window metadata.
+  // Window metadata, so `getCurrentWebview()` (Finder drops) works.
   mockWindows("main");
   mockIPC((cmd, args) => handler(cmd, args as Args | undefined));
 }

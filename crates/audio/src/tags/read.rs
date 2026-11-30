@@ -18,9 +18,10 @@ use lofty::mpeg::MpegFile;
 use lofty::ogg::tag::VorbisComments;
 use lofty::probe::Probe;
 use lofty::tag::Accessor;
-use overtone_model::{AudioFormat, AudioProperties, TrackTags};
+use overtone_model::{AudioFormat, AudioProperties, EmbeddedKeyBpm, TrackTags};
 
 use super::FileMetadata;
+use super::embedded::{id3_embedded, is_mik_payload, vorbis_embedded};
 use super::raw::MAX_JUNK_BYTES;
 use crate::AudioError;
 
@@ -90,6 +91,7 @@ pub(crate) fn read_tolerant(path: &Path) -> Result<FileMetadata, AudioError> {
         && let Ok(tag) = mp3_id3v2_only(path)
     {
         metadata.tags = id3_tags(tag.as_ref(), None);
+        metadata.embedded = id3_embedded(tag.as_ref());
     }
     Ok(metadata)
 }
@@ -155,6 +157,7 @@ pub(crate) fn read_as(
                     duration_ms: duration_ms(p.duration()),
                 },
                 tags: id3_tags(file.id3v2(), file.id3v1()),
+                embedded: id3_embedded(file.id3v2()),
             }
         }
         FileType::Flac => {
@@ -170,6 +173,7 @@ pub(crate) fn read_as(
                     duration_ms: duration_ms(p.duration()),
                 },
                 tags: file.vorbis_comments().map_or_default(vorbis_tags),
+                embedded: vorbis_embedded(file.vorbis_comments()),
             }
         }
         FileType::Wav => {
@@ -193,6 +197,7 @@ pub(crate) fn read_as(
                     duration_ms: duration_ms(p.duration()),
                 },
                 tags,
+                embedded: id3_embedded(file.id3v2()),
             }
         }
         FileType::Aiff => {
@@ -213,6 +218,7 @@ pub(crate) fn read_as(
                     duration_ms: duration_ms(p.duration()),
                 },
                 tags,
+                embedded: id3_embedded(file.id3v2()),
             }
         }
         FileType::Mp4 => {
@@ -235,6 +241,7 @@ pub(crate) fn read_as(
                     duration_ms: duration_ms(p.duration()),
                 },
                 tags: file.ilst().map_or_default(mp4_tags),
+                embedded: EmbeddedKeyBpm::default(),
             }
         }
         FileType::Aac => {
@@ -250,6 +257,7 @@ pub(crate) fn read_as(
                     duration_ms: duration_ms(p.duration()),
                 },
                 tags: id3_tags(file.id3v2(), file.id3v1()),
+                embedded: id3_embedded(file.id3v2()),
             }
         }
         other => {
@@ -426,7 +434,12 @@ fn vorbis_tags(tag: &VorbisComments) -> TrackTags {
         bpm: ["BPM", "TEMPO"]
             .iter()
             .find_map(|key| tag.get(key).and_then(parse_bpm)),
-        key: first(&["INITIALKEY", "KEY"]),
+        // Mixed In Key keeps base64 JSON in KEY; `vorbis_embedded` reads it.
+        key: first(&["INITIALKEY"]).or_else(|| {
+            tag.get_all("KEY")
+                .filter(|value| !is_mik_payload(value))
+                .find_map(|value| clean(Some(value)))
+        }),
         comment: exact(tag.get("COMMENT")),
         grouping: first(&["GROUPING"]),
         catalog_number: first(&["CATALOGNUMBER"]),

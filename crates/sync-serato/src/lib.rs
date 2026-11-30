@@ -13,11 +13,13 @@
 //! - [`plan`] makes a dry-run [`SeratoSyncPlan`] for the crates Overtone owns.
 //! - [`apply`] backs up, then writes the plan atomically.
 //! - [`running`] detects a running Serato DJ.
+//! - [`library`] reads key and BPM from Serato's own library, read-only.
 
 use thiserror::Error;
 
 pub mod apply;
 pub mod codec;
+pub mod library;
 pub mod names;
 pub mod neworder;
 pub mod paths;

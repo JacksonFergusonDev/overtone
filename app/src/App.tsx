@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { HotkeysProvider } from "react-hotkeys-hook";
+import { DuplicatesView } from "./components/DuplicatesView";
 import { FileDropZone } from "./components/FileDropZone";
 import { Inspector } from "./components/Inspector";
 import { LibraryView } from "./components/LibraryView";
@@ -28,6 +29,7 @@ import "./styles.css";
 const VIEWS: { view: View; render: () => React.ReactNode }[] = [
   { view: "library", render: () => <LibraryView tableKey="library" /> },
   { view: "review", render: () => <LibraryView tableKey="review" /> },
+  { view: "duplicates", render: () => <DuplicatesView /> },
   { view: "visualizer", render: () => <VisualizerView /> },
   { view: "sync", render: () => <SyncView /> },
   { view: "settings", render: () => <SettingsView /> },

@@ -208,14 +208,18 @@ impl Fingerprint {
     }
 }
 
-/// Copies `master.db` and its `-wal` (if any) into a new temporary folder,
-/// only reading the originals. Returns the folder and the copy's path.
-fn working_copy(live: &Path) -> Result<(tempfile::TempDir, PathBuf), CoreError> {
+/// Copies a SQLite database and its `-wal` (if any) into a new temporary
+/// folder, only reading the originals. Returns the folder and the copy's
+/// path.
+pub(crate) fn working_copy(live: &Path) -> Result<(tempfile::TempDir, PathBuf), CoreError> {
     let dir = tempfile::Builder::new()
-        .prefix("overtone-rekordbox-")
+        .prefix("overtone-db-")
         .tempdir()
         .map_err(|err| FsError::io(std::env::temp_dir(), err))?;
-    let copy = dir.path().join("master.db");
+    let copy = dir.path().join(
+        live.file_name()
+            .unwrap_or_else(|| std::ffi::OsStr::new("copy.db")),
+    );
     copy_writable(live, &copy)?;
     let wal = sidecar(live, "-wal");
     if wal.exists() {

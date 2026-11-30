@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-import-key-bpm"
+description = "Enables the import_key_bpm command without any pre-configured scope."
+commands.allow = ["import_key_bpm"]
+
+[[permission]]
+identifier = "deny-import-key-bpm"
+description = "Denies the import_key_bpm command without any pre-configured scope."
+commands.deny = ["import_key_bpm"]

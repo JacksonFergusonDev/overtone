@@ -8,7 +8,7 @@ Overtone identifies a track's audio with `blake3-payload-v1:<64 hex>`: the BLAKE
 
 The scheme name is part of every stored value, so a future scheme can be introduced without comparing unlike digests.
 
-This is exact duplicate detection for the same encoding. A FLAC and a WAV of the same master, or two MP3 encodes, hash differently by design. Perceptual matching is out of scope.
+This is exact duplicate detection for the same encoding. A FLAC and a WAV of the same master, or two MP3 encodes, hash differently by design. The [library duplicate review](duplicate-detection.md) uses acoustic comparison for candidates with different payloads.
 
 ## Payload per format
 

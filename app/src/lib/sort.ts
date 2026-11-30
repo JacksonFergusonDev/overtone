@@ -58,9 +58,9 @@ function sortValue(track: Track, key: SortKey): SortValue {
     case "artist":
       return track.tags.artist?.trim() || null;
     case "bpm":
-      return track.tags.bpm ?? null;
+      return track.key_bpm.bpm ?? null;
     case "key":
-      return keyRank(track.tags.key);
+      return track.key_bpm.key?.rank ?? keyRank(track.key_bpm.key?.raw ?? null);
     case "format":
       return track.properties.format;
     case "duration":

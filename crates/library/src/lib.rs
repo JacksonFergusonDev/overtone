@@ -8,6 +8,7 @@ mod conversions;
 mod error;
 mod import_checks;
 mod integrity;
+mod key_bpm;
 mod metadata;
 mod migrations;
 mod quality;
@@ -26,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use error::LibraryError;
+pub use key_bpm::DjKeyBpm;
 pub use migrations::SCHEMA_VERSION;
 pub use overtone_model as model;
 pub use roots::LibraryRoot;
