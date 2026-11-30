@@ -3682,6 +3682,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "ts-rs",
+ "unicode-normalization",
  "walkdir",
 ]
 
@@ -3762,6 +3763,7 @@ version = "0.1.0"
 dependencies = [
  "overtone-fs",
  "overtone-model",
+ "rusqlite",
  "serde",
  "serde_json",
  "sysinfo",

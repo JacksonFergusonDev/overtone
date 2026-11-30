@@ -90,6 +90,31 @@ export async function loadLibrary(): Promise<void> {
     });
   } catch (error) {
     useLibrary.setState({ load: "error", error: errorMessage(error) });
+    return;
+  }
+  void importKeyBpm();
+}
+
+/**
+ * Imports key and BPM from the DJ apps' libraries, then reloads tracks if
+ * any app was read. Quiet: the values just appear, and a failed app only
+ * logs, since the file tags still show.
+ */
+export async function importKeyBpm(): Promise<void> {
+  try {
+    const report = await backend.importKeyBpm();
+    for (const item of report.imports) {
+      if (item.status === "failed") {
+        console.warn(
+          `Couldn't read ${item.source} key and BPM: ${item.message}`,
+        );
+      }
+    }
+    if (report.imports.some((item) => item.status === "imported")) {
+      await reloadTracks();
+    }
+  } catch (error) {
+    console.warn(`Couldn't import key and BPM: ${errorMessage(error)}`);
   }
 }
 

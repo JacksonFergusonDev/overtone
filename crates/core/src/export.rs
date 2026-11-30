@@ -667,6 +667,7 @@ mod tests {
                     title: Some("From the file".into()),
                     ..TrackTags::default()
                 },
+                embedded: overtone_model::EmbeddedKeyBpm::default(),
             })
             .expect("insert");
         id
@@ -748,6 +749,7 @@ mod tests {
                     duration_ms: Some((f64::from(signal.seconds) * 1000.0) as u64),
                 },
                 tags: TrackTags::default(),
+                embedded: overtone_model::EmbeddedKeyBpm::default(),
             })
             .expect("insert");
         temp.library

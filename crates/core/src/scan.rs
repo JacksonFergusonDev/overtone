@@ -30,7 +30,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
-use walk::{FoundFile, RootWalk, is_at_or_under, unix_millis, walk_root};
+pub(crate) use walk::unix_millis;
+use walk::{FoundFile, RootWalk, is_at_or_under, walk_root};
 
 /// Files read and hashed between database saves. Large enough that the
 /// per-transaction cost vanishes, small enough that an interrupted scan
@@ -373,6 +374,7 @@ fn read_file(file: &FoundFile) -> (ScannedTrack, Option<ScanFailure>) {
     let FileMetadata {
         mut properties,
         tags,
+        embedded,
     } = match read_metadata(path) {
         Ok(metadata) => metadata,
         // Tag reading lands in a separate work package; until then, a
@@ -406,6 +408,7 @@ fn read_file(file: &FoundFile) -> (ScannedTrack, Option<ScanFailure>) {
         audio_hash,
         properties,
         tags,
+        embedded,
     };
     (track, failure)
 }

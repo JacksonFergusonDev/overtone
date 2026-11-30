@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { quality, track, vibe } from "../test/fixtures";
 import { EMPTY_FILTER, filterTracks, needsReview } from "./filter";
-import { formatAudio, formatBpm, formatDuration } from "./format";
+import { mockKeyBpm } from "../dev/keyBpm";
+import {
+  formatAudio,
+  formatBpm,
+  formatDuration,
+  formatKey,
+  keyBpmTitle,
+} from "./format";
 import { frequencyFraction, frequencyTicks } from "./frequency";
 import { fuzzyRank, fuzzyScore } from "./fuzzy";
 import {
@@ -73,6 +80,24 @@ describe("sortTracks", () => {
     expect(keyRank("8A")).toBeLessThan(keyRank("8B") as number);
     expect(keyRank("2A")).toBeLessThan(keyRank("11A") as number);
     expect(keyRank(null)).toBeNull();
+  });
+
+  it("sorts by the resolved key and BPM, whichever source they came from", () => {
+    const fromSerato = {
+      ...track(1, { bpm: null, key: null }),
+      key_bpm: mockKeyBpm(174, "1A", "serato"),
+    };
+    const q = [
+      fromSerato,
+      track(2, { bpm: 128, key: "12B" }),
+      track(3, { bpm: null, key: null }),
+    ];
+    expect(sortTracks([1, 2, 3], mapOf(q), { key: "key", dir: "asc" })).toEqual(
+      [1, 2, 3],
+    );
+    expect(
+      sortTracks([1, 2, 3], mapOf(q), { key: "bpm", dir: "desc" }),
+    ).toEqual([1, 2, 3]);
   });
 
   it("flips direction when the same header is clicked", () => {
@@ -334,6 +359,22 @@ describe("frequency axis", () => {
 });
 
 describe("formatting", () => {
+  it("shows keys in Camelot and explains where they came from", () => {
+    const keyBpm = mockKeyBpm(128, "8A", "file", [
+      { source: "rekordbox", bpm: 64, key: "4A" },
+    ]);
+    expect(formatKey(keyBpm)).toBe("8A");
+    expect(keyBpmTitle(keyBpm, "key")).toBe(
+      "Am · 1m\nFrom file tags\nRekordbox says 4A",
+    );
+    expect(keyBpmTitle(keyBpm, "bpm")).toBe(
+      "From file tags\nRekordbox says 64",
+    );
+    const unreadable = mockKeyBpm(null, "Energy 6");
+    expect(formatKey(unreadable)).toBe("Energy 6");
+    expect(formatKey(mockKeyBpm(null, null))).toBe("");
+  });
+
   it("formats durations, BPM, and audio detail", () => {
     expect(formatDuration(187_000)).toBe("3:07");
     expect(formatDuration(3_723_000)).toBe("1:02:03");

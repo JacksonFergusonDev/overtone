@@ -1,6 +1,8 @@
 pub mod audit;
 pub mod convert;
+pub mod duplicates;
 pub mod export;
+pub mod key_bpm;
 pub mod meta;
 pub mod repair;
 pub mod roots;

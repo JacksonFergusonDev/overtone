@@ -263,6 +263,7 @@ pub(crate) fn refresh(library: &mut Library, track: &Track) -> Result<(), Failur
             audio_hash: track.audio_hash.clone(),
             properties: metadata.properties,
             tags: metadata.tags,
+            embedded: metadata.embedded,
         })
         .map_err(core)?;
     Ok(())
@@ -292,6 +293,7 @@ mod tests {
                 audio_hash: Some("audio".into()),
                 properties: metadata.properties,
                 tags: metadata.tags,
+                embedded: metadata.embedded,
             })
             .expect("insert");
         (temp, id, path)
@@ -315,6 +317,7 @@ mod tests {
                 audio_hash: Some("audio".into()),
                 properties: metadata.properties,
                 tags: metadata.tags,
+                embedded: metadata.embedded,
             })
             .expect("rescan")
             .1
