@@ -20,12 +20,42 @@ export interface PlayerState {
   error: string | null;
 }
 
+const DEFAULT_VOLUME = 0.8;
+const VOLUME_KEY = "overtone.volume";
+const UNMUTED_VOLUME_KEY = "overtone.volume.unmuted";
+
+function clampVolume(volume: number): number {
+  return Math.min(1, Math.max(0, volume));
+}
+
+/** A volume saved by an earlier session, or `fallback`. */
+function savedVolume(key: string, fallback: number): number {
+  try {
+    const raw = localStorage.getItem(key);
+    const value = raw === null ? Number.NaN : Number(raw);
+    return Number.isFinite(value) ? clampVolume(value) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveVolume(key: string, volume: number): void {
+  try {
+    localStorage.setItem(key, String(volume));
+  } catch {
+    // Without storage the volume just isn't remembered.
+  }
+}
+
+/** The volume to go back to when unmuting. */
+let unmutedVolume = savedVolume(UNMUTED_VOLUME_KEY, DEFAULT_VOLUME);
+
 const initialState: PlayerState = {
   currentId: null,
   playing: false,
   position: 0,
   duration: 0,
-  volume: 0.8,
+  volume: savedVolume(VOLUME_KEY, DEFAULT_VOLUME),
   error: null,
 };
 
@@ -117,7 +147,6 @@ function applyNativeState(native: PlaybackState): void {
     playing,
     position: native.position_sec,
     duration,
-    volume: native.volume,
     error: native.error,
   });
   if (playing) startPolling();
@@ -176,7 +205,10 @@ export function resetPlayer(): void {
   transportPending = false;
   stopPolling();
   setClockAnchor(0, 0, false);
-  usePlayer.setState(initialState, true);
+  usePlayer.setState(
+    { ...initialState, volume: usePlayer.getState().volume },
+    true,
+  );
 }
 
 /** Why a track can't be played, or null if it can. */
@@ -276,10 +308,33 @@ export function skip(direction: 1 | -1): void {
   }
 }
 
+/**
+ * Sets the volume slider's value, remembered across launches. The engine
+ * turns it into gain on a cubic curve, so each step sounds like the same
+ * change in loudness.
+ */
 export function setVolume(volume: number): void {
-  const value = Math.min(1, Math.max(0, volume));
+  const value = clampVolume(volume);
   usePlayer.setState({ volume: value });
+  saveVolume(VOLUME_KEY, value);
+  if (value > 0) {
+    unmutedVolume = value;
+    saveVolume(UNMUTED_VOLUME_KEY, value);
+  }
   void backend.playerSetVolume(value).catch(() => {
+    // Ignore errors in mock environments.
+  });
+}
+
+/** Mutes, or goes back to the volume from before muting. */
+export function toggleMute(): void {
+  const { volume } = usePlayer.getState();
+  setVolume(volume > 0 ? 0 : unmutedVolume || DEFAULT_VOLUME);
+}
+
+/** Gives the engine the remembered volume. Call once at startup. */
+export function restoreVolume(): void {
+  void backend.playerSetVolume(usePlayer.getState().volume).catch(() => {
     // Ignore errors in mock environments.
   });
 }

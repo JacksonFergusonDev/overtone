@@ -10,7 +10,13 @@ import {
 import { formatClock, trackTitle } from "../lib/format";
 import { goTo } from "../store/actions";
 import { useLibrary } from "../store/library";
-import { setVolume, skip, togglePlay, usePlayer } from "../store/player";
+import {
+  setVolume,
+  skip,
+  toggleMute,
+  togglePlay,
+  usePlayer,
+} from "../store/player";
 import { useUi } from "../store/ui";
 import { Waveform } from "./Waveform";
 
@@ -101,7 +107,7 @@ export function PlayerBar() {
           type="button"
           className="icon-button"
           aria-label={volume === 0 ? "Unmute" : "Mute"}
-          onClick={() => setVolume(volume === 0 ? 0.8 : 0)}
+          onClick={toggleMute}
         >
           {volume === 0 ? (
             <VolumeX size={16} aria-hidden="true" />
