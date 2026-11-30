@@ -150,14 +150,14 @@ pub async fn import_paths<R: Runtime>(
 /// Allows the webview to read files under `dir` through the asset protocol.
 pub fn allow_asset_directory<R: Runtime>(app: &AppHandle<R>, dir: &Path) {
     if let Err(err) = app.asset_protocol_scope().allow_directory(dir, true) {
-        eprintln!("couldn't allow {} in the asset scope: {err}", dir.display());
+        log::warn!("couldn't allow {} in the asset scope: {err}", dir.display());
     }
 }
 
 /// Allows every library folder and the spectrogram cache; called at startup.
 pub fn allow_startup_directories<R: Runtime>(app: &AppHandle<R>, state: &AppState) {
     if let Err(err) = std::fs::create_dir_all(state.spectrogram_dir()) {
-        eprintln!("couldn't create the spectrogram cache: {err}");
+        log::warn!("couldn't create the spectrogram cache: {err}");
     }
     allow_asset_directory(app, state.spectrogram_dir());
     if let Ok(roots) = roots(state) {

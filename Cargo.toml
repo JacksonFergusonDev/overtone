@@ -74,6 +74,7 @@ hound = "3.5.1"
 lofty = "=0.25.5"
 rayon = "1.12"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+log = "0.4.29"
 png = "0.18.1"
 quick-xml = "0.42"
 realfft = "3.5.1"

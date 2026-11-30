@@ -20,6 +20,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 image.workspace = true
+log.workspace = true
 overtone-audio.workspace = true
 overtone-core.workspace = true
 overtone-sync-rekordbox.workspace = true
@@ -29,7 +30,9 @@ serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-log = "2"
 tauri-plugin-updater = "2"
+sysinfo.workspace = true
 ts-rs.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

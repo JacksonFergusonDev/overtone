@@ -168,6 +168,8 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] The waveform is crisp on a Retina display, the played part is tinted, and click or drag seeks to the right spot by ear.
 - [ ] `Space`, `J`, `K`, arrow keys, and `1` to `9` control playback, and none of them fire while typing in the search field or the quick-tag palette.
 - [ ] `Space` on a focused button toggles playback without also clicking the button.
+- [ ] Switch the keyboard to AZERTY (French) and to Dvorak in System Settings > Keyboard > Input Sources. Press the keys printed `J`, `K`, `T`, `I`, and `?`: note whether each runs its shortcut or the one at the same physical key on a US layout. IINA turns off AppKit's per-layout shortcut remapping, and Overtone's shortcuts match keys in the web view, so they may behave differently.
+- [ ] Open the bundled app, play a track, and quit. `~/Library/Logs/com.jacksonferguson.overtone/Overtone.log` exists, and its first line for the launch names the Overtone version, macOS version, chip, and memory, with no user name or paths.
 - [ ] The spectrogram's frequency labels line up with the image, and the dashed cutoff line sits where the energy falls off, in both linear and log scales.
 - [ ] In Needs review, `O` and `R` advance to the next flagged track and playback follows. Judge whether that flow is fast enough for a real triage session.
 - [ ] Dragging selected rows onto a vibe in the sidebar tags them.

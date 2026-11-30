@@ -562,7 +562,7 @@ fn open_output_stream(
                 }
             },
             move |err: cpal::Error| {
-                eprintln!("overtone audio output stream error: {err}");
+                log::warn!("audio output stream error: {err}");
                 if matches!(
                     err.kind(),
                     cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated
