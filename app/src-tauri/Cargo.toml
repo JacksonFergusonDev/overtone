@@ -19,6 +19,7 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+image.workspace = true
 overtone-audio.workspace = true
 overtone-core.workspace = true
 overtone-sync-rekordbox.workspace = true
