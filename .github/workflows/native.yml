@@ -57,8 +57,9 @@ jobs:
             libasound2-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
 
       - name: Restore full macOS Rust cache
+        id: rust-cache
         if: runner.os == 'macOS'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@9191e6cfc82f70ee77878546e7600bfb52978efc # v1.0.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@da68f14b674b49ddbde3c304ceaa22b60664a310 # v1.1.0
         with:
           target: ${{ matrix.target }}
           rust-version: ${{ steps.rust.outputs.cachekey }}
@@ -79,6 +80,11 @@ jobs:
         # can reuse the libraries it already compiled.
         run: cargo build --locked --workspace --bins
 
-      - name: Mark the completed build for caching
+      - name: Save full macOS Rust cache from main
+        # Pull request caches can't be shared and would evict main's cache,
+        # so the finish action saves only on the default branch.
         if: runner.os == 'macOS'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@9191e6cfc82f70ee77878546e7600bfb52978efc # v1.0.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@da68f14b674b49ddbde3c304ceaa22b60664a310 # v1.1.0
+        with:
+          key: ${{ steps.rust-cache.outputs.key }}
+          cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
