@@ -59,7 +59,7 @@ jobs:
       - name: Restore full macOS Rust cache
         id: rust-cache
         if: runner.os == 'macOS'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@da68f14b674b49ddbde3c304ceaa22b60664a310 # v1.1.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@bc4cf5030fcf4f848c703a097990b2173642dd97 # v1.1.0
         with:
           target: ${{ matrix.target }}
           rust-version: ${{ steps.rust.outputs.cachekey }}
@@ -84,7 +84,7 @@ jobs:
         # Pull request caches can't be shared and would evict main's cache,
         # so the finish action saves only on the default branch.
         if: runner.os == 'macOS'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@da68f14b674b49ddbde3c304ceaa22b60664a310 # v1.1.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@bc4cf5030fcf4f848c703a097990b2173642dd97 # v1.1.0
         with:
           key: ${{ steps.rust-cache.outputs.key }}
           cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
