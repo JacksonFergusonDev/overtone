@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use overtone_model::PlaybackState;
@@ -42,6 +42,11 @@ const GAIN_RAMP_STEP: f32 = 1.0 / 128.0;
 const DECODE_AHEAD_SAMPLES: usize = 1 << 19;
 /// How long the decode thread waits for room in a full decode-ahead ring.
 const DECODE_BACKOFF: Duration = Duration::from_millis(5);
+/// How long the output stream keeps running after playback pauses or ends.
+/// A running stream keeps the Mac from idle sleep, so it closes after this;
+/// until then, resuming is instant and Bluetooth headphones, which take a
+/// moment to wake, don't clip the first second.
+const IDLE_RELEASE: Duration = Duration::from_secs(45);
 
 #[derive(Debug)]
 enum EngineCmd {
@@ -547,6 +552,24 @@ struct Transport {
     pending_start: Option<u64>,
 }
 
+/// Tracks how long playback has been stopped, to close an idle stream.
+#[derive(Debug, Default)]
+struct IdleTimer {
+    since: Option<Instant>,
+}
+
+impl IdleTimer {
+    /// Whether an open stream has been idle for `IDLE_RELEASE` as of `now`.
+    fn expired(&mut self, playing: bool, now: Instant) -> bool {
+        if playing {
+            self.since = None;
+            return false;
+        }
+        let since = *self.since.get_or_insert(now);
+        now.duration_since(since) >= IDLE_RELEASE
+    }
+}
+
 fn audio_control_loop(
     cmd_rx: &mpsc::Receiver<EngineRequest>,
     shared: &Arc<SharedState>,
@@ -554,6 +577,7 @@ fn audio_control_loop(
 ) {
     let mut active_stream: Option<ActiveStream> = None;
     let mut transport = Transport::default();
+    let mut idle = IdleTimer::default();
 
     loop {
         let timeout = if shared.playing.load(Ordering::Relaxed) {
@@ -590,6 +614,16 @@ fn audio_control_loop(
             active_stream = None;
             shared.playing.store(false, Ordering::Relaxed);
             shared.set_error(Some("The audio output device was disconnected".into()));
+            let frame = shared.played_frames.load(Ordering::Relaxed);
+            restart_at(frame, shared, &mut transport);
+        }
+        let playing = shared.playing.load(Ordering::Relaxed);
+        if active_stream.is_none() {
+            idle = IdleTimer::default();
+        } else if idle.expired(playing, Instant::now()) {
+            // Close the idle stream so the Mac can sleep. Play and load
+            // reopen it, at the same position, on the current default device.
+            active_stream = None;
             let frame = shared.played_frames.load(Ordering::Relaxed);
             restart_at(frame, shared, &mut transport);
         }
@@ -1077,6 +1111,20 @@ mod tests {
     fn seek_before_decoding_keeps_its_target() {
         let engine = PlaybackEngine::new();
         assert!((engine.seek(120.0).position_sec - 120.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_idle_stream_closes_after_the_grace_period() {
+        let start = Instant::now();
+        let mut idle = IdleTimer::default();
+        assert!(!idle.expired(true, start));
+        assert!(!idle.expired(false, start));
+        assert!(!idle.expired(false, start + IDLE_RELEASE / 2));
+        // Playing again restarts the countdown.
+        assert!(!idle.expired(true, start + IDLE_RELEASE / 2));
+        assert!(!idle.expired(false, start + IDLE_RELEASE));
+        assert!(!idle.expired(false, start + IDLE_RELEASE * 3 / 2));
+        assert!(idle.expired(false, start + IDLE_RELEASE * 2));
     }
 
     #[test]

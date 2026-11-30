@@ -8,8 +8,12 @@
 //! Remote commands go to the webview over a [`Channel`], so the player store
 //! handles them exactly like its own buttons and next/previous follow the
 //! app's queue. Now Playing is published from the player commands on load,
-//! play, pause, seek, and when a track ends, never on a timer: macOS
-//! extrapolates the elapsed time from the playback rate.
+//! play, pause, and seek, never on a timer: macOS extrapolates the elapsed
+//! time from the playback rate.
+//!
+//! Overtone registers with Now Playing only once a track is loaded, and
+//! gives it up when the track ends or fails, as IINA does (its issue #4331).
+//! A player that stays registered keeps the play key from Music and Spotify.
 //!
 //! Now Playing calls run on the main thread through the dispatcher
 //! [`MediaSession::attach`] receives. Before that (in tests) the session
@@ -79,6 +83,24 @@ struct Published {
     playing: Option<bool>,
 }
 
+/// What the session does with Now Playing for a playback state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Publish,
+    /// The track ended or failed: give up Now Playing and the media keys.
+    Release,
+}
+
+impl Action {
+    fn for_state(state: &PlaybackState) -> Self {
+        if state.ended || (!state.playing && state.error.is_some()) {
+            Self::Release
+        } else {
+            Self::Publish
+        }
+    }
+}
+
 /// The app's connection to the system's media controls.
 #[derive(Default)]
 pub struct MediaSession {
@@ -90,8 +112,9 @@ pub struct MediaSession {
 }
 
 impl MediaSession {
-    /// Connects the session to the main thread and registers for remote
-    /// commands. Call once, from setup.
+    /// Connects the session to the main thread and sets where remote
+    /// commands go. Registering for them waits for the first track. Call
+    /// once, from setup.
     pub fn attach(&self, main: MainThread) {
         if self.main.set(main).is_err() {
             return;
@@ -118,7 +141,8 @@ impl MediaSession {
         self.set_transport(state);
     }
 
-    /// Publishes the transport after play, pause, or seek.
+    /// Publishes the transport after play, pause, or seek, or releases Now
+    /// Playing if the track has ended or failed.
     pub fn set_transport(&self, state: &PlaybackState) {
         let transport = NowPlayingTransport::from_state(state);
         let track = {
@@ -129,13 +153,20 @@ impl MediaSession {
         let Some(track) = track else {
             return;
         };
+        let action = Action::for_state(state);
         #[cfg(target_os = "macos")]
         {
             let platform = Arc::clone(&self.platform);
-            self.on_main(move || lock(&platform).publish(&track, transport));
+            self.on_main(move || {
+                let mut platform = lock(&platform);
+                match action {
+                    Action::Publish => platform.publish(&track, transport),
+                    Action::Release => platform.release(),
+                }
+            });
         }
         #[cfg(not(target_os = "macos"))]
-        self.on_main(move || drop((track, transport)));
+        self.on_main(move || drop((track, transport, action)));
     }
 
     /// Publishes polled state only if it stopped or started playing on its
@@ -313,6 +344,23 @@ mod tests {
         session.set_transport(&state(true, false, 10.0));
         session.set_transport(&state(true, false, 20.0));
         assert_eq!(published(), 4);
+    }
+
+    #[test]
+    fn now_playing_is_released_when_a_track_ends_or_fails() {
+        assert_eq!(Action::for_state(&state(true, false, 1.0)), Action::Publish);
+        // Paused keeps Now Playing, so the play key resumes Overtone.
+        assert_eq!(
+            Action::for_state(&state(false, false, 1.0)),
+            Action::Publish
+        );
+        assert_eq!(
+            Action::for_state(&state(false, true, 300.0)),
+            Action::Release
+        );
+        let mut failed = state(false, false, 1.0);
+        failed.error = Some("The audio output device was disconnected".into());
+        assert_eq!(Action::for_state(&failed), Action::Release);
     }
 
     #[test]

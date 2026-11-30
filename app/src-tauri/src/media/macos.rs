@@ -1,9 +1,10 @@
 //! Now Playing and remote commands through `playwire`
 //! (`MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`), and display
 //! sleep through `keepawake` (an IOKit `PreventUserIdleDisplaySleep`
-//! assertion, as IINA's `SleepPreventer` takes). Both crates hold the
+//! assertion, as IINA's `SleepPreventer` once took). Both crates hold the
 //! `unsafe` FFI the workspace forbids here.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use playwire::{Capabilities, Event, MediaControls, PlaybackState, PlayerConfig, Repeat, Track};
@@ -11,34 +12,48 @@ use playwire::{Capabilities, Event, MediaControls, PlaybackState, PlayerConfig, 
 use super::{NowPlayingTrack, NowPlayingTransport, file_url};
 use crate::ipc::MediaCommand;
 
+type Sender = Arc<dyn Fn(MediaCommand) -> bool + Send + Sync>;
+
 #[derive(Default)]
 pub(super) struct Platform {
+    send: Option<Sender>,
     controls: Option<MediaControls>,
     awake: Option<keepawake::KeepAwake>,
 }
 
 impl Platform {
-    /// Registers the remote command handlers. Runs on the main thread.
+    /// Sets where remote commands go once Now Playing is registered. Runs
+    /// on the main thread.
     pub(super) fn start(&mut self, send: impl Fn(MediaCommand) -> bool + Send + Sync + 'static) {
-        if self.controls.is_some() {
-            return;
-        }
-        let handler = move |event: Event| {
-            if let Some(command) = command(&event) {
-                send(command);
-            }
-        };
-        // Without Now Playing the app still plays; only the media keys and
-        // Control Center go quiet.
-        self.controls = MediaControls::new(PlayerConfig::new("Overtone"), handler).ok();
+        self.send = Some(Arc::new(send));
     }
 
-    /// Publishes Now Playing. Runs on the main thread.
+    /// Publishes Now Playing, registering for remote commands first if
+    /// Overtone isn't registered. Runs on the main thread.
     pub(super) fn publish(&mut self, track: &NowPlayingTrack, transport: NowPlayingTransport) {
+        if self.controls.is_none()
+            && let Some(send) = self.send.clone()
+        {
+            let handler = move |event: Event| {
+                if let Some(command) = command(&event) {
+                    send(command);
+                }
+            };
+            // Without Now Playing the app still plays; only the media keys
+            // and Control Center go quiet.
+            self.controls = MediaControls::new(PlayerConfig::new("Overtone"), handler).ok();
+        }
         let Some(controls) = self.controls.as_mut() else {
             return;
         };
         let _ = controls.set_state(&playback_state(track, transport));
+    }
+
+    /// Clears Now Playing and removes every remote command handler, so the
+    /// media keys go back to Music or whatever played last. Dropping the
+    /// controls detaches both. Runs on the main thread.
+    pub(super) fn release(&mut self) {
+        self.controls = None;
     }
 
     pub(super) fn keep_display_awake(&mut self, awake: bool) {
