@@ -9,6 +9,7 @@
 //! - [`write_fields`]: the same splice and checks for the other text
 //!   fields the scanner reads (title, artist, label, year, ...).
 
+mod embedded;
 mod fields;
 mod meta;
 pub mod raw;
@@ -20,7 +21,7 @@ pub(crate) mod write;
 
 use std::path::Path;
 
-use overtone_model::{AudioProperties, TrackTags};
+use overtone_model::{AudioProperties, EmbeddedKeyBpm, TrackTags};
 
 use crate::AudioError;
 
@@ -31,13 +32,15 @@ pub use write::write_comment;
 
 /// Version of the metadata reader. Bump it when [`read_metadata`] starts
 /// reading more or reading better, so the next scan rereads every file.
-pub const READER_VERSION: u32 = 2;
+pub const READER_VERSION: u32 = 3;
 
 /// Everything the scanner needs from a file's headers and tags.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FileMetadata {
     pub properties: AudioProperties,
     pub tags: TrackTags,
+    /// Key and BPM found outside the standard tags (Mixed In Key, Serato).
+    pub embedded: EmbeddedKeyBpm,
 }
 
 /// What [`write_comment`] did.

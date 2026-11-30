@@ -657,6 +657,12 @@ kbd {
   text-align: right;
 }
 
+/* Another source has a different key or BPM; the hover text says which. */
+.cell.disagrees {
+  text-decoration: underline dotted var(--warn);
+  text-underline-offset: 3px;
+}
+
 .col-state {
   display: flex;
   align-items: center;
@@ -2037,4 +2043,19 @@ details summary {
   .visualizer-controls {
     flex-wrap: wrap;
   }
+}
+
+.duplicate-track {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.duplicate-track-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.duplicate-failures {
+  overflow-wrap: anywhere;
 }

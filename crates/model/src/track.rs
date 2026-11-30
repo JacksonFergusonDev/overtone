@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{QualityReport, UnixMillis, VibeId};
+use crate::{KeyBpm, QualityReport, UnixMillis, VibeId};
 
 /// Stable database identifier for a track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, TS, Deserialize)]
@@ -140,6 +140,10 @@ pub struct Track {
     pub audio_hash: Option<String>,
     pub properties: AudioProperties,
     pub tags: TrackTags,
+    /// The key and BPM to show, from the tags, other data in the file, and
+    /// DJ apps' libraries.
+    #[serde(default)]
+    pub key_bpm: KeyBpm,
     pub vibes: Vec<VibeId>,
     pub quality: Option<QualityReport>,
     pub added_at: UnixMillis,

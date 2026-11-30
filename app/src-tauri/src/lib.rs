@@ -24,10 +24,12 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
     tauri::Builder::<R>::new().invoke_handler(tauri::generate_handler![
         library::app_status,
         library::list_tracks,
+        library::find_duplicates,
         library::list_roots,
         library::add_root,
         library::remove_root,
         library::scan_library,
+        library::import_key_bpm,
         library::import_paths,
         quality::audit_tracks,
         quality::cancel_audit,
@@ -173,6 +175,10 @@ mod tests {
         for (cmd, body) in [
             ("app_status", serde_json::json!({})),
             ("list_tracks", serde_json::json!({})),
+            (
+                "find_duplicates",
+                serde_json::json!({ "exactOnly": false, "onProgress": "__CHANNEL__:0" }),
+            ),
             ("list_vibes", serde_json::json!({})),
             ("list_roots", serde_json::json!({})),
             ("create_vibe", serde_json::json!({ "path": "Dubs/Deep" })),

@@ -8,6 +8,8 @@
 mod conversion;
 mod import_check;
 mod integrity;
+mod key;
+mod key_bpm;
 mod metadata;
 mod quality;
 mod track;
@@ -17,6 +19,8 @@ mod visualizer;
 pub use conversion::{Conversion, ConversionStatus};
 pub use import_check::{ImportCheck, ImportFinding, ImportIssue, ImportSeverity};
 pub use integrity::IntegrityCheck;
+pub use key::MusicalKey;
+pub use key_bpm::{BPM_TOLERANCE, EmbeddedKeyBpm, KeyBpm, KeyBpmReading, KeyBpmSource, KeyDisplay};
 pub use metadata::{
     FieldSource, FieldValue, MetadataField, MetadataSuggestion, NewSuggestion, SuggestionId,
     SuggestionStatus,
