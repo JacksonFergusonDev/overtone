@@ -16,6 +16,7 @@
 - [Vibe tags in audio files and DJ software](decisions/vibe-tags.md)
 - [Writing Comment tags safely](decisions/tag-writing.md)
 - [System media integration: Now Playing, media keys, and display sleep](decisions/system-media-integration.md)
+- [Playback resampling and downmixing](decisions/playback-resampling.md)
 
 ## Plans and operations
 
