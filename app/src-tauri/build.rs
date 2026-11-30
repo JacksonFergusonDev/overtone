@@ -5,11 +5,13 @@
 const COMMANDS: &[&str] = &[
     "app_status",
     "list_tracks",
+    "find_duplicates",
     "list_vibes",
     "list_roots",
     "add_root",
     "remove_root",
     "scan_library",
+    "import_key_bpm",
     "import_paths",
     "audit_tracks",
     "cancel_audit",

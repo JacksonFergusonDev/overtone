@@ -121,7 +121,7 @@ fn has_audio_extension(path: &Path) -> bool {
 }
 
 /// Milliseconds since the Unix epoch, negative for earlier times.
-pub(super) fn unix_millis(time: SystemTime) -> UnixMillis {
+pub(crate) fn unix_millis(time: SystemTime) -> UnixMillis {
     match time.duration_since(SystemTime::UNIX_EPOCH) {
         Ok(after) => i64::try_from(after.as_millis()).unwrap_or(i64::MAX),
         Err(before) => -i64::try_from(before.duration().as_millis()).unwrap_or(i64::MAX),

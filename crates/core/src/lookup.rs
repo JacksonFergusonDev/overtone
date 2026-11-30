@@ -382,6 +382,7 @@ mod tests {
                     artist: Some(artist.into()),
                     ..TrackTags::default()
                 },
+                embedded: overtone_model::EmbeddedKeyBpm::default(),
             })
             .expect("insert");
         (library, id)

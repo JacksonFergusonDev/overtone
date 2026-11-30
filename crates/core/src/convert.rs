@@ -303,6 +303,7 @@ mod tests {
                 audio_hash: None,
                 properties: metadata.properties,
                 tags: metadata.tags,
+                embedded: metadata.embedded,
             })
             .expect("insert");
         (id, path)

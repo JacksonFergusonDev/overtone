@@ -15,6 +15,8 @@ import {
   formatAudio,
   formatBpm,
   formatDuration,
+  formatKey,
+  keyBpmTitle,
   trackTitle,
 } from "../lib/format";
 import { nextSort, type SortKey } from "../lib/sort";
@@ -96,6 +98,7 @@ const TrackRow = memo(function TrackRow({
   const title = trackTitle(track);
   const artist = track.tags.artist ?? "";
   const audio = formatAudio(track.properties);
+  const keyBpm = track.key_bpm;
   const missing = track.missing_since !== null;
   const classes = ["row", "track-grid"];
   if (selected) classes.push("selected");
@@ -134,11 +137,19 @@ const TrackRow = memo(function TrackRow({
       <span role="gridcell" className="cell col-artist" title={artist}>
         {artist}
       </span>
-      <span role="gridcell" className="cell col-bpm num">
-        {formatBpm(track.tags.bpm)}
+      <span
+        role="gridcell"
+        className={`cell col-bpm num${keyBpm.bpm_disagrees ? " disagrees" : ""}`}
+        title={keyBpmTitle(keyBpm, "bpm") || undefined}
+      >
+        {formatBpm(keyBpm.bpm)}
       </span>
-      <span role="gridcell" className="cell col-key">
-        {track.tags.key ?? ""}
+      <span
+        role="gridcell"
+        className={`cell col-key${keyBpm.key_disagrees ? " disagrees" : ""}`}
+        title={keyBpmTitle(keyBpm, "key") || undefined}
+      >
+        {formatKey(keyBpm)}
       </span>
       <span
         role="gridcell"

@@ -7,6 +7,7 @@
 - [Architecture, data model, and UI stack](decisions/architecture-and-ui.md)
 - [Audio quality analysis and spectral forensics](decisions/audio-quality-analysis.md)
 - [Audio-only content hashing](decisions/content-hashing.md)
+- [Library duplicate detection](decisions/duplicate-detection.md)
 - [ffmpeg as a child process](decisions/ffmpeg.md)
 - [Metadata lookup](decisions/metadata-lookup.md)
 - [Import check: what DJ app importers refuse](decisions/import-check.md)
@@ -15,6 +16,7 @@
 - [DJ software sync: Serato, Rekordbox, and Traktor Rust ecosystems](decisions/dj-software-sync.md)
 - [Vibe tags in audio files and DJ software](decisions/vibe-tags.md)
 - [Writing Comment tags safely](decisions/tag-writing.md)
+- [Key and BPM from tags and DJ app libraries](decisions/key-and-bpm.md)
 - [System media integration: Now Playing, media keys, and display sleep](decisions/system-media-integration.md)
 - [Playback resampling and downmixing](decisions/playback-resampling.md)
 

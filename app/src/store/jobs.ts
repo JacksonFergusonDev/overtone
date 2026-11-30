@@ -7,7 +7,7 @@ import type {
   ScanReport,
   TrackId,
 } from "../lib/types";
-import { reloadTracks } from "./library";
+import { importKeyBpm, reloadTracks } from "./library";
 import { notify, notifyError } from "./toasts";
 
 export interface JobState<Progress, Report> {
@@ -101,6 +101,7 @@ export async function runScan(refresh: boolean): Promise<void> {
     notifyError(`Scan failed: ${message}`);
   }
   await reloadTracks();
+  await importKeyBpm();
 }
 
 /** Audits the given tracks, or every pending track for null. */
