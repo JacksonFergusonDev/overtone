@@ -16,6 +16,7 @@ mod error;
 pub mod hash;
 pub mod import_check;
 pub mod playback;
+mod resample;
 pub mod tags;
 pub mod visualizer;
 

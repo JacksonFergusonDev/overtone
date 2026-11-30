@@ -3521,6 +3521,7 @@ dependencies = [
  "rayon",
  "realfft",
  "rtrb",
+ "rubato 3.0.0",
  "rusty-chromaprint",
  "serde",
  "serde_json",
