@@ -1,4 +1,4 @@
-# Playback resampling and downmixing
+# Playback output: resampling, downmixing, and device choice
 
 Decided November 29, 2026. Implemented in `crates/audio/src/resample.rs` and used by the decode thread in `crates/audio/src/playback.rs`.
 
@@ -33,3 +33,12 @@ Both `rubato` resamplers are far below audibility. The FFT one costs about 0.1% 
 - `soxr` bindings to libsoxr (LGPL-2.1): the reference for quality, but a C library to build and bundle for no measurable gain over `rubato` here.
 - ffmpeg's `aresample` through the existing child process: playback would depend on ffmpeg being installed, and every seek would restart a process.
 - Playing at the file's rate by switching the device's nominal rate (cpal does this when asked for a rate the device supports): bit-perfect, but it changes the rate for every other app on that device. It could be an opt-in later.
+
+## Output device
+
+Decided November 29, 2026. Implemented in `crates/audio/src/playback.rs` (`output_devices`, `PlaybackEngine::set_output_device`), the `audio_output_devices` and `set_audio_output_device` commands, and the **Playback** card in Settings.
+
+- Playback follows the system default output unless you choose a device in **Settings**. DJs preview through a controller's or interface's headphone output without moving every other app there, which IINA supports the same way.
+- A choice is stored as the device's cpal id (`coreaudio:<CoreAudio device UID>`) and name in the library's settings (`player.output_device`). The UID survives reconnecting and restarting, unlike the name or the numeric `AudioDeviceID`.
+- While the chosen device is disconnected, Settings still shows it, marked "(disconnected)", and playback uses the system default, as IINA lists a missing device and falls back to auto (`PlayerCore.swift`). It moves back to the chosen device the next time the output reopens: on play after an unplug, after the 45-second idle release, or when you choose it again.
+- Choosing a device while a track plays moves it there at once, at the same position.

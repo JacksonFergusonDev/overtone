@@ -76,6 +76,8 @@
     "allow-player-seek",
     "allow-player-set-volume",
     "allow-player-state",
+    "allow-audio-output-devices",
+    "allow-set-audio-output-device",
     "allow-visualizer-frame",
     "allow-analyze-track-beats",
     "allow-media-subscribe",

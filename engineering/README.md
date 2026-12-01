@@ -18,7 +18,7 @@
 - [Writing Comment tags safely](decisions/tag-writing.md)
 - [Key and BPM from tags and DJ app libraries](decisions/key-and-bpm.md)
 - [System media integration: Now Playing, media keys, and display sleep](decisions/system-media-integration.md)
-- [Playback resampling and downmixing](decisions/playback-resampling.md)
+- [Playback output: resampling, downmixing, and device choice](decisions/playback-resampling.md)
 
 ## Plans and operations
 

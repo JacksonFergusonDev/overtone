@@ -23,7 +23,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use overtone_model::PlaybackState;
+use overtone_model::{OutputDevice, PlaybackState};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::AudioError;
@@ -52,10 +52,15 @@ const IDLE_RELEASE: Duration = Duration::from_secs(45);
 
 #[derive(Debug)]
 enum EngineCmd {
-    Load { path: PathBuf, autoplay: bool },
+    Load {
+        path: PathBuf,
+        autoplay: bool,
+    },
     Play,
     Pause,
     Seek(f64),
+    /// Plays through the device with this id, or the system default.
+    SetDevice(Option<String>),
     Stop,
     Shutdown,
 }
@@ -303,6 +308,13 @@ impl PlaybackEngine {
         self.shared.set_volume(volume);
     }
 
+    /// Plays through the output device with `id` from now on, or the system
+    /// default with `None`. A playing track moves to it at once. While the
+    /// device is disconnected, playback uses the default.
+    pub fn set_output_device(&self, id: Option<String>) -> PlaybackState {
+        self.request_state(EngineCmd::SetDevice(id))
+    }
+
     pub fn state(&self) -> PlaybackState {
         self.shared.snapshot()
     }
@@ -398,23 +410,53 @@ impl Drop for PlaybackEngine {
     }
 }
 
+/// The connected output devices, and the system default's id.
+pub fn output_devices() -> (Vec<OutputDevice>, Option<String>) {
+    let host = cpal::default_host();
+    let default_id = host
+        .default_output_device()
+        .and_then(|device| device.id().ok())
+        .map(|id| id.to_string());
+    let Ok(devices) = host.output_devices() else {
+        return (Vec::new(), default_id);
+    };
+    let devices = devices
+        .filter_map(|device| {
+            let id = device.id().ok()?.to_string();
+            let name = device
+                .description()
+                .map_or_else(|_| id.clone(), |d| d.name().to_string());
+            Some(OutputDevice { id, name })
+        })
+        .collect();
+    (devices, default_id)
+}
+
+/// The device with `id` if it's connected, else the system default.
+fn output_device(host: &cpal::Host, id: Option<&str>) -> Option<cpal::Device> {
+    id.and_then(|id| id.parse::<cpal::DeviceId>().ok())
+        .and_then(|id| host.device_by_id(&id))
+        .or_else(|| host.default_output_device())
+}
+
 struct ActiveStream {
     _stream: cpal::Stream,
     playback_tx: Producer<f32>,
     sample_rate: u32,
 }
 
-/// Opens the default output device with a fresh visualizer tap, handing the
-/// tap's consumer to `tap` only once the stream is running. A failure loses
-/// nothing, so the next load simply tries again.
+/// Opens the chosen output device (or the default, if none is chosen or it's
+/// disconnected) with a fresh visualizer tap, handing the tap's consumer to
+/// `tap` only once the stream is running. A failure loses nothing, so the
+/// next load simply tries again.
 fn open_output_stream(
     shared: &Arc<SharedState>,
     tap: &Mutex<VisualizerTap>,
+    device_id: Option<&str>,
 ) -> Result<ActiveStream, String> {
     let (tap_tx, tap_rx) = RingBuffer::<f32>::new(TAP_RING_SAMPLES);
     let host = cpal::default_host();
-    let device = host
-        .default_output_device()
+    let device = output_device(&host, device_id)
         .ok_or_else(|| "no audio output device available".to_string())?;
     let default_config = device
         .default_output_config()
@@ -559,6 +601,8 @@ fn perceptual_gain(volume: f32) -> f32 {
 #[derive(Default)]
 struct Transport {
     track: Option<PathBuf>,
+    /// The chosen output device's id, or `None` for the system default.
+    device: Option<String>,
     session: Option<DecodeSession>,
     /// Output frame to (re)start decoding at once this batch of commands is
     /// handled, so a burst of seeks while scrubbing opens the file once.
@@ -717,7 +761,10 @@ fn handle_cmd(
             true
         }
         EngineCmd::Stop => {
-            *transport = Transport::default();
+            *transport = Transport {
+                device: transport.device.take(),
+                ..Transport::default()
+            };
             shared.playing.store(false, Ordering::Relaxed);
             shared.played_frames.store(0, Ordering::Relaxed);
             shared.flush_gen.fetch_add(1, Ordering::AcqRel);
@@ -725,27 +772,32 @@ fn handle_cmd(
         }
         EngineCmd::Play => {
             if transport.track.is_some() {
-                if active_stream.is_none() {
-                    // Positions count output frames, so carry the position
-                    // over to the new device's rate.
-                    let old_sr = u128::from(shared.sample_rate.load(Ordering::Relaxed).max(1));
-                    match open_output_stream(shared, tap) {
-                        Ok(stream) => *active_stream = Some(stream),
-                        Err(err) => {
-                            shared.set_error(Some(err));
-                            return false;
-                        }
-                    }
-                    shared.set_error(None);
-                    let new_sr = u128::from(shared.sample_rate.load(Ordering::Relaxed).max(1));
-                    let frame = u128::from(shared.played_frames.load(Ordering::Relaxed));
-                    let frame = u64::try_from(frame * new_sr / old_sr).unwrap_or(u64::MAX);
-                    restart_at(frame, shared, transport);
+                if active_stream.is_none() && !reopen_stream(shared, tap, active_stream, transport)
+                {
+                    return false;
                 }
                 if shared.ended.swap(false, Ordering::Relaxed) {
                     restart_at(0, shared, transport);
                 }
                 shared.playing.store(true, Ordering::Relaxed);
+            }
+            false
+        }
+        EngineCmd::SetDevice(id) => {
+            if transport.device != id {
+                transport.device = id;
+                if active_stream.is_some() {
+                    // Close the old device's stream. A playing track moves
+                    // to the new one at once; a paused one when it resumes.
+                    *active_stream = None;
+                    let frame = shared.played_frames.load(Ordering::Relaxed);
+                    restart_at(frame, shared, transport);
+                    if shared.playing.load(Ordering::Relaxed)
+                        && !reopen_stream(shared, tap, active_stream, transport)
+                    {
+                        shared.playing.store(false, Ordering::Relaxed);
+                    }
+                }
             }
             false
         }
@@ -762,7 +814,10 @@ fn handle_cmd(
             false
         }
         EngineCmd::Load { path, autoplay } => {
-            *transport = Transport::default();
+            *transport = Transport {
+                device: transport.device.take(),
+                ..Transport::default()
+            };
             shared.playing.store(false, Ordering::Relaxed);
             shared.ended.store(false, Ordering::Relaxed);
             shared.played_frames.store(0, Ordering::Relaxed);
@@ -771,7 +826,7 @@ fn handle_cmd(
             // Lazily open the CoreAudio / cpal stream, retrying on every load
             // until it succeeds.
             if active_stream.is_none() {
-                match open_output_stream(shared, tap) {
+                match open_output_stream(shared, tap, transport.device.as_deref()) {
                     Ok(stream) => *active_stream = Some(stream),
                     Err(err) => {
                         shared.set_error(Some(err));
@@ -788,6 +843,32 @@ fn handle_cmd(
             false
         }
     }
+}
+
+/// Opens an output stream for a track that has none, carrying the position
+/// over to the new device's rate. Returns whether it opened.
+fn reopen_stream(
+    shared: &Arc<SharedState>,
+    tap: &Mutex<VisualizerTap>,
+    active_stream: &mut Option<ActiveStream>,
+    transport: &mut Transport,
+) -> bool {
+    // Positions count output frames, so carry the position over to the new
+    // device's rate.
+    let old_sr = u128::from(shared.sample_rate.load(Ordering::Relaxed).max(1));
+    match open_output_stream(shared, tap, transport.device.as_deref()) {
+        Ok(stream) => *active_stream = Some(stream),
+        Err(err) => {
+            shared.set_error(Some(err));
+            return false;
+        }
+    }
+    shared.set_error(None);
+    let new_sr = u128::from(shared.sample_rate.load(Ordering::Relaxed).max(1));
+    let frame = u128::from(shared.played_frames.load(Ordering::Relaxed));
+    let frame = u64::try_from(frame * new_sr / old_sr).unwrap_or(u64::MAX);
+    restart_at(frame, shared, transport);
+    true
 }
 
 /// Moves playback to `frame`: stops the current decode session, flushes the
@@ -1044,6 +1125,36 @@ mod tests {
     fn seek_before_decoding_keeps_its_target() {
         let engine = PlaybackEngine::new();
         assert!((engine.seek(120.0).position_sec - 120.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_disconnected_device_falls_back_to_the_default() {
+        let host = cpal::default_host();
+        let id = |device: Option<cpal::Device>| device.and_then(|d| d.id().ok());
+        let default = id(host.default_output_device());
+        assert_eq!(id(output_device(&host, Some("coreaudio:gone"))), default);
+        assert_eq!(id(output_device(&host, Some("not an id"))), default);
+        assert_eq!(id(output_device(&host, None)), default);
+        // Every listed device opens by its id.
+        let (devices, _) = output_devices();
+        for device in devices {
+            let found = id(output_device(&host, Some(&device.id))).map(|id| id.to_string());
+            assert_eq!(
+                found.as_deref(),
+                Some(device.id.as_str()),
+                "{}",
+                device.name
+            );
+        }
+    }
+
+    #[test]
+    fn choosing_a_device_with_nothing_playing_opens_nothing() {
+        let engine = PlaybackEngine::new();
+        let state = engine.set_output_device(Some("coreaudio:gone".into()));
+        assert!(!state.playing);
+        assert_eq!(state.error, None);
+        assert_eq!(engine.set_output_device(None).error, None);
     }
 
     #[test]

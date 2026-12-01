@@ -219,6 +219,12 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] Drag the volume slider from the top to the bottom while a track plays: the loudness falls evenly, with no big jump near either end. Set it to about a third, quit, and reopen: the slider and the loudness are the same. Mute and unmute: the volume comes back to a third.
 - [ ] Play a 5.1 file (a surround FLAC or a 6-channel WAV): you hear the center channel, such as dialogue or a lead vocal, in the middle, and nothing clips.
 
+## Output device
+
+- [ ] Connect a controller or audio interface. In **Settings** > **Playback**, choose it while a track plays: playback moves to it at once at the same spot, and other apps keep playing on the system output. Quit and reopen: it's still chosen and playback goes there.
+- [ ] Unplug the chosen device while playing: playback pauses with a disconnected message, Settings shows the device as "(disconnected)", and play continues on the system default. Plug it back in, pause for a minute, and play: playback is back on the device.
+- [ ] Choose **System default**, then change the output in Control Center while playing: playback follows.
+
 ## System media controls (Now Playing, media keys, AirPods)
 
 - [ ] Play a track with embedded artwork. Control Center's Now Playing and the menu bar show its title, artist, album, and cover, and the progress bar advances in real time. Pause: the bar stops at the right spot. Seek on the waveform: Now Playing jumps to the new position. Play a track without artwork: no stale cover from the previous track. Play a track with a small cover (under 300 px) and one with a non-square cover: both fill the artwork square with no grey bars, and the non-square one shows its middle.

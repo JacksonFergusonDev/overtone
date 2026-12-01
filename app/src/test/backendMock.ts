@@ -142,6 +142,24 @@ function createBackend(): Mocked<Backend> {
       error: null,
     })),
     visualizerFrame: vi.fn(async () => new ArrayBuffer(272 * 4)),
+    audioOutputDevices: vi.fn(async () => ({
+      devices: [
+        { id: "coreaudio:speakers", name: "MacBook Pro Speakers" },
+        { id: "coreaudio:ddj", name: "DDJ-FLX4" },
+      ],
+      default_id: "coreaudio:speakers",
+      selected: null as { id: string; name: string } | null,
+    })),
+    setAudioOutputDevice: vi.fn(
+      async (device: { id: string; name: string } | null) => ({
+        devices: [
+          { id: "coreaudio:speakers", name: "MacBook Pro Speakers" },
+          { id: "coreaudio:ddj", name: "DDJ-FLX4" },
+        ],
+        default_id: "coreaudio:speakers",
+        selected: device,
+      }),
+    ),
     mediaSubscribe: vi.fn(async () => undefined),
     setKeepDisplayAwake: vi.fn(async () => undefined),
     analyzeTrackBeats: vi.fn(async () => ({

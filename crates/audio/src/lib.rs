@@ -21,5 +21,7 @@ pub mod tags;
 pub mod visualizer;
 
 pub use error::AudioError;
-pub use overtone_model::{BeatStructure, PlaybackState, QualityReport, QualityVerdict};
+pub use overtone_model::{
+    BeatStructure, OutputDevice, PlaybackState, QualityReport, QualityVerdict,
+};
 pub use playback::PlaybackEngine;

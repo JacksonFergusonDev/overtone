@@ -92,6 +92,8 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         player::analyze_track_beats,
         player::media_subscribe,
         player::set_keep_display_awake,
+        player::audio_output_devices,
+        player::set_audio_output_device,
     ])
 }
 
@@ -118,6 +120,7 @@ pub fn run() {
                 .join("spectrograms");
             let state = AppState::open(None, cache);
             library::allow_startup_directories(app.handle(), &state);
+            player::restore_output_device(&state);
             let handle = app.handle().clone();
             state.media().attach(Box::new(move |f| {
                 // Fails only while the app is shutting down.
@@ -198,6 +201,7 @@ mod tests {
             ),
             ("plan_repair", serde_json::json!({ "trackIds": [] })),
             ("player_profiles", serde_json::json!({})),
+            ("audio_output_devices", serde_json::json!({})),
             (
                 "set_keep_display_awake",
                 serde_json::json!({ "awake": false }),
@@ -215,6 +219,33 @@ mod tests {
             .deserialize::<Vec<serde_json::Value>>()
             .expect("json");
         assert_eq!(vibes.len(), 2, "parent and child vibe");
+
+        // A chosen output device is remembered even while it isn't connected.
+        let chosen = serde_json::json!({ "id": "coreaudio:gone", "name": "DJ controller" });
+        let outputs = get_ipc_response(
+            &window,
+            request(
+                &key,
+                "set_audio_output_device",
+                serde_json::json!({ "device": chosen }),
+            ),
+        )
+        .expect("set output")
+        .deserialize::<serde_json::Value>()
+        .expect("json");
+        assert_eq!(outputs["selected"], chosen);
+        let outputs = get_ipc_response(
+            &window,
+            request(
+                &key,
+                "set_audio_output_device",
+                serde_json::json!({ "device": null }),
+            ),
+        )
+        .expect("reset output")
+        .deserialize::<serde_json::Value>()
+        .expect("json");
+        assert_eq!(outputs["selected"], serde_json::Value::Null);
 
         let unknown = get_ipc_response(
             &window,

@@ -69,6 +69,8 @@ const COMMANDS: &[&str] = &[
     "player_seek",
     "player_set_volume",
     "player_state",
+    "audio_output_devices",
+    "set_audio_output_device",
     "visualizer_frame",
     "analyze_track_beats",
     "media_subscribe",

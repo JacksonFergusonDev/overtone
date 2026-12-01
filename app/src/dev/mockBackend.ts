@@ -1020,6 +1020,8 @@ export function createMockBackend(): (
     },
   });
 
+  let mockOutputDevice: { id: string; name: string } | null = null;
+
   return async (cmd, args = {}) => {
     const job = metadata.async[cmd];
     if (job) return structuredClone(await job(args));
@@ -1085,6 +1087,19 @@ export function createMockBackend(): (
       case "media_subscribe":
       case "set_keep_display_awake":
         return null;
+      case "audio_output_devices":
+      case "set_audio_output_device":
+        if (cmd === "set_audio_output_device") {
+          mockOutputDevice = (args.device as typeof mockOutputDevice) ?? null;
+        }
+        return {
+          devices: [
+            { id: "coreaudio:speakers", name: "MacBook Pro Speakers" },
+            { id: "coreaudio:ddj", name: "DDJ-FLX4" },
+          ],
+          default_id: "coreaudio:speakers",
+          selected: mockOutputDevice,
+        };
       case "analyze_track_beats":
         return {
           bpm: 128,
