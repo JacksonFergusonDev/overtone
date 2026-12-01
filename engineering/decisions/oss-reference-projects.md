@@ -76,7 +76,7 @@ Overtone already has a Welch spectrum, wall detection, and verdict thresholds in
 
 Overtone currently reads key and BPM only from tags and DJ app libraries (see [key and BPM](key-and-bpm.md)). These projects would let it analyze untagged tracks.
 
-- **[HLLMR-VENTURES/stratum-dsp](https://github.com/HLLMR-VENTURES/stratum-dsp)** (Rust, MIT OR Apache-2.0, can port or depend on). Version 1.0.0 on crates.io, 22 stars. Claims BPM detection (dual tempogram, Grosche et al.) at 87.7% within 2 BPM on 155 tracks, plus Krumhansl-Kessler key detection with Camelot output, HMM beat tracking, and BS.1770 loudness. The accuracy figures are the author's own and were not verified. It uses symphonia 0.5 and is very new. Maps to `crates/audio` and `crates/model/src/key.rs`.
+- **[HLLMR-VENTURES/stratum-dsp](https://github.com/HLLMR-VENTURES/stratum-dsp)** (Rust, MIT OR Apache-2.0, can port or depend on). Version 1.0.0 on crates.io, 22 stars. Claims BPM detection (dual tempogram, Grosche et al.) at 87.7% within 2 BPM on 155 tracks, plus Krumhansl-Kessler key detection with Camelot output, HMM beat tracking, and BS.1770 loudness. On the testing ground it matched Serato's key on 33% of tracks and was within 0.5 BPM on 41%, mostly by halving drum and bass (see [key and BPM](key-and-bpm.md#analyzing-key-and-bpm-ourselves)). It uses symphonia 0.5 and is very new. Maps to `crates/audio` and `crates/model/src/key.rs`.
 - **[mixxxdj/libkeyfinder](https://github.com/mixxxdj/libkeyfinder)** (C++, GPL-3.0-or-later, can port). The key detection algorithm used by Mixxx and many DJ tools, so its results are the community baseline to compare any Rust implementation against. A port is small. Last push 2024-11-25.
 - **[CPJKU/madmom](https://github.com/CPJKU/madmom)** (Python). The code is BSD, but the model and data files are CC BY-NC-SA 4.0. Use the code ideas and do not use or redistribute the weights.
 - **[aubio/aubio](https://github.com/aubio/aubio)** (C, GPL-3.0-or-later, can port). Onset, tempo, and pitch detection.
@@ -107,7 +107,7 @@ rbxport is the stronger UI reference because it matches Overtone's stack.
 
 1. **rbxport** (GPL-2.0-or-later): the same stack and the closest functional overlap. Study its ANLZ writer, `master.db` write path, backup journal, and waveform and tempo analysis before building the Phase 5 cue and beatgrid features. Check per-file headers first.
 2. **Mixxx `src/track/serato/`** (GPL-2.0-or-later): proven parsing of Serato `Markers_`, `Markers2`, and `BeatGrid` with known quirks handled. Use it for the deferred cue and beatgrid work and to cross-check triseratops issues #42 to #46.
-3. **stratum-dsp** (MIT or Apache-2.0) benchmarked against **libkeyfinder** (GPL-3.0-or-later): spike both on the `local/` testing ground to add key and BPM analysis for untagged tracks, comparing against the Serato values already available.
+3. **stratum-dsp** (MIT or Apache-2.0) benchmarked against **libkeyfinder** (GPL-3.0-or-later): done. libkeyfinder matched Serato's key on 67% of tracks and stratum-dsp on 33%, so port libkeyfinder. See [analyzing key and BPM ourselves](key-and-bpm.md#analyzing-key-and-bpm-ourselves).
 4. **flaccheck** (MIT) and **mp3guessenc** (LGPL-2.1-or-later): add MDCT-residual and MP3 encoder evidence to the spectral verdict, so genuine low-passed files separate more reliably from transcodes.
 5. **endjine** (MPL-2.0) and **libdjinterop** (LGPL-3.0): the cheapest path to an Engine DJ sync target, if Overtone adds one.
 
@@ -124,7 +124,6 @@ rbxport is the stronger UI reference because it matches Overtone's stack.
 ## Not verified
 
 - The per-file license headers in rbxport's `rbl-*` crates.
-- stratum-dsp's accuracy claims.
 - mp3guessenc's detection coverage.
 - FLAD's method, Musicat's UI code, and rustmusic-desktop in general.
 - The license of the djl-analysis documentation site that rekordcrate links to. Treat it as read-only until checked.
