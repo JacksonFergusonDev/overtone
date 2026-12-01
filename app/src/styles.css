@@ -165,6 +165,19 @@ kbd {
     "status status status";
 }
 
+/* Fullscreen Visualizer: only the visualizer view fills the window. */
+.app.immersive {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "main";
+}
+
+.app.immersive > .sidebar,
+.app.immersive > .player,
+.app.immersive > .status-bar {
+  display: none;
+}
+
 .main {
   grid-area: main;
   min-width: 0;
@@ -2004,7 +2017,7 @@ details summary {
   padding: 3px 5px;
 }
 
-@container (max-width: 1130px) {
+@container (max-width: 1400px) {
   .visualizer-hud-top {
     left: 12px;
     right: 12px;
@@ -2058,4 +2071,35 @@ details summary {
 
 .duplicate-failures {
   overflow-wrap: anywhere;
+}
+
+/* While fullscreen, the controls and cursor fade out after a few idle seconds. */
+.visualizer-view .visualizer-hud-top,
+.visualizer-view .visualizer-timeline {
+  transition: opacity 0.4s ease;
+}
+
+.visualizer-view.hud-idle {
+  cursor: none;
+}
+
+.visualizer-view.hud-idle .visualizer-hud-top,
+.visualizer-view.hud-idle .visualizer-timeline {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.visualizer-scene-btn.icon-only {
+  padding-inline: 7px;
+}
+
+.visualizer-scene-btn.icon-only svg {
+  display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .visualizer-view .visualizer-hud-top,
+  .visualizer-view .visualizer-timeline {
+    transition: none;
+  }
 }

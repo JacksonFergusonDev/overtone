@@ -4,6 +4,9 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- The Visualizer can fill the screen: press `F` or click the fullscreen button, and the sidebar and player bar make way until you press `F` or `Esc` again. While fullscreen, the controls and pointer fade after a few seconds without input. Press `[` and `]` to step through visualizers and `S` to turn Shuffle on or off.
+- Scene and look changes now land on the track's structure: a new visualizer or look starts as a drop, breakdown, or other section begins, and the 8- or 16-bar interval counts from the start of each section. Changes no longer happen a bar or two before a drop.
+- Visualizers that can't keep up on a large or high-resolution display render at a slightly lower resolution to stay smooth, and return to full sharpness when there is headroom. Each visualizer finds its own level.
 - The library now shows a key and BPM for tracks analyzed by Serato, Traktor, Rekordbox, or Mixed In Key, even when the file's own key and BPM tags are empty. Keys show in Camelot notation whatever notation the source used, and sort around the wheel. Hover over a key or BPM to see where it came from; a dotted underline means another source disagrees, and the inspector lists every source's value. The desktop app reads the DJ apps' libraries at launch and after each scan, only reading them, and `overtone-cli key-bpm` does the same from the command line. See [Key and BPM](docs/key-bpm.md).
 - The desktop app’s **Duplicates** view and `overtone-cli duplicates` find matching audio, likely copies in different formats, and possible regular and extended edits. You can listen to both tracks and stop a long search in the desktop app. Files stay in place.
 - Visualizers now distinguish sustained bass, drum attacks, and treble detail. Kicks send pulses along Synthwave’s rails and through Lattice, while hats catch the edges of Terrain ridges and selected Mosaic panes.

@@ -214,6 +214,9 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] In Ink, check that pigment reaches every edge of the window, each kick throws a visible burst, and the scene settles calmly when paused.
 - [ ] In Synthwave, 8-Bit, Ink, Afterimage, Particles, Lattice, and Mosaic, wait through three bar intervals on a track with an analyzed grid. Check that each moves through its three looks with a smooth crossfade and no flash or jump, and that Mosaic stays calm on a bass-heavy track.
 - [ ] Open the Visualizer once, then switch to each visualizer for the first time. Check that none stalls on its first frame. Go back to Library, play a new track for a few seconds, then return and check that BPM and the bar counter appear right away.
+- [ ] In the Visualizer, press `F`: the window enters macOS fullscreen and only the visualizer shows, with no sidebar or player bar. After about 2.5 seconds without input the controls and pointer fade; moving the mouse brings them back. Press `Esc`, then repeat and leave with `F`, with the fullscreen button, with the green window button, and with Command-1. Each time the window leaves fullscreen and the sidebar and player bar return. Check that `[`, `]`, and `S` change scenes and Shuffle, and that Space still plays and pauses.
+- [ ] Play a track with a clear drop whose sections don't start on an 8-bar phrase (check the timeline). In Shuffle, the visualizer changes as each section starts, by ear on the drop, and never a bar or two before it. With one visualizer selected, its look changes at the same points.
+- [ ] On the largest display available (ideally an external 4K or 5K at 120 Hz if you have one), open Fractal, Black Hole, Ink, and Particles fullscreen for half a minute each. Each runs smoothly; any that stutter at first sharpen or soften briefly and then hold steady, with no repeated flicker between resolutions.
 
 ## Playback quality (listen)
 

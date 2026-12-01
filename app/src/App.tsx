@@ -24,6 +24,7 @@ import {
 import { loadLibrary, useLibrary } from "./store/library";
 import { restoreVolume, subscribeMediaCommands } from "./store/player";
 import { useUi, type View } from "./store/ui";
+import { useVisualizer } from "./store/visualizer";
 import "./styles.css";
 
 const VIEWS: { view: View; render: () => React.ReactNode }[] = [
@@ -42,11 +43,14 @@ function Shell() {
   const visited = useUi((s) => s.visited);
   const modal = useUi((s) => s.modal);
   const inspectorOpen = useUi((s) => s.inspectorOpen);
+  const immersive = useVisualizer((s) => s.fullscreen) && view === "visualizer";
   const showInspector =
     inspectorOpen && (view === "library" || view === "review");
 
   return (
-    <div className={`app${showInspector ? " with-inspector" : ""}`}>
+    <div
+      className={`app${showInspector ? " with-inspector" : ""}${immersive ? " immersive" : ""}`}
+    >
       <Sidebar />
       <main className="main">
         {/* Views stay mounted once shown, so scroll and selection survive. */}

@@ -80,6 +80,57 @@ describe("bar-based scene changes", () => {
     expect(cadence.advance({ bar: 17, playbackRevision: 2 }, 8)).toBe(true);
   });
 
+  it("changes when a new section starts and counts phrases from it", () => {
+    const cadence = new BarCadence();
+    // Intro from bar 1, drop from bar 13 (not on an 8-bar phrase).
+    const clockAt = (bar: number, position: "early" | "late" = "late") => {
+      const inDrop = bar > 13 || (bar === 13 && position === "late");
+      return {
+        bar,
+        playbackRevision: 1,
+        sectionStartBar: inDrop ? 13 : 1,
+        nextSectionStartBar: inDrop ? null : 13,
+      };
+    };
+    const fired: number[] = [];
+    for (let bar = 1; bar <= 30; bar += 1) {
+      // The section switches a frame after the bar does, as at a real boundary.
+      if (cadence.advance(clockAt(bar, "early"), 8)) fired.push(bar);
+      if (cadence.advance(clockAt(bar), 8)) fired.push(bar);
+    }
+    expect(fired).toEqual([9, 13, 21, 29]);
+  });
+
+  it("skips a phrase change just before a new section", () => {
+    const cadence = new BarCadence();
+    const fired: number[] = [];
+    for (let bar = 1; bar <= 12; bar += 1) {
+      const clock = {
+        bar,
+        playbackRevision: 1,
+        sectionStartBar: bar >= 11 ? 11 : 1,
+        nextSectionStartBar: bar >= 11 ? null : 11,
+      };
+      if (cadence.advance(clock, 8)) fired.push(bar);
+    }
+    // Bar 9 would be a phrase change two bars before the section at bar 11.
+    expect(fired).toEqual([11]);
+  });
+
+  it("doesn't treat a seek into another section as a section change", () => {
+    const cadence = new BarCadence();
+    const clock = (bar: number, sectionStartBar: number, revision = 1) => ({
+      bar,
+      playbackRevision: revision,
+      sectionStartBar,
+      nextSectionStartBar: null,
+    });
+    expect(cadence.advance(clock(5, 1), 8)).toBe(false);
+    expect(cadence.advance(clock(40, 33, 2), 8)).toBe(false);
+    expect(cadence.advance(clock(40, 33, 2), 8)).toBe(false);
+    expect(cadence.advance(clock(41, 33, 2), 8)).toBe(true);
+  });
+
   it("uses each shuffled scene once before repeating", () => {
     const scenes = ["core", "terrain", "fractal"];
     const shuffle = new SceneShuffle(scenes);

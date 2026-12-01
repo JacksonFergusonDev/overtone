@@ -6,6 +6,7 @@ import {
   FRAME_FLOATS,
   HEADER_FLOATS,
   parseVisualizerFrame,
+  sectionStartBars,
   SPECTRUM_BINS,
 } from "./frame";
 
@@ -70,5 +71,31 @@ describe("visualizer frame parsing & beat evaluation", () => {
     expect(onBeatTwo.beatInBar).toBe(2);
     expect(onBeatTwo.beatPulse).toBeGreaterThan(0.7);
     expect(onBeatTwo.downbeatPulse).toBeLessThan(0.15);
+  });
+
+  it("finds each section's first bar on the downbeat grid", () => {
+    const downbeats = Array.from({ length: 32 }, (_, i) => 0.6 + i * 2);
+    const structure: BeatStructure = {
+      bpm: 120,
+      beats: downbeats.flatMap((t) => [t, t + 0.5, t + 1, t + 1.5]),
+      downbeats,
+      phrase_boundaries: [],
+      sections: [
+        // The segmenter starts the first section at 0 s, before the first bar.
+        { start_sec: 0, end_sec: downbeats[8], kind: "intro", energy: 0.3 },
+        {
+          start_sec: downbeats[8],
+          end_sec: downbeats[24],
+          kind: "drop",
+          energy: 0.9,
+        },
+        { start_sec: downbeats[24], end_sec: 64, kind: "outro", energy: 0.3 },
+      ],
+      duration_sec: 64,
+      model_used: "beat_this_small",
+    };
+    expect(sectionStartBars(structure)).toEqual([1, 9, 25]);
+    // Section starts agree with the bar counter at the boundary.
+    expect(evaluateBeatState(structure, downbeats[8]).barNumber).toBe(9);
   });
 });

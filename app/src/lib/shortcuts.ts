@@ -57,6 +57,15 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
   {
+    title: "Visualizer",
+    shortcuts: [
+      { keys: ["F"], action: "Fill the screen, or leave fullscreen" },
+      { keys: ["Esc"], action: "Leave fullscreen" },
+      { keys: ["[", "]"], action: "Previous or next visualizer" },
+      { keys: ["S"], action: "Turn Shuffle on or off" },
+    ],
+  },
+  {
     title: "Views",
     shortcuts: [
       { keys: ["⌘ 1"], action: "Library" },

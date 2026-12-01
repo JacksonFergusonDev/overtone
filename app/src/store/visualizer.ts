@@ -24,6 +24,8 @@ export type VisualizerSelection = VisualizerScene | "shuffle";
 export interface VisualizerState {
   scene: VisualizerSelection;
   sceneBars: SceneBars;
+  /** The Visualizer fills the screen, with the sidebar and player bar hidden. */
+  fullscreen: boolean;
   structures: ReadonlyMap<TrackId, BeatStructure>;
   analyzing: ReadonlySet<TrackId>;
   errors: ReadonlyMap<TrackId, string>;
@@ -32,6 +34,7 @@ export interface VisualizerState {
 const initialState: VisualizerState = {
   scene: "nebula",
   sceneBars: 8,
+  fullscreen: false,
   structures: new Map(),
   analyzing: new Set(),
   errors: new Map(),
@@ -45,6 +48,10 @@ export function resetVisualizer(): void {
 
 export function setVisualizerScene(scene: VisualizerSelection): void {
   useVisualizer.setState({ scene });
+}
+
+export function setVisualizerFullscreen(fullscreen: boolean): void {
+  useVisualizer.setState({ fullscreen });
 }
 
 export function setSceneBars(sceneBars: SceneBars): void {

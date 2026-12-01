@@ -9,6 +9,8 @@ import {
   Gamepad2,
   LayoutGrid,
   Loader2,
+  Maximize2,
+  Minimize2,
   Mountain,
   Orbit,
   Snowflake,
@@ -17,7 +19,8 @@ import {
   Sunset,
   Zap,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useHotkeys } from "react-hotkeys-hook";
 import { backend } from "../lib/backend";
 import { trackTitle } from "../lib/format";
 import { VisualizerEngine } from "../lib/visualizer/engine";
@@ -26,8 +29,14 @@ import {
   evaluateBeatState,
   parseVisualizerFrame,
   SECTION_COLORS_CSS,
+  sectionStartBars,
 } from "../lib/visualizer/frame";
+import {
+  setWindowFullscreen,
+  watchWindowFullscreen,
+} from "../lib/visualizer/fullscreen";
 import type { LoudnessReference } from "../lib/visualizer/loudness";
+import type { SceneClock } from "../lib/visualizer/sceneMotion";
 import { useDetails } from "../store/details";
 import { useLibrary } from "../store/library";
 import {
@@ -43,6 +52,7 @@ import { useUi } from "../store/ui";
 import {
   ensureBeatStructure,
   setSceneBars,
+  setVisualizerFullscreen,
   setVisualizerScene,
   useVisualizer,
   type VisualizerScene,
@@ -64,6 +74,9 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
   { id: "lattice", label: "Lattice", icon: Boxes },
   { id: "mosaic", label: "Mosaic", icon: LayoutGrid },
 ];
+
+/** Seconds without mouse or keyboard input before fullscreen hides the controls. */
+const HUD_IDLE_MS = 2500;
 
 // Hot-swap the Three.js VisualizerEngine in place during `vite` / `tauri dev`
 // whenever `engine.ts` or any scene shader module changes, so updated shaders
@@ -99,6 +112,7 @@ export function VisualizerView() {
   );
   const scene = useVisualizer((s) => s.scene);
   const sceneBars = useVisualizer((s) => s.sceneBars);
+  const fullscreen = useVisualizer((s) => s.fullscreen);
   const structure = useVisualizer((s) =>
     currentId === null ? undefined : s.structures.get(currentId),
   );
@@ -117,6 +131,99 @@ export function VisualizerView() {
   const playheadRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [engineRevision, setEngineRevision] = useState(0);
+  const [hudIdle, setHudIdle] = useState(false);
+  const idleTimerRef = useRef<number | null>(null);
+
+  // Show the controls again on any input, and hide them after a pause while
+  // fullscreen so nothing but the visuals is on screen.
+  const wakeHud = useCallback(() => {
+    setHudIdle(false);
+    if (idleTimerRef.current !== null) {
+      window.clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+    }
+    if (useVisualizer.getState().fullscreen) {
+      idleTimerRef.current = window.setTimeout(() => {
+        idleTimerRef.current = null;
+        setHudIdle(true);
+      }, HUD_IDLE_MS);
+    }
+  }, []);
+
+  useEffect(() => {
+    wakeHud();
+    return () => {
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+      }
+    };
+  }, [fullscreen, wakeHud]);
+
+  // Keep the layout in step with the window: leaving fullscreen through the
+  // green button or Control-Command-F also brings back the sidebar.
+  useEffect(
+    () =>
+      watchWindowFullscreen((full) => {
+        if (!full && useVisualizer.getState().fullscreen) {
+          setVisualizerFullscreen(false);
+        }
+      }),
+    [],
+  );
+
+  const toggleFullscreen = useCallback((on?: boolean) => {
+    const next = on ?? !useVisualizer.getState().fullscreen;
+    setVisualizerFullscreen(next);
+    void setWindowFullscreen(next).catch(() => {
+      // The layout still hides the sidebar and player if the window can't.
+    });
+  }, []);
+
+  // Leaving the Visualizer (for example with Command-1) ends fullscreen.
+  useEffect(() => {
+    if (!active && useVisualizer.getState().fullscreen) toggleFullscreen(false);
+  }, [active, toggleFullscreen]);
+
+  const stepScene = useCallback(
+    (delta: number) => {
+      const selection = useVisualizer.getState().scene;
+      const current =
+        selection === "shuffle"
+          ? (engineRef.current?.currentScene ?? SCENES[0].id)
+          : selection;
+      const index = SCENES.findIndex(({ id }) => id === current);
+      const next = (index + delta + SCENES.length) % SCENES.length;
+      setVisualizerScene(SCENES[next].id);
+      wakeHud();
+    },
+    [wakeHud],
+  );
+
+  const hotkeys = { scopes: "global", enabled: active, preventDefault: true };
+  useHotkeys("f", () => toggleFullscreen(), hotkeys, [toggleFullscreen]);
+  useHotkeys(
+    "escape",
+    () => toggleFullscreen(false),
+    { ...hotkeys, enabled: active && fullscreen },
+    [toggleFullscreen],
+  );
+  // Match the typed character, since [ and ] sit on other keys outside US layouts.
+  const typed = { ...hotkeys, useKey: true };
+  useHotkeys("]", () => stepScene(1), typed, [stepScene]);
+  useHotkeys("[", () => stepScene(-1), typed, [stepScene]);
+  useHotkeys(
+    "s",
+    () => {
+      setVisualizerScene(
+        useVisualizer.getState().scene === "shuffle"
+          ? (engineRef.current?.currentScene ?? SCENES[0].id)
+          : "shuffle",
+      );
+      wakeHud();
+    },
+    hotkeys,
+    [wakeHud],
+  );
 
   // Like a video player, keep the display on while the Visualizer plays.
   const awake = active && playing;
@@ -293,13 +400,26 @@ export function VisualizerView() {
         beat.downbeatPulse = 0;
       }
       const grid = struct?.downbeats.length ? struct.downbeats : struct?.beats;
-      const sceneClock =
+      let sceneClock: SceneClock | null = null;
+      if (
+        struct &&
         playing &&
         revision !== null &&
         grid?.length &&
         clock.position >= grid[0]
-          ? { bar: beat.barNumber, playbackRevision: revision }
-          : null;
+      ) {
+        const sectionIndex = beat.section
+          ? struct.sections.indexOf(beat.section)
+          : -1;
+        const starts = sectionStartBars(struct);
+        sceneClock = {
+          bar: beat.barNumber,
+          playbackRevision: revision,
+          sectionStartBar: sectionIndex >= 0 ? starts[sectionIndex] : null,
+          nextSectionStartBar:
+            sectionIndex >= 0 ? (starts[sectionIndex + 1] ?? null) : null,
+        };
+      }
       engineRef.current?.renderFrame(dt, frame, beat, sceneClock);
 
       // Update live HUD refs directly (zero React re-renders per frame).
@@ -342,7 +462,12 @@ export function VisualizerView() {
     (track?.properties.duration_ms ? track.properties.duration_ms / 1000 : 0);
 
   return (
-    <div className="visualizer-view" ref={stageRef}>
+    <div
+      className={`visualizer-view${fullscreen && hudIdle ? " hud-idle" : ""}`}
+      ref={stageRef}
+      onMouseMove={fullscreen ? wakeHud : undefined}
+      onMouseDown={fullscreen ? wakeHud : undefined}
+    >
       <canvas ref={canvasRef} className="visualizer-canvas" />
 
       {webglError && (
@@ -428,10 +553,26 @@ export function VisualizerView() {
               <Shuffle size={14} aria-hidden="true" />
               <span>Shuffle</span>
             </button>
+            <button
+              type="button"
+              className="visualizer-scene-btn icon-only"
+              aria-pressed={fullscreen}
+              aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
+              title={
+                fullscreen ? "Exit fullscreen (F or Esc)" : "Fullscreen (F)"
+              }
+              onClick={() => toggleFullscreen()}
+            >
+              {fullscreen ? (
+                <Minimize2 size={14} aria-hidden="true" />
+              ) : (
+                <Maximize2 size={14} aria-hidden="true" />
+              )}
+            </button>
             <select
               className="visualizer-bar-select"
               aria-label="Change scene every"
-              title="Changes follow the track’s beat grid"
+              title="Changes start with each section of the track and follow its beat grid"
               value={sceneBars}
               onChange={(event) =>
                 setSceneBars(event.currentTarget.value === "16" ? 16 : 8)

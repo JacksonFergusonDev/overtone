@@ -124,6 +124,17 @@ These work when the table has focus (click a row, or press `Tab` to reach it).
 | `U` | Clear the review |
 | `L` | Switch the spectrogram between linear and log |
 
+### Visualizer
+
+These work while the **Visualizer** is open.
+
+| Keys | Action |
+| --- | --- |
+| `F` | Fill the screen, or leave fullscreen |
+| `Esc` | Leave fullscreen |
+| `[` / `]` | Previous or next visualizer |
+| `S` | Turn **Shuffle** on or off |
+
 ### Views
 
 | Keys | Action |
