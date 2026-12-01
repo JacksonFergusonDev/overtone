@@ -75,7 +75,9 @@ fn real_files_parse_cleanly() {
                     path.display(),
                     m2.map_or(0, |m| m.cues.len()),
                     m2.map_or(0, |m| m.loops.len()),
-                    tags.beatgrid.as_ref().map_or(0, |g| g.marker_count()),
+                    tags.beatgrid
+                        .as_ref()
+                        .map_or(0, overtone_sync_serato::tags::BeatGrid::marker_count),
                 ));
                 cues += tags.cue_count();
                 loops += tags.loop_count();
