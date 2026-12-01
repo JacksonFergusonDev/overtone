@@ -58,6 +58,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 - The volume slider now follows how loudness sounds, so the lower half is useful for quiet listening instead of jumping from silent to loud. Overtone remembers your volume between launches, and unmuting goes back to the volume you had before.
 - Now Playing artwork fills its square in Control Center and on the lock screen, with no grey bars around small covers, and very large covers no longer use extra memory while they play.
 - Choose which output device Overtone plays through in **Settings** under **Playback**, such as your controller's headphone output, without changing the output for other apps. Overtone remembers it, and while it's unplugged plays through the system default.
+- The desktop app now keeps a log in `~/Library/Logs/com.jacksonferguson.overtone/`, with the app version and your Mac's macOS version, chip, and memory at the top of each launch. Attach it when you report a problem.
 - Added a Particles visualizer: 65,536 particles swirl through a flowing field, burst outward on bass, and warm in color as the music gets louder.
 - Synthwave drops its palm trees, and its sky now shifts from night blue through magenta to burning orange as each track gets louder. Visualizers that react to loudness adapt to each track's own level, so quiet and loud masters both use the full range.
 - Tunnel now shakes with the loudness of the bass, and Terrain starts filled to the horizon instead of building out over its first seconds. Pausing holds the terrain still.

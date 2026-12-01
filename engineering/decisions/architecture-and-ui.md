@@ -31,6 +31,14 @@ Scene modules read normalized signals from `ctx.levels` (for example, `ctx.level
 
 Ink and Afterimage share two offscreen WebGL targets and swap them each frame while active. Ink uses a procedural flow driven by the existing frequency bands. Afterimage reprojects earlier frames and draws mirrored traces of the existing mono waveform. Both use independently written shaders. The references were [Fluid Music Visualizer](https://github.com/oliver-kopcik/fluid-music-visualizer) ([license](https://github.com/oliver-kopcik/fluid-music-visualizer/blob/main/LICENSE), [vendored code and assets](https://github.com/oliver-kopcik/fluid-music-visualizer/blob/main/NOTICE.md)) and [Far Out Visualizer](https://github.com/afgonczol/far-out-visualizer) ([license](https://github.com/afgonczol/far-out-visualizer/blob/main/LICENSE)). Overtone includes no code, presets, or assets from those projects.
 
+## Logging
+
+The desktop app logs through [`tauri-plugin-log`](https://crates.io/crates/tauri-plugin-log) 2 (MIT or Apache-2.0, maintained by the Tauri team) and the `log` facade, so crates under `crates/` log with `log::warn!` and friends without depending on Tauri. A bundled `.app` has no terminal, so before this `eprintln!` output from the audio engine was lost. The file is `~/Library/Logs/com.jacksonferguson.overtone/Overtone.log`, at `Info` and above, kept to the current file plus four older ones of up to 2 MB each. The first line of every launch gives the app version, macOS version, architecture, CPU, and memory, as IINA's `AppDelegate` logs at startup, and a panic hook writes panics to the file too. Nothing that identifies the user goes in that line (no host name or paths), so the file can be attached to a bug report.
+
+`tracing` with `tracing-appender` was the alternative: structured spans would help later for long jobs, but it needs its own rotation and retention code, and the plugin already handles the app's log directory. Switching later only changes the app crate, since the crates log through `log`.
+
+Spectrogram, beat, and artwork caches are not capped. On the maintainer's Mac they total about 15 MB (plus 10 MB of Beat This! models), spectrograms are already pruned per track when a file changes, and macOS may purge `~/Library/Caches` on its own.
+
 ## TypeScript bindings
 
 Decided November 26, 2026. Rust types that cross the IPC boundary derive `ts_rs::TS` with `#[ts(export)]`, and `cargo test` writes them to `app/src/bindings/` (configured in `.cargo/config.toml`). `TS_RS_LARGE_INT = "number"` maps `i64` and `u64` to `number`, which is exact for SQLite row ids, byte sizes, and millisecond timestamps below 2^53. Commands get thin hand-written wrappers in `app/src/api.ts`. A pre-push hook and CI fail when committed bindings differ from what `cargo test` generates.

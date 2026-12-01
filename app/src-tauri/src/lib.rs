@@ -103,6 +103,49 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
     tauri::generate_context!()
 }
 
+/// Logs to `~/Library/Logs/com.jacksonferguson.overtone/Overtone.log`
+/// (and stderr), which a bundled app otherwise has nowhere to write. Keeps
+/// the current file and four older ones of up to 2 MB each.
+fn logging() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
+    tauri_plugin_log::Builder::new()
+        .clear_targets()
+        .target(Target::new(TargetKind::LogDir { file_name: None }))
+        .target(Target::new(TargetKind::Stderr))
+        .level(log::LevelFilter::Info)
+        .max_file_size(2_000_000)
+        .rotation_strategy(RotationStrategy::KeepSome(4))
+        .build()
+}
+
+/// Logs what a bug report needs first: the app version and the machine.
+/// Nothing that identifies the user (no host name or paths).
+fn log_environment(version: &str) {
+    use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
+    let os = System::long_os_version().unwrap_or_else(|_| "an unknown OS".into());
+    let mut line = format!("Overtone {version} on {os}, {}", System::cpu_arch());
+    let refresh = RefreshKind::nothing()
+        .with_cpu(CpuRefreshKind::nothing())
+        .with_memory(MemoryRefreshKind::nothing().with_ram());
+    if let Ok(system) = System::new_with_specifics(refresh) {
+        if let Some(cpu) = system.cpus().first() {
+            line.push_str(&format!(", {}", cpu.brand()));
+        }
+        line.push_str(&format!(", {} GB memory", system.total_memory() >> 30));
+    }
+    log::info!("{line}");
+}
+
+/// Writes panics to the log as well as stderr, so a crash in a bundled app
+/// leaves a trace.
+fn log_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("{info}");
+        default(info);
+    }));
+}
+
 /// Starts the Tauri application.
 ///
 /// # Panics
@@ -110,9 +153,13 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
 /// Panics if Tauri fails to build or run the desktop application.
 pub fn run() {
     builder::<tauri::Wry>()
+        // First, so everything after it is logged.
+        .plugin(logging())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            log_environment(&app.package_info().version.to_string());
+            log_panics();
             let cache = app
                 .path()
                 .app_cache_dir()

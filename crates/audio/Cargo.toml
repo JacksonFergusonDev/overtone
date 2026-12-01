@@ -11,6 +11,7 @@ beat-this.workspace = true
 blake3.workspace = true
 cpal.workspace = true
 lofty.workspace = true
+log.workspace = true
 colorous.workspace = true
 ebur128.workspace = true
 overtone-ffmpeg.workspace = true
