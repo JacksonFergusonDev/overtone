@@ -3681,8 +3681,10 @@ dependencies = [
 name = "overtone-sync-serato"
 version = "0.1.0"
 dependencies = [
+ "overtone-audio",
  "overtone-fs",
  "overtone-model",
+ "overtone-testkit",
  "rusqlite",
  "serde",
  "serde_json",

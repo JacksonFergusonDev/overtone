@@ -7,6 +7,7 @@ use overtone_core::model::{
     AudioFormat, ImportCheck, ImportIssue, KeyBpmSource, QualityVerdict, ReviewStatus, Track, Vibe,
     VibeId,
 };
+use overtone_sync_serato::SeratoTags;
 use serde::Serialize;
 
 use super::{find_vibe, parse_vibe, resolve_track};
@@ -164,6 +165,43 @@ struct ShowOutput<'a> {
     integrity: Option<overtone_core::model::IntegrityCheck>,
     import_check: Option<ImportCheck>,
     loudness: Option<overtone_core::model::LoudnessReport>,
+    /// Cues, loops, and beatgrid Serato wrote into the file, when it has any.
+    serato: Option<SeratoTags>,
+}
+
+/// Reads Serato's cue, loop, and beatgrid tags. A file that is missing,
+/// unreadable, or not an MP3, FLAC, WAV, AIFF, or MP4 has none to show.
+fn serato_tags(track: &Track) -> Option<SeratoTags> {
+    if track.missing_since.is_some() {
+        return None;
+    }
+    overtone_sync_serato::read_serato_tags(std::path::Path::new(&track.path))
+        .ok()
+        .filter(SeratoTags::has_serato_data)
+}
+
+fn serato_summary(tags: &SeratoTags) -> String {
+    let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+    let mut parts = vec![
+        plural(tags.cue_count(), "cue"),
+        plural(tags.loop_count(), "loop"),
+    ];
+    match &tags.beatgrid {
+        Some(grid) => {
+            let tempo = grid
+                .first_bpm()
+                .map_or_else(String::new, |bpm| format!("{bpm:.2} BPM, "));
+            parts.push(format!(
+                "beatgrid {tempo}{}",
+                plural(grid.marker_count(), "marker")
+            ));
+        }
+        None => parts.push("no beatgrid".to_string()),
+    }
+    if tags.markers2.as_ref().and_then(|m| m.bpm_locked) == Some(true) {
+        parts.push("beatgrid locked".to_string());
+    }
+    parts.join(", ")
 }
 
 pub fn show(library: &Library, args: &ShowArgs, out: &Output) -> Result<(), CoreError> {
@@ -189,6 +227,7 @@ pub fn show(library: &Library, args: &ShowArgs, out: &Output) -> Result<(), Core
             overtone_core::import_check::visible_check(library, track.id)?
         },
         loudness: library.loudness(track.id)?,
+        serato: serato_tags(&track),
     };
     out.emit(&payload, || {
         let t = &track.tags;
@@ -243,6 +282,12 @@ pub fn show(library: &Library, args: &ShowArgs, out: &Output) -> Result<(), Core
                     "Silence",
                     l.leading_silence_ms as f64 / 1000.0
                 );
+            }
+        }
+        if let Some(serato) = &payload.serato {
+            println!("  {:<12} {}", "Serato", serato_summary(serato));
+            for issue in &serato.issues {
+                println!("  {:<12} couldn't read {issue}", "Serato");
             }
         }
         if let Some(check) = &payload.integrity {

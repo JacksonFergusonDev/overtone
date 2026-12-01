@@ -29,7 +29,8 @@ Decided November 26, 2026. This records our evaluation of the Rust crate ecosyst
 - **Subcrate nesting** is encoded directly in the filename inside `_Serato_/Subcrates/` using `%%` as the separator (for example `Dubs%%Deep.crate`).
 - **Avoid writing `database V2`.** Serato reads `.crate` files and imports referenced tracks automatically on launch. Writing `database V2` risks schema drift across undocumented fields and is legacy as Serato DJ 4.x moves its primary store to plaintext SQLite (`~/Library/Application Support/Serato/Library/master.sqlite` on macOS).
 - **Backup before overwrite:** snapshot any existing `.crate` files managed by Overtone before writing via temporary file + atomic rename.
-- **Deferred:** if Overtone later needs to edit Serato cues/loops/beatgrids inside audio files, either fork `triseratops` (patching issues `#42` to `#46`) or write targeted `GEOB` encoders over `lofty`.
+- **Reading cues, loops, and beatgrids is done** (see [below](#reading-cues-loops-and-beatgrids-november-30-2026)), with a read-only parser of our own rather than `triseratops`.
+- **Deferred:** if Overtone later needs to *edit* Serato cues/loops/beatgrids inside audio files, either fork `triseratops` (patching issues `#42` to `#46`) or write targeted `GEOB` encoders over the splicer in `overtone_audio::tags`. The reader's types are the starting point for the encoders, and its tests show what a write must preserve.
 
 ### Format notes from real crates (November 26, 2026)
 
@@ -43,6 +44,28 @@ Checked against 140 real crates (10,228 tracks) from Serato DJ 4. These correct 
 - **Serato DJ 4 context.** Serato 4 keeps its authoritative library in `Library/master.sqlite` and treats `.crate` files and `neworder.pref` as an exported mirror. It records each legacy file's size and MD5 in `last_seen_dbv2_library` (in `root.sqlite`) and appears to re-import files whose hash differs when it starts. Overtone does not touch either SQLite file. Whether Serato 4 keeps externally written crates, or re-exports over them, still needs a manual test in Serato DJ 4 with a throwaway library.
 - **Serato must be closed.** `apply` refuses to write while a process runs from a `Serato DJ*.app` bundle (ignoring `seratodj-monitor` helpers).
 - **`neworder.pref`** is UTF-16BE with `\n` line breaks and lists crates depth-first, parents before children. New crates go after their parent's subtree. Overtone does not create the file when it is missing.
+
+### Reading cues, loops, and beatgrids (November 30, 2026)
+
+`overtone_sync_serato::tags` (`crates/sync-serato/src/tags/`) reads `Serato Markers2` (hot cues with names and colors, saved loops, track color, BPM lock, Flip summaries), the legacy `Serato Markers_` table, and `Serato BeatGrid` from MP3, FLAC, WAV, AIFF, and MP4 files. It never writes. `read_serato_tags(path)` returns a `SeratoTags` value, and each tag decodes on its own, so a damaged BeatGrid is reported in `issues` without hiding good cues. `overtone-cli show <track>` prints a one-line summary, and `--json` includes the full value. Ogg Vorbis isn't read (Overtone doesn't import it).
+
+- **Why not `triseratops`.** It is MPL-2.0 and its real-world bugs (`#42` to `#46`) are still open. A reader of our own needs no tag library and handles those cases directly.
+- **Where the bytes come from.** The reader finds the data itself instead of using `overtone_audio::tags::raw`, whose walkers refuse any file they can't account for byte by byte (they guard writes, and refuse about one file in ten). The reader accepts unsynchronised and truncated ID3 tags, UTF-16 `GEOB` descriptions, duplicate ID3 chunks, and trailing junk, and keeps the frames before a cut. MP3 and the `ID3` chunk of WAV and AIFF use `GEOB` frames; FLAC uses base64 `SERATO_MARKERS_V2` and `SERATO_BEATGRID` Vorbis comments; MP4 uses `----:com.serato.dj:markersv2`, `markers`, and `beatgrid` atoms. All of them are normalised to the `GEOB` form before decoding.
+- **Quirks handled.** Base64 with or without `=` padding, with linefeeds every 72 characters, a trailing newline (including after a full last line), and NUL padding to the tag's old length (`#43`, and `#42` for the padding). One stray character after the last full group (the extra `A` fix for `Markers2`, dropped for `BeatGrid`, matching Mixxx). A `BeatGrid` with no footer byte, or extra ones (`#44`), and with zero markers (`#46`). Cue and loop names are UTF-8. A `Markers_` table is classified by each entry's type byte, not its slot, and MP4 uses 19-byte entries where ID3 uses 22.
+- **Never panics.** Malformed input is a `TagError` naming the tag. Tests truncate and corrupt tags at every offset, and cover hand-built bytes for each container, real tag bytes from `Holzhaus/serato-tags` (`tests/fixtures/serato-tags/`), and the `id3` crate's Serato fixture.
+- **Writes keep it intact.** `crates/sync-serato/tests/tag_write_safety.rs` copies a Serato-tagged MP3 and FLAC into a temporary folder and checks that `read_serato_tags` returns an identical value before and after `write_comment` and `write_fields`.
+- **Real files.** `cargo test --release -p overtone-sync-serato --test real_tags -- --ignored --nocapture` with `OVERTONE_SERATO_TAG_SAMPLES` pointing at a music folder reads every file. On the 1,151 files in `local/music`, 1,033 had Serato data and all of them decoded cleanly, 118 had none, and 0 failed:
+
+  | Format | With Serato data | Without | Failed |
+  | --- | --- | --- | --- |
+  | MP3 | 609 | 43 | 0 |
+  | FLAC | 302 | 64 | 0 |
+  | WAV | 50 | 11 | 0 |
+  | AIFF | 3 | 0 | 0 |
+  | M4A | 69 | 0 | 0 |
+
+  Together they hold 745 hot cues, 631 saved loops, and 1,025 beatgrids (4 with more than one marker). A separate Python decoder that shares no code with the reader counted the `Markers2` cues and loops in the 607 MP3s whose descriptions it could find and agreed on every file.
+- **Licensing.** Layouts follow the MIT-licensed format notes in `Holzhaus/serato-tags`, and the behaviors above were cross-checked against Mixxx's GPL-2.0-or-later `src/track/serato/`. No source was copied. Notices are in `THIRD-PARTY-NOTICES.md`.
 
 ---
 

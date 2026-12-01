@@ -428,3 +428,55 @@ fn rekordbox_tags_dry_run_then_sync_into_a_fixture_db() {
     assert!(ok, "{again}");
     assert_eq!(again["changed"], false);
 }
+
+#[test]
+fn show_summarizes_serato_cues_loops_and_beatgrid() {
+    let dir = TempDir::new().expect("tempdir");
+    let music = dir.path().join("music");
+    std::fs::create_dir_all(&music).expect("mkdir");
+
+    // A tag-only fixture of Serato's GEOB frames, followed by MPEG frames.
+    let mut bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/tags/geob_serato.id3"),
+    )
+    .expect("geob_serato fixture");
+    for i in 0..60u8 {
+        let mut frame = vec![0u8; 417];
+        frame[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, 0x64]);
+        frame[200] = i;
+        bytes.extend_from_slice(&frame);
+    }
+    let serato = music.join("serato.mp3");
+    std::fs::write(&serato, bytes).expect("write");
+    let plain = music.join("plain.flac");
+    overtone_testkit::write_fixture(
+        &plain,
+        &overtone_testkit::Signal::noise(22_050.0),
+        overtone_testkit::Fixture::Flac { bits: 16 },
+    )
+    .expect("plain");
+
+    let (ok, _) = run_json(&dir, &["scan", music.to_str().expect("utf8")]);
+    assert!(ok);
+
+    let (ok, show) = run_json(&dir, &["show", serato.to_str().expect("utf8")]);
+    assert!(ok, "{show}");
+    assert_eq!(show["serato"]["container"], "mp3");
+    assert!(show["serato"]["markers2"].is_object(), "{show}");
+    assert!(show["serato"]["beatgrid"]["terminal"]["bpm"].is_number());
+    assert_eq!(show["serato"]["issues"], serde_json::json!([]));
+
+    let output = cli(&dir)
+        .args(["show", serato.to_str().expect("utf8")])
+        .output()
+        .expect("run cli");
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("Serato"), "{text}");
+    assert!(text.contains("beatgrid"), "{text}");
+
+    let (ok, show) = run_json(&dir, &["show", plain.to_str().expect("utf8")]);
+    assert!(ok);
+    assert_eq!(show["serato"], serde_json::Value::Null);
+}
