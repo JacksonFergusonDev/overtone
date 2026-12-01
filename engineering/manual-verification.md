@@ -139,6 +139,16 @@ Test on a throwaway Serato library: a spare macOS user account, or temporarily s
 - [ ] Tracks on an external drive sync into that drive's `/Volumes/<Drive>/_Serato_` folder and appear in Serato (no external-drive sample has been tested yet).
 - [ ] Serato DJ 3.x, if you still use it, also picks up the crates.
 
+### Serato cues, loops, and beatgrid in `show`
+
+Use clones from `local/music` (`cp -c`), never the originals.
+
+- [ ] `ot show <track>` for a track you set cues and loops on in Serato lists the same number of cues and loops as Serato's cue pads, and the beatgrid BPM matches Serato's BPM display (to two decimals) for a track with a single constant grid.
+- [ ] `ot show --json <track>` shows cue positions (`position_ms`), colors, and names that match what Serato shows, including a track whose cues have non-Latin names.
+- [ ] A track where you locked the beatgrid in Serato shows `beatgrid locked`.
+- [ ] A track you've never loaded in Serato shows no Serato line.
+- [ ] After `ot tag mirror --write` on a clone, `ot show` reports the same cues, loops, and beatgrid, and Serato still shows them (reload the track).
+
 ## Rekordbox XML export
 
 Use a throwaway Rekordbox library (a spare macOS user account, or back up Rekordbox's data folder first). Importing only reads the XML and adds to the Rekordbox collection, but it does add tracks. Export from the scratch library with `ot sync rekordbox --out /tmp/overtone-verify/rekordbox.xml`.
