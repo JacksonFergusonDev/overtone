@@ -216,6 +216,7 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 ## Playback quality (listen)
 
 - [ ] Set the Mac's output to 48 kHz in Audio MIDI Setup and play a 44.1 kHz track with plenty of hi-hats or cymbals. Compare with the same track in Music: the highs sound the same, with no added grit or whistle. Repeat with a 96 kHz file on 44.1 kHz output.
+- [ ] Drag the volume slider from the top to the bottom while a track plays: the loudness falls evenly, with no big jump near either end. Set it to about a third, quit, and reopen: the slider and the loudness are the same. Mute and unmute: the volume comes back to a third.
 - [ ] Play a 5.1 file (a surround FLAC or a 6-channel WAV): you hear the center channel, such as dialogue or a lead vocal, in the middle, and nothing clips.
 
 ## System media controls (Now Playing, media keys, AirPods)

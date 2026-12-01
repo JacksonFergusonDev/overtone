@@ -11,6 +11,8 @@ import {
   playbackReadRevision,
   playTrack,
   resetPlayer,
+  setVolume,
+  toggleMute,
   togglePlay,
   usePlayer,
 } from "./player";
@@ -92,6 +94,41 @@ describe("player transport", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(backend.playerPlay).toHaveBeenCalledOnce();
     expect(usePlayer.getState().playing).toBe(true);
+  });
+});
+
+describe("volume", () => {
+  afterEach(() => localStorage.clear());
+
+  it("remembers the volume and unmutes to it", () => {
+    setVolume(0.35);
+    expect(localStorage.getItem("overtone.volume")).toBe("0.35");
+    expect(backend.playerSetVolume).toHaveBeenLastCalledWith(0.35);
+
+    toggleMute();
+    expect(usePlayer.getState().volume).toBe(0);
+    expect(localStorage.getItem("overtone.volume")).toBe("0");
+    toggleMute();
+    expect(usePlayer.getState().volume).toBe(0.35);
+  });
+
+  it("keeps the volume when the player resets", () => {
+    setVolume(0.5);
+    resetPlayer();
+    expect(usePlayer.getState().volume).toBe(0.5);
+  });
+
+  it("ignores the engine's volume in playback snapshots", async () => {
+    vi.useFakeTimers();
+    setVolume(0.2);
+    vi.mocked(backend.playerPlay).mockResolvedValueOnce({
+      ...playing,
+      volume: 0.8,
+    });
+    usePlayer.setState({ currentId: TRACKS[0].id, playing: false });
+    togglePlay();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usePlayer.getState().volume).toBe(0.2);
   });
 });
 

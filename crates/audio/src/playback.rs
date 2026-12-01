@@ -458,7 +458,11 @@ fn open_output_stream(
                 }
 
                 let playing = cb_shared.playing.load(Ordering::Relaxed);
-                let target_gain = if playing { cb_shared.volume() } else { 0.0 };
+                let target_gain = if playing {
+                    perceptual_gain(cb_shared.volume())
+                } else {
+                    0.0
+                };
                 let frames = output.len() / channels;
 
                 if !playing && current_gain <= 1e-5 {
@@ -542,6 +546,13 @@ fn open_output_stream(
         playback_tx,
         sample_rate,
     })
+}
+
+/// Gain for a volume slider position: a cubic curve, as mpv (which IINA
+/// plays through) uses, so equal slider steps sound like equal changes in
+/// loudness. Half way is about -18 dB rather than linear gain's -6 dB.
+fn perceptual_gain(volume: f32) -> f32 {
+    volume * volume * volume
 }
 
 /// What the control thread is playing.
@@ -1033,6 +1044,14 @@ mod tests {
     fn seek_before_decoding_keeps_its_target() {
         let engine = PlaybackEngine::new();
         assert!((engine.seek(120.0).position_sec - 120.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn volume_follows_a_cubic_curve() {
+        assert!(perceptual_gain(0.0).abs() < f32::EPSILON);
+        assert!((perceptual_gain(1.0) - 1.0).abs() < f32::EPSILON);
+        let half_db = 20.0 * perceptual_gain(0.5).log10();
+        assert!((half_db + 18.06).abs() < 0.01, "{half_db}");
     }
 
     #[test]
