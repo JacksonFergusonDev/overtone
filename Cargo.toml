@@ -94,6 +94,7 @@ thiserror = "2"
 unicode-normalization = "0.1"
 ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip", "json"] }
 rusty-chromaprint = "0.3.0"
+rustfft = "6.4.1"
 uuid = { version = "1.29", features = ["v4"] }
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
 walkdir = "2.5.1"

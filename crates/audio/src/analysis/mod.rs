@@ -16,6 +16,7 @@ pub mod beats;
 pub mod decode;
 pub mod duplicates;
 pub mod fingerprint;
+pub mod frame_grid;
 pub(crate) mod source;
 mod spectrogram;
 mod spectrum;
@@ -41,7 +42,7 @@ use crate::AudioError;
 
 /// Version of the analyzer's heuristics. Bump it whenever thresholds or
 /// measurements change, so stored reports from older versions are re-run.
-pub const ANALYZER_VERSION: u32 = 2;
+pub const ANALYZER_VERSION: u32 = 3;
 
 /// Points in [`Analysis::spectrum_summary`].
 pub const SPECTRUM_SUMMARY_POINTS: usize = 512;
@@ -166,6 +167,7 @@ fn analyze_source(
     let mut true_peak: Option<true_peak::TruePeak> = None;
     let mut frames_seen = 0_u64;
     let mut first_sound: Option<u64> = None;
+    let mut grid = (!info_is_lossy(decoder.info().format)).then(frame_grid::GridCapture::new);
 
     while let Some(block) = decoder.next_block()? {
         let channels = block.channels;
@@ -248,6 +250,9 @@ fn analyze_source(
             waveform.push(min, max);
             mono.push(sum * scale);
         }
+        if let Some(capture) = grid.as_mut() {
+            capture.push(&mono);
+        }
         if let Some(w) = welch.as_mut() {
             match image.as_mut() {
                 Some(img) => w.push(&mono, &mut |power| img.push(power)),
@@ -283,12 +288,19 @@ fn analyze_source(
         (duration_secs * 1000.0).round() as u64,
     );
     let info = decoder.info().clone();
+    let frame_grid = match grid {
+        Some(capture) if sample_rate <= frame_grid::MAX_SAMPLE_RATE_HZ => {
+            capture.finish(sample_rate)
+        }
+        _ => frame_grid::FrameGridCheck::NotRun,
+    };
     let judgement = verdict::judge(
         &summary,
         verdict::Context {
             format: info.format,
             sample_rate,
             bitrate_kbps,
+            frame_grid,
         },
     );
 
@@ -323,6 +335,14 @@ fn analyze_source(
         decoded_by_ffmpeg: decoder.decoded_by_ffmpeg(),
         loudness,
     })
+}
+
+/// MP3 and AAC files carry their own frame grid, so it says nothing there.
+fn info_is_lossy(format: overtone_model::AudioFormat) -> bool {
+    matches!(
+        format,
+        overtone_model::AudioFormat::Mp3 | overtone_model::AudioFormat::Aac
+    )
 }
 
 fn to_db(linear: f64) -> Option<f64> {

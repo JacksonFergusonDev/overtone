@@ -3552,6 +3552,7 @@ dependencies = [
  "realfft",
  "rtrb",
  "rubato 3.0.0",
+ "rustfft",
  "rusty-chromaprint",
  "serde",
  "serde_json",

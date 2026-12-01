@@ -58,7 +58,7 @@ Because `overtone-audio` already decodes every track during ingest and quality s
 |---|---|---|---|
 | Hard wall 15-17.2 kHz, nothing above | Suspect (128 kbps origin) | Suspect (fake hi-res) | Suspect if 1.5 kHz or more under the bitrate's expected cutoff, Warning if 0.7 kHz under, else Pass |
 | Hard wall 17.2-19.6 kHz | Suspect if at least 600 dB/oct, 30 dB drop and 30 dB peak-hold gap, else Warning | Suspect | as above |
-| Hard wall 19.6-20.8 kHz | Warning (a 320 kbps transcode or a genuine master) | Suspect | as above |
+| Hard wall 19.6-20.8 kHz | Warning (a 320 kbps transcode or a genuine master); Pass since version 3 when no frame grid is found | Suspect | as above |
 | Hard wall under 15 kHz | Warning (low bitrate or deliberate filter) | Suspect | as above |
 | Soft shelf (80-250 dB/oct) under 20.8 kHz | Warning | not flagged on its own | as above |
 | Wall with sporadic content above | Warning (Suspect kept at 15-17.2 kHz) | not flagged | Warning if under the Suspect margin, else Pass |
@@ -90,6 +90,66 @@ True peak and sample peak no longer come from `ebur128`. `analysis::true_peak` u
 Rendering a spectrogram in the app reruns the analysis. When the stored report is from the current analyzer and the file hasn't changed since, it now skips loudness and keeps the stored values (`AnalysisOptions::skip_loudness`): 11.9 s for the same 39 files, against 26.3 s before.
 
 On `local/`: average integrated loudness -7.5 LUFS (from -29.1 to -1.6), 1,067 of 1,151 files with a true peak above 0 dBTP, 703 with clipped runs, and 48 with half a second or more of leading silence (up to 6.1 s). Modern club masters are loud and clip routinely, so these are information for the DJ, not verdicts.
+
+## Analyzer version 3: frame-grid detector
+
+Decided December 1, 2026. The spectrum can't tell a LAME V0 or 256 kbps AAC transcode from a genuine file, because those encoders keep content to the top of the band (S5 below), and it can't tell a 320 kbps transcode from a master with its own 20 kHz low-pass. Version 3 adds a second signal for lossless containers that doesn't depend on the spectrum: the frame grid a lossy encoder leaves in decoded audio. The code is `crates/audio/src/analysis/frame_grid/`.
+
+### Method
+
+An MP3 encoder cuts audio into granules of 576 samples and an AAC-LC encoder into frames of 1024, transforms each one, and quantizes the coefficients, many of them to exactly zero. Decoding inverts the transform, so running the encoder's own analysis transform on the decoded audio at the original alignment gives the quantized coefficients back, and every zero reads at the 16-bit rounding floor. One sample off, the zeros fill in with leakage from their neighbours. A decoded lossy file therefore has one phase (sample offset modulo the frame length) at which an unusual share of coefficients vanish, the same phase throughout the track. Genuine audio has no such phase. This is the "inverse decoder" idea (Moehrs, Herre and Geiger, AES 2002) used in MP3 double-compression forensics (Yang, Shi and Huang, 2009).
+
+- **Transforms.** MP3: the MPEG-1 Layer III analysis filterbank (32-band polyphase filter from ISO/IEC 11172-3 Annex C, 18-line MDCT over a 36-sample sine window, long blocks only, alias-reduction butterflies), written from the standard. AAC: a 2048-sample MDCT with each of the two long windows AAC-LC can signal: sine (Apple's encoder) and Kaiser-Bessel-derived with alpha 4 (ffmpeg's encoder). Each hypothesis needs its own window; a sine scan doesn't see a KBD grid.
+- **Counting.** A coefficient counts as zero below 4 times the RMS that 16-bit rounding noise alone produces in that transform. Lines from 0.5 to 16 kHz are counted. Above 16 kHz, a low-passed source (lossy or genuine) is empty at every phase, which only dilutes the contrast; counting up to 20 kHz missed one of four Apple 256 kbps transcodes.
+- **Segments.** While the analysis streams, the mono mix is sampled in segments of 8,192 samples, first every 65,536 samples; past 16 segments every other one is dropped and the spacing doubles, so 8 to 16 segments cover any track. Segments under -50 dBFS are skipped, and fewer than 4 usable segments means no search.
+- **Search.** For each hypothesis, two segments (at a third and two thirds of the usable ones) are scanned at every phase (576 or 1024) over 4 MP3 granules or 3 AAC frames. A phase standing 8 robust standard deviations (1.4826 times the median absolute deviation, floored at the binomial standard deviation) above the segment's other phases becomes the candidate. Every usable segment then compares the candidate (8 granules or 6 frames) with control phases (the 17 other granule starts that share its 32-sample polyphase offset for MP3, 16 phases 61 samples apart for AAC). A segment confirms the grid when its zero share is 4 standard deviations above the controls and 1.5 times their mean. A grid counts when at least 3 segments, and a third of all usable segments, confirm it.
+- **Scope.** Only lossless containers at 48 kHz or below. MP3 and AAC files carry their own grid, and hi-res files made from lossy audio were resampled, which erases it.
+
+### Verdict rules
+
+- Lossless file with a grid: **Suspect** whatever the spectrum shows, confidence 0.75 + 0.2 times the share of confirming segments. The reason names the codec, the confirming segments, and the cutoff if there is one, or says the source was a high-bitrate encode that keeps content to the top of the band.
+- Lossless file with a hard wall at 19.6-20.8 kHz, no sporadic content above it, and a search that ran and found no grid: **Pass** (confidence 0.45-0.65), "most likely the master's own low-pass". Previously Warning.
+- Everything else is unchanged. A clean search doesn't clear lower walls: a 15-19.6 kHz wall in a lossless file is still most likely a lossy source, possibly one the search can't see (below).
+
+### Alternatives considered
+
+- **flaccheck's quantization detector** (MIT). Its "MDCT residual" runs a 1024-point MDCT without a window at six fixed positions, never searching for the encoder's frame alignment, so it can't find a lattice that only exists at one phase; its MP3 check is the largest band-to-band energy ratio (a cutoff detector) plus granule energy variation, which any music has. Neither was ported or used as a dependency.
+- **flac-verifier** (AGPL): its README describes per-codec MDCT lattice checks; only the idea was used, no code.
+- **A plain MDCT for MP3.** A 1152-sample sine MDCT at hop 576 found no grid in V0 transcodes; the hybrid filterbank is needed.
+- **mp3guessenc** (LGPL) for reading the LAME header of MP3 files was left out of this package: it doesn't help lossless files, where the grid detector now does the work.
+
+The only new dependency is `rustfft` 6.4.1 (MIT or Apache-2.0, already in the tree through `realfft`), for the complex FFT inside the AAC MDCT. The ISO synthesis window table is copied from Symphonia 0.6.1 into its own file, which stays MPL-2.0 (`frame_grid/iso_window.rs`); the analysis window is that table divided by 32.
+
+### Measurements
+
+Synthetic transcodes, made from 40 s of four genuine CD-quality FLACs from `local/music` (`cargo run --release -p overtone-audio --example frame_grid_survey -- <list>`):
+
+| Source | Grid found | Verdict before | Verdict now |
+|---|---|---|---|
+| Genuine (4) | 0 | 4 Pass | 4 Pass |
+| LAME V0 (4) | 4 MP3 | 3 Pass, 1 Warning | 4 Suspect |
+| LAME 320 kbps (4) | 4 MP3 | 1 Pass, 3 Warning | 4 Suspect |
+| LAME 128 kbps (4) | 4 MP3 | 3 Suspect, 1 Warning | 4 Suspect |
+| Apple AAC 256 kbps (4) | 4 AAC (sine) | 4 Pass | 4 Suspect |
+| ffmpeg AAC 256 kbps (4) | 4 AAC (KBD) | 4 Pass | 4 Suspect |
+
+Robustness on two of the sources: the grid survives a 24-bit decode, a -3 dB gain change, `lame --decode` instead of ffmpeg, LAME V2, Apple AAC 320 kbps, and a V0 encode at 48 kHz. It does not survive resampling the decoded V0 to 48 kHz. Genuine files with a -3 dB gain change or an extra 19 kHz low-pass show no grid.
+
+On `local/` (1,151 files, release CLI against a temporary library, `audit --all`, 4 threads): 1,103 pass, 20 warning, 23 suspect, 5 inconclusive, against 1,092, 39, 15, and 5 for version 2. The search ran on all 430 lossless files (the 69 M4A files are AAC and skip it) and found a grid in 11. Chance candidates (a phase that passed the scan but wasn't a grid) confirmed in at most 2 segments; the 11 grids confirmed in 5 to 16. Changed verdicts:
+
+- **Pass to Suspect (3):** "05 Danger (Habstrakt VIP)" (AAC, 11 of 14 segments), and "17 - YUCK" (MP3, 6 of 16) and "18 - DAMN" (MP3, 9 of 10) from the album *BRAVE*, both at the same grid phase, which suggests the same decoder made the whole album.
+- **Warning to Suspect (5):** Danny Byrd "Sweet Harmony" (AAC, 16 of 16, 18.6 kHz cutoff), Danny Byrd "Red Mist VIP" (MP3, 15 of 16, 20.1 kHz), "Face to Face Again (Seba remix)" (MP3, 8 of 9, 20.1 kHz), DJ Luck & MC Neat "Poision" (AAC, 9 of 13, 18.8 kHz), and Y U QT "Hyph Mngo Dub" (MP3, 5 of 9, 20.3 kHz).
+- **Warning to Pass (13):** steep 19.7-20.8 kHz walls with no grid: Bring Me The Horizon "Can You Feel My Heart (Sota Remix)", Koven "The Outlines", "Forbidden Feelingz", Jungle "Back On 74 (waypoint edit)", Calibre "Even If", efan "SO U KNO" and "WHITE NOISE" bootlegs, SP.MC "Big Request", "Saving Flowers", Salute "Double Luxury" and "feel the same x softly", RUFUS "Innerbloom", "All That Matters", and Eric Prydz "Sunset At Café Mambo".
+
+The two lossless Suspects from version 2 ("Rolling In The Deep (Dimension DNB Remix)" and "Work (Proppa x Rich DietZ…)") stay Suspect and now show AAC grids, so their sources were AAC, not MP3 as the spectrum suggested.
+
+Cost: on 42 lossless files from `local/music` (single thread, warm cache, loudness skipped, two runs each), analysis took 36.2 s with the search against 32.5 s without, about 88 ms per file or 11%. Lossy files skip the search. The full audit took 386 s against 351 s for version 2, but those runs were a day apart on the fanless M3 and the difference is within the thermal spread seen in S8.
+
+### Limitations
+
+- Resampled, time-stretched, or otherwise processed lossy sources lose the grid, and Opus, Vorbis, and AAC short blocks or other frame sizes aren't searched. A clean search therefore only clears 19.6-20.8 kHz walls, and those 13 files are listed for a listening check.
+- A track that is mostly one sample-exact lossy loop could in principle show a grid. None did on `local/`.
+- Two segments are scanned per hypothesis. A transcode whose two scanned segments are both dense, loud passages can be missed; one of 24 synthetic transcodes needed the lower 16 kHz band limit to be found.
 
 ## Measurements
 
@@ -132,7 +192,7 @@ FFT is just over the 15% threshold, so S2 compared `phastft` 0.4.1: a complex FF
 | AAC 128 kbps | 1 | 22 | 1 | |
 | AAC 256 kbps | 24 | 0 | 0 | full band |
 
-128 kbps sources are caught every time, and 192-320 kbps sources mostly land on Warning, as intended. LAME V0 and 256 kbps AAC keep content to Nyquist and can't be detected from the spectrum; that needs the MDCT or frame-alignment detector (S9). Decoding these loud masters clipped, which put a flat floor 15-20 dB under the program above the cutoff; the flat-floor rule exists because of this.
+128 kbps sources are caught every time, and 192-320 kbps sources mostly land on Warning, as intended. LAME V0 and 256 kbps AAC keep content to Nyquist and can't be detected from the spectrum; analyzer version 3 catches them with the [frame-grid detector](#analyzer-version-3-frame-grid-detector). Decoding these loud masters clipped, which put a flat floor 15-20 dB under the program above the cutoff; the flat-floor rule exists because of this.
 
 The synthetic fixtures behave as designed: brick walls at 16 and 19 kHz are Suspect, 20.5 kHz is Warning, 12 and 60 dB/oct roll-offs pass, a 96 kHz file with content to 20 kHz is Suspect, and a full-band 96 kHz file passes.
 
