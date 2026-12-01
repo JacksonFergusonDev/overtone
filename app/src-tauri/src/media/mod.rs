@@ -205,11 +205,25 @@ fn dispatch(listener: &Listener, command: MediaCommand) -> bool {
         .is_some_and(|channel| channel.send(command).is_ok())
 }
 
+/// The side of the square cover handed to Now Playing. Control Center and
+/// the lock screen draw it at most about this large on a Retina display.
+const ARTWORK_SIDE: u32 = 600;
+
 /// Writes `track`'s cover art into `dir` for Now Playing to load, removing
 /// the previous track's. Returns the file, or `None` if there is no cover or
 /// it can't be written.
+///
+/// The cover is written as a 600 px square JPEG, as IINA's
+/// `NowPlayingInfoManager` does with a thumbnail: a 3000 px cover would
+/// otherwise be decoded in full by AppKit and held for as long as it plays,
+/// and macOS draws a small one with grey bars. A cover that can't be decoded
+/// is written as it is.
 pub fn cache_artwork(dir: &Path, track: TrackId, bytes: &[u8]) -> Option<PathBuf> {
-    let extension = image_extension(bytes)?;
+    let thumbnail = artwork_thumbnail(bytes);
+    let (bytes, extension) = match &thumbnail {
+        Some(jpeg) => (jpeg.as_slice(), "jpg"),
+        None => (bytes, image_extension(bytes)?),
+    };
     fs::create_dir_all(dir).ok()?;
     let name = format!("{}.{extension}", track.0);
     if let Ok(entries) = fs::read_dir(dir) {
@@ -224,6 +238,34 @@ pub fn cache_artwork(dir: &Path, track: TrackId, bytes: &[u8]) -> Option<PathBuf
     fs::write(&tmp, bytes).ok()?;
     fs::rename(&tmp, &path).ok()?;
     Some(path)
+}
+
+/// `bytes` decoded, cropped to a centered square, scaled to
+/// [`ARTWORK_SIDE`], and encoded as JPEG.
+fn artwork_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
+    let cover = image::load_from_memory(bytes).ok()?;
+    let side = cover.width().min(cover.height());
+    if side == 0 {
+        return None;
+    }
+    let square = cover.crop_imm(
+        (cover.width() - side) / 2,
+        (cover.height() - side) / 2,
+        side,
+        side,
+    );
+    let scaled = square
+        .resize_exact(
+            ARTWORK_SIDE,
+            ARTWORK_SIDE,
+            image::imageops::FilterType::CatmullRom,
+        )
+        .to_rgb8();
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+        .encode_image(&scaled)
+        .ok()?;
+    Some(jpeg)
 }
 
 /// The extension for an image format AppKit decodes, from its magic bytes.
@@ -369,23 +411,59 @@ mod tests {
         assert!(!dispatch(&session.listener, MediaCommand::Play));
     }
 
+    fn encoded(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
+        let cover = image::RgbImage::from_fn(width, height, |x, y| {
+            image::Rgb([
+                u8::try_from(x % 256).unwrap_or(0),
+                u8::try_from(y % 256).unwrap_or(0),
+                128,
+            ])
+        });
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        cover.write_to(&mut bytes, format).expect("encode");
+        bytes.into_inner()
+    }
+
     #[test]
     fn artwork_cache_keeps_only_the_current_cover() {
         let dir = tempfile::TempDir::new().expect("tempdir");
         let covers = dir.path().join("now-playing");
-        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
-        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A];
+        let png = encoded(40, 40, image::ImageFormat::Png);
+        let unreadable_jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
 
-        let first = cache_artwork(&covers, TrackId(1), &jpeg).expect("jpeg");
+        let first = cache_artwork(&covers, TrackId(1), &png).expect("png");
         assert_eq!(first.file_name().unwrap(), "1.jpg");
-        assert_eq!(fs::read(&first).unwrap(), jpeg);
 
-        let second = cache_artwork(&covers, TrackId(2), &png).expect("png");
-        assert_eq!(second.file_name().unwrap(), "2.png");
+        // A cover that doesn't decode is passed through as it is.
+        let second = cache_artwork(&covers, TrackId(2), &unreadable_jpeg).expect("jpeg");
+        assert_eq!(second.file_name().unwrap(), "2.jpg");
+        assert_eq!(fs::read(&second).unwrap(), unreadable_jpeg);
         assert!(!first.exists());
         assert_eq!(fs::read_dir(&covers).unwrap().count(), 1);
 
         assert_eq!(cache_artwork(&covers, TrackId(3), b"not an image"), None);
+    }
+
+    #[test]
+    fn covers_become_a_600_px_square() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        for (width, height, format) in [
+            // Large covers are scaled down, small ones up, and a wide one
+            // is cropped to its middle.
+            (3_000, 3_000, image::ImageFormat::Jpeg),
+            (200, 200, image::ImageFormat::Png),
+            (1_200, 800, image::ImageFormat::Png),
+        ] {
+            let path = cache_artwork(dir.path(), TrackId(1), &encoded(width, height, format))
+                .expect("cached");
+            let cached = image::open(&path).expect("decodes");
+            assert_eq!(
+                (cached.width(), cached.height()),
+                (600, 600),
+                "{width}x{height}"
+            );
+            assert_eq!(image_extension(&fs::read(&path).unwrap()), Some("jpg"));
+        }
     }
 
     #[test]
