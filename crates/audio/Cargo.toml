@@ -18,6 +18,7 @@ overtone-fs.workspace = true
 overtone-model.workspace = true
 png.workspace = true
 rtrb.workspace = true
+rubato.workspace = true
 rusty-chromaprint.workspace = true
 realfft.workspace = true
 serde.workspace = true

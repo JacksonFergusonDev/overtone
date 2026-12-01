@@ -213,6 +213,11 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] In Synthwave, 8-Bit, Ink, Afterimage, Particles, Lattice, and Mosaic, wait through three bar intervals on a track with an analyzed grid. Check that each moves through its three looks with a smooth crossfade and no flash or jump, and that Mosaic stays calm on a bass-heavy track.
 - [ ] Open the Visualizer once, then switch to each visualizer for the first time. Check that none stalls on its first frame. Go back to Library, play a new track for a few seconds, then return and check that BPM and the bar counter appear right away.
 
+## Playback quality (listen)
+
+- [ ] Set the Mac's output to 48 kHz in Audio MIDI Setup and play a 44.1 kHz track with plenty of hi-hats or cymbals. Compare with the same track in Music: the highs sound the same, with no added grit or whistle. Repeat with a 96 kHz file on 44.1 kHz output.
+- [ ] Play a 5.1 file (a surround FLAC or a 6-channel WAV): you hear the center channel, such as dialogue or a lead vocal, in the middle, and nothing clips.
+
 ## System media controls (Now Playing, media keys, AirPods)
 
 - [ ] Play a track with embedded artwork. Control Center's Now Playing and the menu bar show its title, artist, album, and cover, and the progress bar advances in real time. Pause: the bar stops at the right spot. Seek on the waveform: Now Playing jumps to the new position. Play a track without artwork: no stale cover from the previous track.

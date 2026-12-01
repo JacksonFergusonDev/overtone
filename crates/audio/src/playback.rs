@@ -8,8 +8,9 @@
 //! - A dedicated audio-control thread owns the `cpal::Stream` (which is `!Send`
 //!   on some targets) and feeds `playback_ring` from the current decode session.
 //! - A background decode thread streams blocks out of Overtone's existing
-//!   `Decoder` (`symphonia`, with `overtone-ffmpeg` fallback), resamples to the
-//!   output device rate, and keeps at most [`DECODE_AHEAD_SAMPLES`] decoded
+//!   `Decoder` (`symphonia`, with `overtone-ffmpeg` fallback), mixes it down
+//!   to stereo and resamples it to the output device rate with a sinc filter
+//!   (see [`crate::resample`]), and keeps at most [`DECODE_AHEAD_SAMPLES`] decoded
 //!   ahead of playback, so memory stays at a few MB however long the track is.
 //!   Like mpv (which IINA plays through), a seek reopens decoding at the
 //!   container position and decodes forward to the exact sample, instead of
@@ -28,6 +29,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use crate::AudioError;
 use crate::analysis::decode::Decoder;
 use crate::analysis::source::Source;
+use crate::resample::{StereoResampler, downmix_to_stereo};
 use crate::visualizer::VisualizerDsp;
 
 /// ~340 ms of stereo f32 at 48 kHz (must be even).
@@ -832,36 +834,55 @@ fn decode_session(
     };
 
     let mut resampler = StereoResampler::new(source.info().sample_rate_hz.max(1), target_sr);
+    let mut stereo = Vec::with_capacity(16_384);
     let mut local_chunk = Vec::with_capacity(16_384);
 
     loop {
         if cancel.load(Ordering::Relaxed) {
             return;
         }
-        match source.next_block() {
+        local_chunk.clear();
+        let error = match source.next_block() {
             Ok(Some(block)) => {
                 if block.sample_rate > 0 {
-                    resampler.set_source_rate(block.sample_rate);
+                    resampler.set_source_rate(block.sample_rate, &mut local_chunk);
                 }
-                local_chunk.clear();
-                resampler.push_interleaved(block.samples, block.channels, &mut local_chunk);
-                if !push_all(&mut producer, &local_chunk, cancel) {
+                stereo.clear();
+                downmix_to_stereo(block.samples, block.channels, &mut stereo);
+                resampler.push(&stereo, &mut local_chunk);
+                if !push_frames(&mut producer, &local_chunk, status, cancel) {
                     return;
                 }
-                status
-                    .produced_frames
-                    .fetch_add((local_chunk.len() / 2) as u64, Ordering::Release);
+                continue;
             }
-            Ok(None) => {
-                status.finish(None);
-                return;
-            }
-            Err(err) => {
-                status.finish(Some(err.to_string()));
-                return;
-            }
+            Ok(None) => None,
+            Err(err) => Some(err.to_string()),
+        };
+        // Play out what the resampler still holds before finishing.
+        resampler.finish(&mut local_chunk);
+        if !push_frames(&mut producer, &local_chunk, status, cancel) {
+            return;
         }
+        status.finish(error);
+        return;
     }
+}
+
+/// Writes `samples` into `producer` and counts them as produced. Returns
+/// `false` if the session was cancelled first.
+fn push_frames(
+    producer: &mut Producer<f32>,
+    samples: &[f32],
+    status: &DecodeStatus,
+    cancel: &AtomicBool,
+) -> bool {
+    if !push_all(producer, samples, cancel) {
+        return false;
+    }
+    status
+        .produced_frames
+        .fetch_add((samples.len() / 2) as u64, Ordering::Release);
+    true
 }
 
 /// Writes all of `samples` (an even count) into `producer`, waiting for room.
@@ -886,105 +907,6 @@ fn push_all(producer: &mut Producer<f32>, mut samples: &[f32], cancel: &AtomicBo
         }
     }
     true
-}
-
-/// Fast, stateful linear stereo resampler so 44.1 kHz, 48 kHz, 88.2 kHz, and
-/// 96 kHz tracks all play at exact pitch on any CoreAudio output device.
-struct StereoResampler {
-    src_rate: u32,
-    dst_rate: u32,
-    frac: f64,
-    prev_l: f32,
-    prev_r: f32,
-    has_prev: bool,
-}
-
-impl StereoResampler {
-    fn new(src_rate: u32, dst_rate: u32) -> Self {
-        Self {
-            src_rate: src_rate.max(1),
-            dst_rate: dst_rate.max(1),
-            frac: 0.0,
-            prev_l: 0.0,
-            prev_r: 0.0,
-            has_prev: false,
-        }
-    }
-
-    fn set_source_rate(&mut self, src_rate: u32) {
-        if src_rate > 0 {
-            self.src_rate = src_rate;
-        }
-    }
-
-    fn push_interleaved(&mut self, input: &[f32], channels: usize, out: &mut Vec<f32>) {
-        if channels == 0 || input.len() < channels {
-            return;
-        }
-        let frames = input.len() / channels;
-
-        // Fast path: sample rates already match.
-        if self.src_rate == self.dst_rate {
-            out.reserve(frames * 2);
-            if channels == 2 {
-                out.extend_from_slice(&input[..frames * 2]);
-            } else if channels == 1 {
-                for &s in &input[..frames] {
-                    out.push(s);
-                    out.push(s);
-                }
-            } else {
-                for f in 0..frames {
-                    let base = f * channels;
-                    out.push(input[base]);
-                    out.push(input[base + 1]);
-                }
-            }
-            return;
-        }
-
-        let step = f64::from(self.src_rate) / f64::from(self.dst_rate);
-        let sample_at = |idx: usize| -> (f32, f32) {
-            let base = idx * channels;
-            if channels == 1 {
-                let s = input[base];
-                (s, s)
-            } else {
-                (input[base], input[base + 1])
-            }
-        };
-
-        if !self.has_prev {
-            let (l, r) = sample_at(0);
-            self.prev_l = l;
-            self.prev_r = r;
-            self.has_prev = true;
-        }
-
-        // Virtual stream: index -1 is (prev_l, prev_r), 0..frames are `input`.
-        while self.frac < (frames as f64) {
-            #[allow(clippy::cast_possible_truncation)]
-            let pos = self.frac.floor() as isize;
-            #[allow(clippy::cast_possible_truncation)]
-            let t = (self.frac - (pos as f64)) as f32;
-            let (l0, r0) = if pos < 0 {
-                (self.prev_l, self.prev_r)
-            } else {
-                #[allow(clippy::cast_sign_loss)]
-                sample_at((pos as usize).min(frames - 1))
-            };
-            #[allow(clippy::cast_sign_loss)]
-            let (l1, r1) = sample_at(((pos + 1).max(0) as usize).min(frames - 1));
-            out.push(l0 + (l1 - l0) * t);
-            out.push(r0 + (r1 - r0) * t);
-            self.frac += step;
-        }
-
-        let (last_l, last_r) = sample_at(frames - 1);
-        self.prev_l = last_l;
-        self.prev_r = last_r;
-        self.frac -= frames as f64;
-    }
 }
 
 #[cfg(test)]
@@ -1125,18 +1047,5 @@ mod tests {
         assert!(!idle.expired(false, start + IDLE_RELEASE));
         assert!(!idle.expired(false, start + IDLE_RELEASE * 3 / 2));
         assert!(idle.expired(false, start + IDLE_RELEASE * 2));
-    }
-
-    #[test]
-    fn resampler_preserves_length_ratio() {
-        let mut r = StereoResampler::new(44_100, 48_000);
-        let input = vec![0.5_f32; 44_100 * 2]; // 1 second stereo @ 44.1 kHz
-        let mut out = Vec::new();
-        r.push_interleaved(&input, 2, &mut out);
-        let out_frames = out.len() / 2;
-        assert!(
-            (47_990..=48_010).contains(&out_frames),
-            "expected ~48000 frames, got {out_frames}"
-        );
     }
 }
