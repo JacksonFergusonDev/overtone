@@ -150,14 +150,14 @@ export function VisualizerView() {
     }
   }, []);
 
-  useEffect(() => {
-    wakeHud();
-    return () => {
+  useEffect(
+    () => () => {
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
       }
-    };
-  }, [fullscreen, wakeHud]);
+    },
+    [],
+  );
 
   // Keep the layout in step with the window: leaving fullscreen through the
   // green button or Control-Command-F also brings back the sidebar.
@@ -171,18 +171,25 @@ export function VisualizerView() {
     [],
   );
 
-  const toggleFullscreen = useCallback((on?: boolean) => {
-    const next = on ?? !useVisualizer.getState().fullscreen;
-    setVisualizerFullscreen(next);
-    void setWindowFullscreen(next).catch(() => {
-      // The layout still hides the sidebar and player if the window can't.
-    });
-  }, []);
+  const toggleFullscreen = useCallback(
+    (on?: boolean) => {
+      const next = on ?? !useVisualizer.getState().fullscreen;
+      setVisualizerFullscreen(next);
+      // Start fullscreen with the controls showing, then fade them.
+      wakeHud();
+      void setWindowFullscreen(next).catch(() => {
+        // The layout still hides the sidebar and player if the window can't.
+      });
+    },
+    [wakeHud],
+  );
 
   // Leaving the Visualizer (for example with Command-1) ends fullscreen.
   useEffect(() => {
-    if (!active && useVisualizer.getState().fullscreen) toggleFullscreen(false);
-  }, [active, toggleFullscreen]);
+    if (active || !useVisualizer.getState().fullscreen) return;
+    setVisualizerFullscreen(false);
+    void setWindowFullscreen(false).catch(() => undefined);
+  }, [active]);
 
   const stepScene = useCallback(
     (delta: number) => {
