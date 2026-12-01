@@ -271,12 +271,12 @@ impl MasterDb {
             .query_row("SELECT count(*) FROM djmdContent", [], |row| row.get(0))?)
     }
 
-    /// The `Overtone` category, if there is one. Errors when there are
+    /// The live `Overtone` category, if there is one. Errors when there are
     /// several, rather than guess which one Overtone owns.
     pub fn overtone_category(&self) -> Result<Option<MyTagRow>, RekordboxError> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {MY_TAG_COLUMNS} FROM djmdMyTag \
-             WHERE Name = ?1 AND ParentID = ?2 AND Attribute = ?3 ORDER BY Seq, ID"
+             WHERE Name = ?1 AND ParentID = ?2 AND Attribute = ?3 AND {LIVE} ORDER BY Seq, ID"
         ))?;
         let rows = stmt
             .query_map(
@@ -290,8 +290,8 @@ impl MasterDb {
         }
     }
 
-    /// Tags in the `Overtone` category, in `Seq` order. Empty when there is
-    /// no category.
+    /// Live tags in the `Overtone` category, in `Seq` order. Empty when
+    /// there is no category.
     pub fn overtone_tags(&self) -> Result<Vec<MyTagRow>, RekordboxError> {
         match self.overtone_category()? {
             Some(category) => self.children(&category.id),
@@ -311,23 +311,23 @@ impl MasterDb {
 
     fn children(&self, parent_id: &str) -> Result<Vec<MyTagRow>, RekordboxError> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {MY_TAG_COLUMNS} FROM djmdMyTag WHERE ParentID = ?1 ORDER BY Seq, ID"
+            "SELECT {MY_TAG_COLUMNS} FROM djmdMyTag WHERE ParentID = ?1 AND {LIVE} ORDER BY Seq, ID"
         ))?;
         Ok(stmt
             .query_map([parent_id], my_tag_row)?
             .collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// Song-tag rows of each tag in `tag_ids`, in `TrackNo` order. Every
+    /// Live song-tag rows of each tag in `tag_ids`, in `TrackNo` order. Every
     /// requested tag gets an entry, empty if it has no tracks.
     pub fn tag_assignments(
         &self,
         tag_ids: &[String],
     ) -> Result<BTreeMap<String, Vec<SongTagRow>>, RekordboxError> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT ID, MyTagID, ContentID, TrackNo FROM djmdSongMyTag \
-             WHERE MyTagID = ?1 ORDER BY TrackNo, ID",
-        )?;
+             WHERE MyTagID = ?1 AND {LIVE} ORDER BY TrackNo, ID"
+        ))?;
         let mut out = BTreeMap::new();
         for tag_id in tag_ids {
             let rows = stmt
@@ -347,6 +347,15 @@ impl MasterDb {
 }
 
 const MY_TAG_COLUMNS: &str = "ID, Seq, Name, Attribute, ParentID";
+
+/// Rows that aren't marked deleted. Rekordbox marks a deleted My Tag or
+/// track tag with `rb_local_deleted = 1` and keeps the row (rbxport's
+/// reading of Rekordbox 7.2's `deleteMyTag`; Rekordbox's own
+/// `djmdSongMyTag` indexes are keyed on that column). Such a row is gone as
+/// far as Rekordbox shows, so every read and every `Seq` or `TrackNo`
+/// computation skips it, and Overtone never updates it. Deleting one of
+/// Overtone's own tags still removes all of that tag's song-tag rows.
+pub(crate) const LIVE: &str = "COALESCE(rb_local_deleted, 0) = 0";
 
 fn my_tag_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MyTagRow> {
     Ok(MyTagRow {
