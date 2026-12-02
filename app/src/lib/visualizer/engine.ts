@@ -9,9 +9,6 @@ import {
   attractorBackdropFragment,
   coreFragment,
   screenVertex,
-  terrainFragment,
-  terrainSkyFragment,
-  terrainVertex,
   tunnelFragment,
 } from "./cinematicShaders";
 import { FeedbackScene } from "./feedbackScene";
@@ -47,10 +44,6 @@ import {
   type SceneBars,
   type SceneClock,
 } from "./sceneMotion";
-
-const HISTORY_ROWS = 96;
-const TERRAIN_LENGTH = 43;
-const HISTORY_STEP = 1 / 30;
 
 function damp(current: number, target: number, dt: number): number {
   const timeConstant = target > current ? 0.032 : 0.14;
@@ -101,17 +94,6 @@ export class VisualizerEngine {
     SPECTRUM_BINS,
     1,
   );
-  private readonly historyBytes = new Uint8Array(SPECTRUM_BINS * HISTORY_ROWS);
-  private readonly historyTexture = signalTexture(
-    this.historyBytes,
-    SPECTRUM_BINS,
-    HISTORY_ROWS,
-  );
-  private historyHead = -1;
-  private historyTime = 0;
-  /** Rows written since the last reset; older rows mirror the newest one. */
-  private historyFilled = 0;
-  private lastTerrainPosition: number | null = null;
 
   private readonly primaryColor = new THREE.Color(0x22d3ee);
   private readonly secondaryColor = new THREE.Color(0x6366f1);
@@ -143,15 +125,6 @@ export class VisualizerEngine {
     uSecondary: { value: this.secondaryColor },
     uAccent: { value: this.accentColor },
   };
-  private readonly terrainUniforms = {
-    ...this.uniforms,
-    uHistory: { value: this.historyTexture },
-    uHead: { value: 0 },
-    uScroll: { value: 0 },
-    uRows: { value: HISTORY_ROWS },
-    uBins: { value: SPECTRUM_BINS },
-    uLength: { value: TERRAIN_LENGTH },
-  };
   private readonly pulsarWaves = new PulsarWaves();
   private readonly pulsarTexture = signalTexture(
     this.pulsarWaves.bytes,
@@ -179,12 +152,10 @@ export class VisualizerEngine {
 
   private readonly fractal = createKishimisuFractalScene(this.sceneCtx);
   private readonly attractor = createAttractorScene(this.sceneCtx);
-  private readonly terrain = new THREE.Group();
   private readonly particles: ReturnType<typeof createParticleScene>;
   private readonly lattice = createLatticeScene(this.sceneCtx);
   private readonly scenes: Record<VisualizerScene, THREE.Object3D> = {
     nebula: screen(coreFragment, this.uniforms),
-    terrain: this.terrain,
     tunnel: screen(tunnelFragment, this.uniforms),
     fractal: this.fractal.group,
     attractor: new THREE.Group(),
@@ -201,7 +172,6 @@ export class VisualizerEngine {
 
   private readonly variations = {
     nebula: new SceneVariations(),
-    terrain: new SceneVariations(),
     tunnel: new SceneVariations(),
     pulsar: new SceneVariations(),
     blackHole: new SceneVariations(),
@@ -240,28 +210,6 @@ export class VisualizerEngine {
     this.feedback = new FeedbackScene(this.renderer, this.uniforms);
     this.particles = createParticleScene(this.renderer, this.sceneCtx);
     this.scenes.particles.add(this.particles.group);
-    // Smooth interpolation can sample across the circular history seam.
-    this.historyTexture.wrapT = THREE.RepeatWrapping;
-
-    const terrainGeometry = new THREE.PlaneGeometry(
-      30,
-      TERRAIN_LENGTH,
-      191,
-      255,
-    );
-    const terrainSurface = new THREE.Mesh(
-      terrainGeometry,
-      new THREE.ShaderMaterial({
-        vertexShader: terrainVertex,
-        fragmentShader: terrainFragment,
-        uniforms: this.terrainUniforms,
-        toneMapped: false,
-      }),
-    );
-    terrainSurface.rotation.x = -Math.PI / 2;
-    terrainSurface.position.z = -2.5;
-    terrainSurface.frustumCulled = false;
-    this.terrain.add(screen(terrainSkyFragment, this.uniforms), terrainSurface);
     this.scenes.attractor.add(
       screen(attractorBackdropFragment, this.uniforms),
       this.attractor.group,
@@ -318,9 +266,6 @@ export class VisualizerEngine {
     }
     if (scene === "pulsar" && this.activeScene !== scene) {
       this.pulsarWaves.reset();
-    }
-    if (scene === "terrain" && this.activeScene !== scene) {
-      this.resetTerrainHistory();
     }
     this.activeScene = scene;
     for (const [id, group] of Object.entries(this.scenes)) {
@@ -446,9 +391,6 @@ export class VisualizerEngine {
       case "afterimage":
         this.feedback.update(activeScene, dt, frame);
         break;
-      case "terrain":
-        this.updateTerrain(dt, frame);
-        break;
       case "tunnel":
         uniforms.uTravel.value +=
           dt *
@@ -522,63 +464,6 @@ export class VisualizerEngine {
     this.renderer.render(this.scene, this.camera);
   }
 
-  private resetTerrainHistory(): void {
-    this.historyBytes.fill(0);
-    this.historyHead = -1;
-    this.historyTime = 0;
-    this.historyFilled = 0;
-  }
-
-  private updateTerrain(dt: number, frame: ParsedVisualizerFrame): void {
-    const { position } = frame;
-    if (
-      this.lastTerrainPosition !== null &&
-      (position < this.lastTerrainPosition ||
-        position - this.lastTerrainPosition > 0.35)
-    ) {
-      this.resetTerrainHistory();
-    }
-    this.lastTerrainPosition = position;
-
-    // Hold the landscape still while paused instead of flattening it, so
-    // resuming continues from the same terrain.
-    if (frame.playing || this.historyHead === -1) {
-      // Record time, not render frames, so history spans the same 3.2 seconds
-      // on a standard display and a 120 Hz display.
-      this.historyTime += frame.playing ? dt : 0;
-      while (this.historyTime >= HISTORY_STEP || this.historyHead === -1) {
-        this.historyTime = Math.max(0, this.historyTime - HISTORY_STEP);
-        this.historyHead = (this.historyHead + 1) % HISTORY_ROWS;
-        this.historyBytes.set(
-          this.spectrumBytes,
-          this.historyHead * SPECTRUM_BINS,
-        );
-        this.historyFilled = Math.min(HISTORY_ROWS, this.historyFilled + 1);
-        this.historyTexture.needsUpdate = true;
-      }
-      // Until real history reaches the horizon, extend the newest row across
-      // the unrecorded distance so the terrain starts full instead of
-      // building out from the camera over its first seconds.
-      if (this.historyFilled < HISTORY_ROWS) {
-        const newest = this.historyHead * SPECTRUM_BINS;
-        for (let age = this.historyFilled; age < HISTORY_ROWS; age += 1) {
-          const row = (this.historyHead - age + HISTORY_ROWS) % HISTORY_ROWS;
-          this.historyBytes.copyWithin(
-            row * SPECTRUM_BINS,
-            newest,
-            newest + SPECTRUM_BINS,
-          );
-        }
-        this.historyTexture.needsUpdate = true;
-      }
-    }
-    this.terrainUniforms.uHead.value = this.historyHead;
-    this.terrainUniforms.uScroll.value = this.historyTime / HISTORY_STEP;
-
-    this.camera.position.set(Math.sin(this.elapsed * 0.16) * 2.0, 6.4, 17);
-    this.camera.lookAt(0, 1.15, -7.0);
-  }
-
   dispose(): void {
     this.disposed = true;
     this.fractal.dispose();
@@ -590,7 +475,6 @@ export class VisualizerEngine {
     this.fractal.group.removeFromParent();
     this.attractor.group.removeFromParent();
     this.spectrumTexture.dispose();
-    this.historyTexture.dispose();
     this.pulsarTexture.dispose();
     this.scene.traverse((object) => {
       if (object instanceof THREE.Mesh) {

@@ -5,7 +5,6 @@ import type { SceneBars } from "../lib/visualizer/sceneMotion";
 
 export type VisualizerScene =
   | "nebula"
-  | "terrain"
   | "tunnel"
   | "fractal"
   | "attractor"

@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- Removed the **Terrain** visualizer.
 - Serato sync now reads your smart crates and never creates a crate with the same name as one, or below one, and warns you instead. `ot sync serato --dry-run` and the Sync view list your smart crates, and `ot sync serato-smart-crates` shows each one's rules. Smart crates are only read, never changed.
 - Spectrograms now look like Spek's, so you can compare the two by eye. They use Spek's default colours and its 0 to -120 dB level scale, and the inspector adds a time axis, a dB colour bar, and kHz labels that step like Spek's. Cached spectrograms redraw the first time you open a track.
 - Comment mirroring and `meta apply` now write files they used to skip: WAV files with two ID3 tags (one from Serato, one from Mixed In Key, SoundSwitch, or DJUCED), which get the change in both, and MP3s with unsynchronised or experimental ID3 tags. Serato and Traktor data and artwork stay byte for byte the same. On a test library of 1,082 files, Overtone now writes all of them except M4A.

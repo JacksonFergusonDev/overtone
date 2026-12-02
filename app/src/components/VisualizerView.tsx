@@ -9,7 +9,6 @@ import {
   Gamepad2,
   LayoutGrid,
   Loader2,
-  Mountain,
   Orbit,
   Snowflake,
   Shuffle,
@@ -50,7 +49,6 @@ import {
 
 const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
   { id: "nebula", label: "Core", icon: Orbit },
-  { id: "terrain", label: "Terrain", icon: Mountain },
   { id: "tunnel", label: "Tunnel", icon: Disc3 },
   { id: "fractal", label: "Fractal", icon: Snowflake },
   { id: "attractor", label: "Attractor", icon: InfinityIcon },
