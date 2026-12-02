@@ -69,9 +69,18 @@ pub fn run_audit(
     )?)
 }
 
+/// Bump when the PNG a given file produces changes (palette, level scale,
+/// axis mapping), so cached images regenerate: old names stop matching and
+/// `remove_stale_images` deletes them. Version 2 switched from the magma
+/// palette to Spek's SoX palette and Spek's level scale.
+const SPECTROGRAM_VERSION: u32 = 2;
+
 fn cache_name(track_id: TrackId, log: bool, modified: i64, version: u32) -> String {
     let axis = if log { "log" } else { "lin" };
-    format!("{}-{axis}-{modified}-{version}.png", track_id.0)
+    format!(
+        "{}-{axis}-{modified}-{version}-s{SPECTROGRAM_VERSION}.png",
+        track_id.0
+    )
 }
 
 /// Deletes cached spectrograms of `track_id` other than the current
@@ -201,6 +210,29 @@ mod tests {
 
     use super::*;
     use crate::commands::library::{tests::scanned_state, tracks};
+
+    #[test]
+    fn cache_names_carry_the_analyzer_and_image_versions() {
+        let name = cache_name(TrackId(7), true, 1234, 3);
+        assert_eq!(name, format!("7-log-1234-3-s{SPECTROGRAM_VERSION}.png"));
+        // Images from before the image version existed never match.
+        assert_ne!(name, "7-log-1234-3.png");
+    }
+
+    #[test]
+    fn stale_images_are_removed_and_current_ones_kept() {
+        let dir = TempDir::new().expect("tempdir");
+        let current = cache_name(TrackId(7), false, 99, ANALYZER_VERSION);
+        let old_style = format!("7-lin-99-{ANALYZER_VERSION}.png");
+        let other_track = cache_name(TrackId(8), false, 99, ANALYZER_VERSION);
+        for name in [&current, &old_style, &other_track] {
+            std::fs::write(dir.path().join(name), b"png").expect("write");
+        }
+        remove_stale_images(dir.path(), TrackId(7), 99);
+        assert!(dir.path().join(&current).exists());
+        assert!(!dir.path().join(&old_style).exists());
+        assert!(dir.path().join(&other_track).exists());
+    }
 
     #[test]
     fn set_review_returns_the_updated_track() {

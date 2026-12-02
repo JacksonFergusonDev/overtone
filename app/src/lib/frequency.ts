@@ -1,9 +1,18 @@
 /**
  * Frequency axis for the spectrogram. A linear image spans 0 Hz to Nyquist;
  * a logarithmic one spans 20 Hz to Nyquist.
+ *
+ * Linear ticks follow Spek's ruler (`spek-ruler.cc`): the smallest step of
+ * 1, 2, 5, 10, or 20 kHz that leaves enough pixels between labels, with both
+ * ends always labelled and a step tick dropped when it would crowd the top.
  */
 
 export const LOG_MIN_HZ = 20;
+
+/** Height of a tick label in pixels (10px type). */
+export const LABEL_PX = 10;
+/** Frame height assumed before the image has been measured. */
+export const DEFAULT_FRAME_HEIGHT = 200;
 
 export interface FrequencyTick {
   hz: number;
@@ -37,21 +46,35 @@ function kHzLabel(hz: number): string {
 }
 
 const LOG_STEPS = [50, 100, 200, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000];
+const LINEAR_STEPS = [1000, 2000, 5000, 10_000, 20_000];
+/** Spek wants this many label heights between frequency ticks. */
+const LINEAR_SPACING = 3;
+/** A step tick closer than this many label heights to the top is dropped. */
+const TOP_CLEARANCE = 1.2;
 
-/** Tick marks for the axis, bottom to top. */
+/** Tick marks for the axis, bottom to top, for an image `heightPx` tall. */
 export function frequencyTicks(
   sampleRateHz: number,
   log: boolean,
+  heightPx: number = DEFAULT_FRAME_HEIGHT,
 ): FrequencyTick[] {
   const top = nyquist(sampleRateHz);
   const hzList: number[] = [];
   if (log) {
     for (const hz of LOG_STEPS) if (hz <= top) hzList.push(hz);
   } else {
-    // About five to eight labels whatever the sample rate.
-    const step =
-      [2000, 4000, 5000, 10_000, 20_000].find((s) => top / s <= 8) ?? 20_000;
-    for (let hz = 0; hz <= top; hz += step) hzList.push(hz);
+    const pxPerHz = heightPx / top;
+    const step = LINEAR_STEPS.find(
+      (s) => pxPerHz * s >= LINEAR_SPACING * LABEL_PX,
+    );
+    hzList.push(0);
+    if (step !== undefined) {
+      for (let hz = step; hz < top; hz += step) {
+        if (pxPerHz * (top - hz) < LABEL_PX * TOP_CLEARANCE) break;
+        hzList.push(hz);
+      }
+    }
+    hzList.push(top);
   }
   return hzList.map((hz) => ({
     hz,

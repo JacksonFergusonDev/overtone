@@ -859,14 +859,15 @@ kbd {
 
 .spectrogram {
   margin: 0;
+  padding-top: 6px;
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr);
-  gap: 4px;
+  grid-template-columns: 46px minmax(0, 1fr) 56px;
+  column-gap: 6px;
 }
 
 .spectrogram-frame {
   position: relative;
-  aspect-ratio: 4 / 3;
+  aspect-ratio: 5 / 4;
   background: #000;
   border-radius: 4px;
   overflow: hidden;
@@ -899,16 +900,80 @@ kbd {
 .freq-tick {
   position: absolute;
   right: 0;
+  padding-right: 7px;
   transform: translateY(50%);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.freq-tick::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 50%;
+  width: 4px;
+  border-top: 1px solid var(--muted);
+}
+
+.time-axis {
+  grid-column: 2;
+  position: relative;
+  height: 18px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.time-tick {
+  position: absolute;
+  top: 0;
+  padding-top: 7px;
+  transform: translateX(-50%);
   font-variant-numeric: tabular-nums;
 }
 
-.freq-unit {
+.time-tick::before {
+  content: "";
   position: absolute;
-  top: -2px;
-  right: 0;
-  font-size: 9px;
-  text-transform: uppercase;
+  left: 50%;
+  top: 0;
+  height: 4px;
+  border-left: 1px solid var(--muted);
+}
+
+.level-scale {
+  display: flex;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.level-bar {
+  flex: none;
+  width: 8px;
+  border-radius: 2px;
+}
+
+.level-ticks {
+  position: relative;
+  flex: 1;
+}
+
+.level-tick {
+  position: absolute;
+  left: 0;
+  transform: translateY(-50%);
+  padding-left: 6px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.level-tick::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 4px;
+  border-top: 1px solid var(--muted);
 }
 
 .cutoff-line {

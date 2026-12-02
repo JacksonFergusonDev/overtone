@@ -10,6 +10,13 @@ import {
   keyBpmTitle,
 } from "./format";
 import { frequencyFraction, frequencyTicks } from "./frequency";
+import {
+  clockLabel,
+  levelColour,
+  levelTicks,
+  soxColour,
+  timeTicks,
+} from "./spectrogramAxes";
 import { fuzzyRank, fuzzyScore } from "./fuzzy";
 import {
   EMPTY_SELECTION,
@@ -316,25 +323,36 @@ describe("vibe paths", () => {
 });
 
 describe("frequency axis", () => {
-  it("spans 0 to Nyquist on a linear scale", () => {
-    const ticks = frequencyTicks(44_100, false);
-    expect(ticks[0]).toEqual({ hz: 0, label: "0", fraction: 0 });
-    expect(ticks.map((t) => t.label)).toEqual([
+  it("labels 0 and Nyquist and steps by whole kHz like Spek", () => {
+    const labels = (rate: number, height: number) =>
+      frequencyTicks(rate, false, height).map((t) => t.label);
+    // 5 kHz steps when 2 kHz would leave under 30px between labels.
+    expect(labels(44_100, 200)).toEqual(["0", "5", "10", "15", "20", "22.05"]);
+    // 2 kHz steps in a tall image.
+    expect(labels(44_100, 400)).toEqual([
       "0",
+      "2",
       "4",
+      "6",
       "8",
-      "12",
-      "16",
-      "20",
-    ]);
-    expect(ticks.at(-1)?.fraction).toBeCloseTo(20_000 / 22_050);
-    expect(frequencyTicks(96_000, false).map((t) => t.label)).toEqual([
-      "0",
       "10",
+      "12",
+      "14",
+      "16",
+      "18",
       "20",
-      "30",
-      "40",
+      "22.05",
     ]);
+    expect(labels(96_000, 200)).toEqual(["0", "10", "20", "30", "40", "48"]);
+    const ticks = frequencyTicks(44_100, false, 200);
+    expect(ticks[0]).toEqual({ hz: 0, label: "0", fraction: 0 });
+    expect(ticks.at(-1)?.fraction).toBe(1);
+  });
+
+  it("drops a step tick that would crowd the top label", () => {
+    // 20 kHz is under 12px from 22.05 kHz in a 100px image.
+    const labels = frequencyTicks(44_100, false, 100).map((t) => t.label);
+    expect(labels).toEqual(["0", "10", "22.05"]);
   });
 
   it("spans 20 Hz to Nyquist on a log scale", () => {
@@ -355,6 +373,76 @@ describe("frequency axis", () => {
     expect(frequencyFraction(16_000, 44_100, false)).toBeCloseTo(
       16_000 / 22_050,
     );
+  });
+});
+
+describe("spectrogram time axis", () => {
+  it("labels both ends and picks a step that leaves room", () => {
+    const labels = (seconds: number, width: number) =>
+      timeTicks(seconds, width).map((t) => t.label);
+    // 250px for 3:07: 20 s steps are 27px apart, too tight; 30 s fit.
+    expect(labels(187, 250)).toEqual([
+      "0:00",
+      "0:30",
+      "1:00",
+      "1:30",
+      "2:00",
+      "2:30",
+      "3:07",
+    ]);
+    expect(labels(30, 250)).toEqual([
+      "0:00",
+      "0:05",
+      "0:10",
+      "0:15",
+      "0:20",
+      "0:25",
+      "0:30",
+    ]);
+    const ticks = timeTicks(187, 250);
+    expect(ticks[0].fraction).toBe(0);
+    expect(ticks.at(-1)?.fraction).toBe(1);
+    expect(ticks[1].fraction).toBeCloseTo(30 / 187);
+  });
+
+  it("has no ticks without a duration", () => {
+    expect(timeTicks(0, 250)).toEqual([]);
+    expect(timeTicks(Number.NaN, 250)).toEqual([]);
+  });
+
+  it("formats minutes without wrapping at an hour", () => {
+    expect(clockLabel(5)).toBe("0:05");
+    expect(clockLabel(3725)).toBe("62:05");
+  });
+});
+
+describe("spectrogram level scale and palette", () => {
+  it("labels 0 dB at the top down to -120 dB", () => {
+    const ticks = levelTicks(200);
+    expect(ticks[0]).toEqual({ fraction: 0, label: "0 dB" });
+    expect(ticks.at(-1)).toEqual({ fraction: 1, label: "-120 dB" });
+    expect(ticks.map((t) => t.label)).toEqual([
+      "0 dB",
+      "-20 dB",
+      "-40 dB",
+      "-60 dB",
+      "-80 dB",
+      "-100 dB",
+      "-120 dB",
+    ]);
+  });
+
+  it("matches Spek's SoX palette", () => {
+    expect(soxColour(0)).toEqual([0, 0, 0]);
+    expect(soxColour(0.1)).toEqual([0, 0, 64]);
+    expect(soxColour(0.3)).toEqual([110, 0, 128]);
+    expect(soxColour(0.5)).toEqual([210, 0, 64]);
+    expect(soxColour(0.7)).toEqual([254, 124, 0]);
+    expect(soxColour(0.85)).toEqual([255, 243, 81]);
+    expect(soxColour(1)).toEqual([255, 255, 255]);
+    expect(levelColour(-120)).toEqual([0, 0, 0]);
+    expect(levelColour(0)).toEqual([255, 255, 255]);
+    expect(levelColour(-300)).toEqual([0, 0, 0]);
   });
 });
 

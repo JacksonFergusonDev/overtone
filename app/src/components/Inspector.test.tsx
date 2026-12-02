@@ -66,12 +66,13 @@ describe("Quality inspector", () => {
     });
     expect(img).toHaveAttribute("src", "asset:///cache/2-lin.png");
     expect(within(inspector()).getByText("Cutoff 16 kHz")).toBeInTheDocument();
-    expect(within(inspector()).getByText("20")).toBeInTheDocument();
+    expect(within(inspector()).getByText("20 kHz")).toBeInTheDocument();
+    expect(within(inspector()).getByText("-120 dB")).toBeInTheDocument();
     expect(backend.renderSpectrogram).toHaveBeenCalledWith(2, false);
 
     await user.click(within(inspector()).getByRole("button", { name: "Log" }));
     expect(backend.renderSpectrogram).toHaveBeenCalledWith(2, true);
-    expect(within(inspector()).getByText("0.05")).toBeInTheDocument();
+    expect(within(inspector()).getByText("0.05 kHz")).toBeInTheDocument();
     expect(useUi.getState().inspectorOpen).toBe(true);
   });
 

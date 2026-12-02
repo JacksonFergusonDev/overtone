@@ -42,6 +42,23 @@ Because `overtone-audio` already decodes every track during ingest and quality s
 - **Downsampled waveform peak array** (for example, 800 to 1,200 min/max amplitude buckets per track) stored in SQLite or app cache for instant clickable scrubbing in the Tauri frontend.
 - **Spectrogram image** (PNG, generated on demand or cached for flagged tracks) so you never need to leave Overtone for Spek when checking a suspicious file.
 
+## Spectrogram compared with Spek
+
+Decided December 1, 2026. DJs judge a transcode by comparing against [Spek](https://github.com/alexkay/spek) (0.8.5), so the same file should look alike in both. Reading Spek's source and comparing renders of four `local/` files gave these differences and decisions:
+
+| | Spek 0.8.5 | Overtone before | Overtone now |
+|---|---|---|---|
+| Window and FFT | Hann, 2048 points at any sample rate (21.5 Hz bins at 44.1 kHz) | 4-term Blackman-Harris, 8192 points (16384 above 88 kHz), shared with the verdict analysis | Unchanged. Finer bins are averaged into 512 rows, and the shared window keeps the image consistent with the verdict |
+| Level | `10 log10(abs(X)^2 / n^2)`, no window correction, averaged in dB, 0 to -120 dB | Tonal dBFS (a sine reads 0 dB), averaged as power, same range | Offset so broadband noise reads what Spek shows: -9.8 dB at 8192 points (-7.3 for window and FFT length, -2.5 for averaging in dB) |
+| Palette | SoX default; also "spectrum" and "mono" | Magma | SoX, ported from Spek. The other two weren't ported: `analysis/mod.rs` doesn't export a palette option, and one default is what DJs recognize |
+| Frequency axis | Linear 0 to Nyquist, 1, 2, 5, 10, or 20 kHz steps with 3 label heights between ticks, labelled "N kHz" | Fixed steps, bare numbers | Same rule, measured against the image's real height; log axis kept |
+| Time axis | 0:00 to the end, steps of 1 s to 30 min with 1.5 label widths between ticks | None | Same rule |
+| Colour scale | Palette bar with dB ticks (0 to -120) | None | Same |
+
+What Overtone keeps over Spek: the optional log frequency axis, the cutoff marker with its measured frequency, and an image rendered in the same pass as the verdict (no second decode). The cached image name now carries a spectrogram version (`SPECTROGRAM_VERSION` in `app/src-tauri/src/commands/quality.rs`), separate from the analyzer version, so a rendering change regenerates images without reanalyzing the library.
+
+A sine reads about 2.5 dB lower than in Spek (-14.5 against -12 dB) because noise, not tones, sets the calibration. Side by side on a genuine full-band FLAC, a 15.8 kHz ceiling, and a 20.4 kHz wall, the palette, the wall positions, and the brightness of the mid and treble bands agree to within a shade. Overtone's columns look slightly noisier because it averages fewer frames per pixel.
+
 ## Analyzer version 1
 
 `overtone_audio::analysis::analyze` decodes each file once, read-only, with `symphonia` 0.6.1 (pinned) and accumulates everything in that pass: a Welch-averaged spectrum of the mono mix (4-term Blackman-Harris, 75% overlap, FFT size chosen for about 5.4 Hz bins at any sample rate: 8192 at 44.1/48 kHz, 16384 at 88.2/96 kHz), a 99th-percentile peak-hold per 16-bin band, 1,200 min/max waveform buckets, sample peaks, clipping runs, and optionally a spectrogram. Thresholds and the reasoning behind each rule are in `crates/audio/src/analysis/verdict.rs`.
@@ -49,7 +66,7 @@ Because `overtone-audio` already decodes every track during ingest and quality s
 - **Wall detection.** A wall is the lowest frequency from 11 kHz up where the median-smoothed mean spectrum falls at least 20 dB between 250-1000 Hz below and above it (12 dB onto a floor flat to within 1 dB over 2 kHz or more, which is what clipping splatter or dither looks like), the mean never rises more than 10 dB past it, and the peak-hold above it stays at least 20 dB under the program just below it. Its local slope over 500 Hz is reported in dB/octave; 250 dB/oct or more with a flat floor is a hard (encoder-like) wall.
 - **Sporadic content.** If the peak-hold rises 12 dB over the floor somewhere more than 1.5 kHz above a wall, some passages carry treble a lower-bitrate source could not have kept. In a lossy file this is usually an encoder dropping its top band in busy passages, so the verdict is at most Warning. In a lossless file a hard wall at 15-17.2 kHz stays Suspect with lower confidence, because decoding a loud MP3 to 16-bit clips and splatters into the empty band.
 - **Waveform encoding.** The library stores waveform peaks as an opaque blob from `Waveform::encode`: one version byte (1), then a signed 8-bit min and max per bucket (`round(x * 127)`), about 2.4 KB per track.
-- **Spectrogram.** 8-bit indexed PNG, magma palette, 0 to -120 dBFS, linear or log frequency, rendered from the same FFT frames (no second decode), written atomically through `overtone-fs`.
+- **Spectrogram.** 8-bit indexed PNG, Spek's SoX palette (magma before December 1, 2026), 0 to -120 dB on Spek's level scale, linear or log frequency, rendered from the same FFT frames (no second decode), written atomically through `overtone-fs`. See [Spectrogram compared with Spek](#spectrogram-compared-with-spek).
 - **Failures.** HE-AAC (declared, or implied by an AAC stream at 24 kHz or less) and 32-bit FLAC are refused before decoding. Since analyzer version 2, HE-AAC is also caught after decoding when an AAC stream yields about half its declared frames (Apple's encoder signals SBR in a way Symphonia misses, so it silently decodes only the half-rate core), and every file Symphonia refuses or fails on is decoded through ffmpeg instead when ffmpeg is installed ([ffmpeg](ffmpeg.md)); its report says so. Damaged packets are skipped. A truncated file is analyzed on what it holds. Panics are caught per track with `catch_unwind`, which needs unwinding, so the workspace release profile keeps the default `panic = "unwind"`.
 
 ### Thresholds
@@ -150,6 +167,40 @@ Cost: on 42 lossless files from `local/music` (single thread, warm cache, loudne
 - Resampled, time-stretched, or otherwise processed lossy sources lose the grid, and Opus, Vorbis, and AAC short blocks or other frame sizes aren't searched. A clean search therefore only clears 19.6-20.8 kHz walls, and those 13 files are listed for a listening check.
 - A track that is mostly one sample-exact lossy loop could in principle show a grid. None did on `local/`.
 - Two segments are scanned per hypothesis. A transcode whose two scanned segments are both dense, loud passages can be missed; one of 24 synthetic transcodes needed the lower 16 kHz band limit to be found.
+
+## FLAD assessment
+
+Assessed December 1, 2026, from the source of [FLAD](https://github.com/Sg4Dylan/FLAD) (Apache-2.0, 53 stars, last push May 2026). Nothing was ported or run: the repository holds the training and evaluation scripts, and the trained model is a separate 30 MB `model.zip` release asset that was not downloaded.
+
+### What it detects
+
+FLAD guesses the source codec of a file as one of Lossless, AAC, MP3, or Opus. Its method, from `utils.py` and `eval.py`:
+
+- It takes the side channel, `(L - R) / 2`, resampled to 48 kHz. Stereo only: a mono file has no side channel, and the script indexes `y[1]`.
+- It cuts the side channel into 2 s clips and computes a 512-point STFT of each, keeping only 2.4 to 20 kHz. Clips that are nearly silent or have low variance are skipped, and the rest are sampled at random in proportion to their variance.
+- Each clip becomes a 400 x 400 spectrogram image, which an EfficientNet-B0 classifier (trained with PyTorch, run through ONNX Runtime) labels. Up to 20 clips per file vote. The file is Lossless only if every clip says so; otherwise the most common codec wins.
+- Training data: FLAC files resampled to 48 kHz with soxr, encoded by ffmpeg at 128 kbps to Opus, AAC, and MP3, with and without a small random gain jitter as noise. The README reports 798 of 800 correct (99.75%) on a test set of the same construction.
+
+The README says only that it avoids the bands where cutoffs show. The side channel was presumably chosen because lossy stereo coding leaves its marks there, but the repository doesn't say.
+
+### Does it add anything beyond analyzer version 3?
+
+Little for the files Overtone checks, and it can't be trusted yet where it would add most.
+
+- **Overlap.** Version 3 already finds MP3 and AAC-LC long-block grids exactly, at any bitrate we tested (V0, 320 kbps, AAC 256 kbps), and says which codec and how many segments confirm it. FLAD's MP3 and AAC classes only learned 128 kbps encodes from one ffmpeg build, so it is weaker where version 3 is already strong (high bitrates).
+- **Opus.** This is the real gap: version 3 doesn't search Opus (variable frame sizes, 48 kHz resampling erases any 44.1 kHz grid), and a YouTube or SoundCloud Opus rip wrapped in FLAC is a plausible bad file. Opus files do reach a DJ library, but rarely. Whether the spectral rules already catch Opus (it low-passes near 20 kHz at most bitrates, which would read as a wall at Warning) is untested.
+- **Evidence.** The 99.75% comes from a synthetic set built the same way as the training set. There is no test on real transcodes, other bitrates, other encoders (Apple, FhG, Vorbis), or resampled sources. A classifier like this is likely to fail quietly out of distribution, and Overtone's rule is to flag for human review with a reason that can be checked. A neural verdict can't give a reason beyond "the model said so".
+- **Cost.** An ONNX Runtime dependency (the `ort` crate, native library bundling) plus a 30 MB model of unknown training provenance (music not identified, license of the weights not stated beyond the repository's Apache-2.0), 20 inferences per file on the CPU, and a second decode path for the side channel and 48 kHz resample. Version 3 costs about 88 ms per file.
+- **Scope.** Mono files are out of scope, and the 2.4 to 20 kHz crop assumes the 48 kHz resample, so files at 44.1 kHz are resampled first.
+
+### Is it worth porting later?
+
+Not now. It would be worth a spike if two things turn up: Opus-origin files in real libraries that version 3 and the spectral rules miss, and a labelled set of real transcodes to measure it on. Both are cheap to test before any port:
+
+1. Encode `local/music` FLACs to Opus at 96 to 192 kbps with ffmpeg, decode back to FLAC, and run `overtone-cli audit`. If the cutoff rules and the frame grid already flag them the gap is small.
+2. If they pass, fetch `model.zip` into scratch, run `eval.py` on the same files and on 128 kbps and 320 kbps MP3 and AAC transcodes, and compare false positives on genuine FLACs from `local/`.
+
+If both look good, port the preprocessing (side channel, 512-point STFT, 2.4 to 20 kHz crop, dB scaling, bicubic resize) and run the model with `ort`, behind a Suspect-never rule: a FLAD vote alone caps at Warning. Training our own model on a broader set (more encoders, bitrates, and resampling) would be the better route than the shipped weights.
 
 ## Measurements
 
