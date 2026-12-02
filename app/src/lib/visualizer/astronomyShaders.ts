@@ -159,6 +159,10 @@ export const pulsarFragment = /* glsl */ `
     float wake = exp(-abs(distanceToFront + 0.003) * 250.0);
     float fade = smoothstep(0.014, 0.056, radius) * exp(-radius * 3.8);
     fade *= 1.0 - smoothstep(0.93, 1.03, radius);
+    // Fade oldest buffered rings to zero before they are recycled so high-density
+    // passages never show a hard circular cutoff.
+    float ageProgress = float(age) / max(WAVE_ROWS - 1.0, 1.0);
+    fade *= 1.0 - smoothstep(0.62, 1.0, ageProgress);
     vec3 cyan = mix(vec3(0.15, 0.72, 1.0), uAccent, 0.21);
     vec3 violet = vec3(0.29, 0.12, 0.81);
     vec3 color = mix(cyan, violet, smoothstep(0.14, 0.68, radius) * 0.74);
@@ -171,7 +175,7 @@ export const pulsarFragment = /* glsl */ `
     int lower = 0;
     int upper = ${PULSAR_WAVE_ROWS};
     // Find the two neighboring fronts in the list of increasing radii.
-    for (int step = 0; step < 5; ++step) {
+    for (int step = 0; step < 6; ++step) {
       if (lower >= upper) break;
       int mid = (lower + upper) / 2;
       if (uWaveRadii[mid] < radius) lower = mid + 1;

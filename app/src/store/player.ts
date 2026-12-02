@@ -107,6 +107,7 @@ export function syncClockFromFrame(
 ): void {
   const state = usePlayer.getState();
   if (state.currentId === null) return;
+  const wasPlaying = state.playing;
   playing = playing && !ended;
   setClockAnchor(position, duration, playing);
   if (
@@ -119,6 +120,10 @@ export function syncClockFromFrame(
       duration: duration > 0 ? duration : state.duration,
       playing,
     });
+  }
+  if (wasPlaying && ended) {
+    stopPolling();
+    skip(1);
   }
 }
 
@@ -151,6 +156,9 @@ function applyNativeState(native: PlaybackState): void {
   });
   if (playing) startPolling();
   else stopPolling();
+  if (prev.playing && native.ended && prev.currentId !== null) {
+    skip(1);
+  }
 }
 
 function queueTransport(command: () => Promise<PlaybackState | null>): void {
