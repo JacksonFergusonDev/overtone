@@ -22,9 +22,15 @@ import {
 import {
   SECTION_PALETTES,
   SPECTRUM_BINS,
+  WAVEFORM_SAMPLES,
   type LiveBeatState,
   type ParsedVisualizerFrame,
 } from "./frame";
+import {
+  OSCILLOSCOPE_ROWS,
+  OscilloscopeTrace,
+  oscilloscopeFragment,
+} from "./oscilloscope";
 import {
   PULSAR_WAVE_ROWS,
   PULSAR_WAVE_WIDTH,
@@ -137,6 +143,16 @@ export class VisualizerEngine {
     uWaveHead: { value: 0 },
     uWaveRadii: { value: this.pulsarWaves.radii },
   };
+  private readonly oscilloscopeTrace = new OscilloscopeTrace();
+  private readonly oscilloscopeTexture = signalTexture(
+    this.oscilloscopeTrace.bytes,
+    WAVEFORM_SAMPLES,
+    OSCILLOSCOPE_ROWS,
+  );
+  private readonly oscilloscopeUniforms = {
+    ...this.uniforms,
+    uOscilloscope: { value: this.oscilloscopeTexture },
+  };
   private readonly levels = new AudioLevelTracker();
   private readonly sceneCtx: SceneContext = {
     scene: this.scene,
@@ -168,6 +184,7 @@ export class VisualizerEngine {
     particles: new THREE.Group(),
     lattice: this.lattice.group,
     mosaic: screen(mosaicFragment, this.uniforms),
+    oscilloscope: screen(oscilloscopeFragment, this.oscilloscopeUniforms),
   };
 
   private readonly variations = {
@@ -184,6 +201,7 @@ export class VisualizerEngine {
     particles: new SceneVariations(),
     lattice: new SceneVariations(),
     mosaic: new SceneVariations(),
+    oscilloscope: new SceneVariations(),
   };
   private readonly kickImpact = new BassImpact();
 
@@ -210,6 +228,8 @@ export class VisualizerEngine {
     this.feedback = new FeedbackScene(this.renderer, this.uniforms);
     this.particles = createParticleScene(this.renderer, this.sceneCtx);
     this.scenes.particles.add(this.particles.group);
+    this.oscilloscopeTrace.reset();
+    this.oscilloscopeTexture.needsUpdate = true;
     this.scenes.attractor.add(
       screen(attractorBackdropFragment, this.uniforms),
       this.attractor.group,
@@ -266,6 +286,10 @@ export class VisualizerEngine {
     }
     if (scene === "pulsar" && this.activeScene !== scene) {
       this.pulsarWaves.reset();
+    }
+    if (scene === "oscilloscope" && this.activeScene !== scene) {
+      this.oscilloscopeTrace.reset();
+      this.oscilloscopeTexture.needsUpdate = true;
     }
     this.activeScene = scene;
     for (const [id, group] of Object.entries(this.scenes)) {
@@ -419,6 +443,10 @@ export class VisualizerEngine {
         }
         this.pulsarUniforms.uWaveHead.value = this.pulsarWaves.head;
         break;
+      case "oscilloscope":
+        this.oscilloscopeTrace.update(dt, frame.waveform, frame.playing);
+        this.oscilloscopeTexture.needsUpdate = true;
+        break;
       case "fractal":
         this.fractal.update(
           dt,
@@ -476,6 +504,7 @@ export class VisualizerEngine {
     this.attractor.group.removeFromParent();
     this.spectrumTexture.dispose();
     this.pulsarTexture.dispose();
+    this.oscilloscopeTexture.dispose();
     this.scene.traverse((object) => {
       if (object instanceof THREE.Mesh) {
         object.geometry.dispose();

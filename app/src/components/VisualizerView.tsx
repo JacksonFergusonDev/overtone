@@ -61,6 +61,7 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
   { id: "particles", label: "Particles", icon: Sparkles },
   { id: "lattice", label: "Lattice", icon: Boxes },
   { id: "mosaic", label: "Mosaic", icon: LayoutGrid },
+  { id: "oscilloscope", label: "Oscilloscope", icon: Activity },
 ];
 
 // Hot-swap the Three.js VisualizerEngine in place during `vite` / `tauri dev`
