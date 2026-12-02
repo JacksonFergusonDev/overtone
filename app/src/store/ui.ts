@@ -34,6 +34,7 @@ export interface UiState {
   vibeFilter: VibeId | null;
   tables: Record<TableKey, TableState>;
   inspectorOpen: boolean;
+  visualizerFullscreen: boolean;
   modal: Modal;
   /** Most recently toggled vibes, newest first. */
   recentVibes: readonly VibeId[];
@@ -58,6 +59,7 @@ const initialState: UiState = {
     review: table({ key: "quality", dir: "asc" }),
   },
   inspectorOpen: false,
+  visualizerFullscreen: false,
   modal: null,
   recentVibes: [],
 };
@@ -76,7 +78,13 @@ export function setView(view: View): void {
       : new Set([...state.visited, view]),
     // The review queue is driven from the inspector.
     inspectorOpen: view === "review" ? true : state.inspectorOpen,
+    visualizerFullscreen:
+      view === "visualizer" ? state.visualizerFullscreen : false,
   }));
+}
+
+export function setVisualizerFullscreen(visualizerFullscreen: boolean): void {
+  useUi.setState({ visualizerFullscreen });
 }
 
 /** Shows the library filtered to a vibe (or every track for null). */

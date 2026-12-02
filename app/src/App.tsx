@@ -42,11 +42,16 @@ function Shell() {
   const visited = useUi((s) => s.visited);
   const modal = useUi((s) => s.modal);
   const inspectorOpen = useUi((s) => s.inspectorOpen);
+  const visualizerFullscreen = useUi(
+    (s) => s.visualizerFullscreen && s.view === "visualizer",
+  );
   const showInspector =
     inspectorOpen && (view === "library" || view === "review");
 
   return (
-    <div className={`app${showInspector ? " with-inspector" : ""}`}>
+    <div
+      className={`app${showInspector ? " with-inspector" : ""}${visualizerFullscreen ? " visualizer-fullscreen" : ""}`}
+    >
       <Sidebar />
       <main className="main">
         {/* Views stay mounted once shown, so scroll and selection survive. */}

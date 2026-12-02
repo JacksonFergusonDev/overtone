@@ -165,6 +165,18 @@ kbd {
     "status status status";
 }
 
+.app.visualizer-fullscreen {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "main";
+}
+
+.app.visualizer-fullscreen .sidebar,
+.app.visualizer-fullscreen .player,
+.app.visualizer-fullscreen .status-bar {
+  display: none;
+}
+
 .main {
   grid-area: main;
   min-width: 0;
@@ -1827,6 +1839,11 @@ details summary {
   overflow: hidden;
   container-type: inline-size;
   background: #06080f;
+}
+
+.visualizer-view.fullscreen .visualizer-hud-top,
+.visualizer-view.fullscreen .visualizer-timeline {
+  display: none;
 }
 
 .visualizer-canvas {

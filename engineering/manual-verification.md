@@ -251,6 +251,7 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] In Synthwave, 8-Bit, Ink, Afterimage, Particles, Lattice, and Mosaic, wait through three bar intervals on a track with an analyzed grid. Check that each moves through its three looks with a smooth crossfade and no flash or jump, and that Mosaic stays calm on a bass-heavy track.
 - [ ] Open the Visualizer once, then switch to each visualizer for the first time. Check that none stalls on its first frame. Go back to Library, play a new track for a few seconds, then return and check that BPM and the bar counter appear right away.
 - [ ] Open **Oscilloscope** while playing a track with steady bass notes and transients. Check that the CRT graticule, ticks, and curved bezel look crisp at 1280x860 and 840x560, that the beam locks cleanly on sustained tones with subtle phosphor persistence, settles smoothly to a flat 0V line when paused, and crossfades cleanly through green, cyan, and dual-trace amber on the bar interval.
+- [ ] Double-click the **Visualizer** canvas: the window enters native macOS full screen showing only the visualizer (no sidebar, player bar, status bar, HUD, or timeline). Double-click again, press `Esc`, or exit macOS full screen via the menu bar to restore the full UI without interrupting playback. Double-clicking a scene button or the timeline does not toggle full screen.
 
 ## Playback quality (listen)
 

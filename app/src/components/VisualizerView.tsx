@@ -1,3 +1,4 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Activity,
   AudioWaveform,
@@ -37,7 +38,7 @@ import {
   syncClockFromFrame,
   usePlayer,
 } from "../store/player";
-import { useUi } from "../store/ui";
+import { setVisualizerFullscreen, useUi } from "../store/ui";
 import {
   ensureBeatStructure,
   setSceneBars,
@@ -89,6 +90,9 @@ if (hot) {
 /** Full-bleed Three.js 3D visualizer driven by Rust NEON FFT + Beat This! */
 export function VisualizerView() {
   const active = useUi((s) => s.view === "visualizer");
+  const fullscreen = useUi(
+    (s) => s.visualizerFullscreen && s.view === "visualizer",
+  );
   const currentId = usePlayer((s) => s.currentId);
   const playing = usePlayer((s) => s.playing);
   const track = useLibrary((s) =>
@@ -121,6 +125,73 @@ export function VisualizerView() {
     keepDisplayAwake(awake);
     return () => keepDisplayAwake(false);
   }, [awake]);
+
+  // Sync visualizer-only fullscreen with the native Tauri window and allow
+  // Escape or native window exit to restore the normal layout.
+  const enteredNativeFullscreenRef = useRef(false);
+  useEffect(() => {
+    const inTauri =
+      typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+    if (inTauri) {
+      if (fullscreen) {
+        enteredNativeFullscreenRef.current = true;
+        void getCurrentWindow()
+          .setFullscreen(true)
+          .catch(() => {});
+      } else if (enteredNativeFullscreenRef.current) {
+        enteredNativeFullscreenRef.current = false;
+        void getCurrentWindow()
+          .setFullscreen(false)
+          .catch(() => {});
+      }
+    }
+
+    if (!fullscreen) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && useUi.getState().modal === null) {
+        event.preventDefault();
+        setVisualizerFullscreen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    if (inTauri) {
+      const appWindow = getCurrentWindow();
+      let sawNativeFullscreen = false;
+      void appWindow
+        .onResized(() => {
+          void appWindow
+            .isFullscreen()
+            .then((nativeFs) => {
+              if (cancelled) return;
+              if (nativeFs) {
+                sawNativeFullscreen = true;
+              } else if (sawNativeFullscreen) {
+                enteredNativeFullscreenRef.current = false;
+                setVisualizerFullscreen(false);
+              }
+            })
+            .catch(() => {});
+        })
+        .then((stop) => {
+          if (cancelled) {
+            stop();
+          } else {
+            unlisten = stop;
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("keydown", onKeyDown);
+      unlisten?.();
+    };
+  }, [fullscreen]);
   const loudnessRef = useRef<LoudnessReference | null>(null);
   // Keep the last frame across visits so reopening the view starts from the
   // live audio state rather than one silent frame.
@@ -338,8 +409,22 @@ export function VisualizerView() {
     structure?.duration_sec ||
     (track?.properties.duration_ms ? track.properties.duration_ms / 1000 : 0);
 
+  const handleDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest("button, select, .visualizer-timeline")
+    ) {
+      return;
+    }
+    setVisualizerFullscreen(!fullscreen);
+  };
+
   return (
-    <div className="visualizer-view" ref={stageRef}>
+    <div
+      className={`visualizer-view${fullscreen ? " fullscreen" : ""}`}
+      ref={stageRef}
+      onDoubleClick={handleDoubleClick}
+    >
       <canvas ref={canvasRef} className="visualizer-canvas" />
 
       {webglError && (
