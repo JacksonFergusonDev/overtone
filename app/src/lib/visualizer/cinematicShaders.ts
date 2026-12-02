@@ -103,6 +103,19 @@ export const coreFragment = /* glsl */ `
     return 0.34 + sin(uTime * 0.36) * (0.21 + 0.15 * uBass);
   }
 
+  float smoothSpectrum(float band) {
+    float s = 0.014;
+    return spectrum(band) * 0.24
+      + (spectrum(clamp(band - s, 0.0, 1.0)) + spectrum(clamp(band + s, 0.0, 1.0))) * 0.20
+      + (spectrum(clamp(band - 2.0 * s, 0.0, 1.0)) + spectrum(clamp(band + 2.0 * s, 0.0, 1.0))) * 0.12
+      + (spectrum(clamp(band - 3.0 * s, 0.0, 1.0)) + spectrum(clamp(band + 3.0 * s, 0.0, 1.0))) * 0.06;
+  }
+
+  float softLine(float distanceToLine, float width) {
+    float aa = max(fwidth(distanceToLine), 0.0005);
+    return 1.0 - smoothstep(width * 0.5, width + aa * 1.4, abs(distanceToLine));
+  }
+
   vec3 disk(vec2 p, float front) {
     vec2 orbit = rotate(p, orbitTilt());
     orbit.y /= 0.37 + sin(uTime * 0.35) * 0.094 + 0.055 * uKick;
@@ -111,9 +124,9 @@ export const coreFragment = /* glsl */ `
     float radius = 0.325 + 0.064 * uBass + 0.034 * uKick;
     // Fold at the ends so the spectrum remains continuous around the disk.
     float band = 0.5 + 0.5 * cos(angle - uTime * 0.08);
-    float signal = spectrum(band);
+    float signal = smoothSpectrum(band);
     float wave = r - radius - signal * 0.165;
-    float curve = lineMask(wave, 0.0013);
+    float curve = softLine(wave, 0.0022);
     float gas = exp(-abs(wave) * 34.0);
     float arcs = pow(0.5 + 0.5 * cos(angle * 3.0 + uTime * 0.42 + signal * 1.8), 3.0);
     float pulse = uDownbeat * exp(-abs(r - radius - (1.0 - uDownbeat) * 0.17) * 78.0);
@@ -147,9 +160,9 @@ export const coreFragment = /* glsl */ `
     vec2 field = rotate(p, -0.75 + uTime * 0.08);
     float angle = atan(field.y, field.x + 0.00001);
     float radius = length(field);
-    float lobes = abs(cos(angle * 2.0)) * (0.11 + uBass * 0.058);
-    float offset = radius - 0.24 - lobes - 0.069 * spectrum(abs(cos(angle)));
-    float filament = lineMask(offset, 0.0012) + 0.38 * lineMask(offset - 0.028, 0.0010);
+    float lobes = (0.5 + 0.5 * cos(angle * 4.0)) * (0.11 + uBass * 0.058);
+    float offset = radius - 0.24 - lobes - 0.069 * smoothSpectrum(0.5 + 0.5 * cos(angle * 2.0));
+    float filament = softLine(offset, 0.0018) + 0.38 * softLine(offset - 0.028, 0.0014);
     vec3 corona = mix(vec3(0.87, 0.10, 0.21), vec3(1.0, 0.59, 0.22), abs(sin(angle * 2.0)));
     return orb(p, 1.0) + corona * (filament * (0.22 + uHighs * 0.25) + exp(-abs(offset) * 36.0) * 0.11);
   }

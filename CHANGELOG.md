@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- Smoothed the orbital rings and magnetic corona filaments around the **Core** visualizer so they flow without jagged spikes.
 - Afterimage trails now fade faster with a cleaner glow and calmer drift, so overlapping waveforms stay readable instead of turning noisy.
 - Removed the **Terrain** visualizer.
 - Serato sync now reads your smart crates and never creates a crate with the same name as one, or below one, and warns you instead. `ot sync serato --dry-run` and the Sync view list your smart crates, and `ot sync serato-smart-crates` shows each one's rules. Smart crates are only read, never changed.
