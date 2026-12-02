@@ -12,6 +12,7 @@ const simulationCommon = /* glsl */ `
   uniform float uDelta;
   uniform float uTime;
   uniform float uLoudness;
+  uniform float uBass;
   uniform float uKick;
   uniform float uMids;
   uniform float uHighs;
@@ -28,7 +29,7 @@ const simulationCommon = /* glsl */ `
   }
 
   float shellRadius() {
-    return 3.0 + uLoudness * 0.9;
+    return 2.5 + uLoudness * 1.15 + uBass * 0.85;
   }
 
   vec3 spawn(vec2 uv) {
@@ -80,21 +81,21 @@ const velocityShader = /* glsl */ `
     // Subtracting the field at the center (a constant, so still divergence
     // free) stops the whole cloud drifting off screen.
     float t = uTime * 1.6;
-    vec3 force = (flow(p, t) - flow(vec3(0.0), t)) * (0.9 + uMids * 1.3 + uLoudness * 0.8);
+    vec3 force = (flow(p, t) - flow(vec3(0.0), t)) * (0.40 + uMids * 2.2 + uLoudness * 1.4);
     vec3 toTarget = target - p;
     float stray = length(toTarget);
     // Soft near the shape, stiffening farther out so bursts always return.
     // Torus and disk need a firmer pull, and calmer flow, to keep their shape.
     float shaped = uVariants.y + uVariants.z;
-    force *= 1.0 - 0.55 * shaped;
-    force += toTarget * (0.9 + 1.2 * stray) * (1.0 + 2.0 * shaped);
-    // The galaxy disk spins faster near its core.
-    float swirl = (0.10 + uLoudness * 0.22) * (1.0 + uVariants.z * 2.5 / (1.0 + diskRadius * 0.5));
+    force *= 1.0 - 0.50 * shaped;
+    force += toTarget * (0.95 + 1.35 * stray) * (1.0 + 1.8 * shaped);
+    // The galaxy disk spins faster near its core and surges with loudness/bass.
+    float swirl = (0.08 + uLoudness * 0.42 + uBass * 0.35) * (1.0 + uVariants.z * 2.6 / (1.0 + diskRadius * 0.5));
     force += cross(vec3(0.0, 1.0, 0.0), p) * swirl;
-    float kick = uKick;
-    force += outward * kick * (2.5 + 2.5 * hash(uv * 7.9));
+    // Strong radial kick burst so drum hits visibly expand the cloud.
+    force += outward * uKick * (14.0 + 16.0 * hash(uv * 7.9));
     velocity += force * uDelta;
-    velocity *= exp(-uDelta * 1.4);
+    velocity *= exp(-uDelta * 1.7);
     gl_FragColor = vec4(velocity, 1.0);
   }
 `;
@@ -118,6 +119,7 @@ const pointVertex = /* glsl */ `
   uniform sampler2D uVelocities;
   uniform sampler2D uSpectrum;
   uniform float uPixelRatio;
+  uniform float uKick;
   uniform float uHiHat;
   attribute vec2 reference;
   varying float vLife;
@@ -133,7 +135,7 @@ const pointVertex = /* glsl */ `
     vSignal = texture2D(uSpectrum, vec2(0.04 + vBand * 0.8, 0.5)).r;
     vLife = state.w;
     vSpeed = length(velocity);
-    gl_PointSize = uPixelRatio * (1.2 + vSignal * 2.2 + uHiHat * smoothstep(0.70, 0.95, vBand) * 1.5) * (9.0 / -view.z);
+    gl_PointSize = uPixelRatio * (1.0 + vSignal * 3.4 + uKick * 1.6 + uHiHat * smoothstep(0.65, 0.95, vBand) * 2.4) * (9.0 / -view.z);
     gl_Position = projectionMatrix * view;
   }
 `;
@@ -143,6 +145,7 @@ const pointFragment = /* glsl */ `
   uniform vec3 uSecondary;
   uniform vec3 uAccent;
   uniform float uLoudness;
+  uniform float uKick;
   varying float vLife;
   varying float vSignal;
   varying float vSpeed;
@@ -155,9 +158,9 @@ const pointFragment = /* glsl */ `
     float fade = smoothstep(0.0, 0.12, vLife) * smoothstep(1.0, 0.9, vLife);
     vec3 cool = mix(uSecondary, uPrimary, vBand);
     vec3 hot = mix(vec3(1.0, 0.36, 0.12), vec3(1.0, 0.1, 0.42), vBand);
-    vec3 tint = mix(cool, hot, smoothstep(0.45, 1.0, uLoudness) * 0.7);
-    tint = mix(tint, uAccent, smoothstep(1.5, 5.0, vSpeed) * 0.6);
-    float energy = 0.10 + vSignal * 0.30 + smoothstep(0.5, 4.0, vSpeed) * 0.30;
+    vec3 tint = mix(cool, hot, smoothstep(0.30, 0.92, uLoudness + uKick * 0.35) * 0.80);
+    tint = mix(tint, uAccent, smoothstep(1.2, 4.8, vSpeed) * 0.65);
+    float energy = 0.08 + vSignal * 0.52 + uKick * 0.24 + smoothstep(0.5, 4.5, vSpeed) * 0.36;
     gl_FragColor = vec4(tint * falloff * fade * energy, 1.0);
     #include <colorspace_fragment>
   }
@@ -207,6 +210,7 @@ export function createParticleScene(
     uDelta: { value: 0 },
     uTime: { value: 0 },
     uLoudness: { value: 0 },
+    uBass: { value: 0 },
     uKick: { value: 0 },
     uMids: { value: 0 },
     uHighs: { value: 0 },
@@ -240,6 +244,7 @@ export function createParticleScene(
       uVelocities: { value: null as THREE.Texture | null },
       uSpectrum: { value: ctx.spectrumTexture },
       uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      uKick: simulation.uKick,
       uHiHat: ctx.audioUniforms.uHiHat,
       uLoudness: simulation.uLoudness,
       uPrimary: { value: ctx.primaryColor },
@@ -271,6 +276,7 @@ export function createParticleScene(
       simulation.uDelta.value = dt;
       simulation.uTime.value = elapsed;
       simulation.uLoudness.value = ctx.levels.loudness;
+      simulation.uBass.value = ctx.levels.bass;
       simulation.uKick.value = ctx.levels.kick;
       simulation.uMids.value = ctx.levels.mids;
       simulation.uHighs.value = ctx.levels.highs;

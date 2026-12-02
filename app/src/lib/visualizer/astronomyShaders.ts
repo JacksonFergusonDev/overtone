@@ -24,13 +24,14 @@ export const blackHoleFragment = /* glsl */ `
   varying vec2 vUv;
   uniform float uDiskSpin;
 
-  vec3 diskEmission(float r, float longitude) {
+  vec3 diskEmission(float r, float longitude, float approaching) {
     float inner = smoothstep(6.0, 6.85, r);
     float outer = 1.0 - smoothstep(14.0, 28.0, r);
     float heat = pow(6.0 / r, 2.35);
-    // Gravitational redshift is radial. The disk has no directional boost.
+    // Gravitational redshift + subtle relativistic Doppler beaming on the approaching side.
     float redshift = sqrt(1.0 - 2.0 / r);
-    float heatShift = heat * redshift;
+    float beaming = 1.0 + approaching * (0.28 * pow(6.0 / r, 0.65));
+    float heatShift = clamp(heat * redshift * beaming, 0.0, 1.35);
     float phase = longitude - uDiskSpin * pow(6.0 / r, 1.5);
     float shock = uKickStrength * exp(-uKickAge * 3.9)
       * exp(-abs(r - (6.3 + uKickAge * 43.0)) * 0.74);
@@ -40,7 +41,7 @@ export const blackHoleFragment = /* glsl */ `
     float shear = cloudNoise(flow * (r * 0.92) + vec2(r * 0.55, 0.0));
     float grain = cloudNoise(flow * (r * 2.24) + vec2(r * 1.3, 11.0));
     float filaments = sin(r * 5.5 + shear * 5.0 + sin(3.0 * phase - r * 0.72));
-    float detail = 0.39 + shear * 0.45 + grain * (0.12 + uBrightness * 0.12) + filaments * 0.10;
+    float detail = 0.39 + shear * 0.45 + grain * (0.12 + uBrightness * 0.14) + filaments * 0.10;
     // Look 3 winds the gas into two trailing spiral arms.
     float arms = 0.5 + 0.5 * cos(2.0 * phase + log(r) * 7.0);
     detail *= mix(1.0, 0.28 + 1.35 * pow(arms, 2.2), uVariants.z);
@@ -53,17 +54,18 @@ export const blackHoleFragment = /* glsl */ `
     vec3 hot = vec3(1.0, 0.87, 0.58) * uVariants.x
       + vec3(0.86, 0.95, 1.0) * uVariants.y + vec3(0.62, 0.95, 1.0) * uVariants.z;
     vec3 hue = mix(ember, gold, smoothstep(0.07, 0.48, heatShift));
-    hue = mix(hue, hot, smoothstep(0.31, 0.69, heatShift));
-    hue = mix(hue, vec3(1.0, 0.93, 0.65), clamp(shock * 0.78, 0.0, 1.0));
-    float illumination = 1.54 + uBass * 0.78 + uLoudness * 0.38 + shock * 2.1 + band * 0.82;
+    hue = mix(hue, hot, smoothstep(0.31, 0.72, heatShift));
+    hue = mix(hue, vec3(1.0, 0.93, 0.65), clamp(shock * 0.82, 0.0, 1.0));
+    float illumination = 1.48 + uBass * 0.85 + uLoudness * 0.42 + shock * 2.2 + band * 0.86;
     return hue * inner * outer * heatShift * detail * illumination;
   }
 
   vec4 traceDisk(vec2 radial, float b) {
     // The orbit plane contains the line of sight and the pixel's impact vector.
-    // Each look views the disk from its own angle; crossfades swing the camera.
-    float tilt = dot(vec3(0.25, 0.085, 0.92), uVariants)
-      + sin(uTime * 0.31) * (0.055 + uBass * 0.075) + uBeat * 0.052;
+    // Each look views the disk from its own angle; crossfades swing the camera
+    // smoothly without audio jitter.
+    float tilt = dot(vec3(0.24, 0.085, 0.90), uVariants)
+      + sin(uTime * 0.22) * 0.035;
     float crossing = atan(-sin(tilt), cos(tilt) * radial.y);
     if (crossing < 0.0) crossing += 0.5 * TAU;
 
@@ -88,7 +90,7 @@ export const blackHoleFragment = /* glsl */ `
         if (hitU > 1.0 / 28.0 && hitU < 1.0 / 6.0) {
           float r = 1.0 / hitU;
           float longitude = atan(cos(crossing) / cos(tilt), radial.x * sin(crossing));
-          light += transmission * diskEmission(r, longitude);
+          light += transmission * diskEmission(r, longitude, -radial.x);
           transmission *= 1.0 - 0.94 * smoothstep(6.0, 7.8, r)
             * (1.0 - smoothstep(13.0, 28.0, r));
         }
@@ -104,7 +106,8 @@ export const blackHoleFragment = /* glsl */ `
 
   void main() {
     vec2 p = (vUv - 0.5) * uResolution / min(uResolution.x, uResolution.y);
-    vec2 diskPlane = rotate(p, 0.11 + sin(uTime * 0.39) * (0.065 + uBass * 0.090));
+    // Slow, weightless celestial roll — never jerked by audio transients.
+    vec2 diskPlane = rotate(p, 0.11 + sin(uTime * 0.18) * 0.045);
     float radius = length(diskPlane);
     float b = radius * 43.0;
     float edge = 0.5 * fwidth(b);
@@ -116,8 +119,14 @@ export const blackHoleFragment = /* glsl */ `
     float halo = exp(-length(diskPlane * vec2(1.0, 3.0)) * 7.5);
     vec3 haloTint = vec3(0.26, 0.056, 0.017) * uVariants.x
       + vec3(0.05, 0.12, 0.34) * uVariants.y + vec3(0.22, 0.04, 0.26) * uVariants.z;
-    vec3 scatteredLight = haloTint * halo * (0.055 + uBass * 0.045);
-    vec3 light = disk.rgb + (starfield(p) + scatteredLight) * disk.a * shadow;
+    vec3 scatteredLight = haloTint * halo * (0.055 + uBass * 0.055);
+    // Crisp relativistic photon ring hugging the event horizon shadow.
+    float ringDist = b - CRITICAL_IMPACT;
+    float photonRing = exp(-abs(ringDist) * 3.6) * smoothstep(-0.25, 0.15, ringDist);
+    vec3 ringTint = vec3(1.0, 0.72, 0.34) * uVariants.x
+      + vec3(0.68, 0.88, 1.0) * uVariants.y + vec3(0.95, 0.58, 1.0) * uVariants.z;
+    vec3 photonLight = ringTint * photonRing * (0.36 + uKick * 0.55 + uHiHat * 0.35 + uLoudness * 0.22);
+    vec3 light = disk.rgb + photonLight + (starfield(p) + scatteredLight) * disk.a * shadow;
     if (uVariants.y > 0.0) {
       // Quasar look: twin polar jets, knotted and pushed outward by the bass.
       float along = abs(diskPlane.y);
