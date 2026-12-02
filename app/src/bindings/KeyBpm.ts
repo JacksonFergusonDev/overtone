@@ -9,10 +9,12 @@ import type { KeyDisplay } from "./KeyDisplay";
 export type KeyBpm = { bpm: number | null, bpm_source: KeyBpmSource | null, key: KeyDisplay | null, key_source: KeyBpmSource | null, 
 /**
  * Another source has a BPM more than [`BPM_TOLERANCE`] away.
+ * Overtone's analysis doesn't count (yet).
  */
 bpm_disagrees: boolean, 
 /**
- * Another source has a different key.
+ * Another source has a different key. Overtone's analysis doesn't
+ * count (yet).
  */
 key_disagrees: boolean, 
 /**

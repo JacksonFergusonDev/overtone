@@ -42,8 +42,9 @@ pub fn waveform_peaks(
     })
 }
 
-/// Audits `ids` (or every track needing analysis when `None`) on its own
-/// library connection. Finished tracks are saved even if `cancel` is set.
+/// Audits `ids` (or every track needing analysis, including a key, when
+/// `None`) on its own library connection. Finished tracks are saved even if
+/// `cancel` is set.
 pub fn run_audit(
     library_path: &Path,
     ids: Option<Vec<TrackId>>,
@@ -53,9 +54,7 @@ pub fn run_audit(
     let mut library = Library::open(library_path).map_err(CoreError::from)?;
     let ids = match ids {
         Some(ids) => ids,
-        None => library
-            .tracks_needing_analysis(ANALYZER_VERSION)
-            .map_err(CoreError::from)?,
+        None => audit::pending_ids(&library)?,
     };
     let options = AuditOptions {
         cancel: Some(cancel),

@@ -300,6 +300,9 @@ These compare what Overtone shows with what each app shows for the same tracks. 
 - [ ] For a track Mixed In Key analyzed, the inspector's **Key and BPM by source** lists Mixed In Key's key, and it matches what Mixed In Key shows.
 - [ ] Listen to two tracks Overtone flags as disagreeing (dotted underline) and judge which source's key is right. Note which app tends to be right, in case the priority order should change.
 - [ ] Launching Overtone while Serato, Rekordbox, and Traktor are open doesn't disturb them: no warnings in the apps, and their libraries open normally afterwards.
+- [ ] After an audit, a track with no key in its tags or any DJ app shows a key, and hovering it says **Overtone analysis**. Its file is byte-identical to before (`shasum` before and after), and Serato, Rekordbox, and Traktor still show no key for it.
+- [ ] Listen to five tracks where Overtone's detected key differs from Serato's by more than one Camelot step (the inspector lists both under **Key and BPM by source**), playing a pad or keyboard in each key against the track. Note which is right; this informs whether detected keys should raise the disagreement flag.
+- [ ] For three tracks with no key elsewhere, mix each with a track in its detected key (or a neighbouring Camelot key) and check it sounds in key.
 
 ## Rekordbox My Tags (master.db)
 

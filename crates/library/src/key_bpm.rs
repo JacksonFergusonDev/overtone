@@ -1,12 +1,15 @@
-//! Key and BPM imported from DJ apps' libraries.
+//! Key and BPM imported from DJ apps' libraries, and from Overtone's own
+//! analysis.
 //!
 //! Each import replaces every row of one source, so a track the DJ app no
-//! longer knows loses its value from that app. Rows go with their track.
+//! longer knows loses its value from that app. Analyzed values live in
+//! their own table with the algorithm, version, and audio hash behind
+//! them. Rows go with their track.
 
 use std::collections::HashMap;
 
 use overtone_model::{KeyBpmReading, KeyBpmSource, TrackId};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use crate::{Library, LibraryError, now_millis};
 
@@ -18,6 +21,14 @@ pub struct DjKeyBpm {
     pub key: Option<String>,
 }
 
+fn analyzed_reading(bpm: Option<f64>, key: Option<String>) -> Option<KeyBpmReading> {
+    (bpm.is_some() || key.is_some()).then_some(KeyBpmReading {
+        source: KeyBpmSource::Analysis,
+        bpm,
+        key,
+    })
+}
+
 fn reading(source: &str, bpm: Option<f64>, key: Option<String>) -> Option<KeyBpmReading> {
     Some(KeyBpmReading {
         source: KeyBpmSource::parse(source)?,
@@ -26,7 +37,137 @@ fn reading(source: &str, bpm: Option<f64>, key: Option<String>) -> Option<KeyBpm
     })
 }
 
+/// What Overtone's own analysis found for one track's key or BPM.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Analyzed<T> {
+    pub track_id: TrackId,
+    /// `None` when the analysis ran and found nothing, such as silence.
+    pub value: Option<T>,
+}
+
+/// The algorithm and version an analyzed value came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Analyzer<'a> {
+    pub algorithm: &'a str,
+    pub version: u32,
+}
+
 impl Library {
+    /// Stores analyzed keys (spelled as `MusicalKey::name` writes them),
+    /// replacing each track's previous analyzed key. Unknown tracks are
+    /// skipped. Returns how many were stored.
+    pub fn save_analyzed_keys(
+        &mut self,
+        analyzer: Analyzer<'_>,
+        rows: &[Analyzed<String>],
+    ) -> Result<usize, LibraryError> {
+        self.save_analyzed("musical_key", "key", analyzer, rows)
+    }
+
+    /// Stores analyzed BPMs, replacing each track's previous analyzed BPM.
+    pub fn save_analyzed_bpms(
+        &mut self,
+        analyzer: Analyzer<'_>,
+        rows: &[Analyzed<f64>],
+    ) -> Result<usize, LibraryError> {
+        let rows: Vec<Analyzed<f64>> = rows
+            .iter()
+            .map(|row| Analyzed {
+                track_id: row.track_id,
+                value: row.value.filter(|b| b.is_finite() && *b > 0.0),
+            })
+            .collect();
+        self.save_analyzed("bpm", "bpm", analyzer, &rows)
+    }
+
+    fn save_analyzed<T: rusqlite::ToSql>(
+        &mut self,
+        value_column: &str,
+        prefix: &str,
+        analyzer: Analyzer<'_>,
+        rows: &[Analyzed<T>],
+    ) -> Result<usize, LibraryError> {
+        let now = now_millis();
+        let tx = self.conn.transaction()?;
+        let mut stored = 0;
+        {
+            let mut upsert = tx.prepare(&format!(
+                "INSERT INTO analyzed_key_bpm (track_id, {value_column}, {prefix}_algorithm, \
+                 {prefix}_version, {prefix}_audio_hash, {prefix}_analyzed_at) \
+                 SELECT id, ?2, ?3, ?4, audio_hash, ?5 FROM tracks WHERE id = ?1 \
+                 ON CONFLICT (track_id) DO UPDATE SET {value_column} = excluded.{value_column}, \
+                 {prefix}_algorithm = excluded.{prefix}_algorithm, \
+                 {prefix}_version = excluded.{prefix}_version, \
+                 {prefix}_audio_hash = excluded.{prefix}_audio_hash, \
+                 {prefix}_analyzed_at = excluded.{prefix}_analyzed_at"
+            ))?;
+            for row in rows {
+                stored += upsert.execute(params![
+                    row.track_id.0,
+                    row.value,
+                    analyzer.algorithm,
+                    analyzer.version,
+                    now
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(stored)
+    }
+
+    /// Present tracks with no analyzed key from `analyzer`, one from an
+    /// older version, or one computed from audio that has since changed.
+    pub fn tracks_needing_key_analysis(
+        &self,
+        analyzer: Analyzer<'_>,
+    ) -> Result<Vec<TrackId>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id FROM tracks t LEFT JOIN analyzed_key_bpm a ON a.track_id = t.id \
+             WHERE t.missing_since IS NULL AND (a.key_algorithm IS NULL \
+             OR a.key_algorithm != ?1 OR a.key_version < ?2 \
+             OR a.key_audio_hash IS NOT t.audio_hash) ORDER BY t.path",
+        )?;
+        let ids = stmt
+            .query_map(params![analyzer.algorithm, analyzer.version], |row| {
+                Ok(TrackId(row.get(0)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    }
+
+    pub(crate) fn analyzed_key_bpm_for(
+        &self,
+        track: TrackId,
+    ) -> Result<Option<KeyBpmReading>, LibraryError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT bpm, musical_key FROM analyzed_key_bpm WHERE track_id = ?1",
+                [track.0],
+                |row| Ok(analyzed_reading(row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    pub(crate) fn all_analyzed_key_bpm(
+        &self,
+    ) -> Result<HashMap<TrackId, KeyBpmReading>, LibraryError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT track_id, bpm, musical_key FROM analyzed_key_bpm")?;
+        let mut out = HashMap::new();
+        for row in stmt.query_map([], |row| {
+            Ok((TrackId(row.get(0)?), row.get(1)?, row.get(2)?))
+        })? {
+            let (track, bpm, key) = row?;
+            if let Some(reading) = analyzed_reading(bpm, key) {
+                out.insert(track, reading);
+            }
+        }
+        Ok(out)
+    }
+
     /// Replaces everything stored from `source` with `rows`. Rows without
     /// a BPM or key are skipped. Returns how many rows were stored.
     pub fn replace_dj_key_bpm(
@@ -169,5 +310,157 @@ mod tests {
         let track = library.track(a).expect("track");
         assert_eq!(track.key_bpm.bpm, None);
         assert_eq!(track.key_bpm.key_source, Some(KeyBpmSource::MixedInKey));
+    }
+
+    const KEYFINDER: Analyzer<'static> = Analyzer {
+        algorithm: "libkeyfinder",
+        version: 1,
+    };
+
+    #[test]
+    fn analyzed_values_fill_in_last_and_never_override() {
+        let mut library = Library::open_in_memory().expect("open");
+        // a has tags (174 BPM, 8A); b has none.
+        let (a, _) = library
+            .upsert_scanned(&scanned("/m/a.flac"))
+            .expect("upsert a");
+        let mut b = scanned("/m/b.flac");
+        b.tags = TrackTags::default();
+        let (b, _) = library.upsert_scanned(&b).expect("upsert b");
+        assert_eq!(
+            library
+                .tracks_needing_key_analysis(KEYFINDER)
+                .expect("pending"),
+            [a, b]
+        );
+
+        let stored = library
+            .save_analyzed_keys(
+                KEYFINDER,
+                &[
+                    Analyzed {
+                        track_id: a,
+                        value: Some("Bbm".into()),
+                    },
+                    Analyzed {
+                        track_id: b,
+                        value: Some("Am".into()),
+                    },
+                    Analyzed {
+                        track_id: TrackId(999),
+                        value: Some("C".into()),
+                    },
+                ],
+            )
+            .expect("save keys");
+        assert_eq!(stored, 2, "unknown tracks are skipped");
+        library
+            .save_analyzed_bpms(
+                Analyzer {
+                    algorithm: "beat-this",
+                    version: 1,
+                },
+                &[Analyzed {
+                    track_id: b,
+                    value: Some(128.0),
+                }],
+            )
+            .expect("save bpm");
+
+        let track_a = library.track(a).expect("a");
+        assert_eq!(track_a.key_bpm.key_source, Some(KeyBpmSource::File));
+        assert_eq!(
+            track_a
+                .key_bpm
+                .key
+                .as_ref()
+                .and_then(|k| k.camelot.as_deref()),
+            Some("8A")
+        );
+        assert!(
+            !track_a.key_bpm.key_disagrees,
+            "the analysis doesn't raise the flag"
+        );
+        assert!(
+            track_a
+                .key_bpm
+                .readings
+                .iter()
+                .any(|r| r.source == KeyBpmSource::Analysis)
+        );
+        // The tag columns are untouched.
+        assert_eq!(track_a.tags.key.as_deref(), Some("8A"));
+
+        let track_b = library.track(b).expect("b");
+        assert_eq!(track_b.key_bpm.key_source, Some(KeyBpmSource::Analysis));
+        assert_eq!(track_b.key_bpm.bpm_source, Some(KeyBpmSource::Analysis));
+        assert_eq!(track_b.key_bpm.bpm, Some(128.0));
+        assert_eq!(track_b.tags.key, None);
+        let all = library.tracks().expect("tracks");
+        assert_eq!(
+            all.iter().find(|t| t.id == b).map(|t| &t.key_bpm),
+            Some(&track_b.key_bpm)
+        );
+
+        // A DJ app's value for b takes over from the analysis.
+        library
+            .replace_dj_key_bpm(
+                KeyBpmSource::Rekordbox,
+                &[DjKeyBpm {
+                    track_id: b,
+                    bpm: Some(127.9),
+                    key: Some("9A".into()),
+                }],
+            )
+            .expect("import");
+        let track_b = library.track(b).expect("b");
+        assert_eq!(track_b.key_bpm.key_source, Some(KeyBpmSource::Rekordbox));
+        assert_eq!(track_b.key_bpm.bpm_source, Some(KeyBpmSource::Rekordbox));
+        assert!(!track_b.key_bpm.key_disagrees);
+        assert!(!track_b.key_bpm.bpm_disagrees);
+    }
+
+    #[test]
+    fn key_analysis_reruns_for_new_versions_and_changed_audio() {
+        let mut library = Library::open_in_memory().expect("open");
+        let (a, _) = library
+            .upsert_scanned(&scanned("/m/a.flac"))
+            .expect("upsert a");
+        library
+            .save_analyzed_keys(
+                KEYFINDER,
+                &[Analyzed {
+                    track_id: a,
+                    value: None,
+                }],
+            )
+            .expect("save silence");
+        assert!(
+            library
+                .tracks_needing_key_analysis(KEYFINDER)
+                .expect("pending")
+                .is_empty(),
+            "silence counts as analyzed"
+        );
+        assert_eq!(library.track(a).expect("a").key_bpm.readings.len(), 1);
+        let newer = Analyzer {
+            version: 2,
+            ..KEYFINDER
+        };
+        assert_eq!(
+            library.tracks_needing_key_analysis(newer).expect("pending"),
+            [a]
+        );
+
+        let mut changed = scanned("/m/a.flac");
+        changed.file_size += 1;
+        changed.audio_hash = Some("other audio".into());
+        library.upsert_scanned(&changed).expect("scan again");
+        assert_eq!(
+            library
+                .tracks_needing_key_analysis(KEYFINDER)
+                .expect("pending"),
+            [a]
+        );
     }
 }

@@ -116,3 +116,21 @@ THE SOFTWARE.
 ## MusicBrainz Picard (`picard/matching.py`, `picard/mbjson.py`)
 
 [Picard](https://github.com/metabrainz/picard) is GPL-2.0-or-later (its source headers say "or (at your option) any later version"), so its ideas can be used in Overtone under GPL-3.0. `crates/metadata/src/musicbrainz.rs` follows its release selection by preferred country (worldwide, then Europe) and format, and Overtone's own order for release type and status. No Picard code is copied. Copyright the Picard authors (Lukáš Lalinský, Philipp Wolfer, Laurent Monin, and others listed in `picard/matching.py`).
+
+## LibKeyFinder
+
+`crates/audio/src/analysis/key/` is a Rust port of [LibKeyFinder](https://github.com/mixxxdj/libkeyfinder) 2.2.8 (commit `941e517`), which Overtone uses to estimate a track's musical key. The port follows the original files one for one (the low-pass filter and decimation, the chroma transform and spectrum analyser, the tone profiles and classifier, and the constants, including the frequency table and profile weights copied as written), with realfft in place of FFTW. LibKeyFinder is GPL-3.0-or-later, which lets Overtone distribute the port under GPL-3.0-only; each ported file keeps the original copyright line and license notice. Its low-pass filter design is based on Tony Fisher's mkfilter.
+
+```text
+Copyright 2011-2015 Ibrahim Sha'ath
+
+LibKeyFinder is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+LibKeyFinder is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+```

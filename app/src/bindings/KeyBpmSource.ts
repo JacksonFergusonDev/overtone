@@ -3,4 +3,4 @@
 /**
  * Where a key or BPM was read from.
  */
-export type KeyBpmSource = "file" | "mixed_in_key" | "serato" | "traktor" | "rekordbox";
+export type KeyBpmSource = "file" | "mixed_in_key" | "serato" | "traktor" | "rekordbox" | "analysis";
