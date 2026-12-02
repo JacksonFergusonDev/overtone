@@ -119,6 +119,10 @@ Do this on clones, never originals: `cp -c -R local/music /tmp/tag-test`, then `
 - [ ] Files the old writer skipped now write: pick an MP3 with an ID3v2.3 tag holding `TSOP` or duplicate `TXXX` frames, a FLAC with lowercase field names, and a WAV with no tags at all (Overtone appends an `ID3` chunk at the end). After the write, each DJ app shows the Comment and every other field as before, and Serato, Rekordbox, and Traktor still see the WAV's cues.
 - [ ] `ot tag restore --write` puts the original Comments back, and the DJ apps show the originals after reloading tags.
 - [ ] Finder tags and the creation date on written files are unchanged (Get Info in Finder).
+- [ ] WAV with two ID3 chunks (an `ID3` chunk from Mixed In Key, SoundSwitch, or DJUCED, then Serato's `id3` chunk; `local/music` has seven, for example `DON DARKOE - Backside Boys 2024 - 6A.wav`): after a Comment write, Serato still shows the cues, loops, beatgrid, and overview, and its play count keeps counting. Serato, Rekordbox, Traktor, and Mixed In Key each show the new Comment; note which chunk each app reads if any shows the old one.
+- [ ] Unsynchronised MP3 tags (`Visages - Early Morning.mp3`, `Oppidan & venbee - over you (Extended Mix).mp3`): after a Comment write and a field write with non-Latin text, the artwork still shows in Finder, Serato, Rekordbox, and Traktor, and each app shows the new values.
+- [ ] The experimental-flag MP3 (`Eric Prydz - Pjanoo (High Contrast remix).mp3`): after a write, Serato keeps its cues and beatgrid and shows the Comment.
+- [ ] Files lofty couldn't read before (MP3s with a Beatport `UFID` frame such as `Cabin Fever - Hard Goin (Original Mix).mp3`, and `Tokyo Drift (Keenan Mathias Remix).wav` with an empty `LIST` chunk): after a rescan Overtone shows their title, artist, and key, and after a write Serato and Rekordbox still load them with cues intact.
 
 ## Field writes (meta apply)
 

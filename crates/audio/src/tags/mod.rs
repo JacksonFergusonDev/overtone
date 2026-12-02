@@ -32,7 +32,9 @@ pub use write::write_comment;
 
 /// Version of the metadata reader. Bump it when [`read_metadata`] starts
 /// reading more or reading better, so the next scan rereads every file.
-pub const READER_VERSION: u32 = 3;
+/// Version 4 reads MP3 tags with a Beatport `UFID` frame lofty rejects and
+/// WAV files with an empty `LIST` chunk.
+pub const READER_VERSION: u32 = 4;
 
 /// Everything the scanner needs from a file's headers and tags.
 #[derive(Debug, Clone, PartialEq, Default)]

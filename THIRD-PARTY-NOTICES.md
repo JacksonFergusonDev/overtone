@@ -30,3 +30,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ## Mixxx (`src/track/serato/`)
 
 [Mixxx](https://github.com/mixxxdj/mixxx) is GPL-2.0-or-later, and its Serato parsers carry no separate file headers. Overtone's reader does not copy its code. It follows the same field layouts and took these behaviors from reading it: the FLAC and MP4 base64 values start with `application/octet-stream`, two NULs, and the tag name; the `BeatGrid` base64 text can end in one stray character; the legacy `Markers_` MP4 entries are 19 bytes where ID3 entries are 22; and a `Markers2` cue is at least 13 bytes and a loop at least 21. Copyright the Mixxx authors.
+
+## mutagen (`mutagen/id3/`, `mutagen/wave.py`)
+
+[mutagen](https://github.com/quodlibet/mutagen) is GPL-2.0-or-later, used here under GPL-3.0. `crates/audio/src/tags/raw/id3v2.rs` ports the unsynchronisation scheme of `unsynch.encode` and `unsynch.decode` in `mutagen/id3/_util.py` (insert a `00` after an `FF` followed by `00`, by `E0` or above, or by the end; refuse an `FF` followed by `E0` or above when decoding), and follows `Frame._fromData` in `mutagen/id3/_frames.py` in decoding every ID3v2.4 frame when the tag-wide flag is set and stripping a data length indicator first, and `mutagen/id3/_tags.py` in decoding an ID3v2.3 tag body as a whole. How `mutagen/wave.py` picks the first `ID3 ` or `id3 ` chunk informed the handling of WAV files with two ID3 chunks; no code was taken from it. The file headers read:
+
+```text
+_util.py:   Copyright (C) 2005  Michael Urman
+                          2013  Christoph Reiter
+                          2014  Ben Ockmore
+_frames.py: Copyright (C) 2005  Michael Urman
+_tags.py:   Copyright 2005  Michael Urman
+            Copyright 2016  Christoph Reiter
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version.
+```

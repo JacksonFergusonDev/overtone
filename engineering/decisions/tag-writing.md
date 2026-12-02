@@ -20,14 +20,14 @@ Decided November 26, 2026; the writer was replaced by the byte-level splicer on 
 ## The write pipeline
 
 1. Refuse paths under `ProtectedRoots`, then detect the container from file content.
-2. Walk the original with the independent walker. Refuse anything it can't fully account for: ID3v2.2, unsynchronisation, extended headers, experimental flags, footers, compressed, encrypted, grouped or length-prefixed frames, non-synchsafe v2.4 sizes, empty frames, data inside padding, an ID3v2 tag that doesn't start at byte 0, chunk sizes that don't add up to the RIFF/FORM size, more than one ID3 chunk, an ID3v2 tag in front of a FLAC stream, more than one `VORBIS_COMMENT` block, or several Comment frames with the same language and description.
+2. Walk the original with the independent walker. Refuse anything it can't fully account for: ID3v2.2, extended headers, footers, compressed, encrypted or grouped frames, unsynchronisation that re-encoding wouldn't reproduce byte for byte (see [Files a write refuses](#files-a-write-refuses)), non-synchsafe v2.4 sizes, empty frames, data inside padding, an ID3v2 tag that doesn't start at byte 0, chunk sizes that don't add up to the RIFF/FORM size, more than two ID3 chunks, an ID3v2 tag in front of a FLAC stream, more than one `VORBIS_COMMENT` block, or several Comment frames with the same language and description.
 3. Read the tags the way the scanner does (lofty, tolerant; for MP3 only the leading ID3v2 tag) and cross-check that it and the walker agree on the current Comment. A file lofty can't read even tolerantly is refused, since Overtone couldn't show what it wrote. If the Comment already has the requested value, return `Unchanged` without touching the file.
 4. Splice the copy:
-   - **ID3v2 (MP3, and the `ID3` chunk of WAV and AIFF):** re-serialise the tag from the walker's frames, each written from its stored ID, flags, and body. The target `COMM` keeps its position, language, encoding (Latin-1 switches to UTF-16 only when the text needs it), and stored description bytes. A new Comment is appended as `eng`, empty description. The tag keeps its exact size when its padding absorbs the change, so nothing after it moves; otherwise it grows with 2 KiB of fresh padding. In WAV and AIFF the chunk and RIFF/FORM sizes are updated to match. A file without a tag gets an ID3v2.4 tag (MP3) or an `ID3` chunk appended to the RIFF/FORM chunk.
+   - **ID3v2 (MP3, and the `ID3` chunk of WAV and AIFF):** re-serialise the tag from the walker's frames, each written from its stored ID, flags, and body (re-encoded with the tag's unsynchronisation and data length indicators, which reproduces the original bytes of every untouched frame). A WAV or AIFF file with two ID3 chunks gets the same edit in each, planned from that chunk's own frames. The target `COMM` keeps its position, language, encoding (Latin-1 switches to UTF-16 only when the text needs it), and stored description bytes. A new Comment is appended as `eng`, empty description. The tag keeps its exact size when its padding absorbs the change, so nothing after it moves; otherwise it grows with 2 KiB of fresh padding. In WAV and AIFF the chunk and RIFF/FORM sizes are updated to match. A file without a tag gets an ID3v2.4 tag (MP3) or an `ID3` chunk appended to the RIFF/FORM chunk.
    - **FLAC:** rebuild the `VORBIS_COMMENT` body from the walker's raw entries with only the first `COMMENT` value replaced (its key spelling kept), removed, or appended. The first `PADDING` block grows or shrinks so the metadata keeps its size and the audio doesn't move; if it can't, it is reset to 2 KiB. Block order is unchanged.
 5. Copy extended attributes (Finder tags in `com.apple.metadata:_kMDItemUserTags`, Spotlight comments) and the creation date onto the copy.
 6. Verify the copy, and discard it on any failure:
-   - **Structure:** the copy walks cleanly.
+   - **Structure:** the copy walks cleanly. With two ID3 chunks, both are still there with the same IDs in the same positions, and each passes the checks below on its own.
    - **ID3 version:** unchanged.
    - **Frames:** every non-Comment frame survives with the same ID, flags and count, in the same order within each ID. Binary frames (`GEOB`, `PRIV`, `APIC`, `UFID`, `POPM`, anything not text) are byte-identical. Text frames must decode to identical strings (with the splicer they are byte-identical too).
    - **Comment value:** exactly one target frame holding the requested text, or none for a removal.
@@ -89,7 +89,7 @@ Vendor data present in the originals (files): `GEOB` "Serato Markers2" (612 MP3,
 | `geob_serato.id3` fixture (14 GEOBs, Latin-1 and UTF-16 twins) | Byte-identical after writes (`serato_mp3_keeps_every_geob_frame_byte_for_byte`). |
 | FLAC blocks and Vorbis fields | `STREAMINFO`, `APPLICATION`, `PICTURE`, vendor string and all `SERATO_*` fields byte-identical in all 360 written files; field order and key case kept. |
 | Version preservation | ID3v2.3 stayed v2.3 and v2.4 stayed v2.4 in every write (checked on every write). v2.2 is refused. |
-| Unsynchronisation and compression | Refused before writing: 3 MP3 with an unsynchronised tag, none with compressed or encrypted frames. lofty decodes these on read but doesn't re-encode them. |
+| Unsynchronisation and compression | Refused before writing in this run: 3 MP3 with an unsynchronised tag, none with compressed or encrypted frames. lofty decodes these on read but doesn't re-encode them. The splicer writes unsynchronised tags since December 1 (see [Files a write refuses](#files-a-write-refuses)). |
 | Malformed or dropped frames | Caught. Without step 3, lofty silently dropped `TSOP`/`TSOA`/`TSOT` from v2.3 tags and merged duplicate `TXXX`, `TKEY`, `POPM` frames; the frame check refused all of them. |
 | Idempotent double write | The second identical write returned `Unchanged` and left the file byte-identical, including its modification time, in all 1,024 written files. |
 | Audio payload | Byte-identical in every written file (checked on every write). |
@@ -99,22 +99,31 @@ Vendor data present in the originals (files): `GEOB` "Serato Markers2" (612 MP3,
 
 ### Files a write refuses
 
-The tables above are from the November 26 run with the lofty writer, which wrote 1,024 of 1,082 writable files. The splicer re-run on November 27 (same corpus, same spike) wrote and verified 1,067: all 366 FLAC, all 3 AIFF, 645 of 652 MP3 and 53 of 61 WAV, with no text frame re-encoded and no frame, chunk, or block reordered. What it still refuses:
+The tables above are from the November 26 run with the lofty writer, which wrote 1,024 of 1,082 writable files. The splicer re-run on November 27 (same corpus, same spike) wrote and verified 1,067: all 366 FLAC, all 3 AIFF, 645 of 652 MP3 and 53 of 61 WAV, with no text frame re-encoded and no frame, chunk, or block reordered.
 
-| Format | Files | Reason |
-| --- | --- | --- |
-| M4A | 69 | Writing M4A is deferred. |
-| MP3 | 3 | Unsynchronised tag. |
-| MP3 | 1 | Experimental tag flag. |
-| MP3 | 3 | lofty can't read the tag even tolerantly (`UFID` with an empty owner), so the scanner couldn't show the result. |
-| WAV | 7 | Two ID3 chunks (`ID3` and `id3 `); which one each DJ app reads is unknown. |
-| WAV | 1 | lofty can't read the file's chunk sizes. |
+On December 1, 2026, the same spike wrote and verified all 1,082: the 1,067 with output identical to the November 27 run (same tag sizes, nothing re-encoded or reordered), plus the 15 below. Only the 69 M4A files are still refused, because writing M4A is deferred. A separate run wrote a non-Latin-1 Comment into `cp -c` clones of the 15, and a Python walker sharing no code with Overtone found every stored non-Comment frame (including 124 `GEOB` and 9 `APIC` frames), the ID3 header bytes, every other chunk, and the audio byte-identical; ffprobe read the new Comment in each MP3 and two-chunk WAV.
+
+| Format | Files | Was refused for | Now |
+| --- | --- | --- | --- |
+| WAV | 7 | Two ID3 chunks | Written into both. |
+| MP3 | 3 | Unsynchronised ID3v2.4 tag | Decoded and re-encoded exactly. |
+| MP3 | 1 | Experimental header flag | Written; the flag is kept. |
+| MP3 | 3 | lofty can't read the tag (`UFID` with an empty owner) | The scanner reads it without that frame; the writer keeps it. |
+| WAV | 1 | lofty can't read the file (an empty `LIST` chunk) | The scanner reads it without that chunk; the writer keeps it. |
+
+**Two ID3 chunks.** In all seven files an `ID3` v2.4 chunk from Mixed In Key, SoundSwitch, or DJUCED comes first and Serato's `id3` v2.3 chunk second, holding every Serato `GEOB` and a higher `SERATO_PLAYCOUNT` than the copy in the first chunk. Serato appended its own chunk instead of editing the other, so it evidently reads and writes `id3` (unverified in the app; on the [checklist](../manual-verification.md#tag-writing-comment-hashtags)). Other readers differ: TagLib (and so kid3) and mutagen read the first ID3 chunk and ignore the second, and TagLib deletes both and writes one `ID3` chunk when it saves, which would drop Serato's data; lofty merges the second into the first, later frames replacing earlier ones with the same identity. Writing only one chunk would leave some app reading the old value, so the writer gives both chunks the same edit, each planned from its own frames and verified as if it were the file's only tag, keeps each chunk's ID spelling, position, version, and (when its padding absorbs the change) size, and the re-read check confirms lofty's merged view shows the new value. The Comment cross-check before writing compares the walker's emulation of that merge with lofty's read. Three or more ID3 chunks are still refused. Conversion to FLAC still refuses two-chunk files, because it builds the FLAC tags from one ID3 tag and would drop Serato's.
+
+**Unsynchronisation.** The walker decodes it (ID3v2.3: the whole tag body; ID3v2.4: frames with the frame flag, after stripping a data length indicator, which is now accepted too), so frame bodies hold the bytes a reader sees, and the splicer encodes them again on write: the scheme from mutagen's `unsynch` (see [third-party notices](../../THIRD-PARTY-NOTICES.md#mutagen-mutagenid3-mutagenwavepy)). A tag is accepted only if encoding its decoded frames reproduces the stored bytes exactly, so a write can't change an untouched frame's bytes, and the existing frame comparison (same flags, same decoded body) then implies identical stored bytes. In ID3v2.4 the tag-wide flag makes lofty and mutagen decode every frame but TagLib only frames with their own flag; a frame without it is accepted only when both readings agree (no `FF` that unsynchronisation would change), and an edited or new frame whose bytes need encoding gets the frame flag so all readers agree. A data length indicator is rewritten to the new length. All three corpus files are ID3v2.4 with the tag-wide flag and `APIC` (and in one file `TALB`, `TCON`, `TPE2`) frames carrying unsynchronisation and data length flags, all in the standard form. Non-standard unsynchronisation and invalid encodings are refused.
+
+**Experimental flag.** It doesn't change the layout, mutagen, TagLib, and lofty ignore it, and the header byte is written back as it was.
+
+**Tags lofty rejects.** lofty fails the whole read for a `UFID` frame with an empty owner (Beatport writes `\0\x03track-…` or a URL after an empty owner), even in relaxed mode, and for a `LIST` chunk shorter than 4 bytes, even when reading only stream properties. The scanner now retries such an MP3's tag without those `UFID` frames (re-serialised from Overtone's walker) and such a WAV through a view of the file that hides the short `LIST` chunk, so it reads the title, artist, key, and Serato data it used to miss (`READER_VERSION` 4 rereads every file once). The writer keeps those frames and chunks byte for byte, and its cross-check and re-read go through the same fallbacks.
 
 Refusals are reported to the DJ; the file is never touched. Everything the lofty writer refused for normalising data (`TSOP` in v2.3, duplicate frames, `POPM`, `TDRC` dates, UTF-16 `TXXX`, invalid languages, junk before the first MPEG frame, FLAC key case and dropped fields, the AIFF chunk sizes) is now written with those bytes untouched.
 
 ## Read throughput
 
-`cargo run --release -p overtone-audio --example scan_bench -- local/music 3` on a MacBook Air M3 (`Mac15,12`, 8 threads, rayon) over 1,151 files: 4,587 to 5,047 files/s on the first pass and 28,617 to 36,205 files/s warm. The first pass was not cold: the page cache already held these files from the spike, and a truly cold read needs root to purge. One WAV fails to read at all because lofty rejects its chunk sizes.
+`cargo run --release -p overtone-audio --example scan_bench -- local/music 3` on a MacBook Air M3 (`Mac15,12`, 8 threads, rayon) over 1,151 files: 4,587 to 5,047 files/s on the first pass and 28,617 to 36,205 files/s warm. The first pass was not cold: the page cache already held these files from the spike, and a truly cold read needs root to purge. One WAV failed to read at all because lofty rejects its empty `LIST` chunk; since reader version 4 the scanner reads it through a view that hides that chunk (see [Files a write refuses](#files-a-write-refuses)).
 
 ## What the DJ must verify in the DJ apps
 
@@ -126,4 +135,4 @@ Overtone proves the bytes Serato, Traktor and Rekordbox own are unchanged, but n
 
 ## Regression gate
 
-lofty is pinned to `=0.25.5`. It no longer writes, but it still decides what the scanner reads and so which files pass the cross-check and re-read. Re-run the spike and `cargo test -p overtone-audio` before any bump.
+lofty is pinned to `=0.25.5`. It no longer writes, but it still decides what the scanner reads and so which files pass the cross-check and re-read. Re-run the spike and `cargo test -p overtone-audio` before any bump, and check that it still merges two WAV ID3 chunks the way `merged_id3` in `tags/write.rs` emulates and still rejects the `UFID` and `LIST` shapes the read fallbacks work around (`tests/write_tag_layouts.rs` covers each).
