@@ -233,7 +233,10 @@ export function Sidebar() {
 
   return (
     <nav className="sidebar" aria-label="Main">
-      <div className="brand">Overtone</div>
+      <div className="brand" aria-label="Overtone">
+        <img src="/overtone.svg" alt="" width={28} height={28} />
+        <span>Overtone</span>
+      </div>
       <NavItem
         view="library"
         icon={<Library size={16} aria-hidden="true" />}

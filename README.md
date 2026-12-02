@@ -1,6 +1,18 @@
-# Overtone
+<!-- rumdl-disable MD033 MD041 -->
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme-light.svg">
+  <img alt="Overtone" src="assets/readme-light.svg" width="360">
+</picture>
 
 **A desktop DJ library manager for checking audio quality, organizing tracks into overlapping vibes without duplicating files, and syncing crates to Serato, Rekordbox, and Traktor.**
+
+![macOS](https://img.shields.io/badge/platform-macOS-f472b6?style=flat-square&labelColor=0f172a&logo=apple&logoColor=white) [![CI](https://img.shields.io/github/actions/workflow/status/JacksonFergusonDev/overtone/ci.yml?branch=main&style=flat-square&color=f472b6&labelColor=0f172a&label=CI)](https://github.com/JacksonFergusonDev/overtone/actions/workflows/ci.yml) [![Rust](https://img.shields.io/badge/built_with-Rust-f472b6?style=flat-square&labelColor=0f172a&logo=rust&logoColor=white)](https://www.rust-lang.org/) [![Tauri](https://img.shields.io/badge/desktop-Tauri-f472b6?style=flat-square&labelColor=0f172a&logo=tauri&logoColor=white)](https://tauri.app/) [![GPLv3](https://img.shields.io/badge/license-GPLv3-f472b6?style=flat-square&labelColor=0f172a)](LICENSE)
+
+</div>
+<!-- rumdl-enable MD033 MD041 -->
 
 ## Overview
 
@@ -36,3 +48,7 @@ cargo run -p overtone-cli -- --help
 ```
 
 See the [engineering index](engineering/README.md) for architecture decisions, crate evaluations, and the implementation roadmap. The [maintainer handoff](PROGRESS.md) tracks current status and next steps.
+
+### README branding
+
+Install Inkscape and the Space Grotesk font (including Bold), then run `scripts/build-readme-logos.sh` after editing the SVGs in `branding/`. Commit the regenerated `assets/readme-light.svg` and `assets/readme-dark.svg` with the sources. Inkscape converts the wordmark to paths so GitHub can display it without the font.

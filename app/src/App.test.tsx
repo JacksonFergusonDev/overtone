@@ -1,5 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import webMark from "../public/overtone.svg?raw";
+import packagedMark from "../src-tauri/icons/source/icon.svg?raw";
 import App from "./App";
 import { backend, resetBackend } from "./test/backendMock";
 import { renderApp, resetStores } from "./test/render";
@@ -48,6 +50,10 @@ describe("App", () => {
     expect(alert).toHaveTextContent("Couldn't open your library:");
     expect(alert).toHaveTextContent("created by a newer version");
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  });
+
+  it("keeps web and packaged brand assets identical", () => {
+    expect(webMark).toBe(packagedMark);
   });
 });
 

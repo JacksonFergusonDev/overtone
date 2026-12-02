@@ -1,5 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="14" fill="#0f172a"/>
-  <path d="M12 40C18 40 20 20 26 20C32 20 34 44 40 44C46 44 48 24 52 24" stroke="#38bdf8" stroke-width="4" stroke-linecap="round"/>
-  <path d="M12 40C18 40 21 30 26 30C31 30 34 38 40 38C46 38 48 31 52 31" stroke="#7dd3fc" stroke-width="2" stroke-linecap="round" opacity="0.6"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <!-- The tile is macOS's app icon shape, a square with continuous corners, so the
+       system's mask leaves the outline whole. The outline is drawn inside it. -->
+  <defs>
+    <path id="tile" d="M120.38 0C143.31 0 154.77 0 167.11 3.9C180.58 8.8 191.2 19.42 196.1 32.89C200 45.23 200 56.69 200 79.62L200 120.38C200 143.31 200 154.77 196.1 167.11C191.2 180.58 180.58 191.2 167.11 196.1C154.77 200 143.31 200 120.38 200L79.62 200C56.69 200 45.23 200 32.89 196.1C19.42 191.2 8.8 180.58 3.9 167.11C0 154.77 0 143.31 0 120.38L0 79.62C0 56.69 0 45.23 3.9 32.89C8.8 19.42 19.42 8.8 32.89 3.9C45.23 0 56.69 0 79.62 0Z"/>
+    <clipPath id="inside"><use href="#tile"/></clipPath>
+  </defs>
+  <use href="#tile" fill="#0f172a"/>
+  <!-- A fundamental wave and its third harmonic share boundary nodes and a central node. -->
+  <path d="M30.00 100.00 C33.59 113.06 37.19 125.25 40.78 126.81 C44.37 128.36 47.97 119.08 51.56 106.38 C55.15 93.69 58.75 79.29 62.34 74.71 C65.94 70.13 69.53 75.99 73.12 87.60 C76.72 99.20 80.31 115.00 83.90 122.34 C87.50 129.68 91.09 127.58 94.68 117.72" fill="none" stroke="#f472b6" stroke-width="5" stroke-linecap="round" opacity=".56"/>
+  <path d="M105.32 82.28 C108.91 72.42 112.50 70.32 116.10 77.66 C119.69 85.00 123.28 100.80 126.88 112.40 C130.47 124.01 134.06 129.87 137.66 125.29 C141.25 120.71 144.85 106.31 148.44 93.62 C152.03 80.92 155.63 71.64 159.22 73.19 C162.81 74.75 166.41 86.94 170.00 100.00" fill="none" stroke="#f472b6" stroke-width="5" stroke-linecap="round" opacity=".56"/>
+  <path d="M30.00 100.00 C40.36 75.81 50.73 53.02 61.09 48.80 C71.46 44.58 81.82 59.42 92.19 82.13" fill="none" stroke="#f472b6" stroke-width="7.5" stroke-linecap="round"/>
+  <path d="M107.81 117.87 C118.18 140.58 128.54 155.42 138.91 151.20 C149.27 146.98 159.64 124.19 170.00 100.00" fill="none" stroke="#f472b6" stroke-width="7.5" stroke-linecap="round"/>
+  <circle cx="100" cy="100" r="16" fill="#0f172a"/>
+  <circle cx="100" cy="100" r="10" fill="#f472b6"/>
+  <circle cx="100" cy="100" r="4" fill="#fff" opacity=".95"/>
+  <use href="#tile" fill="none" stroke="#f472b6" stroke-width="10" clip-path="url(#inside)"/>
 </svg>

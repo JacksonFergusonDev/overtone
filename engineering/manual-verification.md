@@ -332,4 +332,4 @@ See [Releasing Overtone](releasing.md) for the secret and key setup.
 
 - [ ] Generate the Tauri updater keypair (`pnpm --dir app exec tauri signer generate -w ~/.tauri/overtone-updater.key`), set `TAURI_SIGNING_PRIVATE_KEY` in GitHub Actions secrets, and commit the matching `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`.
 - [ ] Add `TAP_GITHUB_TOKEN` (and optional Apple Developer ID / notarization secrets) in GitHub Actions secrets before cutting `v0.1.0`.
-- [ ] Open the universal `.dmg` from a release dry run on Apple silicon and confirm `Overtone.app` launches cleanly.
+- [ ] Open the universal `.dmg` from a release dry run on Apple silicon and confirm `Overtone.app` launches cleanly and keeps its full pink icon outline in Finder and the Dock on macOS 26 without clipping at the edges or corners.

@@ -28,7 +28,7 @@ function draw(
   const ratio = canvas.width / Math.max(1, cssWidth);
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   context.clearRect(0, 0, cssWidth, cssHeight);
-  const played = cssVar("--wave-played", "#38bdf8");
+  const played = cssVar("--wave-played", "#f472b6");
   const rest = cssVar("--wave", "#475569");
   const mid = cssHeight / 2;
   if (!columns) {

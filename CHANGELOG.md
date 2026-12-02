@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- Added the Overtone app icon and sidebar mark, sized to macOS's continuous-corner icon mask so its pink outline stays intact in Finder and the Dock, and updated the app's accent color to match.
 - Removed the audio-driven camera twitching from the **Black Hole** visualizer so its shadow and orbit stay rock-steady, added a glowing photon ring and subtle Doppler beaming across the accretion disk, and made the **Particles** cloud react much more visibly to bass, kicks, and drops.
 - Playback now automatically advances to the next playable track in your current list when a song ends.
 - Fixed the **Pulsar** visualizer's outer rings cutting off abruptly during dense, loud passages by expanding its ring history and fading older rings smoothly to zero before recycling them.
