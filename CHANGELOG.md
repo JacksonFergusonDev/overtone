@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- Afterimage trails now fade faster with a cleaner glow and calmer drift, so overlapping waveforms stay readable instead of turning noisy.
 - Removed the **Terrain** visualizer.
 - Serato sync now reads your smart crates and never creates a crate with the same name as one, or below one, and warns you instead. `ot sync serato --dry-run` and the Sync view list your smart crates, and `ot sync serato-smart-crates` shows each one's rules. Smart crates are only read, never changed.
 - Spectrograms now look like Spek's, so you can compare the two by eye. They use Spek's default colours and its 0 to -120 dB level scale, and the inspector adds a time axis, a dB colour bar, and kHz labels that step like Spek's. Cached spectrograms redraw the first time you open a track.

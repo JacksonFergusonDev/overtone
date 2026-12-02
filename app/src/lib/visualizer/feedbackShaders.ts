@@ -148,7 +148,7 @@ export const afterimageFragment = /* glsl */ `
     float d = abs(distanceToTrace);
     float aa = max(0.92 / uResolution.y, min(fwidth(distanceToTrace) * 0.55, 0.016));
     float stroke = 1.0 - smoothstep(0.0007, 0.0007 + aa * 1.9, d);
-    return edge * (stroke * 0.88 + exp(-d * 140.0) * 0.34);
+    return edge * (stroke * 0.88 + exp(-d * 185.0) * 0.26);
   }
 
   // The waveform wrapped around a circle, folded so the ring closes cleanly.
@@ -160,20 +160,20 @@ export const afterimageFragment = /* glsl */ `
     float d = abs(distanceToTrace);
     float aa = max(0.92 / uResolution.y, min(fwidth(distanceToTrace) * 0.55, 0.016));
     float stroke = 1.0 - smoothstep(0.0007, 0.0007 + aa * 1.9, d);
-    return stroke * 0.88 + exp(-d * 140.0) * 0.34;
+    return stroke * 0.88 + exp(-d * 185.0) * 0.26;
   }
 
   void main() {
     vec2 p = (vUv - 0.5) * screenScale();
     float t = uTime;
     // Looks: x twin scope drifting outward, y ring scope, z star falling inward.
-    float yaw = (0.28 + 0.21 * sin(t * 0.51)) * uDelta * (1.0 - uVariants.y * 0.7);
+    float yaw = (0.20 + 0.14 * sin(t * 0.51)) * uDelta * (1.0 - uVariants.y * 0.7);
     float zoom = (0.39 + uBass * 0.24) * (uVariants.x + uVariants.y * 1.4)
       - (0.55 + uBass * 0.3) * uVariants.z;
     vec2 source = rotate(p, yaw) * exp(-uDelta * zoom);
-    source.x += uDelta * 0.018 * sin(source.y * 16.0 + t * 0.83);
-    vec3 past = previousLight(source) * exp(-uDelta * 2.8);
-    past = mix(past, past.zxy, uDelta * 0.46);
+    source.x += uDelta * 0.008 * sin(source.y * 10.0 + t * 0.83);
+    vec3 past = previousLight(source) * exp(-uDelta * 6.2);
+    past = mix(past, past.zxy, uDelta * 0.32);
 
     vec2 scope = rotate(p, sin(t * 0.71) * 0.32);
     float separation = 0.034 + uKick * 0.032;
