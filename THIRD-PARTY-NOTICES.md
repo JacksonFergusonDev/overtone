@@ -30,3 +30,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ## Mixxx (`src/track/serato/`)
 
 [Mixxx](https://github.com/mixxxdj/mixxx) is GPL-2.0-or-later, and its Serato parsers carry no separate file headers. Overtone's reader does not copy its code. It follows the same field layouts and took these behaviors from reading it: the FLAC and MP4 base64 values start with `application/octet-stream`, two NULs, and the tag name; the `BeatGrid` base64 text can end in one stray character; the legacy `Markers_` MP4 entries are 19 bytes where ID3 entries are 22; and a `Markers2` cue is at least 13 bytes and a loop at least 21. Copyright the Mixxx authors.
+
+## LibKeyFinder
+
+`crates/audio/src/analysis/key/` is a Rust port of [LibKeyFinder](https://github.com/mixxxdj/libkeyfinder) 2.2.8 (commit `941e517`), which Overtone uses to estimate a track's musical key. The port follows the original files one for one (the low-pass filter and decimation, the chroma transform and spectrum analyser, the tone profiles and classifier, and the constants, including the frequency table and profile weights copied as written), with realfft in place of FFTW. LibKeyFinder is GPL-3.0-or-later, which lets Overtone distribute the port under GPL-3.0-only; each ported file keeps the original copyright line and license notice. Its low-pass filter design is based on Tony Fisher's mkfilter.
+
+```text
+Copyright 2011-2015 Ibrahim Sha'ath
+
+LibKeyFinder is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+LibKeyFinder is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+```

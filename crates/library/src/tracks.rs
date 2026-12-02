@@ -103,7 +103,8 @@ impl Library {
             })??;
         track.vibes = self.vibe_ids_for(id)?;
         track.quality = quality::report_for(&self.conn, id)?;
-        let imported = self.dj_key_bpm_for(id)?;
+        let mut imported = self.dj_key_bpm_for(id)?;
+        imported.extend(self.analyzed_key_bpm_for(id)?);
         if !imported.is_empty() {
             track.key_bpm = track.key_bpm.with_readings(&imported);
         }
@@ -141,6 +142,9 @@ impl Library {
         }
         let mut reports = quality::all_reports(&self.conn)?;
         let mut imported = self.all_dj_key_bpm()?;
+        for (track, reading) in self.all_analyzed_key_bpm()? {
+            imported.entry(track).or_default().push(reading);
+        }
         for track in &mut tracks {
             track.vibes = vibes.remove(&track.id.0).unwrap_or_default();
             track.quality = reports.remove(&track.id);

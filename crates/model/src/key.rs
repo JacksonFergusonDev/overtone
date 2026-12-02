@@ -97,6 +97,19 @@ impl MusicalKey {
     pub fn wheel_rank(self) -> u8 {
         (self.camelot_number() - 1) * 2 + u8::from(!self.minor)
     }
+
+    /// Whether a DJ could mix the two keys: the same key, a fifth either
+    /// way round the Camelot wheel in the same mode, or the relative key
+    /// (same number, other letter).
+    pub fn is_camelot_adjacent(self, other: Self) -> bool {
+        let (a, b) = (self.camelot_number(), other.camelot_number());
+        if self.minor == other.minor {
+            let distance = (a + 12 - b) % 12;
+            matches!(distance, 0 | 1 | 11)
+        } else {
+            a == b
+        }
+    }
 }
 
 impl fmt::Display for MusicalKey {
@@ -168,6 +181,23 @@ mod tests {
 
     fn key(text: &str) -> String {
         MusicalKey::parse(text).map_or_else(|| "-".to_string(), MusicalKey::camelot)
+    }
+
+    #[test]
+    fn camelot_adjacent_keys_are_mixable_ones() {
+        let am = MusicalKey::parse("8A").expect("key");
+        for near in ["8A", "7A", "9A", "8B", "1A"] {
+            let other = MusicalKey::parse(near).expect("key");
+            assert_eq!(
+                am.is_camelot_adjacent(other),
+                near != "1A",
+                "8A against {near}"
+            );
+        }
+        let one_a = MusicalKey::parse("1A").expect("key");
+        assert!(one_a.is_camelot_adjacent(MusicalKey::parse("12A").expect("key")));
+        assert!(!am.is_camelot_adjacent(MusicalKey::parse("A").expect("parallel")));
+        assert!(!am.is_camelot_adjacent(MusicalKey::parse("9B").expect("key")));
     }
 
     #[test]

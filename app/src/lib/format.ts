@@ -34,6 +34,7 @@ const SOURCE_NAMES: Record<KeyBpmSource, string> = {
   serato: "Serato",
   traktor: "Traktor",
   rekordbox: "Rekordbox",
+  analysis: "Overtone analysis",
 };
 
 export function sourceName(source: KeyBpmSource): string {

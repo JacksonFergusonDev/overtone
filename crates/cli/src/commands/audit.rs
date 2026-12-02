@@ -42,7 +42,7 @@ pub fn audit(library: &mut Library, args: &AuditArgs, out: &Output) -> Result<()
             .map(|t| t.id)
             .collect()
     } else if args.tracks.is_empty() {
-        library.tracks_needing_analysis(overtone_audio::analysis::ANALYZER_VERSION)?
+        audit::pending_ids(library)?
     } else {
         args.tracks
             .iter()
@@ -175,6 +175,7 @@ pub fn spectrogram(
             fallback: overtone_core::ffmpeg::Ffmpeg::locate().ok(),
             // Only the image and verdict are shown.
             skip_loudness: true,
+            key: false,
         },
     )?;
     let payload = serde_json::json!({

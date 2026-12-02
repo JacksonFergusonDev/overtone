@@ -133,8 +133,59 @@ stratum-dsp's README claims 150 to 350 ms per track; here it takes 9 to 13 secon
 
 ### Integration and provenance
 
+As planned before the port; what shipped is in [Key analysis: the LibKeyFinder port](#key-analysis-the-libkeyfinder-port) below.
+
 - Add `KeyBpmSource::Analysis` (shown as "Overtone analysis"), ranked after every other source in `KeyBpm::resolve`, so an analyzed value only fills in a track that no tag, Mixed In Key, Serato, Traktor, or Rekordbox reading covers. On the testing ground that is about 80 files.
 - Store analyzed values in their own table, one row per track, with the algorithm and its version, so a better analyzer can rerun only stale rows. They never go into `tracks.embedded_*` or `dj_key_bpm`.
 - Never write an analyzed value to a file tag or a DJ app's library automatically. Writing one is an explicit action by the DJ, through the existing tag-writing path.
-- Use analyzed values for the existing disagreement flags: an analyzed key that isn't Camelot-adjacent to the resolved one, or an analyzed BPM that differs by more than an octave error, is worth showing for review. It never replaces the DJ's value.
+- Use analyzed values for the existing disagreement flags: an analyzed key that isn't Camelot-adjacent to the resolved one, or an analyzed BPM that differs by more than an octave error, is worth showing for review. It never replaces the DJ's value. (Deferred; see below.)
 - Run analysis in the background with `rayon`, sharing the decode with the beat-grid analysis so each file is decoded once.
+
+## Key analysis: the LibKeyFinder port
+
+`crates/audio/src/analysis/key/` ports LibKeyFinder 2.2.8 (commit `941e517`) file for file: `lowpass.rs` (the FIR low-pass filter and decimation from `lowpassfilter.cpp` and `KeyFinder::preprocess`), `chroma.rs` (`chromatransform.cpp`, `spectrumanalyser.cpp`, `chromagram.cpp`), `classifier.rs` (`keyclassifier.cpp`, `toneprofiles.cpp`), `window.rs`, and `constants.rs`. Each file keeps upstream's copyright line and GPL-3.0-or-later notice, and [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md) credits it.
+
+- **realfft instead of FFTW** for the 16,384-point forward transform and the 2,048-point inverse transform that designs the filter. Upstream's filter design writes a mirrored spectrum that is off by one bin, but a complex-to-real transform reads only the first half, so the port passes exactly the values FFTW reads.
+- **Streaming.** `KeyAnalyzer` takes blocks as the analysis pass decodes them and gives the same key as upstream's `keyOfAudio` on the whole track, not its progressive API (which clears the filter's delay line at every block, so it depends on block size). The filter computes only the samples the decimation keeps, holds each output back until it knows whether the track end (where upstream trims to a multiple of the decimation factor and zero-pads) is within reach, and runs four outputs side by side for speed, each summed in upstream's order. A unit test checks the streaming output equals filtering the whole buffer, bit for bit, at block sizes from 1 to the whole signal.
+- **Floating point.** Clang contracts upstream's `sum += a * b` loops into fused multiply-adds on Apple Silicon (`otool -tv` on Homebrew's `libkeyfinder.dylib`: the filter, chroma kernel, cosine similarity, and window functions). The port uses `f64::mul_add` in the same places, and plain multiplies and adds elsewhere (the FFT magnitude, the profile norms).
+- Integer arithmetic is kept where upstream has it: the decimated rate is `sample_rate / factor` in integers (48 kHz gives 4,363 Hz), and the factor divides `sample_rate / 2` in integers. Rates below about 4.35 kHz have no factor and give no key instead of upstream's division by zero.
+- No `unsafe`.
+
+### Agreement with the C++ library
+
+`engineering/spikes/key-bpm/port-check/` decodes each file once with Overtone's decoder, mixes to mono with the analysis pass's arithmetic, and feeds the same `f32` samples to the port (in decoded blocks) and to Homebrew's LibKeyFinder 2.2.8 (`keyOfAudio` on the whole track). Build it with `cargo build --release --manifest-path engineering/spikes/key-bpm/port-check/Cargo.toml`, run `keyport-verify run local/music 4 > results.jsonl`, and score it with `python3 -I engineering/spikes/key-bpm/port-check/score.py results.jsonl`.
+
+- **Identical keys on 1,151 of 1,151 testing-ground tracks (100%)**, 1,113 at 44.1 kHz and 38 at 48 kHz, every file decoded. There were no mismatches to explain.
+- The averaged 72-band chroma vectors agree to a median relative difference of 4.1e-16 per band (largest 1.5e-14), a few units in the last place. The closest call on the testing ground, a track whose best and second-best keys score 1.0e-5 apart, is still about ten orders of magnitude clear of that.
+- The unit test `chroma_matches_the_cpp_library` pins nine bands of the C++ chroma for upstream's own A minor triad test signal to 1e-12.
+
+### Speed of the port
+
+Measured in the same run, 4 tracks at a time, on the M3 while other agents' builds kept the load average between 18 and 72, so treat absolute times as upper bounds.
+
+| Step, per track (median 4 minutes) | Median ms | Mean ms | 90th percentile ms |
+|---|---|---|---|
+| Decode (Symphonia, mono mix) | 446 | 561 | 1,083 |
+| Rust port | 151 | 183 | 335 |
+| C++ LibKeyFinder (`keyOfAudio`) | 804 | 980 | 1,943 |
+
+The port takes 38 ms per minute of audio and a fifth of the C++ library's time (median ratio 0.20). Most of the difference is upstream filtering every sample through `std::deque` iterators before it throws nine in ten away.
+
+### Where it runs
+
+Key analysis runs inside the audit's analysis pass (`AnalysisOptions::key`, `analyze_source` in `crates/audio/src/analysis/mod.rs`), on the same mono blocks the Welch spectrum and the frame grid capture read, so no file is decoded twice. It only appends one `push` per block and one field to `Analysis`, independent of the frame grid search. The spectrogram re-render (`analyze_one`, `overtone-cli spectrogram`) leaves it off.
+
+A separate `key-bpm --analyze` step was the alternative. It would need its own decode (about three times the cost of the key analysis itself), and an audit already visits every track, so the audit is the cheaper home. Backfill stays in the audit: `audit::pending_ids`, used by `audit_pending`, `overtone-cli audit`, and the app's **Audit**, selects tracks needing a quality report plus tracks whose key analysis is missing, from an older version, or from audio that has since changed. On an existing library the first audit after this change therefore analyzes every track once more.
+
+### Storage and provenance
+
+- `analyzed_key_bpm` (migration `0011_analyzed_key_bpm.sql`) holds one row per track: the key as `MusicalKey::name` spells it, `key_algorithm` (`libkeyfinder`), `key_version` (`KEY_ALGORITHM_VERSION`, 1), the `audio_hash` the key was computed from, and the time, with matching `bpm_*` columns for a later BPM analyzer. A NULL key with an algorithm set means analyzed and nothing found (silence, or a file that couldn't be decoded), so it isn't retried until the version or audio changes.
+- `Library::track` and `Library::tracks` add the row as a `KeyBpmSource::Analysis` reading. `KeyBpm::from_readings` ranks it last, and for the key it loses even to tag text Overtone can't parse, so the analysis only fills tracks with no tag, Mixed In Key, or DJ app value.
+- Nothing writes analyzed values to tags, `tracks.embedded_*`, `dj_key_bpm`, or any DJ app.
+- **Disagreement flags: not raised by the analysis yet.** The readings show it, but `key_disagrees` and `bpm_disagrees` ignore `Analysis` readings. Raising the key flag when the analyzed key isn't Camelot-adjacent (`MusicalKey::is_camelot_adjacent`, already implemented) would add about 150 flags on the testing ground, against 19 today, given LibKeyFinder's 85% Camelot-adjacent agreement with Serato. Whether that is useful review or noise is pending a decision, informed by the listening checks in the [manual verification checklist](../manual-verification.md#key-and-bpm).
+
+### Follow-ups
+
+- **BPM.** Not wired. The table and `Library::save_analyzed_bpms` are ready. The cheap path is the app's `analyze_track_beats` saving the Beat This! trimmed-mean tempo (`estimate_bpm`) when it computes or loads a model result, as algorithm `beat-this`; but that only covers tracks opened in the visualizer, and a library-wide BPM needs Beat This! in the audit, at about 16 s per track. Decide the octave rule for the disagreement flag at the same time.
+- Whether the analyzed key should raise the disagreement flag (above).
+- A key confidence (the margin between the best and second-best score, `key_scores`) could be stored to sort the least certain keys first for review.

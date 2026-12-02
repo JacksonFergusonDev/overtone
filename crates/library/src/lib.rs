@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use error::LibraryError;
-pub use key_bpm::DjKeyBpm;
+pub use key_bpm::{Analyzed, Analyzer, DjKeyBpm};
 pub use migrations::SCHEMA_VERSION;
 pub use overtone_model as model;
 pub use roots::LibraryRoot;
