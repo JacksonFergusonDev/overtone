@@ -111,6 +111,18 @@ rbxport is the stronger UI reference because it matches Overtone's stack.
 4. **flaccheck** (MIT) and **mp3guessenc** (LGPL-2.1-or-later): add MDCT-residual and MP3 encoder evidence to the spectral verdict, so genuine low-passed files separate more reliably from transcodes.
 5. **endjine** (MPL-2.0) and **libdjinterop** (LGPL-3.0): the cheapest path to an Engine DJ sync target, if Overtone adds one.
 
+## Port plan
+
+The projects above are ported in waves, each package a separate worktree with its own owned files, so the work follows the roadmap instead of running ahead of it.
+
+- **Wave 1 (done, December 2026):** rbxport's `master.db` write path against `overtone-sync-rekordbox` (fixed reading rows Rekordbox marks deleted); a read-only Serato cue, loop, and beatgrid reader from Mixxx, serato-tags, and serato-tools; a key and BPM analyzer spike (libkeyfinder, qm-dsp, aubio, stratum-dsp, and Beat This!, see [key and BPM](key-and-bpm.md)); and MP3 and AAC frame grid detection informed by flaccheck and flac-verifier's ideas (see [analyzer version 3](audio-quality-analysis.md#analyzer-version-3-frame-grid-detector)).
+- **Wave 2 (next, independent of the roadmap):** mutagen and kid3 for the tag writes still refused; beets and Picard for match scoring and release selection in `crates/metadata`; serato-tools for reading Serato smart crates; Spek's spectrogram scaling and FLAD's method, after analyzer version 3 settles. Also port libkeyfinder to Rust as the key analysis recommends.
+- **Wave 3 (with Phase 6 step 8b, relocation):** dj-data-converter and Traktor-NML-to-Rekordbox-XML mapping tables, and rekordbox-edit and pyrekordbox for moving files safely in `master.db`.
+- **Wave 4 (with the USB export phase):** the rest of rbxport (ANLZ writer, `export.pdb`, the backup and restore journal), with Deep Symmetry's specs read only.
+- **Wave 5 (UI polish):** wavesurfer.js, peaks.js, audiowaveform, Musicat, and rbxport's library browsing patterns.
+- **Needs a product decision:** endjine and libdjinterop, only if Engine DJ becomes a sync target.
+- **Skipped:** dupeguru, rsgain, mp3rgain, madmom, all-in-one, prolink-connect, kord, Spectrograms, and mel-spec. Overtone already covers what they offer, or they are outside its scope.
+
 ## Incompatible, but worth reading for ideas
 
 - **[haivala/dj-usb-tkit](https://github.com/haivala/dj-usb-tkit)** (AGPL-3.0): Rust and Tauri USB export for CDJ/XDJ and Engine, with format conversion and USB repair.

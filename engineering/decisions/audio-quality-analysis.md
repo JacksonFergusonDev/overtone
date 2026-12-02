@@ -58,7 +58,7 @@ Because `overtone-audio` already decodes every track during ingest and quality s
 |---|---|---|---|
 | Hard wall 15-17.2 kHz, nothing above | Suspect (128 kbps origin) | Suspect (fake hi-res) | Suspect if 1.5 kHz or more under the bitrate's expected cutoff, Warning if 0.7 kHz under, else Pass |
 | Hard wall 17.2-19.6 kHz | Suspect if at least 600 dB/oct, 30 dB drop and 30 dB peak-hold gap, else Warning | Suspect | as above |
-| Hard wall 19.6-20.8 kHz | Warning (a 320 kbps transcode or a genuine master); Pass since version 3 when no frame grid is found | Suspect | as above |
+| Hard wall 19.6-20.8 kHz | Warning (a 320 kbps transcode or a genuine master); lower confidence since version 3 when no frame grid is found | Suspect | as above |
 | Hard wall under 15 kHz | Warning (low bitrate or deliberate filter) | Suspect | as above |
 | Soft shelf (80-250 dB/oct) under 20.8 kHz | Warning | not flagged on its own | as above |
 | Wall with sporadic content above | Warning (Suspect kept at 15-17.2 kHz) | not flagged | Warning if under the Suspect margin, else Pass |
@@ -108,7 +108,7 @@ An MP3 encoder cuts audio into granules of 576 samples and an AAC-LC encoder int
 ### Verdict rules
 
 - Lossless file with a grid: **Suspect** whatever the spectrum shows, confidence 0.75 + 0.2 times the share of confirming segments. The reason names the codec, the confirming segments, and the cutoff if there is one, or says the source was a high-bitrate encode that keeps content to the top of the band.
-- Lossless file with a hard wall at 19.6-20.8 kHz, no sporadic content above it, and a search that ran and found no grid: **Pass** (confidence 0.45-0.65), "most likely the master's own low-pass". Previously Warning.
+- Lossless file with a hard wall at 19.6-20.8 kHz, no sporadic content above it, and a search that ran and found no grid: still **Warning**, at lower confidence (0.2-0.35 instead of 0.35-0.6), with a reason saying no grid was found. A clean search only rules out an MP3 or AAC long-block grid; an Opus, Vorbis, or resampled source leaves none either. The first version 3 build made these Pass, which took 13 files on `local/` out of review on absence of evidence; the maintainer chose to keep them up for review instead (December 1, 2026).
 - Everything else is unchanged. A clean search doesn't clear lower walls: a 15-19.6 kHz wall in a lossless file is still most likely a lossy source, possibly one the search can't see (below).
 
 ### Alternatives considered
@@ -135,11 +135,11 @@ Synthetic transcodes, made from 40 s of four genuine CD-quality FLACs from `loca
 
 Robustness on two of the sources: the grid survives a 24-bit decode, a -3 dB gain change, `lame --decode` instead of ffmpeg, LAME V2, Apple AAC 320 kbps, and a V0 encode at 48 kHz. It does not survive resampling the decoded V0 to 48 kHz. Genuine files with a -3 dB gain change or an extra 19 kHz low-pass show no grid.
 
-On `local/` (1,151 files, release CLI against a temporary library, `audit --all`, 4 threads): 1,103 pass, 20 warning, 23 suspect, 5 inconclusive, against 1,092, 39, 15, and 5 for version 2. The search ran on all 430 lossless files (the 69 M4A files are AAC and skip it) and found a grid in 11. Chance candidates (a phase that passed the scan but wasn't a grid) confirmed in at most 2 segments; the 11 grids confirmed in 5 to 16. Changed verdicts:
+On `local/` (1,151 files, release CLI against a temporary library, `audit --all`, 4 threads): 1,090 pass, 33 warning, 23 suspect, 5 inconclusive, against 1,092, 39, 15, and 5 for version 2 (as first measured, before the 13 clean steep walls below went back to Warning: 1,103, 20, 23, 5). The search ran on all 430 lossless files (the 69 M4A files are AAC and skip it) and found a grid in 11. Chance candidates (a phase that passed the scan but wasn't a grid) confirmed in at most 2 segments; the 11 grids confirmed in 5 to 16. Changed verdicts:
 
 - **Pass to Suspect (3):** "05 Danger (Habstrakt VIP)" (AAC, 11 of 14 segments), and "17 - YUCK" (MP3, 6 of 16) and "18 - DAMN" (MP3, 9 of 10) from the album *BRAVE*, both at the same grid phase, which suggests the same decoder made the whole album.
 - **Warning to Suspect (5):** Danny Byrd "Sweet Harmony" (AAC, 16 of 16, 18.6 kHz cutoff), Danny Byrd "Red Mist VIP" (MP3, 15 of 16, 20.1 kHz), "Face to Face Again (Seba remix)" (MP3, 8 of 9, 20.1 kHz), DJ Luck & MC Neat "Poision" (AAC, 9 of 13, 18.8 kHz), and Y U QT "Hyph Mngo Dub" (MP3, 5 of 9, 20.3 kHz).
-- **Warning to Pass (13):** steep 19.7-20.8 kHz walls with no grid: Bring Me The Horizon "Can You Feel My Heart (Sota Remix)", Koven "The Outlines", "Forbidden Feelingz", Jungle "Back On 74 (waypoint edit)", Calibre "Even If", efan "SO U KNO" and "WHITE NOISE" bootlegs, SP.MC "Big Request", "Saving Flowers", Salute "Double Luxury" and "feel the same x softly", RUFUS "Innerbloom", "All That Matters", and Eric Prydz "Sunset At Café Mambo".
+- **Warning at lower confidence (13):** steep 19.7-20.8 kHz walls with no grid (Pass in the first version 3 build): Bring Me The Horizon "Can You Feel My Heart (Sota Remix)", Koven "The Outlines", "Forbidden Feelingz", Jungle "Back On 74 (waypoint edit)", Calibre "Even If", efan "SO U KNO" and "WHITE NOISE" bootlegs, SP.MC "Big Request", "Saving Flowers", Salute "Double Luxury" and "feel the same x softly", RUFUS "Innerbloom", "All That Matters", and Eric Prydz "Sunset At Café Mambo".
 
 The two lossless Suspects from version 2 ("Rolling In The Deep (Dimension DNB Remix)" and "Work (Proppa x Rich DietZ…)") stay Suspect and now show AAC grids, so their sources were AAC, not MP3 as the spectrum suggested.
 

@@ -30,9 +30,10 @@
 //! spectrum: the [frame grid](super::frame_grid) a decoded MP3 or AAC
 //! leaves behind. A grid makes the file Suspect whatever its spectrum looks
 //! like, which catches LAME V0 and 256 kbps AAC sources that keep content
-//! to the top of the band. A search that comes back clean clears a steep
-//! cutoff at 19.6-20.8 kHz, where 320 kbps transcodes and genuine masters
-//! otherwise look alike.
+//! to the top of the band. A search that comes back clean doesn't clear a
+//! file: it lowers the confidence of the Warning for a steep cutoff at
+//! 19.6-20.8 kHz, where 320 kbps transcodes and genuine masters look alike,
+//! because an Opus, Vorbis, or resampled source leaves no grid either.
 //!
 //! All thresholds are in this file. See
 //! `engineering/decisions/audio-quality-analysis.md` for the calibration
@@ -712,11 +713,12 @@ fn judge_lossless(features: &SpectralFeatures, context: Context) -> Outcome {
             ),
             WallKind::Hard if c >= SUSPECT_STEEP_MAX_HZ && features.frame_grid.clean() => {
                 Outcome::new(
-                    QualityVerdict::Pass,
-                    0.45 + 0.2 * (1.0 - strength),
+                    QualityVerdict::Warning,
+                    0.2 + 0.15 * strength,
                     format!(
-                        "{described} but no MP3 or AAC frame grid in the audio: most likely the \
-                         master's own low-pass"
+                        "{described} inside a {container} container, with no MP3 or AAC frame \
+                         grid in the audio: probably the master's own low-pass, though an Opus, \
+                         Vorbis, or resampled source can't be ruled out"
                     ),
                 )
             }

@@ -687,18 +687,20 @@ fn genuine_full_band_flac_has_no_frame_grid() {
 }
 
 #[test]
-fn steep_20_5_khz_wall_without_a_frame_grid_passes() {
+fn steep_20_5_khz_wall_without_a_frame_grid_stays_a_warning() {
     let temp = TempLibrary::new();
     let analysis = flac(&temp, "master-lowpass", &long_noise(20_500.0));
     assert!(analysis.features.frame_grid.clean());
+    // A clean search can't rule out an Opus, Vorbis, or resampled source,
+    // so the file stays up for review.
     assert_eq!(
         verdict(&analysis),
-        QualityVerdict::Pass,
+        QualityVerdict::Warning,
         "{:?}",
         analysis.report
     );
     let reason = analysis.report.reason.expect("reason");
-    assert!(reason.contains("no MP3 or AAC frame grid"), "{reason}");
+    assert!(reason.contains("no MP3 or AAC frame"), "{reason}");
 }
 
 #[test]

@@ -13,7 +13,7 @@ alias ot='cargo run -q --release -p overtone-cli -- --library /tmp/overtone-veri
 ## Setup
 
 - [ ] Scan the testing ground: `ot scan local/music`. Expect about 1,151 tracks and one tag read failure (`Tokyo Drift (Keenan Mathias Remix).wav`, an invalid WAV chunk size).
-- [ ] Run the audit: `ot audit`. Expect roughly 1,103 pass, 20 warning, 23 suspect, 5 inconclusive (analyzer version 3).
+- [ ] Run the audit: `ot audit`. Expect roughly 1,090 pass, 33 warning, 23 suspect, 5 inconclusive (analyzer version 3).
 
 ## Quality analysis (listen and look)
 
@@ -44,7 +44,7 @@ Render a spectrogram for any track with `ot spectrogram <id or path> --out <file
   - "Face to Face Again (Seba remix)" (MP3 grid, 20.1 kHz)
   - DJ Luck & MC Neat "Poision" (AAC grid, 18.8 kHz)
   - Y U QT "Hyph Mngo Dub" (MP3 grid, 20.3 kHz, weakest at 5 of 9 segments)
-- [ ] Lossless files that were Warning (steep wall at 19.7 to 20.8 kHz) and now Pass because no frame grid was found: Calibre "Even If", RUFUS "Innerbloom", Koven "The Outlines", Eric Prydz "Sunset At Café Mambo", "All That Matters", "Forbidden Feelingz", Jungle "Back On 74", "Can You Feel My Heart (Sota Remix)", SP.MC "Big Request", "Saving Flowers", Salute "Double Luxury" and "feel the same x softly", efan "SO U KNO" and "WHITE NOISE". Spot-check a few by ear and source; if any turns out to be a lossy transcode, the frame-grid search missed it (resampled, Opus, or Vorbis source) and the Pass rule needs tightening.
+- [ ] Lossless files with a steep wall at 19.7 to 20.8 kHz that stay Warning (at lower confidence) because no frame grid was found: Calibre "Even If", RUFUS "Innerbloom", Koven "The Outlines", Eric Prydz "Sunset At Café Mambo", "All That Matters", "Forbidden Feelingz", Jungle "Back On 74", "Can You Feel My Heart (Sota Remix)", SP.MC "Big Request", "Saving Flowers", Salute "Double Luxury" and "feel the same x softly", efan "SO U KNO" and "WHITE NOISE". Spot-check a few by ear and source. If they all turn out genuine, a clean search may be strong enough to make these Pass; if any is a lossy transcode, note its source codec.
 - [ ] MP3 Warnings with a 15 to 18 kHz edge but some content above it (Eric Prydz "Generate", Boys Noize, Odd Mob, Oppidan "You & I", Adam F): check where they came from; they may be fine.
 - [ ] Spot-check a few Pass tracks' spectrograms against Spek or a similar tool so the rendering and dB scale look right.
 - [ ] Integrity check: run `ot audit --integrity`, then `ot ls --damaged`. On `local/` expect about 16 tracks. Listen to the 14 MP3s whose `ot show` lists `bits_left` errors and note whether any audibly glitch; if none do, those warnings should become edge-only or ignored. Listen to the one MP3 with corrupt frames and confirm the damage is audible.
