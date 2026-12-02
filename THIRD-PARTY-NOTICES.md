@@ -84,3 +84,35 @@ it under the terms of the GNU General Public License as published by
 the Free Software Foundation; either version 2 of the License, or
 (at your option) any later version.
 ```
+
+## beets (`beets/autotag/distance.py`, `config_default.yaml`)
+
+`crates/metadata/src/matching.rs` takes its track length rule from [beets](https://github.com/beetbox/beets): no penalty up to `track_length_grace` (10 s), a full penalty at `track_length_max` (30 s), and the weights of track length (2.0), title (3.0), and artist (3.0), which set how much of a match's confidence a long gap can take away (2 of 8). The Rust code is written for Overtone. beets' other signals (its string distance tweaks, album-level weights) are not used.
+
+```text
+The MIT License
+
+Copyright (c) 2010-2016 Adrian Sampson
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+## MusicBrainz Picard (`picard/matching.py`, `picard/mbjson.py`)
+
+[Picard](https://github.com/metabrainz/picard) is GPL-2.0-or-later (its source headers say "or (at your option) any later version"), so its ideas can be used in Overtone under GPL-3.0. `crates/metadata/src/musicbrainz.rs` follows its release selection by preferred country (worldwide, then Europe) and format, and Overtone's own order for release type and status. No Picard code is copied. Copyright the Picard authors (Lukáš Lalinský, Philipp Wolfer, Laurent Monin, and others listed in `picard/matching.py`).

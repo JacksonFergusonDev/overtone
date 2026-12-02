@@ -147,6 +147,7 @@ fn to_candidate(result: Result_, query: &Query) -> Candidate {
         title: query.title.clone(),
         artists,
         duration_secs: None,
+        disambiguation: None,
         fields,
         provider_score: None,
         max_confidence: 0.8,
