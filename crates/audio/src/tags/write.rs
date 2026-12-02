@@ -48,19 +48,19 @@ pub(crate) fn writable_container(path: &Path) -> Result<Container, AudioError> {
 /// Inspects the original and refuses structures the writer can't preserve.
 pub(crate) fn preflight(path: &Path, container: Container) -> Result<Layout, AudioError> {
     let layout = raw::inspect(path, container).map_err(|err| refused(path, err.0))?;
-    if let Some(tag) = &layout.id3v2
-        && let Some((_, key, _)) = tag.target_comment()
-    {
-        let same = tag
-            .frames
-            .iter()
-            .filter(|f| f.comment().is_some_and(|(k, _)| k == key))
-            .count();
-        if same > 1 {
-            return Err(refused(
-                path,
-                "it has several Comment frames with the same language and description",
-            ));
+    for tag in [&layout.id3v2, &layout.second_id3v2].into_iter().flatten() {
+        if let Some((_, key, _)) = tag.target_comment() {
+            let same = tag
+                .frames
+                .iter()
+                .filter(|f| f.comment().is_some_and(|(k, _)| k == key))
+                .count();
+            if same > 1 {
+                return Err(refused(
+                    path,
+                    "it has several Comment frames with the same language and description",
+                ));
+            }
         }
     }
     if let Some(flac) = &layout.flac {
@@ -83,13 +83,42 @@ fn raw_comment(layout: &Layout) -> Option<String> {
             .flatten()
             .and_then(|vc| vc.first_comment())
     } else {
-        layout
-            .id3v2
-            .as_ref()
-            .and_then(Id3v2Layout::target_comment)
-            .map(|(_, _, text)| text)
+        match (&layout.id3v2, &layout.second_id3v2) {
+            (Some(first), Some(second)) => merged_id3(first, second).target_comment(),
+            (first, _) => first.as_ref().and_then(Id3v2Layout::target_comment),
+        }
+        .map(|(_, _, text)| text)
     };
     text.filter(|t| !t.trim().is_empty())
+}
+
+/// The Comment frames of two ID3 chunks as lofty merges them on read: the
+/// first tag's frames, then each of the second's, replacing an earlier one
+/// with the same language and description. Only `COMM` frames are kept,
+/// since only they matter for the Comment.
+fn merged_id3(first: &Id3v2Layout, second: &Id3v2Layout) -> Id3v2Layout {
+    let mut frames: Vec<_> = first
+        .frames
+        .iter()
+        .filter(|f| f.comment().is_some())
+        .cloned()
+        .collect();
+    for frame in &second.frames {
+        let Some((key, _)) = frame.comment() else {
+            continue;
+        };
+        if let Some(i) = frames
+            .iter()
+            .position(|f| f.comment().is_some_and(|(k, _)| k == key))
+        {
+            frames.remove(i);
+        }
+        frames.push(frame.clone());
+    }
+    Id3v2Layout {
+        frames,
+        ..first.clone()
+    }
 }
 
 /// The tags as the scanner reads them (tolerant lofty parse). For MP3 only

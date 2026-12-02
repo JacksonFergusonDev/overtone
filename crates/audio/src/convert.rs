@@ -119,6 +119,14 @@ pub fn check_convertible(source: &Path) -> Result<Layout, AudioError> {
         ));
     }
     let layout = raw::inspect(source, container).map_err(|e| fail(source, e.0))?;
+    if layout.second_id3v2.is_some() {
+        // The FLAC metadata is built from one tag; with two ID3 chunks
+        // Serato's frames usually sit in the second and would be lost.
+        return Err(fail(
+            source,
+            "it has two ID3 chunks, and converting would keep only one of them",
+        ));
+    }
     let iff = layout
         .iff
         .as_ref()

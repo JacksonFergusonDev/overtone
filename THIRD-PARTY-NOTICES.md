@@ -66,3 +66,21 @@ The spectrogram view is meant to read like [Spek](https://github.com/alexkay/spe
 - `crates/audio/src/analysis/spectrogram.rs` (`sox`) and `app/src/lib/spectrogramAxes.ts` (`soxColour`): the SoX palette function from `src/spek-palette.cc`, Spek's default. Spek credits the palette to Rob Sykes, the author of SoX's spectrogram.
 - `app/src/lib/frequency.ts` and `app/src/lib/spectrogramAxes.ts`: the tick-selection rule of `src/spek-ruler.cc` (step lists, spacing in label sizes, both ends labelled, a tick dropped when it would crowd the end), with the step lists and spacings from `src/spek-spectrogram.cc`.
 - `spectrogram.rs` (`level_offset_db`): Spek's level scale (2048-point Hann window, `10 log10(|X|^2 / n^2)`, 0 to -120 dB from `src/spek-fft.cc` and `src/spek-spectrogram.cc`), reproduced as a constant offset rather than copied code.
+
+## mutagen (`mutagen/id3/`, `mutagen/wave.py`)
+
+[mutagen](https://github.com/quodlibet/mutagen) is GPL-2.0-or-later, used here under GPL-3.0. `crates/audio/src/tags/raw/id3v2.rs` ports the unsynchronisation scheme of `unsynch.encode` and `unsynch.decode` in `mutagen/id3/_util.py` (insert a `00` after an `FF` followed by `00`, by `E0` or above, or by the end; refuse an `FF` followed by `E0` or above when decoding), and follows `Frame._fromData` in `mutagen/id3/_frames.py` in decoding every ID3v2.4 frame when the tag-wide flag is set and stripping a data length indicator first, and `mutagen/id3/_tags.py` in decoding an ID3v2.3 tag body as a whole. How `mutagen/wave.py` picks the first `ID3 ` or `id3 ` chunk informed the handling of WAV files with two ID3 chunks; no code was taken from it. The file headers read:
+
+```text
+_util.py:   Copyright (C) 2005  Michael Urman
+                          2013  Christoph Reiter
+                          2014  Ben Ockmore
+_frames.py: Copyright (C) 2005  Michael Urman
+_tags.py:   Copyright 2005  Michael Urman
+            Copyright 2016  Christoph Reiter
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version.
+```
