@@ -7,7 +7,6 @@ export type VisualizerScene =
   | "nebula"
   | "tunnel"
   | "fractal"
-  | "attractor"
   | "blackHole"
   | "pulsar"
   | "ink"

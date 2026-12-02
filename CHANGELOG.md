@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- Replaced the **Tunnel** visualizer's camera shake with a gentler subwoofer-style vibration blur driven by heavy bass, and removed the **Attractor** visualizer.
 - Added a 2D **Oscilloscope** visualizer styled like an analog CRT scope with a 10×8 graticule, rising-edge waveform trigger, phosphor persistence, and three phosphor looks (classic green, lab cyan, and dual-trace amber) that cycle on the bar interval.
 - Smoothed the orbital rings and magnetic corona filaments around the **Core** visualizer so they flow without jagged spikes.
 - Afterimage trails now fade faster with a cleaner glow and calmer drift, so overlapping waveforms stay readable instead of turning noisy.

@@ -200,22 +200,12 @@ export const tunnelFragment = /* glsl */ `
     return 1.0 - smoothstep(width, width + aa, abs(fold(angle, sides)));
   }
 
-  void main() {
-    vec2 p = (vUv - 0.5) * uResolution / min(uResolution.x, uResolution.y);
-    float hit = uKickStrength * exp(-uKickAge * 19.0);
-    // The kick sets the timing. Sustained bass adds weight beneath it.
-    float shake = uKick * (0.55 + 0.45 * uBassLevel);
-    float vibration = (sin(uTime * 61.0) + 0.6 * sin(uTime * 43.0 + 1.7)) * 0.625 * shake;
-    p *= 1.0 - 0.024 * vibration;
-    p += vec2(sin(uTime * 58.0), cos(uTime * 67.0 + 0.9)) * shake * 0.009;
-    p -= vec2(sin(uTime * 0.41), cos(uTime * 0.31)) * 0.048;
-
+  vec3 sampleTunnel(vec2 p, float hit) {
     float radius = max(length(p), 0.001);
     float angle = atan(p.y, p.x + 0.00001);
     float depth = 0.94 / radius;
     float twist = angle + depth * (0.14 + 0.12 * uVariants.y)
-      + uTime * 0.19 + 0.32 * sin(uTime * 0.84) * uVariants.z
-      + 0.025 * vibration * sin(depth * 1.3 + angle * 3.0);
+      + uTime * 0.19 + 0.32 * sin(uTime * 0.84) * uVariants.z;
     float square = fold(twist, 4.0);
     float hex = fold(twist, 6.0);
     float oct = fold(twist, 8.0);
@@ -247,20 +237,32 @@ export const tunnelFragment = /* glsl */ `
     light += cold * visibility * rails * (0.10 + signal * 0.18 + hit * 0.42);
     light += hot * visibility * led * (0.11 + chase * 0.34 + uHiHat * 0.50 + uHighs * 0.12);
     light += vec3(0.32, 0.40, 0.66) * exp(-radius * 39.0) * (0.10 + shock);
-    gl_FragColor = vec4(film(light), 1.0);
-    #include <colorspace_fragment>
+    return light;
   }
-`;
-
-export const attractorBackdropFragment = /* glsl */ `
-  ${sceneLighting}
-  varying vec2 vUv;
 
   void main() {
-    vec2 p = (vUv - 0.5) * uResolution / uResolution.y;
-    vec2 halo = rotate(p + vec2(0.11, -0.07), 0.47) * vec2(1.4, 2.15);
-    float air = exp(-dot(halo, halo) * 4.0);
-    vec3 light = BLACK * 0.66 + vec3(0.066, 0.025, 0.023) * air * 0.22;
+    vec2 p = (vUv - 0.5) * uResolution / min(uResolution.x, uResolution.y);
+    p -= vec2(sin(uTime * 0.41), cos(uTime * 0.31)) * 0.048;
+    float hit = uKickStrength * exp(-uKickAge * 19.0);
+
+    // Sustained sub-bass and kicks blur edges like a subwoofer vibrating the room.
+    float rumble = clamp(uSubBass * 0.55 + uKick * 0.45, 0.0, 1.0)
+      * (0.45 + 0.55 * uBassLevel);
+    float spread = rumble * 0.0075;
+    vec3 light;
+    if (spread < 0.0004) {
+      light = sampleTunnel(p, hit);
+    } else {
+      float vibAngle = 1.35 + sin(uTime * 29.0) * 0.45;
+      vec2 v = vec2(cos(vibAngle), sin(vibAngle)) * spread;
+      vec2 vPerp = vec2(-v.y, v.x) * 0.32;
+      float pulse = rumble * 0.010;
+      light = sampleTunnel(p, hit) * 0.26
+        + sampleTunnel(p * (1.0 + pulse * 0.5) + v * 0.55 + vPerp * 0.4, hit) * 0.20
+        + sampleTunnel(p * (1.0 - pulse * 0.5) - v * 0.55 - vPerp * 0.4, hit) * 0.20
+        + sampleTunnel(p * (1.0 + pulse) + v - vPerp * 0.25, hit) * 0.17
+        + sampleTunnel(p * (1.0 - pulse) - v + vPerp * 0.25, hit) * 0.17;
+    }
     gl_FragColor = vec4(film(light), 1.0);
     #include <colorspace_fragment>
   }

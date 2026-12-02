@@ -4,13 +4,7 @@ import type {
   VisualizerSelection,
 } from "../../store/visualizer";
 import { blackHoleFragment, pulsarFragment } from "./astronomyShaders";
-import { createAttractorScene } from "./attractorScene";
-import {
-  attractorBackdropFragment,
-  coreFragment,
-  screenVertex,
-  tunnelFragment,
-} from "./cinematicShaders";
+import { coreFragment, screenVertex, tunnelFragment } from "./cinematicShaders";
 import { FeedbackScene } from "./feedbackScene";
 import { AudioLevelTracker, type LoudnessReference } from "./loudness";
 import { createLatticeScene } from "./latticeScene";
@@ -167,14 +161,12 @@ export class VisualizerEngine {
   };
 
   private readonly fractal = createKishimisuFractalScene(this.sceneCtx);
-  private readonly attractor = createAttractorScene(this.sceneCtx);
   private readonly particles: ReturnType<typeof createParticleScene>;
   private readonly lattice = createLatticeScene(this.sceneCtx);
   private readonly scenes: Record<VisualizerScene, THREE.Object3D> = {
     nebula: screen(coreFragment, this.uniforms),
     tunnel: screen(tunnelFragment, this.uniforms),
     fractal: this.fractal.group,
-    attractor: new THREE.Group(),
     blackHole: screen(blackHoleFragment, this.uniforms),
     pulsar: screen(pulsarFragment, this.pulsarUniforms),
     ink: new THREE.Group(),
@@ -192,7 +184,6 @@ export class VisualizerEngine {
     tunnel: new SceneVariations(),
     pulsar: new SceneVariations(),
     blackHole: new SceneVariations(),
-    attractor: new SceneVariations(),
     fractal: new SceneVariations(KISHIMISU_LOOKS),
     ink: new SceneVariations(),
     afterimage: new SceneVariations(),
@@ -230,10 +221,6 @@ export class VisualizerEngine {
     this.scenes.particles.add(this.particles.group);
     this.oscilloscopeTrace.reset();
     this.oscilloscopeTexture.needsUpdate = true;
-    this.scenes.attractor.add(
-      screen(attractorBackdropFragment, this.uniforms),
-      this.attractor.group,
-    );
 
     this.scene.add(...Object.values(this.scenes));
     this.showScene("nebula");
@@ -295,11 +282,6 @@ export class VisualizerEngine {
     for (const [id, group] of Object.entries(this.scenes)) {
       group.visible = scene === id;
     }
-    if (scene !== "attractor") {
-      this.camera.up.set(0, 1, 0);
-      this.camera.fov = 58;
-      this.camera.updateProjectionMatrix();
-    }
   }
 
   resize(width: number, height: number): void {
@@ -312,7 +294,6 @@ export class VisualizerEngine {
     );
     this.fractal.resize?.(resolution.x, resolution.y);
     this.feedback.resize(resolution.x, resolution.y);
-    this.attractor.resize?.(width, height);
   }
 
   renderFrame(
@@ -385,12 +366,6 @@ export class VisualizerEngine {
       variations.update(dt, advance && this.selection !== "shuffle");
       if (activeScene === "fractal") {
         this.fractal.setVariation(
-          variations.current,
-          variations.next,
-          variations.blend,
-        );
-      } else if (activeScene === "attractor") {
-        this.attractor.setVariation(
           variations.current,
           variations.next,
           variations.blend,
@@ -477,16 +452,6 @@ export class VisualizerEngine {
           this.sceneCtx,
         );
         break;
-      case "attractor":
-        this.attractor.update(
-          dt,
-          this.elapsed,
-          this.intensity,
-          frame,
-          beat,
-          this.sceneCtx,
-        );
-        break;
     }
 
     this.renderer.render(this.scene, this.camera);
@@ -496,12 +461,10 @@ export class VisualizerEngine {
     this.disposed = true;
     this.fractal.dispose();
     this.feedback.dispose();
-    this.attractor.dispose();
     this.particles.dispose();
     this.lattice.dispose();
     this.particles.group.removeFromParent();
     this.fractal.group.removeFromParent();
-    this.attractor.group.removeFromParent();
     this.spectrumTexture.dispose();
     this.pulsarTexture.dispose();
     this.oscilloscopeTexture.dispose();
