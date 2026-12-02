@@ -69,6 +69,16 @@ Checked against 140 real crates (10,228 tracks) from Serato DJ 4. These correct 
 
 ---
 
+### Smart crates are read, never written (December 1, 2026)
+
+Serato lists smart crates (`_Serato_/SmartCrates/*.scrate`) and regular crates in one tree. Overtone doesn't create, edit, or delete smart crates, but it reads them so that a sync never makes a regular crate that collides with one. The reader is `overtone_sync_serato::smart` and the field and comparison codes come from `bvandercar-vt/serato-tools` (MIT, credited in `THIRD-PARTY-NOTICES.md`).
+
+- **Format.** The same TLV container as a `.crate`, with `vrsn` `1.0/Serato ScratchLive Smart Crate`, then `rart` and `rlut` (each holding a one-byte `brut`: match all rules, update live), one `rurt` per rule, then the usual `osrt`, `ovct`, and `otrk` records (the sort, columns, and the tracks the rules matched when Serato last saved). A rule holds `trft` (comparison, UTF-16BE such as `cond_greq_uint`), `urkt` (field number, u32 BE), and one value: `trpt` (text), `trtt` (date text such as `5/13/2020`), or `urpt` (u32 BE). The comparison's suffix (`str`, `time`, `uint`) decides which value tag Serato uses. Fields: song 6, artist 7, album 8, genre 9, filename 4, bpm 15, comment 17, grouping 19, remixer 20, label 21, composer 22, year 23, added 25, key 51, plays 79. Smart crate names nest with `≫≫` rather than `%%`.
+- **Lossless and tolerant.** The codec takes a list of container tags (`CrateFile::parse_with_containers`), so a parse and serialize returns the original bytes, unknown records included. Unknown field numbers and comparisons are kept as `Unknown`. A rule that can't be decoded is listed in `issues` and the rest still reads. Only structural damage (a length that overruns its container) is an error, and a file that fails still appears in the listing because its name still counts. Tests truncate and flip every byte of a sample.
+- **Sync plans.** `plan_sync` reads `SmartCrates` and skips any crate it would create whose name matches a smart crate (case and Unicode normalization insensitive, either separator), or that sits below a skipped crate. The plan warns with the names. Crates that already exist are never skipped, so a smart crate added later doesn't stop updates or deletes of Overtone's own crates. `SeratoSyncPlan::smart_crates` lists them for display: `ot sync serato --dry-run`, the desktop Sync view, and `ot sync serato-smart-crates [--serato-dir]`, which also prints each rule.
+- **Not done.** Evaluating the rules against Overtone's library (to show which tracks a smart crate would hold) is skipped. The rules test Serato's own fields, such as plays and added date, that Overtone doesn't hold, so a partial evaluation would mislead.
+- **Real data.** `local/serato/_Serato_/SmartCrates` is empty on the development machine, so the opt-in `OVERTONE_SERATO_DIR=<_Serato_ copy> cargo test -p overtone-sync-serato smart -- --nocapture` has nothing real to parse here. The reader was checked against the `TestSmartCrate.scrate` fixture from serato-tools (four rules, ten columns, eight tracks), which it parses byte-exact.
+
 ## 2. Rekordbox (`crates/sync-rekordbox`)
 
 ### Ecosystem evaluation

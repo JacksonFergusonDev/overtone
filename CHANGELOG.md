@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- Serato sync now reads your smart crates and never creates a crate with the same name as one, or below one, and warns you instead. `ot sync serato --dry-run` and the Sync view list your smart crates, and `ot sync serato-smart-crates` shows each one's rules. Smart crates are only read, never changed.
 - The tempo the visualizer shows from beat analysis is now accurate to a fraction of a BPM. It used to land on coarse steps, so a 128 BPM track could read 125 or 130.4. Tracks analyzed before this update show the corrected tempo too.
 - `overtone-cli show <track>` now lists the hot cues, saved loops, and beatgrid that Serato DJ stored in an MP3, FLAC, WAV, AIFF, or M4A file, for example `3 cues, 1 loop, beatgrid 128.00 BPM, 1 marker`, and `--json` includes every cue with its position, color, and name. Files are only read.
 - The library now shows a key and BPM for tracks analyzed by Serato, Traktor, Rekordbox, or Mixed In Key, even when the file's own key and BPM tags are empty. Keys show in Camelot notation whatever notation the source used, and sort around the wheel. Hover over a key or BPM to see where it came from; a dotted underline means another source disagrees, and the inspector lists every source's value. The desktop app reads the DJ apps' libraries at launch and after each scan, only reading them, and `overtone-cli key-bpm` does the same from the command line. See [Key and BPM](docs/key-bpm.md).
