@@ -61,6 +61,10 @@ Render a spectrogram for any track with `ot spectrogram <id or path> --out <file
 Use a scratch library (`OVERTONE_LIBRARY=/tmp/lookup.sqlite`) over a few clones from `local/music`.
 
 - [ ] `ot meta lookup <tracks>` with MusicBrainz only: for well-tagged tracks, the suggested album, label, and release date are the original release, not a compilation or DJ mix. Note any wrong matches.
+- [ ] Look up a remix, an instrumental, and an extended mix of tracks you know: a remix gets the remix's release (not the original's), an instrumental gets nothing from the vocal version, and an "(Extended Mix)" file still gets the original's album and label. Note any wrong or missing suggestions.
+- [ ] Look up tracks that appear on several releases (single, album, then compilations): the suggested album and year are the earliest official single, EP, or album, never a compilation, and the track number is a plain number, not a vinyl side such as "B6". Check that the suggested album is the standard edition, not a deluxe or "Ultimate" one, unless that is the one you own.
+- [ ] Look up Calibre "Fire & Water" (about 409 s): the suggested album "Interphaze / Fire & Water" comes from a MusicBrainz recording with no length, tried after the closest-length one had only compilations. Confirm by ear or by the release that it is the same track and version, and note whether trying candidates without a length is too loose.
+- [ ] Look up a track with a slightly misspelled artist tag and one by a different artist with a similar name: the typo still gets suggestions, the similar name gets none.
 - [ ] Add an AcoustID key (`ot meta config --acoustid-key`), then look up a track with deliberately wrong tags: AcoustID still identifies it.
 - [ ] Add a Discogs token and look up a few electronic releases: labels, catalog numbers, and `store_genre` styles are right.
 - [ ] A wrong key or token reports that the provider refused it and the run carries on with the others.
