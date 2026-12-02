@@ -10,7 +10,13 @@ import {
   REVIEW_LABEL,
   trackTitle,
 } from "../lib/format";
-import { frequencyFraction, frequencyTicks, nyquist } from "../lib/frequency";
+import {
+  DEFAULT_FRAME_HEIGHT,
+  frequencyFraction,
+  frequencyTicks,
+  nyquist,
+} from "../lib/frequency";
+import { levelTicks, paletteGradient, timeTicks } from "../lib/spectrogramAxes";
 import type { ReviewStatus, Track } from "../lib/types";
 import { reviewTrack } from "../store/actions";
 import { runAudit, useJobs } from "../store/jobs";
@@ -24,25 +30,101 @@ import {
 import { VerdictBadge } from "./Badges";
 import { TrackDetailsPanel } from "./TrackDetailsPanel";
 
+const DEFAULT_FRAME_WIDTH = 250;
+
+function useElementSize() {
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  const [size, setSize] = useState({
+    width: DEFAULT_FRAME_WIDTH,
+    height: DEFAULT_FRAME_HEIGHT,
+  });
+  useEffect(() => {
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const { width, height } = element.getBoundingClientRect();
+      if (width > 0 && height > 0) {
+        setSize((prev) =>
+          Math.round(prev.width) === Math.round(width) &&
+          Math.round(prev.height) === Math.round(height)
+            ? prev
+            : { width, height },
+        );
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  return [setElement, size] as const;
+}
+
 function FrequencyAxis({
   sampleRate,
   log,
+  height,
 }: {
   sampleRate: number;
   log: boolean;
+  height: number;
 }) {
   return (
     <div className="freq-axis" aria-hidden="true">
-      {frequencyTicks(sampleRate, log).map((tick) => (
+      {frequencyTicks(sampleRate, log, height).map((tick) => (
         <span
           key={tick.hz}
           className="freq-tick"
           style={{ bottom: `${tick.fraction * 100}%` }}
         >
+          {tick.label} kHz
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function TimeAxis({
+  durationMs,
+  width,
+}: {
+  durationMs: number | null;
+  width: number;
+}) {
+  const ticks = durationMs ? timeTicks(durationMs / 1000, width) : [];
+  return (
+    <div className="time-axis" aria-hidden="true">
+      {ticks.map((tick) => (
+        <span
+          key={tick.label}
+          className="time-tick"
+          style={{ left: `${tick.fraction * 100}%` }}
+        >
           {tick.label}
         </span>
       ))}
-      <span className="freq-unit">kHz</span>
+    </div>
+  );
+}
+
+/** Spek's colour bar: the palette with dB labels, 0 dB at the top. */
+function LevelScale({ height }: { height: number }) {
+  return (
+    <div className="level-scale" aria-hidden="true">
+      <div
+        className="level-bar"
+        style={{ backgroundImage: paletteGradient() }}
+      />
+      <div className="level-ticks">
+        {levelTicks(height).map((tick) => (
+          <span
+            key={tick.label}
+            className="level-tick"
+            style={{ top: `${tick.fraction * 100}%` }}
+          >
+            {tick.label}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
@@ -53,6 +135,7 @@ function Spectrogram({ track, log }: { track: Track; log: boolean }) {
   const [failed, setFailed] = useState<{ key: string; message: string } | null>(
     null,
   );
+  const [frameRef, frame] = useElementSize();
 
   useEffect(() => {
     if (image) return;
@@ -71,8 +154,8 @@ function Spectrogram({ track, log }: { track: Track; log: boolean }) {
 
   return (
     <figure className="spectrogram">
-      <FrequencyAxis sampleRate={sampleRate} log={log} />
-      <div className="spectrogram-frame">
+      <FrequencyAxis sampleRate={sampleRate} log={log} height={frame.height} />
+      <div className="spectrogram-frame" ref={frameRef}>
         {image ? (
           <img
             src={imageSrc(image.path)}
@@ -98,6 +181,8 @@ function Spectrogram({ track, log }: { track: Track; log: boolean }) {
           </div>
         )}
       </div>
+      <LevelScale height={frame.height} />
+      <TimeAxis durationMs={track.properties.duration_ms} width={frame.width} />
     </figure>
   );
 }

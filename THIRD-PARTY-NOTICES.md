@@ -58,3 +58,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Spek
+
+The spectrogram view is meant to read like [Spek](https://github.com/alexkay/spek), which is GPL-3.0 (copyright Alexander Kojevnikov; the repository ships the GPL-3.0 text and has no per-file headers, so no "or later" grant could be confirmed, which GPL-3.0-only doesn't need). Overtone ports from it:
+
+- `crates/audio/src/analysis/spectrogram.rs` (`sox`) and `app/src/lib/spectrogramAxes.ts` (`soxColour`): the SoX palette function from `src/spek-palette.cc`, Spek's default. Spek credits the palette to Rob Sykes, the author of SoX's spectrogram.
+- `app/src/lib/frequency.ts` and `app/src/lib/spectrogramAxes.ts`: the tick-selection rule of `src/spek-ruler.cc` (step lists, spacing in label sizes, both ends labelled, a tick dropped when it would crowd the end), with the step lists and spacings from `src/spek-spectrogram.cc`.
+- `spectrogram.rs` (`level_offset_db`): Spek's level scale (2048-point Hann window, `10 log10(|X|^2 / n^2)`, 0 to -120 dB from `src/spek-fft.cc` and `src/spek-spectrogram.cc`), reproduced as a constant offset rather than copied code.

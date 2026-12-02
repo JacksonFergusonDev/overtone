@@ -59,6 +59,7 @@ import type { OutputDevices } from "./bindings/OutputDevices";
 import type { PlaybackState } from "./bindings/PlaybackState";
 import type { SectionKind } from "./bindings/SectionKind";
 import type { TrackSection } from "./bindings/TrackSection";
+import { levelColour } from "./lib/spectrogramAxes";
 
 export type {
   ConvertProgress,
@@ -220,12 +221,18 @@ function mockSpectrogramDataUrl(path: string): string {
   // energy stops at the cutoff, like a real lossy transcode.
   const cutoff = Number(/cutoff=(\d+)/.exec(path)?.[1] ?? 22050);
   const edge = Math.max(0, Math.min(1, 1 - cutoff / 22050)) * 100;
+  const stop = (offset: number, db: number) => {
+    const [r, g, b] = levelColour(db);
+    return `<stop offset="${offset}%" stop-color="rgb(${r},${g},${b})"/>`;
+  };
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" ` +
     `preserveAspectRatio="none"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">` +
-    `<stop offset="0" stop-color="#000"/><stop offset="${edge}%" stop-color="#1b1b3a"/>` +
-    `<stop offset="${Math.min(100, edge + 5)}%" stop-color="#7a2a7a"/>` +
-    `<stop offset="100%" stop-color="#f4c542"/></linearGradient></defs>` +
+    stop(0, -115) +
+    stop(edge, -112) +
+    stop(Math.min(100, edge + 3), -72) +
+    stop(100, -38) +
+    `</linearGradient></defs>` +
     `<rect width="1200" height="400" fill="url(#g)"/></svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
