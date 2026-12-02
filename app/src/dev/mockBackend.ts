@@ -613,6 +613,7 @@ export function createMockBackend(): (
           removed: [],
         },
         skipped_tracks: [],
+        smart_crates: [],
         warnings: [],
       },
     ];

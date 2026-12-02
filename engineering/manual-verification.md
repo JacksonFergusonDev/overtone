@@ -147,6 +147,16 @@ Test on a throwaway Serato library: a spare macOS user account, or temporarily s
 - [ ] Tracks on an external drive sync into that drive's `/Volumes/<Drive>/_Serato_` folder and appear in Serato (no external-drive sample has been tested yet).
 - [ ] Serato DJ 3.x, if you still use it, also picks up the crates.
 
+### Serato smart crates
+
+Use a throwaway Serato library. The development machine's `local/serato/_Serato_/SmartCrates` is empty, so no real `.scrate` has been parsed yet.
+
+- [ ] Create a few smart crates in Serato (a text rule, a BPM rule, an added-date rule, match all and match any, one inside a parent crate), quit Serato, and run `ot sync serato-smart-crates --serato-dir <_Serato_>`. Each crate's rules, match mode, and track count match what Serato shows. Also run it with `--json`.
+- [ ] `OVERTONE_SERATO_DIR=<copy of _Serato_> cargo test -p overtone-sync-serato parses_every_smart_crate_in_a_local_copy -- --nocapture` parses every smart crate cleanly.
+- [ ] Make a smart crate named `Overtone` (or `Overtone` with a child named like a vibe), run `ot sync serato --dry-run`, and see the warning and no colliding crate in the plan. After a real sync, Serato shows your smart crate and the other Overtone crates, and the smart crate's rules and tracks are unchanged.
+- [ ] After any `ot sync serato`, every smart crate is still listed in Serato with the same rules, and the `.scrate` files are byte-identical to before (`shasum` them before and after).
+- [ ] The Sync view's Serato plan lists the smart crates in a collapsed "read-only, never changed" section.
+
 ### Serato cues, loops, and beatgrid in `show`
 
 Use clones from `local/music` (`cp -c`), never the originals.

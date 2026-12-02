@@ -44,6 +44,12 @@ describe("Sync view", () => {
     expect(within(serato).getByText(/1 added, 0 removed/)).toBeInTheDocument();
     expect(within(serato).getByText(/1 tracks skipped/)).toBeInTheDocument();
     expect(
+      within(serato).getByText(/1 smart crate \(read-only/),
+    ).toBeInTheDocument();
+    expect(
+      within(serato).getByText(/Fast: 1 rule, 14 tracks when last saved/),
+    ).toBeInTheDocument();
+    expect(
       within(serato).getByText("#dub is a prefix of #dubtechno"),
     ).toBeInTheDocument();
     expect(apply).toBeEnabled();

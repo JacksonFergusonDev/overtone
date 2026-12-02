@@ -136,6 +136,46 @@ fn serato_dry_run_writes_nothing_and_sync_writes_crates() {
 }
 
 #[test]
+fn serato_smart_crates_are_listed_and_block_a_same_named_crate() {
+    let dir = TempDir::new().expect("tempdir");
+    let serato = dir.path().join("_Serato_");
+    let smart = serato.join("SmartCrates");
+    std::fs::create_dir_all(&smart).expect("mkdir");
+    // `rurt` with a cond_greq_uint comparison on BPM (15), value 120.
+    let comparison: Vec<u8> = "cond_greq_uint"
+        .encode_utf16()
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    let mut rule = b"trft".to_vec();
+    rule.extend_from_slice(&u32::try_from(comparison.len()).expect("len").to_be_bytes());
+    rule.extend_from_slice(&comparison);
+    rule.extend_from_slice(b"urkt\0\0\0\x04\0\0\0\x0f");
+    rule.extend_from_slice(b"urpt\0\0\0\x04\0\0\0\x78");
+    let mut bytes = b"rurt".to_vec();
+    bytes.extend_from_slice(&u32::try_from(rule.len()).expect("len").to_be_bytes());
+    bytes.extend_from_slice(&rule);
+    let file = smart.join("Overtone.scrate");
+    std::fs::write(&file, &bytes).expect("write");
+    let serato_arg = serato.to_str().expect("utf8");
+
+    let (ok, found) = run_json(
+        &dir,
+        &["sync", "serato-smart-crates", "--serato-dir", serato_arg],
+    );
+    assert!(ok, "{found}");
+    assert_eq!(found[0]["name"], "Overtone");
+    assert_eq!(found[0]["rules"][0]["field"]["kind"], "bpm");
+    assert_eq!(found[0]["rules"][0]["value"]["value"], 120);
+
+    let (ok, _) = run_json(&dir, &["vibe", "create", "Dubs"]);
+    assert!(ok);
+    let (ok, report) = run_json(&dir, &["sync", "serato", "--serato-dir", serato_arg]);
+    assert!(ok, "{report}");
+    assert!(!serato.join("Subcrates/Overtone.crate").exists());
+    assert_eq!(std::fs::read(&file).expect("read"), bytes);
+}
+
+#[test]
 fn rekordbox_dry_run_writes_nothing_and_sync_writes_xml() {
     let dir = TempDir::new().expect("tempdir");
     let xml = dir.path().join("out/rekordbox.xml");

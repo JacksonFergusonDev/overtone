@@ -199,8 +199,14 @@ impl CrateFile {
     /// Parses a whole file. Any length that overruns its container is an
     /// error; nothing panics on malformed input.
     pub fn parse(bytes: &[u8]) -> Result<Self, SeratoError> {
+        Self::parse_with_containers(bytes, &CONTAINER_TAGS)
+    }
+
+    /// Like [`CrateFile::parse`], for formats that nest records under other
+    /// tags, such as smart crates. Serializing still reproduces the input.
+    pub fn parse_with_containers(bytes: &[u8], containers: &[Tag]) -> Result<Self, SeratoError> {
         Ok(Self {
-            records: parse_records(bytes, 0, 0)?,
+            records: parse_records(bytes, 0, 0, containers)?,
         })
     }
 
@@ -310,7 +316,12 @@ pub fn tag_name(tag: Tag) -> String {
         .collect()
 }
 
-fn parse_records(bytes: &[u8], base: usize, depth: usize) -> Result<Vec<Record>, SeratoError> {
+fn parse_records(
+    bytes: &[u8],
+    base: usize,
+    depth: usize,
+    containers: &[Tag],
+) -> Result<Vec<Record>, SeratoError> {
     if depth > MAX_DEPTH {
         return Err(SeratoError::InvalidFormat(format!(
             "records nested deeper than {MAX_DEPTH} levels at offset {base}"
@@ -344,8 +355,8 @@ fn parse_records(bytes: &[u8], base: usize, depth: usize) -> Result<Vec<Record>,
             )));
         }
         let payload = &bytes[start..start + len];
-        let content = if CONTAINER_TAGS.contains(&tag) {
-            Content::Children(parse_records(payload, base + start, depth + 1)?)
+        let content = if containers.contains(&tag) {
+            Content::Children(parse_records(payload, base + start, depth + 1, containers)?)
         } else {
             Content::Data(payload.to_vec())
         };

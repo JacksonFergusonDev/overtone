@@ -2,6 +2,7 @@
 import type { SeratoFilePlan } from "./SeratoFilePlan";
 import type { SeratoNewOrderChange } from "./SeratoNewOrderChange";
 import type { SeratoSkippedTrack } from "./SeratoSkippedTrack";
+import type { SeratoSmartCrateSummary } from "./SeratoSmartCrateSummary";
 
 /**
  * Everything a sync would do to one `_Serato_` folder.
@@ -19,4 +20,9 @@ files: Array<SeratoFilePlan>, neworder: SeratoNewOrderChange,
 /**
  * Tracks on other volumes, to sync into that volume's own `_Serato_`.
  */
-skipped_tracks: Array<SeratoSkippedTrack>, warnings: Array<string>, };
+skipped_tracks: Array<SeratoSkippedTrack>, 
+/**
+ * Smart crates found in `SmartCrates`. Overtone only reads them: no
+ * plan writes, edits, or deletes one.
+ */
+smart_crates: Array<SeratoSmartCrateSummary>, warnings: Array<string>, };
