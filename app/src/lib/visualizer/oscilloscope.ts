@@ -9,7 +9,8 @@ import {
 
 export const OSCILLOSCOPE_ROWS = 2 + DECON_BANDS;
 
-const DECON_CYCLE_SECONDS = 11.0;
+const INITIAL_PEEL_START_SECONDS = 0.25;
+const INITIAL_PEEL_END_SECONDS = 1.65;
 
 /**
  * Finds the first rising zero-crossing near the start of `waveform` so
@@ -144,23 +145,20 @@ export class OscilloscopeTrace {
       }
     }
 
-    // Smooth deconstruction envelope: starts unified at 0V, peels apart into
-    // stacked lanes, holds clearly separated, then recombines and repeats.
-    // While resting in the classic single-trace look, park at full spread so
-    // the upcoming Classic -> IFFT morph always peels cleanly out of 0V on the bar.
+    // One-shot initial peel-out when entering Oscilloscope, then hold steady at
+    // full spread so every transition is driven solely by the 8-bar scene cadence.
     if (inClassicLook) {
-      this.elapsed = DECON_CYCLE_SECONDS * 0.22;
+      this.elapsed = INITIAL_PEEL_END_SECONDS;
       this.deconSpread = 1;
     } else {
-      if (playing) {
-        this.elapsed += dt;
+      if (playing && this.elapsed < INITIAL_PEEL_END_SECONDS) {
+        this.elapsed = Math.min(INITIAL_PEEL_END_SECONDS, this.elapsed + dt);
       }
-      const phase = (this.elapsed % DECON_CYCLE_SECONDS) / DECON_CYCLE_SECONDS;
-      const peelOut = smoothstep(0.04, 0.19, phase);
-      const recombine = 1 - smoothstep(0.84, 0.96, phase);
-      this.deconSpread = playing
-        ? peelOut * recombine
-        : this.deconSpread * liveDecay;
+      this.deconSpread = smoothstep(
+        INITIAL_PEEL_START_SECONDS,
+        INITIAL_PEEL_END_SECONDS,
+        this.elapsed,
+      );
     }
   }
 }

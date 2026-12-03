@@ -70,7 +70,12 @@ describe("oscilloscope trace", () => {
     // Partial 0 is populated and smoothed toward its amplitude.
     expect(trace.partials[0].x).toBeGreaterThan(2.5);
     expect(trace.partials[0].y).toBeGreaterThan(0.45);
-    // Spread has peeled open after ~3 seconds of playback.
-    expect(trace.deconSpread).toBeGreaterThan(0.9);
+    // Spread has peeled open after ~3 seconds of playback and stays open
+    // rather than collapsing on an independent timer.
+    expect(trace.deconSpread).toBe(1);
+    for (let i = 0; i < 600; i += 1) {
+      trace.update(1 / 30, wave, true, bands, partials);
+    }
+    expect(trace.deconSpread).toBe(1);
   });
 });
