@@ -9,14 +9,14 @@ import {
 } from "./frame";
 import type { SceneContext, VisualizerSceneModule } from "./scene";
 
-/** 256 x 256 = 65,536 silica sand grains simulated on the GPU. */
-const SIZE = 256;
+/** 384 x 384 = 147,456 silica sand grains simulated on the GPU. */
+const SIZE = 384;
 /** World-space half-width of the anodized metal plate. */
 const PLATE_HALF_SIZE = 3.2;
 /** Slightly oversized quad so the plate shader can render a soft contact shadow. */
 const PLATE_QUAD_SCALE = 1.16;
 /** Simulated seconds run before the first rendered frame so the figure opens crystallized. */
-const PREWARM_SECONDS = 2.2;
+const PREWARM_SECONDS = 2.6;
 const PREWARM_STEP = 1 / 30;
 /** Default crossfade time between resonant modes, in seconds. */
 export const DEFAULT_MODE_TRANSITION_SEC = 0.7;
@@ -550,43 +550,53 @@ const velocityShader = /* glsl */ `
     float f = sampleField(p);
     float A = abs(f);
 
-    // Central finite-difference gradient of A^2 = f(p)^2:
-    // vanishes smoothly at nodal lines f = 0 so grains settle cleanly without jittering.
+    // Per-grain equilibrium offset around f = 0 so 147k grains form realistic,
+    // textured sand ridges instead of collapsing onto a 1-pixel hairline.
+    float g1 = hash12(uv * 191.3 + 3.7);
+    float g2 = hash12(uv * 373.7 + 17.1);
+    // Triangular/bell-like distribution centered on 0; ~15% stray grains sit slightly wider.
+    float stray = step(0.85, hash12(uv * 613.1 + 9.2));
+    float ridgeHalfWidth = mix(0.085, 0.22, stray);
+    float targetF = (g1 + g2 - 1.0) * ridgeHalfWidth;
+    float err = f - targetF;
+
+    // Central finite-difference gradient of f(p), soft-normalized so every nodal
+    // branch attracts sand evenly across both low-order and intricate modes.
     float eps = 0.008;
-    float fx1 = sampleField(p + vec2(eps, 0.0));
-    float fx0 = sampleField(p - vec2(eps, 0.0));
-    float fy1 = sampleField(p + vec2(0.0, eps));
-    float fy0 = sampleField(p - vec2(0.0, eps));
-    vec2 gradA2 = vec2(fx1 * fx1 - fx0 * fx0, fy1 * fy1 - fy0 * fy0) / (2.0 * eps);
+    vec2 grad = vec2(
+      sampleField(p + vec2(eps, 0.0)) - sampleField(p - vec2(eps, 0.0)),
+      sampleField(p + vec2(0.0, eps)) - sampleField(p - vec2(0.0, eps))
+    ) / (2.0 * eps);
+    vec2 gradDir = grad / max(length(grad), 0.35);
 
     // Gentle idle resonance when paused so sand holds a crisp figure without exploding.
-    float activeEnergy = 0.34 + uBass * 0.78 + uLoudness * 0.68 + uKick * 0.55;
-    float idleEnergy = 0.14;
+    float activeEnergy = 0.38 + uBass * 0.82 + uLoudness * 0.72 + uKick * 0.55;
+    float idleEnergy = 0.18;
     float energy = mix(idleEnergy, activeEnergy, uPlaying);
 
-    // Gradient descent toward nodal lines (f = 0), clamped to prevent overshoot on steep high modes.
-    vec2 nodalPull = -gradA2 * (0.65 + energy * 1.25);
+    // Pull each grain toward its own contour offset inside the nodal sand bank.
+    vec2 nodalPull = -gradDir * err * (3.6 + energy * 3.8);
     float pullLen = length(nodalPull);
-    if (pullLen > 5.2) {
-      nodalPull *= 5.2 / pullLen;
+    if (pullLen > 6.5) {
+      nodalPull *= 6.5 / pullLen;
     }
 
     // Stochastic bouncing proportional to standing-wave amplitude * acoustic energy.
     float timeSeed = fract(uTime * 19.73);
     vec2 rnd = hash22(uv * 257.1 + p * 7.3 + timeSeed * 31.7);
-    float bounceAmp = A * (0.18 + energy * 1.35);
-    vec2 stochastic = rnd * bounceAmp * 2.15;
+    float bounceAmp = A * (0.16 + energy * 1.15);
+    vec2 stochastic = rnd * bounceAmp * 1.85;
 
     // Fine treble shimmer from highs and hi-hat transients.
     vec2 shimmerRnd = hash22(uv * 521.3 + timeSeed * 67.1);
-    vec2 shimmer = shimmerRnd * (uHighs * 0.15 + uHiHat * 0.32) * (0.16 + 0.84 * A) * uPlaying;
+    vec2 shimmer = shimmerRnd * (uHighs * 0.16 + uHiHat * 0.34) * (0.18 + 0.82 * A) * uPlaying;
 
     // Kick scatter gives a brief outward pop when grains jump.
     vec2 kickScatter = rnd * uKick * (0.45 + 1.35 * A) * uPlaying;
 
     vec2 vxy = vel.xy + (nodalPull + stochastic + shimmer + kickScatter) * dt;
     // Slightly lighter air drag while airborne, firmer friction on the metal plate.
-    float drag = h > 0.004 ? 4.2 : 9.4;
+    float drag = h > 0.004 ? 4.2 : 8.6;
     vxy *= exp(-dt * drag);
 
     // Gentle center bolt repulsion so grains don't stack on top of the driver screw.
@@ -647,6 +657,21 @@ const positionShader = /* glsl */ `
     float dt = clamp(uDelta, 0.0, 0.05);
     vec2 p = pos.xy + vel.xy * dt;
     float h = max(0.0, pos.z + vel.z * dt);
+
+    // Gently re-sprinkle a tiny fraction of grains while playing so every nodal
+    // branch across the whole plate stays evenly populated across mode changes.
+    float respawnSeed = fract(uTime * 0.73);
+    if (uPlaying > 0.5 && hash12(uv * 997.3 + respawnSeed * 53.1) < dt * 0.035) {
+      vec2 sqSpawn = vec2(
+        hash12(uv * 17.3 + respawnSeed * 91.7) * 2.0 - 1.0,
+        hash12(uv * 31.1 + respawnSeed * 47.3) * 2.0 - 1.0
+      ) * 0.94;
+      float ang = hash12(uv * 59.7 + respawnSeed * 19.1) * 6.2831853;
+      float rad = sqrt(hash12(uv * 83.9 + respawnSeed * 29.3)) * 0.94;
+      vec2 ciSpawn = vec2(cos(ang), sin(ang)) * rad;
+      p = mix(sqSpawn, ciSpawn, clamp(uVariants.y, 0.0, 1.0));
+      h = 0.0;
+    }
 
     // Keep grains clear of the center acoustic driver bolt.
     float rCenter = length(p);
@@ -843,14 +868,14 @@ const sandVertex = /* glsl */ `
     );
 
     vec4 viewPos = modelViewMatrix * vec4(worldPos, 1.0);
-    float grainSize = mix(1.05, 1.85, vGrainHash);
+    float grainSize = mix(1.85, 3.15, vGrainHash);
     float hopScale = 1.0 + clamp(pos.z * 2.2, 0.0, 0.55);
-    float hiHatSpark = uHiHat * smoothstep(0.82, 0.99, vGrainHash) * 0.45;
+    float hiHatSpark = uHiHat * smoothstep(0.80, 0.99, vGrainHash) * 0.65;
 
     gl_PointSize = clamp(
-      uPixelRatio * (grainSize * hopScale + hiHatSpark) * (8.6 / max(-viewPos.z, 1.0)),
-      1.0,
-      7.5
+      uPixelRatio * (grainSize * hopScale + hiHatSpark) * (9.2 / max(-viewPos.z, 1.0)),
+      2.0,
+      9.0
     );
     gl_Position = projectionMatrix * viewPos;
   }
@@ -874,32 +899,32 @@ const sandFragment = /* glsl */ `
     if (dist > 0.5) discard;
 
     // Crisp circular silica grain profile with tiny mineral highlight near top-left.
-    float disc = 1.0 - smoothstep(0.28, 0.5, dist);
-    float facet = 1.0 - smoothstep(0.0, 0.32, length(c + vec2(0.12, 0.12)));
+    float disc = 1.0 - smoothstep(0.32, 0.5, dist);
+    float facet = 1.0 - smoothstep(0.0, 0.34, length(c + vec2(0.11, 0.11)));
 
     // Warm natural silica sand palette (ivory, quartz, warm ochre).
-    vec3 ochre = vec3(0.74, 0.63, 0.47);
-    vec3 silica = vec3(0.88, 0.81, 0.69);
-    vec3 quartz = vec3(0.96, 0.92, 0.83);
+    vec3 ochre = vec3(0.79, 0.68, 0.52);
+    vec3 silica = vec3(0.92, 0.85, 0.73);
+    vec3 quartz = vec3(0.99, 0.95, 0.87);
     vec3 grainColor = mix(ochre, silica, smoothstep(0.12, 0.72, vGrainHash));
-    grainColor = mix(grainColor, quartz, smoothstep(0.74, 0.98, vGrainHash) * 0.65);
+    grainColor = mix(grainColor, quartz, smoothstep(0.72, 0.98, vGrainHash) * 0.68);
 
     // Subtle overhead studio light matching the plate shader.
     vec2 lightOffset = vPlatePos - vec2(-0.14, -0.18);
-    float studioLight = 0.72 + 0.34 * exp(-dot(lightOffset, lightOffset) * 0.9);
+    float studioLight = 0.78 + 0.32 * exp(-dot(lightOffset, lightOffset) * 0.9);
 
     // Grains piled onto nodal ridges catch slightly more light; hopping grains catch overhead specular.
-    float ridgeLift = mix(0.84, 1.14, vSettled);
-    float hopGlow = clamp(vHop * 3.4, 0.0, 0.34);
+    float ridgeLift = mix(0.86, 1.18, vSettled);
+    float hopGlow = clamp(vHop * 3.4, 0.0, 0.36);
     float shimmer = (uHighs * 0.08 + uHiHat * 0.16) * smoothstep(0.75, 0.99, vGrainHash);
 
     vec3 color = grainColor * studioLight * ridgeLift;
-    color += vec3(0.14, 0.12, 0.09) * (facet * 0.35 + hopGlow + shimmer);
+    color += vec3(0.15, 0.13, 0.10) * (facet * 0.38 + hopGlow + shimmer);
     color += vec3(0.04, 0.035, 0.025) * uKick * (1.0 - vSettled);
 
     // Dense settled ridges read crisp and bright; loose scattered grains stay delicate.
-    float alpha = disc * (0.62 + 0.34 * vSettled + clamp(vHop * 1.6, 0.0, 0.22));
-    gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.96));
+    float alpha = disc * (0.74 + 0.24 * vSettled + clamp(vHop * 1.6, 0.0, 0.20));
+    gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.98));
     #include <colorspace_fragment>
   }
 `;

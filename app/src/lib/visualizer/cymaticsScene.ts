@@ -9,12 +9,12 @@ import {
 } from "./frame";
 import type { SceneContext, VisualizerSceneModule } from "./scene";
 
-/** 256 x 256 = 65,536 luminous particles simulated entirely on the GPU. */
-const SIZE = 256;
+/** 384 x 384 = 147,456 luminous particles simulated entirely on the GPU. */
+const SIZE = 384;
 /** Half-width of the resonant plate in world units. */
 const PLATE_HALF_SIZE = 3.2;
 /** Prewarm duration so the scene opens already crystallized into a Chladni pattern. */
-const PREWARM_SECONDS = 3.5;
+const PREWARM_SECONDS = 3.0;
 const PREWARM_STEP = 1 / 30;
 /** Default crossfade duration between resonant modes, in seconds. */
 export const DEFAULT_MODE_CROSSFADE_SEC = 0.8;
@@ -571,12 +571,13 @@ const chladniFieldCommon = /* glsl */ `
   uniform float uModeBlend;
 
   float squareChladni(vec2 p, vec3 mode) {
+    vec2 u = p * 0.5 + 0.5;
     float m = mode.x;
     float n = mode.y;
     float s = mode.z;
     return 0.5 * (
-      cos(n * PI * p.x) * cos(m * PI * p.y) +
-      s * cos(m * PI * p.x) * cos(n * PI * p.y)
+      cos(n * PI * u.x) * cos(m * PI * u.y) +
+      s * cos(m * PI * u.x) * cos(n * PI * u.y)
     );
   }
 
@@ -680,10 +681,15 @@ const velocityShader = /* glsl */ `
     float gradMag = length(grad);
     vec2 gradDir = grad / max(gradMag, 0.28);
 
-    // 1. Nodal contour attraction: drives particles onto f(x, y) = 0.
-    // Soft-normalized gradient keeps stability uniform across low and high orders.
+    // 1. Nodal contour attraction with per-particle equilibrium spread so
+    // particles form luminous ribbons instead of collapsing to a 1-pixel hairline.
+    float g1 = hash12(uv * 173.1 + 5.3);
+    float g2 = hash12(uv * 359.7 + 19.7);
+    float stray = step(0.86, hash12(uv * 577.3 + 11.1));
+    float targetF = (g1 + g2 - 1.0) * mix(0.075, 0.20, stray);
+    float err = f - targetF;
     float lockStrength = 4.6 + (1.0 - uPlaying) * 1.4 + uBass * 1.2;
-    vec2 force = -gradDir * f * lockStrength;
+    vec2 force = -gradDir * err * lockStrength;
 
     // 2. Stochastic antinode agitation proportional to |f(x, y)| * energy.
     float energy = mix(0.05, 0.22 + uBass * 0.95 + uLoudness * 0.8 + uKick * 0.85, uPlaying);
@@ -793,9 +799,9 @@ const backdropFragment = /* glsl */ `
     float f = evalField(vPlate);
     float absF = abs(f);
 
-    // Subtle luminous nodal glow behind the settled particles.
-    float nodalGlow = exp(-absF * 13.5);
-    float softHalo = exp(-absF * 4.2) * 0.35;
+    // Luminous nodal glow behind the settled particles.
+    float nodalGlow = exp(-absF * 11.0);
+    float softHalo = exp(-absF * 3.8) * 0.42;
 
     // Travelling radial kick ripple across the resonant surface.
     float shockRadius = uKickAge * 1.85;
@@ -803,14 +809,14 @@ const backdropFragment = /* glsl */ `
     float rippleEnergy = ring * (0.25 + uKickStrength * 0.75) * uPlaying;
 
     // Whisper-thin acoustic plate frame.
-    float frameLine = exp(-abs(edgeDist - 0.955) * 65.0) * 0.22;
+    float frameLine = exp(-abs(edgeDist - 0.955) * 65.0) * 0.28;
 
     vec3 baseTint = mix(uSecondary, uPrimary, clamp(0.35 + 0.55 * (1.0 - r * 0.7), 0.0, 1.0));
-    float energy = mix(0.55, 0.65 + uLoudness * 0.55 + uBass * 0.35, uPlaying);
+    float energy = mix(0.70, 0.85 + uLoudness * 0.65 + uBass * 0.40, uPlaying);
 
-    vec3 col = baseTint * (nodalGlow * 0.13 + softHalo * 0.05) * energy;
-    col += uAccent * rippleEnergy * 0.16;
-    col += mix(uSecondary, uPrimary, 0.5) * frameLine * (0.45 + uLoudness * 0.35);
+    vec3 col = baseTint * (nodalGlow * 0.26 + softHalo * 0.09) * energy;
+    col += uAccent * rippleEnergy * 0.24;
+    col += mix(uSecondary, uPrimary, 0.5) * frameLine * (0.55 + uLoudness * 0.35);
 
     gl_FragColor = vec4(col * plateMask, 1.0);
     #include <colorspace_fragment>
@@ -855,12 +861,16 @@ const pointVertex = /* glsl */ `
     vSparkle = highMask * (uHiHat * 0.9 + uHighs * 0.45);
 
     float size =
-      1.15 +
-      vSignal * 1.9 +
-      vSpeed * 1.7 +
-      uKick * 1.25 +
-      vSparkle * 2.1;
-    gl_PointSize = uPixelRatio * size * (7.2 / max(-view.z, 0.5));
+      1.75 +
+      vSignal * 2.2 +
+      vSpeed * 1.9 +
+      uKick * 1.45 +
+      vSparkle * 2.3;
+    gl_PointSize = clamp(
+      uPixelRatio * size * (7.8 / max(-view.z, 0.5)),
+      2.0,
+      11.0
+    );
     gl_Position = projectionMatrix * view;
   }
 `;
@@ -902,17 +912,17 @@ const pointFragment = /* glsl */ `
     );
     vec3 tint = mix(settledTint, uAccent, excite);
 
-    // Slightly brighter when locked crisply onto a nodal contour, calibrated for
-    // 65,536 additive particles so lines stay rich and luminous without clipping.
-    float nodalFocus = 1.0 - smoothstep(0.0, 0.32, vAbsF);
-    float baseEnergy = mix(0.055, 0.065 + uLoudness * 0.055, uPlaying);
+    // Brighter when locked onto a nodal ribbon, calibrated for 147,456 additive
+    // particles spread across organic ridge widths.
+    float nodalFocus = 1.0 - smoothstep(0.0, 0.34, vAbsF);
+    float baseEnergy = mix(0.095, 0.115 + uLoudness * 0.085, uPlaying);
     float energy =
       baseEnergy +
-      nodalFocus * 0.05 +
-      vSignal * 0.085 +
-      vSpeed * 0.11 +
-      uKick * 0.08 +
-      vSparkle * 0.12;
+      nodalFocus * 0.095 +
+      vSignal * 0.12 +
+      vSpeed * 0.14 +
+      uKick * 0.10 +
+      vSparkle * 0.16;
 
     gl_FragColor = vec4(tint * falloff * fade * energy, 1.0);
     #include <colorspace_fragment>
