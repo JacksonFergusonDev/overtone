@@ -8,6 +8,7 @@ import { resetLibrary } from "../store/library";
 import { resetPlayer } from "../store/player";
 import { useToasts } from "../store/toasts";
 import { resetUi } from "../store/ui";
+import { resetVisualizer } from "../store/visualizer";
 import { useConfirm } from "../store/confirm";
 
 /** A viewport tall enough for every fixture row. */
@@ -19,6 +20,7 @@ export function resetStores(): void {
   resetPlayer();
   resetJobs();
   resetDetails();
+  resetVisualizer();
   useToasts.setState({ toasts: [] });
   useConfirm.setState({ request: null, resolve: null });
 }

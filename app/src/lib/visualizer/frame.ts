@@ -187,6 +187,33 @@ export function evaluateBeatState(
   return { beatPulse, downbeatPulse, beatInBar, barNumber, section };
 }
 
+/** The bar number playing at `positionSec`, counted as `evaluateBeatState` does. */
+export function barNumberAt(
+  structure: BeatStructure,
+  positionSec: number,
+): number {
+  // Section starts sit on downbeats; allow for rounding in the stored times.
+  const at = positionSec + 1e-3;
+  const downIdx = lastIndexAtOrBefore(structure.downbeats, at);
+  if (downIdx >= 0) return downIdx + 1;
+  const beatIdx = lastIndexAtOrBefore(structure.beats, at);
+  return Math.floor(Math.max(0, beatIdx) / 4) + 1;
+}
+
+const sectionStartBarCache = new WeakMap<BeatStructure, number[]>();
+
+/** The first bar of each of `structure.sections`, in the same order. */
+export function sectionStartBars(structure: BeatStructure): number[] {
+  let bars = sectionStartBarCache.get(structure);
+  if (!bars) {
+    bars = structure.sections.map((section) =>
+      barNumberAt(structure, section.start_sec),
+    );
+    sectionStartBarCache.set(structure, bars);
+  }
+  return bars;
+}
+
 export interface SectionPalette {
   primary: number;
   secondary: number;

@@ -36,6 +36,7 @@ import {
   pixelFragment,
   synthwaveFragment,
 } from "./retroShaders";
+import { ResolutionGovernor } from "./resolution";
 import { subwooferFragment } from "./subwoofer";
 import type { SceneContext } from "./scene";
 import {
@@ -215,6 +216,11 @@ export class VisualizerEngine {
   private elapsed = 0;
   private intensity = 0.9;
   private disposed = false;
+  private width = 1;
+  private height = 1;
+  /** Full pixel ratio for this display, before any scene lowers it. */
+  private readonly maxPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  private readonly resolution = new Map<VisualizerScene, ResolutionGovernor>();
 
   constructor(canvas: HTMLCanvasElement, width: number, height: number) {
     this.renderer = new THREE.WebGLRenderer({
@@ -223,7 +229,7 @@ export class VisualizerEngine {
       alpha: false,
       powerPreference: "high-performance",
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(this.maxPixelRatio);
     this.scene.background = new THREE.Color(0x06080f);
     this.feedback = new FeedbackScene(this.renderer, this.uniforms);
     this.cathedral = new CathedralScene(this.renderer, this.uniforms);
@@ -252,6 +258,11 @@ export class VisualizerEngine {
     });
     this.feedback.precompile(this.camera);
     this.cathedral.precompile(this.camera);
+  }
+
+  /** The scene on screen, which Shuffle picks for itself. */
+  get currentScene(): VisualizerScene {
+    return this.activeScene;
   }
 
   setScene(selection: VisualizerSelection): void {
@@ -294,14 +305,38 @@ export class VisualizerEngine {
       this.oscilloscopeUniforms.uDeconSpread.value = 0;
       this.oscilloscopeTexture.needsUpdate = true;
     }
+    const changed = this.activeScene !== scene;
     this.activeScene = scene;
+    if (changed) {
+      this.governor().restartWindow();
+      this.applyPixelRatio();
+    }
     for (const [id, group] of Object.entries(this.scenes)) {
       group.visible = scene === id;
     }
   }
 
+  private governor(): ResolutionGovernor {
+    let governor = this.resolution.get(this.activeScene);
+    if (!governor) {
+      governor = new ResolutionGovernor();
+      this.resolution.set(this.activeScene, governor);
+    }
+    return governor;
+  }
+
+  /** Renders the active scene at its own resolution step. */
+  private applyPixelRatio(): void {
+    const ratio = this.maxPixelRatio * this.governor().scale;
+    if (Math.abs(this.renderer.getPixelRatio() - ratio) < 1e-3) return;
+    this.renderer.setPixelRatio(ratio);
+    this.resize(this.width, this.height);
+  }
+
   resize(width: number, height: number): void {
     if (this.disposed || width <= 0 || height <= 0) return;
+    this.width = width;
+    this.height = height;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
@@ -322,6 +357,7 @@ export class VisualizerEngine {
     if (this.disposed) return;
     const dt = Math.min(0.05, Math.max(0.001, dtSec));
     this.elapsed += dt;
+    if (this.governor().observe(dtSec)) this.applyPixelRatio();
 
     const palette = SECTION_PALETTES[beat.section?.kind ?? "verse"];
     const blend = 1 - Math.exp(-dt * 2.4);
