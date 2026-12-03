@@ -23,7 +23,6 @@ function beatState(beatPulse = 0): LiveBeatState {
   return {
     barNumber: 1,
     beatInBar: 1,
-    beatPhase: 0,
     beatPulse,
     downbeatPulse: 0,
     section: null,
