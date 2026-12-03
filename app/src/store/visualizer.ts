@@ -16,7 +16,9 @@ export type VisualizerScene =
   | "particles"
   | "lattice"
   | "mosaic"
-  | "oscilloscope";
+  | "oscilloscope"
+  | "sandPlate"
+  | "cymatics";
 
 export type VisualizerSelection = VisualizerScene | "shuffle";
 

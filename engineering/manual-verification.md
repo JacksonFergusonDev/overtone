@@ -327,6 +327,10 @@ This writes Rekordbox's live database, so do it on a throwaway setup: a spare ma
 - [ ] Export to a USB stick from Rekordbox after a sync and check that CDJs or XDJs show the Overtone My Tags (if your players support My Tag browsing).
 - [ ] Restoring works: quit Rekordbox, delete `master.db-wal` and `master.db-shm`, copy the backup's files back into `~/Library/Pioneer/rekordbox/`, and Rekordbox opens with the pre-sync state.
 
+## Visualizer
+
+- [ ] Play a track with clear kicks and section changes in **Sand Plate** and **Cymatics**. Confirm both open already crystallized, settle cleanly onto Chladni nodal lines, transition smoothly across bar/section boundaries, and cycle through square, circular, and interference looks without clipping at default or minimum window sizes. Confirm **Sand Plate** shows tactile warm sand hopping on kicks over brushed dark metal, and **Cymatics** aligns its glowing backdrop contours with the luminous particles.
+
 ## Release packaging and updater
 
 See [Releasing Overtone](releasing.md) for the secret and key setup.

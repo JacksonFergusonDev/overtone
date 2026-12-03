@@ -1,8 +1,10 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Activity,
+  Aperture,
   AudioWaveform,
   Boxes,
+  CircleDot,
   Disc3,
   Droplets,
   Eclipse,
@@ -61,6 +63,8 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
   { id: "lattice", label: "Lattice", icon: Boxes },
   { id: "mosaic", label: "Mosaic", icon: LayoutGrid },
   { id: "oscilloscope", label: "Oscilloscope", icon: Activity },
+  { id: "sandPlate", label: "Sand Plate", icon: CircleDot },
+  { id: "cymatics", label: "Cymatics", icon: Aperture },
 ];
 
 // Hot-swap the Three.js VisualizerEngine in place during `vite` / `tauri dev`

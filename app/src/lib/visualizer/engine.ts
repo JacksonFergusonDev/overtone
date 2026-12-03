@@ -7,8 +7,10 @@ import { blackHoleFragment, pulsarFragment } from "./astronomyShaders";
 import { coreFragment, screenVertex, tunnelFragment } from "./cinematicShaders";
 import { FeedbackScene } from "./feedbackScene";
 import { AudioLevelTracker, type LoudnessReference } from "./loudness";
+import { createCymaticsScene } from "./cymaticsScene";
 import { createLatticeScene } from "./latticeScene";
 import { createParticleScene } from "./particleScene";
+import { createSandPlateScene } from "./sandPlateScene";
 import {
   createKishimisuFractalScene,
   KISHIMISU_LOOKS,
@@ -164,6 +166,8 @@ export class VisualizerEngine {
 
   private readonly fractal = createKishimisuFractalScene(this.sceneCtx);
   private readonly particles: ReturnType<typeof createParticleScene>;
+  private readonly sandPlate: ReturnType<typeof createSandPlateScene>;
+  private readonly cymatics: ReturnType<typeof createCymaticsScene>;
   private readonly lattice = createLatticeScene(this.sceneCtx);
   private readonly scenes: Record<VisualizerScene, THREE.Object3D> = {
     nebula: screen(coreFragment, this.uniforms),
@@ -179,6 +183,8 @@ export class VisualizerEngine {
     lattice: this.lattice.group,
     mosaic: screen(mosaicFragment, this.uniforms),
     oscilloscope: screen(oscilloscopeFragment, this.oscilloscopeUniforms),
+    sandPlate: new THREE.Group(),
+    cymatics: new THREE.Group(),
   };
 
   private readonly variations = {
@@ -195,6 +201,8 @@ export class VisualizerEngine {
     lattice: new SceneVariations(),
     mosaic: new SceneVariations(),
     oscilloscope: new SceneVariations(),
+    sandPlate: new SceneVariations(),
+    cymatics: new SceneVariations(),
   };
   private readonly kickImpact = new BassImpact();
 
@@ -221,6 +229,10 @@ export class VisualizerEngine {
     this.feedback = new FeedbackScene(this.renderer, this.uniforms);
     this.particles = createParticleScene(this.renderer, this.sceneCtx);
     this.scenes.particles.add(this.particles.group);
+    this.sandPlate = createSandPlateScene(this.renderer, this.sceneCtx);
+    this.scenes.sandPlate.add(this.sandPlate.group);
+    this.cymatics = createCymaticsScene(this.renderer, this.sceneCtx);
+    this.scenes.cymatics.add(this.cymatics.group);
     this.oscilloscopeTrace.reset();
     this.oscilloscopeTexture.needsUpdate = true;
 
@@ -296,6 +308,8 @@ export class VisualizerEngine {
       this.uniforms.uResolution.value,
     );
     this.fractal.resize?.(resolution.x, resolution.y);
+    this.sandPlate.resize?.(resolution.x, resolution.y);
+    this.cymatics.resize?.(resolution.x, resolution.y);
     this.feedback.resize(resolution.x, resolution.y);
   }
 
@@ -464,6 +478,26 @@ export class VisualizerEngine {
           this.sceneCtx,
         );
         break;
+      case "sandPlate":
+        this.sandPlate.update(
+          dt,
+          this.elapsed,
+          this.intensity,
+          frame,
+          beat,
+          this.sceneCtx,
+        );
+        break;
+      case "cymatics":
+        this.cymatics.update(
+          dt,
+          this.elapsed,
+          this.intensity,
+          frame,
+          beat,
+          this.sceneCtx,
+        );
+        break;
     }
 
     this.renderer.render(this.scene, this.camera);
@@ -474,8 +508,12 @@ export class VisualizerEngine {
     this.fractal.dispose();
     this.feedback.dispose();
     this.particles.dispose();
+    this.sandPlate.dispose();
+    this.cymatics.dispose();
     this.lattice.dispose();
     this.particles.group.removeFromParent();
+    this.sandPlate.group.removeFromParent();
+    this.cymatics.group.removeFromParent();
     this.fractal.group.removeFromParent();
     this.spectrumTexture.dispose();
     this.pulsarTexture.dispose();
