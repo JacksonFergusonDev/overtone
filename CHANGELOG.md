@@ -4,7 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
-- Added two real-time frequency deconstruction looks to the **Oscilloscope** visualizer as its first two variations: an exact 4-band inverse FFT decomposition (sub, bass, mids, highs) and a 5-partial Fourier sine-wave decomposition, both peeling apart from and recombining into the live composite waveform before cycling to the classic CRT trace.
+- Added two real-time frequency deconstruction looks to the **Oscilloscope** visualizer as its first two variations: an exact 4-band inverse FFT decomposition (sub, bass, mids, highs) and a 5-partial Fourier sine-wave decomposition. Transitions morph directly between the looks without fading out: the IFFT bands reshape into pure sinusoids as a fifth harmonic splits out, collapse back into the single classic CRT beam, and peel back out on the next cycle.
 - Added the Overtone app icon and sidebar mark, sized to macOS's continuous-corner icon mask so its pink outline stays intact in Finder and the Dock, and updated the app's accent color to match.
 - Removed the audio-driven camera twitching from the **Black Hole** visualizer so its shadow and orbit stay rock-steady, added a glowing photon ring and subtle Doppler beaming across the accretion disk, and made the **Particles** cloud react much more visibly to bass, kicks, and drops.
 - Playback now automatically advances to the next playable track in your current list when a song ends.

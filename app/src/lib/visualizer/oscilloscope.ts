@@ -70,6 +70,7 @@ export class OscilloscopeTrace {
     playing: boolean,
     bandWaves?: Float32Array,
     rawPartials?: Float32Array,
+    inClassicLook = false,
   ): void {
     const start = playing ? findTriggerStart(waveform) : 0;
     const windowLength = WAVEFORM_SAMPLES - start;
@@ -145,15 +146,22 @@ export class OscilloscopeTrace {
 
     // Smooth deconstruction envelope: starts unified at 0V, peels apart into
     // stacked lanes, holds clearly separated, then recombines and repeats.
-    if (playing) {
-      this.elapsed += dt;
+    // While resting in the classic single-trace look, park at full spread so
+    // the upcoming Classic -> IFFT morph always peels cleanly out of 0V on the bar.
+    if (inClassicLook) {
+      this.elapsed = DECON_CYCLE_SECONDS * 0.22;
+      this.deconSpread = 1;
+    } else {
+      if (playing) {
+        this.elapsed += dt;
+      }
+      const phase = (this.elapsed % DECON_CYCLE_SECONDS) / DECON_CYCLE_SECONDS;
+      const peelOut = smoothstep(0.04, 0.19, phase);
+      const recombine = 1 - smoothstep(0.84, 0.96, phase);
+      this.deconSpread = playing
+        ? peelOut * recombine
+        : this.deconSpread * liveDecay;
     }
-    const phase = (this.elapsed % DECON_CYCLE_SECONDS) / DECON_CYCLE_SECONDS;
-    const peelOut = smoothstep(0.04, 0.19, phase);
-    const recombine = 1 - smoothstep(0.84, 0.96, phase);
-    this.deconSpread = playing
-      ? peelOut * recombine
-      : this.deconSpread * liveDecay;
   }
 }
 
@@ -193,6 +201,49 @@ export const oscilloscopeFragment = /* glsl */ `
     float core = exp(-dist * dist / (width * width));
     float halo = exp(-dist / glow) * 0.46;
     float scatter = exp(-dist / (glow * 4.5)) * 0.10;
+    return (core + halo + scatter) * sweep;
+  }
+
+  float morphedLaneBeam(
+    vec2 q,
+    float row,
+    float ifftAmp,
+    vec3 partial,
+    float sineAmp,
+    float morph,
+    float yOffset,
+    float width,
+    float glow
+  ) {
+    float x = q.x * 0.5 + 0.5;
+    float wIfft = 0.0;
+    float sIfft = 0.0;
+    if (morph < 0.999) {
+      float dx = 0.004;
+      wIfft = sampleWave(x, row) * ifftAmp;
+      float wPrev = sampleWave(x - dx, row) * ifftAmp;
+      float wNext = sampleWave(x + dx, row) * ifftAmp;
+      sIfft = (wNext - wPrev) / (4.0 * dx);
+    }
+
+    float wSine = 0.0;
+    float sSine = 0.0;
+    if (morph > 0.001) {
+      float theta = partial.z + TWO_PI * partial.x * x;
+      float a = partial.y * sineAmp;
+      wSine = a * cos(theta);
+      // Analytical derivative in scope coordinates (dq.x = 2 * dx).
+      sSine = -a * partial.x * 3.14159265 * sin(theta);
+    }
+
+    float y = mix(wIfft, wSine, morph) + yOffset;
+    float slope = mix(sIfft, sSine, morph);
+    float norm = sqrt(1.0 + slope * slope);
+    float dist = abs(q.y - y) / norm;
+    float sweep = 1.0 / pow(norm, 0.26);
+    float core = exp(-dist * dist / (width * width));
+    float halo = exp(-dist / glow) * 0.45;
+    float scatter = exp(-dist / (glow * 4.3)) * 0.09;
     return (core + halo + scatter) * sweep;
   }
 
@@ -300,114 +351,98 @@ export const oscilloscopeFragment = /* glsl */ `
     float rowMids = 4.5 / 6.0;
     float rowHighs = 5.5 / 6.0;
 
-    float spread = uDeconSpread;
+    // Unified physical CRT morph across all 3 looks (no ghosted fade-out):
+    // - Look 0 (x) <-> Look 1 (y): each IFFT band beam continuously morphs its waveform
+    //   shape, lane position, and color into its corresponding pure Fourier sinusoid,
+    //   while the 5th harmonic splits cleanly out of the Highs lane.
+    // - Look 1 (y) -> Look 2 (z): all constituent beams physically collapse back into
+    //   the center 0V axis as the composite beam glides down to full classic amplitude.
+    // - Look 2 (z) -> Look 0 (x): the composite beam rises from 0V while the 4 IFFT
+    //   bands peel directly out from beneath it.
+    float deconAmount = clamp(uVariants.x + uVariants.y, 0.0, 1.0);
+    float fourierMorph = deconAmount > 0.0001 ? clamp(uVariants.y / deconAmount, 0.0, 1.0) : 0.0;
+    float spread = uDeconSpread * deconAmount;
+
     float amp = 0.62 + uBass * 0.14;
     float beamWidth = 0.0050 + uKick * 0.0012;
     float beamGlow = 0.022 + uKick * 0.010;
     float intensity = 0.92 + uHiHat * 0.24 + uKick * 0.20;
 
-    vec3 traceLight = vec3(0.0);
+    // Single unbroken composite beam that glides between 0V (classic) and top lane (deconstructed).
+    float compY = mix(0.62, 0.64, fourierMorph) * spread;
+    float compAmp = mix(amp, amp * mix(0.46, 0.44, fourierMorph), spread);
+    float liveBeam = beamProfile(scope, rowLive, compAmp, compY, beamWidth, beamGlow);
+    float trailBeam = beamProfile(
+      scope,
+      rowTrail,
+      compAmp,
+      compY,
+      beamWidth * mix(1.6, 1.5, spread),
+      beamGlow * mix(1.5, 1.4, spread)
+    );
 
-    // Look 0 (x): Exact 4-band IFFT deconstruction.
-    // Composite waveform rises to the top lane while its 4 exact additive bands
-    // (Highs, Mids, Bass, Sub) peel apart below it.
-    if (uVariants.x > 0.001) {
-      float w = uVariants.x;
-      float compY = 0.62 * spread;
-      float compAmp = mix(amp, amp * 0.46, spread);
-      float liveBeam = beamProfile(scope, rowLive, compAmp, compY, beamWidth, beamGlow);
-      float trailBeam = beamProfile(scope, rowTrail, compAmp, compY, beamWidth * 1.5, beamGlow * 1.4);
+    vec3 traceLight = phosphor * (liveBeam * 0.95 + trailBeam * mix(0.34, 0.30, spread)) * intensity
+      + coreTint * pow(clamp(liveBeam, 0.0, 1.2), 2.4) * (0.52 + uHiHat * 0.30);
 
-      vec3 bandLight = phosphor * (liveBeam * 0.95 + trailBeam * 0.30) * intensity
-        + coreTint * pow(clamp(liveBeam, 0.0, 1.2), 2.4) * (0.52 + uHiHat * 0.30);
+    // Warm partial-sum reconstruction overlay behind the composite beam in Fourier mode.
+    float reconVis = fourierMorph * smoothstep(0.05, 0.35, spread);
+    if (reconVis > 0.001) {
+      float reconBeam = partialSumBeam(scope, compAmp, compY, beamWidth * 0.85, beamGlow * 0.85);
+      traceLight += vec3(1.0, 0.78, 0.36) * reconBeam * 0.32 * reconVis;
+    }
 
-      // Subtle dashed separator between composite wave and deconstructed bands.
-      float sepLine = (1.0 - smoothstep(0.0, px * 3.8, abs(scope.y - 0.28 * spread)))
+    // Constituent lanes: physically peel out from 0V and morph between IFFT bands and pure sines.
+    float laneVis = smoothstep(0.0, 0.22, spread) * 0.94;
+    if (laneVis > 0.001) {
+      float sepY = mix(0.28, 0.32, fourierMorph) * spread;
+      float sepLine = (1.0 - smoothstep(0.0, px * 3.8, abs(scope.y - sepY)))
         * smoothstep(0.2, 0.5, fract(scope.x * 18.0)) * spread * 0.16;
-      bandLight += phosphor * sepLine;
+      traceLight += phosphor * sepLine;
 
       float bandAmp = mix(amp * 0.65, amp * 0.46, spread);
-      float subWidth = beamWidth * 0.88;
-      float subGlow = beamGlow * 0.85;
-      float bHighs = beamProfile(scope, rowHighs, bandAmp * 1.15, 0.08 * spread, subWidth, subGlow);
-      float bMids  = beamProfile(scope, rowMids,  bandAmp * 1.05, -0.18 * spread, subWidth, subGlow);
-      float bBass  = beamProfile(scope, rowBass,  bandAmp * 0.95, -0.44 * spread, subWidth, subGlow);
-      float bSub   = beamProfile(scope, rowSub,   bandAmp * 0.85, -0.70 * spread, subWidth, subGlow);
-
-      // Multi-channel lab scope phosphor colors (Highs -> Sub).
-      vec3 cHighs = vec3(0.30, 0.90, 1.0);
-      vec3 cMids  = vec3(0.24, 1.0, 0.56);
-      vec3 cBass  = vec3(1.0, 0.74, 0.22);
-      vec3 cSub   = vec3(1.0, 0.36, 0.28);
-
-      float laneVis = mix(0.28, 0.92, spread);
-      bandLight += (cHighs * bHighs + cMids * bMids + cBass * bBass + cSub * bSub)
-        * laneVis * intensity;
-      bandLight += vec3(0.95, 0.98, 1.0)
-        * (pow(clamp(bHighs, 0.0, 1.1), 2.6)
-          + pow(clamp(bMids, 0.0, 1.1), 2.6)
-          + pow(clamp(bBass, 0.0, 1.1), 2.6)
-          + pow(clamp(bSub, 0.0, 1.1), 2.6)) * 0.24 * laneVis;
-
-      traceLight += bandLight * w;
-    }
-
-    // Look 1 (y): Dominant 5-partial Fourier sine deconstruction.
-    // Composite waveform sits on top with a faint partial-sum overlay while
-    // 5 pure analytical sinusoids peel apart into stacked lanes below.
-    if (uVariants.y > 0.001) {
-      float w = uVariants.y;
-      float compY = 0.64 * spread;
-      float compAmp = mix(amp, amp * 0.44, spread);
-      float liveBeam = beamProfile(scope, rowLive, compAmp, compY, beamWidth, beamGlow);
-      float trailBeam = beamProfile(scope, rowTrail, compAmp, compY, beamWidth * 1.5, beamGlow * 1.4);
-      float reconBeam = partialSumBeam(scope, compAmp, compY, beamWidth * 0.85, beamGlow * 0.85);
-
-      vec3 fourierLight = phosphor * (liveBeam * 0.92 + trailBeam * 0.28) * intensity
-        + coreTint * pow(clamp(liveBeam, 0.0, 1.2), 2.4) * (0.48 + uHiHat * 0.28)
-        + vec3(1.0, 0.78, 0.36) * reconBeam * 0.32 * spread;
-
-      float sepLine = (1.0 - smoothstep(0.0, px * 3.8, abs(scope.y - 0.32 * spread)))
-        * smoothstep(0.2, 0.5, fract(scope.x * 18.0)) * spread * 0.16;
-      fourierLight += phosphor * sepLine;
-
       float partialAmp = mix(amp * 0.55, amp * 0.42, spread);
-      float pWidth = beamWidth * 0.82;
-      float pGlow = beamGlow * 0.78;
-      float laneVis = mix(0.24, 0.95, spread);
+      float laneWidth = beamWidth * mix(0.88, 0.82, fourierMorph);
+      float laneGlow = beamGlow * mix(0.85, 0.78, fourierMorph);
 
-      // 5 harmonic lanes ordered high-to-low like a spectrogram.
-      float p4 = sineBeamProfile(scope, uPartials[4], partialAmp * 1.25,  0.16 * spread, pWidth, pGlow);
-      float p3 = sineBeamProfile(scope, uPartials[3], partialAmp * 1.15, -0.06 * spread, pWidth, pGlow);
-      float p2 = sineBeamProfile(scope, uPartials[2], partialAmp * 1.05, -0.28 * spread, pWidth, pGlow);
-      float p1 = sineBeamProfile(scope, uPartials[1], partialAmp * 0.95, -0.50 * spread, pWidth, pGlow);
-      float p0 = sineBeamProfile(scope, uPartials[0], partialAmp * 0.85, -0.72 * spread, pWidth, pGlow);
+      // Lanes 3..0 (Highs -> Sub) morph continuously from IFFT bands to Fourier partials 3..0.
+      float y3 = mix(0.08, -0.06, fourierMorph) * spread;
+      float y2 = mix(-0.18, -0.28, fourierMorph) * spread;
+      float y1 = mix(-0.44, -0.50, fourierMorph) * spread;
+      float y0 = mix(-0.70, -0.72, fourierMorph) * spread;
 
-      vec3 c4 = vec3(0.64, 0.58, 1.0);
-      vec3 c3 = vec3(0.24, 0.86, 1.0);
-      vec3 c2 = vec3(0.22, 1.0, 0.72);
-      vec3 c1 = vec3(1.0, 0.78, 0.26);
-      vec3 c0 = vec3(1.0, 0.38, 0.32);
+      float l3 = morphedLaneBeam(scope, rowHighs, bandAmp * 1.15, uPartials[3], partialAmp * 1.15, fourierMorph, y3, laneWidth, laneGlow);
+      float l2 = morphedLaneBeam(scope, rowMids,  bandAmp * 1.05, uPartials[2], partialAmp * 1.05, fourierMorph, y2, laneWidth, laneGlow);
+      float l1 = morphedLaneBeam(scope, rowBass,  bandAmp * 0.95, uPartials[1], partialAmp * 0.95, fourierMorph, y1, laneWidth, laneGlow);
+      float l0 = morphedLaneBeam(scope, rowSub,   bandAmp * 0.85, uPartials[0], partialAmp * 0.85, fourierMorph, y0, laneWidth, laneGlow);
 
-      fourierLight += (c4 * p4 + c3 * p3 + c2 * p2 + c1 * p1 + c0 * p0) * laneVis * intensity;
-      fourierLight += vec3(0.95, 0.98, 1.0)
-        * (pow(clamp(p4, 0.0, 1.1), 2.6)
-          + pow(clamp(p3, 0.0, 1.1), 2.6)
-          + pow(clamp(p2, 0.0, 1.1), 2.6)
-          + pow(clamp(p1, 0.0, 1.1), 2.6)
-          + pow(clamp(p0, 0.0, 1.1), 2.6)) * 0.24 * laneVis;
+      vec3 c3 = mix(vec3(0.30, 0.90, 1.0), vec3(0.24, 0.86, 1.0), fourierMorph);
+      vec3 c2 = mix(vec3(0.24, 1.0, 0.56), vec3(0.22, 1.0, 0.72), fourierMorph);
+      vec3 c1 = mix(vec3(1.0, 0.74, 0.22), vec3(1.0, 0.78, 0.26), fourierMorph);
+      vec3 c0 = mix(vec3(1.0, 0.36, 0.28), vec3(1.0, 0.38, 0.32), fourierMorph);
 
-      traceLight += fourierLight * w;
-    }
+      vec3 laneLight = (c3 * l3 + c2 * l2 + c1 * l1 + c0 * l0) * intensity;
+      float laneCore = pow(clamp(l3, 0.0, 1.1), 2.6)
+        + pow(clamp(l2, 0.0, 1.1), 2.6)
+        + pow(clamp(l1, 0.0, 1.1), 2.6)
+        + pow(clamp(l0, 0.0, 1.1), 2.6);
 
-    // Look 2 (z): Classic P31 green single-trace CRT oscilloscope.
-    if (uVariants.z > 0.001) {
-      float w = uVariants.z;
-      float liveBeam = beamProfile(scope, rowLive, amp, 0.0, beamWidth, beamGlow);
-      float trailBeam = beamProfile(scope, rowTrail, amp, 0.0, beamWidth * 1.6, beamGlow * 1.5);
-      vec3 classicLight = phosphor * (liveBeam * 0.95 + trailBeam * 0.34) * intensity
-        + coreTint * pow(clamp(liveBeam, 0.0, 1.2), 2.4) * (0.55 + uHiHat * 0.35);
-      traceLight += classicLight * w;
+      // 5th Fourier partial splits upward out of the Highs lane as fourierMorph rises.
+      float splitVis = smoothstep(0.0, 0.35, fourierMorph);
+      if (splitVis > 0.001) {
+        float y4 = mix(0.08, 0.16, fourierMorph) * spread;
+        float l4 = sineBeamProfile(
+          scope,
+          uPartials[4],
+          partialAmp * 1.25 * fourierMorph,
+          y4,
+          laneWidth,
+          laneGlow
+        );
+        laneLight += vec3(0.64, 0.58, 1.0) * l4 * splitVis * intensity;
+        laneCore += pow(clamp(l4, 0.0, 1.1), 2.6) * splitVis;
+      }
+
+      traceLight += (laneLight + vec3(0.95, 0.98, 1.0) * laneCore * 0.24) * laneVis;
     }
 
     // Ambient phosphor bounce across the curved glass.

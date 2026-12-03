@@ -428,6 +428,7 @@ export class VisualizerEngine {
           frame.playing,
           frame.bandWaves,
           frame.partials,
+          uniforms.uVariants.value.z > 0.99,
         );
         this.oscilloscopeUniforms.uDeconSpread.value =
           this.oscilloscopeTrace.deconSpread;
