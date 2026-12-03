@@ -4,6 +4,7 @@ import type {
   VisualizerSelection,
 } from "../../store/visualizer";
 import { blackHoleFragment, pulsarFragment } from "./astronomyShaders";
+import { CathedralScene } from "./cathedral";
 import { coreFragment, screenVertex, tunnelFragment } from "./cinematicShaders";
 import { FeedbackScene } from "./feedbackScene";
 import { AudioLevelTracker, type LoudnessReference } from "./loudness";
@@ -86,6 +87,7 @@ function screen(
 export class VisualizerEngine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly feedback: FeedbackScene;
+  private readonly cathedral: CathedralScene;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 160);
   private readonly spectrumBytes = new Uint8Array(SPECTRUM_BINS);
@@ -181,6 +183,7 @@ export class VisualizerEngine {
     mosaic: screen(mosaicFragment, this.uniforms),
     oscilloscope: screen(oscilloscopeFragment, this.oscilloscopeUniforms),
     subwoofer: screen(subwooferFragment, this.uniforms),
+    cathedral: new THREE.Group(),
   };
 
   private readonly variations = {
@@ -198,6 +201,7 @@ export class VisualizerEngine {
     mosaic: new SceneVariations(),
     oscilloscope: new SceneVariations(),
     subwoofer: new SceneVariations(),
+    cathedral: new SceneVariations(),
   };
   private readonly kickImpact = new BassImpact();
 
@@ -222,6 +226,8 @@ export class VisualizerEngine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.scene.background = new THREE.Color(0x06080f);
     this.feedback = new FeedbackScene(this.renderer, this.uniforms);
+    this.cathedral = new CathedralScene(this.renderer, this.uniforms);
+    this.scenes.cathedral.add(this.cathedral.mesh);
     this.particles = createParticleScene(this.renderer, this.sceneCtx);
     this.scenes.particles.add(this.particles.group);
     this.oscilloscopeTrace.reset();
@@ -245,6 +251,7 @@ export class VisualizerEngine {
       // Scenes still compile lazily on first render if this fails.
     });
     this.feedback.precompile(this.camera);
+    this.cathedral.precompile(this.camera);
   }
 
   setScene(selection: VisualizerSelection): void {
@@ -276,6 +283,9 @@ export class VisualizerEngine {
       this.feedback.reset();
       this.scenes[scene].add(this.feedback.mesh);
     }
+    if (scene === "cathedral" && this.activeScene !== scene) {
+      this.cathedral.reset();
+    }
     if (scene === "pulsar" && this.activeScene !== scene) {
       this.pulsarWaves.reset();
     }
@@ -300,6 +310,7 @@ export class VisualizerEngine {
     );
     this.fractal.resize?.(resolution.x, resolution.y);
     this.feedback.resize(resolution.x, resolution.y);
+    this.cathedral.resize(resolution.x, resolution.y);
   }
 
   renderFrame(
@@ -396,6 +407,9 @@ export class VisualizerEngine {
       case "afterimage":
         this.feedback.update(activeScene, dt, frame);
         break;
+      case "cathedral":
+        this.cathedral.update(dt, frame, beat, this.levels);
+        break;
       case "tunnel":
         uniforms.uTravel.value +=
           dt *
@@ -476,6 +490,7 @@ export class VisualizerEngine {
     this.disposed = true;
     this.fractal.dispose();
     this.feedback.dispose();
+    this.cathedral.dispose();
     this.particles.dispose();
     this.lattice.dispose();
     this.particles.group.removeFromParent();

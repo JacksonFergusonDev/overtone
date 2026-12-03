@@ -17,7 +17,8 @@ export type VisualizerScene =
   | "lattice"
   | "mosaic"
   | "oscilloscope"
-  | "subwoofer";
+  | "subwoofer"
+  | "cathedral";
 
 export type VisualizerSelection = VisualizerScene | "shuffle";
 

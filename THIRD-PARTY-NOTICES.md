@@ -134,3 +134,7 @@ but WITHOUT ANY WARRANTY; without even the implied warranty of
 MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 ```
+
+## projectM-visualizer/presets-cream-of-the-crop (`Martin - underwater cathedral.milk`)
+
+`app/src/lib/visualizer/cathedral.ts` ports `Geometric/Cathedral/Martin - underwater cathedral.milk` by Martin from [projectM-visualizer/presets-cream-of-the-crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop) to Three.js WebGL2 GLSL and TypeScript (the recursive Gothic arch warp shader, drifting underwater motes, chromatic-aberrated underwater light composite shader, and per-frame beat state machine). As noted in that repository's `LICENSE.md`, MilkDrop presets were freely released without a specific license and are treated by projectM as public domain; credit remains with the original preset author, Martin.

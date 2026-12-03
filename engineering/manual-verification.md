@@ -277,6 +277,7 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] Play a track, then pause. `pmset -g assertions` lists coreaudiod holding `PreventUserIdleSystemSleep` for Overtone's output. After about 45 seconds it's gone. Press play: playback resumes at the same spot with no glitch. Repeat with AirPods connected and note whether the first second after resuming is clipped.
 - [ ] Play in the **Visualizer** with the display set to sleep after 1 minute (System Settings > Lock Screen): the display stays on. `pmset -g assertions` lists Overtone's `PreventUserIdleDisplaySleep` "Playing the Visualizer". Pause, or switch to Library while playing: the assertion is gone and the display sleeps as usual.
 - [ ] Switch to the **Oscilloscope** visualizer while playing a track: the first look peels the live composite waveform apart into 4 color-coded IFFT frequency bands (Highs, Mids, Bass, Sub), morphs each band directly into 5 pure Fourier sine partials with a warm partial-sum overlay, collapses cleanly into the classic green CRT trace, and peels back out on the next bar cycle without fading out.
+- [ ] Switch to the **Cathedral** visualizer while playing a track: pointed Gothic stone arches build upward in recursive depth with drifting underwater motes, chromatic-aberrated light sweeps across the refracted vaults and pulses on kicks, backlit stone masonry fades in and out smoothly, and the perspective and arch tiers shift cleanly on the bar interval at both default and full-screen sizes.
 
 ## Traktor collection sync
 

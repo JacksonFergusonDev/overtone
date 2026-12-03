@@ -59,4 +59,14 @@ describe("VisualizerView fullscreen", () => {
     expect(useVisualizer.getState().scene).toBe("subwoofer");
     expect(button).toHaveAttribute("aria-pressed", "true");
   });
+
+  it("selects the Cathedral scene from the scene controls", () => {
+    render(<VisualizerView />);
+    const button = screen.getByRole("button", { name: "Cathedral" });
+    expect(button).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(button);
+    expect(useVisualizer.getState().scene).toBe("cathedral");
+    expect(button).toHaveAttribute("aria-pressed", "true");
+  });
 });

@@ -7,6 +7,7 @@ import {
   Droplets,
   Eclipse,
   Gamepad2,
+  Landmark,
   LayoutGrid,
   Loader2,
   Orbit,
@@ -63,6 +64,7 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
   { id: "mosaic", label: "Mosaic", icon: LayoutGrid },
   { id: "oscilloscope", label: "Oscilloscope", icon: Activity },
   { id: "subwoofer", label: "Speaker", icon: Speaker },
+  { id: "cathedral", label: "Cathedral", icon: Landmark },
 ];
 
 // Hot-swap the Three.js VisualizerEngine in place during `vite` / `tauri dev`
