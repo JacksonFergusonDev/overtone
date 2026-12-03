@@ -122,9 +122,151 @@ fn mp3_id3v2_only(path: &Path) -> Result<Option<Id3v2Tag>, AudioError> {
     let options = scan_options()
         .parsing_mode(ParsingMode::Relaxed)
         .read_properties(false);
-    let parsed = MpegFile::read_from(&mut std::io::Cursor::new(bytes), options)
-        .map_err(|err| tag_error(path, err))?;
-    Ok(parsed.id3v2().cloned())
+    let parse = |bytes: Vec<u8>| MpegFile::read_from(&mut std::io::Cursor::new(bytes), options);
+    let tag_len = usize::try_from(size + 10).unwrap_or(usize::MAX);
+    let cleaned = bytes
+        .get(..tag_len)
+        .and_then(without_unreadable_frames)
+        .map(|tag| [tag, bytes[tag_len..].to_vec()].concat());
+    match parse(bytes) {
+        Ok(parsed) => Ok(parsed.id3v2().cloned()),
+        Err(err) => match cleaned.map(parse) {
+            Some(Ok(parsed)) => Ok(parsed.id3v2().cloned()),
+            _ => Err(tag_error(path, err)),
+        },
+    }
+}
+
+/// `tag` without the frames lofty rejects outright, failing the whole tag:
+/// `UFID` frames with an empty owner, which Beatport writes. `None` when
+/// the tag has none of them or Overtone's own walker can't read it. Only
+/// for reading: the writer keeps those frames byte for byte.
+fn without_unreadable_frames(tag: &[u8]) -> Option<Vec<u8>> {
+    let mut layout = super::raw::id3v2::parse(tag, 0).ok()?;
+    let before = layout.frames.len();
+    layout
+        .frames
+        .retain(|frame| !(frame.id == "UFID" && frame.body.first().is_none_or(|b| *b == 0)));
+    if layout.frames.len() == before {
+        return None;
+    }
+    super::splice::serialize_id3(&layout, &layout.frames, None).ok()
+}
+
+/// A view of a WAV file without the chunks lofty rejects outright, failing
+/// the whole read: `LIST` chunks shorter than their 4-byte list type, which
+/// lofty reports as "an invalid item size" even when reading only stream
+/// properties. `None` when the file has none or Overtone's own chunk walker
+/// can't read it. The file itself is never changed, and the writer keeps
+/// those chunks byte for byte.
+fn wav_without_rejected_chunks(path: &Path) -> Option<ChunkView> {
+    let mut file = File::open(path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    let iff = super::raw::iff::walk(&mut file, file_len, false).ok()?;
+    let rejected: Vec<_> = iff
+        .chunks
+        .iter()
+        .filter(|c| &c.id == b"LIST" && c.data.end - c.data.start < 4)
+        .map(|c| {
+            let whole = c.whole();
+            whole.start..whole.end.min(iff.end)
+        })
+        .collect();
+    if rejected.is_empty() {
+        return None;
+    }
+    let removed: u64 = rejected.iter().map(|r| r.end - r.start).sum();
+    let form_size = u32::try_from(iff.end - 8 - removed).ok()?;
+    let mut header = b"RIFF".to_vec();
+    header.extend_from_slice(&form_size.to_le_bytes());
+    header.extend_from_slice(b"WAVE");
+    let mut parts = vec![ViewPart::Bytes(header)];
+    let mut pos = 12;
+    for range in rejected {
+        parts.push(ViewPart::File(pos..range.start));
+        pos = range.end;
+    }
+    parts.push(ViewPart::File(pos..file_len));
+    Some(ChunkView::new(file, parts))
+}
+
+enum ViewPart {
+    Bytes(Vec<u8>),
+    File(std::ops::Range<u64>),
+}
+
+/// A read-only, seekable concatenation of in-memory bytes and ranges of a
+/// file.
+struct ChunkView {
+    file: File,
+    /// Each part with its start offset in the view.
+    parts: Vec<(u64, ViewPart)>,
+    len: u64,
+    pos: u64,
+}
+
+impl ChunkView {
+    fn new(file: File, parts: Vec<ViewPart>) -> Self {
+        let mut start = 0;
+        let parts = parts
+            .into_iter()
+            .map(|part| {
+                let at = start;
+                start += match &part {
+                    ViewPart::Bytes(bytes) => bytes.len() as u64,
+                    ViewPart::File(range) => range.end - range.start,
+                };
+                (at, part)
+            })
+            .collect();
+        Self {
+            file,
+            parts,
+            len: start,
+            pos: 0,
+        }
+    }
+}
+
+impl std::io::Read for ChunkView {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let Some((at, part)) = self.parts.iter().rev().find(|(at, _)| *at <= self.pos) else {
+            return Ok(0);
+        };
+        let offset = self.pos - at;
+        let n = match part {
+            ViewPart::Bytes(bytes) => {
+                let rest = bytes
+                    .get(usize::try_from(offset).unwrap_or(usize::MAX)..)
+                    .unwrap_or(&[]);
+                let n = rest.len().min(buf.len());
+                buf[..n].copy_from_slice(&rest[..n]);
+                n
+            }
+            ViewPart::File(range) => {
+                let left = (range.end - range.start).saturating_sub(offset);
+                let want = usize::try_from(left).unwrap_or(usize::MAX).min(buf.len());
+                self.file.seek(SeekFrom::Start(range.start + offset))?;
+                std::io::Read::read(&mut self.file, &mut buf[..want])?
+            }
+        };
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for ChunkView {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        let target = match pos {
+            SeekFrom::Start(n) => i128::from(n),
+            SeekFrom::End(n) => i128::from(self.len) + i128::from(n),
+            SeekFrom::Current(n) => i128::from(self.pos) + i128::from(n),
+        };
+        self.pos = u64::try_from(target).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "seek before the start")
+        })?;
+        Ok(self.pos)
+    }
 }
 
 pub(crate) fn read_with(path: &Path, options: ParseOptions) -> Result<FileMetadata, AudioError> {
@@ -177,7 +319,15 @@ pub(crate) fn read_as(
             }
         }
         FileType::Wav => {
-            let file = WavFile::read_from(&mut reader, options).map_err(|e| tag_error(path, e))?;
+            let file = match WavFile::read_from(&mut reader, options) {
+                Ok(file) => file,
+                Err(err) => match wav_without_rejected_chunks(path) {
+                    Some(mut view) => {
+                        WavFile::read_from(&mut view, options).map_err(|_| tag_error(path, err))?
+                    }
+                    None => return Err(tag_error(path, err)),
+                },
+            };
             let p = file.properties();
             let mut tags = id3_tags(file.id3v2(), None);
             if let Some(info) = file.riff_info() {

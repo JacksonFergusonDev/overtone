@@ -394,6 +394,156 @@ fn name_exists(db: &MasterDb, name: &str) -> bool {
     .is_empty()
 }
 
+/// Marks rows deleted the way Rekordbox does: `rb_local_deleted = 1`, the
+/// row kept.
+fn soft_delete(db: &MasterDb, table: &str, condition: &str) {
+    let changed = db
+        .conn
+        .execute(
+            &format!("UPDATE {table} SET rb_local_deleted = 1 WHERE {condition}"),
+            [],
+        )
+        .expect("soft delete");
+    assert!(changed > 0, "{table} {condition}");
+}
+
+#[test]
+fn a_tag_deleted_in_rekordbox_is_created_again() {
+    let dir = TempDir::new().expect("tempdir");
+    let (path, t) = fixture_db(&dir);
+    let mut db = MasterDb::open(&path).expect("open");
+    let want = desired(&[("Dubs", &[&t[0], &t[1]]), ("Peak", &[&t[2]])]);
+    let first = plan(&db, &want).expect("plan");
+    apply(&mut db, &first).expect("apply");
+    let old = rows(&db, "SELECT ID FROM djmdMyTag WHERE Name = 'Dubs'");
+    let Value::Text(old_id) = old[0][0].clone() else {
+        panic!("id")
+    };
+    soft_delete(&db, "djmdMyTag", &format!("ID = '{old_id}'"));
+    soft_delete(&db, "djmdSongMyTag", &format!("MyTagID = '{old_id}'"));
+    let columns = "ID, UUID, rb_local_deleted, rb_local_usn, updated_at";
+    let deleted_sql = format!(
+        "SELECT {columns} FROM djmdMyTag WHERE ID = '{old_id}' UNION ALL \
+         SELECT {columns} FROM djmdSongMyTag WHERE MyTagID = '{old_id}'"
+    );
+    let deleted_rows = rows(&db, &deleted_sql);
+
+    let again = plan(&db, &want).expect("replan");
+    assert_eq!(again.create_tags, ["Dubs"], "{again:?}");
+    assert!(again.delete_tags.is_empty(), "the deleted row isn't live");
+    assert_eq!(again.add.len(), 2);
+    apply(&mut db, &again).expect("apply and verify");
+    assert_eq!(
+        tag_contents(&db),
+        [
+            ("Peak".to_string(), set(&["13"])),
+            ("Dubs".to_string(), set(&["11", "12"])),
+        ]
+    );
+    // The new tag goes after the live ones; the deleted row's Seq doesn't count.
+    let seqs: Vec<i64> = db
+        .overtone_tags()
+        .expect("tags")
+        .iter()
+        .map(|t| t.seq)
+        .collect();
+    assert_eq!(seqs, [2, 3]);
+    assert_eq!(
+        rows(&db, &deleted_sql),
+        deleted_rows,
+        "rows Rekordbox deleted are left exactly as they were"
+    );
+    assert!(plan(&db, &want).expect("plan").is_empty());
+}
+
+#[test]
+fn a_track_untagged_in_rekordbox_is_tagged_again() {
+    let dir = TempDir::new().expect("tempdir");
+    let (path, t) = fixture_db(&dir);
+    let mut db = MasterDb::open(&path).expect("open");
+    let want = desired(&[("Dubs", &[&t[0], &t[1], &t[2]])]);
+    let first = plan(&db, &want).expect("plan");
+    apply(&mut db, &first).expect("apply");
+    soft_delete(
+        &db,
+        "djmdSongMyTag",
+        "ContentID = '11' AND rb_local_usn > 1000",
+    );
+
+    let again = plan(&db, &want).expect("replan");
+    assert!(again.remove.is_empty());
+    assert_eq!(
+        again.add,
+        [TagAssignment {
+            tag: "Dubs".into(),
+            content_id: "11".into()
+        }]
+    );
+    apply(&mut db, &again).expect("apply and verify");
+    assert_eq!(
+        tag_contents(&db),
+        [("Dubs".to_string(), set(&["11", "12", "13"]))]
+    );
+    let live = rows(
+        &db,
+        "SELECT ContentID, TrackNo FROM djmdSongMyTag \
+         WHERE rb_local_usn > 1000 AND rb_local_deleted = 0 ORDER BY TrackNo",
+    );
+    assert_eq!(
+        live,
+        [
+            vec![Value::Text("12".into()), Value::Integer(2)],
+            vec![Value::Text("13".into()), Value::Integer(3)],
+            vec![Value::Text("11".into()), Value::Integer(4)],
+        ]
+    );
+
+    // Removing a live track leaves the deleted row's TrackNo alone.
+    let shrink = plan(&db, &desired(&[("Dubs", &[&t[0], &t[2]])])).expect("plan");
+    assert_eq!(shrink.remove.len(), 1);
+    apply(&mut db, &shrink).expect("apply and verify");
+    let deleted = rows(
+        &db,
+        "SELECT TrackNo FROM djmdSongMyTag WHERE rb_local_deleted = 1",
+    );
+    assert_eq!(deleted, [[Value::Integer(1)]]);
+}
+
+#[test]
+fn a_deleted_overtone_category_is_ignored() {
+    let dir = TempDir::new().expect("tempdir");
+    let (path, t) = fixture_db(&dir);
+    let mut db = MasterDb::open(&path).expect("open");
+    db.conn
+        .execute(
+            "INSERT INTO djmdMyTag (ID, Seq, Name, Attribute, ParentID, rb_local_deleted, \
+             created_at, updated_at) VALUES ('9', 5, 'Overtone', 1, 'root', 1, 'x', 'x')",
+            [],
+        )
+        .expect("deleted category");
+    db.conn
+        .execute(
+            "INSERT INTO djmdMyTag (ID, Seq, Name, Attribute, ParentID, created_at, updated_at) \
+             VALUES ('10', 1, 'Dubs', 0, '9', 'x', 'x')",
+            [],
+        )
+        .expect("its tag");
+    assert!(db.overtone_category().expect("category").is_none());
+
+    let want = desired(&[("Dubs", &[&t[0]])]);
+    let first = plan(&db, &want).expect("plan");
+    assert!(first.create_category);
+    assert!(
+        first.delete_tags.is_empty(),
+        "nothing under a deleted category"
+    );
+    apply(&mut db, &first).expect("apply and verify");
+    let category = db.overtone_category().expect("category").expect("live");
+    assert_ne!(category.id, "9");
+    assert_eq!(category.seq, 5, "the deleted category's Seq doesn't count");
+    assert_eq!(tag_contents(&db), [("Dubs".to_string(), set(&["11"]))]);
+}
+
 #[test]
 fn formats_timestamps_like_rekordbox() {
     use std::time::{Duration, UNIX_EPOCH};

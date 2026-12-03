@@ -5,17 +5,17 @@ import {
   Disc3,
   Droplets,
   Eclipse,
-  Infinity as InfinityIcon,
   Gamepad2,
+  Landmark,
   LayoutGrid,
   Loader2,
   Maximize2,
   Minimize2,
-  Mountain,
   Orbit,
   Snowflake,
   Shuffle,
   Sparkles,
+  Speaker,
   Sunset,
   Zap,
 } from "lucide-react";
@@ -60,10 +60,8 @@ import {
 
 const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
   { id: "nebula", label: "Core", icon: Orbit },
-  { id: "terrain", label: "Terrain", icon: Mountain },
   { id: "tunnel", label: "Tunnel", icon: Disc3 },
   { id: "fractal", label: "Fractal", icon: Snowflake },
-  { id: "attractor", label: "Attractor", icon: InfinityIcon },
   { id: "blackHole", label: "Black Hole", icon: Eclipse },
   { id: "pulsar", label: "Pulsar", icon: Zap },
   { id: "ink", label: "Ink", icon: Droplets },
@@ -73,6 +71,9 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
   { id: "particles", label: "Particles", icon: Sparkles },
   { id: "lattice", label: "Lattice", icon: Boxes },
   { id: "mosaic", label: "Mosaic", icon: LayoutGrid },
+  { id: "oscilloscope", label: "Oscilloscope", icon: Activity },
+  { id: "subwoofer", label: "Speaker", icon: Speaker },
+  { id: "cathedral", label: "Cathedral", icon: Landmark },
 ];
 
 /** Seconds without mouse or keyboard input before fullscreen hides the controls. */
@@ -238,6 +239,7 @@ export function VisualizerView() {
     keepDisplayAwake(awake);
     return () => keepDisplayAwake(false);
   }, [awake]);
+
   const loudnessRef = useRef<LoudnessReference | null>(null);
   // Keep the last frame across visits so reopening the view starts from the
   // live audio state rather than one silent frame.
@@ -468,10 +470,21 @@ export function VisualizerView() {
     structure?.duration_sec ||
     (track?.properties.duration_ms ? track.properties.duration_ms / 1000 : 0);
 
+  const handleDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest("button, select, .visualizer-timeline")
+    ) {
+      return;
+    }
+    toggleFullscreen();
+  };
+
   return (
     <div
       className={`visualizer-view${fullscreen && hudIdle ? " hud-idle" : ""}`}
       ref={stageRef}
+      onDoubleClick={handleDoubleClick}
       onMouseMove={fullscreen ? wakeHud : undefined}
       onMouseDown={fullscreen ? wakeHud : undefined}
     >

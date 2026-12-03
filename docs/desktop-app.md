@@ -126,7 +126,7 @@ These work when the table has focus (click a row, or press `Tab` to reach it).
 
 ### Visualizer
 
-These work while the **Visualizer** is open.
+These work while the **Visualizer** is open. You can also double-click the canvas or click the fullscreen button to enter or leave fullscreen.
 
 | Keys | Action |
 | --- | --- |

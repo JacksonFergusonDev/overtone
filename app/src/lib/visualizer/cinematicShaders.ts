@@ -103,6 +103,19 @@ export const coreFragment = /* glsl */ `
     return 0.34 + sin(uTime * 0.36) * (0.21 + 0.15 * uBass);
   }
 
+  float smoothSpectrum(float band) {
+    float s = 0.014;
+    return spectrum(band) * 0.24
+      + (spectrum(clamp(band - s, 0.0, 1.0)) + spectrum(clamp(band + s, 0.0, 1.0))) * 0.20
+      + (spectrum(clamp(band - 2.0 * s, 0.0, 1.0)) + spectrum(clamp(band + 2.0 * s, 0.0, 1.0))) * 0.12
+      + (spectrum(clamp(band - 3.0 * s, 0.0, 1.0)) + spectrum(clamp(band + 3.0 * s, 0.0, 1.0))) * 0.06;
+  }
+
+  float softLine(float distanceToLine, float width) {
+    float aa = max(fwidth(distanceToLine), 0.0005);
+    return 1.0 - smoothstep(width * 0.5, width + aa * 1.4, abs(distanceToLine));
+  }
+
   vec3 disk(vec2 p, float front) {
     vec2 orbit = rotate(p, orbitTilt());
     orbit.y /= 0.37 + sin(uTime * 0.35) * 0.094 + 0.055 * uKick;
@@ -111,9 +124,9 @@ export const coreFragment = /* glsl */ `
     float radius = 0.325 + 0.064 * uBass + 0.034 * uKick;
     // Fold at the ends so the spectrum remains continuous around the disk.
     float band = 0.5 + 0.5 * cos(angle - uTime * 0.08);
-    float signal = spectrum(band);
+    float signal = smoothSpectrum(band);
     float wave = r - radius - signal * 0.165;
-    float curve = lineMask(wave, 0.0013);
+    float curve = softLine(wave, 0.0022);
     float gas = exp(-abs(wave) * 34.0);
     float arcs = pow(0.5 + 0.5 * cos(angle * 3.0 + uTime * 0.42 + signal * 1.8), 3.0);
     float pulse = uDownbeat * exp(-abs(r - radius - (1.0 - uDownbeat) * 0.17) * 78.0);
@@ -147,9 +160,9 @@ export const coreFragment = /* glsl */ `
     vec2 field = rotate(p, -0.75 + uTime * 0.08);
     float angle = atan(field.y, field.x + 0.00001);
     float radius = length(field);
-    float lobes = abs(cos(angle * 2.0)) * (0.11 + uBass * 0.058);
-    float offset = radius - 0.24 - lobes - 0.069 * spectrum(abs(cos(angle)));
-    float filament = lineMask(offset, 0.0012) + 0.38 * lineMask(offset - 0.028, 0.0010);
+    float lobes = (0.5 + 0.5 * cos(angle * 4.0)) * (0.11 + uBass * 0.058);
+    float offset = radius - 0.24 - lobes - 0.069 * smoothSpectrum(0.5 + 0.5 * cos(angle * 2.0));
+    float filament = softLine(offset, 0.0018) + 0.38 * softLine(offset - 0.028, 0.0014);
     vec3 corona = mix(vec3(0.87, 0.10, 0.21), vec3(1.0, 0.59, 0.22), abs(sin(angle * 2.0)));
     return orb(p, 1.0) + corona * (filament * (0.22 + uHighs * 0.25) + exp(-abs(offset) * 36.0) * 0.11);
   }
@@ -187,22 +200,12 @@ export const tunnelFragment = /* glsl */ `
     return 1.0 - smoothstep(width, width + aa, abs(fold(angle, sides)));
   }
 
-  void main() {
-    vec2 p = (vUv - 0.5) * uResolution / min(uResolution.x, uResolution.y);
-    float hit = uKickStrength * exp(-uKickAge * 19.0);
-    // The kick sets the timing. Sustained bass adds weight beneath it.
-    float shake = uKick * (0.55 + 0.45 * uBassLevel);
-    float vibration = (sin(uTime * 61.0) + 0.6 * sin(uTime * 43.0 + 1.7)) * 0.625 * shake;
-    p *= 1.0 - 0.024 * vibration;
-    p += vec2(sin(uTime * 58.0), cos(uTime * 67.0 + 0.9)) * shake * 0.009;
-    p -= vec2(sin(uTime * 0.41), cos(uTime * 0.31)) * 0.048;
-
+  vec3 sampleTunnel(vec2 p, float hit) {
     float radius = max(length(p), 0.001);
     float angle = atan(p.y, p.x + 0.00001);
     float depth = 0.94 / radius;
     float twist = angle + depth * (0.14 + 0.12 * uVariants.y)
-      + uTime * 0.19 + 0.32 * sin(uTime * 0.84) * uVariants.z
-      + 0.025 * vibration * sin(depth * 1.3 + angle * 3.0);
+      + uTime * 0.19 + 0.32 * sin(uTime * 0.84) * uVariants.z;
     float square = fold(twist, 4.0);
     float hex = fold(twist, 6.0);
     float oct = fold(twist, 8.0);
@@ -234,197 +237,32 @@ export const tunnelFragment = /* glsl */ `
     light += cold * visibility * rails * (0.10 + signal * 0.18 + hit * 0.42);
     light += hot * visibility * led * (0.11 + chase * 0.34 + uHiHat * 0.50 + uHighs * 0.12);
     light += vec3(0.32, 0.40, 0.66) * exp(-radius * 39.0) * (0.10 + shock);
-    gl_FragColor = vec4(film(light), 1.0);
-    #include <colorspace_fragment>
-  }
-`;
-
-const terrainAtmosphere = /* glsl */ `
-  vec3 terrainMoon(vec2 p, float aa) {
-    vec2 moon = (p - vec2(0.27, 0.238)) / 0.074;
-    float r = length(moon);
-    float disk = 1.0 - smoothstep(1.0 - aa * 14.0, 1.0 + aa * 14.0, r);
-    float depth = sqrt(max(0.0, 1.0 - dot(moon, moon)));
-    float illumination = dot(vec3(moon, depth), vec3(0.78, 0.12, -0.60));
-    float sunlit = smoothstep(-0.02, 0.09, illumination);
-    float craters = 0.16 * exp(-dot(moon - vec2(0.64, 0.25), moon - vec2(0.64, 0.25)) * 28.0)
-      + 0.11 * exp(-dot(moon - vec2(0.35, -0.42), moon - vec2(0.35, -0.42)) * 15.0)
-      + 0.12 * exp(-dot(moon - vec2(0.24, 0.67), moon - vec2(0.24, 0.67)) * 42.0);
-    vec3 silver = vec3(0.42, 0.61, 0.90);
-    return silver * (disk * (0.004 + sunlit * (0.17 + max(0.0, illumination) * 0.41 - craters * 0.72))
-      + 0.075 * exp(-r * 1.8) + 0.024 * exp(-r * 0.73));
-  }
-
-  vec3 terrainSun(vec2 p, float aa) {
-    vec2 position = (p - vec2(0.01, 0.129)) / 0.122;
-    float r = length(position);
-    float edge = aa * 8.2;
-    float disk = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, r);
-    float stripe = abs(fract((position.y + 0.12) * 5.0) - 0.5);
-    float slit = smoothstep(0.10, 0.10 + aa * 42.0, stripe);
-    disk *= mix(slit, 1.0, smoothstep(-0.40, 0.05, position.y));
-    vec3 sun = mix(vec3(0.92, 0.055, 0.22), vec3(1.0, 0.48, 0.09),
-      smoothstep(-0.85, 0.82, position.y));
-    return sun * (disk * (0.62 + uBass * 0.12) + 0.15 * exp(-r * 1.45));
-  }
-
-  vec3 terrainAurora(vec2 p) {
-    vec3 light = vec3(0.0);
-    for (int band = 0; band < 3; ++band) {
-      float layer = float(band);
-      float x = p.x + layer * 0.12;
-      float curve = 0.255 + layer * 0.052 + 0.042 * sin(x * 6.8 + layer * 0.94 + uTime * 0.29)
-        + 0.029 * cos(x * 12.4 + layer - uTime * 0.16);
-      float y = p.y - curve;
-      float threads = 0.46 + 0.54 * pow(0.5 + 0.5 * sin(x * 112.0 + sin(x * 12.0) * 4.0), 2.0);
-      float ribbon = exp(-abs(y) * mix(43.0, 13.0, smoothstep(-0.015, 0.04, y)));
-      vec3 tint = mix(vec3(0.018, 0.58, 0.30), vec3(0.24, 0.12, 0.65), smoothstep(0.0, 0.105, y));
-      light += tint * ribbon * threads * exp(-abs(x) * 1.75) * (0.26 + uHighs * 0.14);
-    }
     return light;
   }
 
-  vec3 terrainSky(vec2 uv) {
-    vec2 p = (uv - vec2(0.5, 0.55)) * uResolution / uResolution.y;
-    float horizon = exp(-abs(p.y) * 14.0) * exp(-p.x * p.x * 1.15);
-    float air = exp(-dot(p * vec2(1.2, 3.2), p * vec2(1.2, 3.2)));
-    vec3 light = atmosphere(p) + uSecondary * air * 0.048;
-    light += mix(uPrimary, vec3(0.8, 0.23, 0.14), 0.3) * horizon * (0.066 + uBeat * 0.035);
-    light += vec3(0.75, 0.18, 0.08) * horizon * uVariants.y * 0.22;
-    light += vec3(0.13, 0.42, 0.23) * air * uVariants.z * 0.10;
-    light += uAccent * dust(p, 98.0) * smoothstep(-0.04, 0.4, p.y) * 0.13;
-    if (p.y > -0.055) {
-      float aa = 1.0 / uResolution.y;
-      if (uVariants.x > 0.0) light += terrainMoon(p, aa) * uVariants.x;
-      if (uVariants.y > 0.0) light += terrainSun(p, aa) * uVariants.y;
-      if (uVariants.z > 0.0) light += terrainAurora(p) * uVariants.z;
+  void main() {
+    vec2 p = (vUv - 0.5) * uResolution / min(uResolution.x, uResolution.y);
+    p -= vec2(sin(uTime * 0.41), cos(uTime * 0.31)) * 0.048;
+    float hit = uKickStrength * exp(-uKickAge * 19.0);
+
+    // Sustained sub-bass and kicks blur edges like a subwoofer vibrating the room.
+    float rumble = clamp(uSubBass * 0.55 + uKick * 0.45, 0.0, 1.0)
+      * (0.45 + 0.55 * uBassLevel);
+    float spread = rumble * 0.0075;
+    vec3 light;
+    if (spread < 0.0004) {
+      light = sampleTunnel(p, hit);
+    } else {
+      float vibAngle = 1.35 + sin(uTime * 29.0) * 0.45;
+      vec2 v = vec2(cos(vibAngle), sin(vibAngle)) * spread;
+      vec2 vPerp = vec2(-v.y, v.x) * 0.32;
+      float pulse = rumble * 0.010;
+      light = sampleTunnel(p, hit) * 0.26
+        + sampleTunnel(p * (1.0 + pulse * 0.5) + v * 0.55 + vPerp * 0.4, hit) * 0.20
+        + sampleTunnel(p * (1.0 - pulse * 0.5) - v * 0.55 - vPerp * 0.4, hit) * 0.20
+        + sampleTunnel(p * (1.0 + pulse) + v - vPerp * 0.25, hit) * 0.17
+        + sampleTunnel(p * (1.0 - pulse) - v + vPerp * 0.25, hit) * 0.17;
     }
-    return light;
-  }
-`;
-
-export const terrainSkyFragment = /* glsl */ `
-  ${sceneLighting}
-  ${terrainAtmosphere}
-  varying vec2 vUv;
-
-  void main() {
-    gl_FragColor = vec4(film(terrainSky(vUv)), 1.0);
-    #include <colorspace_fragment>
-  }
-`;
-
-export const terrainVertex = /* glsl */ `
-  uniform sampler2D uHistory;
-  uniform vec3 uVariants;
-  uniform float uHead;
-  uniform float uScroll;
-  uniform float uRows;
-  uniform float uBins;
-  uniform float uLength;
-
-  varying vec2 vGrid;
-  varying float vEnergy;
-  varying vec3 vView;
-
-  // Group four cubic B-spline weights into two linear texture reads.
-  vec4 spline(float sampleIndex) {
-    float cell = floor(sampleIndex);
-    float t = fract(sampleIndex);
-    float t2 = t * t;
-    float t3 = t2 * t;
-    float inv = 1.0 - t;
-    vec4 w = vec4(inv * inv * inv, 3.0 * t3 - 6.0 * t2 + 4.0,
-      -3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0, t3) / 6.0;
-    float left = w.x + w.y;
-    float right = w.z + w.w;
-    return vec4(cell - 1.0 + w.y / left, cell + 1.0 + w.w / right, left, right);
-  }
-
-  void main() {
-    float age = uv.y * (uRows - 1.0);
-    float mirrored = abs(uv.x * 2.0 - 1.0);
-    float band = mix(uv.x, mirrored, uVariants.y * 0.78);
-    vec4 along = spline(band * (uBins - 1.0));
-    vec4 across = spline(age);
-    vec2 x = (along.xy + 0.5) / uBins;
-    // Bound the history kernels so the oldest row is never blended into the newest.
-    // At the endpoints read inward, repeating the boundary texel.
-    vec2 ages = clamp(across.xy, 0.0, uRows - 1.0);
-    vec2 y = (uHead - ages + 0.5) / uRows;
-    float nearEnergy = texture2D(uHistory, vec2(x.x, y.x)).r * along.z
-      + texture2D(uHistory, vec2(x.y, y.x)).r * along.w;
-    float farEnergy = texture2D(uHistory, vec2(x.x, y.y)).r * along.z
-      + texture2D(uHistory, vec2(x.y, y.y)).r * along.w;
-    float energy = nearEnergy * across.z + farEnergy * across.w;
-    float border = smoothstep(0.0, 0.16, uv.x) * smoothstep(0.0, 0.16, 1.0 - uv.x);
-    float shape = 0.18 * sin(uv.x * 25.0 + (age - uScroll) * 0.18)
-      + 0.12 * cos(uv.x * 37.0 - (age - uScroll) * 0.1);
-    vec3 surface = position;
-    float canyon = 1.6 * smoothstep(0.11, 0.62, mirrored) - 0.62
-      + 0.24 * sin(age * 0.15 + uv.x * 14.0);
-    float dunes = 0.69 * sin(age * 0.28 + uv.x * 19.0) +
-      0.36 * cos(age * 0.14 - uv.x * 28.0);
-    surface.z = border * (shape + energy * (4.8 - 1.85 * uVariants.z)
-      + canyon * uVariants.y + dunes * uVariants.z);
-    surface.y += uScroll * (uLength / (uRows - 1.0));
-    vec4 view = modelViewMatrix * vec4(surface, 1.0);
-    vGrid = vec2(uv.x * 24.0, surface.y * 1.1);
-    vEnergy = energy;
-    vView = view.xyz;
-    gl_Position = projectionMatrix * view;
-  }
-`;
-
-export const terrainFragment = /* glsl */ `
-  ${sceneLighting}
-  ${terrainAtmosphere}
-  varying vec2 vGrid;
-  varying float vEnergy;
-  varying vec3 vView;
-
-  float gridLine(float coordinate, float width) {
-    float distanceToLine = abs(fract(coordinate + 0.5) - 0.5);
-    float aa = max(fwidth(coordinate) * 0.5, 0.001);
-    return (1.0 - smoothstep(max(0.0, width - aa), width + aa, distanceToLine))
-      * min(1.0, width / aa);
-  }
-
-  void main() {
-    float contours = gridLine(vGrid.y, 0.027);
-    float meridians = gridLine(vGrid.x, 0.017);
-    float depth = -vView.z;
-    float falloff = exp(-depth * 0.034);
-    vec3 normal = normalize(cross(dFdx(vView), dFdy(vView)));
-    float slopeLight = clamp(dot(normal, normalize(vec3(-0.45, 0.65, 0.35))), 0.0, 1.0);
-    float gridDetail = 1.0 - smoothstep(0.18, 0.58, fwidth(vGrid.y));
-    float elevation = smoothstep(0.02, 0.73, vEnergy);
-    vec3 tint = mix(uSecondary, uPrimary, elevation) * uVariants.x
-      + mix(vec3(0.40, 0.05, 0.11), vec3(1.0, 0.43, 0.13), elevation) * uVariants.y
-      + mix(vec3(0.06, 0.23, 0.38), vec3(0.24, 0.93, 0.36), elevation) * uVariants.z;
-    vec3 light = BLACK + tint * falloff * (0.025 + 0.019 * slopeLight + vEnergy * 0.13);
-    light += tint * falloff * gridDetail * meridians * 0.044;
-    light += mix(tint, uAccent, vEnergy * 0.65) * falloff * gridDetail * contours
-      * (0.11 + vEnergy * 0.8);
-    // Catch the light on exposed ridge crests while the recorded terrain scrolls.
-    light += uAccent * falloff * gridDetail * contours * elevation * slopeLight * uHiHat * 0.38;
-    float haze = smoothstep(15.0, 37.0, depth);
-    float border = smoothstep(0.0, 2.6, min(vGrid.x, 24.0 - vGrid.x));
-    vec3 sky = terrainSky(gl_FragCoord.xy / uResolution);
-    gl_FragColor = vec4(film(mix(sky, light, (1.0 - haze) * border)), 1.0);
-    #include <colorspace_fragment>
-  }
-`;
-
-export const attractorBackdropFragment = /* glsl */ `
-  ${sceneLighting}
-  varying vec2 vUv;
-
-  void main() {
-    vec2 p = (vUv - 0.5) * uResolution / uResolution.y;
-    vec2 halo = rotate(p + vec2(0.11, -0.07), 0.47) * vec2(1.4, 2.15);
-    float air = exp(-dot(halo, halo) * 4.0);
-    vec3 light = BLACK * 0.66 + vec3(0.066, 0.025, 0.023) * air * 0.22;
     gl_FragColor = vec4(film(light), 1.0);
     #include <colorspace_fragment>
   }

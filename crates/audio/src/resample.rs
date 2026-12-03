@@ -6,7 +6,7 @@
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{
     Async, Fft, FixedAsync, FixedSync, Indexing, Resampler, SincInterpolationParameters,
-    SincInterpolationType, WindowFunction, calculate_cutoff,
+    SincInterpolationType, WindowFunction,
 };
 
 /// Input frames per `rubato` call. Small enough that the first sound after a
@@ -176,7 +176,7 @@ fn fft(src_rate: u32, dst_rate: u32) -> Option<Box<dyn Resampler<f32>>> {
     if src / a > MAX_FFT_BLOCK {
         return None;
     }
-    let inner = Fft::<f32>::new(src, dst, CHUNK_FRAMES, 1, 2, FixedSync::Input).ok()?;
+    let inner = Fft::<f32>::new(src, dst, CHUNK_FRAMES, 2, FixedSync::Input).ok()?;
     Some(Box::new(inner))
 }
 
@@ -185,7 +185,7 @@ fn sinc(src_rate: u32, dst_rate: u32) -> Option<Box<dyn Resampler<f32>>> {
     let window = WindowFunction::BlackmanHarris2;
     let params = SincInterpolationParameters {
         sinc_len: SINC_LEN,
-        f_cutoff: calculate_cutoff(SINC_LEN, window),
+        f_cutoff: None,
         interpolation: SincInterpolationType::Cubic,
         oversampling_factor: 256,
         window,

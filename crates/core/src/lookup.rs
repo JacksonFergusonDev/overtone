@@ -270,11 +270,7 @@ pub fn lookup_tracks_with(
                     }
                 }
                 Provider::MusicBrainz => musicbrainz.search(&query).and_then(|candidates| {
-                    let Some(mut found) = best_match(&query, candidates, DEFAULT_STRICTNESS) else {
-                        return Ok(None);
-                    };
-                    musicbrainz.complete(&mut found.candidate)?;
-                    Ok(Some(found))
+                    musicbrainz.best_complete(&query, candidates, DEFAULT_STRICTNESS)
                 }),
                 Provider::Discogs => {
                     let Some(discogs) = &discogs else { continue };

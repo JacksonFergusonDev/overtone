@@ -29,13 +29,25 @@ export function watchWindowFullscreen(
   let disposed = false;
   if (isTauri()) {
     let unlisten: (() => void) | null = null;
+    let lastFull = false;
     void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => {
       const win = getCurrentWindow();
       void win
+        .isFullscreen()
+        .then((full) => {
+          lastFull = full;
+        })
+        .catch(() => undefined);
+      void win
         .onResized(() => {
-          void win.isFullscreen().then((full) => {
-            if (!disposed) onChange(full);
-          });
+          void win
+            .isFullscreen()
+            .then((full) => {
+              if (disposed || full === lastFull) return;
+              lastFull = full;
+              onChange(full);
+            })
+            .catch(() => undefined);
         })
         .then((fn) => {
           if (disposed) fn();

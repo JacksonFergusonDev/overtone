@@ -5,10 +5,8 @@ import type { SceneBars } from "../lib/visualizer/sceneMotion";
 
 export type VisualizerScene =
   | "nebula"
-  | "terrain"
   | "tunnel"
   | "fractal"
-  | "attractor"
   | "blackHole"
   | "pulsar"
   | "ink"
@@ -17,7 +15,10 @@ export type VisualizerScene =
   | "pixel"
   | "particles"
   | "lattice"
-  | "mosaic";
+  | "mosaic"
+  | "oscilloscope"
+  | "subwoofer"
+  | "cathedral";
 
 export type VisualizerSelection = VisualizerScene | "shuffle";
 

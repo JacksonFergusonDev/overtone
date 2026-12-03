@@ -5,7 +5,15 @@ export const HEADER_FLOATS = 20;
 export const SILENT_LUFS = -70;
 export const SPECTRUM_BINS = 128;
 export const WAVEFORM_SAMPLES = 128;
-export const FRAME_FLOATS = HEADER_FLOATS + SPECTRUM_BINS + WAVEFORM_SAMPLES;
+export const DECON_BANDS = 4;
+export const FOURIER_PARTIALS = 5;
+export const PARTIAL_FLOATS = 3;
+export const FRAME_FLOATS =
+  HEADER_FLOATS +
+  SPECTRUM_BINS +
+  WAVEFORM_SAMPLES +
+  DECON_BANDS * WAVEFORM_SAMPLES +
+  FOURIER_PARTIALS * PARTIAL_FLOATS;
 
 export interface ParsedVisualizerFrame {
   playing: boolean;
@@ -32,6 +40,10 @@ export interface ParsedVisualizerFrame {
   shortTermLufs: number;
   spectrum: Float32Array;
   waveform: Float32Array;
+  /** Exact additive IFFT band waveforms (`DECON_BANDS` x `WAVEFORM_SAMPLES`). */
+  bandWaves: Float32Array;
+  /** Dominant Fourier sine partials (`FOURIER_PARTIALS` x `[cycles, amp, phase]`). */
+  partials: Float32Array;
 }
 
 /** Decode the versioned binary frame into reusable scene buffers. */
@@ -41,7 +53,7 @@ export function parseVisualizerFrame(
 ): boolean {
   if (buffer.byteLength !== FRAME_FLOATS * 4) return false;
   const view = new Float32Array(buffer);
-  if (view[0] !== 3) return false;
+  if (view[0] !== 4) return false;
   out.playing = view[1] > 0.5;
   out.position = view[2];
   out.duration = view[3];
@@ -61,8 +73,13 @@ export function parseVisualizerFrame(
   out.shortTermLufs = view[17];
   out.kick = view[18];
   out.hiHat = view[19];
-  out.spectrum.set(view.subarray(HEADER_FLOATS, HEADER_FLOATS + SPECTRUM_BINS));
-  out.waveform.set(view.subarray(HEADER_FLOATS + SPECTRUM_BINS, FRAME_FLOATS));
+  const waveStart = HEADER_FLOATS + SPECTRUM_BINS;
+  const bandsStart = waveStart + WAVEFORM_SAMPLES;
+  const partialsStart = bandsStart + DECON_BANDS * WAVEFORM_SAMPLES;
+  out.spectrum.set(view.subarray(HEADER_FLOATS, waveStart));
+  out.waveform.set(view.subarray(waveStart, bandsStart));
+  out.bandWaves.set(view.subarray(bandsStart, partialsStart));
+  out.partials.set(view.subarray(partialsStart, FRAME_FLOATS));
   return true;
 }
 
@@ -89,6 +106,8 @@ export function createEmptyFrame(): ParsedVisualizerFrame {
     shortTermLufs: SILENT_LUFS,
     spectrum: new Float32Array(SPECTRUM_BINS),
     waveform: new Float32Array(WAVEFORM_SAMPLES),
+    bandWaves: new Float32Array(DECON_BANDS * WAVEFORM_SAMPLES),
+    partials: new Float32Array(FOURIER_PARTIALS * PARTIAL_FLOATS),
   };
 }
 

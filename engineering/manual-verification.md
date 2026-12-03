@@ -13,7 +13,7 @@ alias ot='cargo run -q --release -p overtone-cli -- --library /tmp/overtone-veri
 ## Setup
 
 - [ ] Scan the testing ground: `ot scan local/music`. Expect about 1,151 tracks and one tag read failure (`Tokyo Drift (Keenan Mathias Remix).wav`, an invalid WAV chunk size).
-- [ ] Run the audit: `ot audit`. Expect roughly 1,092 pass, 39 warning, 15 suspect, 5 inconclusive.
+- [ ] Run the audit: `ot audit`. Expect roughly 1,090 pass, 33 warning, 23 suspect, 5 inconclusive (analyzer version 3).
 
 ## Quality analysis (listen and look)
 
@@ -33,10 +33,18 @@ Render a spectrogram for any track with `ot spectrogram <id or path> --out <file
   - "01. April 14th 2020"
   - Romy & Fred Again "Strong"
   - A$AP Rocky "Lord Pretty Flacko Jodye 2 (Hntr Remix)"
-- [ ] The two lossless files flagged Suspect (hard 15.8 kHz ceiling) are MP3s wrapped as lossless. Did they come from free or promo downloads?
+- [ ] The two lossless files flagged Suspect (hard 15.8 kHz ceiling, and an AAC frame grid) are AAC files wrapped as lossless. Did they come from free or promo downloads?
   - "Adele – Rolling In The Deep (Dimension DNB Remix).flac"
   - "A$AP Ferg – Work (Proppa x Rich DietZ… Tech House Edit).wav"
-- [ ] Lossless files flagged Warning with a steep wall at about 20 to 20.8 kHz (a 320 kbps transcode looks the same as some genuine masters). For store-bought files, mark them Verified OK. Strongest cases: Danny Byrd "Red Mist VIP" and "Face to Face Again (Seba remix)". Others include Calibre "Even If", RUFUS "Innerbloom", Koven "The Outlines", Y U QT "Hyph Mngo Dub".
+- [ ] Lossless files newly flagged Suspect because their audio carries an MP3 or AAC frame grid (analyzer version 3). Check where each came from (a store's lossless download is unlikely to be a transcode; a converted rip or promo is likely) and listen on good headphones for lossy artifacts in hats and reverb tails. Mark them Verified OK only if you know the source was lossless:
+  - "05 Danger (Habstrakt VIP).flac" (AAC grid, full-band spectrum)
+  - "[2020] BRAVE/17 - YUCK.flac" and "18 - DAMN.flac" (MP3 grid, full-band spectrum; is the whole album from MP3s?)
+  - Danny Byrd "Sweet Harmony" (AAC grid, 18.6 kHz cutoff)
+  - Danny Byrd "Red Mist VIP" (MP3 grid, 20.1 kHz)
+  - "Face to Face Again (Seba remix)" (MP3 grid, 20.1 kHz)
+  - DJ Luck & MC Neat "Poision" (AAC grid, 18.8 kHz)
+  - Y U QT "Hyph Mngo Dub" (MP3 grid, 20.3 kHz, weakest at 5 of 9 segments)
+- [ ] Lossless files with a steep wall at 19.7 to 20.8 kHz that stay Warning (at lower confidence) because no frame grid was found: Calibre "Even If", RUFUS "Innerbloom", Koven "The Outlines", Eric Prydz "Sunset At Café Mambo", "All That Matters", "Forbidden Feelingz", Jungle "Back On 74", "Can You Feel My Heart (Sota Remix)", SP.MC "Big Request", "Saving Flowers", Salute "Double Luxury" and "feel the same x softly", efan "SO U KNO" and "WHITE NOISE". Spot-check a few by ear and source. If they all turn out genuine, a clean search may be strong enough to make these Pass; if any is a lossy transcode, note its source codec.
 - [ ] MP3 Warnings with a 15 to 18 kHz edge but some content above it (Eric Prydz "Generate", Boys Noize, Odd Mob, Oppidan "You & I", Adam F): check where they came from; they may be fine.
 - [ ] Spot-check a few Pass tracks' spectrograms against Spek or a similar tool so the rendering and dB scale look right.
 - [ ] Integrity check: run `ot audit --integrity`, then `ot ls --damaged`. On `local/` expect about 16 tracks. Listen to the 14 MP3s whose `ot show` lists `bits_left` errors and note whether any audibly glitch; if none do, those warnings should become edge-only or ignored. Listen to the one MP3 with corrupt frames and confirm the damage is audible.
@@ -53,6 +61,10 @@ Render a spectrogram for any track with `ot spectrogram <id or path> --out <file
 Use a scratch library (`OVERTONE_LIBRARY=/tmp/lookup.sqlite`) over a few clones from `local/music`.
 
 - [ ] `ot meta lookup <tracks>` with MusicBrainz only: for well-tagged tracks, the suggested album, label, and release date are the original release, not a compilation or DJ mix. Note any wrong matches.
+- [ ] Look up a remix, an instrumental, and an extended mix of tracks you know: a remix gets the remix's release (not the original's), an instrumental gets nothing from the vocal version, and an "(Extended Mix)" file still gets the original's album and label. Note any wrong or missing suggestions.
+- [ ] Look up tracks that appear on several releases (single, album, then compilations): the suggested album and year are the earliest official single, EP, or album, never a compilation, and the track number is a plain number, not a vinyl side such as "B6". Check that the suggested album is the standard edition, not a deluxe or "Ultimate" one, unless that is the one you own.
+- [ ] Look up Calibre "Fire & Water" (about 409 s): the suggested album "Interphaze / Fire & Water" comes from a MusicBrainz recording with no length, tried after the closest-length one had only compilations. Confirm by ear or by the release that it is the same track and version, and note whether trying candidates without a length is too loose.
+- [ ] Look up a track with a slightly misspelled artist tag and one by a different artist with a similar name: the typo still gets suggestions, the similar name gets none.
 - [ ] Add an AcoustID key (`ot meta config --acoustid-key`), then look up a track with deliberately wrong tags: AcoustID still identifies it.
 - [ ] Add a Discogs token and look up a few electronic releases: labels, catalog numbers, and `store_genre` styles are right.
 - [ ] A wrong key or token reports that the provider refused it and the run carries on with the others.
@@ -111,6 +123,10 @@ Do this on clones, never originals: `cp -c -R local/music /tmp/tag-test`, then `
 - [ ] Files the old writer skipped now write: pick an MP3 with an ID3v2.3 tag holding `TSOP` or duplicate `TXXX` frames, a FLAC with lowercase field names, and a WAV with no tags at all (Overtone appends an `ID3` chunk at the end). After the write, each DJ app shows the Comment and every other field as before, and Serato, Rekordbox, and Traktor still see the WAV's cues.
 - [ ] `ot tag restore --write` puts the original Comments back, and the DJ apps show the originals after reloading tags.
 - [ ] Finder tags and the creation date on written files are unchanged (Get Info in Finder).
+- [ ] WAV with two ID3 chunks (an `ID3` chunk from Mixed In Key, SoundSwitch, or DJUCED, then Serato's `id3` chunk; `local/music` has seven, for example `DON DARKOE - Backside Boys 2024 - 6A.wav`): after a Comment write, Serato still shows the cues, loops, beatgrid, and overview, and its play count keeps counting. Serato, Rekordbox, Traktor, and Mixed In Key each show the new Comment; note which chunk each app reads if any shows the old one.
+- [ ] Unsynchronised MP3 tags (`Visages - Early Morning.mp3`, `Oppidan & venbee - over you (Extended Mix).mp3`): after a Comment write and a field write with non-Latin text, the artwork still shows in Finder, Serato, Rekordbox, and Traktor, and each app shows the new values.
+- [ ] The experimental-flag MP3 (`Eric Prydz - Pjanoo (High Contrast remix).mp3`): after a write, Serato keeps its cues and beatgrid and shows the Comment.
+- [ ] Files lofty couldn't read before (MP3s with a Beatport `UFID` frame such as `Cabin Fever - Hard Goin (Original Mix).mp3`, and `Tokyo Drift (Keenan Mathias Remix).wav` with an empty `LIST` chunk): after a rescan Overtone shows their title, artist, and key, and after a write Serato and Rekordbox still load them with cues intact.
 
 ## Field writes (meta apply)
 
@@ -138,6 +154,26 @@ Test on a throwaway Serato library: a spare macOS user account, or temporarily s
 - [ ] `ot sync serato` refuses while Serato DJ is running.
 - [ ] Tracks on an external drive sync into that drive's `/Volumes/<Drive>/_Serato_` folder and appear in Serato (no external-drive sample has been tested yet).
 - [ ] Serato DJ 3.x, if you still use it, also picks up the crates.
+
+### Serato smart crates
+
+Use a throwaway Serato library. The development machine's `local/serato/_Serato_/SmartCrates` is empty, so no real `.scrate` has been parsed yet.
+
+- [ ] Create a few smart crates in Serato (a text rule, a BPM rule, an added-date rule, match all and match any, one inside a parent crate), quit Serato, and run `ot sync serato-smart-crates --serato-dir <_Serato_>`. Each crate's rules, match mode, and track count match what Serato shows. Also run it with `--json`.
+- [ ] `OVERTONE_SERATO_DIR=<copy of _Serato_> cargo test -p overtone-sync-serato parses_every_smart_crate_in_a_local_copy -- --nocapture` parses every smart crate cleanly.
+- [ ] Make a smart crate named `Overtone` (or `Overtone` with a child named like a vibe), run `ot sync serato --dry-run`, and see the warning and no colliding crate in the plan. After a real sync, Serato shows your smart crate and the other Overtone crates, and the smart crate's rules and tracks are unchanged.
+- [ ] After any `ot sync serato`, every smart crate is still listed in Serato with the same rules, and the `.scrate` files are byte-identical to before (`shasum` them before and after).
+- [ ] The Sync view's Serato plan lists the smart crates in a collapsed "read-only, never changed" section.
+
+### Serato cues, loops, and beatgrid in `show`
+
+Use clones from `local/music` (`cp -c`), never the originals.
+
+- [ ] `ot show <track>` for a track you set cues and loops on in Serato lists the same number of cues and loops as Serato's cue pads, and the beatgrid BPM matches Serato's BPM display (to two decimals) for a track with a single constant grid.
+- [ ] `ot show --json <track>` shows cue positions (`position_ms`), colors, and names that match what Serato shows, including a track whose cues have non-Latin names.
+- [ ] A track where you locked the beatgrid in Serato shows `beatgrid locked`.
+- [ ] A track you've never loaded in Serato shows no Serato line.
+- [ ] After `ot tag mirror --write` on a clone, `ot show` reports the same cues, loops, and beatgrid, and Serato still shows them (reload the track).
 
 ## Rekordbox XML export
 
@@ -177,6 +213,8 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] Switch the keyboard to AZERTY (French) and to Dvorak in System Settings > Keyboard > Input Sources. Press the keys printed `J`, `K`, `T`, `I`, and `?`: note whether each runs its shortcut or the one at the same physical key on a US layout. IINA turns off AppKit's per-layout shortcut remapping, and Overtone's shortcuts match keys in the web view, so they may behave differently.
 - [ ] Open the bundled app, play a track, and quit. `~/Library/Logs/com.jacksonferguson.overtone/Overtone.log` exists, and its first line for the launch names the Overtone version, macOS version, chip, and memory, with no user name or paths.
 - [ ] The spectrogram's frequency labels line up with the image, and the dashed cutoff line sits where the energy falls off, in both linear and log scales.
+- [ ] Open the same three or four tracks in Spek (`brew install spek`) and in the inspector: a genuine full-band FLAC, a 16 kHz transcode, and a track with a 20 kHz wall. Compare by eye: the colours (black through blue, red, and yellow to white), how bright the music reads at each frequency, where the wall sits, the kHz and time ticks, and the dB bar. Brightness should match within a shade or two; note any track where they differ clearly. Old cached images should redraw in the new colours on first open.
+- [ ] Shrink the window to its minimum size with the inspector open (it floats over the library) and check that the frequency, time, and dB labels don't overlap each other or the image.
 - [ ] In Needs review, `O` and `R` advance to the next flagged track and playback follows. Judge whether that flow is fast enough for a real triage session.
 - [ ] Dragging selected rows onto a vibe in the sidebar tags them.
 - [ ] The Sync view's Serato Apply, Rekordbox Export, Rekordbox My Tags Apply, Traktor Apply, and Comment tag Apply each match the CLI's result for the same library (run them on the throwaway setups described in the sections above).
@@ -189,32 +227,33 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] Native Rust playback plays MP3, AAC/ALAC `.m4a`, WAV, AIFF, and FLAC cleanly at exact pitch across 44.1 kHz and 48 kHz tracks with no clicks or pops on play, pause, seek, or volume change.
 - [ ] Load a long FLAC and immediately click near its end on the waveform: playback starts there at once. Play a 1 to 2-hour mix and scrub around it: Overtone's memory in Activity Monitor stays roughly flat (no growth of hundreds of MB), and each seek is silent before the new position with no burst of the old audio. Seek in an MP3 and an AAC `.m4a`: the first moment after each seek sounds clean, with no click or smear. Unplug headphones while playing: sound moves to the speakers without stopping. Disconnect the only output device while playing: playback pauses with a message, and play continues once a device is back. Start the app with no output device available (or with the device busy), play a track, then connect one and play again: the second play works without restarting. Seek repeatedly while playing in Tunnel and check the kicks still line up with the pulses by ear.
 - [ ] Play a copied breakbeat track with off-grid kicks, rapid hats, and a sustained sub. In Tunnel, compare the moving shockwaves with the kicks and the LED flashes with the hats. Switch to Black Hole mid-phrase and check the kick timing there too.
-- [ ] Compare a sustained bass passage, a sparse drum intro, and a dense drop. Watch for distinct kick pulses on the Synthwave rails, Pixel exhaust, Lattice shells, and Pulsar rings. Hats should pick out Terrain ridges, Mosaic lead, Fractal lines, and individual Particles and Attractor points. In Ink and Afterimage, check that the new marks decay cleanly through a pause. Repeat at the default and minimum window sizes.
-- [ ] Opening the **Visualizer** view (from the sidebar or the sparkle icon in the player bar) renders all fourteen visualizers smoothly at 60/120 fps on Apple Silicon, pauses GPU work when switching back to Library, and resizes cleanly at both 1280x860 and 840x560.
+- [ ] Compare a sustained bass passage, a sparse drum intro, and a dense drop. Watch for distinct kick pulses on the Synthwave rails, Pixel exhaust, Lattice shells, and Pulsar rings. Hats should pick out Mosaic lead, Fractal lines, and individual Particles points. In Ink and Afterimage, check that the new marks decay cleanly through a pause. Repeat at the default and minimum window sizes.
+- [ ] Opening the **Visualizer** view (from the sidebar or the sparkle icon in the player bar) renders all thirteen visualizers smoothly at 60/120 fps on Apple Silicon, pauses GPU work when switching back to Library, and resizes cleanly at both 1280x860 and 840x560.
 - [ ] While playing a track in the **Visualizer** view, `Beat This!` downloads its ~10 MB small ONNX weights once into `~/Library/Caches/com.jacksonferguson.overtone/models/`, locks the `BAR · BEAT` counter and visual pulses to the actual kicks/downbeats by ear, and displays structural sections (intro, buildup, drop, breakdown, outro) along the clickable bottom timeline.
-- [ ] In Core, Terrain, and Tunnel, listen to a bass-heavy track and a quieter track. Check that kick drums move the core and drive forward motion in Tunnel, that Terrain records changes across the frequency range with smooth ridges and contours, and that playback pauses and seeks settle without stuck pulses or stale terrain.
-- [ ] At both window sizes, check that Attractor stays in frame through a full orbit and sends light through the particle cloud with the music. Check each of the three attractor looks and check that the scene controls leave the track title legible.
-- [ ] In Black Hole, check that the turbulent disk bends around the shadow, both sides remain visible, and beats brighten the disk without moving the shadow. In Pulsar, check that the uneven spacing and shape of the audio rings hold as they travel outward, kicks generate brighter rings, pausing lets existing rings dissipate, and a large seek clears the earlier rings. Check both at 1280x860 and 840x560 with a track loaded, and verify that switching scenes keeps playback running.
+- [ ] In Core and Tunnel, listen to a bass-heavy track and a quieter track. Check that kick drums move the core and drive forward motion in Tunnel, and that playback pauses and seeks settle without stuck pulses.
+- [ ] In Black Hole, check that the turbulent disk bends around the shadow with a crisp photon ring and subtle Doppler brightness asymmetry, that the camera orbits smoothly without shaking or twitching on quiet passages or beats, and that bass hits send a bright shockwave through the disk while the shadow stays centered. In Pulsar, check that the uneven spacing and shape of the audio rings hold as they travel outward, kicks generate brighter rings, pausing lets existing rings dissipate, and a large seek clears the earlier rings. Check both at 1280x860 and 840x560 with a track loaded, and verify that switching scenes keeps playback running.
 - [ ] In both Library and Visualizer, click Pause and then Play. Check that one click updates the button and audio together. Repeat with Space and with quick pause/resume clicks.
-- [ ] Play a drum-and-bass track and a slower track in Tunnel. Check that the walls vibrate briefly on individual kicks, recover before closely spaced kicks, and keep moving between hits. Listen once before beat analysis finishes to check the low-frequency trigger by ear.
-- [ ] In Core, Terrain, Tunnel, and Pulsar, watch the looks crossfade on the configured bar boundary. Check that variations hold while paused or before the beat grid is ready. In Attractor, watch the shapes bend and stretch during the camera orbit. Open Fractal and check that Kishimisu uses the same bar interval.
-- [ ] Let Terrain cycle through its moon, sunset, and aurora backgrounds. In Core, check that louder kicks expand the orb and bend the ring more visibly without clipping the scene.
-- [ ] In Ink and Afterimage, play a bass-heavy track and a quieter track. Check that ink curls and trails follow the waveform, that pausing lets the previous image fade, and that switching styles, seeking, or resizing clears old trails. Check that the scene buttons stay readable at both window sizes.
+- [ ] Play a drum-and-bass track and a slower track in Tunnel. Check that heavy bass and kicks create a subtle vibrating edge blur rather than aggressive camera shaking, stay calm on light passages and between hits, and settle cleanly when paused. Listen once before beat analysis finishes to check the low-frequency trigger by ear.
+- [ ] In Core, Tunnel, and Pulsar, watch the looks crossfade on the configured bar boundary. Check that variations hold while paused or before the beat grid is ready. Open Fractal and check that Kishimisu uses the same bar interval.
+- [ ] In Core, check that louder kicks expand the orb and bend the ring more visibly without clipping the scene, and that the orbital rings and magnetic corona filaments stay smooth without jagged spikes.
+- [ ] In Ink and Afterimage, play a bass-heavy track and a quieter track. Check that ink curls and trails follow the waveform, that Afterimage trails fade quickly enough to stay crisp without turning noisy across all three looks, that pausing lets the previous image fade, and that switching styles, seeking, or resizing clears old trails. Check that the scene buttons stay readable at both window sizes.
 - [ ] Play music in Synthwave, 8-Bit, and Black Hole. Check that the road surges with bass, pixel towers respond to individual frequency bands, and bass hits send a bright pulse through the accretion disk while the shadow stays centered. Verify the scene buttons at both window sizes.
 - [ ] Set the change interval to 8 bars, then to 16. Verify each interval in Shuffle on a track with an analyzed grid, including after a seek and after pausing near a phrase boundary. No visualizer repeats before the shuffle bag has been exhausted.
 - [ ] Play a quiet master and a loud master in Synthwave. Check that the sky moves between night blue (quiet passages), magenta, and orange (loudest passages) on both tracks, glides without flicker, and that no palm trees remain. In Fractal, check that Kishimisu's pastel colors still sweep with loudness.
-- [ ] Play a bass-heavy track and a track with little bass in Tunnel. Check that the shake follows the bass by ear, stays calm on the light track and between kicks, and stops when paused.
-- [ ] Open Particles while playing. Check that the cloud opens already in motion, bursts on kicks and returns without leaving the frame, and runs smoothly at both window sizes.
-- [ ] Start a track in Terrain, and seek within it. Check that the landscape reaches the horizon within a fraction of a second each time, and that pausing holds it still.
+- [ ] Play a bass-heavy track and a track with little bass in Tunnel. Check that the bass vibration blur follows the sub-bass and kicks gently by ear, stays calm on the light track and between hits, and stops when paused.
+- [ ] Open Particles while playing a track with quiet passages and heavy drops. Check that the cloud stays calm during quiet sections, visibly expands with bass, bursts outward sharply on kicks before snapping back into shape, flashes brighter on drum hits and treble, and runs smoothly at both window sizes.
 - [ ] Launch the app. Check that the window opens maximized to fill the screen.
 - [ ] Open Lattice and Mosaic while playing. Check that Lattice's core follows the bass and its edges the treble, that kicks send visible shockwaves, and that Mosaic's panes light by band and flash on kicks. Check both at the default and minimum window sizes.
 - [ ] In Black Hole, wait through two bar intervals. Check that it crossfades from the amber disk to the blue quasar (jets pulse with the bass) and then to the violet spiral, with the camera swinging smoothly and the shadow staying centered.
-- [ ] In Pulsar, play a track with quiet and loud sections. Check that rings bunch up in loud passages and spread out in quiet ones.
+- [ ] In Pulsar, play a track with quiet and loud sections. Check that rings bunch up in loud passages, spread out in quiet ones, and always fade out smoothly at the outer edge without a hard circular cutoff even at high ring density.
 - [ ] Play an audited track and an unaudited track in Synthwave from the start. Check that the audited one shows quiet intros as blue and drops as orange from its first seconds, while the unaudited one settles within about three seconds. Check that a bass-heavy and a treble-heavy passage at similar perceived loudness give similar sky colors.
 - [ ] In Ink, check that pigment reaches every edge of the window, each kick throws a visible burst, and the scene settles calmly when paused.
 - [ ] In Synthwave, 8-Bit, Ink, Afterimage, Particles, Lattice, and Mosaic, wait through three bar intervals on a track with an analyzed grid. Check that each moves through its three looks with a smooth crossfade and no flash or jump, and that Mosaic stays calm on a bass-heavy track.
 - [ ] Open the Visualizer once, then switch to each visualizer for the first time. Check that none stalls on its first frame. Go back to Library, play a new track for a few seconds, then return and check that BPM and the bar counter appear right away.
-- [ ] In the Visualizer, press `F`: the window enters macOS fullscreen and only the visualizer shows, with no sidebar or player bar. After about 2.5 seconds without input the controls and pointer fade; moving the mouse brings them back. Press `Esc`, then repeat and leave with `F`, with the fullscreen button, with the green window button, and with Command-1. Each time the window leaves fullscreen and the sidebar and player bar return. Check that `[`, `]`, and `S` change scenes and Shuffle, and that Space still plays and pauses.
+- [ ] Open **Oscilloscope** while playing a track with steady bass notes and transients. Check that the CRT graticule, ticks, and curved bezel look crisp at 1280x860 and 840x560, that the beam locks cleanly on sustained tones with subtle phosphor persistence, settles smoothly to a flat 0V line when paused, and crossfades cleanly through green, cyan, and dual-trace amber on the bar interval.
+- [ ] Open **Speaker** while playing a full-range bass-heavy track and when paused. Check that all three drivers (soft-dome tweeter with waveguide, midrange woofer, and double-magnet vented subwoofer) plus the cabinet walls, chamber dividers, bass-reflex port, passive crossover, and wiring read clearly at 1280x860 and 840x560 without colliding with the HUD or timeline, that each driver blurs back and forth independently with its frequency band (highs, mids, and sub-bass/kicks) while the motors and cabinet stay sharp, that all three settle crisply at rest when paused, and that it crossfades cleanly through cyan, amber, and ultraviolet X-ray looks on the bar interval.
+- [ ] Play a track near its end (both in Library and in Visualizer) and let it finish: playback automatically starts the next playable track in your current list, and stops cleanly after the last track.
+- [ ] In the Visualizer, enter fullscreen with `F`, with the fullscreen button, and by double-clicking the canvas (checking that double-clicking a scene button or the timeline does not toggle fullscreen): the window enters macOS fullscreen and only the visualizer shows, with no sidebar or player bar. After about 2.5 seconds without input the controls and pointer fade; moving the mouse brings them back. Leave fullscreen with `Esc`, `F`, double-clicking the canvas again, the fullscreen button, the green window button, and Command-1. Each time the window leaves fullscreen and the sidebar and player bar return without interrupting playback. Check that `[`, `]`, and `S` change scenes and Shuffle, and that Space still plays and pauses.
 - [ ] Play a track with a clear drop whose sections don't start on an 8-bar phrase (check the timeline). In Shuffle, the visualizer changes as each section starts, by ear on the drop, and never a bar or two before it. With one visualizer selected, its look changes at the same points.
 - [ ] On the largest display available (ideally an external 4K or 5K at 120 Hz if you have one), open Fractal, Black Hole, Ink, and Particles fullscreen for half a minute each. Each runs smoothly; any that stutter at first sharpen or soften briefly and then hold steady, with no repeated flicker between resolutions.
 
@@ -239,6 +278,8 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] Launch Overtone without playing anything, then press the play key: Music (or whatever played last) responds, not Overtone. Play a track in Overtone and let it play to its end: Now Playing no longer shows Overtone and the play key goes back to Music. Start Apple Music, play something, then play in Overtone again: the media keys come back to Overtone. Pause in Overtone instead: the play key resumes Overtone.
 - [ ] Play a track, then pause. `pmset -g assertions` lists coreaudiod holding `PreventUserIdleSystemSleep` for Overtone's output. After about 45 seconds it's gone. Press play: playback resumes at the same spot with no glitch. Repeat with AirPods connected and note whether the first second after resuming is clipped.
 - [ ] Play in the **Visualizer** with the display set to sleep after 1 minute (System Settings > Lock Screen): the display stays on. `pmset -g assertions` lists Overtone's `PreventUserIdleDisplaySleep` "Playing the Visualizer". Pause, or switch to Library while playing: the assertion is gone and the display sleeps as usual.
+- [ ] Switch to the **Oscilloscope** visualizer while playing a track: the first look peels the live composite waveform apart into 4 color-coded IFFT frequency bands (Highs, Mids, Bass, Sub), morphs each band directly into 5 pure Fourier sine partials with a warm partial-sum overlay, collapses cleanly into the classic green CRT trace, and peels back out on the next bar cycle without fading out.
+- [ ] Switch to the **Cathedral** visualizer while playing a track: pointed Gothic stone arches build upward in recursive depth with drifting underwater motes, chromatic-aberrated light sweeps across the refracted vaults and pulses on kicks, backlit stone masonry fades in and out smoothly, and the perspective and arch tiers shift cleanly on the bar interval at both default and full-screen sizes.
 
 ## Traktor collection sync
 
@@ -265,6 +306,9 @@ These compare what Overtone shows with what each app shows for the same tracks. 
 - [ ] For a track Mixed In Key analyzed, the inspector's **Key and BPM by source** lists Mixed In Key's key, and it matches what Mixed In Key shows.
 - [ ] Listen to two tracks Overtone flags as disagreeing (dotted underline) and judge which source's key is right. Note which app tends to be right, in case the priority order should change.
 - [ ] Launching Overtone while Serato, Rekordbox, and Traktor are open doesn't disturb them: no warnings in the apps, and their libraries open normally afterwards.
+- [ ] After an audit, a track with no key in its tags or any DJ app shows a key, and hovering it says **Overtone analysis**. Its file is byte-identical to before (`shasum` before and after), and Serato, Rekordbox, and Traktor still show no key for it.
+- [ ] Listen to five tracks where Overtone's detected key differs from Serato's by more than one Camelot step (the inspector lists both under **Key and BPM by source**), playing a pad or keyboard in each key against the track. Note which is right; this informs whether detected keys should raise the disagreement flag.
+- [ ] For three tracks with no key elsewhere, mix each with a track in its detected key (or a neighbouring Camelot key) and check it sounds in key.
 
 ## Rekordbox My Tags (master.db)
 
@@ -280,6 +324,10 @@ This writes Rekordbox's live database, so do it on a throwaway setup: a spare ma
 - [ ] With Rekordbox open, the sync refuses with a message naming Rekordbox. After quitting Rekordbox, check whether `rekordboxAgent` keeps running (menu bar icon); if it does, the sync refuses naming `rekordboxAgent`. Confirm both process names match your install (`ps -axo comm | grep -i rekordbox`).
 - [ ] Filter by an Overtone My Tag in Rekordbox's My Tag filter and in an intelligent playlist rule: the right tracks appear.
 - [ ] If you use Rekordbox cloud library sync or a Rekordbox account, note whether the new tags sync to another device or get reverted. Overtone stamps each new row's `rb_local_usn` from `localUpdateCount` the way rbox does, leaves `usn` empty, and sets `rb_local_synced` to 0; whether Rekordbox's cloud sync picks that up is unverified.
+- [ ] With cloud library sync on, after the Overtone tags have reached another device, rename or delete a vibe and sync again. Note whether the old tag also disappears on the other device or comes back on this one. Overtone removes rows outright, while Rekordbox marks them `rb_local_deleted = 1`, which its cloud sync may need to see.
+- [ ] Delete one Overtone tag in Rekordbox's My Tag panel and untick another Overtone tag on one track, quit Rekordbox, and sync again. The deleted tag comes back once (not twice) with its tracks, and the track is tagged again.
+- [ ] With more than 50 vibes, sync and check that Rekordbox lists every Overtone tag and filters by the ones past the 50th. Rekordbox stops you adding a 51st tag to a category yourself.
+- [ ] If you have a SQLCipher browser (for example DB Browser for SQLite with SQLCipher, or pyrekordbox), tag a track in Rekordbox's My Tag panel, quit, and note whether the new `djmdSongMyTag.ID` is a UUID or a number. Overtone writes numbers; rbxport writes UUIDs, as Rekordbox does in its other track-list tables.
 - [ ] Export to a USB stick from Rekordbox after a sync and check that CDJs or XDJs show the Overtone My Tags (if your players support My Tag browsing).
 - [ ] Restoring works: quit Rekordbox, delete `master.db-wal` and `master.db-shm`, copy the backup's files back into `~/Library/Pioneer/rekordbox/`, and Rekordbox opens with the pre-sync state.
 
@@ -289,4 +337,4 @@ See [Releasing Overtone](releasing.md) for the secret and key setup.
 
 - [ ] Generate the Tauri updater keypair (`pnpm --dir app exec tauri signer generate -w ~/.tauri/overtone-updater.key`), set `TAURI_SIGNING_PRIVATE_KEY` in GitHub Actions secrets, and commit the matching `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`.
 - [ ] Add `TAP_GITHUB_TOKEN` (and optional Apple Developer ID / notarization secrets) in GitHub Actions secrets before cutting `v0.1.0`.
-- [ ] Open the universal `.dmg` from a release dry run on Apple silicon and confirm `Overtone.app` launches cleanly.
+- [ ] Open the universal `.dmg` from a release dry run on Apple silicon and confirm `Overtone.app` launches cleanly and keeps its full pink icon outline in Finder and the Dock on macOS 26 without clipping at the edges or corners.

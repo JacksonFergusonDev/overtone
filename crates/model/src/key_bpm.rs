@@ -2,9 +2,10 @@
 //!
 //! The file's standard tags (`TKEY`, `TBPM`, `INITIALKEY`, `tmpo`) come
 //! first, then values other software left in the file (Mixed In Key's
-//! data, Serato's analysis tags), then the DJ apps' own libraries. The
-//! first source with a value wins. The others are kept, so a disagreement
-//! can be shown instead of silently picked over.
+//! data, Serato's analysis tags), then the DJ apps' own libraries, and
+//! last Overtone's own analysis. The first source with a value wins. The
+//! others are kept, so a disagreement can be shown instead of silently
+//! picked over.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -27,15 +28,19 @@ pub enum KeyBpmSource {
     Traktor,
     /// Rekordbox's `master.db`.
     Rekordbox,
+    /// Overtone's own analysis of the audio. Ranked last: it only fills in
+    /// a track no other source covers, and is never written anywhere.
+    Analysis,
 }
 
 impl KeyBpmSource {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::File,
         Self::MixedInKey,
         Self::Serato,
         Self::Traktor,
         Self::Rekordbox,
+        Self::Analysis,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -45,6 +50,7 @@ impl KeyBpmSource {
             Self::Serato => "serato",
             Self::Traktor => "traktor",
             Self::Rekordbox => "rekordbox",
+            Self::Analysis => "analysis",
         }
     }
 
@@ -62,6 +68,7 @@ impl KeyBpmSource {
             Self::Serato => "Serato",
             Self::Traktor => "Traktor",
             Self::Rekordbox => "Rekordbox",
+            Self::Analysis => "Overtone analysis",
         }
     }
 }
@@ -126,8 +133,10 @@ pub struct KeyBpm {
     pub key: Option<KeyDisplay>,
     pub key_source: Option<KeyBpmSource>,
     /// Another source has a BPM more than [`BPM_TOLERANCE`] away.
+    /// Overtone's analysis doesn't count (yet).
     pub bpm_disagrees: bool,
-    /// Another source has a different key.
+    /// Another source has a different key. Overtone's analysis doesn't
+    /// count (yet).
     pub key_disagrees: bool,
     /// Every source that had a value, in priority order.
     pub readings: Vec<KeyBpmReading>,
@@ -206,23 +215,34 @@ impl KeyBpm {
 
         let bpm_reading = readings.iter().find(|r| r.bpm.is_some());
         let bpm = bpm_reading.and_then(|r| r.bpm);
+        // Overtone's analysis is shown as a reading but doesn't raise the
+        // disagreement flags: on the testing ground it would flag about 150
+        // tracks, and whether it should is still to be decided (see
+        // `engineering/decisions/key-and-bpm.md`).
+        let theirs = |r: &&KeyBpmReading| r.source != KeyBpmSource::Analysis;
         let bpm_disagrees = bpm.is_some_and(|chosen| {
             readings
                 .iter()
+                .filter(theirs)
                 .filter_map(|r| r.bpm)
                 .any(|other| (other - chosen).abs() > BPM_TOLERANCE)
         });
 
-        // A key Overtone can read beats one it can't, whatever the order.
+        // A key Overtone can read beats one it can't, whatever the order,
+        // except that Overtone's analysis never beats a value from the file
+        // or a DJ app, even one it can't read.
         let parsed = |r: &&KeyBpmReading| r.key.as_deref().and_then(MusicalKey::parse);
         let key_reading = readings
             .iter()
+            .filter(theirs)
             .find(|r| parsed(r).is_some())
+            .or_else(|| readings.iter().filter(theirs).find(|r| r.key.is_some()))
             .or_else(|| readings.iter().find(|r| r.key.is_some()));
         let chosen_key = key_reading.and_then(|r| parsed(&r));
         let key_disagrees = chosen_key.is_some_and(|chosen| {
             readings
                 .iter()
+                .filter(theirs)
                 .filter_map(|r| r.key.as_deref().and_then(MusicalKey::parse))
                 .any(|other| other != chosen)
         });
@@ -335,6 +355,56 @@ mod tests {
             &[reading(KeyBpmSource::Serato, Some(0.0), Some(" "))],
         );
         assert_eq!(resolved, KeyBpm::default());
+    }
+
+    #[test]
+    fn analysis_only_fills_tracks_nothing_else_covers() {
+        let analysis = reading(KeyBpmSource::Analysis, Some(140.0), Some("Am"));
+
+        let alone = KeyBpm::from_readings(vec![analysis.clone()]);
+        assert_eq!(alone.bpm, Some(140.0));
+        assert_eq!(alone.bpm_source, Some(KeyBpmSource::Analysis));
+        assert_eq!(alone.key_source, Some(KeyBpmSource::Analysis));
+        assert!(!alone.bpm_disagrees && !alone.key_disagrees);
+
+        for source in KeyBpmSource::ALL {
+            if source == KeyBpmSource::Analysis {
+                continue;
+            }
+            let resolved = KeyBpm::from_readings(vec![
+                analysis.clone(),
+                reading(source, Some(128.0), Some("Fm")),
+            ]);
+            assert_eq!(resolved.bpm_source, Some(source), "{source:?} BPM");
+            assert_eq!(resolved.key_source, Some(source), "{source:?} key");
+            assert_eq!(resolved.bpm, Some(128.0));
+        }
+
+        // Even text Overtone can't read beats the analysis.
+        let tags = TrackTags {
+            key: Some("Energy 6".into()),
+            ..TrackTags::default()
+        };
+        let resolved = KeyBpm::resolve(&tags, &EmbeddedKeyBpm::default(), &[analysis]);
+        assert_eq!(resolved.key_source, Some(KeyBpmSource::File));
+        assert_eq!(resolved.key.map(|k| k.raw).as_deref(), Some("Energy 6"));
+        assert_eq!(resolved.bpm_source, Some(KeyBpmSource::Analysis));
+    }
+
+    #[test]
+    fn analysis_never_raises_the_disagreement_flags() {
+        let resolved = KeyBpm::from_readings(vec![
+            reading(KeyBpmSource::Serato, Some(174.0), Some("8A")),
+            reading(KeyBpmSource::Analysis, Some(116.0), Some("3A")),
+        ]);
+        assert!(!resolved.key_disagrees && !resolved.bpm_disagrees);
+        assert_eq!(resolved.readings.len(), 2, "the analysis is still shown");
+        // Between other sources, any other key or BPM still counts.
+        let resolved = KeyBpm::from_readings(vec![
+            reading(KeyBpmSource::Serato, Some(174.0), Some("8A")),
+            reading(KeyBpmSource::Rekordbox, Some(87.0), Some("9A")),
+        ]);
+        assert!(resolved.bpm_disagrees && resolved.key_disagrees);
     }
 
     #[test]

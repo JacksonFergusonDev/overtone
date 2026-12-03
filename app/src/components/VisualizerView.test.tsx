@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetBackend } from "../test/backendMock";
 import { renderApp, resetStores } from "../test/render";
@@ -19,7 +19,7 @@ async function openVisualizer() {
   return app;
 }
 
-describe("Visualizer keyboard", () => {
+describe("Visualizer fullscreen and controls", () => {
   it("fills the window with F and returns with Esc", async () => {
     const { user, container } = await openVisualizer();
     const shell = container.querySelector(".app");
@@ -30,6 +30,29 @@ describe("Visualizer keyboard", () => {
       screen.getByRole("button", { name: "Exit fullscreen" }),
     ).toBeInTheDocument();
     await user.keyboard("{Escape}");
+    expect(useVisualizer.getState().fullscreen).toBe(false);
+    expect(shell).not.toHaveClass("immersive");
+  });
+
+  it("toggles fullscreen on canvas double-click while ignoring controls", async () => {
+    const { container } = await openVisualizer();
+    const shell = container.querySelector(".app");
+    const canvas = container.querySelector(".visualizer-canvas") as HTMLElement;
+
+    expect(useVisualizer.getState().fullscreen).toBe(false);
+    expect(shell).not.toHaveClass("immersive");
+
+    // Double-clicking a scene button does not toggle fullscreen.
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Tunnel" }));
+    expect(useVisualizer.getState().fullscreen).toBe(false);
+
+    // Double-clicking the canvas enters fullscreen.
+    fireEvent.doubleClick(canvas);
+    expect(useVisualizer.getState().fullscreen).toBe(true);
+    expect(shell).toHaveClass("immersive");
+
+    // Double-clicking the canvas again exits fullscreen.
+    fireEvent.doubleClick(canvas);
     expect(useVisualizer.getState().fullscreen).toBe(false);
     expect(shell).not.toHaveClass("immersive");
   });
@@ -47,10 +70,10 @@ describe("Visualizer keyboard", () => {
     const { user } = await openVisualizer();
     expect(useVisualizer.getState().scene).toBe("nebula");
     await user.keyboard("]");
-    expect(useVisualizer.getState().scene).toBe("terrain");
+    expect(useVisualizer.getState().scene).toBe("tunnel");
     // "[[" is how user-event types one "[".
     await user.keyboard("[[[[");
-    expect(useVisualizer.getState().scene).toBe("mosaic");
+    expect(useVisualizer.getState().scene).toBe("cathedral");
     await user.keyboard("s");
     expect(useVisualizer.getState().scene).toBe("shuffle");
     expect(screen.getByRole("button", { name: "Shuffle" })).toHaveAttribute(
@@ -66,5 +89,20 @@ describe("Visualizer keyboard", () => {
     await user.keyboard("f]");
     expect(useVisualizer.getState().fullscreen).toBe(false);
     expect(useVisualizer.getState().scene).toBe("nebula");
+  });
+
+  it("selects the Speaker and Cathedral scenes from the scene controls", async () => {
+    const { user } = await openVisualizer();
+    const speaker = screen.getByRole("button", { name: "Speaker" });
+    expect(speaker).toHaveAttribute("aria-pressed", "false");
+    await user.click(speaker);
+    expect(useVisualizer.getState().scene).toBe("subwoofer");
+    expect(speaker).toHaveAttribute("aria-pressed", "true");
+
+    const cathedral = screen.getByRole("button", { name: "Cathedral" });
+    expect(cathedral).toHaveAttribute("aria-pressed", "false");
+    await user.click(cathedral);
+    expect(useVisualizer.getState().scene).toBe("cathedral");
+    expect(cathedral).toHaveAttribute("aria-pressed", "true");
   });
 });

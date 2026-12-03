@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use overtone_audio::AudioError;
+use overtone_audio::analysis::frame_grid::{FrameGridCheck, LossyCodec};
 use overtone_audio::analysis::{
     ANALYZER_VERSION, Analysis, AnalysisOptions, Decoder, SpectrogramOptions, WAVEFORM_BUCKETS,
     analyze,
@@ -588,4 +589,123 @@ fn silence_has_no_loudness() {
     assert_eq!(loudness.integrated_lufs, None);
     assert_eq!(loudness.sample_peak_dbfs, None);
     assert_eq!(loudness.leading_silence_ms, 2_000);
+}
+
+/// Twelve seconds of noise: long enough for the frame-grid search, which
+/// needs at least four audible segments.
+fn long_noise(cutoff_hz: f32) -> Signal {
+    Signal {
+        seconds: 12.0,
+        ..Signal::noise(cutoff_hz)
+    }
+}
+
+/// Encodes a full-band WAV with ffmpeg's `encoder` and `codec_args`, then
+/// decodes it and rewraps it as 16-bit FLAC. `None` when ffmpeg or the
+/// encoder is missing.
+fn high_bitrate_transcode(
+    temp: &TempLibrary,
+    name: &str,
+    encoder: &str,
+    codec_args: &[&str],
+) -> Option<PathBuf> {
+    let ffmpeg = overtone_ffmpeg::Ffmpeg::locate().ok()?;
+    if !ffmpeg.has_encoder(encoder).ok()? {
+        return None;
+    }
+    let wav = temp.add_fixture(
+        &format!("{name}-source"),
+        &long_noise(22_050.0),
+        Fixture::Wav { bits: 16 },
+    );
+    let extension = if encoder == "libmp3lame" {
+        "mp3"
+    } else {
+        "m4a"
+    };
+    let lossy = temp.dir.path().join(format!("{name}.{extension}"));
+    let status = ffmpeg
+        .command()
+        .arg("-i")
+        .arg(&wav)
+        .args(["-c:a", encoder])
+        .args(codec_args)
+        .arg(&lossy)
+        .status()
+        .ok()?;
+    status.success().then(|| rewrap_as_flac(temp, &lossy, name))
+}
+
+#[test]
+fn lame_v0_rewrapped_as_flac_shows_an_mp3_frame_grid() {
+    let temp = TempLibrary::new();
+    let Some(path) = high_bitrate_transcode(&temp, "v0", "libmp3lame", &["-q:a", "0"]) else {
+        eprintln!("skipping: needs ffmpeg with libmp3lame");
+        return;
+    };
+    let analysis = analyze(&path, &AnalysisOptions::default()).expect("analyze");
+    let grid = analysis.features.frame_grid.found().expect("frame grid");
+    assert_eq!(grid.codec, LossyCodec::Mp3);
+    assert_eq!(
+        verdict(&analysis),
+        QualityVerdict::Suspect,
+        "{:?}",
+        analysis.report
+    );
+    let reason = analysis.report.reason.expect("reason");
+    assert!(reason.contains("MP3 frame grid"), "{reason}");
+}
+
+#[test]
+fn aac_256k_rewrapped_as_flac_shows_an_aac_frame_grid() {
+    let temp = TempLibrary::new();
+    let Some(path) = high_bitrate_transcode(&temp, "aac256", "aac", &["-b:a", "256k"]) else {
+        eprintln!("skipping: needs ffmpeg");
+        return;
+    };
+    let analysis = analyze(&path, &AnalysisOptions::default()).expect("analyze");
+    let grid = analysis.features.frame_grid.found().expect("frame grid");
+    assert_eq!(grid.codec, LossyCodec::Aac);
+    assert_eq!(
+        verdict(&analysis),
+        QualityVerdict::Suspect,
+        "{:?}",
+        analysis.report
+    );
+}
+
+#[test]
+fn genuine_full_band_flac_has_no_frame_grid() {
+    let temp = TempLibrary::new();
+    let analysis = flac(&temp, "genuine", &long_noise(22_050.0));
+    assert!(
+        analysis.features.frame_grid.clean(),
+        "{:?}",
+        analysis.features.frame_grid
+    );
+    assert_eq!(verdict(&analysis), QualityVerdict::Pass);
+}
+
+#[test]
+fn steep_20_5_khz_wall_without_a_frame_grid_stays_a_warning() {
+    let temp = TempLibrary::new();
+    let analysis = flac(&temp, "master-lowpass", &long_noise(20_500.0));
+    assert!(analysis.features.frame_grid.clean());
+    // A clean search can't rule out an Opus, Vorbis, or resampled source,
+    // so the file stays up for review.
+    assert_eq!(
+        verdict(&analysis),
+        QualityVerdict::Warning,
+        "{:?}",
+        analysis.report
+    );
+    let reason = analysis.report.reason.expect("reason");
+    assert!(reason.contains("no MP3 or AAC frame"), "{reason}");
+}
+
+#[test]
+fn mp3_files_are_not_searched_for_a_frame_grid() {
+    let analysis =
+        analyze(&fixture("noise-128k.mp3"), &AnalysisOptions::default()).expect("analyze");
+    assert_eq!(analysis.features.frame_grid, FrameGridCheck::NotRun);
 }

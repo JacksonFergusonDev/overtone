@@ -132,7 +132,7 @@ describe("bar-based scene changes", () => {
   });
 
   it("uses each shuffled scene once before repeating", () => {
-    const scenes = ["core", "terrain", "fractal"];
+    const scenes = ["core", "tunnel", "fractal"];
     const shuffle = new SceneShuffle(scenes);
     let current = "core";
     for (let cycle = 0; cycle < 4; cycle += 1) {

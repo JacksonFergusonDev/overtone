@@ -7,11 +7,18 @@
 //! list reaches twice the image width, neighbouring slots merge, so memory
 //! is bounded without knowing the track length in advance.
 //!
-//! Levels map 0 to -120 dBFS onto a 256-entry magma palette (the range Spek
-//! users are used to) and the file is an 8-bit indexed PNG: a third the size
+//! The image is meant to read like Spek's, because DJs compare the two when
+//! judging a transcode. Levels map 0 to -120 dB onto a 256-entry palette
+//! (Spek's default SoX palette), and the level scale
+//! is shifted so broadband noise reads what Spek shows for it (see
+//! [`level_offset_db`]). The file is an 8-bit indexed PNG: a third the size
 //! of RGB and exact, because the palette is the colormap. Rows run from the
 //! highest frequency at the top. Rulers and cutoff markers are left to the
 //! UI so the PNG stays pure data.
+//!
+//! The palette functions are ported from Spek (`src/spek-palette.cc`,
+//! <https://github.com/alexkay/spek>, GPL-3.0, Alexander Kojevnikov). Its
+//! SoX palette is by Rob Sykes. See `THIRD-PARTY-NOTICES.md`.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -29,6 +36,59 @@ pub const SPECTROGRAM_TOP_DB: f32 = 0.0;
 /// Bottom of the colour scale, in dBFS.
 pub const SPECTROGRAM_BOTTOM_DB: f32 = -120.0;
 const LOG_LOW_HZ: f32 = 20.0;
+
+/// Spek's FFT length (2^11) and Hann window power gain: Spek reports
+/// `10 log10(|X|^2 / n^2)` with an unnormalised Hann window, so white noise of
+/// unit power reads `0.375 / 2048` per bin.
+const SPEK_FFT_LEN: f32 = 2048.0;
+const SPEK_HANN_NOISE_GAIN: f32 = 0.375;
+/// Equivalent noise bandwidth of the analysis window (4-term Blackman-Harris)
+/// in bins.
+const BLACKMAN_HARRIS_ENBW: f32 = 2.0044;
+/// Spek averages each bin in dB, and the mean of the log of an exponentially
+/// distributed periodogram value sits `10 log10(e) * gamma` = 2.51 dB under
+/// the log of its mean, which is what this module averages.
+const LOG_AVERAGING_DB: f32 = 2.51;
+
+fn to_byte(value: f64) -> u8 {
+    (value * 255.0 + 0.5) as u8
+}
+
+/// Port of Spek's `sox`: the default palette of SoX, by Rob Sykes. `level` runs
+/// from 0 (silence) to 1 (full scale).
+fn sox(level: f64) -> [u8; 3] {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let mut r = 0.0;
+    if (0.13..0.73).contains(&level) {
+        r = ((level - 0.13) / 0.60 * FRAC_PI_2).sin();
+    } else if level >= 0.73 {
+        r = 1.0;
+    }
+    let mut g = 0.0;
+    if (0.6..0.91).contains(&level) {
+        g = ((level - 0.6) / 0.31 * FRAC_PI_2).sin();
+    } else if level >= 0.91 {
+        g = 1.0;
+    }
+    let mut b = 0.0;
+    if level < 0.60 {
+        b = 0.5 * (level / 0.6 * PI).sin();
+    } else if level >= 0.78 {
+        b = (level - 0.78) / 0.22;
+    }
+    [to_byte(r), to_byte(g), to_byte(b)]
+}
+
+/// Decibels to add to Overtone's tonal dBFS scale (a full-scale sine reads 0
+/// dB, one-sided) so that broadband noise reads what Spek shows for it, for
+/// an analysis FFT of `fft_len` samples. A full-scale sine then reads about
+/// -14.5 dB rather than Spek's -12, which matters little: judging a transcode
+/// means reading the broadband noise-like treble.
+fn level_offset_db(fft_len: usize) -> f32 {
+    let ours = 4.0 * BLACKMAN_HARRIS_ENBW / fft_len as f32;
+    let spek = SPEK_HANN_NOISE_GAIN / SPEK_FFT_LEN;
+    10.0 * (spek / ours).log10() - LOG_AVERAGING_DB
+}
 
 /// Asks [`super::analyze`] to also write a spectrogram PNG.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +123,7 @@ pub(crate) struct SpectrogramBuilder {
     current: Vec<f32>,
     current_frames: u32,
     frames_per_slot: u32,
+    offset_db: f32,
 }
 
 impl SpectrogramBuilder {
@@ -96,6 +157,7 @@ impl SpectrogramBuilder {
             current: vec![0.0; height],
             current_frames: 0,
             frames_per_slot: 1,
+            offset_db: level_offset_db(2 * (bins - 1)),
             options,
         }
     }
@@ -161,11 +223,12 @@ impl SpectrogramBuilder {
                 let frames: u32 = self.slot_counts[lo..hi].iter().sum();
                 for row in 0..height {
                     let power: f32 = (lo..hi).map(|s| self.slots[s * height + row]).sum();
-                    pixels[row * width + x] = level_index(to_db(power / frames.max(1) as f32));
+                    pixels[row * width + x] =
+                        level_index(to_db(power / frames.max(1) as f32) + self.offset_db);
                 }
             }
         }
-        let bytes = encode_png(&self.options.path, &pixels, width, height)?;
+        let bytes = encode_png(&self.options.path, &pixels, (width, height))?;
         overtone_fs::write_atomic(&self.options.path, &bytes)?;
         Ok(())
     }
@@ -176,20 +239,14 @@ fn level_index(db: f32) -> u8 {
     (t.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-fn palette() -> Vec<u8> {
-    (0..256)
-        .flat_map(|i| {
-            let colour = colorous::MAGMA.eval_rational(i, 256);
-            [colour.r, colour.g, colour.b]
-        })
-        .collect()
+fn palette_bytes() -> Vec<u8> {
+    (0..256).flat_map(|i| sox(f64::from(i) / 255.0)).collect()
 }
 
 fn encode_png(
     path: &Path,
     pixels: &[u8],
-    width: usize,
-    height: usize,
+    (width, height): (usize, usize),
 ) -> Result<Vec<u8>, AudioError> {
     let image_error = |err: png::EncodingError| AudioError::Image {
         path: path.to_path_buf(),
@@ -203,10 +260,59 @@ fn encode_png(
     );
     encoder.set_color(png::ColorType::Indexed);
     encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_palette(palette());
+    encoder.set_palette(palette_bytes());
     encoder.set_compression(png::Compression::Fast);
     let mut writer = encoder.write_header().map_err(image_error)?;
     writer.write_image_data(pixels).map_err(image_error)?;
     writer.finish().map_err(image_error)?;
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sox_palette_matches_spek_at_known_levels() {
+        // Values from Spek's `sox()` at these levels: black, navy, purple,
+        // crimson, orange, pale yellow, white.
+        let expected = [
+            (0.0, [0, 0, 0]),
+            (0.1, [0, 0, 64]),
+            (0.3, [110, 0, 128]),
+            (0.5, [210, 0, 64]),
+            (0.7, [254, 124, 0]),
+            (0.85, [255, 243, 81]),
+            (1.0, [255, 255, 255]),
+        ];
+        for (level, rgb) in expected {
+            assert_eq!(sox(level), rgb, "level {level}");
+        }
+    }
+
+    #[test]
+    fn palette_has_256_entries_from_black_to_white() {
+        let bytes = palette_bytes();
+        assert_eq!(bytes.len(), 256 * 3);
+        assert_eq!(bytes[..3], [0, 0, 0]);
+        assert_eq!(bytes[255 * 3..], [255, 255, 255]);
+    }
+
+    #[test]
+    fn level_index_spans_the_spek_range() {
+        assert_eq!(level_index(0.0), 255);
+        assert_eq!(level_index(-120.0), 0);
+        assert_eq!(level_index(-60.0), 128);
+        assert_eq!(level_index(10.0), 255);
+        assert_eq!(level_index(-200.0), 0);
+    }
+
+    #[test]
+    fn noise_calibration_matches_spek() {
+        // 8192-point Blackman-Harris against Spek's 2048-point Hann: 7.3 dB
+        // lower, plus 2.5 dB for Spek's averaging in dB; a 16384-point FFT
+        // 4.3 dB plus 2.5 dB.
+        assert!((level_offset_db(8192) + 9.79).abs() < 0.05);
+        assert!((level_offset_db(16384) + 6.78).abs() < 0.05);
+    }
 }

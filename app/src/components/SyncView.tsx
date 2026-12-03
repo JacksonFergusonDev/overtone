@@ -193,6 +193,25 @@ function SeratoPlanView({ plan }: { plan: SeratoSyncPlan }) {
           </ul>
         </details>
       )}
+      {plan.smart_crates.length > 0 && (
+        <details>
+          <summary>
+            {plan.smart_crates.length} smart{" "}
+            {plan.smart_crates.length === 1 ? "crate" : "crates"} (read-only,
+            never changed)
+          </summary>
+          <ul className="small">
+            {plan.smart_crates.map((smart) => (
+              <li key={smart.filename} title={smart.filename}>
+                {smart.name}: {smart.rules.length}{" "}
+                {smart.rules.length === 1 ? "rule" : "rules"},{" "}
+                {smart.track_count} tracks when last saved
+                {smart.issues.length > 0 && " (couldn't read all of it)"}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {plan.warnings.map((warning) => (
         <p key={warning} className="banner banner-warn">
           {warning}

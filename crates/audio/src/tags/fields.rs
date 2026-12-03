@@ -272,7 +272,20 @@ struct VorbisCheck {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FieldPlan {
     pub id3: Vec<Id3Op>,
+    /// The plan for a WAV or AIFF file's second ID3 chunk, made from its
+    /// own frames.
+    pub second_id3: Option<Vec<Id3Op>>,
     pub vorbis: Option<VorbisPlan>,
+}
+
+impl FieldPlan {
+    /// The ID3 edits for the first (`which == 0`) or second tag.
+    pub(crate) fn id3_ops(&self, which: usize) -> &[Id3Op] {
+        match (which, &self.second_id3) {
+            (1, Some(ops)) => ops,
+            _ => &self.id3,
+        }
+    }
 }
 
 /// A frame's identity for field writes: its ID, or `TXXX:DESCRIPTION`
@@ -458,8 +471,8 @@ fn plan_vorbis(existing: Option<&VorbisComment>, edits: &[(Spec, Option<String>)
 struct FieldsEditor<'a>(&'a FieldPlan);
 
 impl Editor for FieldsEditor<'_> {
-    fn id3_frames(&self, tag: &Id3v2Layout) -> Result<Vec<RawFrame>, raw::RawError> {
-        let ops = &self.0.id3;
+    fn id3_frames(&self, tag: &Id3v2Layout, which: usize) -> Result<Vec<RawFrame>, raw::RawError> {
+        let ops = self.0.id3_ops(which);
         let mut written = vec![false; ops.len()];
         let mut frames = Vec::with_capacity(tag.frames.len() + ops.len());
         for frame in &tag.frames {
@@ -673,13 +686,19 @@ pub fn write_fields(
         let existing = flac.vorbis_comment().map_err(|err| refused(path, err.0))?;
         FieldPlan {
             id3: Vec::new(),
+            second_id3: None,
             vorbis: Some(plan_vorbis(existing.as_ref(), &specs)),
         }
     } else {
         let empty = splice::empty_id3();
         let tag = layout.id3v2.as_ref().unwrap_or(&empty);
+        let second_id3 = match &layout.second_id3v2 {
+            Some(second) => Some(plan_id3(second, &specs).map_err(|reason| refused(path, reason))?),
+            None => None,
+        };
         FieldPlan {
             id3: plan_id3(tag, &specs).map_err(|reason| refused(path, reason))?,
+            second_id3,
             vorbis: None,
         }
     };

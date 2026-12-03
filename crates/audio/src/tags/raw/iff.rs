@@ -41,8 +41,14 @@ impl IffChunk {
 }
 
 impl IffLayout {
+    /// The first ID3 chunk in file order.
     pub fn id3_chunk(&self) -> Option<&IffChunk> {
         self.chunks.iter().find(|chunk| chunk.is_id3())
+    }
+
+    /// Every ID3 chunk (`ID3 ` or `id3 `), in file order. At most two.
+    pub fn id3_chunks(&self) -> Vec<&IffChunk> {
+        self.chunks.iter().filter(|chunk| chunk.is_id3()).collect()
     }
 
     pub fn audio_chunk(&self) -> Result<&IffChunk, RawError> {
@@ -126,8 +132,12 @@ pub(crate) fn walk(file: &mut File, file_len: u64, aiff: bool) -> Result<IffLayo
             "the chunks don't add up to the RIFF/FORM size",
         ));
     }
-    if id3_count > 1 {
-        return Err(RawError::new("the file has more than one ID3 chunk"));
+    // Two ID3 chunks are common in WAV files that Serato and another tool
+    // (Mixed In Key, SoundSwitch, DJUCED) both tagged; the writer edits both.
+    if id3_count > 2 {
+        return Err(RawError::new(format!(
+            "the file has {id3_count} ID3 chunks; Overtone writes files with at most two"
+        )));
     }
     Ok(IffLayout {
         big_endian,

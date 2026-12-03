@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use overtone_audio::analysis::beats::{analyze_beat_structure, is_model_result};
+use overtone_audio::analysis::beats::{analyze_beat_structure, estimate_bpm, is_model_result};
 use overtone_audio::playback::output_devices;
 use overtone_audio::tags::read_cover_art;
 use overtone_core::model::{BeatStructure, OutputDevice, OutputDevices, PlaybackState, TrackId};
@@ -188,9 +188,12 @@ pub async fn analyze_track_beats(
         // A DSP placeholder grid (models unavailable, e.g. offline) is never
         // reused or cached, so the track gets real beats once they load.
         if let Ok(raw) = fs::read_to_string(&cache_path)
-            && let Ok(cached) = serde_json::from_str::<BeatStructure>(&raw)
+            && let Ok(mut cached) = serde_json::from_str::<BeatStructure>(&raw)
             && is_model_result(&cached)
         {
+            // Older caches hold a tempo from the median beat interval, which
+            // Beat This!'s 20 ms grid skews; the beats themselves are fine.
+            cached.bpm = estimate_bpm(&cached.beats);
             return Ok(cached);
         }
 

@@ -12,6 +12,7 @@ import {
   playTrack,
   resetPlayer,
   setVolume,
+  syncClockFromFrame,
   toggleMute,
   togglePlay,
   usePlayer,
@@ -188,5 +189,73 @@ describe("system media commands", () => {
     keepDisplayAwake(false);
     keepDisplayAwake(false);
     expect(backend.setKeepDisplayAwake.mock.calls).toEqual([[true], [false]]);
+  });
+});
+
+describe("auto-advance on track end", () => {
+  it("plays the next playable track when polling reports the current track ended", async () => {
+    vi.useFakeTimers();
+    useLibrary.setState({
+      tracks: new Map(TRACKS.map((track) => [track.id, track])),
+      order: TRACKS.map((track) => track.id),
+    });
+    const playable = currentVisibleIds("library").filter(
+      (id) => TRACKS.find((track) => track.id === id)?.missing_since === null,
+    );
+    const [first, second] = playable;
+    backend.playerLoad.mockResolvedValueOnce(playing);
+    backend.playerState.mockResolvedValueOnce({
+      ...playing,
+      playing: false,
+      ended: true,
+      position_sec: playing.duration_sec,
+    });
+    backend.playerLoad.mockResolvedValueOnce({ ...playing, position_sec: 0 });
+
+    playTrack(first);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(usePlayer.getState().currentId).toBe(second);
+    expect(usePlayer.getState().playing).toBe(true);
+    expect(backend.playerLoad).toHaveBeenLastCalledWith(second, true);
+  });
+
+  it("plays the next playable track when a visualizer frame reports ended", async () => {
+    vi.useFakeTimers();
+    useLibrary.setState({
+      tracks: new Map(TRACKS.map((track) => [track.id, track])),
+      order: TRACKS.map((track) => track.id),
+    });
+    const playable = currentVisibleIds("library").filter(
+      (id) => TRACKS.find((track) => track.id === id)?.missing_since === null,
+    );
+    const [first, second] = playable;
+    backend.playerLoad.mockResolvedValueOnce(playing);
+    backend.playerLoad.mockResolvedValueOnce({ ...playing, position_sec: 0 });
+
+    playTrack(first);
+    await vi.advanceTimersByTimeAsync(0);
+    syncClockFromFrame(210, 210, false, true);
+    expect(usePlayer.getState().currentId).toBe(second);
+    expect(usePlayer.getState().playing).toBe(true);
+  });
+
+  it("stops cleanly when the last playable track ends", async () => {
+    vi.useFakeTimers();
+    useLibrary.setState({
+      tracks: new Map(TRACKS.map((track) => [track.id, track])),
+      order: TRACKS.map((track) => track.id),
+    });
+    const playable = currentVisibleIds("library").filter(
+      (id) => TRACKS.find((track) => track.id === id)?.missing_since === null,
+    );
+    const last = playable[playable.length - 1];
+    backend.playerLoad.mockResolvedValueOnce(playing);
+
+    playTrack(last);
+    await vi.advanceTimersByTimeAsync(0);
+    syncClockFromFrame(210, 210, false, true);
+    expect(usePlayer.getState().currentId).toBe(last);
+    expect(usePlayer.getState().playing).toBe(false);
+    expect(backend.playerLoad).toHaveBeenCalledOnce();
   });
 });

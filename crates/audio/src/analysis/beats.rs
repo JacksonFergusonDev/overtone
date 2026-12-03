@@ -228,7 +228,16 @@ pub fn analyze_beat_structure(path: &Path, model_dir: &Path) -> Result<BeatStruc
     })
 }
 
-fn estimate_bpm(beats: &[f32]) -> f32 {
+/// Tempo from beat times: 60 over the mean of the intervals within 10% of
+/// the median interval, folded into 70-190 BPM.
+///
+/// Beat This! places beats on a 20 ms grid, so a single interval (such as
+/// the median) snaps 128 BPM to 125.0 or 130.4. Averaging the intervals
+/// near the median cancels that quantization while still ignoring missed
+/// or doubled beats. Measured against Serato on `local/`, this is within
+/// 0.5 BPM on 80% of tracks against 11% for the median alone
+/// (`engineering/decisions/key-and-bpm.md`).
+pub fn estimate_bpm(beats: &[f32]) -> f32 {
     if beats.len() < 2 {
         return 0.0;
     }
@@ -245,7 +254,13 @@ fn estimate_bpm(beats: &[f32]) -> f32 {
     if median_dt <= 0.0 {
         return 0.0;
     }
-    let mut bpm = 60.0 / median_dt;
+    let near: Vec<f32> = intervals
+        .iter()
+        .copied()
+        .filter(|dt| (dt - median_dt).abs() <= 0.1 * median_dt)
+        .collect();
+    let mean_dt = near.iter().sum::<f32>() / near.len() as f32;
+    let mut bpm = 60.0 / mean_dt;
     while bpm < 70.0 {
         bpm *= 2.0;
     }
@@ -624,6 +639,28 @@ mod tests {
         let beats: Vec<f32> = (0..64).map(|i| (i as f32) * step).collect();
         let bpm = estimate_bpm(&beats);
         assert!((bpm - 128.0).abs() < 0.2, "expected 128.0, got {bpm}");
+    }
+
+    #[test]
+    fn estimates_128_bpm_from_beats_on_a_20ms_grid() {
+        // Beat This! snaps beats to 20 ms frames: 128 BPM intervals become
+        // a mix of 460 ms and 480 ms, so the median alone reads 125 or 130.4.
+        let step = 60.0 / 128.0;
+        let beats: Vec<f32> = (0..256)
+            .map(|i| ((i as f32) * step / 0.02).round() * 0.02)
+            .collect();
+        let bpm = estimate_bpm(&beats);
+        assert!((bpm - 128.0).abs() < 0.2, "expected 128.0, got {bpm}");
+    }
+
+    #[test]
+    fn ignores_missed_and_doubled_beats() {
+        let step = 60.0 / 174.0;
+        let mut beats: Vec<f32> = (0..200).map(|i| (i as f32) * step).collect();
+        beats.remove(50); // a missed beat: one double-length interval
+        beats.insert(120, beats[119] + step / 2.0); // a doubled beat
+        let bpm = estimate_bpm(&beats);
+        assert!((bpm - 174.0).abs() < 0.2, "expected 174.0, got {bpm}");
     }
 
     #[test]

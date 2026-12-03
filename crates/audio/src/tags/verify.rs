@@ -82,15 +82,36 @@ impl Verifier<'_> {
         }
     }
 
+    /// Checks the ID3 tag, and in a WAV or AIFF file with two ID3 chunks
+    /// the second one too: each must pass on its own, as if it were the
+    /// file's only tag.
     fn check_tag(&self, report: &mut WriteReport) -> Check {
-        let original = self.original.id3v2.as_ref();
-        let temp = self.temp.id3v2.as_ref();
-        report.tag_bytes_before = original.map_or(0, |t| t.range.end - t.range.start);
-        report.tag_bytes_after = temp.map_or(0, |t| t.range.end - t.range.start);
-        match self.fields {
-            Some(plan) => fields::check_id3(&plan.id3, original, temp, report),
-            None => self.check_id3(original, temp, report),
+        let pairs = [
+            (self.original.id3v2.as_ref(), self.temp.id3v2.as_ref()),
+            (
+                self.original.second_id3v2.as_ref(),
+                self.temp.second_id3v2.as_ref(),
+            ),
+        ];
+        let size = |tag: Option<&Id3v2Layout>| tag.map_or(0, |t| t.range.end - t.range.start);
+        report.tag_bytes_before = pairs.iter().map(|(a, _)| size(*a)).sum();
+        report.tag_bytes_after = pairs.iter().map(|(_, b)| size(*b)).sum();
+        for (which, (original, temp)) in pairs.into_iter().enumerate() {
+            if which == 1 {
+                match (original, temp) {
+                    (None, None) => continue,
+                    (Some(_), Some(_)) => {}
+                    _ => {
+                        return Err(("id3 frames", "the number of ID3 chunks changed".into()));
+                    }
+                }
+            }
+            match self.fields {
+                Some(plan) => fields::check_id3(plan.id3_ops(which), original, temp, report)?,
+                None => self.check_id3(original, temp, report)?,
+            }
         }
+        Ok(())
     }
 
     fn check_id3(
@@ -198,12 +219,26 @@ impl Verifier<'_> {
                 return Err(("chunks", format!("the {} chunk changed", a.id_str())));
             }
         }
-        report.reordered |= original
-            .chunks
-            .iter()
-            .position(IffChunk::is_id3)
-            .zip(temp.chunks.iter().position(IffChunk::is_id3))
-            .is_some_and(|(a, b)| a != b);
+        let id3_ids = |layout: &IffLayout| {
+            layout
+                .chunks
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.is_id3())
+                .map(|(i, c)| (i, c.id))
+                .collect::<Vec<_>>()
+        };
+        let (before_id3, after_id3) = (id3_ids(original), id3_ids(temp));
+        if before_id3.len() > 1 && before_id3 != after_id3 {
+            return Err((
+                "chunks",
+                "the ID3 chunks changed position or ID spelling".into(),
+            ));
+        }
+        report.reordered |= before_id3
+            .first()
+            .zip(after_id3.first())
+            .is_some_and(|(a, b)| a.0 != b.0);
         Ok(())
     }
 

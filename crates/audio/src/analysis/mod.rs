@@ -16,6 +16,8 @@ pub mod beats;
 pub mod decode;
 pub mod duplicates;
 pub mod fingerprint;
+pub mod frame_grid;
+pub mod key;
 pub(crate) mod source;
 mod spectrogram;
 mod spectrum;
@@ -28,7 +30,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use overtone_ffmpeg::Ffmpeg;
-use overtone_model::{LoudnessReport, QualityReport, QualityVerdict, ReviewStatus, UnixMillis};
+use overtone_model::{
+    LoudnessReport, MusicalKey, QualityReport, QualityVerdict, ReviewStatus, UnixMillis,
+};
 
 use source::Source;
 
@@ -41,7 +45,7 @@ use crate::AudioError;
 
 /// Version of the analyzer's heuristics. Bump it whenever thresholds or
 /// measurements change, so stored reports from older versions are re-run.
-pub const ANALYZER_VERSION: u32 = 2;
+pub const ANALYZER_VERSION: u32 = 3;
 
 /// Points in [`Analysis::spectrum_summary`].
 pub const SPECTRUM_SUMMARY_POINTS: usize = 512;
@@ -64,6 +68,9 @@ pub struct AnalysisOptions {
     /// much as the rest of the pass. For re-renders of a track whose stored
     /// loudness is still current; [`Analysis::loudness`] is then empty.
     pub skip_loudness: bool,
+    /// Also estimate the musical key ([`key`]) from the same pass. The
+    /// result is in [`Analysis::key`].
+    pub key: bool,
 }
 
 /// Everything one analysis pass produces.
@@ -90,6 +97,9 @@ pub struct Analysis {
     pub decoded_by_ffmpeg: bool,
     /// Loudness, true peak, clipping, and leading silence.
     pub loudness: LoudnessReport,
+    /// The estimated key when [`AnalysisOptions::key`] was set: `None`
+    /// inside for silence, or a sample rate too low to analyse.
+    pub key: Option<Option<MusicalKey>>,
 }
 
 /// Samples below this magnitude (-60 dBFS) count as silence.
@@ -166,6 +176,8 @@ fn analyze_source(
     let mut true_peak: Option<true_peak::TruePeak> = None;
     let mut frames_seen = 0_u64;
     let mut first_sound: Option<u64> = None;
+    let mut grid = (!info_is_lossy(decoder.info().format)).then(frame_grid::GridCapture::new);
+    let mut key_analyzer: Option<key::KeyAnalyzer> = None;
 
     while let Some(block) = decoder.next_block()? {
         let channels = block.channels;
@@ -189,6 +201,9 @@ fn analyze_source(
                 .clone()
                 .map(|o| spectrogram::SpectrogramBuilder::new(o, w.bins(), w.bin_hz()));
             welch = Some(w);
+            if options.key {
+                key_analyzer = key::KeyAnalyzer::new(sample_rate);
+            }
             if !options.skip_loudness {
                 // True and sample peak come from `true_peak` and `peaks`,
                 // which match ebur128's values at a fraction of the cost.
@@ -248,6 +263,12 @@ fn analyze_source(
             waveform.push(min, max);
             mono.push(sum * scale);
         }
+        if let Some(capture) = grid.as_mut() {
+            capture.push(&mono);
+        }
+        if let Some(analyzer) = key_analyzer.as_mut() {
+            analyzer.push(&mono);
+        }
         if let Some(w) = welch.as_mut() {
             match image.as_mut() {
                 Some(img) => w.push(&mono, &mut |power| img.push(power)),
@@ -283,12 +304,19 @@ fn analyze_source(
         (duration_secs * 1000.0).round() as u64,
     );
     let info = decoder.info().clone();
+    let frame_grid = match grid {
+        Some(capture) if sample_rate <= frame_grid::MAX_SAMPLE_RATE_HZ => {
+            capture.finish(sample_rate)
+        }
+        _ => frame_grid::FrameGridCheck::NotRun,
+    };
     let judgement = verdict::judge(
         &summary,
         verdict::Context {
             format: info.format,
             sample_rate,
             bitrate_kbps,
+            frame_grid,
         },
     );
 
@@ -322,7 +350,18 @@ fn analyze_source(
         skipped_packets: decoder.skipped_packets(),
         decoded_by_ffmpeg: decoder.decoded_by_ffmpeg(),
         loudness,
+        key: options
+            .key
+            .then(|| key_analyzer.and_then(key::KeyAnalyzer::finish)),
     })
+}
+
+/// MP3 and AAC files carry their own frame grid, so it says nothing there.
+fn info_is_lossy(format: overtone_model::AudioFormat) -> bool {
+    matches!(
+        format,
+        overtone_model::AudioFormat::Mp3 | overtone_model::AudioFormat::Aac
+    )
 }
 
 fn to_db(linear: f64) -> Option<f64> {

@@ -1,6 +1,6 @@
 import { WAVEFORM_SAMPLES, type ParsedVisualizerFrame } from "./frame";
 
-export const PULSAR_WAVE_ROWS = 28;
+export const PULSAR_WAVE_ROWS = 48;
 export const PULSAR_WAVE_WIDTH = WAVEFORM_SAMPLES + 1;
 const GAPS = [0.055, 0.119, 0.061, 0.098];
 const EXPANSION_SPEED = 0.49;

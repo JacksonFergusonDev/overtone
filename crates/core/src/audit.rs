@@ -5,17 +5,23 @@
 //! connection, and are saved in batched transactions. A file that can't be
 //! decoded (or crashes the decoder) is recorded as Unchecked with the
 //! reason, and the batch carries on.
+//!
+//! The same pass estimates each track's musical key ([`key`]) and stores it
+//! as Overtone's own analysis, apart from the tags and DJ apps' values.
+//!
+//! [`key`]: overtone_audio::analysis::key
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
+use overtone_audio::analysis::key::{KEY_ALGORITHM, KEY_ALGORITHM_VERSION};
 use overtone_audio::analysis::{
     ANALYZER_VERSION, AnalysisOptions, SpectrogramOptions, analyze, unchecked_report,
 };
-use overtone_library::{AnalysisRecord, Library};
-use overtone_model::{QualityReport, QualityVerdict, TrackId};
+use overtone_library::{AnalysisRecord, Analyzed, Analyzer, Library};
+use overtone_model::{MusicalKey, QualityReport, QualityVerdict, TrackId};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -111,17 +117,49 @@ pub fn audit_tracks(
     audit_tracks_with(library, ids, AuditOptions::default(), on_progress)
 }
 
-/// Analyzes every track with no report, or a report from an older analyzer.
+/// The key analyzer whose results the audit stores.
+pub const KEY_ANALYZER: Analyzer<'static> = Analyzer {
+    algorithm: KEY_ALGORITHM,
+    version: KEY_ALGORITHM_VERSION,
+};
+
+/// Analyzes every track with no report, or a report from an older analyzer,
+/// or no current key analysis.
 pub fn audit_pending(
     library: &mut Library,
     on_progress: &(dyn Fn(AuditProgress) + Sync),
 ) -> Result<AuditReport, CoreError> {
-    let ids = library.tracks_needing_analysis(ANALYZER_VERSION)?;
+    let ids = pending_ids(library)?;
     audit_tracks(library, &ids, on_progress)
 }
 
-/// Analyzes `ids` in parallel and saves each report and waveform. Audio
-/// files are only read. Unknown track ids are an error before any work
+/// Tracks an audit should analyze: those with no quality report or one
+/// from an older analyzer, then those whose key analysis is missing or
+/// stale (analyzed before key analysis existed, or since re-encoded).
+pub fn pending_ids(library: &Library) -> Result<Vec<TrackId>, CoreError> {
+    let mut ids = library.tracks_needing_analysis(ANALYZER_VERSION)?;
+    let seen: std::collections::HashSet<TrackId> = ids.iter().copied().collect();
+    ids.extend(
+        library
+            .tracks_needing_key_analysis(KEY_ANALYZER)?
+            .into_iter()
+            .filter(|id| !seen.contains(id)),
+    );
+    Ok(ids)
+}
+
+/// One analyzed track on its way to the saving thread.
+struct Finished {
+    record: AnalysisRecord,
+    by_ffmpeg: bool,
+    /// The analyzed key, or `None` for silence or a file that couldn't be
+    /// decoded. Both are stored, so neither is retried until the analyzer
+    /// or the audio changes.
+    key: Option<MusicalKey>,
+}
+
+/// Analyzes `ids` in parallel and saves each report, waveform, and analyzed
+/// key. Audio files are only read, and the key never goes into tags. Unknown track ids are an error before any work
 /// starts; per-file failures are recorded as Unchecked.
 pub fn audit_tracks_with(
     library: &mut Library,
@@ -154,6 +192,7 @@ pub fn audit_tracks_with(
     };
     let analysis_options = AnalysisOptions {
         fallback: overtone_ffmpeg::Ffmpeg::locate().ok(),
+        key: true,
         ..AnalysisOptions::default()
     };
     report.ffmpeg_available = analysis_options.fallback.is_some();
@@ -163,7 +202,7 @@ pub fn audit_tracks_with(
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Relaxed))
     };
-    let (sender, receiver) = mpsc::channel::<(AnalysisRecord, bool)>();
+    let (sender, receiver) = mpsc::channel::<Finished>();
     let analysis_options = &analysis_options;
     std::thread::scope(|scope| -> Result<(), CoreError> {
         scope.spawn(move || {
@@ -172,35 +211,47 @@ pub fn audit_tracks_with(
                     if is_cancelled() {
                         return;
                     }
-                    let record = match analyze(path, analysis_options) {
-                        Ok(analysis) => (
-                            AnalysisRecord {
+                    let finished = match analyze(path, analysis_options) {
+                        Ok(analysis) => Finished {
+                            record: AnalysisRecord {
                                 track: *id,
                                 report: analysis.report,
                                 waveform: Some(analysis.waveform.encode()),
                                 loudness: Some(analysis.loudness),
                             },
-                            analysis.decoded_by_ffmpeg,
-                        ),
-                        Err(err) => (
-                            AnalysisRecord {
+                            by_ffmpeg: analysis.decoded_by_ffmpeg,
+                            key: analysis.key.flatten(),
+                        },
+                        Err(err) => Finished {
+                            record: AnalysisRecord {
                                 track: *id,
                                 report: unchecked_report(err.to_string()),
                                 waveform: None,
                                 loudness: None,
                             },
-                            false,
-                        ),
+                            by_ffmpeg: false,
+                            key: None,
+                        },
                     };
                     // The receiver only hangs up after a save error.
-                    let _ = sender.send(record);
+                    let _ = sender.send(finished);
                 });
             });
         });
 
         let mut batch = Vec::with_capacity(SAVE_BATCH);
-        for (record, by_ffmpeg) in receiver {
+        let mut keys = Vec::with_capacity(SAVE_BATCH);
+        for Finished {
+            record,
+            by_ffmpeg,
+            key,
+        } in receiver
+        {
             report.decoded_with_ffmpeg += u32::from(by_ffmpeg);
+            keys.push(Analyzed {
+                track_id: record.track,
+                value: key.map(|k| k.name().to_string()),
+            });
             let verdict = record.report.verdict;
             report.analyzed += 1;
             report.verdicts.add(verdict);
@@ -216,10 +267,13 @@ pub fn audit_tracks_with(
             batch.push(record);
             if batch.len() >= SAVE_BATCH {
                 library.save_analysis_batch(&batch)?;
+                library.save_analyzed_keys(KEY_ANALYZER, &keys)?;
                 batch.clear();
+                keys.clear();
             }
         }
         library.save_analysis_batch(&batch)?;
+        library.save_analyzed_keys(KEY_ANALYZER, &keys)?;
         Ok(())
     })?;
     report.skipped = total.saturating_sub(report.analyzed);
@@ -254,6 +308,7 @@ pub fn analyze_one(
             spectrogram,
             fallback: overtone_ffmpeg::Ffmpeg::locate().ok(),
             skip_loudness,
+            key: false,
         },
     )?;
     library.save_analysis_batch(&[AnalysisRecord {
@@ -339,6 +394,57 @@ mod tests {
         // Nothing is pending once every track has a current report.
         let again = audit_pending(&mut temp.library, &|_| {}).expect("re-audit");
         assert_eq!(again.analyzed, 0);
+    }
+
+    #[test]
+    fn audit_stores_the_key_as_analysis_and_leaves_the_file_alone() {
+        let mut temp = TempLibrary::new();
+        // Six seconds of an A minor triad, in stereo.
+        let signal = Signal {
+            seconds: 6.0,
+            ..Signal::cd(20_000.0)
+        };
+        let rate = f64::from(signal.sample_rate);
+        let samples: Vec<f32> = (0..signal.frames())
+            .flat_map(|i| {
+                let t = i as f64 / rate;
+                let s: f64 = [220.0, 261.63, 329.63]
+                    .iter()
+                    .map(|hz| 0.2 * (2.0 * std::f64::consts::PI * hz * t).sin())
+                    .sum();
+                #[allow(clippy::cast_possible_truncation, reason = "a test signal")]
+                let s = s as f32;
+                [s, s]
+            })
+            .collect();
+        let path = temp.music_dir().join("triad.wav");
+        std::fs::create_dir_all(temp.music_dir()).expect("music dir");
+        overtone_testkit::write_samples(&path, &samples, &signal, Fixture::Wav { bits: 16 })
+            .expect("write");
+        let before = std::fs::read(&path).expect("read");
+        let id = temp
+            .library
+            .upsert_scanned(&ScannedTrack {
+                path: path.display().to_string(),
+                file_size: before.len() as u64,
+                ..ScannedTrack::default()
+            })
+            .expect("insert")
+            .0;
+
+        audit_pending(&mut temp.library, &|_| {}).expect("audit");
+        let track = temp.library.track(id).expect("track");
+        assert_eq!(
+            track.key_bpm.key_source,
+            Some(overtone_model::KeyBpmSource::Analysis)
+        );
+        assert_eq!(
+            track.key_bpm.key.and_then(|k| k.camelot).as_deref(),
+            Some("8A")
+        );
+        assert_eq!(track.tags.key, None, "nothing is written to the tags");
+        assert_eq!(std::fs::read(&path).expect("read"), before);
+        assert!(pending_ids(&temp.library).expect("pending").is_empty());
     }
 
     #[test]

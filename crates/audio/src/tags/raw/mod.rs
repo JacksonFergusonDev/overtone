@@ -6,12 +6,13 @@
 //! drop or alter a frame that Serato, Traktor, or Rekordbox owns.
 //!
 //! The walkers are strict: anything they can't account for byte by byte
-//! (unsynchronisation, extended headers, compressed frames, chunk layouts
-//! that don't add up) is an error, and Overtone refuses to write the file.
+//! (extended headers, compressed frames, non-standard unsynchronisation,
+//! chunk layouts that don't add up) is an error, and Overtone refuses to
+//! write the file.
 
 pub(crate) mod flac;
 pub(crate) mod id3v2;
-mod iff;
+pub(crate) mod iff;
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -69,9 +70,14 @@ impl Container {
 pub struct Layout {
     pub container: Container,
     pub file_len: u64,
-    /// The ID3v2 tag: at the start of an MP3, or inside the `ID3 ` chunk of
-    /// a WAV or AIFF file.
+    /// The ID3v2 tag: at the start of an MP3, or inside the first `ID3 ` /
+    /// `id3 ` chunk of a WAV or AIFF file.
     pub id3v2: Option<Id3v2Layout>,
+    /// The tag in a second ID3 chunk of a WAV or AIFF file. Serato keeps its
+    /// own `id3 ` chunk next to the `ID3 ` chunk other tools write; readers
+    /// differ on which they use (TagLib and mutagen the first, lofty both
+    /// merged), so the writer edits both.
+    pub second_id3v2: Option<Id3v2Layout>,
     pub flac: Option<FlacLayout>,
     pub iff: Option<IffLayout>,
     /// The audio bytes: MPEG frames, the FLAC frames after the metadata
@@ -94,6 +100,7 @@ pub fn inspect(path: &Path, container: Container) -> Result<Layout, RawError> {
                 container,
                 file_len,
                 id3v2: None,
+                second_id3v2: None,
                 payload: flac.audio_start..file_len,
                 trailer: file_len..file_len,
                 flac: Some(flac),
@@ -102,30 +109,31 @@ pub fn inspect(path: &Path, container: Container) -> Result<Layout, RawError> {
         }
         Container::Wav | Container::Aiff => {
             let iff = iff::walk(&mut file, file_len, container == Container::Aiff)?;
-            let id3v2 = match iff.id3_chunk() {
-                Some(chunk) => {
-                    let bytes = read_range(&mut file, chunk.data.clone())?;
-                    let tag = id3v2::parse(&bytes, chunk.data.start)?;
-                    if tag.range.end != chunk.data.end {
-                        let extra = chunk.data.end - tag.range.end;
-                        if !read_range(&mut file, tag.range.end..chunk.data.end)?
-                            .iter()
-                            .all(|b| *b == 0)
-                        {
-                            return Err(RawError::new(format!(
-                                "the ID3 chunk has {extra} unexplained bytes after its tag"
-                            )));
-                        }
+            let mut tags = Vec::new();
+            for chunk in iff.id3_chunks() {
+                let bytes = read_range(&mut file, chunk.data.clone())?;
+                let tag = id3v2::parse(&bytes, chunk.data.start)?;
+                if tag.range.end != chunk.data.end {
+                    let extra = chunk.data.end - tag.range.end;
+                    if !read_range(&mut file, tag.range.end..chunk.data.end)?
+                        .iter()
+                        .all(|b| *b == 0)
+                    {
+                        return Err(RawError::new(format!(
+                            "the {} chunk has {extra} unexplained bytes after its tag",
+                            chunk.id_str()
+                        )));
                     }
-                    Some(tag)
                 }
-                None => None,
-            };
+                tags.push(tag);
+            }
+            let mut tags = tags.into_iter();
             let payload = iff.audio_chunk()?.data.clone();
             Ok(Layout {
                 container,
                 file_len,
-                id3v2,
+                id3v2: tags.next(),
+                second_id3v2: tags.next(),
                 payload,
                 trailer: iff.end..file_len,
                 flac: None,
@@ -166,6 +174,7 @@ fn inspect_mp3(file: &mut File, file_len: u64) -> Result<Layout, RawError> {
         container: Container::Mp3,
         file_len,
         id3v2,
+        second_id3v2: None,
         flac: None,
         iff: None,
         payload: payload_start..trailer_start,

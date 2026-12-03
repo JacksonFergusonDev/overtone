@@ -22,6 +22,7 @@ use crate::names::{
 };
 use crate::neworder::NewOrder;
 use crate::paths::{path_key, serato_dir_for, subcrates_dir};
+use crate::smart::{SmartCrateSummary, read_smart_crates};
 
 /// Name of the top-level crate Overtone manages by default.
 pub const DEFAULT_ROOT_CRATE: &str = "Overtone";
@@ -116,6 +117,9 @@ pub struct SeratoSyncPlan {
     pub neworder: NewOrderChange,
     /// Tracks on other volumes, to sync into that volume's own `_Serato_`.
     pub skipped_tracks: Vec<SkippedTrack>,
+    /// Smart crates found in `SmartCrates`. Overtone only reads them: no
+    /// plan writes, edits, or deletes one.
+    pub smart_crates: Vec<SmartCrateSummary>,
     pub warnings: Vec<String>,
 }
 
@@ -229,12 +233,29 @@ pub fn plan_sync(
     let mut files = Vec::new();
     let mut plan_names: Vec<String> = Vec::new();
     let mut wanted_keys = HashSet::new();
+    let smart_crates = read_smart_crates(serato_dir)?;
+    let smart_keys: HashSet<&str> = smart_crates.iter().map(|s| s.key.as_str()).collect();
+    let mut shadowed: HashSet<String> = HashSet::new();
+    let mut shadowed_names: Vec<String> = Vec::new();
 
     for slot in &wanted {
         let name = crate_name(&slot.segments)?;
         let key = name_key(&name);
         wanted_keys.insert(key.clone());
         let found = existing.get(&key);
+        // Serato lists smart crates and crates in one tree, so a new crate
+        // named like a smart crate (or below one) would collide with it.
+        // Crates that already exist are kept as they are.
+        if found.is_none() {
+            let parent_shadowed = (1..slot.segments.len()).any(|depth| {
+                crate_name(&slot.segments[..depth]).is_ok_and(|n| shadowed.contains(&name_key(&n)))
+            });
+            if parent_shadowed || smart_keys.contains(key.as_str()) {
+                shadowed.insert(key);
+                shadowed_names.push(slot.segments.join(" / "));
+                continue;
+            }
+        }
         let filename = found.map_or_else(
             || crate_filename(&slot.segments),
             |entry| Ok(entry.filename.clone()),
@@ -291,6 +312,12 @@ pub fn plan_sync(
     }
 
     let mut warnings = Vec::new();
+    if !shadowed_names.is_empty() {
+        warnings.push(format!(
+            "Not created because a smart crate has the same name or a parent does: {}. Rename the smart crate in Serato or change the root crate name",
+            shadowed_names.join(", ")
+        ));
+    }
     let neworder = plan_neworder(serato_dir, &plan_names, &delete_names, &mut warnings)?;
     if !skipped.is_empty() {
         warnings.push(format!(
@@ -305,6 +332,7 @@ pub fn plan_sync(
         files,
         neworder,
         skipped_tracks: skipped,
+        smart_crates,
         warnings,
     })
 }
@@ -477,3 +505,7 @@ fn plan_neworder(
 #[cfg(test)]
 #[path = "plan_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "plan_smart_tests.rs"]
+mod smart_tests;

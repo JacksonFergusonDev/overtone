@@ -1,8 +1,26 @@
 //! A minimal, strict ID3v2.3 / ID3v2.4 frame lister.
+//!
+//! Unsynchronisation is decoded here, so every [`RawFrame::body`] holds the
+//! bytes a reader sees, and [`encode_frame`] and [`encode_tag_body`] store
+//! them again. The scheme (an `FF` followed by `00`, by `E0` or above, or by
+//! the end gets a `00` inserted after it; decoding drops the `00` after an
+//! `FF`) follows `unsynch` in `mutagen/id3/_util.py` from mutagen
+//! (GPL-2.0-or-later; Copyright 2005 Michael Urman, 2013 Christoph Reiter,
+//! 2014 Ben Ockmore), used here under GPL-3.0. A tag is accepted only when
+//! storing its decoded frames again reproduces its bytes exactly, so a
+//! rewrite never changes a frame it doesn't edit.
 
 use std::ops::Range;
 
 use super::RawError;
+
+/// ID3v2 header flag: the tag is unsynchronised (v2.3: the whole tag body;
+/// v2.4: every frame).
+pub const TAG_UNSYNC: u8 = 0x80;
+/// ID3v2.4 frame format flag: the frame body is unsynchronised.
+pub const FRAME_UNSYNC: u16 = 0x0002;
+/// ID3v2.4 frame format flag: a 4-byte synchsafe data length precedes the body.
+pub const FRAME_DATA_LENGTH: u16 = 0x0001;
 
 /// One ID3v2 tag, frame by frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,7 +35,9 @@ pub struct Id3v2Layout {
     pub padding: u64,
 }
 
-/// One frame exactly as stored: ID, the two flag bytes, and the body.
+/// One frame: its ID, the two flag bytes as stored, and the body as a
+/// reader sees it (unsynchronisation undone and any v2.4 data length
+/// indicator removed). Without those format flags the body is stored as is.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RawFrame {
     pub id: String,
@@ -118,14 +138,11 @@ pub(crate) fn parse(bytes: &[u8], file_offset: u64) -> Result<Id3v2Layout, RawEr
             )));
         }
     }
-    if flags & 0x80 != 0 {
-        return Err(RawError::new("the ID3v2 tag is unsynchronised"));
-    }
+    // Unsynchronisation (0x80) is decoded below. The experimental flag
+    // (0x20) says nothing about the layout; mutagen, TagLib and lofty all
+    // ignore it, and the header byte is written back unchanged.
     if flags & 0x40 != 0 {
         return Err(RawError::new("the ID3v2 tag has an extended header"));
-    }
-    if flags & 0x20 != 0 {
-        return Err(RawError::new("the ID3v2 tag is marked experimental"));
     }
     if major == 4 && flags & 0x10 != 0 {
         return Err(RawError::new("the ID3v2 tag has a footer"));
@@ -137,10 +154,29 @@ pub(crate) fn parse(bytes: &[u8], file_offset: u64) -> Result<Id3v2Layout, RawEr
         )));
     }
     let size = synchsafe(&bytes[6..10])? as usize;
-    let end = 10 + size;
-    if end > bytes.len() {
+    let stored_end = 10 + size;
+    if stored_end > bytes.len() {
         return Err(RawError::new("the ID3v2 tag is truncated"));
     }
+    // ID3v2.3 unsynchronises the whole tag body, frame headers included.
+    let decoded;
+    let (bytes, end) = if major == 3 && flags & TAG_UNSYNC != 0 {
+        let stored = &bytes[10..stored_end];
+        let body = unsync_decode(stored).ok_or_else(|| {
+            RawError::new("the ID3v2 tag is marked unsynchronised but isn't validly encoded")
+        })?;
+        if unsync_encode(&body) != stored {
+            return Err(RawError::new(
+                "the ID3v2 tag's unsynchronisation isn't in the standard form, so a rewrite would change bytes it doesn't edit",
+            ));
+        }
+        let mut whole = bytes[..10].to_vec();
+        whole.extend_from_slice(&body);
+        decoded = whole;
+        (decoded.as_slice(), decoded.len())
+    } else {
+        (bytes, stored_end)
+    };
 
     let mut frames = Vec::new();
     let mut pos = 10;
@@ -186,10 +222,16 @@ pub(crate) fn parse(bytes: &[u8], file_offset: u64) -> Result<Id3v2Layout, RawEr
             .checked_add(frame_size)
             .filter(|e| *e <= end)
             .ok_or_else(|| RawError::new(format!("the {id} frame runs past the end of the tag")))?;
+        let stored = &bytes[body_start..body_end];
+        let body = if major == 4 {
+            decode_frame(&id, flags, frame_flags, stored)?
+        } else {
+            stored.to_vec()
+        };
         frames.push(RawFrame {
             id,
             flags: frame_flags,
-            body: bytes[body_start..body_end].to_vec(),
+            body,
         });
         pos = body_end;
     }
@@ -197,24 +239,150 @@ pub(crate) fn parse(bytes: &[u8], file_offset: u64) -> Result<Id3v2Layout, RawEr
         major,
         revision,
         flags,
-        range: file_offset..file_offset + end as u64,
+        range: file_offset..file_offset + stored_end as u64,
         frames,
         padding: (end - pos) as u64,
     })
 }
 
+/// Undoes an ID3v2.4 frame's unsynchronisation and data length indicator,
+/// and refuses a frame whose stored bytes [`encode_frame`] wouldn't
+/// reproduce.
+fn decode_frame(id: &str, tag_flags: u8, flags: u16, stored: &[u8]) -> Result<Vec<u8>, RawError> {
+    let (length, data) = if flags & FRAME_DATA_LENGTH != 0 {
+        if stored.len() < 4 {
+            return Err(RawError::new(format!(
+                "the {id} frame is too short for its data length indicator"
+            )));
+        }
+        (Some(synchsafe(&stored[..4])?), &stored[4..])
+    } else {
+        (None, stored)
+    };
+    let body = if flags & FRAME_UNSYNC != 0 {
+        unsync_decode(data).ok_or_else(|| {
+            RawError::new(format!(
+                "the {id} frame is marked unsynchronised but isn't validly encoded"
+            ))
+        })?
+    } else {
+        // The tag-wide flag makes lofty and mutagen decode every frame, but
+        // TagLib only decodes frames carrying their own flag. Accept a frame
+        // without it only when both readings give the same bytes.
+        if tag_flags & TAG_UNSYNC != 0 && unsync_encode(data) != data {
+            return Err(RawError::new(format!(
+                "the {id} frame isn't marked unsynchronised in an unsynchronised tag, so tag readers disagree about its bytes"
+            )));
+        }
+        data.to_vec()
+    };
+    if let Some(length) = length
+        && length as usize != body.len()
+    {
+        return Err(RawError::new(format!(
+            "the {id} frame's data length indicator says {length} bytes, but it holds {}",
+            body.len()
+        )));
+    }
+    if encode_frame(tag_flags, flags, &body).1 != stored {
+        return Err(RawError::new(format!(
+            "the {id} frame's unsynchronisation isn't in the standard form, so a rewrite would change its bytes"
+        )));
+    }
+    Ok(body)
+}
+
+/// The flags and stored bytes of an ID3v2.4 frame holding `body`. Keeps the
+/// data length indicator and unsynchronisation flags the frame has, and
+/// marks it unsynchronised when the tag is and `body` needs it, so every
+/// reader decodes the same bytes.
+pub fn encode_frame(tag_flags: u8, flags: u16, body: &[u8]) -> (u16, Vec<u8>) {
+    let encoded = unsync_encode(body);
+    let flags = if tag_flags & TAG_UNSYNC != 0 && encoded != body {
+        flags | FRAME_UNSYNC
+    } else {
+        flags
+    };
+    let mut out = Vec::with_capacity(encoded.len() + 4);
+    if flags & FRAME_DATA_LENGTH != 0 {
+        let len = u32::try_from(body.len()).unwrap_or(u32::MAX);
+        out.extend_from_slice(&synchsafe_bytes(len));
+    }
+    if flags & FRAME_UNSYNC != 0 {
+        out.extend_from_slice(&encoded);
+    } else {
+        out.extend_from_slice(body);
+    }
+    (flags, out)
+}
+
+/// The stored form of a tag body (frames and padding): encoded as a whole
+/// when it is an unsynchronised ID3v2.3 tag.
+pub fn encode_tag_body(major: u8, tag_flags: u8, body: Vec<u8>) -> Vec<u8> {
+    if major == 3 && tag_flags & TAG_UNSYNC != 0 {
+        unsync_encode(&body)
+    } else {
+        body
+    }
+}
+
+fn synchsafe_bytes(value: u32) -> [u8; 4] {
+    [
+        ((value >> 21) & 0x7F) as u8,
+        ((value >> 14) & 0x7F) as u8,
+        ((value >> 7) & 0x7F) as u8,
+        (value & 0x7F) as u8,
+    ]
+}
+
+/// Inserts a `00` after every `FF` that is followed by `00`, by `E0` or
+/// above, or by the end of the data.
+pub fn unsync_encode(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + bytes.len() / 64 + 1);
+    for (i, b) in bytes.iter().enumerate() {
+        out.push(*b);
+        if *b == 0xFF
+            && bytes
+                .get(i + 1)
+                .is_none_or(|next| *next == 0 || *next >= 0xE0)
+        {
+            out.push(0);
+        }
+    }
+    out
+}
+
+/// Drops the `00` after every `FF`. `None` when the data can't have come
+/// from [`unsync_encode`]: an `FF` followed by `E0` or above, or ending it.
+pub fn unsync_decode(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        out.push(b);
+        i += 1;
+        if b == 0xFF {
+            match bytes.get(i) {
+                Some(0) => i += 1,
+                Some(next) if *next < 0xE0 => {}
+                _ => return None,
+            }
+        }
+    }
+    Some(out)
+}
+
 fn check_frame_flags(major: u8, id: &str, flags: u16) -> Result<(), RawError> {
-    // Format flags change how the body is stored. lofty decodes them on read
-    // but doesn't re-encode them on write, so refuse.
+    // Format flags change how the body is stored. Unsynchronisation and the
+    // data length indicator (v2.4) are decoded and re-encoded exactly; the
+    // others would need the body transformed, so refuse.
     let (format_mask, names): (u16, &[(u16, &str)]) = if major == 4 {
         (
-            0x004F,
+            0x004C,
             &[
                 (0x0040, "grouped"),
                 (0x0008, "compressed"),
                 (0x0004, "encrypted"),
-                (0x0002, "unsynchronised"),
-                (0x0001, "length-prefixed"),
             ],
         )
     } else {
@@ -236,8 +404,12 @@ fn check_frame_flags(major: u8, id: &str, flags: u16) -> Result<(), RawError> {
             .join(", ");
         return Err(RawError::new(format!("the {id} frame is {what}")));
     }
-    let status_mask: u16 = if major == 4 { 0x7000 } else { 0xE000 };
-    if flags & !(format_mask | status_mask) != 0 {
+    let (status_mask, decoded_mask): (u16, u16) = if major == 4 {
+        (0x7000, FRAME_UNSYNC | FRAME_DATA_LENGTH)
+    } else {
+        (0xE000, 0)
+    };
+    if flags & !(format_mask | status_mask | decoded_mask) != 0 {
         return Err(RawError::new(format!(
             "the {id} frame has unknown flags {flags:#06x}"
         )));
@@ -461,9 +633,12 @@ pub(crate) mod tests {
         v22[3] = 2;
         assert!(parse(&v22, 0).unwrap_err().0.contains("ID3v2.2"));
 
-        let mut unsync = build_tag(3, &[("TIT2", 0, b"\x00a".to_vec())], 0);
-        unsync[5] = 0x80;
-        assert!(parse(&unsync, 0).unwrap_err().0.contains("unsynchronised"));
+        let mut ext = build_tag(3, &[("TIT2", 0, b"\x00a".to_vec())], 0);
+        ext[5] = 0x40;
+        assert!(parse(&ext, 0).unwrap_err().0.contains("extended header"));
+
+        let grouped = build_tag(4, &[("TIT2", 0x0040, b"\x00a".to_vec())], 0);
+        assert!(parse(&grouped, 0).unwrap_err().0.contains("grouped"));
 
         let compressed = build_tag(3, &[("TIT2", 0x0080, b"\x00a".to_vec())], 0);
         assert!(parse(&compressed, 0).unwrap_err().0.contains("compressed"));

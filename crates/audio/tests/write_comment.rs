@@ -185,9 +185,11 @@ fn refuses_structures_it_cannot_preserve() {
     v22[3] = 2;
     assert_refused(&mp3(dir.path(), "v22.mp3", &v22), "ID3v2.2");
 
-    let mut unsync = id3_tag(3, &[("TIT2", 0, text("a"))], 0);
+    // An unsynchronised tag with a needless `00` after an `FF`: decoding and
+    // encoding again wouldn't give the same bytes.
+    let mut unsync = id3_tag(3, &[("TIT2", 0, b"\x00\xff\x00a".to_vec())], 0);
     unsync[5] = 0x80;
-    assert_refused(&mp3(dir.path(), "unsync.mp3", &unsync), "unsynchronised");
+    assert_refused(&mp3(dir.path(), "unsync.mp3", &unsync), "standard form");
 
     let compressed = id3_tag(3, &[("TIT2", 0x0080, text("a"))], 0);
     assert_refused(&mp3(dir.path(), "zlib.mp3", &compressed), "compressed");

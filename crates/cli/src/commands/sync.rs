@@ -6,7 +6,7 @@ use overtone_core::fs::ProtectedRoots;
 use overtone_core::library::Library;
 use overtone_core::rekordbox_db::{self, RekordboxTagAction};
 use overtone_core::{sync, traktor};
-use overtone_sync_serato::{FileAction, SeratoSyncPlan};
+use overtone_sync_serato::{FileAction, SeratoSyncPlan, SmartCrateSummary};
 
 use crate::output::{Output, table};
 
@@ -14,6 +14,9 @@ use crate::output::{Output, table};
 pub enum SyncCommand {
     /// Write vibes as Serato crates under a top-level "Overtone" crate.
     Serato(SeratoArgs),
+    /// List Serato smart crates and their rules. Read-only: Overtone never
+    /// changes smart crates.
+    SeratoSmartCrates(SeratoSmartArgs),
     /// Write vibes as a Rekordbox XML file under an "Overtone" playlist folder.
     Rekordbox(RekordboxArgs),
     /// Write vibes as Traktor playlists under an "Overtone" folder in collection.nml.
@@ -63,12 +66,20 @@ pub struct SeratoArgs {
     serato_dir: Option<PathBuf>,
 }
 
+#[derive(Debug, Args)]
+pub struct SeratoSmartArgs {
+    /// Read smart crates from this `_Serato_` folder instead of ~/Music/_Serato_.
+    #[arg(long, value_name = "PATH")]
+    serato_dir: Option<PathBuf>,
+}
+
 pub fn run(library: &Library, command: &SyncCommand, out: &Output) -> Result<(), CoreError> {
     if !out.is_json() {
         warn_about_imports(library)?;
     }
     match command {
         SyncCommand::Serato(args) => serato(library, args, out),
+        SyncCommand::SeratoSmartCrates(args) => serato_smart_crates(args, out),
         SyncCommand::Rekordbox(args) => rekordbox(library, args, out),
         SyncCommand::Traktor(args) => traktor_sync(library, args, out),
         SyncCommand::RekordboxTags(args) => rekordbox_tags(library, args, out),
@@ -184,6 +195,54 @@ fn serato(library: &Library, args: &SeratoArgs, out: &Output) -> Result<(), Core
         println!("Restart Serato DJ to see the changes.");
     });
     Ok(())
+}
+
+fn serato_smart_crates(args: &SeratoSmartArgs, out: &Output) -> Result<(), CoreError> {
+    let dir = match &args.serato_dir {
+        Some(dir) => dir.clone(),
+        None => overtone_core::fs::paths::home_dir()
+            .ok_or(CoreError::NoDataDir)?
+            .join("Music")
+            .join(overtone_sync_serato::SERATO_DIR_NAME),
+    };
+    let smart_crates = overtone_sync_serato::read_smart_crates(&dir)?;
+    out.emit(&smart_crates, || {
+        println!("{}", dir.display());
+        if smart_crates.is_empty() {
+            println!("  No smart crates.");
+        }
+        print_smart_crates(&smart_crates, true);
+    });
+    Ok(())
+}
+
+/// Prints smart crates as read-only context. With `rules`, one line per rule.
+fn print_smart_crates(smart_crates: &[SmartCrateSummary], rules: bool) {
+    if smart_crates.is_empty() {
+        return;
+    }
+    println!("  Smart crates (read-only, Overtone never changes them):");
+    for smart in smart_crates {
+        let mode = match smart.match_all {
+            Some(true) => "all rules",
+            Some(false) => "any rule",
+            None => "unknown match mode",
+        };
+        println!(
+            "    {}: {} rule(s), {mode}, {} track(s) when last saved",
+            smart.name,
+            smart.rules.len(),
+            smart.track_count
+        );
+        if rules {
+            for rule in &smart.rules {
+                println!("      {}", rule.describe());
+            }
+        }
+        for issue in &smart.issues {
+            println!("      couldn't read: {issue}");
+        }
+    }
 }
 
 const IMPORT_HINT: &str = "In Rekordbox, open Preferences > Advanced > Database, set rekordbox xml > Imported Library to this file, then open the rekordbox xml view in the sidebar to import the playlists.";
@@ -347,6 +406,7 @@ fn print_plans(plans: &[SeratoSyncPlan]) {
             }
             println!("{t}");
         }
+        print_smart_crates(&plan.smart_crates, false);
         for warning in &plan.warnings {
             println!("  note: {warning}");
         }

@@ -9,7 +9,7 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use uuid::Uuid;
 
 use super::{
-    ATTRIBUTE_CATEGORY, ATTRIBUTE_TAG, CATEGORY_NAME, LOCAL_USN_ROW, MasterDb, MyTagPlan,
+    ATTRIBUTE_CATEGORY, ATTRIBUTE_TAG, CATEGORY_NAME, LIVE, LOCAL_USN_ROW, MasterDb, MyTagPlan,
     ROOT_PARENT,
 };
 use crate::RekordboxError;
@@ -117,7 +117,9 @@ pub fn apply(db: &mut MasterDb, plan: &MyTagPlan) -> Result<ApplyOutcome, Rekord
     };
     let mut tag_ids: HashMap<String, String> = HashMap::new();
     if let Some(category) = &category_id {
-        let mut stmt = tx.prepare("SELECT ID, Name FROM djmdMyTag WHERE ParentID = ?1")?;
+        let mut stmt = tx.prepare(&format!(
+            "SELECT ID, Name FROM djmdMyTag WHERE ParentID = ?1 AND {LIVE}"
+        ))?;
         let rows = stmt.query_map([category], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
         })?;
@@ -281,7 +283,8 @@ fn current_usn(tx: &Transaction<'_>) -> Result<i64, RekordboxError> {
 /// A random unused ID for `table`, as rbox `models/mod.rs`
 /// `RandomIdGenerator::new(true)` makes them: 32 random bits shifted right
 /// by 4 (28-bit IDs), rejecting values below 100, written as decimal text,
-/// and retried until no row has it.
+/// and retried until no row has it, deleted rows included, since they
+/// keep their key.
 fn random_id(tx: &Transaction<'_>, table: &str) -> Result<String, RekordboxError> {
     let mut stmt = tx.prepare(&format!("SELECT 1 FROM {table} WHERE ID = ?1"))?;
     for _ in 0..1_000_000 {
@@ -301,7 +304,7 @@ fn random_id(tx: &Transaction<'_>, table: &str) -> Result<String, RekordboxError
     )))
 }
 
-/// Inserts a category or tag after its existing siblings (rbox
+/// Inserts a category or tag after its live siblings (rbox
 /// `models/djmd_my_tag.rs`, `NewDjmdMyTag::insert` with no `seq`): a fresh
 /// ID and UUIDv4, the bookkeeping columns at their defaults, `usn` NULL, and
 /// `rb_local_usn` from a counter incremented by one. Appending shifts no
@@ -315,7 +318,7 @@ fn insert_my_tag(
 ) -> Result<String, RekordboxError> {
     let id = random_id(tx, "djmdMyTag")?;
     let seq: i64 = tx.query_row(
-        "SELECT COALESCE(max(Seq), 0) + 1 FROM djmdMyTag WHERE ParentID = ?1",
+        &format!("SELECT COALESCE(max(Seq), 0) + 1 FROM djmdMyTag WHERE ParentID = ?1 AND {LIVE}"),
         [parent_id],
         |row| row.get(0),
     )?;
@@ -339,7 +342,7 @@ fn insert_my_tag(
 }
 
 /// Deletes a tag as rbox `models/djmd_my_tag.rs` `DjmdMyTag::delete` does:
-/// a hard delete (not `rb_local_deleted`), later siblings moved up one
+/// a hard delete (not `rb_local_deleted`), later live siblings moved up one
 /// `Seq` and stamped with the next USN without incrementing it
 /// (`shift_seq`), descendants deleted, every song-tag row of the deleted
 /// tags deleted without USN changes, then the counter incremented by the
@@ -352,8 +355,10 @@ fn delete_my_tag(tx: &Transaction<'_>, id: &str, now: &str) -> Result<(), Rekord
     )?;
     let next_usn = current_usn(tx)? + 1;
     tx.execute(
-        "UPDATE djmdMyTag SET Seq = Seq - 1, updated_at = ?1, rb_local_usn = ?2 \
-         WHERE ParentID = ?3 AND Seq > ?4",
+        &format!(
+            "UPDATE djmdMyTag SET Seq = Seq - 1, updated_at = ?1, rb_local_usn = ?2 \
+             WHERE ParentID = ?3 AND Seq > ?4 AND {LIVE}"
+        ),
         params![now, next_usn, parent, seq.unwrap_or_default()],
     )?;
     let mut deleted = vec![id.to_string()];
@@ -374,7 +379,7 @@ fn delete_my_tag(tx: &Transaction<'_>, id: &str, now: &str) -> Result<(), Rekord
 }
 
 /// Removes one track from a tag as rbox `models/djmd_my_tag.rs`
-/// `DjmdSongMyTag::delete` does: a hard delete, later rows moved up one
+/// `DjmdSongMyTag::delete` does: a hard delete, later live rows moved up one
 /// `TrackNo` and stamped with the next USN, then the counter incremented
 /// by one.
 fn delete_song_my_tag(tx: &Transaction<'_>, row_id: &str, now: &str) -> Result<(), RekordboxError> {
@@ -385,8 +390,10 @@ fn delete_song_my_tag(tx: &Transaction<'_>, row_id: &str, now: &str) -> Result<(
     )?;
     let next_usn = current_usn(tx)? + 1;
     tx.execute(
-        "UPDATE djmdSongMyTag SET TrackNo = TrackNo - 1, updated_at = ?1, rb_local_usn = ?2 \
-         WHERE MyTagID = ?3 AND TrackNo > ?4",
+        &format!(
+            "UPDATE djmdSongMyTag SET TrackNo = TrackNo - 1, updated_at = ?1, rb_local_usn = ?2 \
+             WHERE MyTagID = ?3 AND TrackNo > ?4 AND {LIVE}"
+        ),
         params![now, next_usn, tag, track_no.unwrap_or_default()],
     )?;
     increment_usn(tx, 1)?;
@@ -394,8 +401,8 @@ fn delete_song_my_tag(tx: &Transaction<'_>, row_id: &str, now: &str) -> Result<(
 }
 
 /// Adds a track to a tag as rbox `models/djmd_my_tag.rs`
-/// `NewDjmdSongMyTag::insert` does: the content must exist, the row goes
-/// after the tag's existing tracks, and the counter is incremented by two
+/// `NewDjmdSongMyTag::insert` does: the content must exist and not be
+/// deleted, the row goes after the tag's live tracks, and the counter is incremented by two
 /// ("1 for creating, 1 for renaming from 'New Tag'", as rbox puts it).
 fn insert_song_my_tag(
     tx: &Transaction<'_>,
@@ -405,7 +412,7 @@ fn insert_song_my_tag(
 ) -> Result<(), RekordboxError> {
     let exists = tx
         .query_row(
-            "SELECT 1 FROM djmdContent WHERE ID = ?1",
+            &format!("SELECT 1 FROM djmdContent WHERE ID = ?1 AND {LIVE}"),
             [content_id],
             |_| Ok(()),
         )
@@ -418,7 +425,9 @@ fn insert_song_my_tag(
     }
     let id = random_id(tx, "djmdSongMyTag")?;
     let track_no: i64 = tx.query_row(
-        "SELECT COALESCE(max(TrackNo), 0) + 1 FROM djmdSongMyTag WHERE MyTagID = ?1",
+        &format!(
+            "SELECT COALESCE(max(TrackNo), 0) + 1 FROM djmdSongMyTag WHERE MyTagID = ?1 AND {LIVE}"
+        ),
         [tag_id],
         |row| row.get(0),
     )?;

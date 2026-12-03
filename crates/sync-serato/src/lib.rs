@@ -12,8 +12,10 @@
 //! - [`neworder`] reads and edits `neworder.pref`.
 //! - [`plan`] makes a dry-run [`SeratoSyncPlan`] for the crates Overtone owns.
 //! - [`apply`] backs up, then writes the plan atomically.
+//! - [`smart`] reads smart crates (`.scrate`), never writes them.
 //! - [`running`] detects a running Serato DJ.
 //! - [`library`] reads key and BPM from Serato's own library, read-only.
+//! - [`tags`] reads cues, loops, and beatgrids from audio files, read-only.
 
 use thiserror::Error;
 
@@ -25,6 +27,8 @@ pub mod neworder;
 pub mod paths;
 pub mod plan;
 pub mod running;
+pub mod smart;
+pub mod tags;
 #[cfg(test)]
 mod testutil;
 
@@ -43,6 +47,11 @@ pub use plan::{
     SkippedTrack, plan_sync,
 };
 pub use running::serato_running;
+pub use smart::{
+    SMART_CRATE_EXTENSION, SMART_CRATES_DIR, SmartComparison, SmartCrate, SmartCrateSummary,
+    SmartField, SmartRule, SmartValue, read_smart_crates,
+};
+pub use tags::{SeratoTags, read_serato_tags};
 
 /// Errors produced when encoding, decoding, planning, or applying Serato
 /// crate changes.

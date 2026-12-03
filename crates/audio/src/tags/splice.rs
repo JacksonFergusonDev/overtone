@@ -23,8 +23,9 @@ const GROW_PADDING: usize = 2048;
 pub(crate) trait Editor {
     /// The frames the new tag holds, given the old tag (an empty ID3v2.4
     /// tag when the file has none). Returning no frames for a file without
-    /// a tag leaves it without one.
-    fn id3_frames(&self, tag: &Id3v2Layout) -> Result<Vec<RawFrame>, RawError>;
+    /// a tag leaves it without one. `which` is 0 for the first tag and 1
+    /// for a WAV or AIFF file's second ID3 chunk.
+    fn id3_frames(&self, tag: &Id3v2Layout, which: usize) -> Result<Vec<RawFrame>, RawError>;
     /// The new Vorbis comment entries, or `None` to leave the block as is.
     fn vorbis_entries(
         &self,
@@ -36,7 +37,7 @@ pub(crate) trait Editor {
 pub(crate) struct CommentEdit<'a>(pub Option<&'a str>);
 
 impl Editor for CommentEdit<'_> {
-    fn id3_frames(&self, tag: &Id3v2Layout) -> Result<Vec<RawFrame>, RawError> {
+    fn id3_frames(&self, tag: &Id3v2Layout, _which: usize) -> Result<Vec<RawFrame>, RawError> {
         Ok(comment_frames(tag, self.0))
     }
 
@@ -115,7 +116,7 @@ fn splice_mp3(
     let (old_len, tag) = match &layout.id3v2 {
         Some(tag) => (
             tag.range.end,
-            serialize_id3(tag, &editor.id3_frames(tag)?, None)?,
+            serialize_id3(tag, &editor.id3_frames(tag, 0)?, None)?,
         ),
         None => (0, new_id3(editor)?.unwrap_or_default()),
     };
@@ -139,7 +140,7 @@ pub(crate) fn empty_id3() -> Id3v2Layout {
 /// A new ID3v2.4 tag holding `editor`'s frames, or `None` if it adds none.
 fn new_id3(editor: &dyn Editor) -> Result<Option<Vec<u8>>, RawError> {
     let empty = empty_id3();
-    let frames = editor.id3_frames(&empty)?;
+    let frames = editor.id3_frames(&empty, 0)?;
     if frames.is_empty() {
         return Ok(None);
     }
@@ -191,24 +192,33 @@ fn comment_frames(tag: &Id3v2Layout, new_comment: Option<&str>) -> Vec<RawFrame>
 /// Writes `frames` as a tag with `tag`'s header. The tag keeps its old
 /// size (or `fixed_len`) when the frames fit, and otherwise grows with
 /// fresh padding.
-fn serialize_id3(
+pub(crate) fn serialize_id3(
     tag: &Id3v2Layout,
     frames: &[RawFrame],
     fixed_len: Option<u64>,
 ) -> Result<Vec<u8>, RawError> {
     let mut body = Vec::new();
     for frame in frames {
+        // Frame bodies are held decoded; store them the way the tag does
+        // (unsynchronised, with a data length indicator) so untouched
+        // frames come out byte for byte as they were.
+        let (flags, stored) = if tag.major == 4 {
+            raw::id3v2::encode_frame(tag.flags, frame.flags, &frame.body)
+        } else {
+            (frame.flags, frame.body.clone())
+        };
         body.extend_from_slice(frame.id.as_bytes());
-        let len = u32::try_from(frame.body.len())
+        let len = u32::try_from(stored.len())
             .map_err(|_| RawError::new("an ID3v2 frame is too large"))?;
         if tag.major == 4 {
             body.extend_from_slice(&to_synchsafe(len)?);
         } else {
             body.extend_from_slice(&len.to_be_bytes());
         }
-        body.extend_from_slice(&frame.flags.to_be_bytes());
-        body.extend_from_slice(&frame.body);
+        body.extend_from_slice(&flags.to_be_bytes());
+        body.extend_from_slice(&stored);
     }
+    let body = raw::id3v2::encode_tag_body(tag.major, tag.flags, body);
     let old_total = fixed_len.unwrap_or(tag.range.end - tag.range.start);
     let total = if old_total >= 10 && (body.len() as u64) <= old_total - 10 {
         usize::try_from(old_total).map_err(|_| RawError::new("the ID3v2 tag is too large"))?
@@ -359,14 +369,27 @@ fn splice_iff(
         .iff
         .as_ref()
         .ok_or_else(|| RawError::new("missing chunk layout"))?;
-    match (iff.id3_chunk(), &layout.id3v2) {
-        (Some(chunk), Some(tag)) => {
+    let chunks = iff.id3_chunks();
+    let tags = [layout.id3v2.as_ref(), layout.second_id3v2.as_ref()];
+    if !chunks.is_empty() {
+        // Each ID3 chunk is edited on its own, in place, keeping its ID
+        // spelling and (when its padding absorbs the change) its size.
+        let mut replacements = Vec::with_capacity(chunks.len());
+        for (which, chunk) in chunks.into_iter().enumerate() {
+            let tag = tags
+                .get(which)
+                .copied()
+                .flatten()
+                .ok_or_else(|| RawError::new("an ID3 chunk holds no tag"))?;
             let data_len = chunk.data.end - chunk.data.start;
-            let new_tag = serialize_id3(tag, &editor.id3_frames(tag)?, Some(data_len))?;
-            replace_chunk(src, dst, layout, iff, chunk, chunk.id, &new_tag)
+            let new_tag = serialize_id3(tag, &editor.id3_frames(tag, which)?, Some(data_len))?;
+            replacements.push((chunk, new_tag));
         }
-        (Some(_), None) => Err(RawError::new("the ID3 chunk holds no tag")),
-        (None, _) => match new_id3(editor)? {
+        return replace_chunks(src, dst, layout, iff, &replacements);
+    }
+    match &layout.id3v2 {
+        Some(_) => Err(RawError::new("the ID3 tag has no chunk")),
+        None => match new_id3(editor)? {
             None => copy_range(src, dst, 0, layout.file_len).map_err(RawError::from),
             Some(mut tag) => {
                 if tag.len() % 2 == 1 {
@@ -412,24 +435,33 @@ fn write_form_header(
     Ok(())
 }
 
-fn replace_chunk(
+/// Rewrites the given chunks (in file order) with new bodies, keeping their
+/// IDs, and copies everything between and after them as is.
+fn replace_chunks(
     src: &mut File,
     dst: &mut impl Write,
     layout: &Layout,
     iff: &IffLayout,
-    chunk: &IffChunk,
-    id: [u8; 4],
-    data: &[u8],
+    replacements: &[(&IffChunk, Vec<u8>)],
 ) -> Result<(), RawError> {
-    let old = chunk.whole();
-    // A final odd chunk may lack its pad byte; never read past the form.
-    let old_end = old.end.min(iff.end);
-    let new_chunk = chunk_bytes(id, data, iff.big_endian)?;
-    let form_size = (iff.end - 8) - (old_end - old.start) + new_chunk.len() as u64;
+    let mut form_size = iff.end - 8;
+    let mut parts = Vec::with_capacity(replacements.len());
+    for (chunk, data) in replacements {
+        let old = chunk.whole();
+        // A final odd chunk may lack its pad byte; never read past the form.
+        let old_end = old.end.min(iff.end);
+        let new_chunk = chunk_bytes(chunk.id, data, iff.big_endian)?;
+        form_size = form_size - (old_end - old.start) + new_chunk.len() as u64;
+        parts.push((old.start, old_end, new_chunk));
+    }
     write_form_header(src, dst, iff, form_size)?;
-    copy_range(src, dst, 12, old.start)?;
-    dst.write_all(&new_chunk)?;
-    copy_range(src, dst, old_end, layout.file_len)?;
+    let mut pos = 12;
+    for (start, end, new_chunk) in parts {
+        copy_range(src, dst, pos, start)?;
+        dst.write_all(&new_chunk)?;
+        pos = end;
+    }
+    copy_range(src, dst, pos, layout.file_len)?;
     Ok(())
 }
 

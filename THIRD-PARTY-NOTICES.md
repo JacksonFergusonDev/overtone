@@ -1,0 +1,140 @@
+# Third-party notices
+
+Overtone is licensed GPL-3.0-only. This file records code and format knowledge taken from other projects, with their license notices. Dependencies installed through Cargo and pnpm keep their own licenses in their packages; test fixtures from other projects are credited in `tests/fixtures/README.md` and `crates/audio/tests/fixtures/third_party/README.md`.
+
+## Holzhaus/serato-tags
+
+`crates/sync-serato/src/tags/` reads the cue, loop, and beatgrid tags Serato DJ writes into audio files. The byte layouts of `Serato Markers2`, `Serato Markers_` (including the `serato32` encoding), and `Serato BeatGrid`, and the way FLAC and MP4 wrap them in base64, come from the format documents in [Holzhaus/serato-tags](https://github.com/Holzhaus/serato-tags) (`docs/`). The Rust code is written for Overtone and copies none of that project's source, but the format documentation is its work, so its license is kept here.
+
+```text
+Copyright 2019 Jan Holthuis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## Mixxx (`src/track/serato/`)
+
+[Mixxx](https://github.com/mixxxdj/mixxx) is GPL-2.0-or-later, and its Serato parsers carry no separate file headers. Overtone's reader does not copy its code. It follows the same field layouts and took these behaviors from reading it: the FLAC and MP4 base64 values start with `application/octet-stream`, two NULs, and the tag name; the `BeatGrid` base64 text can end in one stray character; the legacy `Markers_` MP4 entries are 19 bytes where ID3 entries are 22; and a `Markers2` cue is at least 13 bytes and a loop at least 21. Copyright the Mixxx authors.
+
+## bvandercar-vt/serato-tools
+
+`crates/sync-serato/src/smart.rs` reads Serato smart crates (`.scrate`). The numeric rule field codes (for example 15 for BPM and 51 for key), the `cond_*` comparison codes, the tag names for rules and settings (`rurt`, `rart`, `rlut`, `brut`, `trft`, `urkt`, `trpt`, `trtt`, `urpt`), and the `≫≫` separator in smart crate names come from [bvandercar-vt/serato-tools](https://github.com/bvandercar-vt/serato-tools) (`src/serato_tools/smart_crate.py`). The Rust code is written for Overtone and copies none of that project's source, but the format knowledge is its work, so its license is kept here.
+
+```text
+MIT License
+
+Copyright (c) 2025 bvandrc
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Spek
+
+The spectrogram view is meant to read like [Spek](https://github.com/alexkay/spek), which is GPL-3.0 (copyright Alexander Kojevnikov; the repository ships the GPL-3.0 text and has no per-file headers, so no "or later" grant could be confirmed, which GPL-3.0-only doesn't need). Overtone ports from it:
+
+- `crates/audio/src/analysis/spectrogram.rs` (`sox`) and `app/src/lib/spectrogramAxes.ts` (`soxColour`): the SoX palette function from `src/spek-palette.cc`, Spek's default. Spek credits the palette to Rob Sykes, the author of SoX's spectrogram.
+- `app/src/lib/frequency.ts` and `app/src/lib/spectrogramAxes.ts`: the tick-selection rule of `src/spek-ruler.cc` (step lists, spacing in label sizes, both ends labelled, a tick dropped when it would crowd the end), with the step lists and spacings from `src/spek-spectrogram.cc`.
+- `spectrogram.rs` (`level_offset_db`): Spek's level scale (2048-point Hann window, `10 log10(|X|^2 / n^2)`, 0 to -120 dB from `src/spek-fft.cc` and `src/spek-spectrogram.cc`), reproduced as a constant offset rather than copied code.
+
+## mutagen (`mutagen/id3/`, `mutagen/wave.py`)
+
+[mutagen](https://github.com/quodlibet/mutagen) is GPL-2.0-or-later, used here under GPL-3.0. `crates/audio/src/tags/raw/id3v2.rs` ports the unsynchronisation scheme of `unsynch.encode` and `unsynch.decode` in `mutagen/id3/_util.py` (insert a `00` after an `FF` followed by `00`, by `E0` or above, or by the end; refuse an `FF` followed by `E0` or above when decoding), and follows `Frame._fromData` in `mutagen/id3/_frames.py` in decoding every ID3v2.4 frame when the tag-wide flag is set and stripping a data length indicator first, and `mutagen/id3/_tags.py` in decoding an ID3v2.3 tag body as a whole. How `mutagen/wave.py` picks the first `ID3 ` or `id3 ` chunk informed the handling of WAV files with two ID3 chunks; no code was taken from it. The file headers read:
+
+```text
+_util.py:   Copyright (C) 2005  Michael Urman
+                          2013  Christoph Reiter
+                          2014  Ben Ockmore
+_frames.py: Copyright (C) 2005  Michael Urman
+_tags.py:   Copyright 2005  Michael Urman
+            Copyright 2016  Christoph Reiter
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version.
+```
+
+## beets (`beets/autotag/distance.py`, `config_default.yaml`)
+
+`crates/metadata/src/matching.rs` takes its track length rule from [beets](https://github.com/beetbox/beets): no penalty up to `track_length_grace` (10 s), a full penalty at `track_length_max` (30 s), and the weights of track length (2.0), title (3.0), and artist (3.0), which set how much of a match's confidence a long gap can take away (2 of 8). The Rust code is written for Overtone. beets' other signals (its string distance tweaks, album-level weights) are not used.
+
+```text
+The MIT License
+
+Copyright (c) 2010-2016 Adrian Sampson
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+## MusicBrainz Picard (`picard/matching.py`, `picard/mbjson.py`)
+
+[Picard](https://github.com/metabrainz/picard) is GPL-2.0-or-later (its source headers say "or (at your option) any later version"), so its ideas can be used in Overtone under GPL-3.0. `crates/metadata/src/musicbrainz.rs` follows its release selection by preferred country (worldwide, then Europe) and format, and Overtone's own order for release type and status. No Picard code is copied. Copyright the Picard authors (Lukáš Lalinský, Philipp Wolfer, Laurent Monin, and others listed in `picard/matching.py`).
+
+## LibKeyFinder
+
+`crates/audio/src/analysis/key/` is a Rust port of [LibKeyFinder](https://github.com/mixxxdj/libkeyfinder) 2.2.8 (commit `941e517`), which Overtone uses to estimate a track's musical key. The port follows the original files one for one (the low-pass filter and decimation, the chroma transform and spectrum analyser, the tone profiles and classifier, and the constants, including the frequency table and profile weights copied as written), with realfft in place of FFTW. LibKeyFinder is GPL-3.0-or-later, which lets Overtone distribute the port under GPL-3.0-only; each ported file keeps the original copyright line and license notice. Its low-pass filter design is based on Tony Fisher's mkfilter.
+
+```text
+Copyright 2011-2015 Ibrahim Sha'ath
+
+LibKeyFinder is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+LibKeyFinder is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+```
+
+## projectM-visualizer/presets-cream-of-the-crop (`Martin - underwater cathedral.milk`)
+
+`app/src/lib/visualizer/cathedral.ts` ports `Geometric/Cathedral/Martin - underwater cathedral.milk` by Martin from [projectM-visualizer/presets-cream-of-the-crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop) to Three.js WebGL2 GLSL and TypeScript (the recursive Gothic arch warp shader, drifting underwater motes, chromatic-aberrated underwater light composite shader, and per-frame beat state machine). As noted in that repository's `LICENSE.md`, MilkDrop presets were freely released without a specific license and are treated by projectM as public domain; credit remains with the original preset author, Martin.

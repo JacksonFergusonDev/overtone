@@ -156,5 +156,22 @@ export const SERATO_PLAN: SeratoSyncPlan = {
       serato_dir: "/Volumes/Other/_Serato_",
     },
   ],
+  smart_crates: [
+    {
+      filename: "Fast.scrate",
+      name: "Fast",
+      rules: [
+        {
+          field: { kind: "bpm" },
+          comparison: { kind: "at_least" },
+          value: { kind: "integer", value: 120 },
+        },
+      ],
+      match_all: true,
+      live_update: false,
+      track_count: 14,
+      issues: [],
+    },
+  ],
   warnings: ["#dub is a prefix of #dubtechno"],
 };

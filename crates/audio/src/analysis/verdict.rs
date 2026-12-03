@@ -26,6 +26,15 @@
 //! fades out gradually or there is too little treble to see a wall at all,
 //! the answer is [`QualityVerdict::Inconclusive`], never Suspect.
 //!
+//! Lossless files also get a second signal that doesn't depend on the
+//! spectrum: the [frame grid](super::frame_grid) a decoded MP3 or AAC
+//! leaves behind. A grid makes the file Suspect whatever its spectrum looks
+//! like, which catches LAME V0 and 256 kbps AAC sources that keep content
+//! to the top of the band. A search that comes back clean doesn't clear a
+//! file: it lowers the confidence of the Warning for a steep cutoff at
+//! 19.6-20.8 kHz, where 320 kbps transcodes and genuine masters look alike,
+//! because an Opus, Vorbis, or resampled source leaves no grid either.
+//!
 //! All thresholds are in this file. See
 //! `engineering/decisions/audio-quality-analysis.md` for the calibration
 //! measurements behind them.
@@ -38,6 +47,7 @@
 
 use overtone_model::{AudioFormat, QualityVerdict};
 
+use super::frame_grid::{FrameGrid, FrameGridCheck, LossyCodec};
 use super::spectrum::{FLOOR_DB, Summary};
 
 // --- Thresholds -------------------------------------------------------------
@@ -198,6 +208,8 @@ pub struct SpectralFeatures {
     pub active_seconds: f32,
     /// True average bitrate from the compressed packet sizes.
     pub bitrate_kbps: Option<u32>,
+    /// Whether a lossy encoder's frame grid shows in the decoded audio.
+    pub frame_grid: FrameGridCheck,
 }
 
 /// What the container declares, for context.
@@ -206,6 +218,7 @@ pub(crate) struct Context {
     pub format: AudioFormat,
     pub sample_rate: u32,
     pub bitrate_kbps: Option<u32>,
+    pub frame_grid: FrameGridCheck,
 }
 
 #[derive(Debug, Clone)]
@@ -512,6 +525,7 @@ pub(crate) fn judge(summary: &Summary, context: Context) -> Judgement {
         content_edge_hz: grid.content_edge(),
         active_seconds: summary.active_seconds,
         bitrate_kbps: context.bitrate_kbps,
+        frame_grid: context.frame_grid,
     };
     if let Some(wall) = features.wall.as_mut() {
         wall.sporadic_content_to_hz = grid
@@ -600,8 +614,44 @@ fn no_wall_inconclusive(features: &SpectralFeatures) -> Outcome {
     }
 }
 
+/// A lossless file whose audio carries a lossy encoder's frame grid.
+fn decoded_lossy(grid: &FrameGrid, features: &SpectralFeatures, container: &str) -> Outcome {
+    let segments = match features.frame_grid {
+        FrameGridCheck::Searched { segments, .. } => segments,
+        FrameGridCheck::NotRun => grid.hits,
+    };
+    let codec = grid.codec.name();
+    let detail = match features.wall.filter(|w| w.cutoff_hz < PASS_MIN_HZ) {
+        Some(wall) => format!(
+            ", with a cutoff at {} typical of {}",
+            khz(wall.cutoff_hz),
+            likely_origin(wall.cutoff_hz)
+        ),
+        None => match grid.codec {
+            LossyCodec::Mp3 => ", probably a V0 or 320 kbps encode, which keeps content to the \
+                                top of the band"
+                .to_owned(),
+            LossyCodec::Aac => ", probably a 256 kbps encode, which keeps content to the top of \
+                                the band"
+                .to_owned(),
+        },
+    };
+    Outcome::new(
+        QualityVerdict::Suspect,
+        0.75 + 0.2 * clamp01(grid.hits as f32 / segments.max(1) as f32),
+        format!(
+            "{codec} frame grid in {} of {segments} sampled passages: decoded from an {codec} \
+             file and saved as {container}{detail}",
+            grid.hits
+        ),
+    )
+}
+
 fn judge_lossless(features: &SpectralFeatures, context: Context) -> Outcome {
     let container = container_name(context.format);
+    if let Some(grid) = features.frame_grid.found() {
+        return decoded_lossy(grid, features, container);
+    }
     if let Some(wall) = features.wall.filter(|w| w.cutoff_hz < PASS_MIN_HZ) {
         let strength = wall_strength(&wall);
         let c = wall.cutoff_hz;
@@ -661,6 +711,17 @@ fn judge_lossless(features: &SpectralFeatures, context: Context) -> Outcome {
                      filtered master"
                 ),
             ),
+            WallKind::Hard if c >= SUSPECT_STEEP_MAX_HZ && features.frame_grid.clean() => {
+                Outcome::new(
+                    QualityVerdict::Warning,
+                    0.2 + 0.15 * strength,
+                    format!(
+                        "{described} inside a {container} container, with no MP3 or AAC frame \
+                         grid in the audio: probably the master's own low-pass, though an Opus, \
+                         Vorbis, or resampled source can't be ruled out"
+                    ),
+                )
+            }
             WallKind::Hard if c >= SUSPECT_STEEP_MAX_HZ => Outcome::new(
                 QualityVerdict::Warning,
                 0.35 + 0.25 * strength,
