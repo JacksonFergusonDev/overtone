@@ -2,18 +2,21 @@ import { describe, expect, it } from "vitest";
 import type { BeatStructure } from "../types";
 import {
   createEmptyFrame,
+  DECON_BANDS,
   evaluateBeatState,
   FRAME_FLOATS,
   HEADER_FLOATS,
+  PARTIAL_FLOATS,
   parseVisualizerFrame,
   SPECTRUM_BINS,
+  WAVEFORM_SAMPLES,
 } from "./frame";
 
 describe("visualizer frame parsing & beat evaluation", () => {
-  it("parses binary float32 frames with header, spectrum, and waveform", () => {
+  it("parses binary float32 frames with header, spectrum, waveform, bands, and partials", () => {
     const buf = new ArrayBuffer(FRAME_FLOATS * 4);
     const f32 = new Float32Array(buf);
-    f32[0] = 3;
+    f32[0] = 4;
     f32[1] = 1.0; // playing
     f32[2] = 42.5; // position
     f32[3] = 180.0; // duration
@@ -23,7 +26,14 @@ describe("visualizer frame parsing & beat evaluation", () => {
     f32[18] = 0.25;
     f32[19] = 0.75;
     f32[HEADER_FLOATS + 3] = 0.75; // spectrum[3]
-    f32[HEADER_FLOATS + SPECTRUM_BINS + 5] = -0.5; // waveform[5]
+    const waveStart = HEADER_FLOATS + SPECTRUM_BINS;
+    const bandsStart = waveStart + WAVEFORM_SAMPLES;
+    const partialsStart = bandsStart + DECON_BANDS * WAVEFORM_SAMPLES;
+    f32[waveStart + 5] = -0.5; // waveform[5]
+    f32[bandsStart + WAVEFORM_SAMPLES + 7] = 0.35; // band 1, sample 7
+    f32[partialsStart + PARTIAL_FLOATS] = 6.5; // partial 1 cycles
+    f32[partialsStart + PARTIAL_FLOATS + 1] = 0.4; // partial 1 amp
+    f32[partialsStart + PARTIAL_FLOATS + 2] = 1.2; // partial 1 phase
 
     const out = createEmptyFrame();
     expect(parseVisualizerFrame(buf, out)).toBe(true);
@@ -37,11 +47,15 @@ describe("visualizer frame parsing & beat evaluation", () => {
     expect(out.hiHat).toBe(0.75);
     expect(out.spectrum[3]).toBeCloseTo(0.75);
     expect(out.waveform[5]).toBeCloseTo(-0.5);
+    expect(out.bandWaves[WAVEFORM_SAMPLES + 7]).toBeCloseTo(0.35);
+    expect(out.partials[PARTIAL_FLOATS]).toBeCloseTo(6.5);
+    expect(out.partials[PARTIAL_FLOATS + 1]).toBeCloseTo(0.4);
+    expect(out.partials[PARTIAL_FLOATS + 2]).toBeCloseTo(1.2);
   });
 
   it("rejects frames in the older, shorter layout", () => {
     const out = createEmptyFrame();
-    expect(parseVisualizerFrame(new ArrayBuffer(1096), out)).toBe(false);
+    expect(parseVisualizerFrame(new ArrayBuffer(276 * 4), out)).toBe(false);
   });
 
   it("evaluates beat pulse, downbeat shockwave, and active section", () => {

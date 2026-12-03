@@ -1,7 +1,15 @@
+import * as THREE from "three";
 import { sceneLighting } from "./cinematicShaders";
-import { WAVEFORM_SAMPLES } from "./frame";
+import {
+  DECON_BANDS,
+  FOURIER_PARTIALS,
+  PARTIAL_FLOATS,
+  WAVEFORM_SAMPLES,
+} from "./frame";
 
-export const OSCILLOSCOPE_ROWS = 2;
+export const OSCILLOSCOPE_ROWS = 2 + DECON_BANDS;
+
+const DECON_CYCLE_SECONDS = 11.0;
 
 /**
  * Finds the first rising zero-crossing near the start of `waveform` so
@@ -20,34 +28,65 @@ export function findTriggerStart(
   return 0;
 }
 
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
 /**
- * Packs a rising-edge-triggered waveform (row 0) and its short phosphor
- * persistence trace (row 1) into a 2-row unsigned byte texture.
+ * Packs a rising-edge-triggered composite waveform (row 0), its phosphor
+ * persistence trace (row 1), and 4 phase-aligned IFFT frequency bands
+ * (rows 2..5) into a 6-row unsigned byte texture, plus trigger-aligned
+ * Fourier sine partials for analytical GLSL rendering.
  */
 export class OscilloscopeTrace {
   readonly bytes = new Uint8Array(WAVEFORM_SAMPLES * OSCILLOSCOPE_ROWS);
+  readonly partials: THREE.Vector3[] = Array.from(
+    { length: FOURIER_PARTIALS },
+    () => new THREE.Vector3(),
+  );
+  deconSpread = 0;
+
   private readonly live = new Float32Array(WAVEFORM_SAMPLES);
   private readonly trail = new Float32Array(WAVEFORM_SAMPLES);
+  private readonly bands = new Float32Array(DECON_BANDS * WAVEFORM_SAMPLES);
+  private elapsed = 0;
 
   reset(): void {
     this.live.fill(0);
     this.trail.fill(0);
+    this.bands.fill(0);
     this.bytes.fill(128);
+    for (const partial of this.partials) {
+      partial.set(0, 0, 0);
+    }
+    this.elapsed = 0;
+    this.deconSpread = 0;
   }
 
-  update(dt: number, waveform: Float32Array, playing: boolean): void {
+  update(
+    dt: number,
+    waveform: Float32Array,
+    playing: boolean,
+    bandWaves?: Float32Array,
+    rawPartials?: Float32Array,
+  ): void {
     const start = playing ? findTriggerStart(waveform) : 0;
     const windowLength = WAVEFORM_SAMPLES - start;
     const trailBlend = 1 - Math.exp(-dt * 12);
     const liveDecay = Math.exp(-dt * 18);
+    const bandBlend = 1 - Math.exp(-dt * 26);
 
     for (let i = 0; i < WAVEFORM_SAMPLES; i += 1) {
       let target = 0;
+      let lo = 0;
+      let hi = 0;
+      let frac = 0;
       if (playing && windowLength > 1) {
         const src = start + (i / (WAVEFORM_SAMPLES - 1)) * (windowLength - 1);
-        const lo = Math.floor(src);
-        const hi = Math.min(waveform.length - 1, lo + 1);
-        const frac = src - lo;
+        lo = Math.floor(src);
+        hi = Math.min(waveform.length - 1, lo + 1);
+        frac = src - lo;
         target = waveform[lo] * (1 - frac) + waveform[hi] * frac;
       }
       const nextLive = playing ? target : this.live[i] * liveDecay;
@@ -60,14 +99,72 @@ export class OscilloscopeTrace {
       this.bytes[WAVEFORM_SAMPLES + i] = Math.round(
         Math.max(0, Math.min(1, this.trail[i] * 0.5 + 0.5)) * 255,
       );
+
+      for (let b = 0; b < DECON_BANDS; b += 1) {
+        const bandOffset = b * WAVEFORM_SAMPLES;
+        const idx = bandOffset + i;
+        let bandTarget = 0;
+        if (playing && bandWaves && windowLength > 1) {
+          bandTarget =
+            bandWaves[bandOffset + lo] * (1 - frac) +
+            bandWaves[bandOffset + hi] * frac;
+        }
+        const nextBand = playing
+          ? this.bands[idx] + (bandTarget - this.bands[idx]) * bandBlend
+          : this.bands[idx] * liveDecay;
+        this.bands[idx] = nextBand;
+        this.bytes[(2 + b) * WAVEFORM_SAMPLES + i] = Math.round(
+          Math.max(0, Math.min(1, nextBand * 0.5 + 0.5)) * 255,
+        );
+      }
     }
+
+    // Align Fourier partials to the exact same rising-edge trigger window.
+    const span = windowLength > 1 ? (windowLength - 1) / WAVEFORM_SAMPLES : 1;
+    const offset = start / WAVEFORM_SAMPLES;
+    const partialSmooth = 1 - Math.exp(-dt * 14);
+    for (let p = 0; p < FOURIER_PARTIALS; p += 1) {
+      const dst = this.partials[p];
+      if (playing && rawPartials) {
+        const base = p * PARTIAL_FLOATS;
+        const cycles = rawPartials[base];
+        const amp = rawPartials[base + 1];
+        const phase = rawPartials[base + 2];
+        const effectiveCycles = cycles * span;
+        const effectivePhase = phase + Math.PI * 2 * cycles * offset;
+        dst.x =
+          dst.y < 0.005
+            ? effectiveCycles
+            : dst.x + (effectiveCycles - dst.x) * partialSmooth;
+        dst.y += (amp - dst.y) * partialSmooth;
+        dst.z = effectivePhase;
+      } else {
+        dst.y *= liveDecay;
+      }
+    }
+
+    // Smooth deconstruction envelope: starts unified at 0V, peels apart into
+    // stacked lanes, holds clearly separated, then recombines and repeats.
+    if (playing) {
+      this.elapsed += dt;
+    }
+    const phase = (this.elapsed % DECON_CYCLE_SECONDS) / DECON_CYCLE_SECONDS;
+    const peelOut = smoothstep(0.04, 0.19, phase);
+    const recombine = 1 - smoothstep(0.84, 0.96, phase);
+    this.deconSpread = playing
+      ? peelOut * recombine
+      : this.deconSpread * liveDecay;
   }
 }
 
 export const oscilloscopeFragment = /* glsl */ `
   ${sceneLighting}
   uniform sampler2D uOscilloscope;
+  uniform vec3 uPartials[${FOURIER_PARTIALS}];
+  uniform float uDeconSpread;
   varying vec2 vUv;
+
+  const float TWO_PI = 6.28318530718;
 
   float sampleWave(float x, float row) {
     float cx = clamp(x, 0.0, 1.0);
@@ -97,6 +194,41 @@ export const oscilloscopeFragment = /* glsl */ `
     float halo = exp(-dist / glow) * 0.46;
     float scatter = exp(-dist / (glow * 4.5)) * 0.10;
     return (core + halo + scatter) * sweep;
+  }
+
+  float sineBeamProfile(vec2 q, vec3 partial, float amplitude, float yOffset, float width, float glow) {
+    float x = q.x * 0.5 + 0.5;
+    float theta = partial.z + TWO_PI * partial.x * x;
+    float a = partial.y * amplitude;
+    float y = a * cos(theta) + yOffset;
+    // Analytical derivative in scope coordinates (dq.x = 2 * dx).
+    float slope = -a * partial.x * 3.14159265 * sin(theta);
+    float norm = sqrt(1.0 + slope * slope);
+    float dist = abs(q.y - y) / norm;
+    float sweep = 1.0 / pow(norm, 0.24);
+    float core = exp(-dist * dist / (width * width));
+    float halo = exp(-dist / glow) * 0.44;
+    float scatter = exp(-dist / (glow * 4.2)) * 0.09;
+    return (core + halo + scatter) * sweep;
+  }
+
+  float partialSumBeam(vec2 q, float amplitude, float yOffset, float width, float glow) {
+    float x = q.x * 0.5 + 0.5;
+    float y = yOffset;
+    float slope = 0.0;
+    for (int i = 0; i < ${FOURIER_PARTIALS}; i++) {
+      vec3 p = uPartials[i];
+      float theta = p.z + TWO_PI * p.x * x;
+      float a = p.y * amplitude;
+      y += a * cos(theta);
+      slope += -a * p.x * 3.14159265 * sin(theta);
+    }
+    float norm = sqrt(1.0 + slope * slope);
+    float dist = abs(q.y - y) / norm;
+    float sweep = 1.0 / pow(norm, 0.28);
+    float core = exp(-dist * dist / (width * width));
+    float halo = exp(-dist / glow) * 0.40;
+    return (core + halo) * sweep;
   }
 
   void main() {
@@ -136,16 +268,19 @@ export const oscilloscopeFragment = /* glsl */ `
       * (1.0 - smoothstep(0.018 / max(aspect * 0.6, 0.6), 0.022 / max(aspect * 0.6, 0.6), abs(scope.x)));
     float ticks = max(tickX, tickY);
 
-    // Looks: x P31 classic green, y P11 lab cyan-blue, z P3 vintage amber dual-trace.
-    vec3 phosphor = vec3(0.14, 1.0, 0.44) * uVariants.x
-      + vec3(0.20, 0.78, 1.0) * uVariants.y
-      + vec3(1.0, 0.66, 0.14) * uVariants.z;
-    vec3 coreTint = vec3(0.84, 1.0, 0.90) * uVariants.x
-      + vec3(0.86, 0.96, 1.0) * uVariants.y
-      + vec3(1.0, 0.94, 0.76) * uVariants.z;
-    vec3 glassTint = vec3(0.006, 0.020, 0.011) * uVariants.x
-      + vec3(0.005, 0.014, 0.024) * uVariants.y
-      + vec3(0.022, 0.012, 0.004) * uVariants.z;
+    // Looks:
+    // x: Exact 4-band IFFT deconstruction (plays first)
+    // y: Dominant 5-partial Fourier sine deconstruction (plays second)
+    // z: Classic P31 green CRT single-trace oscilloscope
+    vec3 phosphor = vec3(0.18, 0.96, 0.56) * uVariants.x
+      + vec3(0.22, 0.80, 1.0) * uVariants.y
+      + vec3(0.14, 1.0, 0.44) * uVariants.z;
+    vec3 coreTint = vec3(0.88, 1.0, 0.94) * uVariants.x
+      + vec3(0.88, 0.96, 1.0) * uVariants.y
+      + vec3(0.84, 1.0, 0.90) * uVariants.z;
+    vec3 glassTint = vec3(0.006, 0.018, 0.014) * uVariants.x
+      + vec3(0.005, 0.013, 0.024) * uVariants.y
+      + vec3(0.006, 0.020, 0.011) * uVariants.z;
 
     float vignette = exp(-dot(scope * vec2(0.62, 0.70), scope * vec2(0.62, 0.70)));
     float scanlines = 0.94 + 0.06 * sin(vUv.y * uResolution.y * 1.4);
@@ -157,25 +292,123 @@ export const oscilloscopeFragment = /* glsl */ `
     vec3 graticule = phosphor * (majorGrid * graticuleLevel
       + (centerAxes * 0.55 + ticks * 0.75) * graticuleLevel * 1.35);
 
-    // Live beam (row 0 = 0.25) and warm phosphor persistence (row 1 = 0.75).
-    float amp = 0.64 + uBass * 0.14;
-    float beamWidth = 0.0052 + uKick * 0.0014;
-    float beamGlow = 0.024 + uKick * 0.012;
-    float liveBeam = beamProfile(scope, 0.25, amp, 0.0, beamWidth, beamGlow);
-    float trailBeam = beamProfile(scope, 0.75, amp, 0.0, beamWidth * 1.6, beamGlow * 1.5);
+    // Texture row centers for the 6-row oscilloscope texture.
+    float rowLive = 0.5 / 6.0;
+    float rowTrail = 1.5 / 6.0;
+    float rowSub = 2.5 / 6.0;
+    float rowBass = 3.5 / 6.0;
+    float rowMids = 4.5 / 6.0;
+    float rowHighs = 5.5 / 6.0;
 
-    // Dual-trace reference channel in the amber look.
-    float ch2 = 0.0;
-    if (uVariants.z > 0.0) {
-      vec2 shifted = vec2(scope.x + 0.08, scope.y);
-      ch2 = beamProfile(shifted, 0.25, amp * 0.55, -0.34, beamWidth * 0.95, beamGlow * 0.9)
-        * uVariants.z;
+    float spread = uDeconSpread;
+    float amp = 0.62 + uBass * 0.14;
+    float beamWidth = 0.0050 + uKick * 0.0012;
+    float beamGlow = 0.022 + uKick * 0.010;
+    float intensity = 0.92 + uHiHat * 0.24 + uKick * 0.20;
+
+    vec3 traceLight = vec3(0.0);
+
+    // Look 0 (x): Exact 4-band IFFT deconstruction.
+    // Composite waveform rises to the top lane while its 4 exact additive bands
+    // (Highs, Mids, Bass, Sub) peel apart below it.
+    if (uVariants.x > 0.001) {
+      float w = uVariants.x;
+      float compY = 0.62 * spread;
+      float compAmp = mix(amp, amp * 0.46, spread);
+      float liveBeam = beamProfile(scope, rowLive, compAmp, compY, beamWidth, beamGlow);
+      float trailBeam = beamProfile(scope, rowTrail, compAmp, compY, beamWidth * 1.5, beamGlow * 1.4);
+
+      vec3 bandLight = phosphor * (liveBeam * 0.95 + trailBeam * 0.30) * intensity
+        + coreTint * pow(clamp(liveBeam, 0.0, 1.2), 2.4) * (0.52 + uHiHat * 0.30);
+
+      // Subtle dashed separator between composite wave and deconstructed bands.
+      float sepLine = (1.0 - smoothstep(0.0, px * 3.8, abs(scope.y - 0.28 * spread)))
+        * smoothstep(0.2, 0.5, fract(scope.x * 18.0)) * spread * 0.16;
+      bandLight += phosphor * sepLine;
+
+      float bandAmp = mix(amp * 0.65, amp * 0.46, spread);
+      float subWidth = beamWidth * 0.88;
+      float subGlow = beamGlow * 0.85;
+      float bHighs = beamProfile(scope, rowHighs, bandAmp * 1.15, 0.08 * spread, subWidth, subGlow);
+      float bMids  = beamProfile(scope, rowMids,  bandAmp * 1.05, -0.18 * spread, subWidth, subGlow);
+      float bBass  = beamProfile(scope, rowBass,  bandAmp * 0.95, -0.44 * spread, subWidth, subGlow);
+      float bSub   = beamProfile(scope, rowSub,   bandAmp * 0.85, -0.70 * spread, subWidth, subGlow);
+
+      // Multi-channel lab scope phosphor colors (Highs -> Sub).
+      vec3 cHighs = vec3(0.30, 0.90, 1.0);
+      vec3 cMids  = vec3(0.24, 1.0, 0.56);
+      vec3 cBass  = vec3(1.0, 0.74, 0.22);
+      vec3 cSub   = vec3(1.0, 0.36, 0.28);
+
+      float laneVis = mix(0.28, 0.92, spread);
+      bandLight += (cHighs * bHighs + cMids * bMids + cBass * bBass + cSub * bSub)
+        * laneVis * intensity;
+      bandLight += vec3(0.95, 0.98, 1.0)
+        * (pow(clamp(bHighs, 0.0, 1.1), 2.6)
+          + pow(clamp(bMids, 0.0, 1.1), 2.6)
+          + pow(clamp(bBass, 0.0, 1.1), 2.6)
+          + pow(clamp(bSub, 0.0, 1.1), 2.6)) * 0.24 * laneVis;
+
+      traceLight += bandLight * w;
     }
 
-    float intensity = 0.92 + uHiHat * 0.28 + uKick * 0.22;
-    vec3 traceLight = phosphor * (liveBeam * 0.95 + trailBeam * 0.34) * intensity
-      + coreTint * pow(clamp(liveBeam, 0.0, 1.2), 2.4) * (0.55 + uHiHat * 0.35);
-    traceLight += vec3(1.0, 0.38, 0.16) * ch2 * 0.72;
+    // Look 1 (y): Dominant 5-partial Fourier sine deconstruction.
+    // Composite waveform sits on top with a faint partial-sum overlay while
+    // 5 pure analytical sinusoids peel apart into stacked lanes below.
+    if (uVariants.y > 0.001) {
+      float w = uVariants.y;
+      float compY = 0.64 * spread;
+      float compAmp = mix(amp, amp * 0.44, spread);
+      float liveBeam = beamProfile(scope, rowLive, compAmp, compY, beamWidth, beamGlow);
+      float trailBeam = beamProfile(scope, rowTrail, compAmp, compY, beamWidth * 1.5, beamGlow * 1.4);
+      float reconBeam = partialSumBeam(scope, compAmp, compY, beamWidth * 0.85, beamGlow * 0.85);
+
+      vec3 fourierLight = phosphor * (liveBeam * 0.92 + trailBeam * 0.28) * intensity
+        + coreTint * pow(clamp(liveBeam, 0.0, 1.2), 2.4) * (0.48 + uHiHat * 0.28)
+        + vec3(1.0, 0.78, 0.36) * reconBeam * 0.32 * spread;
+
+      float sepLine = (1.0 - smoothstep(0.0, px * 3.8, abs(scope.y - 0.32 * spread)))
+        * smoothstep(0.2, 0.5, fract(scope.x * 18.0)) * spread * 0.16;
+      fourierLight += phosphor * sepLine;
+
+      float partialAmp = mix(amp * 0.55, amp * 0.42, spread);
+      float pWidth = beamWidth * 0.82;
+      float pGlow = beamGlow * 0.78;
+      float laneVis = mix(0.24, 0.95, spread);
+
+      // 5 harmonic lanes ordered high-to-low like a spectrogram.
+      float p4 = sineBeamProfile(scope, uPartials[4], partialAmp * 1.25,  0.16 * spread, pWidth, pGlow);
+      float p3 = sineBeamProfile(scope, uPartials[3], partialAmp * 1.15, -0.06 * spread, pWidth, pGlow);
+      float p2 = sineBeamProfile(scope, uPartials[2], partialAmp * 1.05, -0.28 * spread, pWidth, pGlow);
+      float p1 = sineBeamProfile(scope, uPartials[1], partialAmp * 0.95, -0.50 * spread, pWidth, pGlow);
+      float p0 = sineBeamProfile(scope, uPartials[0], partialAmp * 0.85, -0.72 * spread, pWidth, pGlow);
+
+      vec3 c4 = vec3(0.64, 0.58, 1.0);
+      vec3 c3 = vec3(0.24, 0.86, 1.0);
+      vec3 c2 = vec3(0.22, 1.0, 0.72);
+      vec3 c1 = vec3(1.0, 0.78, 0.26);
+      vec3 c0 = vec3(1.0, 0.38, 0.32);
+
+      fourierLight += (c4 * p4 + c3 * p3 + c2 * p2 + c1 * p1 + c0 * p0) * laneVis * intensity;
+      fourierLight += vec3(0.95, 0.98, 1.0)
+        * (pow(clamp(p4, 0.0, 1.1), 2.6)
+          + pow(clamp(p3, 0.0, 1.1), 2.6)
+          + pow(clamp(p2, 0.0, 1.1), 2.6)
+          + pow(clamp(p1, 0.0, 1.1), 2.6)
+          + pow(clamp(p0, 0.0, 1.1), 2.6)) * 0.24 * laneVis;
+
+      traceLight += fourierLight * w;
+    }
+
+    // Look 2 (z): Classic P31 green single-trace CRT oscilloscope.
+    if (uVariants.z > 0.001) {
+      float w = uVariants.z;
+      float liveBeam = beamProfile(scope, rowLive, amp, 0.0, beamWidth, beamGlow);
+      float trailBeam = beamProfile(scope, rowTrail, amp, 0.0, beamWidth * 1.6, beamGlow * 1.5);
+      vec3 classicLight = phosphor * (liveBeam * 0.95 + trailBeam * 0.34) * intensity
+        + coreTint * pow(clamp(liveBeam, 0.0, 1.2), 2.4) * (0.55 + uHiHat * 0.35);
+      traceLight += classicLight * w;
+    }
 
     // Ambient phosphor bounce across the curved glass.
     vec3 glass = glassTint * (0.55 + 0.65 * vignette + uLoudness * 0.25) + glare;

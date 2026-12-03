@@ -12,7 +12,7 @@
 use std::f32::consts::PI;
 use std::sync::Arc;
 
-use realfft::{RealFftPlanner, RealToComplex, num_complex::Complex};
+use realfft::{ComplexToReal, RealFftPlanner, RealToComplex, num_complex::Complex};
 
 /// FFT window size. At 48 kHz this is ~42.7 ms (~23.4 Hz bin spacing),
 /// taking ~2 µs per frame on Apple Silicon NEON.
@@ -21,14 +21,24 @@ pub const FFT_SIZE: usize = 2048;
 pub const SPECTRUM_BINS: usize = 128;
 /// Number of time-domain waveform samples exported to the frontend.
 pub const WAVEFORM_SAMPLES: usize = 128;
+/// Number of frequency bands reconstructed via inverse FFT.
+pub const DECON_BANDS: usize = 4;
+/// Number of dominant Fourier sine partials exported (`[cycles, amp, phase]` each).
+pub const FOURIER_PARTIALS: usize = 5;
+/// Number of floats per Fourier partial (`cycles`, `amplitude`, `phase`).
+pub const PARTIAL_FLOATS: usize = 3;
 /// Number of header floats before the spectrum and waveform arrays.
 pub const HEADER_FLOATS: usize = 20;
 /// Binary frame layout version, stored in header slot 0.
-pub const FRAME_VERSION: f32 = 3.0;
+pub const FRAME_VERSION: f32 = 4.0;
 /// Loudness reported for silence or before the meter has 400 ms of audio.
 pub const SILENT_LUFS: f32 = -70.0;
 /// Total `f32` values in one binary visualizer frame.
-pub const FRAME_FLOATS: usize = HEADER_FLOATS + SPECTRUM_BINS + WAVEFORM_SAMPLES;
+pub const FRAME_FLOATS: usize = HEADER_FLOATS
+    + SPECTRUM_BINS
+    + WAVEFORM_SAMPLES
+    + DECON_BANDS * WAVEFORM_SAMPLES
+    + FOURIER_PARTIALS * PARTIAL_FLOATS;
 /// Total byte length of one binary visualizer frame.
 pub const FRAME_BYTES: usize = FRAME_FLOATS * 4;
 
@@ -36,15 +46,34 @@ const MIN_FREQ_HZ: f32 = 20.0;
 const MAX_FREQ_HZ: f32 = 20_000.0;
 const DB_FLOOR: f32 = -72.0;
 const DB_CEIL: f32 = -4.0;
+/// Center 1024-sample slice of the 2048-point Hann window (`512..1536`),
+/// where the window gain is >= 0.5 and can be divided out cleanly.
+const WAVE_WINDOW_START: usize = FFT_SIZE / 4;
+const WAVE_STRIDE: usize = (FFT_SIZE / 2) / WAVEFORM_SAMPLES;
+/// Crossover frequencies (Hz) for the 4 additive IFFT deconstruction bands:
+/// Sub (0-140), Bass (140-550), Mids (550-2200), Highs (2200-Nyquist).
+const DECON_CROSSOVERS_HZ: [f32; DECON_BANDS - 1] = [140.0, 550.0, 2_200.0];
+/// Musical frequency zones (Hz) for selecting the 5 dominant Fourier sine partials.
+const PARTIAL_ZONES_HZ: [(f32, f32); FOURIER_PARTIALS] = [
+    (25.0, 120.0),
+    (120.0, 280.0),
+    (280.0, 650.0),
+    (650.0, 1_500.0),
+    (1_500.0, 3_400.0),
+];
 
 /// Stateful, zero-allocation-per-frame DSP analyzer for live playback.
 pub struct VisualizerDsp {
     sample_rate: f32,
     fft: Arc<dyn RealToComplex<f32>>,
+    ifft: Arc<dyn ComplexToReal<f32>>,
     window: Vec<f32>,
     fft_in: Vec<f32>,
     fft_out: Vec<Complex<f32>>,
     fft_scratch: Vec<Complex<f32>>,
+    ifft_in: Vec<Complex<f32>>,
+    ifft_out: Vec<f32>,
+    ifft_scratch: Vec<Complex<f32>>,
     prev_mags: Vec<f32>,
     /// Ring buffer of recent left/right samples (length `FFT_SIZE`).
     ring_l: Vec<f32>,
@@ -54,6 +83,14 @@ pub struct VisualizerDsp {
     until_analysis: usize,
     /// Precomputed `(start_bin, end_bin)` ranges for the 128 log-spaced bars.
     bin_ranges: Vec<(usize, usize)>,
+    /// Precomputed partition-of-unity frequency masks for exact IFFT band deconstruction.
+    decon_masks: [Vec<f32>; DECON_BANDS],
+    /// Center-window composite waveform (`WAVEFORM_SAMPLES`) aligned with `band_waves`.
+    composite_wave: [f32; WAVEFORM_SAMPLES],
+    /// Exact additive IFFT band waveforms (`sum_b band_waves[b][i] == composite_wave[i]`).
+    band_waves: [[f32; WAVEFORM_SAMPLES]; DECON_BANDS],
+    /// Dominant Fourier sine partials: `[cycles_per_window, amplitude, phase_at_window_start]`.
+    partials: [[f32; PARTIAL_FLOATS]; FOURIER_PARTIALS],
     /// Smoothed outputs for liquid animation.
     smoothed_bins: [f32; SPECTRUM_BINS],
     smoothed_bands: [f32; 4],
@@ -81,19 +118,28 @@ impl VisualizerDsp {
     pub fn new(sample_rate: u32) -> Self {
         let mut planner = RealFftPlanner::<f32>::new();
         let fft = planner.plan_fft_forward(FFT_SIZE);
+        let ifft = planner.plan_fft_inverse(FFT_SIZE);
         let fft_out = fft.make_output_vec();
         let fft_scratch = fft.make_scratch_vec();
+        let ifft_in = ifft.make_input_vec();
+        let ifft_out = ifft.make_output_vec();
+        let ifft_scratch = ifft.make_scratch_vec();
         let window = hann_window(FFT_SIZE);
         let sr = (sample_rate.max(8_000)) as f32;
         let bin_ranges = compute_log_bin_ranges(sr);
+        let decon_masks = compute_decon_masks(sr);
 
         Self {
             sample_rate: sr,
             fft,
+            ifft,
             window,
             fft_in: vec![0.0; FFT_SIZE],
             fft_out,
             fft_scratch,
+            ifft_in,
+            ifft_out,
+            ifft_scratch,
             prev_mags: vec![0.0; FFT_SIZE / 2 + 1],
             ring_l: vec![0.0; FFT_SIZE],
             ring_r: vec![0.0; FFT_SIZE],
@@ -101,6 +147,10 @@ impl VisualizerDsp {
             hop_samples: analysis_hop(sample_rate),
             until_analysis: analysis_hop(sample_rate),
             bin_ranges,
+            decon_masks,
+            composite_wave: [0.0; WAVEFORM_SAMPLES],
+            band_waves: [[0.0; WAVEFORM_SAMPLES]; DECON_BANDS],
+            partials: [[0.0; PARTIAL_FLOATS]; FOURIER_PARTIALS],
             smoothed_bins: [0.0; SPECTRUM_BINS],
             smoothed_bands: [0.0; 4],
             smoothed_rms: [0.0; 2],
@@ -119,6 +169,7 @@ impl VisualizerDsp {
         if (sr - self.sample_rate).abs() > 1.0 {
             self.sample_rate = sr;
             self.bin_ranges = compute_log_bin_ranges(sr);
+            self.decon_masks = compute_decon_masks(sr);
             self.hop_samples = analysis_hop(sample_rate);
             self.meter = loudness_meter(sr);
             self.reset();
@@ -132,6 +183,13 @@ impl VisualizerDsp {
         self.prev_mags.fill(0.0);
         self.ring_pos = 0;
         self.until_analysis = self.hop_samples;
+        self.composite_wave.fill(0.0);
+        for band in &mut self.band_waves {
+            band.fill(0.0);
+        }
+        for partial in &mut self.partials {
+            partial.fill(0.0);
+        }
         self.percussion.fill(0.0);
         self.smoothed_bands.fill(0.0);
         self.smoothed_bins.fill(0.0);
@@ -230,17 +288,23 @@ impl VisualizerDsp {
         self.frame[HEADER_FLOATS..HEADER_FLOATS + SPECTRUM_BINS]
             .copy_from_slice(&self.smoothed_bins);
 
-        // Pack time-domain waveform (128 floats sampled across the latest 1024 frames).
+        // Pack time-domain waveform (128 floats from the center 1024-sample window,
+        // phase-aligned with the IFFT band waveforms and Fourier partials).
         let wave_offset = HEADER_FLOATS + SPECTRUM_BINS;
-        let stride = 8; // 128 * 8 = 1024 most recent samples (~21 ms)
-        let start = (self.ring_pos + FFT_SIZE - WAVEFORM_SAMPLES * stride) % FFT_SIZE;
-        for i in 0..WAVEFORM_SAMPLES {
-            let idx = (start + i * stride) % FFT_SIZE;
-            self.frame[wave_offset + i] = if playing {
-                f32::midpoint(self.ring_l[idx], self.ring_r[idx])
-            } else {
-                0.0
-            };
+        let bands_offset = wave_offset + WAVEFORM_SAMPLES;
+        let partials_offset = bands_offset + DECON_BANDS * WAVEFORM_SAMPLES;
+        if playing {
+            self.frame[wave_offset..bands_offset].copy_from_slice(&self.composite_wave);
+            for (b, band) in self.band_waves.iter().enumerate() {
+                let start = bands_offset + b * WAVEFORM_SAMPLES;
+                self.frame[start..start + WAVEFORM_SAMPLES].copy_from_slice(band);
+            }
+            for (p, partial) in self.partials.iter().enumerate() {
+                let start = partials_offset + p * PARTIAL_FLOATS;
+                self.frame[start..start + PARTIAL_FLOATS].copy_from_slice(partial);
+            }
+        } else {
+            self.frame[wave_offset..FRAME_FLOATS].fill(0.0);
         }
 
         let mut bytes = Vec::with_capacity(FRAME_BYTES);
@@ -272,7 +336,14 @@ impl VisualizerDsp {
             sum_lr += l * r;
             peak_l = peak_l.max(l.abs());
             peak_r = peak_r.max(r.abs());
-            self.fft_in[i] = f32::midpoint(l, r) * self.window[i];
+            let mono = f32::midpoint(l, r);
+            if i >= WAVE_WINDOW_START && (i - WAVE_WINDOW_START).is_multiple_of(WAVE_STRIDE) {
+                let sample_idx = (i - WAVE_WINDOW_START) / WAVE_STRIDE;
+                if sample_idx < WAVEFORM_SAMPLES {
+                    self.composite_wave[sample_idx] = mono;
+                }
+            }
+            self.fft_in[i] = mono * self.window[i];
         }
 
         let inv_n = 1.0 / (FFT_SIZE as f32);
@@ -396,6 +467,94 @@ impl VisualizerDsp {
             let unit = mag_to_unit(max_mag);
             self.smoothed_bins[i] = smooth_ar(self.smoothed_bins[i], unit, 0.72, 0.22);
         }
+
+        // 5. Exact 4-band inverse FFT decomposition over the center 1024-sample window.
+        // Dividing out the Hann window (which is >= 0.5 on 512..1536) preserves exact
+        // additivity: sum_b band_waves[b][i] == composite_wave[i].
+        let ifft_scale = 1.0 / (FFT_SIZE as f32);
+        for band in 0..DECON_BANDS {
+            let mask = &self.decon_masks[band];
+            for (dst, (&src, &gain)) in self
+                .ifft_in
+                .iter_mut()
+                .zip(self.fft_out.iter().zip(mask.iter()))
+            {
+                *dst = Complex::new(src.re * gain, src.im * gain);
+            }
+            // realfft requires strictly real DC and Nyquist bins on inverse transforms.
+            self.ifft_in[0].im = 0.0;
+            if let Some(nyquist) = self.ifft_in.last_mut() {
+                nyquist.im = 0.0;
+            }
+            if self
+                .ifft
+                .process_with_scratch(
+                    &mut self.ifft_in,
+                    &mut self.ifft_out,
+                    &mut self.ifft_scratch,
+                )
+                .is_ok()
+            {
+                for sample_idx in 0..WAVEFORM_SAMPLES {
+                    let pos = WAVE_WINDOW_START + sample_idx * WAVE_STRIDE;
+                    self.band_waves[band][sample_idx] =
+                        (self.ifft_out[pos] * ifft_scale) / self.window[pos];
+                }
+            }
+        }
+
+        // 6. Dominant Fourier sine partials: strongest parabolic-interpolated spectral peak
+        // in each of the 5 musical frequency zones.
+        let max_bin = FFT_SIZE / 2 - 1;
+        for (p, &(lo_hz, hi_hz)) in PARTIAL_ZONES_HZ.iter().enumerate() {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let b0 = ((lo_hz / bin_hz).floor() as usize).clamp(1, max_bin);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let b1 = ((hi_hz / bin_hz).ceil() as usize).clamp(b0, max_bin);
+
+            let mut best_bin = b0;
+            let mut best_mag = -1.0_f32;
+            let mut found_local_max = false;
+            for b in b0..=b1 {
+                let m = self.prev_mags[b];
+                let is_peak = m >= self.prev_mags[b - 1] && m >= self.prev_mags[b + 1];
+                if (is_peak && (!found_local_max || m > best_mag))
+                    || (!found_local_max && m > best_mag)
+                {
+                    best_bin = b;
+                    best_mag = m;
+                    if is_peak {
+                        found_local_max = true;
+                    }
+                }
+            }
+
+            if best_mag <= 1e-5 {
+                self.partials[p] = [0.0, 0.0, 0.0];
+                continue;
+            }
+
+            let m_prev = self.prev_mags[best_bin - 1];
+            let m_curr = self.prev_mags[best_bin];
+            let m_next = self.prev_mags[best_bin + 1];
+            let denom = m_prev - 2.0 * m_curr + m_next;
+            let delta = if denom.abs() > 1e-9 {
+                (0.5 * (m_prev - m_next) / denom).clamp(-0.5, 0.5)
+            } else {
+                0.0
+            };
+            let interp_bin = (best_bin as f32) + delta;
+            // Hann coherent gain is 0.5 and `prev_mags` already applied `2.0 / FFT_SIZE`,
+            // so multiplying the interpolated peak by 2.0 recovers the true sinusoid peak.
+            let peak_mag = (m_curr - 0.25 * (m_prev - m_next) * delta).max(m_curr);
+            let amplitude = (peak_mag * 2.0).clamp(0.0, 1.5);
+            // Cycles across the displayed 1024-sample window (= FFT_SIZE / 2).
+            let cycles = interp_bin * 0.5;
+            // Phase at WAVE_WINDOW_START (N/4), compensating for Hann symmetry phase shift.
+            let c = self.fft_out[best_bin];
+            let phase = c.im.atan2(c.re) + (PI * 0.5) * (best_bin as f32) - (PI * 0.5) * delta;
+            self.partials[p] = [cycles, amplitude, phase.rem_euclid(2.0 * PI)];
+        }
     }
 
     fn decay_to_idle(&mut self) {
@@ -471,6 +630,37 @@ fn compute_log_bin_ranges(sample_rate: f32) -> Vec<(usize, usize)> {
             (b0, b1)
         })
         .collect()
+}
+
+fn compute_decon_masks(sample_rate: f32) -> [Vec<f32>; DECON_BANDS] {
+    let num_bins = FFT_SIZE / 2 + 1;
+    let bin_hz = sample_rate / (FFT_SIZE as f32);
+    let mut masks = std::array::from_fn(|_| vec![0.0_f32; num_bins]);
+
+    for bin in 0..num_bins {
+        let hz = (bin as f32) * bin_hz;
+        // Raised-cosine crossovers (~±18% around each boundary) keep time-domain
+        // band traces smooth while guaranteeing sum_b masks[b][bin] == 1.0.
+        let mut remaining = 1.0_f32;
+        for (band, &fc) in DECON_CROSSOVERS_HZ.iter().enumerate() {
+            let lo = fc * 0.82;
+            let hi = fc * 1.18;
+            let high_pass = if hz <= lo {
+                0.0
+            } else if hz >= hi {
+                1.0
+            } else {
+                let t = (hz - lo) / (hi - lo);
+                0.5 - 0.5 * (PI * t).cos()
+            };
+            let low_pass = 1.0 - high_pass;
+            masks[band][bin] = remaining * low_pass;
+            remaining *= high_pass;
+        }
+        masks[DECON_BANDS - 1][bin] = remaining;
+    }
+
+    masks
 }
 
 #[cfg(test)]
@@ -597,5 +787,110 @@ mod tests {
         let reset = frame_floats(&dsp.compute_frame(true, 1.0, 180.0, false));
         assert!((reset[16] - SILENT_LUFS).abs() < 1e-6);
         assert!(reset.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn ifft_band_waves_sum_exactly_to_composite_waveform() {
+        let sr = 48_000_u32;
+        let mut dsp = VisualizerDsp::new(sr);
+        let mut samples = Vec::with_capacity(FFT_SIZE * 2);
+        for i in 0..FFT_SIZE {
+            let t = (i as f32) / (sr as f32);
+            let s = 0.35 * (2.0 * PI * 70.0 * t).sin()
+                + 0.25 * (2.0 * PI * 300.0 * t).sin()
+                + 0.20 * (2.0 * PI * 1_100.0 * t).sin()
+                + 0.15 * (2.0 * PI * 4_500.0 * t).sin();
+            samples.push(s);
+            samples.push(s);
+        }
+        dsp.push_interleaved_stereo(&samples);
+        let floats = frame_floats(&dsp.compute_frame(true, 0.5, 180.0, false));
+        let wave_offset = HEADER_FLOATS + SPECTRUM_BINS;
+        let bands_offset = wave_offset + WAVEFORM_SAMPLES;
+
+        let mut band_energy = [0.0_f32; DECON_BANDS];
+        for i in 0..WAVEFORM_SAMPLES {
+            let composite = floats[wave_offset + i];
+            let mut sum = 0.0_f32;
+            for b in 0..DECON_BANDS {
+                let v = floats[bands_offset + b * WAVEFORM_SAMPLES + i];
+                sum += v;
+                band_energy[b] += v * v;
+            }
+            assert!(
+                (sum - composite).abs() < 1e-4,
+                "sample {i}: band sum {sum} != composite {composite}"
+            );
+        }
+        for (b, &e) in band_energy.iter().enumerate() {
+            assert!(e > 0.1, "band {b} should carry energy: {e}");
+        }
+    }
+
+    #[test]
+    fn fourier_partials_recover_known_sinusoids() {
+        let sr = 48_000_u32;
+        let mut dsp = VisualizerDsp::new(sr);
+        // Three pure tones in zones 0 (25-120), 2 (280-650), and 3 (650-1500).
+        let freqs = [(70.3125_f32, 0.4_f32), (421.875, 0.3), (1_031.25, 0.2)];
+        let mut samples = Vec::with_capacity(FFT_SIZE * 2);
+        for i in 0..FFT_SIZE {
+            let t = (i as f32) / (sr as f32);
+            let s: f32 = freqs
+                .iter()
+                .map(|&(f, a)| a * (2.0 * PI * f * t + 0.7).cos())
+                .sum();
+            samples.push(s);
+            samples.push(s);
+        }
+        dsp.push_interleaved_stereo(&samples);
+        let floats = frame_floats(&dsp.compute_frame(true, 0.5, 180.0, false));
+        let wave_offset = HEADER_FLOATS + SPECTRUM_BINS;
+        let partials_offset = wave_offset + WAVEFORM_SAMPLES + DECON_BANDS * WAVEFORM_SAMPLES;
+
+        let read_partial = |p: usize| {
+            let o = partials_offset + p * PARTIAL_FLOATS;
+            (floats[o], floats[o + 1], floats[o + 2])
+        };
+        let (c0, a0, _) = read_partial(0);
+        let (c2, a2, _) = read_partial(2);
+        let (c3, a3, _) = read_partial(3);
+
+        let window_sec = (FFT_SIZE / 2) as f32 / (sr as f32);
+        assert!(
+            (c0 / window_sec - 70.3125).abs() < 3.0,
+            "zone 0 freq: {}",
+            c0 / window_sec
+        );
+        assert!((a0 - 0.4).abs() < 0.05, "zone 0 amp: {a0}");
+        assert!(
+            (c2 / window_sec - 421.875).abs() < 3.0,
+            "zone 2 freq: {}",
+            c2 / window_sec
+        );
+        assert!((a2 - 0.3).abs() < 0.05, "zone 2 amp: {a2}");
+        assert!(
+            (c3 / window_sec - 1_031.25).abs() < 3.0,
+            "zone 3 freq: {}",
+            c3 / window_sec
+        );
+        assert!((a3 - 0.2).abs() < 0.05, "zone 3 amp: {a3}");
+
+        // Verify phase alignment: summing the 3 extracted partials reproduces the composite wave.
+        let active = [read_partial(0), read_partial(2), read_partial(3)];
+        let mut max_err = 0.0_f32;
+        for i in 0..WAVEFORM_SAMPLES {
+            let u = (i as f32) / (WAVEFORM_SAMPLES as f32);
+            let recon: f32 = active
+                .iter()
+                .map(|&(cycles, amp, phase)| amp * (phase + 2.0 * PI * cycles * u).cos())
+                .sum();
+            let err = (recon - floats[wave_offset + i]).abs();
+            max_err = max_err.max(err);
+        }
+        assert!(
+            max_err < 0.06,
+            "reconstructed sum drifted from composite: {max_err}"
+        );
     }
 }

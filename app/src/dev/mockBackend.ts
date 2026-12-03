@@ -1084,7 +1084,7 @@ export function createMockBackend(): (
           error: null,
         };
       case "visualizer_frame":
-        return new ArrayBuffer(272 * 4);
+        return new ArrayBuffer(803 * 4);
       case "media_subscribe":
       case "set_keep_display_awake":
         return null;

@@ -146,6 +146,8 @@ export class VisualizerEngine {
   private readonly oscilloscopeUniforms = {
     ...this.uniforms,
     uOscilloscope: { value: this.oscilloscopeTexture },
+    uPartials: { value: this.oscilloscopeTrace.partials },
+    uDeconSpread: { value: 0 },
   };
   private readonly levels = new AudioLevelTracker();
   private readonly sceneCtx: SceneContext = {
@@ -276,6 +278,7 @@ export class VisualizerEngine {
     }
     if (scene === "oscilloscope" && this.activeScene !== scene) {
       this.oscilloscopeTrace.reset();
+      this.oscilloscopeUniforms.uDeconSpread.value = 0;
       this.oscilloscopeTexture.needsUpdate = true;
     }
     this.activeScene = scene;
@@ -419,7 +422,15 @@ export class VisualizerEngine {
         this.pulsarUniforms.uWaveHead.value = this.pulsarWaves.head;
         break;
       case "oscilloscope":
-        this.oscilloscopeTrace.update(dt, frame.waveform, frame.playing);
+        this.oscilloscopeTrace.update(
+          dt,
+          frame.waveform,
+          frame.playing,
+          frame.bandWaves,
+          frame.partials,
+        );
+        this.oscilloscopeUniforms.uDeconSpread.value =
+          this.oscilloscopeTrace.deconSpread;
         this.oscilloscopeTexture.needsUpdate = true;
         break;
       case "fractal":
