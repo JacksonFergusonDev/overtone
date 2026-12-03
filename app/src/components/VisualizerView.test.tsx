@@ -50,9 +50,9 @@ describe("VisualizerView fullscreen", () => {
     expect(useUi.getState().visualizerFullscreen).toBe(false);
   });
 
-  it("selects the Subwoofer scene from the scene controls", () => {
+  it("selects the Speaker scene from the scene controls", () => {
     render(<VisualizerView />);
-    const button = screen.getByRole("button", { name: "Subwoofer" });
+    const button = screen.getByRole("button", { name: "Speaker" });
     expect(button).toHaveAttribute("aria-pressed", "false");
 
     fireEvent.click(button);
