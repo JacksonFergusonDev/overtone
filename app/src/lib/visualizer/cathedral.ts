@@ -125,12 +125,12 @@ export class CathedralState {
     this.movX += 0.02 * this.dirX * safeDt * pace;
     this.movY += 0.04 * q1 * safeDt * pace;
 
-    const kickBoost = playing ? levels.kick * 0.032 + levels.bass * 0.018 : 0;
+    const kickBoost = playing ? levels.kick * 0.024 + levels.bass * 0.014 : 0;
     const dia =
-      0.035 +
-      0.095 * (1 + Math.sin(this.elapsed / 27 + this.phase1)) +
+      0.03 +
+      0.055 * (1 + Math.sin(this.elapsed / 27 + this.phase1)) +
       kickBoost;
-    const silhouette = 2 + Math.sin(this.elapsed / 27 + this.phase2 * 2.5);
+    const silhouette = 2.2 + Math.sin(this.elapsed / 27 + this.phase2 * 2.5);
     const wallSweep = Math.sin(this.elapsed / 16);
     const ripple = 0.0024 + (playing ? levels.highs * 0.0016 : 0);
 
@@ -182,9 +182,9 @@ const cathedralWarpFragment = /* glsl */ `
     float maxIter = 4.0 + 2.0 * iter6;
     for (int n = 1; n <= 6; ++n) {
       float fn = float(n);
-      float active = clamp(maxIter - fn + 1.0, 0.0, 1.0);
-      k1 += active * (-16.0 * fn * sign(k1)) * ky * ky;
-      ky = clamp(ky - 0.1 * active, 0.0, 1.0);
+      float iterWeight = clamp(maxIter - fn + 1.0, 0.0, 1.0);
+      k1 += iterWeight * (-16.0 * fn * sign(k1)) * ky * ky;
+      ky = clamp(ky - 0.1 * iterWeight, 0.0, 1.0);
     }
 
     float k2 = k1;
