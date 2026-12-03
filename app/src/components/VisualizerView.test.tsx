@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetBackend } from "../test/backendMock";
 import { resetStores } from "../test/render";
 import { setView, useUi } from "../store/ui";
+import { useVisualizer } from "../store/visualizer";
 import { VisualizerView } from "./VisualizerView";
 
 vi.mock("../lib/backend", () => import("../test/backendMock"));
@@ -47,5 +48,15 @@ describe("VisualizerView fullscreen", () => {
     expect(useUi.getState().visualizerFullscreen).toBe(true);
     setView("library");
     expect(useUi.getState().visualizerFullscreen).toBe(false);
+  });
+
+  it("selects the Subwoofer scene from the scene controls", () => {
+    render(<VisualizerView />);
+    const button = screen.getByRole("button", { name: "Subwoofer" });
+    expect(button).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(button);
+    expect(useVisualizer.getState().scene).toBe("subwoofer");
+    expect(button).toHaveAttribute("aria-pressed", "true");
   });
 });

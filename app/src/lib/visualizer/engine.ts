@@ -35,6 +35,7 @@ import {
   pixelFragment,
   synthwaveFragment,
 } from "./retroShaders";
+import { subwooferFragment } from "./subwoofer";
 import type { SceneContext } from "./scene";
 import {
   BarCadence,
@@ -179,6 +180,7 @@ export class VisualizerEngine {
     lattice: this.lattice.group,
     mosaic: screen(mosaicFragment, this.uniforms),
     oscilloscope: screen(oscilloscopeFragment, this.oscilloscopeUniforms),
+    subwoofer: screen(subwooferFragment, this.uniforms),
   };
 
   private readonly variations = {
@@ -195,6 +197,7 @@ export class VisualizerEngine {
     lattice: new SceneVariations(),
     mosaic: new SceneVariations(),
     oscilloscope: new SceneVariations(),
+    subwoofer: new SceneVariations(),
   };
   private readonly kickImpact = new BassImpact();
 
