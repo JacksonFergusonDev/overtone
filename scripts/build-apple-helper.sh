@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Builds overtone-apple, the Swift helper for Apple's on-device frameworks
+# (native/apple-helper), and stages it where Tauri bundles sidecars.
+#
+# usage: scripts/build-apple-helper.sh [--universal]
+#
+# Without --universal it builds for this Mac's architecture: the binary lands
+# in target/apple-helper/release/ (where debug builds of Overtone find it) and
+# is staged as app/src-tauri/binaries/overtone-apple-<host triple>.
+# With --universal it builds arm64 and x86_64 and stages
+# overtone-apple-universal-apple-darwin for `tauri build --target
+# universal-apple-darwin`.
+#
+# Music Understanding is compiled in only when the SDK has it (Xcode 27 or
+# later); the helper then reports it as unsupported. The build warns when
+# that happens so a release doesn't drop it unnoticed.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+    echo "The Apple helper only builds on macOS; skipping." >&2
+    exit 0
+fi
+
+package=native/apple-helper
+scratch=target/apple-helper
+binaries=app/src-tauri/binaries
+mkdir -p "$binaries"
+
+sdk=$(xcrun --sdk macosx --show-sdk-path)
+for framework in MusicUnderstanding FoundationModels; do
+    if [[ ! -d "$sdk/System/Library/Frameworks/$framework.framework" ]]; then
+        message="The macOS SDK at $sdk has no $framework, so the helper is built without it. Use a newer Xcode to include it."
+        if [[ -n "${GITHUB_ACTIONS:-}" ]]; then echo "::warning::$message"; else echo "warning: $message" >&2; fi
+    fi
+done
+
+if [[ "${1:-}" == "--universal" ]]; then
+    flags=(-c release --package-path "$package" --scratch-path "$scratch" --arch arm64 --arch x86_64)
+    swift build "${flags[@]}" --product overtone-apple
+    built="$(swift build "${flags[@]}" --show-bin-path)/overtone-apple"
+    triple=universal-apple-darwin
+else
+    flags=(-c release --package-path "$package" --scratch-path "$scratch")
+    swift build "${flags[@]}" --product overtone-apple
+    built="$(swift build "${flags[@]}" --show-bin-path)/overtone-apple"
+    triple=$(rustc -vV | awk '/^host: / {print $2}')
+fi
+
+cp "$built" "$binaries/overtone-apple-$triple"
+echo "Built $("$built" version) -> $binaries/overtone-apple-$triple"

@@ -152,8 +152,10 @@ jobs:
           for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             if [[ -z "${!name}" ]]; then unset "$name"; fi
           done
+          scripts/build-apple-helper.sh --universal
           pnpm --dir app tauri build --target universal-apple-darwin --bundles app,dmg \
-            --config src-tauri/tauri.release.conf.json "${extra_configs[@]}"
+            --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.sidecars.conf.json \
+            "${extra_configs[@]}"
 
       - name: Collect the release files
         run: |

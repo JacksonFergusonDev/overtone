@@ -108,5 +108,6 @@ overtone-core = { path = "crates/core" }
 overtone-model = { path = "crates/model" }
 overtone-fs = { path = "crates/fs" }
 overtone-ffmpeg = { path = "crates/ffmpeg" }
+overtone-apple-helper = { path = "crates/apple-helper" }
 overtone-metadata = { path = "crates/metadata" }
 overtone-testkit = { path = "crates/testkit" }

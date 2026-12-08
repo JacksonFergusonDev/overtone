@@ -47,6 +47,10 @@ function createBackend(): Mocked<Backend> {
       rekordbox: false,
       traktor: false,
     })),
+    appleFeatures: vi.fn(async () => ({
+      music_understanding: { state: "unsupported" as const, message: null },
+      foundation_models: { state: "unsupported" as const, message: null },
+    })),
     planSeratoSync: vi.fn(async () => []),
     applySeratoSync: vi.fn(),
     planRekordboxExport: vi.fn(),

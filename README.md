@@ -41,6 +41,8 @@ just ci       # run formatting, lint, type checks, and tests
 just build    # build the macOS .app bundle
 ```
 
+On macOS, `just dev` and `just build` also build `overtone-apple`, a small Swift helper for Apple's on-device frameworks (`native/apple-helper`), which needs Xcode. Xcode 27 or later includes Music Understanding; with an older Xcode the helper builds without it and the app hides that feature.
+
 `overtone-cli` is a command-line companion that shares the desktop app's library, audio analysis, and sync crates:
 
 ```bash

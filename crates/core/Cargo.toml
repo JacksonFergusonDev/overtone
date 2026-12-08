@@ -7,6 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+overtone-apple-helper.workspace = true
 overtone-audio.workspace = true
 overtone-ffmpeg.workspace = true
 overtone-metadata.workspace = true

@@ -1,3 +1,6 @@
+export type { AppleFeature } from "../bindings/AppleFeature";
+export type { AppleFeatures } from "../bindings/AppleFeatures";
+export type { AppleFeatureState } from "../bindings/AppleFeatureState";
 export type { AppStatus } from "../bindings/AppStatus";
 export type { AudioProperties } from "../bindings/AudioProperties";
 export type { AuditProgress } from "../bindings/AuditProgress";

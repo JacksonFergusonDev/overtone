@@ -171,3 +171,59 @@ describe("Playback settings", () => {
     expect(within(card).getByText(/isn't connected/)).toBeInTheDocument();
   });
 });
+
+describe("Apple on-device features", () => {
+  const unsupported = { state: "unsupported" as const, message: null };
+
+  it("says nothing on a Mac without them", async () => {
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(
+      screen.queryByRole("region", { name: "Apple on-device features" }),
+    ).toBeNull();
+  });
+
+  it("says nothing when everything works", async () => {
+    backend.appleFeatures.mockResolvedValue({
+      music_understanding: { state: "ready", message: null },
+      foundation_models: { state: "ready", message: null },
+    });
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(
+      screen.queryByRole("region", { name: "Apple on-device features" }),
+    ).toBeNull();
+  });
+
+  it("explains a supported feature that isn't working, and checks again", async () => {
+    backend.appleFeatures.mockResolvedValue({
+      music_understanding: unsupported,
+      foundation_models: {
+        state: "setup",
+        message: "macOS is still downloading the model.",
+      },
+    });
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const card = await screen.findByRole("region", {
+      name: "Apple on-device features",
+    });
+    expect(within(card).getByText("Apple Intelligence")).toBeTruthy();
+    expect(
+      within(card).getByText("macOS is still downloading the model."),
+    ).toBeTruthy();
+    expect(within(card).queryByText("Music Understanding")).toBeNull();
+
+    backend.appleFeatures.mockResolvedValue({
+      music_understanding: unsupported,
+      foundation_models: { state: "ready", message: null },
+    });
+    await user.click(within(card).getByRole("button", { name: "Check again" }));
+    expect(backend.appleFeatures).toHaveBeenLastCalledWith(true);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("region", { name: "Apple on-device features" }),
+      ).toBeNull(),
+    );
+  });
+});

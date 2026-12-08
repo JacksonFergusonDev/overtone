@@ -742,6 +742,12 @@ export function createMockBackend(): (
       refreshCounts();
       return null;
     },
+    // The browser mock is "a Mac without Apple's frameworks", so every
+    // Apple feature stays hidden, as it would on an older Mac.
+    apple_features: () => ({
+      music_understanding: { state: "unsupported", message: null },
+      foundation_models: { state: "unsupported", message: null },
+    }),
     dj_apps_running: (): RunningApps => ({
       serato: false,
       rekordbox: false,

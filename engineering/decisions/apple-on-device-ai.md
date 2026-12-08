@@ -1,6 +1,6 @@
 # Apple on-device AI: Music Understanding, Foundation Models, and the rest
 
-Decided December 7, 2026. Spikes in [engineering/spikes/apple-ai](../spikes/apple-ai/README.md). Nothing is implemented yet.
+Decided December 7, 2026. Spikes in [engineering/spikes/apple-ai](../spikes/apple-ai/README.md). The helper, its Rust client, capability probing, `ot apple status|analyze`, and the Settings card are implemented (see [Implementation](#implementation)); the features that use them are not yet.
 
 ## Summary
 
@@ -68,10 +68,19 @@ Prompts must be versioned, because the model changes with OS updates.
 
 ## Bridge: a Swift helper binary
 
-- A small Swift package in the repo builds `overtone-apple`, bundled as a Tauri sidecar beside ffmpeg. Its deployment target is macOS 26, with Music Understanding behind `if #available(macOS 27, *)`, so it weak-links.
-- Commands: `capabilities`, `analyze <path>` (Music Understanding, `Codable` result as JSON), and `suggest-tags` / `parse-search` (Foundation Models). Analysis batches run several helper processes for parallelism.
-- Rust spawns it from a crate under `crates/` so the CLI and app share it, and never spawns it below macOS 26.
+- A small Swift package builds `overtone-apple`, bundled as a Tauri sidecar. Its deployment target is macOS 13, with each framework behind `#if canImport` (so it builds on older SDKs) and `#available` (so it runs on older systems). The linker weak-links FoundationModels and MusicUnderstanding on its own (checked with `otool -L`), so the helper starts on any macOS 13 or later and reports what it can't do.
+- Commands: `capabilities` and `serve` (JSON lines on stdin and stdout). Requests run one at a time in a process; batch analysis starts several processes and keeps each for the whole batch, because the first track in a process loads the models.
+- Rust spawns it from a crate so the CLI and app share it, and never on Intel or other platforms.
 - Considered: the `foundation-models` crate (0.12.4, MIT or Apache-2.0, a Swift bridge built in `build.rs`) covers Foundation Models only and is young; a static library through `swift-rs` would put Swift in the app process. The Objective-C frameworks (Natural Language, SoundAnalysis) have `objc2-*` crates but need `unsafe`.
+
+### Sharing with other apps
+
+Another app of the maintainer's (Parallax, a book library on the same Tauri and Rust stack) will use some of the same frameworks, but not all: it has no use for Music Understanding, and Overtone has none for its likely Vision or speech features. So the code is split for extraction, not shared yet:
+
+- **Reusable, app-agnostic:** the Swift `HelperKit` module (wire protocol, capability states, `Helper` runner, timeouts), one module per framework (`HelperFoundationModels`, `HelperMusicUnderstanding`), and the Rust `overtone-apple-helper` crate (locating the helper from a `HelperConfig`, `probe` and its cache, `HelperProcess`, Music Understanding result types).
+- **Overtone's own:** the `overtone-apple` executable target (which features it links, and later its language-model prompts and `@Generable` types) and `overtone_core::apple` (binary name, environment variable, cache path, the feature list, and the `AppleFeatures` type the app shows).
+
+When a second app needs it, the reusable parts move to their own repository, consumed as a Swift package dependency and a Git dependency pinned to tags. Each app keeps building, signing, and bundling its own helper, because a sidecar is signed with the app that ships it. One shared helper binary was rejected: it would link frameworks each app doesn't use and tie their releases together.
 
 ## Availability and what the DJ sees
 
@@ -85,6 +94,16 @@ The helper's `capabilities` answer has one state per feature, cached until the O
 | `failed` | Supported Mac, but the probe or a later call errors, times out, or the helper crashes | Feature hidden; one line in Settings with the error |
 
 Music Understanding has no availability API, so its probe analyzes a short bundled clip once. A feature that fails mid-session drops to `failed` instead of showing errors in place.
+
+## Implementation
+
+- `native/apple-helper/`: the Swift package. `swift test` covers the protocol, capability reports, probe timeouts, and the result conversion that doesn't need the frameworks; CI runs it on `macos-15` runners, whose Xcode 16 SDK has neither framework, which checks the `#if canImport` guards.
+- `scripts/build-apple-helper.sh [--universal]` builds it and stages `app/src-tauri/binaries/overtone-apple-<triple>`; `just dev`, `just build`, and the release workflow run it, and `tauri.sidecars.conf.json` adds the sidecar to bundles. It's kept out of `tauri.conf.json` because Tauri's build script requires every `externalBin` to exist, which would make every `cargo build` need Swift.
+- Debug builds find the helper in `target/apple-helper/`; `OVERTONE_APPLE_HELPER` points at any other build.
+- The release runner (`macos-26`) has Xcode 26, so releases ship without Music Understanding until it moves to Xcode 27; the build script warns in the workflow when the SDK lacks a framework.
+- `crates/apple-helper` (`overtone-apple-helper`) and `crates/core/src/apple.rs`. The capability answer is cached in `~/Library/Caches/com.jacksonferguson.overtone/apple-capabilities.json`, keyed by macOS version, helper binary (path, size, modification time), and protocol version, and only when every feature is `ready` or `unsupported`.
+- The app asks once per session (`apple_features`) in the background at launch; the webview hides every Apple feature until it answers. Settings' **Apple on-device features** card appears only for `setup` or `failed`, with **Check again**.
+- Measured on the M3: the full capability probe takes 1.7 s (the Music Understanding probe analyzes an 8 s generated click track); `ot apple analyze` on a 233 s MP3 takes 3.1 s including process start, with the same result as the spike (132 BPM, E minor, 14 sections). Instrument activity curves are max-pooled to 0.5 s by default; at the framework's 20 points a second a 4-minute track's full analysis was 700 KB of JSON.
 
 ## Licensing
 

@@ -21,6 +21,7 @@ import {
   useGlobalHotkeys,
   useModalScopes,
 } from "./hooks/useAppHotkeys";
+import { loadAppleFeatures } from "./store/apple";
 import { loadLibrary, useLibrary } from "./store/library";
 import { restoreVolume, subscribeMediaCommands } from "./store/player";
 import { useUi, type View } from "./store/ui";
@@ -85,6 +86,7 @@ export default function App() {
 
   useEffect(() => {
     void loadLibrary();
+    void loadAppleFeatures();
     subscribeMediaCommands();
     restoreVolume();
   }, []);

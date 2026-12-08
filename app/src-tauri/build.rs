@@ -75,6 +75,7 @@ const COMMANDS: &[&str] = &[
     "analyze_track_beats",
     "media_subscribe",
     "set_keep_display_awake",
+    "apple_features",
 ];
 
 fn main() {

@@ -14,7 +14,7 @@ mod state;
 
 use tauri::Manager;
 
-use commands::{files, library, metadata, player, quality, sync, tags, vibes};
+use commands::{apple, files, library, metadata, player, quality, sync, tags, vibes};
 pub use error::CommandError;
 pub use state::AppState;
 
@@ -23,6 +23,7 @@ pub use state::AppState;
 fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
     tauri::Builder::<R>::new().invoke_handler(tauri::generate_handler![
         library::app_status,
+        apple::apple_features,
         library::list_tracks,
         library::find_duplicates,
         library::list_roots,
@@ -234,6 +235,7 @@ mod tests {
             ("create_vibe", serde_json::json!({ "path": "Dubs/Deep" })),
             ("sync_history", serde_json::json!({ "limit": 5 })),
             ("dj_apps_running", serde_json::json!({})),
+            ("apple_features", serde_json::json!({})),
             ("lookup_settings", serde_json::json!({})),
             ("list_suggestions", serde_json::json!({})),
             ("plan_conversion", serde_json::json!({ "trackIds": [] })),

@@ -17,6 +17,7 @@ import {
 import { useLibrary } from "../store/library";
 import { notify, notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";
+import { AppleCard } from "./AppleSettings";
 import { FilesCard, LookupCard } from "./FilesSettings";
 
 export function ProgressBar({
@@ -435,6 +436,7 @@ export function SettingsView() {
       <Audit />
       <LookupCard />
       <FilesCard />
+      <AppleCard />
       <section className="card" aria-labelledby="settings-about">
         <h2 id="settings-about">About</h2>
         <dl className="facts">

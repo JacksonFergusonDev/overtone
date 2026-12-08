@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use ts_rs::TS;
 
+pub mod apple;
 pub mod audit;
 pub mod convert;
 pub mod duplicates;
@@ -50,6 +51,8 @@ pub enum CoreError {
     Traktor(#[from] TraktorError),
     #[error(transparent)]
     Ffmpeg(#[from] overtone_ffmpeg::FfmpegError),
+    #[error(transparent)]
+    Apple(#[from] overtone_apple_helper::HelperError),
     #[error("couldn't find a folder for Overtone's data; set OVERTONE_DATA_DIR")]
     NoDataDir,
     #[error("can't add {path} as a library folder: {reason}")]
@@ -100,6 +103,8 @@ impl CoreError {
             Self::Traktor(_) => "traktor",
             Self::Ffmpeg(overtone_ffmpeg::FfmpegError::NotFound) => "ffmpeg_missing",
             Self::Ffmpeg(_) => "ffmpeg",
+            Self::Apple(overtone_apple_helper::HelperError::Command { .. }) => "apple_analysis",
+            Self::Apple(_) => "apple_helper",
             Self::NoDataDir => "no_data_dir",
             Self::InvalidRoot { .. } => "invalid_root",
             Self::Worker(_) => "worker",

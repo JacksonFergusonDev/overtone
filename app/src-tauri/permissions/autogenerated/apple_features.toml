@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-apple-features"
+description = "Enables the apple_features command without any pre-configured scope."
+commands.allow = ["apple_features"]
+
+[[permission]]
+identifier = "deny-apple-features"
+description = "Denies the apple_features command without any pre-configured scope."
+commands.deny = ["apple_features"]

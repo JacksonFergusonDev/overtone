@@ -3560,6 +3560,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "overtone-apple-helper"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "overtone-audio"
 version = "0.1.0"
 dependencies = [
@@ -3612,6 +3623,7 @@ dependencies = [
 name = "overtone-core"
 version = "0.1.0"
 dependencies = [
+ "overtone-apple-helper",
  "overtone-audio",
  "overtone-ffmpeg",
  "overtone-fs",
