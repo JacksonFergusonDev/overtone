@@ -1,4 +1,6 @@
-# GitHub hosts this runner. Remove the entry when actionlint recognizes the label.
+# GitHub hosts these runners. Remove an entry when actionlint recognizes the label.
 self-hosted-runner:
   labels:
     - ubuntu-26.04-arm
+    # macOS 27 with Xcode 27, for the Apple helper's Music Understanding.
+    - xcode-27
