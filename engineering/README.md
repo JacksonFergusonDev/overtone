@@ -20,6 +20,7 @@
 - [System media integration: Now Playing, media keys, and display sleep](decisions/system-media-integration.md)
 - [Playback output: resampling, downmixing, and device choice](decisions/playback-resampling.md)
 - [Open source projects to port from or study](decisions/oss-reference-projects.md)
+- [Apple on-device AI: Music Understanding, Foundation Models, and the rest](decisions/apple-on-device-ai.md)
 
 ## Plans and operations
 
