@@ -45,7 +45,7 @@ jobs:
 
       - name: Restore Rust dependencies for portability
         if: runner.os != 'macOS'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@a9135f4e0de3a5b141476963502d6a21c4b08f20 # ci/shared-rust-cache
         with:
           key: ${{ matrix.target }}
 

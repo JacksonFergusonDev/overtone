@@ -61,6 +61,8 @@ jobs:
     needs: verify
     permissions:
       contents: read
+      # ci.yml's prune job asks for this; it runs only on pushes to main.
+      actions: write
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository] actionlint resolves the local workflow with this syntax.
 
   # One app for Apple silicon and Intel, so downloads need one universal DMG.
