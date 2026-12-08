@@ -34,7 +34,7 @@ Apple Intelligence can't be turned off on macOS 27, so `.appleIntelligenceNotEna
 - `loudness`: BS.1770 integrated, momentary, short-term, and peak.
 - `pace`: events per minute over time ranges.
 
-No genre, mood, or stems.
+No genre, mood, or stems. The [full output inventory](music-understanding-outputs.md) measures each field, including an undocumented `structurePredictions` block, and lists what Overtone can derive.
 
 ### Measured against Serato's tags
 
