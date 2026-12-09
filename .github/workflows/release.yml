@@ -52,9 +52,11 @@ jobs:
     name: Check the tag and notes
     permissions:
       contents: read
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@5cb2363ab95a512e8d43cc5cb7925a58451cd63a # v1.2.0
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@a680bedb1457f6ea5ff44b282459f900d7d9005a # pin: allow
     with:
       dry_run: ${{ github.event_name != 'push' }}
+      # The CLI's targets; the matrix picks their runners.
+      targets: aarch64-apple-darwin,x86_64-apple-darwin
 
   ci:
     name: CI
@@ -180,47 +182,28 @@ jobs:
     permissions:
       contents: read
     strategy:
-      matrix:
-        include:
-          - os: macos-15
-            target: aarch64-apple-darwin
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-    env:
-      VERSION: ${{ needs.verify.outputs.version }}
-      TARGET: ${{ matrix.target }}
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.verify.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install native Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - name: Build and package the CLI
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/build-rust-binary@a680bedb1457f6ea5ff44b282459f900d7d9005a # pin: allow
         with:
-          toolchain: 1.100.0-${{ matrix.target }}
-
-      - name: Build the CLI
-        run: cargo build --locked --release -p overtone-cli --target "$TARGET"
-
-      - name: Package the CLI
-        run: |
-          stage="$RUNNER_TEMP/stage"
-          mkdir -p "$stage" "$RUNNER_TEMP/cli"
-          cp "target/$TARGET/release/overtone-cli" "$stage/"
-          cp LICENSE "$stage/"
-          "$stage/overtone-cli" --version | grep -F "$VERSION"
-          archive="$RUNNER_TEMP/cli/overtone-cli-${VERSION}-${TARGET}.tar.gz"
-          tar -czf "$archive" -C "$stage" overtone-cli LICENSE
-          (cd "$RUNNER_TEMP/cli" && shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256")
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: cli-${{ matrix.target }}
-          path: ${{ runner.temp }}/cli/
-          if-no-files-found: error
+          target: ${{ matrix.target }}
+          toolchain: 1.100.0
+          package: overtone-cli
+          binary: overtone-cli
+          version: ${{ needs.verify.outputs.version }}
+          archive-template: "{binary}-{version}-{target}"
+          extra-files: LICENSE
+          artifact-name: "cli-{target}"
 
   # In a dry run this writes latest.json and checks every file is there, then
-  # uploads it as an artifact instead of publishing.
+  # uploads it as an artifact instead of publishing. A real release is a draft
+  # until every file is up, so nobody sees a release half there.
   publish:
     name: Publish the GitHub release
     needs: [ verify, ci, app, cli ]
@@ -228,6 +211,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       VERSION: ${{ needs.verify.outputs.version }}
       PRERELEASE: ${{ needs.verify.outputs.prerelease }}
@@ -258,17 +243,7 @@ jobs:
                 "darwin-aarch64": {signature: $signature, url: $url},
                 "darwin-x86_64": {signature: $signature, url: $url}}}' \
             > latest.json
-
-      - name: Check every release file is there
-        working-directory: ${{ runner.temp }}/release
-        run: |
-          for file in "Overtone_${VERSION}_universal.dmg" "Overtone_${VERSION}_universal.app.tar.gz" \
-            "Overtone_${VERSION}_universal.app.tar.gz.sig" latest.json \
-            "overtone-cli-${VERSION}-aarch64-apple-darwin.tar.gz" "overtone-cli-${VERSION}-x86_64-apple-darwin.tar.gz"; do
-            [[ -s "$file" ]] || { echo "::error::Missing ${file}"; exit 1; }
-          done
           jq . latest.json
-          ls -l
 
       - name: Keep the dry run's files
         if: env.DRY_RUN == 'true'
@@ -278,23 +253,31 @@ jobs:
           path: ${{ runner.temp }}/release/latest.json
           if-no-files-found: error
 
-      # A draft until every file is up, so nobody sees a release half there.
+      - name: Check, attest and upload the release files to a draft
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/create-draft-release@a680bedb1457f6ea5ff44b282459f900d7d9005a # pin: allow
+        with:
+          tag: ${{ env.TAG }}
+          title: Overtone ${{ env.VERSION }}
+          working-directory: ${{ runner.temp }}/release
+          notes-file: notes.md
+          prerelease: ${{ env.PRERELEASE }}
+          dry-run: ${{ env.DRY_RUN }}
+          files: |
+            Overtone_${{ env.VERSION }}_universal.dmg
+            Overtone_${{ env.VERSION }}_universal.app.tar.gz
+            Overtone_${{ env.VERSION }}_universal.app.tar.gz.sig
+            overtone-cli-${{ env.VERSION }}-*.tar.gz
+            overtone-cli-${{ env.VERSION }}-*.tar.gz.sha256
+            latest.json
+
       # A prerelease never becomes "latest", so the updater keeps offering the
       # newest stable version.
-      - name: Publish
+      - name: Publish the release
         if: env.DRY_RUN != 'true'
-        working-directory: ${{ runner.temp }}/release
-        run: |
-          flags=(--draft --verify-tag --title "Overtone ${VERSION}" --notes-file notes.md)
-          if [[ "$PRERELEASE" == "true" ]]; then flags+=(--prerelease); fi
-          gh release create "$TAG" "${flags[@]}" \
-            Overtone_*_universal.dmg Overtone_*_universal.app.tar.gz Overtone_*_universal.app.tar.gz.sig \
-            overtone-cli-*.tar.gz overtone-cli-*.tar.gz.sha256 latest.json
-          if [[ "$PRERELEASE" == "true" ]]; then
-            gh release edit "$TAG" --draft=false
-          else
-            gh release edit "$TAG" --draft=false --latest
-          fi
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/publish-draft-release@a680bedb1457f6ea5ff44b282459f900d7d9005a # pin: allow
+        with:
+          tag: ${{ env.TAG }}
+          prerelease: ${{ env.PRERELEASE }}
 
   # A dry run updates the formula and keeps it as an artifact, without pushing.
   homebrew:
