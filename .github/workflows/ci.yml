@@ -105,4 +105,4 @@ jobs:
     needs: [macos]
     permissions:
       actions: write
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/prune-rust-caches.yml@a9135f4e0de3a5b141476963502d6a21c4b08f20 # ci/shared-rust-cache
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/prune-rust-caches.yml@d266501c99dcb06b2e09428ac1850eeeb0693ace # ci/shared-rust-cache
