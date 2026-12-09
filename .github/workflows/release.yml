@@ -52,7 +52,7 @@ jobs:
     name: Check the tag and notes
     permissions:
       contents: read
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@a680bedb1457f6ea5ff44b282459f900d7d9005a # pin: allow
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@61676beefb2e9e32d5e2c062e278b96739136a27 # pin: allow
     with:
       dry_run: ${{ github.event_name != 'push' }}
       # The CLI's targets; the matrix picks their runners.
@@ -190,7 +190,7 @@ jobs:
           persist-credentials: false
 
       - name: Build and package the CLI
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/build-rust-binary@a680bedb1457f6ea5ff44b282459f900d7d9005a # pin: allow
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/build-rust-binary@61676beefb2e9e32d5e2c062e278b96739136a27 # pin: allow
         with:
           target: ${{ matrix.target }}
           toolchain: 1.100.0
@@ -254,7 +254,7 @@ jobs:
           if-no-files-found: error
 
       - name: Check, attest and upload the release files to a draft
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/create-draft-release@a680bedb1457f6ea5ff44b282459f900d7d9005a # pin: allow
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/create-draft-release@61676beefb2e9e32d5e2c062e278b96739136a27 # pin: allow
         with:
           tag: ${{ env.TAG }}
           title: Overtone ${{ env.VERSION }}
@@ -274,7 +274,7 @@ jobs:
       # newest stable version.
       - name: Publish the release
         if: env.DRY_RUN != 'true'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/publish-draft-release@a680bedb1457f6ea5ff44b282459f900d7d9005a # pin: allow
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/publish-draft-release@61676beefb2e9e32d5e2c062e278b96739136a27 # pin: allow
         with:
           tag: ${{ env.TAG }}
           prerelease: ${{ env.PRERELEASE }}
