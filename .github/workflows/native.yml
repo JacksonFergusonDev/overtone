@@ -45,7 +45,7 @@ jobs:
 
       - name: Restore Rust dependencies for portability
         if: runner.os != 'macOS'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@5cb2363ab95a512e8d43cc5cb7925a58451cd63a # v1.2.0
         with:
           key: ${{ matrix.target }}
 
@@ -59,7 +59,7 @@ jobs:
       - name: Restore full macOS Rust cache
         id: rust-cache
         if: runner.os == 'macOS'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@bc4cf5030fcf4f848c703a097990b2173642dd97 # v1.1.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@5cb2363ab95a512e8d43cc5cb7925a58451cd63a # v1.2.0
         with:
           target: ${{ matrix.target }}
           rust-version: ${{ steps.rust.outputs.cachekey }}
@@ -84,7 +84,7 @@ jobs:
         # Pull request caches can't be shared and would evict main's cache,
         # so the finish action saves only on the default branch.
         if: runner.os == 'macOS'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@bc4cf5030fcf4f848c703a097990b2173642dd97 # v1.1.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@5cb2363ab95a512e8d43cc5cb7925a58451cd63a # v1.2.0
         with:
           key: ${{ steps.rust-cache.outputs.key }}
           cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
