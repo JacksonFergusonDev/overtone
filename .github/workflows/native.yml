@@ -51,7 +51,11 @@ jobs:
 
       - name: Install Linux system libraries
         if: runner.os == 'Linux'
+        # A stalled mirror can hang one download for minutes; fail fast instead.
+        timeout-minutes: 5
         run: |
+          # Drop a mirror connection that stalls for 20 s and retry the download.
+          echo 'Acquire::http::Timeout "20"; Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
