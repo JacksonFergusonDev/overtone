@@ -83,7 +83,9 @@ enum Analyzer {
             }
             requested.insert(type)
         }
-        let asset = AVURLAsset(url: url)
+        // Precise timing, or compressed formats such as MP3 can come back with
+        // times that drift from a sample-accurate decode.
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let session: MusicUnderstandingSession
         let result: MusicUnderstandingSession.SessionResult
         do {
@@ -93,16 +95,15 @@ enum Analyzer {
             throw HelperError(code: code(error), message: "\(error)")
         }
         let duration = try? await asset.load(.duration).seconds
+        let interval = params.curveInterval ?? AnalyzeParams.defaultCurveInterval
         return MusicAnalysis(
             osBuild: operatingSystemBuild(),
             duration: duration.flatMap(finite),
             rhythm: result.rhythm.map(rhythm),
             keys: result.key.map(keys),
             structure: result.structure.map(structure),
-            instruments: result.instrumentActivity.map {
-                instruments($0, interval: params.activityInterval ?? AnalyzeParams.defaultActivityInterval)
-            },
-            loudness: result.loudness.map(loudness),
+            instruments: result.instrumentActivity.map { instruments($0, interval: interval) },
+            loudness: result.loudness.map { loudness($0, interval: interval) },
             pace: result.pace.map { $0.ranges.map { span($0.range, $0.value) } }
         )
     }
@@ -167,7 +168,7 @@ enum Analyzer {
         for instrument in names {
             all[instrument.rawValue] = InstrumentActivity(
                 spans: (r.ranges[instrument] ?? []).map(span),
-                activity: maxPool(
+                activity: curve(
                     (r.activity[instrument] ?? []).map {
                         TimedValue(time: seconds($0.time), value: finite(Double($0.value)) ?? 0)
                     }, interval: interval))
@@ -175,10 +176,14 @@ enum Analyzer {
         return all
     }
 
-    static func loudness(_ r: LoudnessResult) -> LoudnessAnalysis {
-        LoudnessAnalysis(
+    static func loudness(_ r: LoudnessResult, interval: Double) -> LoudnessAnalysis {
+        let shortTerm = r.shortTerm.map {
+            TimedValue(time: seconds($0.time), value: max(silentLoudness, finite(Double($0.value)) ?? silentLoudness))
+        }
+        return LoudnessAnalysis(
             integrated: finite(Double(r.integrated.value)),
-            peak: finite(Double(r.peak.value)) ?? 0)
+            peak: finite(Double(r.peak.value)) ?? 0,
+            shortTerm: shortTerm.isEmpty ? nil : curve(shortTerm, interval: interval))
     }
 }
 

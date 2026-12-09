@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use clap::{Subcommand, ValueEnum};
 use overtone_core::CoreError;
 use overtone_core::apple::{self, AnalyzeOptions, HelperError, MusicAnalysis};
-use overtone_core::model::MusicalKey;
+use overtone_core::model::{Instrument, MusicMap, MusicalKey, SectionKind};
+use overtone_core::music_map;
+use serde::Serialize;
 
 use crate::output::{Output, table};
 
@@ -20,8 +22,9 @@ pub enum AppleCommand {
         refresh: bool,
     },
     /// Analyze one audio file with Music Understanding (macOS 27): beats,
-    /// tempo, key, sections, vocal activity, and loudness. Only reads the
-    /// file; nothing is saved.
+    /// tempo, key, labeled sections, instrument activity, and loudness.
+    /// Only reads the file; nothing is saved. `--json` prints the raw
+    /// analysis and, for a full analysis, Overtone's map built from it.
     Analyze {
         file: PathBuf,
         /// Run only these analyses (faster).
@@ -108,15 +111,67 @@ fn analyze(file: &std::path::Path, only: &[Analysis], out: &Output) -> Result<()
     }
     let options = AnalyzeOptions {
         analyses: (!only.is_empty()).then(|| only.iter().map(|&a| a.into()).collect()),
-        activity_interval: None,
+        curve_interval: Some(music_map::CURVE_INTERVAL_SEC),
     };
     let path = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
     let analysis = apple::MusicAnalyzer::start()?.analyze(&path, &options)?;
-    out.emit(&analysis, || print_summary(&analysis));
+    let map = only
+        .is_empty()
+        .then(|| music_map::build(&analysis))
+        .flatten();
+    let report = Report { analysis, map };
+    out.emit(&report, || {
+        print_summary(&report.analysis, report.map.as_ref());
+    });
     Ok(())
 }
 
-fn print_summary(analysis: &MusicAnalysis) {
+#[derive(Serialize)]
+struct Report {
+    analysis: MusicAnalysis,
+    map: Option<MusicMap>,
+}
+
+fn kind_name(kind: SectionKind) -> &'static str {
+    match kind {
+        SectionKind::Intro => "intro",
+        SectionKind::Verse => "verse",
+        SectionKind::Buildup => "buildup",
+        SectionKind::Drop => "drop",
+        SectionKind::Breakdown => "breakdown",
+        SectionKind::Outro => "outro",
+    }
+}
+
+fn print_map(map: &MusicMap) {
+    println!("Sections:");
+    for section in &map.sections {
+        let bars = map
+            .bars
+            .iter()
+            .filter(|&&b| b >= section.start_sec - 0.01 && b < section.end_sec - 0.01)
+            .count();
+        println!(
+            "  {:>5}  {:<9}  {bars:>2} bars  energy {:.2}",
+            clock(f64::from(section.start_sec)),
+            kind_name(section.kind),
+            section.energy
+        );
+    }
+    for (instrument, name) in [(Instrument::Vocal, "Vocal"), (Instrument::Drum, "Drum")] {
+        let intro = map.free_intro_sec(instrument);
+        let outro = map.free_outro_sec(instrument);
+        println!(
+            "{name}-free intro: {} bars ({}), outro: {} bars ({})",
+            map.bars_before(intro),
+            clock(f64::from(intro)),
+            map.bars_from(map.duration_sec - outro),
+            clock(f64::from(outro))
+        );
+    }
+}
+
+fn print_summary(analysis: &MusicAnalysis, map: Option<&MusicMap>) {
     if let Some(rhythm) = &analysis.rhythm {
         if let Some(bpm) = rhythm.bpm {
             println!(
@@ -143,7 +198,9 @@ fn print_summary(analysis: &MusicAnalysis) {
             .collect();
         println!("Key: {}", names.join(", "));
     }
-    if let Some(structure) = &analysis.structure {
+    if let Some(map) = map {
+        print_map(map);
+    } else if let Some(structure) = &analysis.structure {
         let starts: Vec<String> = structure.sections.iter().map(|s| clock(s.start)).collect();
         println!(
             "Sections: {} starting {}; phrases: {}",
@@ -152,7 +209,7 @@ fn print_summary(analysis: &MusicAnalysis) {
             structure.phrases.len()
         );
     }
-    if analysis.instruments.is_some() {
+    if map.is_none() && analysis.instruments.is_some() {
         if let Some(intro) = analysis.vocal_free_intro() {
             println!("Vocal-free intro: {}", clock(intro));
         }

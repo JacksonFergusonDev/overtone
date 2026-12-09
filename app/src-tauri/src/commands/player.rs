@@ -9,8 +9,9 @@ use overtone_audio::analysis::beats::{analyze_beat_structure, estimate_bpm, is_m
 use overtone_audio::playback::output_devices;
 use overtone_audio::tags::read_cover_art;
 use overtone_core::model::{BeatStructure, OutputDevice, OutputDevices, PlaybackState, TrackId};
-use tauri::State;
+use overtone_core::music_map;
 use tauri::ipc::{Channel, Response};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::join_error;
 use crate::error::CommandError;
@@ -169,8 +170,13 @@ pub fn visualizer_frame(state: State<'_, AppState>) -> Response {
 
 /// Runs `Beat This!` beat/downbeat detection + hybrid DSP structural segmentation
 /// on `track_id`, caching the result on disk so revisiting a track is instant.
+///
+/// When Music Understanding is ready, its labeled sections replace the DSP
+/// segmentation, and its beat grid stands in when the Beat This! models
+/// can't load.
 #[tauri::command]
-pub async fn analyze_track_beats(
+pub async fn analyze_track_beats<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     track_id: TrackId,
 ) -> Result<BeatStructure, CommandError> {
@@ -184,33 +190,49 @@ pub async fn analyze_track_beats(
     let cache_key = audio_hash.unwrap_or_else(|| format!("track_{}", track_id.0));
     let cache_path = beats_dir.join(format!("{cache_key}.json"));
 
-    tauri::async_runtime::spawn_blocking(move || {
-        // A DSP placeholder grid (models unavailable, e.g. offline) is never
-        // reused or cached, so the track gets real beats once they load.
-        if let Ok(raw) = fs::read_to_string(&cache_path)
-            && let Ok(mut cached) = serde_json::from_str::<BeatStructure>(&raw)
-            && is_model_result(&cached)
-        {
-            // Older caches hold a tempo from the median beat interval, which
-            // Beat This!'s 20 ms grid skews; the beats themselves are fine.
-            cached.bpm = estimate_bpm(&cached.beats);
-            return Ok(cached);
-        }
-
-        let result = analyze_beat_structure(&path, &model_dir)
-            .map_err(|err| CommandError::internal(err.to_string()))?;
-
-        if is_model_result(&result)
-            && fs::create_dir_all(&beats_dir).is_ok()
-            && let Ok(json) = serde_json::to_string(&result)
-        {
-            let tmp = cache_path.with_extension("json.part");
-            if fs::write(&tmp, json).is_ok() {
-                let _ = fs::rename(&tmp, &cache_path);
+    let beats =
+        tauri::async_runtime::spawn_blocking(move || -> Result<BeatStructure, CommandError> {
+            // A DSP placeholder grid (models unavailable, e.g. offline) is never
+            // reused or cached, so the track gets real beats once they load.
+            if let Ok(raw) = fs::read_to_string(&cache_path)
+                && let Ok(mut cached) = serde_json::from_str::<BeatStructure>(&raw)
+                && is_model_result(&cached)
+            {
+                // Older caches hold a tempo from the median beat interval, which
+                // Beat This!'s 20 ms grid skews; the beats themselves are fine.
+                cached.bpm = estimate_bpm(&cached.beats);
+                return Ok(cached);
             }
-        }
-        Ok(result)
+
+            let result = analyze_beat_structure(&path, &model_dir)
+                .map_err(|err| CommandError::internal(err.to_string()))?;
+
+            if is_model_result(&result)
+                && fs::create_dir_all(&beats_dir).is_ok()
+                && let Ok(json) = serde_json::to_string(&result)
+            {
+                let tmp = cache_path.with_extension("json.part");
+                if fs::write(&tmp, json).is_ok() {
+                    let _ = fs::rename(&tmp, &cache_path);
+                }
+            }
+            Ok(result)
+        })
+        .await
+        .map_err(|err| join_error(&err))??;
+
+    let map = tauri::async_runtime::spawn_blocking(move || {
+        super::apple::music_map_for(&app.state::<AppState>(), track_id)
     })
     .await
-    .map_err(|err| join_error(&err))?
+    .map_err(|err| join_error(&err))??;
+    Ok(match map {
+        Some(map) if !is_model_result(&beats) => music_map::beat_structure(&map),
+        Some(map) => {
+            let mut beats = beats;
+            music_map::apply_structure(&mut beats, &map);
+            beats
+        }
+        None => beats,
+    })
 }

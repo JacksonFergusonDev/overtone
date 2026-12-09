@@ -11,6 +11,7 @@ mod integrity;
 mod key;
 mod key_bpm;
 mod metadata;
+mod music_map;
 mod quality;
 mod track;
 mod vibe;
@@ -24,6 +25,10 @@ pub use key_bpm::{BPM_TOLERANCE, EmbeddedKeyBpm, KeyBpm, KeyBpmReading, KeyBpmSo
 pub use metadata::{
     FieldSource, FieldValue, MetadataField, MetadataSuggestion, NewSuggestion, SuggestionId,
     SuggestionStatus,
+};
+pub use music_map::{
+    Instrument, InstrumentLane, LOUDNESS_FLOOR_LUFS, MusicMap, TimeRange, activity_byte,
+    activity_level, loudness_byte, loudness_lufs,
 };
 pub use quality::{LoudnessReport, QualityReport, QualityVerdict, ReviewStatus};
 pub use track::{

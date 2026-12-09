@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use overtone_audio::PlaybackEngine;
-use overtone_core::apple::AppleFeatures;
+use overtone_core::apple::{AppleFeatures, MusicAnalyzer};
 use overtone_core::library::Library;
 use overtone_core::{AppStatus, CoreError};
 
@@ -27,6 +27,10 @@ pub struct AppState {
     apple_cache_file: PathBuf,
     /// The Apple feature probe's answer, once it has run this session.
     apple_features: Mutex<Option<AppleFeatures>>,
+    /// The Music Understanding helper process, started on first use and
+    /// kept so later tracks skip loading its models. The lock also keeps
+    /// two analyses of the same track from running at once.
+    music_analyzer: Mutex<Option<MusicAnalyzer>>,
     player: Arc<PlaybackEngine>,
     media: MediaSession,
     audit_busy: Arc<AtomicBool>,
@@ -54,6 +58,7 @@ impl AppState {
             now_playing_dir: cache_root.join("now-playing"),
             apple_cache_file: cache_root.join("apple-capabilities.json"),
             apple_features: Mutex::default(),
+            music_analyzer: Mutex::default(),
             player: Arc::new(PlaybackEngine::new()),
             media: MediaSession::default(),
             audit_busy: Arc::default(),
@@ -95,6 +100,10 @@ impl AppState {
         if let Ok(mut slot) = self.apple_features.lock() {
             *slot = Some(features);
         }
+    }
+
+    pub fn music_analyzer(&self) -> &Mutex<Option<MusicAnalyzer>> {
+        &self.music_analyzer
     }
 
     pub fn player(&self) -> &Arc<PlaybackEngine> {

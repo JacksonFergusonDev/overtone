@@ -24,6 +24,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
     tauri::Builder::<R>::new().invoke_handler(tauri::generate_handler![
         library::app_status,
         apple::apple_features,
+        apple::track_music_map,
         library::list_tracks,
         library::find_duplicates,
         library::list_roots,

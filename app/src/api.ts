@@ -55,6 +55,7 @@ import type { Vibe } from "./bindings/Vibe";
 import type { VibeId } from "./bindings/VibeId";
 import type { WaveformPeaks } from "./bindings/WaveformPeaks";
 import type { BeatStructure } from "./bindings/BeatStructure";
+import type { MusicMap } from "./bindings/MusicMap";
 import type { OutputDevice } from "./bindings/OutputDevice";
 import type { OutputDevices } from "./bindings/OutputDevices";
 import type { PlaybackState } from "./bindings/PlaybackState";
@@ -508,6 +509,11 @@ export const commands = {
    * helper again instead of answering from memory. */
   appleFeatures: (refresh = false) =>
     invoke<AppleFeatures>("apple_features", { refresh }),
+  /** The track's musical map from Music Understanding (beats, labeled
+   * sections, instrument activity), analyzing it first if needed. Null
+   * when Music Understanding isn't ready or found nothing. */
+  trackMusicMap: (trackId: TrackId) =>
+    invoke<MusicMap | null>("track_music_map", { trackId }),
   /** Imports audio files and/or folders dropped from Finder. */
   importPaths: (paths: string[]) =>
     invoke<ScanReport>("import_paths", { paths }),

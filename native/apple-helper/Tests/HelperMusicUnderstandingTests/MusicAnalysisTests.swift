@@ -3,17 +3,26 @@ import Testing
 
 @testable import HelperMusicUnderstanding
 
-@Test func maxPoolKeepsTheHighestValueInEachWindow() {
-    let points = (0..<10).map { TimedValue(time: Double($0) * 0.05, value: Double($0 % 4)) }
-    let pooled = maxPool(points, interval: 0.2)
-    #expect(pooled.map(\.time) == [0, 0.2, 0.4])
-    #expect(pooled.map(\.value) == [3, 3, 1])
+@Test func curveKeepsTheHighestValueInEachWindow() {
+    let points = (0..<10).map { TimedValue(time: 0.1 + Double($0) * 0.05, value: Double($0 % 4)) }
+    let pooled = curve(points, interval: 0.2)
+    #expect(pooled.start == 0.1)
+    #expect(pooled.interval == 0.2)
+    #expect(pooled.values == [3, 3, 1])
 }
 
-@Test func maxPoolWithZeroIntervalKeepsEveryPoint() {
-    let points = [TimedValue(time: 0, value: 1), TimedValue(time: 0.05, value: 0)]
-    #expect(maxPool(points, interval: 0) == points)
-    #expect(maxPool([], interval: 0.5).isEmpty)
+@Test func curveNeverGoesFinerThanThePoints() {
+    let points = (0..<4).map { TimedValue(time: Double($0) * 0.05, value: Double($0)) }
+    let kept = curve(points, interval: 0)
+    #expect(kept.interval == 0.05)
+    #expect(kept.values == [0, 1, 2, 3])
+    #expect(curve(points, interval: 0.01).values == [0, 1, 2, 3])
+    #expect(curve([], interval: 0.5).values.isEmpty)
+}
+
+@Test func curveRepeatsTheLastValueAcrossAGap() {
+    let points = [0, 0.05, 0.2].map { TimedValue(time: $0, value: $0 * 10) }
+    #expect(curve(points, interval: 0).values == [0, 0.5, 0.5, 0.5, 2])
 }
 
 @Test func everyTonicSpellingHasAPitchClass() {
@@ -26,5 +35,5 @@ import Testing
     let params = try JSONDecoder().decode(AnalyzeParams.self, from: Data(#"{"path": "/a.flac"}"#.utf8))
     #expect(params.path == "/a.flac")
     #expect(params.analyses == nil)
-    #expect(params.activityInterval == nil)
+    #expect(params.curveInterval == nil)
 }
