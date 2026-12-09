@@ -222,7 +222,7 @@ export const feedbackDisplayFragment = /* glsl */ `
     vec3 background = mix(vec3(0.0024, 0.0035, 0.0033), vec3(0.0044, 0.0032, 0.0070), uInk);
     vec3 light = BLACK * 0.38 + background * vignette;
     light += (image * mix(1.02, 0.95, uInk) + halo * mix(0.074, 0.06, uInk)) * vignette;
-    gl_FragColor = vec4(film(light), 1.0);
+    gl_FragColor = vec4(film(musicStage(light, vUv)), 1.0);
     #include <colorspace_fragment>
   }
 `;

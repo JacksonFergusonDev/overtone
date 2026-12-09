@@ -760,7 +760,7 @@ export const subwooferFragment = /* glsl */ `
     light += fillColor * xrayHud(p, q) * 0.40;
 
     light = max(light * scanline + filmNoise, vec3(0.0));
-    gl_FragColor = vec4(film(light), 1.0);
+    gl_FragColor = vec4(film(musicStage(light, vUv)), 1.0);
     #include <colorspace_fragment>
   }
 `;
