@@ -5,6 +5,9 @@
 //! belong to `~/Music/_Serato_` and their `ptrk` is the absolute path without
 //! the leading slash. Files on an external drive belong to
 //! `/Volumes/<Name>/_Serato_` and their `ptrk` is relative to the drive root.
+//! The boot volume also appears under `/Volumes` (as a symlink to `/`, such
+//! as `/Volumes/Macintosh HD`), and a path through it is still a boot
+//! volume path.
 
 use std::path::{Path, PathBuf};
 
@@ -27,14 +30,28 @@ const VOLUMES: &str = "/Volumes";
 /// the file system has. Non-UTF-8 bytes in a path are replaced, which
 /// Serato's UTF-16 storage can't represent anyway.
 pub fn serato_dir_for(path: &Path, home: &Path) -> (PathBuf, String) {
+    serato_dir_with(path, home, is_boot_volume)
+}
+
+/// [`serato_dir_for`] with the boot volume check passed in, so tests don't
+/// depend on what this machine's `/Volumes` holds.
+fn serato_dir_with(
+    path: &Path,
+    home: &Path,
+    is_boot_volume: impl Fn(&Path) -> bool,
+) -> (PathBuf, String) {
     let volumes = Path::new(VOLUMES);
     if let Ok(rest) = path.strip_prefix(volumes) {
         let mut parts = rest.components();
         if let Some(name) = parts.next() {
             let relative = parts.as_path();
             if !relative.as_os_str().is_empty() {
-                let dir = volumes.join(name.as_os_str()).join(SERATO_DIR_NAME);
-                return (dir, relative.to_string_lossy().into_owned());
+                let volume = volumes.join(name.as_os_str());
+                let text = relative.to_string_lossy().into_owned();
+                if is_boot_volume(&volume) {
+                    return (home.join("Music").join(SERATO_DIR_NAME), text);
+                }
+                return (volume.join(SERATO_DIR_NAME), text);
             }
         }
     }
@@ -43,6 +60,12 @@ pub fn serato_dir_for(path: &Path, home: &Path) -> (PathBuf, String) {
         home.join("Music").join(SERATO_DIR_NAME),
         text.trim_start_matches('/').to_owned(),
     )
+}
+
+/// Whether a `/Volumes/<Name>` entry is the boot volume: macOS links the
+/// startup disk's name there to `/`.
+fn is_boot_volume(volume: &Path) -> bool {
+    std::fs::canonicalize(volume).is_ok_and(|target| target == Path::new("/"))
 }
 
 /// Inverse of [`serato_dir_for`]: the absolute path a `ptrk` refers to when
@@ -100,6 +123,47 @@ mod tests {
         );
         assert_eq!(dir, Path::new("/Volumes/Big Disk/_Serato_"));
         assert_eq!(ptrk, "Music/Dubs/a.mp3");
+    }
+
+    #[test]
+    fn boot_volume_through_volumes_uses_music_serato() {
+        let boot = |volume: &Path| volume == Path::new("/Volumes/Macintosh HD");
+        let (dir, ptrk) = serato_dir_with(
+            Path::new("/Volumes/Macintosh HD/Users/dj/Music/a.flac"),
+            Path::new(HOME),
+            boot,
+        );
+        assert_eq!(dir, Path::new("/Users/dj/Music/_Serato_"));
+        assert_eq!(ptrk, "Users/dj/Music/a.flac");
+        assert_eq!(
+            absolute_path_for(&dir, &ptrk, Path::new(HOME)),
+            Path::new("/Users/dj/Music/a.flac")
+        );
+
+        let (dir, ptrk) = serato_dir_with(
+            Path::new("/Volumes/Big Disk/Music/a.flac"),
+            Path::new(HOME),
+            boot,
+        );
+        assert_eq!(dir, Path::new("/Volumes/Big Disk/_Serato_"));
+        assert_eq!(ptrk, "Music/a.flac");
+    }
+
+    #[test]
+    fn this_machines_boot_volume_link_is_recognized() {
+        let Ok(entries) = std::fs::read_dir(VOLUMES) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let volume = entry.path();
+            let links_to_root = std::fs::read_link(&volume).is_ok_and(|t| t == Path::new("/"));
+            if links_to_root {
+                assert!(is_boot_volume(&volume));
+            }
+        }
+        assert!(!is_boot_volume(Path::new(
+            "/Volumes/overtone-no-such-volume"
+        )));
     }
 
     #[test]
