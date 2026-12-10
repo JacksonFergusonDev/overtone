@@ -52,7 +52,7 @@ jobs:
     name: Check the tag and notes
     permissions:
       contents: read
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@61676beefb2e9e32d5e2c062e278b96739136a27 # pin: allow
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@3452a9c0d1f642ef753203629edb2931f7ba0f92 # v1.3.0
     with:
       dry_run: ${{ github.event_name != 'push' }}
       # The CLI's targets; the matrix picks their runners.
@@ -190,7 +190,7 @@ jobs:
           persist-credentials: false
 
       - name: Build and package the CLI
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/build-rust-binary@61676beefb2e9e32d5e2c062e278b96739136a27 # pin: allow
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/build-rust-binary@3452a9c0d1f642ef753203629edb2931f7ba0f92 # v1.3.0
         with:
           target: ${{ matrix.target }}
           toolchain: 1.100.0
@@ -254,7 +254,7 @@ jobs:
           if-no-files-found: error
 
       - name: Check, attest and upload the release files to a draft
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/create-draft-release@61676beefb2e9e32d5e2c062e278b96739136a27 # pin: allow
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/create-draft-release@3452a9c0d1f642ef753203629edb2931f7ba0f92 # v1.3.0
         with:
           tag: ${{ env.TAG }}
           title: Overtone ${{ env.VERSION }}
@@ -274,7 +274,7 @@ jobs:
       # newest stable version.
       - name: Publish the release
         if: env.DRY_RUN != 'true'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/publish-draft-release@61676beefb2e9e32d5e2c062e278b96739136a27 # pin: allow
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/publish-draft-release@3452a9c0d1f642ef753203629edb2931f7ba0f92 # v1.3.0
         with:
           tag: ${{ env.TAG }}
           prerelease: ${{ env.PRERELEASE }}
@@ -286,7 +286,7 @@ jobs:
     if: needs.verify.outputs.prerelease == 'false'
     permissions:
       contents: read
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew-binary.yml@5cb2363ab95a512e8d43cc5cb7925a58451cd63a # v1.2.0
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew-binary.yml@3452a9c0d1f642ef753203629edb2931f7ba0f92 # v1.3.0
     with:
       tag: v${{ needs.verify.outputs.version }}
       formula_path: Formula/overtone-cli.rb
