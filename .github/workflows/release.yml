@@ -66,10 +66,12 @@ jobs:
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository] actionlint resolves the local workflow with this syntax.
 
   # One app for Apple silicon and Intel, so downloads need one universal DMG.
+  # The Xcode 27 image, because the Apple helper needs its SDK for Music
+  # Understanding (engineering/decisions/apple-on-device-ai.md).
   app:
     name: Build the Mac app
     needs: verify
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 90
     permissions:
       contents: read
@@ -79,6 +81,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Pinned to the Xcode the helper was verified with, not the image's
+      # default, so an image update can't change the SDK under a release.
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
 
       - name: Install Rust for both Mac architectures
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
@@ -154,8 +161,10 @@ jobs:
           for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             if [[ -z "${!name}" ]]; then unset "$name"; fi
           done
+          APPLE_HELPER_REQUIRE_SDK=1 scripts/build-apple-helper.sh --universal
           pnpm --dir app tauri build --target universal-apple-darwin --bundles app,dmg \
-            --config src-tauri/tauri.release.conf.json "${extra_configs[@]}"
+            --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.sidecars.conf.json \
+            "${extra_configs[@]}"
 
       - name: Collect the release files
         run: |

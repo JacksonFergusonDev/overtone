@@ -94,6 +94,14 @@ repos:
         always_run: true
         stages: [pre-push]
 
+      - id: apple-helper-test
+        name: swift test (Apple helper)
+        entry: bash -c 'if [[ "$(uname -s)" == Darwin ]]; then swift test --package-path native/apple-helper --scratch-path target/apple-helper; fi'
+        language: system
+        pass_filenames: false
+        files: ^native/apple-helper/
+        stages: [pre-push]
+
       # cargo test regenerates app/src/bindings/ from Rust types (ts-rs).
       - id: ts-bindings-fresh
         name: TypeScript bindings match Rust types

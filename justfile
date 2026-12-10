@@ -60,15 +60,23 @@ alias setup := sync
 alias fmt := format
 alias check := ci
 
+# Build the Swift helper for Apple's on-device frameworks (macOS only)
+apple-helper:
+    scripts/build-apple-helper.sh
+
+# Test the Swift helper's packages
+apple-helper-test:
+    swift test --package-path native/apple-helper --scratch-path target/apple-helper
+
 # Run the desktop app with hot reload
-dev: sync
+dev: sync apple-helper
     pnpm --dir app tauri dev
 
 # Build and run the app as a release behaves, without hot reload
-dev-optimized: sync
-    pnpm --dir app tauri build --no-bundle
+dev-optimized: sync apple-helper
+    pnpm --dir app tauri build --no-bundle --config src-tauri/tauri.sidecars.conf.json
     target/release/Overtone
 
 # Build the macOS app bundle (target/release/bundle/macos/)
-build: sync
-    pnpm --dir app tauri build --bundles app
+build: sync apple-helper
+    pnpm --dir app tauri build --bundles app --config src-tauri/tauri.sidecars.conf.json

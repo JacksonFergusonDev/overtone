@@ -19,6 +19,13 @@ pub fn app_data_dir() -> Option<PathBuf> {
     dirs::data_dir().map(|dir| dir.join(APP_IDENTIFIER))
 }
 
+/// The app cache folder: `~/Library/Caches/com.jacksonferguson.overtone` on
+/// macOS, matching Tauri's `app_cache_dir()`. Only for data Overtone can
+/// rebuild.
+pub fn app_cache_dir() -> Option<PathBuf> {
+    dirs::cache_dir().map(|dir| dir.join(APP_IDENTIFIER))
+}
+
 /// Default location of the library database.
 pub fn default_library_path() -> Option<PathBuf> {
     app_data_dir().map(|dir| dir.join("library.sqlite"))

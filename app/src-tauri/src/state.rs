@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use overtone_audio::PlaybackEngine;
+use overtone_core::apple::AppleFeatures;
 use overtone_core::library::Library;
 use overtone_core::{AppStatus, CoreError};
 
@@ -23,6 +24,9 @@ pub struct AppState {
     model_dir: PathBuf,
     beats_dir: PathBuf,
     now_playing_dir: PathBuf,
+    apple_cache_file: PathBuf,
+    /// The Apple feature probe's answer, once it has run this session.
+    apple_features: Mutex<Option<AppleFeatures>>,
     player: Arc<PlaybackEngine>,
     media: MediaSession,
     audit_busy: Arc<AtomicBool>,
@@ -48,6 +52,8 @@ impl AppState {
             model_dir: cache_root.join("models"),
             beats_dir: cache_root.join("beats"),
             now_playing_dir: cache_root.join("now-playing"),
+            apple_cache_file: cache_root.join("apple-capabilities.json"),
+            apple_features: Mutex::default(),
             player: Arc::new(PlaybackEngine::new()),
             media: MediaSession::default(),
             audit_busy: Arc::default(),
@@ -74,6 +80,21 @@ impl AppState {
     /// Where the playing track's cover art is written for Now Playing.
     pub fn now_playing_dir(&self) -> &Path {
         &self.now_playing_dir
+    }
+
+    /// Where the Apple feature probe's answer is cached between launches.
+    pub fn apple_cache_file(&self) -> &Path {
+        &self.apple_cache_file
+    }
+
+    pub fn apple_features(&self) -> Option<AppleFeatures> {
+        self.apple_features.lock().ok()?.clone()
+    }
+
+    pub fn set_apple_features(&self, features: AppleFeatures) {
+        if let Ok(mut slot) = self.apple_features.lock() {
+            *slot = Some(features);
+        }
     }
 
     pub fn player(&self) -> &Arc<PlaybackEngine> {

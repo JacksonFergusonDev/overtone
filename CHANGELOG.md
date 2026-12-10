@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- On Macs with macOS 27, `ot apple analyze <file>` runs Apple's on-device Music Understanding on a track and shows its tempo (with half and double), key, sections, vocal-free intro and outro, and loudness, without changing anything. `ot apple status` shows which of Apple's on-device features this Mac can use. Macs without them see no difference in the app; if your Mac should support one but it isn't working, **Settings** explains why and lets you check again.
 - The **Visualizer** can fill the screen via `F`, the fullscreen button, or double-clicking the canvas, hiding the sidebar and player bar until you press `F` or `Esc`, click Exit fullscreen, or double-click again. While fullscreen, the controls and pointer fade after a few seconds without input. Press `[` and `]` to step through visualizers and `S` to turn **Shuffle** on or off.
 - Scene and look changes now land on the track's structure: a new visualizer or look starts as a drop, breakdown, or other section begins, and the 8- or 16-bar interval counts from the start of each section. Changes no longer happen a bar or two before a drop.
 - Visualizers that can't keep up on a large or high-resolution display render at a slightly lower resolution to stay smooth, and return to full sharpness when there is headroom. Each visualizer finds its own level.

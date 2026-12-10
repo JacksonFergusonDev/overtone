@@ -331,6 +331,15 @@ This writes Rekordbox's live database, so do it on a throwaway setup: a spare ma
 - [ ] Export to a USB stick from Rekordbox after a sync and check that CDJs or XDJs show the Overtone My Tags (if your players support My Tag browsing).
 - [ ] Restoring works: quit Rekordbox, delete `master.db-wal` and `master.db-shm`, copy the backup's files back into `~/Library/Pioneer/rekordbox/`, and Rekordbox opens with the pre-sync state.
 
+## Apple on-device features
+
+See [Apple on-device AI](decisions/apple-on-device-ai.md).
+
+- [ ] On this M3 (macOS 27), `ot apple status` lists Music Understanding and Foundation Models as `ready`, and `ot apple analyze` on a few `local/` tracks gives tempos and keys that match Serato or are a clean half or double.
+- [ ] In the app built with `just build`, the **Settings** view shows no **Apple on-device features** card (everything works), and `~/Library/Logs/com.jacksonferguson.overtone/Overtone.log` has a line `Apple features: Music Understanding Ready, Foundation Models Ready (overtone-apple 0.1.0)`.
+- [ ] On a Mac on macOS 26 (or an Intel Mac), the app and `ot apple status` show nothing broken: Music Understanding is `unsupported`, and Settings has no Apple card unless Apple Intelligence is off or downloading, in which case the card says so.
+- [ ] In a signed and notarized release build, `Overtone.app/Contents/MacOS/overtone-apple` is present, signed with the app's identity, and launches (Gatekeeper doesn't block it); check the log line above.
+
 ## Release packaging and updater
 
 See [Releasing Overtone](releasing.md) for the secret and key setup.

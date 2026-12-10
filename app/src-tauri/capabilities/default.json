@@ -32,6 +32,7 @@
     "allow-assign-vibe",
     "allow-unassign-vibe",
     "allow-dj-apps-running",
+    "allow-apple-features",
     "allow-plan-serato-sync",
     "allow-apply-serato-sync",
     "allow-plan-rekordbox-export",

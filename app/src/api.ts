@@ -2,6 +2,7 @@ import type { DuplicateProgress } from "./bindings/DuplicateProgress";
 import type { DuplicateReport } from "./bindings/DuplicateReport";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { AppStatus } from "./bindings/AppStatus";
+import type { AppleFeatures } from "./bindings/AppleFeatures";
 import type { AuditProgress } from "./bindings/AuditProgress";
 import type { AuditReport } from "./bindings/AuditReport";
 import type { CommandError } from "./bindings/CommandError";
@@ -503,6 +504,10 @@ export const commands = {
   /** Keeps the display from sleeping while `awake` (the Visualizer plays). */
   setKeepDisplayAwake: (awake: boolean) =>
     invoke<void>("set_keep_display_awake", { awake }),
+  /** Which Apple on-device features this Mac can use; `refresh` asks the
+   * helper again instead of answering from memory. */
+  appleFeatures: (refresh = false) =>
+    invoke<AppleFeatures>("apple_features", { refresh }),
   /** Imports audio files and/or folders dropped from Finder. */
   importPaths: (paths: string[]) =>
     invoke<ScanReport>("import_paths", { paths }),

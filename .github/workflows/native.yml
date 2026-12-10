@@ -74,6 +74,12 @@ jobs:
       - name: Test Rust workspace
         run: cargo test --locked --workspace --no-fail-fast
 
+      # Older runners' SDKs lack Music Understanding and Foundation Models,
+      # so this also checks that the helper builds without them.
+      - name: Test the Apple helper
+        if: runner.os == 'macOS'
+        run: swift test --package-path native/apple-helper --scratch-path target/apple-helper
+
       - name: Check TypeScript bindings are committed
         run: |
           git diff --exit-code -- app/src/bindings

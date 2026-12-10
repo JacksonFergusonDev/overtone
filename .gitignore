@@ -5,3 +5,4 @@
 tests/fixtures/private/
 /local/
 /.claude/worktrees/
+/app/src-tauri/binaries/

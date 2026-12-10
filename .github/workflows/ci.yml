@@ -96,6 +96,34 @@ jobs:
           {"platform": "macOS x64", "os": "macos-15-intel", "target": "x86_64-apple-darwin"}
         ]
 
+  # The macOS 15 jobs check that the Apple helper builds without Music
+  # Understanding and Foundation Models (Xcode 16's SDK has neither). This one
+  # compiles the code behind those guards, as a release does.
+  apple-helper:
+    name: Apple helper (Xcode 27)
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
+
+      - name: Build the universal helper
+        env:
+          APPLE_HELPER_REQUIRE_SDK: "1"
+        run: scripts/build-apple-helper.sh --universal
+
+      - name: Test the helper
+        run: swift test --package-path native/apple-helper --scratch-path target/apple-helper
+
+      # For the log: what a hosted Mac reports. Not a pass or fail signal,
+      # since a CI virtual machine may not have Apple Intelligence.
+      - name: Report capabilities
+        run: app/src-tauri/binaries/overtone-apple-aarch64-apple-darwin capabilities
+
   # Keep only the newest Rust cache per job and target on main, so superseded
   # caches don't push the repository past GitHub's 10 GB limit and evict the
   # ones pull requests restore from.
