@@ -36,6 +36,7 @@ import {
   pixelFragment,
   synthwaveFragment,
 } from "./retroShaders";
+import type { MusicState } from "./musicMap";
 import { ResolutionGovernor } from "./resolution";
 import { subwooferFragment } from "./subwoofer";
 import type { SceneContext } from "./scene";
@@ -103,6 +104,7 @@ export class VisualizerEngine {
   private readonly secondaryColor = new THREE.Color(0x6366f1);
   private readonly accentColor = new THREE.Color(0xa5f3fc);
   private readonly targetColor = new THREE.Color();
+  private readonly nextColor = new THREE.Color();
   private readonly uniforms = {
     uResolution: { value: new THREE.Vector2() },
     uTime: { value: 0 },
@@ -124,6 +126,12 @@ export class VisualizerEngine {
     uDownbeat: { value: 0 },
     uLoudness: { value: 0 },
     uBassLevel: { value: 0 },
+    uVocal: { value: 0 },
+    uDrums: { value: 0 },
+    uBassLine: { value: 0 },
+    uOther: { value: 0 },
+    uAnticipation: { value: 0 },
+    uRelease: { value: 0 },
     uSpectrum: { value: this.spectrumTexture },
     uPrimary: { value: this.primaryColor },
     uSecondary: { value: this.secondaryColor },
@@ -353,6 +361,7 @@ export class VisualizerEngine {
     frame: ParsedVisualizerFrame,
     beat: LiveBeatState,
     clock: SceneClock | null = null,
+    music: MusicState | null = null,
   ): void {
     if (this.disposed) return;
     const dt = Math.min(0.05, Math.max(0.001, dtSec));
@@ -360,11 +369,22 @@ export class VisualizerEngine {
     if (this.governor().observe(dtSec)) this.applyPixelRatio();
 
     const palette = SECTION_PALETTES[beat.section?.kind ?? "verse"];
+    // Over the run-up to the next section, lean toward its palette so the
+    // change lands as an arrival rather than a cut.
+    const lean = music?.next ? Math.min(0.6, music.anticipation * 0.6) : 0;
+    const upcoming = SECTION_PALETTES[music?.next?.kind ?? "verse"];
     const blend = 1 - Math.exp(-dt * 2.4);
-    this.primaryColor.lerp(this.targetColor.setHex(palette.primary), blend);
-    this.secondaryColor.lerp(this.targetColor.setHex(palette.secondary), blend);
-    this.accentColor.lerp(this.targetColor.setHex(palette.accent), blend);
-    this.intensity += (palette.intensity - this.intensity) * blend;
+    const target = (from: number, to: number) =>
+      this.targetColor.setHex(from).lerp(this.nextColor.setHex(to), lean);
+    this.primaryColor.lerp(target(palette.primary, upcoming.primary), blend);
+    this.secondaryColor.lerp(
+      target(palette.secondary, upcoming.secondary),
+      blend,
+    );
+    this.accentColor.lerp(target(palette.accent, upcoming.accent), blend);
+    const intensity =
+      palette.intensity + (upcoming.intensity - palette.intensity) * lean;
+    this.intensity += (intensity - this.intensity) * blend;
 
     for (let bin = 0; bin < SPECTRUM_BINS; bin += 1) {
       const target = frame.playing ? frame.spectrum[bin] : 0;
@@ -397,14 +417,22 @@ export class VisualizerEngine {
     this.kickImpact.update(dt, frame);
     uniforms.uKickAge.value = this.kickImpact.age;
     uniforms.uKickStrength.value = this.kickImpact.strength;
+    this.updateMusic(dt, frame.playing ? music : null);
+    // The beat grid runs through breakdowns; with a map, pulse only as
+    // strongly as the drums are playing so the rhythm layer drops out.
+    const rhythm = music
+      ? 0.15 + 0.85 * THREE.MathUtils.smoothstep(music.drums, 0.08, 0.4)
+      : 1;
     uniforms.uBeat.value = damp(
       uniforms.uBeat.value,
-      frame.playing ? beat.beatPulse : 0,
+      frame.playing ? beat.beatPulse * rhythm : 0,
       dt,
     );
     uniforms.uDownbeat.value = damp(
       uniforms.uDownbeat.value,
-      frame.playing ? beat.downbeatPulse : 0,
+      frame.playing
+        ? Math.max(beat.downbeatPulse * rhythm, uniforms.uRelease.value)
+        : 0,
       dt,
     );
 
@@ -520,6 +548,24 @@ export class VisualizerEngine {
     }
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Eases the map's layers toward the playhead; all zero without a map. */
+  private updateMusic(dt: number, music: MusicState | null): void {
+    const u = this.uniforms;
+    const ease = (current: number, target: number, seconds: number) =>
+      THREE.MathUtils.damp(current, target, 1 / seconds, dt);
+    u.uVocal.value = ease(u.uVocal.value, music?.vocal ?? 0, 0.25);
+    u.uDrums.value = ease(u.uDrums.value, music?.drums ?? 0, 0.15);
+    u.uBassLine.value = ease(u.uBassLine.value, music?.bass ?? 0, 0.15);
+    u.uOther.value = ease(u.uOther.value, music?.other ?? 0, 0.25);
+    u.uAnticipation.value = ease(
+      u.uAnticipation.value,
+      music?.anticipation ?? 0,
+      0.08,
+    );
+    // The release is already a decay; follow it without lag.
+    u.uRelease.value = music?.release ?? 0;
   }
 
   dispose(): void {

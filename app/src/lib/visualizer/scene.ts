@@ -22,7 +22,11 @@ export interface SceneContext {
       | "uBeat"
       | "uHighs"
       | "uMids"
-      | "uLoudness",
+      | "uLoudness"
+      | "uVocal"
+      | "uDrums"
+      | "uAnticipation"
+      | "uRelease",
       THREE.IUniform<number>
     >
   >;

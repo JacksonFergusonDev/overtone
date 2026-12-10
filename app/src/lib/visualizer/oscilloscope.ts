@@ -450,7 +450,7 @@ export const oscilloscopeFragment = /* glsl */ `
     // Dark instrument casing outside the CRT tube.
     vec3 casing = BLACK * 0.8 + phosphor * bezelRim;
     vec3 light = mix(casing, screenLight, glassMask);
-    gl_FragColor = vec4(film(light), 1.0);
+    gl_FragColor = vec4(film(musicStage(light, vUv)), 1.0);
     #include <colorspace_fragment>
   }
 `;

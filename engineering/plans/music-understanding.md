@@ -6,7 +6,7 @@ Everything here is a measurement the DJ can check: tempo, beats, bar-aligned str
 
 ## Pull requests
 
-Each PR targets `main` once the one before it has merged. A, B, and C depend only on the foundation and can merge in any order; D and E need B.
+The PRs form one GitHub stack: each targets the branch of the PR below it, and the stack merges into `main` together. A, B, and C depend only on the foundation in code, but they are stacked in that order so each can be reviewed on its own; D and E need B.
 
 | PR | Scope | Depends on |
 |---|---|---|
@@ -36,6 +36,7 @@ The live analysis already reacts to kick, bass, and hi-hat. What the map adds is
 - **Instrument layers.** Drum, bass, and other activity drive separate elements, so a breakdown visibly loses its rhythm layer.
 - **Structure-aware motion.** `sceneMotion.ts` changes scenes on real 8 and 16 bar sections, the palette follows the derived labels, and an optional overlay shows bar and phrase counts.
 - Scenes keep working without a map (unsupported Macs), falling back to today's behavior.
+- **Built.** `lib/visualizer/musicMap.ts` reads the map at the playhead: instrument levels, the next section, bars to it, a run-up value over its last phrase (scaled by how much the next section lifts: drops most, breakdowns least), and a release on the first downbeat of a full section after one without drums and bass. The engine feeds these to every scene as uniforms (`uVocal`, `uDrums`, `uBassLine`, `uOther`, `uAnticipation`, `uRelease`), gates the beat pulses by drum activity, and leans the palette toward the next section. Every screen-space scene runs its output through one shared `musicStage` layer (the vocal halo, run-up lift, and release flash); the three-dimensional scenes (Fractal, Particles, Lattice) get the palette, gated pulses, and uniforms through `SceneContext` but no extra layer yet.
 
 ## B: library analysis
 

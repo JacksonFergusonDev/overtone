@@ -285,7 +285,7 @@ const cathedralCompFragment = /* glsl */ `
     vec3 deepWater = mix(vec3(0.004, 0.012, 0.022), uSecondary * 0.03, 0.35);
     vec3 light = deepWater + max(ret, vec3(0.0)) * (1.15 + uLoudness * 0.25) * vignette;
 
-    gl_FragColor = vec4(film(light), 1.0);
+    gl_FragColor = vec4(film(musicStage(light, vUv)), 1.0);
     #include <colorspace_fragment>
   }
 `;

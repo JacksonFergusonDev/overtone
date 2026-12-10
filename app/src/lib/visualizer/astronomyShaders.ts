@@ -137,7 +137,7 @@ export const blackHoleFragment = /* glsl */ `
       light += vec3(0.40, 0.62, 1.0) * beam * knots * uVariants.y
         * (0.35 + uBassLevel * 0.9 + uBeat * 0.3) * shadow;
     }
-    gl_FragColor = vec4(film(light), 1.0);
+    gl_FragColor = vec4(film(musicStage(light, vUv)), 1.0);
     #include <colorspace_fragment>
   }
 `;
@@ -224,7 +224,7 @@ export const pulsarFragment = /* glsl */ `
       light += uVariants.z * (emitter(left, left * 1.58, 0.0, 0.74)
         + emitter(right, right * 1.82, 0.83, 0.74));
     }
-    gl_FragColor = vec4(film(light), 1.0);
+    gl_FragColor = vec4(film(musicStage(light, vUv)), 1.0);
     #include <colorspace_fragment>
   }
 `;

@@ -36,6 +36,7 @@ import {
   watchWindowFullscreen,
 } from "../lib/visualizer/fullscreen";
 import type { LoudnessReference } from "../lib/visualizer/loudness";
+import { evaluateMusicState } from "../lib/visualizer/musicMap";
 import type { SceneClock } from "../lib/visualizer/sceneMotion";
 import { useDetails } from "../store/details";
 import { useLibrary } from "../store/library";
@@ -117,6 +118,9 @@ export function VisualizerView() {
   const structure = useVisualizer((s) =>
     currentId === null ? undefined : s.structures.get(currentId),
   );
+  const hasMap = useVisualizer(
+    (s) => currentId !== null && s.maps.has(currentId),
+  );
   const analyzing = useVisualizer(
     (s) => currentId !== null && s.analyzing.has(currentId),
   );
@@ -129,6 +133,7 @@ export function VisualizerView() {
   const engineRef = useRef<VisualizerEngine | null>(null);
   const barBeatRef = useRef<HTMLSpanElement | null>(null);
   const sectionBadgeRef = useRef<HTMLSpanElement | null>(null);
+  const nextSectionRef = useRef<HTMLSpanElement | null>(null);
   const playheadRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [engineRevision, setEngineRevision] = useState(0);
@@ -400,9 +405,11 @@ export function VisualizerView() {
 
       const clock = playbackClock();
       const { currentId: id, playing } = usePlayer.getState();
-      const struct =
-        id === null ? undefined : useVisualizer.getState().structures.get(id);
+      const visualizer = useVisualizer.getState();
+      const struct = id === null ? undefined : visualizer.structures.get(id);
+      const map = id === null ? undefined : visualizer.maps.get(id);
       const beat = evaluateBeatState(struct, clock.position);
+      const music = map ? evaluateMusicState(map, clock.position) : null;
 
       if (!playing) {
         beat.beatPulse = 0;
@@ -429,7 +436,7 @@ export function VisualizerView() {
             sectionIndex >= 0 ? (starts[sectionIndex + 1] ?? null) : null,
         };
       }
-      engineRef.current?.renderFrame(dt, frame, beat, sceneClock);
+      engineRef.current?.renderFrame(dt, frame, beat, sceneClock, music);
 
       // Update live HUD refs directly (zero React re-renders per frame).
       if (barBeatRef.current && struct) {
@@ -446,6 +453,23 @@ export function VisualizerView() {
           sectionBadgeRef.current.hidden = false;
         } else {
           sectionBadgeRef.current.hidden = true;
+        }
+      }
+      if (nextSectionRef.current) {
+        const bars = music?.barsToNext ?? null;
+        // Count down the last 8 bars, the run-up a DJ counts in.
+        if (music?.next && bars !== null && bars > 0 && bars <= 8) {
+          const label = `${music.next.kind.toUpperCase()} IN ${bars}`;
+          if (nextSectionRef.current.textContent !== label) {
+            nextSectionRef.current.textContent = label;
+            nextSectionRef.current.style.setProperty(
+              "--section-color",
+              SECTION_COLORS_CSS[music.next.kind],
+            );
+          }
+          nextSectionRef.current.hidden = false;
+        } else {
+          nextSectionRef.current.hidden = true;
         }
       }
       if (playheadRef.current && clock.duration > 0) {
@@ -528,6 +552,14 @@ export function VisualizerView() {
                 <span ref={barBeatRef} className="visualizer-chip num">
                   BAR 1 · 1/4
                 </span>
+                {hasMap && (
+                  <span
+                    ref={nextSectionRef}
+                    className="visualizer-chip num visualizer-next-section"
+                    title="Bars until the next section"
+                    hidden
+                  />
+                )}
               </>
             )}
             {analyzing && (

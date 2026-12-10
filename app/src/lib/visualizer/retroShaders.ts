@@ -85,7 +85,7 @@ export const synthwaveFragment = /* glsl */ `
     highway += vec3(0.46, 0.52, 0.88) * center * (0.37 + uHiHat * 0.46);
     light = mix(light, highway, horizonFade);
 
-    gl_FragColor = vec4(film(light), 1.0);
+    gl_FragColor = vec4(film(musicStage(light, vUv)), 1.0);
     #include <colorspace_fragment>
   }
 `;
@@ -286,7 +286,7 @@ export const mosaicFragment = /* glsl */ `
     float wash = 0.5 + 0.5 * sin(length(p) * 4.0 - uTime * 0.6);
     light *= 0.85 + 0.25 * wash * uLoudness;
     float vignette = exp(-dot(p, p) * 0.55);
-    gl_FragColor = vec4(film(light * vignette), 1.0);
+    gl_FragColor = vec4(film(musicStage(light * vignette, vUv)), 1.0);
     #include <colorspace_fragment>
   }
 `;
