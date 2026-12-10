@@ -103,6 +103,8 @@ Converting changes the file extension, and accepted library paths are treated as
 
 Run the manual verification pass before this step: relocation builds on sync assumptions not yet checked inside the real DJ apps.
 
+Research for this step (open source port wave 3) is done: [path encoding in Serato, Traktor, and Rekordbox XML](../spikes/relocation/paths.md) and [relocating a track in Rekordbox's `master.db`](../spikes/relocation/rekordbox.md). Two findings change the approach above. Serato DJ 4 keeps its library in `Library/master.sqlite` and exports `database V2` and the crates from it, so Serato relocation needs a throwaway-library test to choose between rewriting the exported files, editing `master.sqlite`, or both. Rekordbox relocation leaves the ANLZ files alone in the first version: Rekordbox finds audio through `FolderPath`, and rewriting the ANLZ `PPTH` path would invalidate the hashes `contentFile` keeps for those files.
+
 ## Research: existing tools
 
 No open-source tool converts formats while keeping DJ data across Serato, Rekordbox, and Traktor (search on November 27, 2026). The pieces that exist:

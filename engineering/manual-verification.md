@@ -345,6 +345,16 @@ See [Apple on-device AI](decisions/apple-on-device-ai.md).
 - [ ] Turn off Wi-Fi, delete `~/Library/Caches/com.jacksonferguson.overtone/models`, and play a track not opened before: the Visualizer still pulses on the beat (Music Understanding's grid), and drum and bass pulses at half tempo.
 - [ ] In a signed and notarized release build, `Overtone.app/Contents/MacOS/overtone-apple` is present, signed with the app's identity, and launches (Gatekeeper doesn't block it); check the log line above.
 
+## Relocation groundwork (before step 8b)
+
+These need no Overtone code. They decide how step 8b relocates converted tracks, so do them in the manual pass. Use a throwaway library or a spare macOS user, never your real one. The checks for the relocation code itself are in the research docs ([paths](spikes/relocation/paths.md#human-checks-to-add-later), [Rekordbox](spikes/relocation/rekordbox.md#7-human-checks-for-the-manual-verification-list)) and move here when that code lands.
+
+- [ ] Serato DJ 4: with Serato closed, convert a WAV that has a hot cue and a crate entry to FLAC beside it with `ot convert`, then open Serato. Note whether the WAV shows as missing, whether the FLAC appears on its own, and whether **Relocate Lost Files** matches `x.wav` to `x.flac`. If it does, note whether the crate entry keeps its place and the cues, grid, and play count carry over.
+- [ ] Serato DJ 4: after any change Serato makes to a track (rename one in Finder and relocate it), check whether `database V2` and the crate files change on quit, to confirm they are exported from `Library/master.sqlite`.
+- [ ] Serato with an external drive: add a file from the drive to a crate that also holds a home-folder track. Note which `_Serato_` folder the crate lands in and the `ptrk` string for each track.
+- [ ] Rekordbox: on a scratch library, move a WAV and fix it with Rekordbox's own **Relocate**. Diff the `djmdContent` row and `agentRegistry` `localUpdateCount` before and after (pyrekordbox or a SQLCipher browser), and note every changed column and whether `contentFile` or the ANLZ files changed.
+- [ ] Traktor: a track whose file name contains `:` and one on an external drive. Record the real `DIR`, `FILE`, `VOLUME`, `VOLUMEID`, and playlist `PRIMARYKEY` strings in `collection.nml`.
+
 ## Release packaging and updater
 
 See [Releasing Overtone](releasing.md) for the secret and key setup.
