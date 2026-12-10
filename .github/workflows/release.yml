@@ -4,12 +4,16 @@
 # GitHub release with CHANGELOG.md's notes, and updates the Homebrew formula.
 #
 # Run it by hand (Actions > Release > Run workflow, or `gh workflow run
-# release.yml --ref BRANCH`), or open a pull request that changes the release
-# files listed under `pull_request`, for a dry run: it checks the manifests
+# release.yml --ref BRANCH`) for a dry run: it checks the manifests
 # agree, reruns CI, builds and signs the app and both CLIs, writes latest.json
 # and the Homebrew formula, and uploads them all as workflow artifacts, but
 # creates no release and pushes nothing to the tap. It builds the version the
 # manifests say, with the changelog's Unreleased notes.
+#
+# Pull requests don't start a dry run: one holds most of the account's macOS
+# runners for a long time, and a real release publishes nothing until every
+# build has passed. Run one by hand before merging a change to
+# how releases are built.
 #
 # Secrets (engineering/releasing.md says how to make each):
 # - TAURI_SIGNING_PRIVATE_KEY: signs the update archive. Required for real
@@ -26,18 +30,14 @@ on:
   push:
     tags: [ "v*" ]
   workflow_dispatch:
-  # Pull requests that change how a release is built get a dry run too.
-  pull_request:
-    paths:
-      - ".github/workflows/release.yml"
-      - "app/src-tauri/tauri*.conf.json"
 
 permissions: {}
 
-# A newer push to a pull request replaces its dry run; releases never cancel.
+# Runs for the same tag or branch queue; neither a release nor a dry run is
+# cancelled part way.
 concurrency:
-  group: release-${{ github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
 
 defaults:
   run:

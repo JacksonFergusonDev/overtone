@@ -10,7 +10,7 @@ A release is one pushed tag. [`.github/workflows/release.yml`](../.github/workfl
 
 Add `--dry-run` to stop after preflight. Add `--no-push` to stop after committing and tagging.
 
-To test a release build without publishing, run the **Release** workflow manually from the Actions tab (`gh workflow run release.yml --ref BRANCH`), or open a pull request that edits `.github/workflows/release.yml` or `app/src-tauri/tauri*.conf.json`. Dry runs check that manifests agree, rerun CI, build and sign the app and CLIs, write `latest.json` and the rendered Homebrew formula, and upload them as workflow artifacts without publishing or pushing to the tap.
+To test a release build without publishing, run the **Release** workflow manually from the Actions tab (`gh workflow run release.yml --ref BRANCH`). Dry runs check that manifests agree, rerun CI, build and sign the app and CLIs, write `latest.json` and the rendered Homebrew formula, and upload them as workflow artifacts without publishing or pushing to the tap. Pull requests don't start one automatically, because a dry run holds most of the account's macOS runners for a long time and a real release publishes nothing until every build has passed. Run one by hand before merging a change to how releases are built.
 
 A version with a hyphen, such as `0.2.0-beta.1`, is published as a prerelease. Prereleases are never marked latest and do not update Homebrew, so the in-app updater keeps offering the newest stable version.
 
