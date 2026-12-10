@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-track-music-map"
+description = "Enables the track_music_map command without any pre-configured scope."
+commands.allow = ["track_music_map"]
+
+[[permission]]
+identifier = "deny-track-music-map"
+description = "Denies the track_music_map command without any pre-configured scope."
+commands.deny = ["track_music_map"]

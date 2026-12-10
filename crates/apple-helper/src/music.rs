@@ -33,10 +33,11 @@ pub struct AnalyzeOptions {
     /// Which analyses to run; all when `None`. Fewer is faster.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub analyses: Option<Vec<Analysis>>,
-    /// Seconds per point of the instrument activity curves (0.5 when
-    /// `None`; 0 keeps the framework's 20 points a second).
+    /// Seconds per value of the activity and loudness curves, each value
+    /// the highest in its window (0.5 when `None`; 0 keeps the framework's
+    /// 20 activity and 10 loudness values a second).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub activity_interval: Option<f64>,
+    pub curve_interval: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -45,10 +46,13 @@ pub struct TimeSpan {
     pub end: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct TimedValue {
-    pub time: f64,
-    pub value: f64,
+/// Values at a fixed interval: `values[i]` is at `start + i * interval`
+/// seconds.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Curve {
+    pub start: f64,
+    pub interval: f64,
+    pub values: Vec<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -93,14 +97,23 @@ pub struct InstrumentActivity {
     /// Where the instrument group is present.
     pub spans: Vec<TimeSpan>,
     /// How active it is, 0 to 1.
-    pub activity: Vec<TimedValue>,
+    pub activity: Curve,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// The LUFS the helper reports for silence.
+pub const SILENT_LUFS: f64 = -70.0;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Loudness {
     /// LUFS; `None` for silence.
     pub integrated: Option<f64>,
+    /// Stops at about 0 dB and is timed at the track's end, so it can't
+    /// detect clipping. Use Overtone's own true peak for that.
     pub peak: f64,
+    /// Short-term (3 s) loudness in LUFS, silence at [`SILENT_LUFS`].
+    #[serde(default)]
+    pub short_term: Option<Curve>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -177,9 +190,9 @@ mod tests {
         "rhythm":{"beats":[0.2,0.66],"bars":[0.2],"bpm":132},
         "keys":[{"start":0,"end":30,"pitchClass":7,"tonic":"G","minor":false},
                 {"start":30,"end":233,"pitchClass":4,"tonic":"E","minor":true}],
-        "instruments":{"vocal":{"spans":[{"start":22.5,"end":49},{"start":144,"end":209.5}],"activity":[]},
-                       "drum":{"spans":[{"start":0,"end":232}],"activity":[{"time":0,"value":0.9}]}},
-        "loudness":{"integrated":-10.7,"peak":-0.0003}}"#;
+        "instruments":{"vocal":{"spans":[{"start":22.5,"end":49},{"start":144,"end":209.5}],"activity":{"start":0,"interval":0.1,"values":[]}},
+                       "drum":{"spans":[{"start":0,"end":232}],"activity":{"start":0,"interval":0.1,"values":[0.9]}}},
+        "loudness":{"integrated":-10.7,"peak":-0.0003,"shortTerm":{"start":0.1,"interval":0.1,"values":[-70,-20.5]}}}"#;
 
     #[test]
     fn decodes_the_helpers_answer() {
@@ -190,6 +203,8 @@ mod tests {
         assert_eq!((key.pitch_class, key.minor), (4, true));
         assert_eq!(analysis.vocal_free_intro(), Some(22.5));
         assert_eq!(analysis.vocal_free_outro(), Some(23.5));
+        let loudness = analysis.loudness.unwrap();
+        assert_eq!(loudness.short_term.unwrap().values, vec![-70.0, -20.5]);
     }
 
     #[test]
@@ -204,7 +219,7 @@ mod tests {
     fn options_serialize_in_the_helpers_shape() {
         let options = AnalyzeOptions {
             analyses: Some(vec![Analysis::Rhythm, Analysis::InstrumentActivity]),
-            activity_interval: None,
+            curve_interval: None,
         };
         let json = serde_json::to_value(Params {
             path: "/a.flac",

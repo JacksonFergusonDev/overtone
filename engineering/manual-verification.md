@@ -338,6 +338,8 @@ See [Apple on-device AI](decisions/apple-on-device-ai.md).
 - [ ] On this M3 (macOS 27), `ot apple status` lists Music Understanding and Foundation Models as `ready`, and `ot apple analyze` on a few `local/` tracks gives tempos and keys that match Serato or are a clean half or double.
 - [ ] In the app built with `just build`, the **Settings** view shows no **Apple on-device features** card (everything works), and `~/Library/Logs/com.jacksonferguson.overtone/Overtone.log` has a line `Apple features: Music Understanding Ready, Foundation Models Ready (overtone-apple 0.1.0)`.
 - [ ] On a Mac on macOS 26 (or an Intel Mac), the app and `ot apple status` show nothing broken: Music Understanding is `unsupported`, and Settings has no Apple card unless Apple Intelligence is off or downloading, in which case the card says so.
+- [ ] Play a few `local/` tracks with clear drops and breakdowns (UK garage, house, drum and bass) in the **Visualizer** on this M3 and check by ear that scene changes and section colors land on the real drops and breakdowns, and that `ot apple analyze <file>` labels match what you hear. Note any genre where they don't (see [the plan](plans/music-understanding.md#foundation)).
+- [ ] Turn off Wi-Fi, delete `~/Library/Caches/com.jacksonferguson.overtone/models`, and play a track not opened before: the Visualizer still pulses on the beat (Music Understanding's grid), and drum and bass pulses at half tempo.
 - [ ] In a signed and notarized release build, `Overtone.app/Contents/MacOS/overtone-apple` is present, signed with the app's identity, and launches (Gatekeeper doesn't block it); check the log line above.
 
 ## Release packaging and updater

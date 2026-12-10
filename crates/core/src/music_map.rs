@@ -1,0 +1,515 @@
+//! Turns a Music Understanding analysis into Overtone's [`MusicMap`],
+//! labeling its unlabeled sections from instrument activity and loudness.
+//!
+//! The labels are measurements, not judgments about the music: a breakdown
+//! is a section where the drums or bass drop out, a drop is a full section
+//! at the track's loudest. Thresholds were set on the testing ground; see
+//! `engineering/plans/music-understanding.md`.
+
+// Times, activity, and loudness are narrowed from the helper's f64 to the
+// map's f32, which holds them to well under a millisecond and 0.01 LU.
+#![allow(clippy::cast_possible_truncation)]
+
+use std::path::Path;
+
+use overtone_library::{Library, StoredMusicMap};
+use overtone_model::{
+    BeatStructure, Instrument, InstrumentLane, MusicMap, SectionKind, TimeRange, TrackId,
+    TrackSection, activity_byte, activity_level, loudness_byte, loudness_lufs,
+};
+
+use crate::CoreError;
+use crate::apple::MusicAnalyzer;
+use crate::apple::music::{AnalyzeOptions, Curve, MusicAnalysis, TimeSpan};
+
+/// The analysis that produced a map, stored beside it.
+pub const ALGORITHM: &str = "apple-music-understanding";
+/// Version of the map's derived parts (section labels, quantization). Bump
+/// it when they change so stored maps are rebuilt.
+pub const DERIVE_VERSION: u32 = 1;
+/// Seconds between curve values Overtone asks the helper for.
+pub const CURVE_INTERVAL_SEC: f64 = 0.1;
+
+/// `BeatStructure::model_used` for a beat grid from Music Understanding.
+pub const BEAT_MODEL: &str = "apple_music_understanding";
+
+/// Mean drum activity at or above which drums count as playing.
+const DRUMS_IN: f32 = 0.45;
+/// Mean bass activity at or above which bass counts as playing...
+const BASS_IN: f32 = 0.35;
+/// ...or this share of the track's median section bass, whichever is
+/// lower, so tracks mixed with little bass still have full sections.
+const BASS_IN_OF_MEDIAN: f32 = 0.6;
+/// Loudness range below the loudest section that energy spans, in LU.
+const ENERGY_RANGE_LU: f32 = 12.0;
+/// How far below the loudest full section a full section can be and still
+/// count as a drop, in LU.
+const DROP_WITHIN_LU: f32 = 2.5;
+/// Sections this many bars or shorter, between a breakdown and a full
+/// section, are the build into it.
+const SHORT_BUILD_BARS: usize = 4;
+
+/// Builds a map from a full analysis. `None` when the analysis has no beat
+/// grid or structure, which every successful full analysis has.
+pub fn build(analysis: &MusicAnalysis) -> Option<MusicMap> {
+    let rhythm = analysis.rhythm.as_ref()?;
+    let structure = analysis.structure.as_ref()?;
+    let duration = analysis
+        .duration
+        .or_else(|| structure.sections.last().map(|s| s.end))
+        .unwrap_or(0.0);
+
+    let mut curve_start = 0.0;
+    let mut curve_interval = CURVE_INTERVAL_SEC;
+    let mut note_curve = |curve: &Curve| {
+        if curve.interval > 0.0 {
+            curve_start = curve.start;
+            curve_interval = curve.interval;
+        }
+    };
+    let instruments: Vec<InstrumentLane> = Instrument::ALL
+        .into_iter()
+        .map(|instrument| {
+            let activity = analysis
+                .instruments
+                .as_ref()
+                .and_then(|all| all.get(instrument.as_str()));
+            if let Some(activity) = activity {
+                note_curve(&activity.activity);
+            }
+            InstrumentLane {
+                instrument,
+                spans: activity.map_or_else(Vec::new, |a| a.spans.iter().map(range).collect()),
+                activity: activity.map_or_else(Vec::new, |a| {
+                    a.activity
+                        .values
+                        .iter()
+                        .map(|&v| activity_byte(v as f32))
+                        .collect()
+                }),
+            }
+        })
+        .collect();
+    let short_term = analysis
+        .loudness
+        .as_ref()
+        .and_then(|l| l.short_term.as_ref());
+    if let Some(curve) = short_term {
+        note_curve(curve);
+    }
+
+    let mut map = MusicMap {
+        duration_sec: duration as f32,
+        bpm: rhythm.bpm.map(|b| b as f32),
+        beats: rhythm.beats.iter().map(|&b| b as f32).collect(),
+        bars: rhythm.bars.iter().map(|&b| b as f32).collect(),
+        sections: Vec::new(),
+        segment_starts: structure.segments.iter().map(|s| s.start as f32).collect(),
+        phrase_starts: structure.phrases.iter().map(|s| s.start as f32).collect(),
+        curve_start_sec: curve_start as f32,
+        curve_interval_sec: curve_interval as f32,
+        instruments,
+        loudness: short_term.map_or_else(Vec::new, |c| {
+            c.values.iter().map(|&v| loudness_byte(v as f32)).collect()
+        }),
+        integrated_lufs: analysis
+            .loudness
+            .as_ref()
+            .and_then(|l| l.integrated)
+            .map(|l| l as f32),
+    };
+    map.sections = label_sections(&map, &structure.sections);
+    Some(map)
+}
+
+/// Runs a full analysis of `path` and builds its map, with the macOS build
+/// that produced it. `None` when the framework found no beat grid or
+/// structure.
+pub fn analyze(
+    analyzer: &mut MusicAnalyzer,
+    path: &Path,
+) -> Result<Option<(MusicMap, String)>, CoreError> {
+    let options = AnalyzeOptions {
+        analyses: None,
+        curve_interval: Some(CURVE_INTERVAL_SEC),
+    };
+    let analysis = analyzer.analyze(path, &options)?;
+    Ok(build(&analysis).map(|map| (map, analysis.os_build)))
+}
+
+/// `map` as the library stores it.
+pub fn to_stored(map: &MusicMap, os_build: &str, audio_hash: Option<&str>) -> StoredMusicMap {
+    StoredMusicMap {
+        algorithm: ALGORITHM.to_owned(),
+        version: DERIVE_VERSION,
+        os_build: os_build.to_owned(),
+        audio_hash: audio_hash.map(str::to_owned),
+        // A map holds only numbers and plain enums, so encoding can't fail.
+        data: serde_json::to_vec(map).unwrap_or_default(),
+        analyzed_at: 0,
+    }
+}
+
+/// The stored map, if it was built by this version of Overtone from the
+/// audio the track has now (`audio_hash`, when known).
+pub fn fresh(stored: &StoredMusicMap, audio_hash: Option<&str>) -> Option<MusicMap> {
+    let current = stored.algorithm == ALGORITHM
+        && stored.version == DERIVE_VERSION
+        && (audio_hash.is_none() || stored.audio_hash.as_deref() == audio_hash);
+    current
+        .then(|| serde_json::from_slice(&stored.data).ok())
+        .flatten()
+}
+
+/// `track`'s fresh stored map, if any.
+pub fn load(
+    library: &Library,
+    track: TrackId,
+    audio_hash: Option<&str>,
+) -> Result<Option<MusicMap>, CoreError> {
+    Ok(library
+        .music_map(track)?
+        .and_then(|stored| fresh(&stored, audio_hash)))
+}
+
+/// A beat structure entirely from `map`, for when Beat This! can't run.
+pub fn beat_structure(map: &MusicMap) -> BeatStructure {
+    let mut structure = BeatStructure {
+        bpm: map.bpm.unwrap_or(0.0),
+        beats: map.beats.clone(),
+        downbeats: map.bars.clone(),
+        phrase_boundaries: Vec::new(),
+        sections: Vec::new(),
+        duration_sec: map.duration_sec,
+        model_used: BEAT_MODEL.to_owned(),
+    };
+    apply_structure(&mut structure, map);
+    structure
+}
+
+/// Replaces `structure`'s sections and phrase boundaries with `map`'s, which
+/// follow the music's own bar-aligned parts. The beat grid stays.
+pub fn apply_structure(structure: &mut BeatStructure, map: &MusicMap) {
+    if map.sections.is_empty() {
+        return;
+    }
+    structure.sections.clone_from(&map.sections);
+    structure.phrase_boundaries = map.sections.iter().map(|s| s.start_sec).collect();
+}
+
+fn range(span: &TimeSpan) -> TimeRange {
+    TimeRange {
+        start_sec: span.start as f32,
+        end_sec: span.end as f32,
+    }
+}
+
+/// What a section sounds like, averaged over its length.
+#[derive(Debug, Clone, Copy)]
+struct Profile {
+    drums: f32,
+    bass: f32,
+    lufs: f32,
+    bars: usize,
+}
+
+impl Profile {
+    fn full(self, bass_in: f32) -> bool {
+        self.drums >= DRUMS_IN && self.bass >= bass_in
+    }
+}
+
+fn median(mut values: Vec<f32>) -> f32 {
+    values.sort_by(f32::total_cmp);
+    values.get(values.len() / 2).copied().unwrap_or(0.0)
+}
+
+fn mean(values: impl Iterator<Item = f32>) -> Option<f32> {
+    let (sum, count) = values.fold((0.0, 0u32), |(s, n), v| (s + v, n + 1));
+    #[allow(clippy::cast_precision_loss)]
+    (count > 0).then(|| sum / count as f32)
+}
+
+/// Mean of `curve` over `start..end`, mapping each byte with `level`.
+fn curve_mean(map: &MusicMap, curve: &[u8], start: f32, end: f32, level: fn(u8) -> f32) -> f32 {
+    let (Some(from), Some(to)) = (
+        map.curve_index(start, curve.len()),
+        map.curve_index(end - 1e-3, curve.len()),
+    ) else {
+        return 0.0;
+    };
+    mean(curve[from..=to.max(from)].iter().map(|&b| level(b))).unwrap_or(0.0)
+}
+
+fn profile(map: &MusicMap, start: f32, end: f32) -> Profile {
+    let lane = |instrument| {
+        map.lane(instrument).map_or(0.0, |l| {
+            curve_mean(map, &l.activity, start, end, activity_level)
+        })
+    };
+    Profile {
+        drums: lane(Instrument::Drum),
+        bass: lane(Instrument::Bass),
+        lufs: if map.loudness.is_empty() {
+            0.0
+        } else {
+            curve_mean(map, &map.loudness, start, end, loudness_lufs)
+        },
+        bars: map
+            .bars
+            .iter()
+            .filter(|&&b| b >= start - 0.01 && b < end - 0.01)
+            .count(),
+    }
+}
+
+/// Labels each section:
+///
+/// - **Intro** and **Outro**: before the first and after the last full
+///   section, one where drums and bass both play. Bass counts as playing at
+///   0.35, or at 60% of the track's median section bass when that is lower.
+/// - **Drop**: drums and bass playing, within 2.5 LU of the loudest such
+///   section.
+/// - **Verse**: drums and bass playing, quieter than that.
+/// - **Breakdown**: drums or bass out, between full sections.
+/// - **Buildup**: the last part of a breakdown run, right before a full
+///   section, when the run has more than one section or it is short.
+///
+/// Energy is the section's loudness over the 12 LU below the loudest
+/// section, 0 to 1.
+fn label_sections(map: &MusicMap, spans: &[TimeSpan]) -> Vec<TrackSection> {
+    let profiles: Vec<Profile> = spans
+        .iter()
+        .map(|s| profile(map, s.start as f32, s.end as f32))
+        .collect();
+    let bass_in =
+        BASS_IN.min(BASS_IN_OF_MEDIAN * median(profiles.iter().map(|p| p.bass).collect()));
+    let full = |p: &Profile| p.full(bass_in);
+    let first_full = profiles.iter().position(full);
+    let last_full = profiles.iter().rposition(full);
+    let loudest_full = profiles
+        .iter()
+        .filter(|p| full(p))
+        .map(|p| p.lufs)
+        .reduce(f32::max);
+    let loudest = profiles
+        .iter()
+        .map(|p| p.lufs)
+        .reduce(f32::max)
+        .unwrap_or(0.0);
+
+    let kinds: Vec<SectionKind> = profiles
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let (Some(first), Some(last), Some(loudest_full)) =
+                (first_full, last_full, loudest_full)
+            else {
+                return SectionKind::Verse;
+            };
+            if i < first {
+                SectionKind::Intro
+            } else if i > last {
+                SectionKind::Outro
+            } else if full(p) {
+                if p.lufs >= loudest_full - DROP_WITHIN_LU {
+                    SectionKind::Drop
+                } else {
+                    SectionKind::Verse
+                }
+            } else {
+                let before_full = profiles.get(i + 1).is_some_and(full);
+                let after_break = i > 0 && !full(&profiles[i - 1]);
+                if before_full && (after_break || p.bars <= SHORT_BUILD_BARS) {
+                    SectionKind::Buildup
+                } else {
+                    SectionKind::Breakdown
+                }
+            }
+        })
+        .collect();
+
+    spans
+        .iter()
+        .zip(profiles)
+        .zip(kinds)
+        .map(|((span, p), kind)| TrackSection {
+            start_sec: span.start as f32,
+            end_sec: span.end as f32,
+            kind,
+            energy: (1.0 - (loudest - p.lufs) / ENERGY_RANGE_LU).clamp(0.0, 1.0),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::cast_precision_loss, clippy::cast_sign_loss, clippy::float_cmp)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::apple::music::{InstrumentActivity, Loudness, Rhythm, Structure};
+
+    /// A 16-bar-section track at 120 BPM (2 s bars): each tuple is a
+    /// section's (drums, bass, LUFS).
+    fn analysis(sections: &[(f64, f64, f64)]) -> MusicAnalysis {
+        let section_sec = 32.0;
+        let duration = section_sec * sections.len() as f64;
+        let steps = (duration / 0.1).round() as usize;
+        let at = |i: usize| sections[((i as f64 * 0.1) / section_sec) as usize];
+        let curve = |f: &dyn Fn((f64, f64, f64)) -> f64| Curve {
+            start: 0.0,
+            interval: 0.1,
+            values: (0..steps).map(|i| f(at(i))).collect(),
+        };
+        let lane = |f: &dyn Fn((f64, f64, f64)) -> f64| InstrumentActivity {
+            spans: Vec::new(),
+            activity: curve(f),
+        };
+        let spans: Vec<TimeSpan> = (0..sections.len())
+            .map(|i| TimeSpan {
+                start: i as f64 * section_sec,
+                end: (i + 1) as f64 * section_sec,
+            })
+            .collect();
+        MusicAnalysis {
+            os_build: "26B131".into(),
+            duration: Some(duration),
+            rhythm: Some(Rhythm {
+                beats: (0..(duration / 0.5) as usize)
+                    .map(|i| i as f64 * 0.5)
+                    .collect(),
+                bars: (0..(duration / 2.0) as usize)
+                    .map(|i| i as f64 * 2.0)
+                    .collect(),
+                bpm: Some(120.0),
+            }),
+            keys: None,
+            structure: Some(Structure {
+                sections: spans.clone(),
+                segments: spans.clone(),
+                phrases: spans,
+            }),
+            instruments: Some(BTreeMap::from([
+                ("drum".to_owned(), lane(&|s| s.0)),
+                ("bass".to_owned(), lane(&|s| s.1)),
+            ])),
+            loudness: Some(Loudness {
+                integrated: Some(-9.0),
+                peak: 0.0,
+                short_term: Some(curve(&|s| s.2)),
+            }),
+            pace: None,
+        }
+    }
+
+    fn kinds(sections: &[(f64, f64, f64)]) -> Vec<SectionKind> {
+        build(&analysis(sections))
+            .unwrap()
+            .sections
+            .iter()
+            .map(|s| s.kind)
+            .collect()
+    }
+
+    use SectionKind::{Breakdown, Buildup, Drop, Intro, Outro, Verse};
+
+    #[test]
+    fn labels_a_club_arrangement() {
+        assert_eq!(
+            kinds(&[
+                (0.6, 0.0, -14.0), // drums only
+                (0.7, 0.6, -8.5),
+                (0.2, 0.1, -16.0),  // drums and bass out
+                (0.5, 0.05, -13.0), // drums back, bass still out
+                (0.7, 0.6, -8.4),
+                (0.6, 0.0, -12.0), // bass out to the end
+            ]),
+            [Intro, Drop, Breakdown, Buildup, Drop, Outro]
+        );
+    }
+
+    #[test]
+    fn quieter_full_sections_are_verses() {
+        assert_eq!(
+            kinds(&[
+                (0.7, 0.6, -11.0),
+                (0.7, 0.7, -7.0),
+                (0.3, 0.6, -12.0), // one section without drums
+                (0.7, 0.6, -10.5),
+            ]),
+            [Verse, Drop, Breakdown, Verse]
+        );
+    }
+
+    #[test]
+    fn a_track_without_drums_and_bass_is_all_verse() {
+        assert_eq!(
+            kinds(&[(0.1, 0.0, -20.0), (0.2, 0.1, -18.0)]),
+            [Verse, Verse]
+        );
+    }
+
+    #[test]
+    fn light_bass_still_counts_against_the_tracks_own_level() {
+        assert_eq!(
+            kinds(&[
+                (0.1, 0.0, -14.0),
+                (0.7, 0.2, -8.0),
+                (0.1, 0.6, -9.0), // drums out
+                (0.7, 0.2, -8.0),
+            ]),
+            [Intro, Drop, Breakdown, Drop]
+        );
+    }
+
+    #[test]
+    fn energy_spans_twelve_lu_below_the_loudest() {
+        let map = build(&analysis(&[
+            (0.6, 0.0, -25.0),
+            (0.6, 0.4, -14.0),
+            (0.7, 0.6, -8.0),
+        ]))
+        .unwrap();
+        assert!(map.sections[0].energy < 0.01);
+        assert!((map.sections[1].energy - 0.5).abs() < 0.02);
+        assert!(map.sections[2].energy > 0.99);
+        assert_eq!(map.lane(Instrument::Vocal).unwrap().activity.len(), 0);
+        assert_eq!(map.lane(Instrument::Drum).unwrap().activity.len(), 960);
+        assert!((map.curve_interval_sec - 0.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn stored_maps_round_trip_while_fresh() {
+        let map = build(&analysis(&[(0.6, 0.0, -14.0), (0.7, 0.6, -8.0)])).unwrap();
+        let stored = to_stored(&map, "26B131", Some("abc"));
+        assert_eq!(fresh(&stored, Some("abc")), Some(map.clone()));
+        assert_eq!(fresh(&stored, None), Some(map));
+        assert_eq!(fresh(&stored, Some("changed")), None);
+        let old = StoredMusicMap {
+            version: DERIVE_VERSION - 1,
+            ..stored
+        };
+        assert_eq!(fresh(&old, Some("abc")), None);
+    }
+
+    #[test]
+    fn structure_takes_the_maps_sections_and_keeps_its_grid() {
+        let map = build(&analysis(&[(0.6, 0.0, -14.0), (0.7, 0.6, -8.0)])).unwrap();
+        let mut structure = beat_structure(&map);
+        assert_eq!(structure.model_used, BEAT_MODEL);
+        assert_eq!(structure.downbeats.len(), 32);
+        assert_eq!(structure.phrase_boundaries, vec![0.0, 32.0]);
+        structure.beats = vec![1.0];
+        apply_structure(&mut structure, &map);
+        assert_eq!(structure.beats, vec![1.0]);
+        assert_eq!(structure.sections[1].kind, Drop);
+    }
+
+    #[test]
+    fn needs_a_grid_and_structure() {
+        let mut partial = analysis(&[(0.7, 0.6, -9.0)]);
+        partial.structure = None;
+        assert!(build(&partial).is_none());
+    }
+}

@@ -748,6 +748,8 @@ export function createMockBackend(): (
       music_understanding: { state: "unsupported", message: null },
       foundation_models: { state: "unsupported", message: null },
     }),
+    // Music Understanding is unsupported in the mock, so there is no map.
+    track_music_map: () => null,
     dj_apps_running: (): RunningApps => ({
       serato: false,
       rekordbox: false,

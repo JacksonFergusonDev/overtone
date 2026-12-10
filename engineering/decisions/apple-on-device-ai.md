@@ -1,6 +1,6 @@
 # Apple on-device AI: Music Understanding, Foundation Models, and the rest
 
-Decided December 7, 2026. Spikes in [engineering/spikes/apple-ai](../spikes/apple-ai/README.md). The helper, its Rust client, capability probing, `ot apple status|analyze`, and the Settings card are implemented (see [Implementation](#implementation)); the features that use them are not yet.
+Decided December 7, 2026. Spikes in [engineering/spikes/apple-ai](../spikes/apple-ai/README.md). The helper, its Rust client, capability probing, `ot apple status|analyze`, and the Settings card are implemented (see [Implementation](#implementation)). The features that use Music Understanding are planned in the [integration plan](../plans/music-understanding.md).
 
 ## Summary
 
