@@ -75,6 +75,7 @@ The library shows vocal-free intro and outro bars as **Intro** and **Outro** col
 - **Keyboard.** Jump to the next or previous phrase and section. Fits the keyboard-fast listening goal and makes previewing a track quick.
 - **Track details.** A structure summary: section count and lengths, vocal-free intro and outro, and where drums drop out.
 - Verify at the default and minimum window sizes.
+- **Built.** The playing track's map loads as it starts (analyzed then if it has none), into one store shared with the Visualizer (`app/src/store/musicMaps.ts`). The scrubber grows from 40 to 52 px when a map is present so the waveform keeps its height under the 3 px section strip and 11 px of lanes; the map layer is drawn once to an offscreen canvas and copied each frame, so playback redraws cost the same as before. Lane opacity follows each instrument's activity curve. `⌥ ←`/`⌥ →` jump by phrase and `⌥ Shift ←`/`⌥ Shift →` by section; pressing back within 0.75 s of a start goes to the one before, so repeated presses keep moving. Track details gains **Arrangement**: a strip of sections sized by bars, the summary's intro and outro, and the gaps of 4 bars or more between drum spans (from the loaded map, so for tracks that have played this session). Helpers are in `app/src/lib/arrangement.ts`.
 
 ## D: cue suggestions
 

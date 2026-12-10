@@ -2,7 +2,13 @@ import { useEffect } from "react";
 import { useHotkeys, useHotkeysContext } from "react-hotkeys-hook";
 import { digitFraction } from "../lib/waveform";
 import { goTo, openPalette } from "../store/actions";
-import { seekBy, seekFraction, skip, togglePlay } from "../store/player";
+import {
+  jumpTo,
+  seekBy,
+  seekFraction,
+  skip,
+  togglePlay,
+} from "../store/player";
 import { openModal, toggleInspector, useUi, type Modal } from "../store/ui";
 
 /** Scopes active when no modal is open. */
@@ -44,6 +50,17 @@ export function useGlobalHotkeys(): void {
   useHotkeys(
     ["right", "shift+right"],
     (event) => seekBy(event.shiftKey ? 30 : 5),
+    global,
+  );
+  // With a track map: Option jumps by phrase, Option-Shift by section.
+  useHotkeys(
+    ["alt+left", "alt+shift+left"],
+    (event) => jumpTo(event.shiftKey ? "section" : "phrase", -1),
+    global,
+  );
+  useHotkeys(
+    ["alt+right", "alt+shift+right"],
+    (event) => jumpTo(event.shiftKey ? "section" : "phrase", 1),
     global,
   );
   useHotkeys(

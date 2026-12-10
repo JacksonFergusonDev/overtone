@@ -39,6 +39,7 @@ import type { LoudnessReference } from "../lib/visualizer/loudness";
 import { evaluateMusicState } from "../lib/visualizer/musicMap";
 import type { SceneClock } from "../lib/visualizer/sceneMotion";
 import { useDetails } from "../store/details";
+import { musicMapOf, useMusicMap } from "../store/musicMaps";
 import { useLibrary } from "../store/library";
 import {
   isCurrentPlaybackRead,
@@ -118,9 +119,7 @@ export function VisualizerView() {
   const structure = useVisualizer((s) =>
     currentId === null ? undefined : s.structures.get(currentId),
   );
-  const hasMap = useVisualizer(
-    (s) => currentId !== null && s.maps.has(currentId),
-  );
+  const hasMap = useMusicMap(currentId) !== undefined;
   const analyzing = useVisualizer(
     (s) => currentId !== null && s.analyzing.has(currentId),
   );
@@ -407,7 +406,7 @@ export function VisualizerView() {
       const { currentId: id, playing } = usePlayer.getState();
       const visualizer = useVisualizer.getState();
       const struct = id === null ? undefined : visualizer.structures.get(id);
-      const map = id === null ? undefined : visualizer.maps.get(id);
+      const map = musicMapOf(id);
       const beat = evaluateBeatState(struct, clock.position);
       const music = map ? evaluateMusicState(map, clock.position) : null;
 

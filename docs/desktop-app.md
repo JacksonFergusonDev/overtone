@@ -21,6 +21,8 @@ Double-click a track or press `Enter` to play it. Tracks whose files are missing
 
 The player bar shows the waveform of the playing track. Click or drag on it to seek. The part you've already heard is tinted.
 
+On Macs with macOS 27, the waveform also shows the track's arrangement from Apple's Music Understanding: a colored strip along the top for each section (intro, drop, breakdown, and so on), small ticks every 2 bars, and four lanes underneath that light up while the vocals, drums, bass, and everything else play. Hover anywhere to see the section, bar number, and what's playing there. Press `⌥ ←` or `⌥ →` to jump to the previous or next phrase, and `⌥ Shift ←` or `⌥ Shift →` for the previous or next section. The track's details show the same sections with their lengths in bars, how long the intro and outro run without vocals or drums, and where the drums drop out.
+
 ## Tag vibes
 
 1. Select one or more tracks. Click, shift-click to select a range, or `⌘`-click to add single tracks. With the keyboard, use the arrow keys and hold `Shift` to extend the selection.
@@ -89,6 +91,8 @@ Shortcuts don't fire while you're typing in a text field.
 | `←` / `→` | Seek back or forward 5 seconds |
 | `Shift ←` / `Shift →` | Seek back or forward 30 seconds |
 | `1` to `9` | Jump to 10% to 90% of the track |
+| `⌥ ←` / `⌥ →` | Previous or next phrase (2 bars), once the track has a map |
+| `⌥ Shift ←` / `⌥ Shift →` | Previous or next section, once the track has a map |
 
 ### Track table
 
