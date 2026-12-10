@@ -25,6 +25,8 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         library::app_status,
         apple::apple_features,
         apple::track_music_map,
+        apple::music_summaries,
+        apple::map_music,
         library::list_tracks,
         library::find_duplicates,
         library::list_roots,

@@ -20,7 +20,7 @@ import {
   trackTitle,
 } from "../lib/format";
 import { nextSort, type SortKey } from "../lib/sort";
-import type { Track, TrackId, Vibe, VibeId } from "../lib/types";
+import type { MusicSummary, Track, TrackId, Vibe, VibeId } from "../lib/types";
 import { useLibrary } from "../store/library";
 import { playTrack, usePlayer } from "../store/player";
 import { currentVisibleIds, useVibeMap } from "../store/selectors";
@@ -71,6 +71,36 @@ const COLUMNS: Column[] = [
   { id: "vibes", label: "Vibes", sort: null, className: "col-vibes" },
 ];
 
+/** Shown once any track has a music map (Music Understanding, macOS 27). */
+const MUSIC_COLUMNS: Column[] = [
+  { id: "intro", label: "Intro", sort: null, className: "col-intro num" },
+  { id: "outro", label: "Outro", sort: null, className: "col-outro num" },
+];
+
+const ALL_COLUMNS = [...COLUMNS, ...MUSIC_COLUMNS];
+
+function bars(count: number): string {
+  return `${count} ${count === 1 ? "bar" : "bars"}`;
+}
+
+/** Hover text for the Intro or Outro cell. */
+export function mixTitle(
+  summary: MusicSummary,
+  end: "intro" | "outro",
+): string {
+  const vocal =
+    end === "intro"
+      ? summary.vocal_free_intro_bars
+      : summary.vocal_free_outro_bars;
+  const drums =
+    end === "intro" ? summary.drumless_intro_bars : summary.drumless_outro_bars;
+  const lines = [
+    summary.instrumental ? "Instrumental" : `${bars(vocal)} without vocals`,
+  ];
+  if (drums > 0) lines.push(`${bars(drums)} without drums`);
+  return lines.join("\n");
+}
+
 export const rowDomId = (key: TableKey, id: TrackId): string =>
   `${key}-row-${id}`;
 
@@ -83,6 +113,8 @@ interface RowProps {
   focused: boolean;
   playing: boolean;
   vibes: ReadonlyMap<VibeId, Vibe>;
+  /** Undefined when the library shows no music columns. */
+  music?: MusicSummary | null;
 }
 
 const TrackRow = memo(function TrackRow({
@@ -94,6 +126,7 @@ const TrackRow = memo(function TrackRow({
   focused,
   playing,
   vibes,
+  music,
 }: RowProps) {
   const title = trackTitle(track);
   const artist = track.tags.artist ?? "";
@@ -168,6 +201,24 @@ const TrackRow = memo(function TrackRow({
       <span role="gridcell" className="cell col-vibes">
         <VibePills ids={track.vibes} vibes={vibes} />
       </span>
+      {music !== undefined && (
+        <>
+          <span
+            role="gridcell"
+            className="cell col-intro num"
+            title={music ? mixTitle(music, "intro") : undefined}
+          >
+            {music && (music.instrumental ? "—" : music.vocal_free_intro_bars)}
+          </span>
+          <span
+            role="gridcell"
+            className="cell col-outro num"
+            title={music ? mixTitle(music, "outro") : undefined}
+          >
+            {music && (music.instrumental ? "—" : music.vocal_free_outro_bars)}
+          </span>
+        </>
+      )}
     </div>
   );
 });
@@ -180,6 +231,9 @@ export interface TrackTableProps {
 
 export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
   const tracks = useLibrary((s) => s.tracks);
+  const music = useLibrary((s) => s.music);
+  const showMusic = music.size > 0;
+  const columns = showMusic ? ALL_COLUMNS : COLUMNS;
   const vibes = useVibeMap();
   const sort = useUi((s) => s.tables[tableKey].sort);
   const selection = useUi((s) => s.tables[tableKey].selection);
@@ -332,18 +386,18 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
   return (
     <div
       ref={gridRef}
-      className="table"
+      className={`table${showMusic ? " with-music" : ""}`}
       role="grid"
       aria-label={label}
       aria-rowcount={ids.length + 1}
-      aria-colcount={COLUMNS.length}
+      aria-colcount={columns.length}
       aria-multiselectable="true"
       aria-activedescendant={activeDescendant}
       tabIndex={0}
     >
       <div role="rowgroup" className="table-head">
         <div role="row" className="track-grid head-row" aria-rowindex={1}>
-          {COLUMNS.map((column) => {
+          {columns.map((column) => {
             const sorted = column.sort !== null && sort.key === column.sort;
             return (
               <span
@@ -411,6 +465,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
                 focused={cursor === id}
                 playing={currentId === id}
                 vibes={vibes}
+                music={showMusic ? (music.get(id) ?? null) : undefined}
               />
             );
           })}

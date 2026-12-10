@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { filterTracks, needsReview, type TrackFilter } from "../lib/filter";
 import { sortTracks, type SortSpec } from "../lib/sort";
-import type { Track, TrackId, Vibe, VibeId } from "../lib/types";
+import type { MusicSummary, Track, TrackId, Vibe, VibeId } from "../lib/types";
 import { vibeCounts, vibeWithDescendants } from "../lib/vibes";
 import { useLibrary, type LibraryState } from "./library";
 import { useUi, type TableKey, type UiState } from "./ui";
@@ -20,6 +20,7 @@ interface FilterCache {
   vibeFilter: VibeId | null;
   damaged: ReadonlySet<TrackId>;
   importProblems: ReadonlySet<TrackId>;
+  music: ReadonlyMap<TrackId, MusicSummary>;
   table: UiState["tables"][TableKey];
   result: TrackId[];
 }
@@ -63,6 +64,7 @@ export interface VisibleInputs {
   vibeFilter: VibeId | null;
   damaged: ReadonlySet<TrackId>;
   importProblems: ReadonlySet<TrackId>;
+  music: ReadonlyMap<TrackId, MusicSummary>;
 }
 
 function sortedIds(
@@ -99,6 +101,7 @@ export function tableFilter(
   vibeFilter: VibeId | null,
   damaged: ReadonlySet<TrackId> = new Set(),
   importProblems: ReadonlySet<TrackId> = new Set(),
+  music: ReadonlyMap<TrackId, MusicSummary> = new Map(),
 ): TrackFilter {
   return {
     query: table.query,
@@ -111,6 +114,8 @@ export function tableFilter(
     needsReview: key === "review",
     damagedIds: table.damaged ? damaged : null,
     importIds: table.importProblems ? importProblems : null,
+    music:
+      table.music === "any" ? null : { summaries: music, filter: table.music },
   };
 }
 
@@ -136,7 +141,9 @@ export function visibleIds(key: TableKey, input: VisibleInputs): TrackId[] {
     cached.table.damaged === table.damaged &&
     cached.damaged === library.damaged &&
     cached.table.importProblems === table.importProblems &&
-    cached.importProblems === library.importProblems
+    cached.importProblems === library.importProblems &&
+    cached.table.music === table.music &&
+    cached.music === library.music
   ) {
     return cached.result;
   }
@@ -150,6 +157,7 @@ export function visibleIds(key: TableKey, input: VisibleInputs): TrackId[] {
       ui.vibeFilter,
       library.damaged,
       library.importProblems,
+      library.music,
     ),
   );
   filterCaches.set(key, {
@@ -159,6 +167,7 @@ export function visibleIds(key: TableKey, input: VisibleInputs): TrackId[] {
     vibeFilter: ui.vibeFilter,
     damaged: library.damaged,
     importProblems: library.importProblems,
+    music: library.music,
     table,
     result,
   });
@@ -178,6 +187,7 @@ function inputsFrom(
     vibeFilter: ui.vibeFilter,
     damaged: library.damaged,
     importProblems: library.importProblems,
+    music: library.music,
   };
 }
 
@@ -197,6 +207,7 @@ export function useVisibleIds(key: TableKey): TrackId[] {
   const vibeFilter = useUi((s) => s.vibeFilter);
   const damaged = useLibrary((s) => s.damaged);
   const importProblems = useLibrary((s) => s.importProblems);
+  const music = useLibrary((s) => s.music);
   return useMemo(
     () =>
       visibleIds(key, {
@@ -207,8 +218,19 @@ export function useVisibleIds(key: TableKey): TrackId[] {
         vibeFilter,
         damaged,
         importProblems,
+        music,
       }),
-    [key, tracks, order, vibes, table, vibeFilter, damaged, importProblems],
+    [
+      key,
+      tracks,
+      order,
+      vibes,
+      table,
+      vibeFilter,
+      damaged,
+      importProblems,
+      music,
+    ],
   );
 }
 

@@ -77,6 +77,8 @@ const COMMANDS: &[&str] = &[
     "set_keep_display_awake",
     "apple_features",
     "track_music_map",
+    "music_summaries",
+    "map_music",
 ];
 
 fn main() {

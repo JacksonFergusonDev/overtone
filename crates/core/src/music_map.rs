@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use overtone_library::{Library, StoredMusicMap};
+use overtone_library::{Analyzed, Analyzer, Library, MapVersion, StoredMusicMap};
 use overtone_model::{
     BeatStructure, Instrument, InstrumentLane, MusicMap, SectionKind, TimeRange, TrackId,
     TrackSection, activity_byte, activity_level, loudness_byte, loudness_lufs,
@@ -24,9 +24,21 @@ use crate::apple::music::{AnalyzeOptions, Curve, MusicAnalysis, TimeSpan};
 
 /// The analysis that produced a map, stored beside it.
 pub const ALGORITHM: &str = "apple-music-understanding";
-/// Version of the map's derived parts (section labels, quantization). Bump
-/// it when they change so stored maps are rebuilt.
-pub const DERIVE_VERSION: u32 = 1;
+/// Version of the map's derived parts (section labels, quantization, the
+/// summary). Bump it when they change so stored maps are rebuilt.
+pub const DERIVE_VERSION: u32 = 2;
+
+/// What a stored map must match to be current.
+pub const MAP_VERSION: MapVersion<'static> = MapVersion {
+    algorithm: ALGORITHM,
+    version: DERIVE_VERSION,
+};
+
+/// The analyzed BPM's provenance in `analyzed_key_bpm`.
+pub const BPM_ANALYZER: Analyzer<'static> = Analyzer {
+    algorithm: ALGORITHM,
+    version: DERIVE_VERSION,
+};
 /// Seconds between curve values Overtone asks the helper for.
 pub const CURVE_INTERVAL_SEC: f64 = 0.1;
 
@@ -146,8 +158,46 @@ pub fn to_stored(map: &MusicMap, os_build: &str, audio_hash: Option<&str>) -> St
         audio_hash: audio_hash.map(str::to_owned),
         // A map holds only numbers and plain enums, so encoding can't fail.
         data: serde_json::to_vec(map).unwrap_or_default(),
+        summary: Some(map.summary()),
         analyzed_at: 0,
     }
+}
+
+/// Saves what one analysis of `track` found: its map and summary, and the
+/// framework's BPM as Overtone's analyzed BPM (ranked below every other
+/// source, never written to files or DJ apps). With `None`, records that
+/// the track was analyzed and had no map, so a library pass doesn't retry
+/// it until the audio or [`DERIVE_VERSION`] changes.
+pub fn save(
+    library: &mut Library,
+    track: TrackId,
+    found: Option<(&MusicMap, &str)>,
+    audio_hash: Option<&str>,
+) -> Result<(), CoreError> {
+    let stored = match found {
+        Some((map, os_build)) => to_stored(map, os_build, audio_hash),
+        None => StoredMusicMap {
+            algorithm: ALGORITHM.to_owned(),
+            version: DERIVE_VERSION,
+            os_build: String::new(),
+            audio_hash: audio_hash.map(str::to_owned),
+            data: Vec::new(),
+            summary: None,
+            analyzed_at: 0,
+        },
+    };
+    library.save_music_map(track, &stored)?;
+    library.save_analyzed_bpms(
+        BPM_ANALYZER,
+        &[Analyzed {
+            track_id: track,
+            // f32 holds the framework's BPM to about 1e-5; keep two places.
+            value: found
+                .and_then(|(map, _)| map.bpm)
+                .map(|bpm| (f64::from(bpm) * 100.0).round() / 100.0),
+        }],
+    )?;
+    Ok(())
 }
 
 /// The stored map, if it was built by this version of Overtone from the

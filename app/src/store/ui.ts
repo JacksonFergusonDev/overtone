@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { MissingFilter } from "../lib/filter";
+import type { MissingFilter, MusicFilter } from "../lib/filter";
 import {
   EMPTY_SELECTION,
   selectionReducer,
@@ -23,6 +23,8 @@ export interface TableState {
   damaged: boolean;
   /** Only tracks whose import check found something DJ apps may refuse. */
   importProblems: boolean;
+  /** A filter on Music Understanding's track maps. */
+  music: MusicFilter;
   selection: SelectionState;
 }
 
@@ -46,6 +48,7 @@ const table = (sort: SortSpec): TableState => ({
   missing: "any",
   damaged: false,
   importProblems: false,
+  music: "any",
   selection: EMPTY_SELECTION,
 });
 

@@ -22,6 +22,7 @@ pub mod integrity;
 pub mod key_bpm;
 pub mod lookup;
 pub mod music_map;
+pub mod music_pass;
 pub mod players;
 pub mod rekordbox_db;
 pub mod scan;

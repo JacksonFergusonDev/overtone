@@ -1,7 +1,11 @@
 import { Search, X } from "lucide-react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useRef } from "react";
-import type { MissingFilter } from "../lib/filter";
+import {
+  LONG_INTRO_BARS,
+  type MissingFilter,
+  type MusicFilter,
+} from "../lib/filter";
 import { VERDICT_LABEL } from "../lib/format";
 import type { QualityVerdict } from "../lib/types";
 import { useLibrary } from "../store/library";
@@ -17,10 +21,34 @@ const VERDICTS: QualityVerdict[] = [
   "pass",
 ];
 
+const MUSIC_CHIPS: {
+  filter: Exclude<MusicFilter, "any">;
+  label: string;
+  title: string;
+}[] = [
+  {
+    filter: "long_intro",
+    label: "Long intro",
+    title: `At least ${LONG_INTRO_BARS} bars before the vocals come in, or no vocals at all`,
+  },
+  {
+    filter: "instrumental",
+    label: "Instrumental",
+    title: "Vocals for less than 5% of the track",
+  },
+  {
+    filter: "tempo_moves",
+    label: "Tempo moves",
+    title:
+      "The beat grid doesn't hold one tempo: live-played, a tempo change, or a stretch read at another tempo. A fixed grid in a DJ app won't fit all of it.",
+  },
+];
+
 function FilterBar({ tableKey }: { tableKey: TableKey }) {
   const table = useUi((s) => s.tables[tableKey]);
   const damagedCount = useLibrary((s) => s.damaged.size);
   const importCount = useLibrary((s) => s.importProblems.size);
+  const hasMusic = useLibrary((s) => s.music.size > 0);
   const view = useUi((s) => s.view);
   const vibeFilter = useUi((s) => s.vibeFilter);
   const vibes = useVibeMap();
@@ -127,6 +155,26 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
         >
           May not import <span className="chip-count">{importCount}</span>
         </button>
+      )}
+      {(hasMusic || table.music !== "any") && (
+        <div className="chips" role="group" aria-label="Filter by track map">
+          {MUSIC_CHIPS.map(({ filter, label, title }) => (
+            <button
+              key={filter}
+              type="button"
+              className="chip"
+              aria-pressed={table.music === filter}
+              title={title}
+              onClick={() =>
+                updateTable(tableKey, {
+                  music: table.music === filter ? "any" : filter,
+                })
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       )}
       {vibe && (
         <span className="chip chip-vibe">

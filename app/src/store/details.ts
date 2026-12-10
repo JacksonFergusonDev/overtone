@@ -89,7 +89,7 @@ export async function decideSuggestion(
 }
 
 export type BackgroundKind =
-  "lookup" | "integrity" | "export" | "convert" | "write" | "repair";
+  "lookup" | "integrity" | "export" | "convert" | "write" | "repair" | "music";
 
 const LABEL: Record<BackgroundKind, string> = {
   lookup: "Looking up",
@@ -98,6 +98,7 @@ const LABEL: Record<BackgroundKind, string> = {
   convert: "Converting",
   write: "Writing tags",
   repair: "Repairing",
+  music: "Mapping tracks",
 };
 
 /** The running background job's progress line, or null. */
@@ -113,7 +114,7 @@ async function run<T>(
   work: (
     onProgress: (p: { done: number; total: number }) => void,
   ) => Promise<T>,
-  summary: (report: T) => string,
+  summary: (report: T) => string | null,
 ): Promise<T | null> {
   const jobs = useJobs.getState();
   if (jobs.background.running || jobs.audit.running) {
@@ -129,7 +130,8 @@ async function run<T>(
         background: { ...s.background, done: p.done, total: p.total },
       })),
     );
-    notify(summary(report));
+    const message = summary(report);
+    if (message) notify(message);
     return report;
   } catch (error) {
     notifyError(`${LABEL[kind]} failed: ${errorMessage(error)}`);
@@ -155,6 +157,24 @@ export const runLookup = (trackIds: TrackId[] | null) =>
     (onProgress) => backend.lookupTracks(trackIds, onProgress),
     (r) =>
       `Looked up ${r.looked_up} track(s): ${r.matched} matched, ${r.suggestions_added} suggestion(s) to review`,
+  );
+
+/**
+ * Maps the given tracks, or every track without a current map for null,
+ * with Music Understanding. Says nothing when there was nothing to map.
+ */
+export const runMusicMap = (trackIds: TrackId[] | null) =>
+  run(
+    "music",
+    (onProgress) => backend.mapMusic(trackIds, onProgress),
+    (r) => {
+      if (r.analyzed === 0 && !r.stopped) return null;
+      const parts = [`Mapped ${r.mapped} of ${r.analyzed} track(s)`];
+      if (r.failed.length > 0)
+        parts.push(`${r.failed.length} couldn't be read`);
+      if (r.skipped > 0) parts.push(`${r.skipped} left for next time`);
+      return parts.join(", ");
+    },
   );
 
 export const runIntegrity = (trackIds: TrackId[] | null) =>

@@ -56,6 +56,9 @@ import type { VibeId } from "./bindings/VibeId";
 import type { WaveformPeaks } from "./bindings/WaveformPeaks";
 import type { BeatStructure } from "./bindings/BeatStructure";
 import type { MusicMap } from "./bindings/MusicMap";
+import type { MusicPassProgress } from "./bindings/MusicPassProgress";
+import type { MusicPassReport } from "./bindings/MusicPassReport";
+import type { TrackMusicSummary } from "./bindings/TrackMusicSummary";
 import type { OutputDevice } from "./bindings/OutputDevice";
 import type { OutputDevices } from "./bindings/OutputDevices";
 import type { PlaybackState } from "./bindings/PlaybackState";
@@ -514,6 +517,22 @@ export const commands = {
    * when Music Understanding isn't ready or found nothing. */
   trackMusicMap: (trackId: TrackId) =>
     invoke<MusicMap | null>("track_music_map", { trackId }),
+  /** Summaries of every track with a current music map. */
+  musicSummaries: () => invoke<TrackMusicSummary[]>("music_summaries"),
+  /**
+   * Maps the given tracks, or every track without a current map for null,
+   * with Music Understanding. Shares the job slot with audits
+   * (`cancelAudit` stops it); rejects with `unavailable` when this Mac
+   * can't run it.
+   */
+  mapMusic: (
+    trackIds: TrackId[] | null,
+    onProgress?: (progress: MusicPassProgress) => void,
+  ) =>
+    invoke<MusicPassReport>("map_music", {
+      trackIds,
+      onProgress: channel(onProgress),
+    }),
   /** Imports audio files and/or folders dropped from Finder. */
   importPaths: (paths: string[]) =>
     invoke<ScanReport>("import_paths", { paths }),

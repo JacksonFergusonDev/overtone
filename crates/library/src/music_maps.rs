@@ -1,13 +1,13 @@
 //! Stored musical maps (`music_maps`), one per track.
 
-use overtone_model::{TrackId, UnixMillis};
+use overtone_model::{MusicSummary, TrackId, UnixMillis};
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Library, LibraryError, now_millis};
 
 /// A track's stored map. `data` is opaque here; overtone-core encodes and
 /// decodes it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct StoredMusicMap {
     pub algorithm: String,
     pub version: u32,
@@ -15,8 +15,18 @@ pub struct StoredMusicMap {
     /// The audio the map was computed from; `None` if the track had no
     /// audio hash yet.
     pub audio_hash: Option<String>,
+    /// Empty when the analysis ran and found no map.
     pub data: Vec<u8>,
+    /// What the library shows from the map; `None` with no map.
+    pub summary: Option<MusicSummary>,
     pub analyzed_at: UnixMillis,
+}
+
+/// The algorithm and derivation version a stored map must match to count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapVersion<'a> {
+    pub algorithm: &'a str,
+    pub version: u32,
 }
 
 impl Library {
@@ -24,10 +34,12 @@ impl Library {
     pub fn save_music_map(&self, track: TrackId, map: &StoredMusicMap) -> Result<(), LibraryError> {
         self.conn.execute(
             "INSERT INTO music_maps (track_id, algorithm, version, os_build, audio_hash, data, \
-             analyzed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (track_id) DO UPDATE \
+             summary, analyzed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+             ON CONFLICT (track_id) DO UPDATE \
              SET algorithm = excluded.algorithm, version = excluded.version, \
              os_build = excluded.os_build, audio_hash = excluded.audio_hash, \
-             data = excluded.data, analyzed_at = excluded.analyzed_at",
+             data = excluded.data, summary = excluded.summary, \
+             analyzed_at = excluded.analyzed_at",
             params![
                 track.0,
                 map.algorithm,
@@ -35,6 +47,8 @@ impl Library {
                 map.os_build,
                 map.audio_hash,
                 map.data,
+                map.summary
+                    .map(|s| serde_json::to_string(&s).unwrap_or_default()),
                 now_millis()
             ],
         )?;
@@ -46,7 +60,7 @@ impl Library {
         Ok(self
             .conn
             .query_row(
-                "SELECT algorithm, version, os_build, audio_hash, data, analyzed_at \
+                "SELECT algorithm, version, os_build, audio_hash, data, summary, analyzed_at \
                  FROM music_maps WHERE track_id = ?1",
                 [track.0],
                 |row| {
@@ -56,12 +70,61 @@ impl Library {
                         os_build: row.get(2)?,
                         audio_hash: row.get(3)?,
                         data: row.get(4)?,
-                        analyzed_at: row.get(5)?,
+                        summary: decode_summary(row.get(5)?),
+                        analyzed_at: row.get(6)?,
                     })
                 },
             )
             .optional()?)
     }
+
+    /// Present tracks with no stored map from `version`, or one computed
+    /// from audio that has since changed, in path order.
+    pub fn tracks_needing_music_map(
+        &self,
+        version: MapVersion<'_>,
+    ) -> Result<Vec<TrackId>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id FROM tracks t LEFT JOIN music_maps m ON m.track_id = t.id \
+             WHERE t.missing_since IS NULL AND (m.track_id IS NULL OR m.algorithm != ?1 \
+             OR m.version != ?2 OR m.audio_hash IS NOT t.audio_hash) ORDER BY t.path",
+        )?;
+        let ids = stmt
+            .query_map(params![version.algorithm, version.version], |row| {
+                Ok(TrackId(row.get(0)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    }
+
+    /// Summaries of every current map from `version` whose audio hasn't
+    /// changed since.
+    pub fn music_summaries(
+        &self,
+        version: MapVersion<'_>,
+    ) -> Result<Vec<(TrackId, MusicSummary)>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT m.track_id, m.summary FROM music_maps m JOIN tracks t ON t.id = m.track_id \
+             WHERE m.summary IS NOT NULL AND m.algorithm = ?1 AND m.version = ?2 \
+             AND m.audio_hash IS t.audio_hash",
+        )?;
+        let rows = stmt
+            .query_map(params![version.algorithm, version.version], |row| {
+                Ok((TrackId(row.get(0)?), row.get::<_, String>(1)?))
+            })?
+            .filter_map(|row| match row {
+                Ok((id, text)) => decode_summary(Some(text)).map(|s| Ok((id, s))),
+                Err(err) => Some(Err(err)),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+}
+
+/// A stored summary, or `None` if there is none or it's from an older
+/// shape (the map is then rebuilt when its version changes).
+fn decode_summary(text: Option<String>) -> Option<MusicSummary> {
+    text.and_then(|t| serde_json::from_str(&t).ok())
 }
 
 #[cfg(test)]
@@ -76,6 +139,7 @@ mod tests {
             os_build: "26B131".into(),
             audio_hash: Some("abc".into()),
             data: data.to_vec(),
+            summary: None,
             analyzed_at: 0,
         }
     }
@@ -101,5 +165,74 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM music_maps", [], |row| row.get(0))
             .expect("count");
         assert_eq!(count, 0);
+    }
+
+    const CURRENT: MapVersion<'static> = MapVersion {
+        algorithm: "apple-music-understanding",
+        version: 2,
+    };
+
+    fn summary() -> MusicSummary {
+        MusicSummary {
+            bpm: Some(124.0),
+            sections: 9,
+            vocal_free_intro_bars: 16,
+            vocal_free_outro_bars: 32,
+            drumless_intro_bars: 0,
+            drumless_outro_bars: 8,
+            instrumental: false,
+            variable_tempo: false,
+        }
+    }
+
+    #[test]
+    fn pending_tracks_and_summaries_follow_the_version_and_audio() {
+        let lib = {
+            let mut lib = Library::open_in_memory().expect("open");
+            let (a, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("a");
+            let (b, _) = lib.upsert_scanned(&scanned("/m/b.flac")).expect("b");
+            let (c, _) = lib.upsert_scanned(&scanned("/m/c.flac")).expect("c");
+            let hash = |id| lib.track(id).expect("track").audio_hash;
+            // a: current, with a map. b: current, analyzed but no map.
+            // c: an older version.
+            let mut current = stored(2, b"{}");
+            current.audio_hash = hash(a);
+            current.summary = Some(summary());
+            lib.save_music_map(a, &current).expect("a");
+            let mut empty = stored(2, b"");
+            empty.audio_hash = hash(b);
+            lib.save_music_map(b, &empty).expect("b");
+            let mut old = stored(1, b"{}");
+            old.audio_hash = hash(c);
+            old.summary = Some(summary());
+            lib.save_music_map(c, &old).expect("c");
+            assert_eq!(
+                lib.tracks_needing_music_map(CURRENT).expect("pending"),
+                vec![c]
+            );
+            assert_eq!(
+                lib.music_summaries(CURRENT).expect("summaries"),
+                vec![(a, summary())]
+            );
+            assert_eq!(
+                lib.music_map(a).expect("map").and_then(|m| m.summary),
+                Some(summary())
+            );
+            lib
+        };
+        // A changed file needs a new map and loses its summary.
+        lib.conn
+            .execute(
+                "UPDATE tracks SET audio_hash = 'changed' WHERE path = '/m/a.flac'",
+                [],
+            )
+            .expect("change");
+        assert_eq!(
+            lib.tracks_needing_music_map(CURRENT)
+                .expect("pending")
+                .len(),
+            2
+        );
+        assert!(lib.music_summaries(CURRENT).expect("summaries").is_empty());
     }
 }

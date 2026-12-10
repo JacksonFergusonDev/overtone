@@ -16,7 +16,7 @@ import { useUi } from "../store/ui";
 import { ProgressBar } from "./SettingsView";
 
 /** Progress and cancel for the running lookup, check, export, or conversion. */
-function BackgroundProgress() {
+export function BackgroundProgress() {
   const job = useJobs((s) => s.background);
   if (!job.running) return null;
   return (

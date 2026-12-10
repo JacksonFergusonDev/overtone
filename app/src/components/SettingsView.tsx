@@ -5,7 +5,8 @@ import { backend, errorMessage } from "../lib/backend";
 import { formatDateTime } from "../lib/format";
 import type { LibraryRoot, OutputDevices } from "../lib/types";
 import { confirmAction } from "../store/confirm";
-import { refreshCached } from "../store/details";
+import { useApple } from "../store/apple";
+import { refreshCached, runMusicMap } from "../store/details";
 import {
   cancelAudit,
   runAudit,
@@ -17,7 +18,7 @@ import {
 import { useLibrary } from "../store/library";
 import { notify, notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";
-import { AppleCard } from "./AppleSettings";
+import { AppleCard, MusicMapCard } from "./AppleSettings";
 import { FilesCard, LookupCard } from "./FilesSettings";
 
 export function ProgressBar({
@@ -347,6 +348,14 @@ function Audit() {
   const audit = useJobs((s) => s.audit);
   const progress = audit.progress;
   const report = audit.report;
+  // New tracks get their maps right after the audit, where the Mac can.
+  const auditPending = async () => {
+    await runAudit(null);
+    const features = useApple.getState().features;
+    if (features?.music_understanding.state === "ready") {
+      await runMusicMap(null);
+    }
+  };
   const auditAll = () => {
     const { tracks, order } = useLibrary.getState();
     void runAudit(order.filter((id) => tracks.get(id)?.missing_since === null));
@@ -376,7 +385,7 @@ function Audit() {
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => void runAudit(null)}
+                onClick={() => void auditPending()}
               >
                 Audit pending tracks
               </button>
@@ -434,6 +443,7 @@ export function SettingsView() {
       <ImportCheckCard />
       <PlaybackCard />
       <Audit />
+      <MusicMapCard />
       <LookupCard />
       <FilesCard />
       <AppleCard />

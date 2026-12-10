@@ -27,8 +27,9 @@ pub use metadata::{
     SuggestionStatus,
 };
 pub use music_map::{
-    Instrument, InstrumentLane, LOUDNESS_FLOOR_LUFS, MusicMap, TimeRange, activity_byte,
-    activity_level, loudness_byte, loudness_lufs,
+    INSTRUMENTAL_MAX_VOCAL, Instrument, InstrumentLane, LOUDNESS_FLOOR_LUFS, MusicMap,
+    MusicSummary, STEADY_TEMPO_SPREAD, TimeRange, activity_byte, activity_level, loudness_byte,
+    loudness_lufs,
 };
 pub use quality::{LoudnessReport, QualityReport, QualityVerdict, ReviewStatus};
 pub use track::{

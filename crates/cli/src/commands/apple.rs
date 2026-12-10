@@ -2,14 +2,19 @@
 //! Music Understanding analysis of one file.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 
-use clap::{Subcommand, ValueEnum};
+use clap::{Args, Subcommand, ValueEnum};
+use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use overtone_core::CoreError;
 use overtone_core::apple::{self, AnalyzeOptions, HelperError, MusicAnalysis};
-use overtone_core::model::{Instrument, MusicMap, MusicalKey, SectionKind};
+use overtone_core::library::Library;
+use overtone_core::model::{Instrument, MusicMap, MusicalKey, SectionKind, TrackId};
 use overtone_core::music_map;
+use overtone_core::music_pass::{self, DEFAULT_SESSIONS, MusicPassOptions, MusicPassProgress};
 use serde::Serialize;
 
+use super::resolve_track;
 use crate::output::{Output, table};
 
 #[derive(Debug, Subcommand)]
@@ -31,6 +36,20 @@ pub enum AppleCommand {
         #[arg(long, value_enum, value_delimiter = ',')]
         only: Vec<Analysis>,
     },
+    /// Map library tracks with Music Understanding (macOS 27) and save each
+    /// map, its summary, and the analyzed BPM in Overtone's database. Files
+    /// are only read; nothing is written to tags or DJ apps.
+    Map(MapArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct MapArgs {
+    /// Tracks to map (ids or paths). Without any, maps tracks with no
+    /// current map.
+    tracks: Vec<String>,
+    /// Helper processes to run at once.
+    #[arg(long, default_value_t = DEFAULT_SESSIONS)]
+    sessions: usize,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -63,7 +82,77 @@ pub fn run(command: &AppleCommand, out: &Output) -> Result<(), CoreError> {
             Ok(())
         }
         AppleCommand::Analyze { file, only } => analyze(file, only, out),
+        AppleCommand::Map(_) => unreachable!("needs the library; see `map`"),
     }
+}
+
+fn require_music_understanding() -> Result<(), CoreError> {
+    let caps = apple::capabilities(apple::default_cache_file().as_deref());
+    let capability = caps.get(apple::music::FEATURE);
+    if capability.is_ready() {
+        return Ok(());
+    }
+    let message = capability
+        .message
+        .unwrap_or_else(|| "Music Understanding needs macOS 27 on an Apple silicon Mac".to_owned());
+    Err(HelperError::Command {
+        code: "unavailable".into(),
+        message,
+    }
+    .into())
+}
+
+pub fn map(library: &mut Library, args: &MapArgs, out: &Output) -> Result<(), CoreError> {
+    require_music_understanding()?;
+    let ids: Vec<TrackId> = if args.tracks.is_empty() {
+        music_pass::pending_ids(library)?
+    } else {
+        args.tracks
+            .iter()
+            .map(|s| resolve_track(library, s).map(|t| t.id))
+            .collect::<Result<_, _>>()?
+    };
+    let bar = if out.is_json() {
+        ProgressBar::hidden()
+    } else {
+        ProgressBar::with_draw_target(Some(ids.len() as u64), ProgressDrawTarget::stderr())
+    };
+    bar.set_style(
+        ProgressStyle::with_template("Mapping {wide_bar} {pos}/{len} {eta}")
+            .expect("valid template"),
+    );
+    let bar = Mutex::new(bar);
+    let on_progress = |progress: MusicPassProgress| {
+        if let Ok(bar) = bar.lock() {
+            bar.set_position(u64::from(progress.done));
+        }
+    };
+    let options = MusicPassOptions {
+        sessions: args.sessions.max(1),
+        cancel: None,
+    };
+    let report = music_pass::map_tracks(library, Some(&ids), &options, &on_progress)?;
+    if let Ok(bar) = bar.lock() {
+        bar.finish_and_clear();
+    }
+    out.emit(&report, || {
+        println!(
+            "Mapped {} of {} track(s) in {:.1} s",
+            report.mapped,
+            report.analyzed,
+            report.elapsed_ms as f64 / 1000.0
+        );
+        for failure in &report.failed {
+            println!("  track {}: {}", failure.track_id.0, failure.message);
+        }
+        if let Some(reason) = &report.stopped {
+            println!(
+                "Stopped early, {} left for next time: {reason}",
+                report.skipped
+            );
+        }
+    });
+    Ok(())
 }
 
 fn status(refresh: bool, out: &Output) {
@@ -97,18 +186,7 @@ fn status(refresh: bool, out: &Output) {
 }
 
 fn analyze(file: &std::path::Path, only: &[Analysis], out: &Output) -> Result<(), CoreError> {
-    let caps = apple::capabilities(apple::default_cache_file().as_deref());
-    let capability = caps.get(apple::music::FEATURE);
-    if !capability.is_ready() {
-        let message = capability.message.unwrap_or_else(|| {
-            "Music Understanding needs macOS 27 on an Apple silicon Mac".to_owned()
-        });
-        return Err(HelperError::Command {
-            code: "unavailable".into(),
-            message,
-        }
-        .into());
-    }
+    require_music_understanding()?;
     let options = AnalyzeOptions {
         analyses: (!only.is_empty()).then(|| only.iter().map(|&a| a.into()).collect()),
         curve_interval: Some(music_map::CURVE_INTERVAL_SEC),
