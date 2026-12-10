@@ -10,6 +10,7 @@ import { useToasts } from "../store/toasts";
 import { resetUi } from "../store/ui";
 import { resetVisualizer } from "../store/visualizer";
 import { resetApple } from "../store/apple";
+import { resetMusicMaps } from "../store/musicMaps";
 import { useConfirm } from "../store/confirm";
 
 /** A viewport tall enough for every fixture row. */
@@ -23,6 +24,7 @@ export function resetStores(): void {
   resetDetails();
   resetVisualizer();
   resetApple();
+  resetMusicMaps();
   useToasts.setState({ toasts: [] });
   useConfirm.setState({ request: null, resolve: null });
 }

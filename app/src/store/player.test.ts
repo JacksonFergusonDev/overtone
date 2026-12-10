@@ -3,10 +3,12 @@ import type { PlaybackState } from "../lib/types";
 import { backend } from "../test/backendMock";
 import { TRACKS } from "../test/fixtures";
 import { useLibrary } from "./library";
+import { resetMusicMaps, useMusicMaps } from "./musicMaps";
 import { currentVisibleIds } from "./selectors";
 import {
   handleMediaCommand,
   isCurrentPlaybackRead,
+  jumpTo,
   keepDisplayAwake,
   playbackReadRevision,
   playTrack,
@@ -31,6 +33,7 @@ const playing: PlaybackState = {
 
 afterEach(() => {
   resetPlayer();
+  resetMusicMaps();
   vi.useRealTimers();
   vi.clearAllMocks();
 });
@@ -162,6 +165,46 @@ describe("system media commands", () => {
     handleMediaCommand({ kind: "seek", position_sec: 30 });
     await vi.advanceTimersByTimeAsync(0);
     expect(backend.playerSeek).toHaveBeenCalledWith(30);
+  });
+
+  it("jumps by phrase and section with a track map, and not without", async () => {
+    vi.useFakeTimers();
+    const id = TRACKS[0].id;
+    usePlayer.setState({ currentId: id, duration: 64 });
+    jumpTo("section", 1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(backend.playerSeek).not.toHaveBeenCalled();
+
+    useMusicMaps.setState({
+      maps: new Map([
+        [
+          id,
+          {
+            duration_sec: 64,
+            bpm: 120,
+            beats: [],
+            bars: [],
+            sections: [
+              { start_sec: 0, end_sec: 16, kind: "intro", energy: 0.2 },
+              { start_sec: 16, end_sec: 64, kind: "drop", energy: 1 },
+            ],
+            segment_starts: [],
+            phrase_starts: [0, 4, 8, 12, 16],
+            curve_start_sec: 0,
+            curve_interval_sec: 0.1,
+            instruments: [],
+            loudness: [],
+            integrated_lufs: null,
+          },
+        ],
+      ]),
+    });
+    jumpTo("section", 1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(backend.playerSeek).toHaveBeenLastCalledWith(16);
+    jumpTo("phrase", -1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(backend.playerSeek).toHaveBeenLastCalledWith(12);
   });
 
   it("follows the table order for next and previous", async () => {

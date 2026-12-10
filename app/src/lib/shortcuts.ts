@@ -17,6 +17,14 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
         action: "Seek back or forward 30 seconds",
       },
       { keys: ["1 to 9"], action: "Jump to 10% to 90% of the track" },
+      {
+        keys: ["⌥ ←", "⌥ →"],
+        action: "Previous or next phrase (2 bars, with a track map)",
+      },
+      {
+        keys: ["⌥ Shift ←", "⌥ Shift →"],
+        action: "Previous or next section (with a track map)",
+      },
     ],
   },
   {

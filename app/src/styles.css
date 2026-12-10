@@ -1093,6 +1093,31 @@ kbd {
   border-radius: 4px;
 }
 
+.waveform {
+  position: relative;
+}
+
+/* Room for the section strip and instrument lanes from a track map. */
+.waveform.mapped {
+  height: 52px;
+}
+
+.waveform-tip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 5;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
 .waveform.disabled {
   cursor: default;
   opacity: 0.5;
@@ -1686,6 +1711,21 @@ details summary {
   margin-top: 16px;
   border-top: 1px solid var(--line);
   padding-top: 12px;
+}
+
+.arrangement-strip {
+  display: flex;
+  gap: 1px;
+  height: 8px;
+  margin: 2px 0 8px;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.arrangement-run {
+  flex-basis: 0;
+  min-width: 2px;
+  opacity: 0.85;
 }
 
 .details-section h4 {

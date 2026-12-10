@@ -30,6 +30,10 @@ import { useJobs } from "../store/jobs";
 import { notifyError } from "../store/toasts";
 import { backend } from "../lib/backend";
 import { formatBpm, sourceName } from "../lib/format";
+import { drumBreaks, kindName, sectionRuns } from "../lib/arrangement";
+import { SECTION_COLORS_CSS } from "../lib/visualizer/frame";
+import { useLibrary } from "../store/library";
+import { useMusicMap } from "../store/musicMaps";
 
 const FIELD_LABEL: Record<MetadataField, string> = {
   title: "Title",
@@ -419,6 +423,104 @@ function KeyBpmSources({ track }: { track: Track }) {
   );
 }
 
+function bars(count: number): string {
+  return `${count} ${count === 1 ? "bar" : "bars"}`;
+}
+
+/**
+ * What Music Understanding found: the summary every mapped track has, and
+ * the section-by-section arrangement once the track's map is loaded (it
+ * is, for the playing track).
+ */
+function Arrangement({ track }: { track: Track }) {
+  const summary = useLibrary((s) => s.music.get(track.id));
+  const map = useMusicMap(track.id);
+  if (!summary && !map) return null;
+  const runs = map ? sectionRuns(map) : [];
+  const breaks = map ? drumBreaks(map) : [];
+  const total = runs.reduce((sum, run) => sum + run.bars, 0);
+  return (
+    <section className="details-section" aria-label="Arrangement">
+      <h4>Arrangement</h4>
+      {runs.length > 0 && total > 0 && (
+        <div
+          className="arrangement-strip"
+          role="img"
+          aria-label={runs
+            .map((run) => `${kindName(run.kind)} ${bars(run.bars)}`)
+            .join(", ")}
+        >
+          {runs.map((run) => (
+            <span
+              key={run.startBar}
+              className="arrangement-run"
+              style={{
+                flexGrow: run.bars,
+                backgroundColor: SECTION_COLORS_CSS[run.kind],
+              }}
+              title={`${kindName(run.kind)}: bars ${run.startBar} to ${
+                run.startBar + run.bars - 1
+              }`}
+            />
+          ))}
+        </div>
+      )}
+      {(summary || breaks.length > 0) && (
+        <dl className="facts">
+          {summary && (
+            <>
+              <div>
+                <dt>Sections</dt>
+                <dd className="num">{summary.sections}</dd>
+              </div>
+              <div>
+                <dt>Intro</dt>
+                <dd className="num">
+                  {summary.instrumental
+                    ? "Instrumental"
+                    : `${bars(summary.vocal_free_intro_bars)} without vocals`}
+                  {summary.drumless_intro_bars > 0 &&
+                    `, ${bars(summary.drumless_intro_bars)} without drums`}
+                </dd>
+              </div>
+              <div>
+                <dt>Outro</dt>
+                <dd className="num">
+                  {summary.instrumental
+                    ? "Instrumental"
+                    : `${bars(summary.vocal_free_outro_bars)} without vocals`}
+                  {summary.drumless_outro_bars > 0 &&
+                    `, ${bars(summary.drumless_outro_bars)} without drums`}
+                </dd>
+              </div>
+            </>
+          )}
+          {breaks.length > 0 && (
+            <div>
+              <dt>Drums out</dt>
+              <dd className="num">
+                {breaks
+                  .map((b) =>
+                    b.from === b.to
+                      ? `bar ${b.from}`
+                      : `bars ${b.from} to ${b.to}`,
+                  )
+                  .join(", ")}
+              </dd>
+            </div>
+          )}
+          {summary?.variable_tempo && (
+            <div>
+              <dt>Tempo</dt>
+              <dd>Moves; a fixed beatgrid won't fit all of it</dd>
+            </div>
+          )}
+        </dl>
+      )}
+    </section>
+  );
+}
+
 export function TrackDetailsPanel({ track }: { track: Track }) {
   const details = useDetails((s) => s.details.get(track.id));
   const busy = useJobs((s) => s.background.running || s.audit.running);
@@ -506,6 +608,8 @@ export function TrackDetailsPanel({ track }: { track: Track }) {
           onRepair={() => void repairWithConfirm([track.id])}
         />
       </section>
+
+      <Arrangement track={track} />
 
       <section className="details-section" aria-label="Metadata">
         <h4>

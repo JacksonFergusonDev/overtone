@@ -7,7 +7,10 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { useEffect } from "react";
 import { formatClock, trackTitle } from "../lib/format";
+import { useAppleFeatureReady } from "../store/apple";
+import { ensureMusicMap } from "../store/musicMaps";
 import { goTo } from "../store/actions";
 import { useLibrary } from "../store/library";
 import {
@@ -32,6 +35,13 @@ export function PlayerBar() {
   const track = useLibrary((s) =>
     currentId === null ? undefined : s.tracks.get(currentId),
   );
+  const mapsReady = useAppleFeatureReady("music_understanding");
+
+  // The scrubber's sections and lanes, and the phrase and section jumps,
+  // come from the playing track's map (analyzed now if it has none).
+  useEffect(() => {
+    if (currentId !== null && mapsReady) void ensureMusicMap(currentId);
+  }, [currentId, mapsReady]);
 
   return (
     <footer className="player" aria-label="Player">

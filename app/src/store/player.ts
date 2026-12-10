@@ -1,10 +1,12 @@
 import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
+import { boundaries, nextBoundary, type Boundary } from "../lib/arrangement";
 import { trackTitle } from "../lib/format";
 import type { MediaCommand } from "../bindings/MediaCommand";
 import type { PlaybackState, TrackId } from "../lib/types";
 import { clampTime } from "../lib/waveform";
 import { useLibrary } from "./library";
+import { musicMapOf } from "./musicMaps";
 import { currentVisibleIds } from "./selectors";
 import { notifyError } from "./toasts";
 import { activeTable, useUi } from "./ui";
@@ -286,6 +288,21 @@ export function seek(seconds: number): void {
 export function seekBy(delta: number): void {
   const now = playbackClock().position;
   seek(now + delta);
+}
+
+/**
+ * Jumps to the next (`dir` 1) or previous (-1) phrase or section start in
+ * the playing track's music map. Does nothing without a map.
+ */
+export function jumpTo(level: Boundary, dir: 1 | -1): void {
+  const map = musicMapOf(usePlayer.getState().currentId);
+  if (!map) return;
+  const target = nextBoundary(
+    boundaries(map, level),
+    playbackClock().position,
+    dir,
+  );
+  if (target !== null) seek(target);
 }
 
 export function seekFraction(fraction: number): void {
