@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
 import type {
   AppStatus,
+  MusicSummary,
   ReviewStatus,
   SpectrogramImage,
   Track,
@@ -33,6 +34,8 @@ export interface LibraryState {
   damaged: ReadonlySet<TrackId>;
   /** Tracks whose import check found something DJ apps are likely to refuse. */
   importProblems: ReadonlySet<TrackId>;
+  /** What Music Understanding found, for tracks with a current map. */
+  music: ReadonlyMap<TrackId, MusicSummary>;
 }
 
 const initialState: LibraryState = {
@@ -46,6 +49,7 @@ const initialState: LibraryState = {
   spectrograms: new Map(),
   damaged: new Set(),
   importProblems: new Set(),
+  music: new Map(),
 };
 
 export const useLibrary = create<LibraryState>(() => initialState);
@@ -92,7 +96,23 @@ export async function loadLibrary(): Promise<void> {
     useLibrary.setState({ load: "error", error: errorMessage(error) });
     return;
   }
+  void loadMusicSummaries();
   void importKeyBpm();
+}
+
+/**
+ * Reloads the music summaries. Quiet on failure: the columns and filters
+ * they feed just stay as they were.
+ */
+export async function loadMusicSummaries(): Promise<void> {
+  try {
+    const rows = await backend.musicSummaries();
+    useLibrary.setState({
+      music: new Map(rows.map((row) => [row.track_id, row.summary])),
+    });
+  } catch (error) {
+    console.warn(`Couldn't load music summaries: ${errorMessage(error)}`);
+  }
 }
 
 /**
@@ -140,6 +160,7 @@ export async function reloadTracks(): Promise<void> {
   } catch (error) {
     notifyError(`Couldn't reload the library: ${errorMessage(error)}`);
   }
+  await loadMusicSummaries();
 }
 
 export async function reloadVibes(): Promise<void> {

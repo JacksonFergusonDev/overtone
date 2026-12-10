@@ -561,13 +561,23 @@ kbd {
   border-top: 1px solid var(--line);
 }
 
+/* Intro and Outro, once Music Understanding has mapped tracks. */
+.table.with-music {
+  --music-cols: 44px 44px;
+}
+
+.col-intro,
+.col-outro {
+  text-align: right;
+}
+
 .table:focus-visible {
   outline-offset: -2px;
 }
 
 .track-grid {
   display: grid;
-  grid-template-columns: var(--cols);
+  grid-template-columns: var(--cols) var(--music-cols,);
   align-items: center;
   column-gap: 8px;
   padding: 0 12px 0 8px;
@@ -1626,8 +1636,13 @@ details summary {
       minmax(80px, 1fr);
   }
   .col-key,
-  .col-format {
+  .col-format,
+  .col-intro,
+  .col-outro {
     display: none;
+  }
+  .table.with-music {
+    --music-cols: ;
   }
   .now-playing {
     flex-basis: 140px;

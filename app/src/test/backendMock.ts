@@ -52,6 +52,8 @@ function createBackend(): Mocked<Backend> {
       foundation_models: { state: "unsupported" as const, message: null },
     })),
     trackMusicMap: vi.fn(async () => null),
+    musicSummaries: vi.fn(async () => []),
+    mapMusic: vi.fn(),
     planSeratoSync: vi.fn(async () => []),
     applySeratoSync: vi.fn(),
     planRekordboxExport: vi.fn(),

@@ -30,7 +30,7 @@ use ts_rs::TS;
 pub use error::LibraryError;
 pub use key_bpm::{Analyzed, Analyzer, DjKeyBpm};
 pub use migrations::SCHEMA_VERSION;
-pub use music_maps::StoredMusicMap;
+pub use music_maps::{MapVersion, StoredMusicMap};
 pub use overtone_model as model;
 pub use roots::LibraryRoot;
 pub use snapshots::{COMMENT_FIELD, TagSnapshot};

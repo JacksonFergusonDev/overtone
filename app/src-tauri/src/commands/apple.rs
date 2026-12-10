@@ -5,12 +5,18 @@
 //! rest of the session. The webview hides every Apple feature until it
 //! answers, and only shows ones that are `ready`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use overtone_core::apple::{self, AppleFeatureState, AppleFeatures, MusicAnalyzer};
-use overtone_core::model::{MusicMap, TrackId};
-use overtone_core::music_map;
+use overtone_core::model::{MusicMap, MusicSummary, TrackId};
+use overtone_core::music_pass::{self, MusicPassOptions, MusicPassProgress, MusicPassReport};
+use overtone_core::{CoreError, library::Library, music_map};
+use serde::Serialize;
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State};
+use ts_rs::TS;
 
 use super::join_error;
 use crate::error::CommandError;
@@ -100,11 +106,22 @@ pub(crate) fn music_map_for(
     };
     match music_map::analyze(running, &path) {
         Ok(Some((map, os_build))) => {
-            let stored = music_map::to_stored(&map, &os_build, audio_hash.as_deref());
-            state.with_library(|library| Ok(library.save_music_map(track_id, &stored)?))?;
+            state.with_library(|library| {
+                music_map::save(
+                    library,
+                    track_id,
+                    Some((&map, &os_build)),
+                    audio_hash.as_deref(),
+                )
+            })?;
             Ok(Some(map))
         }
-        Ok(None) => Ok(None),
+        Ok(None) => {
+            state.with_library(|library| {
+                music_map::save(library, track_id, None, audio_hash.as_deref())
+            })?;
+            Ok(None)
+        }
         Err(err) => {
             log::warn!(
                 "Music Understanding couldn't analyze {}: {err}",
@@ -116,4 +133,78 @@ pub(crate) fn music_map_for(
             Ok(None)
         }
     }
+}
+
+/// One track's music summary, for the library's columns and filters.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct TrackMusicSummary {
+    pub track_id: TrackId,
+    pub summary: MusicSummary,
+}
+
+/// Summaries of every track with a current music map. Empty on Macs
+/// without Music Understanding, unless an earlier one stored maps.
+#[tauri::command(async)]
+pub fn music_summaries(state: State<'_, AppState>) -> Result<Vec<TrackMusicSummary>, CommandError> {
+    state.with_library(|library| {
+        Ok(library
+            .music_summaries(music_map::MAP_VERSION)?
+            .into_iter()
+            .map(|(track_id, summary)| TrackMusicSummary { track_id, summary })
+            .collect())
+    })
+}
+
+/// Maps `track_ids`, or every track without a current map for `None`, with
+/// Music Understanding. Shares the job slot with audits, so `cancel_audit`
+/// stops it after the tracks in flight.
+#[tauri::command]
+pub async fn map_music<R: Runtime>(
+    app: AppHandle<R>,
+    track_ids: Option<Vec<TrackId>>,
+    on_progress: Channel<MusicPassProgress>,
+) -> Result<MusicPassReport, CommandError> {
+    let state = app.state::<AppState>();
+    if features(&state, false).music_understanding.state != AppleFeatureState::Ready {
+        return Err(CommandError {
+            code: "unavailable".into(),
+            message: "Music Understanding isn't available on this Mac".into(),
+        });
+    }
+    let slot = state.start_audit()?;
+    let library_path = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        run_music_pass(&library_path, track_ids, slot.cancel_flag(), &|progress| {
+            let _ = on_progress.send(progress);
+        })
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+/// Runs a music pass on its own library connection.
+pub fn run_music_pass(
+    library_path: &Path,
+    ids: Option<Vec<TrackId>>,
+    cancel: Arc<AtomicBool>,
+    on_progress: &(dyn Fn(MusicPassProgress) + Sync),
+) -> Result<MusicPassReport, CommandError> {
+    let mut library = Library::open(library_path).map_err(CoreError::from)?;
+    let options = MusicPassOptions {
+        cancel: Some(cancel),
+        ..MusicPassOptions::default()
+    };
+    let report = music_pass::map_tracks(&mut library, ids.as_deref(), &options, on_progress)?;
+    if let Some(reason) = &report.stopped {
+        log::warn!("Music Understanding pass stopped early: {reason}");
+    }
+    for failure in &report.failed {
+        log::warn!(
+            "Music Understanding couldn't analyze track {}: {}",
+            failure.track_id.0,
+            failure.message
+        );
+    }
+    Ok(report)
 }

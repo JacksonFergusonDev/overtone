@@ -1,7 +1,37 @@
 import { fileName } from "./format";
-import type { QualityVerdict, Track, TrackId, VibeId } from "./types";
+import type {
+  MusicSummary,
+  QualityVerdict,
+  Track,
+  TrackId,
+  VibeId,
+} from "./types";
 
 export type MissingFilter = "any" | "missing" | "present";
+
+/** Filters from Music Understanding's track maps. */
+export type MusicFilter = "any" | "instrumental" | "long_intro" | "tempo_moves";
+
+/** Bars without vocals at the start that count as a long intro to mix in over. */
+export const LONG_INTRO_BARS = 16;
+
+export function musicMatches(
+  summary: MusicSummary | undefined,
+  filter: MusicFilter,
+): boolean {
+  if (filter === "any") return true;
+  if (!summary) return false;
+  switch (filter) {
+    case "instrumental":
+      return summary.instrumental;
+    case "long_intro":
+      return (
+        summary.instrumental || summary.vocal_free_intro_bars >= LONG_INTRO_BARS
+      );
+    case "tempo_moves":
+      return summary.variable_tempo;
+  }
+}
 
 export interface TrackFilter {
   /** Words that must all appear in title, artist, album, comment, or file name. */
@@ -17,6 +47,11 @@ export interface TrackFilter {
   damagedIds: ReadonlySet<TrackId> | null;
   /** Only these tracks (DJ apps may refuse to import them); null shows all. */
   importIds: ReadonlySet<TrackId> | null;
+  /** Only tracks whose music summary matches; null shows all. */
+  music: {
+    summaries: ReadonlyMap<TrackId, MusicSummary>;
+    filter: MusicFilter;
+  } | null;
 }
 
 export const EMPTY_FILTER: TrackFilter = {
@@ -27,6 +62,7 @@ export const EMPTY_FILTER: TrackFilter = {
   needsReview: false,
   damagedIds: null,
   importIds: null,
+  music: null,
 };
 
 export function verdictOf(track: Track): QualityVerdict {
@@ -70,6 +106,12 @@ export function matchesTrack(
   if (filter.needsReview && !needsReview(track)) return false;
   if (filter.damagedIds && !filter.damagedIds.has(track.id)) return false;
   if (filter.importIds && !filter.importIds.has(track.id)) return false;
+  if (
+    filter.music &&
+    !musicMatches(filter.music.summaries.get(track.id), filter.music.filter)
+  ) {
+    return false;
+  }
   if (filter.missing === "missing" && track.missing_since === null)
     return false;
   if (filter.missing === "present" && track.missing_since !== null)

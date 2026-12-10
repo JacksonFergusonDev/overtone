@@ -142,4 +142,62 @@ describe("Library view", () => {
       screen.queryByRole("button", { name: /^Damaged/ }),
     ).not.toBeInTheDocument();
   });
+
+  it("shows Intro and Outro and filters on track maps once tracks are mapped", async () => {
+    const summary = {
+      bpm: 124,
+      sections: 9,
+      vocal_free_intro_bars: 8,
+      vocal_free_outro_bars: 16,
+      drumless_intro_bars: 0,
+      drumless_outro_bars: 4,
+      instrumental: false,
+      variable_tempo: false,
+    };
+    backend.musicSummaries.mockResolvedValue([
+      { track_id: 1, summary: { ...summary, instrumental: true } },
+      {
+        track_id: 2,
+        summary: {
+          ...summary,
+          vocal_free_intro_bars: 32,
+          drumless_outro_bars: 0,
+        },
+      },
+      {
+        track_id: 3,
+        summary: {
+          ...summary,
+          vocal_free_outro_bars: 12,
+          variable_tempo: true,
+        },
+      },
+    ]);
+    const { user } = await renderApp();
+    expect(
+      await within(grid()).findByRole("columnheader", { name: "Intro" }),
+    ).toBeInTheDocument();
+    const outro = within(grid()).getByTitle(
+      "12 bars without vocals 4 bars without drums",
+    );
+    expect(outro).toHaveTextContent("12");
+
+    const longIntro = screen.getByRole("button", { name: "Long intro" });
+    await user.click(longIntro);
+    expect(titles()).toEqual(["Bravo", "Alpha"]);
+    await user.click(screen.getByRole("button", { name: "Tempo moves" }));
+    expect(titles()).toEqual(["Charlie"]);
+    await user.click(screen.getByRole("button", { name: "Tempo moves" }));
+    expect(titles()).toHaveLength(5);
+  });
+
+  it("shows no track map columns or filters without maps", async () => {
+    await renderApp();
+    expect(
+      within(grid()).queryByRole("columnheader", { name: "Intro" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Long intro" }),
+    ).not.toBeInTheDocument();
+  });
 });

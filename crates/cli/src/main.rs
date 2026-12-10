@@ -106,8 +106,10 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli, out: &Output) -> Result<(), CoreError> {
-    // Apple commands don't touch the library.
-    if let Command::Apple(command) = &cli.command {
+    // Apple commands other than `map` don't touch the library.
+    if let Command::Apple(command) = &cli.command
+        && !matches!(command, apple::AppleCommand::Map(_))
+    {
         return apple::run(command, out);
     }
     let (mut library, path) = overtone_core::open_library(cli.library.as_deref())?;
@@ -142,6 +144,7 @@ fn run(cli: &Cli, out: &Output) -> Result<(), CoreError> {
         Command::Repair(args) => repair::run(&mut library, args, out),
         Command::KeyBpm(args) => key_bpm::run(&mut library, args, out),
         Command::Sync(command) => sync::run(&library, command, out),
+        Command::Apple(apple::AppleCommand::Map(args)) => apple::map(&mut library, args, out),
         Command::Apple(_) => unreachable!("handled before opening the library"),
     }
 }

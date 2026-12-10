@@ -86,6 +86,40 @@ pub struct MusicMap {
     pub integrated_lufs: Option<f32>,
 }
 
+/// The facts the library shows and filters on, taken from a [`MusicMap`]
+/// and stored beside it so the library loads without decoding every map.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MusicSummary {
+    /// The framework's tempo. Drum and bass usually comes back at half.
+    pub bpm: Option<f32>,
+    pub sections: u32,
+    /// Whole bars before the vocals first come in.
+    pub vocal_free_intro_bars: u32,
+    /// Whole bars after the vocals last stop.
+    pub vocal_free_outro_bars: u32,
+    /// Whole bars before the drums first come in.
+    pub drumless_intro_bars: u32,
+    /// Whole bars after the drums last stop.
+    pub drumless_outro_bars: u32,
+    /// Vocals for less than [`INSTRUMENTAL_MAX_VOCAL`] of the track (or 12
+    /// seconds), so stray vocal chops and vocoder leads don't count.
+    pub instrumental: bool,
+    /// The beat grid moves by more than [`STEADY_TEMPO_SPREAD`] over the
+    /// track: live-played music, a tempo change, or a stretch the
+    /// framework reads at another tempo. A fixed grid in a DJ app won't fit
+    /// all of it.
+    pub variable_tempo: bool,
+}
+
+/// Share of a track with vocals below which it counts as instrumental.
+pub const INSTRUMENTAL_MAX_VOCAL: f32 = 0.05;
+/// Spread between the 10th and 90th percentile of the tempo over 16-beat
+/// windows, relative to the median, above which a tempo is variable.
+pub const STEADY_TEMPO_SPREAD: f32 = 0.02;
+/// Beats in each window [`MusicMap::tempo_spread`] measures.
+const TEMPO_WINDOW_BEATS: usize = 16;
+
 /// The LUFS a loudness byte of 0 stands for, and what silence reads as.
 pub const LOUDNESS_FLOOR_LUFS: f32 = -70.0;
 /// Loudness bytes per LU.
@@ -170,6 +204,65 @@ impl MusicMap {
     pub fn bars_from(&self, sec: f32) -> usize {
         self.bars.iter().filter(|&&b| b >= sec - 0.01).count()
     }
+
+    /// Seconds `instrument` plays in all.
+    pub fn playing_sec(&self, instrument: Instrument) -> f32 {
+        self.lane(instrument).map_or(0.0, |l| {
+            l.spans
+                .iter()
+                .map(|s| (s.end_sec - s.start_sec).max(0.0))
+                .sum()
+        })
+    }
+
+    /// How much the tempo moves over the track: the spread between the
+    /// 10th and 90th percentile of the tempo in 16-beat windows, over the
+    /// median. `None` for fewer than three windows.
+    pub fn tempo_spread(&self) -> Option<f32> {
+        let mut windows: Vec<f32> = self
+            .beats
+            .windows(TEMPO_WINDOW_BEATS + 1)
+            .step_by(TEMPO_WINDOW_BEATS)
+            .filter_map(|w| {
+                let span = w[TEMPO_WINDOW_BEATS] - w[0];
+                (span > 0.0).then(|| span / TEMPO_WINDOW_BEATS as f32)
+            })
+            .collect();
+        if windows.len() < 3 {
+            return None;
+        }
+        windows.sort_by(f32::total_cmp);
+        let at = |q: f32| {
+            // `q` is in 0..=1, so the index stays in range.
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                clippy::cast_precision_loss
+            )]
+            let index = ((windows.len() - 1) as f32 * q).round() as usize;
+            windows[index]
+        };
+        let median = at(0.5);
+        (median > 0.0).then(|| (at(0.9) - at(0.1)) / median)
+    }
+
+    pub fn summary(&self) -> MusicSummary {
+        let bars = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let intro = |i: Instrument| bars(self.bars_before(self.free_intro_sec(i)));
+        let outro =
+            |i: Instrument| bars(self.bars_from(self.duration_sec - self.free_outro_sec(i)));
+        let vocal_limit = (self.duration_sec * INSTRUMENTAL_MAX_VOCAL).max(12.0);
+        MusicSummary {
+            bpm: self.bpm,
+            sections: bars(self.sections.len()),
+            vocal_free_intro_bars: intro(Instrument::Vocal),
+            vocal_free_outro_bars: outro(Instrument::Vocal),
+            drumless_intro_bars: intro(Instrument::Drum),
+            drumless_outro_bars: outro(Instrument::Drum),
+            instrumental: self.playing_sec(Instrument::Vocal) < vocal_limit,
+            variable_tempo: self.tempo_spread().is_some_and(|s| s > STEADY_TEMPO_SPREAD),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -230,6 +323,39 @@ mod tests {
         // A missing lane plays nowhere.
         assert_eq!(map.free_intro_sec(Instrument::Drum), 20.0);
         assert_eq!(map.free_outro_sec(Instrument::Drum), 20.0);
+    }
+
+    #[test]
+    fn summary_counts_bars_and_flags() {
+        let summary = map().summary();
+        assert_eq!(summary.vocal_free_intro_bars, 2);
+        // Vocals stop at 14 s: bars at 14, 16, and 18 follow.
+        assert_eq!(summary.vocal_free_outro_bars, 3);
+        // No drum lane: the whole track is free of drums.
+        assert_eq!(summary.drumless_intro_bars, 10);
+        assert_eq!(summary.drumless_outro_bars, 10);
+        // 8 s of vocals is under the 12 s floor.
+        assert!(summary.instrumental);
+        assert!(!summary.variable_tempo);
+    }
+
+    #[test]
+    fn tempo_spread_sees_a_drifting_tempo() {
+        let mut map = map();
+        map.beats = (0..200).map(|i| i as f32 * 0.5).collect();
+        assert!(map.tempo_spread().is_some_and(|s| s < 1e-4));
+        // Speed up from 0.5 s to 0.45 s a beat over the track.
+        let mut t = 0.0;
+        map.beats = (0..200)
+            .map(|i| {
+                let beat = t;
+                t += 0.5 - 0.05 * (i as f32 / 200.0);
+                beat
+            })
+            .collect();
+        assert!(map.summary().variable_tempo);
+        map.beats.truncate(40);
+        assert_eq!(map.tempo_spread(), None);
     }
 
     #[test]

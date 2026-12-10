@@ -34,6 +34,8 @@
     "allow-dj-apps-running",
     "allow-apple-features",
     "allow-track-music-map",
+    "allow-music-summaries",
+    "allow-map-music",
     "allow-plan-serato-sync",
     "allow-apply-serato-sync",
     "allow-plan-rekordbox-export",

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-music-summaries"
+description = "Enables the music_summaries command without any pre-configured scope."
+commands.allow = ["music_summaries"]
+
+[[permission]]
+identifier = "deny-music-summaries"
+description = "Denies the music_summaries command without any pre-configured scope."
+commands.deny = ["music_summaries"]

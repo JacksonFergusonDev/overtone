@@ -750,6 +750,9 @@ export function createMockBackend(): (
     }),
     // Music Understanding is unsupported in the mock, so there is no map.
     track_music_map: () => null,
+    music_summaries: () => [],
+    map_music: () =>
+      fail("unavailable", "Music Understanding isn't available on this Mac"),
     dj_apps_running: (): RunningApps => ({
       serato: false,
       rekordbox: false,

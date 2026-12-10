@@ -45,6 +45,30 @@ The live analysis already reacts to kick, bass, and hi-hat. What the map adds is
 - **Analyzed BPM.** Saved as a `KeyBpmSource::Analysis` reading with algorithm `apple-music-understanding`, ranked last like the analyzed key, with half and double offered. Drum and bass comes back at half tempo, so never present it as the only value.
 - **Not written to files or DJ apps.** Analyzed values stay in Overtone's database, as the [key and BPM decision](../decisions/key-and-bpm.md#integration-and-provenance) requires. Writing cues is D.
 
+### Library pass
+
+`overtone_core::music_pass` runs the pass: each worker owns a helper process and takes the next track from a shared queue, and the calling thread saves each result as it arrives, so a cancelled pass keeps its work and the next one resumes. A track the framework can't read is stored as a row with no map, so it isn't retried until its audio or `DERIVE_VERSION` changes. If a helper fails mid-request, that worker starts a fresh one for its next track; if a helper won't start, the worker stops and its tracks wait for the next pass.
+
+Concurrency, measured on the M3 (4 performance cores) with 8 tracks from `local/music`, each a fresh `overtone-cli apple analyze` process:
+
+| Helper processes | Wall time | Speedup |
+|---|---|---|
+| 1 | 24.8 s | 1.0x |
+| 2 | 17.5 s | 1.4x |
+| 3 | 16.5 s | 1.5x |
+| 4 | 15.2 s | 1.6x |
+
+Two sessions is the default: most of the gain, and the Mac stays free for playback. A full pass of 24 tracks in one folder took 46 s (1.9 s a track), so the 1,149-track testing library takes about 37 minutes. The app runs it from **Settings > Track maps** and right after **Audit pending tracks**, never on its own at launch; `overtone-cli apple map` runs it from the terminal.
+
+### Summary
+
+Each map stores a `MusicSummary` beside it (migration 0013) so the library loads it without decoding maps: section count, vocal-free and drumless intro and outro in whole bars, instrumental, and tempo movement. Thresholds, set on 12 tracks from the testing ground:
+
+- **Instrumental**: vocals for less than 5% of the track or 12 s, whichever is longer. Daft Punk's "Voyager" has 10 s (4.4%) of vocoder activity; the next lowest, a drum and bass track with vocal chops, had 23 s (7.8%).
+- **Tempo moves**: the 10th to 90th percentile spread of the tempo over 16-beat windows exceeds 2% of the median. Quantized tracks measured 0 to 0.3%. One drum and bass track measured 23%: the framework's grid drops from 172 to 140 BPM for a stretch, which a DJ app's fixed grid wouldn't follow either, so the flag is named for what it measures ("Tempo moves") rather than "live-played".
+
+The library shows vocal-free intro and outro bars as **Intro** and **Outro** columns (drumless bars on hover) and offers **Long intro** (16 or more vocal-free bars), **Instrumental**, and **Tempo moves** filters, all only once some track has a map. The analyzed BPM is stored as an `analysis` reading with algorithm `apple-music-understanding`; its tooltip offers half and double, since one garage track in the pass came back at 67 BPM.
+
 ## C: scrubber and track details
 
 - **Scrubber.** Section bands colored by label, a thin four-lane strip (vocal, drum, bass, other) under the waveform, and phrase tick marks. Hover shows the section, bar number, and which instruments play.

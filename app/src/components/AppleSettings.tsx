@@ -1,5 +1,13 @@
-import { loadAppleFeatures, useApple } from "../store/apple";
+import {
+  loadAppleFeatures,
+  useApple,
+  useAppleFeatureReady,
+} from "../store/apple";
 import type { AppleFeature, AppleFeatures } from "../lib/types";
+import { runMusicMap } from "../store/details";
+import { useJobs } from "../store/jobs";
+import { useLibrary } from "../store/library";
+import { BackgroundProgress } from "./FilesSettings";
 
 const NAMES: Record<keyof AppleFeatures, string> = {
   music_understanding: "Music Understanding",
@@ -55,6 +63,60 @@ export function AppleCard() {
           {checking ? "Checking…" : "Check again"}
         </button>
       </div>
+    </section>
+  );
+}
+
+/**
+ * Maps the library with Music Understanding: sections, where vocals and
+ * drums play, and tempo, for the library's columns and filters. Only on
+ * Macs that can run it.
+ */
+export function MusicMapCard() {
+  const ready = useAppleFeatureReady("music_understanding");
+  const busy = useJobs((s) => s.background.running || s.audit.running);
+  const mapping = useJobs(
+    (s) => s.background.running && s.background.kind === "music",
+  );
+  const mapped = useLibrary((s) => s.music.size);
+  const present = useLibrary((s) => {
+    let count = 0;
+    for (const track of s.tracks.values()) {
+      if (track.missing_since === null) count += 1;
+    }
+    return count;
+  });
+  if (!ready) return null;
+  return (
+    <section className="card" aria-labelledby="settings-music-map">
+      <header className="card-header">
+        <div>
+          <h2 id="settings-music-map">Track maps</h2>
+          <p className="dim">
+            Apple's Music Understanding finds each track's sections, where the
+            vocals and drums play, and its tempo, for the Intro and Outro
+            columns and filters. About two seconds a track; it only reads your
+            files and never writes to them or to DJ apps.
+          </p>
+          <p className="dim small num">
+            {mapped.toLocaleString()} of {present.toLocaleString()} tracks
+            mapped
+          </p>
+        </div>
+        {!mapping && (
+          <div className="card-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy}
+              onClick={() => void runMusicMap(null)}
+            >
+              Map new tracks
+            </button>
+          </div>
+        )}
+      </header>
+      {mapping && <BackgroundProgress />}
     </section>
   );
 }
