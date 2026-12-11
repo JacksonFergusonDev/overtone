@@ -126,6 +126,10 @@ Decided November 27, 2026, after a spike of `rbox` 0.3.1 with only its `xml` fea
 
 `overtone-sync-rekordbox` writes the file itself with the `quick-xml` writer: `DJ_PLAYLISTS Version="1.0.0"`, a `PRODUCT` element, a `COLLECTION` of `TRACK` elements carrying only the attributes Overtone knows, and a `PLAYLISTS` tree of folder (`Type="0"`) and playlist (`Type="1"`, `KeyType="0"`) nodes under `ROOT`. `Location` is `file://localhost` plus the absolute path, percent-encoded except unreserved characters and `/`, taken byte for byte from the path on disk without Unicode normalization. No `TEMPO` or `POSITION_MARK` elements are written, so the export carries no cue or beatgrid data. `rbox` stays the plan for `master.db` in Phase 5. Sources: Pioneer's rekordbox XML format list and the [pyrekordbox XML notes](https://pyrekordbox.readthedocs.io/en/latest/formats/xml.html).
 
+### Windows `Location` paths
+
+Releases target macOS, but the Windows build writes the form Rekordbox uses there: `file://localhost/C:/Users/dj/Music/a.mp3`, with the drive colon unencoded, forward slashes, and every other byte of the UTF-8 name percent-encoded. [pyrekordbox's XML format notes](https://pyrekordbox.readthedocs.io/en/stable/formats/xml.html) document the same shape. A network share is written as `file://server/share/...`, the RFC 8089 form. No source says how Rekordbox writes shares, so treat that one as a guess until someone imports it. macOS and Linux encode the raw path bytes as before.
+
 ## Traktor: splice the Overtone playlist folder into collection.nml
 
 Decided November 27, 2026, after a survey of the NML format and a `quick-xml` 0.42 spike. The only crate on crates.io (`traktor` 0.1.0, 2017) is abandoned. A `Reader` to `Writer` event passthrough reproduced every sample NML byte for byte (entities such as `&#xA;` in `KEY_LYRICS`, `&quot;` in TP4 `STEMS` JSON, attribute order and quoting, CRLF), except that it drops a UTF-8 byte order mark.

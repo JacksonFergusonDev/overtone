@@ -115,6 +115,13 @@ impl MediaSession {
     /// Connects the session to the main thread and sets where remote
     /// commands go. Registering for them waits for the first track. Call
     /// once, from setup.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(
+            clippy::needless_return,
+            reason = "only macOS registers for commands after this"
+        )
+    )]
     pub fn attach(&self, main: MainThread) {
         if self.main.set(main).is_err() {
             return;
@@ -180,6 +187,10 @@ impl MediaSession {
     }
 
     /// Keeps the display from sleeping while `awake`, as a video player does.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(clippy::unused_self, reason = "only macOS holds the sleep assertion")
+    )]
     pub fn keep_display_awake(&self, awake: bool) {
         #[cfg(target_os = "macos")]
         lock(&self.platform).keep_display_awake(awake);
@@ -199,6 +210,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Sends `command` to the webview. Returns whether anyone was listening.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn dispatch(listener: &Listener, command: MediaCommand) -> bool {
     lock(listener)
         .as_ref()
