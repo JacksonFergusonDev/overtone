@@ -117,6 +117,7 @@ Serato lists smart crates (`_Serato_/SmartCrates/*.scrate`) and regular crates i
 - **Build a custom `collection.nml` module (~300 to 500 LOC) using `quick-xml` (`0.42+`).**
 - **Lossless streaming passthrough on write (required):** never deserialize `collection.nml` into Rust structs and re-serialize with `serde`, which silently strips undocumented TP3/TP4 attributes, multiline attribute values, `<INDEXING>`, `<SORTING_INFO>`, smartlists, and stem flags. Instead, stream every XML event from `quick-xml::Reader` to `quick-xml::Writer` unchanged, intercepting and patching only the specific `<ENTRY>` or `<PLAYLISTS>` nodes Overtone owns.
 - **Path encoding:** map POSIX paths to Traktor's `<LOCATION VOLUME="..." DIR="/:Users/:name/:Music/:" FILE="..."/>` and playlist `<PRIMARYKEY TYPE="TRACK" KEY="VOLUME+DIR+FILE"/>`.
+- **Windows volumes:** a path on `C:` uses `VOLUME="C:"` with `DIR` relative to the drive. This only keeps the Windows build working and is unverified against Traktor on Windows.
 - **Audio tags:** Traktor stores proprietary cues/grids/stripes in an undocumented binary `TRAKTOR4` payload inside ID3 `PRIV` frames (and `NITR` RIFF chunks in WAV). No Rust crate parses it; use **`lofty`** for standard tags so opaque `TRAKTOR4` frames are preserved untouched.
 - **Safety guardrails:** refuse to write while Traktor is running (Traktor overwrites `collection.nml` on exit), save a timestamped backup first, and write via temp file + atomic rename.
 
@@ -125,6 +126,10 @@ Serato lists smart crates (`_Serato_/SmartCrates/*.scrate`) and regular crates i
 Decided November 27, 2026, after a spike of `rbox` 0.3.1 with only its `xml` feature. It builds without SQLCipher, but it still pulls in about 85 crates (its `rbox-core` dependency brings `image`, `rayon`, and `sysinfo`) and its serializer has two output problems: every unset field is written as an empty attribute (`Size=""`, `BitRate=""`), and it prepends `file://localhost/` to the absolute path, producing `file://localhost//Users/...`. Rekordbox writes `file://localhost/Users/...`.
 
 `overtone-sync-rekordbox` writes the file itself with the `quick-xml` writer: `DJ_PLAYLISTS Version="1.0.0"`, a `PRODUCT` element, a `COLLECTION` of `TRACK` elements carrying only the attributes Overtone knows, and a `PLAYLISTS` tree of folder (`Type="0"`) and playlist (`Type="1"`, `KeyType="0"`) nodes under `ROOT`. `Location` is `file://localhost` plus the absolute path, percent-encoded except unreserved characters and `/`, taken byte for byte from the path on disk without Unicode normalization. No `TEMPO` or `POSITION_MARK` elements are written, so the export carries no cue or beatgrid data. `rbox` stays the plan for `master.db` in Phase 5. Sources: Pioneer's rekordbox XML format list and the [pyrekordbox XML notes](https://pyrekordbox.readthedocs.io/en/latest/formats/xml.html).
+
+### Windows `Location` paths
+
+Releases target macOS, but the Windows build writes the form Rekordbox uses there: `file://localhost/C:/Users/dj/Music/a.mp3`, with the drive colon unencoded, forward slashes, and every other byte of the UTF-8 name percent-encoded. [pyrekordbox's XML format notes](https://pyrekordbox.readthedocs.io/en/stable/formats/xml.html) document the same shape. A network share is written as `file://server/share/...`, the RFC 8089 form. No source says how Rekordbox writes shares, so treat that one as a guess until someone imports it. macOS and Linux encode the raw path bytes as before.
 
 ## Traktor: splice the Overtone playlist folder into collection.nml
 

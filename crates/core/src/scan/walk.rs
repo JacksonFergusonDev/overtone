@@ -54,7 +54,9 @@ pub(super) fn walk_root(root: &Path, on_found: &mut dyn FnMut(usize)) -> Option<
         });
     };
     let mut walk = RootWalk {
-        root: root_str.trim_end_matches('/').to_owned(),
+        root: root_str
+            .trim_end_matches(std::path::is_separator)
+            .to_owned(),
         ..RootWalk::default()
     };
     let entries = WalkDir::new(&canonical)
@@ -131,7 +133,7 @@ pub(crate) fn unix_millis(time: SystemTime) -> UnixMillis {
 /// Whether `path` is `prefix` itself or lies under it.
 pub(super) fn is_at_or_under(path: &str, prefix: &str) -> bool {
     path.strip_prefix(prefix)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(std::path::is_separator))
 }
 
 /// Canonical form of a folder for storing as a library root.

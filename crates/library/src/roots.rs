@@ -17,7 +17,7 @@ pub struct LibraryRoot {
 impl Library {
     /// Adds a folder to index. Adding the same path again is a no-op.
     pub fn add_root(&self, path: &str) -> Result<LibraryRoot, LibraryError> {
-        let path = path.trim_end_matches('/');
+        let path = path.trim_end_matches(std::path::is_separator);
         let path = if path.is_empty() { "/" } else { path };
         self.conn.execute(
             "INSERT OR IGNORE INTO library_roots (path, added_at) VALUES (?1, ?2)",

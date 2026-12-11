@@ -10,7 +10,8 @@ use std::sync::OnceLock;
 
 use crate::FsError;
 
-/// Colon-separated list of extra folders to protect.
+/// Extra folders to protect, listed like `PATH`: separated by colons, or by
+/// semicolons on Windows.
 pub const PROTECTED_ROOTS_ENV: &str = "OVERTONE_PROTECTED_ROOTS";
 
 /// Folders under the home directory that development builds protect.
@@ -238,6 +239,7 @@ mod tests {
         assert!(ProtectedRoots::none().check(Path::new("/")).is_ok());
     }
 
+    #[cfg(unix)]
     #[test]
     fn parses_colon_separated_list() {
         let parsed = parse_root_list(&OsString::from("/a:/b::/c"));
@@ -247,6 +249,20 @@ mod tests {
                 PathBuf::from("/a"),
                 PathBuf::from("/b"),
                 PathBuf::from("/c")
+            ]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn parses_semicolon_separated_list() {
+        let parsed = parse_root_list(&OsString::from(r"C:\a;D:\b;;E:\c"));
+        assert_eq!(
+            parsed,
+            vec![
+                PathBuf::from(r"C:\a"),
+                PathBuf::from(r"D:\b"),
+                PathBuf::from(r"E:\c")
             ]
         );
     }

@@ -342,6 +342,8 @@ mod tests {
         .expect("database V2");
 
         let nml = dir.path().join("collection.nml");
+        // The startup volume's name, or the drive on Windows.
+        let (volume, _) = traktor::volume_for(&music, "Macintosh HD");
         let dir_attr: String = music
             .components()
             .filter_map(|c| match c {
@@ -354,7 +356,7 @@ mod tests {
             format!(
                 r#"<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
 <NML VERSION="20"><COLLECTION ENTRIES="1">
-<ENTRY><LOCATION DIR="/:{dir_attr}" FILE="Cafe&#x301;.flac" VOLUME="Macintosh HD"></LOCATION><INFO KEY=""/><TEMPO BPM="174.000000"/><MUSICAL_KEY VALUE="21"/></ENTRY>
+<ENTRY><LOCATION DIR="/:{dir_attr}" FILE="Cafe&#x301;.flac" VOLUME="{volume}"></LOCATION><INFO KEY=""/><TEMPO BPM="174.000000"/><MUSICAL_KEY VALUE="21"/></ENTRY>
 </COLLECTION><PLAYLISTS><NODE TYPE="FOLDER" NAME="$ROOT"><SUBNODES COUNT="0"></SUBNODES></NODE></PLAYLISTS></NML>
 "#
             ),

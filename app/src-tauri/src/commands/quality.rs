@@ -305,8 +305,10 @@ mod tests {
 
         let first = spectrogram(lib, cache, id, false).expect("render");
         assert!(Path::new(&first.path).exists());
+        let name = Path::new(&first.path).file_name().expect("file name");
         assert!(
-            first.path.contains(&format!("/{}-lin-", id.0)),
+            name.to_string_lossy()
+                .starts_with(&format!("{}-lin-", id.0)),
             "named after the track and axis: {}",
             first.path
         );
