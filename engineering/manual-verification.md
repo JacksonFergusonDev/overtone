@@ -381,4 +381,4 @@ See [Releasing Overtone](releasing.md) for the secret and key setup.
 
 ## Compute units
 
-- [ ] Confirm watts per unit with root. In one terminal run `sudo powermetrics --samplers cpu_power,gpu_power,ane_power -i 500`, and in another run `target/release/examples/lossprint_backends loop all 20`, then `target/release/examples/beats_bench ~/Library/Caches/com.jacksonferguson.overtone/models 5 <flac>`, then `OVERTONE_APPLE_HELPER=target/apple-helper/release/overtone-apple target/release/overtone-cli apple analyze <flac>`. Expect ANE power during lossprint and Music Understanding, and none during `Beat This!`. See [compute unit usage](spikes/compute-unit-usage.md).
+- [ ] Confirm watts per unit with root: run `scripts/compute-unit-power.sh <flac>` (build steps are in its header). Expect ANE power during lossprint and Music Understanding, and none during `Beat This!`. See [compute unit usage](spikes/compute-unit-usage.md).
