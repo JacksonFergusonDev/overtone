@@ -4,6 +4,8 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- The quality audit now catches lossless files made from Opus, such as YouTube rips saved as WAV or FLAC, which used to pass. They show as **Suspect**, with a reason saying the content stops at 20 kHz.
+- Files that declare 24 bits but hold 16-bit audio padded with zeros, in full or in passages, now say so in the quality reason. The verdict doesn't change, because padding doesn't change the sound.
 - Dragging tracks onto a vibe in the sidebar works again: the vibe under the pointer lights up and the tracks are tagged when you let go. The **Drop audio files or folders to import** overlay now only appears for files dragged in from Finder.
 - The cutoff Overtone reports for a lossy-sourced track is now where the sharp drop in the spectrogram is, not where the faint content above it ends. MP3 encoders at around 128 kbps leave a faint shelf for up to a kilohertz above their low-pass, and the reported cutoff used to sit at the end of it (16.7 kHz instead of 15.6 kHz, for example). This can also make a re-encoded MP3 Suspect instead of Warning. **Audit pending tracks** updates existing reports.
 - Cancelling **Audit pending tracks** now stops there, instead of going on to map new tracks with Music Understanding.

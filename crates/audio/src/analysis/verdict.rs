@@ -22,6 +22,10 @@
 //!    a FLAC or in a "320 kbps" MP3, and a wall at 22 kHz in a 96 kHz file
 //!    means the hi-res container holds CD-rate audio.
 //!
+//! Opus leaves a fingerprint of its own: it codes nothing above 20 kHz, and
+//! decoded, that band holds only a flat wash of leakage 17-26 dB under the
+//! music. A lossless file with that step ([`OpusEdge`]) is Suspect.
+//!
 //! Without a wall, the verdict rests on how far content reaches. When it
 //! fades out gradually or there is too little treble to see a wall at all,
 //! the answer is [`QualityVerdict::Inconclusive`], never Suspect.
@@ -71,6 +75,10 @@ use super::spectrum::{FLOOR_DB, Summary};
 // | SHELF_BELOW_DB              | 12 dB      | A shelf sits at least this far under the music              |
 // | STEP_MIN_DB                 | 12 dB      | Fall across 400 Hz at the top of a shelf: a step, not a fade |
 // | SHELF_OVER_FLOOR_DB         | 10 dB      | A shelf sits at least this far over the floor               |
+// | OPUS_EDGE_HZ                | 20 kHz     | Opus's last band edge; nothing is coded above it            |
+// | OPUS_MIN/MAX_STEP_DB        | 15.5-40 dB | Step at that edge onto a flat floor of codec leakage        |
+// | OPUS_FLOOR_MAX_SPREAD_DB    | 1.2 dB     | Std dev of that floor from 20.25 kHz to the top             |
+// | OPUS_FLOOR_MAX_TILT_DB      | 1.25 dB    | Fall from the floor's lower half to its upper half          |
 // | SPORADIC_CONTENT_MARGIN_HZ  | 1500 Hz    | Content edge this far above a wall: band isn't empty        |
 // | SPORADIC_OVER_FLOOR_DB      | 12 dB      | ...and its peak-hold must clear the floor's mean by this    |
 // | MIN_PROGRAM_DB              | -75 dB     | Quieter program can't support a judgement without a wall    |
@@ -130,6 +138,25 @@ pub const SHELF_BELOW_DB: f32 = 12.0;
 pub const STEP_MIN_DB: f32 = 12.0;
 /// A shelf sits at least this far over the floor past the wall.
 pub const SHELF_OVER_FLOOR_DB: f32 = 10.0;
+/// Opus codes nothing above its last band edge, 20 kHz, whatever the
+/// bitrate. Decoded, the band above holds only a flat wash of leakage from
+/// the codec's short-overlap windows, 13-30 dB under the music: far louder
+/// than the noise floor under a mastering low-pass, and flatter than any
+/// genuine treble. The edge must fall within [`OPUS_EDGE_TOLERANCE_HZ`].
+pub const OPUS_EDGE_HZ: f32 = 20_000.0;
+pub const OPUS_EDGE_TOLERANCE_HZ: f32 = 150.0;
+/// Fall from 19.3-19.85 kHz to the floor above the Opus edge. Opus
+/// encodes of real music measured 17.2-26.2 dB; a genuine 24-bit master
+/// with a gentle 20 kHz roll-off measured 14.1 dB.
+pub const OPUS_MIN_STEP_DB: f32 = 15.5;
+pub const OPUS_MAX_STEP_DB: f32 = 40.0;
+/// Largest standard deviation of the floor from 20.25 kHz to the top.
+pub const OPUS_FLOOR_MAX_SPREAD_DB: f32 = 1.2;
+/// Largest difference between the floor's lower and upper halves. A gentle
+/// mastering low-pass near 20 kHz keeps sloping down; Opus leakage doesn't.
+pub const OPUS_FLOOR_MAX_TILT_DB: f32 = 1.25;
+/// Share of the step that must happen within 500 Hz of the edge.
+pub const OPUS_SHARPNESS: f32 = 0.7;
 /// Largest standard deviation of a flat floor above a hard wall.
 pub const FLOOR_MAX_SPREAD_DB: f32 = 8.0;
 /// Peak-hold level that counts as content. 16-bit dither reads about
@@ -234,6 +261,20 @@ pub struct SpectralFeatures {
     pub bitrate_kbps: Option<u32>,
     /// Whether a lossy encoder's frame grid shows in the decoded audio.
     pub frame_grid: FrameGridCheck,
+    /// The step an Opus encoder leaves at 20 kHz, when the spectrum has it.
+    pub opus_edge: Option<OpusEdge>,
+}
+
+/// The shape an Opus encoder leaves at the top of the band.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OpusEdge {
+    /// Where the fall crosses halfway, within [`OPUS_EDGE_TOLERANCE_HZ`] of
+    /// [`OPUS_EDGE_HZ`].
+    pub edge_hz: f32,
+    /// Level just under the edge minus the floor above it.
+    pub step_db: f32,
+    /// Standard deviation of the floor above the edge.
+    pub floor_spread_db: f32,
 }
 
 /// What the container declares, for context.
@@ -463,6 +504,45 @@ impl Grid {
         (step >= STEP_MIN_DB && shelf - floor >= SHELF_OVER_FLOOR_DB).then_some(start)
     }
 
+    /// The Opus fingerprint: a sharp step at 20 kHz onto a floor that stays
+    /// flat to the top of the band. Needs at least 1.5 kHz above the edge,
+    /// so 44.1 kHz and up.
+    fn opus_edge(&self) -> Option<OpusEdge> {
+        let floor_lo = OPUS_EDGE_HZ + 250.0;
+        if self.top_hz < floor_lo + 1500.0 {
+            return None;
+        }
+        let below = self.mean(OPUS_EDGE_HZ - 700.0, OPUS_EDGE_HZ - 150.0)?;
+        let floor = self.smooth.get(self.range(floor_lo, self.top_hz))?;
+        let above = floor.iter().sum::<f32>() / floor.len() as f32;
+        let step_db = below - above;
+        let half = floor.len() / 2;
+        let tilt_db = floor[..half].iter().sum::<f32>() / half as f32
+            - floor[half..].iter().sum::<f32>() / (floor.len() - half) as f32;
+        if !(OPUS_MIN_STEP_DB..=OPUS_MAX_STEP_DB).contains(&step_db) {
+            return None;
+        }
+        let floor_spread_db = std_dev(floor);
+        if floor_spread_db > OPUS_FLOOR_MAX_SPREAD_DB || tilt_db.abs() > OPUS_FLOOR_MAX_TILT_DB {
+            return None;
+        }
+        // Sharp: most of the fall happens right at the edge.
+        if self.at(OPUS_EDGE_HZ - 200.0) - self.at(OPUS_EDGE_HZ + 300.0) < OPUS_SHARPNESS * step_db
+        {
+            return None;
+        }
+        let mid = f32::midpoint(below, above);
+        let mut edge_hz = OPUS_EDGE_HZ - 500.0;
+        while edge_hz < OPUS_EDGE_HZ + 500.0 && self.at(edge_hz) >= mid {
+            edge_hz += GRID_HZ;
+        }
+        ((edge_hz - OPUS_EDGE_HZ).abs() <= OPUS_EDGE_TOLERANCE_HZ).then_some(OpusEdge {
+            edge_hz,
+            step_db,
+            floor_spread_db,
+        })
+    }
+
     fn content_edge(&self) -> Option<f32> {
         let top = self.range(0.0, self.top_hz);
         let top_index = *top.end();
@@ -578,6 +658,7 @@ pub(crate) fn judge(summary: &Summary, context: Context) -> Judgement {
         active_seconds: summary.active_seconds,
         bitrate_kbps: context.bitrate_kbps,
         frame_grid: context.frame_grid,
+        opus_edge: grid.opus_edge(),
     };
     if let Some(wall) = features.wall.as_mut() {
         wall.sporadic_content_to_hz = grid
@@ -703,6 +784,21 @@ fn judge_lossless(features: &SpectralFeatures, context: Context) -> Outcome {
     let container = container_name(context.format);
     if let Some(grid) = features.frame_grid.found() {
         return decoded_lossy(grid, features, container);
+    }
+    if let Some(edge) = features.opus_edge {
+        let mut outcome = Outcome::new(
+            QualityVerdict::Suspect,
+            0.55 + 0.3 * clamp01((edge.step_db - OPUS_MIN_STEP_DB) / 10.0),
+            format!(
+                "Content stops at {} and only a flat floor {:.0} dB lower reaches above it, the \
+                 shape an Opus file leaves: probably decoded from Opus (a YouTube or streaming \
+                 rip, for example) and saved as {container}",
+                khz(edge.edge_hz),
+                edge.step_db
+            ),
+        );
+        outcome.cutoff_hz = Some(edge.edge_hz);
+        return outcome;
     }
     if let Some(wall) = features.wall.filter(|w| w.cutoff_hz < PASS_MIN_HZ) {
         let strength = wall_strength(&wall);
@@ -1020,6 +1116,44 @@ mod tests {
             _ => -70.0,
         });
         assert!(wall.cutoff_hz >= 20_200.0, "{wall:?}");
+    }
+
+    fn opus_edge_of(level: impl Fn(f32) -> f32) -> Option<OpusEdge> {
+        Grid::new(&summary(level)).opus_edge()
+    }
+
+    #[test]
+    fn opus_step_at_20_khz_onto_a_flat_floor_is_found() {
+        // Music sloping gently down to 20 kHz, then Opus leakage 20 dB under it.
+        let edge = opus_edge_of(|f| {
+            if f < 20_000.0 {
+                10.0 - f / 4000.0
+            } else {
+                -15.0
+            }
+        })
+        .expect("an Opus edge");
+        assert!((edge.edge_hz - 20_000.0).abs() <= 100.0, "{edge:?}");
+        assert!((15.0..25.0).contains(&edge.step_db), "{edge:?}");
+    }
+
+    #[test]
+    fn mastering_low_pass_near_20_khz_is_not_opus() {
+        // A gentle low-pass keeps sloping down past the edge.
+        assert!(
+            opus_edge_of(|f| if f < 20_000.0 {
+                5.0
+            } else {
+                -12.0 - (f - 20_000.0) / 400.0
+            })
+            .is_none()
+        );
+        // A steep one falls to the noise floor, far below Opus leakage.
+        assert!(opus_edge_of(|f| if f < 20_000.0 { 5.0 } else { -60.0 }).is_none());
+        // One at another frequency isn't Opus's fixed band edge.
+        assert!(opus_edge_of(|f| if f < 20_600.0 { 5.0 } else { -15.0 }).is_none());
+        // Full-band treble has no step at all.
+        assert!(opus_edge_of(|f| 10.0 - f / 2000.0).is_none());
     }
 
     #[test]

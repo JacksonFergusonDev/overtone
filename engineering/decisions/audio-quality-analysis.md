@@ -176,6 +176,39 @@ Version 4 keeps finding and measuring the wall the same way (steepness, floor, a
 
 The 17 kHz limit came from the first calibration run, which had no limit: it read the transition band of 320 kbps MP3 low-passes (20.5 to 20.1 kHz) and of a WAV master's own roll-off (20.95 to 20.35 kHz, turning a Pass into a Warning) as shelves, and measuring the sporadic test from the step turned one Suspect into a Warning. Results on `local/` are under [Measurements](#measurements).
 
+## Analyzer version 5: Opus sources and padded bit depth
+
+Decided December 10, 2026, from the [quality detection survey](../spikes/quality-detection-survey.md) and its benchmarks.
+
+### Opus edge
+
+Opus codes nothing above its last band edge at 20 kHz, at any bitrate. Decoded, the band above holds a flat wash of leakage 17-26 dB under the music, not the noise floor a mastering low-pass leaves and not the sloping treble of a full-band master. Before version 5, FLACs decoded from Opus at 96 and 160 kbps passed (11 of 12), because the step is smaller than the 20 dB a wall needs, and 256 kbps ones were Warnings.
+
+`Grid::opus_edge` looks for, on the smoothed mean spectrum: a step of `OPUS_MIN_STEP_DB` to `OPUS_MAX_STEP_DB` (15.5 to 40 dB) from 19.3-19.85 kHz to the floor from 20.25 kHz to the top; the halfway crossing within 150 Hz of 20.0 kHz; at least 70% of the step within 200 Hz below to 300 Hz above the edge; and a floor with a standard deviation of at most 1.2 dB and at most 1.25 dB between its lower and upper halves. It needs 1.5 kHz of floor, so 44.1 kHz files and up. A lossless file with the edge is **Suspect**, after the frame grid and before the wall rules.
+
+Calibration, measured on the 18 encodes in the survey (6 genuine FLACs at 96, 160, and 256 kbps with `libopus`) and on `local/`:
+
+| Measure | Opus encodes | Genuine files |
+|---|---|---|
+| Step | 17.2-26.2 dB | at most 14.1 dB |
+| Floor tilt | at most 0.89 dB | 0.65-6.4 dB (Damager 0.65; the benchmark originals with a step over 5 dB, 1.84 and up) |
+| Floor spread | at most 0.92 dB | up to 4.07 dB |
+| Share of step at the edge | 0.80-0.97 | 0.04-0.81 |
+
+The closest genuine file is Sammy Virji "Damager", a 24-bit Qobuz download with a gentle roll-off from 18 kHz into a flat floor: step 14.1 dB, sharpness 0.78. The first threshold (14 dB) flagged it, so the minimum step sits halfway between it and the weakest Opus encode. That margin rests on 18 encodes of 6 tracks, so a YouTube rip with a quieter top octave could slip under it; noise encodes, which leave a 57 dB step, show the other end of the range is real too. The limits are left there on purpose: past 40 dB, an Opus edge can't be told from a master's own 20 kHz low-pass onto a dither floor.
+
+Not covered: Opus re-encoded to MP3 or AAC (the lossy rules run instead), and Vorbis, whose `libvorbis` encodes weren't available to test.
+
+### Effective bit depth
+
+`bit_depth::BitDepthCheck` recovers the integers from the decoder's `f32` samples for files declaring 17 to 24 bits (exact in `f32`) and ORs their bit patterns, overall and per one-second block. All low bits zero means the audio is that many bits padded; 10% or more of audible blocks with the low 8 bits zero means 16-bit passages spliced into 24-bit audio. A genuine 24-bit block has all 8 low bits zero by chance with odds far below one in a million. Padding doesn't change the sound, so the finding is added to the report's reason and the verdict stays as the spectrum decides.
+
+On `local/`, 91 files declare 24 or 32 bits. The 9 tracks of the Soul Mass Transit System album are 16-bit padded to 24, and Sammy Virji "Never Let You Go" is 16-bit in passages covering about half the track (60-105 s and 150-180 s are padded; the rest uses all 24 bits). 32-bit files are skipped, because `f32` can't hold their low bits.
+
+### Results on the library
+
+`ot audit --all` at version 5 on a copy of `local/`: 1,089 pass, 33 warning, 24 suspect, 5 inconclusive, the same verdicts as version 4. No track there has the Opus edge.
+
 ## FLAD assessment
 
 Assessed December 1, 2026, from the source of [FLAD](https://github.com/Sg4Dylan/FLAD) (Apache-2.0, 53 stars, last push May 2026). Nothing was ported or run: the repository holds the training and evaluation scripts, and the trained model is a separate 30 MB `model.zip` release asset that was not downloaded.

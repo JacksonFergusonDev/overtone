@@ -13,6 +13,7 @@
 //! Nothing here deletes, moves, or rewrites audio.
 
 pub mod beats;
+pub mod bit_depth;
 pub mod decode;
 pub mod duplicates;
 pub mod fingerprint;
@@ -45,7 +46,7 @@ use crate::AudioError;
 
 /// Version of the analyzer's heuristics. Bump it whenever thresholds or
 /// measurements change, so stored reports from older versions are re-run.
-pub const ANALYZER_VERSION: u32 = 4;
+pub const ANALYZER_VERSION: u32 = 5;
 
 /// Points in [`Analysis::spectrum_summary`].
 pub const SPECTRUM_SUMMARY_POINTS: usize = 512;
@@ -95,6 +96,9 @@ pub struct Analysis {
     pub skipped_packets: u64,
     /// Whether the audio was decoded by ffmpeg because Symphonia couldn't.
     pub decoded_by_ffmpeg: bool,
+    /// Zero padding in a file declaring more than 16 bits, when found. Also
+    /// appended to the report's reason.
+    pub bit_depth: Option<bit_depth::BitDepthFinding>,
     /// Loudness, true peak, clipping, and leading silence.
     pub loudness: LoudnessReport,
     /// The estimated key when [`AnalysisOptions::key`] was set: `None`
@@ -164,6 +168,7 @@ fn analyze_source(
     mut decoder: Source,
 ) -> Result<Analysis, AudioError> {
     let mut sample_rate = decoder.info().sample_rate_hz;
+    let declared_bits = decoder.info().bits_per_sample;
 
     let mut welch = None;
     let mut image = None;
@@ -178,6 +183,7 @@ fn analyze_source(
     let mut first_sound: Option<u64> = None;
     let mut grid = (!info_is_lossy(decoder.info().format)).then(frame_grid::GridCapture::new);
     let mut key_analyzer: Option<key::KeyAnalyzer> = None;
+    let mut depth: Option<bit_depth::BitDepthCheck> = None;
 
     while let Some(block) = decoder.next_block()? {
         let channels = block.channels;
@@ -204,6 +210,7 @@ fn analyze_source(
             if options.key {
                 key_analyzer = key::KeyAnalyzer::new(sample_rate);
             }
+            depth = bit_depth::BitDepthCheck::new(declared_bits, sample_rate, channels);
             if !options.skip_loudness {
                 // True and sample peak come from `true_peak` and `peaks`,
                 // which match ebur128's values at a fraction of the cost.
@@ -235,6 +242,9 @@ fn analyze_source(
             first_sound = Some(frames_seen + (at / channels) as u64);
         }
         frames_seen += (block.samples.len() / channels) as u64;
+        if let Some(check) = depth.as_mut() {
+            check.push(block.samples);
+        }
 
         mono.clear();
         let samples = block.samples;
@@ -320,6 +330,12 @@ fn analyze_source(
         },
     );
 
+    let bit_depth = depth.and_then(bit_depth::BitDepthCheck::finish);
+    let reason = match bit_depth {
+        Some(finding) => format!("{}. {}", judgement.reason, finding.describe()),
+        None => judgement.reason,
+    };
+
     let loudness = loudness_report(
         meter.as_ref().zip(true_peak.as_ref()),
         &peaks,
@@ -333,7 +349,7 @@ fn analyze_source(
             verdict: judgement.verdict,
             cutoff_hz: judgement.cutoff_hz,
             confidence: judgement.confidence,
-            reason: Some(judgement.reason),
+            reason: Some(reason),
             analyzer_version: ANALYZER_VERSION,
             analyzed_at: now_millis(),
             review: ReviewStatus::Unreviewed,
@@ -349,6 +365,7 @@ fn analyze_source(
         clipped_runs,
         skipped_packets: decoder.skipped_packets(),
         decoded_by_ffmpeg: decoder.decoded_by_ffmpeg(),
+        bit_depth,
         loudness,
         key: options
             .key

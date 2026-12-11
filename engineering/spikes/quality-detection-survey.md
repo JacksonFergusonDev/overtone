@@ -167,6 +167,8 @@ Run December 10, 2026 on an M3 MacBook Air with the analyzer version 4 release b
 
 ## Recommendation
 
+**Status, December 10, 2026:** items 1 and 2 are built in analyzer version 5; see [Analyzer version 5](../decisions/audio-quality-analysis.md#analyzer-version-5-opus-sources-and-padded-bit-depth). The Opus detector came from the spectrum (the 20 kHz band edge onto flat leakage), not from choon's method, and nothing from choon was used.
+
 1. **Build the effective bit depth check now.** It is our own code, small, and found 9 real files. Show it as information ("16-bit audio in a 24-bit file") beside the verdict, not as Suspect.
 2. **Build an Opus detector next.** It closes the largest measured gap. Write it from the Opus specification ([RFC 6716](https://www.rfc-editor.org/rfc/rfc6716), whose reference code is BSD-licensed) and use choon only as a reference for the method, unless its author confirms the MPL-2.0 relicense in writing. The 18 Opus files above are its first test set; add YouTube-style 160 kbps rips of a few more genres before calibrating.
 3. **Try lossprint after that, as a second opinion on Warnings only,** and benchmark it on the same Opus set and on the 13 lossless 20 kHz Warnings in `local/`.

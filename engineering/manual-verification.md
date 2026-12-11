@@ -13,7 +13,7 @@ alias ot='cargo run -q --release -p overtone-cli -- --library /tmp/overtone-veri
 ## Setup
 
 - [x] Scan the testing ground: `ot scan local/music`. Expect about 1,151 tracks and no tag read failures. Checked December 10, 2026: 1,151 tracks. `Tokyo Drift` now reads its tags; its empty `LIST` chunk is flagged by the import check instead ("ffmpeg refuses to open the file").
-- [x] Run the audit: `ot audit`. Expect roughly 1,089 pass, 33 warning, 24 suspect, 5 inconclusive (analyzer version 4). Checked December 10, 2026 at version 3: 1,089 pass, 34 warning, 23 suspect, 5 inconclusive; the desktop app's audit gave the same counts. Version 4 moved one Warning to Suspect (see the analyzer version 4 measurement).
+- [x] Run the audit: `ot audit`. Expect roughly 1,089 pass, 33 warning, 24 suspect, 5 inconclusive (analyzer version 5). Checked December 10, 2026 at version 3: 1,089 pass, 34 warning, 23 suspect, 5 inconclusive; the desktop app's audit gave the same counts. Version 4 moved one Warning to Suspect (see the analyzer version 4 measurement).
 
 ## Quality analysis (listen and look)
 
@@ -344,6 +344,11 @@ See [Apple on-device AI](decisions/apple-on-device-ai.md).
 - [ ] In the app on this M3, play a few `local/` tracks with clear breakdowns: the player bar's section strip changes color at the drops and breakdowns you hear, the drum lane goes dark where the drums stop, and the vocal lane lights only while someone sings. Hovering names the right section and bar. `⌥ →` lands on phrase starts in time with the music, `⌥ Shift →` lands on each section, and `⌥ ←` pressed twice quickly moves back two starts. In the track's details, **Arrangement** lists the same sections and the **Drums out** bars match the breakdown. Check the player bar at 840x560.
 - [ ] Turn off Wi-Fi, delete `~/Library/Caches/com.jacksonferguson.overtone/models`, and play a track not opened before: the Visualizer still pulses on the beat (Music Understanding's grid), and drum and bass pulses at half tempo.
 - [ ] In a signed and notarized release build, `Overtone.app/Contents/MacOS/overtone-apple` is present, signed with the app's identity, and launches (Gatekeeper doesn't block it); check the log line above.
+
+## Opus and bit depth checks (analyzer version 5)
+
+- [ ] Rip a few tracks you own from YouTube (or any Opus source at about 160 kbps), save them as WAV or FLAC in a scratch folder, and audit them: each should be **Suspect** with a reason saying it stops at 20.0 kHz like an Opus file. Note any that Pass, with their genre, so the 15.5 dB threshold can be revisited.
+- [ ] Open a Soul Mass Transit System track and Sammy Virji "Never Let You Go" in the inspector: the reason ends with the padding note (16-bit padded to 24 bits, or about half the audio in passages), and the verdict is unchanged. Decide whether you'd also want a Library filter for padded files.
 
 ## Relocation groundwork (before step 8b)
 
