@@ -148,3 +148,26 @@ Every benchmark reads `local/music` only. Create synthetic files in a temporary 
 - FLAD's `onnx/` folder contents were not listed.
 - `local/` bit-depth counts come from reading FLAC STREAMINFO and WAV `fmt` headers only, so AIFF, M4A, and 24-bit files with an ID3 prefix are not counted.
 - Overtone's current behavior on Opus and Vorbis decodes, padded 24-bit files, and 96 kHz files with ultrasonic noise is inferred from the code, not measured.
+
+## Benchmarks run after the survey
+
+Run December 10, 2026 on an M3 MacBook Air with the analyzer version 4 release build. Sources: 2-minute excerpts of 6 FLACs from `local/music` that Pass with content to 21.9 kHz, encoded with ffmpeg 8 (`libopus` at 96, 160, and 256 kbps; ffmpeg's built-in `vorbis` encoder at q5, because this ffmpeg has no `libvorbis`), decoded back to 16-bit 44.1 kHz FLAC in a scratch folder, then scanned and audited with `overtone-cli`.
+
+| Source | Pass | Warning | Suspect |
+|---|---|---|---|
+| Original FLAC | 6 | 0 | 0 |
+| Opus 96 kbps | 6 | 0 | 0 |
+| Opus 160 kbps | 5 | 1 | 0 |
+| Opus 256 kbps | 0 | 6 | 0 |
+| Vorbis q5 (ffmpeg's encoder) | 0 | 3 | 3 |
+
+- **Opus is a real blind spot.** At 96 and 160 kbps, 11 of 12 Opus-sourced FLACs Pass: Opus codes the full band to 20 kHz, and resampling from 48 kHz leaves no wall. Only 256 kbps shows a 20 kHz wall, which is a Warning. YouTube serves Opus at about 160 kbps, so a YouTube rip saved as WAV or FLAC almost always Passes today.
+- **Vorbis from ffmpeg's encoder is caught, but named wrong.** Its 17.2 kHz wall gives a Warning, and three of six show an "AAC frame grid", because the frame-grid search's Kaiser-Bessel window matches this encoder's. `libvorbis`, which real files come from, was not tested.
+- **Padded bit depth is real in this library.** See the measurement under candidate 1.
+
+## Recommendation
+
+1. **Build the effective bit depth check now.** It is our own code, small, and found 9 real files. Show it as information ("16-bit audio in a 24-bit file") beside the verdict, not as Suspect.
+2. **Build an Opus detector next.** It closes the largest measured gap. Write it from the Opus specification ([RFC 6716](https://www.rfc-editor.org/rfc/rfc6716), whose reference code is BSD-licensed) and use choon only as a reference for the method, unless its author confirms the MPL-2.0 relicense in writing. The 18 Opus files above are its first test set; add YouTube-style 160 kbps rips of a few more genres before calibrating.
+3. **Try lossprint after that, as a second opinion on Warnings only,** and benchmark it on the same Opus set and on the 13 lossless 20 kHz Warnings in `local/`.
+4. **Skip the second-generation MP3 grid and encoder fingerprinting for now.** Both promise little for a DJ library.
