@@ -38,6 +38,7 @@ xattr.workspace = true
 overtone-coreml.workspace = true
 
 [dev-dependencies]
+anyhow = "1"
 blake3 = { workspace = true, features = ["mmap", "rayon"] }
 overtone-testkit.workspace = true
 rayon.workspace = true
