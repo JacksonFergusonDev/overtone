@@ -215,6 +215,18 @@ fn nml_dir(dir: &std::path::Path) -> String {
     out
 }
 
+/// Traktor's `VOLUME` for a folder: the drive on Windows, otherwise the
+/// startup volume's name.
+fn nml_volume(dir: &Path) -> String {
+    use std::path::{Component, Prefix};
+    if let Some(Component::Prefix(prefix)) = dir.components().next()
+        && let Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) = prefix.kind()
+    {
+        return format!("{}:", char::from(letter));
+    }
+    "Macintosh HD".to_string()
+}
+
 #[test]
 fn traktor_dry_run_writes_nothing_and_sync_splices_the_collection() {
     let dir = TempDir::new().expect("tempdir");
@@ -241,10 +253,11 @@ fn traktor_dry_run_writes_nothing_and_sync_splices_the_collection() {
 
     // Only a.wav is in Traktor's collection. Scans store resolved paths
     // (`/private/var/...` for a temp folder on macOS).
-    let dir_attr = nml_dir(&music.canonicalize().expect("canonical"));
+    let resolved = music.canonicalize().expect("canonical");
+    let (volume, dir_attr) = (nml_volume(&resolved), nml_dir(&resolved));
     let nml = dir.path().join("collection.nml");
     let original = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\" ?>\n<NML VERSION=\"19\"><HEAD COMPANY=\"www.native-instruments.com\" PROGRAM=\"Traktor\"></HEAD>\n<COLLECTION ENTRIES=\"1\"><ENTRY TITLE=\"A\"><LOCATION DIR=\"{dir_attr}\" FILE=\"a.wav\" VOLUME=\"Macintosh HD\" VOLUMEID=\"Macintosh HD\"></LOCATION>\n</ENTRY>\n</COLLECTION>\n<PLAYLISTS><NODE TYPE=\"FOLDER\" NAME=\"$ROOT\"><SUBNODES COUNT=\"0\"></SUBNODES>\n</NODE>\n</PLAYLISTS>\n</NML>\n"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\" ?>\n<NML VERSION=\"19\"><HEAD COMPANY=\"www.native-instruments.com\" PROGRAM=\"Traktor\"></HEAD>\n<COLLECTION ENTRIES=\"1\"><ENTRY TITLE=\"A\"><LOCATION DIR=\"{dir_attr}\" FILE=\"a.wav\" VOLUME=\"{volume}\" VOLUMEID=\"{volume}\"></LOCATION>\n</ENTRY>\n</COLLECTION>\n<PLAYLISTS><NODE TYPE=\"FOLDER\" NAME=\"$ROOT\"><SUBNODES COUNT=\"0\"></SUBNODES>\n</NODE>\n</PLAYLISTS>\n</NML>\n"
     );
     std::fs::write(&nml, &original).expect("write");
     let nml_arg = nml.to_str().expect("utf8");
