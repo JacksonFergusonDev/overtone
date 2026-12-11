@@ -29,7 +29,7 @@ Licensed under [GPL-3.0-only](LICENSE).
 
 ## Development
 
-Requires Rust (stable, pinned via `rust-toolchain.toml`), Node and pnpm, and [just](https://github.com/casey/just).
+Requires Rust (stable, pinned via `rust-toolchain.toml`), Node and pnpm, [uv](https://docs.astral.sh/uv/) for the Python scripts, and [just](https://github.com/casey/just).
 
 Run `just sync` to install locked frontend dependencies and `prek install` to enable the Git hooks. Commits run formatting and quick checks on changed files. Pushes run the slower builds, linters, type checks, and tests.
 
@@ -50,6 +50,10 @@ cargo run -p overtone-cli -- --help
 ```
 
 See the [engineering index](engineering/README.md) for architecture decisions, crate evaluations, and the implementation roadmap. The [maintainer handoff](PROGRESS.md) tracks current status and next steps.
+
+### Python scripts
+
+`scripts/` holds a locked Python toolchain (`scripts/uv.lock`): ruff, mypy, and pytest run through `uv run --directory scripts --locked <tool>`, and `just fmt-check`, `just lint`, `just typecheck`, and `just test` include them. The two Core ML converters declare their own pinned dependencies inline and run on their own with `uv run --script`. See [scripts](engineering/scripts.md).
 
 ### README branding
 

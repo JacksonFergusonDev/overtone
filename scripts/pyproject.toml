@@ -1,0 +1,43 @@
+[project]
+name = "overtone-scripts"
+version = "0.1.0"
+description = "Overtone development and measurement scripts"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.4",
+]
+
+[tool.ruff.lint]
+select = ["A", "B", "C4", "E", "F", "I", "PT", "RUF", "SIM", "UP"]
+ignore = ["E501"]
+
+[tool.mypy]
+files = ["."]
+strict = true
+
+# The Core ML converters declare their own pinned, mutually conflicting
+# dependencies inline (PEP 723) and run in their own environments, so the
+# locked tool environment never installs these packages.
+[[tool.mypy.overrides]]
+module = [
+    "beat_this",
+    "beat_this.*",
+    "coremltools",
+    "coremltools.*",
+    "numpy",
+    "onnx",
+    "onnxruntime",
+    "torch",
+    "torch.*",
+]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+addopts = "--strict-markers"
+testpaths = ["tests"]
+pythonpath = ["."]

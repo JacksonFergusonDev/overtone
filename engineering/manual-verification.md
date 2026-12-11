@@ -373,7 +373,7 @@ These need no Overtone code. They decide how step 8b relocates converted tracks,
 
 ## Beat This! on the Neural Engine
 
-- [ ] On an Apple silicon Mac, open a track that has no saved beats in the visualizer, and confirm the Neural Engine is used: in a second terminal run `scripts/compute-unit-power.sh` (it needs `sudo powermetrics`, so only you can run it) while the beat analysis runs. Expect Neural Engine power of about 2 W and CPU about 1.4 W, against about 12 W of CPU and no Neural Engine power with the old `rten` path.
+- [ ] On an Apple silicon Mac, open a track that has no saved beats in the visualizer, and confirm the Neural Engine is used: in a second terminal run `scripts/compute_unit_power.py` (it needs `sudo powermetrics`, so only you can run it) while the beat analysis runs. Expect Neural Engine power of about 2 W and CPU about 1.4 W, against about 12 W of CPU and no Neural Engine power with the old `rten` path.
 - [ ] Compare the beat grid on a few tracks (one house, one drum and bass) by ear against the waveform. The Core ML network matches `rten` on a synthetic loop, but on real tracks the spike measured a mean beat F of 0.92, with `rten` the one reporting half tempo on some drum and bass.
 - [ ] On an Intel Mac (or the x86_64 slice under Rosetta), confirm beats still analyze through the downloaded `rten` network and the badge says Beat This!.
 
@@ -387,4 +387,4 @@ See [Releasing Overtone](releasing.md) for the secret and key setup.
 
 ## Compute units
 
-- [ ] Confirm watts per unit with root: run `scripts/compute-unit-power.sh <flac>` (build steps are in its header). Expect ANE power during lossprint and Music Understanding, and none during `Beat This!`. See [compute unit usage](spikes/compute-unit-usage.md).
+- [ ] Confirm watts per unit with root: run `scripts/compute_unit_power.py <flac>` (build steps are in its header). Expect ANE power during lossprint and Music Understanding, and none during `Beat This!`. See [compute unit usage](spikes/compute-unit-usage.md).

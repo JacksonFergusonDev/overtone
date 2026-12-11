@@ -133,6 +133,47 @@ repos:
         always_run: true
         stages: [pre-push]
 
+  # Python scripts (tools pinned by scripts/uv.lock). The converters keep
+  # their own pinned dependencies inline (PEP 723), outside this environment.
+  - repo: local
+    hooks:
+      - id: uv-lock-check
+        name: uv lock check
+        entry: uv lock --project scripts --check
+        language: system
+        files: ^scripts/(pyproject\.toml|uv\.lock|\.python-version)$
+        pass_filenames: false
+
+      - id: ruff-format
+        name: ruff format check
+        entry: uv run --directory scripts --locked ruff format --check .
+        language: system
+        files: ^scripts/(.*\.py|pyproject\.toml|uv\.lock|\.python-version)$
+        pass_filenames: false
+
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --directory scripts --locked ruff check .
+        language: system
+        files: ^scripts/(.*\.py|pyproject\.toml|uv\.lock|\.python-version)$
+        pass_filenames: false
+
+      - id: mypy
+        name: mypy
+        entry: uv run --directory scripts --locked mypy
+        language: system
+        files: ^scripts/(.*\.py|pyproject\.toml|uv\.lock|\.python-version)$
+        pass_filenames: false
+        stages: [pre-push]
+
+      - id: pytest
+        name: pytest
+        entry: uv run --directory scripts --locked pytest -q
+        language: system
+        files: ^scripts/(.*\.py|.*\.txt|pyproject\.toml|uv\.lock|\.python-version)$
+        pass_filenames: false
+        stages: [pre-push]
+
   # Markdown and GitHub Actions
   - repo: https://github.com/rvben/rumdl-pre-commit
     rev: v0.3.2

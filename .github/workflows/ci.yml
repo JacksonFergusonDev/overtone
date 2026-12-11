@@ -37,6 +37,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: app/pnpm-lock.yaml
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
       - name: Install Rustfmt
         uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
         with:
@@ -79,6 +84,18 @@ jobs:
 
       - name: Check TypeScript
         run: pnpm --dir app typecheck
+
+      - name: Check Python formatting
+        run: uv run --directory scripts --locked ruff format --check .
+
+      - name: Lint Python scripts
+        run: uv run --directory scripts --locked ruff check .
+
+      - name: Check Python types
+        run: uv run --directory scripts --locked mypy
+
+      - name: Test Python scripts
+        run: uv run --directory scripts --locked pytest -q
 
       - name: Test frontend
         run: pnpm --dir app test
