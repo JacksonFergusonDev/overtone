@@ -78,9 +78,7 @@ pub fn edit_via_copy(
         })
         .map_err(|source| FsError::io(path, source))?;
     edit(temp.path())?;
-    File::open(temp.path())
-        .and_then(|file| file.sync_all())
-        .map_err(|source| FsError::io(temp.path(), source))?;
+    sync_file(temp.path()).map_err(|source| FsError::io(temp.path(), source))?;
     temp.persist(path)
         .map_err(|err| FsError::io(path, err.error))?;
     sync_dir(dir);
@@ -115,9 +113,7 @@ pub fn create_new_via_temp(
         std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o644))
             .map_err(|source| FsError::io(&*temp, source))?;
     }
-    File::open(&temp)
-        .and_then(|file| file.sync_all())
-        .map_err(|source| FsError::io(&*temp, source))?;
+    sync_file(&temp).map_err(|source| FsError::io(&*temp, source))?;
     // `persist_noclobber` uses a hard link plus unlink, so it fails rather
     // than replacing a file that appeared meanwhile.
     temp.persist_noclobber(path)
@@ -177,6 +173,18 @@ fn parent_dir(path: &Path) -> &Path {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     }
+}
+
+/// Flushes a file that another handle or program wrote to disk.
+fn sync_file(path: &Path) -> std::io::Result<()> {
+    // Windows only flushes through a handle that may write, and elsewhere a
+    // read-only file can only be opened for reading.
+    let file = if cfg!(windows) {
+        File::options().write(true).open(path)?
+    } else {
+        File::open(path)?
+    };
+    file.sync_all()
 }
 
 /// Flushes a directory entry change (the rename) to disk. Best effort:

@@ -117,6 +117,7 @@ Serato lists smart crates (`_Serato_/SmartCrates/*.scrate`) and regular crates i
 - **Build a custom `collection.nml` module (~300 to 500 LOC) using `quick-xml` (`0.42+`).**
 - **Lossless streaming passthrough on write (required):** never deserialize `collection.nml` into Rust structs and re-serialize with `serde`, which silently strips undocumented TP3/TP4 attributes, multiline attribute values, `<INDEXING>`, `<SORTING_INFO>`, smartlists, and stem flags. Instead, stream every XML event from `quick-xml::Reader` to `quick-xml::Writer` unchanged, intercepting and patching only the specific `<ENTRY>` or `<PLAYLISTS>` nodes Overtone owns.
 - **Path encoding:** map POSIX paths to Traktor's `<LOCATION VOLUME="..." DIR="/:Users/:name/:Music/:" FILE="..."/>` and playlist `<PRIMARYKEY TYPE="TRACK" KEY="VOLUME+DIR+FILE"/>`.
+- **Windows volumes:** a path on `C:` uses `VOLUME="C:"` with `DIR` relative to the drive. This only keeps the Windows build working and is unverified against Traktor on Windows.
 - **Audio tags:** Traktor stores proprietary cues/grids/stripes in an undocumented binary `TRAKTOR4` payload inside ID3 `PRIV` frames (and `NITR` RIFF chunks in WAV). No Rust crate parses it; use **`lofty`** for standard tags so opaque `TRAKTOR4` frames are preserved untouched.
 - **Safety guardrails:** refuse to write while Traktor is running (Traktor overwrites `collection.nml` on exit), save a timestamped backup first, and write via temp file + atomic rename.
 

@@ -1,6 +1,6 @@
 //! End-to-end checks of the CLI binary against a temporary library.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use tempfile::TempDir;
@@ -104,7 +104,7 @@ fn roots_and_ls_on_an_empty_library() {
     std::fs::create_dir(&music).expect("mkdir");
     let (ok, root) = run_json(&dir, &["roots", "add", music.to_str().expect("utf8")]);
     assert!(ok);
-    assert!(root["path"].as_str().expect("path").ends_with("/music"));
+    assert!(Path::new(root["path"].as_str().expect("path")).ends_with("music"));
     let (ok, roots) = run_json(&dir, &["roots", "ls"]);
     assert!(ok);
     assert_eq!(roots.as_array().expect("array").len(), 1);
