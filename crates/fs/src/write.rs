@@ -107,7 +107,9 @@ pub fn create_new_via_temp(
         .into_temp_path();
     fill(&temp)?;
     // Temporary files are created private (0600); a new file should get
-    // the usual permissions, so other apps and users can read it.
+    // the usual permissions, so other apps and users can read it. Windows
+    // files inherit the folder's access list instead.
+    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o644))
@@ -395,6 +397,7 @@ mod create_new_tests {
             .is_err()
         );
         assert_eq!(std::fs::read(&path).expect("read"), b"first");
+        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&path).expect("stat").permissions().mode();
