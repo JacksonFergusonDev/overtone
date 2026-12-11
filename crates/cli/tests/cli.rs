@@ -280,7 +280,7 @@ fn traktor_dry_run_writes_nothing_and_sync_splices_the_collection() {
     let text = std::fs::read_to_string(&nml).expect("read");
     assert!(text.contains("<SUBNODES COUNT=\"1\"><NODE TYPE=\"FOLDER\" NAME=\"Overtone\">"));
     assert!(text.contains(&format!(
-        "<PRIMARYKEY TYPE=\"TRACK\" KEY=\"Macintosh HD{dir_attr}a.wav\"></PRIMARYKEY>"
+        "<PRIMARYKEY TYPE=\"TRACK\" KEY=\"{volume}{dir_attr}a.wav\"></PRIMARYKEY>"
     )));
 
     let (ok, again) = run_json(&dir, &["sync", "traktor", "--collection", nml_arg]);
