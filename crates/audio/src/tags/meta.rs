@@ -58,6 +58,10 @@ fn restore_created(original: &Path, copy: &Path) -> Result<(), AudioError> {
 }
 
 #[cfg(not(target_os = "macos"))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "keeps the macOS version's signature, which can fail"
+)]
 fn restore_created(_original: &Path, _copy: &Path) -> Result<(), AudioError> {
     Ok(())
 }
