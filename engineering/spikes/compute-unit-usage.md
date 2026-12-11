@@ -49,13 +49,22 @@ Measured with [beats_coreml.rs](../../crates/audio/examples/beats_coreml.rs): th
 | Beats vs `rten`, 70 ms window | reference | F 0.92 mean, 0.44 worst; downbeats F 0.81 |
 
 - The BeatIt model is fp32, and `MLComputePlan` puts all 709 ops on the GPU and lists no op as ANE-capable. Its outputs are the same on CPU-only and GPU, so the difference from `rten` is the conversion, not precision.
-- The two disagree about as much as two trackers would (beat counts differ by about 10% on the track checked, with Core ML nearer the true tempo), and against Serato's BPM Core ML is level or slightly ahead. That is not a ground-truth test: nobody has hand-checked beat positions.
-- The Neural Engine needs an fp16 model. BeatIt's script can make one, but it needs PyTorch, coremltools, and the upstream `beat-this` package, and this spike did not run it. Whether an fp16 build lands on the Neural Engine, and whether it keeps its accuracy, is untested.
+- **An fp16 build runs entirely on the Neural Engine.** Converting BeatIt's own script with `--precision float16` gives a model whose `MLComputePlan` has all 745 ops preferring the Neural Engine and none off it. It scores the same as fp32 on all 36 tracks (30 of 36 within 0.5 BPM, beat F 0.92, downbeat F 0.81) and its network takes 1.21 s a track on `CpuAndNeuralEngine`, against 3.65 s for `rten` and 0.82 s for fp32 on the GPU. The ANE build is slower than the GPU one but should use far less power; see the watts below once measured.
+- **Where they disagree, `rten` is the odd one out.** The lowest-agreement tracks are drum and bass. `rten` reports half tempo on "Replicant" (86 against a tag of 172; Core ML says 171) and finds 314 beats on "Inside" where Core ML finds 559 (about 174 BPM over the whole track). Both builds also fall to half tempo on one other track. This is not a ground-truth test: nobody has hand-checked beat positions.
+
+### Converting the fp16 model
+
+BeatIt's `scripts/convert_beatthis_coreml.py` and its `beat_this-small0.ckpt`, with `uv`. coremltools 9.0 fails on NumPy 2.5 (`int()` of a one-element array) and Torch 2.15 is untested with it, so pin both:
+
+```text
+uv run --python 3.12 --with coremltools==9.0 --with torch==2.7.0 --with numpy==2.2.6 --with beat-this --with einops --with rotary-embedding-torch --with pyyaml python convert_beatthis.py --models small0 --out out-float16 --precision float16 --deployment macOS14 --ckpt-dir models
+```
+
+It takes about 20 s. `xcrun coremlcompiler compile` then makes the `.mlmodelc`, and [beats_coreml.rs](../../crates/audio/examples/beats_coreml.rs) runs it. Pass `BEAT_COREML_FP16` and `BEAT_COREML_FP32` to `scripts/compute-unit-power.sh` to add the Core ML builds to the power run.
 
 ## Could `Beat This!` move to the Neural Engine?
 
-Possibly, in two steps. The GPU path already works with the existing package, is 4.6x faster, and needs no conversion. The Neural Engine needs an fp16 build and a fresh `MLComputePlan` check first.
+Yes: the fp16 build is fully on the Neural Engine and no less accurate here. What is left is the power measurement and shipping it.
 
 - The network has dynamic shapes in ONNX, but BeatIt's conversion uses a fixed 1500-frame chunk, which is what the `beat-this` crate already feeds it (short tails are zero-padded).
-- Attention over 1500 frames, rotary embeddings, and `scaled_dot_product_attention` often fall back off the Neural Engine, so convert once and read the per-op placement before building anything.
-- Shipping a converted model also means embedding about 9 MB of fp32 weights (4.5 MB at fp16), choosing a compute-unit setting, and falling back to `rten` for other chunk shapes and non-macOS builds, as lossprint does.
+- Shipping it means embedding about 4.5 MB of fp16 weights, with `rten` as the fallback for other chunk shapes and non-macOS builds, as lossprint does.

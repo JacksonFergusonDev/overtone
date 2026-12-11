@@ -6,7 +6,8 @@
 #
 # Build first: cargo build --release -p overtone-audio --examples -p overtone-cli
 #              scripts/build-apple-helper.sh
-# Files are only read. Results: engineering/spikes/compute-unit-usage.md.
+# Set BEAT_COREML_FP16 and BEAT_COREML_FP32 to compiled Core ML Beat This!
+# models (.mlmodelc) to add them to the run. Files are only read. Results: engineering/spikes/compute-unit-usage.md.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 file=${1:?usage: compute-unit-power.sh <audio-file>}
@@ -42,6 +43,13 @@ loop() { for _ in $(seq "$1"); do "${@:2}"; done; }
     phase lossprint-ane target/release/examples/lossprint_backends loop ane 10
     phase lossprint-all target/release/examples/lossprint_backends loop all 10
     phase beat-this target/release/examples/beats_bench "$models" 5 "$file"
+    if [[ -n ${BEAT_COREML_FP16:-} && -n ${BEAT_COREML_FP32:-} ]]; then
+        # Core ML builds of Beat This! (see engineering/spikes/compute-unit-usage.md)
+        beat_bench=(target/release/examples/beats_coreml "$models")
+        BEAT_ONLY=rten phase beat-this-rten "${beat_bench[@]}" "$BEAT_COREML_FP16" ane 6 "$file"
+        BEAT_ONLY=coreml phase beat-this-coreml-ane "${beat_bench[@]}" "$BEAT_COREML_FP16" ane 8 "$file"
+        BEAT_ONLY=coreml phase beat-this-coreml-gpu "${beat_bench[@]}" "$BEAT_COREML_FP32" gpu 8 "$file"
+    fi
     phase music-understanding loop 6 target/release/overtone-cli apple analyze "$file"
     phase music-understanding-loudness loop 6 target/release/overtone-cli apple analyze "$file" --only loudness
 } 2>&1 | tee "$out/summary.txt"

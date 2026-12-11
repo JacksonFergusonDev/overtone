@@ -97,6 +97,24 @@ mod imp {
             Either::CoreMl(overtone_coreml::Model::load(&coreml, units).expect("coreml")),
         );
 
+        // `BEAT_ONLY=rten|coreml` runs one backend back to back on the first
+        // file, so a power monitor has something steady to watch.
+        if let Ok(only) = std::env::var("BEAT_ONLY") {
+            let (samples, rate) = decode(Path::new(&args[4]));
+            let start = std::time::Instant::now();
+            for _ in 0..repeat {
+                match only.as_str() {
+                    "rten" => rten.analyze_audio(&samples, rate).map(drop),
+                    _ => hybrid.analyze_audio(&samples, rate).map(drop),
+                }
+                .expect("analyze");
+            }
+            println!(
+                "{only}: {:.2} s per track",
+                start.elapsed().as_secs_f64() / repeat as f64
+            );
+            return;
+        }
         let (mut totals, mut count) = ([0.0_f64; 4], 0);
         let (mut tag_total, mut rten_hits, mut coreml_hits) = (0, 0, 0);
         for file in &args[4..] {
