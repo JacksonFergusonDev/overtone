@@ -5,6 +5,7 @@ import { backend, errorMessage } from "../lib/backend";
 import { droppedTrackId } from "../lib/drop";
 import { reloadTracks, useLibrary } from "../store/library";
 import { playTrack } from "../store/player";
+import { dropTrackDrag, trackDragOver, useTrackDrag } from "../store/trackDrag";
 import { notify, notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";
 
@@ -22,17 +23,39 @@ export function FileDropZone() {
 
     let unlisten: (() => void) | undefined;
     let active = true;
+    // Whether the drag in progress carries files from outside the app. A
+    // drag of table rows carries none and goes to `trackDrag` instead.
+    let files = false;
+    // Tauri types the position as physical, but on macOS wry reports
+    // AppKit points from the webview's top left, which are CSS pixels.
+    const css = (p: { x: number; y: number }) => ({ x: p.x, y: p.y });
 
     void getCurrentWebview()
       .onDragDropEvent((event) => {
         if (!active) return;
         const payload = event.payload;
-        if (payload.type === "enter" || payload.type === "over") {
-          setHovering(true);
+        if (payload.type === "enter") {
+          files = payload.paths.length > 0;
+          setHovering(files);
+          if (!files) {
+            const { x, y } = css(payload.position);
+            trackDragOver(x, y);
+          }
+        } else if (payload.type === "over") {
+          if (!files) {
+            const { x, y } = css(payload.position);
+            trackDragOver(x, y);
+          }
         } else if (payload.type === "leave") {
           setHovering(false);
+          useTrackDrag.setState({ overVibe: null });
         } else if (payload.type === "drop") {
           setHovering(false);
+          if (!files) {
+            const { x, y } = css(payload.position);
+            dropTrackDrag(x, y);
+            return;
+          }
           const paths = payload.paths;
           if (!paths || paths.length === 0) return;
           void handleDroppedPaths(paths);

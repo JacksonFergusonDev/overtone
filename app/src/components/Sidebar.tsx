@@ -28,6 +28,7 @@ import {
 } from "../store/library";
 import { useNeedsReviewCount, useVibeCounts } from "../store/selectors";
 import { notifyError } from "../store/toasts";
+import { useTrackDrag } from "../store/trackDrag";
 import { showVibe, useUi, type View } from "../store/ui";
 import { TRACK_DRAG_TYPE } from "./TrackTable";
 
@@ -161,6 +162,9 @@ function VibeRow({
     }
   };
 
+  // Native drags report the vibe under the pointer through the store.
+  const nativeOver = useTrackDrag((s) => s.overVibe === vibe.id);
+
   const onDrop = (event: DragEvent) => {
     setDropping(false);
     const data = event.dataTransfer.getData(TRACK_DRAG_TYPE);
@@ -176,7 +180,8 @@ function VibeRow({
 
   return (
     <li
-      className={`vibe-row${dropping ? " drop-target" : ""}`}
+      className={`vibe-row${dropping || nativeOver ? " drop-target" : ""}`}
+      data-vibe-id={vibe.id}
       style={{ paddingLeft: 8 + depth * 14 }}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes(TRACK_DRAG_TYPE)) {

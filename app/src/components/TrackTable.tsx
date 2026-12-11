@@ -24,6 +24,7 @@ import type { MusicSummary, Track, TrackId, Vibe, VibeId } from "../lib/types";
 import { useLibrary } from "../store/library";
 import { playTrack, usePlayer } from "../store/player";
 import { currentVisibleIds, useVibeMap } from "../store/selectors";
+import { endTrackDrag, startTrackDrag } from "../store/trackDrag";
 import {
   dispatchSelection,
   updateTable,
@@ -374,6 +375,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
         `${dragged.length} ${dragged.length === 1 ? "track" : "tracks"}`,
       );
       event.dataTransfer.effectAllowed = "copy";
+      startTrackDrag(dragged);
     },
     [tableKey],
   );
@@ -445,6 +447,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
         onClick={onClick}
         onDoubleClick={onDoubleClick}
         onDragStart={onDragStart}
+        onDragEnd={endTrackDrag}
       >
         <div
           className="table-spacer"

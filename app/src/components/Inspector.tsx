@@ -31,6 +31,8 @@ import { VerdictBadge } from "./Badges";
 import { TrackDetailsPanel } from "./TrackDetailsPanel";
 
 const DEFAULT_FRAME_WIDTH = 250;
+/** Height the cutoff label needs above its line, in CSS pixels. */
+const CUTOFF_LABEL_ROOM_PX = 20;
 
 function useElementSize() {
   const [element, setElement] = useState<HTMLElement | null>(null);
@@ -150,6 +152,12 @@ function Spectrogram({ track, log }: { track: Track; log: boolean }) {
 
   const sampleRate = track.properties.sample_rate_hz ?? 44_100;
   const cutoff = track.quality?.cutoff_hz ?? null;
+  const cutoffFraction =
+    cutoff === null ? null : frequencyFraction(cutoff, sampleRate, log);
+  // Near the top edge the label won't fit above the line, so it goes below.
+  const labelBelow =
+    cutoffFraction !== null &&
+    (1 - cutoffFraction) * frame.height < CUTOFF_LABEL_ROOM_PX;
   const error = failed?.key === key ? failed.message : null;
 
   return (
@@ -170,14 +178,16 @@ function Spectrogram({ track, log }: { track: Track; log: boolean }) {
             )}
           </div>
         )}
-        {cutoff !== null && (
+        {cutoff !== null && cutoffFraction !== null && (
           <div
             className="cutoff-line"
-            style={{
-              bottom: `${frequencyFraction(cutoff, sampleRate, log) * 100}%`,
-            }}
+            style={{ bottom: `${cutoffFraction * 100}%` }}
           >
-            <span className="cutoff-label">Cutoff {formatHz(cutoff)}</span>
+            <span
+              className={labelBelow ? "cutoff-label below" : "cutoff-label"}
+            >
+              Cutoff {formatHz(cutoff)}
+            </span>
           </div>
         )}
       </div>

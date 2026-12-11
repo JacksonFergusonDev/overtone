@@ -1026,6 +1026,11 @@ kbd {
   border-radius: 3px;
 }
 
+.cutoff-label.below {
+  top: 2px;
+  bottom: auto;
+}
+
 /* Player */
 
 .player {

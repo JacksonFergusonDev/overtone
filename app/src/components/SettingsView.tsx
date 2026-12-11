@@ -346,11 +346,15 @@ function PlaybackCard() {
 
 function Audit() {
   const audit = useJobs((s) => s.audit);
+  // Another job holds the backend's one job slot.
+  const blocked = useJobs((s) => s.background.running);
   const progress = audit.progress;
   const report = audit.report;
   // New tracks get their maps right after the audit, where the Mac can.
+  // A cancelled or failed audit stops there: Cancel means stop.
   const auditPending = async () => {
-    await runAudit(null);
+    const report = await runAudit(null);
+    if (!report || report.cancelled) return;
     const features = useApple.getState().features;
     if (features?.music_understanding.state === "ready") {
       await runMusicMap(null);
@@ -385,11 +389,17 @@ function Audit() {
               <button
                 type="button"
                 className="btn btn-primary"
+                disabled={blocked}
                 onClick={() => void auditPending()}
               >
                 Audit pending tracks
               </button>
-              <button type="button" className="btn" onClick={auditAll}>
+              <button
+                type="button"
+                className="btn"
+                disabled={blocked}
+                onClick={auditAll}
+              >
                 Re-audit all
               </button>
             </>

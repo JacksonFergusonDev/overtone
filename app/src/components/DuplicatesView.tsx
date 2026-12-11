@@ -3,9 +3,10 @@ import { useState } from "react";
 import type { DuplicateKind } from "../bindings/DuplicateKind";
 import type { DuplicateProgress } from "../bindings/DuplicateProgress";
 import type { DuplicateReport } from "../bindings/DuplicateReport";
-import { backend, errorMessage } from "../lib/backend";
+import { backend, errorMessage, isCommandError } from "../lib/backend";
 import { formatAudio, formatDuration, trackTitle } from "../lib/format";
 import type { TrackId } from "../lib/types";
+import { useJobs } from "../store/jobs";
 import { useLibrary } from "../store/library";
 import { playTrack } from "../store/player";
 
@@ -55,6 +56,8 @@ export function DuplicatesView() {
   const [exactOnly, setExactOnly] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const busy = progress !== null;
+  // The search shares the backend's job slot with audits and other jobs.
+  const blocked = useJobs((s) => s.audit.running || s.background.running);
 
   async function search() {
     setProgress({ done: 0, total: 0 });
@@ -64,7 +67,11 @@ export function DuplicatesView() {
     try {
       setReport(await backend.findDuplicates(exactOnly, setProgress));
     } catch (err) {
-      setError(errorMessage(err));
+      setError(
+        isCommandError(err) && err.code === "busy"
+          ? "Another job is running; wait for it or cancel it."
+          : errorMessage(err),
+      );
     } finally {
       setProgress(null);
     }
@@ -95,7 +102,7 @@ export function DuplicatesView() {
             type="button"
             className="btn btn-primary"
             onClick={() => void search()}
-            disabled={busy}
+            disabled={busy || blocked}
           >
             {busy ? "Finding matches…" : "Find matches"}
           </button>

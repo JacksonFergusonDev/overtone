@@ -65,7 +65,9 @@ describe("Quality inspector", () => {
       name: /Linear spectrogram of Bravo/,
     });
     expect(img).toHaveAttribute("src", "asset:///cache/2-lin.png");
-    expect(within(inspector()).getByText("Cutoff 16 kHz")).toBeInTheDocument();
+    expect(within(inspector()).getByText("Cutoff 16 kHz")).not.toHaveClass(
+      "below",
+    );
     expect(within(inspector()).getByText("20 kHz")).toBeInTheDocument();
     expect(within(inspector()).getByText("-120 dB")).toBeInTheDocument();
     expect(backend.renderSpectrogram).toHaveBeenCalledWith(2, false);
@@ -73,6 +75,9 @@ describe("Quality inspector", () => {
     await user.click(within(inspector()).getByRole("button", { name: "Log" }));
     expect(backend.renderSpectrogram).toHaveBeenCalledWith(2, true);
     expect(within(inspector()).getByText("0.05 kHz")).toBeInTheDocument();
+    // On a log axis 16 kHz sits near the top, so the label moves below the
+    // line instead of being cut off by the frame.
+    expect(within(inspector()).getByText("Cutoff 16 kHz")).toHaveClass("below");
     expect(useUi.getState().inspectorOpen).toBe(true);
   });
 

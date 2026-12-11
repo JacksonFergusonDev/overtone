@@ -168,6 +168,14 @@ Cost: on 42 lossless files from `local/music` (single thread, warm cache, loudne
 - A track that is mostly one sample-exact lossy loop could in principle show a grid. None did on `local/`.
 - Two segments are scanned per hypothesis. A transcode whose two scanned segments are both dense, loud passages can be missed; one of 24 synthetic transcodes needed the lower 16 kHz band limit to be found.
 
+## Analyzer version 4: cutoff at the step of a two-step edge
+
+Decided December 10, 2026, after the maintainer saw the reported cutoff sit above the visible drop on a spectrogram. LAME at around 128 kbps leaves a two-step edge: a sharp step at the sfb21 boundary near 16 kHz, a faint shelf of sparse content for up to a kilohertz, then the floor. On `Circadian - Energy In Motion.mp3` (320 kbps from a 128 kbps source) a Welch spectrum reads about +13 dB to 15.5 kHz, -8 dB at the step, -14 to -23 dB across the shelf to 16.5 kHz, -48 dB at 16.7 kHz, and -64 to -69 dB from 17.1 kHz. Version 3 placed the cutoff halfway down the whole fall, at the end of the shelf: 16.7 kHz.
+
+Version 4 keeps finding and measuring the wall the same way (steepness, floor, and kind still come from the halfway point) and only moves the reported cutoff to the step when all of these hold: the curve stays at least `SHELF_BELOW_DB` (12 dB) under the music for `SHELF_MIN_HZ` to `SHELF_MAX_HZ` (0.4 to 1.3 kHz) below the halfway point, the level falls at least `STEP_MIN_DB` (12 dB) across 400 Hz at the top of that run, the shelf sits at least `SHELF_OVER_FLOOR_DB` (10 dB) over the floor, and the step is at or under `SHELF_STEP_MAX_HZ` (17 kHz). The sporadic-content test ("some passages reach…") measures from the end of the shelf, because the shelf's own content isn't evidence of a higher-bitrate source.
+
+The 17 kHz limit came from the first calibration run, which had no limit: it read the transition band of 320 kbps MP3 low-passes (20.5 to 20.1 kHz) and of a WAV master's own roll-off (20.95 to 20.35 kHz, turning a Pass into a Warning) as shelves, and measuring the sporadic test from the step turned one Suspect into a Warning. Results on `local/` are under [Measurements](#measurements).
+
 ## FLAD assessment
 
 Assessed December 1, 2026, from the source of [FLAD](https://github.com/Sg4Dylan/FLAD) (Apache-2.0, 53 stars, last push May 2026). Nothing was ported or run: the repository holds the training and evaluation scripts, and the trained model is a separate 30 MB `model.zip` release asset that was not downloaded.
@@ -263,6 +271,10 @@ The 15 Suspects, checked against their spectrograms:
 - "Rolling In The Deep (Dimension DNB Remix)" (FLAC) and "Work (Proppa x Rich DietZ x Smith & Sorren Tech House Edit)" (WAV): a hard 15.8 kHz ceiling through most of the track, with brief content above it only in the loudest passages. Most likely lossy sources wrapped as lossless.
 
 Of the Warnings, 13 lossless files have a steep wall at 20.1-20.8 kHz, which a 320 kbps transcode and some genuine masters share. The rest are MP3s with a 15-18 kHz edge and sporadic content above it, a few quiet ambient interludes whose content stops near 16 kHz, and two 192 kbps MP3s with a 16.7 kHz wall. None of these can be settled from the spectrum alone.
+
+### Analyzer version 4 on the library
+
+Measured December 10, 2026 with `ot audit --all` on a scratch copy of the `local/` library (1,151 tracks, 283 s with 4 threads): 1,089 pass, 33 warning, 24 suspect, 5 inconclusive, against 1,089, 34, 23, and 5 at version 3. Eight cutoffs moved, all on two-step edges in MP3s, each from 16.5-16.7 kHz down to 15.5-15.8 kHz, where the spectrogram shows the drop. No wall above 17 kHz moved. One verdict changed: Wilkinson "Afterglow", a 192 kbps MP3, went from Warning to Suspect, because its step at 15.8 kHz is 2 kHz under what 192 kbps reaches and is the shape of a 128 kbps source.
 
 ### S8: threads and thermals
 

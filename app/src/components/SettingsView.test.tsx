@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ScanProgress, ScanReport } from "../lib/types";
+import type { AuditReport, ScanProgress, ScanReport } from "../lib/types";
 import { backend, resetBackend } from "../test/backendMock";
+import { useJobs } from "../store/jobs";
 import { renderApp, resetStores } from "../test/render";
 
 vi.mock("../lib/backend", () => import("../test/backendMock"));
@@ -225,5 +226,87 @@ describe("Apple on-device features", () => {
         screen.queryByRole("region", { name: "Apple on-device features" }),
       ).toBeNull(),
     );
+  });
+});
+
+describe("Quality audit", () => {
+  const report = (cancelled: boolean): AuditReport => ({
+    analyzed: cancelled ? 3 : 10,
+    skipped: cancelled ? 7 : 0,
+    cancelled,
+    verdicts: {
+      pass: 3,
+      warning: 0,
+      suspect: 0,
+      inconclusive: 0,
+      unchecked: 0,
+    },
+    flagged: [],
+    analyzer_version: 4,
+    elapsed_ms: 10,
+    decoded_with_ffmpeg: 0,
+    ffmpeg_available: true,
+  });
+
+  beforeEach(() => {
+    backend.appleFeatures.mockResolvedValue({
+      music_understanding: { state: "ready", message: null },
+      foundation_models: { state: "ready", message: null },
+    });
+    backend.mapMusic.mockResolvedValue({
+      analyzed: 0,
+      mapped: 0,
+      failed: [],
+      skipped: 0,
+      cancelled: false,
+      stopped: null,
+      elapsed_ms: 0,
+    });
+  });
+
+  async function auditPending() {
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const audit = screen.getByRole("region", { name: "Quality audit" });
+    await user.click(
+      within(audit).getByRole("button", { name: "Audit pending tracks" }),
+    );
+    await waitFor(() => expect(backend.auditTracks).toHaveBeenCalled());
+  }
+
+  it("maps new tracks after a finished audit", async () => {
+    backend.auditTracks.mockResolvedValue(report(false));
+    await auditPending();
+    await waitFor(() => expect(backend.mapMusic).toHaveBeenCalled());
+  });
+
+  it("stops after a cancelled audit instead of mapping tracks", async () => {
+    backend.auditTracks.mockResolvedValue(report(true));
+    await auditPending();
+    await screen.findAllByText(/3 analyzed/);
+    expect(backend.mapMusic).not.toHaveBeenCalled();
+  });
+
+  it("can't start while another job holds the slot", async () => {
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    useJobs.setState({
+      background: {
+        kind: "music",
+        running: true,
+        done: 1,
+        total: 10,
+        cancelling: false,
+      },
+    });
+    const audit = screen.getByRole("region", { name: "Quality audit" });
+    expect(
+      await within(audit).findByRole("button", {
+        name: "Audit pending tracks",
+      }),
+    ).toBeDisabled();
+    expect(
+      within(audit).getByRole("button", { name: "Re-audit all" }),
+    ).toBeDisabled();
   });
 });

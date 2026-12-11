@@ -213,5 +213,16 @@ export function errorMessage(error: unknown): string {
   return String(error);
 }
 
+export function isCommandError(
+  value: unknown,
+): value is { code: string; message: string } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { code?: unknown }).code === "string" &&
+    typeof (value as { message?: unknown }).message === "string"
+  );
+}
+
 export const audioSrc = (path: string): string => `asset://${path}`;
 export const imageSrc = (path: string): string => `asset://${path}`;

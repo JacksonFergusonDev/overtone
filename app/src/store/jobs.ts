@@ -112,9 +112,15 @@ export async function runScan(refresh: boolean): Promise<void> {
 }
 
 /** Audits the given tracks, or every pending track for null. */
-export async function runAudit(trackIds: TrackId[] | null): Promise<void> {
+/**
+ * Audits the given tracks, or every pending one for null. Resolves with the
+ * report, or null when the audit failed or another job held the slot.
+ */
+export async function runAudit(
+  trackIds: TrackId[] | null,
+): Promise<AuditReport | null> {
   if (useJobs.getState().audit.running || useJobs.getState().background.running)
-    return;
+    return null;
   useJobs.setState({
     audit: {
       running: true,
@@ -124,6 +130,7 @@ export async function runAudit(trackIds: TrackId[] | null): Promise<void> {
       error: null,
     },
   });
+  let result: AuditReport | null = null;
   try {
     const report = await backend.auditTracks(trackIds, (progress) => {
       useJobs.setState((state) => ({ audit: { ...state.audit, progress } }));
@@ -140,6 +147,7 @@ export async function runAudit(trackIds: TrackId[] | null): Promise<void> {
     notify(
       `Audit finished: ${report.analyzed} analyzed, ${report.flagged.length} flagged`,
     );
+    result = report;
   } catch (error) {
     const message = errorMessage(error);
     useJobs.setState({
@@ -154,6 +162,7 @@ export async function runAudit(trackIds: TrackId[] | null): Promise<void> {
     notifyError(`Audit failed: ${message}`);
   }
   await reloadTracks();
+  return result;
 }
 
 export async function cancelAudit(): Promise<void> {
