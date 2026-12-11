@@ -2,6 +2,7 @@ import type {
   AudioProperties,
   KeyBpm,
   KeyBpmSource,
+  ModelOpinion,
   QualityVerdict,
   ReviewStatus,
   Track,
@@ -144,4 +145,39 @@ export function formatDateTime(ms: number | null | undefined): string {
 export function formatPercent(fraction: number | null | undefined): string {
   if (fraction == null) return "";
   return `${Math.round(fraction * 100)}%`;
+}
+
+const CODEC_LABEL: Record<string, string> = {
+  mp3: "MP3",
+  aac: "AAC",
+  opus: "Opus",
+  vorbis: "Vorbis",
+  wma: "WMA",
+  mp2: "MP2",
+  musepack: "Musepack",
+};
+
+/** The model's transcode probability at and above which it calls a file lossy. */
+export const MODEL_TRANSCODE_THRESHOLD = 0.5;
+
+/**
+ * The trained model's opinion, such as "99.7% lossy · MP3, about 283 kbps".
+ * Near-certain and near-zero values keep a decimal so 99.6% doesn't read
+ * as a flat 100%.
+ */
+export function formatModelOpinion(opinion: ModelOpinion): string {
+  const p = opinion.transcode_probability * 100;
+  const near = (p > 99 && p < 100) || (p > 0 && p < 1);
+  // Clamped so 99.97% doesn't round to "100.0%" or 0.03% to "0.0%".
+  const shown = near
+    ? Math.min(Math.max(p, 0.1), 99.9).toFixed(1)
+    : p.toFixed(0);
+  const lossy = `${shown}% lossy`;
+  if (opinion.encoder == null) return lossy;
+  const codec = CODEC_LABEL[opinion.encoder] ?? opinion.encoder;
+  const rate =
+    opinion.bitrate_kbps == null
+      ? ""
+      : `, about ${Math.round(opinion.bitrate_kbps)} kbps`;
+  return `${lossy} · ${codec}${rate}`;
 }

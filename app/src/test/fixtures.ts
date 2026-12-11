@@ -29,6 +29,9 @@ export function quality(overrides: Partial<QualityReport> = {}): QualityReport {
     analyzed_at: 1_700_000_000_000,
     review: "unreviewed",
     reviewed_at: null,
+    spectral_verdict: null,
+    spectral_confidence: null,
+    model: null,
     ...overrides,
   };
 }

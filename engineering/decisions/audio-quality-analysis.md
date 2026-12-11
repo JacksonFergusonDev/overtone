@@ -176,6 +176,34 @@ Version 4 keeps finding and measuring the wall the same way (steepness, floor, a
 
 The 17 kHz limit came from the first calibration run, which had no limit: it read the transition band of 320 kbps MP3 low-passes (20.5 to 20.1 kHz) and of a WAV master's own roll-off (20.95 to 20.35 kHz, turning a Pass into a Warning) as shelves, and measuring the sporadic test from the step turned one Suspect into a Warning. Results on `local/` are under [Measurements](#measurements).
 
+## Analyzer version 6: trained model second opinion
+
+Decided December 10, 2026, after the [lossprint benchmark](../spikes/quality-detection-survey.md#lossprint-benchmark) and the maintainer's review of the files it flagged.
+
+**Choice.** WAV, AIFF, and FLAC files are also scored by [lossprint](https://github.com/maxdjohnson/lossprint) 1.1.0 (`lossprint` crate, pinned with `=`; MIT code, MIT weights per the [model card](https://huggingface.co/maxdj/lossprint)). It is a 1.4M-parameter CRNN on log spectrograms, run in pure Rust with `tract`, model embedded in the crate and checked by SHA-256 at build time. No other usable model was found (see the survey). It reads ALAC no more than it reads lossy files, so ALAC and lossy files are left to the spectral rules and the frame grid. The training audio's source isn't stated; the weights' own license is MIT.
+
+**Why.** On 66 synthetic transcodes it was right every time, including the MP3 V0 and AAC 256 encodes of one source our frame grid misses and MP3s made from a 19 kHz low-passed copy. On `local/` it agreed with all 10 lossless Suspects, scored 12 of the 13 steep 20 kHz Warnings at 0.000 (the 13th at 0.005), called one Warning Opus at 106 kbps, and flagged 7 Pass files. The maintainer judged at least 4 of the 7 likely fake by spectrogram: a soft low-pass near 16 kHz that loud content still crosses, a shape our 20 dB wall rule doesn't catch.
+
+**How it is weighed** (`analysis/second_opinion.rs`). The model can't say why, so it never decides alone:
+
+| Spectral rules | Model (threshold 0.5) | Verdict | Reason adds |
+|---|---|---|---|
+| Pass or Inconclusive | lossy | Warning, confidence = model probability | The disagreement and where to look |
+| Warning | lossy at 0.9 or more | Suspect | That both checks agree |
+| Warning | lossy below 0.9 | Warning | That the model agrees |
+| Suspect | lossy | Suspect | That the model agrees |
+| Warning | clean | Warning | That it points to a genuine master |
+| Suspect | clean | Suspect, confidence × 0.8 | The disagreement, and to trust the specific spectral evidence |
+| Pass or Inconclusive | clean | unchanged | nothing |
+
+The report keeps the spectral rules' own verdict and confidence (`spectral_verdict`, `spectral_confidence`) and the model's probability, codec, and bitrate (`model`), so the inspector shows both and marks them when they disagree. Re-rendering a spectrogram reuses the stored opinion instead of scoring again.
+
+**Cost.** About 1.9 s of CPU per track. One scoring run peaks near 500 MB, so at most 2 run at once (a semaphore), whatever the audit's thread count. A full audit of `local/` (1,151 tracks, 430 of them scored) took 716 s on the M3 at 4 threads, against about 5 minutes at version 5, with a 1.7 GB peak.
+
+**Results on `local/`:** 1,082 pass, 39 warning, 25 suspect, 5 inconclusive. The only changes from version 5 are the 7 Pass files the model flagged (now Warning) and Bring Me The Horizon "Can You Feel My Heart (Sota Remix)" (Warning to Suspect, Opus at about 106 kbps).
+
+**Next.** A Core ML build of the model ran a 14.5 s window in 3.7 ms on the Neural Engine and needed about 50 MB, against about 300 ms and 500 MB on `tract` ([measurements](../spikes/quality-detection-survey.md#core-ml-conversion)). `tract` stays for Linux, Windows, and as the reference. The soft 16 kHz shelf the model catches is also worth a spectral rule of our own, so the reason can point at it.
+
 ## Analyzer version 5: Opus sources and padded bit depth
 
 Decided December 10, 2026, from the [quality detection survey](../spikes/quality-detection-survey.md) and its benchmarks.

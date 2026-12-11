@@ -709,3 +709,32 @@ fn mp3_files_are_not_searched_for_a_frame_grid() {
         analyze(&fixture("noise-128k.mp3"), &AnalysisOptions::default()).expect("analyze");
     assert_eq!(analysis.features.frame_grid, FrameGridCheck::NotRun);
 }
+
+/// The trained model scores lossless files and its opinion is kept beside
+/// the spectral verdict. Synthetic noise isn't music, so only the plumbing
+/// is checked here; the model's accuracy is measured on real files (see
+/// "Analyzer version 6" in `engineering/decisions/audio-quality-analysis.md`).
+#[test]
+fn model_scores_lossless_files_beside_the_spectral_rules() {
+    let temp = TempLibrary::new();
+    let signal = Signal {
+        seconds: 4.0,
+        ..Signal::noise(22_050.0)
+    };
+    let path = temp.add_fixture("model.flac", &signal, Fixture::Flac { bits: 16 });
+    let options = AnalysisOptions {
+        model: true,
+        ..AnalysisOptions::default()
+    };
+    let analysis = analyze(&path, &options).expect("analyze");
+    let report = analysis.report;
+    let opinion = report.model.as_ref().expect("the model ran");
+    assert_eq!(opinion.model, "lossprint 1.0");
+    assert!((0.0..=1.0).contains(&opinion.transcode_probability));
+    assert!(report.spectral_verdict.is_some());
+    assert_eq!(opinion.encoder.is_some(), opinion.says_transcode());
+
+    // Lossy files are left to the spectral rules and the frame grid.
+    let mp3 = analyze(&fixture("noise-128k.mp3"), &options).expect("mp3");
+    assert!(mp3.report.model.is_none());
+}

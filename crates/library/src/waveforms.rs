@@ -145,6 +145,9 @@ mod tests {
             analyzed_at: 1,
             review: ReviewStatus::Unreviewed,
             reviewed_at: None,
+            spectral_verdict: None,
+            spectral_confidence: None,
+            model: None,
         }
     }
 

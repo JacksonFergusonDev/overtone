@@ -13,6 +13,7 @@ cpal.workspace = true
 lofty.workspace = true
 log.workspace = true
 ebur128.workspace = true
+lossprint.workspace = true
 overtone-ffmpeg.workspace = true
 overtone-fs.workspace = true
 overtone-model.workspace = true

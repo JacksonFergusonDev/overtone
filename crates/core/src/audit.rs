@@ -18,7 +18,8 @@ use std::time::Instant;
 
 use overtone_audio::analysis::key::{KEY_ALGORITHM, KEY_ALGORITHM_VERSION};
 use overtone_audio::analysis::{
-    ANALYZER_VERSION, AnalysisOptions, SpectrogramOptions, analyze, unchecked_report,
+    ANALYZER_VERSION, AnalysisOptions, SpectrogramOptions, analyze, second_opinion,
+    unchecked_report,
 };
 use overtone_library::{AnalysisRecord, Analyzed, Analyzer, Library};
 use overtone_model::{MusicalKey, QualityReport, QualityVerdict, TrackId};
@@ -193,6 +194,7 @@ pub fn audit_tracks_with(
     let analysis_options = AnalysisOptions {
         fallback: overtone_ffmpeg::Ffmpeg::locate().ok(),
         key: true,
+        model: true,
         ..AnalysisOptions::default()
     };
     report.ffmpeg_available = analysis_options.fallback.is_some();
@@ -302,15 +304,28 @@ pub fn analyze_one(
                     .is_ok_and(|m| crate::tags::modified_millis(&m) <= report.analyzed_at)
         })
         && library.loudness(id)?.is_some();
-    let analysis = analyze(
+    // Likewise the model's opinion, which costs about 2 s per track.
+    let stored_opinion = skip_loudness
+        .then(|| {
+            track
+                .quality
+                .as_ref()
+                .and_then(|report| report.model.clone())
+        })
+        .flatten();
+    let mut analysis = analyze(
         path,
         &AnalysisOptions {
             spectrogram,
             fallback: overtone_ffmpeg::Ffmpeg::locate().ok(),
             skip_loudness,
             key: false,
+            model: stored_opinion.is_none(),
         },
     )?;
+    if let Some(opinion) = stored_opinion {
+        second_opinion::combine(&mut analysis.report, opinion);
+    }
     library.save_analysis_batch(&[AnalysisRecord {
         track: id,
         report: analysis.report.clone(),

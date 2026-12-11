@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use clap::{Args, ValueEnum};
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
-use overtone_audio::analysis::{AnalysisOptions, SpectrogramOptions, analyze};
+use overtone_audio::analysis::{AnalysisOptions, SpectrogramOptions, analyze, second_opinion};
 use overtone_core::CoreError;
 use overtone_core::audit::{self, AuditOptions, AuditProgress, DEFAULT_AUDIT_THREADS};
 use overtone_core::library::Library;
@@ -168,7 +168,12 @@ pub fn spectrogram(
         .unwrap_or_else(|| PathBuf::from(format!("{}.png", track.id.0)));
     let mut options = SpectrogramOptions::new(png.clone());
     options.log_frequency = args.log;
-    let analysis = analyze(
+    // The stored model opinion is reused rather than paying for it again.
+    let stored_opinion = track
+        .quality
+        .as_ref()
+        .and_then(|report| report.model.clone());
+    let mut analysis = analyze(
         std::path::Path::new(&track.path),
         &AnalysisOptions {
             spectrogram: Some(options),
@@ -176,8 +181,12 @@ pub fn spectrogram(
             // Only the image and verdict are shown.
             skip_loudness: true,
             key: false,
+            model: stored_opinion.is_none(),
         },
     )?;
+    if let Some(opinion) = stored_opinion {
+        second_opinion::combine(&mut analysis.report, opinion);
+    }
     let payload = serde_json::json!({
         "track_id": track.id,
         "png": png,

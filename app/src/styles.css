@@ -859,6 +859,16 @@ kbd {
   margin: 0;
 }
 
+/* The trained model's opinion needs the width for its codec and bitrate. */
+.facts .fact-wide {
+  grid-column: 1 / -1;
+}
+
+/* A check that disagrees with the other: the reason explains which won. */
+.facts .fact-disagree dt {
+  color: var(--warn);
+}
+
 .reason {
   color: var(--text);
   background: var(--panel-2);

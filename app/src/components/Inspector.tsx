@@ -6,9 +6,12 @@ import {
   formatAudio,
   formatDateTime,
   formatHz,
+  formatModelOpinion,
   formatPercent,
+  MODEL_TRANSCODE_THRESHOLD,
   REVIEW_LABEL,
   trackTitle,
+  VERDICT_LABEL,
 } from "../lib/format";
 import {
   DEFAULT_FRAME_HEIGHT,
@@ -17,7 +20,7 @@ import {
   nyquist,
 } from "../lib/frequency";
 import { levelTicks, paletteGradient, timeTicks } from "../lib/spectrogramAxes";
-import type { ReviewStatus, Track } from "../lib/types";
+import type { QualityReport, ReviewStatus, Track } from "../lib/types";
 import { reviewTrack } from "../store/actions";
 import { runAudit, useJobs } from "../store/jobs";
 import { loadSpectrogram, spectrogramKey, useLibrary } from "../store/library";
@@ -33,6 +36,42 @@ import { TrackDetailsPanel } from "./TrackDetailsPanel";
 const DEFAULT_FRAME_WIDTH = 250;
 /** Height the cutoff label needs above its line, in CSS pixels. */
 const CUTOFF_LABEL_ROOM_PX = 20;
+
+/**
+ * The spectral rules' own verdict beside the trained model's opinion, for
+ * lossless files the model scored. The row of whichever check disagrees
+ * with the final verdict is marked, and the reason explains why.
+ */
+function SecondOpinionFacts({ quality }: { quality: QualityReport }) {
+  const model = quality.model;
+  if (!model) return null;
+  const spectral = quality.spectral_verdict;
+  const spectralFlags = spectral === "warning" || spectral === "suspect";
+  const modelFlags = model.transcode_probability >= MODEL_TRANSCODE_THRESHOLD;
+  const disagree = spectral != null && spectralFlags !== modelFlags;
+  return (
+    <>
+      {spectral != null && (
+        <div className={disagree ? "fact-disagree" : undefined}>
+          <dt>Spectral check</dt>
+          <dd>
+            {VERDICT_LABEL[spectral]}
+            {quality.spectral_confidence != null && (
+              <span className="num dim">
+                {" "}
+                · {formatPercent(quality.spectral_confidence)}
+              </span>
+            )}
+          </dd>
+        </div>
+      )}
+      <div className={disagree ? "fact-wide fact-disagree" : "fact-wide"}>
+        <dt title={model.model}>Trained model</dt>
+        <dd className="num">{formatModelOpinion(model)}</dd>
+      </div>
+    </>
+  );
+}
 
 function useElementSize() {
   const [element, setElement] = useState<HTMLElement | null>(null);
@@ -302,6 +341,9 @@ export function Inspector() {
                     {formatPercent(track.quality?.confidence) || "Unknown"}
                   </dd>
                 </div>
+                {track.quality?.model && (
+                  <SecondOpinionFacts quality={track.quality} />
+                )}
               </dl>
               {track.quality?.reason && (
                 <p className="reason">{track.quality.reason}</p>

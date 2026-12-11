@@ -19,6 +19,7 @@ pub mod duplicates;
 pub mod fingerprint;
 pub mod frame_grid;
 pub mod key;
+pub mod second_opinion;
 pub(crate) mod source;
 mod spectrogram;
 mod spectrum;
@@ -46,7 +47,7 @@ use crate::AudioError;
 
 /// Version of the analyzer's heuristics. Bump it whenever thresholds or
 /// measurements change, so stored reports from older versions are re-run.
-pub const ANALYZER_VERSION: u32 = 5;
+pub const ANALYZER_VERSION: u32 = 6;
 
 /// Points in [`Analysis::spectrum_summary`].
 pub const SPECTRUM_SUMMARY_POINTS: usize = 512;
@@ -72,6 +73,10 @@ pub struct AnalysisOptions {
     /// Also estimate the musical key ([`key`]) from the same pass. The
     /// result is in [`Analysis::key`].
     pub key: bool,
+    /// Also score WAV, AIFF, and FLAC files with the trained model
+    /// ([`second_opinion`]) and weigh its opinion into the verdict. Costs
+    /// about 2 s of CPU per track.
+    pub model: bool,
 }
 
 /// Everything one analysis pass produces.
@@ -115,6 +120,20 @@ const SILENCE_LEVEL: f32 = 0.001;
 /// [`AudioError::Panicked`], so one hostile file can't take down a batch.
 /// (This relies on unwinding; a `panic = "abort"` profile defeats it.)
 pub fn analyze(path: &Path, options: &AnalysisOptions) -> Result<Analysis, AudioError> {
+    let mut analysis = analyze_spectrum(path, options)?;
+    if options.model
+        && analysis.report.verdict != QualityVerdict::Unchecked
+        && second_opinion::applies_to(analysis.stream.format)
+    {
+        // A panic inside the model leaves the spectral verdict standing.
+        if let Ok(Some(opinion)) = catch_unwind(AssertUnwindSafe(|| second_opinion::score(path))) {
+            second_opinion::combine(&mut analysis.report, opinion);
+        }
+    }
+    Ok(analysis)
+}
+
+fn analyze_spectrum(path: &Path, options: &AnalysisOptions) -> Result<Analysis, AudioError> {
     let first = guarded(path, || {
         analyze_source(path, options, Source::Symphonia(Decoder::open(path)?))
     });
@@ -159,6 +178,9 @@ pub fn unchecked_report(reason: impl Into<String>) -> QualityReport {
         analyzed_at: now_millis(),
         review: ReviewStatus::Unreviewed,
         reviewed_at: None,
+        spectral_verdict: None,
+        spectral_confidence: None,
+        model: None,
     }
 }
 
@@ -354,6 +376,9 @@ fn analyze_source(
             analyzed_at: now_millis(),
             review: ReviewStatus::Unreviewed,
             reviewed_at: None,
+            spectral_verdict: Some(judgement.verdict),
+            spectral_confidence: judgement.confidence,
+            model: None,
         },
         features: judgement.features,
         spectrum_summary: summary.reduced(SPECTRUM_SUMMARY_POINTS),
