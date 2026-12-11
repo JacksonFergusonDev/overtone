@@ -55,10 +55,17 @@ fn bundled_path() -> Option<PathBuf> {
     is_executable(&candidate).then_some(candidate)
 }
 
+#[cfg(unix)]
 fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     path.metadata()
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// Windows has no execute bit; any file at the path is taken.
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
 }
 
 /// Versions already read, by binary path, size, and modification time, so
