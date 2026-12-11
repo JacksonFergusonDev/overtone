@@ -48,7 +48,7 @@ mod imp {
                 args[3].parse().expect("threads"),
             ),
             Some("window") => window(None),
-            Some("window-model") => window(Some((
+            Some("window-model") => window(Some(&(
                 PathBuf::from(&args[1]),
                 args[2].parse().expect("frames"),
             ))),
@@ -97,7 +97,7 @@ mod imp {
         let mut worst_kbps = 0.0_f32;
         for (path, tract, coreml) in &rows {
             let field = |o: &Option<ModelOpinion>, f: &dyn Fn(&ModelOpinion) -> String| {
-                o.as_ref().map(f).unwrap_or_default()
+                o.as_ref().map_or_else(String::new, f)
             };
             let _ = writeln!(
                 tsv,
@@ -109,12 +109,10 @@ mod imp {
                 field(coreml, &|o| o.encoder.clone().unwrap_or_default()),
                 field(tract, &|o| o
                     .bitrate_kbps
-                    .map(|k| k.to_string())
-                    .unwrap_or_default()),
+                    .map_or_else(String::new, |k| k.to_string())),
                 field(coreml, &|o| o
                     .bitrate_kbps
-                    .map(|k| k.to_string())
-                    .unwrap_or_default()),
+                    .map_or_else(String::new, |k| k.to_string())),
             );
             match (tract, coreml) {
                 (Some(t), Some(c)) => {
@@ -215,10 +213,8 @@ mod imp {
 
     /// Times the embedded model, or the compiled model at `path` on its one
     /// frame count.
-    fn window(path: Option<(PathBuf, usize)>) {
-        let counts = path
-            .as_ref()
-            .map_or(coreml::FRAME_COUNTS.to_vec(), |(_, f)| vec![*f]);
+    fn window(path: Option<&(PathBuf, usize)>) {
+        let counts = path.map_or(coreml::FRAME_COUNTS.to_vec(), |(_, f)| vec![*f]);
         for frames in counts {
             // A plausible spectrogram level; the network's cost doesn't depend on it.
             let input: Vec<f32> = (0..4 * 1024 * frames)
@@ -232,15 +228,12 @@ mod imp {
             ] {
                 let custom;
                 let models;
-                let model = match &path {
-                    Some((path, _)) => {
-                        custom = overtone_coreml::Model::load(path, units).expect("load");
-                        &custom
-                    }
-                    None => {
-                        models = coreml::load(units).expect("load");
-                        models.get(frames).expect("frame count")
-                    }
+                let model = if let Some((path, _)) = path {
+                    custom = overtone_coreml::Model::load(path, units).expect("load");
+                    &custom
+                } else {
+                    models = coreml::load(units).expect("load");
+                    models.get(frames).expect("frame count")
                 };
                 let mut times: Vec<Duration> = Vec::new();
                 let mut p = 0.0;
