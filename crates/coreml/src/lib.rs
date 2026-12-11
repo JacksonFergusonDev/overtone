@@ -35,6 +35,11 @@ pub enum Error {
     InputSize { expected: usize, actual: usize },
     #[error("the model has no multi-array output named {0}")]
     MissingOutput(String),
+    #[error("Core ML laid the input out with strides {actual:?}, not the packed {expected:?}")]
+    InputLayout {
+        expected: Vec<usize>,
+        actual: Vec<usize>,
+    },
 }
 
 /// Which processors Core ML may schedule the model on.
@@ -130,10 +135,16 @@ impl Model {
                 .map(|&d| NSNumber::new_usize(d))
                 .collect::<Vec<_>>();
             let dims = NSArray::from_retained_slice(&dims);
+            // Row-major strides of a packed buffer, last dimension fastest.
+            let mut packed = vec![1; shape.len()];
+            for axis in (1..shape.len()).rev() {
+                packed[axis - 1] = packed[axis] * shape[axis];
+            }
             #[allow(unsafe_code)]
-            // SAFETY: `initWithShape:dataType:error:` allocates a contiguous
-            // first-major float32 buffer of exactly `expected` scalars, which
-            // `data.len()` equals (checked above), so the copy stays in bounds.
+            // SAFETY: `initWithShape:dataType:error:` allocates a float32
+            // buffer for `shape`, and the strides check below confirms it is
+            // packed row-major, so it holds exactly `expected` scalars, which
+            // `data.len()` equals (checked above): the copy stays in bounds.
             // The array is alive while its pointer is written.
             let array = unsafe {
                 let array = MLMultiArray::initWithShape_dataType_error(
@@ -142,6 +153,17 @@ impl Model {
                     MLMultiArrayDataType::Float32,
                 )
                 .map_err(|error| Error::Predict(describe(&error)))?;
+                let strides = array
+                    .strides()
+                    .iter()
+                    .map(|stride| stride.as_usize())
+                    .collect::<Vec<_>>();
+                if strides != packed {
+                    return Err(Error::InputLayout {
+                        expected: packed,
+                        actual: strides,
+                    });
+                }
                 #[allow(deprecated)]
                 let pointer = array.dataPointer().cast::<f32>();
                 std::ptr::copy_nonoverlapping(data.as_ptr(), pointer.as_ptr(), data.len());

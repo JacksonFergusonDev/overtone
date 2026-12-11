@@ -62,6 +62,8 @@ strip = true
 [workspace.dependencies]
 beat-this = { version = "1.1.0", default-features = false }
 blake3 = "1.8.8"
+# Checks the embedded Core ML models against SHA256SUMS in tests.
+sha2 = "0.11.3"
 clap = { version = "4", features = ["derive"] }
 comfy-table = "8.0.1"
 cpal = "0.18.2"

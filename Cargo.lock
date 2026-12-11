@@ -3837,6 +3837,7 @@ dependencies = [
  "rusty-chromaprint",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "symphonia",
  "tempfile",
  "thiserror 2.0.21",

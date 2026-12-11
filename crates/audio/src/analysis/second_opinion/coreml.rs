@@ -106,46 +106,83 @@ pub fn load(units: ComputeUnits) -> Result<Models, Box<dyn std::error::Error>> {
 /// Writes an embedded model to a folder named for its content in the
 /// temporary directory, once per model version, and returns that folder.
 /// Core ML loads compiled models only from disk.
+///
+/// Several processes (the app and `ot`) may install at once. Each writes its
+/// own staging folder and renames it into place, so the folder is never
+/// half written by an installer; it can only lose files to macOS's cleanup
+/// of the temporary directory. A complete folder is never removed, so one
+/// process can't delete the copy another has just installed and is loading.
 fn install(files: &Files) -> io::Result<PathBuf> {
+    install_in(&std::env::temp_dir(), files)
+}
+
+fn install_in(base: &Path, files: &Files) -> io::Result<PathBuf> {
     let mut hasher = blake3::Hasher::new();
     for (name, bytes) in files {
         hasher.update(name.as_bytes());
         hasher.update(bytes);
     }
     let tag = hasher.finalize().to_hex();
-    let base = std::env::temp_dir();
     let dir = base.join(format!("overtone-lossprint-{}.mlmodelc", &tag[..16]));
     if is_installed(&dir, files) {
         return Ok(dir);
     }
-    // macOS cleans old files out of the temporary directory one by one, so
-    // a folder that lost a file is replaced whole.
-    let staging = base.join(format!(
-        "overtone-lossprint-{}-{}.partial",
-        &tag[..16],
-        std::process::id()
-    ));
+    let unique = |kind: &str| {
+        base.join(format!(
+            "overtone-lossprint-{}-{}.{kind}",
+            &tag[..16],
+            std::process::id()
+        ))
+    };
+    let staging = unique("partial");
     let _ = std::fs::remove_dir_all(&staging);
     for (name, bytes) in files {
         let path = staging.join(name);
         std::fs::create_dir_all(path.parent().expect("model files sit in a folder"))?;
         std::fs::write(path, bytes)?;
     }
-    let _ = std::fs::remove_dir_all(&dir);
-    if let Err(error) = std::fs::rename(&staging, &dir) {
-        let _ = std::fs::remove_dir_all(&staging);
-        // Another process installed it first.
-        if !is_installed(&dir, files) {
-            return Err(error);
+    for _ in 0..3 {
+        match std::fs::rename(&staging, &dir) {
+            Ok(()) => return Ok(dir),
+            Err(error) => {
+                if is_installed(&dir, files) {
+                    // Another process installed it first.
+                    let _ = std::fs::remove_dir_all(&staging);
+                    return Ok(dir);
+                }
+                if !dir.exists() {
+                    let _ = std::fs::remove_dir_all(&staging);
+                    return Err(error);
+                }
+                // An incomplete copy that lost files to cleanup: move it
+                // aside (a rename can't take a folder from under a load)
+                // and try again.
+                let stale = unique("stale");
+                let _ = std::fs::remove_dir_all(&stale);
+                if std::fs::rename(&dir, &stale).is_ok() {
+                    let _ = std::fs::remove_dir_all(&stale);
+                }
+            }
         }
     }
-    Ok(dir)
+    let _ = std::fs::remove_dir_all(&staging);
+    if is_installed(&dir, files) {
+        Ok(dir)
+    } else {
+        Err(io::Error::other(format!(
+            "couldn't install the Core ML model in {}",
+            dir.display()
+        )))
+    }
 }
 
+/// Whether `dir` holds exactly `files`. Reading them back costs a few
+/// milliseconds once per process and catches a file that kept its size but
+/// not its content.
 fn is_installed(dir: &Path, files: &Files) -> bool {
-    files.iter().all(|(name, bytes)| {
-        std::fs::metadata(dir.join(name)).is_ok_and(|meta| meta.len() == bytes.len() as u64)
-    })
+    files
+        .iter()
+        .all(|(name, bytes)| std::fs::read(dir.join(name)).is_ok_and(|disk| disk == *bytes))
 }
 
 /// Scores one `[4, 1024, frames]` window on the model for `frames`, which
@@ -191,7 +228,57 @@ pub fn run_model(
 
 #[cfg(test)]
 mod tests {
+    use sha2::{Digest, Sha256};
+
     use super::*;
+
+    /// The embedded files are the ones `scripts/convert-lossprint-coreml.py`
+    /// produced and listed in `models/SHA256SUMS`.
+    #[test]
+    fn embedded_models_match_their_checksums() {
+        let sums = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/models/SHA256SUMS"));
+        let mut checked = 0;
+        for (frames, files) in &MODELS {
+            for (name, bytes) in files {
+                let path = format!("lossprint-{frames}.mlmodelc/{name}");
+                let digest: String = Sha256::digest(bytes)
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect();
+                let listed = sums
+                    .lines()
+                    .find_map(|line| line.strip_suffix(path.as_str()).map(str::trim_end))
+                    .unwrap_or_else(|| panic!("{path} isn't in SHA256SUMS"));
+                assert_eq!(
+                    listed, digest,
+                    "{path}: rerun scripts/convert-lossprint-coreml.py"
+                );
+                checked += 1;
+            }
+        }
+        assert_eq!(
+            checked,
+            sums.lines().count(),
+            "SHA256SUMS lists other files"
+        );
+    }
+
+    #[test]
+    fn install_reuses_a_complete_copy_and_replaces_an_incomplete_one() {
+        let temp = tempfile::TempDir::new().expect("tempdir");
+        let files = &MODELS[0].1;
+        let dir = install_in(temp.path(), files).expect("install");
+        assert!(is_installed(&dir, files));
+        assert_eq!(install_in(temp.path(), files).expect("reinstall"), dir);
+
+        // macOS's cleanup removed one file: the copy is replaced whole.
+        std::fs::remove_file(dir.join("metadata.json")).expect("remove");
+        assert!(!is_installed(&dir, files));
+        assert_eq!(install_in(temp.path(), files).expect("repair"), dir);
+        assert!(is_installed(&dir, files));
+        // Nothing but the installed model is left behind.
+        assert_eq!(std::fs::read_dir(temp.path()).expect("list").count(), 1);
+    }
 
     #[test]
     fn model_weights_are_shared() {
