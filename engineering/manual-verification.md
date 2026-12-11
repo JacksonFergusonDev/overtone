@@ -13,7 +13,7 @@ alias ot='cargo run -q --release -p overtone-cli -- --library /tmp/overtone-veri
 ## Setup
 
 - [x] Scan the testing ground: `ot scan local/music`. Expect about 1,151 tracks and no tag read failures. Checked December 10, 2026: 1,151 tracks. `Tokyo Drift` now reads its tags; its empty `LIST` chunk is flagged by the import check instead ("ffmpeg refuses to open the file").
-- [x] Run the audit: `ot audit`. Expect roughly 1,089 pass, 33 warning, 24 suspect, 5 inconclusive (analyzer version 5). Checked December 10, 2026 at version 3: 1,089 pass, 34 warning, 23 suspect, 5 inconclusive; the desktop app's audit gave the same counts. Version 4 moved one Warning to Suspect (see the analyzer version 4 measurement).
+- [ ] Run the audit: `ot audit`. Expect roughly 1,082 pass, 39 warning, 25 suspect, 5 inconclusive (analyzer version 6), taking about 12 minutes. Checked December 10, 2026 at version 3: 1,089 pass, 34 warning, 23 suspect, 5 inconclusive; the desktop app's audit gave the same counts. Version 4 moved one Warning to Suspect (see the analyzer version 4 measurement).
 
 ## Quality analysis (listen and look)
 
@@ -346,6 +346,14 @@ See [Apple on-device AI](decisions/apple-on-device-ai.md).
 - [ ] In the app on this M3, play a few `local/` tracks with clear breakdowns: the player bar's section strip changes color at the drops and breakdowns you hear, the drum lane goes dark where the drums stop, and the vocal lane lights only while someone sings. Hovering names the right section and bar. `⌥ →` lands on phrase starts in time with the music, `⌥ Shift →` lands on each section, and `⌥ ←` pressed twice quickly moves back two starts. In the track's details, **Arrangement** lists the same sections and the **Drums out** bars match the breakdown. Check the player bar at 840x560.
 - [ ] Turn off Wi-Fi, delete `~/Library/Caches/com.jacksonferguson.overtone/models`, and play a track not opened before: the Visualizer still pulses on the beat (Music Understanding's grid), and drum and bass pulses at half tempo.
 - [ ] In a signed and notarized release build, `Overtone.app/Contents/MacOS/overtone-apple` is present, signed with the app's identity, and launches (Gatekeeper doesn't block it); check the log line above.
+
+## Trained model second opinion (analyzer version 6)
+
+- [ ] Run **Audit pending tracks** in the app and watch Activity Monitor: the audit should take about 12 minutes on `local/` and stay under about 2 GB. Note whether the Mac stays responsive.
+- [ ] Open Raiser, Zeal and Coppa "Pipebomb" in the inspector: the verdict is Warning, **Spectral check** reads Pass and **Trained model** reads about 99.7% lossy, MP3, both marked, and the reason explains the disagreement. Check the layout at the minimum window size.
+- [ ] Open Bring Me The Horizon "Can You Feel My Heart (Sota Remix)": Suspect, with the reason saying both checks agree on Opus.
+- [ ] Review the 7 newly flagged tracks (Pipebomb, ROOM202 "Are U Feelin Me", Hackney Pigeon, Nuh Failer, Sub Focus "I Found You", ARTERIES, Acraze "Do It To It") and mark each Verified OK or Replace wanted, so the false-positive rate on real files can be recorded.
+- [ ] Look through the rest of the BRAVE album, which you found suspicious though neither check flags it, and note which tracks look fake.
 
 ## Opus and bit depth checks (analyzer version 5)
 

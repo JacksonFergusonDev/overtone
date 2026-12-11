@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 
-use overtone_model::{QualityReport, QualityVerdict, ReviewStatus, TrackId};
+use overtone_model::{ModelOpinion, QualityReport, QualityVerdict, ReviewStatus, TrackId};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{Library, LibraryError, now_millis};
 
 const REPORT_COLUMNS: &str = "track_id, verdict, cutoff_hz, confidence, reason, analyzer_version, \
-    analyzed_at, review, reviewed_at";
+    analyzed_at, review, reviewed_at, spectral_verdict, spectral_confidence, model_name, \
+    model_probability, model_encoder, model_bitrate_kbps";
 
 impl Library {
     /// Stores a fresh analysis result. An existing human review is kept,
@@ -18,11 +19,17 @@ impl Library {
     ) -> Result<(), LibraryError> {
         self.conn.execute(
             "INSERT INTO quality_reports (track_id, verdict, cutoff_hz, confidence, reason, \
-             analyzer_version, analyzed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+             analyzer_version, analyzed_at, spectral_verdict, spectral_confidence, model_name, \
+             model_probability, model_encoder, model_bitrate_kbps) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
              ON CONFLICT (track_id) DO UPDATE SET verdict = excluded.verdict, \
              cutoff_hz = excluded.cutoff_hz, confidence = excluded.confidence, \
              reason = excluded.reason, analyzer_version = excluded.analyzer_version, \
-             analyzed_at = excluded.analyzed_at",
+             analyzed_at = excluded.analyzed_at, spectral_verdict = excluded.spectral_verdict, \
+             spectral_confidence = excluded.spectral_confidence, \
+             model_name = excluded.model_name, model_probability = excluded.model_probability, \
+             model_encoder = excluded.model_encoder, \
+             model_bitrate_kbps = excluded.model_bitrate_kbps",
             params![
                 track.0,
                 report.verdict.as_str(),
@@ -31,6 +38,12 @@ impl Library {
                 report.reason,
                 report.analyzer_version,
                 report.analyzed_at,
+                report.spectral_verdict.map(QualityVerdict::as_str),
+                report.spectral_confidence,
+                report.model.as_ref().map(|m| &m.model),
+                report.model.as_ref().map(|m| m.transcode_probability),
+                report.model.as_ref().and_then(|m| m.encoder.as_ref()),
+                report.model.as_ref().and_then(|m| m.bitrate_kbps),
             ],
         )?;
         Ok(())
@@ -118,6 +131,33 @@ fn report_from_row(row: &Row<'_>) -> rusqlite::Result<ReportRow> {
             }),
         ));
     };
+    let spectral: Option<String> = row.get(9)?;
+    let spectral_verdict = match spectral {
+        None => None,
+        Some(value) => match QualityVerdict::parse(&value) {
+            Some(verdict) => Some(verdict),
+            None => {
+                return Ok((
+                    id,
+                    Err(LibraryError::Corrupt {
+                        column: "quality_reports.spectral_verdict",
+                        value,
+                    }),
+                ));
+            }
+        },
+    };
+    let model_name: Option<String> = row.get(11)?;
+    let model_probability: Option<f32> = row.get(12)?;
+    let model = match (model_name, model_probability) {
+        (Some(model), Some(transcode_probability)) => Some(ModelOpinion {
+            model,
+            transcode_probability,
+            encoder: row.get(13)?,
+            bitrate_kbps: row.get(14)?,
+        }),
+        _ => None,
+    };
     let Some(review) = ReviewStatus::parse(&review) else {
         return Ok((
             id,
@@ -138,6 +178,9 @@ fn report_from_row(row: &Row<'_>) -> rusqlite::Result<ReportRow> {
             analyzed_at: row.get(6)?,
             review,
             reviewed_at: row.get(8)?,
+            spectral_verdict,
+            spectral_confidence: row.get(10)?,
+            model,
         }),
     ))
 }
@@ -157,7 +200,32 @@ mod tests {
             analyzed_at: 1,
             review: ReviewStatus::Unreviewed,
             reviewed_at: None,
+            spectral_verdict: None,
+            spectral_confidence: None,
+            model: None,
         }
+    }
+
+    #[test]
+    fn spectral_verdict_and_model_opinion_roundtrip() {
+        let mut lib = Library::open_in_memory().expect("open");
+        let (id, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("track");
+        let mut saved = report(QualityVerdict::Warning, 6);
+        saved.spectral_verdict = Some(QualityVerdict::Pass);
+        saved.spectral_confidence = Some(0.85);
+        saved.model = Some(ModelOpinion {
+            model: "lossprint 1.0".into(),
+            transcode_probability: 0.75,
+            encoder: Some("aac".into()),
+            bitrate_kbps: Some(232.0),
+        });
+        lib.save_quality_report(id, &saved).expect("save");
+        assert_eq!(lib.track(id).expect("track").quality, Some(saved.clone()));
+
+        // A report without a model opinion clears the old one.
+        let plain = report(QualityVerdict::Pass, 6);
+        lib.save_quality_report(id, &plain).expect("save");
+        assert_eq!(lib.track(id).expect("track").quality, Some(plain));
     }
 
     #[test]

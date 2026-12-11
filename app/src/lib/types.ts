@@ -8,6 +8,7 @@ export type { AuditReport } from "../bindings/AuditReport";
 export type { CommentChange } from "../bindings/CommentChange";
 export type { LibraryRoot } from "../bindings/LibraryRoot";
 export type { MirrorReport } from "../bindings/MirrorReport";
+export type { ModelOpinion } from "../bindings/ModelOpinion";
 export type { QualityReport } from "../bindings/QualityReport";
 export type { QualityVerdict } from "../bindings/QualityVerdict";
 export type { RekordboxExportPlan } from "../bindings/RekordboxExportPlan";

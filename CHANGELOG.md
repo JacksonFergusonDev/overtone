@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- WAV, AIFF, and FLAC files now also get a second opinion from a trained model (lossprint) during the quality audit. It catches fake lossless files with a soft low-pass that the spectral check misses: those become **Warning**, and a Warning the model agrees with strongly becomes **Suspect**. The inspector shows the spectral check and the model side by side, marks them when they disagree, and explains why in the reason. Audits of lossless files take about 2 seconds longer per track.
 - The quality audit now catches lossless files made from Opus, such as YouTube rips saved as WAV or FLAC, which used to pass. They show as **Suspect**, with a reason saying the content stops at 20 kHz.
 - Files that declare 24 bits but hold 16-bit audio padded with zeros, in full or in passages, now say so in the quality reason. The verdict doesn't change, because padding doesn't change the sound.
 - Dragging tracks onto a vibe in the sidebar works again: the vibe under the pointer lights up and the tracks are tagged when you let go. The **Drop audio files or folders to import** overlay now only appears for files dragged in from Finder.

@@ -199,6 +199,34 @@ The pre-filtered MP3 set is the robustness case from arXiv 2407.21545; lossprint
 
 **Assessment.** On synthetic transcodes it is better than our rules everywhere we measured, including the source our grid misses. On real files it agrees with every Suspect and clears the steep-wall Warnings, which is the job the survey proposed for it. The 7 unexplained flags are the open question, and the reason to keep it capped at Warning. The cost is real but bounded: running it only on files Overtone doesn't already call Suspect or Pass would be about 20 files on `local/`, a few seconds; running it on every lossless file adds about 7 minutes to the first audit and needs a memory cap (one worker, or two).
 
+**Maintainer review of the 7**, by spectrogram: Hackney Pigeon and Nuh Failer look clearly fake, with a low-pass near 16 kHz that loud content still crosses and, on Hackney Pigeon, striping; Acraze and Pipebomb look suspicious, with an intensity drop near 16 kHz; ARTERIES mildly to moderately suspicious (and other tracks on the same album look suspicious though neither check flags them); ROOM202 low confidence; Sub Focus "I Found You" probably genuine. So at least 4 of the 7 are likely real catches, all of a shape the wall rule misses: a soft shelf, not a 20 dB wall. That decided [analyzer version 6](../decisions/audio-quality-analysis.md#analyzer-version-6-trained-model-second-opinion).
+
+### Core ML conversion
+
+Run December 10, 2026 in a scratch folder (coremltools 9.0, torch 2.15, macOS 27 on the M3). The model's input is a (1, 4, 1024, 1245) float32 log spectrogram per 14.5 s window at 44.1 kHz; it is four conv blocks, two bidirectional LSTMs, and three heads (transcode probability, 7 codec families, log2 bitrate).
+
+**Route.** `onnx2torch` has no LSTM converter, so the network was re-implemented in PyTorch (about 80 lines) with the ONNX weights loaded into it, checked against onnxruntime to 1e-6, traced, and converted to an ML Program. Two workarounds: `2**x` in the bitrate head converted wrong (bitrate off about 50 times), so it is written as `exp(x ln 2)`; and the frame count is fixed at 1245, because dynamic shapes broke the converter, so tracks shorter than 14.5 s would need padding or a second model.
+
+**Accuracy** against onnxruntime, on synthetic inputs only (the spectrogram front end is private in the crate, so real windows couldn't be dumped): fp32 within 3e-7 on every output; fp16 within 0.0021 on the transcode probability and 0.43% on bitrate.
+
+**Cost per 14.5 s window**, from a Swift harness loading the compiled `.mlmodelc`, medians of 50 runs. The machine was busy during the first run (load average 45-50); the two rows rerun at a lower load are marked.
+
+| Backend | Time per window | Peak memory |
+|---|---|---|
+| tract (lossprint 1.1.0, CPU, one thread) | about 300 ms | about 540 MB |
+| onnxruntime CPU | 54-225 ms | about 505 MB |
+| Core ML fp16, CPU only | 40 ms (rerun) | 228 MB |
+| Core ML fp16, CPU and GPU | 25-29 ms | 170 MB |
+| Core ML fp16, CPU and Neural Engine | 10-11 ms | 160 MB |
+| Core ML fp16, all units | 3.7 ms (rerun) | 161 MB |
+| Core ML fp32, all units (GPU) | 25 ms | 175 MB |
+
+Memory includes about 120 MB of test input held by the harness, so the model itself needs about 40-50 MB on Core ML against about 500 MB on tract. The compiled fp16 model is 2.8 MB. fp32 never runs on the Neural Engine.
+
+**What it would take.** Core ML also runs on Intel Macs (CPU and GPU, no Neural Engine), and the compiled model is the same file for both architectures, so the universal DMG stays one download. Linux and Windows keep `tract`, which also stays the exact reference for tests. The work: the spectrogram front end (private in lossprint, so ported or exposed upstream), a Core ML call from Rust (`objc2-core-ml`), padding for short tracks, the compiled model shipped as an app resource, and a check on real audio that fp16 doesn't flip verdicts near the 0.5 threshold.
+
+## Recommendation
+
 **Status, December 10, 2026:** items 1 and 2 are built in analyzer version 5; see [Analyzer version 5](../decisions/audio-quality-analysis.md#analyzer-version-5-opus-sources-and-padded-bit-depth). The Opus detector came from the spectrum (the 20 kHz band edge onto flat leakage), not from choon's method, and nothing from choon was used.
 
 1. **Build the effective bit depth check now.** It is our own code, small, and found 9 real files. Show it as information ("16-bit audio in a 24-bit file") beside the verdict, not as Suspect.

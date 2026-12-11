@@ -102,6 +102,39 @@ pub struct QualityReport {
     pub analyzed_at: UnixMillis,
     pub review: ReviewStatus,
     pub reviewed_at: Option<UnixMillis>,
+    /// What the spectral rules alone decided, before the model's opinion
+    /// was weighed in. `None` in reports from before analyzer version 6.
+    pub spectral_verdict: Option<QualityVerdict>,
+    /// Confidence of `spectral_verdict`, from 0.0 to 1.0.
+    pub spectral_confidence: Option<f32>,
+    /// The trained model's opinion, for lossless files it could read.
+    pub model: Option<ModelOpinion>,
+}
+
+/// A trained model's estimate that a lossless file was decoded from a lossy
+/// source. It sees patterns the spectral rules don't, but can't say why, so
+/// it is shown beside the spectral verdict rather than replacing it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS, Deserialize)]
+#[ts(export)]
+pub struct ModelOpinion {
+    /// Model name and version, such as "lossprint 1.0".
+    pub model: String,
+    /// Probability that the audio was decoded from a lossy file, 0.0 to 1.0.
+    pub transcode_probability: f32,
+    /// Most likely source codec (`mp3`, `aac`, `opus`, `vorbis`, `wma`,
+    /// `mp2`, `musepack`), when the model thinks it's a transcode.
+    pub encoder: Option<String>,
+    /// Estimated source bitrate in kbps, when the model thinks it's a transcode.
+    pub bitrate_kbps: Option<f32>,
+}
+
+impl ModelOpinion {
+    /// Probability at and above which the model calls a file a transcode.
+    pub const TRANSCODE_THRESHOLD: f32 = 0.5;
+
+    pub fn says_transcode(&self) -> bool {
+        self.transcode_probability >= Self::TRANSCODE_THRESHOLD
+    }
 }
 
 #[cfg(test)]

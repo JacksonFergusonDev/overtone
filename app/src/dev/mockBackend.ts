@@ -200,18 +200,32 @@ function report(
     inconclusive: "Too quiet or too short to judge.",
     unchecked: "The file couldn't be decoded.",
   };
+  const confidence =
+    verdict === "unchecked"
+      ? null
+      : Math.round((0.6 + rand() * 0.39) * 100) / 100;
+  // The trained model agrees with Suspects and clears the rest.
+  const lossy = verdict === "suspect";
   return {
     verdict,
     cutoff_hz: verdict === "unchecked" ? null : cutoff,
-    confidence:
-      verdict === "unchecked"
-        ? null
-        : Math.round((0.6 + rand() * 0.39) * 100) / 100,
+    confidence,
     reason: reasons[verdict] ?? null,
     analyzer_version: ANALYZER_VERSION,
     analyzed_at: NOW - Math.floor(rand() * 20) * DAY,
     review: "unreviewed",
     reviewed_at: null,
+    spectral_verdict: verdict === "unchecked" ? null : verdict,
+    spectral_confidence: confidence,
+    model:
+      verdict === "unchecked"
+        ? null
+        : {
+            model: "lossprint 1.0",
+            transcode_probability: lossy ? 0.998 : 0.004,
+            encoder: lossy ? "mp3" : null,
+            bitrate_kbps: lossy ? 192 : null,
+          },
   };
 }
 

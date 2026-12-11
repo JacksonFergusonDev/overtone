@@ -31,7 +31,7 @@ pub use music_map::{
     MusicSummary, STEADY_TEMPO_SPREAD, TimeRange, activity_byte, activity_level, loudness_byte,
     loudness_lufs,
 };
-pub use quality::{LoudnessReport, QualityReport, QualityVerdict, ReviewStatus};
+pub use quality::{LoudnessReport, ModelOpinion, QualityReport, QualityVerdict, ReviewStatus};
 pub use track::{
     AUDIO_EXTENSIONS, AudioFormat, AudioProperties, Track, TrackId, TrackTags, is_audio_extension,
 };

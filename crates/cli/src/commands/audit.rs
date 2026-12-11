@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use clap::{Args, ValueEnum};
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
-use overtone_audio::analysis::{AnalysisOptions, SpectrogramOptions, analyze};
+use overtone_audio::analysis::{AnalysisOptions, SpectrogramOptions, analyze, second_opinion};
 use overtone_core::CoreError;
 use overtone_core::audit::{self, AuditOptions, AuditProgress, DEFAULT_AUDIT_THREADS};
 use overtone_core::library::Library;
@@ -168,16 +168,24 @@ pub fn spectrogram(
         .unwrap_or_else(|| PathBuf::from(format!("{}.png", track.id.0)));
     let mut options = SpectrogramOptions::new(png.clone());
     options.log_frequency = args.log;
-    let analysis = analyze(
-        std::path::Path::new(&track.path),
+    let path = std::path::Path::new(&track.path);
+    // A current stored model opinion is reused rather than paying for it again.
+    let stored_opinion = audit::reusable_opinion(track.quality.as_ref(), path);
+    let mut analysis = analyze(
+        path,
         &AnalysisOptions {
             spectrogram: Some(options),
             fallback: overtone_core::ffmpeg::Ffmpeg::locate().ok(),
             // Only the image and verdict are shown.
             skip_loudness: true,
             key: false,
+            model: stored_opinion.is_none(),
         },
     )?;
+    if let Some(opinion) = stored_opinion {
+        let sample_rate_hz = analysis.sample_rate_hz;
+        second_opinion::combine(&mut analysis.report, opinion, sample_rate_hz);
+    }
     let payload = serde_json::json!({
         "track_id": track.id,
         "png": png,
