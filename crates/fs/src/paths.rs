@@ -53,11 +53,11 @@ pub fn rekordbox_xml_path() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[cfg(target_os = "macos")]
     #[test]
     fn default_data_dir_matches_tauri_on_macos() {
+        use super::*;
+
         if std::env::var_os(DATA_DIR_ENV).is_some() {
             return;
         }
