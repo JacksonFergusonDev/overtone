@@ -138,14 +138,9 @@ fn main() {
             .expect("cp");
         assert!(status.success(), "clone failed for {}", original.display());
         // Give the clone a Finder tag and a known creation date to see what survives.
-        let _ = xattr::set(
-            &clone,
-            "com.apple.metadata:_kMDItemUserTags",
-            b"bplist00\xa1\x01UGreen\n\x08\x0a\x00\x00\x00\x00\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10",
-        );
+        set_finder_tag(&clone);
         let before_meta = std::fs::metadata(&clone).expect("stat");
-        let before_xattrs: Vec<String> = xattr::list(&clone)
-            .map_or_default(|l| l.map(|n| n.to_string_lossy().into_owned()).collect());
+        let before_xattrs = list_xattrs(&clone);
 
         let format = ext.replace("aif", "aiff").replace("aiffff", "aiff");
         let name = original
@@ -189,8 +184,7 @@ fn main() {
                 }
                 summary.reordered += usize::from(report.reordered);
                 let after_meta = std::fs::metadata(&clone).expect("stat");
-                let after_xattrs: Vec<String> = xattr::list(&clone)
-                    .map_or_default(|l| l.map(|n| n.to_string_lossy().into_owned()).collect());
+                let after_xattrs = list_xattrs(&clone);
                 let lost: Vec<&String> = before_xattrs
                     .iter()
                     .filter(|x| !after_xattrs.contains(x))
@@ -286,4 +280,26 @@ fn main() {
         println!("{line}");
     }
     println!("({} files)", summary.metadata_lost.len());
+}
+
+#[cfg(unix)]
+fn set_finder_tag(path: &Path) {
+    let _ = xattr::set(
+        path,
+        "com.apple.metadata:_kMDItemUserTags",
+        b"bplist00\xa1\x01UGreen\n\x08\x0a\x00\x00\x00\x00\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10",
+    );
+}
+
+#[cfg(not(unix))]
+fn set_finder_tag(_path: &Path) {}
+
+#[cfg(unix)]
+fn list_xattrs(path: &Path) -> Vec<String> {
+    xattr::list(path).map_or_default(|l| l.map(|n| n.to_string_lossy().into_owned()).collect())
+}
+
+#[cfg(not(unix))]
+fn list_xattrs(_path: &Path) -> Vec<String> {
+    Vec::new()
 }

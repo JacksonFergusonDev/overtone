@@ -158,12 +158,15 @@ impl Library {
     /// Paths and ids of tracks whose path lies inside `root` (a folder path
     /// without trailing slash), compared literally.
     pub fn track_paths_under(&self, root: &str) -> Result<Vec<(TrackId, String)>, LibraryError> {
-        let prefix = format!("{}/", root.trim_end_matches('/'));
+        let folder = root.trim_end_matches(std::path::is_separator);
         let mut stmt = self.conn.prepare(
-            "SELECT id, path FROM tracks WHERE substr(path, 1, length(?1)) = ?1 ORDER BY path",
+            "SELECT id, path FROM tracks WHERE ?1 = '' OR (substr(path, 1, length(?1)) = ?1 \
+             AND substr(path, length(?1) + 1, 1) IN ('/', ?2)) ORDER BY path",
         )?;
         let rows = stmt
-            .query_map([&prefix], |row| Ok((TrackId(row.get(0)?), row.get(1)?)))?
+            .query_map([folder, std::path::MAIN_SEPARATOR_STR], |row| {
+                Ok((TrackId(row.get(0)?), row.get(1)?))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
@@ -172,13 +175,14 @@ impl Library {
     /// without loading tags, vibes, or reports. `root` is matched like
     /// [`Library::track_paths_under`].
     pub fn file_states_under(&self, root: &str) -> Result<Vec<StoredFileState>, LibraryError> {
-        let prefix = format!("{}/", root.trim_end_matches('/'));
+        let folder = root.trim_end_matches(std::path::is_separator);
         let mut stmt = self.conn.prepare(
             "SELECT id, path, file_size, modified_at, missing_since FROM tracks \
-             WHERE substr(path, 1, length(?1)) = ?1 ORDER BY path",
+             WHERE ?1 = '' OR (substr(path, 1, length(?1)) = ?1 \
+             AND substr(path, length(?1) + 1, 1) IN ('/', ?2)) ORDER BY path",
         )?;
         let rows = stmt
-            .query_map([&prefix], |row| {
+            .query_map([folder, std::path::MAIN_SEPARATOR_STR], |row| {
                 Ok(StoredFileState {
                     id: TrackId(row.get(0)?),
                     path: row.get(1)?,

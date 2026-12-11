@@ -10,8 +10,10 @@
 //! `DIR` relative to the drive. That external-drive mapping follows the
 //! format survey and is unverified against a real Traktor install, see
 //! `engineering/manual-verification.md`.
+//!
+//! On Windows the volume is the drive, such as `C:`.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf, Prefix};
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -66,6 +68,16 @@ pub fn encode_nml_dir(components: &[&str]) -> String {
 /// (still starting with `/`). `/Volumes/<X>/rest` is on volume `X`;
 /// anything else is on `startup_volume`.
 pub fn volume_for(path: &Path, startup_volume: &str) -> (String, PathBuf) {
+    // Only Windows paths have a prefix.
+    let mut components = path.components();
+    if let Some(Component::Prefix(prefix)) = components.next()
+        && let Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) = prefix.kind()
+    {
+        return (
+            format!("{}:", char::from(letter)),
+            components.as_path().to_path_buf(),
+        );
+    }
     if let Ok(rest) = path.strip_prefix("/Volumes")
         && let Some(Component::Normal(volume)) = rest.components().next()
     {
@@ -113,7 +125,9 @@ pub fn location_for(path: &Path, startup_volume: &str) -> Option<Location> {
 pub fn path_from_key(key: &str, startup_volume: &str) -> Option<PathBuf> {
     let split = key.find(NML_DIR_SEPARATOR)?;
     let (volume, rest) = key.split_at(split);
-    let mut path = if volume == startup_volume {
+    let mut path = if let Some(root) = drive_root(volume) {
+        root
+    } else if volume == startup_volume {
         PathBuf::from("/")
     } else {
         Path::new("/Volumes").join(volume)
@@ -122,9 +136,26 @@ pub fn path_from_key(key: &str, startup_volume: &str) -> Option<PathBuf> {
         if component.is_empty() {
             return None;
         }
-        path.push(decode_name(component));
+        push_name(&mut path, &decode_name(component));
     }
     Some(path)
+}
+
+/// The root of a volume named after a Windows drive, on Windows.
+fn drive_root(volume: &str) -> Option<PathBuf> {
+    let is_drive = matches!(volume.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic());
+    (cfg!(windows) && is_drive).then(|| PathBuf::from(format!("{volume}{MAIN_SEPARATOR_STR}")))
+}
+
+/// [`PathBuf::push`], except that Windows won't take a name such as
+/// `a: b.mp3` for a drive and drop the folders before it.
+fn push_name(path: &mut PathBuf, name: &str) {
+    let ends_with_separator = path.to_string_lossy().ends_with(std::path::is_separator);
+    let text = path.as_mut_os_string();
+    if !ends_with_separator {
+        text.push(MAIN_SEPARATOR_STR);
+    }
+    text.push(name);
 }
 
 /// Unicode NFC form, used to match keys regardless of normalization.
@@ -196,6 +227,19 @@ mod tests {
             .expect("location")
             .key();
         assert_eq!(key, "Macintosh HD/:Users/:me/:Live// 2024/:b//c.flac");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn maps_windows_drives() {
+        for path in [r"C:\Users\me\Music\a.mp3", r"\\?\C:\Users\me\Music\a.mp3"] {
+            let location = location_for(Path::new(path), "Macintosh HD").expect("location");
+            assert_eq!(location.key(), "C:/:Users/:me/:Music/:a.mp3");
+        }
+        assert_eq!(
+            path_from_key("D:/:Sets/:b.flac", "C:"),
+            Some(PathBuf::from(r"D:\Sets\b.flac"))
+        );
     }
 
     #[test]

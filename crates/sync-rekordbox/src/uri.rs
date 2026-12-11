@@ -4,36 +4,52 @@
 //! line (keep `A-Z a-z 0-9 - . _ ~ /`, encode every other byte), and it must
 //! work on raw path bytes without any Unicode handling, which is what keeps
 //! NFC and NFD file names distinct.
+//!
+//! On Windows the drive letter keeps its colon, as in
+//! `file://localhost/C:/Music/a.mp3`, and the rest is encoded from the path's
+//! UTF-8. A network share becomes the `file://server/share/...` form of
+//! RFC 8089, which has not been checked against Rekordbox.
 
 use std::ffi::OsStr;
 use std::fmt::Write as _;
-use std::os::unix::ffi::OsStrExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 const PREFIX: &str = "file://localhost";
 
 /// `file://localhost/...` for an absolute path. Every byte except
-/// `A-Z a-z 0-9 - . _ ~ /` is percent-encoded from the path's raw bytes, so
-/// no Unicode normalization happens and the file is found exactly as stored.
-/// Empty and repeated separators are dropped, so the result never contains a
-/// double slash.
+/// `A-Z a-z 0-9 - . _ ~ /` is percent-encoded from the path's raw bytes (the
+/// colon after a Windows drive letter excepted), so no Unicode normalization
+/// happens and the file is found exactly as stored. Empty and repeated
+/// separators are dropped, so the path never contains a double slash.
 pub fn location_uri(path: &Path) -> String {
     let mut out = String::from(PREFIX);
     let mut any = false;
     for component in path.components() {
-        let bytes: &[u8] = match component {
-            Component::RootDir | Component::CurDir | Component::Prefix(_) => continue,
-            Component::ParentDir => b"..",
-            Component::Normal(name) => name.as_bytes(),
+        let name: &OsStr = match component {
+            // Only Windows paths have a prefix, and it comes first.
+            Component::Prefix(prefix) => {
+                match prefix.kind() {
+                    Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                        out.push('/');
+                        out.push(char::from(letter));
+                        out.push(':');
+                    }
+                    Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+                        out.truncate("file://".len());
+                        push_encoded(&mut out, server);
+                        out.push('/');
+                        push_encoded(&mut out, share);
+                    }
+                    Prefix::Verbatim(_) | Prefix::DeviceNS(_) => {}
+                }
+                continue;
+            }
+            Component::RootDir | Component::CurDir => continue,
+            Component::ParentDir => OsStr::new(".."),
+            Component::Normal(name) => name,
         };
         out.push('/');
-        for &byte in bytes {
-            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-                out.push(char::from(byte));
-            } else {
-                let _ = write!(out, "%{byte:02X}");
-            }
-        }
+        push_encoded(&mut out, name);
         any = true;
     }
     if !any {
@@ -42,8 +58,20 @@ pub fn location_uri(path: &Path) -> String {
     out
 }
 
+fn push_encoded(out: &mut String, name: &OsStr) {
+    // The raw bytes on Unix, and UTF-8 on Windows.
+    for &byte in name.as_encoded_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+}
+
 /// Inverse of [`location_uri`]. Also accepts `file:///...`. Returns `None`
-/// when the text isn't a `file://` location or has a bad escape.
+/// when the text isn't a `file://` location, has a bad escape, or on Windows
+/// isn't UTF-8.
 pub fn location_from_uri(uri: &str) -> Option<PathBuf> {
     let rest = uri
         .strip_prefix(PREFIX)
@@ -61,7 +89,26 @@ pub fn location_from_uri(uri: &str) -> Option<PathBuf> {
             i += 1;
         }
     }
-    Some(PathBuf::from(OsStr::from_bytes(&out)))
+    path_from_bytes(out)
+}
+
+#[cfg(unix)]
+#[expect(clippy::unnecessary_wraps, reason = "Windows paths can fail to decode")]
+fn path_from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+}
+
+/// `/C:/a` is the drive path `C:\a`, and text with no leading slash starts
+/// with a server name.
+#[cfg(not(unix))]
+fn path_from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
+    let text = String::from_utf8(bytes).ok()?.replace('/', "\\");
+    Some(PathBuf::from(match text.strip_prefix('\\') {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_string(),
+        Some(_) => text,
+        None => format!("\\\\{text}"),
+    }))
 }
 
 #[cfg(test)]
@@ -85,6 +132,8 @@ mod tests {
         assert_eq!(nfd, "file://localhost/m/e%CC%81.mp3");
     }
 
+    // A leading `//` is a network share on Windows.
+    #[cfg(unix)]
     #[test]
     fn never_emits_a_double_slash() {
         let uri = location_uri(Path::new("//a///b//c.mp3"));
@@ -109,5 +158,26 @@ mod tests {
         );
         assert_eq!(location_from_uri("http://x"), None);
         assert_eq!(location_from_uri("file://localhost/a%2"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn encodes_windows_paths() {
+        for (raw, uri) in [
+            (
+                r"C:\Users\dj\My Music\é.mp3",
+                "file://localhost/C:/Users/dj/My%20Music/%C3%A9.mp3",
+            ),
+            (r"D:\", "file://localhost/D:/"),
+            (r"\\nas\music\a b.mp3", "file://nas/music/a%20b.mp3"),
+        ] {
+            assert_eq!(location_uri(Path::new(raw)), uri);
+            assert_eq!(location_from_uri(uri), Some(PathBuf::from(raw)));
+        }
+        assert_eq!(
+            location_uri(Path::new(r"\\?\C:\m\a.mp3")),
+            "file://localhost/C:/m/a.mp3"
+        );
+        assert_eq!(location_from_uri("file://localhost/C:/%FF"), None);
     }
 }

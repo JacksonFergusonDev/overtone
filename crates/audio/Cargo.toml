@@ -28,6 +28,9 @@ serde_json.workspace = true
 symphonia.workspace = true
 thiserror.workspace = true
 ureq.workspace = true
+
+# Extended attributes don't exist on Windows, and the crate doesn't build there.
+[target.'cfg(unix)'.dependencies]
 xattr.workspace = true
 
 [dev-dependencies]

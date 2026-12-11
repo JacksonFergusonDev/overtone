@@ -182,6 +182,8 @@ Use a throwaway Rekordbox library (a spare macOS user account, or back up Rekord
 - [x] `ot sync rekordbox --dry-run --out <file>` lists the expected playlists and writes nothing, and the real run writes the file. A second run reports it is already up to date. Checked December 10, 2026: dry run wrote nothing, the first run wrote the file, the second reported "Already up to date", and a vibe rename rewrote it.
 - [ ] In Rekordbox 6 or 7, Preferences > Advanced > Database > rekordbox xml > Imported Library points at the file, and the `rekordbox xml` view in the sidebar shows an `Overtone` folder with the vibe tree. A vibe with child vibes shows as a folder starting with a playlist of its own tracks.
 - [ ] Importing a playlist adds its tracks with the right title, artist, BPM, key, and duration, and the tracks play (the `Location` paths resolve).
+- [ ] Only if Windows ever ships: Rekordbox on Windows imports a track from a drive letter and one from a network share (`\\server\share`) out of Overtone's XML, and both play.
+- [ ] Only if Windows ever ships: Traktor on Windows names each volume after its drive (`VOLUME="C:"`), and a sync finds the tracks already in the collection.
 - [ ] Tracks with spaces, `&`, `#`, `%`, parentheses, and accented characters in their file names import and play. Check one name stored in NFD (the form macOS file names usually use) and one in NFC.
 - [ ] Renaming a vibe and exporting again shows the new name after Rekordbox reloads the file. Playlists you imported earlier stay in your collection until you delete them yourself.
 - [ ] Your own playlists outside the imported `Overtone` folder are unchanged.
