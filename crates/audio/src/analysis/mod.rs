@@ -127,7 +127,7 @@ pub fn analyze(path: &Path, options: &AnalysisOptions) -> Result<Analysis, Audio
     {
         // A panic inside the model leaves the spectral verdict standing.
         if let Ok(Some(opinion)) = catch_unwind(AssertUnwindSafe(|| second_opinion::score(path))) {
-            second_opinion::combine(&mut analysis.report, opinion);
+            second_opinion::combine(&mut analysis.report, opinion, analysis.sample_rate_hz);
         }
     }
     Ok(analysis)

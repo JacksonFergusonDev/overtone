@@ -22,7 +22,7 @@ use overtone_audio::analysis::{
     unchecked_report,
 };
 use overtone_library::{AnalysisRecord, Analyzed, Analyzer, Library};
-use overtone_model::{MusicalKey, QualityReport, QualityVerdict, TrackId};
+use overtone_model::{ModelOpinion, MusicalKey, QualityReport, QualityVerdict, TrackId};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -284,6 +284,26 @@ pub fn audit_tracks_with(
     Ok(report)
 }
 
+/// Whether `report` came from this analyzer and the file at `path` hasn't
+/// changed since.
+fn stored_report_is_current(report: Option<&QualityReport>, path: &Path) -> bool {
+    report.is_some_and(|report| {
+        report.analyzer_version == ANALYZER_VERSION
+            && std::fs::metadata(path)
+                .is_ok_and(|m| crate::tags::modified_millis(&m) <= report.analyzed_at)
+    })
+}
+
+/// The model opinion stored in `report`, when it can stand in for running
+/// the model again on the file at `path`: the report came from this
+/// analyzer and the file hasn't changed since.
+pub fn reusable_opinion(report: Option<&QualityReport>, path: &Path) -> Option<ModelOpinion> {
+    if !stored_report_is_current(report, path) {
+        return None;
+    }
+    report.and_then(|report| report.model.clone())
+}
+
 /// Analyzes one track, optionally writing a spectrogram PNG, and saves its
 /// report and waveform like an audit does. Returns the stored report, which
 /// keeps any review the DJ already made. Unlike an audit, a file that can't
@@ -298,20 +318,11 @@ pub fn analyze_one(
     // Rendering a spectrogram doesn't need loudness again when the stored
     // one came from this analyzer and the file hasn't changed since.
     let skip_loudness = spectrogram.is_some()
-        && track.quality.as_ref().is_some_and(|report| {
-            report.analyzer_version == ANALYZER_VERSION
-                && std::fs::metadata(path)
-                    .is_ok_and(|m| crate::tags::modified_millis(&m) <= report.analyzed_at)
-        })
+        && stored_report_is_current(track.quality.as_ref(), path)
         && library.loudness(id)?.is_some();
     // Likewise the model's opinion, which costs about 2 s per track.
     let stored_opinion = skip_loudness
-        .then(|| {
-            track
-                .quality
-                .as_ref()
-                .and_then(|report| report.model.clone())
-        })
+        .then(|| reusable_opinion(track.quality.as_ref(), path))
         .flatten();
     let mut analysis = analyze(
         path,
@@ -324,7 +335,8 @@ pub fn analyze_one(
         },
     )?;
     if let Some(opinion) = stored_opinion {
-        second_opinion::combine(&mut analysis.report, opinion);
+        let sample_rate_hz = analysis.sample_rate_hz;
+        second_opinion::combine(&mut analysis.report, opinion, sample_rate_hz);
     }
     library.save_analysis_batch(&[AnalysisRecord {
         track: id,
