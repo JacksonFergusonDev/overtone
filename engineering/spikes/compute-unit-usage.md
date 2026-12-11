@@ -36,13 +36,26 @@ Watts from `sudo powermetrics` (average over each phase; idle was CPU 286 mW, GP
 - **`Beat This!` runs only on the CPU.** `rten` has no Neural Engine or GPU backend. It is also the heaviest CPU user of the three: about 6 CPU-seconds for a 3 minute track, spread across cores.
 - **Music Understanding uses the Neural Engine** for the rhythm, key, structure and instrument models, and the GPU in bursts. Loudness doesn't. Apple's API takes no compute-unit setting, so there is nothing to change on our side.
 
+## A Core ML Beat This! exists
+
+[tillt/BeatIt](https://github.com/tillt/BeatIt) (MIT) ships `models/BeatThis_small0.mlpackage`, the same small network Overtone runs, converted from the upstream `small0` checkpoint with `scripts/convert_beatthis_coreml.py` (that script has a `--precision float16` flag). The Hugging Face repo `schism-audio/beat-this-coreml` found by search returns 401/404 without a login, so it was not used.
+
+Measured with [beats_coreml.rs](../../crates/audio/examples/beats_coreml.rs): the same decode and `rten` mel front end and the same chunking from the `beat-this` crate, with only the beat network swapped, on 36 tracks from `local/` that have a BPM tag (Serato wrote them).
+
+| | `rten` (ships today) | Core ML fp32 from BeatIt |
+| --- | --- | --- |
+| Network time per track (mean; Core ML on the GPU) | 3.75 s | 0.82 s (4.6x faster) |
+| Tempo within 0.5 BPM of the file's tag | 28 of 36 | 30 of 36 |
+| Beats vs `rten`, 70 ms window | reference | F 0.92 mean, 0.44 worst; downbeats F 0.81 |
+
+- The BeatIt model is fp32, and `MLComputePlan` puts all 709 ops on the GPU and lists no op as ANE-capable. Its outputs are the same on CPU-only and GPU, so the difference from `rten` is the conversion, not precision.
+- The two disagree about as much as two trackers would (beat counts differ by about 10% on the track checked, with Core ML nearer the true tempo), and against Serato's BPM Core ML is level or slightly ahead. That is not a ground-truth test: nobody has hand-checked beat positions.
+- The Neural Engine needs an fp16 model. BeatIt's script can make one, but it needs PyTorch, coremltools, and the upstream `beat-this` package, and this spike did not run it. Whether an fp16 build lands on the Neural Engine, and whether it keeps its accuracy, is untested.
+
 ## Could `Beat This!` move to the Neural Engine?
 
-Possibly, but it is a project, and the saving is mostly power and CPU headroom rather than wall time: a track already takes about 2 s.
+Possibly, in two steps. The GPU path already works with the existing package, is 4.6x faster, and needs no conversion. The Neural Engine needs an fp16 build and a fresh `MLComputePlan` check first.
 
-- The ONNX graph is 10 MB with dynamic `batch` and `time` axes, 86 `MatMul`, 12 `Softmax`, rotary embeddings (`Sin`, `Cos`, `Slice`, `Neg`), `Einsum` and `ScatterND`. coremltools can't read ONNX, so the network would have to be rebuilt in PyTorch from the upstream `Beat This!` code and checked against `rten`, as `scripts/convert-lossprint-coreml.py` does for lossprint.
-- The lossprint spike found that Core ML keeps enumerated-shape models off the Neural Engine. `Beat This!` would need fixed-length chunks (it already works on overlapping chunks), with the tail handled by padding.
-- Attention over long sequences and rotary embeddings often fall back to CPU or GPU on the Neural Engine. Before committing, convert once and read the per-op device assignment from `MLComputePlan`; if most ops land on the Neural Engine, time it against `rten`.
-- The output must match `rten`'s beats within tolerance, and the model is MIT licensed, so shipping a converted copy is fine.
-
-A cheaper step is to leave the model on the CPU and cap its threads where the CPU is shared with playback, if the 285% load ever causes trouble.
+- The network has dynamic shapes in ONNX, but BeatIt's conversion uses a fixed 1500-frame chunk, which is what the `beat-this` crate already feeds it (short tails are zero-padded).
+- Attention over 1500 frames, rotary embeddings, and `scaled_dot_product_attention` often fall back off the Neural Engine, so convert once and read the per-op placement before building anything.
+- Shipping a converted model also means embedding about 9 MB of fp32 weights (4.5 MB at fp16), choosing a compute-unit setting, and falling back to `rten` for other chunk shapes and non-macOS builds, as lossprint does.
