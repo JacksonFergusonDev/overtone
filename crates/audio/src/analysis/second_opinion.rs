@@ -20,6 +20,8 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use lossprint::{Encoder, Scanner};
 use overtone_model::{AudioFormat, ModelOpinion, QualityReport, QualityVerdict};
 
+use super::verdict::HIRES_MIN_RATE_HZ;
+
 #[cfg(target_os = "macos")]
 pub mod coreml;
 mod front_end;
@@ -302,9 +304,14 @@ fn source_phrase(opinion: &ModelOpinion) -> String {
 }
 
 /// Weighs the model's opinion into `report`, whose verdict and confidence
-/// are the spectral rules' own, and records both.
-pub fn combine(report: &mut QualityReport, opinion: ModelOpinion) {
+/// are the spectral rules' own, and records both. `sample_rate_hz` is the
+/// file's, since a hi-res file's Warning is about upsampling, which the
+/// model can't see. An Unchecked report is left alone.
+pub fn combine(report: &mut QualityReport, opinion: ModelOpinion, sample_rate_hz: u32) {
     let spectral = report.verdict;
+    if spectral == QualityVerdict::Unchecked {
+        return;
+    }
     report.spectral_verdict = Some(spectral);
     report.spectral_confidence = report.confidence;
     let p = opinion.transcode_probability;
@@ -342,6 +349,12 @@ pub fn combine(report: &mut QualityReport, opinion: ModelOpinion) {
     } else {
         let clean = percent(1.0 - p);
         match spectral {
+            QualityVerdict::Warning if sample_rate_hz >= HIRES_MIN_RATE_HZ => {
+                note = Some(format!(
+                    "The trained model finds no sign of a lossy source ({clean} clean), though it \
+                     can't tell whether the file was upsampled"
+                ));
+            }
             QualityVerdict::Warning => {
                 note = Some(format!(
                     "The trained model finds no sign of a lossy source ({clean} clean), which \
@@ -402,7 +415,7 @@ mod tests {
 
     fn combined(verdict: QualityVerdict, p: f32) -> QualityReport {
         let mut report = report(verdict, 0.7);
-        combine(&mut report, opinion(p));
+        combine(&mut report, opinion(p), 44_100);
         report
     }
 
@@ -446,6 +459,24 @@ mod tests {
         assert_eq!(pass.verdict, QualityVerdict::Pass);
         assert_eq!(pass.reason.as_deref(), Some("Spectral reason"));
         assert!(pass.model.is_some());
+    }
+
+    #[test]
+    fn a_clean_model_on_a_hires_warning_leaves_upsampling_open() {
+        let mut hires = report(QualityVerdict::Warning, 0.4);
+        combine(&mut hires, opinion(0.01), 96_000);
+        let reason = hires.reason.expect("reason");
+        assert!(reason.contains("upsampled"), "{reason}");
+        assert!(!reason.contains("steep low-pass"), "{reason}");
+    }
+
+    #[test]
+    fn an_unchecked_report_is_left_alone() {
+        let mut unchecked = report(QualityVerdict::Unchecked, 0.0);
+        combine(&mut unchecked, opinion(0.99), 44_100);
+        assert_eq!(unchecked.verdict, QualityVerdict::Unchecked);
+        assert!(unchecked.model.is_none());
+        assert!(unchecked.spectral_verdict.is_none());
     }
 
     #[test]

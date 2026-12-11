@@ -168,13 +168,11 @@ pub fn spectrogram(
         .unwrap_or_else(|| PathBuf::from(format!("{}.png", track.id.0)));
     let mut options = SpectrogramOptions::new(png.clone());
     options.log_frequency = args.log;
-    // The stored model opinion is reused rather than paying for it again.
-    let stored_opinion = track
-        .quality
-        .as_ref()
-        .and_then(|report| report.model.clone());
+    let path = std::path::Path::new(&track.path);
+    // A current stored model opinion is reused rather than paying for it again.
+    let stored_opinion = audit::reusable_opinion(track.quality.as_ref(), path);
     let mut analysis = analyze(
-        std::path::Path::new(&track.path),
+        path,
         &AnalysisOptions {
             spectrogram: Some(options),
             fallback: overtone_core::ffmpeg::Ffmpeg::locate().ok(),
@@ -185,7 +183,8 @@ pub fn spectrogram(
         },
     )?;
     if let Some(opinion) = stored_opinion {
-        second_opinion::combine(&mut analysis.report, opinion);
+        let sample_rate_hz = analysis.sample_rate_hz;
+        second_opinion::combine(&mut analysis.report, opinion, sample_rate_hz);
     }
     let payload = serde_json::json!({
         "track_id": track.id,
