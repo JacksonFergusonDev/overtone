@@ -22,8 +22,11 @@ use overtone_model::{AudioFormat, ModelOpinion, QualityReport, QualityVerdict};
 
 use super::verdict::HIRES_MIN_RATE_HZ;
 
+// The Core ML backend and the front end that feeds it are macOS only; tract
+// runs lossprint's own front end.
 #[cfg(target_os = "macos")]
 pub mod coreml;
+#[cfg(target_os = "macos")]
 mod front_end;
 
 /// Name and version stored with each opinion.
@@ -91,6 +94,7 @@ impl WindowScore {
 
 /// Outputs pooled over a track's windows, as lossprint pools them:
 /// probabilities averaged, bitrate averaged in log2 space.
+#[cfg(target_os = "macos")]
 fn pool(scores: &[WindowScore]) -> WindowScore {
     debug_assert!(!scores.is_empty());
     let windows = scores.len() as f32;
@@ -495,6 +499,7 @@ mod tests {
         assert_eq!(most_likely_family(&score), "mp3");
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn pooling_averages_probabilities_and_log_bitrate() {
         let window = |p: f32, kbps: f32| WindowScore {
