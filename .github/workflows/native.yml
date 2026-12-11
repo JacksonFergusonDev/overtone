@@ -60,6 +60,18 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
 
+      - name: Use Strawberry Perl for the vendored OpenSSL build
+        if: runner.os == 'Windows'
+        # rusqlite's bundled SQLCipher builds OpenSSL from source, and Git
+        # Bash's Perl lacks modules OpenSSL's Configure needs.
+        run: |
+          perl_exe=C:/Strawberry/perl/bin/perl.exe
+          if [ ! -f "$perl_exe" ]; then
+            choco install strawberryperl --yes --no-progress
+          fi
+          "$perl_exe" -MLocale::Maketext::Simple -e 1
+          echo "OPENSSL_SRC_PERL=$perl_exe" >> "$GITHUB_ENV"
+
       - name: Restore full macOS Rust cache
         id: rust-cache
         if: runner.os == 'macOS'
