@@ -8,12 +8,20 @@ use crate::AudioError;
 
 /// Extended attributes macOS manages itself and refuses to set from user
 /// code; losing them on the edited copy is expected.
+#[cfg(unix)]
 const SYSTEM_MANAGED: &[&str] = &["com.apple.provenance", "com.apple.rootless"];
 
 /// Copies every extended attribute of `original` onto `copy` and restores
 /// the creation date. Fails if a user-visible attribute (Finder tags,
 /// comments, Spotlight metadata) can't be carried over.
 pub(crate) fn carry_over(original: &Path, copy: &Path) -> Result<(), AudioError> {
+    #[cfg(unix)]
+    carry_xattrs(original, copy)?;
+    restore_created(original, copy)
+}
+
+#[cfg(unix)]
+fn carry_xattrs(original: &Path, copy: &Path) -> Result<(), AudioError> {
     if xattr::SUPPORTED_PLATFORM {
         let names = xattr::list(original).map_err(|err| AudioError::io(original, err))?;
         for name in names {
@@ -38,7 +46,7 @@ pub(crate) fn carry_over(original: &Path, copy: &Path) -> Result<(), AudioError>
             }
         }
     }
-    restore_created(original, copy)
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]

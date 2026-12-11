@@ -197,7 +197,14 @@ mod tests {
             cmd: cmd.into(),
             callback: tauri::ipc::CallbackFn(0),
             error: tauri::ipc::CallbackFn(1),
-            url: "tauri://localhost".parse().expect("url"),
+            // The origin Tauri treats as local differs on Windows.
+            url: if cfg!(windows) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            }
+            .parse()
+            .expect("url"),
             body: tauri::ipc::InvokeBody::Json(body),
             headers: tauri::http::HeaderMap::default(),
             invoke_key: key.to_string(),

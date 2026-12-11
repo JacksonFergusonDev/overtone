@@ -1,6 +1,6 @@
 //! End-to-end checks of the CLI binary against a temporary library.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use tempfile::TempDir;
@@ -104,7 +104,7 @@ fn roots_and_ls_on_an_empty_library() {
     std::fs::create_dir(&music).expect("mkdir");
     let (ok, root) = run_json(&dir, &["roots", "add", music.to_str().expect("utf8")]);
     assert!(ok);
-    assert!(root["path"].as_str().expect("path").ends_with("/music"));
+    assert!(Path::new(root["path"].as_str().expect("path")).ends_with("music"));
     let (ok, roots) = run_json(&dir, &["roots", "ls"]);
     assert!(ok);
     assert_eq!(roots.as_array().expect("array").len(), 1);
@@ -215,6 +215,18 @@ fn nml_dir(dir: &std::path::Path) -> String {
     out
 }
 
+/// Traktor's `VOLUME` for a folder: the drive on Windows, otherwise the
+/// startup volume's name.
+fn nml_volume(dir: &Path) -> String {
+    use std::path::{Component, Prefix};
+    if let Some(Component::Prefix(prefix)) = dir.components().next()
+        && let Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) = prefix.kind()
+    {
+        return format!("{}:", char::from(letter));
+    }
+    "Macintosh HD".to_string()
+}
+
 #[test]
 fn traktor_dry_run_writes_nothing_and_sync_splices_the_collection() {
     let dir = TempDir::new().expect("tempdir");
@@ -241,10 +253,11 @@ fn traktor_dry_run_writes_nothing_and_sync_splices_the_collection() {
 
     // Only a.wav is in Traktor's collection. Scans store resolved paths
     // (`/private/var/...` for a temp folder on macOS).
-    let dir_attr = nml_dir(&music.canonicalize().expect("canonical"));
+    let resolved = music.canonicalize().expect("canonical");
+    let (volume, dir_attr) = (nml_volume(&resolved), nml_dir(&resolved));
     let nml = dir.path().join("collection.nml");
     let original = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\" ?>\n<NML VERSION=\"19\"><HEAD COMPANY=\"www.native-instruments.com\" PROGRAM=\"Traktor\"></HEAD>\n<COLLECTION ENTRIES=\"1\"><ENTRY TITLE=\"A\"><LOCATION DIR=\"{dir_attr}\" FILE=\"a.wav\" VOLUME=\"Macintosh HD\" VOLUMEID=\"Macintosh HD\"></LOCATION>\n</ENTRY>\n</COLLECTION>\n<PLAYLISTS><NODE TYPE=\"FOLDER\" NAME=\"$ROOT\"><SUBNODES COUNT=\"0\"></SUBNODES>\n</NODE>\n</PLAYLISTS>\n</NML>\n"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\" ?>\n<NML VERSION=\"19\"><HEAD COMPANY=\"www.native-instruments.com\" PROGRAM=\"Traktor\"></HEAD>\n<COLLECTION ENTRIES=\"1\"><ENTRY TITLE=\"A\"><LOCATION DIR=\"{dir_attr}\" FILE=\"a.wav\" VOLUME=\"{volume}\" VOLUMEID=\"{volume}\"></LOCATION>\n</ENTRY>\n</COLLECTION>\n<PLAYLISTS><NODE TYPE=\"FOLDER\" NAME=\"$ROOT\"><SUBNODES COUNT=\"0\"></SUBNODES>\n</NODE>\n</PLAYLISTS>\n</NML>\n"
     );
     std::fs::write(&nml, &original).expect("write");
     let nml_arg = nml.to_str().expect("utf8");
@@ -267,7 +280,7 @@ fn traktor_dry_run_writes_nothing_and_sync_splices_the_collection() {
     let text = std::fs::read_to_string(&nml).expect("read");
     assert!(text.contains("<SUBNODES COUNT=\"1\"><NODE TYPE=\"FOLDER\" NAME=\"Overtone\">"));
     assert!(text.contains(&format!(
-        "<PRIMARYKEY TYPE=\"TRACK\" KEY=\"Macintosh HD{dir_attr}a.wav\"></PRIMARYKEY>"
+        "<PRIMARYKEY TYPE=\"TRACK\" KEY=\"{volume}{dir_attr}a.wav\"></PRIMARYKEY>"
     )));
 
     let (ok, again) = run_json(&dir, &["sync", "traktor", "--collection", nml_arg]);
