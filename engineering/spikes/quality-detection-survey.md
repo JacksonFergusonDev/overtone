@@ -165,7 +165,39 @@ Run December 10, 2026 on an M3 MacBook Air with the analyzer version 4 release b
 - **Vorbis from ffmpeg's encoder is caught, but named wrong.** Its 17.2 kHz wall gives a Warning, and three of six show an "AAC frame grid", because the frame-grid search's Kaiser-Bessel window matches this encoder's. `libvorbis`, which real files come from, was not tested.
 - **Padded bit depth is real in this library.** See the measurement under candidate 1.
 
-## Recommendation
+## lossprint benchmark
+
+Run December 10, 2026 on the M3 MacBook Air with `lossprint` 1.1.0 built from crates.io (`cargo install lossprint --features cli`; the Git checkout has no model, the published crate embeds it and `build.rs` checks its SHA-256), at the default 0.5 threshold, against the analyzer version 5 release build.
+
+**Cost.** The model file is 5.7 MB of ONNX; the CLI binary with `tract` is 27 MB. One track takes 1.9 s on one thread with a 570 MB peak; all 430 lossless files in `local/` took 6.9 minutes on 4 threads (3.7 s of CPU per track) with a 2.3 GB peak.
+
+**Synthetic transcodes.** Six 2-minute excerpts of genuine FLACs, each as Opus 96/160/256, ffmpeg Vorbis q5, LAME 320, V0, 320 with `--lowpass -1`, 320 of a 19 kHz low-passed copy, and Apple AAC 256, plus the originals and the low-passed originals as controls:
+
+| Set | lossprint | Overtone v5 |
+|---|---|---|
+| 18 Opus | 18 transcode (all labeled `opus`) | 18 Suspect |
+| 6 Vorbis | 6 transcode (2 labeled `vorbis`, 4 `ffmpeg_aac`) | 3 Suspect, 3 Warning |
+| 24 MP3 (320, V0, no low-pass, pre-filtered) | 24 transcode (all `mp3`) | 22 Suspect, 2 Pass (V0 and no low-pass, both from source 6) |
+| 6 AAC 256 | 6 transcode, lowest 0.97 | 5 Suspect, 1 Pass (source 6) |
+| 6 originals | 6 clean, highest 0.095 | 6 Pass |
+| 6 originals low-passed at 19 kHz | 6 clean, all below 0.01 | 5 Pass, 1 Warning |
+
+The pre-filtered MP3 set is the robustness case from arXiv 2407.21545; lossprint still scored all six at 1.00.
+
+**`local/` (430 WAV, AIFF, and FLAC files), against Overtone's verdicts:**
+
+| Overtone | lossprint clean | lossprint transcode |
+|---|---|---|
+| Pass (406) | 399 | 7 |
+| Warning (14) | 13 | 1 |
+| Suspect (10) | 0 | 10 |
+
+- It agrees on all 10 lossless Suspects.
+- It scores 12 of the 13 steep 20 kHz Warnings at 0.000 and the 13th at 0.005: support for the standing decision to leave them as Warnings rather than raise them.
+- The other Warning, Bring Me The Horizon "Can You Feel My Heart (Sota Remix)", a 48 kHz WAV written by ffmpeg with a wall near 18.5 kHz, it calls Opus at about 106 kbps with probability 1.000. That is a YouTube rip shape our Opus edge rule doesn't cover (a low-bitrate encode cuts below 20 kHz).
+- It flags 7 files Overtone passes, all with content to 21-21.9 kHz: Raiser, Zeal and Coppa "Pipebomb" (0.997, `mp3`), ROOM202 "Are U Feelin Me" (1.000, `vorbis`), Sammy Virji "Hackney Pigeon [Unreleased]" (0.84, `ffmpeg_aac`), Killa P and Badness "Nuh Failer (Bakey ID Bootleg)" (0.77), Sub Focus "I Found You" (0.68), BRAVE "ARTERIES" (0.67), and Acraze "Do It To It (Sub Focus Remix)" (0.63). None is confirmed either way. Two are unreleased bootlegs, which are often built from lossy material, and a full-band spectrum to 21.9 kHz rules out a default LAME or Apple AAC encode, so some of the weaker ones are likely false positives on loud, dense masters. If all 7 are false, that is 1.7% of the 406 Pass files, against the 0.24% the model card reports.
+
+**Assessment.** On synthetic transcodes it is better than our rules everywhere we measured, including the source our grid misses. On real files it agrees with every Suspect and clears the steep-wall Warnings, which is the job the survey proposed for it. The 7 unexplained flags are the open question, and the reason to keep it capped at Warning. The cost is real but bounded: running it only on files Overtone doesn't already call Suspect or Pass would be about 20 files on `local/`, a few seconds; running it on every lossless file adds about 7 minutes to the first audit and needs a memory cap (one worker, or two).
 
 **Status, December 10, 2026:** items 1 and 2 are built in analyzer version 5; see [Analyzer version 5](../decisions/audio-quality-analysis.md#analyzer-version-5-opus-sources-and-padded-bit-depth). The Opus detector came from the spectrum (the 20 kHz band edge onto flat leakage), not from choon's method, and nothing from choon was used.
 
