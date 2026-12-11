@@ -7,6 +7,12 @@ import { addVibeToTracks } from "./actions";
  * takes every drag that enters the window, so the page never sees `drop`
  * for its own drags. `FileDropZone` reads this store instead and finds the
  * vibe under the pointer from Tauri's drag positions.
+ *
+ * Those positions sit a fixed distance from the real pointer on macOS (about
+ * the title bar's height, below it), so the page can't use them as they
+ * are. The distance is
+ * measured on each drag: the page knows where the pointer was at
+ * `dragstart`, and Tauri's first position arrives from about the same spot.
  */
 interface TrackDragState {
   ids: TrackId[] | null;
@@ -19,10 +25,19 @@ export const useTrackDrag = create<TrackDragState>(() => ({
   overVibe: null,
 }));
 
-let clearTimer: ReturnType<typeof setTimeout> | undefined;
+type Point = { x: number; y: number };
 
-export function startTrackDrag(ids: TrackId[]): void {
+let clearTimer: ReturnType<typeof setTimeout> | undefined;
+/** Where the pointer was at `dragstart`, in CSS pixels. */
+let origin: Point | null = null;
+/** Tauri's position minus the real pointer, once measured. */
+let offset: Point | null = null;
+
+/** Starts a drag of `ids` from a pointer at `x`, `y` in CSS pixels. */
+export function startTrackDrag(ids: TrackId[], x: number, y: number): void {
   clearTimeout(clearTimer);
+  origin = { x, y };
+  offset = null;
   useTrackDrag.setState({ ids, overVibe: null });
 }
 
@@ -45,21 +60,33 @@ export function vibeAt(x: number, y: number): VibeId | null {
   return row && Number.isFinite(id) ? id : null;
 }
 
-/** Follows the pointer during a track drag; positions are in CSS pixels. */
+/** Maps a Tauri drag position to the page, measuring the offset first. */
+function toPage(x: number, y: number): Point {
+  if (offset === null && origin !== null) {
+    offset = { x: x - origin.x, y: y - origin.y };
+  }
+  return offset ? { x: x - offset.x, y: y - offset.y } : { x, y };
+}
+
+/** Follows the pointer during a track drag, from Tauri's position. */
 export function trackDragOver(x: number, y: number): void {
   if (useTrackDrag.getState().ids === null) return;
-  const overVibe = vibeAt(x, y);
+  const at = toPage(x, y);
+  const overVibe = vibeAt(at.x, at.y);
   if (overVibe !== useTrackDrag.getState().overVibe) {
     useTrackDrag.setState({ overVibe });
   }
 }
 
-/** Ends a track drag at a point: tags the tracks with the vibe there. */
+/** Ends a track drag at Tauri's position: tags the tracks with the vibe there. */
 export function dropTrackDrag(x: number, y: number): void {
   const { ids } = useTrackDrag.getState();
+  const at = toPage(x, y);
   clearTimeout(clearTimer);
+  origin = null;
+  offset = null;
   useTrackDrag.setState({ ids: null, overVibe: null });
   if (ids === null || ids.length === 0) return;
-  const vibe = vibeAt(x, y);
+  const vibe = vibeAt(at.x, at.y);
   if (vibe !== null) void addVibeToTracks(ids, vibe);
 }

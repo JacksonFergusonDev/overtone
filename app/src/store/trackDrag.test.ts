@@ -12,32 +12,35 @@ vi.mock("./actions", () => ({
 }));
 
 describe("track drags through native drag events", () => {
-  let row: HTMLElement;
-
   beforeEach(() => {
     addVibeToTracks.mockClear();
     useTrackDrag.setState({ ids: null, overVibe: null });
     document.body.innerHTML =
       '<ul><li data-vibe-id="7"><button>Peak time</button></li></ul><main>Table</main>';
-    row = document.querySelector("button")!;
+    const row = document.querySelector("button")!;
     const table = document.querySelector("main")!;
-    document.elementFromPoint = (x: number) => (x < 100 ? row : table);
+    // The vibe row covers x < 100, y < 30; the table is everything else.
+    document.elementFromPoint = (x: number, y: number) =>
+      x < 100 && y < 30 ? row : table;
   });
 
-  it("highlights the vibe under the pointer and tags the tracks on drop", () => {
-    startTrackDrag([1, 2]);
-    trackDragOver(50, 10);
-    expect(useTrackDrag.getState().overVibe).toBe(7);
-    trackDragOver(300, 10);
+  it("corrects Tauri's offset, highlights the vibe, and tags on drop", () => {
+    // Drag starts on a table row at (300, 200); Tauri reports 28 px lower.
+    startTrackDrag([1, 2], 300, 200);
+    trackDragOver(300, 228);
     expect(useTrackDrag.getState().overVibe).toBeNull();
-    dropTrackDrag(50, 10);
+    // Pointer over the vibe at (50, 10): Tauri says (50, 38).
+    trackDragOver(50, 38);
+    expect(useTrackDrag.getState().overVibe).toBe(7);
+    dropTrackDrag(50, 38);
     expect(addVibeToTracks).toHaveBeenCalledWith([1, 2], 7);
     expect(useTrackDrag.getState().ids).toBeNull();
   });
 
   it("does nothing when dropped away from a vibe", () => {
-    startTrackDrag([1]);
-    dropTrackDrag(300, 10);
+    startTrackDrag([1], 300, 200);
+    trackDragOver(300, 200);
+    dropTrackDrag(300, 400);
     expect(addVibeToTracks).not.toHaveBeenCalled();
   });
 

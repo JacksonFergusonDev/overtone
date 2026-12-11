@@ -375,7 +375,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
         `${dragged.length} ${dragged.length === 1 ? "track" : "tracks"}`,
       );
       event.dataTransfer.effectAllowed = "copy";
-      startTrackDrag(dragged);
+      startTrackDrag(dragged, event.clientX, event.clientY);
     },
     [tableKey],
   );
