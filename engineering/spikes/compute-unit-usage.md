@@ -27,8 +27,13 @@ Watts from `sudo powermetrics` (average over each phase; idle was CPU 286 mW, GP
 | lossprint, CPU and GPU | 1.7 W | 1.7 W | 0 |
 | lossprint, CPU and Neural Engine | 2.6 W | 0.1 W | 3.2 W (peak 3.8) |
 | `Beat This!` | 12.3 W | 0.1 W | 0 |
+| `Beat This!` on `rten` (second run) | 12.9 W | 0.09 W | 0 |
+| `Beat This!` Core ML fp16, Neural Engine | 1.4 W | 0.1 W | 1.9 W (peak 2.8) |
+| `Beat This!` Core ML fp32, GPU | 1.9 W | 3.2 W | 0 |
 | Music Understanding, all analyses | 6.6 W | 0.18 W | 1.6 W (peak 3.4) |
 | Music Understanding, loudness only | 4.3 W | 0.09 W | 0 |
+
+Energy per track for `Beat This!`, taking total CPU, GPU and ANE power minus an idle baseline of about 0.8 W, times the network time per track (3.65, 1.21 and 0.82 s, measured in a separate run): `rten` about 45 J, Core ML on the Neural Engine about 3.2 J, Core ML fp32 on the GPU about 3.6 J. The Neural Engine build draws 2.6 W above idle against 4.4 W for the GPU build, and leaves the GPU free. lossprint per window by the same method: about 184 mJ CPU-only, 29 mJ GPU, 18 mJ Neural Engine.
 
 ## Findings
 
