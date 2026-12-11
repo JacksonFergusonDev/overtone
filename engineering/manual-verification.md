@@ -371,6 +371,12 @@ These need no Overtone code. They decide how step 8b relocates converted tracks,
 - [ ] Rekordbox: on a scratch library, move a WAV and fix it with Rekordbox's own **Relocate**. Diff the `djmdContent` row and `agentRegistry` `localUpdateCount` before and after (pyrekordbox or a SQLCipher browser), and note every changed column and whether `contentFile` or the ANLZ files changed.
 - [ ] Traktor: a track whose file name contains `:` and one on an external drive. Record the real `DIR`, `FILE`, `VOLUME`, `VOLUMEID`, and playlist `PRIMARYKEY` strings in `collection.nml`.
 
+## Beat This! on the Neural Engine
+
+- [ ] On an Apple silicon Mac, open a track that has no saved beats in the visualizer, and confirm the Neural Engine is used: in a second terminal run `scripts/compute-unit-power.sh` (it needs `sudo powermetrics`, so only you can run it) while the beat analysis runs. Expect Neural Engine power of about 2 W and CPU about 1.4 W, against about 12 W of CPU and no Neural Engine power with the old `rten` path.
+- [ ] Compare the beat grid on a few tracks (one house, one drum and bass) by ear against the waveform. The Core ML network matches `rten` on a synthetic loop, but on real tracks the spike measured a mean beat F of 0.92, with `rten` the one reporting half tempo on some drum and bass.
+- [ ] On an Intel Mac (or the x86_64 slice under Rosetta), confirm beats still analyze through the downloaded `rten` network and the badge says Beat This!.
+
 ## Release packaging and updater
 
 See [Releasing Overtone](releasing.md) for the secret and key setup.

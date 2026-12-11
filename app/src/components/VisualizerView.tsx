@@ -539,7 +539,7 @@ export function VisualizerView() {
                 <span
                   className="visualizer-chip num"
                   title={
-                    structure.model_used === "beat_this_small"
+                    structure.model_used.startsWith("beat_this")
                       ? "Beat This! analysis"
                       : "DSP beat analysis"
                   }

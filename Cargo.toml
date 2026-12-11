@@ -60,6 +60,8 @@ opt-level = 3
 strip = true
 
 [workspace.dependencies]
+# `beat-this` models return `anyhow::Result`, so the Core ML wrapper does too.
+anyhow = "1"
 beat-this = { version = "1.1.0", default-features = false }
 blake3 = "1.8.8"
 # Checks the embedded Core ML models against SHA256SUMS in tests.

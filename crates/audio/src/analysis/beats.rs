@@ -1,21 +1,34 @@
-//! AI beat/downbeat tracking with `Beat This!` (`beat-this` + `rten` pure-Rust
-//! ARM NEON runtime) paired with hybrid DSP long-form structural segmentation
-//! (phrase boundaries, intros, buildups, drops, breakdowns, and outros).
+//! AI beat/downbeat tracking with `Beat This!` (`beat-this`) paired with
+//! hybrid DSP long-form structural segmentation (phrase boundaries, intros,
+//! buildups, drops, breakdowns, and outros).
+//!
+//! The mel front end always runs on `rten` (pure Rust, no learned weights)
+//! from a copy embedded in the binary. The beat network runs on Core ML and
+//! the Neural Engine on Apple silicon, and on `rten` elsewhere or when Core
+//! ML fails; see [`BeatModel`].
 
+use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use beat_this::{BeatThis, RtenRuntime};
+use beat_this::{BeatThis, Model, RtenRuntime, Runtime, Tensor};
 use overtone_model::{BeatStructure, SectionKind, TrackSection};
 use realfft::RealFftPlanner;
 
 use super::decode::Decoder;
 use super::source::Source;
 use crate::AudioError;
+
+/// Core ML build of the beat network, for Apple silicon. The universal macOS
+/// build also compiles an x86_64 slice, which has no Neural Engine and keeps
+/// `rten`.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub mod coreml;
 
 /// One `Beat This!` model file, pinned to a commit of `danigb/beat-this-rs`
 /// and checked against its BLAKE3 hash before it is used.
@@ -31,6 +44,13 @@ const MEL_MODEL: ModelFile = ModelFile {
     name: "mel_spectrogram.onnx",
     blake3: "78bac7ec06a965e06798b5d0c9e131e40bb055ba90f1a071fb7c51ca7badd1bf",
 };
+/// The mel front end, embedded so it is never downloaded. It is written to
+/// the model folder because `rten` loads models from a path. Its SHA-256 is in
+/// `models/SHA256SUMS`, and a test checks the BLAKE3 above against it.
+const MEL_BYTES: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/models/mel_spectrogram.onnx"
+));
 const BEAT_MODEL: ModelFile = ModelFile {
     name: "beat_this_small.onnx",
     blake3: "b3a96b969e9d46bab8d2964cc3f4498188c54ccacd24bf5a3892a68fcf3a9bef",
@@ -40,6 +60,12 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// `model_used` for the placeholder grid used when the models are unavailable.
 pub const DSP_FALLBACK_MODEL: &str = "dsp_fallback";
+/// `model_used` when the beat network ran on `rten`.
+pub const RTEN_MODEL: &str = "beat_this_small";
+/// `model_used` when the beat network ran on Core ML. The two backends'
+/// beats differ slightly (see `engineering/decisions/apple-on-device-ai.md`),
+/// so results say which one made them.
+pub const COREML_MODEL: &str = "beat_this_small_coreml";
 
 /// Serializes model checks and downloads, so concurrent analyses never
 /// write the same file at once.
@@ -64,32 +90,52 @@ struct CoarseFrame {
     high_ratio: f32,
 }
 
-/// Ensures the MIT-licensed `Beat This!` small ONNX models exist in `model_dir`,
-/// downloading them on first use. A file whose hash doesn't match the pinned
-/// one, such as a partial or corrupted copy, is downloaded again.
-pub fn ensure_models(model_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
+/// Ensures the MIT-licensed `Beat This!` small ONNX beat network exists in
+/// `model_dir`, downloading it on first use. A file whose hash doesn't match
+/// the pinned one, such as a partial or corrupted copy, is downloaded again.
+pub fn ensure_beat_model(model_dir: &Path) -> Result<PathBuf, String> {
     let _guard = MODEL_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     fs::create_dir_all(model_dir)
         .map_err(|err| format!("failed to create model cache dir: {err}"))?;
-    let mel_path = ensure_model(model_dir, &MEL_MODEL)?;
-    let beat_path = ensure_model(model_dir, &BEAT_MODEL)?;
-    Ok((mel_path, beat_path))
-}
-
-fn ensure_model(model_dir: &Path, model: &ModelFile) -> Result<PathBuf, String> {
-    let path = model_dir.join(model.name);
-    let cached = fs::read(&path).ok();
-    if cached.is_some_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == model.blake3) {
+    let path = model_dir.join(BEAT_MODEL.name);
+    if has_hash(&path, &BEAT_MODEL) {
         return Ok(path);
     }
     let url = format!(
         "https://raw.githubusercontent.com/danigb/beat-this-rs/{MODEL_COMMIT}/models/{}",
-        model.name
+        BEAT_MODEL.name
     );
-    download_verified(&url, model.blake3, &path)?;
+    download_verified(&url, BEAT_MODEL.blake3, &path)?;
     Ok(path)
+}
+
+/// Writes the embedded mel front end into `model_dir` unless a copy with the
+/// right hash is already there (an older version downloaded the same file).
+pub fn ensure_mel_model(model_dir: &Path) -> Result<PathBuf, String> {
+    let _guard = MODEL_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fs::create_dir_all(model_dir)
+        .map_err(|err| format!("failed to create model cache dir: {err}"))?;
+    let path = model_dir.join(MEL_MODEL.name);
+    if has_hash(&path, &MEL_MODEL) {
+        return Ok(path);
+    }
+    let tmp = path.with_extension(format!("onnx.{}.part", std::process::id()));
+    let result = fs::write(&tmp, MEL_BYTES)
+        .and_then(|()| fs::rename(&tmp, &path))
+        .map_err(|err| format!("failed to write {}: {err}", path.display()));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result.map(|()| path)
+}
+
+/// Whether the file at `path` matches `model`'s pinned hash.
+fn has_hash(path: &Path, model: &ModelFile) -> bool {
+    fs::read(path).is_ok_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == model.blake3)
 }
 
 /// Downloads `url` to a temporary file, checks its BLAKE3 hash, and only
@@ -136,6 +182,103 @@ fn download_verified(url: &str, blake3_hex: &str, dest: &Path) -> Result<(), Str
     result
 }
 
+type RtenModel = <RtenRuntime as Runtime>::Model;
+
+/// The model type `BeatThis` runs both networks through: the mel front end is
+/// always [`BeatModel::Rten`]; the beat network is whichever backend was
+/// chosen.
+enum BeatModel {
+    Rten(Box<RtenModel>),
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    CoreMl(CoreMlBeat),
+}
+
+/// The beat network on Core ML, with the `rten` network behind it. A chunk
+/// that Core ML fails to run is rerun on `rten`, loading it (and
+/// downloading it, if it isn't cached) on the first failure, and every later
+/// chunk stays there, so a track is never lost to a Core ML fault.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+struct CoreMlBeat {
+    model: &'static overtone_coreml::Model,
+    model_dir: PathBuf,
+    fallback: Option<Box<RtenModel>>,
+    /// Set once any chunk ran on `rten`, so the result isn't labelled Core ML.
+    fell_back: Arc<AtomicBool>,
+}
+
+impl Model for BeatModel {
+    fn run(&mut self, inputs: &[(&str, &Tensor)]) -> anyhow::Result<HashMap<String, Tensor>> {
+        match self {
+            Self::Rten(model) => model.run(inputs),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            Self::CoreMl(beat) => beat.run(inputs),
+        }
+    }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+impl CoreMlBeat {
+    fn run(&mut self, inputs: &[(&str, &Tensor)]) -> anyhow::Result<HashMap<String, Tensor>> {
+        if self.fallback.is_none() {
+            let chunk = inputs
+                .first()
+                .map(|(_, tensor)| *tensor)
+                .ok_or_else(|| anyhow::anyhow!("no input chunk"))?;
+            match coreml::run(self.model, chunk) {
+                Ok(outputs) => return Ok(outputs),
+                Err(error) => {
+                    log::warn!("Core ML Beat This! failed, using rten: {error}");
+                    self.fell_back.store(true, Ordering::Relaxed);
+                    let path = ensure_beat_model(&self.model_dir).map_err(anyhow::Error::msg)?;
+                    self.fallback = Some(Box::new(RtenRuntime.load_model(&path)?));
+                }
+            }
+        }
+        match self.fallback.as_mut() {
+            Some(model) => model.run(inputs),
+            None => unreachable!("the fallback was just loaded"),
+        }
+    }
+}
+
+/// `Beat This!` loaded on its best backend, and whether a Core ML run ended
+/// up on `rten` anyway (`None` when the backend is `rten` from the start).
+struct Loaded {
+    beat_this: BeatThis<BeatModel>,
+    fell_back: Option<Arc<AtomicBool>>,
+}
+
+/// Loads the mel front end on `rten` and the beat network on the best
+/// backend: Core ML on Apple silicon, falling back to `rten`, which needs
+/// the beat network downloaded. `None` when neither can load, and the caller
+/// uses the DSP grid.
+fn load_beat_this(model_dir: &Path) -> Option<Loaded> {
+    let mel_path = ensure_mel_model(model_dir).ok()?;
+    let mel = BeatModel::Rten(Box::new(RtenRuntime.load_model(&mel_path).ok()?));
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if let Some(model) = coreml::model() {
+        let fell_back = Arc::new(AtomicBool::new(false));
+        let beat = BeatModel::CoreMl(CoreMlBeat {
+            model,
+            model_dir: model_dir.to_path_buf(),
+            fallback: None,
+            fell_back: Arc::clone(&fell_back),
+        });
+        return Some(Loaded {
+            beat_this: BeatThis::from_models(mel, beat),
+            fell_back: Some(fell_back),
+        });
+    }
+
+    let beat_path = ensure_beat_model(model_dir).ok()?;
+    let beat = BeatModel::Rten(Box::new(RtenRuntime.load_model(&beat_path).ok()?));
+    Some(Loaded {
+        beat_this: BeatThis::from_models(mel, beat),
+        fell_back: None,
+    })
+}
+
 /// Runs `Beat This!` + hybrid DSP structural analysis on `path`.
 ///
 /// Decodes the audio once, streaming mono chunks into `Beat This!` while
@@ -158,12 +301,11 @@ pub fn analyze_beat_structure(path: &Path, model_dir: &Path) -> Result<BeatStruc
     let sample_rate = source.info().sample_rate_hz.max(1);
 
     // Prepare Beat This! (or fall back to DSP if offline/unavailable).
-    let mut beat_this = ensure_models(model_dir)
-        .ok()
-        .and_then(|(mel, beat)| BeatThis::new(&RtenRuntime, &mel, &beat).ok());
-    let mut beat_stream = beat_this
+    let mut loaded = load_beat_this(model_dir);
+    let fell_back = loaded.as_ref().and_then(|l| l.fell_back.clone());
+    let mut beat_stream = loaded
         .as_mut()
-        .and_then(|bt| bt.stream(sample_rate).ok());
+        .and_then(|l| l.beat_this.stream(sample_rate).ok());
 
     let mut feature_extractor = CoarseFeatureExtractor::new(sample_rate);
     let mut mono_buf = Vec::with_capacity(8192);
@@ -199,11 +341,11 @@ pub fn analyze_beat_structure(path: &Path, model_dir: &Path) -> Result<BeatStruc
 
     let (beats, downbeats, model_used) = if let Some(stream) = beat_stream {
         if let Ok(analysis) = stream.finish() {
-            (
-                analysis.beats,
-                analysis.downbeats,
-                "beat_this_small".to_string(),
-            )
+            let on_coreml = fell_back
+                .as_ref()
+                .is_some_and(|flag| !flag.load(Ordering::Relaxed));
+            let model = if on_coreml { COREML_MODEL } else { RTEN_MODEL };
+            (analysis.beats, analysis.downbeats, model.to_string())
         } else {
             let (b, db) = dsp_fallback_beats(&coarse, duration_sec);
             (b, db, DSP_FALLBACK_MODEL.to_string())
@@ -617,6 +759,298 @@ impl CoarseFeatureExtractor {
 mod tests {
     use super::*;
 
+    use sha2::{Digest, Sha256};
+
+    /// A four-on-the-floor drum loop at `bpm`: a kick on every beat and a
+    /// clap on beats two and four, mono at 44.1 kHz.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    fn drum_loop(bpm: f32, seconds: f32) -> Vec<f32> {
+        const RATE: f32 = 44_100.0;
+        let beat = 60.0 / bpm;
+        let mut samples = vec![0.0_f32; (seconds * RATE) as usize];
+        let mut noise = 0x2545_F491_4F6C_DD1D_u64;
+        let mut beat_index = 0_u32;
+        loop {
+            let start = (beat_index as f32 * beat * RATE) as usize;
+            if start >= samples.len() {
+                break;
+            }
+            for i in 0..(0.3 * RATE) as usize {
+                let Some(sample) = samples.get_mut(start + i) else {
+                    break;
+                };
+                let t = i as f32 / RATE;
+                // Kick: a sine sweeping down from 130 to 50 Hz.
+                let phase =
+                    std::f32::consts::TAU * (50.0 * t + 80.0 * (1.0 - (-30.0 * t).exp()) / 30.0);
+                *sample += 0.8 * phase.sin() * (-12.0 * t).exp();
+            }
+            let hat = start;
+            let clap = beat_index % 2 == 1;
+            for i in 0..if clap { (0.12 * RATE) as usize } else { 0 } {
+                let Some(sample) = samples.get_mut(hat + i) else {
+                    break;
+                };
+                noise ^= noise << 13;
+                noise ^= noise >> 7;
+                noise ^= noise << 17;
+                let white = (noise >> 40) as f32 / (1_u64 << 24) as f32 * 2.0 - 1.0;
+                *sample += 0.4 * white * (-40.0 * i as f32 / RATE).exp();
+            }
+            beat_index += 1;
+        }
+        samples
+    }
+
+    fn sha256_hex(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    fn listed_sha256(path: &str) -> String {
+        let sums = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/models/SHA256SUMS"));
+        sums.lines()
+            .find_map(|line| line.strip_suffix(path).map(str::trim_end))
+            .unwrap_or_else(|| panic!("{path} isn't in SHA256SUMS"))
+            .to_owned()
+    }
+
+    #[test]
+    fn embedded_mel_model_matches_its_hashes() {
+        assert_eq!(
+            blake3::hash(MEL_BYTES).to_hex().as_str(),
+            MEL_MODEL.blake3,
+            "the embedded mel model isn't the pinned one"
+        );
+        assert_eq!(
+            sha256_hex(MEL_BYTES),
+            listed_sha256("mel_spectrogram.onnx"),
+            "models/SHA256SUMS is out of date"
+        );
+    }
+
+    #[test]
+    fn ensure_mel_model_writes_and_repairs_the_embedded_copy() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let path = ensure_mel_model(dir.path()).expect("write");
+        assert_eq!(fs::read(&path).expect("read"), MEL_BYTES);
+        // A truncated copy (an interrupted older download) is replaced.
+        fs::write(&path, &MEL_BYTES[..100]).expect("truncate");
+        assert_eq!(ensure_mel_model(dir.path()).expect("repair"), path);
+        assert_eq!(fs::read(&path).expect("read"), MEL_BYTES);
+        // Nothing else is left behind.
+        assert_eq!(fs::read_dir(dir.path()).expect("list").count(), 1);
+    }
+
+    /// The `rten` beat network, downloaded once into a shared temporary
+    /// folder. `None` when it can't be fetched (offline), and the comparing
+    /// tests skip.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    fn rten_models() -> Option<(PathBuf, PathBuf)> {
+        let dir = std::env::temp_dir().join("overtone-beat-this-test-models");
+        let mel = ensure_mel_model(&dir).ok()?;
+        let beat = ensure_beat_model(&dir).ok()?;
+        Some((mel, beat))
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    fn f_measure(reference: &[f32], test: &[f32]) -> f64 {
+        if reference.is_empty() && test.is_empty() {
+            return 1.0;
+        }
+        let mut used = vec![false; test.len()];
+        let mut hits = 0_usize;
+        for &r in reference {
+            let best = test
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !used[*i])
+                .map(|(i, &t)| (i, (t - r).abs()))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((i, d)) = best
+                && d <= 0.07
+            {
+                used[i] = true;
+                hits += 1;
+            }
+        }
+        let precision = hits as f64 / test.len().max(1) as f64;
+        let recall = hits as f64 / reference.len().max(1) as f64;
+        if precision + recall > 0.0 {
+            2.0 * precision * recall / (precision + recall)
+        } else {
+            0.0
+        }
+    }
+
+    /// Core ML takes one fixed 1500-frame chunk. Short chunks are padded and
+    /// their outputs cut back, and a chunk that can't fit is refused.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn coreml_pads_short_chunks_and_refuses_long_ones() {
+        let model = coreml::model().expect("Core ML loads the embedded model");
+        for frames in [1, 12, 500, 1499, coreml::CHUNK_FRAMES] {
+            let chunk = Tensor {
+                shape: vec![1, frames, coreml::MELS],
+                data: vec![0.1; frames * coreml::MELS],
+            };
+            let outputs = coreml::run(model, &chunk).expect("runs");
+            for name in ["beat_logits", "downbeat_logits"] {
+                let output = &outputs[name];
+                assert_eq!(output.data.len(), frames, "{name} at {frames} frames");
+                assert!(output.data.iter().all(|v| v.is_finite()));
+            }
+        }
+        let too_long = Tensor {
+            shape: vec![1, 1501, coreml::MELS],
+            data: vec![0.0; 1501 * coreml::MELS],
+        };
+        assert!(coreml::run(model, &too_long).is_err());
+    }
+
+    /// The embedded Core ML files are the ones the converter produced.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn embedded_coreml_model_matches_its_checksums() {
+        let sums = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/models/SHA256SUMS"));
+        for (name, bytes) in &coreml::FILES {
+            let path = format!("beat-this-small.mlmodelc/{name}");
+            assert_eq!(
+                listed_sha256(&path),
+                sha256_hex(bytes),
+                "{path}: rerun scripts/convert-beat-this-coreml.py"
+            );
+        }
+        assert_eq!(
+            sums.lines()
+                .filter(|line| line.contains("  beat-this-small.mlmodelc/"))
+                .count(),
+            coreml::FILES.len(),
+            "SHA256SUMS lists other Beat This! files"
+        );
+    }
+
+    /// Core ML and `rten` run the same network, so on a clear drum loop,
+    /// longer than two chunks, their beats and downbeats agree. On real
+    /// tracks the spike measured a mean beat F of 0.92 against `rten`
+    /// (`engineering/decisions/apple-on-device-ai.md`); a clean loop should
+    /// do better, so this asks for 0.95 on beats and 0.6 on downbeats.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn coreml_matches_rten() {
+        let Some((mel, beat)) = rten_models() else {
+            eprintln!("skipped: the rten Beat This! model isn't downloadable here");
+            return;
+        };
+        let mut rten = BeatThis::new(&RtenRuntime, &mel, &beat).expect("rten");
+        let coreml_beat = BeatModel::CoreMl(CoreMlBeat {
+            model: coreml::model().expect("Core ML"),
+            model_dir: PathBuf::new(),
+            fallback: None,
+            fell_back: Arc::new(AtomicBool::new(false)),
+        });
+        let mel_model = BeatModel::Rten(Box::new(RtenRuntime.load_model(&mel).expect("mel")));
+        let mut hybrid = BeatThis::from_models(mel_model, coreml_beat);
+
+        // 5 s is one chunk padded to 1500 frames, 75 s spans three chunks.
+        for (seconds, bpm) in [(5.0, 128.0), (75.0, 128.0), (75.0, 174.0)] {
+            let samples = drum_loop(bpm, seconds);
+            let a = rten.analyze_audio(&samples, 44_100).expect("rten");
+            let b = hybrid.analyze_audio(&samples, 44_100).expect("Core ML");
+            eprintln!(
+                "{seconds} s at {bpm}: rten {} beats, Core ML {} beats",
+                a.beats.len(),
+                b.beats.len()
+            );
+            let beats = f_measure(&a.beats, &b.beats);
+            let downbeats = f_measure(&a.downbeats, &b.downbeats);
+            if seconds > 30.0 {
+                assert!(beats >= 0.95, "{seconds} s at {bpm}: beat F {beats}");
+                // Identical bars carry little downbeat cue, so this is looser than the
+                // 0.81 the spike measured on real tracks.
+                assert!(
+                    downbeats >= 0.6,
+                    "{seconds} s at {bpm}: downbeat F {downbeats}"
+                );
+                let (x, y) = (estimate_bpm(&a.beats), estimate_bpm(&b.beats));
+                assert!((x - y).abs() <= 0.5, "tempo {x} against {y}");
+                assert!((y - bpm).abs() <= 1.0, "Core ML tempo {y} for a {bpm} loop");
+            }
+            // A 5 s clip is too short to settle on a phase, so there only the
+            // run itself and the output lengths are checked.
+            assert_eq!(a.beat_logits.len(), b.beat_logits.len());
+        }
+    }
+
+    /// A chunk Core ML can't run goes to `rten`, and the result says so.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn coreml_failure_falls_back_to_rten() {
+        let dir = std::env::temp_dir().join("overtone-beat-this-test-models");
+        if ensure_beat_model(&dir).is_err() {
+            eprintln!("skipped: the rten Beat This! model isn't downloadable here");
+            return;
+        }
+        let fell_back = Arc::new(AtomicBool::new(false));
+        let mut beat = CoreMlBeat {
+            model: coreml::model().expect("Core ML"),
+            model_dir: dir,
+            fallback: None,
+            fell_back: Arc::clone(&fell_back),
+        };
+        // Core ML refuses 1501 frames; rten's network takes any length.
+        let chunk = Tensor {
+            shape: vec![1, 1501, coreml::MELS],
+            data: vec![0.0; 1501 * coreml::MELS],
+        };
+        let outputs = beat.run(&[("spectrogram", &chunk)]).expect("rten runs it");
+        assert!(fell_back.load(Ordering::Relaxed));
+        assert!(!outputs.is_empty());
+    }
+
+    /// Through the real entry point on a WAV file: Core ML needs no download,
+    /// so this runs offline, labels the result, and handles a track shorter
+    /// than one chunk.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn analyze_beat_structure_uses_coreml_on_apple_silicon() {
+        use overtone_testkit::{Fixture, Signal, write_samples};
+
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        for (name, seconds) in [("short.wav", 3.0), ("long.wav", 45.0)] {
+            let signal = Signal {
+                channels: 1,
+                seconds,
+                ..Signal::cd(20_000.0)
+            };
+            let path = dir.path().join(name);
+            write_samples(
+                &path,
+                &drum_loop(124.0, seconds),
+                &signal,
+                Fixture::Wav { bits: 16 },
+            )
+            .expect("write");
+            let structure =
+                analyze_beat_structure(&path, &dir.path().join("models")).expect("analyzes");
+            assert_eq!(structure.model_used, COREML_MODEL, "{name}");
+            assert!(is_model_result(&structure));
+            if seconds > 30.0 {
+                assert!(
+                    (structure.bpm - 124.0).abs() <= 1.0,
+                    "{name}: {} BPM",
+                    structure.bpm
+                );
+            }
+        }
+    }
+
     #[test]
     fn only_model_results_are_worth_caching() {
         let mut structure = BeatStructure {
@@ -629,7 +1063,7 @@ mod tests {
             model_used: DSP_FALLBACK_MODEL.to_owned(),
         };
         assert!(!is_model_result(&structure));
-        structure.model_used = "beat_this_small".to_owned();
+        structure.model_used = RTEN_MODEL.to_owned();
         assert!(is_model_result(&structure));
     }
 
