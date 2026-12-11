@@ -36,7 +36,7 @@ mod imp {
     const MELS: usize = 128;
 
     enum Either {
-        Rten(<RtenRuntime as Runtime>::Model),
+        Rten(Box<<RtenRuntime as Runtime>::Model>),
         CoreMl(overtone_coreml::Model),
     }
 
@@ -93,7 +93,7 @@ mod imp {
 
         let mut rten = BeatThis::new(&RtenRuntime, &mel_path, &beat_path).expect("rten models");
         let mut hybrid = BeatThis::from_models(
-            Either::Rten(RtenRuntime.load_model(&mel_path).expect("mel")),
+            Either::Rten(Box::new(RtenRuntime.load_model(&mel_path).expect("mel"))),
             Either::CoreMl(overtone_coreml::Model::load(&coreml, units).expect("coreml")),
         );
 
