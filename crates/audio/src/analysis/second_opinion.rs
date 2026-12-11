@@ -22,6 +22,13 @@ use overtone_model::{AudioFormat, ModelOpinion, QualityReport, QualityVerdict};
 
 use super::verdict::HIRES_MIN_RATE_HZ;
 
+// The Core ML backend and the front end that feeds it are macOS only; tract
+// runs lossprint's own front end.
+#[cfg(target_os = "macos")]
+pub mod coreml;
+#[cfg(target_os = "macos")]
+mod front_end;
+
 /// Name and version stored with each opinion.
 pub const MODEL_NAME: &str = "lossprint 1.0";
 
@@ -30,9 +37,25 @@ const AGREE_SUSPECT_PROBABILITY: f32 = 0.9;
 /// Confidence kept for a spectral Suspect the model calls clean.
 const DISPUTED_SUSPECT_SCALE: f32 = 0.8;
 
-/// Model runs allowed at once. One run holds about 500 MB at its peak, so
-/// four audit workers scoring together would hold 2 GB.
+/// tract runs allowed at once. One run holds about 500 MB at its peak, so
+/// four audit workers scoring together would hold 2 GB. Core ML runs need
+/// about 50 MB and take turns on one shared model instead.
 const MAX_CONCURRENT_RUNS: usize = 2;
+
+/// The model's codec families, in its output order, as our codec ids (AAC
+/// encoders are one codec here).
+const FAMILIES: [&str; FAMILY_COUNT] = ["mp3", "aac", "vorbis", "opus", "wma", "mp2", "musepack"];
+const FAMILY_COUNT: usize = 7;
+/// lossprint's encoder for each family, to read its pooled scores.
+const FAMILY_ENCODERS: [Encoder; FAMILY_COUNT] = [
+    Encoder::Mp3,
+    Encoder::FfmpegAac,
+    Encoder::Vorbis,
+    Encoder::Opus,
+    Encoder::Wma,
+    Encoder::Mp2,
+    Encoder::Musepack,
+];
 
 /// Whether the model can read files of this format.
 pub fn applies_to(format: AudioFormat) -> bool {
@@ -40,6 +63,56 @@ pub fn applies_to(format: AudioFormat) -> bool {
         format,
         AudioFormat::Flac | AudioFormat::Wav | AudioFormat::Aiff
     )
+}
+
+/// Which runtime runs the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    /// lossprint's own pipeline on tract: CPU only, the exact reference.
+    Tract,
+    /// The converted fp16 model on Core ML (macOS). Only full 14.5 s windows
+    /// at 44.1 or 48 kHz family rates; [`score_with`] returns `None` for
+    /// anything else.
+    #[cfg(target_os = "macos")]
+    CoreMl,
+}
+
+/// The model's outputs for one window.
+#[derive(Debug, Clone, Copy)]
+pub struct WindowScore {
+    transcode_probability: f32,
+    family_probabilities: [f32; FAMILY_COUNT],
+    bitrate_kbps: f32,
+}
+
+impl WindowScore {
+    /// Probability that the window was decoded from a lossy file.
+    pub fn transcode_probability(&self) -> f32 {
+        self.transcode_probability
+    }
+}
+
+/// Outputs pooled over a track's windows, as lossprint pools them:
+/// probabilities averaged, bitrate averaged in log2 space.
+#[cfg(target_os = "macos")]
+fn pool(scores: &[WindowScore]) -> WindowScore {
+    debug_assert!(!scores.is_empty());
+    let windows = scores.len() as f32;
+    let mut transcode_sum = 0.0_f32;
+    let mut family_sums = [0.0_f32; FAMILY_COUNT];
+    let mut log2_bitrate_sum = 0.0_f32;
+    for score in scores {
+        transcode_sum += score.transcode_probability;
+        for (sum, probability) in family_sums.iter_mut().zip(score.family_probabilities) {
+            *sum += probability;
+        }
+        log2_bitrate_sum += score.bitrate_kbps.max(1.0).log2();
+    }
+    WindowScore {
+        transcode_probability: transcode_sum / windows,
+        family_probabilities: family_sums.map(|sum| sum / windows),
+        bitrate_kbps: (log2_bitrate_sum / windows).exp2(),
+    }
 }
 
 fn scanner() -> Option<&'static Scanner> {
@@ -91,29 +164,111 @@ static SLOTS: Slots = Slots {
 /// Scores `path` with the model. `None` when the model couldn't load or
 /// couldn't read the file (too short, more than two channels, an unusual
 /// sample rate): the spectral verdict then stands alone.
+///
+/// On macOS, Core ML scores tracks whose windows it takes (any track over
+/// 14.5 s at a 44.1 or 48 kHz family rate) and tract the rest.
 pub fn score(path: &Path) -> Option<ModelOpinion> {
+    #[cfg(target_os = "macos")]
+    match score_coreml(path) {
+        CoreMlScore::Scored(score) => return Some(opinion(&score)),
+        CoreMlScore::Unreadable => return None,
+        CoreMlScore::Unsupported => {}
+    }
+    score_tract(path).map(|score| opinion(&score))
+}
+
+/// Scores `path` on one backend only, with no fallback: for comparing the
+/// backends.
+pub fn score_with(path: &Path, backend: Backend) -> Option<ModelOpinion> {
+    let score = match backend {
+        Backend::Tract => score_tract(path),
+        #[cfg(target_os = "macos")]
+        Backend::CoreMl => match score_coreml(path) {
+            CoreMlScore::Scored(score) => Some(score),
+            CoreMlScore::Unreadable | CoreMlScore::Unsupported => None,
+        },
+    };
+    score.map(|score| opinion(&score))
+}
+
+fn score_tract(path: &Path) -> Option<WindowScore> {
     let scanner = scanner()?;
     let file = File::open(path).ok()?;
     let score = {
         let _slot = SLOTS.take();
         scanner.score_file(file).ok()?
     };
-    let probability = score.transcode_probability();
-    let transcode = probability >= ModelOpinion::TRANSCODE_THRESHOLD;
-    Some(ModelOpinion {
-        model: MODEL_NAME.to_string(),
-        transcode_probability: probability,
-        encoder: transcode.then(|| codec_id(score.most_likely_encoder().0).to_string()),
-        bitrate_kbps: transcode.then(|| score.bitrate_kbps()),
+    Some(WindowScore {
+        transcode_probability: score.transcode_probability(),
+        family_probabilities: FAMILY_ENCODERS.map(|encoder| score.encoder_probability(encoder)),
+        bitrate_kbps: score.bitrate_kbps(),
     })
 }
 
-/// Our identifier for a model encoder: AAC encoders are one codec here.
-fn codec_id(encoder: Encoder) -> &'static str {
-    match encoder {
-        Encoder::FfmpegAac | Encoder::AacAt | Encoder::FdkAac => "aac",
-        other => other.as_str(),
+#[cfg(target_os = "macos")]
+enum CoreMlScore {
+    Scored(WindowScore),
+    /// Neither backend can read the file.
+    Unreadable,
+    /// Core ML can't take this file's windows, or isn't available; tract can.
+    Unsupported,
+}
+
+#[cfg(target_os = "macos")]
+fn score_coreml(path: &Path) -> CoreMlScore {
+    static TRANSFORMS: OnceLock<front_end::TransformCache> = OnceLock::new();
+    let Some(models) = coreml::models() else {
+        return CoreMlScore::Unsupported;
+    };
+    let Ok(file) = File::open(path) else {
+        return CoreMlScore::Unreadable;
+    };
+    let Ok(clips) = front_end::decode_file(file) else {
+        return CoreMlScore::Unreadable;
+    };
+    if !clips
+        .iter()
+        .all(|clip| coreml::FRAME_COUNTS.contains(&front_end::frame_count(clip)))
+    {
+        return CoreMlScore::Unsupported;
     }
+    let transforms = TRANSFORMS.get_or_init(front_end::TransformCache::default);
+    let mut scores = Vec::with_capacity(clips.len());
+    for clip in &clips {
+        let (window, frames) = transforms
+            .get(clip.sample_rate)
+            .write_window(&clip.channels);
+        match coreml::run(models, &window, frames) {
+            Ok(score) => scores.push(score),
+            Err(error) => {
+                log::warn!("Core ML failed on {}, using tract: {error}", path.display());
+                return CoreMlScore::Unsupported;
+            }
+        }
+    }
+    CoreMlScore::Scored(pool(&scores))
+}
+
+fn opinion(score: &WindowScore) -> ModelOpinion {
+    let probability = score.transcode_probability;
+    let transcode = probability >= ModelOpinion::TRANSCODE_THRESHOLD;
+    ModelOpinion {
+        model: MODEL_NAME.to_string(),
+        transcode_probability: probability,
+        encoder: transcode.then(|| most_likely_family(score).to_string()),
+        bitrate_kbps: transcode.then_some(score.bitrate_kbps),
+    }
+}
+
+/// The most likely codec family; the first wins a tie, as in lossprint.
+fn most_likely_family(score: &WindowScore) -> &'static str {
+    let mut best = 0;
+    for (index, &probability) in score.family_probabilities.iter().enumerate() {
+        if probability > score.family_probabilities[best] {
+            best = index;
+        }
+    }
+    FAMILIES[best]
 }
 
 fn codec_label(id: &str) -> &str {
@@ -329,10 +484,34 @@ mod tests {
     }
 
     #[test]
-    fn aac_encoders_share_one_codec_id() {
-        assert_eq!(codec_id(Encoder::FfmpegAac), "aac");
-        assert_eq!(codec_id(Encoder::AacAt), "aac");
-        assert_eq!(codec_id(Encoder::Opus), "opus");
+    fn families_follow_the_model_columns() {
+        let mut score = WindowScore {
+            transcode_probability: 0.9,
+            family_probabilities: [0.0; FAMILY_COUNT],
+            bitrate_kbps: 128.0,
+        };
+        score.family_probabilities[1] = 0.6;
+        assert_eq!(most_likely_family(&score), "aac");
+        score.family_probabilities[3] = 0.7;
+        assert_eq!(most_likely_family(&score), "opus");
+        // Ties go to the first column, as in lossprint.
+        score.family_probabilities = [0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0];
+        assert_eq!(most_likely_family(&score), "mp3");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pooling_averages_probabilities_and_log_bitrate() {
+        let window = |p: f32, kbps: f32| WindowScore {
+            transcode_probability: p,
+            family_probabilities: [p, 1.0 - p, 0.0, 0.0, 0.0, 0.0, 0.0],
+            bitrate_kbps: kbps,
+        };
+        let pooled = pool(&[window(0.2, 128.0), window(0.8, 512.0)]);
+        assert!((pooled.transcode_probability - 0.5).abs() < 1e-6);
+        assert!((pooled.family_probabilities[0] - 0.5).abs() < 1e-6);
+        // Geometric mean of 128 and 512.
+        assert!((pooled.bitrate_kbps - 256.0).abs() < 1e-3);
     }
 
     #[test]

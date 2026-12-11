@@ -3,3 +3,5 @@
 *.sql text eol=lf
 *.nml -text
 app/src/bindings/*.ts text eol=lf
+# Generated Core ML models, embedded byte for byte.
+crates/audio/models/** -text -diff

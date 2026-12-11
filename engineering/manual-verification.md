@@ -13,7 +13,7 @@ alias ot='cargo run -q --release -p overtone-cli -- --library /tmp/overtone-veri
 ## Setup
 
 - [x] Scan the testing ground: `ot scan local/music`. Expect about 1,151 tracks and no tag read failures. Checked December 10, 2026: 1,151 tracks. `Tokyo Drift` now reads its tags; its empty `LIST` chunk is flagged by the import check instead ("ffmpeg refuses to open the file").
-- [ ] Run the audit: `ot audit`. Expect roughly 1,082 pass, 39 warning, 25 suspect, 5 inconclusive (analyzer version 6), taking about 12 minutes. Checked December 10, 2026 at version 3: 1,089 pass, 34 warning, 23 suspect, 5 inconclusive; the desktop app's audit gave the same counts. Version 4 moved one Warning to Suspect (see the analyzer version 4 measurement).
+- [ ] Run the audit: `ot audit`. Expect roughly 1,082 pass, 39 warning, 25 suspect, 5 inconclusive (analyzer version 6), taking about 4 to 5 minutes on an Apple Silicon Mac (about 12 without Core ML). Checked December 10, 2026 at version 3: 1,089 pass, 34 warning, 23 suspect, 5 inconclusive; the desktop app's audit gave the same counts. Version 4 moved one Warning to Suspect (see the analyzer version 4 measurement).
 
 ## Quality analysis (listen and look)
 
@@ -349,7 +349,8 @@ See [Apple on-device AI](decisions/apple-on-device-ai.md).
 
 ## Trained model second opinion (analyzer version 6)
 
-- [ ] Run **Audit pending tracks** in the app and watch Activity Monitor: the audit should take about 12 minutes on `local/` and stay under about 2 GB. Note whether the Mac stays responsive.
+- [ ] Run **Audit pending tracks** in the app and watch Activity Monitor: the audit should take about 4 to 5 minutes on `local/` with the model on Core ML, and stay under about 500 MB. Note whether the Mac stays responsive.
+- [ ] On an Intel Mac, if one is available, audit a few lossless tracks and check the log has no "Core ML model unavailable" warning (Core ML runs there on CPU and GPU).
 - [ ] Open Raiser, Zeal and Coppa "Pipebomb" in the inspector: the verdict is Warning, **Spectral check** reads Pass and **Trained model** reads about 99.7% lossy, MP3, both marked, and the reason explains the disagreement. Check the layout at the minimum window size.
 - [ ] Open Bring Me The Horizon "Can You Feel My Heart (Sota Remix)": Suspect, with the reason saying both checks agree on Opus.
 - [ ] Review the 7 newly flagged tracks (Pipebomb, ROOM202 "Are U Feelin Me", Hackney Pigeon, Nuh Failer, Sub Focus "I Found You", ARTERIES, Acraze "Do It To It") and mark each Verified OK or Replace wanted, so the false-positive rate on real files can be recorded.

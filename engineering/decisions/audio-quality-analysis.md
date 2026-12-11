@@ -202,7 +202,31 @@ The report keeps the spectral rules' own verdict and confidence (`spectral_verdi
 
 **Results on `local/`:** 1,082 pass, 39 warning, 25 suspect, 5 inconclusive. The only changes from version 5 are the 7 Pass files the model flagged (now Warning) and Bring Me The Horizon "Can You Feel My Heart (Sota Remix)" (Warning to Suspect, Opus at about 106 kbps).
 
-**Next.** A Core ML build of the model ran a 14.5 s window in 3.7 ms on the Neural Engine and needed about 50 MB, against about 300 ms and 500 MB on `tract` ([measurements](../spikes/quality-detection-survey.md#core-ml-conversion)). `tract` stays for Linux, Windows, and as the reference. The soft 16 kHz shelf the model catches is also worth a spectral rule of our own, so the reason can point at it.
+**Next.** The soft 16 kHz shelf the model catches is worth a spectral rule of our own, so the reason can point at it.
+
+### Core ML backend
+
+Decided December 10, 2026, from the [Core ML spike](../spikes/quality-detection-survey.md#core-ml-conversion). On macOS the model runs on Core ML; Linux and Windows keep `tract` through the `lossprint` crate, which also stays the exact reference. The analyzer version stays 6, because no verdict changed (below).
+
+**Pipeline.** `second_opinion/front_end.rs` is a port of lossprint 1.1.0's private decoder and spectrogram (`src/audio.rs`, `src/spectrogram.rs`, MIT, credited in `THIRD-PARTY-NOTICES.md`). Porting beat asking upstream to expose it: it is about 300 lines whose behavior the weights pin, so it won't drift, and a new API would wait on an upstream release. `scripts/convert-lossprint-coreml.py` (pinned with uv) re-implements the network in PyTorch, loads the ONNX weights (LSTM gates reordered from ONNX's i, o, f, c to PyTorch's i, f, g, o), writes the bitrate head as `exp(x ln 2)`, checks the port against onnxruntime, and compiles one fp16 ML Program per frame count to `crates/audio/models/` with `SHA256SUMS`. The `.mlmodelc` files are embedded with `include_bytes!` and written once to a content-named folder in the temporary directory, because Core ML loads compiled models only from disk. Only the weights are byte-reproducible; `coremldata.bin` changes on every compile.
+
+**Two fixed shapes.** A 14.5 s window is 1,245 frames in the 44.1 kHz family (44.1, 88.2, 176.4 kHz) and 1,356 in the 48 kHz family. One model with both as enumerated shapes converted, but Core ML kept it off the Neural Engine (15 ms a window instead of 3.4-4.0 ms), so there are two fixed-shape models sharing one weights file, embedded once (2.8 MB; `check-added-large-files` excludes `crates/audio/models/`). Windows of any other length go to `tract`: tracks under 14.5 s or just over it, and other sample rates. None of the 430 files in `local/` needed that. 8-bit weights would fit under the 2 MB hook limit (1.4 MB) but moved probabilities by up to 0.008 and bitrates by 4% on synthetic input, against 0.002 and 0.1% for fp16, so fp16 ships.
+
+**Safety exception.** Every `objc2-core-ml` call is `unsafe`, which the workspace forbids. They live in one crate, `crates/coreml` (`overtone-coreml`, about 150 lines), whose lints deny `unsafe` except on blocks marked `#[allow(unsafe_code)]` with a SAFETY comment; callers get a safe `Model::load` and `Model::predict`. Apple doesn't document concurrent predictions on one `MLModel` as safe, so predictions take a lock. At 4 ms a window it never mattered: 8 threads were still faster than 4. Each prediction drains its own autorelease pool, because Rust threads have none.
+
+**Accuracy on `local/`** (`examples/lossprint_backends.rs compare`, all 430 lossless files, read-only): both backends scored every file. The largest probability difference was 0.0019 (mean 0.00005), bitrates differed by at most 0.22%, the most likely codec never changed, and no verdict flipped at 0.5 or 0.9. `tests/lossprint_coreml.rs` repeats the check on synthetic 44.1 and 48 kHz stereo and mono files, and checks that a 10 s file falls back to `tract`.
+
+**Cost on the M3** (macOS 27, release build):
+
+| Measure | tract | Core ML |
+|---|---|---|
+| One 14.5 s window, model only | about 300 ms, 500 MB | 3.4-4.0 ms (compute units ALL), about 50 MB |
+| Scoring the 430 files, 1 thread | | 133 s, 211 MB peak |
+| Scoring the 430 files, 4 threads | 518 s, 1.38 GB peak | 40 s, 404 MB peak |
+| Scoring the 430 files, 8 threads | | 34 s, 616 MB peak |
+| Full audit of `local/` (1,151 tracks), 4 threads | 716 s, 1.7 GB peak (version 6 baseline) | 258 s, 382 MB peak, the same 1,082 pass, 39 warning, 25 suspect, 5 inconclusive |
+
+The audit is now faster than version 5's (about 5 minutes) was without the model. The model's share of a track is now about 24 ms; the rest is decoding six windows and their FFTs. The 2-slot semaphore stays on the `tract` path only. Intel Macs run the same files on CPU and GPU (about 10 ms a window on the M3's GPU); this wasn't measured on Intel hardware.
 
 ## Analyzer version 5: Opus sources and padded bit depth
 

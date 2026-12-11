@@ -223,6 +223,8 @@ Run December 10, 2026 in a scratch folder (coremltools 9.0, torch 2.15, macOS 27
 
 Memory includes about 120 MB of test input held by the harness, so the model itself needs about 40-50 MB on Core ML against about 500 MB on tract. The compiled fp16 model is 2.8 MB. fp32 never runs on the Neural Engine.
 
+**Built** in December 2026: see [Core ML backend](../decisions/audio-quality-analysis.md#core-ml-backend). Enumerated shapes turned out to keep the model off the Neural Engine, so it ships as two fixed-shape models.
+
 **What it would take.** Core ML also runs on Intel Macs (CPU and GPU, no Neural Engine), and the compiled model is the same file for both architectures, so the universal DMG stays one download. Linux and Windows keep `tract`, which also stays the exact reference for tests. The work: the spectrogram front end (private in lossprint, so ported or exposed upstream), a Core ML call from Rust (`objc2-core-ml`), padding for short tracks, the compiled model shipped as an app resource, and a check on real audio that fp16 doesn't flip verdicts near the 0.5 threshold.
 
 ## Recommendation
