@@ -3515,6 +3515,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-core-ml"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "201b055e6acfa0f9f15568255d3f03ce2b54bc86d1814442dc69138e36813e18"
+dependencies = [
+ "objc2",
+ "objc2-foundation",
+]
+
+[[package]]
 name = "objc2-core-text"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3813,6 +3823,7 @@ dependencies = [
  "lofty",
  "log",
  "lossprint",
+ "overtone-coreml",
  "overtone-ffmpeg",
  "overtone-fs",
  "overtone-model",
@@ -3876,6 +3887,16 @@ dependencies = [
  "ts-rs",
  "unicode-normalization",
  "walkdir",
+]
+
+[[package]]
+name = "overtone-coreml"
+version = "0.1.0"
+dependencies = [
+ "objc2",
+ "objc2-core-ml",
+ "objc2-foundation",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

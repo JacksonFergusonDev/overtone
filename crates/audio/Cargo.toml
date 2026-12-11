@@ -30,6 +30,9 @@ thiserror.workspace = true
 ureq.workspace = true
 xattr.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+overtone-coreml.workspace = true
+
 [dev-dependencies]
 blake3 = { workspace = true, features = ["mmap", "rayon"] }
 overtone-testkit.workspace = true

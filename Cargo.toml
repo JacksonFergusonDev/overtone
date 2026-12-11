@@ -70,6 +70,9 @@ ebur128 = "0.1.11"
 # Trained transcode detector, MIT code and weights. Pinned: a new model
 # changes verdicts and needs an analyzer version bump.
 lossprint = { version = "=1.1.0", default-features = false }
+objc2 = "0.6.5"
+objc2-core-ml = { version = "0.3.2", default-features = false, features = ["std", "MLModel", "MLModelConfiguration", "MLMultiArray", "MLFeatureValue", "MLFeatureProvider", "MLDictionaryFeatureProvider", "MLModelError"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSError", "NSString", "NSURL", "NSValue"] }
 flacenc = "0.5.1"
 indicatif = "0.18.6"
 hound = "3.5.1"
@@ -112,5 +115,6 @@ overtone-model = { path = "crates/model" }
 overtone-fs = { path = "crates/fs" }
 overtone-ffmpeg = { path = "crates/ffmpeg" }
 overtone-apple-helper = { path = "crates/apple-helper" }
+overtone-coreml = { path = "crates/coreml" }
 overtone-metadata = { path = "crates/metadata" }
 overtone-testkit = { path = "crates/testkit" }

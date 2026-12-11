@@ -6,6 +6,8 @@ Overtone is licensed GPL-3.0-only. This file records code and format knowledge t
 
 The audio crate depends on [lossprint](https://github.com/maxdjohnson/lossprint) 1.1.0, whose trained model (`model/model.onnx`, the lossprint 1.0 weights) is compiled into Overtone. The [model card](https://huggingface.co/maxdj/lossprint) states the weights are MIT licensed, like the code; the source of the training audio is not stated.
 
+On macOS, Overtone also embeds a Core ML conversion of the same weights (`crates/audio/models/`, made by `scripts/convert-lossprint-coreml.py`, which re-implements the network in PyTorch), and `crates/audio/src/analysis/second_opinion/front_end.rs` is a port of lossprint's private decoding and spectrogram code (`src/audio.rs` and `src/spectrogram.rs` in lossprint 1.1.0). Both are covered by the notice below.
+
 ```text
 MIT License
 

@@ -75,7 +75,8 @@ pub struct AnalysisOptions {
     pub key: bool,
     /// Also score WAV, AIFF, and FLAC files with the trained model
     /// ([`second_opinion`]) and weigh its opinion into the verdict. Costs
-    /// about 2 s of CPU per track.
+    /// about 0.3 s per track on macOS (Core ML) and about 2 s of CPU
+    /// elsewhere (tract).
     pub model: bool,
 }
 
