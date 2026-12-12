@@ -2393,6 +2393,93 @@ details summary {
   white-space: nowrap;
 }
 
+/* Inline analysis progress indicator */
+
+.inspect-analysis-status {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+
+.inspect-analysis-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.inspect-analysis-label {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.inspect-analysis-status .progress-track {
+  position: relative;
+  height: 5px;
+}
+
+.progress-fill.progress-indeterminate {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 36%;
+  border-radius: 3px;
+  animation: inspect-indeterminate 1.4s ease-in-out infinite;
+}
+
+.progress-fill.progress-partial {
+  position: relative;
+  overflow: hidden;
+}
+
+.progress-fill.progress-partial::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.35),
+    transparent
+  );
+  animation: inspect-shimmer 1.2s ease-in-out infinite;
+}
+
+@keyframes inspect-indeterminate {
+  0% {
+    left: -36%;
+  }
+  100% {
+    left: 100%;
+  }
+}
+
+@keyframes inspect-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill.progress-indeterminate {
+    animation: none;
+    left: 0;
+    width: 100%;
+    opacity: 0.55;
+  }
+  .progress-fill.progress-partial::after {
+    animation: none;
+  }
+}
+
 /* Shared 3-column alignment across overview, sections, wave, lanes, and spectrogram */
 
 .expanded-scrubber {

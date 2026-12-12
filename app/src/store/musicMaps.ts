@@ -12,17 +12,20 @@ import { loadMusicSummaries, useLibrary } from "./library";
 interface MusicMapsState {
   /** `null` when the track was analyzed and has no map. */
   maps: ReadonlyMap<TrackId, MusicMap | null>;
+  /** Tracks whose music map is currently being fetched or analyzed. */
+  loading: ReadonlySet<TrackId>;
 }
 
 export const useMusicMaps = create<MusicMapsState>(() => ({
   maps: new Map(),
+  loading: new Set(),
 }));
 
 const inFlight = new Map<TrackId, Promise<void>>();
 
 export function resetMusicMaps(): void {
   inFlight.clear();
-  useMusicMaps.setState({ maps: new Map() }, true);
+  useMusicMaps.setState({ maps: new Map(), loading: new Set() }, true);
 }
 
 function ready(): boolean {
@@ -40,6 +43,11 @@ export function ensureMusicMap(trackId: TrackId): Promise<void> {
   }
   const pending = inFlight.get(trackId);
   if (pending) return pending;
+  useMusicMaps.setState((state) => {
+    const loading = new Set(state.loading);
+    loading.add(trackId);
+    return { loading };
+  });
   const request = backend
     .trackMusicMap(trackId)
     .then((map) => {
@@ -56,7 +64,15 @@ export function ensureMusicMap(trackId: TrackId): Promise<void> {
     .catch(() => {
       // Leave it unloaded; the next play tries again.
     })
-    .finally(() => inFlight.delete(trackId));
+    .finally(() => {
+      inFlight.delete(trackId);
+      useMusicMaps.setState((state) => {
+        if (!state.loading.has(trackId)) return state;
+        const loading = new Set(state.loading);
+        loading.delete(trackId);
+        return { loading };
+      });
+    });
   inFlight.set(trackId, request);
   return request;
 }
@@ -66,6 +82,16 @@ export function useMusicMap(trackId: TrackId | null): MusicMap | undefined {
   return useMusicMaps((s) =>
     trackId === null ? undefined : (s.maps.get(trackId) ?? undefined),
   );
+}
+
+/** Whether `trackId`'s music map is currently being fetched or analyzed. */
+export function useMusicMapLoading(trackId: TrackId | null): boolean {
+  return useMusicMaps((s) => trackId !== null && s.loading.has(trackId));
+}
+
+/** Whether `trackId`'s music map has already been fetched (even if null). */
+export function useMusicMapChecked(trackId: TrackId | null): boolean {
+  return useMusicMaps((s) => trackId !== null && s.maps.has(trackId));
 }
 
 export function musicMapOf(trackId: TrackId | null): MusicMap | undefined {

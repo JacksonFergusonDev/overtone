@@ -273,4 +273,59 @@ describe("Dedicated track inspection page", () => {
       ).toBeInTheDocument(),
     );
   });
+
+  it("shows an analysis progress bar while background analysis runs and omits the redundant map button", async () => {
+    backend.appleFeatures.mockResolvedValue({
+      music_understanding: { state: "ready", detail: null },
+      foundation_models: { state: "unavailable", detail: null },
+    });
+
+    let resolveSpec!: (image: SpectrogramImage) => void;
+    let resolveMap!: (map: MusicMap | null) => void;
+    backend.renderSpectrogram.mockImplementation(
+      () => new Promise<SpectrogramImage>((r) => (resolveSpec = r)),
+    );
+    backend.trackMusicMap.mockImplementation(
+      () => new Promise<MusicMap | null>((r) => (resolveMap = r)),
+    );
+
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("row", { name: /Bravo/ }));
+    await user.keyboard("{Shift>}I{/Shift}");
+
+    const page = inspectRegion();
+    // Never show a manual "Analyze sections & lanes" button while mapping runs automatically.
+    expect(
+      within(page).queryByRole("button", { name: /Analyze sections/ }),
+    ).not.toBeInTheDocument();
+
+    const bar = await within(page).findByRole("progressbar");
+    expect(bar).toHaveAccessibleName(
+      /Rendering spectrogram and mapping sections & lanes/,
+    );
+    expect(within(page).getByText(/1 of 2/)).toBeInTheDocument();
+
+    // Once the spectrogram finishes, progress advances to 2 of 2 (50%) while mapping finishes.
+    resolveSpec({
+      path: "/cache/2-lin-v3.png",
+      report: quality({ verdict: "suspect", cutoff_hz: 16_000 }),
+      log_frequency: false,
+    });
+    await waitFor(() =>
+      expect(within(page).getByRole("progressbar")).toHaveAttribute(
+        "aria-valuenow",
+        "50",
+      ),
+    );
+    expect(within(page).getByText(/2 of 2/)).toBeInTheDocument();
+
+    // Once the music map arrives, the progress bar disappears and layer toggles show.
+    resolveMap(SAMPLE_MAP);
+    await waitFor(() =>
+      expect(within(page).queryByRole("progressbar")).not.toBeInTheDocument(),
+    );
+    expect(
+      within(page).getByRole("button", { name: /Drop · 16b/ }),
+    ).toBeInTheDocument();
+  });
 });

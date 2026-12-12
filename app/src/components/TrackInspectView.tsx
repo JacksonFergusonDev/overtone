@@ -38,8 +38,13 @@ import { openPalette, reviewTrack, stepInspectedTrack } from "../store/actions";
 import { useAppleFeatureReady } from "../store/apple";
 import { useDetails } from "../store/details";
 import { runAudit, useJobs } from "../store/jobs";
-import { loadWaveform, useLibrary } from "../store/library";
-import { ensureMusicMap, useMusicMap } from "../store/musicMaps";
+import { loadWaveform, spectrogramKey, useLibrary } from "../store/library";
+import {
+  ensureMusicMap,
+  useMusicMap,
+  useMusicMapChecked,
+  useMusicMapLoading,
+} from "../store/musicMaps";
 import { playTrack, togglePlay, usePlayer } from "../store/player";
 import { useVisibleIds } from "../store/selectors";
 import { closeTrackInspect, useUi, type View } from "../store/ui";
@@ -91,7 +96,6 @@ function TrackInspectBody({
 }) {
   const [viewport, setViewport] = useState<InspectViewport>(FULL_VIEWPORT);
   const [hoverSec, setHoverSec] = useState<number | null>(null);
-  const [mapping, setMapping] = useState(false);
 
   const inspectReturnView = useUi((s) => s.inspectReturnView);
   const inspectSourceTable = useUi((s) => s.inspectSourceTable);
@@ -107,11 +111,21 @@ function TrackInspectBody({
   const auditing = useJobs((s) => s.audit.running);
   const details = useDetails((s) => s.details.get(track.id));
   const map = useMusicMap(track.id);
+  const mapLoading = useMusicMapLoading(track.id);
+  const mapChecked = useMusicMapChecked(track.id);
   const mapsReady = useAppleFeatureReady("music_understanding");
+  const specKey = spectrogramKey(track.id, prefs.log);
+  const specImage = useLibrary((s) => s.spectrograms.get(specKey));
+  const specLoading = useLibrary((s) => s.loadingSpectrograms.has(specKey));
 
   const analyzed = Boolean(
     track.quality && track.quality.verdict !== "unchecked",
   );
+  const qualityAnalyzing =
+    track.missing_since === null && !analyzed && (specLoading || auditing);
+  const mapAnalyzing =
+    track.missing_since === null && mapsReady && !map && mapLoading;
+  const anyAnalyzing = specLoading || qualityAnalyzing || mapAnalyzing;
   const sampleRate = track.properties.sample_rate_hz ?? 44_100;
   const zoomed = isViewportZoomed(viewport);
   const audio = formatAudio(track.properties);
@@ -198,15 +212,6 @@ function TrackInspectBody({
     else playTrack(track.id);
   };
 
-  const handleAnalyzeMap = async () => {
-    setMapping(true);
-    try {
-      await ensureMusicMap(track.id);
-    } finally {
-      setMapping(false);
-    }
-  };
-
   const returnLabel = RETURN_LABELS[inspectReturnView] ?? "Back";
   const tZoom = timeZoomFactor(viewport);
   const fZoom = freqZoomFactor(viewport);
@@ -214,6 +219,25 @@ function TrackInspectBody({
     isFreqZoomed(viewport) &&
     viewport.freqEnd >= 0.999 &&
     viewport.freqStart > 0.45;
+
+  // Show step progress when both spectrogram/quality and Music Understanding
+  // mapping run for this track; otherwise show an indeterminate bar for the
+  // single active task.
+  const totalSteps =
+    mapsReady && (!analyzed || mapAnalyzing || !mapChecked) ? 2 : 1;
+  const completedSteps =
+    (specImage && analyzed ? 1 : 0) +
+    (totalSteps === 2 && (map !== undefined || mapChecked) ? 1 : 0);
+  const analysisLabel =
+    qualityAnalyzing && mapAnalyzing
+      ? "Analyzing track quality and mapping sections & lanes…"
+      : qualityAnalyzing
+        ? "Analyzing track quality and rendering spectrogram…"
+        : specLoading && mapAnalyzing
+          ? "Rendering spectrogram and mapping sections & lanes…"
+          : mapAnalyzing
+            ? "Mapping sections, beat grid, and instrument lanes…"
+            : "Rendering spectrogram…";
 
   return (
     <div className="view inspect-view">
@@ -284,10 +308,12 @@ function TrackInspectBody({
             <button
               type="button"
               className="btn btn-small"
-              disabled={auditing || track.missing_since !== null}
+              disabled={
+                auditing || qualityAnalyzing || track.missing_since !== null
+              }
               onClick={() => void runAudit([track.id])}
             >
-              Analyze this track
+              {qualityAnalyzing ? "Analyzing…" : "Analyze this track"}
             </button>
           )}
 
@@ -389,15 +415,12 @@ function TrackInspectBody({
                     Loudness
                   </button>
                 </>
-              ) : mapsReady && track.missing_since === null ? (
-                <button
-                  type="button"
-                  className="chip"
-                  disabled={mapping}
-                  onClick={() => void handleAnalyzeMap()}
-                >
-                  {mapping ? "Mapping track…" : "Analyze sections & lanes"}
-                </button>
+              ) : mapAnalyzing ? (
+                <span className="dim small">Mapping sections & lanes…</span>
+              ) : mapsReady && mapChecked ? (
+                <span className="dim small">
+                  No sections or lanes found for this track
+                </span>
               ) : (
                 <span className="dim small">
                   Expanded waveform & spectrogram
@@ -506,6 +529,50 @@ function TrackInspectBody({
               )}
             </div>
           </div>
+
+          {anyAnalyzing && (
+            <div
+              className="inspect-analysis-status"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="inspect-analysis-row">
+                <span className="inspect-analysis-label">{analysisLabel}</span>
+                <span className="dim small num">
+                  {totalSteps > 1
+                    ? `${Math.min(completedSteps + 1, totalSteps)} of ${totalSteps} · usually a few seconds`
+                    : "Usually a few seconds"}
+                </span>
+              </div>
+              <div
+                className="progress-track"
+                role="progressbar"
+                aria-label={analysisLabel}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={
+                  totalSteps > 1 && completedSteps > 0
+                    ? Math.round((completedSteps / totalSteps) * 100)
+                    : undefined
+                }
+              >
+                <div
+                  className={`progress-fill${
+                    totalSteps > 1 && completedSteps > 0
+                      ? " progress-partial"
+                      : " progress-indeterminate"
+                  }`}
+                  style={
+                    totalSteps > 1 && completedSteps > 0
+                      ? {
+                          width: `${Math.round((completedSteps / totalSteps) * 100)}%`,
+                        }
+                      : undefined
+                  }
+                />
+              </div>
+            </div>
+          )}
 
           <ExpandedScrubber
             track={track}
