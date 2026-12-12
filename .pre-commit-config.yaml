@@ -134,7 +134,7 @@ repos:
         stages: [pre-push]
 
   # Python scripts (tools pinned by scripts/uv.lock). The converters keep
-  # their own pinned dependencies inline (PEP 723), outside this environment.
+  # opt-in dependency groups, which these hooks never install.
   - repo: local
     hooks:
       - id: uv-lock-check

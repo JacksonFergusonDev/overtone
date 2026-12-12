@@ -1,19 +1,6 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = "==3.12.*"
-# dependencies = [
-#     "coremltools==9.0",
-#     "torch==2.7.0",
-#     "numpy==2.2.6",
-#     "beat-this",
-#     "einops",
-#     "rotary-embedding-torch",
-#     "pyyaml",
-# ]
-# ///
 """Convert the Beat This! small network to a compiled fp16 Core ML model.
 
-usage: scripts/convert-beat-this-coreml.py
+usage: uv run --directory scripts --locked --group beat-this python convert-beat-this-coreml.py
 
 Downloads the upstream `small0` checkpoint (MIT, CPJKU/beat_this), checks it
 against the pinned SHA-256, converts the network with a fixed

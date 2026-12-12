@@ -53,7 +53,7 @@ See the [engineering index](engineering/README.md) for architecture decisions, c
 
 ### Python scripts
 
-`scripts/` holds a locked Python toolchain (`scripts/uv.lock`): ruff, mypy, and pytest run through `uv run --directory scripts --locked <tool>`, and `just fmt-check`, `just lint`, `just typecheck`, and `just test` include them. The two Core ML converters declare their own pinned dependencies inline and run on their own with `uv run --script`. See [scripts](engineering/scripts.md).
+`scripts/` holds a locked Python toolchain (`scripts/uv.lock`): ruff, mypy, and pytest run through `uv run --directory scripts --locked <tool>`, and `just fmt-check`, `just lint`, `just typecheck`, and `just test` include them. The two Core ML converters have opt-in dependency groups (`lossprint` and `beat-this`) that a plain `uv sync` does not install; run them with `uv run --directory scripts --locked --group <group> python <script>`. See [scripts](engineering/scripts.md).
 
 ### README branding
 

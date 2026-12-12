@@ -1,17 +1,6 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = "==3.12.*"
-# dependencies = [
-#     "coremltools==9.0",
-#     "torch==2.15.0",
-#     "onnx==1.23.2",
-#     "onnxruntime==1.32.0",
-#     "numpy==2.5.5",
-# ]
-# ///
 """Convert lossprint's ONNX model to a compiled Core ML model.
 
-usage: scripts/convert-lossprint-coreml.py [path/to/model.onnx]
+usage: uv run --directory scripts --locked --group lossprint python convert-lossprint-coreml.py [path/to/model.onnx]
 
 Without an argument it reads the model.onnx that Cargo unpacked for the
 lossprint crate Overtone depends on. It writes one compiled fp16 ML Program

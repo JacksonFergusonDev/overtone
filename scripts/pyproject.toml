@@ -12,6 +12,32 @@ dev = [
     "ruff>=0.17.4",
 ]
 
+# convert-lossprint-coreml.py: uv run --group lossprint
+lossprint = [
+    "coremltools==9.0 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "torch==2.15.0 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "onnx==1.23.2 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "onnxruntime==1.32.0 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "numpy==2.5.5 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
+# convert-beat-this-coreml.py: uv run --group beat-this
+beat-this = [
+    "coremltools==9.0 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "torch==2.7.0 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "numpy==2.2.6 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "beat-this ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "einops ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "rotary-embedding-torch ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "pyyaml ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
+
+[tool.uv]
+# Only the dev tools install by default; the converters' groups are opt-in
+# (`uv run --group lossprint ...`) and conflict because their torch and numpy
+# pins differ.
+default-groups = ["dev"]
+conflicts = [[{ group = "lossprint" }, { group = "beat-this" }]]
+
 [tool.ruff.lint]
 select = ["A", "B", "C4", "E", "F", "I", "PT", "RUF", "SIM", "UP"]
 ignore = ["E501"]
@@ -20,9 +46,8 @@ ignore = ["E501"]
 files = ["."]
 strict = true
 
-# The Core ML converters declare their own pinned, mutually conflicting
-# dependencies inline (PEP 723) and run in their own environments, so the
-# locked tool environment never installs these packages.
+# The converters' dependencies live in opt-in groups, so the default `dev`
+# environment that mypy runs in does not have these packages installed.
 [[tool.mypy.overrides]]
 module = [
     "beat_this",
