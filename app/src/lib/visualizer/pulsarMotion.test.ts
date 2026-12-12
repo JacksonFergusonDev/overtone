@@ -69,7 +69,7 @@ describe("PulsarMotion", () => {
     expect(motion.kicks.filter((slot) => slot.x < 1)).toHaveLength(0);
   });
 
-  it("fades rings and bolts to nothing so the shader can skip them", () => {
+  it("fades rings and ejecta to nothing so the shader can skip them", () => {
     const { motion, events, step } = setUp();
     events.kickHit = events.snareHit = true;
     events.kick.strength = events.snare.strength = 1;
@@ -77,11 +77,13 @@ describe("PulsarMotion", () => {
     events.kickHit = events.snareHit = false;
     expect(motion.rings[0].y).toBeGreaterThan(0.9);
     expect(motion.rings[1].y).toBe(0);
-    expect(motion.liveBolts).toBe(5);
+    expect(motion.shards[0].z).toBeGreaterThan(0.9);
+    expect(motion.quake).toBeGreaterThan(0.8);
     const radius = motion.rings[0].x;
     for (let i = 0; i < 30; i += 1) step();
     expect(motion.rings[0].x).toBeGreaterThan(radius + 0.2);
-    expect(motion.liveBolts).toBe(0);
+    expect(motion.shards[0].y).toBeGreaterThan(0.5);
+    expect(motion.quake).toBeLessThan(0.1);
     for (let i = 0; i < 120; i += 1) step();
     expect(motion.rings[0].y).toBe(0);
     expect(motion.shards[0].z).toBe(0);
@@ -116,6 +118,8 @@ describe("PulsarMotion", () => {
     }
     expect(tense.motion.turns).toBeGreaterThan(calm.motion.turns * 2);
     expect(tense.motion.zoom).toBeGreaterThan(calm.motion.zoom + 0.3);
+    expect(tense.motion.diskTurns).toBeGreaterThan(calm.motion.diskTurns * 2);
+    expect(tense.motion.infall).toBeGreaterThan(calm.motion.infall * 3);
   });
 
   it("throws the camera back on a drop and picks a new angle", () => {

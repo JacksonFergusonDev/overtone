@@ -27,8 +27,7 @@ import {
   oscilloscopeFragment,
 } from "./oscilloscope";
 import { MusicEvents } from "./musicEvents";
-import { PULSAR_KICKS, PULSAR_NOISE_SIZE, PulsarMotion } from "./pulsarMotion";
-import { pulsarFragment } from "./pulsarShader";
+import { PulsarScene } from "./pulsarScene";
 import {
   mosaicFragment,
   pixelFragment,
@@ -64,17 +63,6 @@ function signalTexture(
   return texture;
 }
 
-/** Random bytes that tile, for shaders to interpolate into smooth noise. */
-function noiseTexture(size: number): THREE.DataTexture {
-  const bytes = Uint8Array.from({ length: size * size }, () =>
-    Math.floor(Math.random() * 256),
-  );
-  const texture = signalTexture(bytes, size, size);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  return texture;
-}
-
 function screen(
   fragmentShader: string,
   uniforms: Record<string, THREE.IUniform>,
@@ -99,6 +87,7 @@ export class VisualizerEngine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly feedback: FeedbackScene;
   private readonly cathedral: CathedralScene;
+  private readonly pulsar: PulsarScene;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 160);
   private readonly spectrumBytes = new Uint8Array(SPECTRUM_BINS);
@@ -147,39 +136,6 @@ export class VisualizerEngine {
     uAccent: { value: this.accentColor },
   };
   private readonly events = new MusicEvents();
-  private readonly pulsar = new PulsarMotion();
-  private readonly pulsarTexture = signalTexture(
-    this.pulsar.bytes,
-    WAVEFORM_SAMPLES,
-    PULSAR_KICKS,
-  );
-  private readonly pulsarNoise = noiseTexture(PULSAR_NOISE_SIZE);
-  private readonly pulsarUniforms = {
-    ...this.uniforms,
-    uWaves: { value: this.pulsarTexture },
-    uNoise: { value: this.pulsarNoise },
-    uRings: { value: this.pulsar.rings },
-    uBolts: { value: this.pulsar.bolts },
-    uLiveBolts: { value: 0 },
-    uShards: { value: this.pulsar.shards },
-    uGlints: { value: this.pulsar.glints },
-    uStrings: { value: this.pulsar.strings },
-    uQuake: { value: 0 },
-    uDrop: { value: this.pulsar.drop },
-    uSpinAxis: { value: this.pulsar.spinAxis },
-    uMagneticAxis: { value: this.pulsar.magneticAxis },
-    uFacing: { value: this.pulsar.facing },
-    uShake: { value: this.pulsar.shake },
-    uTurns: { value: 0 },
-    uZoom: { value: 1 },
-    uDrive: { value: 0 },
-    uTension: { value: 0 },
-    uFlare: { value: 0 },
-    uFlareAge: { value: 10 },
-    uSwell: { value: 0 },
-    uBassLobes: { value: 3 },
-    uInfall: { value: 0 },
-  };
   private readonly oscilloscopeTrace = new OscilloscopeTrace();
   private readonly oscilloscopeTexture = signalTexture(
     this.oscilloscopeTrace.bytes,
@@ -213,7 +169,7 @@ export class VisualizerEngine {
     tunnel: screen(tunnelFragment, this.uniforms),
     fractal: this.fractal.group,
     blackHole: screen(blackHoleFragment, this.uniforms),
-    pulsar: screen(pulsarFragment, this.pulsarUniforms),
+    pulsar: new THREE.Group(),
     ink: new THREE.Group(),
     afterimage: new THREE.Group(),
     synthwave: screen(synthwaveFragment, this.uniforms),
@@ -273,6 +229,8 @@ export class VisualizerEngine {
     this.feedback = new FeedbackScene(this.renderer, this.uniforms);
     this.cathedral = new CathedralScene(this.renderer, this.uniforms);
     this.scenes.cathedral.add(this.cathedral.mesh);
+    this.pulsar = new PulsarScene(this.renderer, this.uniforms);
+    this.scenes.pulsar.add(this.pulsar.mesh);
     this.particles = createParticleScene(this.renderer, this.sceneCtx);
     this.scenes.particles.add(this.particles.group);
     this.oscilloscopeTrace.reset();
@@ -297,6 +255,7 @@ export class VisualizerEngine {
     });
     this.feedback.precompile(this.camera);
     this.cathedral.precompile(this.camera);
+    this.pulsar.precompile();
   }
 
   /** The scene on screen, which Shuffle picks for itself. */
@@ -385,6 +344,7 @@ export class VisualizerEngine {
     this.fractal.resize?.(resolution.x, resolution.y);
     this.feedback.resize(resolution.x, resolution.y);
     this.cathedral.resize(resolution.x, resolution.y);
+    this.pulsar.resize(resolution.x, resolution.y);
   }
 
   renderFrame(
@@ -529,8 +489,15 @@ export class VisualizerEngine {
           dt * (frame.playing ? 3.4 + uniforms.uBass.value * 2.4 : 0.65);
         break;
       case "pulsar":
-        if (advance) this.pulsar.reseed();
-        this.updatePulsar(dt, beat, frame.waveform);
+        if (advance) this.pulsar.motion.reseed();
+        this.pulsar.update(
+          dt,
+          this.events,
+          beat,
+          this.levels,
+          frame.waveform,
+          uniforms.uVariants.value,
+        );
         break;
       case "oscilloscope":
         this.oscilloscopeTrace.update(
@@ -580,30 +547,6 @@ export class VisualizerEngine {
     this.renderer.render(this.scene, this.camera);
   }
 
-  private updatePulsar(
-    dt: number,
-    beat: LiveBeatState,
-    waveform: Float32Array,
-  ): void {
-    const { pulsar, events } = this;
-    const u = this.pulsarUniforms;
-    const looks = this.uniforms.uVariants.value;
-    if (pulsar.update(dt, events, beat, this.levels, waveform, looks)) {
-      this.pulsarTexture.needsUpdate = true;
-    }
-    u.uTurns.value = pulsar.turns % 1;
-    u.uZoom.value = pulsar.zoom;
-    u.uDrive.value = events.drive;
-    u.uTension.value = events.tension;
-    u.uFlare.value = pulsar.flare;
-    u.uFlareAge.value = pulsar.flareAge;
-    u.uSwell.value = pulsar.swell;
-    u.uQuake.value = pulsar.quake;
-    u.uLiveBolts.value = pulsar.liveBolts;
-    u.uBassLobes.value = pulsar.bassLobes;
-    u.uInfall.value = pulsar.infall;
-  }
-
   /** Eases the map's layers toward the playhead; all zero without a map. */
   private updateMusic(dt: number, music: MusicState | null): void {
     const u = this.uniforms;
@@ -627,13 +570,12 @@ export class VisualizerEngine {
     this.fractal.dispose();
     this.feedback.dispose();
     this.cathedral.dispose();
+    this.pulsar.dispose();
     this.particles.dispose();
     this.lattice.dispose();
     this.particles.group.removeFromParent();
     this.fractal.group.removeFromParent();
     this.spectrumTexture.dispose();
-    this.pulsarTexture.dispose();
-    this.pulsarNoise.dispose();
     this.oscilloscopeTexture.dispose();
     this.scene.traverse((object) => {
       if (object instanceof THREE.Mesh) {

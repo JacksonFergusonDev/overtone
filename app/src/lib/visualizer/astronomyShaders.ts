@@ -1,6 +1,6 @@
 import { sceneLighting } from "./cinematicShaders";
 
-export const deepSky = /* glsl */ `
+const deepSky = /* glsl */ `
   vec3 starfield(vec2 p) {
     float glow = exp(-dot(p * vec2(1.1, 1.65), p * vec2(1.1, 1.65)) * 4.0);
     float stars = dust(p, 150.0) * 0.20 + dust(p + vec2(0.33, 1.73), 72.0) * 0.28;
