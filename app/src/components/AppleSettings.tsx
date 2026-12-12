@@ -76,7 +76,9 @@ export function MusicMapCard() {
   const ready = useAppleFeatureReady("music_understanding");
   const busy = useJobs((s) => s.background.running || s.audit.running);
   const mapping = useJobs(
-    (s) => s.background.running && s.background.kind === "music",
+    (s) =>
+      s.background.running &&
+      (s.background.kind === "music" || s.background.kind === "grids"),
   );
   const mapped = useLibrary((s) => s.music.size);
   const present = useLibrary((s) => {
@@ -95,8 +97,10 @@ export function MusicMapCard() {
           <p className="dim">
             Apple's Music Understanding finds each track's sections, where the
             vocals and drums play, and its tempo, for the Intro and Outro
-            columns and filters. About two seconds a track; it only reads your
-            files and never writes to them or to DJ apps.
+            columns and filters. Overtone then checks its beat grid against its
+            own beat finder and marks the tracks to check by ear. A few seconds
+            a track; it only reads your files and never writes to them or to DJ
+            apps.
           </p>
           <p className="dim small num">
             {mapped.toLocaleString()} of {present.toLocaleString()} tracks

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use overtone_audio::PlaybackEngine;
 use overtone_core::apple::{AppleFeatures, MusicAnalyzer};
+use overtone_core::beat_cache::BeatDirs;
 use overtone_core::library::Library;
 use overtone_core::{AppStatus, CoreError};
 
@@ -77,12 +78,12 @@ impl AppState {
         &self.spectrogram_dir
     }
 
-    pub fn model_dir(&self) -> &Path {
-        &self.model_dir
-    }
-
-    pub fn beats_dir(&self) -> &Path {
-        &self.beats_dir
+    /// Beat This! models and cached results.
+    pub fn beat_dirs(&self) -> BeatDirs {
+        BeatDirs {
+            models: self.model_dir.clone(),
+            cache: self.beats_dir.clone(),
+        }
     }
 
     /// Where the playing track's cover art is written for Now Playing.

@@ -52,6 +52,11 @@ impl Library {
                 now_millis()
             ],
         )?;
+        // A new map hasn't been compared with Beat This! yet.
+        self.conn.execute(
+            "UPDATE analyzed_key_bpm SET grid_checked_version = NULL WHERE track_id = ?1",
+            [track.0],
+        )?;
         Ok(())
     }
 

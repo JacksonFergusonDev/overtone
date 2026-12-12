@@ -29,6 +29,8 @@ export interface TableState {
   damaged: boolean;
   /** Only tracks whose import check found something DJ apps may refuse. */
   importProblems: boolean;
+  /** Only tracks whose beat grid is flagged to check by ear. */
+  gridReview: boolean;
   /** A filter on Music Understanding's track maps. */
   music: MusicFilter;
   selection: SelectionState;
@@ -60,6 +62,7 @@ const table = (sort: SortSpec): TableState => ({
   missing: "any",
   damaged: false,
   importProblems: false,
+  gridReview: false,
   music: "any",
   selection: EMPTY_SELECTION,
 });

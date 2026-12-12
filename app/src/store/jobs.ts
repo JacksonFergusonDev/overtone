@@ -28,6 +28,7 @@ export interface BackgroundJob {
     | "write"
     | "repair"
     | "music"
+    | "grids"
     | null;
   running: boolean;
   done: number;

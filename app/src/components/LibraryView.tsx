@@ -9,7 +9,11 @@ import {
 import { VERDICT_LABEL } from "../lib/format";
 import type { QualityVerdict } from "../lib/types";
 import { useLibrary } from "../store/library";
-import { useVibeMap, useVisibleIds } from "../store/selectors";
+import {
+  useGridReviewCount,
+  useVibeMap,
+  useVisibleIds,
+} from "../store/selectors";
 import {
   openTrackInspect,
   showVibe,
@@ -54,6 +58,7 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
   const table = useUi((s) => s.tables[tableKey]);
   const damagedCount = useLibrary((s) => s.damaged.size);
   const importCount = useLibrary((s) => s.importProblems.size);
+  const gridCount = useGridReviewCount();
   const hasMusic = useLibrary((s) => s.music.size > 0);
   const view = useUi((s) => s.view);
   const vibeFilter = useUi((s) => s.vibeFilter);
@@ -160,6 +165,19 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
           }
         >
           May not import <span className="chip-count">{importCount}</span>
+        </button>
+      )}
+      {(gridCount > 0 || table.gridReview) && (
+        <button
+          type="button"
+          className="chip"
+          aria-pressed={table.gridReview}
+          title="Tracks where the two beat analyses disagree: check the grid by ear in the Visualizer"
+          onClick={() =>
+            updateTable(tableKey, { gridReview: !table.gridReview })
+          }
+        >
+          Check grid <span className="chip-count">{gridCount}</span>
         </button>
       )}
       {(hasMusic || table.music !== "any") && (
