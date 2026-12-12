@@ -1,6 +1,8 @@
 import { deepSky } from "./astronomyShaders";
 import { sceneLighting } from "./cinematicShaders";
 import {
+  PULSAR_BOLTS,
+  PULSAR_FIELD_PLANES,
   PULSAR_HATS,
   PULSAR_KICKS,
   PULSAR_NOISE_SIZE,
@@ -19,9 +21,13 @@ export const pulsarFragment = /* glsl */ `
   varying vec2 vUv;
   uniform sampler2D uWaves;
   uniform sampler2D uNoise;
-  uniform vec3 uKicks[${PULSAR_KICKS}];
-  uniform vec3 uSnares[${PULSAR_SNARES}];
-  uniform vec3 uHats[${PULSAR_HATS}];
+  uniform vec4 uRings[${PULSAR_KICKS}];
+  uniform vec4 uBolts[${PULSAR_SNARES * PULSAR_BOLTS}];
+  uniform int uLiveBolts;
+  uniform vec3 uShards[${PULSAR_SNARES}];
+  uniform vec2 uGlints[${PULSAR_HATS}];
+  uniform vec4 uStrings[${PULSAR_FIELD_PLANES}];
+  uniform float uQuake;
   uniform vec3 uDrop;
   uniform vec3 uSpinAxis;
   uniform vec3 uMagneticAxis;
@@ -34,7 +40,6 @@ export const pulsarFragment = /* glsl */ `
   uniform float uFlare;
   uniform float uFlareAge;
   uniform float uSwell;
-  uniform float uBassPhase;
   uniform float uBassLobes;
   uniform float uInfall;
 
@@ -68,43 +73,57 @@ export const pulsarFragment = /* glsl */ `
   // plucked like strings. Each pair lies in a plane through that axis, so a
   // 2x2 inverse takes the pixel into the plane.
   vec3 fieldLines(vec2 p, vec3 m, float star, vec3 tint, vec3 hot) {
-    vec3 a = normalize(cross(uSpinAxis, m));
-    vec3 b = cross(m, a);
+    vec3 a0 = normalize(cross(uSpinAxis, m));
+    vec3 b0 = cross(m, a0);
+    float fromStar = length(p);
+    // The magnetar's lines wind up with distance.
+    float twist = 2.1 * uVariants.z * fromStar;
+    vec3 a = a0 * cos(twist) + b0 * sin(twist);
+    vec3 b = b0 * cos(twist) - a0 * sin(twist);
     float pixel = uZoom / min(uResolution.x, uResolution.y);
+    float width = 0.0008 + uSwell * 0.0016;
+    float spread = 95.0 - uSwell * 45.0;
+    float halo = 4.2 / spread;
+    float stretch = 1.0 + uSwell * 0.42 - uTension * 0.38;
+    float pluck = uSwell * 0.15;
+    float charging = uKickStrength * exp(-uKickAge * 4.5);
     vec3 light = vec3(0.0);
-    for (int k = 0; k < 5; ++k) {
-      float spread = (float(k) + 0.5) * TAU / 10.0 + 0.35 * uVariants.z * length(p) * 6.0;
-      vec3 e = a * cos(spread) + b * sin(spread);
+    for (int k = 0; k < ${PULSAR_FIELD_PLANES}; ++k) {
+      vec3 e = a * uStrings[k].x + b * uStrings[k].y;
       float det = m.x * e.y - m.y * e.x;
       float open = smoothstep(0.04, 0.22, abs(det));
       if (open <= 0.0) continue;
       float alpha = (p.x * e.y - p.y * e.x) / det;
       float beta = (m.x * p.y - m.y * p.x) / det;
-      float r2 = alpha * alpha + beta * beta + 1e-6;
+      float b2 = beta * beta;
+      float r2 = alpha * alpha + b2 + 1e-6;
       float r = sqrt(r2);
-      float depth = alpha * m.z + beta * e.z;
-      // Hidden where the line passes behind the star.
-      float seen = depth < 0.0 ? smoothstep(star, star * 1.08, length(p)) : 1.0;
-      seen *= smoothstep(star * 0.92, star * 1.1, r) * (0.5 + 0.5 * smoothstep(-0.35, 0.3, depth));
-      float polar = atan(abs(beta), alpha);
+      float sine2 = b2 / r2;
       for (int shell = 0; shell < 2; ++shell) {
         float s = float(shell);
-        float reach = (0.25 + s * 0.17) * (1.0 + uSwell * 0.42 - uTension * 0.38);
-        float lobe = sin(polar * uBassLobes + s * 1.7) * sin(uBassPhase + float(k) * 1.9 + s * 2.4);
-        if (r > reach * 1.2 + 0.05) continue;
-        float l = reach * (1.0 + lobe * uSwell * 0.15);
-        float f = r - l * beta * beta / r2;
-        float r4 = r2 * r2;
-        float fa = alpha / r + 2.0 * l * beta * beta * alpha / r4;
-        float fb = beta / r - 2.0 * l * beta / r2 + 2.0 * l * beta * beta * beta / r4;
+        float l = (0.25 + s * 0.17) * stretch;
+        // Distance to the resting line, with arithmetic only. Most pixels are
+        // far from every line and stop here.
+        float fa = (alpha + 2.0 * l * sine2 * alpha / r) / r;
+        float fb = (beta - 2.0 * l * beta * (1.0 - sine2) / r) / r;
         vec2 slope = vec2(fa * e.y - fb * m.y, fb * m.x - fa * e.x) / det;
-        float d = abs(f) / max(length(slope), 0.001);
-        float width = 0.0008 + uSwell * 0.0016;
+        float steep = max(length(slope), 0.001);
+        float f = r - l * sine2;
+        if (abs(f) > halo * steep + l * sine2 * pluck) continue;
+
+        float polar = atan(abs(beta), alpha);
+        float lobe = sin(polar * uBassLobes + s * 1.7) * (shell == 0 ? uStrings[k].z : uStrings[k].w);
+        float d = abs(f - l * sine2 * lobe * pluck) / steep;
+        float depth = alpha * m.z + beta * e.z;
+        // Hidden where the line passes behind the star.
+        float seen = depth < 0.0 ? smoothstep(star, star * 1.08, fromStar) : 1.0;
+        seen *= smoothstep(star * 0.92, star * 1.1, r) * (0.5 + 0.5 * smoothstep(-0.35, 0.3, depth));
         float core = 1.0 - smoothstep(width, width + pixel * 1.6, d);
-        float glow = exp(-d * (95.0 - uSwell * 45.0));
+        // Reaches zero at the cutoff above, so the cut never shows.
+        float glow = max(exp(-d * spread) - 0.015, 0.0);
         // Each kick sends a charge from the poles out to the equator.
-        float charge = uKickStrength * exp(-uKickAge * 4.5)
-          * exp(-pow((abs(polar - 0.25 * TAU) - (1.45 - uKickAge * 5.0)) * 5.0, 2.0));
+        float travel = (abs(polar - 0.25 * TAU) - (1.45 - uKickAge * 5.0)) * 5.0;
+        float charge = charging * exp(-travel * travel);
         float level = (0.10 + uSwell * 0.85) * (1.0 - s * 0.42);
         light += mix(tint, hot, clamp(uSwell * 0.35 + charge, 0.0, 1.0))
           * (core * 0.95 + glow * 0.30) * (level + charge * 1.5) * seen * open;
@@ -135,11 +154,14 @@ export const pulsarFragment = /* glsl */ `
       level = (body * (0.18 + streams * 0.40 + tone * 0.45) + core * 0.55)
         * start * exp(-reach * 1.15) * (0.55 + 0.45 * axis.z) * (0.50 + uFlare * 2.0 + pulse * 1.6);
     }
-    float facing = pow(max(axis.z, 0.0), 9.0);
-    float r = length(p);
-    float glare = facing * (0.16 + uFlare * 1.25)
-      * (exp(-r * 8.0) * 0.8 + exp(-abs(p.y) * 150.0 - abs(p.x) * 2.6) * 0.55
-        + exp(-pow((r - 0.31) * 46.0, 2.0)) * 0.05);
+    float glare = 0.0;
+    if (axis.z > 0.4) {
+      float r = length(p);
+      float halo = (r - 0.31) * 46.0;
+      glare = pow(axis.z, 9.0) * (0.16 + uFlare * 1.25)
+        * (exp(-r * 8.0) * 0.8 + exp(-abs(p.y) * 150.0 - abs(p.x) * 2.6) * 0.55
+          + exp(-halo * halo) * 0.05);
+    }
     return mix(tint, vec3(1.0), clamp(core * 0.4 + glare * 0.3, 0.0, 0.75)) * (level + glare) * power;
   }
 
@@ -148,42 +170,39 @@ export const pulsarFragment = /* glsl */ `
     float r = length(p);
     float angle = atan(p.y, p.x + 1e-5);
     float light = 0.0;
+    for (int i = 0; i < uLiveBolts; ++i) {
+      vec4 bolt = uBolts[i];
+      if (r > bolt.z) continue;
+      // Both jags together bend a bolt by at most 0.49 radians, the fine one
+      // by 0.11, and its glow reaches 0.07.
+      float off = turnTo(angle, bolt.x);
+      if ((abs(off) - 0.49) * r > 0.07) continue;
+      off -= (noise(vec2(r * 17.0, bolt.y * 5.1)) - 0.5) * 0.75;
+      if ((abs(off) - 0.11) * r > 0.07) continue;
+      off -= (noise(vec2(r * 55.0, bolt.y * 9.3)) - 0.5) * 0.22;
+      float d = abs(off) * r;
+      float along = smoothstep(star * 0.9, star * 1.1, r) * (1.0 - smoothstep(bolt.z * 0.7, bolt.z, r));
+      light += (exp(-d * 520.0) * 2.4 + exp(-d * 60.0) * 0.30) * along * bolt.w;
+    }
     for (int i = 0; i < ${PULSAR_SNARES}; ++i) {
-      float age = uSnares[i].x;
-      if (age > 1.1) continue;
-      float strength = uSnares[i].y;
-      float seed = uSnares[i].z;
-      if (age < 0.34) {
-        float grown = star + 0.12 + age * 3.4;
-        float fade = exp(-age * 10.0) * (0.6 + 0.4 * hash(vec2(floor(age * 45.0), seed)));
-        // Nothing to draw past the longest bolt.
-        for (int bolt = 0; bolt < 5 && r < grown * 1.2; ++bolt) {
-          float id = float(bolt) + seed;
-          float base = hash(vec2(id, 3.7)) * TAU;
-          // The jags never stray further than half a radian.
-          if (abs(turnTo(angle, base)) > 0.65) continue;
-          float jag = (noise(vec2(r * 17.0, id * 5.1)) - 0.5) * 0.75
-            + (noise(vec2(r * 55.0, id * 9.3)) - 0.5) * 0.22;
-          float d = abs(turnTo(angle, base + jag)) * r;
-          float tip = (0.6 + 0.6 * hash(vec2(id, 8.1))) * grown;
-          float length2 = smoothstep(star * 0.9, star * 1.1, r) * (1.0 - smoothstep(tip * 0.7, tip, r));
-          light += (exp(-d * 520.0) * 2.4 + exp(-d * 60.0) * 0.30) * length2 * fade * strength;
-        }
-      }
+      vec3 shard = uShards[i];
+      float near = star + 0.03 + 0.62 * shard.y;
+      // Shards only fly in the band between the slowest and the fastest.
+      if (shard.z <= 0.0 || r < near - 0.045 || r > near + 0.55 * shard.y + 0.045) continue;
       float cells = 46.0;
-      float turned = angle / TAU * cells + seed;
-      float cell = floor(turned);
-      float pick = hash(vec2(mod(cell, cells), floor(seed * 10.0)));
-      float front = star + 0.03 + (0.62 + pick * 0.55) * (1.0 - exp(-age * 2.3));
-      float dash = exp(-pow((fract(turned) - 0.5) * cells * r * 0.17 * 6.0, 2.0))
-        * smoothstep(0.045, 0.0, abs(r - front));
-      light += step(0.45, pick) * dash * exp(-age * 4.2) * strength * 1.15;
+      float turned = angle / TAU * cells + shard.x;
+      float pick = hash(vec2(mod(floor(turned), cells), floor(shard.x * 10.0)));
+      float gap = abs(r - near - 0.55 * pick * shard.y);
+      if (pick < 0.45 || gap > 0.045) continue;
+      float across = (fract(turned) - 0.5) * cells * r * 1.02;
+      light += exp(-across * across) * smoothstep(0.045, 0.0, gap) * shard.z;
     }
     return tint * light;
   }
 
   // Hats: glints scattered over the belt, a new set on each hit.
   float glints(vec2 belt, float radius) {
+    if (radius < 0.16 || radius > 1.0) return 0.0;
     float lanes = 15.0;
     float lane = floor(radius * lanes);
     float cells = floor(7.0 + lane * 5.0);
@@ -191,15 +210,15 @@ export const pulsarFragment = /* glsl */ `
     float cell = floor(turned);
     vec2 local = vec2((fract(turned) - 0.5) * TAU * radius / cells, (fract(radius * lanes) - 0.5) / lanes);
     vec2 id = vec2(cell, lane);
+    float lit = 0.0;
+    for (int i = 0; i < ${PULSAR_HATS}; ++i) {
+      if (uGlints[i].y > 0.0) lit += step(0.80, hash(id + uGlints[i].x)) * uGlints[i].y;
+    }
+    if (lit <= 0.0) return 0.0;
     local -= (vec2(hash(id + 4.0), hash(id + 9.0)) - 0.5) * 0.026;
     float shape = exp(-length(local) * 210.0)
       + exp(-abs(local.x) * 900.0 - abs(local.y) * 85.0) * 0.8
       + exp(-abs(local.y) * 900.0 - abs(local.x) * 85.0) * 0.8;
-    float lit = 0.0;
-    for (int i = 0; i < ${PULSAR_HATS}; ++i) {
-      float chosen = step(0.80, hash(id + floor(uHats[i].z * 37.0)));
-      lit += chosen * uHats[i].y * exp(-uHats[i].x * 8.5);
-    }
     return shape * lit * smoothstep(0.16, 0.24, radius) * (1.0 - smoothstep(0.78, 1.0, radius));
   }
 
@@ -236,19 +255,18 @@ export const pulsarFragment = /* glsl */ `
     float lens = 0.0;
     float fold = abs(beltAngle) / (0.5 * TAU);
     for (int i = 0; i < ${PULSAR_KICKS}; ++i) {
-      float age = uKicks[i].x;
-      if (age > 2.0) continue;
-      float strength = uKicks[i].y;
-      float wave = texture2D(uWaves, vec2(0.004 + fold * 0.992, (uKicks[i].z + 0.5) / ${PULSAR_KICKS.toFixed(1)})).r * 2.0 - 1.0;
-      float front = 0.05 + age * (0.50 + strength * 0.20);
-      float d = radius - front - wave * 0.026 * strength * smoothstep(0.0, 0.25, age);
-      float fade = strength * exp(-age * 1.9) * (1.0 - smoothstep(1.5, 2.0, age));
-      float width = 0.0022 + 0.005 * exp(-age * 3.0);
+      vec4 ring = uRings[i];
+      float d = radius - ring.x;
+      // Past the wake inside the ring and the glow outside it.
+      if (ring.y < 0.004 || d < -0.26 || d > 0.17) continue;
+      float wave = texture2D(uWaves, vec2(0.004 + fold * 0.992, (float(i) + 0.5) / ${PULSAR_KICKS.toFixed(1)})).r * 2.0 - 1.0;
+      d -= wave * ring.z;
+      float width = 0.0022 + 0.005 * ring.w;
       float crest = 1.0 - smoothstep(width, width + 3.0 / side, abs(d));
-      float wake = d < 0.0 ? exp(d * 20.0) : exp(-d * 190.0);
-      vec3 heat = mix(kickTint, vec3(1.0, 0.90, 0.74), exp(-age * 5.0) * 0.7);
-      rings += heat * (crest * 1.7 + wake * 0.42) * fade;
-      lens += exp(-pow(d * 16.0, 2.0)) * fade;
+      float wake = max((d < 0.0 ? exp(d * 20.0) : exp(-d * 190.0)) - 0.008, 0.0);
+      vec3 heat = mix(kickTint, vec3(1.0, 0.90, 0.74), ring.w * ring.w * 0.7);
+      rings += heat * (crest * 1.7 + wake * 0.42) * ring.y;
+      lens += exp(-d * d * 256.0) * ring.y;
     }
 
     // Drop: a shell of light with split colors, outrunning everything.
@@ -315,14 +333,12 @@ export const pulsarFragment = /* glsl */ `
       vec3 crust = vec3(dot(n, a), dot(n, cross(m, a)), dot(n, m));
       float plates = fbm(crust.xy * 3.1 + crust.z * 2.3);
       float poles = exp(-(1.0 - abs(crust.z)) * 11.0);
-      float quake = 0.0;
-      for (int i = 0; i < ${PULSAR_SNARES}; ++i) quake += uSnares[i].y * exp(-uSnares[i].x * 7.0);
-      float fault = abs(noise(crust.xy * 4.6 + crust.z * 3.0 + uSnares[0].z) - 0.5);
+      float fault = abs(noise(crust.xy * 4.6 + crust.z * 3.0 + uShards[0].x) - 0.5);
       vec3 surface = mix(beamTint, bassTint, plates) * (0.04 + plates * plates * 0.55) * (0.35 + 0.65 * n.z)
         + beamTint * pow(1.0 - n.z, 2.0) * 1.1
         + mix(beamTint, vec3(1.0), 0.6) * poles * (1.15 + uFlare * 1.4)
         + mix(kickTint, vec3(1.0), 0.55) * (kickGlow * 1.5 + uTension * 0.7)
-        + snareTint * exp(-fault * 42.0) * quake * 2.2;
+        + snareTint * exp(-fault * 42.0) * uQuake * 2.2;
       light = mix(light, surface, disk);
     }
 

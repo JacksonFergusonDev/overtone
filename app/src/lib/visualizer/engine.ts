@@ -158,9 +158,13 @@ export class VisualizerEngine {
     ...this.uniforms,
     uWaves: { value: this.pulsarTexture },
     uNoise: { value: this.pulsarNoise },
-    uKicks: { value: this.pulsar.kicks },
-    uSnares: { value: this.pulsar.snares },
-    uHats: { value: this.pulsar.hats },
+    uRings: { value: this.pulsar.rings },
+    uBolts: { value: this.pulsar.bolts },
+    uLiveBolts: { value: 0 },
+    uShards: { value: this.pulsar.shards },
+    uGlints: { value: this.pulsar.glints },
+    uStrings: { value: this.pulsar.strings },
+    uQuake: { value: 0 },
     uDrop: { value: this.pulsar.drop },
     uSpinAxis: { value: this.pulsar.spinAxis },
     uMagneticAxis: { value: this.pulsar.magneticAxis },
@@ -173,7 +177,6 @@ export class VisualizerEngine {
     uFlare: { value: 0 },
     uFlareAge: { value: 10 },
     uSwell: { value: 0 },
-    uBassPhase: { value: 0 },
     uBassLobes: { value: 3 },
     uInfall: { value: 0 },
   };
@@ -595,7 +598,8 @@ export class VisualizerEngine {
     u.uFlare.value = pulsar.flare;
     u.uFlareAge.value = pulsar.flareAge;
     u.uSwell.value = pulsar.swell;
-    u.uBassPhase.value = pulsar.bassPhase;
+    u.uQuake.value = pulsar.quake;
+    u.uLiveBolts.value = pulsar.liveBolts;
     u.uBassLobes.value = pulsar.bassLobes;
     u.uInfall.value = pulsar.infall;
   }

@@ -69,6 +69,24 @@ describe("PulsarMotion", () => {
     expect(motion.kicks.filter((slot) => slot.x < 1)).toHaveLength(0);
   });
 
+  it("fades rings and bolts to nothing so the shader can skip them", () => {
+    const { motion, events, step } = setUp();
+    events.kickHit = events.snareHit = true;
+    events.kick.strength = events.snare.strength = 1;
+    step();
+    events.kickHit = events.snareHit = false;
+    expect(motion.rings[0].y).toBeGreaterThan(0.9);
+    expect(motion.rings[1].y).toBe(0);
+    expect(motion.liveBolts).toBe(5);
+    const radius = motion.rings[0].x;
+    for (let i = 0; i < 30; i += 1) step();
+    expect(motion.rings[0].x).toBeGreaterThan(radius + 0.2);
+    expect(motion.liveBolts).toBe(0);
+    for (let i = 0; i < 120; i += 1) step();
+    expect(motion.rings[0].y).toBe(0);
+    expect(motion.shards[0].z).toBe(0);
+  });
+
   it("turns a beam toward the viewer on every downbeat", () => {
     const { motion, step } = setUp();
     const bar = 1.875;

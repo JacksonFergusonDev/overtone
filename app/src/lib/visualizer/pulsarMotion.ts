@@ -20,6 +20,8 @@ import type { MusicEvents } from "./musicEvents";
 export const PULSAR_KICKS = 6;
 export const PULSAR_SNARES = 3;
 export const PULSAR_HATS = 4;
+export const PULSAR_BOLTS = 5;
+export const PULSAR_FIELD_PLANES = 5;
 /** Cells per side of the tiling noise texture. */
 export const PULSAR_NOISE_SIZE = 256;
 
@@ -48,10 +50,24 @@ function wrapHalf(turns: number): number {
   return turns - Math.round(turns * 2) / 2;
 }
 
+/** A repeatable pseudo-random value in 0..1. */
+function scatter(seed: number): number {
+  const value = Math.sin(seed * 127.1 + 11.7) * 43758.5453;
+  return value - Math.floor(value);
+}
+
 function slots(count: number): THREE.Vector3[] {
   return Array.from({ length: count }, () => new THREE.Vector3(SPENT, 0, 0));
 }
 
+function vectors4(count: number): THREE.Vector4[] {
+  return Array.from({ length: count }, () => new THREE.Vector4());
+}
+
+/**
+ * Values that depend only on a hit's age are worked out here once per frame.
+ * The shader would otherwise repeat them for every pixel.
+ */
 export class PulsarMotion {
   /** One kick's waveform per row, so every ring has its own shape. */
   readonly bytes = new Uint8Array(WAVEFORM_SAMPLES * PULSAR_KICKS).fill(128);
@@ -60,6 +76,22 @@ export class PulsarMotion {
   readonly snares = slots(PULSAR_SNARES);
   readonly hats = slots(PULSAR_HATS);
   readonly drop = new THREE.Vector3(SPENT, 0, 0);
+  /** Per kick: ring radius, brightness (0 when spent), ripple, and width. */
+  readonly rings = vectors4(PULSAR_KICKS);
+  /** Per bolt: angle, seed, tip radius, and brightness. Live ones first. */
+  readonly bolts = vectors4(PULSAR_SNARES * PULSAR_BOLTS);
+  liveBolts = 0;
+  /** Per snare: seed, how far its shards have flown, and brightness. */
+  readonly shards = slots(PULSAR_SNARES);
+  /** Per hat: seed and brightness. */
+  readonly glints = Array.from(
+    { length: PULSAR_HATS },
+    () => new THREE.Vector2(),
+  );
+  /** Per plane of field lines: its direction, and each shell's string phase. */
+  readonly strings = vectors4(PULSAR_FIELD_PLANES);
+  /** How hard the crust is cracking, and the seed of the crack pattern. */
+  quake = 0;
   /** Unit axes in view space: x right, y up, z toward the viewer. */
   readonly spinAxis = new THREE.Vector3(0, 1, 0);
   readonly magneticAxis = new THREE.Vector3(0, 1, 0);
@@ -186,6 +218,7 @@ export class PulsarMotion {
     this.zoom = ease(this.zoom, zoom, events.dropAge < 0.5 ? 0.06 : 0.3);
 
     this.aim(dt, looks);
+    this.publish();
     return stored;
   }
 
@@ -241,6 +274,56 @@ export class PulsarMotion {
       .multiplyScalar(Math.cos(obliquity))
       .addScaledVector(this.facing, Math.sin(obliquity) * Math.cos(phase))
       .addScaledVector(this.side, Math.sin(obliquity) * Math.sin(phase));
+  }
+
+  private publish(): void {
+    this.kicks.forEach(({ x: age, y: strength }, i) => {
+      const fade = THREE.MathUtils.smoothstep(age, 1.5, 2);
+      this.rings[i].set(
+        0.05 + age * (0.5 + strength * 0.2),
+        strength * Math.exp(-age * 1.9) * (1 - fade),
+        0.026 * strength * THREE.MathUtils.smoothstep(age, 0, 0.25),
+        Math.exp(-age * 3),
+      );
+    });
+    this.quake = 0;
+    this.liveBolts = 0;
+    this.snares.forEach(({ x: age, y: strength, z: seed }, i) => {
+      this.quake += strength * Math.exp(-age * 7);
+      this.shards[i].set(
+        seed,
+        1 - Math.exp(-age * 2.3),
+        age > 1.1 ? 0 : strength * Math.exp(-age * 4.2) * 1.15,
+      );
+      if (age > 0.34) return;
+      // Flicker at a fixed rate, whatever the display's refresh rate.
+      const flicker = 0.6 + 0.4 * scatter(Math.floor(age * 45) + seed);
+      const level = strength * Math.exp(-age * 10) * flicker;
+      for (let bolt = 0; bolt < PULSAR_BOLTS; bolt += 1) {
+        const id = seed + bolt;
+        this.bolts[this.liveBolts].set(
+          scatter(id) * Math.PI * 2,
+          id,
+          (0.6 + 0.6 * scatter(id + 50)) * (0.186 + age * 3.4),
+          level,
+        );
+        this.liveBolts += 1;
+      }
+    });
+    this.hats.forEach(({ x: age, y: strength, z: seed }, i) => {
+      const level = strength * Math.exp(-age * 8.5);
+      this.glints[i].set(Math.floor(seed * 37), level > 0.01 ? level : 0);
+    });
+    this.strings.forEach((string, k) => {
+      const angle = ((k + 0.5) * Math.PI) / PULSAR_FIELD_PLANES;
+      const phase = this.bassPhase + k * 1.9;
+      string.set(
+        Math.cos(angle),
+        Math.sin(angle),
+        Math.sin(phase),
+        Math.sin(phase + 2.4),
+      );
+    });
   }
 
   /** Smooths the hit's waveform and scales it to its own peak. */
