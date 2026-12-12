@@ -37,7 +37,8 @@ pub use track::{
 };
 pub use vibe::{MAX_VIBE_PATH_CHARS, VIBE_SEPARATOR, Vibe, VibeId, VibePath, VibePathError};
 pub use visualizer::{
-    BeatStructure, OutputDevice, OutputDevices, PlaybackState, SectionKind, TrackSection,
+    BeatStructure, GridReview, OutputDevice, OutputDevices, PlaybackState, SectionKind,
+    TrackSection,
 };
 
 use serde::{Deserialize, Serialize};

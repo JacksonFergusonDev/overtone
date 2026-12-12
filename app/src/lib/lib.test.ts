@@ -7,6 +7,7 @@ import {
   formatBpm,
   formatDuration,
   formatKey,
+  gridSourceTitle,
   keyBpmTitle,
 } from "./format";
 import { frequencyFraction, frequencyTicks } from "./frequency";
@@ -461,6 +462,24 @@ describe("formatting", () => {
     const unreadable = mockKeyBpm(null, "Energy 6");
     expect(formatKey(unreadable)).toBe("Energy 6");
     expect(formatKey(mockKeyBpm(null, null))).toBe("");
+  });
+
+  it("names the analysis behind a beat grid and the reason to check it", () => {
+    expect(gridSourceTitle("beat_this_small_coreml")).toBe(
+      "Beat This! analysis",
+    );
+    expect(
+      gridSourceTitle("beat_this_small_coreml+apple_music_understanding"),
+    ).toContain("Music Understanding beats and bars");
+    expect(gridSourceTitle("apple_music_understanding")).toBe(
+      "Music Understanding beat analysis",
+    );
+    expect(gridSourceTitle("dsp_fallback")).toBe("DSP beat analysis");
+    const flagged = {
+      ...mockKeyBpm(128, "8A"),
+      bpm_review: "beats_disagree" as const,
+    };
+    expect(keyBpmTitle(flagged, "bpm")).toContain("Check the beat grid by ear");
   });
 
   it("formats durations, BPM, and audio detail", () => {

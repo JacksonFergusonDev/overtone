@@ -377,6 +377,17 @@ These need no Overtone code. They decide how step 8b relocates converted tracks,
 - [ ] Compare the beat grid on a few tracks (one house, one drum and bass) by ear against the waveform. The Core ML network matches `rten` on a synthetic loop, but on real tracks the spike measured a mean beat F of 0.92, with `rten` the one reporting half tempo on some drum and bass.
 - [ ] On an Intel Mac (or the x86_64 slice under Rosetta), confirm beats still analyze through the downloaded `rten` network and the badge says Beat This!.
 
+## Hybrid beat grid
+
+See [hybrid beat grid](decisions/hybrid-beat-grid.md). Needs a Mac with macOS 27 and a track mapped with Music Understanding (**Settings > Track maps**), then opened in the Visualizer.
+
+- [ ] Open the tracks the [beat tracker agreement spike](spikes/beat-tracker-agreement.md) found the two disagree on (39 of 112, such as the variable-tempo Threads, Entanglements, Loa, Fire Away, PRE OP, and Carlos): each should show **CHECK GRID** in the Visualizer, a highlighted BPM cell in the library, and a line in track details, and the grid on screen should be the old Beat This! grid. Note any that are wrong in a way the flag doesn't explain.
+- [ ] Open a few drum and bass tracks where Music Understanding reports half tempo (87 for a 174 track): the Visualizer should show 174, the bar lines should be on the bass drum pattern's bars at 4 beats each, and the section bands should start on bar lines. Listen with the beat pulses on for drift.
+- [ ] Open the four garage tracks with a half-bar phase split (`We're Not The Same`, `Bogeyman`, `over you`, `Once Upon a Time`) and check by ear whether the bar's **1** is where you hear it. Note which source is right so the policy can change if Music Understanding's bars are the wrong half bar.
+- [ ] Open a house track and a FLAC: the fused grid's beat pulses should land on the kick, with no gaps in breakdowns (the old grid dropped out there).
+- [ ] After opening a fused track, check the library's BPM matches the Visualizer's and that hovering it says it came from Overtone's analysis.
+- [ ] On a Mac without Music Understanding (macOS before 27, or Apple Intelligence off), or on Windows or Linux if you have one: a track's BPM, beats, and sections in the Visualizer are what they were before, there is no **CHECK GRID**, and nothing in Settings mentions the grid.
+
 ## Release packaging and updater
 
 See [Releasing Overtone](releasing.md) for the secret and key setup.

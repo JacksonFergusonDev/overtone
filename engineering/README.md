@@ -22,6 +22,7 @@
 - [Open source projects to port from or study](decisions/oss-reference-projects.md)
 - [Apple on-device AI: Music Understanding, Foundation Models, and the rest](decisions/apple-on-device-ai.md)
 - [Music Understanding: everything it returns](decisions/music-understanding-outputs.md)
+- [Hybrid beat grid: Beat This! for the octave, Music Understanding for the grid](decisions/hybrid-beat-grid.md)
 
 ## Plans and operations
 
