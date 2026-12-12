@@ -5,10 +5,10 @@
 #     "coremltools==9.0",
 #     "torch==2.7.0",
 #     "numpy==2.2.6",
-#     "beat-this",
-#     "einops",
-#     "rotary-embedding-torch",
-#     "pyyaml",
+#     "beat-this==1.1.0",
+#     "einops==0.8.2",
+#     "rotary-embedding-torch==0.9.2",
+#     "pyyaml==6.0.4",
 # ]
 # ///
 """Convert the Beat This! small network to a compiled fp16 Core ML model.
@@ -128,8 +128,10 @@ def main():
 
     # SHA256SUMS also lists other models; keep their lines.
     sums_path = os.path.join(MODELS, "SHA256SUMS")
-    with open(sums_path) as file:
-        others = [line for line in file.read().splitlines() if f"  {NAME}/" not in line]
+    others = []
+    if os.path.exists(sums_path):
+        with open(sums_path) as file:
+            others = [line for line in file.read().splitlines() if f"  {NAME}/" not in line]
     with open(sums_path, "w") as file:
         file.write("\n".join(others + sums) + "\n")
     print("\n".join(sums))
