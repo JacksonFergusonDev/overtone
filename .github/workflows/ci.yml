@@ -92,7 +92,7 @@ jobs:
         run: uv run --directory scripts --locked ruff check .
 
       - name: Check Python types
-        run: uv run --directory scripts --locked mypy
+        run: uv run --directory scripts --locked --exact mypy
 
       - name: Test Python scripts
         run: uv run --directory scripts --locked pytest -q

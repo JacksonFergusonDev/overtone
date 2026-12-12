@@ -46,7 +46,7 @@ lint: sync
 typecheck: sync
     printf "\n{{ blue }}=== Running Type Checks ==={{ nc }}\n"
     pnpm --dir app typecheck
-    {{ script_tools }} mypy
+    {{ script_tools }} --exact mypy
 
 # Run Rust workspace and frontend tests
 test: sync

@@ -26,7 +26,7 @@ uv run --directory scripts --locked --group beat-this python convert-beat-this-c
 
 Both write to `crates/audio/models/` and `SHA256SUMS`. The first run downloads torch and the other packages; uv caches them. Lock-file transitive dependencies are pinned too, so a rerun uses the same versions the models were checked with.
 
-mypy runs in the `dev` environment, which has no coremltools, torch, onnx, or numpy, so those imports are untyped (`ignore_missing_imports` in `scripts/pyproject.toml`). The files keep their hyphenated names because they are run as commands and never imported.
+Running a converter installs its group into `scripts/.venv`, so mypy runs with `--exact`, which removes the packages that are not in the default groups first, so it sees the `dev` environment, which has no coremltools, torch, onnx, or numpy, so those imports are untyped (`ignore_missing_imports` in `scripts/pyproject.toml`). The files keep their hyphenated names because they are run as commands and never imported.
 
 The converters are not tested in CI: they need Xcode, a network download, and minutes of CPU, and their output is verified by the Rust tests and `crates/audio/models/SHA256SUMS`.
 
