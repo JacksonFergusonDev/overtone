@@ -60,7 +60,7 @@ fn main() {
         other => panic!("unknown mode: {other}"),
     }
     let elapsed = start.elapsed();
-    let size = std::fs::metadata(&png).map(|m| m.len()).unwrap_or(0);
+    let size = std::fs::metadata(&png).map_or(0, |m| m.len());
     println!(
         "mode={mode} wall={:.3}s png_bytes={size} file={file}",
         elapsed.as_secs_f64()
