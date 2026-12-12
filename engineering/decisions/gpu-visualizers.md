@@ -1,0 +1,66 @@
+# GPU visualizers in Rust: wgpu Particles prototype
+
+**Status:** prototype in `crates/visualizer`, shown in its own window. The app still uses the WebGL Particles.
+
+## Decision
+
+Draw demanding visualizers with [wgpu](https://wgpu.rs) compute shaders from Rust, starting with Particles. Compare the prototype side by side with the WebGL version before embedding it in the app.
+
+The app's visualizers run in a web view through WebGL 2, which has no compute shaders. A fluid simulation needs them: it writes to 3D grids, and drawing more than a million particles is only fast when a shader can add light straight into the picture. Compute shaders give Particles:
+
+- A 96×96×96 fluid simulation that the music stirs, instead of a formula for the flow.
+- 1.5 million particles instead of 65,536, which shade each other from the light.
+- Depth of field and motion blur for no extra cost, because each particle lands at a random point within its own blur every frame.
+
+### Why wgpu
+
+| Option | Platforms | Notes |
+| --- | --- | --- |
+| **wgpu 31** | Metal, Vulkan, Direct 12, WebGPU | One set of WGSL shaders. MIT or Apache-2.0, MSRV 1.87, pure Rust API. |
+| Metal through `objc2-metal` | Apple only | Newest Apple features first, but a second renderer for every other platform, and `unsafe` calls that the workspace forbids. |
+| WebGPU in the web view | Depends on each system's web view | No Rust renderer needed, but Linux's WebKitGTK doesn't ship it. |
+
+wgpu keeps one renderer for every platform. Weaker GPUs run the same code with fewer particles and a coarser grid (`Quality`), not a separate fallback.
+
+`winit`, `pollster`, and `png` are only used by the examples and tests. `bytemuck` packs the shader parameters.
+
+## How it works
+
+Each frame, `Particles::update` turns an audio frame and the beat grid into pushes and colors (`events.rs`, `levels.rs`, and `particles/motion.rs`), and `Particles::render` runs these shaders in order:
+
+1. **Fluid** (`curl`, `stir`, `gather`, `pressure`, `settle`): moves the fluid along with itself, adds the music's pushes, then evens out the pressure with 10 rounds of red-black relaxation, starting from the last frame's answer.
+2. **Dust** (`dust`): moves every particle with the fluid and counts how many are in each cell.
+3. **Light** (`light`): finds how much light reaches each part of the cloud through the dust.
+4. **Picture** (`splat`, `haze`, `resolve`, `bloom`, `grade`): adds up the particles, the glow between them, and the film look.
+
+Choices worth keeping:
+
+- A drop's burst and a build's pull use an exact formula (`pour` in `common.wgsl`) instead of the pressure solve. Ten rounds can't carry a push that strong across the grid, and the cloud ended up with square corners.
+- Kick waves push dust more slowly than they travel. Faster dust rides along on the wave and drops off in visible lines.
+- New particles start on thin sheets. Filling the cloud evenly hides the fluid's motion.
+- Strays fade out and start again. Holding them at a border piled them into a hard rim.
+
+## Measurements
+
+Apple M3, macOS 27.2.1, dev profile with optimized dependencies, December 12, 2026. Each is the best of three runs of 240 frames from 57 s into the same garage track, rendered offscreen as fast as possible.
+
+| Visualizer | Picture | Time per frame |
+| --- | --- | --- |
+| wgpu Particles, 1.5 million particles, 96³ grid | 2560×1720 | 11.8 ms |
+| wgpu Particles, 1.5 million particles, 96³ grid | 1280×860 | 9.1 ms |
+| wgpu Particles, 500,000 particles, 64³ grid | 2560×1720 | 5.9 ms |
+| WebGL Particles, 65,536 particles, in WKWebView | 1280×860 at 2x | 2.8 ms |
+
+The default fits a 60 Hz display on an M3 but not a 120 Hz one, which allows 8.3 ms. Other programs were using the Mac, so repeat these on an idle one before relying on small differences.
+
+To measure again, run the `capture` example with `--bench`:
+
+```bash
+cargo run -p overtone-visualizer --example capture -- "<track>" --at 57 --size 2560x1720 --bench
+```
+
+## Before embedding it in the app
+
+- Lower `Quality` automatically when frames run late, as the WebGL visualizers do with their resolution.
+- Draw in a native layer behind or above the web view on macOS, and check that the player controls, fullscreen, and Reduce Motion still work.
+- Try a bare window on Windows and Linux before moving other visualizers over. Nothing has run there yet.
