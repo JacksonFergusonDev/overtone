@@ -77,7 +77,7 @@ export function keyBpmTitle(keyBpm: KeyBpm, field: "key" | "bpm"): string {
     lines.push(spellings.length > 0 ? spellings.join(" · ") : raw);
   }
   if (source) lines.push(`From ${sourceName(source)}`);
-  // Music Understanding often hears drum and bass at half tempo.
+  // Let the DJ check half or double tempo when the BPM came from analysis.
   if (field === "bpm" && source === "analysis" && keyBpm.bpm) {
     lines.push(
       `Or half (${formatBpm(keyBpm.bpm / 2)}) or double (${formatBpm(keyBpm.bpm * 2)})`,

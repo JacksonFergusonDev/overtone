@@ -6,7 +6,7 @@ use std::time::Duration;
 use overtone_core::duplicates::{self, DuplicateProgress, DuplicateReport};
 use overtone_core::key_bpm::{self, KeyBpmImportReport, KeyBpmSources};
 use overtone_core::library::{Library, LibraryRoot};
-use overtone_core::model::Track;
+use overtone_core::model::{Track, TrackId};
 use overtone_core::scan::{self, ScanOptions, ScanProgress, ScanReport};
 use overtone_core::{AppStatus, CoreError};
 use tauri::ipc::Channel;
@@ -81,6 +81,11 @@ pub fn app_status(state: State<'_, AppState>) -> Result<AppStatus, CommandError>
 #[tauri::command(async)]
 pub fn list_tracks(state: State<'_, AppState>) -> Result<Vec<Track>, CommandError> {
     tracks(&state)
+}
+
+#[tauri::command(async)]
+pub fn get_track(state: State<'_, AppState>, track_id: TrackId) -> Result<Track, CommandError> {
+    state.with_library(|library| Ok(library.track(track_id)?))
 }
 
 /// Runs in the background job slot (`cancel_audit` stops it).

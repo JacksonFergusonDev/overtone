@@ -19,6 +19,10 @@ function createBackend(): Mocked<Backend> {
       cancelled: false,
     })),
     listTracks: vi.fn(async () => TRACKS),
+    getTrack: vi.fn(
+      async (trackId: number) =>
+        TRACKS.find((t) => t.id === trackId) ?? TRACKS[0],
+    ),
     listVibes: vi.fn(async () => VIBES),
     damagedTracks: vi.fn(async () => []),
     importProblemTracks: vi.fn(async () => []),

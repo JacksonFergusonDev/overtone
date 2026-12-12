@@ -408,7 +408,13 @@ export function VisualizerView() {
       const struct = id === null ? undefined : visualizer.structures.get(id);
       const map = musicMapOf(id);
       const beat = evaluateBeatState(struct, clock.position);
-      const music = map ? evaluateMusicState(map, clock.position) : null;
+      const music = map
+        ? evaluateMusicState(
+            map,
+            clock.position,
+            struct?.downbeats.length ? struct.downbeats : undefined,
+          )
+        : null;
 
       if (!playing) {
         beat.beatPulse = 0;

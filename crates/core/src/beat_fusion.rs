@@ -62,7 +62,7 @@ pub enum TempoRelation {
 /// What was measured, for explaining the choice.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Agreement {
-    /// Beat This!'s tempo (folded into 70-190 BPM).
+    /// Beat This!'s tempo at the octave of its own beat list.
     pub beat_this_bpm: f32,
     /// Music Understanding's mean beat interval as BPM, not folded.
     pub music_bpm: f32,
@@ -172,7 +172,35 @@ pub fn is_fused(model_used: &str) -> bool {
 /// Mean beat interval as BPM: 60 over the average gap from first to last.
 fn mean_bpm(beats: &[f32]) -> Option<f32> {
     let span = beats.last()? - beats.first()?;
-    (beats.len() >= 2 && span > 0.0).then(|| 60.0 * (beats.len() - 1) as f32 / span)
+    (beats.len() >= 2 && span.is_finite() && span > 0.0)
+        .then(|| 60.0 * (beats.len() - 1) as f32 / span)
+}
+
+/// Unfolds `bpm` (which `estimate_bpm` folds into 70-190 BPM) back to the
+/// octave of `beats` so the tempo ratio matches the actual beat timestamps
+/// being compared.
+fn grid_bpm(bpm: f32, beats: &[f32]) -> f32 {
+    let mut sum = 0.0_f32;
+    let mut count = 0_usize;
+    for w in beats.windows(2) {
+        let dt = w[1] - w[0];
+        if dt > 0.2 && dt < 1.5 {
+            sum += dt;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return bpm;
+    }
+    let observed = 60.0 * count as f32 / sum;
+    let mut unfolded = bpm;
+    while unfolded > observed * 1.5 {
+        unfolded *= 0.5;
+    }
+    while unfolded < observed * 0.75 {
+        unfolded *= 2.0;
+    }
+    unfolded
 }
 
 /// Standard deviation of the beat intervals over their mean.
@@ -258,14 +286,18 @@ fn half_time_grid(beats: &[f32], bars: &[f32]) -> (Vec<f32>, Vec<f32>) {
         }
     }
     let mut downbeats = Vec::with_capacity(bars.len() * 2);
-    for &bar in bars {
+    for (bar_idx, &bar) in bars.iter().enumerate() {
         downbeats.push(bar);
-        // The second half bar starts two of its beats in.
+        // The second half bar starts two of its beats in. Guard against a
+        // shorter-than-4/4 bar so downbeats always stay strictly sorted.
         let i = beats.partition_point(|&b| b < bar - BAR_SNAP_SEC);
         if beats
             .get(i)
             .is_some_and(|&b| (b - bar).abs() <= BAR_SNAP_SEC)
             && let Some(&split) = beats.get(i + 2)
+            && bars
+                .get(bar_idx + 1)
+                .is_none_or(|&next| split < next - BAR_SNAP_SEC)
         {
             downbeats.push(split);
         }
@@ -292,14 +324,15 @@ pub fn fuse(beat_this: &BeatStructure, map: &MusicMap) -> Fusion {
     let Some(music_bpm) = mean_bpm(&map.beats).filter(|_| !map.bars.is_empty()) else {
         return unchanged(Outcome::SingleSource, None, None);
     };
-    if mean_bpm(&beat_this.beats).is_none() || beat_this.bpm <= 0.0 {
+    if mean_bpm(&beat_this.beats).is_none() || !beat_this.bpm.is_finite() || beat_this.bpm <= 0.0 {
         return unchanged(Outcome::SingleSource, None, None);
     }
 
-    let relation = relation(beat_this.bpm, music_bpm);
+    let beat_this_bpm = grid_bpm(beat_this.bpm, &beat_this.beats);
+    let relation = relation(beat_this_bpm, music_bpm);
     let variation = interval_variation(&map.beats);
     let mut agreement = Agreement {
-        beat_this_bpm: beat_this.bpm,
+        beat_this_bpm,
         music_bpm,
         relation,
         beat_match: 0.0,
@@ -310,6 +343,8 @@ pub fn fuse(beat_this: &BeatStructure, map: &MusicMap) -> Fusion {
         unchanged(Outcome::Flagged(review), Some(agreement), Some(review))
     };
 
+    let mut half_grid = None;
+    let mut reverse_match = 1.0_f32;
     match relation {
         TempoRelation::Different => return flag(GridReview::TempoDisagrees, agreement),
         TempoRelation::MusicDouble => return flag(GridReview::OctaveDisagrees, agreement),
@@ -317,14 +352,18 @@ pub fn fuse(beat_this: &BeatStructure, map: &MusicMap) -> Fusion {
             agreement.beat_match = f_measure(&beat_this.beats, &map.beats);
         }
         TempoRelation::MusicHalf => {
+            let (doubled, downbeats) = half_time_grid(&map.beats, &map.bars);
             agreement.beat_match = share(&map.beats, &beat_this.beats);
             agreement.midpoint_match = Some(share(&midpoints(&map.beats), &beat_this.beats));
+            reverse_match = share(&beat_this.beats, &doubled);
+            half_grid = Some((doubled, downbeats));
         }
     }
     let beats_agree = agreement.beat_match >= MIN_BEAT_MATCH
         && agreement
             .midpoint_match
-            .is_none_or(|m| m >= MIN_MIDPOINT_MATCH);
+            .is_none_or(|m| m >= MIN_MIDPOINT_MATCH)
+        && reverse_match >= MIN_BEAT_MATCH;
     if !beats_agree {
         return flag(GridReview::BeatsDisagree, agreement);
     }
@@ -333,10 +372,9 @@ pub fn fuse(beat_this: &BeatStructure, map: &MusicMap) -> Fusion {
     }
 
     let half = relation == TempoRelation::MusicHalf;
-    let (beats, downbeats) = if half {
-        half_time_grid(&map.beats, &map.bars)
-    } else {
-        (map.beats.clone(), map.bars.clone())
+    let (beats, downbeats) = match half_grid {
+        Some(grid) => grid,
+        None => (map.beats.clone(), map.bars.clone()),
     };
     let octave = if half { 2.0 } else { 1.0 };
     let mut structure = beat_this.clone();
@@ -397,7 +435,8 @@ pub fn save(library: &mut Library, track: TrackId, fusion: &Fusion) -> Result<()
             BPM_ANALYZER,
             &[Analyzed {
                 track_id: track,
-                value: Some(f64::from(bpm)),
+                // Round in f64 so f32 widening doesn't leave noise like 128.119995.
+                value: Some((f64::from(bpm) * 100.0).round() / 100.0),
             }],
         )?;
     }
@@ -713,5 +752,61 @@ mod tests {
         // Agreeing again clears the flag.
         save(&mut library, a, &fuse(&bt, &agreeing().1)).expect("save fused again");
         assert_eq!(library.track(a).expect("track").key_bpm.bpm_review, None);
+
+        // Non-dyadic BPMs round cleanly in f64 without f32 widening artifacts.
+        let exact = grid(0.5, 60.0 / 128.12, 200);
+        let bt_frac = structure(exact.clone(), every(&exact, 4), 128.1);
+        let mu_frac = map(exact.clone(), every(&exact, 4));
+        save(&mut library, a, &fuse(&bt_frac, &mu_frac)).expect("save fractional");
+        assert_eq!(library.track(a).expect("track").key_bpm.bpm, Some(128.12));
+    }
+
+    #[test]
+    fn folded_beat_this_bpm_outside_70_to_190_still_fuses_agreeing_grids() {
+        // Both agree at 65 BPM; estimate_bpm folded Beat This!'s bpm to 130.
+        let slow = grid(0.5, 60.0 / 65.0, 120);
+        let bt_slow = structure(slow.clone(), every(&slow, 4), 130.0);
+        let mu_slow = map(slow.clone(), every(&slow, 4));
+        let slow_fusion = fuse(&bt_slow, &mu_slow);
+        assert_eq!(
+            slow_fusion.outcome,
+            Outcome::Fused,
+            "{}",
+            slow_fusion.reason()
+        );
+        assert!((slow_fusion.structure.bpm - 65.0).abs() < 0.05);
+
+        // Both agree at 195 BPM; estimate_bpm folded Beat This!'s bpm to 97.5.
+        let fast = grid(0.5, 60.0 / 195.0, 240);
+        let bt_fast = structure(fast.clone(), every(&fast, 4), 97.5);
+        let mu_fast = map(fast.clone(), every(&fast, 4));
+        let fast_fusion = fuse(&bt_fast, &mu_fast);
+        assert_eq!(
+            fast_fusion.outcome,
+            Outcome::Fused,
+            "{}",
+            fast_fusion.reason()
+        );
+        assert!((fast_fusion.structure.bpm - 195.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn half_time_with_partial_music_map_coverage_is_flagged() {
+        let bt_beats = grid(1.0, 60.0 / 174.0, 400);
+        let bt = structure(bt_beats.clone(), every(&bt_beats, 4), 174.0);
+        // Music Understanding only covers the first half of the track.
+        let mu_beats = every(&bt_beats[..200], 2);
+        let fusion = fuse(&bt, &map(mu_beats.clone(), every(&mu_beats, 4)));
+        assert_eq!(fusion.outcome, Outcome::Flagged(GridReview::BeatsDisagree));
+    }
+
+    #[test]
+    fn half_time_grid_stays_sorted_with_short_bars() {
+        let beats = grid(0.0, 0.5, 12);
+        // Second bar starts only one beat after the first (a 1-beat / 2/4 bar).
+        let bars = vec![beats[0], beats[1], beats[5], beats[9]];
+        let (_, downbeats) = half_time_grid(&beats, &bars);
+        assert_sorted(&downbeats);
+        assert_bars_are_beats(&beats, &downbeats);
     }
 }

@@ -401,23 +401,27 @@ function KeyBpmSources({ track }: { track: Track }) {
   return (
     <section className="details-section" aria-label="Key and BPM by source">
       <h4>Key and BPM by source</h4>
-      <dl className="fields">
-        {readings.map((reading) => (
-          <div className="field-row" key={reading.source}>
-            <dt>
-              {sourceName(reading.source).replace(/^./, (c) => c.toUpperCase())}
-            </dt>
-            <dd>
-              {[
-                reading.key,
-                formatBpm(reading.bpm) && `${formatBpm(reading.bpm)} BPM`,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      {readings.length > 0 && (
+        <dl className="fields">
+          {readings.map((reading) => (
+            <div className="field-row" key={reading.source}>
+              <dt>
+                {sourceName(reading.source).replace(/^./, (c) =>
+                  c.toUpperCase(),
+                )}
+              </dt>
+              <dd>
+                {[
+                  reading.key,
+                  formatBpm(reading.bpm) && `${formatBpm(reading.bpm)} BPM`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
       {(track.key_bpm.key_disagrees || track.key_bpm.bpm_disagrees) && (
         <p className="dim small">
           The sources disagree. The library shows the first one with a value.

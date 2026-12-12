@@ -28,6 +28,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         apple::music_summaries,
         apple::map_music,
         library::list_tracks,
+        library::get_track,
         library::find_duplicates,
         library::list_roots,
         library::add_root,
