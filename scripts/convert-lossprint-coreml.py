@@ -1,17 +1,6 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = "==3.12.*"
-# dependencies = [
-#     "coremltools==9.0",
-#     "torch==2.15.0",
-#     "onnx==1.23.2",
-#     "onnxruntime==1.32.0",
-#     "numpy==2.5.5",
-# ]
-# ///
 """Convert lossprint's ONNX model to a compiled Core ML model.
 
-usage: scripts/convert-lossprint-coreml.py [path/to/model.onnx]
+usage: uv run --directory scripts --locked --group lossprint python convert-lossprint-coreml.py [path/to/model.onnx]
 
 Without an argument it reads the model.onnx that Cargo unpacked for the
 lossprint crate Overtone depends on. It writes one compiled fp16 ML Program
@@ -46,6 +35,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import Any
 
 import coremltools as ct
 import numpy as np
@@ -65,10 +55,10 @@ MAX_PROBABILITY_DIFF = 0.01
 MAX_BITRATE_REL_DIFF = 0.02
 
 
-class Net(nn.Module):
+class Net(nn.Module):  # type: ignore[misc]
     """lossprint's CRNN: four conv blocks, two bidirectional LSTMs, three heads."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         channels = [4, 32, 64, 128, 128]
         pools = [(4, 2), (4, 2), (4, 2), (4, 1)]
@@ -83,8 +73,8 @@ class Net(nn.Module):
         self.head_fam = nn.Linear(256, 7)
         self.head_kbps = nn.Linear(256, 1)
 
-    def forward(self, x):
-        for conv, pool in zip(self.convs, self.pools):
+    def forward(self, x: Any) -> Any:
+        for conv, pool in zip(self.convs, self.pools, strict=False):
             x = pool(torch.relu(conv(x)))
         # (1, 128, 4, T) -> (T, 1, 512), channel-major like the ONNX reshape.
         x = x.permute(3, 0, 1, 2).flatten(2)
@@ -98,18 +88,20 @@ class Net(nn.Module):
         return probability, families, bitrate
 
 
-def load(path):
+def load(path: str) -> Any:
     graph = onnx.load(path).graph
     weights = {
         init.name: torch.from_numpy(numpy_helper.to_array(init).copy())
         for init in graph.initializer
     }
     state = {}
-    for i, name in enumerate(["onnx::Conv_383", "onnx::Conv_386", "onnx::Conv_389", "onnx::Conv_392"]):
+    for i, name in enumerate(
+        ["onnx::Conv_383", "onnx::Conv_386", "onnx::Conv_389", "onnx::Conv_392"]
+    ):
         state[f"convs.{i}.weight"] = weights[name]
         state[f"convs.{i}.bias"] = weights[f"onnx::Conv_{int(name[-3:]) + 1}"]
 
-    def reorder(gates):
+    def reorder(gates: Any) -> Any:
         # ONNX orders LSTM gates i, o, f, c; PyTorch orders them i, f, g, o.
         i, o, f, c = gates.chunk(4, 0)
         return torch.cat([i, f, c, o], 0)
@@ -124,7 +116,12 @@ def load(path):
             state[f"{tag}.weight_hh_l0{suffix}"] = reorder(weights[w_hh][direction])
             state[f"{tag}.bias_ih_l0{suffix}"] = reorder(weights[bias][direction][:512])
             state[f"{tag}.bias_hh_l0{suffix}"] = reorder(weights[bias][direction][512:])
-    for ours, theirs in [("fc", "fc.0"), ("head_p", "head_p"), ("head_fam", "head_fam"), ("head_kbps", "head_kbps")]:
+    for ours, theirs in [
+        ("fc", "fc.0"),
+        ("head_p", "head_p"),
+        ("head_fam", "head_fam"),
+        ("head_kbps", "head_kbps"),
+    ]:
         state[f"{ours}.weight"] = weights[f"model.{theirs}.weight"]
         state[f"{ours}.bias"] = weights[f"model.{theirs}.bias"]
     net = Net()
@@ -132,7 +129,7 @@ def load(path):
     return net.eval()
 
 
-def sha256(path):
+def sha256(path: str) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as file:
         for block in iter(lambda: file.read(1 << 16), b""):
@@ -140,26 +137,29 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def synthetic(frames, seed):
+def synthetic(frames: int, seed: int) -> list[Any]:
     """Spectrogram-like planes: noise around a level, plus the silence floor."""
     rng = np.random.default_rng(seed)
     shape = (1, 4, 1024, frames)
     inputs = [
-        rng.normal(rng.uniform(-1.5, 0.5), rng.uniform(0.2, 1.0), shape) for _ in range(6)
+        rng.normal(rng.uniform(-1.5, 0.5), rng.uniform(0.2, 1.0), shape)
+        for _ in range(6)
     ]
     inputs.append(np.full(shape, -2.0))
     return [x.clip(-2.0, 0.8).astype(np.float32) for x in inputs]
 
 
-def default_onnx():
-    pattern = os.path.expanduser("~/.cargo/registry/src/*/lossprint-1.1.0/model/model.onnx")
+def default_onnx() -> str:
+    pattern = os.path.expanduser(
+        "~/.cargo/registry/src/*/lossprint-1.1.0/model/model.onnx"
+    )
     found = sorted(glob.glob(pattern))
     if not found:
         sys.exit("lossprint 1.1.0 isn't unpacked; run `cargo fetch` or pass model.onnx")
     return found[0]
 
 
-def main():
+def main() -> None:
     source = sys.argv[1] if len(sys.argv) > 1 else default_onnx()
     if sha256(source) != ONNX_SHA256:
         sys.exit(f"{source} isn't the lossprint 1.1.0 model (SHA-256 mismatch)")
@@ -171,8 +171,13 @@ def main():
             reference = session.run(None, {"spectrogram": x})
             with torch.no_grad():
                 ours = net(torch.from_numpy(x))
-            worst = max(float(np.abs(a.numpy() - b).max()) for a, b in zip(ours, reference))
-            assert worst < 1e-4, f"PyTorch port differs from ONNX by {worst} at {frames} frames"
+            worst = max(
+                float(np.abs(a.numpy() - b).max())
+                for a, b in zip(ours, reference, strict=False)
+            )
+            assert worst < 1e-4, (
+                f"PyTorch port differs from ONNX by {worst} at {frames} frames"
+            )
     print("PyTorch port matches onnxruntime")
 
     os.makedirs(MODELS, exist_ok=True)
@@ -184,25 +189,32 @@ def main():
             for name in sorted(files):
                 path = os.path.join(directory, name)
                 sums.append(f"{sha256(path)}  {os.path.relpath(path, MODELS)}")
-    weights = [os.path.join(MODELS, f"lossprint-{f}.mlmodelc", "weights", "weight.bin") for f in FRAME_COUNTS]
+    weights = [
+        os.path.join(MODELS, f"lossprint-{f}.mlmodelc", "weights", "weight.bin")
+        for f in FRAME_COUNTS
+    ]
     assert len({sha256(w) for w in weights}) == 1, "the models' weights differ"
     # SHA256SUMS also lists other models (Beat This!); keep their lines.
     sums_path = os.path.join(MODELS, "SHA256SUMS")
     others = []
     if os.path.exists(sums_path):
         with open(sums_path) as file:
-            others = [line for line in file.read().splitlines() if "  lossprint-" not in line]
+            others = [
+                line for line in file.read().splitlines() if "  lossprint-" not in line
+            ]
     with open(sums_path, "w") as file:
         file.write("\n".join(sums + others) + "\n")
     print("\n".join(sums))
 
 
-def convert(net, session, frames, out):
+def convert(net: Any, session: Any, frames: int, out: str) -> None:
     example = torch.from_numpy(synthetic(frames, 0)[0])
     traced = torch.jit.trace(net, example)
     model = ct.convert(
         traced,
-        inputs=[ct.TensorType(name="spectrogram", shape=example.shape, dtype=np.float32)],
+        inputs=[
+            ct.TensorType(name="spectrogram", shape=example.shape, dtype=np.float32)
+        ],
         outputs=[ct.TensorType(name=name) for name in OUTPUTS],
         convert_to="mlprogram",
         compute_precision=ct.precision.FLOAT16,
@@ -225,10 +237,15 @@ def convert(net, session, frames, out):
             )
             worst_rel = max(
                 worst_rel,
-                float(np.abs(result[OUTPUTS[2]].ravel() / reference[2].ravel() - 1).max()),
+                float(
+                    np.abs(result[OUTPUTS[2]].ravel() / reference[2].ravel() - 1).max()
+                ),
             )
-        print(f"{frames} frames: fp16 within {worst_p:.4f} on probabilities, {worst_rel:.2%} on bitrate")
-        assert worst_p < MAX_PROBABILITY_DIFF and worst_rel < MAX_BITRATE_REL_DIFF
+        print(
+            f"{frames} frames: fp16 within {worst_p:.4f} on probabilities, {worst_rel:.2%} on bitrate"
+        )
+        assert worst_p < MAX_PROBABILITY_DIFF
+        assert worst_rel < MAX_BITRATE_REL_DIFF
 
         compiled = os.path.join(scratch, "compiled")
         subprocess.run(
