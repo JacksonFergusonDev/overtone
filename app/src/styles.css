@@ -2800,11 +2800,29 @@ details summary {
 
 /* Details grid underneath the visual stage */
 
+.details-subsection {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.details-subsection h5 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
 .inspect-details-layout {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .inspect-details-layout > .track-details {
@@ -2818,18 +2836,42 @@ details summary {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: calc(var(--radius) + 2px);
-  padding: 12px 14px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  min-width: 0;
 }
 
 .inspect-details-layout .details-section h4 {
   margin: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+}
+
+.inspect-card-meta {
+  white-space: nowrap;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+}
+
+.inspect-details-layout .inspect-card-note {
+  margin-top: auto;
+  padding-top: 4px;
 }
 
 .inspect-details-layout .details-section p {
   margin: 0;
+}
+
+@container (max-width: 1020px) {
+  .inspect-details-layout {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @container (max-width: 720px) {
