@@ -176,9 +176,10 @@ fn decode_mono_source(path: &Path, mut decoder: Source) -> Result<(Vec<f32>, u32
         match channels {
             1 => mono.extend_from_slice(block.samples),
             2 => {
-                mono.reserve(block.samples.len() / 2);
-                for lr in block.samples.chunks_exact(2) {
-                    mono.push(0.5 * (lr[0] + lr[1]));
+                let (pairs, _) = block.samples.as_chunks::<2>();
+                mono.reserve(pairs.len());
+                for &[l, r] in pairs {
+                    mono.push(f32::midpoint(l, r));
                 }
             }
             n if n > 2 => {
