@@ -1,19 +1,6 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = "==3.12.*"
-# dependencies = [
-#     "coremltools==9.0",
-#     "torch==2.7.0",
-#     "numpy==2.2.6",
-#     "beat-this",
-#     "einops",
-#     "rotary-embedding-torch",
-#     "pyyaml",
-# ]
-# ///
 """Convert the Beat This! small network to a compiled fp16 Core ML model.
 
-usage: scripts/convert-beat-this-coreml.py
+usage: uv run --directory scripts --locked --group beat-this python convert-beat-this-coreml.py
 
 Downloads the upstream `small0` checkpoint (MIT, CPJKU/beat_this), checks it
 against the pinned SHA-256, converts the network with a fixed
@@ -41,13 +28,16 @@ import shutil
 import subprocess
 import tempfile
 import urllib.request
+from typing import Any
 
 import coremltools as ct
 import torch
 from beat_this.model.beat_tracker import BeatThis
 from beat_this.utils import replace_state_dict_key
 
-CHECKPOINT_URL = "https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/small0.ckpt"
+CHECKPOINT_URL = (
+    "https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/small0.ckpt"
+)
 CHECKPOINT_SHA256 = "6074be2c4d490c5f6101fcc374a1ec72ae93456e23bb6019783b849f5dc7d47b"
 TIME_STEPS = 1500
 N_MELS = 128
@@ -57,18 +47,18 @@ MODELS = os.path.join(ROOT, "crates", "audio", "models")
 NAME = "beat-this-small.mlmodelc"
 
 
-class Wrapper(torch.nn.Module):
-    def __init__(self, model):
+class Wrapper(torch.nn.Module):  # type: ignore[misc]
+    def __init__(self, model: Any) -> None:
         super().__init__()
         self.model = model.eval()
 
-    def forward(self, x):
+    def forward(self, x: Any) -> Any:
         # x: (batch, time, mels)
         out = self.model(x)
         return out["beat"].squeeze(0), out["downbeat"].squeeze(0)
 
 
-def sha256(path):
+def sha256(path: str) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as file:
         for block in iter(lambda: file.read(1 << 16), b""):
@@ -76,7 +66,7 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def load(path):
+def load(path: str) -> Any:
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     hparams = {
         k: v
@@ -84,11 +74,13 @@ def load(path):
         if k in set(inspect.signature(BeatThis).parameters)
     }
     model = BeatThis(**hparams)
-    model.load_state_dict(replace_state_dict_key(checkpoint["state_dict"], "model.", ""))
+    model.load_state_dict(
+        replace_state_dict_key(checkpoint["state_dict"], "model.", "")
+    )
     return model.eval()
 
 
-def main():
+def main() -> None:
     with tempfile.TemporaryDirectory() as work:
         ckpt = os.path.join(work, "small0.ckpt")
         urllib.request.urlretrieve(CHECKPOINT_URL, ckpt)
@@ -103,7 +95,10 @@ def main():
         model = ct.convert(
             traced,
             inputs=[ct.TensorType(name="mel_spectrogram", shape=example.shape)],
-            outputs=[ct.TensorType(name="beat_logits"), ct.TensorType(name="downbeat_logits")],
+            outputs=[
+                ct.TensorType(name="beat_logits"),
+                ct.TensorType(name="downbeat_logits"),
+            ],
             minimum_deployment_target=ct.target.macOS14,
             compute_precision=ct.precision.FLOAT16,
             convert_to="mlprogram",
@@ -113,7 +108,9 @@ def main():
 
         compiled = os.path.join(work, "compiled")
         os.makedirs(compiled)
-        subprocess.run(["xcrun", "coremlcompiler", "compile", package, compiled], check=True)
+        subprocess.run(
+            ["xcrun", "coremlcompiler", "compile", package, compiled], check=True
+        )
         built = os.path.join(compiled, "BeatThis_small0.mlmodelc")
 
         out = os.path.join(MODELS, NAME)

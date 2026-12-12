@@ -5,6 +5,8 @@ set quiet
 # Homebrew installs rustup as keg-only. Use the system PATH elsewhere.
 export PATH := if os() == "macos" { "/opt/homebrew/opt/rustup/bin:" + env_var("PATH") } else { env_var("PATH") }
 
+script_tools := "uv run --directory scripts --locked"
+
 # --- ANSI Colors ---
 
 blue := '\033[1;34m'
@@ -25,28 +27,33 @@ format: sync
     printf "\n{{ blue }}=== Formatting Code ==={{ nc }}\n"
     cargo fmt --all
     pnpm --dir app format
+    {{ script_tools }} ruff format .
 
 # Check formatting without editing files
 fmt-check: sync
     cargo fmt --all --check
     pnpm --dir app format:check
+    {{ script_tools }} ruff format --check .
 
 # Run Rust and frontend linters
 lint: sync
     printf "\n{{ blue }}=== Running Linters ==={{ nc }}\n"
     cargo clippy --locked --workspace --all-targets -- -D warnings
     pnpm --dir app lint
+    {{ script_tools }} ruff check .
 
-# Check TypeScript types
+# Check TypeScript and Python types
 typecheck: sync
     printf "\n{{ blue }}=== Running Type Checks ==={{ nc }}\n"
     pnpm --dir app typecheck
+    {{ script_tools }} --exact mypy
 
 # Run Rust workspace and frontend tests
 test: sync
     printf "\n{{ blue }}=== Running Tests ==={{ nc }}\n"
     cargo test --locked --workspace
     pnpm --dir app test
+    {{ script_tools }} pytest -q
 
 # Release VERSION (e.g. 0.1.0 or minor/patch): check main is clean and current, bump, commit, tag and push both (--dry-run, --no-push)
 release version *flags:

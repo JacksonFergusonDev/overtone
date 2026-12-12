@@ -373,7 +373,7 @@ These need no Overtone code. They decide how step 8b relocates converted tracks,
 
 ## Beat This! on the Neural Engine
 
-- [ ] On an Apple silicon Mac, open a track that has no saved beats in the visualizer, and confirm the Neural Engine is used: in a second terminal run `scripts/compute-unit-power.sh` (it needs `sudo powermetrics`, so only you can run it) while the beat analysis runs. Expect Neural Engine power of about 2 W and CPU about 1.4 W, against about 12 W of CPU and no Neural Engine power with the old `rten` path.
+- [ ] On an Apple silicon Mac, open a track that has no saved beats in the visualizer, and confirm the Neural Engine is used: in a second terminal run `scripts/compute_unit_power.py` (it needs `sudo powermetrics`, so only you can run it) while the beat analysis runs. Expect Neural Engine power of about 2 W and CPU about 1.4 W, against about 12 W of CPU and no Neural Engine power with the old `rten` path.
 - [ ] Compare the beat grid on a few tracks (one house, one drum and bass) by ear against the waveform. The Core ML network matches `rten` on a synthetic loop, but on real tracks the spike measured a mean beat F of 0.92, with `rten` the one reporting half tempo on some drum and bass.
 - [ ] On an Intel Mac (or the x86_64 slice under Rosetta), confirm beats still analyze through the downloaded `rten` network and the badge says Beat This!.
 
@@ -384,3 +384,7 @@ See [Releasing Overtone](releasing.md) for the secret and key setup.
 - [ ] Generate the Tauri updater keypair (`pnpm --dir app exec tauri signer generate -w ~/.tauri/overtone-updater.key`), set `TAURI_SIGNING_PRIVATE_KEY` in GitHub Actions secrets, and commit the matching `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`.
 - [ ] Add `TAP_GITHUB_TOKEN` (and optional Apple Developer ID / notarization secrets) in GitHub Actions secrets before cutting `v0.1.0`.
 - [ ] Open the universal `.dmg` from a release dry run on Apple silicon and confirm `Overtone.app` launches cleanly and keeps its full pink icon outline in Finder and the Dock on macOS 26 without clipping at the edges or corners.
+
+## Compute units
+
+- [ ] Confirm watts per unit with root: run `scripts/compute_unit_power.py <flac>` (build steps are in its header). Expect ANE power during lossprint and Music Understanding, and none during `Beat This!`. See [compute unit usage](spikes/compute-unit-usage.md).
