@@ -138,6 +138,10 @@ pub struct KeyBpm {
     /// Another source has a different key. Overtone's analysis doesn't
     /// count (yet).
     pub key_disagrees: bool,
+    /// Beat This! and Music Understanding both analyzed the track and
+    /// disagree on its tempo or beats, so a person should check its beat
+    /// grid. Set from the library, not from the readings.
+    pub bpm_review: Option<crate::GridReview>,
     /// Every source that had a value, in priority order.
     pub readings: Vec<KeyBpmReading>,
 }
@@ -256,6 +260,7 @@ impl KeyBpm {
             key_source: key_reading.map(|r| r.source),
             bpm_disagrees,
             key_disagrees,
+            bpm_review: None,
             readings,
         }
     }

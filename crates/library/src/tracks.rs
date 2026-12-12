@@ -108,6 +108,7 @@ impl Library {
         if !imported.is_empty() {
             track.key_bpm = track.key_bpm.with_readings(&imported);
         }
+        track.key_bpm.bpm_review = self.grid_review_for(id)?;
         Ok(track)
     }
 
@@ -145,12 +146,14 @@ impl Library {
         for (track, reading) in self.all_analyzed_key_bpm()? {
             imported.entry(track).or_default().push(reading);
         }
+        let reviews = self.all_grid_reviews()?;
         for track in &mut tracks {
             track.vibes = vibes.remove(&track.id.0).unwrap_or_default();
             track.quality = reports.remove(&track.id);
             if let Some(readings) = imported.remove(&track.id) {
                 track.key_bpm = track.key_bpm.with_readings(&readings);
             }
+            track.key_bpm.bpm_review = reviews.get(&track.id).copied();
         }
         Ok(tracks)
     }

@@ -1140,6 +1140,7 @@ export function createMockBackend(): (
           ],
           duration_sec: 210,
           model_used: "beat_this_small",
+          grid_review: null,
         };
       case "import_paths":
         return {

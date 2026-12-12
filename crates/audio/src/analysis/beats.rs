@@ -367,6 +367,7 @@ pub fn analyze_beat_structure(path: &Path, model_dir: &Path) -> Result<BeatStruc
         sections,
         duration_sec,
         model_used,
+        grid_review: None,
     })
 }
 
@@ -1062,6 +1063,7 @@ mod tests {
             sections: Vec::new(),
             duration_sec: 0.0,
             model_used: DSP_FALLBACK_MODEL.to_owned(),
+            grid_review: None,
         };
         assert!(!is_model_result(&structure));
         structure.model_used = RTEN_MODEL.to_owned();
