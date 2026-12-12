@@ -16,6 +16,8 @@ pub mod beats;
 pub mod bit_depth;
 pub mod decode;
 pub mod duplicates;
+#[cfg(target_os = "macos")]
+mod embedded_model;
 pub mod fingerprint;
 pub mod frame_grid;
 pub mod key;

@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- Beat and downbeat analysis for the visualizer now runs on the Neural Engine on Apple silicon Macs, about three times faster and with far less power (roughly 3 J per track instead of 45 J). The beat finder no longer downloads its spectrogram model, and if the Neural Engine path ever fails it falls back to the previous one. Tracks analyzed before keep their saved beats.
 - WAV, AIFF, and FLAC files now also get a second opinion from a trained model (lossprint) during the quality audit. It catches fake lossless files with a soft low-pass that the spectral check misses: those become **Warning**, and a Warning the model agrees with strongly becomes **Suspect**. The inspector shows the spectral check and the model side by side, marks them when they disagree, and explains why in the reason. On a Mac the model runs on Core ML (the Neural Engine on Apple Silicon) and adds about a third of a second per lossless track; on Linux and Windows it adds about 2 seconds.
 - The quality audit now catches lossless files made from Opus, such as YouTube rips saved as WAV or FLAC, which used to pass. They show as **Suspect**, with a reason saying the content stops at 20 kHz.
 - Files that declare 24 bits but hold 16-bit audio padded with zeros, in full or in passages, now say so in the quality reason. The verdict doesn't change, because padding doesn't change the sound.
