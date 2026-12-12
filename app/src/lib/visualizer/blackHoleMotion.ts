@@ -20,7 +20,19 @@ import type { MusicEvents } from "./musicEvents";
 
 const RADIANS = Math.PI / 180;
 /** The gas pattern restarts this often, before its shear winds too tight. */
-export const GAS_CYCLE = 5;
+export const GAS_CYCLE = 4;
+/** Where rings start, how far they are followed, and how fast they travel. */
+export const RING_START = 5;
+export const RING_SPAN = 20;
+const RING_SPEED = 18;
+/** Points along the disk at which the traveling bass is worked out. */
+export const RING_CELLS = 128;
+/** Kicks closer than this share a ring, so rings never blur together. */
+const RING_GAP = 0.2;
+/** Bass ripples launched per second, from the lowest notes to the highest. */
+const RIPPLE_RATE = [3.6, 6.4];
+/** Frames of bass remembered: the trip across the disk at up to 200 fps. */
+const TRAIL = 256;
 
 interface Pose {
   /** Degrees above the disk's plane. */
@@ -58,9 +70,12 @@ export class BlackHoleMotion {
   infall = 0;
   zoom = 1;
   swell = 0;
-  ripplePhase = 0;
-  /** Ripples across the disk: more for higher bass notes. */
-  ripples = 4;
+  /**
+   * Bass along the disk, from its inner edge out: level, then level times the
+   * ripple. The center sets it and it only ever travels outward, so a change
+   * of note can't squeeze ripples that have already left back toward the hole.
+   */
+  readonly rings = new Float32Array(RING_CELLS * 2);
   /** Downbeat knots in the jets. */
   jet = 0;
   jetAge = SPENT;
@@ -68,6 +83,13 @@ export class BlackHoleMotion {
   drain = 0;
   private surge = 0;
   private time = 0;
+  private ripplePhase = 0;
+  /** Recent bass at the center: time, level, and ripple phase. */
+  private readonly trail = new Float64Array(TRAIL * 3);
+  private trailEnd = 0;
+  /** Whether each kick has a ring of its own. */
+  private readonly ringed = Array.from({ length: KICK_SLOTS }, () => false);
+  private sinceRing = SPENT;
   private readonly lean = { elevation: 0, roll: 0 };
   private readonly leanTarget = { elevation: 0, roll: 0 };
 
@@ -83,6 +105,9 @@ export class BlackHoleMotion {
     this.jetAge = SPENT;
     this.drain = 0;
     this.surge = 0;
+    this.sinceRing = SPENT;
+    this.trail.fill(0);
+    this.rings.fill(0);
   }
 
   /** Picks a new camera angle near the current look's own. */
@@ -114,8 +139,10 @@ export class BlackHoleMotion {
 
     const bass = levels.bass * (0.3 + events.drive * 0.7);
     this.swell = ease(this.swell, bass, bass > this.swell ? 0.03 : 0.18);
-    this.ripples = ease(this.ripples, 3 + events.bassPitch * 9, 0.12);
-    this.ripplePhase += dt * (7 + events.bassPitch * 12);
+    const [slow, quick] = RIPPLE_RATE;
+    this.ripplePhase +=
+      dt * Math.PI * 2 * (slow + events.bassPitch * (quick - slow));
+    this.carry();
 
     this.jetAge = Math.min(SPENT, this.jetAge + dt);
     if (events.downbeat) {
@@ -128,7 +155,13 @@ export class BlackHoleMotion {
     // Light drains late in a build, and floods back the moment it breaks.
     const drained = THREE.MathUtils.smoothstep(tension, 0.15, 0.95);
     this.drain = ease(this.drain, drained, drained > this.drain ? 0.35 : 0.06);
-    if (stored) this.surge = Math.max(this.surge, events.kick.strength);
+    this.sinceRing += dt;
+    if (stored) {
+      this.surge = Math.max(this.surge, events.kick.strength);
+      const slot = this.hits.kicks.findIndex(({ x: age }) => age === 0);
+      this.ringed[slot] = this.sinceRing >= RING_GAP;
+      if (this.ringed[slot]) this.sinceRing = 0;
+    }
     this.surge *= Math.exp(-dt / 0.16);
     this.flow +=
       dt * (0.55 + events.drive * 0.45 + this.surge * 0.9 + tension * 1.7);
@@ -169,12 +202,46 @@ export class BlackHoleMotion {
     );
   }
 
+  /** Records the bass at the center and moves the past outward. */
+  private carry(): void {
+    const { trail } = this;
+    trail.set([this.time, this.swell, this.ripplePhase], this.trailEnd * 3);
+    let newer = this.trailEnd;
+    let older = newer;
+    this.trailEnd = (this.trailEnd + 1) % TRAIL;
+    for (let i = 0; i < RING_CELLS; i += 1) {
+      const left =
+        this.time - ((i / (RING_CELLS - 1)) * RING_SPAN) / RING_SPEED;
+      while (trail[older * 3] > left) {
+        const next = (older + TRAIL - 1) % TRAIL;
+        // Stop where the recording does.
+        if (next === this.trailEnd || trail[next * 3] >= trail[older * 3]) {
+          break;
+        }
+        newer = older;
+        older = next;
+      }
+      const gap = trail[newer * 3] - trail[older * 3];
+      const mix =
+        gap > 0
+          ? THREE.MathUtils.clamp((left - trail[older * 3]) / gap, 0, 1)
+          : 0;
+      const at = (k: number) =>
+        trail[older * 3 + k] +
+        (trail[newer * 3 + k] - trail[older * 3 + k]) * mix;
+      const level = at(1);
+      this.rings[i * 2] = level;
+      this.rings[i * 2 + 1] = level * Math.sin(at(2));
+    }
+  }
+
   private publish(): void {
     this.hits.kicks.forEach(({ x: age, y: strength }, i) => {
       const fade = 1 - THREE.MathUtils.smoothstep(age, 1, 1.4);
       this.waves[i].set(
-        5 + age * (19 + strength * 7),
-        strength * Math.exp(-age * 2.4) * fade,
+        // One speed for every ring, so none ever catches another.
+        RING_START + age * RING_SPEED,
+        this.ringed[i] ? strength * Math.exp(-age * 2) * fade : 0,
         strength * THREE.MathUtils.smoothstep(age, 0, 0.2),
         Math.exp(-age * 4),
       );

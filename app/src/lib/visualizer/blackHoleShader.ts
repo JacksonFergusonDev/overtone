@@ -11,7 +11,12 @@ import {
   RAY_ROWS,
   RAY_STEPS,
 } from "./lightPaths";
-import { GAS_CYCLE } from "./blackHoleMotion";
+import {
+  GAS_CYCLE,
+  RING_CELLS,
+  RING_SPAN,
+  RING_START,
+} from "./blackHoleMotion";
 
 /**
  * Black Hole's shaders. The hole sits at the origin of view space (x right,
@@ -46,8 +51,7 @@ const common = /* glsl */ `
   uniform float uTension;
   uniform float uDrain;
   uniform float uSwell;
-  uniform float uRipples;
-  uniform float uRipplePhase;
+  uniform sampler2D uRings;
   uniform float uJet;
   uniform float uJetAge;
 
@@ -102,6 +106,12 @@ const common = /* glsl */ `
     return uDrop.y * exp(-uDrop.x * 1.7);
   }
 
+  // Bass passing a point on its way out: its level, then its ripple.
+  vec2 bassAt(float r) {
+    float cell = clamp((r - ${RING_START.toFixed(1)}) / ${RING_SPAN.toFixed(1)}, 0.0, 1.0);
+    return textureLod(uRings, vec2((cell * ${(RING_CELLS - 1).toFixed(1)} + 0.5) / ${RING_CELLS.toFixed(1)}, 0.5), 0.0).rg;
+  }
+
   // Height of the disk's middle at a point. Returns the brightness of each
   // kick's shock there, how young it is, and how thin it leaves the gas behind.
   vec3 shock(float r, float around, out float height) {
@@ -111,14 +121,18 @@ const common = /* glsl */ `
     for (int i = 0; i < ${KICK_SLOTS}; ++i) {
       vec4 wave = uWaves[i];
       float d = r - wave.x;
-      if (wave.y < 0.004 || d > 3.0 || d < -8.0) continue;
-      float shape = textureLod(uKickShapes, vec2(0.004 + fold * 0.992, (float(i) + 0.5) / ${KICK_SLOTS.toFixed(1)}), 0.0).r * 2.0 - 1.0;
-      // Steep in front, with a wake behind.
-      d += shape * 0.45 * wave.z;
-      float front = exp(-d * d * (d > 0.0 ? 9.0 : 1.5));
+      if (wave.y < 0.004 || d > 4.5 || d < -8.0) continue;
+      // Two samples either side round off the corners between stored points.
+      vec2 spot = vec2(0.012 + fold * 0.976, (float(i) + 0.5) / ${KICK_SLOTS.toFixed(1)});
+      float shape = textureLod(uKickShapes, spot - vec2(0.008, 0.0), 0.0).r
+        + textureLod(uKickShapes, spot + vec2(0.008, 0.0), 0.0).r - 1.0;
+      // Steep in front, with a wake behind. Any steeper and the front would
+      // jump clear of itself between frames instead of gliding.
+      d += shape * 0.30 * wave.z;
+      float front = exp(-d * d * (d > 0.0 ? 3.5 : 1.4));
       float swell = exp(-d * d * (d > 0.0 ? 1.6 : 0.30));
       height += (0.35 + shape * 0.95) * swell * wave.y * wave.z * smoothstep(5.0, 9.0, r);
-      crest += vec3(front, front * wave.w, d < 0.0 ? exp(-pow((d + 2.8) * 0.55, 2.0)) : 0.0) * wave.y;
+      crest += vec3(front, front * wave.w, exp(-pow((d + 3.2) * 0.50, 2.0)) + 0.6 * exp(-pow((d - 1.9) * 0.9, 2.0))) * smoothstep(0.0, 0.35, wave.y) * vec3(wave.y, wave.y, 1.0);
     }
     return crest;
   }
@@ -153,11 +167,13 @@ export const blackHoleGasFragment = /* glsl */ `
   float streaks(float r, float around, float height) {
     float rate = orbitRate(r);
     float inward = log(r) * 1.15 + uInfall;
+    // Shear only winds the pattern up. Unwinding it would look like the disk
+    // was running backward, with every band sliding in toward the hole.
     float sum = 0.0;
     for (int i = 0; i < 2; ++i) {
       float turn = uFlow / ${GAS_CYCLE.toFixed(1)} + 0.5 * float(i);
       float phase = fract(turn);
-      float spun = around - rate * (phase - 0.5) * ${GAS_CYCLE.toFixed(1)} - uFlow * 0.18;
+      float spun = around - rate * phase * ${GAS_CYCLE.toFixed(1)} - uFlow * 0.18;
       vec2 ring = vec2(cos(spun), sin(spun));
       vec3 at = vec3(ring * 0.30, inward + height * 0.05 + floor(turn) * 0.37 + float(i) * 0.5);
       float gas = noise3(at) * 0.42 + noise3(vec3(ring * 0.55, inward * 3.3 + height * 0.11 + 0.3)) * 0.36
@@ -191,7 +207,7 @@ export const blackHoleGasFragment = /* glsl */ `
       float u = rayAt(row, angle);
       if (u >= 0.5) break;
       float r0 = 1.0 / max(u, 1e-3);
-      float thick0 = 0.055 * min(r0, OUTER) * (0.75 + uSwell * 0.7);
+      float thick0 = 0.055 * min(r0, OUTER) * (0.75 + bassAt(r0).x * 0.7);
       // Angle over which the ray is inside the gas; long for grazing rays.
       float span = min(2.6 * (thick0 + 0.5) / (min(r0, OUTER) * steep), 0.75);
       if (u < 1.0 / (OUTER + 9.0) && rayAt(row, max(angle - span, 0.0)) < 1.0 / OUTER
@@ -211,7 +227,8 @@ export const blackHoleGasFragment = /* glsl */ `
         float around = atan(dot(p, c), dot(p, a));
         float bump;
         vec3 crest = shock(r, around, bump);
-        float thick = 0.030 * r * (0.8 + uSwell * 0.8) + 0.05;
+        vec2 bass = bassAt(r);
+        float thick = 0.030 * r * (0.8 + bass.x * 0.8) + 0.05;
         float layer = (height - bump) / thick;
         float density = exp(-layer * layer);
         if (density < 0.01) continue;
@@ -221,11 +238,10 @@ export const blackHoleGasFragment = /* glsl */ `
         float contrast = pow(smoothstep(0.33, 0.70, gas), 1.5);
         contrast *= mix(1.0, 0.30 + 1.25 * arms * arms, 0.25 + 0.6 * uVariants.z);
         float edge = smoothstep(2.8, INNER + 0.9, r) * (1.0 - smoothstep(reach * 0.50, reach, r));
-        density *= edge * (0.035 + 1.45 * contrast * (1.0 - 0.65 * min(crest.z, 1.0)) + crest.x * 0.9);
+        density *= edge * (0.035 + 1.45 * contrast * (1.0 - 0.5 * min(crest.z, 1.0)) + crest.x * 0.9);
 
-        // Bass ripples outward, more finely for higher notes.
-        float ripple = sin(log(r) * uRipples * 2.6 - uRipplePhase);
-        float tone = spectrum(clamp((r - INNER) / (OUTER - INNER), 0.0, 1.0) * 0.8 + 0.04);
+        // Ripples stay clear of the kicks' rings.
+        float ripple = bass.y * (1.0 - min(crest.x * 2.0 + crest.z, 1.0));
         float heat = pow(INNER / max(r, INNER), 0.95);
 
         // Gas coming toward the viewer looks brighter and hotter.
@@ -235,13 +251,14 @@ export const blackHoleGasFragment = /* glsl */ `
         float shift = sqrt(max(1.0 - 2.4 / r, 0.04)) / (1.0 - toward * 0.82);
         heat *= shift;
 
-        float level = heat * heat * shift * 1.5 * (0.42 + uDrive * 0.35 + uMids * 0.30 + tone * tone * 0.7);
-        level *= 1.0 + uSwell * (0.55 + 0.75 * ripple);
-        heat += uSwell * 0.12 * ripple + tone * 0.10;
+        float level = heat * heat * shift * 1.5 * (0.46 + uDrive * 0.35 + uMids * 0.45);
+        level *= 1.0 - 0.35 * min(crest.z, 1.0);
+        level *= 1.0 + uSwell * 0.15 + bass.x * 0.45 + ripple * 0.45;
+        heat += ripple * 0.08;
         // A build takes the light from the outside in.
         level *= 1.0 - uDrain * (0.78 + 0.17 * smoothstep(5.0, 11.0, r));
         float front = exp(-pow((r - dropFront()) * 0.28, 2.0)) * dropFade();
-        level += crest.x * (2.6 + 1.6 * contrast) * (0.45 + 0.55 * shift) + front * 1.1;
+        level += crest.x * (3.4 + 1.0 * contrast) * (0.45 + 0.55 * shift) + front * 1.1;
         heat = max(heat, crest.x * 0.45 + crest.y * 0.45 + 0.38 * min(crest.x * 4.0, 1.0)) + front * 0.5;
         heat += uDrop.y * exp(-uDrop.x * 1.6) * 0.16;
 
@@ -359,7 +376,7 @@ export const blackHoleMoteVertex = /* glsl */ `
     float around = seed.y * TAU + lap * 2.4 + uFlow * orbitRate(r0) * (1.0 + 0.25 * age);
     float bump;
     vec3 crest = shock(r, around, bump);
-    float height = bump + bell(fract(seed.x * 331.0), fract(seed.w * 127.0)) * 0.030 * r * (0.7 + uSwell);
+    float height = bump + bell(fract(seed.x * 331.0), fract(seed.w * 127.0)) * 0.030 * r * (0.7 + bassAt(r).x);
     vec3 p = r * (cos(around) * a + sin(around) * c) + height * uAxis;
 
     vec3 along = normalize(cross(uAxis, p));

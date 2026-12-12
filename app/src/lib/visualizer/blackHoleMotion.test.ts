@@ -23,7 +23,7 @@ function setUp(random = () => 0.5) {
       motion.update(DT, events, levels, waveform, looks);
     }
   };
-  return { motion, events, step };
+  return { motion, events, levels, step };
 }
 
 describe("BlackHoleMotion", () => {
@@ -40,6 +40,50 @@ describe("BlackHoleMotion", () => {
     expect(motion.waves[0].x).toBeGreaterThan(start + 8);
     step(90);
     expect(motion.waves[0].y).toBe(0);
+  });
+
+  it("keeps rings apart: equal speed, and quick double kicks share one", () => {
+    const { motion, events, step } = setUp();
+    const kick = (strength: number) => {
+      events.kickHit = true;
+      events.kick.strength = strength;
+      step();
+      events.kickHit = false;
+    };
+    kick(0.5);
+    step(6);
+    kick(1);
+    expect(motion.waves[1].y).toBe(0);
+    step(18);
+    kick(1);
+    const gap = motion.waves[0].x - motion.waves[2].x;
+    expect(gap).toBeGreaterThan(5);
+    step(24);
+    expect(motion.waves[0].x - motion.waves[2].x).toBeCloseTo(gap, 5);
+  });
+
+  it("carries the bass outward only, even while its note jumps", () => {
+    const { motion, events, levels, step } = setUp();
+    events.drive = 1;
+    levels.bass = 1;
+    events.bassPitch = 0;
+    step(120);
+    let before = Array.from(motion.rings);
+    for (let i = 0; i < 60; i += 1) {
+      events.bassPitch = i % 12 < 6 ? 1 : 0;
+      levels.bass = i % 20 < 10 ? 1 : 0.3;
+      step();
+      // Everything seen now is what was nearer the hole a frame ago.
+      const cells = (18 / 60 / 20) * 127;
+      for (let cell = 4; cell < 127; cell += 1) {
+        const from = cell - cells;
+        const low = Math.floor(from);
+        const old = (k: number) => before[k * 2 + 1];
+        const moved = old(low) + (old(low + 1) - old(low)) * (from - low);
+        expect(Math.abs(motion.rings[cell * 2 + 1] - moved)).toBeLessThan(0.06);
+      }
+      before = Array.from(motion.rings);
+    }
   });
 
   it("answers claps with flares and downbeats with the jets", () => {

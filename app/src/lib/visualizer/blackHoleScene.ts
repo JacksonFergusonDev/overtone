@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { BlackHoleMotion } from "./blackHoleMotion";
+import { BlackHoleMotion, RING_CELLS } from "./blackHoleMotion";
 import {
   blackHoleDropVertex,
   blackHoleDustVertex,
@@ -65,6 +65,14 @@ export class BlackHoleScene {
     KICK_SLOTS,
     THREE.RedFormat,
   );
+  private readonly ringBytes = new Uint16Array(RING_CELLS * 2);
+  private readonly rings = new THREE.DataTexture(
+    this.ringBytes,
+    RING_CELLS,
+    1,
+    THREE.RGFormat,
+    THREE.HalfFloatType,
+  );
   private readonly gas: THREE.WebGLRenderTarget;
   private readonly gasMaterial: THREE.ShaderMaterial;
   private readonly rays: THREE.DataTexture;
@@ -86,8 +94,7 @@ export class BlackHoleScene {
     uTension: { value: 0 },
     uDrain: { value: 0 },
     uSwell: { value: 0 },
-    uRipples: { value: 4 },
-    uRipplePhase: { value: 0 },
+    uRings: { value: this.rings },
     uJet: { value: 0 },
     uJetAge: { value: 10 },
     uDefocus: { value: 0.0042 },
@@ -100,6 +107,7 @@ export class BlackHoleScene {
   ) {
     this.kickShapes.minFilter = this.kickShapes.magFilter = THREE.LinearFilter;
     this.kickShapes.needsUpdate = true;
+    this.rings.minFilter = this.rings.magFilter = THREE.LinearFilter;
     const { rays, images } = solveLightPaths();
     this.rays = table(rays, RAY_STEPS, RAY_ROWS);
     this.images = table(images, IMAGE_ANGLES, IMAGE_DEPTHS);
@@ -165,6 +173,10 @@ export class BlackHoleScene {
     if (motion.update(dt, events, levels, waveform, looks)) {
       this.kickShapes.needsUpdate = true;
     }
+    motion.rings.forEach((value, i) => {
+      this.ringBytes[i] = THREE.DataUtils.toHalfFloat(value);
+    });
+    this.rings.needsUpdate = true;
     own.uFlow.value = motion.flow;
     own.uInfall.value = motion.infall;
     own.uZoom.value = motion.zoom;
@@ -172,8 +184,6 @@ export class BlackHoleScene {
     own.uTension.value = events.tension;
     own.uDrain.value = motion.drain;
     own.uSwell.value = motion.swell;
-    own.uRipples.value = motion.ripples;
-    own.uRipplePhase.value = motion.ripplePhase % (Math.PI * 2);
     own.uJet.value = motion.jet;
     own.uJetAge.value = motion.jetAge;
     this.layers.flares.visible = motion.flares.some(({ z }) => z > 0.002);
@@ -189,6 +199,7 @@ export class BlackHoleScene {
     this.gasMaterial.dispose();
     this.gas.dispose();
     this.kickShapes.dispose();
+    this.rings.dispose();
     this.rays.dispose();
     this.images.dispose();
   }
