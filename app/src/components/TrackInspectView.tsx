@@ -38,7 +38,12 @@ import { openPalette, reviewTrack, stepInspectedTrack } from "../store/actions";
 import { useAppleFeatureReady } from "../store/apple";
 import { useDetails } from "../store/details";
 import { runAudit, useJobs } from "../store/jobs";
-import { loadWaveform, spectrogramKey, useLibrary } from "../store/library";
+import {
+  loadWaveform,
+  prefetchSpectrogram,
+  spectrogramKey,
+  useLibrary,
+} from "../store/library";
 import {
   ensureMusicMap,
   useMusicMap,
@@ -103,6 +108,7 @@ function TrackInspectBody({
   const sourceIndex = sourceIds.indexOf(track.id);
   const hasPrev = sourceIndex > 0;
   const hasNext = sourceIndex >= 0 && sourceIndex < sourceIds.length - 1;
+  const nextSourceId = hasNext ? sourceIds[sourceIndex + 1] : null;
 
   const currentId = usePlayer((s) => s.currentId);
   const playing = usePlayer((s) => s.playing);
@@ -141,6 +147,19 @@ function TrackInspectBody({
       void ensureMusicMap(track.id);
     }
   }, [track.id, track.missing_since, mapsReady, map]);
+
+  // While triaging Needs review, prefetch the next track's spectrogram once
+  // the current one has finished rendering so stepping with ] or O/R is instant.
+  useEffect(() => {
+    if (
+      isActive &&
+      inspectSourceTable === "review" &&
+      specImage &&
+      nextSourceId !== null
+    ) {
+      prefetchSpectrogram(nextSourceId, prefs.log);
+    }
+  }, [isActive, inspectSourceTable, specImage, nextSourceId, prefs.log]);
 
   const act = (review: ReviewStatus) => {
     void reviewTrack(inspectSourceTable, track.id, review);

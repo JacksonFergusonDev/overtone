@@ -328,4 +328,40 @@ describe("Dedicated track inspection page", () => {
       within(page).getByRole("button", { name: /Drop · 16b/ }),
     ).toBeInTheDocument();
   });
+
+  it("prefetches the next Needs review track spectrogram after the current one loads", async () => {
+    backend.renderSpectrogram.mockImplementation(async (id, log) => ({
+      path: `/cache/${id}-${log ? "log" : "lin"}-v3.png`,
+      report: quality({ verdict: "suspect", cutoff_hz: 16_000 }),
+      log_frequency: log,
+    }));
+
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: /^Needs review/ }));
+    await user.click(
+      screen.getByRole("button", { name: /Open full track inspector/ }),
+    );
+
+    const page = inspectRegion();
+    expect(
+      await within(page).findByRole("img", {
+        name: /Linear spectrogram of Bravo/,
+      }),
+    ).toBeInTheDocument();
+
+    // Charlie (id=3) is next in Needs review and should be prefetched automatically.
+    await waitFor(() =>
+      expect(backend.renderSpectrogram).toHaveBeenCalledWith(3, false),
+    );
+    const callsBeforeStep = backend.renderSpectrogram.mock.calls.length;
+
+    // Stepping to Charlie reuses the prefetched spectrogram without another backend call.
+    await user.click(
+      within(page).getByRole("button", { name: /Next track in list/ }),
+    );
+    expect(
+      within(page).getByRole("img", { name: /Linear spectrogram of Charlie/ }),
+    ).toBeInTheDocument();
+    expect(backend.renderSpectrogram.mock.calls.length).toBe(callsBeforeStep);
+  });
 });

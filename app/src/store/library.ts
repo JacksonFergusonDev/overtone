@@ -379,3 +379,26 @@ export function loadSpectrogram(
   spectrogramRequests.set(key, request);
   return request;
 }
+
+/**
+ * Quietly warms the spectrogram cache for an already-analyzed track in the
+ * background (for example the next track in Needs review). Skips missing or
+ * unchecked tracks so prefetching never triggers a full analysis pass.
+ */
+export function prefetchSpectrogram(trackId: TrackId, log: boolean): void {
+  const state = useLibrary.getState();
+  const track = state.tracks.get(trackId);
+  if (
+    !track ||
+    track.missing_since !== null ||
+    !track.quality ||
+    track.quality.verdict === "unchecked"
+  ) {
+    return;
+  }
+  const key = spectrogramKey(trackId, log);
+  if (state.spectrograms.has(key) || spectrogramRequests.has(key)) return;
+  void loadSpectrogram(trackId, log).catch(() => {
+    // Best-effort prefetch; errors surface if the user actually opens the track.
+  });
+}

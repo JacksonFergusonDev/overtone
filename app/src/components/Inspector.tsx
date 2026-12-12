@@ -23,7 +23,13 @@ import { levelTicks, paletteGradient, timeTicks } from "../lib/spectrogramAxes";
 import type { QualityReport, ReviewStatus, Track } from "../lib/types";
 import { reviewTrack } from "../store/actions";
 import { runAudit, useJobs } from "../store/jobs";
-import { loadSpectrogram, spectrogramKey, useLibrary } from "../store/library";
+import {
+  loadSpectrogram,
+  prefetchSpectrogram,
+  spectrogramKey,
+  useLibrary,
+} from "../store/library";
+import { useVisibleIds } from "../store/selectors";
 import {
   activeTable,
   openTrackInspect,
@@ -258,6 +264,18 @@ export function Inspector() {
   );
   const auditing = useJobs((s) => s.audit.running);
   const [log, setLog] = useState(false);
+  const reviewIds = useVisibleIds("review");
+  const currentSpecLoaded = useLibrary((s) =>
+    track ? s.spectrograms.has(spectrogramKey(track.id, log)) : false,
+  );
+
+  // Prefetch the next Needs review track's spectrogram once the current one is ready.
+  useEffect(() => {
+    if (tableKey !== "review" || !track || !currentSpecLoaded) return;
+    const index = reviewIds.indexOf(track.id);
+    const nextId = index >= 0 ? reviewIds[index + 1] : undefined;
+    if (nextId !== undefined) prefetchSpectrogram(nextId, log);
+  }, [tableKey, track, currentSpecLoaded, reviewIds, log]);
 
   const act = (review: ReviewStatus) => {
     if (track && tableKey)
