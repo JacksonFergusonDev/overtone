@@ -4,7 +4,7 @@ Measured on an M3 (16-core Neural Engine), macOS 27.2.1, 2026-12-11, on a 169 s 
 
 ## Method
 
-Power counters (`powermetrics`, IOReport energy channels) need root on this macOS: non-root IOReport returned the same counter values idle and under load. So [scripts/ane-watch.c](../../scripts/ane-watch.c) polls what is readable without root every 20 ms: the Neural Engine driver's power state (`H11ANEIn`), the GPU's `Device Utilization %`, and the child's CPU time. It waits for the Neural Engine to power down before each run, since it stays awake for seconds afterwards. `sudo powermetrics` numbers from `scripts/compute-unit-power.sh` are below the table. A power state says the unit was awake, not how many watts it drew. For watts, run the `sudo powermetrics` check in [manual verification](../manual-verification.md).
+Power counters (`powermetrics`, IOReport energy channels) need root on this macOS: non-root IOReport returned the same counter values idle and under load. So [scripts/ane-watch.c](../../scripts/ane-watch.c) polls what is readable without root every 20 ms: the Neural Engine driver's power state (`H11ANEIn`), the GPU's `Device Utilization %`, and the child's CPU time. It waits for the Neural Engine to power down before each run, since it stays awake for seconds afterwards. `sudo powermetrics` numbers from `scripts/compute_unit_power.py` are below the table. A power state says the unit was awake, not how many watts it drew. For watts, run the `sudo powermetrics` check in [manual verification](../manual-verification.md).
 
 Controls: a CPU-only Core ML run left the Neural Engine at 0%, a Neural Engine run kept it at 96-100%, and a loudness-only Music Understanding run (plain DSP) left it at 0%. The GPU is never quiet here (the display keeps it at 3-10% mean with spikes to 30%), so only sustained utilization or near-100% peaks count.
 
@@ -65,7 +65,7 @@ BeatIt's `scripts/convert_beatthis_coreml.py` and its `beat_this-small0.ckpt`, w
 uv run --python 3.12 --with coremltools==9.0 --with torch==2.7.0 --with numpy==2.2.6 --with beat-this --with einops --with rotary-embedding-torch --with pyyaml python convert_beatthis.py --models small0 --out out-float16 --precision float16 --deployment macOS14 --ckpt-dir models
 ```
 
-It takes about 20 s. `xcrun coremlcompiler compile` then makes the `.mlmodelc`, and [beats_coreml.rs](../../crates/audio/examples/beats_coreml.rs) runs it. Pass `BEAT_COREML_FP16` and `BEAT_COREML_FP32` to `scripts/compute-unit-power.sh` to add the Core ML builds to the power run.
+It takes about 20 s. `xcrun coremlcompiler compile` then makes the `.mlmodelc`, and [beats_coreml.rs](../../crates/audio/examples/beats_coreml.rs) runs it. Pass `BEAT_COREML_FP16` and `BEAT_COREML_FP32` to `scripts/compute_unit_power.py` to add the Core ML builds to the power run.
 
 ## Could `Beat This!` move to the Neural Engine?
 
