@@ -37,6 +37,7 @@ Choices worth keeping:
 
 - A drop's burst and a build's pull use an exact formula (`pour` in `common.wgsl`) instead of the pressure solve. Ten rounds can't carry a push that strong across the grid, and the cloud ended up with square corners.
 - Kick waves push dust more slowly than they travel. Faster dust rides along on the wave and drops off in visible lines.
+- Kick waves fade out before they reach the edge of the cloud. At full strength across the whole cloud, every kick flattened the detail that the other events had stirred up.
 - New particles start on thin sheets. Filling the cloud evenly hides the fluid's motion.
 - Strays fade out and start again. Holding them at a border piled them into a hard rim.
 

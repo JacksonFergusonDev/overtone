@@ -149,7 +149,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       let front = exp(-x * x / 0.011);
       let behind = exp(-(x + 0.26) * (x + 0.26) / 0.030);
       // Always slower than the wave, or dust would ride along on it.
-      let speed = 2.6 * tanh((front * 6.0 - behind * 2.6) * wave.y * lean / 2.6);
+      let speed = 2.6 * tanh((front * 2.2 - behind * 1.2) * wave.y * lean / 2.6);
       let push = d / r * speed * part;
       p += push;
       pushed += push;

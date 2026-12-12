@@ -2,7 +2,7 @@
 //!
 //! | Music         | Particles                                                   |
 //! | ------------- | ----------------------------------------------------------- |
-//! | Kick          | A pressure wave crosses the cloud from near its center      |
+//! | Kick          | A soft pulse spreads from the core and fades inside the cloud |
 //! | Bass          | Whirlpools circle the core: wide for low notes, tight for high ones |
 //! | Snare or clap | Hot jets break out of the cloud and roll up into plumes     |
 //! | Hats          | Glints, and a shiver of fine turbulence                     |
@@ -290,8 +290,8 @@ impl Motion {
             let fade = 1.0 - smoothstep(0.55, 0.95, kick.age);
             *wave = [
                 0.1 + kick.age * WAVE_SPEED,
-                kick.strength * (-kick.age * 1.4).exp() * fade,
-                kick.strength * (-kick.age * 2.6).exp() * fade,
+                kick.strength * (-kick.age * 6.5).exp() * fade,
+                kick.strength * (-kick.age * 5.0).exp() * fade,
                 kick.seed,
             ];
         }

@@ -99,7 +99,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let d = p - params.origins[i].xyz;
     let r = length(d) + 1e-3;
     let x = (r - wave.x) / 0.2;
-    v += d / r * exp(-x * x) * wave.y * lobes(d / r, i) * 10.0 * dt;
+    v += d / r * exp(-x * x) * wave.y * lobes(d / r, i) * 3.0 * dt;
   }
 
   // Let go of the fluid before it meets the walls.
