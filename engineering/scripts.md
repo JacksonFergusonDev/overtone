@@ -9,7 +9,7 @@
 ```bash
 uv run --directory scripts --locked ruff format --check .
 uv run --directory scripts --locked ruff check .
-uv run --directory scripts --locked mypy
+uv run --directory scripts --locked --exact mypy
 uv run --directory scripts --locked pytest -q
 ```
 

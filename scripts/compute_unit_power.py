@@ -106,7 +106,7 @@ def build_phases(
     phases = [
         Phase("idle", ["sleep", "8"]),
         *(
-            Phase(f"lossprint-{unit}", [lossprint, unit], repeat=10)
+            Phase(f"lossprint-{unit}", [lossprint, "loop", unit, "10"])
             for unit in ("cpu", "gpu", "ane", "all")
         ),
         Phase(
@@ -147,9 +147,9 @@ def build_phases(
 
 
 def run_workload(phase: Phase, env: Mapping[str, str]) -> None:
-    """Run the phase's command `repeat` times, ignoring its output and exit code."""
+    """Run the phase's command `repeat` times, warning if any invocation fails."""
     for _ in range(phase.repeat):
-        subprocess.run(
+        result = subprocess.run(
             phase.argv,
             env={**env, **phase.env},
             stdin=subprocess.DEVNULL,
@@ -158,6 +158,11 @@ def run_workload(phase: Phase, env: Mapping[str, str]) -> None:
             check=False,
             cwd=ROOT,
         )
+        if result.returncode != 0:
+            print(
+                f"warning: {phase.name} exited with status {result.returncode}",
+                file=sys.stderr,
+            )
 
 
 def measure(phase: Phase, out_dir: Path, env: Mapping[str, str]) -> Summary:
@@ -176,23 +181,34 @@ def measure(phase: Phase, out_dir: Path, env: Mapping[str, str]) -> Summary:
             stdout=sink,
             stderr=subprocess.DEVNULL,
         )
-        time.sleep(LEAD_IN_SECONDS)
-        run_workload(phase, env)
-        time.sleep(TAIL_SECONDS)
-        # The sudo process is root's, so signalling it takes sudo too.
-        subprocess.run(
-            ["sudo", "kill", str(powermetrics.pid)],
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        powermetrics.wait()
+        try:
+            time.sleep(LEAD_IN_SECONDS)
+            run_workload(phase, env)
+            time.sleep(TAIL_SECONDS)
+        finally:
+            # The sudo process is root's, so signalling it takes sudo too.
+            subprocess.run(
+                ["sudo", "kill", str(powermetrics.pid)],
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            powermetrics.wait()
     return summarize(phase.name, parse_powermetrics(raw.read_text(errors="replace")))
+
+
+def resolve_optional_path(value: str | None) -> str | None:
+    return str(Path(value).resolve()) if value else None
 
 
 def main(argv: Sequence[str]) -> int:
     if len(argv) != 2:
         print("usage: compute_unit_power.py <audio-file>", file=sys.stderr)
         return 2
+    # Resolve caller paths before chdir(ROOT) so relative arguments still work.
+    audio_file = str(Path(argv[1]).resolve())
+    fp16 = resolve_optional_path(os.environ.get("BEAT_COREML_FP16"))
+    fp32 = resolve_optional_path(os.environ.get("BEAT_COREML_FP32"))
+
     os.chdir(ROOT)
     env = {
         **os.environ,
@@ -203,12 +219,7 @@ def main(argv: Sequence[str]) -> int:
     out_dir = Path(tempfile.mkdtemp())
     subprocess.run(["sudo", "-v"], check=True)  # ask for the password once
 
-    phases = build_phases(
-        argv[1],
-        MODELS,
-        os.environ.get("BEAT_COREML_FP16"),
-        os.environ.get("BEAT_COREML_FP32"),
-    )
+    phases = build_phases(audio_file, MODELS, fp16, fp32)
     with (out_dir / "summary.txt").open("w") as summary_file:
         for phase in phases:
             line = format_summary(measure(phase, out_dir, env))

@@ -98,6 +98,16 @@ def test_core_ml_phases_need_both_models() -> None:
 
 def test_phase_repeats() -> None:
     phases = {p.name: p for p in cup.build_phases("s.flac", Path("m"), None, None)}
-    assert phases["lossprint-all"].repeat == 10
+    assert phases["lossprint-all"].argv[-3:] == ["loop", "all", "10"]
+    assert phases["lossprint-all"].repeat == 1
     assert phases["music-understanding"].repeat == 6
     assert phases["music-understanding-loudness"].argv[-2:] == ["--only", "loudness"]
+
+
+def test_resolve_optional_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert cup.resolve_optional_path(None) is None
+    assert cup.resolve_optional_path("") is None
+    assert cup.resolve_optional_path("sub/track.flac") == str(
+        (tmp_path / "sub/track.flac").resolve()
+    )
