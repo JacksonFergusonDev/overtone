@@ -30,6 +30,8 @@ export interface LibraryState {
   waveforms: ReadonlyMap<TrackId, WaveformPeaks | null>;
   /** Rendered spectrograms keyed by `${trackId}:${log}`. */
   spectrograms: ReadonlyMap<string, SpectrogramImage>;
+  /** Spectrogram keys currently being rendered in the backend. */
+  loadingSpectrograms: ReadonlySet<string>;
   /** Tracks whose latest integrity check found errors in the music. */
   damaged: ReadonlySet<TrackId>;
   /** Tracks whose import check found something DJ apps are likely to refuse. */
@@ -47,6 +49,7 @@ const initialState: LibraryState = {
   vibes: [],
   waveforms: new Map(),
   spectrograms: new Map(),
+  loadingSpectrograms: new Set(),
   damaged: new Set(),
   importProblems: new Set(),
   music: new Map(),
@@ -56,6 +59,8 @@ export const useLibrary = create<LibraryState>(() => initialState);
 
 /** Test helper: back to an empty, unloaded library. */
 export function resetLibrary(): void {
+  waveformRequests.clear();
+  spectrogramRequests.clear();
   useLibrary.setState(initialState, true);
 }
 
@@ -314,18 +319,63 @@ export function loadWaveform(trackId: TrackId): Promise<WaveformPeaks | null> {
 export const spectrogramKey = (trackId: TrackId, log: boolean): string =>
   `${trackId}:${log}`;
 
-export async function loadSpectrogram(
+const spectrogramRequests = new Map<string, Promise<SpectrogramImage>>();
+
+export function loadSpectrogram(
   trackId: TrackId,
   log: boolean,
 ): Promise<SpectrogramImage> {
   const key = spectrogramKey(trackId, log);
   const cached = useLibrary.getState().spectrograms.get(key);
-  if (cached) return cached;
-  const image = await backend.renderSpectrogram(trackId, log);
+  if (cached) return Promise.resolve(cached);
+  const pending = spectrogramRequests.get(key);
+  if (pending) return pending;
   useLibrary.setState((state) => {
-    const spectrograms = new Map(state.spectrograms);
-    spectrograms.set(key, image);
-    return { spectrograms };
+    const loadingSpectrograms = new Set(state.loadingSpectrograms);
+    loadingSpectrograms.add(key);
+    return { loadingSpectrograms };
   });
-  return image;
+  const request = backend
+    .renderSpectrogram(trackId, log)
+    .then((image) => {
+      let shouldReloadWaveform = false;
+      useLibrary.setState((state) => {
+        const spectrograms = new Map(state.spectrograms);
+        spectrograms.set(key, image);
+        const existing = state.tracks.get(trackId);
+        let tracks = state.tracks;
+        // Rendering an unchecked track also analyzes it; sync the returned
+        // report into the store so quality facts and review controls appear.
+        if (
+          existing &&
+          (!existing.quality || existing.quality.verdict === "unchecked") &&
+          image.report.verdict !== "unchecked"
+        ) {
+          const nextTracks = new Map(state.tracks);
+          nextTracks.set(trackId, { ...existing, quality: image.report });
+          tracks = nextTracks;
+        }
+        let waveforms = state.waveforms;
+        if (state.waveforms.get(trackId) === null) {
+          const nextWaveforms = new Map(state.waveforms);
+          nextWaveforms.delete(trackId);
+          waveforms = nextWaveforms;
+          shouldReloadWaveform = true;
+        }
+        return { spectrograms, tracks, waveforms };
+      });
+      if (shouldReloadWaveform) void loadWaveform(trackId);
+      return image;
+    })
+    .finally(() => {
+      spectrogramRequests.delete(key);
+      useLibrary.setState((state) => {
+        if (!state.loadingSpectrograms.has(key)) return state;
+        const loadingSpectrograms = new Set(state.loadingSpectrograms);
+        loadingSpectrograms.delete(key);
+        return { loadingSpectrograms };
+      });
+    });
+  spectrogramRequests.set(key, request);
+  return request;
 }
