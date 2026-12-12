@@ -69,10 +69,13 @@ pub fn run_audit(
 }
 
 /// Bump when the PNG a given file produces changes (palette, level scale,
-/// axis mapping), so cached images regenerate: old names stop matching and
-/// `remove_stale_images` deletes them. Version 2 switched from the magma
-/// palette to Spek's SoX palette and Spek's level scale.
-const SPECTROGRAM_VERSION: u32 = 2;
+/// axis mapping, dimensions), so cached images regenerate: old names stop
+/// matching and `remove_stale_images` deletes them. Version 2 switched from
+/// the magma palette to Spek's SoX palette and Spek's level scale; version 3
+/// raised the resolution to 3200 x 1024 for zooming in the track inspector.
+const SPECTROGRAM_VERSION: u32 = 3;
+const SPECTROGRAM_WIDTH: u32 = 3200;
+const SPECTROGRAM_HEIGHT: u32 = 1024;
 
 fn cache_name(track_id: TrackId, log: bool, modified: i64, version: u32) -> String {
     let axis = if log { "log" } else { "lin" };
@@ -129,6 +132,8 @@ pub fn spectrogram(
     } else {
         let partial = png.with_extension("partial.png");
         let mut options = SpectrogramOptions::new(partial.clone());
+        options.width = SPECTROGRAM_WIDTH;
+        options.height = SPECTROGRAM_HEIGHT;
         options.log_frequency = log;
         let report = audit::analyze_one(&mut library, track_id, Some(options))?;
         std::fs::rename(&partial, &png)

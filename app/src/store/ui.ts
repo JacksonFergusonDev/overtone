@@ -10,7 +10,13 @@ import type { SortSpec } from "../lib/sort";
 import type { QualityVerdict, TrackId, VibeId } from "../lib/types";
 
 export type View =
-  "library" | "review" | "duplicates" | "visualizer" | "sync" | "settings";
+  | "library"
+  | "review"
+  | "inspect"
+  | "duplicates"
+  | "visualizer"
+  | "sync"
+  | "settings";
 export type TableKey = "library" | "review";
 export type Modal = "palette" | "shortcuts" | "confirm" | null;
 
@@ -36,6 +42,12 @@ export interface UiState {
   vibeFilter: VibeId | null;
   tables: Record<TableKey, TableState>;
   inspectorOpen: boolean;
+  /** Track pinned in the dedicated full-page track inspector view. */
+  inspectedTrackId: TrackId | null;
+  /** View to return to when closing the dedicated track inspector. */
+  inspectReturnView: View;
+  /** Table whose visible order drives Prev/Next and review advance in inspect view. */
+  inspectSourceTable: TableKey;
   modal: Modal;
   /** Most recently toggled vibes, newest first. */
   recentVibes: readonly VibeId[];
@@ -61,6 +73,9 @@ const initialState: UiState = {
     review: table({ key: "quality", dir: "asc" }),
   },
   inspectorOpen: false,
+  inspectedTrackId: null,
+  inspectReturnView: "library",
+  inspectSourceTable: "library",
   modal: null,
   recentVibes: [],
 };
@@ -121,6 +136,51 @@ export function toggleInspector(): void {
 
 export function setInspectorOpen(open: boolean): void {
   useUi.setState({ inspectorOpen: open });
+}
+
+/** Opens the dedicated full-page track inspector pinned to `trackId`. */
+export function openTrackInspect(
+  trackId: TrackId,
+  sourceTable?: TableKey,
+): void {
+  useUi.setState((state) => {
+    const returnView =
+      state.view === "inspect" ? state.inspectReturnView : state.view;
+    const nextSource: TableKey =
+      sourceTable ??
+      (state.view === "library" || state.view === "review"
+        ? state.view
+        : state.inspectSourceTable);
+    return {
+      view: "inspect",
+      visited: state.visited.has("inspect")
+        ? state.visited
+        : new Set([...state.visited, "inspect"]),
+      inspectedTrackId: trackId,
+      inspectReturnView: returnView,
+      inspectSourceTable: nextSource,
+    };
+  });
+}
+
+export function setInspectedTrackId(trackId: TrackId | null): void {
+  useUi.setState({ inspectedTrackId: trackId });
+}
+
+/** Leaves the dedicated track inspector and returns to the prior view. */
+export function closeTrackInspect(): void {
+  useUi.setState((state) => {
+    const target =
+      state.inspectReturnView === "inspect"
+        ? "library"
+        : state.inspectReturnView;
+    return {
+      view: target,
+      visited: state.visited.has(target)
+        ? state.visited
+        : new Set([...state.visited, target]),
+    };
+  });
 }
 
 export function openModal(modal: Exclude<Modal, null>): void {

@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { Maximize2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { errorMessage, imageSrc } from "../lib/backend";
@@ -26,6 +26,7 @@ import { runAudit, useJobs } from "../store/jobs";
 import { loadSpectrogram, spectrogramKey, useLibrary } from "../store/library";
 import {
   activeTable,
+  openTrackInspect,
   setInspectorOpen,
   useUi,
   type TableKey,
@@ -42,7 +43,7 @@ const CUTOFF_LABEL_ROOM_PX = 20;
  * lossless files the model scored. The row of whichever check disagrees
  * with the final verdict is marked, and the reason explains why.
  */
-function SecondOpinionFacts({ quality }: { quality: QualityReport }) {
+export function SecondOpinionFacts({ quality }: { quality: QualityReport }) {
   const model = quality.model;
   if (!model) return null;
   const spectral = quality.spectral_verdict;
@@ -73,7 +74,7 @@ function SecondOpinionFacts({ quality }: { quality: QualityReport }) {
   );
 }
 
-function useElementSize() {
+export function useElementSize() {
   const [element, setElement] = useState<HTMLElement | null>(null);
   const [size, setSize] = useState({
     width: DEFAULT_FRAME_WIDTH,
@@ -148,7 +149,7 @@ function TimeAxis({
 }
 
 /** Spek's colour bar: the palette with dB labels, 0 dB at the top. */
-function LevelScale({ height }: { height: number }) {
+export function LevelScale({ height }: { height: number }) {
   return (
     <div className="level-scale" aria-hidden="true">
       <div
@@ -236,7 +237,11 @@ function Spectrogram({ track, log }: { track: Track; log: boolean }) {
   );
 }
 
-const REVIEW_ACTIONS: { review: ReviewStatus; label: string; key: string }[] = [
+export const REVIEW_ACTIONS: {
+  review: ReviewStatus;
+  label: string;
+  key: string;
+}[] = [
   { review: "verified_ok", label: "Verify OK", key: "O" },
   { review: "replace_wanted", label: "Replace wanted", key: "R" },
   { review: "unreviewed", label: "Clear", key: "U" },
@@ -278,14 +283,27 @@ export function Inspector() {
     <aside className="inspector" aria-label="Inspector">
       <header className="inspector-header">
         <h2>Inspector</h2>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Close inspector (I)"
-          onClick={() => setInspectorOpen(false)}
-        >
-          <X size={16} aria-hidden="true" />
-        </button>
+        <div className="inspector-header-actions">
+          {track && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Open full track inspector (Shift+I)"
+              title="Open full track inspector (Shift+I)"
+              onClick={() => openTrackInspect(track.id, tableKey ?? undefined)}
+            >
+              <Maximize2 size={15} aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Close inspector (I)"
+            onClick={() => setInspectorOpen(false)}
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
       </header>
       {!track ? (
         <p className="empty">Select a track to inspect its quality.</p>

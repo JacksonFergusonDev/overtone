@@ -1,0 +1,650 @@
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Pause,
+  Play,
+  RotateCcw,
+  Tag,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import { useHotkeys } from "react-hotkeys-hook";
+import {
+  formatAudio,
+  formatBpm,
+  formatDateTime,
+  formatDuration,
+  formatHz,
+  formatKey,
+  formatPercent,
+  REVIEW_LABEL,
+  trackTitle,
+} from "../lib/format";
+import {
+  convertFreqScale,
+  freqZoomFactor,
+  FULL_VIEWPORT,
+  highEndViewport,
+  isFreqZoomed,
+  isViewportZoomed,
+  timeZoomFactor,
+  zoomViewport,
+  type InspectViewport,
+} from "../lib/inspectViewport";
+import type { ReviewStatus, Track } from "../lib/types";
+import { openPalette, reviewTrack, stepInspectedTrack } from "../store/actions";
+import { useAppleFeatureReady } from "../store/apple";
+import { useDetails } from "../store/details";
+import { runAudit, useJobs } from "../store/jobs";
+import { loadWaveform, useLibrary } from "../store/library";
+import { ensureMusicMap, useMusicMap } from "../store/musicMaps";
+import { playTrack, togglePlay, usePlayer } from "../store/player";
+import { useVisibleIds } from "../store/selectors";
+import { closeTrackInspect, useUi, type View } from "../store/ui";
+import { VerdictBadge } from "./Badges";
+import {
+  DEFAULT_SCRUBBER_LAYERS,
+  ExpandedScrubber,
+  type ScrubberLayers,
+} from "./ExpandedScrubber";
+import { REVIEW_ACTIONS, SecondOpinionFacts } from "./Inspector";
+import { InteractiveSpectrogram } from "./InteractiveSpectrogram";
+import { TrackDetailsPanel } from "./TrackDetailsPanel";
+
+const RETURN_LABELS: Partial<Record<View, string>> = {
+  library: "Library",
+  review: "Needs review",
+  duplicates: "Duplicates",
+  visualizer: "Visualizer",
+  sync: "Sync",
+  settings: "Settings",
+};
+
+interface InspectPrefs {
+  log: boolean;
+  showCutoff: boolean;
+  showGuides: boolean;
+  layers: ScrubberLayers;
+}
+
+function TrackInspectBody({
+  track,
+  isActive,
+  prefs,
+  onToggleLog,
+  onToggleCutoff,
+  onToggleGuides,
+  onToggleLayer,
+}: {
+  track: Track;
+  isActive: boolean;
+  prefs: InspectPrefs;
+  onToggleLog: (
+    nextLog: boolean,
+    currentViewport: InspectViewport,
+  ) => InspectViewport;
+  onToggleCutoff: () => void;
+  onToggleGuides: () => void;
+  onToggleLayer: (layer: keyof ScrubberLayers) => void;
+}) {
+  const [viewport, setViewport] = useState<InspectViewport>(FULL_VIEWPORT);
+  const [hoverSec, setHoverSec] = useState<number | null>(null);
+  const [mapping, setMapping] = useState(false);
+
+  const inspectReturnView = useUi((s) => s.inspectReturnView);
+  const inspectSourceTable = useUi((s) => s.inspectSourceTable);
+  const sourceIds = useVisibleIds(inspectSourceTable);
+  const sourceIndex = sourceIds.indexOf(track.id);
+  const hasPrev = sourceIndex > 0;
+  const hasNext = sourceIndex >= 0 && sourceIndex < sourceIds.length - 1;
+
+  const currentId = usePlayer((s) => s.currentId);
+  const playing = usePlayer((s) => s.playing);
+  const isPlayingThis = currentId === track.id && playing;
+
+  const auditing = useJobs((s) => s.audit.running);
+  const details = useDetails((s) => s.details.get(track.id));
+  const map = useMusicMap(track.id);
+  const mapsReady = useAppleFeatureReady("music_understanding");
+
+  const analyzed = Boolean(
+    track.quality && track.quality.verdict !== "unchecked",
+  );
+  const sampleRate = track.properties.sample_rate_hz ?? 44_100;
+  const zoomed = isViewportZoomed(viewport);
+  const audio = formatAudio(track.properties);
+  const bpm = formatBpm(track.key_bpm.bpm);
+  const key = formatKey(track.key_bpm);
+
+  useEffect(() => {
+    void loadWaveform(track.id);
+  }, [track.id]);
+
+  useEffect(() => {
+    if (mapsReady && !map && track.missing_since === null) {
+      void ensureMusicMap(track.id);
+    }
+  }, [track.id, track.missing_since, mapsReady, map]);
+
+  const act = (review: ReviewStatus) => {
+    void reviewTrack(inspectSourceTable, track.id, review);
+  };
+
+  const setLogScale = (nextLog: boolean) => {
+    setViewport((prev) => onToggleLog(nextLog, prev));
+  };
+
+  const zoomBy = (factor: number) => {
+    setViewport((prev) =>
+      zoomViewport(prev, { timeFactor: factor, freqFactor: factor }),
+    );
+  };
+
+  useHotkeys("o", () => act("verified_ok"), {
+    scopes: "inspector",
+    enabled: isActive && analyzed,
+  });
+  useHotkeys("r", () => act("replace_wanted"), {
+    scopes: "inspector",
+    enabled: isActive && analyzed,
+  });
+  useHotkeys("u", () => act("unreviewed"), {
+    scopes: "inspector",
+    enabled: isActive && analyzed,
+  });
+  useHotkeys("l", () => setLogScale(!prefs.log), {
+    scopes: "inspector",
+    enabled: isActive,
+  });
+  useHotkeys("0", () => setViewport(FULL_VIEWPORT), {
+    scopes: "inspector",
+    enabled: isActive,
+  });
+  useHotkeys(["+", "="], () => zoomBy(1.5), {
+    scopes: "inspector",
+    enabled: isActive,
+    useKey: true,
+    preventDefault: true,
+  });
+  useHotkeys("-", () => zoomBy(1 / 1.5), {
+    scopes: "inspector",
+    enabled: isActive,
+    useKey: true,
+    preventDefault: true,
+  });
+  useHotkeys("[", () => stepInspectedTrack(-1), {
+    scopes: "inspector",
+    enabled: isActive && hasPrev,
+    useKey: true,
+  });
+  useHotkeys("]", () => stepInspectedTrack(1), {
+    scopes: "inspector",
+    enabled: isActive && hasNext,
+    useKey: true,
+  });
+  useHotkeys(
+    "escape",
+    () => {
+      if (isViewportZoomed(viewport)) setViewport(FULL_VIEWPORT);
+      else closeTrackInspect();
+    },
+    { scopes: "inspector", enabled: isActive },
+  );
+
+  const handlePlayToggle = () => {
+    if (currentId === track.id) togglePlay();
+    else playTrack(track.id);
+  };
+
+  const handleAnalyzeMap = async () => {
+    setMapping(true);
+    try {
+      await ensureMusicMap(track.id);
+    } finally {
+      setMapping(false);
+    }
+  };
+
+  const returnLabel = RETURN_LABELS[inspectReturnView] ?? "Back";
+  const tZoom = timeZoomFactor(viewport);
+  const fZoom = freqZoomFactor(viewport);
+  const highEndActive =
+    isFreqZoomed(viewport) &&
+    viewport.freqEnd >= 0.999 &&
+    viewport.freqStart > 0.45;
+
+  return (
+    <div className="view inspect-view">
+      <header className="inspect-header">
+        <div className="inspect-header-left">
+          <button
+            type="button"
+            className="btn btn-small"
+            onClick={() => closeTrackInspect()}
+          >
+            <ArrowLeft size={14} aria-hidden="true" />
+            {returnLabel}
+          </button>
+          <button
+            type="button"
+            className="icon-button play-button"
+            aria-label={isPlayingThis ? "Pause this track" : "Play this track"}
+            disabled={track.missing_since !== null}
+            onClick={handlePlayToggle}
+          >
+            {isPlayingThis ? (
+              <Pause size={16} aria-hidden="true" />
+            ) : (
+              <Play size={16} aria-hidden="true" />
+            )}
+          </button>
+          <div className="inspect-identity">
+            <div className="inspect-title-row">
+              <h1 className="inspect-title truncate" title={trackTitle(track)}>
+                {trackTitle(track)}
+              </h1>
+              <VerdictBadge quality={track.quality} />
+            </div>
+            <p className="inspect-subtitle dim truncate" title={track.path}>
+              {[
+                track.tags.artist ?? "Unknown artist",
+                `${audio.label}${audio.detail ? ` ${audio.detail}` : ""}`,
+                formatDuration(track.properties.duration_ms) || null,
+                bpm ? `${bpm} BPM` : null,
+                key || null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          </div>
+        </div>
+
+        <div className="inspect-header-right">
+          {analyzed ? (
+            <div className="review-actions" role="group" aria-label="Review">
+              {REVIEW_ACTIONS.map((action) => (
+                <button
+                  key={action.review}
+                  type="button"
+                  className={`btn btn-small review-${action.review}`}
+                  aria-pressed={
+                    action.review !== "unreviewed" &&
+                    track.quality?.review === action.review
+                  }
+                  aria-keyshortcuts={action.key}
+                  onClick={() => act(action.review)}
+                >
+                  {action.label} <kbd>{action.key}</kbd>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-small"
+              disabled={auditing || track.missing_since !== null}
+              onClick={() => void runAudit([track.id])}
+            >
+              Analyze this track
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Tag vibes (T)"
+            title="Tag vibes (T)"
+            onClick={() => openPalette()}
+          >
+            <Tag size={15} aria-hidden="true" />
+          </button>
+
+          {sourceIndex >= 0 && (
+            <div
+              className="inspect-stepper"
+              role="group"
+              aria-label="Track list"
+            >
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Previous track in list ([)"
+                title="Previous track in list ([)"
+                disabled={!hasPrev}
+                onClick={() => stepInspectedTrack(-1)}
+              >
+                <ChevronLeft size={16} aria-hidden="true" />
+              </button>
+              <span className="num dim small">
+                {sourceIndex + 1} / {sourceIds.length}
+              </span>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Next track in list (])"
+                title="Next track in list (])"
+                disabled={!hasNext}
+                onClick={() => stepInspectedTrack(1)}
+              >
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      <div className="inspect-scroll">
+        {track.missing_since !== null && (
+          <p className="banner banner-warn">
+            The file is missing, so it can't be played or analyzed.
+          </p>
+        )}
+
+        <section
+          className="inspect-stage"
+          aria-label="Timeline and spectrogram"
+        >
+          <div className="inspect-stage-toolbar">
+            <div
+              className="inspect-toolbar-group"
+              role="group"
+              aria-label="Timeline layers"
+            >
+              {map ? (
+                <>
+                  <span className="toolbar-label">Layers</span>
+                  <button
+                    type="button"
+                    className="chip"
+                    aria-pressed={prefs.layers.sections}
+                    onClick={() => onToggleLayer("sections")}
+                  >
+                    Sections
+                  </button>
+                  <button
+                    type="button"
+                    className="chip"
+                    aria-pressed={prefs.layers.beats}
+                    onClick={() => onToggleLayer("beats")}
+                  >
+                    Beat grid
+                  </button>
+                  <button
+                    type="button"
+                    className="chip"
+                    aria-pressed={prefs.layers.instruments}
+                    onClick={() => onToggleLayer("instruments")}
+                  >
+                    Instruments
+                  </button>
+                  <button
+                    type="button"
+                    className="chip"
+                    aria-pressed={prefs.layers.loudness}
+                    title="Overlay short-term (3 s) LUFS loudness curve"
+                    onClick={() => onToggleLayer("loudness")}
+                  >
+                    Loudness
+                  </button>
+                </>
+              ) : mapsReady && track.missing_since === null ? (
+                <button
+                  type="button"
+                  className="chip"
+                  disabled={mapping}
+                  onClick={() => void handleAnalyzeMap()}
+                >
+                  {mapping ? "Mapping track…" : "Analyze sections & lanes"}
+                </button>
+              ) : (
+                <span className="dim small">
+                  Expanded waveform & spectrogram
+                </span>
+              )}
+            </div>
+
+            <div
+              className="inspect-toolbar-group"
+              role="group"
+              aria-label="Spectrogram controls"
+            >
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={!prefs.log}
+                onClick={() => setLogScale(false)}
+              >
+                Linear
+              </button>
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={prefs.log}
+                onClick={() => setLogScale(true)}
+              >
+                Log
+              </button>
+              <span className="toolbar-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={!isFreqZoomed(viewport)}
+                onClick={() =>
+                  setViewport((prev) => ({ ...prev, freqStart: 0, freqEnd: 1 }))
+                }
+              >
+                Full band
+              </button>
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={highEndActive}
+                title="Focus frequency axis on 14 kHz to Nyquist to inspect transcode shelves"
+                onClick={() =>
+                  setViewport((prev) =>
+                    highEndViewport(prev, sampleRate, prefs.log, 14_000),
+                  )
+                }
+              >
+                14–22 kHz
+              </button>
+              {track.quality?.cutoff_hz != null && (
+                <button
+                  type="button"
+                  className="chip"
+                  aria-pressed={prefs.showCutoff}
+                  onClick={onToggleCutoff}
+                >
+                  Cutoff
+                </button>
+              )}
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={prefs.showGuides}
+                title="Show 16, 18, and 20 kHz reference lines"
+                onClick={onToggleGuides}
+              >
+                Guides
+              </button>
+              <span className="toolbar-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="icon-button small"
+                aria-label="Zoom out (-)"
+                title="Zoom out (-)"
+                disabled={!zoomed}
+                onClick={() => zoomBy(1 / 1.5)}
+              >
+                <ZoomOut size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="icon-button small"
+                aria-label="Zoom in (+)"
+                title="Zoom in (+)"
+                onClick={() => zoomBy(1.5)}
+              >
+                <ZoomIn size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="btn btn-small"
+                disabled={!zoomed}
+                title="Reset zoom (0)"
+                onClick={() => setViewport(FULL_VIEWPORT)}
+              >
+                <RotateCcw size={12} aria-hidden="true" />
+                Reset
+              </button>
+              {zoomed && (
+                <span className="zoom-readout num dim small">
+                  {tZoom.toFixed(1)}× T · {fZoom.toFixed(1)}× F
+                </span>
+              )}
+            </div>
+          </div>
+
+          <ExpandedScrubber
+            track={track}
+            viewport={viewport}
+            onViewportChange={setViewport}
+            layers={prefs.layers}
+            hoverSec={hoverSec}
+            onHoverSec={setHoverSec}
+            leadingSilenceMs={details?.loudness?.leading_silence_ms ?? null}
+          />
+
+          {analyzed || track.missing_since === null ? (
+            <InteractiveSpectrogram
+              track={track}
+              log={prefs.log}
+              viewport={viewport}
+              onViewportChange={setViewport}
+              showCutoff={prefs.showCutoff}
+              showGuides={prefs.showGuides}
+              hoverSec={hoverSec}
+              onHoverSec={setHoverSec}
+            />
+          ) : null}
+
+          <p className="inspect-hint dim small">
+            Scroll or pinch to zoom · Shift+scroll for frequency · Option+scroll
+            for time · Drag to pan · Click to seek · Double-click to reset
+          </p>
+        </section>
+
+        <div className="inspect-details-layout">
+          {analyzed && track.quality && (
+            <section
+              className="details-section inspect-quality-card"
+              aria-label="Quality analysis"
+            >
+              <h4>
+                Quality{" "}
+                <span className="dim small">
+                  · Analyzed {formatDateTime(track.quality.analyzed_at)}
+                </span>
+              </h4>
+              <dl className="facts">
+                <div>
+                  <dt>Verdict</dt>
+                  <dd>
+                    <VerdictBadge quality={track.quality} />
+                  </dd>
+                </div>
+                <div>
+                  <dt>Review</dt>
+                  <dd>{REVIEW_LABEL[track.quality.review]}</dd>
+                </div>
+                <div>
+                  <dt>Cutoff</dt>
+                  <dd className="num">
+                    {formatHz(track.quality.cutoff_hz) || "None found"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Confidence</dt>
+                  <dd className="num">
+                    {formatPercent(track.quality.confidence) || "Unknown"}
+                  </dd>
+                </div>
+                {track.quality.model && (
+                  <SecondOpinionFacts quality={track.quality} />
+                )}
+              </dl>
+              {track.quality.reason && (
+                <p className="reason">{track.quality.reason}</p>
+              )}
+              <p className="dim small">
+                Verdicts only flag tracks. Listen and compare the spectrogram
+                before you replace a file; Overtone never deletes or moves it.
+              </p>
+            </section>
+          )}
+
+          <TrackDetailsPanel track={track} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Dedicated full-page track inspection view with synced expanded scrubber and pan/zoom spectrogram. */
+export function TrackInspectView() {
+  const view = useUi((s) => s.view);
+  const inspectedTrackId = useUi((s) => s.inspectedTrackId);
+  const track = useLibrary((s) =>
+    inspectedTrackId === null ? undefined : s.tracks.get(inspectedTrackId),
+  );
+  const [log, setLog] = useState(false);
+  const [showCutoff, setShowCutoff] = useState(true);
+  const [showGuides, setShowGuides] = useState(false);
+  const [layers, setLayers] = useState<ScrubberLayers>(DEFAULT_SCRUBBER_LAYERS);
+
+  if (!track) {
+    return (
+      <div className="view inspect-view">
+        <header className="inspect-header">
+          <button
+            type="button"
+            className="btn btn-small"
+            onClick={() => closeTrackInspect()}
+          >
+            <ArrowLeft size={14} aria-hidden="true" />
+            Back
+          </button>
+        </header>
+        <p className="empty">Select a track to inspect.</p>
+      </div>
+    );
+  }
+
+  const sampleRate = track.properties.sample_rate_hz ?? 44_100;
+
+  return (
+    <TrackInspectBody
+      key={track.id}
+      track={track}
+      isActive={view === "inspect"}
+      prefs={{ log, showCutoff, showGuides, layers }}
+      onToggleLog={(nextLog, currentViewport) => {
+        const converted = convertFreqScale(
+          currentViewport,
+          sampleRate,
+          log,
+          nextLog,
+        );
+        setLog(nextLog);
+        return converted;
+      }}
+      onToggleCutoff={() => setShowCutoff((v) => !v)}
+      onToggleGuides={() => setShowGuides((v) => !v)}
+      onToggleLayer={(layer) =>
+        setLayers((prev) => ({ ...prev, [layer]: !prev[layer] }))
+      }
+    />
+  );
+}
