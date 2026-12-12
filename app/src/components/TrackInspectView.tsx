@@ -610,9 +610,9 @@ function TrackInspectBody({
               aria-label="Quality analysis"
             >
               <h4>
-                Quality{" "}
-                <span className="dim small">
-                  · Analyzed {formatDateTime(track.quality.analyzed_at)}
+                <span>Quality</span>
+                <span className="dim small inspect-card-meta">
+                  Analyzed {formatDateTime(track.quality.analyzed_at)}
                 </span>
               </h4>
               <dl className="facts">
@@ -645,7 +645,7 @@ function TrackInspectBody({
               {track.quality.reason && (
                 <p className="reason">{track.quality.reason}</p>
               )}
-              <p className="dim small">
+              <p className="dim small inspect-card-note">
                 Verdicts only flag tracks. Listen and compare the spectrogram
                 before you replace a file; Overtone never deletes or moves it.
               </p>

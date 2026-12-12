@@ -395,8 +395,8 @@ function KeyBpmSources({ track }: { track: Track }) {
     return null;
   }
   return (
-    <section className="details-section" aria-label="Key and BPM by source">
-      <h4>Key and BPM by source</h4>
+    <div className="details-subsection" aria-label="Key and BPM by source">
+      <h5>Key and BPM by source</h5>
       <dl className="fields">
         {readings.map((reading) => (
           <div className="field-row" key={reading.source}>
@@ -419,7 +419,7 @@ function KeyBpmSources({ track }: { track: Track }) {
           The sources disagree. The library shows the first one with a value.
         </p>
       )}
-    </section>
+    </div>
   );
 }
 
@@ -663,9 +663,8 @@ export function TrackDetailsPanel({ track }: { track: Track }) {
             )}
           </p>
         )}
+        <KeyBpmSources track={track} />
       </section>
-
-      <KeyBpmSources track={track} />
 
       <section className="details-section" aria-label="Suggestions">
         <h4>
@@ -690,7 +689,7 @@ export function TrackDetailsPanel({ track }: { track: Track }) {
             ))}
           </ul>
         )}
-        <p className="dim small">
+        <p className="dim small inspect-card-note">
           Lookups only suggest. Nothing changes until you accept, and they never
           touch Comment, Grouping, or your Genre.
         </p>
