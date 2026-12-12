@@ -134,6 +134,83 @@ pub fn analyze(path: &Path, options: &AnalysisOptions) -> Result<Analysis, Audio
     Ok(analysis)
 }
 
+/// Decodes `path` to mono PCM (with optional ffmpeg fallback) and renders a
+/// spectrogram PNG in parallel without running spectral forensics, loudness,
+/// frame-grid, or model scoring. Use when a track already has a stored quality
+/// report.
+pub fn render_spectrogram(
+    path: &Path,
+    options: &SpectrogramOptions,
+    fallback: Option<&Ffmpeg>,
+) -> Result<(), AudioError> {
+    let first = guarded(path, || {
+        let (mono, sample_rate) =
+            decode_mono_source(path, Source::Symphonia(Decoder::open(path)?))?;
+        spectrogram::render_mono_spectrogram(&mono, sample_rate, options)
+    });
+    let (Err(_), Some(ffmpeg)) = (&first, fallback) else {
+        return first;
+    };
+    guarded(path, || {
+        let (mono, sample_rate) = decode_mono_source(path, Source::ffmpeg(ffmpeg, path)?)?;
+        spectrogram::render_mono_spectrogram(&mono, sample_rate, options)
+    })
+    .map_err(|_| first.expect_err("checked above"))
+}
+
+fn decode_mono_source(path: &Path, mut decoder: Source) -> Result<(Vec<f32>, u32), AudioError> {
+    let mut sample_rate = decoder.info().sample_rate_hz;
+    let hint = decoder
+        .info()
+        .frames_hint
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(0)
+        .min(48_000 * 60 * 30);
+    let mut mono = Vec::with_capacity(hint);
+
+    while let Some(block) = decoder.next_block()? {
+        if sample_rate == 0 {
+            sample_rate = block.sample_rate;
+        }
+        let channels = block.channels;
+        match channels {
+            1 => mono.extend_from_slice(block.samples),
+            2 => {
+                mono.reserve(block.samples.len() / 2);
+                for lr in block.samples.chunks_exact(2) {
+                    mono.push(0.5 * (lr[0] + lr[1]));
+                }
+            }
+            n if n > 2 => {
+                let scale = 1.0 / n as f32;
+                mono.reserve(block.samples.len() / n);
+                for frame in block.samples.chunks_exact(n) {
+                    mono.push(frame.iter().sum::<f32>() * scale);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let frames = decoder.decoded_frames();
+    if !decoder.decoded_by_ffmpeg() {
+        check_full_length(path, decoder.info(), frames)?;
+    }
+    if frames == 0 {
+        return Err(AudioError::Decode {
+            path: path.to_path_buf(),
+            message: "no audio frames decoded".into(),
+        });
+    }
+    if sample_rate == 0 {
+        return Err(AudioError::Decode {
+            path: path.to_path_buf(),
+            message: "unknown sample rate".into(),
+        });
+    }
+    Ok((mono, sample_rate))
+}
+
 fn analyze_spectrum(path: &Path, options: &AnalysisOptions) -> Result<Analysis, AudioError> {
     let first = guarded(path, || {
         analyze_source(path, options, Source::Symphonia(Decoder::open(path)?))

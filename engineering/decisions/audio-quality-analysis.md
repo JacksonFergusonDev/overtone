@@ -372,3 +372,19 @@ Whole corpus, files in the page cache:
 | 4 (straight after the 8-thread run) | 124 s | 2,380x | 2,574x to 2,399x (-7%) |
 
 Throughput scales almost linearly to 4 threads, the performance cores. Eight threads add 25-50% by also using the efficiency cores but keep the whole machine busy. Sustained load throttles the fanless M3: the same 4-thread scan ran 22% slower straight after the 8-thread one, and throughput sags 5-7% within a run. `pmset -g therm` recorded no thermal warning levels; `powermetrics` needs root and was not run. `DEFAULT_AUDIT_THREADS` is 4, which scans this library in under two minutes while leaving headroom for playback and the UI. Results are identical across thread counts.
+
+### Parallel spectrogram fast path
+
+Measured December 12, 2026 on Apple Silicon (`aarch64-apple-darwin`) with `crates/audio/examples/spectrogram_bench.rs` at `3200 x 1024` under `/usr/bin/time -l` (hardware PMU `instructions retired` and `cycles elapsed`, unaffected by background load on the machine):
+
+| Track (format) | Mode | Instructions retired | Cycles elapsed | CPU time (user+sys) | Wall time | PNG size |
+|---|---|---|---|---|---|---|
+| Break & SOLAH - Raise Your Hands (FLAC) | Baseline (full, stale report: loudness + Core ML) | 16.69 B | 5.29 B | 2.73 s | 3.69 s | 2.40 MB |
+| Break & SOLAH - Raise Your Hands (FLAC) | Baseline (current report: forensics + 1-thread FFT) | 7.14 B | 1.56 B | 0.57 s | 0.60 s | 2.40 MB |
+| Break & SOLAH - Raise Your Hands (FLAC) | Fast (`render_spectrogram`: mono decode + `rayon` STFT) | 4.15 B | 1.05 B | 0.29 s | 0.25 s | 2.49 MB |
+| Mozey - I Can Be Your Future (MP3) | Baseline (current report) | 6.80 B | 1.50 B | 0.85 s | 0.89 s | 2.08 MB |
+| Mozey - I Can Be Your Future (MP3) | Fast (`render_spectrogram`) | 4.52 B | 1.05 B | 0.29 s | 0.23 s | 2.14 MB |
+| Ashanti - Foolish Bootleg (WAV) | Baseline (current report) | 6.47 B | 1.23 B | 0.64 s | 0.66 s | 2.36 MB |
+| Ashanti - Foolish Bootleg (WAV) | Fast (`render_spectrogram`) | 3.15 B | 0.58 B | 0.16 s | 0.09 s | 2.46 MB |
+
+On the FLAC track, `render_spectrogram` cuts hardware cycles by 80% against a stale/full re-render (5.29 B to 1.05 B, 14.5x faster wall time) and by 33% to 53% against a current-report re-render (2.4x to 7.0x faster wall time). Mean frequency-row difference across all 1,024 rows against `SpectrogramBuilder` is 0.82 dB (1.74 out of 255 palette steps), and stationary tone parity is within 1 palette step across both linear and log axes. Keeping `png::Encoder`'s default filter (`Compression::Fast`) saves ~800 KB per PNG over `Filter::NoFilter` for only ~17 M cycles (~15 ms).
