@@ -186,8 +186,14 @@ def main():
                 sums.append(f"{sha256(path)}  {os.path.relpath(path, MODELS)}")
     weights = [os.path.join(MODELS, f"lossprint-{f}.mlmodelc", "weights", "weight.bin") for f in FRAME_COUNTS]
     assert len({sha256(w) for w in weights}) == 1, "the models' weights differ"
-    with open(os.path.join(MODELS, "SHA256SUMS"), "w") as file:
-        file.write("\n".join(sums) + "\n")
+    # SHA256SUMS also lists other models (Beat This!); keep their lines.
+    sums_path = os.path.join(MODELS, "SHA256SUMS")
+    others = []
+    if os.path.exists(sums_path):
+        with open(sums_path) as file:
+            others = [line for line in file.read().splitlines() if "  lossprint-" not in line]
+    with open(sums_path, "w") as file:
+        file.write("\n".join(sums + others) + "\n")
     print("\n".join(sums))
 
 
