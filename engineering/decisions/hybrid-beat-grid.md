@@ -40,6 +40,10 @@ The spike defined the beat match and the 10% variation but not the tempo ratio t
 - The flag and the fused tempo are saved to the library when a track is opened in the Visualizer (`beat_fusion::save`), the only time both results exist together. The flag is `analyzed_key_bpm.bpm_review` with the audio hash it was computed from, so it is ignored once the audio changes. It reaches the app as `KeyBpm.bpm_review`.
 - The existing `bpm_disagrees` flag compares tempo readings from files and DJ apps, and deliberately excludes Overtone's own analysis. The grid flag is a separate field because it compares two analyses and is about the beat grid, not only the tempo.
 
+## Check on real tracks
+
+On 21 tracks from `local/music` (7 each of drum and bass, garage, and house, every 11th file, Core ML Beat This!), 14 fused (12 at the same tempo, 2 at half time) and 7 were flagged: 14 of 21 is 67%, close to the spike's 65% agreement rate. Five of the 7 flags were half-time tracks whose midpoints matched under 90% (68% to 87%) while Music Understanding's own beats matched at 90% or more, which is the failure the spike warned about. One was a tempo that differed by more than a factor of 2 and one was a same-tempo track with a beat match of 0.85. None were single-source. This is a sample, not a measurement; the manual checks below decide whether the flagged tracks were right to be flagged.
+
 ## Existing data
 
 No library-wide rescan, and no data is deleted.
