@@ -763,6 +763,7 @@ mod tests {
 
     /// A four-on-the-floor drum loop at `bpm`: a kick on every beat and a
     /// clap on beats two and four, mono at 44.1 kHz.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
