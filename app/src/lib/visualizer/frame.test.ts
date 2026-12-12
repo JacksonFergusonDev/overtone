@@ -17,7 +17,7 @@ describe("visualizer frame parsing & beat evaluation", () => {
   it("parses binary float32 frames with header, spectrum, waveform, bands, and partials", () => {
     const buf = new ArrayBuffer(FRAME_FLOATS * 4);
     const f32 = new Float32Array(buf);
-    f32[0] = 4;
+    f32[0] = 5;
     f32[1] = 1.0; // playing
     f32[2] = 42.5; // position
     f32[3] = 180.0; // duration
@@ -26,6 +26,9 @@ describe("visualizer frame parsing & beat evaluation", () => {
     f32[17] = -11.25; // short-term LUFS
     f32[18] = 0.25;
     f32[19] = 0.75;
+    f32[20] = 0.5;
+    f32[21] = 0.625;
+    f32[22] = 0.875;
     f32[HEADER_FLOATS + 3] = 0.75; // spectrum[3]
     const waveStart = HEADER_FLOATS + SPECTRUM_BINS;
     const bandsStart = waveStart + WAVEFORM_SAMPLES;
@@ -46,12 +49,36 @@ describe("visualizer frame parsing & beat evaluation", () => {
     expect(out.shortTermLufs).toBeCloseTo(-11.25);
     expect(out.kick).toBe(0.25);
     expect(out.hiHat).toBe(0.75);
+    expect(out.kickHit).toBe(0.5);
+    expect(out.snareHit).toBe(0.625);
+    expect(out.hatHit).toBe(0.875);
     expect(out.spectrum[3]).toBeCloseTo(0.75);
     expect(out.waveform[5]).toBeCloseTo(-0.5);
     expect(out.bandWaves[WAVEFORM_SAMPLES + 7]).toBeCloseTo(0.35);
     expect(out.partials[PARTIAL_FLOATS]).toBeCloseTo(6.5);
     expect(out.partials[PARTIAL_FLOATS + 1]).toBeCloseTo(0.4);
     expect(out.partials[PARTIAL_FLOATS + 2]).toBeCloseTo(1.2);
+  });
+
+  it("reports the phase and length of each bar, but not of gaps in the grid", () => {
+    const structure: BeatStructure = {
+      bpm: 120,
+      beats: [],
+      downbeats: [10, 12, 14, 30, 30.4],
+      phrase_boundaries: [],
+      sections: [],
+      duration_sec: 60,
+      model_used: "beat_this_small",
+    };
+    const at = (position: number) => {
+      const { barPhase, barSeconds } = evaluateBeatState(structure, position);
+      return { barPhase, barSeconds };
+    };
+    const none = { barPhase: null, barSeconds: null };
+    expect(at(12.5)).toEqual({ barPhase: 0.25, barSeconds: 2 });
+    expect(at(5)).toEqual(none);
+    expect(at(20)).toEqual(none);
+    expect(at(30.2)).toEqual(none);
   });
 
   it("rejects frames in the older, shorter layout", () => {

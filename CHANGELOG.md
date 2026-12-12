@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- Rebuilt the **Pulsar** visualizer as a spinning 3D star, drawn from hundreds of thousands of particles with depth of field and film-like color, that answers each part of the music separately. Kicks send waves across the disk of matter around it, the bass swells its magnetic field lines and makes them vibrate, claps and snares crack its crust and throw out plasma, hats scatter glints, and a beam of light swings past you on every downbeat. Breakdowns pull matter inward and spin the star faster as they build, and drops set off a supernova. It hears drops in the audio itself, so they land even when a track's sections are mislabeled.
 - WAV, AIFF, and FLAC files now also get a second opinion from a trained model (lossprint) during the quality audit. It catches fake lossless files with a soft low-pass that the spectral check misses: those become **Warning**, and a Warning the model agrees with strongly becomes **Suspect**. The inspector shows the spectral check and the model side by side, marks them when they disagree, and explains why in the reason. On a Mac the model runs on Core ML (the Neural Engine on Apple Silicon) and adds about a third of a second per lossless track; on Linux and Windows it adds about 2 seconds.
 - The quality audit now catches lossless files made from Opus, such as YouTube rips saved as WAV or FLAC, which used to pass. They show as **Suspect**, with a reason saying the content stops at 20 kHz.
 - Files that declare 24 bits but hold 16-bit audio padded with zeros, in full or in passages, now say so in the quality reason. The verdict doesn't change, because padding doesn't change the sound.
@@ -26,7 +27,6 @@ What changed in each release of Overtone, for people using it. Add entries under
 - Added the Overtone app icon and sidebar mark, sized to macOS's continuous-corner icon mask so its pink outline stays intact in Finder and the Dock, and updated the app's accent color to match.
 - Removed the audio-driven camera twitching from the **Black Hole** visualizer so its shadow and orbit stay rock-steady, added a glowing photon ring and subtle Doppler beaming across the accretion disk, and made the **Particles** cloud react much more visibly to bass, kicks, and drops.
 - Playback now automatically advances to the next playable track in your current list when a song ends.
-- Fixed the **Pulsar** visualizer's outer rings cutting off abruptly during dense, loud passages by expanding its ring history and fading older rings smoothly to zero before recycling them.
 - Replaced the **Tunnel** visualizer's camera shake with a gentler subwoofer-style vibration blur driven by heavy bass, and removed the **Attractor** visualizer.
 - Added a 2D **Oscilloscope** visualizer styled like an analog CRT scope with a 10×8 graticule, rising-edge waveform trigger, phosphor persistence, and three phosphor looks (classic green, lab cyan, and dual-trace amber) that cycle on the bar interval.
 - Smoothed the orbital rings and magnetic corona filaments around the **Core** visualizer so they flow without jagged spikes.
@@ -81,12 +81,12 @@ What changed in each release of Overtone, for people using it. Add entries under
 - The desktop app now plays audio itself instead of through the web view, so every format Overtone can decode plays at exact pitch, and the Visualizer sees exactly what you hear. Seeking is instant anywhere in a track, and playback uses a few MB of memory however long the track is, so a 2-hour mix plays as lightly as a single. If your output device disconnects with nothing to switch to, playback pauses; press play to continue on the next device.
 - Added a **Visualizer** view powered by Three.js (WebGL2 over Metal) with five 3D scenes (**Core**, **Terrain**, **Tunnel**, **Fractal**, and **Attractor**), driven by real-time spectrum/waveform frames and on-demand `Beat This!` AI beat/downbeat detection with hybrid structural segmentation (intro, buildup, drop, breakdown, outro).
 - Redesigned Core, Terrain, and Tunnel with a glowing orbital spectrum, rolling frequency contours, and a layered corridor that moves with the beat. Refined Attractor to make its fine detail easier to see.
-- Added Black Hole and Pulsar visualizers. Watch an accretion disk bend around a black hole or see a pulsar send your music outward in expanding waveform rings.
+- Added Black Hole and Pulsar visualizers. Watch an accretion disk bend around a black hole, or a pulsar spin in time with your music.
 - Smoothed Terrain’s ridges and replaced Attractor with a glowing particle cloud based on the Thomas attractor.
 - Fixed the play/pause button so it reflects your first click, including while the Visualizer is open.
 - Core, Terrain, Tunnel, and Pulsar now cycle through three looks each. Tunnel’s lights and walls react to bass hits, Attractor slowly warps, and Fractal uses Kishimisu.
 - Added Ink, where frequency bands paint swirling colored plumes, and Afterimage, where waveforms leave fading trails. Terrain gains a crescent moon, a sunset, and auroras, and Core moves more strongly with the beat.
-- Added Synthwave and 8-Bit visualizers. Pulsar emits unevenly spaced waves, and Black Hole’s accretion disk speeds up and ripples with bass hits.
+- Added Synthwave and 8-Bit visualizers. Black Hole’s accretion disk speeds up and ripples with bass hits.
 - Set all scene changes to every 8 or 16 bars, or turn on Shuffle to cycle through all visualizers in a random order. Attractor adds Lorenz and Rössler looks, and Tunnel moves more gently on bass hits.
 - You can now drag audio files or folders directly from Finder onto the Overtone window to index them in place; dropping onto the **Visualizer** view starts playing the dropped track right away.
 - The desktop app shows the playing track in Control Center and the menu bar's Now Playing, with title, artist, album, artwork, and a moving progress bar. Media keys, Control Center, and AirPods play, pause, skip to the next or previous track in your current list, and scrub. While a track plays in the **Visualizer**, your display stays on.
@@ -102,7 +102,6 @@ What changed in each release of Overtone, for people using it. Add entries under
 - Overtone opens maximized to fill your screen.
 - Added two visualizers. Lattice flies around a 3D field of glowing cubes, with bass at the core, treble at the edges, and shockwaves rippling out on kicks. Mosaic is a shifting stained-glass window whose panes each light up with one part of the spectrum and flash on kicks.
 - Black Hole now cycles through three looks on the bar interval: the amber accretion disk, a near edge-on blue quasar with jets that pulse with the bass, and a face-on violet spiral.
-- Pulsar packs its rings closer together as the music gets louder and spreads them out in quiet passages.
 - Visualizers now react to loudness the way you hear it, using the EBU R128 momentary loudness measured as the track plays. Tracks you have audited start in their own loudness range right away instead of taking a few seconds to settle.
 - Ink fills the whole screen with six spectrum-driven colors and bursts of pigment on every kick.
 - Every visualizer now cycles through three looks on the bar interval. Synthwave adds a moonlit night drive and a teal canyon, 8-Bit a desert at dusk and a moonlit sea, Ink black-and-white marbling and a mirrored kaleidoscope, Afterimage a ring scope and a three-armed star, Particles a torus and a spinning galaxy disk, Lattice a breathing hollow shell and a rippling wave, and Mosaic a honeycomb and a rose window.

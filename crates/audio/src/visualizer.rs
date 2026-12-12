@@ -28,9 +28,9 @@ pub const FOURIER_PARTIALS: usize = 5;
 /// Number of floats per Fourier partial (`cycles`, `amplitude`, `phase`).
 pub const PARTIAL_FLOATS: usize = 3;
 /// Number of header floats before the spectrum and waveform arrays.
-pub const HEADER_FLOATS: usize = 20;
+pub const HEADER_FLOATS: usize = 23;
 /// Binary frame layout version, stored in header slot 0.
-pub const FRAME_VERSION: f32 = 4.0;
+pub const FRAME_VERSION: f32 = 5.0;
 /// Loudness reported for silence or before the meter has 400 ms of audio.
 pub const SILENT_LUFS: f32 = -70.0;
 /// Total `f32` values in one binary visualizer frame.
@@ -41,6 +41,15 @@ pub const FRAME_FLOATS: usize = HEADER_FLOATS
     + FOURIER_PARTIALS * PARTIAL_FLOATS;
 /// Total byte length of one binary visualizer frame.
 pub const FRAME_BYTES: usize = FRAME_FLOATS * 4;
+
+/// Kick, snare/clap, and hat ranges (Hz) for [`DrumHits`].
+const DRUM_BANDS_HZ: [(f32, f32); DRUM_VOICES] =
+    [(35.0, 160.0), (1_000.0, 3_000.0), (6_000.0, 16_000.0)];
+const DRUM_VOICES: usize = 3;
+/// Seconds over which a drum voice's reference peak falls by a factor of e.
+const DRUM_PEAK_DECAY_SEC: f32 = 5.0;
+/// Attacks below this amplitude never count as hits, however quiet the mix.
+const DRUM_PEAK_FLOOR: f32 = 0.004;
 
 const MIN_FREQ_HZ: f32 = 20.0;
 const MAX_FREQ_HZ: f32 = 20_000.0;
@@ -61,6 +70,34 @@ const PARTIAL_ZONES_HZ: [(f32, f32); FOURIER_PARTIALS] = [
     (650.0, 1_500.0),
     (1_500.0, 3_400.0),
 ];
+
+/// Attack strength of the kick, snare/clap, and hats, each relative to that
+/// voice's own strongest attack over the last few seconds.
+///
+/// Dividing by the band's current energy, as the mix-wide `percussion` values
+/// do, makes any change look like a hit. Against the recent peak, a kick's
+/// click barely registers as a snare because real snares are far louder there.
+#[derive(Debug, Default)]
+struct DrumHits {
+    peaks: [f32; DRUM_VOICES],
+    /// Strongest hit per voice since the last frame was read.
+    hits: [f32; DRUM_VOICES],
+}
+
+impl DrumHits {
+    /// `attack_power` is the summed squared positive flux of each band.
+    fn update(&mut self, attack_power: &[f32; DRUM_VOICES], peak_decay: f32) {
+        for ((peak, hit), power) in self.peaks.iter_mut().zip(&mut self.hits).zip(attack_power) {
+            let attack = power.sqrt();
+            *peak = (*peak * peak_decay).max(attack).max(DRUM_PEAK_FLOOR);
+            *hit = hit.max(attack / *peak);
+        }
+    }
+
+    fn take(&mut self) -> [f32; DRUM_VOICES] {
+        std::mem::take(&mut self.hits)
+    }
+}
 
 /// Stateful, zero-allocation-per-frame DSP analyzer for live playback.
 pub struct VisualizerDsp {
@@ -99,6 +136,7 @@ pub struct VisualizerDsp {
     smoothed_corr: f32,
     smoothed_flux: f32,
     percussion: [f32; 2],
+    drums: DrumHits,
     smoothed_centroid: f32,
     /// K-weighted EBU R128 meter (momentary and short-term windows only).
     meter: Option<ebur128::EbuR128>,
@@ -158,6 +196,7 @@ impl VisualizerDsp {
             smoothed_corr: 1.0,
             smoothed_flux: 0.0,
             percussion: [0.0; 2],
+            drums: DrumHits::default(),
             smoothed_centroid: 0.0,
             meter: loudness_meter(sr),
             frame: [0.0; FRAME_FLOATS],
@@ -191,6 +230,7 @@ impl VisualizerDsp {
             partial.fill(0.0);
         }
         self.percussion.fill(0.0);
+        self.drums = DrumHits::default();
         self.smoothed_bands.fill(0.0);
         self.smoothed_bins.fill(0.0);
         self.smoothed_rms.fill(0.0);
@@ -281,8 +321,9 @@ impl VisualizerDsp {
         self.frame[16] = momentary;
         self.frame[17] = short_term;
 
-        self.frame[18..HEADER_FLOATS].copy_from_slice(&self.percussion);
+        self.frame[18..20].copy_from_slice(&self.percussion);
         self.percussion.fill(0.0);
+        self.frame[20..HEADER_FLOATS].copy_from_slice(&self.drums.take());
 
         // Pack spectrum (128 floats).
         self.frame[HEADER_FLOATS..HEADER_FLOATS + SPECTRUM_BINS]
@@ -387,6 +428,7 @@ impl VisualizerDsp {
         let mut attack_power = [0.0_f32; 2];
         let mut band_power = [0.0_f32; 2];
         let mut band_cnt = [0_u32; 4];
+        let mut drum_power = [0.0_f32; DRUM_VOICES];
 
         for (bin, c) in self.fft_out.iter().enumerate() {
             let mag = (c.re * c.re + c.im * c.im).sqrt() * norm;
@@ -407,6 +449,11 @@ impl VisualizerDsp {
             if let Some(i) = percussion_band {
                 attack_power[i] += diff.max(0.0).powi(2);
                 band_power[i] += mag * mag;
+            }
+            for (power, &(low, high)) in drum_power.iter_mut().zip(&DRUM_BANDS_HZ) {
+                if (low..high).contains(&hz) {
+                    *power += diff.max(0.0).powi(2);
+                }
             }
             if (MIN_FREQ_HZ..=16_000.0).contains(&hz) {
                 mag_sum += mag;
@@ -432,6 +479,10 @@ impl VisualizerDsp {
             let attack = attack_power[i].sqrt() / (0.012 + band_power[i].sqrt());
             self.percussion[i] = self.percussion[i].max(attack);
         }
+
+        let hop_sec = self.hop_samples as f32 / self.sample_rate;
+        self.drums
+            .update(&drum_power, (-hop_sec / DRUM_PEAK_DECAY_SEC).exp());
 
         for i in 0..4 {
             let avg = if band_cnt[i] > 0 {
@@ -575,6 +626,7 @@ impl VisualizerDsp {
         }
         self.smoothed_flux *= 0.80;
         self.percussion.fill(0.0);
+        self.drums.take();
     }
 }
 
@@ -747,6 +799,40 @@ mod tests {
         assert!(hat[19] > 0.15 && hat[18] < 0.03);
         let repoll = frame_floats(&dsp.compute_frame(true, 0.2, 10.0, false));
         assert_eq!(&repoll[18..20], &[0.0, 0.0]);
+    }
+
+    #[test]
+    fn tells_kicks_claps_and_hats_apart() {
+        let sr = 48_000_u32;
+        let mut dsp = VisualizerDsp::new(sr);
+        // A short burst of `hz` every half second, with the voice's click
+        // `bleed` at 2 kHz standing in for a kick's beater.
+        let mut burst = |hz: f32, amplitude: f32, bleed: f32| {
+            let mut samples = Vec::with_capacity(48_000);
+            for i in 0..24_000_u32 {
+                let t = i as f32 / sr as f32;
+                let envelope = (-t * 40.0).exp();
+                let s = envelope
+                    * (amplitude * (2.0 * PI * hz * t).sin()
+                        + bleed * (2.0 * PI * 2_000.0 * t).sin());
+                samples.extend([s, s]);
+            }
+            dsp.push_interleaved_stereo(&samples);
+            let floats = frame_floats(&dsp.compute_frame(true, 1.0, 10.0, false));
+            [floats[20], floats[21], floats[22]]
+        };
+        // One bar teaches each voice its peak; the second bar is checked.
+        for _ in 0..2 {
+            burst(60.0, 0.8, 0.05);
+            burst(1_800.0, 0.4, 0.0);
+            burst(9_000.0, 0.2, 0.0);
+        }
+        let kick = burst(60.0, 0.8, 0.05);
+        assert!(kick[0] > 0.9 && kick[1] < 0.4 && kick[2] < 0.3, "{kick:?}");
+        let clap = burst(1_800.0, 0.4, 0.0);
+        assert!(clap[1] > 0.9 && clap[0] < 0.3 && clap[2] < 0.3, "{clap:?}");
+        let hat = burst(9_000.0, 0.2, 0.0);
+        assert!(hat[2] > 0.9 && hat[0] < 0.3 && hat[1] < 0.3, "{hat:?}");
     }
 
     #[test]

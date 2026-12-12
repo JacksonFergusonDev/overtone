@@ -1,6 +1,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { mockKeyBpm } from "./keyBpm";
 import { createMetadataMock } from "./mockMetadata";
+import { FRAME_FLOATS } from "../lib/visualizer/frame";
 import type { KeyBpmImportReport, KeyBpmReading } from "../lib/types";
 import type {
   AppStatus,
@@ -1109,7 +1110,7 @@ export function createMockBackend(): (
           error: null,
         };
       case "visualizer_frame":
-        return new ArrayBuffer(803 * 4);
+        return new ArrayBuffer(FRAME_FLOATS * 4);
       case "media_subscribe":
       case "set_keep_display_awake":
         return null;
