@@ -4,6 +4,11 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Differentiates concurrent installs inside the same process (e.g., two
+/// threads calling `load` at once), since PID alone matches across threads.
+static NEXT_STAGING: AtomicU64 = AtomicU64::new(0);
 
 /// Writes an embedded model to a folder named for its content in the
 /// temporary directory, once per model version, and returns that folder.
@@ -29,9 +34,10 @@ fn install_in(base: &Path, name: &str, files: &[(&str, &[u8])]) -> io::Result<Pa
     if is_installed(&dir, files) {
         return Ok(dir);
     }
+    let seq = NEXT_STAGING.fetch_add(1, Ordering::Relaxed);
     let unique = |kind: &str| {
         base.join(format!(
-            "overtone-{name}-{}-{}.{kind}",
+            "overtone-{name}-{}-{}-{seq}.{kind}",
             &tag[..16],
             std::process::id()
         ))
@@ -112,6 +118,22 @@ mod tests {
         );
         assert!(is_installed(&dir, &FILES));
         // Nothing but the installed model is left behind.
+        assert_eq!(std::fs::read_dir(temp.path()).expect("list").count(), 1);
+    }
+
+    #[test]
+    fn concurrent_threads_install_the_same_model_cleanly() {
+        let temp = tempfile::TempDir::new().expect("tempdir");
+        let dirs: Vec<PathBuf> = std::thread::scope(|scope| {
+            (0..8)
+                .map(|_| scope.spawn(|| install_in(temp.path(), "test", &FILES).expect("install")))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|handle| handle.join().expect("thread"))
+                .collect()
+        });
+        assert!(dirs.iter().all(|dir| dir == &dirs[0]));
+        assert!(is_installed(&dirs[0], &FILES));
         assert_eq!(std::fs::read_dir(temp.path()).expect("list").count(), 1);
     }
 }

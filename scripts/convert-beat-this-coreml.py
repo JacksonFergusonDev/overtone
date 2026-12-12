@@ -125,8 +125,12 @@ def main() -> None:
 
     # SHA256SUMS also lists other models; keep their lines.
     sums_path = os.path.join(MODELS, "SHA256SUMS")
-    with open(sums_path) as file:
-        others = [line for line in file.read().splitlines() if f"  {NAME}/" not in line]
+    others = []
+    if os.path.exists(sums_path):
+        with open(sums_path) as file:
+            others = [
+                line for line in file.read().splitlines() if f"  {NAME}/" not in line
+            ]
     with open(sums_path, "w") as file:
         file.write("\n".join(others + sums) + "\n")
     print("\n".join(sums))

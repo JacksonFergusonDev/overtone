@@ -25,10 +25,10 @@ beat-this = [
     "coremltools==9.0 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
     "torch==2.7.0 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
     "numpy==2.2.6 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "beat-this ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "einops ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "rotary-embedding-torch ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "pyyaml ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "beat-this==1.1.0 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "einops==0.8.2 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "rotary-embedding-torch==0.9.2 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "pyyaml==6.0.4 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 
 [tool.uv]
