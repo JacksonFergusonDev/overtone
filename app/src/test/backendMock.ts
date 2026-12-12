@@ -179,6 +179,7 @@ function createBackend(): Mocked<Backend> {
       ],
       duration_sec: 210,
       model_used: "beat_this_small",
+      grid_review: null,
     })),
     importPaths: vi.fn(async () => ({
       added: 1,

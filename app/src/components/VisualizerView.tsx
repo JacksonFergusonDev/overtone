@@ -22,7 +22,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { backend } from "../lib/backend";
-import { trackTitle } from "../lib/format";
+import { gridReviewText, gridSourceTitle, trackTitle } from "../lib/format";
 import { VisualizerEngine } from "../lib/visualizer/engine";
 import {
   createEmptyFrame,
@@ -538,16 +538,20 @@ export function VisualizerView() {
               <>
                 <span
                   className="visualizer-chip num"
-                  title={
-                    structure.model_used.startsWith("beat_this")
-                      ? "Beat This! analysis"
-                      : "DSP beat analysis"
-                  }
+                  title={gridSourceTitle(structure.model_used)}
                 >
                   {structure.bpm > 0
                     ? `${structure.bpm.toFixed(1)} BPM`
                     : "BPM —"}
                 </span>
+                {structure.grid_review && (
+                  <span
+                    className="visualizer-chip visualizer-review"
+                    title={gridReviewText(structure.grid_review)}
+                  >
+                    CHECK GRID
+                  </span>
+                )}
                 <span ref={barBeatRef} className="visualizer-chip num">
                   BAR 1 · 1/4
                 </span>
