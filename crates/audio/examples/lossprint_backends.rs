@@ -5,6 +5,7 @@
 //! cargo run --release -p overtone-audio --example lossprint_backends -- compare <dir> [scores.tsv]
 //! cargo run --release -p overtone-audio --example lossprint_backends -- time <auto|coreml|tract> <dir> <threads>
 //! cargo run --release -p overtone-audio --example lossprint_backends -- window
+//! cargo run --release -p overtone-audio --example lossprint_backends -- loop <cpu|gpu|ane|all> <seconds>
 //! ```
 //!
 //! `compare` scores every FLAC, WAV, and AIFF file under `<dir>` with both
@@ -12,7 +13,9 @@
 //! that flip at 0.5 and 0.9. `time` scores them all on `<threads>` threads
 //! with one backend (`auto` is what audits use: Core ML, tract for windows
 //! it can't take); run it under `/usr/bin/time -l` for peak memory. `window`
-//! times one 14.5 s window on each set of compute units.
+//! times one 14.5 s window on each set of compute units. `loop` scores one
+//! window back to back on one set of compute units for `<seconds>`, so a
+//! power or utilization monitor has something steady to watch.
 //!
 //! Files are only read.
 
@@ -48,6 +51,7 @@ mod imp {
                 args[3].parse().expect("threads"),
             ),
             Some("window") => window(None),
+            Some("loop") => spin(&args[1], args[2].parse().expect("seconds")),
             Some("window-model") => window(Some(&(
                 PathBuf::from(&args[1]),
                 args[2].parse().expect("frames"),
@@ -213,6 +217,32 @@ mod imp {
 
     /// Times the embedded model, or the compiled model at `path` on its one
     /// frame count.
+    fn spin(units: &str, seconds: f64) {
+        let units = match units {
+            "cpu" => ComputeUnits::CpuOnly,
+            "gpu" => ComputeUnits::CpuAndGpu,
+            "ane" => ComputeUnits::CpuAndNeuralEngine,
+            "all" => ComputeUnits::All,
+            other => panic!("unknown compute units {other}"),
+        };
+        let frames = coreml::FRAME_COUNTS[0];
+        let input: Vec<f32> = (0..4 * 1024 * frames)
+            .map(|i| -1.2 + 0.3 * ((i * 7919 % 1000) as f32 / 1000.0))
+            .collect();
+        let models = coreml::load(units).expect("load");
+        let model = models.get(frames).expect("frame count");
+        let start = Instant::now();
+        let mut windows = 0_u64;
+        while start.elapsed().as_secs_f64() < seconds {
+            coreml::run_model(model, &input, frames).expect("run");
+            windows += 1;
+        }
+        println!(
+            "{units:?}: {windows} windows in {seconds} s ({:.2} ms each)",
+            seconds * 1000.0 / windows as f64
+        );
+    }
+
     fn window(path: Option<&(PathBuf, usize)>) {
         let counts = path.map_or(coreml::FRAME_COUNTS.to_vec(), |(_, f)| vec![*f]);
         for frames in counts {
