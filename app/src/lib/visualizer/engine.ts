@@ -3,7 +3,7 @@ import type {
   VisualizerScene,
   VisualizerSelection,
 } from "../../store/visualizer";
-import { blackHoleFragment, pulsarFragment } from "./astronomyShaders";
+import { blackHoleFragment } from "./astronomyShaders";
 import { CathedralScene } from "./cathedral";
 import { coreFragment, screenVertex, tunnelFragment } from "./cinematicShaders";
 import { FeedbackScene } from "./feedbackScene";
@@ -26,11 +26,9 @@ import {
   OscilloscopeTrace,
   oscilloscopeFragment,
 } from "./oscilloscope";
-import {
-  PULSAR_WAVE_ROWS,
-  PULSAR_WAVE_WIDTH,
-  PulsarWaves,
-} from "./pulsarWaves";
+import { MusicEvents } from "./musicEvents";
+import { PULSAR_KICKS, PULSAR_NOISE_SIZE, PulsarMotion } from "./pulsarMotion";
+import { pulsarFragment } from "./pulsarShader";
 import {
   mosaicFragment,
   pixelFragment,
@@ -63,6 +61,17 @@ function signalTexture(
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
+  return texture;
+}
+
+/** Random bytes that tile, for shaders to interpolate into smooth noise. */
+function noiseTexture(size: number): THREE.DataTexture {
+  const bytes = Uint8Array.from({ length: size * size }, () =>
+    Math.floor(Math.random() * 256),
+  );
+  const texture = signalTexture(bytes, size, size);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
   return texture;
 }
 
@@ -137,17 +146,36 @@ export class VisualizerEngine {
     uSecondary: { value: this.secondaryColor },
     uAccent: { value: this.accentColor },
   };
-  private readonly pulsarWaves = new PulsarWaves();
+  private readonly events = new MusicEvents();
+  private readonly pulsar = new PulsarMotion();
   private readonly pulsarTexture = signalTexture(
-    this.pulsarWaves.bytes,
-    PULSAR_WAVE_WIDTH,
-    PULSAR_WAVE_ROWS,
+    this.pulsar.bytes,
+    WAVEFORM_SAMPLES,
+    PULSAR_KICKS,
   );
+  private readonly pulsarNoise = noiseTexture(PULSAR_NOISE_SIZE);
   private readonly pulsarUniforms = {
     ...this.uniforms,
     uWaves: { value: this.pulsarTexture },
-    uWaveHead: { value: 0 },
-    uWaveRadii: { value: this.pulsarWaves.radii },
+    uNoise: { value: this.pulsarNoise },
+    uKicks: { value: this.pulsar.kicks },
+    uSnares: { value: this.pulsar.snares },
+    uHats: { value: this.pulsar.hats },
+    uDrop: { value: this.pulsar.drop },
+    uSpinAxis: { value: this.pulsar.spinAxis },
+    uMagneticAxis: { value: this.pulsar.magneticAxis },
+    uFacing: { value: this.pulsar.facing },
+    uShake: { value: this.pulsar.shake },
+    uTurns: { value: 0 },
+    uZoom: { value: 1 },
+    uDrive: { value: 0 },
+    uTension: { value: 0 },
+    uFlare: { value: 0 },
+    uFlareAge: { value: 10 },
+    uSwell: { value: 0 },
+    uBassPhase: { value: 0 },
+    uBassLobes: { value: 3 },
+    uInfall: { value: 0 },
   };
   private readonly oscilloscopeTrace = new OscilloscopeTrace();
   private readonly oscilloscopeTexture = signalTexture(
@@ -306,7 +334,7 @@ export class VisualizerEngine {
       this.cathedral.reset();
     }
     if (scene === "pulsar" && this.activeScene !== scene) {
-      this.pulsarWaves.reset();
+      this.pulsar.reset();
     }
     if (scene === "oscilloscope" && this.activeScene !== scene) {
       this.oscilloscopeTrace.reset();
@@ -417,6 +445,7 @@ export class VisualizerEngine {
     this.kickImpact.update(dt, frame);
     uniforms.uKickAge.value = this.kickImpact.age;
     uniforms.uKickStrength.value = this.kickImpact.strength;
+    this.events.update(dt, frame, beat, music);
     this.updateMusic(dt, frame.playing ? music : null);
     // The beat grid runs through breakdowns; with a map, pulse only as
     // strongly as the drums are playing so the rhythm layer drops out.
@@ -497,10 +526,8 @@ export class VisualizerEngine {
           dt * (frame.playing ? 3.4 + uniforms.uBass.value * 2.4 : 0.65);
         break;
       case "pulsar":
-        if (this.pulsarWaves.update(dt, frame, this.levels.loudness)) {
-          this.pulsarTexture.needsUpdate = true;
-        }
-        this.pulsarUniforms.uWaveHead.value = this.pulsarWaves.head;
+        if (advance) this.pulsar.reseed();
+        this.updatePulsar(dt, beat, frame.waveform);
         break;
       case "oscilloscope":
         this.oscilloscopeTrace.update(
@@ -550,6 +577,29 @@ export class VisualizerEngine {
     this.renderer.render(this.scene, this.camera);
   }
 
+  private updatePulsar(
+    dt: number,
+    beat: LiveBeatState,
+    waveform: Float32Array,
+  ): void {
+    const { pulsar, events } = this;
+    const u = this.pulsarUniforms;
+    const looks = this.uniforms.uVariants.value;
+    if (pulsar.update(dt, events, beat, this.levels, waveform, looks)) {
+      this.pulsarTexture.needsUpdate = true;
+    }
+    u.uTurns.value = pulsar.turns % 1;
+    u.uZoom.value = pulsar.zoom;
+    u.uDrive.value = events.drive;
+    u.uTension.value = events.tension;
+    u.uFlare.value = pulsar.flare;
+    u.uFlareAge.value = pulsar.flareAge;
+    u.uSwell.value = pulsar.swell;
+    u.uBassPhase.value = pulsar.bassPhase;
+    u.uBassLobes.value = pulsar.bassLobes;
+    u.uInfall.value = pulsar.infall;
+  }
+
   /** Eases the map's layers toward the playhead; all zero without a map. */
   private updateMusic(dt: number, music: MusicState | null): void {
     const u = this.uniforms;
@@ -579,6 +629,7 @@ export class VisualizerEngine {
     this.fractal.group.removeFromParent();
     this.spectrumTexture.dispose();
     this.pulsarTexture.dispose();
+    this.pulsarNoise.dispose();
     this.oscilloscopeTexture.dispose();
     this.scene.traverse((object) => {
       if (object instanceof THREE.Mesh) {
