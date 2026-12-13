@@ -25,7 +25,7 @@ const STIR: &str = shader!(
     "shaders/stir.wgsl"
 );
 const GATHER: &str = shader!("shaders/gather.wgsl");
-const PRESSURE: &str = shader!("shaders/pressure.wgsl");
+const PRESSURE: &str = shader!("shaders/common.wgsl", "shaders/pressure.wgsl");
 const SETTLE: &str = shader!("shaders/settle.wgsl");
 const CURRENT: &str = shader!(
     "shaders/common.wgsl",
@@ -78,6 +78,7 @@ pub struct Gpu {
     sampler: wgpu::Sampler,
     stir: wgpu::ComputePipeline,
     gather: wgpu::ComputePipeline,
+    pressure: [wgpu::ComputePipeline; 2],
     settle: wgpu::ComputePipeline,
     current: wgpu::ComputePipeline,
     carry: wgpu::ComputePipeline,
@@ -108,6 +109,8 @@ impl Gpu {
             }),
             stir: kernel(device, "stir ink", STIR, "main", &[]),
             gather: kernel(device, "gather ink", GATHER, "main", &[]),
+            pressure: ["even", "odd"]
+                .map(|entry| kernel(device, "ink pressure", PRESSURE, entry, &[])),
             settle: kernel(device, "settle ink", SETTLE, "main", &[]),
             current: kernel(device, "ink current", CURRENT, "main", &[]),
             carry: kernel(device, "carry ink", INK, "main", &[]),
@@ -174,10 +177,6 @@ impl Gpu {
         let pictures = [developed.clone(), developed.clone()];
         let bloom = self.bloom.passes(device, &self.sampler, &pictures, size);
         let half = [cells[0] / 2, cells[1]];
-        let constants = [
-            ("ACROSS", f64::from(cells[0])),
-            ("DOWN", f64::from(cells[1])),
-        ];
         Picture {
             stir: [
                 pass(
@@ -191,11 +190,15 @@ impl Gpu {
                     &[view(&stirred), excess.as_entire_binding()],
                 ),
             ],
-            pressure: ["even", "odd"].map(|entry| {
+            pressure: self.pressure.each_ref().map(|pipeline| {
                 pass(
-                    &kernel(device, "ink pressure", PRESSURE, entry, &constants),
+                    pipeline,
                     half,
-                    &[excess.as_entire_binding(), pressure.as_entire_binding()],
+                    &[
+                        uniform(),
+                        excess.as_entire_binding(),
+                        pressure.as_entire_binding(),
+                    ],
                 )
             }),
             settle: pass(

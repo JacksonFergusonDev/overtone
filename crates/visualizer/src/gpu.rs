@@ -18,18 +18,6 @@ pub(crate) use shader;
 
 pub const BLOOM: &str = shader!("shaders/bloom.wgsl");
 
-/// Limits for large pictures, grids, and particle counts, which need more than
-/// the defaults.
-pub fn large_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
-    let has = adapter.limits();
-    wgpu::Limits {
-        max_buffer_size: has.max_buffer_size,
-        max_storage_buffer_binding_size: has.max_storage_buffer_binding_size,
-        max_texture_dimension_2d: has.max_texture_dimension_2d,
-        ..wgpu::Limits::default()
-    }
-}
-
 /// A compute shader and the resources it runs on.
 #[derive(Debug)]
 pub struct Pass {

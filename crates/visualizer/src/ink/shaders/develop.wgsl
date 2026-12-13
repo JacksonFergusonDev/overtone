@@ -19,7 +19,9 @@ fn total(row: u32, at: f32) -> vec4f {
 // The average of the score over `wide` entries around `at`. Its edges stay
 // sharp up close and blend exactly once they are finer than a pixel.
 fn average(row: u32, at: f32, wide: f32) -> vec4f {
-  return (total(row, at + wide * 0.5) - total(row, at - wide * 0.5)) / wide;
+  let lo = clamp(at - wide * 0.5, 0.0, ENTRIES - 1.0);
+  let hi = clamp(at + wide * 0.5, 0.0, ENTRIES - 1.0);
+  return (total(row, hi) - total(row, lo)) / max(hi - lo, 1e-4);
 }
 
 struct Sample { value: vec3f, dx: vec3f, dy: vec3f }
