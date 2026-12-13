@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 use overtone_audio::analysis::{ANALYZER_VERSION, SpectrogramOptions, Waveform};
 use overtone_core::audit::{self, AuditOptions, AuditProgress, AuditReport};
 use overtone_core::library::Library;
-use overtone_core::model::{QualityReport, ReviewStatus, Track, TrackId};
+use overtone_core::model::{QualityReport, QualityVerdict, ReviewStatus, Track, TrackId};
 use overtone_core::{CoreError, tags};
 use tauri::State;
 use tauri::ipc::Channel;
@@ -108,8 +108,10 @@ fn remove_stale_images(cache_dir: &Path, track_id: TrackId, modified: i64) {
 }
 
 /// Returns the spectrogram PNG for a track, rendering it unless a cached one
-/// matches the file's modification time and the analyzer version. Rendering
-/// also refreshes the track's stored report and waveform.
+/// matches the file's modification time and the analyzer version. Tracks that
+/// already have a quality verdict use the parallel spectrogram-only renderer;
+/// tracks without a report run a full single-track analysis and save their
+/// report and waveform.
 pub fn spectrogram(
     library_path: &Path,
     cache_dir: &Path,
@@ -136,7 +138,18 @@ pub fn spectrogram(
         options.width = SPECTROGRAM_WIDTH;
         options.height = SPECTROGRAM_HEIGHT;
         options.log_frequency = log;
-        let report = audit::analyze_one(&mut library, track_id, Some(options))?;
+        let report = match track.quality {
+            Some(report)
+                if report.verdict != QualityVerdict::Unchecked
+                    && report.analyzer_version == ANALYZER_VERSION =>
+            {
+                // Track already has a current verdict: render the spectrogram
+                // directly in parallel without re-running forensics, loudness, or ML.
+                audit::render_spectrogram(Path::new(&track.path), &options)?;
+                report
+            }
+            _ => audit::analyze_one(&mut library, track_id, Some(options))?,
+        };
         std::fs::rename(&partial, &png)
             .map_err(|err| CommandError::io(format!("couldn't save the spectrogram: {err}")))?;
         report
@@ -210,7 +223,6 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::Ordering;
 
-    use overtone_core::model::QualityVerdict;
     use tempfile::TempDir;
 
     use super::*;
@@ -341,9 +353,11 @@ mod tests {
         assert_eq!(before, after);
         assert_eq!(again.report, first.report);
 
-        // The other axis is a separate image and both are kept.
+        // The other axis is a separate image, uses the fast path without
+        // re-analyzing the track, and keeps both cached files.
         let log = spectrogram(lib, cache, id, true).expect("log");
         assert_ne!(log.path, first.path);
+        assert_eq!(log.report.analyzed_at, first.report.analyzed_at);
         assert!(Path::new(&first.path).exists() && Path::new(&log.path).exists());
 
         // A leftover from an older version of the file is deleted; another
@@ -355,6 +369,34 @@ mod tests {
         spectrogram(lib, cache, id, false).expect("cached");
         assert!(!stale.exists());
         assert!(other.exists());
+    }
+
+    #[test]
+    fn stale_analyzer_version_reanalyzes_instead_of_fast_path() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = scanned_state(&dir, 1);
+        let id = tracks(&state).expect("tracks")[0].id;
+        let (lib, cache) = (state.library_path(), state.spectrogram_dir());
+
+        // First render creates a current quality report; overwrite it with a stale version
+        // and remove the cached PNG so the next call misses the cache.
+        let first = spectrogram(lib, cache, id, false).expect("render");
+        std::fs::remove_file(&first.path).expect("remove png");
+        let mut stale_report = first.report;
+        stale_report.analyzer_version = ANALYZER_VERSION.saturating_sub(1);
+        let library = Library::open(lib).expect("open");
+        library
+            .save_quality_report(id, &stale_report)
+            .expect("save stale report");
+        drop(library);
+
+        let refreshed = spectrogram(lib, cache, id, false).expect("refresh");
+        assert_eq!(refreshed.report.analyzer_version, ANALYZER_VERSION);
+        let stored = tracks(&state).expect("tracks")[0]
+            .quality
+            .clone()
+            .expect("stored");
+        assert_eq!(stored.analyzer_version, ANALYZER_VERSION);
     }
 
     #[test]
