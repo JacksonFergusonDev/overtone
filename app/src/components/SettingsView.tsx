@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { formatDateTime } from "../lib/format";
 import type { LibraryRoot, OutputDevices } from "../lib/types";
+import { VISUALIZER_CREDITS } from "../lib/visualizer/credits";
 import { confirmAction } from "../store/confirm";
 import { useApple } from "../store/apple";
 import { refreshCached, runMusicMap } from "../store/details";
@@ -20,6 +21,7 @@ import { notify, notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";
 import { AppleCard, MusicMapCard } from "./AppleSettings";
 import { FilesCard, LookupCard } from "./FilesSettings";
+import { VisualizerCreditLink } from "./VisualizerCreditLink";
 
 export function ProgressBar({
   value,
@@ -474,6 +476,14 @@ export function SettingsView() {
             <dt>Schema</dt>
             <dd className="num">{status?.library.schema_version}</dd>
           </div>
+          {Object.values(VISUALIZER_CREDITS).map((credit) => (
+            <div key={credit.label}>
+              <dt>{credit.label} visualizer</dt>
+              <dd>
+                <VisualizerCreditLink credit={credit} />
+              </dd>
+            </div>
+          ))}
         </dl>
       </section>
     </div>

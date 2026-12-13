@@ -6,21 +6,15 @@ import { replaceTrack } from "./library";
 import { ensureMusicMap } from "./musicMaps";
 
 export type VisualizerScene =
-  | "nebula"
+  | "pulsar"
+  | "blackHole"
+  | "particles"
+  | "ink"
   | "tunnel"
   | "fractal"
-  | "blackHole"
-  | "pulsar"
-  | "ink"
-  | "afterimage"
-  | "synthwave"
-  | "pixel"
-  | "particles"
-  | "lattice"
-  | "mosaic"
+  | "cathedral"
   | "oscilloscope"
-  | "subwoofer"
-  | "cathedral";
+  | "subwoofer";
 
 export type VisualizerSelection = VisualizerScene | "shuffle";
 
@@ -35,7 +29,7 @@ export interface VisualizerState {
 }
 
 const initialState: VisualizerState = {
-  scene: "nebula",
+  scene: "pulsar",
   sceneBars: 8,
   fullscreen: false,
   structures: new Map(),

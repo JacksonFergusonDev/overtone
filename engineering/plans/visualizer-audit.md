@@ -1,12 +1,12 @@
 # Visualizer audit
 
-How Overtone's 15 visualizers measure up to the [visualizer guidelines](../visualizers.md), as of December 12, 2026. These are the recommendations as first made; the change that acts on them records the decisions.
+How Overtone's 15 visualizers measure up to the [visualizer guidelines](../visualizers.md), as of December 12, 2026. The maintainer agreed with the recommendations that day and chose to remove Synthwave too.
 
-**How it was done:** each visualizer was opened in the app on the same garage track and judged from a still in the middle of the first drop (the following breakdown for Tunnel), plus its source. Stills don't show motion, so check the **Rework** and **Remove** rows while watching a track before acting on them.
+**How it was done:** each visualizer was opened in the app on the same garage track and judged from a still in the middle of the first drop (the following breakdown for Tunnel), plus its source. Stills don't show motion, so watch a track in each **Rework** before starting on it.
 
 ## Summary
 
-| Visualizer | Recommendation | Why |
+| Visualizer | Decision | Why |
 | --- | --- | --- |
 | Pulsar | Keep | A standard-setter. Remove its small camera shake. |
 | Black Hole | Keep | A standard-setter. |
@@ -17,14 +17,14 @@ How Overtone's 15 visualizers measure up to the [visualizer guidelines](../visua
 | Tunnel | Rework | Strong depth and a clear kick reaction, drawn in flat neon outlines. |
 | Cathedral | Rework | The strongest structure of the older ones, but bright stone fills the frame. |
 | Fractal | Rework | Intricate and smooth, but flat, with the same weight from edge to edge. |
-| Core | Remove, or rebuild as another subject | A sphere with a ring, which Pulsar now does far better. |
-| Afterimage | Remove | Jagged lines cover the frame, with no subject to look at. |
-| Lattice | Remove | A cloud of identical cubes. Particles' hypercube covers the idea. |
-| Mosaic | Remove | Flat panes fill the frame, with no depth or darkness. |
-| 8-Bit | Remove | Deliberately retro, so it contradicts the modern look. |
-| Synthwave | Maintainer's choice | Also retro, but a well-composed scene with a clear subject. |
+| Core | Removed | A sphere with a ring, which Pulsar now does far better. |
+| Afterimage | Removed | Jagged lines cover the frame, with no subject to look at. |
+| Lattice | Removed | A cloud of identical cubes. Particles' hypercube covers the idea. |
+| Mosaic | Removed | Flat panes fill the frame, with no depth or darkness. |
+| 8-Bit | Removed | Deliberately retro, so it contradicts the modern look. |
+| Synthwave | Removed | Also retro, though well composed. |
 
-Following all of it leaves nine or ten visualizers instead of fifteen. Only Pulsar, Black Hole, and Particles separate kicks, claps, hats, downbeats, builds, and drops into events. Every other one reads shared levels, so a rework starts by moving it to `MusicEvents`.
+That leaves nine visualizers instead of fifteen. Only Pulsar, Black Hole, and Particles separate kicks, claps, hats, downbeats, builds, and drops into events. Every other one reads shared levels, so a rework starts by moving it to `MusicEvents`.
 
 ## Reworks, in order
 
@@ -39,9 +39,5 @@ Following all of it leaves nine or ten visualizers instead of fifteen. Only Puls
 
 ## Credits to settle before a public release
 
-- **Fractal:** its first look uses Kishimisu's well-known folding-rings technique, and the code names Kishimisu, but nothing in the app or the source says where it came from. Shadertoy shaders are non-commercial, share-alike (CC BY-NC-SA 3.0) unless their author says otherwise, and that isn't compatible with Overtone's GPL-3.0. Find out which version it was based on, then ask for permission, or rewrite that look during the rework. Credit Kishimisu either way.
-- **Cathedral:** the source file and the changelog credit Martin, but the app doesn't. The [collection it comes from](https://github.com/projectM-visualizer/presets-cream-of-the-crop/blob/master/LICENSE.md) says most presets never had a license and treats them as public domain, which is an assumption rather than permission.
-
-## Removing one
-
-Take it out of `SCENES` and the engine, delete its shaders and tests, and say so in the changelog. Check what a saved choice of that visualizer falls back to, and pick a new default if Core goes.
+- **Fractal:** its first look uses Kishimisu's well-known folding-rings technique, and the app and the source now credit them. Credit isn't permission, though: Shadertoy shaders are non-commercial, share-alike (CC BY-NC-SA 3.0) unless their author says otherwise, and that isn't compatible with Overtone's GPL-3.0. Find out which version it was based on, then ask for permission, or rewrite that look during the rework.
+- **Cathedral:** the app, the source file, and the changelog credit Martin. The [collection it comes from](https://github.com/projectM-visualizer/presets-cream-of-the-crop/blob/master/LICENSE.md) says most presets never had a license and treats them as public domain, which is an assumption rather than permission.

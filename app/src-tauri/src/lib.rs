@@ -172,6 +172,8 @@ pub fn run() {
         // First, so everything after it is logged.
         .plugin(logging())
         .plugin(tauri_plugin_dialog::init())
+        // Only for the addresses listed in `capabilities/default.json`.
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             log_environment(&app.package_info().version.to_string());

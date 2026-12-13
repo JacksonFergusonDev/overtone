@@ -47,8 +47,8 @@ describe("NativeStage", () => {
 
   it("leaves other visualizers to the page", async () => {
     const { calls, stage } = await openStage();
-    stage.want("nebula");
-    expect(stage.draws("nebula")).toBe(false);
+    stage.want("tunnel");
+    expect(stage.draws("tunnel")).toBe(false);
     expect(calls.showNativeVisualizer).not.toHaveBeenCalled();
   });
 

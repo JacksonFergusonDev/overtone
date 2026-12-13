@@ -2186,6 +2186,25 @@ details summary {
   padding: 3px 5px;
 }
 
+.visualizer-credit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.visualizer-credit:hover {
+  color: var(--text);
+}
+
+.visualizer-view .visualizer-credit {
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: rgba(6, 8, 15, 0.72);
+  pointer-events: auto;
+}
+
 @container (max-width: 1400px) {
   .visualizer-hud-top {
     left: 12px;
