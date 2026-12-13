@@ -14,12 +14,6 @@ export interface VisualizerCredit {
 export const VISUALIZER_CREDITS: Partial<
   Record<VisualizerScene, VisualizerCredit>
 > = {
-  fractal: {
-    label: "Fractal",
-    author: "Kishimisu",
-    work: "Inspired by the shader art",
-    url: "https://www.shadertoy.com/user/kishimisu",
-  },
   cathedral: {
     label: "Cathedral",
     author: "Martin",
