@@ -8,6 +8,7 @@
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = params.size.zw;
   if (any(vec2f(id.xy) >= size)) { return; }
+  tint = array<f32, 5>(params.looks.x, params.looks.y, params.looks.z, params.forms.x, params.forms.y);
   let uv = (vec2f(id.xy) + 0.5) / size;
   let at = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) / vec2f(params.right.w, params.up.w);
   let dir = normalize(params.forward.xyz + params.right.xyz * at.x + params.up.xyz * at.y);

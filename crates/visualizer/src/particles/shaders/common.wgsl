@@ -15,6 +15,8 @@ struct Params {
   pattern: vec4f,      // sphere's waves, turn through 4D, share with structure
   frame_x: vec4f,      // the shapes' own axes, which turn with the spin
   frame_z: vec4f,
+  change: vec4f,       // old look, new look, direction, pace
+  sweep: vec4f,        // which way a change sweeps through, how far it is
   mood: vec4f,         // drive, tension, drain, loudness
   bass: vec4f,         // level, pitch, whirlpool phase, mids
   flow: vec4f,         // source, ring push, shiver, dye phase
@@ -35,16 +37,22 @@ const SPAN: f32 = 2.3;
 const WAVE_SPEED: f32 = 3.4;
 const TAU: f32 = 6.2831853;
 
-// The look particle `i` takes part in. While looks change, the particles move
-// over one by one.
-fn look_of(i: u32) -> u32 {
-  var pick = fract(f32(scramble(i) >> 8u) / 16777216.0) * 0.9999;
-  let weights = array<f32, 4>(params.looks.x, params.looks.y, params.looks.z, params.forms.x);
-  for (var k = 0u; k < 4u; k++) {
-    if (pick < weights[k]) { return k; }
-    pick -= weights[k];
-  }
-  return 4u;
+struct Particle {
+  place: vec4f,   // position, life left (1 to 0)
+  motion: vec2u,  // velocity and heat, packed
+  seats: u32,     // its spot in the old look (low half) and the new (high half)
+  moved: f32,     // how far it is from the old look to the new, 0 to 1
+}
+fn unpack_motion(m: vec2u) -> vec4f {
+  return vec4f(unpack2x16float(m.x), unpack2x16float(m.y));
+}
+fn pack_motion(m: vec4f) -> vec2u {
+  return vec2u(pack2x16float(m.xy), pack2x16float(m.zw));
+}
+// 1 when a particle is free of both looks, 0 when it belongs to one.
+fn melted(moved: f32) -> f32 {
+  let e = smoothstep(0.0, 1.0, moved);
+  return 4.0 * e * (1.0 - e);
 }
 
 fn to_uvw(p: vec3f) -> vec3f {

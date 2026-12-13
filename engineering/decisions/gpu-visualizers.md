@@ -39,6 +39,9 @@ Choices worth keeping:
 - Kick waves push dust more slowly than they travel. Faster dust rides along on the wave and drops off in visible lines.
 - Kick waves fade out before they reach the edge of the cloud. At full strength across the whole cloud, every kick flattened the detail that the other events had stirred up.
 - Three of the five looks (knot, sphere, and hypercube in `shapes.wgsl`) give every particle a place in a shape and pull it back there. With the fluid alone in charge, every look turned into a similar cloud. A drop lets go for about a second, then the shape returns as its next version.
+- A change of look keeps the same particles (`change.rs`, `dust.wgsl`). A wide front sweeps through the old shape, and each particle it reaches spends about four seconds between two pulls, the old one fading as the new one grows. The two always add up to full strength: when both were weak halfway, the particles lagged behind the turning shapes and blurred into a blob.
+- On the way, each particle keeps looking for a closer spot in the new shape, two tries per frame. Random spots sent neighbors across each other as smoke, while close ones let whole lines bend into the new shape. Doing all the tries when the front arrives took much longer, because a GPU works on particles in groups and each group waits for its slowest one.
+- The galaxy is flat, so its arms unroll over the whole sphere. Pulled straight out, they only filled the equator.
 - The sphere's pattern needs at least six waves around it. With fewer, no part of it stands still and the particles bunch into dots.
 - New particles start on thin sheets. Filling the cloud evenly hides the fluid's motion.
 - Strays fade out and start again. Holding them at a border piled them into a hard rim.

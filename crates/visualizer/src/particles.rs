@@ -1,5 +1,6 @@
 //! Particles: a cloud of dust carried by a real fluid that the music stirs.
 
+mod change;
 mod gpu;
 mod motion;
 

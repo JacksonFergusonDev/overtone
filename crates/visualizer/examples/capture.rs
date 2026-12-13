@@ -1,7 +1,7 @@
 //! Renders the particle visualizer offline, one fixed 1/60 s step at a time,
 //! so a look can be reviewed and compared without playing anything.
 //!
-//! `capture <track> --at 41.3,41.8,42.4 [--look 0] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--bench]`
+//! `capture <track> --at 41.3,41.8,42.4 [--look 0] [--then LOOK@SECONDS] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--bench]`
 //!
 //! `--frames FILE.bin --beats FILE.json` stands in for `<track>`: the bin
 //! file is packed frames recorded at 60 fps from time 0, the json a
@@ -29,7 +29,7 @@ use overtone_model::BeatStructure;
 use overtone_visualizer::frame::{BeatState, FRAME_BYTES, Frame};
 use overtone_visualizer::particles::{LOOKS, Particles, Quality};
 
-const USAGE: &str = "usage: capture <track> --at T1,T2,... [--look N] [--size WxH] [--out FILE.png] [--cols N] [--lead SECONDS] [--particles N] [--grid N] [--bench]
+const USAGE: &str = "usage: capture <track> --at T1,T2,... [--look N] [--then LOOK@SECONDS] [--size WxH] [--out FILE.png] [--cols N] [--lead SECONDS] [--particles N] [--grid N] [--bench]
        capture --frames FILE.bin [--beats FILE.json] --at T1,T2,... (same options)";
 const FPS: f64 = 60.0;
 const STEP: f32 = 1.0 / 60.0;
@@ -52,6 +52,8 @@ struct Args {
     source: Source,
     at: Vec<f64>,
     look: usize,
+    /// A look to change to, and when.
+    then: Option<(usize, f64)>,
     size: (u32, u32),
     out: PathBuf,
     cols: usize,
@@ -65,6 +67,7 @@ fn parse_args() -> Result<Args, String> {
     let (mut frames, mut beats) = (None, None);
     let mut at = Vec::new();
     let mut look = 0;
+    let mut then = None;
     let mut size = (1500, 1000);
     let mut out = std::env::temp_dir().join("overtone-visualizer/sheet.png");
     let mut cols = 3;
@@ -100,6 +103,13 @@ fn parse_args() -> Result<Args, String> {
                     })
                     .collect::<Option<Vec<_>>>()
                     .ok_or_else(bad)?;
+            }
+            "--then" => {
+                let (look, time) = value.split_once('@').ok_or_else(bad)?;
+                then = Some((
+                    look.parse().map_err(|_| bad())?,
+                    time.parse().map_err(|_| bad())?,
+                ));
             }
             "--look" => look = value.parse().map_err(|_| bad())?,
             "--size" => {
@@ -156,6 +166,7 @@ fn parse_args() -> Result<Args, String> {
         source,
         at,
         look,
+        then,
         size,
         out,
         cols,
@@ -505,6 +516,11 @@ fn run(args: &Args) -> Result<(), String> {
 
     while next_capture < args.at.len() {
         let (frame, beat) = upcoming(source.as_mut(), step)?;
+        if let Some((look, time)) = args.then
+            && step_of(time) == step
+        {
+            particles.set_look(look, false);
+        }
         particles.update(STEP, &frame, &beat);
         if step >= render_step {
             let mut encoder =

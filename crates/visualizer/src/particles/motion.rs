@@ -13,6 +13,7 @@
 //! Nothing shakes: the camera only ever glides.
 
 use super::LOOKS;
+use super::change::Change;
 use crate::events::MusicEvents;
 use crate::levels::{Levels, ease, smoothstep};
 
@@ -118,7 +119,7 @@ pub struct Motion {
     pub time: f32,
     /// Weights of cloud, knot, galaxy, sphere, and hypercube, adding up to 1.
     pub looks: [f32; LOOKS],
-    look: usize,
+    pub change: Change,
     /// The axis the cloud turns around.
     pub axis: Vec3,
     pub eye: Vec3,
@@ -189,7 +190,7 @@ impl Default for Motion {
         Self {
             time: 0.0,
             looks: [1.0, 0.0, 0.0, 0.0, 0.0],
-            look: 0,
+            change: Change::default(),
             axis: [0.0, 1.0, 0.0],
             eye: [0.0, 0.0, DISTANCE],
             frame: [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
@@ -242,19 +243,19 @@ const DISTANCE: f32 = 4.5;
 
 impl Motion {
     pub fn set_look(&mut self, look: usize, jump: bool) {
-        self.look = look.min(LOOKS - 1);
         if jump {
-            self.looks = [0.0; LOOKS];
-            self.looks[self.look] = 1.0;
+            self.change.jump(look);
+        } else {
+            let [x, y, z, _] = self.random.anywhere();
+            self.change.start(look, [x, y, z]);
         }
+        self.looks = self.change.weights();
     }
 
     pub fn update(&mut self, dt: f32, events: &MusicEvents, levels: &Levels) {
         self.time += dt;
-        for (i, weight) in self.looks.iter_mut().enumerate() {
-            let target = if i == self.look { 1.0 } else { 0.0 };
-            *weight = ease(*weight, target, 1.2, dt);
-        }
+        self.change.update(dt);
+        self.looks = self.change.weights();
         self.listen(dt, events, levels);
         self.react(dt, events);
         self.glide(dt, events);

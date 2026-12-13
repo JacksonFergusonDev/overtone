@@ -9,13 +9,14 @@ fn unplace(p: vec3f) -> vec3f {
   return vec3f(dot(p, params.frame_x.xyz), dot(p, params.axis.xyz), dot(p, params.frame_z.xyz)) / params.looks.w;
 }
 
-// Where along its line particle `i` sits, from 0 to 1.
-fn along_line(i: u32) -> f32 {
-  return f32(scramble(i * 7u + 5u) >> 8u) / 16777216.0;
+// A spot is one of 65,536 seats. Particles that share one spread out around it.
+fn seat_number(seat: u32, i: u32, salt: u32, spread: f32) -> f32 {
+  return fract(f32(scramble(seat * 8u + salt) >> 8u) / 16777216.0
+    + f32(scramble(i * 8u + salt) >> 8u) / 16777216.0 * spread);
 }
 
 // A rope of six threads, tied into a different knot for each variation.
-fn knot(i: u32, along: f32) -> vec3f {
+fn knot(seat: u32, along: f32) -> vec3f {
   var ties = array<vec2f, 4>(vec2f(2.0, 3.0), vec2f(3.0, 4.0), vec2f(2.0, 5.0), vec2f(3.0, 5.0));
   let tie = ties[u32(params.forms.w) % 4u];
   let s = fract(along + params.time.x * 0.012) * TAU;
@@ -29,7 +30,7 @@ fn knot(i: u32, along: f32) -> vec3f {
   let side = cross(forward, out);
   // Bass runs along the rope as bulges.
   let bulge = pow(0.5 + 0.5 * cos(4.0 * s - params.bass.z * 1.5), 5.0) * params.bass.x;
-  let turn = f32(i % 6u) * TAU / 6.0 + s * 11.0 - params.time.x * 0.5;
+  let turn = f32(seat % 6u) * TAU / 6.0 + s * 11.0 - params.time.x * 0.5;
   return center + (out * cos(turn) + side * sin(turn)) * (0.062 + 0.085 * bulge);
 }
 
@@ -58,14 +59,14 @@ fn still_lines(p: vec3f, inner: bool) -> vec3f {
 
 // A cube with a fourth dimension, turning through it. Later variations add
 // finer grids across its faces.
-fn hypercube(i: u32) -> vec3f {
-  let pick = scramble(i * 5u + 3u);
+fn hypercube(seat: u32, along: f32) -> vec3f {
+  let pick = scramble(seat * 5u + 3u);
   let run = pick % 4u;                         // the axis this line follows
   let step = (run + 1u + (pick >> 3u) % 3u) % 4u;  // the axis the lines repeat on
   var p = vec4f(
     select(-0.5, 0.5, (pick & 64u) != 0u), select(-0.5, 0.5, (pick & 128u) != 0u),
     select(-0.5, 0.5, (pick & 256u) != 0u), select(-0.5, 0.5, (pick & 512u) != 0u));
-  p[run] = along_line(i) - 0.5;
+  p[run] = along - 0.5;
   let lines = 1u + u32(params.forms.w) % 4u;
   if ((pick >> 12u) % 100u < 42u) {
     p[step] = f32((pick >> 20u) % (lines + 1u)) / f32(lines) - 0.5;
@@ -77,16 +78,20 @@ fn hypercube(i: u32) -> vec3f {
   return vec3f(xw.x, yw.x, p.z) * 2.3 / (2.1 - yw.y);
 }
 
-// Where particle `i`, now at `p`, belongs.
-fn belongs(i: u32, look: u32, p: vec3f) -> vec3f {
+fn is_structured(look: u32) -> bool {
+  return look == 1u || look > 2u;
+}
+
+// Where particle `i`, now at `p`, belongs in a structured look.
+fn belongs(i: u32, look: u32, seat: u32, p: vec3f) -> vec3f {
   let own = vec3f(hash1(f32(i % 8089u) * 0.37), hash1(f32(i % 9973u) * 0.53), hash1(f32(i % 7919u) * 0.71)) - 0.5;
   var at: vec3f;
   if (look == 1u) {
-    at = knot(i, along_line(i));
+    at = knot(seat, seat_number(seat, i, 0u, 0.0002));
   } else if (look == 3u) {
     at = still_lines(unplace(p), i % 3u == 2u);
   } else {
-    at = hypercube(i);
+    at = hypercube(seat, seat_number(seat, i, 0u, 0.002));
   }
   // Dense in the middle of each line, with a soft edge.
   return place(at + own * dot(own, own) * 0.10);

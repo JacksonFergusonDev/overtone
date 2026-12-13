@@ -18,7 +18,7 @@ const PICTURE_SIDE: u32 = 1440;
 const HAZE_DIVISOR: u32 = 4;
 /// The picture's short side spans this many units at distance 1.
 const LENS: f32 = 2.75;
-const PARAM_ROWS: usize = 16 + 4 * WAVES + JETS + STREAMS + GLINTS;
+const PARAM_ROWS: usize = 18 + 4 * WAVES + JETS + STREAMS + GLINTS;
 const PARTICLE_BYTES: u64 = 32;
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -598,6 +598,8 @@ fn params(
         [motion.ripples, motion.fourth, knot + sphere + cube, 0.0],
         row(motion.frame[0], 0.0),
         row(motion.frame[1], 0.0),
+        motion.change.row(),
+        motion.change.sweep(),
         [motion.drive, motion.tension, motion.drain, motion.loudness],
         [motion.bass, motion.bass_pitch, motion.stir, motion.mids],
         [motion.source, motion.rings, motion.shiver, motion.dye],
@@ -694,6 +696,13 @@ mod tests {
         let mut motion = Motion::default();
         let mut events = MusicEvents::default();
         for step in 0..120 {
+            // Changes look, turns back, and moves on to a third.
+            match step {
+                10 => motion.set_look(1, false),
+                50 => motion.set_look(0, false),
+                70 => motion.set_look(4, false),
+                _ => {}
+            }
             events.dropped = step == 40;
             events.drop_strength = 1.0;
             events.drop_age = if step < 40 {
@@ -747,7 +756,13 @@ mod tests {
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
 
         let bytes = dust.slice(..).get_mapped_range().unwrap().to_vec();
-        let values = bytes.as_chunks().0.iter().map(|&b| f32::from_le_bytes(b));
+        // Each particle starts with its position and life.
+        let values = bytes
+            .as_chunks::<32>()
+            .0
+            .iter()
+            .flat_map(|particle| particle[..16].as_chunks().0)
+            .map(|&b| f32::from_le_bytes(b));
         for value in values {
             assert!(value.abs() < 100.0, "a particle flew off: {value}");
         }

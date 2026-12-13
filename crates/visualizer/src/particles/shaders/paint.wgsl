@@ -1,8 +1,10 @@
 // The colors, shared by the particles and the haze.
 
+// How much of each look's colors to use. Set this before the rest.
+var<private> tint: array<f32, 5>;
+
 fn by_look(cloud: vec3f, knot: vec3f, galaxy: vec3f, sphere: vec3f, cube: vec3f) -> vec3f {
-  return cloud * params.looks.x + knot * params.looks.y + galaxy * params.looks.z
-    + sphere * params.forms.x + cube * params.forms.y;
+  return cloud * tint[0] + knot * tint[1] + galaxy * tint[2] + sphere * tint[3] + cube * tint[4];
 }
 
 // The dye runs through three tones and around again.
