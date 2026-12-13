@@ -100,13 +100,15 @@ impl LossyCodec {
 }
 
 /// The strongest frame-grid candidate in a track.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FrameGrid {
     pub codec: LossyCodec,
     /// Offset of the grid in samples, modulo the frame length.
     pub phase: u32,
     /// Segments in which the candidate phase stood out from the controls.
     pub hits: u32,
+    /// Center timestamps of confirming segments, in seconds.
+    pub hit_times_sec: Vec<f32>,
     /// Mean share of zero coefficients at the candidate phase, over the
     /// confirming segments.
     pub zero_share: f32,
@@ -115,7 +117,7 @@ pub struct FrameGrid {
 }
 
 /// Result of the frame-grid search.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum FrameGridCheck {
     /// Not searched: a lossy or hi-res container, or too few audible
     /// segments.
@@ -242,7 +244,7 @@ impl GridCapture {
         ];
         let strongest = searches
             .iter_mut()
-            .filter_map(|lattice| search(lattice.as_mut(), &segments))
+            .filter_map(|lattice| search(lattice.as_mut(), &segments, sample_rate))
             .max_by(|a, b| {
                 a.hits
                     .cmp(&b.hits)
@@ -265,7 +267,7 @@ trait Lattice {
     fn verify(&mut self, segment: &Segment, phase: usize) -> (f32, Vec<f32>, usize);
 }
 
-fn search(lattice: &mut dyn Lattice, segments: &[Segment]) -> Option<FrameGrid> {
+fn search(lattice: &mut dyn Lattice, segments: &[Segment], sample_rate: u32) -> Option<FrameGrid> {
     let n = segments.len();
     let mut candidate: Option<(usize, f32)> = None;
     let mut shares = Vec::new();
@@ -291,8 +293,10 @@ fn search(lattice: &mut dyn Lattice, segments: &[Segment]) -> Option<FrameGrid> 
     }
     let (phase, _) = candidate?;
     let mut hits = 0;
+    let mut hit_times_sec = Vec::new();
     let mut zero_sum = 0.0;
     let mut control_sum = 0.0;
+    let sr = sample_rate as f32;
     for segment in segments {
         let (share, controls, lines) = lattice.verify(segment, phase);
         let mean = controls.iter().sum::<f32>() / controls.len() as f32;
@@ -301,6 +305,7 @@ fn search(lattice: &mut dyn Lattice, segments: &[Segment]) -> Option<FrameGrid> 
             .max(binomial_sd(mean, lines));
         if (share - mean) / sd >= HIT_MIN_Z && share >= HIT_MIN_RATIO * mean {
             hits += 1;
+            hit_times_sec.push((segment.start as f32 + SEGMENT_LEN as f32 * 0.5) / sr);
             zero_sum += share;
             control_sum += mean;
         }
@@ -309,6 +314,7 @@ fn search(lattice: &mut dyn Lattice, segments: &[Segment]) -> Option<FrameGrid> 
         codec: lattice.codec(),
         phase: phase as u32,
         hits,
+        hit_times_sec,
         zero_share: zero_sum / hits as f32,
         control_share: control_sum / hits as f32,
     })

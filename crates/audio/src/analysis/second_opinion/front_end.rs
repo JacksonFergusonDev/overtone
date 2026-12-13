@@ -46,6 +46,8 @@ pub struct Unreadable;
 pub struct Clip {
     pub channels: Vec<Vec<f32>>,
     pub sample_rate: u32,
+    pub start_sec: f32,
+    pub end_sec: f32,
 }
 
 fn window_len(sample_rate: u32) -> usize {
@@ -169,7 +171,7 @@ pub fn decode_file(file: File) -> Result<Vec<Clip>, Unreadable> {
     let clips = if declared.is_some() {
         windows
             .into_iter()
-            .filter_map(|(_, _, channels)| finish(channels, min_frames, sample_rate))
+            .filter_map(|(start, _, channels)| finish(channels, start, min_frames, sample_rate))
             .collect::<Vec<_>>()
     } else {
         // The whole track was read; slice its windows now that the length is known.
@@ -182,7 +184,7 @@ pub fn decode_file(file: File) -> Result<Vec<Clip>, Unreadable> {
                     .iter()
                     .map(|channel| channel[start..start + len].to_vec())
                     .collect();
-                finish(window, min_frames, sample_rate)
+                finish(window, start, min_frames, sample_rate)
             })
             .collect()
     };
@@ -194,7 +196,12 @@ pub fn decode_file(file: File) -> Result<Vec<Clip>, Unreadable> {
 
 /// Trim a window to what every channel received; drop it if the container
 /// promised more audio than it held.
-fn finish(mut channels: Vec<Vec<f32>>, min_frames: usize, sample_rate: u32) -> Option<Clip> {
+fn finish(
+    mut channels: Vec<Vec<f32>>,
+    start_frame: usize,
+    min_frames: usize,
+    sample_rate: u32,
+) -> Option<Clip> {
     let frames = channels.iter().map(Vec::len).min().unwrap_or(0);
     if frames < min_frames {
         return None;
@@ -202,9 +209,12 @@ fn finish(mut channels: Vec<Vec<f32>>, min_frames: usize, sample_rate: u32) -> O
     for channel in &mut channels {
         channel.truncate(frames);
     }
+    let sr = sample_rate as f32;
     Some(Clip {
         channels,
         sample_rate,
+        start_sec: start_frame as f32 / sr,
+        end_sec: (start_frame + frames) as f32 / sr,
     })
 }
 

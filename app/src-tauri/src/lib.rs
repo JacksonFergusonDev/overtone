@@ -41,6 +41,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         quality::set_review,
         quality::track_waveform,
         quality::render_spectrogram,
+        quality::track_forensics,
         vibes::list_vibes,
         vibes::create_vibe,
         vibes::rename_vibe,

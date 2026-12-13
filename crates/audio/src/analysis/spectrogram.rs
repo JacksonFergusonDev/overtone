@@ -88,7 +88,7 @@ fn sox(level: f64) -> [u8; 3] {
 /// an analysis FFT of `fft_len` samples. A full-scale sine then reads about
 /// -14.5 dB rather than Spek's -12, which matters little: judging a transcode
 /// means reading the broadband noise-like treble.
-fn level_offset_db(fft_len: usize) -> f32 {
+pub(crate) fn level_offset_db(fft_len: usize) -> f32 {
     let ours = 4.0 * BLACKMAN_HARRIS_ENBW / fft_len as f32;
     let spek = SPEK_HANN_NOISE_GAIN / SPEK_FFT_LEN;
     10.0 * (spek / ours).log10() - LOG_AVERAGING_DB

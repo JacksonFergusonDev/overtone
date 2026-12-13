@@ -35,7 +35,8 @@ use std::path::Path;
 
 use overtone_ffmpeg::Ffmpeg;
 use overtone_model::{
-    LoudnessReport, MusicalKey, QualityReport, QualityVerdict, ReviewStatus, UnixMillis,
+    ForensicFrameGrid, ForensicOpusEdge, ForensicWall, LoudnessReport, MusicalKey, QualityReport,
+    QualityVerdict, ReviewStatus, TrackForensics, UnixMillis, WallShape,
 };
 
 use source::Source;
@@ -134,6 +135,203 @@ pub fn analyze(path: &Path, options: &AnalysisOptions) -> Result<Analysis, Audio
         }
     }
     Ok(analysis)
+}
+
+/// Points in [`TrackForensics::mean_db`] and [`TrackForensics::hold_db`].
+pub const FORENSICS_PROFILE_POINTS: usize = 256;
+
+/// On-demand forensic evidence for a single track (aligned Mean + Peak-Hold
+/// profiles, detected wall/shelf/Opus details, confirming frame-grid segment
+/// timestamps, partly-padded 24-bit spans, and optional per-window model
+/// scores). Skips loudness and PNG rendering.
+pub fn inspect_forensics(
+    path: &Path,
+    include_model: bool,
+    fallback: Option<&Ffmpeg>,
+) -> Result<TrackForensics, AudioError> {
+    let first = guarded(path, || {
+        forensics_from_source(path, Source::Symphonia(Decoder::open(path)?))
+    });
+    let (mut forensics, format) = match (first, fallback) {
+        (Ok(res), _) => res,
+        (Err(err), Some(ffmpeg)) => guarded(path, || {
+            forensics_from_source(path, Source::ffmpeg(ffmpeg, path)?)
+        })
+        .map_err(|_| err)?,
+        (Err(err), None) => return Err(err),
+    };
+    if include_model
+        && second_opinion::applies_to(format)
+        && let Ok(windows) = catch_unwind(AssertUnwindSafe(|| second_opinion::score_windows(path)))
+    {
+        forensics.model_windows = windows;
+    }
+    Ok(forensics)
+}
+
+fn forensics_from_source(
+    path: &Path,
+    mut decoder: Source,
+) -> Result<(TrackForensics, overtone_model::AudioFormat), AudioError> {
+    let mut sample_rate = decoder.info().sample_rate_hz;
+    let declared_bits = decoder.info().bits_per_sample;
+    let mut welch = None;
+    let mut mono = Vec::new();
+    let mut grid = (!info_is_lossy(decoder.info().format)).then(frame_grid::GridCapture::new);
+    let mut depth: Option<bit_depth::BitDepthCheck> = None;
+
+    while let Some(block) = decoder.next_block()? {
+        let channels = block.channels;
+        if welch.is_none() {
+            if sample_rate == 0 {
+                sample_rate = block.sample_rate;
+            }
+            if sample_rate == 0 {
+                return Err(AudioError::Decode {
+                    path: path.to_path_buf(),
+                    message: "unknown sample rate".into(),
+                });
+            }
+            welch = Some(spectrum::Welch::new(sample_rate));
+            depth = bit_depth::BitDepthCheck::new(declared_bits, sample_rate, channels);
+        }
+        if let Some(check) = depth.as_mut() {
+            check.push(block.samples);
+        }
+        mono.clear();
+        match channels {
+            1 => mono.extend_from_slice(block.samples),
+            2 => {
+                let (pairs, _) = block.samples.as_chunks::<2>();
+                mono.reserve(pairs.len());
+                for &[l, r] in pairs {
+                    mono.push(f32::midpoint(l, r));
+                }
+            }
+            n if n > 2 => {
+                let scale = 1.0 / n as f32;
+                mono.reserve(block.samples.len() / n);
+                for frame in block.samples.chunks_exact(n) {
+                    mono.push(frame.iter().sum::<f32>() * scale);
+                }
+            }
+            _ => {}
+        }
+        if let Some(capture) = grid.as_mut() {
+            capture.push(&mono);
+        }
+        if let Some(w) = welch.as_mut() {
+            w.push(&mono, &mut |_| {});
+        }
+    }
+
+    let frames = decoder.decoded_frames();
+    if !decoder.decoded_by_ffmpeg() {
+        check_full_length(path, decoder.info(), frames)?;
+    }
+    if frames == 0 {
+        return Err(AudioError::Decode {
+            path: path.to_path_buf(),
+            message: "no audio frames decoded".into(),
+        });
+    }
+    let welch = welch.unwrap_or_else(|| spectrum::Welch::new(sample_rate.max(1)));
+    let summary = welch.finish();
+    let duration_secs = frames as f64 / f64::from(sample_rate);
+    let bitrate_kbps = decoder.bitrate_kbps(duration_secs);
+    let info = decoder.info().clone();
+    let frame_grid_check = match grid {
+        Some(capture) if sample_rate <= frame_grid::MAX_SAMPLE_RATE_HZ => {
+            capture.finish(sample_rate)
+        }
+        _ => frame_grid::FrameGridCheck::NotRun,
+    };
+    let judgement = verdict::judge(
+        &summary,
+        &verdict::Context {
+            format: info.format,
+            sample_rate,
+            bitrate_kbps,
+            frame_grid: frame_grid_check.clone(),
+        },
+    );
+    let padded_spans = depth
+        .map(bit_depth::BitDepthCheck::finish_with_spans)
+        .map_or_default(|(_, spans)| spans);
+
+    let fft_n = spectrum::fft_len(sample_rate);
+    let offset_db = spectrogram::level_offset_db(fft_n);
+    let calibrate = |v: f32| (v + offset_db).clamp(SPECTROGRAM_BOTTOM_DB, SPECTROGRAM_TOP_DB);
+    let mean_db = summary
+        .reduced(FORENSICS_PROFILE_POINTS)
+        .into_iter()
+        .map(calibrate)
+        .collect();
+    let hold_db = summary
+        .reduced_hold(FORENSICS_PROFILE_POINTS)
+        .into_iter()
+        .map(calibrate)
+        .collect();
+
+    let (expected_cutoff_hz, expected_cutoff_label) =
+        match verdict::expected_ceiling(info.format, sample_rate, bitrate_kbps) {
+            Some((hz, label)) => (Some(hz), Some(label)),
+            None => (None, None),
+        };
+
+    let wall = judgement.features.wall.map(|w| ForensicWall {
+        kind: match w.kind {
+            verdict::WallKind::Hard => WallShape::Hard,
+            verdict::WallKind::Soft => WallShape::Soft,
+        },
+        cutoff_hz: w.cutoff_hz,
+        shelf_end_hz: w.shelf_end_hz,
+        drop_db: w.drop_db,
+        steepness_db_per_oct: w.steepness_db_per_oct,
+        floor_spread_db: w.floor_spread_db,
+        hold_gap_db: w.hold_gap_db,
+        sporadic_content_to_hz: w.sporadic_content_to_hz,
+    });
+    let opus_edge = judgement.features.opus_edge.map(|e| ForensicOpusEdge {
+        edge_hz: e.edge_hz,
+        step_db: e.step_db,
+        floor_spread_db: e.floor_spread_db,
+    });
+    let frame_grid = match (&frame_grid_check, frame_grid_check.found()) {
+        (frame_grid::FrameGridCheck::Searched { segments, .. }, Some(g)) => {
+            Some(ForensicFrameGrid {
+                codec: g.codec.name().to_string(),
+                hits: g.hits,
+                segments: *segments,
+                hit_times_sec: g.hit_times_sec.clone(),
+                zero_share: g.zero_share,
+                control_share: g.control_share,
+            })
+        }
+        _ => None,
+    };
+
+    #[allow(clippy::cast_possible_truncation)]
+    let duration_sec = duration_secs as f32;
+
+    Ok((
+        TrackForensics {
+            sample_rate_hz: sample_rate,
+            nyquist_hz: sample_rate as f32 / 2.0,
+            duration_sec,
+            expected_cutoff_hz,
+            expected_cutoff_label,
+            wall,
+            opus_edge,
+            content_edge_hz: judgement.features.content_edge_hz,
+            mean_db,
+            hold_db,
+            frame_grid,
+            padded_spans,
+            model_windows: Vec::new(),
+        },
+        info.format,
+    ))
 }
 
 /// Decodes `path` to mono PCM (with optional ffmpeg fallback) and renders a
@@ -425,7 +623,7 @@ fn analyze_source(
     };
     let judgement = verdict::judge(
         &summary,
-        verdict::Context {
+        &verdict::Context {
             format: info.format,
             sample_rate,
             bitrate_kbps,
