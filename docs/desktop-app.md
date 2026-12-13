@@ -45,7 +45,7 @@ The audit flags tracks whose spectrum suggests a lossy source, such as an MP3 re
 3. Press `O` for **Verify OK** if the track sounds fine, or `R` for **Replace wanted** if you want to find a better copy. Press `U` to clear your decision.
 4. The next flagged track is selected automatically, and playback follows if you were listening.
 
-In the Library view, press `I` to show or hide the inspector for the focused track.
+In the Library view, press `I` to show or hide the sidebar inspector for the focused track. Press `Shift I`, click **Inspect** in the library header, click the expand button in the sidebar inspector, or click the inspect button in the player bar to open the full-page **Track inspector**. It stays pinned to the track you opened, pairs a synced expanded timeline (overview minimap, labeled sections, beat and bar grid, labeled instrument lanes, and optional short-term loudness curve with layer toggles) with a larger pan-and-zoom spectrogram in both time and frequency, and puts all analysis and metadata cards below. Use `[` and `]` to step through the list without leaving the page.
 
 ## Find copies and extended edits
 
@@ -123,10 +123,22 @@ These work when the table has focus (click a row, or press `Tab` to reach it).
 | Keys | Action |
 | --- | --- |
 | `I` | Show or hide the quality inspector |
+| `Shift I` | Open or close the full track inspector |
 | `O` | Mark Verify OK |
 | `R` | Mark Replace wanted |
 | `U` | Clear the review |
 | `L` | Switch the spectrogram between linear and log |
+
+### Track inspector
+
+These work while the full-page **Track inspector** is open. You can also scroll or pinch to zoom (`Shift` for frequency only, `⌥` for time only), drag to pan, click to seek, and double-click to reset zoom.
+
+| Keys | Action |
+| --- | --- |
+| `+` / `-` | Zoom in or out on the spectrogram |
+| `0` | Reset spectrogram zoom |
+| `[` / `]` | Previous or next track in the list |
+| `Esc` | Reset zoom, or return to the previous view |
 
 ### Visualizer
 

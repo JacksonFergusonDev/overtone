@@ -7,6 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow.workspace = true
 beat-this.workspace = true
 blake3.workspace = true
 cpal.workspace = true
@@ -18,6 +19,7 @@ overtone-ffmpeg.workspace = true
 overtone-fs.workspace = true
 overtone-model.workspace = true
 png.workspace = true
+rayon.workspace = true
 rtrb.workspace = true
 rubato.workspace = true
 rustfft.workspace = true
@@ -37,9 +39,9 @@ xattr.workspace = true
 overtone-coreml.workspace = true
 
 [dev-dependencies]
+anyhow = "1"
 blake3 = { workspace = true, features = ["mmap", "rayon"] }
 overtone-testkit.workspace = true
-rayon.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 walkdir.workspace = true

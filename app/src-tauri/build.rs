@@ -5,6 +5,7 @@
 const COMMANDS: &[&str] = &[
     "app_status",
     "list_tracks",
+    "get_track",
     "find_duplicates",
     "list_vibes",
     "list_roots",
@@ -18,6 +19,7 @@ const COMMANDS: &[&str] = &[
     "set_review",
     "track_waveform",
     "render_spectrogram",
+    "track_forensics",
     "create_vibe",
     "rename_vibe",
     "delete_vibe",

@@ -23,11 +23,13 @@
 - [Open source projects to port from or study](decisions/oss-reference-projects.md)
 - [Apple on-device AI: Music Understanding, Foundation Models, and the rest](decisions/apple-on-device-ai.md)
 - [Music Understanding: everything it returns](decisions/music-understanding-outputs.md)
+- [Hybrid beat grid: Beat This! for the octave, Music Understanding for the grid](decisions/hybrid-beat-grid.md)
 
 ## Plans and operations
 
 - [Releasing Overtone](releasing.md)
 - [Manual verification checklist](manual-verification.md)
+- [Scripts: Python toolchain and what is written in what](scripts.md)
 - [Implementation roadmap](plans/implementation-roadmap.md)
 - [Desktop UI plan](plans/desktop-ui.md)
 - [Phase 6 plan: metadata provenance, lookup, ffmpeg, and format conversion](plans/metadata-and-conversion.md)

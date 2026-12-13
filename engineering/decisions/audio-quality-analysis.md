@@ -208,7 +208,7 @@ The report keeps the spectral rules' own verdict and confidence (`spectral_verdi
 
 Decided December 10, 2026, from the [Core ML spike](../spikes/quality-detection-survey.md#core-ml-conversion). On macOS the model runs on Core ML; Linux and Windows keep `tract` through the `lossprint` crate, which also stays the exact reference. The analyzer version stays 6, because no verdict changed (below).
 
-**Pipeline.** `second_opinion/front_end.rs` is a port of lossprint 1.1.0's private decoder and spectrogram (`src/audio.rs`, `src/spectrogram.rs`, MIT, credited in `THIRD-PARTY-NOTICES.md`). Porting beat asking upstream to expose it: it is about 300 lines whose behavior the weights pin, so it won't drift, and a new API would wait on an upstream release. `scripts/convert-lossprint-coreml.py` (pinned with uv) re-implements the network in PyTorch, loads the ONNX weights (LSTM gates reordered from ONNX's i, o, f, c to PyTorch's i, f, g, o), writes the bitrate head as `exp(x ln 2)`, checks the port against onnxruntime, and compiles one fp16 ML Program per frame count to `crates/audio/models/` with `SHA256SUMS`. The `.mlmodelc` files are embedded with `include_bytes!` and written once to a content-named folder in the temporary directory, because Core ML loads compiled models only from disk. Only the weights are byte-reproducible; `coremldata.bin` changes on every compile.
+**Pipeline.** `second_opinion/front_end.rs` is a port of lossprint 1.1.0's private decoder and spectrogram (`src/audio.rs`, `src/spectrogram.rs`, MIT, credited in `THIRD-PARTY-NOTICES.md`). Porting beat asking upstream to expose it: it is about 300 lines whose behavior the weights pin, so it won't drift, and a new API would wait on an upstream release. `scripts/convert-lossprint-coreml.py` (pinned in `scripts/uv.lock`) re-implements the network in PyTorch, loads the ONNX weights (LSTM gates reordered from ONNX's i, o, f, c to PyTorch's i, f, g, o), writes the bitrate head as `exp(x ln 2)`, checks the port against onnxruntime, and compiles one fp16 ML Program per frame count to `crates/audio/models/` with `SHA256SUMS`. The `.mlmodelc` files are embedded with `include_bytes!` and written once to a content-named folder in the temporary directory, because Core ML loads compiled models only from disk. Only the weights are byte-reproducible; `coremldata.bin` changes on every compile.
 
 **Two fixed shapes.** A 14.5 s window is 1,245 frames in the 44.1 kHz family (44.1, 88.2, 176.4 kHz) and 1,356 in the 48 kHz family. One model with both as enumerated shapes converted, but Core ML kept it off the Neural Engine (15 ms a window instead of 3.4-4.0 ms), so there are two fixed-shape models sharing one weights file, embedded once (2.8 MB; `check-added-large-files` excludes `crates/audio/models/`). Windows of any other length go to `tract`: tracks under 14.5 s or just over it, and other sample rates. None of the 430 files in `local/` needed that. 8-bit weights would fit under the 2 MB hook limit (1.4 MB) but moved probabilities by up to 0.008 and bitrates by 4% on synthetic input, against 0.002 and 0.1% for fp16, so fp16 ships.
 
@@ -372,3 +372,19 @@ Whole corpus, files in the page cache:
 | 4 (straight after the 8-thread run) | 124 s | 2,380x | 2,574x to 2,399x (-7%) |
 
 Throughput scales almost linearly to 4 threads, the performance cores. Eight threads add 25-50% by also using the efficiency cores but keep the whole machine busy. Sustained load throttles the fanless M3: the same 4-thread scan ran 22% slower straight after the 8-thread one, and throughput sags 5-7% within a run. `pmset -g therm` recorded no thermal warning levels; `powermetrics` needs root and was not run. `DEFAULT_AUDIT_THREADS` is 4, which scans this library in under two minutes while leaving headroom for playback and the UI. Results are identical across thread counts.
+
+### Parallel spectrogram fast path
+
+Measured December 12, 2026 on Apple Silicon (`aarch64-apple-darwin`) with `crates/audio/examples/spectrogram_bench.rs` at `3200 x 1024` under `/usr/bin/time -l` (hardware PMU `instructions retired` and `cycles elapsed`, unaffected by background load on the machine):
+
+| Track (format) | Mode | Instructions retired | Cycles elapsed | CPU time (user+sys) | Wall time | PNG size |
+|---|---|---|---|---|---|---|
+| Break & SOLAH - Raise Your Hands (FLAC) | Baseline (full, stale report: loudness + Core ML) | 16.69 B | 5.29 B | 2.73 s | 3.69 s | 2.40 MB |
+| Break & SOLAH - Raise Your Hands (FLAC) | Baseline (current report: forensics + 1-thread FFT) | 7.14 B | 1.56 B | 0.57 s | 0.60 s | 2.40 MB |
+| Break & SOLAH - Raise Your Hands (FLAC) | Fast (`render_spectrogram`: mono decode + `rayon` STFT) | 4.15 B | 1.05 B | 0.29 s | 0.25 s | 2.49 MB |
+| Mozey - I Can Be Your Future (MP3) | Baseline (current report) | 6.80 B | 1.50 B | 0.85 s | 0.89 s | 2.08 MB |
+| Mozey - I Can Be Your Future (MP3) | Fast (`render_spectrogram`) | 4.52 B | 1.05 B | 0.29 s | 0.23 s | 2.14 MB |
+| Ashanti - Foolish Bootleg (WAV) | Baseline (current report) | 6.47 B | 1.23 B | 0.64 s | 0.66 s | 2.36 MB |
+| Ashanti - Foolish Bootleg (WAV) | Fast (`render_spectrogram`) | 3.15 B | 0.58 B | 0.16 s | 0.09 s | 2.46 MB |
+
+On the FLAC track, `render_spectrogram` cuts hardware cycles by 80% against a stale/full re-render (5.29 B to 1.05 B, 14.5x faster wall time) and by 33% to 53% against a current-report re-render (2.4x to 7.0x faster wall time). Mean frequency-row difference across all 1,024 rows against `SpectrogramBuilder` is 0.82 dB (1.74 out of 255 palette steps), and stationary tone parity is within 1 palette step across both linear and log axes. Keeping `png::Encoder`'s default filter (`Compression::Fast`) saves ~800 KB per PNG over `Filter::NoFilter` for only ~17 M cycles (~15 ms).

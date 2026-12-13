@@ -357,6 +357,8 @@ See [Apple on-device AI](decisions/apple-on-device-ai.md).
 - [ ] Run **Audit pending tracks** in the app and watch Activity Monitor: the audit should take about 4 to 5 minutes on `local/` with the model on Core ML, and stay under about 500 MB. Note whether the Mac stays responsive.
 - [ ] On an Intel Mac, if one is available, audit a few lossless tracks and check the log has no "Core ML model unavailable" warning (Core ML runs there on CPU and GPU).
 - [ ] Open Raiser, Zeal and Coppa "Pipebomb" in the inspector: the verdict is Warning, **Spectral check** reads Pass and **Trained model** reads about 99.7% lossy, MP3, both marked, and the reason explains the disagreement. Check the layout at the minimum window size.
+- [ ] Open a mapped track (on macOS 27) and an unmapped track in the full-page **Track inspector** (`Shift I`, sidebar expand button, Library **Inspect**, and player bar button): verify that scrolling/pinching zooms smoothly in time and frequency, `Shift`+scroll zooms frequency only, `⌥`+scroll zooms time only, dragging pans smoothly, **14–22 kHz** and **Guides** make transcode shelves clear on the `3200 x 1024` spectrogram, clicking seeks cleanly, the expanded timeline's sections, beat/bar grid, labeled instrument lanes, and optional loudness curve stay vertically aligned with the spectrogram while zooming and panning, layer toggles work, the view stays pinned when another track starts playing, and the layout adapts cleanly at both default (1280x860) and minimum (840x560) window sizes.
+- [ ] In the full-page **Track inspector**, open a **Pass** track, a 128k-sourced **Suspect** MP3, an Opus-sourced **Suspect** lossless file, and a frame-grid / trained-model **Suspect** lossless file: verify **Evidence** and **Profile** default OFF for Pass and ON for flagged tracks, the aligned **Mean + Peak-Hold** profile stays locked 1:1 with vertical frequency zoom and keeps the expanded scrubber aligned with the spectrogram, the missing upper band, MP3 shelf, Opus leakage wash, per-window model strip, and frame-grid markers read clearly without overlapping labels, and toggling **Evidence** / **Profile** works cleanly at both 1280x860 and 840x560.
 - [ ] Open Bring Me The Horizon "Can You Feel My Heart (Sota Remix)": Suspect, with the reason saying both checks agree on Opus.
 - [ ] Review the 7 newly flagged tracks (Pipebomb, ROOM202 "Are U Feelin Me", Hackney Pigeon, Nuh Failer, Sub Focus "I Found You", ARTERIES, Acraze "Do It To It") and mark each Verified OK or Replace wanted, so the false-positive rate on real files can be recorded.
 - [ ] Look through the rest of the BRAVE album, which you found suspicious though neither check flags it, and note which tracks look fake.
@@ -376,6 +378,23 @@ These need no Overtone code. They decide how step 8b relocates converted tracks,
 - [ ] Rekordbox: on a scratch library, move a WAV and fix it with Rekordbox's own **Relocate**. Diff the `djmdContent` row and `agentRegistry` `localUpdateCount` before and after (pyrekordbox or a SQLCipher browser), and note every changed column and whether `contentFile` or the ANLZ files changed.
 - [ ] Traktor: a track whose file name contains `:` and one on an external drive. Record the real `DIR`, `FILE`, `VOLUME`, `VOLUMEID`, and playlist `PRIMARYKEY` strings in `collection.nml`.
 
+## Beat This! on the Neural Engine
+
+- [ ] On an Apple silicon Mac, open a track that has no saved beats in the visualizer, and confirm the Neural Engine is used: in a second terminal run `sudo powermetrics --samplers cpu_power,gpu_power,ane_power -i 500` while the beat analysis runs. Expect Neural Engine power of about 2 W and CPU about 1.4 W, against about 12 W of CPU and no Neural Engine power with the old `rten` path.
+- [ ] Compare the beat grid on a few tracks (one house, one drum and bass) by ear against the waveform. The Core ML network matches `rten` on a synthetic loop, but on real tracks the spike measured a mean beat F of 0.92, with `rten` the one reporting half tempo on some drum and bass.
+- [ ] On an Intel Mac (or the x86_64 slice under Rosetta), confirm beats still analyze through the downloaded `rten` network and the badge says Beat This!.
+
+## Hybrid beat grid
+
+See [hybrid beat grid](decisions/hybrid-beat-grid.md). Needs a Mac with macOS 27 and a track mapped with Music Understanding (**Settings > Track maps**), then opened in the Visualizer.
+
+- [ ] Open the tracks the [beat tracker agreement spike](spikes/beat-tracker-agreement.md) found the two disagree on (39 of 112, such as the variable-tempo Threads, Entanglements, Loa, Fire Away, PRE OP, and Carlos): each should show **CHECK GRID** in the Visualizer, a highlighted BPM cell in the library, and a line in track details, and the grid on screen should be the old Beat This! grid. Note any that are wrong in a way the flag doesn't explain.
+- [ ] Open a few drum and bass tracks where Music Understanding reports half tempo (87 for a 174 track): the Visualizer should show 174, the bar lines should be on the bass drum pattern's bars at 4 beats each, and the section bands should start on bar lines. Listen with the beat pulses on for drift.
+- [ ] Open the four garage tracks with a half-bar phase split (`We're Not The Same`, `Bogeyman`, `over you`, `Once Upon a Time`) and check by ear whether the bar's **1** is where you hear it. Note which source is right so the policy can change if Music Understanding's bars are the wrong half bar.
+- [ ] Open a house track and a FLAC: the fused grid's beat pulses should land on the kick, with no gaps in breakdowns (the old grid dropped out there).
+- [ ] After opening a fused track, check the library's BPM matches the Visualizer's and that hovering it says it came from Overtone's analysis.
+- [ ] On a Mac without Music Understanding (macOS before 27, or Apple Intelligence off), or on Windows or Linux if you have one: a track's BPM, beats, and sections in the Visualizer are what they were before, there is no **CHECK GRID**, and nothing in Settings mentions the grid.
+
 ## Release packaging and updater
 
 See [Releasing Overtone](releasing.md) for the secret and key setup.
@@ -383,3 +402,7 @@ See [Releasing Overtone](releasing.md) for the secret and key setup.
 - [ ] Generate the Tauri updater keypair (`pnpm --dir app exec tauri signer generate -w ~/.tauri/overtone-updater.key`), set `TAURI_SIGNING_PRIVATE_KEY` in GitHub Actions secrets, and commit the matching `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`.
 - [ ] Add `TAP_GITHUB_TOKEN` (and optional Apple Developer ID / notarization secrets) in GitHub Actions secrets before cutting `v0.1.0`.
 - [ ] Open the universal `.dmg` from a release dry run on Apple silicon and confirm `Overtone.app` launches cleanly and keeps its full pink icon outline in Finder and the Dock on macOS 26 without clipping at the edges or corners.
+
+## Compute units
+
+- [ ] Confirm watts per unit with root: run `scripts/compute_unit_power.py <flac>` (build steps are in its header). Expect ANE power during lossprint and Music Understanding, and none during `Beat This!`. See [compute unit usage](spikes/compute-unit-usage.md).

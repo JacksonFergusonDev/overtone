@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::UnixMillis;
+use crate::{TimeRange, UnixMillis};
 
 /// Automated spectral quality verdict for a track.
 ///
@@ -187,4 +187,95 @@ pub struct LoudnessReport {
     pub clipped_runs: u64,
     /// Silence before the first sound above -60 dBFS, in milliseconds.
     pub leading_silence_ms: u64,
+}
+
+/// Shape of a detected high-frequency wall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS, Deserialize)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum WallShape {
+    /// Steep cliff with a flat floor: typical of an encoder low-pass.
+    Hard,
+    /// Clear drop, but a shelf rather than a cliff (AAC-style, or an EQ).
+    Soft,
+}
+
+/// High-frequency wall details for spectrogram overlays.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS, Deserialize)]
+#[ts(export)]
+pub struct ForensicWall {
+    pub kind: WallShape,
+    pub cutoff_hz: f32,
+    /// End of a faint two-step MP3 sfb21 shelf above `cutoff_hz`, or `cutoff_hz` itself.
+    pub shelf_end_hz: f32,
+    /// Mean level drop across the wall, in dB.
+    pub drop_db: f32,
+    /// Local slope across the cutoff, in dB per octave.
+    pub steepness_db_per_oct: f32,
+    /// Standard deviation of the floor above the wall, in dB.
+    pub floor_spread_db: f32,
+    /// Peak-hold gap between program below the wall and above it, in dB.
+    pub hold_gap_db: f32,
+    /// Highest frequency reached by sporadic passages above the wall, when present.
+    pub sporadic_content_to_hz: Option<f32>,
+}
+
+/// Opus 20 kHz band-edge signature for spectrogram overlays.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS, Deserialize)]
+#[ts(export)]
+pub struct ForensicOpusEdge {
+    pub edge_hz: f32,
+    pub step_db: f32,
+    pub floor_spread_db: f32,
+}
+
+/// Confirmed MP3 or AAC inverse-MDCT frame grid hits for inspection overlays.
+#[derive(Debug, Clone, PartialEq, Serialize, TS, Deserialize)]
+#[ts(export)]
+pub struct ForensicFrameGrid {
+    /// `"MP3"` or `"AAC"`.
+    pub codec: String,
+    pub hits: u32,
+    pub segments: u32,
+    /// Center timestamps of confirming 0.19 s segments, in seconds.
+    pub hit_times_sec: Vec<f32>,
+    pub zero_share: f32,
+    pub control_share: f32,
+}
+
+/// Trained model (lossprint) score for one 14.5-second window.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS, Deserialize)]
+#[ts(export)]
+pub struct ModelWindowScore {
+    pub start_sec: f32,
+    pub end_sec: f32,
+    pub transcode_probability: f32,
+    pub bitrate_kbps: f32,
+}
+
+/// On-demand forensic evidence backing a track's quality verdict, for
+/// spectrogram overlays and the aligned Mean + Peak-Hold profile.
+#[derive(Debug, Clone, PartialEq, Serialize, TS, Deserialize)]
+#[ts(export)]
+pub struct TrackForensics {
+    pub sample_rate_hz: u32,
+    pub nyquist_hz: f32,
+    pub duration_sec: f32,
+    /// Expected frequency ceiling for the file's container and bitrate, in Hz.
+    pub expected_cutoff_hz: Option<f32>,
+    /// Short label for `expected_cutoff_hz`, such as `"320 kbps MP3"` or `"44.1 kHz lossless"`.
+    pub expected_cutoff_label: Option<String>,
+    pub wall: Option<ForensicWall>,
+    pub opus_edge: Option<ForensicOpusEdge>,
+    /// Highest frequency where peak-hold reaches audible content, in Hz.
+    pub content_edge_hz: Option<f32>,
+    /// Smoothed mean spectrum (0 Hz to Nyquist, Spek dB scale from -120 to 0).
+    pub mean_db: Vec<f32>,
+    /// 99th-percentile peak-hold spectrum (0 Hz to Nyquist, Spek dB scale from -120 to 0).
+    pub hold_db: Vec<f32>,
+    pub frame_grid: Option<ForensicFrameGrid>,
+    /// Passages where a 24-bit file holds zero-padded 16-bit audio.
+    pub padded_spans: Vec<TimeRange>,
+    /// Per-window trained model scores across the track, when scored on Core ML.
+    pub model_windows: Vec<ModelWindowScore>,
 }

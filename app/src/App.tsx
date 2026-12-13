@@ -15,6 +15,7 @@ import { QuickTagPalette } from "./components/QuickTagPalette";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
 import { SyncView } from "./components/SyncView";
+import { TrackInspectView } from "./components/TrackInspectView";
 import { VisualizerView } from "./components/VisualizerView";
 import {
   BASE_SCOPES,
@@ -31,6 +32,7 @@ import "./styles.css";
 const VIEWS: { view: View; render: () => React.ReactNode }[] = [
   { view: "library", render: () => <LibraryView tableKey="library" /> },
   { view: "review", render: () => <LibraryView tableKey="review" /> },
+  { view: "inspect", render: () => <TrackInspectView /> },
   { view: "duplicates", render: () => <DuplicatesView /> },
   { view: "visualizer", render: () => <VisualizerView /> },
   { view: "sync", render: () => <SyncView /> },

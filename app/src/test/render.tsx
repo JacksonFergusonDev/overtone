@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import App from "../App";
 import { TableRectContext } from "../components/TrackTable";
 import { resetDetails } from "../store/details";
+import { resetForensics } from "../store/forensics";
 import { resetJobs } from "../store/jobs";
 import { resetLibrary } from "../store/library";
 import { resetPlayer } from "../store/player";
@@ -22,6 +23,7 @@ export function resetStores(): void {
   resetPlayer();
   resetJobs();
   resetDetails();
+  resetForensics();
   resetVisualizer();
   resetApple();
   resetMusicMaps();

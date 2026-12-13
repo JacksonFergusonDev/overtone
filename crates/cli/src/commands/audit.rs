@@ -3,11 +3,11 @@ use std::sync::Mutex;
 
 use clap::{Args, ValueEnum};
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
-use overtone_audio::analysis::{AnalysisOptions, SpectrogramOptions, analyze, second_opinion};
+use overtone_audio::analysis::{ANALYZER_VERSION, AnalysisOptions, SpectrogramOptions, analyze};
 use overtone_core::CoreError;
 use overtone_core::audit::{self, AuditOptions, AuditProgress, DEFAULT_AUDIT_THREADS};
 use overtone_core::library::Library;
-use overtone_core::model::{ReviewStatus, TrackId};
+use overtone_core::model::{QualityVerdict, ReviewStatus, TrackId};
 
 use super::resolve_track;
 use crate::output::Output;
@@ -169,32 +169,38 @@ pub fn spectrogram(
     let mut options = SpectrogramOptions::new(png.clone());
     options.log_frequency = args.log;
     let path = std::path::Path::new(&track.path);
-    // A current stored model opinion is reused rather than paying for it again.
-    let stored_opinion = audit::reusable_opinion(track.quality.as_ref(), path);
-    let mut analysis = analyze(
-        path,
-        &AnalysisOptions {
-            spectrogram: Some(options),
-            fallback: overtone_core::ffmpeg::Ffmpeg::locate().ok(),
-            // Only the image and verdict are shown.
-            skip_loudness: true,
-            key: false,
-            model: stored_opinion.is_none(),
-        },
-    )?;
-    if let Some(opinion) = stored_opinion {
-        let sample_rate_hz = analysis.sample_rate_hz;
-        second_opinion::combine(&mut analysis.report, opinion, sample_rate_hz);
-    }
+    let report = match track.quality {
+        Some(report)
+            if report.verdict != QualityVerdict::Unchecked
+                && report.analyzer_version == ANALYZER_VERSION =>
+        {
+            audit::render_spectrogram(path, &options)?;
+            report
+        }
+        _ => {
+            let analysis = analyze(
+                path,
+                &AnalysisOptions {
+                    spectrogram: Some(options),
+                    fallback: overtone_core::ffmpeg::Ffmpeg::locate().ok(),
+                    // Only the image and verdict are shown.
+                    skip_loudness: true,
+                    key: false,
+                    model: true,
+                },
+            )?;
+            analysis.report
+        }
+    };
     let payload = serde_json::json!({
         "track_id": track.id,
         "png": png,
-        "report": analysis.report,
+        "report": report,
     });
     out.emit(&payload, || {
         println!("Wrote {}", png.display());
-        if let Some(reason) = &analysis.report.reason {
-            println!("{}: {reason}", analysis.report.verdict.as_str());
+        if let Some(reason) = &report.reason {
+            println!("{}: {reason}", report.verdict.as_str());
         }
     });
     Ok(())

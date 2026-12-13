@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useHotkeys, useHotkeysContext } from "react-hotkeys-hook";
 import { digitFraction } from "../lib/waveform";
-import { goTo, openPalette } from "../store/actions";
+import { goTo, inspectFocusedOrPlaying, openPalette } from "../store/actions";
 import {
   jumpTo,
   seekBy,
@@ -78,6 +78,7 @@ export function useGlobalHotkeys(): void {
     enableOnFormTags: true,
   });
   useHotkeys("i", () => toggleInspector(), global);
+  useHotkeys("shift+i", () => inspectFocusedOrPlaying(), global);
   useHotkeys("shift+slash", () => openModal("shortcuts"), global);
   useHotkeys("mod+1", () => goTo("library"), global);
   useHotkeys("mod+2", () => goTo("review"), global);

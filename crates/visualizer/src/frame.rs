@@ -172,6 +172,7 @@ mod tests {
             }],
             duration_sec: 8.0,
             model_used: "test".into(),
+            grid_review: None,
         };
         let at = |t| BeatState::at(Some(&structure), t);
         assert_eq!(at(0.5).bar, None);

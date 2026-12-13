@@ -1,4 +1,4 @@
-import { Search, X } from "lucide-react";
+import { Maximize2, Search, X } from "lucide-react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useRef } from "react";
 import {
@@ -10,7 +10,13 @@ import { VERDICT_LABEL } from "../lib/format";
 import type { QualityVerdict } from "../lib/types";
 import { useLibrary } from "../store/library";
 import { useVibeMap, useVisibleIds } from "../store/selectors";
-import { showVibe, updateTable, useUi, type TableKey } from "../store/ui";
+import {
+  openTrackInspect,
+  showVibe,
+  updateTable,
+  useUi,
+  type TableKey,
+} from "../store/ui";
 import { TrackTable } from "./TrackTable";
 
 const VERDICTS: QualityVerdict[] = [
@@ -201,6 +207,7 @@ export function LibraryView({ tableKey }: { tableKey: TableKey }) {
   const selectedCount = useUi(
     (s) => s.tables[tableKey].selection.selected.size,
   );
+  const cursor = useUi((s) => s.tables[tableKey].selection.cursor);
   const vibeFilter = useUi((s) => s.vibeFilter);
   const vibes = useVibeMap();
   const vibe =
@@ -230,6 +237,17 @@ export function LibraryView({ tableKey }: { tableKey: TableKey }) {
           {ids.length.toLocaleString()} {ids.length === 1 ? "track" : "tracks"}
           {selectedCount > 0 && ` · ${selectedCount.toLocaleString()} selected`}
         </span>
+        {cursor !== null && (
+          <button
+            type="button"
+            className="btn btn-small view-header-action"
+            title="Open full track inspector (Shift+I)"
+            onClick={() => openTrackInspect(cursor, tableKey)}
+          >
+            <Maximize2 size={13} aria-hidden="true" />
+            Inspect
+          </button>
+        )}
       </header>
       <FilterBar tableKey={tableKey} />
       {empty ? (
