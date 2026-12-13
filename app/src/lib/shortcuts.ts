@@ -58,10 +58,20 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: "Quality review",
     shortcuts: [
       { keys: ["I"], action: "Show or hide the quality inspector" },
+      { keys: ["Shift I"], action: "Open or close the full track inspector" },
       { keys: ["O"], action: "Mark Verify OK" },
       { keys: ["R"], action: "Mark Replace wanted" },
       { keys: ["U"], action: "Clear the review" },
       { keys: ["L"], action: "Switch the spectrogram between linear and log" },
+    ],
+  },
+  {
+    title: "Track inspector",
+    shortcuts: [
+      { keys: ["+", "-"], action: "Zoom in or out on the spectrogram" },
+      { keys: ["0"], action: "Reset spectrogram zoom" },
+      { keys: ["[", "]"], action: "Previous or next track in the list" },
+      { keys: ["Esc"], action: "Reset zoom, or return to the previous view" },
     ],
   },
   {

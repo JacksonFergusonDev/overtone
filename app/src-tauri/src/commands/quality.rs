@@ -69,10 +69,13 @@ pub fn run_audit(
 }
 
 /// Bump when the PNG a given file produces changes (palette, level scale,
-/// axis mapping), so cached images regenerate: old names stop matching and
-/// `remove_stale_images` deletes them. Version 2 switched from the magma
-/// palette to Spek's SoX palette and Spek's level scale.
-const SPECTROGRAM_VERSION: u32 = 2;
+/// axis mapping, dimensions), so cached images regenerate: old names stop
+/// matching and `remove_stale_images` deletes them. Version 2 switched from
+/// the magma palette to Spek's SoX palette and Spek's level scale; version 3
+/// raised the resolution to 3200 x 1024 for zooming in the track inspector.
+const SPECTROGRAM_VERSION: u32 = 3;
+const SPECTROGRAM_WIDTH: u32 = 3200;
+const SPECTROGRAM_HEIGHT: u32 = 1024;
 
 fn cache_name(track_id: TrackId, log: bool, modified: i64, version: u32) -> String {
     let axis = if log { "log" } else { "lin" };
@@ -96,6 +99,7 @@ fn remove_stale_images(cache_dir: &Path, track_id: TrackId, modified: i64) {
             && Path::new(&name)
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+            && !name.ends_with(".partial.png")
             && !keep.contains(&name)
         {
             let _ = std::fs::remove_file(entry.path());
@@ -129,6 +133,8 @@ pub fn spectrogram(
     } else {
         let partial = png.with_extension("partial.png");
         let mut options = SpectrogramOptions::new(partial.clone());
+        options.width = SPECTROGRAM_WIDTH;
+        options.height = SPECTROGRAM_HEIGHT;
         options.log_frequency = log;
         let report = audit::analyze_one(&mut library, track_id, Some(options))?;
         std::fs::rename(&partial, &png)
@@ -222,13 +228,18 @@ mod tests {
     fn stale_images_are_removed_and_current_ones_kept() {
         let dir = TempDir::new().expect("tempdir");
         let current = cache_name(TrackId(7), false, 99, ANALYZER_VERSION);
+        let in_flight = format!(
+            "{}.partial.png",
+            cache_name(TrackId(7), true, 99, ANALYZER_VERSION).trim_end_matches(".png")
+        );
         let old_style = format!("7-lin-99-{ANALYZER_VERSION}.png");
         let other_track = cache_name(TrackId(8), false, 99, ANALYZER_VERSION);
-        for name in [&current, &old_style, &other_track] {
+        for name in [&current, &in_flight, &old_style, &other_track] {
             std::fs::write(dir.path().join(name), b"png").expect("write");
         }
         remove_stale_images(dir.path(), TrackId(7), 99);
         assert!(dir.path().join(&current).exists());
+        assert!(dir.path().join(&in_flight).exists());
         assert!(!dir.path().join(&old_style).exists());
         assert!(dir.path().join(&other_track).exists());
     }
