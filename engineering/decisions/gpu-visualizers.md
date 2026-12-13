@@ -65,9 +65,17 @@ To measure again, run the `capture` example with `--bench`:
 cargo run -p overtone-visualizer --example capture -- "<track>" --at 57 --size 2560x1720 --bench
 ```
 
-## Which other visualizers to port
+## Which visualizers belong in wgpu
 
-Port one only when its picture needs compute shaders, meaning a simulation, or more particles than WebGL can move.
+wgpu's advantage over WebGL 2 is compute shaders: the GPU can keep a large state, write anywhere in it, and carry it to the next frame. Particles are one use of that. A visualizer gains from wgpu when its picture needs one of these:
+
+- **Simulated matter:** fluid, smoke, fire, cloth, sand, liquid surfaces, flocks, or anything whose pieces push on each other.
+- **Shapes that rebuild themselves:** a mesh or surface generated again each frame, such as metaballs that merge, terrain that erodes, or crystals that grow.
+- **Light through a volume:** fog, clouds, or beams lit in a 3D grid, so light is shadowed and scattered instead of painted on.
+- **Pictures built from many samples:** flame fractals, strange attractors, and caustics, where millions of points land on the image and their density becomes the brightness.
+- **Very many objects:** hundreds of thousands of things, where the GPU also decides which ones to draw.
+
+It gains little when every pixel can be worked out on its own from the time and the music, as in a ray-marched scene, a tunnel, or a waveform on a screen. The same shader on the same GPU costs and looks about the same. For the current ones:
 
 - **Ink:** the best candidate. It smears the previous frame to suggest a fluid, and this crate already has a real one.
 - **Pulsar and Black Hole:** not yet. They already draw HDR light in about 6 ms per frame at 1280×860 at 2x. Most of Black Hole's work is tracing light for each pixel, which compute shaders don't make cheaper by themselves. Their dust and gas are the parts that could gain, so revisit them once Particles runs inside the app.

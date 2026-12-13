@@ -1,6 +1,6 @@
 # Visualizer audit
 
-How Overtone's 15 visualizers measure up to the [visualizer guidelines](../visualizers.md), as of December 12, 2026. These are recommendations: nothing is removed until the maintainer decides.
+How Overtone's 15 visualizers measure up to the [visualizer guidelines](../visualizers.md), as of December 12, 2026. These are the recommendations as first made; the change that acts on them records the decisions.
 
 **How it was done:** each visualizer was opened in the app on the same garage track and judged from a still in the middle of the first drop (the following breakdown for Tunnel), plus its source. Stills don't show motion, so check the **Rework** and **Remove** rows while watching a track before acting on them.
 

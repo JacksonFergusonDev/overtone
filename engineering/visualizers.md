@@ -2,18 +2,25 @@
 
 What an Overtone visualizer is, and the rules every one of them follows. Read this before you add or change one. When a rule here is wrong, change it here instead of working around it in one visualizer.
 
-Most rules come from the maintainer's reactions to earlier versions, and say so where the reason isn't obvious. Rules marked *(proposed)* were drawn from that work but haven't been confirmed.
+Most rules come from the maintainer's reactions to earlier versions, and say so where the reason isn't obvious.
 
 ## Identity
 
 **A visualizer is one real thing that the music acts on.** It's made of matter and light, it exists whether or not music is playing, and each part of the track does something different to it. You should be able to turn the sound off and still point at the kick, the bass, and the drop.
 
-There are two kinds *(proposed)*:
+There are two kinds so far:
 
 - **Worlds** are physical things you look into: a neutron star, a black hole, a cloud of dust. The music pushes on them, and they respond the way matter would. Pulsar, Black Hole, and Particles set the standard.
 - **Instruments** show the sound itself, accurately, on a believable device: Oscilloscope draws the waveform, Speaker moves each driver with its own band. An instrument never shows something the signal doesn't contain.
 
-A picture that is neither, such as a pattern that gets brighter with the volume, doesn't belong.
+**A new kind needs the maintainer's permission.** These two aren't meant to be the last, but don't build a visualizer that is neither until the maintainer says yes to its kind. Ask with:
+
+1. A name for the kind, and one sentence on what its visualizers are.
+2. Why the idea doesn't work as a World or an Instrument.
+3. The first visualizer of that kind, and what the kick, the bass, a build, and a drop each do in it.
+4. Any rule on this page it would break, and why.
+
+Once it's approved, add the kind to the list above, with any exceptions it was given. Every other rule here still applies to it. Without that permission, a picture that is neither, such as a pattern that gets brighter with the volume, doesn't belong.
 
 ## Reacting to the music
 
@@ -45,23 +52,24 @@ A picture that is neither, such as a pattern that gets brighter with the volume,
 - **Modern film, not early computer graphics.** Work in HDR light, with bloom, a film curve, fine grain, depth of field, and motion blur. Avoid uniform neon outlines, flat fills, and colors clipped to pure hues.
 - **Smooth before detailed.** Choppy motion, jagged edges, and crawling noise ruin a scene faster than a missing effect. Check edges and slow movement at full size, and anything that moves fast for gaps between frames.
 - **Few colors at once.** A look has one palette with one accent. Mixing every hue turns to grey.
-- **Full rate on the display it's on.** Budget 12 ms of GPU time at 2560×1720 on an M3, the cost of Particles *(proposed)*. When a computer can't keep up, lower the detail, never the smoothness.
+- **Full rate on the display it's on.** Budget 12 ms of GPU time at 2560×1720 on an M3, the cost of Particles. When a computer can't keep up, lower the detail, never the smoothness.
 
 ## Building one
 
 - **Motion is separate from drawing.** A motion class turns events into positions and strengths, and tests cover it without a GPU.
-- **Share the pipeline.** On the web side, use `HdrStage`, `MusicEvents`, and `HitHistory`. For simulations or more than a few hundred thousand particles, use wgpu ([GPU visualizers](decisions/gpu-visualizers.md)).
+- **Share the pipeline.** On the web side, use `HdrStage`, `MusicEvents`, and `HitHistory`. Use wgpu when the picture needs compute shaders ([what benefits](decisions/gpu-visualizers.md#which-visualizers-belong-in-wgpu)).
 - **One implementation for every system.** Scale quality down for weaker hardware instead of writing a fallback version. The WebGL Particles is a temporary exception until wgpu has been tried on Windows and Linux.
 - **Credit the source.** A port or an adaptation names its author and links the project in the app, the changelog, and the source file, and follows its license. Ask authors who publish without a license, or write your own.
 - **Try it on real tracks.** Use at least a house or garage track and a drum and bass track, each with a build and a drop, and look at stills and at motion. Add what only a person can judge to the [manual checklist](manual-verification.md).
 
 ## Before you call it finished
 
-1. With the sound off, can someone point at the kick, the bass, the clap, and the drop?
-2. Is the shape recognizable from one still of each look?
-3. Does anything shake, flash the whole frame, jump, or crawl?
-4. Does it look different four minutes in?
-5. Can you read the controls over its brightest moment?
-6. Is it a subject that no other visualizer already has?
+1. Is it a World, an Instrument, or a kind the maintainer approved?
+2. With the sound off, can someone point at the kick, the bass, the clap, and the drop?
+3. Is the shape recognizable from one still of each look?
+4. Does anything shake, flash the whole frame, jump, or crawl?
+5. Does it look different four minutes in?
+6. Can you read the controls over its brightest moment?
+7. Is it a subject that no other visualizer already has?
 
 The [visualizer audit](plans/visualizer-audit.md) measures the current ones against this list.
