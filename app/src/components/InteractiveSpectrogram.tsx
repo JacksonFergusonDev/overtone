@@ -244,12 +244,16 @@ export function InteractiveSpectrogram({
   }, [showGuides, topHz, sampleRate, log, viewport.freqStart, freqSpan]);
 
   // Forensic frequency-band overlays.
-  const expectedCutoff = showEvidence
+  const isFlagged =
+    track.quality?.verdict === "warning" ||
+    track.quality?.verdict === "suspect";
+  const allowMissingBand = showEvidence && (wall !== null || isFlagged);
+  const expectedCutoff = allowMissingBand
     ? (forensics?.expected_cutoff_hz ?? null)
     : null;
   const missingBand = useMemo(() => {
     if (
-      !showEvidence ||
+      !allowMissingBand ||
       cutoff === null ||
       expectedCutoff === null ||
       cutoff >= expectedCutoff - 400
@@ -265,7 +269,7 @@ export function InteractiveSpectrogram({
       freqSpan,
     );
   }, [
-    showEvidence,
+    allowMissingBand,
     cutoff,
     expectedCutoff,
     topHz,
@@ -277,7 +281,7 @@ export function InteractiveSpectrogram({
 
   const expectedLineLocal = useMemo(() => {
     if (
-      !showEvidence ||
+      !allowMissingBand ||
       expectedCutoff === null ||
       cutoff === null ||
       cutoff >= expectedCutoff - 400 ||
@@ -289,7 +293,7 @@ export function InteractiveSpectrogram({
     const local = (f - viewport.freqStart) / freqSpan;
     return local >= 0 && local <= 1 ? local : null;
   }, [
-    showEvidence,
+    allowMissingBand,
     expectedCutoff,
     cutoff,
     topHz,
@@ -535,12 +539,15 @@ export function InteractiveSpectrogram({
             }}
             aria-label={`Missing upper band above ${formatHz(cutoff)}`}
           >
-            <span className="forensic-band-label">
-              Empty above {formatHz(cutoff)}
-              {forensics?.expected_cutoff_label
-                ? ` · ${forensics.expected_cutoff_label} expects ${formatHz(expectedCutoff)}`
-                : ""}
-            </span>
+            {(frame.height === 0 ||
+              (missingBand.heightPct / 100) * frame.height >= 24) && (
+              <span className="forensic-band-label">
+                Empty above {formatHz(cutoff)}
+                {forensics?.expected_cutoff_label
+                  ? ` · ${forensics.expected_cutoff_label} expects ${formatHz(expectedCutoff)}`
+                  : ""}
+              </span>
+            )}
           </div>
         )}
 
@@ -550,7 +557,14 @@ export function InteractiveSpectrogram({
             style={{ bottom: `${expectedLineLocal * 100}%` }}
             aria-hidden="true"
           >
-            <span className="forensic-expected-label">
+            <span
+              className={
+                (1 - expectedLineLocal) * frame.height <
+                CUTOFF_LABEL_ROOM_PX + (modelWindows.length > 0 ? 8 : 0)
+                  ? "forensic-expected-label below"
+                  : "forensic-expected-label"
+              }
+            >
               Expected {formatHz(expectedCutoff)}
             </span>
           </div>
@@ -603,14 +617,16 @@ export function InteractiveSpectrogram({
         {paddedSpans.length > 0 &&
           duration > 0 &&
           paddedSpans.map((span, idx) => {
+            const clampedEnd = Math.min(span.end_sec, duration);
             const proj = projectTimeSpan(
               span.start_sec,
-              span.end_sec,
+              clampedEnd,
               startSec,
               endSec,
               spanSec,
             );
             if (!proj) return null;
+            const tooltip = `16-bit audio padded to 24 bits (${formatClock(span.start_sec)}–${formatClock(clampedEnd)})`;
             return (
               <div
                 key={`pad-${idx}`}
@@ -619,8 +635,11 @@ export function InteractiveSpectrogram({
                   left: `${proj.leftPct}%`,
                   width: `${proj.widthPct}%`,
                 }}
-                title={`16-bit audio padded to 24 bits (${formatClock(span.start_sec)}–${formatClock(span.end_sec)})`}
-              />
+              >
+                <span className="forensic-padded-badge" title={tooltip}>
+                  16-in-24
+                </span>
+              </div>
             );
           })}
 
@@ -755,6 +774,7 @@ export function InteractiveSpectrogram({
           height={frame.height}
           hoverY={hoverY}
           showEvidence={showEvidence}
+          showExpectedLine={expectedLineLocal !== null}
         />
       )}
 

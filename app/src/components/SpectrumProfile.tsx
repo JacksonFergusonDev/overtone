@@ -4,8 +4,9 @@ import { fractionToHz } from "../lib/inspectViewport";
 import { LEVEL_BOTTOM_DB, LEVEL_TOP_DB } from "../lib/spectrogramAxes";
 import type { TrackForensics } from "../lib/types";
 import { canvasSize, clamp } from "../lib/waveform";
+import { useElementSize } from "./Inspector";
 
-const PROFILE_WIDTH = 96;
+const DEFAULT_PROFILE_WIDTH = 96;
 
 /** Samples an evenly spaced 0..Nyquist dB curve at `hz` with linear interpolation. */
 function sampleDb(
@@ -44,6 +45,7 @@ export function SpectrumProfile({
   height,
   hoverY,
   showEvidence,
+  showExpectedLine,
 }: {
   forensics: TrackForensics | undefined;
   loading: boolean;
@@ -54,24 +56,28 @@ export function SpectrumProfile({
   height: number;
   hoverY: number | null;
   showEvidence: boolean;
+  showExpectedLine: boolean;
 }) {
+  const [boxRef, boxSize] = useElementSize();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const freqSpan = Math.max(1e-6, freqEnd - freqStart);
+  const profileWidth =
+    boxSize.width > 0 ? Math.round(boxSize.width) : DEFAULT_PROFILE_WIDTH;
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || height <= 0) return;
+    if (!canvas || height <= 0 || profileWidth <= 0) return;
     const ratio = window.devicePixelRatio || 1;
-    const backing = canvasSize(PROFILE_WIDTH, height, ratio);
+    const backing = canvasSize(profileWidth, height, ratio);
     if (canvas.width !== backing.width) canvas.width = backing.width;
     if (canvas.height !== backing.height) canvas.height = backing.height;
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.clearRect(0, 0, PROFILE_WIDTH, height);
+    ctx.clearRect(0, 0, profileWidth, height);
 
-    const w = PROFILE_WIDTH;
+    const w = profileWidth;
     const h = height;
 
     // Subtle dB vertical grid at -90, -60, -30 dB.
@@ -91,7 +97,7 @@ export function SpectrumProfile({
 
     // Draw horizontal evidence markers aligned with the spectrogram overlays.
     if (showEvidence) {
-      if (forensics.expected_cutoff_hz !== null) {
+      if (showExpectedLine && forensics.expected_cutoff_hz !== null) {
         const ey = hzToY(forensics.expected_cutoff_hz);
         if (ey !== null) {
           ctx.fillStyle = "rgba(148, 163, 184, 0.45)";
@@ -185,8 +191,10 @@ export function SpectrumProfile({
     freqEnd,
     freqSpan,
     height,
+    profileWidth,
     hoverY,
     showEvidence,
+    showExpectedLine,
   ]);
 
   const hoverReadout =
@@ -205,6 +213,7 @@ export function SpectrumProfile({
 
   return (
     <div
+      ref={boxRef}
       className="spectrum-profile"
       role="img"
       aria-label="Mean and peak-hold spectrum profile"

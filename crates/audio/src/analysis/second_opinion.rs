@@ -161,11 +161,13 @@ static SLOTS: Slots = Slots {
     freed: Condvar::new(),
 };
 
+#[cfg(target_os = "macos")]
+static COREML_TRANSFORMS: OnceLock<front_end::TransformCache> = OnceLock::new();
+
 /// Per-window (14.5 s) model scores across `path` for spectrogram inspection
 /// overlays. Returns an empty list off macOS Core ML or when unreadable.
 #[cfg(target_os = "macos")]
 pub fn score_windows(path: &Path) -> Vec<ModelWindowScore> {
-    static TRANSFORMS: OnceLock<front_end::TransformCache> = OnceLock::new();
     let Some(models) = coreml::models() else {
         return Vec::new();
     };
@@ -181,7 +183,7 @@ pub fn score_windows(path: &Path) -> Vec<ModelWindowScore> {
     {
         return Vec::new();
     }
-    let transforms = TRANSFORMS.get_or_init(front_end::TransformCache::default);
+    let transforms = COREML_TRANSFORMS.get_or_init(front_end::TransformCache::default);
     let mut out = Vec::with_capacity(clips.len());
     for clip in &clips {
         let (window, frames) = transforms
@@ -260,7 +262,6 @@ enum CoreMlScore {
 
 #[cfg(target_os = "macos")]
 fn score_coreml(path: &Path) -> CoreMlScore {
-    static TRANSFORMS: OnceLock<front_end::TransformCache> = OnceLock::new();
     let Some(models) = coreml::models() else {
         return CoreMlScore::Unsupported;
     };
@@ -276,7 +277,7 @@ fn score_coreml(path: &Path) -> CoreMlScore {
     {
         return CoreMlScore::Unsupported;
     }
-    let transforms = TRANSFORMS.get_or_init(front_end::TransformCache::default);
+    let transforms = COREML_TRANSFORMS.get_or_init(front_end::TransformCache::default);
     let mut scores = Vec::with_capacity(clips.len());
     for clip in &clips {
         let (window, frames) = transforms

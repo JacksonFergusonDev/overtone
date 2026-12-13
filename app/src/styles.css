@@ -2909,8 +2909,8 @@ details summary {
   pointer-events: none;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  padding-right: 8px;
+  justify-content: flex-start;
+  padding: 0 8px;
 }
 
 .forensic-band-label {
@@ -2941,6 +2941,11 @@ details summary {
   padding: 0 5px;
   border-radius: 3px;
   white-space: nowrap;
+}
+
+.forensic-expected-label.below {
+  bottom: auto;
+  top: 2px;
 }
 
 .forensic-shelf-band {
@@ -3014,6 +3019,21 @@ details summary {
   border-left: 1px dashed rgba(56, 189, 248, 0.45);
   border-right: 1px dashed rgba(56, 189, 248, 0.45);
   pointer-events: none;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 18px;
+}
+
+.forensic-padded-badge {
+  font-size: 9px;
+  color: #bae6fd;
+  background: rgba(11, 17, 32, 0.82);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  padding: 0 4px;
+  border-radius: 3px;
+  white-space: nowrap;
+  pointer-events: auto;
 }
 
 .forensic-model-strip {

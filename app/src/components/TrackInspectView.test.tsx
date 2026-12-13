@@ -477,4 +477,43 @@ describe("Dedicated track inspection page", () => {
       }),
     ).not.toBeInTheDocument();
   });
+
+  it("does not paint a missing-upper-band warning on inconclusive tracks without a wall", async () => {
+    const warmTrack = {
+      ...TRACKS[0],
+      id: 10,
+      tags: { ...TRACKS[0].tags, title: "Warm Dub", artist: "Artist" },
+      quality: quality({ verdict: "inconclusive", cutoff_hz: 14_500 }),
+    };
+    backend.listTracks.mockResolvedValue([warmTrack]);
+    backend.trackForensics.mockResolvedValue({
+      sample_rate_hz: 44_100,
+      nyquist_hz: 22_050,
+      duration_sec: 240,
+      expected_cutoff_hz: 20_800,
+      expected_cutoff_label: "44.1 kHz lossless",
+      wall: null,
+      opus_edge: null,
+      content_edge_hz: 14_500,
+      mean_db: Array.from({ length: 64 }, () => -60),
+      hold_db: Array.from({ length: 64 }, () => -45),
+      frame_grid: null,
+      padded_spans: [],
+      model_windows: [],
+    });
+
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("row", { name: /Warm Dub/ }));
+    await user.keyboard("{Shift>}I{/Shift}");
+    const page = inspectRegion();
+
+    // Manually enable Evidence on the inconclusive track.
+    await user.click(within(page).getByRole("button", { name: "Evidence" }));
+    await waitFor(() =>
+      expect(backend.trackForensics).toHaveBeenCalledWith(10),
+    );
+    expect(
+      within(page).queryByLabelText(/Missing upper band/),
+    ).not.toBeInTheDocument();
+  });
 });

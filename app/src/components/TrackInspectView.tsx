@@ -112,8 +112,12 @@ function TrackInspectBody({
     (track.quality.verdict === "warning" ||
       track.quality.verdict === "suspect"),
   );
-  const [showEvidence, setShowEvidence] = useState(flagged);
-  const [showProfile, setShowProfile] = useState(flagged);
+  const [evidenceOverride, setEvidenceOverride] = useState<boolean | null>(
+    null,
+  );
+  const [profileOverride, setProfileOverride] = useState<boolean | null>(null);
+  const showEvidence = evidenceOverride ?? flagged;
+  const showProfile = profileOverride ?? flagged;
 
   const inspectReturnView = useUi((s) => s.inspectReturnView);
   const inspectSourceTable = useUi((s) => s.inspectSourceTable);
@@ -530,7 +534,7 @@ function TrackInspectBody({
                 className="chip"
                 aria-pressed={showEvidence}
                 title="Highlight forensic cues on the spectrogram (missing band, shelves, Opus wash, model windows, frame grid)"
-                onClick={() => setShowEvidence((v) => !v)}
+                onClick={() => setEvidenceOverride(!showEvidence)}
               >
                 Evidence
               </button>
@@ -539,7 +543,7 @@ function TrackInspectBody({
                 className="chip"
                 aria-pressed={showProfile}
                 title="Show aligned Mean and 99th-percentile Peak-Hold spectrum profile beside the spectrogram"
-                onClick={() => setShowProfile((v) => !v)}
+                onClick={() => setProfileOverride(!showProfile)}
               >
                 Profile
               </button>

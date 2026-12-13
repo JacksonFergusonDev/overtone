@@ -7,8 +7,7 @@ import { backend } from "../lib/backend";
 import type { TrackForensics, TrackId } from "../lib/types";
 
 interface ForensicsState {
-  /** `null` when loading failed for this track. */
-  byTrack: ReadonlyMap<TrackId, TrackForensics | null>;
+  byTrack: ReadonlyMap<TrackId, TrackForensics>;
   loading: ReadonlySet<TrackId>;
 }
 
@@ -22,6 +21,24 @@ const inFlight = new Map<TrackId, Promise<void>>();
 export function resetForensics(): void {
   inFlight.clear();
   useForensicsStore.setState({ byTrack: new Map(), loading: new Set() }, true);
+}
+
+/** Drops cached forensics so a re-audited track is measured again on next inspect. */
+export function invalidateTrackForensics(trackIds?: TrackId[] | null): void {
+  if (!trackIds) {
+    useForensicsStore.setState((state) =>
+      state.byTrack.size === 0 ? state : { byTrack: new Map() },
+    );
+    return;
+  }
+  useForensicsStore.setState((state) => {
+    let changed = false;
+    const byTrack = new Map(state.byTrack);
+    for (const id of trackIds) {
+      if (byTrack.delete(id)) changed = true;
+    }
+    return changed ? { byTrack } : state;
+  });
 }
 
 /** Loads forensic evidence once per track, deduplicating concurrent requests. */
@@ -46,11 +63,7 @@ export function ensureTrackForensics(trackId: TrackId): Promise<void> {
       });
     })
     .catch(() => {
-      useForensicsStore.setState((state) => {
-        const byTrack = new Map(state.byTrack);
-        byTrack.set(trackId, null);
-        return { byTrack };
-      });
+      // Leave transient failures unloaded so toggling or reopening retries.
     })
     .finally(() => {
       inFlight.delete(trackId);
@@ -69,7 +82,7 @@ export function useTrackForensics(
   trackId: TrackId | null,
 ): TrackForensics | undefined {
   return useForensicsStore((s) =>
-    trackId === null ? undefined : (s.byTrack.get(trackId) ?? undefined),
+    trackId === null ? undefined : s.byTrack.get(trackId),
   );
 }
 
