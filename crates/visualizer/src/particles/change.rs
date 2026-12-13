@@ -18,6 +18,11 @@ const PARTICLE_SECONDS: f32 = 4.2;
 /// How much faster a change runs when another is waiting.
 const HURRY: f32 = 2.0;
 
+const _: () = assert!(
+    SECONDS * SWEEP + PARTICLE_SECONDS <= SECONDS,
+    "every particle must arrive before the change ends"
+);
+
 #[derive(Debug, Clone)]
 pub struct Change {
     from: usize,
@@ -140,7 +145,9 @@ mod tests {
 
     fn run(change: &mut Change, seconds: f32) {
         let mut last = change.weights();
-        for _ in 0..(seconds / DT) as usize {
+        let mut left = seconds;
+        while left > 0.0 {
+            left -= DT;
             change.update(DT);
             let now = change.weights();
             assert!((now.iter().sum::<f32>() - 1.0).abs() < 1e-5);
@@ -149,11 +156,6 @@ mod tests {
             }
             last = now;
         }
-    }
-
-    #[test]
-    fn every_particle_arrives_before_the_change_ends() {
-        assert!(SECONDS * SWEEP + PARTICLE_SECONDS <= SECONDS);
     }
 
     #[test]
