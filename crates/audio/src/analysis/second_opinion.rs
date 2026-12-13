@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::{Condvar, Mutex, OnceLock};
 
 use lossprint::{Encoder, Scanner};
-use overtone_model::{AudioFormat, ModelOpinion, QualityReport, QualityVerdict};
+use overtone_model::{AudioFormat, ModelOpinion, ModelWindowScore, QualityReport, QualityVerdict};
 
 use super::verdict::HIRES_MIN_RATE_HZ;
 
@@ -160,6 +160,50 @@ static SLOTS: Slots = Slots {
     free: Mutex::new(MAX_CONCURRENT_RUNS),
     freed: Condvar::new(),
 };
+
+/// Per-window (14.5 s) model scores across `path` for spectrogram inspection
+/// overlays. Returns an empty list off macOS Core ML or when unreadable.
+#[cfg(target_os = "macos")]
+pub fn score_windows(path: &Path) -> Vec<ModelWindowScore> {
+    static TRANSFORMS: OnceLock<front_end::TransformCache> = OnceLock::new();
+    let Some(models) = coreml::models() else {
+        return Vec::new();
+    };
+    let Ok(file) = File::open(path) else {
+        return Vec::new();
+    };
+    let Ok(clips) = front_end::decode_file(file) else {
+        return Vec::new();
+    };
+    if !clips
+        .iter()
+        .all(|clip| coreml::FRAME_COUNTS.contains(&front_end::frame_count(clip)))
+    {
+        return Vec::new();
+    }
+    let transforms = TRANSFORMS.get_or_init(front_end::TransformCache::default);
+    let mut out = Vec::with_capacity(clips.len());
+    for clip in &clips {
+        let (window, frames) = transforms
+            .get(clip.sample_rate)
+            .write_window(&clip.channels);
+        match coreml::run(models, &window, frames) {
+            Ok(score) => out.push(ModelWindowScore {
+                start_sec: clip.start_sec,
+                end_sec: clip.end_sec,
+                transcode_probability: score.transcode_probability,
+                bitrate_kbps: score.bitrate_kbps,
+            }),
+            Err(_) => return Vec::new(),
+        }
+    }
+    out
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn score_windows(_path: &Path) -> Vec<ModelWindowScore> {
+    Vec::new()
+}
 
 /// Scores `path` with the model. `None` when the model couldn't load or
 /// couldn't read the file (too short, more than two channels, an unusual

@@ -37,6 +37,11 @@ import type { ReviewStatus, Track } from "../lib/types";
 import { openPalette, reviewTrack, stepInspectedTrack } from "../store/actions";
 import { useAppleFeatureReady } from "../store/apple";
 import { useDetails } from "../store/details";
+import {
+  ensureTrackForensics,
+  useTrackForensics,
+  useTrackForensicsLoading,
+} from "../store/forensics";
 import { runAudit, useJobs } from "../store/jobs";
 import {
   loadWaveform,
@@ -101,6 +106,13 @@ function TrackInspectBody({
 }) {
   const [viewport, setViewport] = useState<InspectViewport>(FULL_VIEWPORT);
   const [hoverSec, setHoverSec] = useState<number | null>(null);
+  const flagged = Boolean(
+    track.quality &&
+    (track.quality.verdict === "warning" ||
+      track.quality.verdict === "suspect"),
+  );
+  const [showEvidence, setShowEvidence] = useState(flagged);
+  const [showProfile, setShowProfile] = useState(flagged);
 
   const inspectReturnView = useUi((s) => s.inspectReturnView);
   const inspectSourceTable = useUi((s) => s.inspectSourceTable);
@@ -123,6 +135,8 @@ function TrackInspectBody({
   const specKey = spectrogramKey(track.id, prefs.log);
   const specImage = useLibrary((s) => s.spectrograms.get(specKey));
   const specLoading = useLibrary((s) => s.loadingSpectrograms.has(specKey));
+  const forensics = useTrackForensics(track.id);
+  const forensicsLoading = useTrackForensicsLoading(track.id);
 
   const analyzed = Boolean(
     track.quality && track.quality.verdict !== "unchecked",
@@ -147,6 +161,12 @@ function TrackInspectBody({
       void ensureMusicMap(track.id);
     }
   }, [track.id, track.missing_since, mapsReady, map]);
+
+  useEffect(() => {
+    if (track.missing_since === null && (showEvidence || showProfile)) {
+      void ensureTrackForensics(track.id);
+    }
+  }, [track.id, track.missing_since, showEvidence, showProfile]);
 
   // While triaging Needs review, prefetch the next track's spectrogram once
   // the current one has finished rendering so stepping with ] or O/R is instant.
@@ -388,7 +408,7 @@ function TrackInspectBody({
         )}
 
         <section
-          className="inspect-stage"
+          className={`inspect-stage${showProfile ? " with-profile" : ""}`}
           aria-label="Timeline and spectrogram"
         >
           <div className="inspect-stage-toolbar">
@@ -505,6 +525,24 @@ function TrackInspectBody({
               <button
                 type="button"
                 className="chip"
+                aria-pressed={showEvidence}
+                title="Highlight forensic cues on the spectrogram (missing band, shelves, Opus wash, model windows, frame grid)"
+                onClick={() => setShowEvidence((v) => !v)}
+              >
+                Evidence
+              </button>
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={showProfile}
+                title="Show aligned Mean and 99th-percentile Peak-Hold spectrum profile beside the spectrogram"
+                onClick={() => setShowProfile((v) => !v)}
+              >
+                Profile
+              </button>
+              <button
+                type="button"
+                className="chip"
                 aria-pressed={prefs.showGuides}
                 title="Show 16, 18, and 20 kHz reference lines"
                 onClick={onToggleGuides}
@@ -611,6 +649,10 @@ function TrackInspectBody({
               onViewportChange={setViewport}
               showCutoff={prefs.showCutoff}
               showGuides={prefs.showGuides}
+              showEvidence={showEvidence}
+              showProfile={showProfile}
+              forensics={forensics}
+              forensicsLoading={forensicsLoading}
               hoverSec={hoverSec}
               onHoverSec={setHoverSec}
             />

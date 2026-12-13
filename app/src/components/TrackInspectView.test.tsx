@@ -364,4 +364,117 @@ describe("Dedicated track inspection page", () => {
     ).toBeInTheDocument();
     expect(backend.renderSpectrogram.mock.calls.length).toBe(callsBeforeStep);
   });
+
+  it("enables forensic overlays and spectrum profile by default for flagged tracks and off for pass tracks", async () => {
+    backend.renderSpectrogram.mockImplementation(async (id, log) => ({
+      path: `/cache/${id}-${log ? "log" : "lin"}-v3.png`,
+      report: quality({ verdict: "suspect", cutoff_hz: 15_800 }),
+      log_frequency: log,
+    }));
+    backend.trackForensics.mockResolvedValue({
+      sample_rate_hz: 44_100,
+      nyquist_hz: 22_050,
+      duration_sec: 300,
+      expected_cutoff_hz: 20_800,
+      expected_cutoff_label: "44.1 kHz lossless",
+      wall: {
+        kind: "hard",
+        cutoff_hz: 15_800,
+        shelf_end_hz: 16_500,
+        drop_db: 28,
+        steepness_db_per_oct: 640,
+        floor_spread_db: 1.1,
+        hold_gap_db: 25,
+        sporadic_content_to_hz: 19_200,
+      },
+      opus_edge: {
+        edge_hz: 20_000,
+        step_db: 22,
+        floor_spread_db: 0.6,
+      },
+      content_edge_hz: 19_200,
+      mean_db: Array.from({ length: 64 }, () => -46),
+      hold_db: Array.from({ length: 64 }, () => -32),
+      frame_grid: {
+        codec: "MP3",
+        hits: 14,
+        segments: 16,
+        hit_times_sec: [20, 60, 120],
+        zero_share: 0.42,
+        control_share: 0.11,
+      },
+      padded_spans: [{ start_sec: 40, end_sec: 55 }],
+      model_windows: [
+        {
+          start_sec: 12,
+          end_sec: 26.5,
+          transcode_probability: 0.98,
+          bitrate_kbps: 128,
+        },
+      ],
+    });
+
+    const { user } = await renderApp();
+    // Pass track (Alpha): Evidence and Profile start off, no forensics call.
+    await user.click(screen.getByRole("row", { name: /Alpha/ }));
+    await user.keyboard("{Shift>}I{/Shift}");
+    let page = inspectRegion();
+    expect(
+      within(page).getByRole("button", { name: "Evidence" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    expect(
+      within(page).getByRole("button", { name: "Profile" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    expect(backend.trackForensics).not.toHaveBeenCalled();
+
+    // Return and open flagged Suspect track (Bravo): Evidence and Profile start ON.
+    await user.click(within(page).getByRole("button", { name: "Library" }));
+    await user.click(screen.getByRole("row", { name: /Bravo/ }));
+    await user.keyboard("{Shift>}I{/Shift}");
+    page = inspectRegion();
+
+    expect(
+      within(page).getByRole("button", { name: "Evidence" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(page).getByRole("button", { name: "Profile" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      await within(page).findByLabelText(/Missing upper band above 15\.8 kHz/),
+    ).toBeInTheDocument();
+    expect(
+      within(page).getByText(/Hard wall · 15\.8 kHz · -28 dB · 640 dB\/oct/),
+    ).toBeInTheDocument();
+    expect(
+      within(page).getByLabelText(/MP3 shelf 15\.8 kHz to 16\.5 kHz/),
+    ).toBeInTheDocument();
+    expect(
+      within(page).getByLabelText("Opus 20 kHz leakage wash"),
+    ).toBeInTheDocument();
+    expect(
+      within(page).getByRole("group", {
+        name: "Per-window trained model scores",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(page).getByText(/MP3 frame grid · 14\/16 segments/),
+    ).toBeInTheDocument();
+    expect(
+      within(page).getByRole("img", {
+        name: "Mean and peak-hold spectrum profile",
+      }),
+    ).toBeInTheDocument();
+
+    // Toggling Evidence and Profile off hides both cleanly.
+    await user.click(within(page).getByRole("button", { name: "Evidence" }));
+    expect(
+      within(page).queryByLabelText(/Missing upper band/),
+    ).not.toBeInTheDocument();
+    await user.click(within(page).getByRole("button", { name: "Profile" }));
+    expect(
+      within(page).queryByRole("img", {
+        name: "Mean and peak-hold spectrum profile",
+      }),
+    ).not.toBeInTheDocument();
+  });
 });

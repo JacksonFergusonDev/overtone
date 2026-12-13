@@ -26,6 +26,7 @@
     "allow-set-review",
     "allow-track-waveform",
     "allow-render-spectrogram",
+    "allow-track-forensics",
     "allow-create-vibe",
     "allow-rename-vibe",
     "allow-delete-vibe",

@@ -7,7 +7,9 @@ use std::sync::atomic::AtomicBool;
 use overtone_audio::analysis::{ANALYZER_VERSION, SpectrogramOptions, Waveform};
 use overtone_core::audit::{self, AuditOptions, AuditProgress, AuditReport};
 use overtone_core::library::Library;
-use overtone_core::model::{QualityReport, QualityVerdict, ReviewStatus, Track, TrackId};
+use overtone_core::model::{
+    QualityReport, QualityVerdict, ReviewStatus, Track, TrackForensics, TrackId,
+};
 use overtone_core::{CoreError, tags};
 use tauri::State;
 use tauri::ipc::Channel;
@@ -214,6 +216,36 @@ pub async fn render_spectrogram(
     .map_err(|err| join_error(&err))?
 }
 
+/// Computes on-demand forensic overlay data (Mean + Peak-Hold profile, wall /
+/// shelf / Opus boundaries, frame-grid timestamps, padded spans, and per-window
+/// model scores) for the track inspector.
+pub fn forensics_for_track(
+    library_path: &Path,
+    track_id: TrackId,
+) -> Result<TrackForensics, CommandError> {
+    let library = Library::open(library_path).map_err(CoreError::from)?;
+    let track = library.track(track_id).map_err(CoreError::from)?;
+    let include_model = track
+        .quality
+        .as_ref()
+        .is_some_and(|q| q.model.is_some() || q.verdict.needs_review());
+    Ok(audit::track_forensics(
+        Path::new(&track.path),
+        include_model,
+    )?)
+}
+
+#[tauri::command]
+pub async fn track_forensics(
+    state: State<'_, AppState>,
+    track_id: TrackId,
+) -> Result<TrackForensics, CommandError> {
+    let library_path = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || forensics_for_track(&library_path, track_id))
+        .await
+        .map_err(|err| join_error(&err))?
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -376,5 +408,17 @@ mod tests {
         )
         .expect_err("missing");
         assert_eq!(err.code, "io");
+    }
+
+    #[test]
+    fn track_forensics_returns_calibrated_profiles_and_expected_ceiling() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = scanned_state(&dir, 1);
+        let id = tracks(&state).expect("tracks")[0].id;
+        let forensics = forensics_for_track(state.library_path(), id).expect("forensics");
+        assert_eq!(forensics.mean_db.len(), 256);
+        assert_eq!(forensics.hold_db.len(), 256);
+        assert!(forensics.nyquist_hz > 0.0);
+        assert!(forensics.expected_cutoff_hz.is_some());
     }
 }

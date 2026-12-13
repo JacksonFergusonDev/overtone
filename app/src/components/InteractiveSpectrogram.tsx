@@ -7,7 +7,7 @@ import {
   type WheelEvent,
 } from "react";
 import { errorMessage, imageSrc } from "../lib/backend";
-import { formatHz, trackTitle } from "../lib/format";
+import { formatClock, formatHz, trackTitle } from "../lib/format";
 import { frequencyFraction, nyquist } from "../lib/frequency";
 import {
   formatPreciseTime,
@@ -20,20 +20,61 @@ import {
   zoomViewport,
   type InspectViewport,
 } from "../lib/inspectViewport";
-import type { Track } from "../lib/types";
+import type { Track, TrackForensics } from "../lib/types";
 import { clamp } from "../lib/waveform";
 import { loadSpectrogram, spectrogramKey, useLibrary } from "../store/library";
 import { playbackClock, playTrackAt, usePlayer } from "../store/player";
 import { LevelScale, useElementSize } from "./Inspector";
+import { SpectrumProfile } from "./SpectrumProfile";
 
 const CUTOFF_LABEL_ROOM_PX = 22;
 const REFERENCE_GUIDES_HZ = [16_000, 18_000, 20_000];
 const DRAG_THRESHOLD_PX = 4;
 
+/** Projects a frequency band `[loHz, hiHz]` into clamped `[bottomPct, heightPct]`, or null if off-screen. */
+function projectFreqBand(
+  loHz: number,
+  hiHz: number,
+  sampleRate: number,
+  log: boolean,
+  freqStart: number,
+  freqSpan: number,
+): { bottomPct: number; heightPct: number } | null {
+  if (!(hiHz > loHz)) return null;
+  const fLo = frequencyFraction(loHz, sampleRate, log);
+  const fHi = frequencyFraction(hiHz, sampleRate, log);
+  const localLo = (fLo - freqStart) / freqSpan;
+  const localHi = (fHi - freqStart) / freqSpan;
+  if (localHi <= 0 || localLo >= 1) return null;
+  const clampedLo = Math.max(0, localLo);
+  const clampedHi = Math.min(1, localHi);
+  return {
+    bottomPct: clampedLo * 100,
+    heightPct: Math.max(0.5, (clampedHi - clampedLo) * 100),
+  };
+}
+
+/** Projects a time span `[a, b]` seconds into clamped `[leftPct, widthPct]`, or null if off-screen. */
+function projectTimeSpan(
+  a: number,
+  b: number,
+  startSec: number,
+  endSec: number,
+  spanSec: number,
+): { leftPct: number; widthPct: number } | null {
+  if (b <= startSec || a >= endSec || !(spanSec > 0)) return null;
+  const lo = Math.max(a, startSec);
+  const hi = Math.min(b, endSec);
+  return {
+    leftPct: ((lo - startSec) / spanSec) * 100,
+    widthPct: Math.max(0.4, ((hi - lo) / spanSec) * 100),
+  };
+}
+
 /**
  * Large pan-and-zoom spectrogram with live-updating frequency and time axes,
- * optional cutoff and reference guides, synced playhead, click-to-seek, and
- * crosshair frequency/time readout.
+ * optional forensic evidence overlays, aligned Mean + Peak-Hold spectrum
+ * profile, synced playhead, click-to-seek, and crosshair frequency/time readout.
  */
 export function InteractiveSpectrogram({
   track,
@@ -42,6 +83,10 @@ export function InteractiveSpectrogram({
   onViewportChange,
   showCutoff,
   showGuides,
+  showEvidence,
+  showProfile,
+  forensics,
+  forensicsLoading,
   hoverSec,
   onHoverSec,
 }: {
@@ -51,6 +96,10 @@ export function InteractiveSpectrogram({
   onViewportChange: (next: InspectViewport) => void;
   showCutoff: boolean;
   showGuides: boolean;
+  showEvidence: boolean;
+  showProfile: boolean;
+  forensics: TrackForensics | undefined;
+  forensicsLoading: boolean;
   hoverSec: number | null;
   onHoverSec: (sec: number | null) => void;
 }) {
@@ -72,7 +121,8 @@ export function InteractiveSpectrogram({
 
   const duration =
     (isPlayingThis && playerDur > 0 ? playerDur : 0) ||
-    (track.properties.duration_ms ? track.properties.duration_ms / 1000 : 0);
+    (track.properties.duration_ms ? track.properties.duration_ms / 1000 : 0) ||
+    (forensics?.duration_sec ?? 0);
 
   const dragRef = useRef<null | {
     startClientX: number;
@@ -92,7 +142,8 @@ export function InteractiveSpectrogram({
     };
   }, [image, track.id, log, key]);
 
-  const sampleRate = track.properties.sample_rate_hz ?? 44_100;
+  const sampleRate =
+    forensics?.sample_rate_hz ?? track.properties.sample_rate_hz ?? 44_100;
   const topHz = nyquist(sampleRate);
   const timeSpan = Math.max(1e-6, viewport.timeEnd - viewport.timeStart);
   const freqSpan = Math.max(1e-6, viewport.freqEnd - viewport.freqStart);
@@ -153,18 +204,39 @@ export function InteractiveSpectrogram({
     [duration, viewport.timeStart, viewport.timeEnd, frame.width],
   );
 
-  const cutoff = track.quality?.cutoff_hz ?? null;
+  const wall = forensics?.wall ?? null;
+  const cutoff = wall?.cutoff_hz ?? track.quality?.cutoff_hz ?? null;
   const cutoffLocal = useMemo(() => {
-    if (!showCutoff || cutoff === null) return null;
+    if ((!showCutoff && !(showEvidence && wall)) || cutoff === null) {
+      return null;
+    }
     const f = frequencyFraction(cutoff, sampleRate, log);
     const local = (f - viewport.freqStart) / freqSpan;
     if (local < 0 || local > 1) return null;
     return local;
-  }, [showCutoff, cutoff, sampleRate, log, viewport.freqStart, freqSpan]);
+  }, [
+    showCutoff,
+    showEvidence,
+    wall,
+    cutoff,
+    sampleRate,
+    log,
+    viewport.freqStart,
+    freqSpan,
+  ]);
 
   const cutoffLabelBelow =
     cutoffLocal !== null &&
     (1 - cutoffLocal) * frame.height < CUTOFF_LABEL_ROOM_PX;
+
+  const cutoffLabelText = useMemo(() => {
+    if (cutoff === null) return "";
+    if (showEvidence && wall) {
+      const kind = wall.kind === "hard" ? "Hard wall" : "Soft shelf";
+      return `${kind} · ${formatHz(wall.cutoff_hz)} · -${Math.round(wall.drop_db)} dB · ${Math.round(wall.steepness_db_per_oct)} dB/oct`;
+    }
+    return `Cutoff ${formatHz(cutoff)}`;
+  }, [cutoff, showEvidence, wall]);
 
   const guides = useMemo(() => {
     if (!showGuides) return [];
@@ -176,6 +248,104 @@ export function InteractiveSpectrogram({
       })
       .filter((g) => g.local >= 0 && g.local <= 1);
   }, [showGuides, topHz, sampleRate, log, viewport.freqStart, freqSpan]);
+
+  // Forensic frequency-band overlays.
+  const expectedCutoff = showEvidence
+    ? (forensics?.expected_cutoff_hz ?? null)
+    : null;
+  const missingBand = useMemo(() => {
+    if (
+      !showEvidence ||
+      cutoff === null ||
+      expectedCutoff === null ||
+      cutoff >= expectedCutoff - 400
+    ) {
+      return null;
+    }
+    return projectFreqBand(
+      cutoff,
+      Math.min(expectedCutoff, topHz),
+      sampleRate,
+      log,
+      viewport.freqStart,
+      freqSpan,
+    );
+  }, [
+    showEvidence,
+    cutoff,
+    expectedCutoff,
+    topHz,
+    sampleRate,
+    log,
+    viewport.freqStart,
+    freqSpan,
+  ]);
+
+  const expectedLineLocal = useMemo(() => {
+    if (
+      !showEvidence ||
+      expectedCutoff === null ||
+      cutoff === null ||
+      cutoff >= expectedCutoff - 400 ||
+      expectedCutoff > topHz
+    ) {
+      return null;
+    }
+    const f = frequencyFraction(expectedCutoff, sampleRate, log);
+    const local = (f - viewport.freqStart) / freqSpan;
+    return local >= 0 && local <= 1 ? local : null;
+  }, [
+    showEvidence,
+    expectedCutoff,
+    cutoff,
+    topHz,
+    sampleRate,
+    log,
+    viewport.freqStart,
+    freqSpan,
+  ]);
+
+  const shelfBand = useMemo(() => {
+    if (!showEvidence || !wall || wall.shelf_end_hz <= wall.cutoff_hz + 150) {
+      return null;
+    }
+    return projectFreqBand(
+      wall.cutoff_hz,
+      wall.shelf_end_hz,
+      sampleRate,
+      log,
+      viewport.freqStart,
+      freqSpan,
+    );
+  }, [showEvidence, wall, sampleRate, log, viewport.freqStart, freqSpan]);
+
+  const opusBand = useMemo(() => {
+    if (!showEvidence || !forensics?.opus_edge) return null;
+    return projectFreqBand(
+      forensics.opus_edge.edge_hz,
+      topHz,
+      sampleRate,
+      log,
+      viewport.freqStart,
+      freqSpan,
+    );
+  }, [
+    showEvidence,
+    forensics,
+    topHz,
+    sampleRate,
+    log,
+    viewport.freqStart,
+    freqSpan,
+  ]);
+
+  const sporadicLocal = useMemo(() => {
+    const hz = wall?.sporadic_content_to_hz ?? null;
+    if (!showEvidence || hz === null) return null;
+    const f = frequencyFraction(hz, sampleRate, log);
+    const local = (f - viewport.freqStart) / freqSpan;
+    return local >= 0 && local <= 1 ? local : null;
+  }, [showEvidence, wall, sampleRate, log, viewport.freqStart, freqSpan]);
 
   const pointerCoords = (clientX: number, clientY: number, el: HTMLElement) => {
     const rect = el.getBoundingClientRect();
@@ -288,6 +458,9 @@ export function InteractiveSpectrogram({
       : null;
 
   const error = failed?.key === key ? failed.message : null;
+  const frameGrid = showEvidence ? (forensics?.frame_grid ?? null) : null;
+  const modelWindows = showEvidence ? (forensics?.model_windows ?? []) : [];
+  const paddedSpans = showEvidence ? (forensics?.padded_spans ?? []) : [];
 
   return (
     <figure className="inspect-spectrogram">
@@ -338,6 +511,166 @@ export function InteractiveSpectrogram({
           </div>
         )}
 
+        {/* Forensic frequency-band overlays */}
+        {missingBand && cutoff !== null && expectedCutoff !== null && (
+          <div
+            className="forensic-missing-band"
+            style={{
+              bottom: `${missingBand.bottomPct}%`,
+              height: `${missingBand.heightPct}%`,
+            }}
+            aria-label={`Missing upper band above ${formatHz(cutoff)}`}
+          >
+            <span className="forensic-band-label">
+              Empty above {formatHz(cutoff)}
+              {forensics?.expected_cutoff_label
+                ? ` · ${forensics.expected_cutoff_label} expects ${formatHz(expectedCutoff)}`
+                : ""}
+            </span>
+          </div>
+        )}
+
+        {expectedLineLocal !== null && expectedCutoff !== null && (
+          <div
+            className="forensic-expected-line"
+            style={{ bottom: `${expectedLineLocal * 100}%` }}
+            aria-hidden="true"
+          >
+            <span className="forensic-expected-label">
+              Expected {formatHz(expectedCutoff)}
+            </span>
+          </div>
+        )}
+
+        {shelfBand && wall && (
+          <div
+            className="forensic-shelf-band"
+            style={{
+              bottom: `${shelfBand.bottomPct}%`,
+              height: `${shelfBand.heightPct}%`,
+            }}
+            aria-label={`MP3 shelf ${formatHz(wall.cutoff_hz)} to ${formatHz(wall.shelf_end_hz)}`}
+          >
+            <span className="forensic-shelf-label">
+              MP3 shelf {formatHz(wall.cutoff_hz)}–{formatHz(wall.shelf_end_hz)}
+            </span>
+          </div>
+        )}
+
+        {opusBand && forensics?.opus_edge && (
+          <div
+            className="forensic-opus-band"
+            style={{
+              bottom: `${opusBand.bottomPct}%`,
+              height: `${opusBand.heightPct}%`,
+            }}
+            aria-label="Opus 20 kHz leakage wash"
+          >
+            <span className="forensic-opus-label">
+              Opus leakage wash · -{Math.round(forensics.opus_edge.step_db)} dB
+              step, ±{forensics.opus_edge.floor_spread_db.toFixed(1)} dB flat
+            </span>
+          </div>
+        )}
+
+        {sporadicLocal !== null && wall?.sporadic_content_to_hz && (
+          <div
+            className="forensic-sporadic-line"
+            style={{ bottom: `${sporadicLocal * 100}%` }}
+            aria-hidden="true"
+          >
+            <span className="forensic-sporadic-label">
+              Sporadic treble to {formatHz(wall.sporadic_content_to_hz)}
+            </span>
+          </div>
+        )}
+
+        {/* Forensic time-localized overlays */}
+        {paddedSpans.length > 0 &&
+          duration > 0 &&
+          paddedSpans.map((span, idx) => {
+            const proj = projectTimeSpan(
+              span.start_sec,
+              span.end_sec,
+              startSec,
+              endSec,
+              spanSec,
+            );
+            if (!proj) return null;
+            return (
+              <div
+                key={`pad-${idx}`}
+                className="forensic-padded-span"
+                style={{
+                  left: `${proj.leftPct}%`,
+                  width: `${proj.widthPct}%`,
+                }}
+                title={`16-bit audio padded to 24 bits (${formatClock(span.start_sec)}–${formatClock(span.end_sec)})`}
+              />
+            );
+          })}
+
+        {modelWindows.length > 0 && duration > 0 && (
+          <div
+            className="forensic-model-strip"
+            role="group"
+            aria-label="Per-window trained model scores"
+          >
+            {modelWindows.map((win, idx) => {
+              const proj = projectTimeSpan(
+                win.start_sec,
+                win.end_sec,
+                startSec,
+                endSec,
+                spanSec,
+              );
+              if (!proj) return null;
+              const pct = Math.round(win.transcode_probability * 100);
+              const tone =
+                win.transcode_probability >= 0.85
+                  ? "high"
+                  : win.transcode_probability >= 0.5
+                    ? "mid"
+                    : "low";
+              return (
+                <span
+                  key={`mw-${idx}`}
+                  className={`forensic-model-window tone-${tone}`}
+                  style={{
+                    left: `${proj.leftPct}%`,
+                    width: `${proj.widthPct}%`,
+                  }}
+                  title={`${formatClock(win.start_sec)}–${formatClock(win.end_sec)} · Trained model: ${pct}% lossy (~${Math.round(win.bitrate_kbps)} kbps)`}
+                />
+              );
+            })}
+          </div>
+        )}
+
+        {frameGrid && duration > 0 && (
+          <div
+            className="forensic-grid-strip"
+            aria-label={`${frameGrid.codec} frame grid hits`}
+          >
+            {frameGrid.hit_times_sec.map((t, idx) => {
+              if (t < startSec || t > endSec) return null;
+              const leftPct = ((t - startSec) / spanSec) * 100;
+              return (
+                <span
+                  key={`fg-${idx}`}
+                  className="forensic-grid-tick"
+                  style={{ left: `${leftPct}%` }}
+                  title={`${frameGrid.codec} frame grid confirmed at ${formatClock(t)} (inverse MDCT; not visible in STFT)`}
+                />
+              );
+            })}
+            <span className="forensic-grid-badge">
+              {frameGrid.codec} frame grid · {frameGrid.hits}/
+              {frameGrid.segments} segments (inverse MDCT, not visible in STFT)
+            </span>
+          </div>
+        )}
+
         {guides.map((g) => (
           <div
             key={g.hz}
@@ -359,7 +692,7 @@ export function InteractiveSpectrogram({
                 cutoffLabelBelow ? "cutoff-label below" : "cutoff-label"
               }
             >
-              Cutoff {formatHz(cutoff)}
+              {cutoffLabelText}
             </span>
           </div>
         )}
@@ -396,6 +729,20 @@ export function InteractiveSpectrogram({
           </span>
         )}
       </div>
+
+      {showProfile && (
+        <SpectrumProfile
+          forensics={forensics}
+          loading={forensicsLoading}
+          sampleRate={sampleRate}
+          log={log}
+          freqStart={viewport.freqStart}
+          freqEnd={viewport.freqEnd}
+          height={frame.height}
+          hoverY={hoverY}
+          showEvidence={showEvidence}
+        />
+      )}
 
       <LevelScale height={frame.height} />
 

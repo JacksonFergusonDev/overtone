@@ -18,6 +18,7 @@ const COMMANDS: &[&str] = &[
     "set_review",
     "track_waveform",
     "render_spectrogram",
+    "track_forensics",
     "create_vibe",
     "rename_vibe",
     "delete_vibe",

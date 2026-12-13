@@ -62,8 +62,10 @@ pub(crate) struct BitDepthCheck {
     block_bits: u32,
     block_len: usize,
     in_block: usize,
+    block_index: u32,
     audible_blocks: u32,
     padded_blocks: u32,
+    padded_seconds: Vec<u32>,
 }
 
 impl BitDepthCheck {
@@ -84,8 +86,10 @@ impl BitDepthCheck {
             block_bits: 0,
             block_len: (sample_rate as usize * channels.max(1)).max(1),
             in_block: 0,
+            block_index: 0,
             audible_blocks: 0,
             padded_blocks: 0,
+            padded_seconds: Vec::new(),
         })
     }
 
@@ -111,36 +115,68 @@ impl BitDepthCheck {
             self.audible_blocks += 1;
             if self.block_bits & self.pad_mask == 0 {
                 self.padded_blocks += 1;
+                self.padded_seconds.push(self.block_index);
             }
         }
         self.all_bits |= self.block_bits;
         self.block_bits = 0;
         self.in_block = 0;
+        self.block_index += 1;
     }
 
-    pub fn finish(mut self) -> Option<BitDepthFinding> {
+    pub fn finish_with_spans(
+        mut self,
+    ) -> (Option<BitDepthFinding>, Vec<overtone_model::TimeRange>) {
         if self.in_block > 0 {
             self.end_block();
         }
         if self.all_bits == 0 {
-            return None;
+            return (None, Vec::new());
         }
         let effective = self.declared - self.all_bits.trailing_zeros().min(self.declared);
         if effective < self.declared {
-            return Some(BitDepthFinding::Padded {
-                effective,
-                declared: self.declared,
-            });
+            return (
+                Some(BitDepthFinding::Padded {
+                    effective,
+                    declared: self.declared,
+                }),
+                Vec::new(),
+            );
         }
         #[allow(
             clippy::cast_precision_loss,
             reason = "block counts are far below f32's exact range"
         )]
         let share = self.padded_blocks as f32 / self.audible_blocks.max(1) as f32;
-        (share >= MIN_PADDED_SHARE).then_some(BitDepthFinding::PartlyPadded {
-            share,
-            declared: self.declared,
-        })
+        if share < MIN_PADDED_SHARE {
+            return (None, Vec::new());
+        }
+        let mut spans: Vec<overtone_model::TimeRange> = Vec::new();
+        for sec in self.padded_seconds {
+            let start = sec as f32;
+            let end = (sec + 1) as f32;
+            if let Some(last) = spans.last_mut()
+                && (last.end_sec - start).abs() < 0.01
+            {
+                last.end_sec = end;
+            } else {
+                spans.push(overtone_model::TimeRange {
+                    start_sec: start,
+                    end_sec: end,
+                });
+            }
+        }
+        (
+            Some(BitDepthFinding::PartlyPadded {
+                share,
+                declared: self.declared,
+            }),
+            spans,
+        )
+    }
+
+    pub fn finish(self) -> Option<BitDepthFinding> {
+        self.finish_with_spans().0
     }
 }
 
