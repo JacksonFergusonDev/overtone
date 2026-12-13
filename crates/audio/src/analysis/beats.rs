@@ -579,22 +579,18 @@ fn segment_structure(
     let half = 4_usize;
     let mut novelty = vec![0.0_f32; n];
     let inv_area = 1.0 / ((half * half) as f32);
-    let ssm_at = |r: isize, c: isize| -> f32 {
-        #[allow(clippy::cast_sign_loss)]
-        let ri = r.clamp(0, (n - 1) as isize) as usize;
-        #[allow(clippy::cast_sign_loss)]
-        let ci = c.clamp(0, (n - 1) as isize) as usize;
-        ssm[ri * n + ci]
-    };
+    let clamp_idx = |i: usize, offset: usize| (i + offset).saturating_sub(half).min(n - 1);
     for (i, nov) in novelty.iter_mut().enumerate() {
-        let base = (i as isize) - (half as isize);
         let mut same = 0.0_f32;
         let mut cross = 0.0_f32;
-        for a in 0..(half as isize) {
-            for b in 0..(half as isize) {
-                same += ssm_at(base + a, base + b);
-                same += ssm_at(base + (half as isize) + a, base + (half as isize) + b);
-                cross += ssm_at(base + a, base + (half as isize) + b);
+        for a in 0..half {
+            let r0 = clamp_idx(i, a);
+            let r1 = clamp_idx(i, half + a);
+            for b in 0..half {
+                let c0 = clamp_idx(i, b);
+                let c1 = clamp_idx(i, half + b);
+                same += ssm[r0 * n + c0] + ssm[r1 * n + c1];
+                cross += ssm[r0 * n + c1];
             }
         }
         *nov = (same - 2.0 * cross) * inv_area;
@@ -617,32 +613,32 @@ fn segment_structure(
         .map(|&v| (v - mean_nov) / (std_nov + 1e-9))
         .collect();
 
-    const GRID_BARS: usize = 8;
-    const GRID_BONUS: f32 = 0.5;
-    const PEAK_THRESHOLD_SIGMA: f32 = 0.3;
-    const MIN_GAP: usize = 8;
+    let grid_bars = 8_usize;
+    let grid_bonus = 0.5_f32;
+    let peak_threshold_sigma = 0.3_f32;
+    let min_gap = 8_usize;
 
-    let best_phase = (0..GRID_BARS)
+    let best_phase = (0..grid_bars)
         .max_by(|&p1, &p2| {
-            let s1: f32 = z.iter().skip(p1).step_by(GRID_BARS).sum();
-            let s2: f32 = z.iter().skip(p2).step_by(GRID_BARS).sum();
+            let s1: f32 = z.iter().skip(p1).step_by(grid_bars).sum();
+            let s2: f32 = z.iter().skip(p2).step_by(grid_bars).sum();
             s1.total_cmp(&s2)
         })
         .unwrap_or(0);
     for (i, val) in z.iter_mut().enumerate() {
-        if i % GRID_BARS == best_phase {
-            *val += GRID_BONUS;
+        if i % grid_bars == best_phase {
+            *val += grid_bonus;
         }
     }
 
     let mut candidates: Vec<usize> = (1..n.saturating_sub(1))
-        .filter(|&i| z[i] >= z[i - 1] && z[i] > z[i + 1] && z[i] > PEAK_THRESHOLD_SIGMA)
+        .filter(|&i| z[i] >= z[i - 1] && z[i] > z[i + 1] && z[i] > peak_threshold_sigma)
         .collect();
     candidates.sort_by(|&a, &b| z[b].total_cmp(&z[a]).then_with(|| a.cmp(&b)));
 
     let mut kept: Vec<usize> = Vec::new();
     for i in candidates {
-        if kept.iter().all(|&j| i.abs_diff(j) >= MIN_GAP) {
+        if kept.iter().all(|&j| i.abs_diff(j) >= min_gap) {
             kept.push(i);
         }
     }
@@ -864,8 +860,8 @@ fn log_band_bins(
     let ratio = (f_max / f_min).powf(1.0 / (SPECTRAL_BANDS as f32));
     let mut out = [(0_usize, 1_usize); SPECTRAL_BANDS];
     for (i, slot) in out.iter_mut().enumerate() {
-        let lo_hz = f_min * ratio.powi(i as i32);
-        let hi_hz = f_min * ratio.powi((i + 1) as i32);
+        let lo_hz = f_min * ratio.powf(i as f32);
+        let hi_hz = f_min * ratio.powf((i + 1) as f32);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let lo = (lo_hz / bin_hz).ceil().max(0.0) as usize;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -874,7 +870,7 @@ fn log_band_bins(
             *slot = (lo, hi);
         } else {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let center = ((0.5 * (lo_hz + hi_hz)) / bin_hz)
+            let center = (f32::midpoint(lo_hz, hi_hz) / bin_hz)
                 .round()
                 .clamp(0.0, (num_bins.saturating_sub(1)) as f32) as usize;
             *slot = (center, (center + 1).min(num_bins));
