@@ -10,6 +10,7 @@ export type VisualizerScene =
   | "blackHole"
   | "particles"
   | "ink"
+  | "flame"
   | "tunnel"
   | "fractal"
   | "cathedral"

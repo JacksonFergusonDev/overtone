@@ -9,6 +9,7 @@
 mod change;
 pub mod clock;
 pub mod events;
+pub mod flame;
 pub mod frame;
 mod gpu;
 mod hits;
