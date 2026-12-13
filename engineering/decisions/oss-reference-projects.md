@@ -103,6 +103,21 @@ Overtone currently reads key and BPM only from tags and DJ app libraries (see [k
 
 rbxport is the stronger UI reference because it matches Overtone's stack.
 
+## Music visualizers built on wgpu
+
+Surveyed December 12, 2026 from their repositories and documentation. Nobody has run them or judged how they look yet. Any of them would need to pass the [visualizer guidelines](../visualizers.md), and Overtone would name and link its author wherever it's shown.
+
+| Project | License | What it offers | Verdict |
+| --- | --- | --- | --- |
+| [Lactea](https://github.com/M0Rf30/lactea) by Gianluca Boiano | MIT or Apache-2.0 | Draws MilkDrop 2, MilkDrop 3, and projectM presets in pure Rust, into any wgpu texture, from raw audio. On wgpu 31, like Overtone. | **Try first**, as a dependency. Young (two months) and little used (12 stars). |
+| [Fosfora](https://github.com/kevinraymond/fosfora) by Kevin Raymond | MIT or Apache-2.0 | 58 effects and 85 audio features. On wgpu 27, so effects have to be ported. | **Port two or three:** Polycephalum (slime mold), Symbiosis or Genesis (particle life), and Chaos (attractors). Its `docs/AUDIO-FEATURES.md` is worth reading for build and drop detection. |
+| [Primordia](https://github.com/skulitom/primordia) | MIT | Slime mold, particle life, Lenia, and reaction-diffusion simulations. | Study, or port one simulation. |
+| [Velo](https://github.com/g1lg1l/velo) | Libraries MIT or Apache-2.0, app GPL-3.0-or-later | Separates musical events much as Overtone does. | Study. Ask the author before using its visuals. |
+
+- **Presets are licensed separately from Lactea.** Most MilkDrop presets never had a license, so don't bundle one before checking with its author. Lactea also contains BSD-3-Clause code from MilkDrop 2 and BeatDrop, whose notices have to ship with the app.
+- **Suggested credits:** "MilkDrop presets drawn by Lactea, by Gianluca Boiano and contributors" and "Adapted from Fosfora by Kevin Raymond", each linking to the project, next to the visualizer's name in the app and in the changelog.
+- **Not usable:** Vibe, par-particle-life, and MilkRust are AGPL, and PHANTOMa has no license.
+
 ## Top 5 to port or study next
 
 1. **rbxport** (GPL-2.0-or-later): the same stack and the closest functional overlap. Study its ANLZ writer, `master.db` write path, backup journal, and waveform and tempo analysis before building the Phase 5 cue and beatgrid features. Check per-file headers first.
