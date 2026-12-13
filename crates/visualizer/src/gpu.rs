@@ -1,0 +1,279 @@
+//! What every visualizer needs to run its shaders.
+
+/// Three and four numbers, laid out as WGSL expects them in a uniform.
+pub type Vec3 = [f32; 3];
+pub type Vec4 = [f32; 4];
+
+/// Light in a picture before it is graded for the screen.
+pub const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const BLOOM_LEVELS: usize = 6;
+
+/// Joins WGSL files into one shader, each path relative to the caller's file.
+macro_rules! shader {
+    ($($file:literal),+) => {
+        concat!($(include_str!($file), "\n"),+)
+    };
+}
+pub(crate) use shader;
+
+pub const BLOOM: &str = shader!("shaders/bloom.wgsl");
+
+/// A compute shader and the resources it runs on.
+#[derive(Debug)]
+pub struct Pass {
+    pub pipeline: wgpu::ComputePipeline,
+    pub bindings: wgpu::BindGroup,
+    pub groups: [u32; 3],
+}
+
+impl Pass {
+    /// A shader that fills a picture of `size`, 8×8 pixels at a time. Its
+    /// resources take the slots from 0.
+    pub fn flat(
+        device: &wgpu::Device,
+        pipeline: &wgpu::ComputePipeline,
+        size: [u32; 2],
+        resources: &[wgpu::BindingResource<'_>],
+    ) -> Self {
+        Self {
+            bindings: bind(device, &pipeline.get_bind_group_layout(0), 0, resources),
+            pipeline: pipeline.clone(),
+            groups: [size[0].div_ceil(8), size[1].div_ceil(8), 1],
+        }
+    }
+
+    pub fn run(&self, pass: &mut wgpu::ComputePass<'_>) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bindings, &[]);
+        let [x, y, z] = self.groups;
+        pass.dispatch_workgroups(x, y, z);
+    }
+}
+
+pub type Constants<'a> = &'a [(&'a str, f64)];
+
+pub fn module(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    })
+}
+
+pub fn kernel(
+    device: &wgpu::Device,
+    label: &str,
+    source: &str,
+    entry: &str,
+    constants: Constants<'_>,
+) -> wgpu::ComputePipeline {
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(label),
+        layout: None,
+        module: &module(device, label, source),
+        entry_point: Some(entry),
+        compilation_options: wgpu::PipelineCompilationOptions {
+            constants,
+            ..Default::default()
+        },
+        cache: None,
+    })
+}
+
+/// Binds resources to a shader's slots, counted from `first`.
+pub fn bind(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    first: u32,
+    resources: &[wgpu::BindingResource<'_>],
+) -> wgpu::BindGroup {
+    let entries: Vec<_> = (first..)
+        .zip(resources)
+        .map(|(binding, resource)| wgpu::BindGroupEntry {
+            binding,
+            resource: resource.clone(),
+        })
+        .collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout,
+        entries: &entries,
+    })
+}
+
+pub fn buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        // Read back by the tests.
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_DST
+            | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    })
+}
+
+pub fn texture(device: &wgpu::Device, label: &str, size: [u32; 3]) -> wgpu::TextureView {
+    let [width, height, depth_or_array_layers] = size;
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: if depth_or_array_layers > 1 {
+                wgpu::TextureDimension::D3
+            } else {
+                wgpu::TextureDimension::D2
+            },
+            format: HDR,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+pub fn view(texture: &wgpu::TextureView) -> wgpu::BindingResource<'_> {
+    wgpu::BindingResource::TextureView(texture)
+}
+
+/// Develops the finished picture onto the screen, with a full-screen triangle.
+pub fn grade_pipeline(
+    device: &wgpu::Device,
+    output: wgpu::TextureFormat,
+    source: &str,
+) -> wgpu::RenderPipeline {
+    let module = module(device, "grade", source);
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("grade"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("corners"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("develop"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(output.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// The shaders that spread a picture's light into a glow around it.
+#[derive(Debug)]
+pub struct Bloom {
+    down: wgpu::ComputePipeline,
+    up: wgpu::ComputePipeline,
+}
+
+/// The glow of two pictures that take turns being the newest.
+#[derive(Debug)]
+pub struct BloomPasses {
+    /// Per picture, the halvings and then the widenings.
+    pub steps: [Vec<Pass>; 2],
+    pub glow: wgpu::TextureView,
+}
+
+impl Bloom {
+    pub fn new(device: &wgpu::Device) -> Self {
+        Self {
+            down: kernel(device, "bloom down", BLOOM, "down", &[]),
+            up: kernel(device, "bloom up", BLOOM, "up", &[]),
+        }
+    }
+
+    pub fn passes(
+        &self,
+        device: &wgpu::Device,
+        sampler: &wgpu::Sampler,
+        pictures: &[wgpu::TextureView; 2],
+        size: [u32; 2],
+    ) -> BloomPasses {
+        let level_size = |level: usize| size.map(|side| (side >> (level + 1)).max(1));
+        let flat = |label, [w, h]: [u32; 2]| texture(device, label, [w, h, 1]);
+        let filter = || wgpu::BindingResource::Sampler(sampler);
+        let pass = |pipeline: &wgpu::ComputePipeline,
+                    size: [u32; 2],
+                    resources: &[wgpu::BindingResource<'_>]| {
+            Pass::flat(device, pipeline, size, resources)
+        };
+        let levels: Vec<_> = (0..BLOOM_LEVELS)
+            .map(|level| flat("bloom", level_size(level)))
+            .collect();
+        // The smallest level has nothing wider to add, so it stays as it is.
+        let widened: Vec<_> = (0..BLOOM_LEVELS - 1)
+            .map(|level| flat("wide bloom", level_size(level)))
+            .collect();
+        let steps = [0, 1].map(|parity| {
+            let down = (0..BLOOM_LEVELS).map(|level| {
+                let source = level
+                    .checked_sub(1)
+                    .map_or(&pictures[parity], |i| &levels[i]);
+                pass(
+                    &self.down,
+                    level_size(level),
+                    &[view(source), filter(), view(&levels[level])],
+                )
+            });
+            let up = (0..BLOOM_LEVELS - 1).rev().map(|level| {
+                let wider = widened.get(level + 1).unwrap_or(&levels[level + 1]);
+                pass(
+                    &self.up,
+                    level_size(level),
+                    &[
+                        view(&levels[level]),
+                        filter(),
+                        view(&widened[level]),
+                        view(wider),
+                    ],
+                )
+            });
+            down.chain(up).collect()
+        });
+        BloomPasses {
+            steps,
+            glow: widened[0].clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+pub mod testing {
+    /// Catches shader mistakes on machines without a GPU, such as CI.
+    pub fn check_shader(name: &str, source: &str) {
+        use wgpu::naga::{front::wgsl, valid};
+        let module = wgsl::parse_str(source)
+            .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
+        valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all())
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
+    }
+
+    /// `None`, with a note, where there is no GPU to run shaders on.
+    pub fn test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+        else {
+            eprintln!("skipped: no GPU");
+            return None;
+        };
+        let opened = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()));
+        if opened.is_err() {
+            eprintln!("skipped: the GPU can't run this visualizer");
+        }
+        opened.ok()
+    }
+}

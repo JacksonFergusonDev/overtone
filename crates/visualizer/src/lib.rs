@@ -6,8 +6,11 @@
 //! draws into whatever texture it is given, so it knows nothing about
 //! windows.
 
+mod change;
 pub mod events;
 pub mod frame;
+mod gpu;
+mod hits;
 pub mod levels;
 pub mod particles;
 pub mod stage;

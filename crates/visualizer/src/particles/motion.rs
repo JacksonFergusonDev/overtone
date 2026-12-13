@@ -13,8 +13,10 @@
 //! Nothing shakes: the camera only ever glides.
 
 use super::LOOKS;
-use super::change::Change;
+use crate::change::Change;
 use crate::events::MusicEvents;
+use crate::gpu::{Vec3, Vec4};
+use crate::hits::{Hits, Random, SPENT};
 use crate::levels::{Levels, ease, smoothstep};
 
 pub const WAVES: usize = 6;
@@ -23,11 +25,6 @@ pub const GLINTS: usize = 4;
 /// Streams of every clap still in play, four each.
 pub const STREAMS: usize = JETS * 4;
 
-pub type Vec3 = [f32; 3];
-pub type Vec4 = [f32; 4];
-
-/// A hit this many seconds old has no effect left.
-const SPENT: f32 = 10.0;
 /// How fast kick waves cross the cloud, whose radius is about 1.
 const WAVE_SPEED: f32 = 3.4;
 /// Waves around the sphere, two bars each.
@@ -35,91 +32,13 @@ const RIPPLES: [f32; 6] = [7.0, 12.0, 8.5, 14.0, 6.5, 11.5];
 /// Kicks closer than this share a wave, so waves never blur together.
 const WAVE_GAP: f32 = 0.16;
 
-#[derive(Debug, Clone, Copy)]
-struct Hit {
-    age: f32,
-    strength: f32,
-    seed: f32,
-}
-
-const NO_HIT: Hit = Hit {
-    age: SPENT,
-    strength: 0.0,
-    seed: 0.0,
-};
-
-/// The latest few hits of one drum.
-#[derive(Debug, Clone)]
-struct Hits<const N: usize> {
-    slots: [Hit; N],
-    next: usize,
-}
-
-impl<const N: usize> Hits<N> {
-    const fn new() -> Self {
-        Self {
-            slots: [NO_HIT; N],
-            next: 0,
-        }
-    }
-
-    fn age(&mut self, dt: f32) {
-        for hit in &mut self.slots {
-            hit.age = (hit.age + dt).min(SPENT);
-        }
-    }
-
-    /// Returns the slot the hit went into.
-    fn add(&mut self, strength: f32, seed: f32) -> usize {
-        let slot = self.next;
-        self.slots[slot] = Hit {
-            age: 0.0,
-            strength,
-            seed,
-        };
-        self.next = (slot + 1) % N;
-        slot
-    }
-}
-
-/// A small generator, so a replay of the same track looks the same twice.
-#[derive(Debug, Clone)]
-struct Random(u32);
-
-impl Random {
-    /// The next number from 0 up to 1.
-    fn next(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        (self.0 >> 8) as f32 / 16_777_216.0
-    }
-
-    fn anywhere(&mut self) -> Vec4 {
-        let turn = self.next();
-        self.direction(turn)
-    }
-
-    /// A direction somewhere in the quarter of a turn after `turn`.
-    fn direction(&mut self, turn: f32) -> Vec4 {
-        let y = self.between(-1.0, 1.0);
-        let flat = (1.0 - y * y).sqrt();
-        let (sin, cos) = ((turn + self.next() * 0.25) * std::f32::consts::TAU).sin_cos();
-        [flat * cos, y, flat * sin, 0.0]
-    }
-
-    fn between(&mut self, low: f32, high: f32) -> f32 {
-        low + (high - low) * self.next()
-    }
-}
-
 /// Everything the shaders need to know about this moment.
 #[derive(Debug, Clone)]
 pub struct Motion {
     pub time: f32,
     /// Weights of cloud, knot, galaxy, sphere, and hypercube, adding up to 1.
     pub looks: [f32; LOOKS],
-    pub change: Change,
+    pub change: Change<LOOKS>,
     /// The axis the cloud turns around.
     pub axis: Vec3,
     pub eye: Vec3,
@@ -233,7 +152,7 @@ impl Default for Motion {
             distance: DISTANCE,
             tilt: 0.3,
             tilt_target: 0.3,
-            random: Random(0x9e37_79b9),
+            random: Random::default(),
         }
     }
 }
