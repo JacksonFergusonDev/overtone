@@ -173,10 +173,10 @@ const TrackRow = memo(function TrackRow({
       </span>
       <span
         role="gridcell"
-        className={`cell col-bpm num${keyBpm.bpm_disagrees ? " disagrees" : ""}`}
+        className={`cell col-bpm num${keyBpm.bpm_disagrees || keyBpm.bpm_review ? " disagrees" : ""}`}
         title={keyBpmTitle(keyBpm, "bpm") || undefined}
       >
-        {formatBpm(keyBpm.bpm)}
+        {formatBpm(keyBpm.bpm) || (keyBpm.bpm_review ? "—" : "")}
       </span>
       <span
         role="gridcell"

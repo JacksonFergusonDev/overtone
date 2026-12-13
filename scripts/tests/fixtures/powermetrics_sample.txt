@@ -1,0 +1,33 @@
+*** Sampled system activity (Fri Dec 11 10:00:00 2026 -0800) (503.12ms elapsed) ***
+
+**** Processor usage ****
+
+E-Cluster HW active frequency: 912 MHz
+E-Cluster HW active residency:  23.45% (912 MHz: 100%)
+P-Cluster HW active frequency: 1500 MHz
+P0-Cluster HW active residency:  12.30% (600 MHz: 88% 1500 MHz: 12%)
+
+CPU Power: 410 mW
+GPU Power: 20 mW
+ANE Power: 0 mW
+Combined Power (CPU + GPU + ANE): 430 mW
+
+**** GPU usage ****
+
+GPU HW active frequency: 338 MHz
+GPU HW active residency:   1.20% (338 MHz: 1.2%)
+GPU idle residency:  98.80%
+
+*** Sampled system activity (Fri Dec 11 10:00:01 2026 -0800) (500.80ms elapsed) ***
+
+CPU Power: 1210 mW
+GPU Power: 40 mW
+ANE Power: 1800 mW
+Combined Power (CPU + GPU + ANE): 3050 mW
+
+*** Sampled system activity (Fri Dec 11 10:00:01 2026 -0800) (501.02ms elapsed) ***
+
+CPU Power: 1390 mW
+GPU Power: 60 mW
+ANE Power: 2200 mW
+Combined Power (CPU + GPU + ANE): 3650 mW

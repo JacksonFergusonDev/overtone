@@ -81,5 +81,6 @@ export type { TrackSection } from "../bindings/TrackSection";
 export type { KeyBpm } from "../bindings/KeyBpm";
 export type { KeyBpmImportReport } from "../bindings/KeyBpmImportReport";
 export type { KeyBpmReading } from "../bindings/KeyBpmReading";
+export type { GridReview } from "../bindings/GridReview";
 export type { KeyBpmSource } from "../bindings/KeyBpmSource";
 export type { KeyDisplay } from "../bindings/KeyDisplay";
