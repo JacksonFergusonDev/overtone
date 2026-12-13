@@ -29,7 +29,7 @@ import { ISSUE_LABELS, IMPORT_PROBLEMS } from "../lib/importCheck";
 import { useJobs } from "../store/jobs";
 import { notifyError } from "../store/toasts";
 import { backend } from "../lib/backend";
-import { formatBpm, sourceName } from "../lib/format";
+import { formatBpm, gridReviewText, sourceName } from "../lib/format";
 import { drumBreaks, kindName, sectionRuns } from "../lib/arrangement";
 import { SECTION_COLORS_CSS } from "../lib/visualizer/frame";
 import { useLibrary } from "../store/library";
@@ -391,34 +391,43 @@ function ImportFindings({
  */
 function KeyBpmSources({ track }: { track: Track }) {
   const readings = track.key_bpm.readings;
-  if (readings.length === 0 || readings.every((r) => r.source === "file")) {
+  const review = track.key_bpm.bpm_review;
+  if (
+    !review &&
+    (readings.length === 0 || readings.every((r) => r.source === "file"))
+  ) {
     return null;
   }
   return (
     <div className="details-subsection" aria-label="Key and BPM by source">
       <h5>Key and BPM by source</h5>
-      <dl className="fields">
-        {readings.map((reading) => (
-          <div className="field-row" key={reading.source}>
-            <dt>
-              {sourceName(reading.source).replace(/^./, (c) => c.toUpperCase())}
-            </dt>
-            <dd>
-              {[
-                reading.key,
-                formatBpm(reading.bpm) && `${formatBpm(reading.bpm)} BPM`,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      {readings.length > 0 && (
+        <dl className="fields">
+          {readings.map((reading) => (
+            <div className="field-row" key={reading.source}>
+              <dt>
+                {sourceName(reading.source).replace(/^./, (c) =>
+                  c.toUpperCase(),
+                )}
+              </dt>
+              <dd>
+                {[
+                  reading.key,
+                  formatBpm(reading.bpm) && `${formatBpm(reading.bpm)} BPM`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
       {(track.key_bpm.key_disagrees || track.key_bpm.bpm_disagrees) && (
         <p className="dim small">
           The sources disagree. The library shows the first one with a value.
         </p>
       )}
+      {review && <p className="dim small">{gridReviewText(review)}</p>}
     </div>
   );
 }
