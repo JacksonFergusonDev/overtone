@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use clap::{Args, ValueEnum};
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
-use overtone_audio::analysis::{AnalysisOptions, SpectrogramOptions, analyze};
+use overtone_audio::analysis::{ANALYZER_VERSION, AnalysisOptions, SpectrogramOptions, analyze};
 use overtone_core::CoreError;
 use overtone_core::audit::{self, AuditOptions, AuditProgress, DEFAULT_AUDIT_THREADS};
 use overtone_core::library::Library;
@@ -170,7 +170,10 @@ pub fn spectrogram(
     options.log_frequency = args.log;
     let path = std::path::Path::new(&track.path);
     let report = match track.quality {
-        Some(report) if report.verdict != QualityVerdict::Unchecked => {
+        Some(report)
+            if report.verdict != QualityVerdict::Unchecked
+                && report.analyzer_version == ANALYZER_VERSION =>
+        {
             audit::render_spectrogram(path, &options)?;
             report
         }
