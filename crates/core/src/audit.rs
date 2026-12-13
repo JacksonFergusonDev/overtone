@@ -18,11 +18,13 @@ use std::time::Instant;
 
 use overtone_audio::analysis::key::{KEY_ALGORITHM, KEY_ALGORITHM_VERSION};
 use overtone_audio::analysis::{
-    ANALYZER_VERSION, AnalysisOptions, SpectrogramOptions, analyze, second_opinion,
-    unchecked_report,
+    ANALYZER_VERSION, AnalysisOptions, SpectrogramOptions, analyze, inspect_forensics,
+    render_spectrogram as render_png, second_opinion, unchecked_report,
 };
 use overtone_library::{AnalysisRecord, Analyzed, Analyzer, Library};
-use overtone_model::{ModelOpinion, MusicalKey, QualityReport, QualityVerdict, TrackId};
+use overtone_model::{
+    ModelOpinion, MusicalKey, QualityReport, QualityVerdict, TrackForensics, TrackId,
+};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -302,6 +304,22 @@ pub fn reusable_opinion(report: Option<&QualityReport>, path: &Path) -> Option<M
         return None;
     }
     report.and_then(|report| report.model.clone())
+}
+
+/// Computes on-demand forensic evidence for spectrogram overlays and the
+/// aligned Mean + Peak-Hold spectrum profile.
+pub fn track_forensics(path: &Path, include_model: bool) -> Result<TrackForensics, CoreError> {
+    let fallback = overtone_ffmpeg::Ffmpeg::locate().ok();
+    Ok(inspect_forensics(path, include_model, fallback.as_ref())?)
+}
+
+/// Renders a spectrogram PNG directly in parallel without running forensics,
+/// loudness, or model scoring. Use when a track already has a stored quality
+/// report.
+pub fn render_spectrogram(path: &Path, options: &SpectrogramOptions) -> Result<(), CoreError> {
+    let fallback = overtone_ffmpeg::Ffmpeg::locate().ok();
+    render_png(path, options, fallback.as_ref())?;
+    Ok(())
 }
 
 /// Analyzes one track, optionally writing a spectrogram PNG, and saves its

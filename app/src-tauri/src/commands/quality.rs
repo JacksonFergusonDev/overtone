@@ -7,7 +7,9 @@ use std::sync::atomic::AtomicBool;
 use overtone_audio::analysis::{ANALYZER_VERSION, SpectrogramOptions, Waveform};
 use overtone_core::audit::{self, AuditOptions, AuditProgress, AuditReport};
 use overtone_core::library::Library;
-use overtone_core::model::{QualityReport, ReviewStatus, Track, TrackId};
+use overtone_core::model::{
+    QualityReport, QualityVerdict, ReviewStatus, Track, TrackForensics, TrackId,
+};
 use overtone_core::{CoreError, tags};
 use tauri::State;
 use tauri::ipc::Channel;
@@ -69,10 +71,13 @@ pub fn run_audit(
 }
 
 /// Bump when the PNG a given file produces changes (palette, level scale,
-/// axis mapping), so cached images regenerate: old names stop matching and
-/// `remove_stale_images` deletes them. Version 2 switched from the magma
-/// palette to Spek's SoX palette and Spek's level scale.
-const SPECTROGRAM_VERSION: u32 = 2;
+/// axis mapping, dimensions), so cached images regenerate: old names stop
+/// matching and `remove_stale_images` deletes them. Version 2 switched from
+/// the magma palette to Spek's SoX palette and Spek's level scale; version 3
+/// raised the resolution to 3200 x 1024 for zooming in the track inspector.
+const SPECTROGRAM_VERSION: u32 = 3;
+const SPECTROGRAM_WIDTH: u32 = 3200;
+const SPECTROGRAM_HEIGHT: u32 = 1024;
 
 fn cache_name(track_id: TrackId, log: bool, modified: i64, version: u32) -> String {
     let axis = if log { "log" } else { "lin" };
@@ -96,6 +101,7 @@ fn remove_stale_images(cache_dir: &Path, track_id: TrackId, modified: i64) {
             && Path::new(&name)
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+            && !name.ends_with(".partial.png")
             && !keep.contains(&name)
         {
             let _ = std::fs::remove_file(entry.path());
@@ -104,8 +110,10 @@ fn remove_stale_images(cache_dir: &Path, track_id: TrackId, modified: i64) {
 }
 
 /// Returns the spectrogram PNG for a track, rendering it unless a cached one
-/// matches the file's modification time and the analyzer version. Rendering
-/// also refreshes the track's stored report and waveform.
+/// matches the file's modification time and the analyzer version. Tracks that
+/// already have a quality verdict use the parallel spectrogram-only renderer;
+/// tracks without a report run a full single-track analysis and save their
+/// report and waveform.
 pub fn spectrogram(
     library_path: &Path,
     cache_dir: &Path,
@@ -129,8 +137,21 @@ pub fn spectrogram(
     } else {
         let partial = png.with_extension("partial.png");
         let mut options = SpectrogramOptions::new(partial.clone());
+        options.width = SPECTROGRAM_WIDTH;
+        options.height = SPECTROGRAM_HEIGHT;
         options.log_frequency = log;
-        let report = audit::analyze_one(&mut library, track_id, Some(options))?;
+        let report = match track.quality {
+            Some(report)
+                if report.verdict != QualityVerdict::Unchecked
+                    && report.analyzer_version == ANALYZER_VERSION =>
+            {
+                // Track already has a current verdict: render the spectrogram
+                // directly in parallel without re-running forensics, loudness, or ML.
+                audit::render_spectrogram(Path::new(&track.path), &options)?;
+                report
+            }
+            _ => audit::analyze_one(&mut library, track_id, Some(options))?,
+        };
         std::fs::rename(&partial, &png)
             .map_err(|err| CommandError::io(format!("couldn't save the spectrogram: {err}")))?;
         report
@@ -199,12 +220,41 @@ pub async fn render_spectrogram(
     .map_err(|err| join_error(&err))?
 }
 
+/// Computes on-demand forensic overlay data (Mean + Peak-Hold profile, wall /
+/// shelf / Opus boundaries, frame-grid timestamps, padded spans, and per-window
+/// model scores) for the track inspector.
+pub fn forensics_for_track(
+    library_path: &Path,
+    track_id: TrackId,
+) -> Result<TrackForensics, CommandError> {
+    let library = Library::open(library_path).map_err(CoreError::from)?;
+    let track = library.track(track_id).map_err(CoreError::from)?;
+    let include_model = track
+        .quality
+        .as_ref()
+        .is_some_and(|q| q.model.is_some() || q.verdict.needs_review());
+    Ok(audit::track_forensics(
+        Path::new(&track.path),
+        include_model,
+    )?)
+}
+
+#[tauri::command]
+pub async fn track_forensics(
+    state: State<'_, AppState>,
+    track_id: TrackId,
+) -> Result<TrackForensics, CommandError> {
+    let library_path = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || forensics_for_track(&library_path, track_id))
+        .await
+        .map_err(|err| join_error(&err))?
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::Ordering;
 
-    use overtone_core::model::QualityVerdict;
     use tempfile::TempDir;
 
     use super::*;
@@ -222,13 +272,18 @@ mod tests {
     fn stale_images_are_removed_and_current_ones_kept() {
         let dir = TempDir::new().expect("tempdir");
         let current = cache_name(TrackId(7), false, 99, ANALYZER_VERSION);
+        let in_flight = format!(
+            "{}.partial.png",
+            cache_name(TrackId(7), true, 99, ANALYZER_VERSION).trim_end_matches(".png")
+        );
         let old_style = format!("7-lin-99-{ANALYZER_VERSION}.png");
         let other_track = cache_name(TrackId(8), false, 99, ANALYZER_VERSION);
-        for name in [&current, &old_style, &other_track] {
+        for name in [&current, &in_flight, &old_style, &other_track] {
             std::fs::write(dir.path().join(name), b"png").expect("write");
         }
         remove_stale_images(dir.path(), TrackId(7), 99);
         assert!(dir.path().join(&current).exists());
+        assert!(dir.path().join(&in_flight).exists());
         assert!(!dir.path().join(&old_style).exists());
         assert!(dir.path().join(&other_track).exists());
     }
@@ -330,9 +385,11 @@ mod tests {
         assert_eq!(before, after);
         assert_eq!(again.report, first.report);
 
-        // The other axis is a separate image and both are kept.
+        // The other axis is a separate image, uses the fast path without
+        // re-analyzing the track, and keeps both cached files.
         let log = spectrogram(lib, cache, id, true).expect("log");
         assert_ne!(log.path, first.path);
+        assert_eq!(log.report.analyzed_at, first.report.analyzed_at);
         assert!(Path::new(&first.path).exists() && Path::new(&log.path).exists());
 
         // A leftover from an older version of the file is deleted; another
@@ -344,6 +401,34 @@ mod tests {
         spectrogram(lib, cache, id, false).expect("cached");
         assert!(!stale.exists());
         assert!(other.exists());
+    }
+
+    #[test]
+    fn stale_analyzer_version_reanalyzes_instead_of_fast_path() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = scanned_state(&dir, 1);
+        let id = tracks(&state).expect("tracks")[0].id;
+        let (lib, cache) = (state.library_path(), state.spectrogram_dir());
+
+        // First render creates a current quality report; overwrite it with a stale version
+        // and remove the cached PNG so the next call misses the cache.
+        let first = spectrogram(lib, cache, id, false).expect("render");
+        std::fs::remove_file(&first.path).expect("remove png");
+        let mut stale_report = first.report;
+        stale_report.analyzer_version = ANALYZER_VERSION.saturating_sub(1);
+        let library = Library::open(lib).expect("open");
+        library
+            .save_quality_report(id, &stale_report)
+            .expect("save stale report");
+        drop(library);
+
+        let refreshed = spectrogram(lib, cache, id, false).expect("refresh");
+        assert_eq!(refreshed.report.analyzer_version, ANALYZER_VERSION);
+        let stored = tracks(&state).expect("tracks")[0]
+            .quality
+            .clone()
+            .expect("stored");
+        assert_eq!(stored.analyzer_version, ANALYZER_VERSION);
     }
 
     #[test]
@@ -360,5 +445,17 @@ mod tests {
         )
         .expect_err("missing");
         assert_eq!(err.code, "io");
+    }
+
+    #[test]
+    fn track_forensics_returns_calibrated_profiles_and_expected_ceiling() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = scanned_state(&dir, 1);
+        let id = tracks(&state).expect("tracks")[0].id;
+        let forensics = forensics_for_track(state.library_path(), id).expect("forensics");
+        assert_eq!(forensics.mean_db.len(), 256);
+        assert_eq!(forensics.hold_db.len(), 256);
+        assert!(forensics.nyquist_hz > 0.0);
+        assert!(forensics.expected_cutoff_hz.is_some());
     }
 }

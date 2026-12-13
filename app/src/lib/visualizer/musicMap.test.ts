@@ -95,4 +95,17 @@ describe("evaluateMusicState", () => {
     expect(state.barsToNext).toBeNull();
     expect(state.anticipation).toBe(0);
   });
+
+  it("counts bars against an explicit fused bar grid", () => {
+    const map = testMap();
+    // Twice as many bars (half-time Music Understanding fused to full tempo).
+    const splitBars = Array.from({ length: 48 }, (_, i) => i * (BAR / 2));
+    const state = evaluateMusicState(map, 12.1, splitBars);
+    expect(state.barsToNext).toBe(4);
+    // Anticipation covers the last 2 split bars (14 s to 16 s), not 12 s to 16 s.
+    expect(evaluateMusicState(map, 13.5, splitBars).anticipation).toBe(0);
+    expect(evaluateMusicState(map, 15, splitBars).anticipation).toBeCloseTo(
+      0.25,
+    );
+  });
 });

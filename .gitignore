@@ -6,3 +6,10 @@ tests/fixtures/private/
 /local/
 /.claude/worktrees/
 /app/src-tauri/binaries/
+
+# Python tooling in scripts/
+/scripts/.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+__pycache__/

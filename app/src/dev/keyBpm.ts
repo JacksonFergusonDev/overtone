@@ -66,6 +66,7 @@ export function mockKeyBpm(
         chosenKey?.camelot != null &&
         keyDisplay(r.key)?.camelot !== chosenKey.camelot,
     ),
+    bpm_review: null,
     readings,
   };
 }

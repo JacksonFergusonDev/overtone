@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use overtone_model::{KeyBpmReading, KeyBpmSource, TrackId};
+use overtone_model::{GridReview, KeyBpmReading, KeyBpmSource, TrackId};
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Library, LibraryError, now_millis};
@@ -133,6 +133,59 @@ impl Library {
             })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(ids)
+    }
+
+    /// Records whether `track`'s beat grids need a person's check, for the
+    /// audio it has now. `None` clears the flag.
+    pub fn save_grid_review(
+        &mut self,
+        track: TrackId,
+        review: Option<GridReview>,
+    ) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "INSERT INTO analyzed_key_bpm (track_id, bpm_review, bpm_review_audio_hash) \
+             SELECT id, ?2, audio_hash FROM tracks WHERE id = ?1 \
+             ON CONFLICT (track_id) DO UPDATE SET bpm_review = excluded.bpm_review, \
+             bpm_review_audio_hash = excluded.bpm_review_audio_hash",
+            params![track.0, review.map(GridReview::as_str)],
+        )?;
+        Ok(())
+    }
+
+    /// `track`'s grid review flag, if it was set for the audio it has now.
+    pub(crate) fn grid_review_for(
+        &self,
+        track: TrackId,
+    ) -> Result<Option<GridReview>, LibraryError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT a.bpm_review FROM analyzed_key_bpm a JOIN tracks t ON t.id = a.track_id \
+                 WHERE a.track_id = ?1 AND a.bpm_review IS NOT NULL \
+                 AND a.bpm_review_audio_hash IS t.audio_hash",
+                [track.0],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|text| GridReview::parse(&text)))
+    }
+
+    /// Every flagged track's reason, for audio that hasn't changed since.
+    pub(crate) fn all_grid_reviews(&self) -> Result<HashMap<TrackId, GridReview>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT a.track_id, a.bpm_review FROM analyzed_key_bpm a \
+             JOIN tracks t ON t.id = a.track_id WHERE a.bpm_review IS NOT NULL \
+             AND a.bpm_review_audio_hash IS t.audio_hash",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((TrackId(row.get(0)?), row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, text)| GridReview::parse(&text).map(|r| (id, r)))
+            .collect())
     }
 
     pub(crate) fn analyzed_key_bpm_for(
@@ -316,6 +369,54 @@ mod tests {
         algorithm: "libkeyfinder",
         version: 1,
     };
+
+    #[test]
+    fn grid_review_flags_follow_the_audio_and_can_be_cleared() {
+        let mut library = Library::open_in_memory().expect("open");
+        let mut a = scanned("/m/a.flac");
+        a.audio_hash = Some("hash-1".into());
+        let (a, _) = library.upsert_scanned(&a).expect("upsert");
+        let (b, _) = library
+            .upsert_scanned(&scanned("/m/b.flac"))
+            .expect("upsert b");
+        assert_eq!(library.track(a).expect("track").key_bpm.bpm_review, None);
+
+        library
+            .save_grid_review(a, Some(GridReview::BeatsDisagree))
+            .expect("flag");
+        let flagged = |library: &Library| {
+            let one = library.track(a).expect("track").key_bpm.bpm_review;
+            let all = library
+                .tracks()
+                .expect("tracks")
+                .into_iter()
+                .find(|t| t.id == a)
+                .expect("a")
+                .key_bpm
+                .bpm_review;
+            assert_eq!(one, all);
+            one
+        };
+        assert_eq!(flagged(&library), Some(GridReview::BeatsDisagree));
+        assert_eq!(library.track(b).expect("b").key_bpm.bpm_review, None);
+        // A flag alone adds no BPM reading.
+        let readings = library.track(a).expect("track").key_bpm.readings;
+        assert!(readings.iter().all(|r| r.source != KeyBpmSource::Analysis));
+
+        // The flag belongs to the audio it was computed from.
+        let mut changed = scanned("/m/a.flac");
+        changed.audio_hash = Some("hash-2".into());
+        changed.file_size += 1;
+        library.upsert_scanned(&changed).expect("upsert changed");
+        assert_eq!(flagged(&library), None);
+
+        library
+            .save_grid_review(a, Some(GridReview::TempoVaries))
+            .expect("flag again");
+        assert_eq!(flagged(&library), Some(GridReview::TempoVaries));
+        library.save_grid_review(a, None).expect("clear");
+        assert_eq!(flagged(&library), None);
+    }
 
     #[test]
     fn analyzed_values_fill_in_last_and_never_override() {
