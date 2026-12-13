@@ -677,7 +677,7 @@ fn describe_wall(wall: &Wall) -> String {
     )
 }
 
-pub(crate) fn judge(summary: &Summary, context: Context) -> Judgement {
+pub(crate) fn judge(summary: &Summary, context: &Context) -> Judgement {
     let grid = Grid::new(summary);
     let mut features = SpectralFeatures {
         reference_db: Grid::median_of(grid.smooth.get(grid.range(1000.0, 8000.0)))
@@ -811,7 +811,7 @@ fn decoded_lossy(grid: &FrameGrid, features: &SpectralFeatures, container: &str)
     )
 }
 
-fn judge_lossless(features: &SpectralFeatures, context: Context) -> Outcome {
+fn judge_lossless(features: &SpectralFeatures, context: &Context) -> Outcome {
     let container = container_name(context.format);
     if let Some(grid) = features.frame_grid.found() {
         return decoded_lossy(grid, features, container);
@@ -935,7 +935,7 @@ fn judge_lossless(features: &SpectralFeatures, context: Context) -> Outcome {
     no_wall_inconclusive(features)
 }
 
-fn judge_hires(grid: &Grid, features: &SpectralFeatures, context: Context) -> Outcome {
+fn judge_hires(grid: &Grid, features: &SpectralFeatures, context: &Context) -> Outcome {
     let container = format!(
         "{:.1} kHz {}",
         context.sample_rate as f32 / 1000.0,
@@ -985,7 +985,7 @@ fn judge_hires(grid: &Grid, features: &SpectralFeatures, context: Context) -> Ou
     )
 }
 
-fn judge_lossy(features: &SpectralFeatures, context: Context) -> Outcome {
+fn judge_lossy(features: &SpectralFeatures, context: &Context) -> Outcome {
     let codec = container_name(context.format);
     let Some(kbps) = context.bitrate_kbps else {
         return Outcome::inconclusive(format!(

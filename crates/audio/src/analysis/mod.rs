@@ -158,11 +158,11 @@ pub fn inspect_forensics(
         .map_err(|_| err)?,
         (Err(err), None) => return Err(err),
     };
-    if include_model && second_opinion::applies_to(format) {
-        if let Ok(windows) = catch_unwind(AssertUnwindSafe(|| second_opinion::score_windows(path)))
-        {
-            forensics.model_windows = windows;
-        }
+    if include_model
+        && second_opinion::applies_to(format)
+        && let Ok(windows) = catch_unwind(AssertUnwindSafe(|| second_opinion::score_windows(path)))
+    {
+        forensics.model_windows = windows;
     }
     Ok(forensics)
 }
@@ -246,7 +246,7 @@ fn forensics_from_source(
     };
     let judgement = verdict::judge(
         &summary,
-        verdict::Context {
+        &verdict::Context {
             format: info.format,
             sample_rate,
             bitrate_kbps,
@@ -255,8 +255,7 @@ fn forensics_from_source(
     );
     let padded_spans = depth
         .map(bit_depth::BitDepthCheck::finish_with_spans)
-        .map(|(_, spans)| spans)
-        .unwrap_or_default();
+        .map_or_default(|(_, spans)| spans);
 
     let fft_n = spectrum::fft_len(sample_rate);
     let offset_db = spectrogram::level_offset_db(fft_n);
@@ -310,11 +309,14 @@ fn forensics_from_source(
         _ => None,
     };
 
+    #[allow(clippy::cast_possible_truncation)]
+    let duration_sec = duration_secs as f32;
+
     Ok((
         TrackForensics {
             sample_rate_hz: sample_rate,
             nyquist_hz: sample_rate as f32 / 2.0,
-            duration_sec: duration_secs as f32,
+            duration_sec,
             expected_cutoff_hz,
             expected_cutoff_label,
             wall,
@@ -619,7 +621,7 @@ fn analyze_source(
     };
     let judgement = verdict::judge(
         &summary,
-        verdict::Context {
+        &verdict::Context {
             format: info.format,
             sample_rate,
             bitrate_kbps,
