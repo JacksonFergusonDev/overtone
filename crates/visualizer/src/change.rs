@@ -117,6 +117,19 @@ impl<const N: usize> Change<N> {
         weights
     }
 
+    pub const fn origin(&self) -> usize {
+        self.from
+    }
+
+    pub const fn target(&self) -> usize {
+        self.to
+    }
+
+    /// How far the change is, from 0 at the old look to 1 at the new.
+    pub const fn progress(&self) -> f32 {
+        self.progress
+    }
+
     /// Old look, new look, direction, pace.
     pub fn row(&self) -> Vec4 {
         [

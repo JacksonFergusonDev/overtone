@@ -1,7 +1,7 @@
-//! Renders the particle visualizer offline, one fixed 1/60 s step at a time,
+//! Renders a visualizer offline, one fixed 1/60 s step at a time,
 //! so a look can be reviewed and compared without playing anything.
 //!
-//! `capture <track> --at 41.3,41.8,42.4 [--look 0] [--then LOOK@SECONDS] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--bench]`
+//! `capture <track> --at 41.3,41.8,42.4 [--scene particles|ink] [--look 0] [--then LOOK@SECONDS,...] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--detail N] [--bench]`
 //!
 //! `--frames FILE.bin --beats FILE.json` stands in for `<track>`: the bin
 //! file is packed frames recorded at 60 fps from time 0, the json a
@@ -27,9 +27,9 @@ use overtone_audio::analysis::decode::Decoder;
 use overtone_audio::visualizer::VisualizerDsp;
 use overtone_model::BeatStructure;
 use overtone_visualizer::frame::{BeatState, FRAME_BYTES, Frame};
-use overtone_visualizer::particles::{LOOKS, Particles, Quality};
+use shared::{Choice, Options};
 
-const USAGE: &str = "usage: capture <track> --at T1,T2,... [--look N] [--then LOOK@SECONDS] [--size WxH] [--out FILE.png] [--cols N] [--lead SECONDS] [--particles N] [--grid N] [--bench]
+const USAGE: &str = "usage: capture <track> --at T1,T2,... [--scene particles|ink] [--look N] [--then LOOK@SECONDS,...] [--size WxH] [--out FILE.png] [--cols N] [--lead SECONDS] [--particles N] [--grid N] [--detail N] [--bench]
        capture --frames FILE.bin [--beats FILE.json] --at T1,T2,... (same options)";
 const FPS: f64 = 60.0;
 const STEP: f32 = 1.0 / 60.0;
@@ -52,13 +52,13 @@ struct Args {
     source: Source,
     at: Vec<f64>,
     look: usize,
-    /// A look to change to, and when.
-    then: Option<(usize, f64)>,
+    /// Looks to change to, and when.
+    then: Vec<(usize, f64)>,
     size: (u32, u32),
     out: PathBuf,
     cols: usize,
     lead: f64,
-    quality: Quality,
+    scene: Choice,
     bench: bool,
 }
 
@@ -67,12 +67,12 @@ fn parse_args() -> Result<Args, String> {
     let (mut frames, mut beats) = (None, None);
     let mut at = Vec::new();
     let mut look = 0;
-    let mut then = None;
+    let mut then = Vec::new();
     let mut size = (1500, 1000);
     let mut out = std::env::temp_dir().join("overtone-visualizer/sheet.png");
     let mut cols = 3;
     let mut lead = 8.0;
-    let mut quality = Quality::default();
+    let mut options = Options::default();
     let mut bench = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -105,11 +105,13 @@ fn parse_args() -> Result<Args, String> {
                     .ok_or_else(bad)?;
             }
             "--then" => {
-                let (look, time) = value.split_once('@').ok_or_else(bad)?;
-                then = Some((
-                    look.parse().map_err(|_| bad())?,
-                    time.parse().map_err(|_| bad())?,
-                ));
+                for change in value.split(',') {
+                    let (look, time) = change.split_once('@').ok_or_else(bad)?;
+                    then.push((
+                        look.parse().map_err(|_| bad())?,
+                        time.parse().map_err(|_| bad())?,
+                    ));
+                }
             }
             "--look" => look = value.parse().map_err(|_| bad())?,
             "--size" => {
@@ -125,10 +127,9 @@ fn parse_args() -> Result<Args, String> {
                     .filter(|l| l.is_finite() && *l >= 0.0)
                     .ok_or_else(bad)?;
             }
-            "--particles" => quality.particles = value.parse().map_err(|_| bad())?,
-            "--grid" => quality.grid = value.parse().map_err(|_| bad())?,
             "--frames" => frames = Some(PathBuf::from(&value)),
             "--beats" => beats = Some(PathBuf::from(&value)),
+            _ if options.take(&arg, &value)? => {}
             _ => return Err(format!("unknown option {arg}")),
         }
     }
@@ -150,17 +151,16 @@ fn parse_args() -> Result<Args, String> {
         return Err("--at is required, for example --at 41.3,41.8".to_string());
     }
     at.sort_by(f64::total_cmp);
-    if look >= LOOKS {
-        return Err(format!("--look must be below {LOOKS}"));
+    let scene = options.choice()?;
+    let looks = scene.looks().len();
+    if look >= looks {
+        return Err(format!("--look must be below {looks}"));
     }
     if size.0 == 0 || size.1 == 0 || size.0 > 8192 || size.1 > 8192 {
         return Err("--size must be between 1x1 and 8192x8192".to_string());
     }
     if cols == 0 {
         return Err("--cols must be above zero".to_string());
-    }
-    if quality.particles == 0 || quality.grid == 0 {
-        return Err("--particles and --grid must be above zero".to_string());
     }
     Ok(Args {
         source,
@@ -171,7 +171,7 @@ fn parse_args() -> Result<Args, String> {
         out,
         cols,
         lead,
-        quality,
+        scene,
         bench,
     })
 }
@@ -489,9 +489,9 @@ fn run(args: &Args) -> Result<(), String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let (_adapter, device, queue) = shared::gpu(None, &instance);
     let target = Target::new(&device, args.size.0, args.size.1);
-    let mut particles = Particles::new(&device, &queue, FORMAT, args.quality);
-    particles.resize(&device, args.size.0, args.size.1);
-    particles.set_look(args.look, true);
+    let mut scene = args.scene.open(&device, &queue, FORMAT);
+    scene.resize(&device, args.size.0, args.size.1);
+    scene.set_look(args.look, true);
 
     let mut pacer = Pacer {
         pending: VecDeque::new(),
@@ -516,16 +516,16 @@ fn run(args: &Args) -> Result<(), String> {
 
     while next_capture < args.at.len() {
         let (frame, beat) = upcoming(source.as_mut(), step)?;
-        if let Some((look, time)) = args.then
-            && step_of(time) == step
-        {
-            particles.set_look(look, false);
+        for &(look, time) in &args.then {
+            if step_of(time) == step {
+                scene.set_look(look, false);
+            }
         }
-        particles.update(STEP, &frame, &beat);
+        scene.update(STEP, &frame, &beat);
         if step >= render_step {
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            particles.render(&queue, &mut encoder, &target.view);
+            scene.render(&queue, &mut encoder, &target.view);
             let capturing = step_of(args.at[next_capture]) == step;
             if capturing {
                 target.copy_to_buffer(&mut encoder);
@@ -538,7 +538,7 @@ fn run(args: &Args) -> Result<(), String> {
                 }
                 // Several requested times can fall on one step.
                 while next_capture < args.at.len() && step_of(args.at[next_capture]) == step {
-                    println!("{:.2} s: {}", args.at[next_capture], particles.status());
+                    println!("{:.2} s: {}", args.at[next_capture], scene.status());
                     cells.push(target.read_rgb(&device));
                     next_capture += 1;
                 }
@@ -563,10 +563,10 @@ fn run(args: &Args) -> Result<(), String> {
         wait(&device, None);
         let started = Instant::now();
         for (frame, beat) in &inputs {
-            particles.update(STEP, frame, beat);
+            scene.update(STEP, frame, beat);
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            particles.render(&queue, &mut encoder, &target.view);
+            scene.render(&queue, &mut encoder, &target.view);
             pacer.submit(&device, &queue, encoder);
         }
         wait(&device, None);

@@ -18,6 +18,18 @@ pub(crate) use shader;
 
 pub const BLOOM: &str = shader!("shaders/bloom.wgsl");
 
+/// Limits for large pictures, grids, and particle counts, which need more than
+/// the defaults.
+pub fn large_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
+    let has = adapter.limits();
+    wgpu::Limits {
+        max_buffer_size: has.max_buffer_size,
+        max_storage_buffer_binding_size: has.max_storage_buffer_binding_size,
+        max_texture_dimension_2d: has.max_texture_dimension_2d,
+        ..wgpu::Limits::default()
+    }
+}
+
 /// A compute shader and the resources it runs on.
 #[derive(Debug)]
 pub struct Pass {
@@ -113,6 +125,15 @@ pub fn buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
 }
 
 pub fn texture(device: &wgpu::Device, label: &str, size: [u32; 3]) -> wgpu::TextureView {
+    texture_of(device, label, size, HDR)
+}
+
+pub fn texture_of(
+    device: &wgpu::Device,
+    label: &str,
+    size: [u32; 3],
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
     let [width, height, depth_or_array_layers] = size;
     device
         .create_texture(&wgpu::TextureDescriptor {
@@ -129,7 +150,7 @@ pub fn texture(device: &wgpu::Device, label: &str, size: [u32; 3]) -> wgpu::Text
             } else {
                 wgpu::TextureDimension::D2
             },
-            format: HDR,
+            format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
             view_formats: &[],
             texture_binding_view_dimension: None,

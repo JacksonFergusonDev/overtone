@@ -1,0 +1,369 @@
+//! Runs the Ink shaders: the fluid, the ink it carries, and the finished
+//! picture.
+
+use wgpu::util::{BufferInitDescriptor, DeviceExt};
+
+use super::Quality;
+use super::motion::{CUTS, Motion, NIBS, POPS, WELLS, WHIRLS};
+use super::score::{TOTALS, VOICES};
+use crate::gpu::{
+    Bloom, BloomPasses, Pass, Vec4, bind, buffer, grade_pipeline, kernel, shader, texture,
+    texture_of, view,
+};
+
+/// Rounds of pressure solving per step.
+const PRESSURE_ROUNDS: usize = 16;
+/// How much larger than the picture the tank is, so its walls stay unseen.
+const TANK: f32 = 1.06;
+/// Most pixels on the picture's short side.
+const PICTURE_SIDE: u32 = 1440;
+const PARAM_ROWS: usize = 14 + WELLS + 2 * NIBS + WHIRLS + 2 * CUTS + POPS + VOICES;
+
+const STIR: &str = shader!(
+    "shaders/common.wgsl",
+    "shaders/flows.wgsl",
+    "shaders/stir.wgsl"
+);
+const GATHER: &str = shader!("shaders/gather.wgsl");
+const PRESSURE: &str = shader!("shaders/pressure.wgsl");
+const SETTLE: &str = shader!("shaders/settle.wgsl");
+const CURRENT: &str = shader!(
+    "shaders/common.wgsl",
+    "shaders/flows.wgsl",
+    "shaders/current.wgsl"
+);
+const INK: &str = shader!(
+    "shaders/common.wgsl",
+    "shaders/flows.wgsl",
+    "shaders/ink.wgsl"
+);
+const DEVELOP: &str = shader!("shaders/common.wgsl", "shaders/develop.wgsl");
+const GRADE: &str = shader!(
+    "shaders/common.wgsl",
+    "../shaders/screen.wgsl",
+    "shaders/grade.wgsl"
+);
+
+/// Everything sized to the picture: here that is all but the shaders.
+#[derive(Debug)]
+struct Picture {
+    size: [u32; 2],
+    /// Half the tank's size, with the picture's short side from -1 to 1.
+    tank: [f32; 2],
+    cells: [u32; 2],
+    /// Two textures that take turns holding the newest ink.
+    ink: [wgpu::TextureView; 2],
+    /// Stir and gather.
+    stir: [Pass; 2],
+    /// The two halves of the checkerboard.
+    pressure: [Pass; 2],
+    settle: Pass,
+    current: Pass,
+    /// Per frame parity: each reads the ink the other wrote.
+    carry: [Pass; 2],
+    develop: [Pass; 2],
+    bloom: BloomPasses,
+    grade: wgpu::BindGroup,
+}
+
+#[derive(Debug)]
+pub struct Gpu {
+    quality: Quality,
+    frame: u32,
+    /// Frames since the picture last changed size.
+    drawn: u32,
+    params: wgpu::Buffer,
+    score: wgpu::Buffer,
+    sampler: wgpu::Sampler,
+    stir: wgpu::ComputePipeline,
+    gather: wgpu::ComputePipeline,
+    settle: wgpu::ComputePipeline,
+    current: wgpu::ComputePipeline,
+    carry: wgpu::ComputePipeline,
+    develop: wgpu::ComputePipeline,
+    bloom: Bloom,
+    grade: wgpu::RenderPipeline,
+    picture: Option<Picture>,
+}
+
+impl Gpu {
+    pub fn new(device: &wgpu::Device, output: wgpu::TextureFormat, quality: Quality) -> Self {
+        let quality = Quality {
+            grid: quality.grid.clamp(32, 512).next_multiple_of(8),
+            detail: quality.detail.clamp(1, 8),
+        };
+        Self {
+            params: device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("ink params"),
+                contents: &[0; PARAM_ROWS * 16],
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            }),
+            score: buffer(device, "score", TOTALS as u64 * 16),
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("ink sampler"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
+            stir: kernel(device, "stir ink", STIR, "main", &[]),
+            gather: kernel(device, "gather ink", GATHER, "main", &[]),
+            settle: kernel(device, "settle ink", SETTLE, "main", &[]),
+            current: kernel(device, "ink current", CURRENT, "main", &[]),
+            carry: kernel(device, "carry ink", INK, "main", &[]),
+            develop: kernel(device, "develop ink", DEVELOP, "main", &[]),
+            bloom: Bloom::new(device),
+            grade: grade_pipeline(device, output, GRADE),
+            quality,
+            frame: 0,
+            drawn: 0,
+            picture: None,
+        }
+    }
+
+    pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        let (width, height) = (width.max(1), height.max(1));
+        let short = width.min(height);
+        let fit = |side: u32| {
+            if short > PICTURE_SIDE {
+                side * PICTURE_SIDE / short
+            } else {
+                side
+            }
+            .max(1)
+        };
+        let size = [fit(width), fit(height)];
+        if self.picture.as_ref().is_none_or(|p| p.size != size) {
+            self.picture = Some(self.picture(device, size));
+            self.drawn = 0;
+        }
+    }
+
+    fn picture(&self, device: &wgpu::Device, size: [u32; 2]) -> Picture {
+        let short = size[0].min(size[1]) as f32;
+        let cell = 2.0 * TANK / self.quality.grid as f32;
+        // Whole blocks of 16 cells, half a checkerboard each.
+        let cells = size.map(|side| {
+            ((side as f32 / short * 2.0 * TANK / cell).round() as u32).next_multiple_of(16)
+        });
+        let tank = cells.map(|n| n as f32 * cell / 2.0);
+        let ink_size = cells.map(|n| n * self.quality.detail);
+
+        let pass = |pipeline: &wgpu::ComputePipeline,
+                    size: [u32; 2],
+                    resources: &[wgpu::BindingResource<'_>]| {
+            Pass::flat(device, pipeline, size, resources)
+        };
+        let uniform = || self.params.as_entire_binding();
+        let filter = || wgpu::BindingResource::Sampler(&self.sampler);
+        let flat = |label, [w, h]: [u32; 2]| texture(device, label, [w, h, 1]);
+        let bytes = u64::from(cells[0]) * u64::from(cells[1]) * 4;
+        let excess = buffer(device, "ink excess", bytes);
+        let pressure = buffer(device, "ink pressure", bytes);
+        let velocity = flat("ink velocity", cells);
+        let stirred = flat("stirred ink velocity", cells);
+        let current_size = ink_size.map(|side| side.div_ceil(2));
+        let current = flat("ink current", current_size);
+        let ink = ["ink 0", "ink 1"].map(|label| {
+            let [w, h] = ink_size;
+            texture_of(device, label, [w, h, 1], wgpu::TextureFormat::Rg32Float)
+        });
+        let developed = flat("ink picture", size);
+        let pictures = [developed.clone(), developed.clone()];
+        let bloom = self.bloom.passes(device, &self.sampler, &pictures, size);
+        let half = [cells[0] / 2, cells[1]];
+        let constants = [
+            ("ACROSS", f64::from(cells[0])),
+            ("DOWN", f64::from(cells[1])),
+        ];
+        Picture {
+            stir: [
+                pass(
+                    &self.stir,
+                    cells,
+                    &[uniform(), view(&velocity), filter(), view(&stirred)],
+                ),
+                pass(
+                    &self.gather,
+                    cells,
+                    &[view(&stirred), excess.as_entire_binding()],
+                ),
+            ],
+            pressure: ["even", "odd"].map(|entry| {
+                pass(
+                    &kernel(device, "ink pressure", PRESSURE, entry, &constants),
+                    half,
+                    &[excess.as_entire_binding(), pressure.as_entire_binding()],
+                )
+            }),
+            settle: pass(
+                &self.settle,
+                cells,
+                &[
+                    view(&stirred),
+                    pressure.as_entire_binding(),
+                    view(&velocity),
+                ],
+            ),
+            current: pass(
+                &self.current,
+                current_size,
+                &[uniform(), view(&velocity), filter(), view(&current)],
+            ),
+            carry: [0, 1].map(|parity| {
+                pass(
+                    &self.carry,
+                    ink_size,
+                    &[
+                        uniform(),
+                        view(&current),
+                        filter(),
+                        view(&ink[1 - parity]),
+                        view(&ink[parity]),
+                    ],
+                )
+            }),
+            develop: [0, 1].map(|parity| {
+                pass(
+                    &self.develop,
+                    size,
+                    &[
+                        uniform(),
+                        view(&ink[parity]),
+                        self.score.as_entire_binding(),
+                        view(&developed),
+                    ],
+                )
+            }),
+            grade: bind(
+                device,
+                &self.grade.get_bind_group_layout(0),
+                0,
+                &[uniform(), view(&developed), view(&bloom.glow), filter()],
+            ),
+            bloom,
+            ink,
+            size,
+            tank,
+            cells,
+        }
+    }
+
+    pub fn render(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        motion: &Motion,
+        dt: f32,
+    ) {
+        let Some(picture) = &self.picture else {
+            return;
+        };
+        let rows = params(motion, picture, self.quality, self.drawn, dt);
+        queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&rows));
+        queue.write_buffer(&self.score, 0, bytemuck::cast_slice(&motion.score.totals()));
+        let parity = (self.frame % 2) as usize;
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("ink"),
+                timestamp_writes: None,
+            });
+            for step in &picture.stir {
+                step.run(&mut pass);
+            }
+            for _ in 0..PRESSURE_ROUNDS {
+                for half in &picture.pressure {
+                    half.run(&mut pass);
+                }
+            }
+            picture.settle.run(&mut pass);
+            picture.current.run(&mut pass);
+            picture.carry[parity].run(&mut pass);
+            picture.develop[parity].run(&mut pass);
+            for step in &picture.bloom.steps[0] {
+                step.run(&mut pass);
+            }
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("ink grade"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.grade);
+        pass.set_bind_group(0, &picture.grade, &[]);
+        pass.draw(0..3, 0..1);
+        self.frame = self.frame.wrapping_add(1);
+        self.drawn = self.drawn.saturating_add(1);
+    }
+}
+
+/// Lays the motion out as `Params` in `common.wgsl`.
+fn params(
+    motion: &Motion,
+    picture: &Picture,
+    quality: Quality,
+    frame: u32,
+    dt: f32,
+) -> [Vec4; PARAM_ROWS] {
+    let [width, height] = picture.size.map(|side| side as f32);
+    let [x, y] = motion.sweep();
+    let head = [
+        [width, height, picture.tank[0], picture.tank[1]],
+        [
+            picture.cells[0] as f32,
+            picture.cells[1] as f32,
+            quality.detail as f32,
+            0.0,
+        ],
+        [motion.time, dt, frame as f32, motion.score.since()],
+        [
+            motion.change.origin() as f32,
+            motion.change.target() as f32,
+            motion.change.progress(),
+            motion.pace,
+        ],
+        [
+            x,
+            y,
+            picture.tank[0] * x.abs() + picture.tank[1] * y.abs(),
+            0.45,
+        ],
+        [motion.drive, motion.tension, motion.drain, motion.loudness],
+        [motion.bass, motion.bass_pitch, motion.ripple, motion.mids],
+        [
+            motion.kick,
+            (motion.kicks_heard % 64) as f32 * 0.37,
+            motion.beat * motion.beat,
+            0.0,
+        ],
+        [motion.drop_age, motion.drop, motion.burst, motion.splash],
+        motion.focus,
+        motion.marble,
+        motion.comb,
+        motion.mandala,
+        motion.foam,
+    ];
+    let mut rows = [[0.0; 4]; PARAM_ROWS];
+    let all = head
+        .iter()
+        .chain(&motion.wells)
+        .chain(&motion.nibs)
+        .chain(&motion.hairs)
+        .chain(&motion.whirls)
+        .chain(&motion.slashes)
+        .chain(&motion.cuts)
+        .chain(&motion.pops)
+        .chain(motion.score.washes());
+    for (slot, value) in rows.iter_mut().zip(all) {
+        *slot = *value;
+    }
+    rows
+}

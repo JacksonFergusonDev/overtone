@@ -338,6 +338,21 @@ impl MusicEvents {
     }
 }
 
+impl MusicEvents {
+    /// One line about what the music is doing, for debugging.
+    pub fn status(&self, bass: f32, beat: f32) -> String {
+        format!(
+            "kick {:.2} clap {:.2} drive {:.2} tension {:.2} drop {:.2} bass {bass:.2} pitch {:.2} downbeat {beat:.2}",
+            self.kick.age.min(99.0),
+            self.snare.age.min(99.0),
+            self.drive,
+            self.tension,
+            self.drop_age.min(99.0),
+            self.bass_pitch,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

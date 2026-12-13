@@ -1,6 +1,6 @@
-//! A live window for the particle visualizer, driven by a playing track.
+//! A live window for a visualizer, driven by a playing track.
 //!
-//! `cargo run --release -p overtone-visualizer --example particles -- <track> [--particles N] [--grid N] [--start SECONDS] [--volume PERCENT]`
+//! `cargo run --release -p overtone-visualizer --example particles -- <track> [--scene particles|ink] [--particles N] [--grid N] [--detail N] [--start SECONDS] [--volume PERCENT]`
 
 mod shared;
 
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use overtone_audio::playback::PlaybackEngine;
 use overtone_model::BeatStructure;
 use overtone_visualizer::frame::{BeatState, Frame};
-use overtone_visualizer::particles::{LOOKS, Particles, Quality};
+use shared::{Choice, Options, Scene};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, WindowEvent};
@@ -20,14 +20,12 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
-const TITLE: &str = "Overtone Particles";
-const USAGE: &str =
-    "usage: particles <track> [--particles N] [--grid N] [--start SECONDS] [--volume PERCENT]";
+const USAGE: &str = "usage: particles <track> [--scene particles|ink] [--particles N] [--grid N] [--detail N] [--start SECONDS] [--volume PERCENT]";
 const KEYS: &str = "\
 keys:
   Space        play or pause
   Left/Right   seek 10 s (Shift: 60 s)
-  1 to 5       cloud, knot, galaxy, sphere, hypercube
+  1 to 5       choose a look
   N            next look
   F            borderless fullscreen
   Up/Down      volume
@@ -42,14 +40,14 @@ const OCCLUDED_RETRY: Duration = Duration::from_millis(100);
 
 struct Args {
     track: PathBuf,
-    quality: Quality,
+    scene: Choice,
     start: f64,
     volume: Option<f32>,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut track = None;
-    let mut quality = Quality::default();
+    let mut options = Options::default();
     let mut start = 0.0;
     let mut volume = None;
     let mut args = std::env::args().skip(1);
@@ -58,15 +56,9 @@ fn parse_args() -> Result<Args, String> {
             args.next().ok_or_else(|| format!("{name} needs a value"))
         };
         match arg.as_str() {
-            "--particles" => {
-                quality.particles = number("--particles")?
-                    .parse()
-                    .map_err(|_| "--particles needs a whole number".to_string())?;
-            }
-            "--grid" => {
-                quality.grid = number("--grid")?
-                    .parse()
-                    .map_err(|_| "--grid needs a whole number".to_string())?;
+            "--scene" | "--particles" | "--grid" | "--detail" => {
+                let value = number(&arg)?;
+                options.take(&arg, &value)?;
             }
             "--start" => {
                 start = number("--start")?
@@ -93,12 +85,9 @@ fn parse_args() -> Result<Args, String> {
     if !track.is_file() {
         return Err(format!("{} is not a file", track.display()));
     }
-    if quality.particles == 0 || quality.grid == 0 {
-        return Err("--particles and --grid must be above zero".to_string());
-    }
     Ok(Args {
         track,
-        quality,
+        scene: options.choice()?,
         start,
         volume,
     })
@@ -111,7 +100,7 @@ struct Gfx {
     config: wgpu::SurfaceConfiguration,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    particles: Particles,
+    scene: Scene,
     /// False while the window has no pixels to draw into.
     sized: bool,
 }
@@ -178,7 +167,7 @@ impl App {
 
     fn create_gfx(&self, event_loop: &ActiveEventLoop) -> Option<Gfx> {
         let attributes = Window::default_attributes()
-            .with_title(TITLE)
+            .with_title(self.args.scene.title())
             .with_inner_size(LogicalSize::new(1280.0, 860.0));
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
@@ -212,7 +201,7 @@ impl App {
             config.format = format;
         }
         config.present_mode = wgpu::PresentMode::Fifo;
-        let particles = Particles::new(&device, &queue, config.format, self.args.quality);
+        let scene = self.args.scene.open(&device, &queue, config.format);
         let mut gfx = Gfx {
             window,
             instance,
@@ -220,21 +209,21 @@ impl App {
             config,
             device,
             queue,
-            particles,
+            scene,
             sized: false,
         };
-        gfx.particles.set_look(self.look, true);
+        gfx.scene.set_look(self.look, true);
         gfx.reconfigure();
         Some(gfx)
     }
 
     fn set_look(&mut self, index: usize, manual: bool) {
-        self.look = index % LOOKS;
+        self.look = index % self.args.scene.looks().len();
         if manual {
             self.auto_look = false;
         }
         if let Some(gfx) = &mut self.gfx {
-            gfx.particles.set_look(self.look, false);
+            gfx.scene.set_look(self.look, false);
         }
     }
 
@@ -289,7 +278,7 @@ impl App {
                     if !self.show_debug
                         && let Some(gfx) = &self.gfx
                     {
-                        gfx.window.set_title(TITLE);
+                        gfx.window.set_title(self.args.scene.title());
                     }
                 }
                 "f" => {
@@ -345,7 +334,7 @@ impl App {
         self.follow_bars(&beat);
 
         let Some(gfx) = &mut self.gfx else { return };
-        gfx.particles.update(dt, &frame, &beat);
+        gfx.scene.update(dt, &frame, &beat);
         match gfx.draw() {
             Drawn::Presented | Drawn::Retry => {}
             Drawn::Occluded => self.retry_at = Some(now + OCCLUDED_RETRY),
@@ -354,10 +343,12 @@ impl App {
         if self.show_debug && now.duration_since(self.last_title) > Duration::from_millis(250) {
             self.last_title = now;
             gfx.window.set_title(&format!(
-                "{TITLE} | {:.0} fps | look {} | {}",
+                "{} | {:.0} fps | look {} {} | {}",
+                self.args.scene.title(),
                 self.fps,
                 self.look + 1,
-                gfx.particles.status()
+                self.args.scene.looks()[self.look],
+                gfx.scene.status()
             ));
         }
     }
@@ -380,7 +371,7 @@ impl Gfx {
         self.config.width = size.width;
         self.config.height = size.height;
         self.surface.configure(&self.device, &self.config);
-        self.particles.resize(&self.device, size.width, size.height);
+        self.scene.resize(&self.device, size.width, size.height);
     }
 
     fn draw(&mut self) -> Drawn {
@@ -420,7 +411,7 @@ impl Gfx {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        self.particles.render(&self.queue, &mut encoder, &view);
+        self.scene.render(&self.queue, &mut encoder, &view);
         self.queue.submit([encoder.finish()]);
         self.window.pre_present_notify();
         self.queue.present(texture);

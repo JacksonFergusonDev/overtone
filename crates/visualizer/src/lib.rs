@@ -11,6 +11,7 @@ pub mod events;
 pub mod frame;
 mod gpu;
 mod hits;
+pub mod ink;
 pub mod levels;
 pub mod particles;
 pub mod stage;
