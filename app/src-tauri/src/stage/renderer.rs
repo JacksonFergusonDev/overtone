@@ -1,0 +1,370 @@
+//! The thread that draws native visualizers, and the messages that steer it.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::time::{Duration, Instant};
+
+use overtone_audio::PlaybackEngine;
+use overtone_core::model::BeatStructure;
+use overtone_underlay::{Area, Underlay};
+use overtone_visualizer::Visualizer;
+use overtone_visualizer::frame::{BeatState, Frame};
+use overtone_visualizer::particles::{Particles, Quality};
+use overtone_visualizer::stage::{Drawn, Stage};
+use tauri::{Runtime, Webview};
+
+use crate::error::CommandError;
+use crate::ipc::StageArea;
+
+/// The visualizers drawn here, by their names in the page.
+pub const VISUALIZERS: &[&str] = &["particles"];
+
+/// Longest the simulation steps at once, so a stall doesn't launch it.
+const LONGEST_STEP: f32 = 1.0 / 20.0;
+/// How long to wait before drawing again while the window is covered.
+const COVERED_WAIT: Duration = Duration::from_millis(100);
+/// How long the page waits for a first frame. Building the shaders takes a
+/// second or two on a cold start, and much longer on a busy computer.
+const FIRST_FRAME: Duration = Duration::from_secs(60);
+
+enum Message {
+    /// Builds a visualizer before anyone asks to see it.
+    Prepare(String),
+    Show {
+        visualizer: String,
+        /// Answered once a frame is on screen, or with why there is none.
+        shown: Sender<Result<(), String>>,
+    },
+    Resize(u32, u32),
+    Hide,
+    NextLook,
+    Beats(Option<Box<BeatStructure>>),
+}
+
+type OnMain = Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
+
+/// A handle to the drawing thread.
+#[derive(Clone)]
+pub struct Renderer {
+    messages: Sender<Message>,
+    underlay: Underlay,
+    on_main: OnMain,
+    scale: Arc<dyn Fn() -> f64 + Send + Sync>,
+    stopped: Arc<AtomicBool>,
+}
+
+impl Renderer {
+    /// Puts the native view behind the page and starts the thread.
+    pub fn start<R: Runtime>(
+        webview: &Webview<R>,
+        player: &Arc<PlaybackEngine>,
+    ) -> Result<Self, CommandError> {
+        let failed = |what: &str| CommandError::internal(format!("visualizer: {what}"));
+        let (made, underlay) = mpsc::channel();
+        webview
+            .with_webview(move |page| {
+                // AppKit and the surface both need the main thread.
+                let made_one = Underlay::behind(&page).map(|underlay| {
+                    let instance =
+                        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+                    let surface = instance.create_surface(underlay);
+                    (underlay, instance, surface)
+                });
+                let _ = made.send(made_one);
+            })
+            .map_err(|err| failed(&err.to_string()))?;
+        let (underlay, instance, surface) = underlay
+            .recv()
+            .ok()
+            .flatten()
+            .ok_or_else(|| failed("no window to draw in"))?;
+        let surface = surface.map_err(|err| failed(&err.to_string()))?;
+
+        let window = webview.window();
+        let on_main: OnMain = Arc::new(move |f| {
+            // Fails only while the app is shutting down.
+            let _ = window.run_on_main_thread(f);
+        });
+        let window = webview.window();
+        let scale = Arc::new(move || window.scale_factor().unwrap_or(1.0));
+        let (messages, inbox) = mpsc::channel();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let thread = Thread {
+            inbox,
+            player: Arc::clone(player),
+            beats: None,
+            size: (1, 1),
+            visible: false,
+            waiting: Vec::new(),
+        };
+        let done = Arc::clone(&stopped);
+        std::thread::Builder::new()
+            .name("visualizer".into())
+            .spawn(move || {
+                let _done = SetOnDrop(done);
+                match pollster::block_on(Stage::open(&instance, surface)) {
+                    Ok(stage) => thread.run(stage),
+                    Err(reason) => thread.refuse(&reason),
+                }
+            })
+            .map_err(|err| failed(&err.to_string()))?;
+        Ok(Self {
+            messages,
+            underlay,
+            on_main,
+            scale,
+            stopped,
+        })
+    }
+
+    /// Whether the thread ended, after losing the GPU or failing to start.
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    pub fn show(&self, visualizer: &str, area: StageArea) -> Result<(), CommandError> {
+        let gone = || CommandError::internal("the visualizer stopped");
+        self.set_area(area);
+        let (shown, answer) = mpsc::channel();
+        self.messages
+            .send(Message::Show {
+                visualizer: visualizer.to_owned(),
+                shown,
+            })
+            .map_err(|_| gone())?;
+        self.set_visible(true);
+        let result = match answer.recv_timeout(FIRST_FRAME) {
+            Ok(result) => result.map_err(CommandError::internal),
+            Err(RecvTimeoutError::Timeout) => Err(CommandError::internal(
+                "the visualizer took too long to start",
+            )),
+            Err(RecvTimeoutError::Disconnected) => Err(gone()),
+        };
+        if result.is_err() {
+            self.set_visible(false);
+        }
+        result
+    }
+
+    pub fn prepare(&self, visualizer: &str) {
+        let _ = self.messages.send(Message::Prepare(visualizer.to_owned()));
+    }
+
+    pub fn set_area(&self, area: StageArea) {
+        let scale = (self.scale)();
+        let pixels = |length: f64| {
+            // A display side is far below 2^32 pixels, and `max` rules out
+            // negative and missing sizes.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let pixels = (length * scale).round().max(1.0) as u32;
+            pixels
+        };
+        let _ = self
+            .messages
+            .send(Message::Resize(pixels(area.width), pixels(area.height)));
+        let underlay = self.underlay;
+        (self.on_main)(Box::new(move || {
+            underlay.set_area(Area {
+                x: area.x,
+                y: area.y,
+                width: area.width,
+                height: area.height,
+                page_height: area.page_height,
+            });
+        }));
+    }
+
+    pub fn hide(&self) {
+        let _ = self.messages.send(Message::Hide);
+        self.set_visible(false);
+    }
+
+    pub fn next_look(&self) {
+        let _ = self.messages.send(Message::NextLook);
+    }
+
+    pub fn set_beats(&self, beats: Option<BeatStructure>) {
+        let _ = self.messages.send(Message::Beats(beats.map(Box::new)));
+    }
+
+    fn set_visible(&self, visible: bool) {
+        let underlay = self.underlay;
+        (self.on_main)(Box::new(move || underlay.set_visible(visible)));
+    }
+}
+
+struct SetOnDrop(Arc<AtomicBool>);
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+struct Thread {
+    inbox: Receiver<Message>,
+    player: Arc<PlaybackEngine>,
+    beats: Option<Box<BeatStructure>>,
+    size: (u32, u32),
+    visible: bool,
+    /// Pages waiting for a frame to be on screen.
+    waiting: Vec<Sender<Result<(), String>>>,
+}
+
+impl Thread {
+    /// Tells every page that asks why there is no picture.
+    fn refuse(self, reason: &str) {
+        log::error!("visualizer: {reason}");
+        while let Ok(message) = self.inbox.recv_timeout(FIRST_FRAME) {
+            if let Message::Show { shown, .. } = message {
+                let _ = shown.send(Err(reason.to_owned()));
+                return;
+            }
+        }
+    }
+
+    fn run(mut self, mut stage: Stage) {
+        let mut visualizer: Option<(String, Box<dyn Visualizer>)> = None;
+        let mut look = 0;
+        let mut last = Instant::now();
+        let mut covered = false;
+        let mut warned = false;
+        let mut shown_at = Instant::now();
+        let mut frames = 0_u32;
+        loop {
+            // Waits for work while hidden, so it costs nothing then.
+            let message = if !self.visible {
+                self.inbox
+                    .recv()
+                    .map_err(|_| RecvTimeoutError::Disconnected)
+            } else if covered {
+                self.inbox.recv_timeout(COVERED_WAIT)
+            } else {
+                self.inbox.try_recv().map_err(|err| match err {
+                    TryRecvError::Empty => RecvTimeoutError::Timeout,
+                    TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+                })
+            };
+            match message {
+                Ok(Message::Show {
+                    visualizer: name,
+                    shown,
+                }) => {
+                    if visualizer.as_ref().is_none_or(|(now, _)| *now != name) {
+                        let Some(mut made) = make(&name, &stage) else {
+                            let _ = shown.send(Err(format!("no native visualizer named {name}")));
+                            continue;
+                        };
+                        look = 0;
+                        let (width, height) = stage.size();
+                        made.resize(stage.device(), width, height);
+                        visualizer = Some((name, made));
+                    }
+                    self.visible = true;
+                    covered = false;
+                    last = Instant::now();
+                    shown_at = last;
+                    frames = 0;
+                    self.waiting.push(shown);
+                    continue;
+                }
+                Ok(Message::Prepare(name)) => {
+                    if visualizer.is_none()
+                        && let Some(mut made) = make(&name, &stage)
+                    {
+                        let (width, height) = stage.size();
+                        made.resize(stage.device(), width, height);
+                        visualizer = Some((name, made));
+                    }
+                    continue;
+                }
+                Ok(Message::Resize(width, height)) => {
+                    self.size = (width, height);
+                    continue;
+                }
+                Ok(Message::Hide) => {
+                    if self.visible {
+                        let seconds = shown_at.elapsed().as_secs_f64();
+                        log::info!(
+                            "visualizer: drew {frames} frames of {}x{} in {seconds:.1} s, {:.0} a second",
+                            self.size.0,
+                            self.size.1,
+                            f64::from(frames) / seconds.max(0.001),
+                        );
+                    }
+                    self.visible = false;
+                    continue;
+                }
+                Ok(Message::NextLook) => {
+                    if let Some((_, visualizer)) = &mut visualizer {
+                        look = (look + 1) % visualizer.looks();
+                        visualizer.set_look(look, false);
+                    }
+                    continue;
+                }
+                Ok(Message::Beats(beats)) => {
+                    self.beats = beats;
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            let Some((_, visualizer)) = &mut visualizer else {
+                self.visible = false;
+                continue;
+            };
+            // Only the last of a run of sizes is worth allocating for.
+            if stage.size() != self.size {
+                stage.resize(self.size.0, self.size.1);
+                self.size = stage.size();
+                visualizer.resize(stage.device(), self.size.0, self.size.1);
+            }
+            let now = Instant::now();
+            let dt = now.duration_since(last).as_secs_f32().min(LONGEST_STEP);
+            last = now;
+            let frame = Frame::parse(&self.player.visualizer_frame()).unwrap_or_else(|| {
+                if !warned {
+                    log::error!("visualizer: the audio engine sent a frame in an unknown layout");
+                    warned = true;
+                }
+                Frame::default()
+            });
+            let beat = BeatState::at(self.beats.as_deref(), frame.position);
+            let drawn = stage.draw(visualizer.as_mut(), dt, &frame, &beat);
+            covered = drawn == Drawn::Occluded;
+            frames += u32::from(drawn == Drawn::Presented);
+            match drawn {
+                // Covered by another window, it draws once someone can see it.
+                Drawn::Presented | Drawn::Occluded => {
+                    for page in self.waiting.drain(..) {
+                        let _ = page.send(Ok(()));
+                    }
+                }
+                Drawn::Lost => {
+                    log::error!("visualizer: lost the GPU");
+                    for page in self.waiting.drain(..) {
+                        let _ = page.send(Err("lost the GPU".into()));
+                    }
+                    return;
+                }
+                Drawn::Retry => {}
+            }
+        }
+    }
+}
+
+fn make(name: &str, stage: &Stage) -> Option<Box<dyn Visualizer>> {
+    let started = Instant::now();
+    let made: Box<dyn Visualizer> = match name {
+        "particles" => Box::new(Particles::new(
+            stage.device(),
+            stage.queue(),
+            stage.format(),
+            Quality::default(),
+        )),
+        _ => return None,
+    };
+    log::info!("visualizer: built {name} in {:.0?}", started.elapsed());
+    Some(made)
+}

@@ -64,6 +64,7 @@ strip = true
 anyhow = "1"
 beat-this = { version = "1.1.0", default-features = false }
 blake3 = "1.8.8"
+bytemuck = "1.25.2"
 # Checks the embedded Core ML models against SHA256SUMS in tests.
 sha2 = "0.11.3"
 clap = { version = "4", features = ["derive"] }
@@ -75,16 +76,19 @@ ebur128 = "0.1.11"
 # changes verdicts and needs an analyzer version bump.
 lossprint = { version = "=1.1.0", default-features = false }
 objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSGraphics", "NSResponder", "NSView"] }
 objc2-core-ml = { version = "0.3.2", default-features = false, features = ["std", "MLModel", "MLModelConfiguration", "MLMultiArray", "MLFeatureValue", "MLFeatureProvider", "MLDictionaryFeatureProvider", "MLModelError"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSError", "NSString", "NSURL", "NSValue"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSError", "NSString", "NSURL", "NSValue", "NSGeometry", "objc2-core-foundation"] }
 flacenc = "0.5.1"
 indicatif = "0.18.6"
 hound = "3.5.1"
 lofty = "=0.25.5"
+raw-window-handle = "0.6.2"
 rayon = "1.12"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 log = "0.4.29"
 png = "0.18.1"
+pollster = "1.0.3"
 quick-xml = "0.42"
 realfft = "3.5.1"
 regex = "1.12"
@@ -107,6 +111,8 @@ rustfft = "6.4.1"
 uuid = { version = "1.29", features = ["v4"] }
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
 walkdir = "2.5.1"
+wgpu = "31.0.1"
+winit = "0.30.13"
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 xattr = "1.7"
 overtone-audio = { path = "crates/audio" }
@@ -122,3 +128,5 @@ overtone-apple-helper = { path = "crates/apple-helper" }
 overtone-coreml = { path = "crates/coreml" }
 overtone-metadata = { path = "crates/metadata" }
 overtone-testkit = { path = "crates/testkit" }
+overtone-underlay = { path = "crates/underlay" }
+overtone-visualizer = { path = "crates/visualizer" }

@@ -35,6 +35,7 @@ import {
   setWindowFullscreen,
   watchWindowFullscreen,
 } from "../lib/visualizer/fullscreen";
+import { areaOf, NativeStage } from "../lib/visualizer/nativeStage";
 import type { LoudnessReference } from "../lib/visualizer/loudness";
 import { evaluateMusicState } from "../lib/visualizer/musicMap";
 import type { SceneClock } from "../lib/visualizer/sceneMotion";
@@ -78,6 +79,9 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
   { id: "cathedral", label: "Cathedral", icon: Landmark },
 ];
 
+/** How often to read the playhead while Rust draws the visualizer. */
+const NATIVE_CLOCK_MS = 100;
+
 /** Seconds without mouse or keyboard input before fullscreen hides the controls. */
 const HUD_IDLE_MS = 2500;
 
@@ -105,7 +109,10 @@ if (hot) {
   });
 }
 
-/** Full-bleed Three.js 3D visualizer driven by Rust NEON FFT + Beat This! */
+/**
+ * Full-bleed visualizer driven by Rust NEON FFT + Beat This! Three.js draws
+ * most scenes on the canvas; Rust draws the rest behind the page.
+ */
 export function VisualizerView() {
   const active = useUi((s) => s.view === "visualizer");
   const currentId = usePlayer((s) => s.currentId);
@@ -130,6 +137,13 @@ export function VisualizerView() {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<VisualizerEngine | null>(null);
+  // One stage for as long as the app runs, like the native view behind it.
+  const [nativeStage] = useState(
+    () =>
+      new NativeStage(backend, (shown) =>
+        document.documentElement.classList.toggle("native-visualizer", shown),
+      ),
+  );
   const barBeatRef = useRef<HTMLSpanElement | null>(null);
   const sectionBadgeRef = useRef<HTMLSpanElement | null>(null);
   const nextSectionRef = useRef<HTMLSpanElement | null>(null);
@@ -266,6 +280,11 @@ export function VisualizerView() {
     }
   }, [currentId]);
 
+  useEffect(() => {
+    void nativeStage.open();
+    return () => nativeStage.close();
+  }, [nativeStage]);
+
   // Initialize Three.js WebGL2 engine (and rebuild seamlessly on Vite HMR).
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -280,10 +299,12 @@ export function VisualizerView() {
         Math.max(1, rect.width),
         Math.max(1, rect.height),
       );
+      engine.setDrawnElsewhere((scene) => nativeStage.draws(scene));
       engine.setScene(useVisualizer.getState().scene);
       engine.setSceneBars(useVisualizer.getState().sceneBars);
       engine.setLoudnessReference(loudnessRef.current);
       engineRef.current = engine;
+      nativeStage.place(areaOf(stage));
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : "WebGL2 context unavailable";
@@ -297,6 +318,7 @@ export function VisualizerView() {
             const rect = entries[0]?.contentRect;
             if (rect && rect.width > 0 && rect.height > 0) {
               engine?.resize(rect.width, rect.height);
+              nativeStage.place(areaOf(stage));
             }
           })
         : null;
@@ -307,7 +329,7 @@ export function VisualizerView() {
       engineRef.current = null;
       engine?.dispose();
     };
-  }, [engineRevision]);
+  }, [engineRevision, nativeStage]);
 
   // Start loudness-reactive scenes in this track's audited loudness range.
   // Uses cached details when the inspector already loaded them, and never
@@ -367,6 +389,7 @@ export function VisualizerView() {
     let rafId = 0;
     let inFlight = false;
     let lastMs = performance.now();
+    let lastClockMs = 0;
     let cancelled = false;
 
     const tick = (nowMs: number) => {
@@ -375,7 +398,31 @@ export function VisualizerView() {
       lastMs = nowMs;
 
       const revision = playbackReadRevision();
-      if (!inFlight && revision !== null) {
+      const shown = engineRef.current?.currentScene ?? null;
+      nativeStage.want(shown);
+      if (!inFlight && revision !== null && nativeStage.visible) {
+        // Reading a frame uses up its drum hits, so leave those to Rust and
+        // ask only where the playhead is.
+        if (nowMs - lastClockMs >= NATIVE_CLOCK_MS) {
+          lastClockMs = nowMs;
+          inFlight = true;
+          void backend
+            .playerState()
+            .then((state) => {
+              if (cancelled || !isCurrentPlaybackRead(revision)) return;
+              syncClockFromFrame(
+                state.position_sec,
+                state.duration_sec,
+                state.playing,
+                state.ended,
+              );
+            })
+            .catch(() => undefined)
+            .finally(() => {
+              inFlight = false;
+            });
+        }
+      } else if (!inFlight && revision !== null) {
         inFlight = true;
         void backend
           .visualizerFrame()
@@ -442,6 +489,8 @@ export function VisualizerView() {
         };
       }
       engineRef.current?.renderFrame(dt, frame, beat, sceneClock, music);
+      nativeStage.setBeats(struct ?? null);
+      if (engineRef.current?.takeLookChange()) nativeStage.nextLook();
 
       // Update live HUD refs directly (zero React re-renders per frame).
       if (barBeatRef.current && struct) {
@@ -492,8 +541,9 @@ export function VisualizerView() {
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafId);
+      nativeStage.want(null);
     };
-  }, [active, frame]);
+  }, [active, frame, nativeStage]);
 
   const totalDuration =
     structure?.duration_sec ||

@@ -1,6 +1,6 @@
 //! Runs a compiled Core ML model (`.mlmodelc`) on macOS.
 //!
-//! This is the workspace's one exception to `forbid(unsafe_code)`: every
+//! This is one of the workspace's two exceptions to `forbid(unsafe_code)`: every
 //! `objc2-core-ml` call is `unsafe`, so they live here, in one small module
 //! with a SAFETY comment on each block, and callers get a safe API. The
 //! exception is recorded in `engineering/decisions/audio-quality-analysis.md`

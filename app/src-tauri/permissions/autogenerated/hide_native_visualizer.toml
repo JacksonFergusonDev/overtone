@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hide-native-visualizer"
+description = "Enables the hide_native_visualizer command without any pre-configured scope."
+commands.allow = ["hide_native_visualizer"]
+
+[[permission]]
+identifier = "deny-hide-native-visualizer"
+description = "Denies the hide_native_visualizer command without any pre-configured scope."
+commands.deny = ["hide_native_visualizer"]

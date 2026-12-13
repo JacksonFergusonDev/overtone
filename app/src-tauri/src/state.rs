@@ -12,6 +12,7 @@ use overtone_core::{AppStatus, CoreError};
 
 use crate::error::CommandError;
 use crate::media::MediaSession;
+use crate::stage::Stage;
 
 /// The open library, shared by every short command. Long jobs open their own
 /// connection to `library_path` so they never hold this lock.
@@ -33,6 +34,7 @@ pub struct AppState {
     music_analyzer: Mutex<Option<MusicAnalyzer>>,
     player: Arc<PlaybackEngine>,
     media: MediaSession,
+    stage: Stage,
     audit_busy: Arc<AtomicBool>,
     audit_cancel: Arc<AtomicBool>,
 }
@@ -61,6 +63,7 @@ impl AppState {
             music_analyzer: Mutex::default(),
             player: Arc::new(PlaybackEngine::new()),
             media: MediaSession::default(),
+            stage: Stage::default(),
             audit_busy: Arc::default(),
             audit_cancel: Arc::default(),
         }
@@ -113,6 +116,11 @@ impl AppState {
     /// Now Playing, remote commands, and display sleep.
     pub fn media(&self) -> &MediaSession {
         &self.media
+    }
+
+    /// The natively drawn visualizers.
+    pub fn stage(&self) -> &Stage {
+        &self.stage
     }
 
     /// Runs `f` with the library locked.

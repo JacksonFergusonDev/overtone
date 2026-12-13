@@ -18,6 +18,7 @@
 - [Writing Comment tags safely](decisions/tag-writing.md)
 - [Key and BPM from tags and DJ app libraries](decisions/key-and-bpm.md)
 - [System media integration: Now Playing, media keys, and display sleep](decisions/system-media-integration.md)
+- [GPU visualizers in Rust with wgpu](decisions/gpu-visualizers.md)
 - [Playback output: resampling, downmixing, and device choice](decisions/playback-resampling.md)
 - [Open source projects to port from or study](decisions/oss-reference-projects.md)
 - [Apple on-device AI: Music Understanding, Foundation Models, and the rest](decisions/apple-on-device-ai.md)
