@@ -20,7 +20,7 @@ The app's visualizers run in a web view through WebGL 2, which has no compute sh
 | Metal through `objc2-metal` | Apple only | Newest Apple features first, but a second renderer for every other platform, and `unsafe` calls that the workspace forbids. |
 | WebGPU in the web view | Depends on each system's web view | No Rust renderer needed, but Linux's WebKitGTK doesn't ship it. |
 
-wgpu keeps one renderer for every platform. Weaker GPUs run the same code with fewer particles and a coarser grid (`Quality`), not a separate fallback.
+wgpu keeps one renderer for every platform. Weaker GPUs run the same code with fewer particles and pixels (see [Staying on time](#staying-on-time)), not a separate fallback.
 
 `winit` and `png` are only used by the examples and tests. `bytemuck` packs the shader parameters.
 
@@ -141,7 +141,66 @@ VisualizerView.tsx ── nativeStage.ts ──IPC──> commands/stage.rs ─�
 - **Cost while hidden:** none. The render thread sleeps until the page asks for a picture. While another window covers Overtone, it checks ten times a second whether it can draw again.
 - **If the GPU fails,** the page draws its WebGL version instead.
 
-To add a visualizer, implement `Visualizer` in `crates/visualizer`, then add its name to `VISUALIZERS` and `make` in `app/src-tauri/src/stage/renderer.rs`. The name is the scene's ID in the page.
+To add a visualizer, implement `Visualizer` in `crates/visualizer`, then add its name to `VISUALIZERS` and `make` in `app/src-tauri/src/stage/renderer.rs`. The name is the scene's ID in the page. Implement `set_level` too, so it can draw less when the computer is busy.
+
+## Staying on time
+
+`crates/visualizer/src/pace.rs` decides how much every visualizer draws, native or not. It aims for one frame per refresh of the display the window is on, at no more than the display's real pixels.
+
+### Finding the limits
+
+`overtone_underlay::Display` asks macOS for the display's highest refresh rate and its real size. The real size matters because the settings that fit more on screen make macOS draw a larger picture and shrink it. On a 2560×1664 MacBook Air set to "More Space", windows have 3420×2224 pixels, and a third more detail along each side than the display can show would be wasted.
+
+The app looks again once a second while a visualizer shows. That takes a fifth of a millisecond and covers every way the answer can change: moving the window, choosing another resolution, or plugging in a display. In Low Power Mode, or when the Mac is hot, the target is 60 Hz at most, as macOS does itself.
+
+### Measuring
+
+With vsync, the time between frames is the same whether the GPU is half idle or almost full, so it shows when frames are late but not whether there is room for more. `clock.rs` measures the GPU's own time with timestamps around each frame. Two traps on Metal:
+
+- A pass with no work in it never writes its timestamp.
+- Copying the timestamps in the same submission as the frame returns old values, because Metal doesn't make the copy wait. They are copied with a later frame, once the GPU reports this one done.
+
+A GPU without timestamps, and the page's WebGL, fall back to the time between frames. Frames are ignored for 1.5 seconds after a resize, a covered window, a gap of a quarter second, or a change of quality.
+
+### Deciding
+
+| | Step down | Step up |
+| --- | --- | --- |
+| **When** | For a second, frames take over 95% of their time, or over 4% are late on a GPU that is at least 60% busy | For 5 seconds, the better quality would fill at most 75% |
+| **How far** | Straight to the best quality that fills at most 90% | Straight to the best quality that fits |
+
+- Having to step down again doubles the wait before the next step up, up to 160 seconds, and five quiet minutes halve it. Whatever the load does, changes get rarer instead of going back and forth.
+- A GPU with little to do slows its clock, which makes its frames look more expensive than they are. After three times the normal wait, the policy therefore also tries a step that looks like a tight fit (up to 90%).
+- Late frames on an idle GPU change nothing. Something else is holding them up, and drawing less wouldn't help.
+- Without timestamps, it goes one step at a time, because it can't tell how far to go.
+- Detail always goes before smoothness: a higher rate at the lowest quality beats a lower rate at full quality. Only when the lowest quality is still too slow does each frame stay up for two refreshes, or four on fast displays, but never at less than 24 frames a second. The stage shows the same frame again for the refreshes in between, so the motion stays even where missed frames would make it jerk. With the extra time, quality comes back up a step or two.
+
+Particles has four quality steps. The fluid's grid never changes, because that would restart the fluid.
+
+| Step | Picture | Particles | Fluid | GPU time per frame |
+| --- | --- | --- | --- | --- |
+| 1 | 100% | 1.5 million | 60 times a second | 15.5 ms |
+| 2 | 90% | 1.1 million | 30 times a second | 11.1 ms |
+| 3 | 75% | 675,000 | 30 times a second | 8.6 ms |
+| 4 | 60% | 330,000 | 30 times a second | 6.8 ms |
+
+These are the best of 8 interleaved runs of `capture --bench --steps N` at 2560×1720 on an M3 MacBook Air that was also busy with other GPU work, so only compare them with each other. Each is the fastest tenth of a run's frames.
+
+On faster displays the fluid still moves 60 or 30 times a second, and its work is split evenly over the frames in between. The particles move in every frame.
+
+### Hiding the changes
+
+`Pace` slides from one quality to the next over about a second, so visualizers only have to draw what they are told.
+
+- **Fewer particles:** a few leave in each frame, and the rest get brighter to match.
+- **More particles:** each new one splits off from a random one already there, at the same age and speed. Starting them the normal way drew bright shells in the cloud. Splitting the same few over and over drew clumps.
+- **Another size:** the first frame at a new size blends with the last one at the old size. The haze and bloom stay at full size, so the glow doesn't spread. The final pass enlarges the picture with a Catmull-Rom curve and adds film grain at the display's own size.
+
+### Sharing it with the page
+
+The page sends the times of its latest frames twice a second (`pace_visualizer`) and gets back how much to draw. That keeps one policy with one set of tests, at two small messages a second. The alternative was a second copy of the policy in TypeScript, sharing only its constants, and the two could drift apart.
+
+The page's visualizers only change their resolution, or draw on every other animation frame. They aim for 60 frames a second at most, because WebKit doesn't give pages more than that by default, even on faster displays. Elsewhere than macOS the app doesn't know the display's refresh rate yet and assumes 60 Hz.
 
 ### Where the time goes
 
@@ -160,5 +219,7 @@ No step stands out, and there's no cheap speedup left that keeps the picture. Pr
 
 ## Still to do
 
-- Lower `Quality` automatically when frames run late, as the WebGL visualizers do with their resolution.
+- Check the pace on a 120 Hz display. It has only been measured on a 60 Hz one.
+- Start the next session at the quality the last one settled on, if the first seconds turn out to stutter on slow computers.
+- Ask Windows and Linux for the display's limits, once native visualizers run there.
 - Try it on Windows and Linux, then remove the WebGL Particles. Nothing has run there yet, and the layers need their own version of `crates/underlay`.

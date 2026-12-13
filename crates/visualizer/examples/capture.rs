@@ -1,7 +1,12 @@
 //! Renders a visualizer offline, one fixed 1/60 s step at a time,
 //! so a look can be reviewed and compared without playing anything.
 //!
-//! `capture <track> --at 41.3,41.8,42.4 [--scene particles|ink] [--look 0] [--then LOOK@SECONDS,...] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--detail N] [--bench]`
+//! `capture <track> --at 41.3,41.8,42.4 [--scene particles|ink] [--look 0] [--then LOOK@SECONDS,...] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--bench | --govern HZ]`
+//!
+//! `--steps 0,3@57.5` starts at quality step 0 and heads for step 3 at 57.5 s,
+//! the way the app does when frames run late. `--govern HZ` draws as if for a
+//! display with that refresh rate for a while and prints what the governor
+//! decides; run `--bench` at the same time to give the GPU something else to do.
 //!
 //! `--frames FILE.bin --beats FILE.json` stands in for `<track>`: the bin
 //! file is packed frames recorded at 60 fps from time 0, the json a
@@ -21,21 +26,25 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use overtone_audio::analysis::decode::Decoder;
 use overtone_audio::visualizer::VisualizerDsp;
 use overtone_model::BeatStructure;
+use overtone_visualizer::clock::GpuClock;
 use overtone_visualizer::frame::{BeatState, FRAME_BYTES, Frame};
-use shared::{Choice, Options};
+use overtone_visualizer::pace::{Display, Level, NATIVE, Pace};
+use shared::{Choice, Options, Scene};
 
-const USAGE: &str = "usage: capture <track> --at T1,T2,... [--scene particles|ink] [--look N] [--then LOOK@SECONDS,...] [--size WxH] [--out FILE.png] [--cols N] [--lead SECONDS] [--particles N] [--grid N] [--detail N] [--bench]
+const USAGE: &str = "usage: capture <track> --at T1,T2,... [--scene particles|ink] [--look N] [--then LOOK@SECONDS,...] [--size WxH] [--out FILE.png] [--cols N] [--lead SECONDS] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--bench | --govern HZ]
        capture --frames FILE.bin [--beats FILE.json] --at T1,T2,... (same options)";
 const FPS: f64 = 60.0;
 const STEP: f32 = 1.0 / 60.0;
 /// Seconds of history the event detectors get before the first frame drawn.
 const WARMUP: f64 = 20.0;
 const BENCH_FRAMES: usize = 240;
+/// How long `--govern` runs, in seconds.
+const GOVERN: f64 = 60.0;
 /// How many submissions may be queued on the GPU at once.
 const IN_FLIGHT: usize = 3;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -59,7 +68,10 @@ struct Args {
     cols: usize,
     lead: f64,
     scene: Choice,
+    /// Quality steps to head for, and when.
+    steps: Vec<(usize, f64)>,
     bench: bool,
+    govern: Option<f32>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -74,6 +86,8 @@ fn parse_args() -> Result<Args, String> {
     let mut lead = 8.0;
     let mut options = Options::default();
     let mut bench = false;
+    let mut steps = Vec::new();
+    let mut govern = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--bench" {
@@ -112,6 +126,26 @@ fn parse_args() -> Result<Args, String> {
                         time.parse().map_err(|_| bad())?,
                     ));
                 }
+            }
+            "--steps" => {
+                steps = value
+                    .split(',')
+                    .map(|part| {
+                        let (step, time) = part.split_once('@').unwrap_or((part, "0"));
+                        let step = step.parse().ok().filter(|&step| step < NATIVE.len())?;
+                        Some((step, time.parse().ok()?))
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(bad)?;
+            }
+            "--govern" => {
+                govern = Some(
+                    value
+                        .parse()
+                        .ok()
+                        .filter(|&hz: &f32| hz >= 24.0)
+                        .ok_or_else(bad)?,
+                );
             }
             "--look" => look = value.parse().map_err(|_| bad())?,
             "--size" => {
@@ -172,7 +206,9 @@ fn parse_args() -> Result<Args, String> {
         cols,
         lead,
         scene,
+        steps,
         bench,
+        govern,
     })
 }
 
@@ -516,8 +552,19 @@ fn run(args: &Args) -> Result<(), String> {
             Ok((frame, beat))
         };
 
+    let goal_at = |step: u64| {
+        let reached = args.steps.iter().rfind(|(_, time)| step_of(*time) <= step);
+        Level::at(
+            NATIVE[reached.map_or(0, |(step, _)| *step)],
+            Display::default(),
+        )
+    };
+    let mut level = goal_at(0);
+
     while next_capture < args.at.len() {
         let (frame, beat) = upcoming(source.as_mut(), step)?;
+        level.glide(goal_at(step), STEP);
+        scene.set_level(&device, level, FPS as f32);
         for &(look, time) in &args.then {
             if step_of(time) == step {
                 scene.set_look(look, false);
@@ -534,7 +581,7 @@ fn run(args: &Args) -> Result<(), String> {
             }
             pacer.submit(&device, &queue, encoder);
             if capturing {
-                if args.bench {
+                if args.bench || args.govern.is_some() {
                     step += 1;
                     break;
                 }
@@ -549,6 +596,10 @@ fn run(args: &Args) -> Result<(), String> {
         step += 1;
     }
 
+    if let Some(hz) = args.govern {
+        let mut next = |step| upcoming(source.as_mut(), step);
+        return govern(hz, &device, &queue, &target, &mut scene, step, &mut next);
+    }
     if args.bench {
         // The audio analysis stays out of the timing.
         let mut inputs = Vec::new();
@@ -563,16 +614,37 @@ fn run(args: &Args) -> Result<(), String> {
             }
         }
         wait(&device, None);
+        let mut clock = GpuClock::new(&device, &queue);
+        let mut work = Vec::new();
         let started = Instant::now();
         for (frame, beat) in &inputs {
             scene.update(STEP, frame, beat);
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            if let Some(clock) = &mut clock {
+                work.extend(clock.read(&device));
+                clock.start(&mut encoder);
+            }
             scene.render(&queue, &mut encoder, &target.view);
+            if let Some(clock) = &mut clock {
+                clock.stop(&mut encoder, &target.view);
+            }
             pacer.submit(&device, &queue, encoder);
+            if let Some(clock) = &mut clock {
+                clock.submitted(&queue);
+            }
         }
         wait(&device, None);
         let ms = started.elapsed().as_secs_f64() * 1000.0 / inputs.len() as f64;
+        if !work.is_empty() {
+            work.sort_by(f32::total_cmp);
+            println!(
+                "GPU time: {:.2} ms in the fastest tenth of {} frames, {:.2} ms in the middle",
+                work[work.len() / 10] * 1000.0,
+                work.len(),
+                work[work.len() / 2] * 1000.0
+            );
+        }
         println!(
             "{ms:.3} ms per frame over {} frames at {}x{} ({:.1} fps)",
             inputs.len(),
@@ -585,6 +657,91 @@ fn run(args: &Args) -> Result<(), String> {
 
     write_sheet(&args.out, &cells, args.cols, args.size)?;
     println!("wrote {}", args.out.display());
+    Ok(())
+}
+
+/// Draws at the pace of a made-up display and prints what the governor does.
+fn govern(
+    hz: f32,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    target: &Target,
+    scene: &mut Scene,
+    first: u64,
+    upcoming: &mut dyn FnMut(u64) -> Result<(Frame, BeatState), String>,
+) -> Result<(), String> {
+    let display = Display { hz, sharpness: 1.0 };
+    let mut pace = Pace::new(NATIVE, display);
+    let mut clock = GpuClock::new(device, queue);
+    let start = Instant::now();
+    let seconds = |pictures: f64| Duration::from_secs_f64(pictures / f64::from(hz));
+    // Times are counted in pictures the display has shown.
+    let mut last = 0.0;
+    let mut now = 0.0;
+    let (mut frames, mut intervals, mut works) = (0, 0.0, Vec::new());
+    let mut printed = 0.0;
+    let mut fed = first;
+    let mut ahead = None;
+    while now < GOVERN * f64::from(hz) {
+        let dt = ((now - last) as f32 / hz).min(1.0 / 20.0);
+        let music = first + (now / f64::from(hz) * FPS) as u64;
+        let mut input = None;
+        while fed <= music {
+            input = Some(upcoming(fed)?);
+            fed += 1;
+        }
+        let work = clock.as_mut().and_then(|clock| clock.read(device));
+        let interval = (now - last) as f32 / hz;
+        last = now;
+        frames += 1;
+        intervals += interval;
+        works.extend(work);
+        if pace.frame(interval, work) {
+            let goal = pace.goal();
+            println!(
+                "{:5.1} s: now {:.0}% size, {:.0}% detail, {:.0} frames a second",
+                now / f64::from(hz),
+                goal.pixels * 100.0,
+                goal.detail * 100.0,
+                pace.rate()
+            );
+        }
+        let (frame, beat) = input.unwrap_or_default();
+        scene.set_level(device, pace.level(dt), pace.rate());
+        scene.update(dt, &frame, &beat);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        if let Some(clock) = &mut clock {
+            clock.start(&mut encoder);
+        }
+        scene.render(queue, &mut encoder, &target.view);
+        if let Some(clock) = &mut clock {
+            clock.stop(&mut encoder, &target.view);
+        }
+        let submission = queue.submit([encoder.finish()]);
+        if let Some(clock) = &mut clock {
+            clock.submitted(queue);
+        }
+        // Like a window's surface, let the GPU run one frame behind.
+        if let Some(before) = ahead.replace(submission) {
+            wait(device, before);
+        }
+        // The next frame starts with the first picture after that one is done
+        // and this one is due.
+        let done = start.elapsed().as_secs_f64() * f64::from(hz);
+        now = done.ceil().max(last + f64::from(pace.every()));
+        std::thread::sleep((start + seconds(now)).saturating_duration_since(Instant::now()));
+        if now - printed >= f64::from(hz) * 2.0 {
+            let mean = works.iter().sum::<f32>() / works.len().max(1) as f32;
+            println!(
+                "{:5.1} s: {:.1} frames a second, {:.1} ms of GPU time",
+                now / f64::from(hz),
+                f64::from(frames) / f64::from(intervals),
+                mean * 1000.0
+            );
+            (frames, intervals, printed) = (0, 0.0, now);
+            works.clear();
+        }
+    }
     Ok(())
 }
 

@@ -85,6 +85,16 @@ pub enum MediaCommand {
     },
 }
 
+/// How much the page should draw of one of its visualizers.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, TS)]
+#[ts(export)]
+pub struct PagePace {
+    /// The share of the picture's width and height.
+    pub pixels: f32,
+    /// Draw on one in this many of the browser's animation frames.
+    pub every: u32,
+}
+
 /// Where a natively drawn visualizer goes, in the page's own units.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, TS)]
 #[ts(export)]

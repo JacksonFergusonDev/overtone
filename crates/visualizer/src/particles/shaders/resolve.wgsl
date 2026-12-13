@@ -15,7 +15,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let uv = (vec2f(id.xy) + 0.5) / params.size.xy;
   let soft = textureSampleLevel(haze, smooth_clamp, uv, 0.0).rgb;
   let fresh = here + soft;
-  let old = textureLoad(before, id.xy, 0).rgb;
+  // The last picture may have been another size.
+  let old = textureSampleLevel(before, smooth_clamp, uv, 0.0).rgb;
   // Sixtieths of a second, so faster displays blend the same amount.
   let keep = select(pow(0.58, params.time.y * 60.0), 0.0, params.time.z < 1.0);
   textureStore(picture, id.xy, vec4f(mix(fresh, old, keep), 1.0));

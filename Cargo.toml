@@ -76,9 +76,11 @@ ebur128 = "0.1.11"
 # changes verdicts and needs an analyzer version bump.
 lossprint = { version = "=1.1.0", default-features = false }
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSGraphics", "NSResponder", "NSView"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSGraphics", "NSResponder", "NSScreen", "NSView", "NSWindow"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGDirectDisplay"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray"] }
 objc2-core-ml = { version = "0.3.2", default-features = false, features = ["std", "MLModel", "MLModelConfiguration", "MLMultiArray", "MLFeatureValue", "MLFeatureProvider", "MLDictionaryFeatureProvider", "MLModelError"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSError", "NSString", "NSURL", "NSValue", "NSGeometry", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSError", "NSProcessInfo", "NSString", "NSURL", "NSValue", "NSGeometry", "objc2-core-foundation"] }
 flacenc = "0.5.1"
 indicatif = "0.18.6"
 hound = "3.5.1"

@@ -12,6 +12,7 @@ import type { ConvertReport } from "./bindings/ConvertReport";
 import type { ExportProgress } from "./bindings/ExportProgress";
 import type { ExportReport } from "./bindings/ExportReport";
 import type { ExportSettings } from "./bindings/ExportSettings";
+import type { PagePace } from "./bindings/PagePace";
 import type { PlannedTrack } from "./bindings/PlannedTrack";
 import type { Player } from "./bindings/Player";
 import type { PlayerExportPlan } from "./bindings/PlayerExportPlan";
@@ -518,6 +519,9 @@ export const commands = {
   setAudioOutputDevice: (device: OutputDevice | null) =>
     invoke<OutputDevices>("set_audio_output_device", { device }),
   visualizerFrame: () => invoke<ArrayBuffer>("visualizer_frame"),
+  /** How much to draw of `visualizer`, given how long its frames took. */
+  paceVisualizer: (visualizer: string, frames: number[], disturbed: boolean) =>
+    invoke<PagePace>("pace_visualizer", { visualizer, frames, disturbed }),
   /** The visualizers Rust draws behind the page on this system. */
   nativeVisualizers: () => invoke<string[]>("native_visualizers"),
   /** Shows a native visualizer, resolving once its first frame is up. */

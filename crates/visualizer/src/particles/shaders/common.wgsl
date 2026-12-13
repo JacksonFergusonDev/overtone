@@ -12,7 +12,7 @@ struct Params {
   size: vec4f,         // picture width and height, then haze width and height
   looks: vec4f,        // weights of cloud, knot, and galaxy, then radius
   forms: vec4f,        // weights of sphere and hypercube, grip, variation
-  pattern: vec4f,      // sphere's waves, turn through 4D, share with structure
+  pattern: vec4f,      // sphere's waves, turn through 4D, share with structure, fluid's dt
   frame_x: vec4f,      // the shapes' own axes, which turn with the spin
   frame_z: vec4f,
   change: vec4f,       // old look, new look, direction, pace
@@ -20,7 +20,7 @@ struct Params {
   mood: vec4f,         // drive, tension, drain, loudness
   bass: vec4f,         // level, pitch, whirlpool phase, mids
   flow: vec4f,         // source, ring push, shiver, dye phase
-  drop: vec4f,         // age, strength, downbeat
+  drop: vec4f,         // age, strength, downbeat, particle count before this frame
   waves: array<vec4f, 6>,   // radius, push, light, seed
   origins: array<vec4f, 6>, // where each wave started
   leans: array<vec4f, 6>,   // which way it leans

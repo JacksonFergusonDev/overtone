@@ -103,6 +103,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         player::set_keep_display_awake,
         player::audio_output_devices,
         player::set_audio_output_device,
+        native::pace_visualizer,
         native::native_visualizers,
         native::show_native_visualizer,
         native::prepare_native_visualizer,
@@ -275,6 +276,10 @@ mod tests {
             ("plan_repair", serde_json::json!({ "trackIds": [] })),
             ("player_profiles", serde_json::json!({})),
             ("audio_output_devices", serde_json::json!({})),
+            (
+                "pace_visualizer",
+                serde_json::json!({ "visualizer": "nebula", "frames": [0.016], "disturbed": false }),
+            ),
             ("native_visualizers", serde_json::json!({})),
             ("hide_native_visualizer", serde_json::json!({})),
             ("set_native_beats", serde_json::json!({ "beats": null })),

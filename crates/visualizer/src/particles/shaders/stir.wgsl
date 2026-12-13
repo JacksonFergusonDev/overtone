@@ -35,7 +35,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let h = 2.0 * SPAN / cells;
   let c = vec3i(id);
   let p = (vec3f(id) + 0.5) * h - SPAN;
-  let dt = params.time.y;
+  let dt = params.pattern.w;
   let t = params.time.x;
 
   // Step back along the flow and bring what was there, in two half steps.

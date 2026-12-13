@@ -77,6 +77,7 @@ const COMMANDS: &[&str] = &[
     "analyze_track_beats",
     "media_subscribe",
     "set_keep_display_awake",
+    "pace_visualizer",
     "native_visualizers",
     "show_native_visualizer",
     "prepare_native_visualizer",

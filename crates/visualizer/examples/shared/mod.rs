@@ -8,8 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use overtone_model::BeatStructure;
+use overtone_visualizer::Visualizer;
+use overtone_visualizer::clock::GpuClock;
 use overtone_visualizer::frame::{BeatState, Frame};
 use overtone_visualizer::ink::{self, Ink};
+use overtone_visualizer::pace::Level;
 use overtone_visualizer::particles::{self, Particles};
 
 /// The files the beat model needs inside the model directory.
@@ -137,6 +140,10 @@ impl Scene {
         each!(self, scene => scene.update(dt, frame, beat));
     }
 
+    pub fn set_level(&mut self, device: &wgpu::Device, level: Level, rate: f32) {
+        each!(self, scene => scene.set_level(device, level, rate));
+    }
+
     pub fn render(
         &mut self,
         queue: &wgpu::Queue,
@@ -166,7 +173,8 @@ pub fn gpu(
     .unwrap_or_else(|err| fail(&format!("no usable GPU adapter: {err}")));
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("overtone-visualizer example"),
-        required_limits: Particles::required_limits(&adapter),
+        required_features: GpuClock::features(&adapter),
+        required_limits: overtone_visualizer::required_limits(&adapter),
         ..Default::default()
     }))
     .unwrap_or_else(|err| fail(&format!("could not open the GPU device: {err}")));
