@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type PointerEvent,
-  type WheelEvent,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { errorMessage, imageSrc } from "../lib/backend";
 import { formatClock, formatHz, trackTitle } from "../lib/format";
 import { frequencyFraction, nyquist } from "../lib/frequency";
@@ -109,6 +102,7 @@ export function InteractiveSpectrogram({
     null,
   );
   const [frameRef, frame] = useElementSize();
+  const frameElRef = useRef<HTMLDivElement | null>(null);
   const playheadRef = useRef<HTMLDivElement | null>(null);
   const [hoverY, setHoverY] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -356,11 +350,14 @@ export function InteractiveSpectrogram({
     return { rect, anchorX, anchorY };
   };
 
-  const handleWheel = (event: WheelEvent<HTMLDivElement>) => {
+  const handleWheelRef = useRef<(event: WheelEvent) => void>(() => {});
+  handleWheelRef.current = (event: WheelEvent) => {
+    const el = frameElRef.current;
+    if (!el) return;
     const { anchorX, anchorY, rect } = pointerCoords(
       event.clientX,
       event.clientY,
-      event.currentTarget,
+      el,
     );
     const absX = Math.abs(event.deltaX);
     const absY = Math.abs(event.deltaY);
@@ -391,6 +388,14 @@ export function InteractiveSpectrogram({
       );
     }
   };
+
+  useEffect(() => {
+    const el = frameElRef.current;
+    if (!el) return;
+    const onWheel = (event: WheelEvent) => handleWheelRef.current(event);
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -444,6 +449,12 @@ export function InteractiveSpectrogram({
     }
   };
 
+  const handlePointerCancel = (event: PointerEvent<HTMLDivElement>) => {
+    dragRef.current = null;
+    setDragging(false);
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+  };
+
   const hoverLocalX =
     hoverSec !== null &&
     duration > 0 &&
@@ -478,11 +489,14 @@ export function InteractiveSpectrogram({
 
       <div
         className={`inspect-spectrogram-frame${zoomed ? " zoomed" : ""}${dragging ? " dragging" : ""}`}
-        ref={frameRef}
-        onWheel={handleWheel}
+        ref={(node) => {
+          frameElRef.current = node;
+          frameRef(node);
+        }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
         onPointerLeave={() => {
           onHoverSec(null);
           setHoverY(null);

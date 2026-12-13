@@ -251,6 +251,11 @@ impl SpectrogramBuilder {
 
 /// Renders a spectrogram PNG directly from decoded mono PCM in parallel across
 /// CPU cores, computing one window-aligned FFT per output column.
+///
+/// On typical 3 to 8 minute tracks at `width = 3200`, the 8192-sample window
+/// (~186 ms at 44.1 kHz) overlaps adjacent columns. On very long recordings
+/// (such as multi-hour DJ mixes), columns step farther apart than one window,
+/// so isolated sub-second transients between column centers can be skipped.
 pub(crate) fn render_mono_spectrogram(
     mono: &[f32],
     sample_rate: u32,

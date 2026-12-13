@@ -101,6 +101,7 @@ fn remove_stale_images(cache_dir: &Path, track_id: TrackId, modified: i64) {
             && Path::new(&name)
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+            && !name.ends_with(".partial.png")
             && !keep.contains(&name)
         {
             let _ = std::fs::remove_file(entry.path());
@@ -140,9 +141,12 @@ pub fn spectrogram(
         options.height = SPECTROGRAM_HEIGHT;
         options.log_frequency = log;
         let report = match track.quality {
-            Some(report) if report.verdict != QualityVerdict::Unchecked => {
-                // Track already has a verdict: render the spectrogram directly
-                // in parallel without re-running forensics, loudness, or ML.
+            Some(report)
+                if report.verdict != QualityVerdict::Unchecked
+                    && report.analyzer_version == ANALYZER_VERSION =>
+            {
+                // Track already has a current verdict: render the spectrogram
+                // directly in parallel without re-running forensics, loudness, or ML.
                 audit::render_spectrogram(Path::new(&track.path), &options)?;
                 report
             }
@@ -268,13 +272,18 @@ mod tests {
     fn stale_images_are_removed_and_current_ones_kept() {
         let dir = TempDir::new().expect("tempdir");
         let current = cache_name(TrackId(7), false, 99, ANALYZER_VERSION);
+        let in_flight = format!(
+            "{}.partial.png",
+            cache_name(TrackId(7), true, 99, ANALYZER_VERSION).trim_end_matches(".png")
+        );
         let old_style = format!("7-lin-99-{ANALYZER_VERSION}.png");
         let other_track = cache_name(TrackId(8), false, 99, ANALYZER_VERSION);
-        for name in [&current, &old_style, &other_track] {
+        for name in [&current, &in_flight, &old_style, &other_track] {
             std::fs::write(dir.path().join(name), b"png").expect("write");
         }
         remove_stale_images(dir.path(), TrackId(7), 99);
         assert!(dir.path().join(&current).exists());
+        assert!(dir.path().join(&in_flight).exists());
         assert!(!dir.path().join(&old_style).exists());
         assert!(dir.path().join(&other_track).exists());
     }
@@ -392,6 +401,34 @@ mod tests {
         spectrogram(lib, cache, id, false).expect("cached");
         assert!(!stale.exists());
         assert!(other.exists());
+    }
+
+    #[test]
+    fn stale_analyzer_version_reanalyzes_instead_of_fast_path() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = scanned_state(&dir, 1);
+        let id = tracks(&state).expect("tracks")[0].id;
+        let (lib, cache) = (state.library_path(), state.spectrogram_dir());
+
+        // First render creates a current quality report; overwrite it with a stale version
+        // and remove the cached PNG so the next call misses the cache.
+        let first = spectrogram(lib, cache, id, false).expect("render");
+        std::fs::remove_file(&first.path).expect("remove png");
+        let mut stale_report = first.report;
+        stale_report.analyzer_version = ANALYZER_VERSION.saturating_sub(1);
+        let library = Library::open(lib).expect("open");
+        library
+            .save_quality_report(id, &stale_report)
+            .expect("save stale report");
+        drop(library);
+
+        let refreshed = spectrogram(lib, cache, id, false).expect("refresh");
+        assert_eq!(refreshed.report.analyzer_version, ANALYZER_VERSION);
+        let stored = tracks(&state).expect("tracks")[0]
+            .quality
+            .clone()
+            .expect("stored");
+        assert_eq!(stored.analyzer_version, ANALYZER_VERSION);
     }
 
     #[test]
