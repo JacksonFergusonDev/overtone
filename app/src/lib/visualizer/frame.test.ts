@@ -69,6 +69,7 @@ describe("visualizer frame parsing & beat evaluation", () => {
       sections: [],
       duration_sec: 60,
       model_used: "beat_this_small",
+      grid_review: null,
     };
     const at = (position: number) => {
       const { barPhase, barSeconds } = evaluateBeatState(structure, position);
