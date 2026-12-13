@@ -6,6 +6,7 @@ mod motion;
 use crate::events::MusicEvents;
 use crate::frame::{BeatState, Frame};
 use crate::levels::Levels;
+use crate::pace::Level;
 use gpu::Gpu;
 use motion::Motion;
 
@@ -68,6 +69,11 @@ impl Particles {
         self.gpu.resize(device, width, height);
     }
 
+    /// Draws fewer particles on fewer pixels, or more. See `Visualizer`.
+    pub fn set_level(&mut self, device: &wgpu::Device, level: Level, rate: f32) {
+        self.gpu.set_level(device, level, rate);
+    }
+
     /// Glides to look `index`, or jumps there at once.
     pub fn set_look(&mut self, index: usize, jump: bool) {
         self.motion.set_look(index, jump);
@@ -118,6 +124,10 @@ impl crate::Visualizer for Particles {
 
     fn update(&mut self, dt: f32, frame: &Frame, beat: &BeatState) {
         self.update(dt, frame, beat);
+    }
+
+    fn set_level(&mut self, device: &wgpu::Device, level: Level, rate: f32) {
+        self.set_level(device, level, rate);
     }
 
     fn render(

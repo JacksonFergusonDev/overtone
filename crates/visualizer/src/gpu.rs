@@ -198,6 +198,31 @@ pub struct BloomPasses {
     pub glow: wgpu::TextureView,
 }
 
+/// The textures the bloom passes reuse while the full picture stays one size.
+#[derive(Debug, Clone)]
+pub struct BloomTextures {
+    size: [u32; 2],
+    levels: Vec<wgpu::TextureView>,
+    widened: Vec<wgpu::TextureView>,
+}
+
+impl BloomTextures {
+    pub fn new(device: &wgpu::Device, size: [u32; 2]) -> Self {
+        let level_size = |level: usize| size.map(|side| (side >> (level + 1)).max(1));
+        let flat = |label, [w, h]: [u32; 2]| texture(device, label, [w, h, 1]);
+        Self {
+            size,
+            levels: (0..BLOOM_LEVELS)
+                .map(|level| flat("bloom", level_size(level)))
+                .collect(),
+            // The smallest level has nothing wider to add, so it stays as it is.
+            widened: (0..BLOOM_LEVELS - 1)
+                .map(|level| flat("wide bloom", level_size(level)))
+                .collect(),
+        }
+    }
+}
+
 impl Bloom {
     pub fn new(device: &wgpu::Device) -> Self {
         Self {
@@ -213,21 +238,26 @@ impl Bloom {
         pictures: &[wgpu::TextureView; 2],
         size: [u32; 2],
     ) -> BloomPasses {
-        let level_size = |level: usize| size.map(|side| (side >> (level + 1)).max(1));
-        let flat = |label, [w, h]: [u32; 2]| texture(device, label, [w, h, 1]);
+        self.passes_with(device, sampler, pictures, &BloomTextures::new(device, size))
+    }
+
+    pub fn passes_with(
+        &self,
+        device: &wgpu::Device,
+        sampler: &wgpu::Sampler,
+        pictures: &[wgpu::TextureView; 2],
+        textures: &BloomTextures,
+    ) -> BloomPasses {
+        let level_size = |level: usize| textures.size.map(|side| (side >> (level + 1)).max(1));
         let filter = || wgpu::BindingResource::Sampler(sampler);
         let pass = |pipeline: &wgpu::ComputePipeline,
                     size: [u32; 2],
                     resources: &[wgpu::BindingResource<'_>]| {
             Pass::flat(device, pipeline, size, resources)
         };
-        let levels: Vec<_> = (0..BLOOM_LEVELS)
-            .map(|level| flat("bloom", level_size(level)))
-            .collect();
-        // The smallest level has nothing wider to add, so it stays as it is.
-        let widened: Vec<_> = (0..BLOOM_LEVELS - 1)
-            .map(|level| flat("wide bloom", level_size(level)))
-            .collect();
+        let BloomTextures {
+            levels, widened, ..
+        } = textures;
         let steps = [0, 1].map(|parity| {
             let down = (0..BLOOM_LEVELS).map(|level| {
                 let source = level

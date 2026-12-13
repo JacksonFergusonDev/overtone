@@ -29,7 +29,7 @@ import {
 import { MusicEvents } from "./musicEvents";
 import { PulsarScene } from "./pulsarScene";
 import type { MusicState } from "./musicMap";
-import { ResolutionGovernor } from "./resolution";
+import { ScenePaces, type AskPace } from "./scenePace";
 import { subwooferFragment } from "./subwoofer";
 import type { SceneContext } from "./scene";
 import {
@@ -76,6 +76,11 @@ function screen(
   mesh.frustumCulled = false;
   mesh.renderOrder = -1;
   return mesh;
+}
+
+/** The display's own pixel ratio, before the pace lowers it. */
+function fullPixelRatio(): number {
+  return Math.min(window.devicePixelRatio || 1, 2);
 }
 
 export class VisualizerEngine {
@@ -198,18 +203,22 @@ export class VisualizerEngine {
   private lookChanged = false;
   private width = 1;
   private height = 1;
-  /** Full pixel ratio for this display, before any scene lowers it. */
-  private readonly maxPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
-  private readonly resolution = new Map<VisualizerScene, ResolutionGovernor>();
+  private readonly paces: ScenePaces;
 
-  constructor(canvas: HTMLCanvasElement, width: number, height: number) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    width: number,
+    height: number,
+    askPace: AskPace,
+  ) {
+    this.paces = new ScenePaces(askPace);
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
       alpha: false,
       powerPreference: "high-performance",
     });
-    this.renderer.setPixelRatio(this.maxPixelRatio);
+    this.renderer.setPixelRatio(fullPixelRatio());
     this.scene.background = new THREE.Color(0x06080f);
     this.feedback = new FeedbackScene(this.renderer, this.uniforms);
     this.scenes.ink.add(this.feedback.mesh);
@@ -230,6 +239,7 @@ export class VisualizerEngine {
     this.oscilloscopeTexture.needsUpdate = true;
 
     this.scene.add(...Object.values(this.scenes));
+    this.paces.start(this.activeScene);
     this.showScene("pulsar");
     this.resize(Math.max(1, width), Math.max(1, height));
     this.precompile();
@@ -311,7 +321,7 @@ export class VisualizerEngine {
     const changed = this.activeScene !== scene;
     this.activeScene = scene;
     if (changed) {
-      this.governor().restartWindow();
+      this.paces.start(scene);
       this.applyPixelRatio();
     }
     for (const [id, group] of Object.entries(this.scenes)) {
@@ -319,18 +329,14 @@ export class VisualizerEngine {
     }
   }
 
-  private governor(): ResolutionGovernor {
-    let governor = this.resolution.get(this.activeScene);
-    if (!governor) {
-      governor = new ResolutionGovernor();
-      this.resolution.set(this.activeScene, governor);
-    }
-    return governor;
+  /** Whether to leave out this animation frame, to keep a steady slower rate. */
+  skipsFrame(): boolean {
+    return !this.drawnElsewhere(this.activeScene) && this.paces.skips();
   }
 
-  /** Renders the active scene at its own resolution step. */
+  /** Renders the active scene as sharply as it can while staying on time. */
   private applyPixelRatio(): void {
-    const ratio = this.maxPixelRatio * this.governor().scale;
+    const ratio = fullPixelRatio() * this.paces.current.pixels;
     if (Math.abs(this.renderer.getPixelRatio() - ratio) < 1e-3) return;
     this.renderer.setPixelRatio(ratio);
     this.resize(this.width, this.height);
@@ -347,8 +353,11 @@ export class VisualizerEngine {
       this.uniforms.uResolution.value,
     );
     this.fractal.resize?.(resolution.x, resolution.y);
-    this.feedback.resize(resolution.x, resolution.y);
-    this.cathedral.resize(resolution.x, resolution.y);
+    // These carry their picture from frame to frame, and lose it when they
+    // change size. They are small, so they stay at the size for full quality.
+    const full = fullPixelRatio();
+    this.feedback.resize(width * full, height * full);
+    this.cathedral.resize(width * full, height * full);
     this.stage.resize(resolution.x, resolution.y);
     this.pulsar.resize(resolution.x, resolution.y);
     this.blackHole.resize(resolution.x, resolution.y);
@@ -365,7 +374,10 @@ export class VisualizerEngine {
     const dt = Math.min(0.05, Math.max(0.001, dtSec));
     this.elapsed += dt;
     const elsewhere = this.drawnElsewhere(this.activeScene);
-    if (!elsewhere && this.governor().observe(dtSec)) this.applyPixelRatio();
+    if (!elsewhere) {
+      this.paces.observe(dtSec);
+      this.applyPixelRatio();
+    }
 
     const palette = SECTION_PALETTES[beat.section?.kind ?? "verse"];
     // Over the run-up to the next section, lean toward its palette so the

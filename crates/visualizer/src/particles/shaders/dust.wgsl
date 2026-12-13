@@ -112,6 +112,17 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let new_look = u32(params.change.y);
   var step = dt;
   var dust = particles[i];
+  let had = u32(params.drop.w);
+  if (i >= had) {
+    // Joins the cloud by splitting any one that is already there, so the
+    // light stays where it is. The loose specks land further off, or each pair
+    // would look like one big speck. Steps of 87 keep its layer and looseness (see
+    // `is_loose`). The other may have moved on this frame already, which
+    // does no harm.
+    dust = particles[scramble(state + 7u) % (had / 87u) * 87u + i % 87u];
+    let apart = random(&state) * select(0.01, 0.3, is_loose(i));
+    dust.place += vec4f(on_sphere(random(&state), random(&state)) * apart, 0.0);
+  }
   let before = unpack_motion(dust.motion);
 
   // A change of look sweeps through, and melts each particle as it passes.

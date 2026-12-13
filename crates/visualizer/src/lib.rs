@@ -7,12 +7,14 @@
 //! windows.
 
 mod change;
+pub mod clock;
 pub mod events;
 pub mod frame;
 mod gpu;
 mod hits;
 pub mod ink;
 pub mod levels;
+pub mod pace;
 pub mod particles;
 pub mod stage;
 
@@ -28,6 +30,10 @@ pub trait Visualizer: Send {
     fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32);
     /// Advances the music and the motion by `dt` seconds.
     fn update(&mut self, dt: f32, frame: &Frame, beat: &BeatState);
+    /// Draws more or less, so that frames stay on time. `level` glides from
+    /// one quality to another over many calls, so there is no need to blend.
+    /// `rate` is how many frames a second to expect.
+    fn set_level(&mut self, _device: &wgpu::Device, _level: pace::Level, _rate: f32) {}
     /// Simulates one step and draws it to `target`.
     fn render(
         &mut self,

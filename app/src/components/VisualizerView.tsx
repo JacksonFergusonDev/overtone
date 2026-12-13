@@ -290,6 +290,7 @@ export function VisualizerView() {
         canvas,
         Math.max(1, rect.width),
         Math.max(1, rect.height),
+        backend.paceVisualizer,
       );
       engine.setDrawnElsewhere((scene) => nativeStage.draws(scene));
       engine.setScene(useVisualizer.getState().scene);
@@ -386,6 +387,10 @@ export function VisualizerView() {
 
     const tick = (nowMs: number) => {
       if (cancelled) return;
+      if (engineRef.current?.skipsFrame()) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
       const dt = (nowMs - lastMs) / 1000;
       lastMs = nowMs;
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pace-visualizer"
+description = "Enables the pace_visualizer command without any pre-configured scope."
+commands.allow = ["pace_visualizer"]
+
+[[permission]]
+identifier = "deny-pace-visualizer"
+description = "Denies the pace_visualizer command without any pre-configured scope."
+commands.deny = ["pace_visualizer"]

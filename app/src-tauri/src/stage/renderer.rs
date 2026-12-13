@@ -11,18 +11,24 @@ use overtone_underlay::{Area, Underlay};
 use overtone_visualizer::Visualizer;
 use overtone_visualizer::frame::{BeatState, Frame};
 use overtone_visualizer::ink::{self, Ink};
+use overtone_visualizer::pace::Display;
 use overtone_visualizer::particles::{Particles, Quality};
 use overtone_visualizer::stage::{Drawn, Stage};
 use tauri::{Runtime, Webview};
 
 use crate::error::CommandError;
 use crate::ipc::StageArea;
+use crate::stage::look_up_display;
 
 /// The visualizers drawn here, by their names in the page.
 pub const VISUALIZERS: &[&str] = &["particles", "ink"];
 
 /// Longest the simulation steps at once, so a stall doesn't launch it.
 const LONGEST_STEP: f32 = 1.0 / 20.0;
+/// How often to check which display the window is on and what it can do.
+/// Asking takes a fifth of a millisecond, and covers every way that can change:
+/// moving the window, a new display mode, or Low Power Mode.
+const DISPLAY_CHECK: Duration = Duration::from_secs(1);
 /// How long to wait before drawing again while the window is covered.
 const COVERED_WAIT: Duration = Duration::from_millis(100);
 /// How long the page waits for a first frame. Building the shaders takes a
@@ -41,8 +47,11 @@ enum Message {
     Hide,
     NextLook,
     Beats(Option<Box<BeatStructure>>),
+    Display(Display),
 }
 
+/// Asks for a `Message::Display`.
+type LookUp = Box<dyn Fn() + Send>;
 type OnMain = Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
 
 /// A handle to the drawing thread.
@@ -90,9 +99,19 @@ impl Renderer {
         let window = webview.window();
         let scale = Arc::new(move || window.scale_factor().unwrap_or(1.0));
         let (messages, inbox) = mpsc::channel();
+        let page = webview.clone();
+        let found = messages.clone();
+        let look_up: LookUp = Box::new(move || {
+            let found = found.clone();
+            look_up_display(&page, move |display| {
+                let _ = found.send(Message::Display(display));
+            });
+        });
+        look_up();
         let stopped = Arc::new(AtomicBool::new(false));
         let thread = Thread {
             inbox,
+            look_up,
             player: Arc::clone(player),
             beats: None,
             size: (1, 1),
@@ -205,6 +224,7 @@ impl Drop for SetOnDrop {
 
 struct Thread {
     inbox: Receiver<Message>,
+    look_up: LookUp,
     player: Arc<PlaybackEngine>,
     beats: Option<Box<BeatStructure>>,
     size: (u32, u32),
@@ -233,6 +253,7 @@ impl Thread {
         let mut warned = false;
         let mut shown_at = Instant::now();
         let mut frames = 0_u32;
+        let mut checked = Instant::now();
         loop {
             // Waits for work while hidden, so it costs nothing then.
             let message = if !self.visible {
@@ -260,8 +281,10 @@ impl Thread {
                         look = 0;
                         let (width, height) = stage.size();
                         made.resize(stage.device(), width, height);
-                        visualizer = Some((name, made));
+                        visualizer = Some((name.clone(), made));
                     }
+                    stage.follow(&name);
+                    (self.look_up)();
                     self.visible = true;
                     covered = false;
                     last = Instant::now();
@@ -314,6 +337,10 @@ impl Thread {
                     self.beats = beats;
                     continue;
                 }
+                Ok(Message::Display(display)) => {
+                    stage.set_display(display);
+                    continue;
+                }
                 Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -328,19 +355,28 @@ impl Thread {
                 visualizer.resize(stage.device(), self.size.0, self.size.1);
             }
             let now = Instant::now();
-            let dt = now.duration_since(last).as_secs_f32().min(LONGEST_STEP);
-            last = now;
-            let frame = Frame::parse(&self.player.visualizer_frame()).unwrap_or_else(|| {
-                if !warned {
-                    log::error!("visualizer: the audio engine sent a frame in an unknown layout");
-                    warned = true;
-                }
-                Frame::default()
+            if now.duration_since(checked) >= DISPLAY_CHECK {
+                checked = now;
+                (self.look_up)();
+            }
+            let repeated = stage.repeat();
+            let drawn = repeated.unwrap_or_else(|| {
+                let dt = now.duration_since(last).as_secs_f32().min(LONGEST_STEP);
+                last = now;
+                let frame = Frame::parse(&self.player.visualizer_frame()).unwrap_or_else(|| {
+                    if !warned {
+                        log::error!(
+                            "visualizer: the audio engine sent a frame in an unknown layout"
+                        );
+                        warned = true;
+                    }
+                    Frame::default()
+                });
+                let beat = BeatState::at(self.beats.as_deref(), frame.position);
+                stage.draw(visualizer.as_mut(), dt, &frame, &beat)
             });
-            let beat = BeatState::at(self.beats.as_deref(), frame.position);
-            let drawn = stage.draw(visualizer.as_mut(), dt, &frame, &beat);
             covered = drawn == Drawn::Occluded;
-            frames += u32::from(drawn == Drawn::Presented);
+            frames += u32::from(repeated.is_none() && drawn == Drawn::Presented);
             match drawn {
                 // Covered by another window, it draws once someone can see it.
                 Drawn::Presented | Drawn::Occluded => {

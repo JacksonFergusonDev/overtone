@@ -98,6 +98,7 @@
     "allow-analyze-track-beats",
     "allow-media-subscribe",
     "allow-set-keep-display-awake",
+    "allow-pace-visualizer",
     "allow-native-visualizers",
     "allow-show-native-visualizer",
     "allow-prepare-native-visualizer",

@@ -1164,6 +1164,9 @@ export function createMockBackend(): (
         };
       case "visualizer_frame":
         return new ArrayBuffer(FRAME_FLOATS * 4);
+      // The policy that lowers quality under load runs in Rust.
+      case "pace_visualizer":
+        return { pixels: 1, every: 1 };
       // Native visualizers need the desktop app; the page draws them here.
       case "native_visualizers":
         return [];

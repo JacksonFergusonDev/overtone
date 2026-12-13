@@ -243,7 +243,7 @@ export function createParticleScene(
       uPositions: { value: null as THREE.Texture | null },
       uVelocities: { value: null as THREE.Texture | null },
       uSpectrum: { value: ctx.spectrumTexture },
-      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      uPixelRatio: { value: 1 },
       uKick: simulation.uKick,
       uHiHat: ctx.audioUniforms.uHiHat,
       uLoudness: simulation.uLoudness,
@@ -273,6 +273,7 @@ export function createParticleScene(
           compute.compute();
         }
       }
+      material.uniforms.uPixelRatio.value = renderer.getPixelRatio();
       simulation.uDelta.value = dt;
       simulation.uTime.value = elapsed;
       simulation.uLoudness.value = ctx.levels.loudness;

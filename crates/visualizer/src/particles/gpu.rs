@@ -6,12 +6,31 @@ use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use super::Quality;
 use super::motion::{GLINTS, JETS, Motion, STREAMS, WAVES, cross, normalize};
 use crate::gpu::{
-    Bloom, BloomPasses, Constants, Pass, Vec3, Vec4, bind, buffer, grade_pipeline, kernel, shader,
-    texture, view,
+    Bloom, BloomPasses, BloomTextures, Constants, Pass, Vec3, Vec4, bind, buffer, grade_pipeline,
+    kernel, shader, texture, view,
 };
+use crate::pace::Level;
 
+/// How often the fluid moves, at full detail and with less. The particles
+/// move with every frame, so a slower fluid barely shows.
+const FLUID_HZ: f32 = 60.0;
+const SLOW_FLUID_HZ: f32 = 30.0;
+/// Less detail than this slows the fluid down.
+const SLOW_FLUID_BELOW: f32 = 0.9;
+/// Longest step the fluid takes at once.
+const LONGEST_FLUID_STEP: f32 = 0.05;
 /// Rounds of pressure solving per step.
 const PRESSURE_ROUNDS: usize = 10;
+/// Milliseconds each pass of the fluid takes, to split them evenly: curl,
+/// stir, gather, the pressure's halves, and settle.
+const FLUID_COSTS: [f32; 4 + 2 * PRESSURE_ROUNDS] = {
+    let mut costs = [0.13; 4 + 2 * PRESSURE_ROUNDS];
+    costs[0] = 0.3;
+    costs[1] = 0.8;
+    costs[2] = 0.3;
+    costs[3 + 2 * PRESSURE_ROUNDS] = 0.4;
+    costs
+};
 /// Cells along each side of the light volume.
 const LIGHT_GRID: u32 = 64;
 /// Most pixels on the picture's short side. Each particle is one pixel, so
@@ -52,12 +71,41 @@ const GRADE: &str = shader!(
     "shaders/grade.wgsl"
 );
 
+/// What stays the size of a full quality picture when the picture shrinks.
+/// The glow then spreads as far as before, and there is little to allocate.
+#[derive(Debug, Clone)]
+struct Surroundings {
+    size: [u32; 2],
+    /// Has room for the specks of any smaller picture.
+    specks: wgpu::Buffer,
+    haze_size: [u32; 2],
+    haze: wgpu::TextureView,
+    bloom: BloomTextures,
+}
+
+impl Surroundings {
+    fn new(device: &wgpu::Device, size: [u32; 2]) -> Self {
+        let flat = |label, [w, h]: [u32; 2]| texture(device, label, [w, h, 1]);
+        let haze_size = size.map(|side| side.div_ceil(HAZE_DIVISOR));
+        Self {
+            size,
+            specks: buffer(device, "specks", speck_bytes(size)),
+            haze_size,
+            haze: flat("haze", haze_size),
+            bloom: BloomTextures::new(device, size),
+        }
+    }
+}
+
 /// Everything sized to the picture.
 #[derive(Debug)]
 struct Picture {
     size: [u32; 2],
-    haze_size: [u32; 2],
-    specks: wgpu::Buffer,
+    around: Surroundings,
+    pictures: [wgpu::TextureView; 2],
+    /// Until the first frame: the picture of another size to blend with,
+    /// and the pass that does.
+    before: Option<(wgpu::TextureView, Pass)>,
     splat: Pass,
     haze: Pass,
     /// One per frame parity: each reads the picture the other wrote.
@@ -67,9 +115,43 @@ struct Picture {
     grade: [wgpu::BindGroup; 2],
 }
 
+/// Spreads the fluid's work over several frames when they come faster than
+/// the fluid needs to move.
+#[derive(Debug, Clone, Copy)]
+struct Fluid {
+    /// How many frames to spread it over.
+    parts: f32,
+    /// How much of the current step is done.
+    done: f32,
+    /// Seconds since the current step began.
+    since: f32,
+    /// Seconds the current step moves the fluid by.
+    step: f32,
+}
+
+impl Fluid {
+    /// Moves on by one frame, and returns the share of the work to do in it.
+    fn advance(&mut self, dt: f32) -> std::ops::Range<f32> {
+        self.since += dt;
+        if self.done >= 0.99 {
+            self.done = 0.0;
+            self.step = self.since.min(LONGEST_FLUID_STEP);
+            self.since = 0.0;
+        }
+        let from = self.done;
+        self.done += 1.0 / self.parts;
+        from..if self.done >= 0.99 { 2.0 } else { self.done }
+    }
+}
+
 #[derive(Debug)]
 pub struct Gpu {
     quality: Quality,
+    level: Level,
+    target: [u32; 2],
+    /// How many particles there are now.
+    count: u32,
+    fluid: Fluid,
     frame: u32,
     params: wgpu::Buffer,
     crowd: wgpu::Buffer,
@@ -238,6 +320,15 @@ impl Gpu {
             bloom: Bloom::new(device),
             grade: grade_pipeline(device, output, GRADE),
             quality,
+            level: Level::default(),
+            target: [1; 2],
+            count: quality.particles,
+            fluid: Fluid {
+                parts: 1.0,
+                done: 1.0,
+                since: 0.0,
+                step: 0.0,
+            },
             frame: 0,
             params,
             crowd,
@@ -249,23 +340,48 @@ impl Gpu {
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        let (width, height) = (width.max(1), height.max(1));
-        let short = width.min(height);
-        let fit = |side: u32| {
-            if short > PICTURE_SIDE {
-                side * PICTURE_SIDE / short
-            } else {
-                side
-            }
-            .max(1)
+        self.target = [width.max(1), height.max(1)];
+        self.fit(device);
+    }
+
+    pub fn set_level(&mut self, device: &wgpu::Device, level: Level, rate: f32) {
+        self.level = level;
+        let hz = if level.detail < SLOW_FLUID_BELOW {
+            SLOW_FLUID_HZ
+        } else {
+            FLUID_HZ
         };
-        let size = [fit(width), fit(height)];
-        if self.picture.as_ref().is_none_or(|p| p.size != size) {
-            self.picture = Some(self.picture(device, size));
+        self.fluid.parts = (rate / hz).round().max(1.0);
+        if self.picture.is_some() {
+            self.fit(device);
         }
     }
 
-    fn picture(&self, device: &wgpu::Device, size: [u32; 2]) -> Picture {
+    /// Makes the picture the size it should be.
+    fn fit(&mut self, device: &wgpu::Device) {
+        let size = self.level.picture(self.target, PICTURE_SIDE);
+        let full = Level {
+            pixels: 1.0,
+            ..self.level
+        }
+        .picture(self.target, PICTURE_SIDE);
+        if self
+            .picture
+            .as_ref()
+            .is_none_or(|p| p.size != size || p.around.size != full)
+        {
+            let old = self.picture.take();
+            self.picture = Some(self.picture(device, size, full, old));
+        }
+    }
+
+    fn picture(
+        &self,
+        device: &wgpu::Device,
+        size: [u32; 2],
+        full: [u32; 2],
+        old: Option<Picture>,
+    ) -> Picture {
         let pass = |pipeline: &wgpu::ComputePipeline,
                     size: [u32; 2],
                     resources: &[wgpu::BindingResource<'_>]| {
@@ -275,49 +391,66 @@ impl Gpu {
         let filter = || wgpu::BindingResource::Sampler(&self.sampler);
         let flat = |label, [w, h]: [u32; 2]| texture(device, label, [w, h, 1]);
 
-        let haze_size = size.map(|side| side.div_ceil(HAZE_DIVISOR));
-        let specks = buffer(
-            device,
-            "specks",
-            u64::from(size[0]) * u64::from(size[1]) * 12,
-        );
-        let haze = flat("haze", haze_size);
+        let around = match &old {
+            Some(old) if old.around.size == full => old.around.clone(),
+            _ => Surroundings::new(device, full),
+        };
+        let Surroundings {
+            specks,
+            haze_size,
+            haze,
+            bloom: bloom_textures,
+            ..
+        } = &around;
         let pictures = [flat("picture 0", size), flat("picture 1", size)];
-        let bloom = self.bloom.passes(device, &self.sampler, &pictures, size);
+        let bloom = self
+            .bloom
+            .passes_with(device, &self.sampler, &pictures, bloom_textures);
+        let parity = (self.frame % 2) as usize;
+        let resolve = |before: &wgpu::TextureView, picture: &wgpu::TextureView| {
+            pass(
+                &self.resolve,
+                size,
+                &[
+                    uniform(),
+                    specks.as_entire_binding(),
+                    view(haze),
+                    view(before),
+                    filter(),
+                    view(picture),
+                ],
+            )
+        };
+        let before = old.map(|old| {
+            let [even, odd] = old.pictures;
+            let newest = match old.before {
+                // It never got to draw, so what came before it is still newest.
+                Some((before, _)) => before,
+                None if parity == 0 => odd,
+                None => even,
+            };
+            let blend = resolve(&newest, &pictures[parity]);
+            (newest, blend)
+        });
         Picture {
-            splat: Pass {
-                groups: [self.quality.particles.div_ceil(256), 1, 1],
-                ..pass(
-                    &self.splat,
-                    size,
-                    &[
-                        uniform(),
-                        self.particles.as_entire_binding(),
-                        view(&self.light),
-                        filter(),
-                        specks.as_entire_binding(),
-                    ],
-                )
-            },
+            splat: pass(
+                &self.splat,
+                size,
+                &[
+                    uniform(),
+                    self.particles.as_entire_binding(),
+                    view(&self.light),
+                    filter(),
+                    specks.as_entire_binding(),
+                ],
+            ),
             haze: pass(
                 &self.haze,
-                haze_size,
-                &[uniform(), view(&self.light), filter(), view(&haze)],
+                *haze_size,
+                &[uniform(), view(&self.light), filter(), view(haze)],
             ),
-            resolve: [0, 1].map(|parity| {
-                pass(
-                    &self.resolve,
-                    size,
-                    &[
-                        uniform(),
-                        specks.as_entire_binding(),
-                        view(&haze),
-                        view(&pictures[1 - parity]),
-                        filter(),
-                        view(&pictures[parity]),
-                    ],
-                )
-            }),
+            resolve: [0, 1].map(|parity| resolve(&pictures[1 - parity], &pictures[parity])),
+            before,
             grade: [0, 1].map(|parity| {
                 bind(
                     device,
@@ -333,8 +466,8 @@ impl Gpu {
             }),
             bloom,
             size,
-            haze_size,
-            specks,
+            around,
+            pictures,
         }
     }
 
@@ -346,34 +479,51 @@ impl Gpu {
         motion: &Motion,
         dt: f32,
     ) {
-        let Some(picture) = &self.picture else {
+        let Some(picture) = &mut self.picture else {
             return;
         };
-        let rows = params(motion, picture, self.quality, self.frame, dt);
+        let had = self.count;
+        // At most 16 million, and a share of them.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let count = (self.quality.particles as f32 * self.level.detail) as u32;
+        // New ones split off from at least 87 others (see `dust.wgsl`).
+        self.count = count.max(87);
+        let work = self.fluid.advance(dt);
+        let mut rows = params(motion, picture, self.count, self.frame, dt);
+        // These fill gaps at the ends of rows.
+        rows[FLUID_ROW][3] = self.fluid.step;
+        rows[HAD_ROW][3] = had as f32;
         queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&rows));
         encoder.clear_buffer(&self.crowd, 0, None);
-        encoder.clear_buffer(&picture.specks, 0, None);
+        encoder.clear_buffer(&picture.around.specks, 0, Some(speck_bytes(picture.size)));
+        let groups = [self.count.div_ceil(256), 1, 1];
+        self.dust.groups = groups;
+        picture.splat.groups = groups;
+        let before = picture.before.take();
         let parity = (self.frame % 2) as usize;
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("particles"),
                 timestamp_writes: None,
             });
-            for step in &self.stir {
-                step.run(&mut pass);
-            }
-            for _ in 0..PRESSURE_ROUNDS {
-                for half in &self.pressure {
-                    half.run(&mut pass);
+            let rounds = (0..PRESSURE_ROUNDS).flat_map(|_| &self.pressure);
+            let steps = self.stir.iter().chain(rounds).chain([&self.settle]);
+            let total: f32 = FLUID_COSTS.iter().sum();
+            let mut done = 0.0;
+            for (step, cost) in steps.zip(FLUID_COSTS) {
+                if work.contains(&((done + cost / 2.0) / total)) {
+                    step.run(&mut pass);
                 }
+                done += cost;
             }
             for step in [
-                &self.settle,
                 &self.dust,
                 &self.lighting,
                 &picture.splat,
                 &picture.haze,
-                &picture.resolve[parity],
+                before
+                    .as_ref()
+                    .map_or(&picture.resolve[parity], |(_, blend)| blend),
             ] {
                 step.run(&mut pass);
             }
@@ -401,11 +551,20 @@ impl Gpu {
     }
 }
 
-/// Lays the motion out as `Params` in `common.wgsl`.
+/// Three numbers of 4 bytes for each pixel.
+fn speck_bytes(size: [u32; 2]) -> u64 {
+    u64::from(size[0]) * u64::from(size[1]) * 12
+}
+
+/// The rows of `Params` that `render` completes.
+const FLUID_ROW: usize = 9;
+const HAD_ROW: usize = 17;
+
+/// Lays the motion out as `Params` in `common.wgsl`, with `count` particles.
 fn params(
     motion: &Motion,
     picture: &Picture,
-    quality: Quality,
+    count: u32,
     frame: u32,
     dt: f32,
 ) -> [Vec4; PARAM_ROWS] {
@@ -417,21 +576,21 @@ fn params(
     let up = cross(right, forward);
     let distance = motion.eye.iter().map(|x| x * x).sum::<f32>().sqrt();
     // Keeps the cloud as bright with any number of particles or pixels.
-    let light = 620_000.0 / quality.particles as f32 * (short * short / (1000.0 * 1000.0));
+    let light = 620_000.0 / count as f32 * (short * short / (1000.0 * 1000.0));
     let [cloud, knot, galaxy, sphere, cube] = motion.looks;
     let head = [
         row(right, LENS * short / width),
         row(up, LENS * short / height),
         // Focus a little in front of the middle, where the detail is.
         row(forward, distance - 0.45 * motion.radius),
-        row(motion.eye, quality.particles as f32),
+        row(motion.eye, count as f32),
         row(motion.axis, motion.spin),
         [motion.time, dt, frame as f32, light],
         [
             width,
             height,
-            picture.haze_size[0] as f32,
-            picture.haze_size[1] as f32,
+            picture.around.haze_size[0] as f32,
+            picture.around.haze_size[1] as f32,
         ],
         [cloud, knot, galaxy, motion.radius],
         [sphere, cube, motion.grip, motion.variation],
@@ -491,7 +650,7 @@ mod tests {
 
     /// Runs the real shaders, where there is a GPU to run them on.
     #[test]
-    fn draws_a_cloud_that_stays_finite_through_a_drop() {
+    fn draws_a_cloud_that_stays_finite_through_a_drop_and_a_change_of_quality() {
         let Some((device, queue)) = test_device() else {
             return;
         };
@@ -521,7 +680,7 @@ mod tests {
         let target = picture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut motion = Motion::default();
         let mut events = MusicEvents::default();
-        for step in 0..120 {
+        for step in 0..120_i16 {
             // Changes look, turns back, and moves on to a third.
             match step {
                 10 => motion.set_look(1, false),
@@ -534,13 +693,21 @@ mod tests {
             events.drop_age = if step < 40 {
                 99.0
             } else {
-                (step - 40) as f32 / 60.0
+                f32::from(step - 40) / 60.0
             };
             events.tension = if step < 40 { 1.0 } else { 0.0 };
             events.kick.hit = step % 20 == 0;
             events.kick.strength = 1.0;
             events.snare.hit = step % 40 == 10;
             events.snare.strength = 1.0;
+            // Quality drops to the bottom during the drop and comes back.
+            let cut = (f32::from(50 - (step - 70_i16).abs()) / 25.0).clamp(0.0, 1.0);
+            let level = Level {
+                pixels: 1.0 - 0.4 * cut,
+                detail: 1.0 - 0.8 * cut,
+                sharpness: 1.0,
+            };
+            gpu.set_level(&device, level, 60.0);
             motion.update(1.0 / 60.0, &events, &Levels::default());
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());

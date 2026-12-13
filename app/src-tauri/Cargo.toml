@@ -26,6 +26,7 @@ overtone-core.workspace = true
 overtone-sync-rekordbox.workspace = true
 overtone-sync-serato.workspace = true
 overtone-sync-traktor.workspace = true
+overtone-visualizer.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["protocol-asset"] }
@@ -39,7 +40,6 @@ ts-rs.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 keepawake = { version = "0.6.1", default-features = false }
 overtone-underlay.workspace = true
-overtone-visualizer.workspace = true
 playwire = "2.1.0"
 pollster.workspace = true
 wgpu.workspace = true
