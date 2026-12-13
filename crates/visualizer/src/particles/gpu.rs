@@ -18,7 +18,7 @@ const PICTURE_SIDE: u32 = 1440;
 const HAZE_DIVISOR: u32 = 4;
 /// The picture's short side spans this many units at distance 1.
 const LENS: f32 = 2.75;
-const PARAM_ROWS: usize = 12 + 4 * WAVES + JETS + STREAMS + GLINTS;
+const PARAM_ROWS: usize = 16 + 4 * WAVES + JETS + STREAMS + GLINTS;
 const PARTICLE_BYTES: u64 = 32;
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -34,7 +34,7 @@ const STIR: &str = shader!("common", "stir");
 const GATHER: &str = shader!("common", "gather");
 const PRESSURE: &str = shader!("pressure");
 const SETTLE: &str = shader!("common", "settle");
-const DUST: &str = shader!("common", "dust");
+const DUST: &str = shader!("common", "shapes", "dust");
 const LIGHT: &str = shader!("common", "light");
 const SPLAT: &str = shader!("common", "paint", "splat");
 const HAZE: &str = shader!("common", "paint", "haze");
@@ -578,6 +578,7 @@ fn params(
     let distance = motion.eye.iter().map(|x| x * x).sum::<f32>().sqrt();
     // Keeps the cloud as bright with any number of particles or pixels.
     let light = 620_000.0 / quality.particles as f32 * (short * short / (1000.0 * 1000.0));
+    let [cloud, knot, galaxy, sphere, cube] = motion.looks;
     let head = [
         row(right, LENS * short / width),
         row(up, LENS * short / height),
@@ -592,7 +593,11 @@ fn params(
             picture.haze_size[0] as f32,
             picture.haze_size[1] as f32,
         ],
-        row(motion.looks, motion.radius),
+        [cloud, knot, galaxy, motion.radius],
+        [sphere, cube, motion.grip, motion.variation],
+        [motion.ripples, motion.fourth, knot + sphere + cube, 0.0],
+        row(motion.frame[0], 0.0),
+        row(motion.frame[1], 0.0),
         [motion.drive, motion.tension, motion.drain, motion.loudness],
         [motion.bass, motion.bass_pitch, motion.stir, motion.mids],
         [motion.source, motion.rings, motion.shiver, motion.dye],

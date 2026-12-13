@@ -12,6 +12,7 @@
 //!
 //! Nothing shakes: the camera only ever glides.
 
+use super::LOOKS;
 use crate::events::MusicEvents;
 use crate::levels::{Levels, ease, smoothstep};
 
@@ -28,6 +29,8 @@ pub type Vec4 = [f32; 4];
 const SPENT: f32 = 10.0;
 /// How fast kick waves cross the cloud, whose radius is about 1.
 const WAVE_SPEED: f32 = 3.4;
+/// Waves around the sphere, two bars each.
+const RIPPLES: [f32; 6] = [7.0, 12.0, 8.5, 14.0, 6.5, 11.5];
 /// Kicks closer than this share a wave, so waves never blur together.
 const WAVE_GAP: f32 = 0.16;
 
@@ -113,12 +116,24 @@ impl Random {
 #[derive(Debug, Clone)]
 pub struct Motion {
     pub time: f32,
-    /// Weights of the three looks, adding up to 1.
-    pub looks: Vec3,
+    /// Weights of cloud, knot, galaxy, sphere, and hypercube, adding up to 1.
+    pub looks: [f32; LOOKS],
     look: usize,
     /// The axis the cloud turns around.
     pub axis: Vec3,
     pub eye: Vec3,
+    /// Two axes that turn with the spin, at right angles to `axis`.
+    pub frame: [Vec3; 2],
+    turn: f32,
+    /// How firmly particles hold their place in a structured look.
+    pub grip: f32,
+    /// Which version of its shape a structured look takes.
+    pub variation: f32,
+    /// How many waves ring around the sphere.
+    pub ripples: f32,
+    /// How far the hypercube has turned through the fourth dimension.
+    pub fourth: f32,
+    bars: usize,
     /// How fast the cloud turns.
     pub spin: f32,
     /// Size of the cloud, 1 at rest.
@@ -173,10 +188,17 @@ impl Default for Motion {
     fn default() -> Self {
         Self {
             time: 0.0,
-            looks: [1.0, 0.0, 0.0],
+            looks: [1.0, 0.0, 0.0, 0.0, 0.0],
             look: 0,
             axis: [0.0, 1.0, 0.0],
             eye: [0.0, 0.0, DISTANCE],
+            frame: [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            turn: 0.0,
+            grip: 1.0,
+            variation: 0.0,
+            ripples: RIPPLES[0],
+            fourth: 0.0,
+            bars: 0,
             spin: 0.4,
             radius: 1.0,
             source: 0.0,
@@ -220,9 +242,9 @@ const DISTANCE: f32 = 4.5;
 
 impl Motion {
     pub fn set_look(&mut self, look: usize, jump: bool) {
-        self.look = look.min(2);
+        self.look = look.min(LOOKS - 1);
         if jump {
-            self.looks = [0.0; 3];
+            self.looks = [0.0; LOOKS];
             self.looks[self.look] = 1.0;
         }
     }
@@ -236,6 +258,7 @@ impl Motion {
         self.listen(dt, events, levels);
         self.react(dt, events);
         self.glide(dt, events);
+        self.shape(dt, events);
     }
 
     /// Follows the levels and stores new hits.
@@ -276,6 +299,13 @@ impl Motion {
         self.drop = events.drop_strength;
         if events.dropped || events.downbeat {
             self.dye_target += if events.dropped { 1.0 } else { 0.25 };
+        }
+        if events.downbeat {
+            self.bars += 1;
+        }
+        // A drop breaks a structured look, which comes back as the next one.
+        if events.dropped || (events.downbeat && self.bars.is_multiple_of(16)) {
+            self.variation = (self.variation + 1.0) % 12.0;
         }
         if events.downbeat {
             self.beat = 0.4 + events.drive * 0.6;
@@ -338,6 +368,25 @@ impl Motion {
         self.spin = ease(self.spin, spin, 0.5, dt);
     }
 
+    /// Moves the structured looks along with the bars.
+    fn shape(&mut self, dt: f32, events: &MusicEvents) {
+        let loose = self.drop * (-self.drop_age / 0.8).exp() * smoothstep(0.0, 0.03, self.drop_age);
+        self.grip = (1.0 - loose * 1.15).max(0.0) * (1.0 + events.tension * 0.8);
+        let ripples = RIPPLES[self.bars / 2 % RIPPLES.len()] + events.tension * 6.0;
+        self.ripples = ease(self.ripples, ripples, 0.45, dt);
+        // An eighth of a turn each bar, faster through a build.
+        self.fourth = (self.dye * 4.0).mul_add(
+            std::f32::consts::FRAC_PI_4,
+            self.stir * 0.06 + self.turn * 0.15,
+        );
+        self.turn += dt * self.spin * 0.8;
+        let side = normalize(cross(self.axis, [1.0, 0.0, 0.0]));
+        let other = cross(side, self.axis);
+        let (sin, cos) = self.turn.sin_cos();
+        let mix = |a: f32, b: f32| [0, 1, 2].map(|i| side[i] * a + other[i] * b);
+        self.frame = [mix(cos, sin), mix(-sin, cos)];
+    }
+
     fn glide(&mut self, dt: f32, events: &MusicEvents) {
         if events.dropped {
             self.tilt_target = self.random.between(-0.15, 0.55);
@@ -346,7 +395,7 @@ impl Motion {
         self.yaw += dt * (0.07 + events.drive * 0.03 + events.tension * 0.06);
         let swollen =
             self.drop * (-self.drop_age / 1.5).exp() * smoothstep(0.0, 0.4, self.drop_age);
-        let near = DISTANCE - self.looks[2] * 0.5 - self.looks[1] * 0.3;
+        let near = DISTANCE - (1.0 - self.looks[0]) * 0.5;
         let distance = near * (1.0 - events.tension * 0.2 + swollen * 0.22);
         self.distance = ease(self.distance, distance, 0.6, dt);
 
@@ -355,7 +404,8 @@ impl Motion {
         let lift = self.tilt * (1.0 - disk * 0.6)
             + (self.time * 0.11).sin() * 0.12
             + disk * 0.8
-            + self.looks[1] * 0.4;
+            + self.looks[1] * 0.6
+            + self.looks[4] * 0.2;
         let (sin, cos) = lift.sin_cos();
         self.eye = [
             self.yaw.sin() * cos * self.distance,
@@ -441,6 +491,26 @@ mod tests {
         }
         assert!(burst > 10.0);
         assert!(widest > rest * 1.2);
+    }
+
+    #[test]
+    fn a_drop_breaks_a_structured_look_and_brings_back_the_next_version() {
+        let mut motion = Motion::default();
+        motion.set_look(4, true);
+        run(&mut motion, 1.0, |_, _| {});
+        let version = motion.variation;
+        let mut loosest = 1.0_f32;
+        for step in 0..300 {
+            let mut events = MusicEvents::default();
+            events.dropped = step == 0;
+            events.drop_age = step as f32 * DT;
+            events.drop_strength = 1.0;
+            motion.update(DT, &events, &Levels::default());
+            loosest = loosest.min(motion.grip);
+        }
+        assert!(loosest < 0.1);
+        assert!(motion.grip > 0.95);
+        assert!(motion.variation > version);
     }
 
     #[test]

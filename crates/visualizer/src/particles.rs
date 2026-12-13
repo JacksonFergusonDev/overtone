@@ -27,7 +27,7 @@ impl Default for Quality {
 }
 
 /// The number of looks `set_look` accepts.
-pub const LOOKS: usize = 3;
+pub const LOOKS: usize = 5;
 
 /// Longest step the fluid takes at once, so a stall doesn't blow it up.
 const LONGEST_STEP: f32 = 1.0 / 30.0;

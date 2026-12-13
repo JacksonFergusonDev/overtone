@@ -10,7 +10,11 @@ struct Params {
   axis: vec4f,         // w: spin
   time: vec4f,         // time, dt, frame number, light per particle
   size: vec4f,         // picture width and height, then haze width and height
-  looks: vec4f,        // weights of the three looks, then radius
+  looks: vec4f,        // weights of cloud, knot, and galaxy, then radius
+  forms: vec4f,        // weights of sphere and hypercube, grip, variation
+  pattern: vec4f,      // sphere's waves, turn through 4D, share with structure
+  frame_x: vec4f,      // the shapes' own axes, which turn with the spin
+  frame_z: vec4f,
   mood: vec4f,         // drive, tension, drain, loudness
   bass: vec4f,         // level, pitch, whirlpool phase, mids
   flow: vec4f,         // source, ring push, shiver, dye phase
@@ -30,6 +34,18 @@ const SPAN: f32 = 2.3;
 // Matches WAVE_SPEED in motion.rs.
 const WAVE_SPEED: f32 = 3.4;
 const TAU: f32 = 6.2831853;
+
+// The look particle `i` takes part in. While looks change, the particles move
+// over one by one.
+fn look_of(i: u32) -> u32 {
+  var pick = fract(f32(scramble(i) >> 8u) / 16777216.0) * 0.9999;
+  let weights = array<f32, 4>(params.looks.x, params.looks.y, params.looks.z, params.forms.x);
+  for (var k = 0u; k < 4u; k++) {
+    if (pick < weights[k]) { return k; }
+    pick -= weights[k];
+  }
+  return 4u;
+}
 
 fn to_uvw(p: vec3f) -> vec3f {
   return p / (2.0 * SPAN) + 0.5;

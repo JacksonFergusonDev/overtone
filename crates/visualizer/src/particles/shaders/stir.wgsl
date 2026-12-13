@@ -21,15 +21,12 @@ fn current(p: vec3f, t: f32) -> vec3f {
   let roil = churn * (swirls(p * 2.6, t * 0.5) * (0.17 + 0.16 * params.mood.w)
     + swirls(p.yzx * 5.1 + 2.0, -t * 0.7) * (0.05 + 0.10 * params.bass.w));
   let ball = around * spin * r * 1.5 * reach + roil;
-  // A smoke ring that never stops turning through its own hole.
-  let tube = vec2f(r - 0.86, height);
-  let gap = length(tube) + 1e-3;
-  let through = (flat_p / r * -tube.y + axis * tube.x) / gap * smoothstep(0.0, 0.3, gap) * exp(-gap * gap * 3.0);
-  let ring = through * (0.75 + spin * 0.7) + around * spin * 0.55 * reach + roil * 0.55;
+  // The structured looks move their own particles, so the fluid only idles.
+  let idle = around * spin * r * 0.8 * reach + roil * 0.7;
   // A galaxy: quick at the core, slower further out.
   let disk = around * spin * 1.7 * r / (0.22 + r * r) * exp(-height * height * 3.0) * exp(-r * r * 0.25)
     + roil * vec3f(0.5) - axis * height * 0.7;
-  return ball * params.looks.x + ring * params.looks.y + disk * params.looks.z;
+  return ball * params.looks.x + idle * params.pattern.z + disk * params.looks.z;
 }
 
 @compute @workgroup_size(4, 4, 4)

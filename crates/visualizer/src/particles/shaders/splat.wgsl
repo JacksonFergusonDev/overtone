@@ -40,7 +40,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // Neighboring tones, with a few specks from across the wheel. An even mix
   // of all of them would add up to grey.
   let accent = select(0.0, 0.42, hash1(f32(i % 32749u) * 0.53) > 0.9);
-  let tone = dye(layer * 0.09 + own * 0.06 + params.flow.w * 0.33 + r * 0.16 + accent);
+  let tone = dye(layer * mix(0.09, 0.2, params.pattern.z) + own * 0.06 + params.flow.w * 0.33 + r * 0.16 + accent);
   var color = tone * (core_light() * lit.x + key_light() * lit.y + vec3f(0.035));
   color += ember(dust.motion.w) * 0.85;
   let early = (random(&state) - 0.5) * WAVE_SPEED / 60.0;

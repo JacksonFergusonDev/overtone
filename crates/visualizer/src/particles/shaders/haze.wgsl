@@ -27,7 +27,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     // Late in a build the haze stops showing dye and glows with the core.
     let hot = params.mood.y * params.mood.y;
     glow = glow * (1.0 - 0.8 * hot) + ember(1.6 * hot) * exp(-dot(p, p) * 9.0) * 1.5;
-    sum += clear * lit.w * stride * glow;
+    // Structured looks need dark gaps between their lines.
+    sum += clear * lit.w * stride * glow * (1.0 - 0.7 * params.pattern.z);
     clear *= exp(-lit.w * stride * 0.9);
   }
   textureStore(haze, id.xy, vec4f(sum, clear));

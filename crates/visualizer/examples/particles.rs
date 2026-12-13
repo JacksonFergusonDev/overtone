@@ -27,7 +27,7 @@ const KEYS: &str = "\
 keys:
   Space        play or pause
   Left/Right   seek 10 s (Shift: 60 s)
-  1 2 3        choose a look
+  1 to 5       cloud, knot, galaxy, sphere, hypercube
   N            next look
   F            borderless fullscreen
   Up/Down      volume
@@ -281,6 +281,8 @@ impl App {
                 "1" => self.set_look(0, true),
                 "2" => self.set_look(1, true),
                 "3" => self.set_look(2, true),
+                "4" => self.set_look(3, true),
+                "5" => self.set_look(4, true),
                 "n" => self.set_look(self.look + 1, true),
                 "d" => {
                     self.show_debug = !self.show_debug;

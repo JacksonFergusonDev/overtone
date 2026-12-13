@@ -38,6 +38,8 @@ Choices worth keeping:
 - A drop's burst and a build's pull use an exact formula (`pour` in `common.wgsl`) instead of the pressure solve. Ten rounds can't carry a push that strong across the grid, and the cloud ended up with square corners.
 - Kick waves push dust more slowly than they travel. Faster dust rides along on the wave and drops off in visible lines.
 - Kick waves fade out before they reach the edge of the cloud. At full strength across the whole cloud, every kick flattened the detail that the other events had stirred up.
+- Three of the five looks (knot, sphere, and hypercube in `shapes.wgsl`) give every particle a place in a shape and pull it back there. With the fluid alone in charge, every look turned into a similar cloud. A drop lets go for about a second, then the shape returns as its next version.
+- The sphere's pattern needs at least six waves around it. With fewer, no part of it stands still and the particles bunch into dots.
 - New particles start on thin sheets. Filling the cloud evenly hides the fluid's motion.
 - Strays fade out and start again. Holding them at a border piled them into a hard rim.
 
@@ -59,6 +61,16 @@ To measure again, run the `capture` example with `--bench`:
 ```bash
 cargo run -p overtone-visualizer --example capture -- "<track>" --at 57 --size 2560x1720 --bench
 ```
+
+## Which other visualizers to port
+
+Port one only when its picture needs compute shaders, meaning a simulation, or more particles than WebGL can move.
+
+- **Pulsar and Black Hole:** not yet. They already draw HDR light in about 6 ms per frame at 1280×860 at 2x. Most of Black Hole's work is tracing light for each pixel, which compute shaders don't make cheaper by themselves. Their dust and gas are the parts that could gain, so revisit them once Particles runs inside the app.
+- **Visualizers drawn by a single fragment shader** (Oscilloscope, Subwoofer, Cathedral, and the retro ones): no. The same shader would run on the same GPU and look the same.
+- **New visualizers** built on fluids, flocks, cloth, or millions of particles: start them in `crates/visualizer`.
+
+The fluid, lighting, bloom, film look, and music events in this crate can be shared, so a second wgpu visualizer costs less than the first.
 
 ## Before embedding it in the app
 

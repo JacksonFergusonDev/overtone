@@ -15,24 +15,22 @@ override CELLS: u32 = 96u;
 
 // New dust starts on thin sheets, which the fluid then stretches and folds.
 // Filling the whole cloud evenly would hide the motion.
-fn born(state: ptr<function, u32>, layer: f32) -> vec3f {
+fn born(state: ptr<function, u32>, i: u32, look: u32, layer: f32) -> vec3f {
   let axis = params.axis.xyz;
   let sides = beside(axis);
-  let look = random(state);
   let a = random(state);
   let b = random(state);
   let thin = (random(state) - 0.5) * 0.02;
   var p: vec3f;
-  if (look < params.looks.x) {
+  if (look == 0u) {
     let dir = on_sphere(a, b);
     let folds = 0.10 * dot(swirls(dir * 3.4, params.time.x * 0.4 + layer * 9.0), vec3f(0.4));
     p = dir * (0.34 + 0.30 * layer + folds + thin);
-  } else if (look < params.looks.x + params.looks.y) {
-    let turn = a * TAU;
-    let twist = b * TAU;
-    let tube = 0.10 + 0.11 * layer + thin + 0.03 * sin(5.0 * turn + 2.0 * twist + params.time.x);
-    let out = sides[0] * cos(turn) + sides[1] * sin(turn);
-    p = out * (0.86 + tube * cos(twist)) + axis * tube * sin(twist);
+  } else if (look != 2u) {
+    // Straight into the structure. The sphere's lines take a few tries.
+    p = on_sphere(a, b);
+    for (var k = 0; k < select(1, 4, look == 3u); k++) { p = belongs(i, look, p); }
+    return p;
   } else {
     // Arms, with some dust between them.
     let r = 0.14 + 1.15 * sqrt(a);
@@ -45,19 +43,15 @@ fn born(state: ptr<function, u32>, layer: f32) -> vec3f {
 
 // A gentle pull on strays. It stays weak, because dust held back at a border
 // piles up into a hard rim; strays mostly fade out and start again instead.
-fn homing(p: vec3f) -> vec3f {
+fn homing(p: vec3f, look: u32) -> vec3f {
   let size = params.looks.w;
   let r = length(p) + 1e-3;
   let ball = -p / r * max(0.0, r - 1.02 * size);
   let axis = params.axis.xyz;
   let height = dot(p, axis);
   let flat_p = p - axis * height;
-  let circle = flat_p / (length(flat_p) + 1e-3) * 0.86 * size;
-  let off = p - circle;
-  let gap = length(off) + 1e-3;
-  let ring = -off / gap * max(0.0, gap - 0.36 * size);
   let disk = -axis * height * 0.8 - flat_p * max(0.0, 1.0 - 1.3 * size / (length(flat_p) + 1e-3));
-  let home = ball * params.looks.x + ring * params.looks.y + disk * params.looks.z;
+  let home = select(ball, disk, look == 2u);
   // A build reels everything in; just after a drop, nothing is held back.
   let hold = 0.5 + 2.4 * params.mood.y;
   let free = params.drop.y * exp(-params.drop.x / 0.9);
@@ -65,13 +59,12 @@ fn homing(p: vec3f) -> vec3f {
 }
 
 // 0 within the shape of the look, growing outside it.
-fn astray(p: vec3f) -> f32 {
+fn astray(p: vec3f, look: u32) -> f32 {
   let height = dot(p, params.axis.xyz);
   let r = length(p - params.axis.xyz * height);
-  return dot(params.looks.xyz, vec3f(
-    smoothstep(0.9, 1.7, length(p)),
-    2.0 * smoothstep(0.22, 0.6, length(vec2f(r - 0.86, height))),
-    max(smoothstep(1.0, 1.7, r), smoothstep(0.15, 0.6, abs(height)))));
+  let round = smoothstep(0.9, 1.7, length(p));
+  let disk = max(smoothstep(1.0, 1.7, r), smoothstep(0.15, 0.6, abs(height)));
+  return select(round, disk, look == 2u);
 }
 
 @compute @workgroup_size(256)
@@ -82,18 +75,20 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var state = scramble(i ^ (u32(params.time.z) * 26699u));
   let trait_a = hash1(f32(i % 8191u) * 0.37 + 1.0);
   let layer = f32(i % 3u);
+  let look = look_of(i);
+  let structured = !is_loose(i) && (look == 1u || look > 2u);
   var step = dt;
   var dust = particles[i];
   let seconds = 2.2 + 3.8 * trait_a;
   dust.place.w -= dt / seconds;
   // Strays fade sooner, above all in a build. Just after a drop they may fly.
-  let stray = astray(dust.place.xyz / params.looks.w);
+  let stray = astray(dust.place.xyz / params.looks.w, look);
   let wild = params.drop.y * exp(-params.drop.x / 1.5);
   if (!is_loose(i)) { dust.place.w -= dt * stray * (0.9 + params.mood.y) * (1.0 - 0.8 * wild); }
 
   if (dust.place.w <= 0.0 || params.time.z < 1.0) {
     let fresh = params.time.z < 1.0;
-    var start = born(&state, layer);
+    var start = born(&state, i, look, layer);
     if (is_loose(i)) {
       start = on_sphere(random(&state), random(&state)) * mix(0.7, 2.1, sqrt(random(&state)));
     }
@@ -111,7 +106,15 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // Bent by a larger swirl, so it never lines up into stripes.
   let bent = p + swirls(p * 4.3 + vec3f(1.7, 0.0, 4.1), params.time.x * 0.6) * 0.16;
   v += swirls(bent * 14.0 + p.yzx * 3.0, params.time.x * 1.9) * 0.85 * busy * (1.0 - 0.7 * params.mood.y);
-  if (!is_loose(i)) { v += homing(p); }
+  if (structured) {
+    // A drop breaks the grip, and the pieces find their way back. A few
+    // particles barely hold on at any time, and trail off as wisps.
+    let grip = params.forms.z * select(1.0, 0.05, trait_a > 0.93);
+    v = mix(v, v * 0.4, min(grip, 1.0));
+    v += (belongs(i, look, p) - p) * min(9.0 * grip, 0.5 / dt);
+  } else if (!is_loose(i)) {
+    v += homing(p, look);
+  }
 
   var heat = dust.motion.w * exp(-dt * 2.1);
   for (var k = 0u; k < 3u; k++) {
