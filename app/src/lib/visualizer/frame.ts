@@ -1,6 +1,6 @@
 import type { BeatStructure, SectionKind, TrackSection } from "../types";
 
-export const HEADER_FLOATS = 20;
+export const HEADER_FLOATS = 23;
 /** Loudness Rust reports for silence, pauses, and the meter's first 400 ms. */
 export const SILENT_LUFS = -70;
 export const SPECTRUM_BINS = 128;
@@ -31,6 +31,13 @@ export interface ParsedVisualizerFrame {
   /** Low (35–160 Hz) and treble (6–16 kHz) attack estimates from the mix. */
   kick: number;
   hiHat: number;
+  /**
+   * Strongest kick, snare or clap, and hat attack since the last frame, each
+   * 0 to 1 against that voice's own peak over the last few seconds.
+   */
+  kickHit: number;
+  snareHit: number;
+  hatHit: number;
   onsetFlux: number;
   centroid: number;
   ended: boolean;
@@ -53,7 +60,7 @@ export function parseVisualizerFrame(
 ): boolean {
   if (buffer.byteLength !== FRAME_FLOATS * 4) return false;
   const view = new Float32Array(buffer);
-  if (view[0] !== 4) return false;
+  if (view[0] !== 5) return false;
   out.playing = view[1] > 0.5;
   out.position = view[2];
   out.duration = view[3];
@@ -73,6 +80,9 @@ export function parseVisualizerFrame(
   out.shortTermLufs = view[17];
   out.kick = view[18];
   out.hiHat = view[19];
+  out.kickHit = view[20];
+  out.snareHit = view[21];
+  out.hatHit = view[22];
   const waveStart = HEADER_FLOATS + SPECTRUM_BINS;
   const bandsStart = waveStart + WAVEFORM_SAMPLES;
   const partialsStart = bandsStart + DECON_BANDS * WAVEFORM_SAMPLES;
@@ -100,6 +110,9 @@ export function createEmptyFrame(): ParsedVisualizerFrame {
     onsetFlux: 0,
     kick: 0,
     hiHat: 0,
+    kickHit: 0,
+    snareHit: 0,
+    hatHit: 0,
     centroid: 0,
     ended: false,
     momentaryLufs: SILENT_LUFS,
@@ -116,6 +129,10 @@ export interface LiveBeatState {
   downbeatPulse: number;
   beatInBar: number;
   barNumber: number;
+  /** How far through the bar the playhead is, 0 to 1; null without a grid. */
+  barPhase: number | null;
+  /** Length of the bar playing now; null without a grid. */
+  barSeconds: number | null;
   section: TrackSection | null;
 }
 
@@ -136,6 +153,10 @@ function lastIndexAtOrBefore(sorted: readonly number[], value: number): number {
   return ans;
 }
 
+/** Gaps between downbeats outside 40 to 240 BPM aren't bars. */
+const MIN_BAR_SECONDS = 1;
+const MAX_BAR_SECONDS = 6;
+
 /** Evaluates beat/downbeat pulses and active structural section at `positionSec`. */
 export function evaluateBeatState(
   structure: BeatStructure | undefined,
@@ -147,6 +168,8 @@ export function evaluateBeatState(
       downbeatPulse: 0,
       beatInBar: 1,
       barNumber: 1,
+      barPhase: null,
+      barSeconds: null,
       section: null,
     };
   }
@@ -176,6 +199,20 @@ export function evaluateBeatState(
   const barNumber =
     downIdx >= 0 ? downIdx + 1 : Math.floor(Math.max(0, beatIdx) / 4) + 1;
 
+  let barPhase: number | null = null;
+  let barSeconds: number | null = null;
+  const { downbeats } = structure;
+  if (downIdx >= 0 && downbeats.length > 1) {
+    // The last bar has no following downbeat, so it borrows the one before.
+    const from = Math.min(downIdx, downbeats.length - 2);
+    const length = downbeats[from + 1] - downbeats[from];
+    // A beatless intro isn't one long bar, and a confused grid isn't many.
+    if (length >= MIN_BAR_SECONDS && length <= MAX_BAR_SECONDS) {
+      barSeconds = length;
+      barPhase = (downDt / length) % 1;
+    }
+  }
+
   let section: TrackSection | null = null;
   for (const s of structure.sections) {
     if (positionSec >= s.start_sec && positionSec <= s.end_sec) {
@@ -184,7 +221,15 @@ export function evaluateBeatState(
     }
   }
 
-  return { beatPulse, downbeatPulse, beatInBar, barNumber, section };
+  return {
+    beatPulse,
+    downbeatPulse,
+    beatInBar,
+    barNumber,
+    barPhase,
+    barSeconds,
+    section,
+  };
 }
 
 /** The bar number playing at `positionSec`, counted as `evaluateBeatState` does. */
