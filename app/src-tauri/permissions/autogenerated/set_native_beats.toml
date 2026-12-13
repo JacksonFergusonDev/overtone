@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-native-beats"
+description = "Enables the set_native_beats command without any pre-configured scope."
+commands.allow = ["set_native_beats"]
+
+[[permission]]
+identifier = "deny-set-native-beats"
+description = "Denies the set_native_beats command without any pre-configured scope."
+commands.deny = ["set_native_beats"]

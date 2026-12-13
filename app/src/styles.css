@@ -1927,6 +1927,17 @@ details summary {
   height: 100%;
 }
 
+/* A native visualizer is drawn behind the page, so the page clears a window
+   for it. The app window's own color, the same as --bg, shows elsewhere. */
+:root.native-visualizer body,
+:root.native-visualizer .visualizer-view {
+  background: transparent;
+}
+
+:root.native-visualizer .visualizer-canvas {
+  visibility: hidden;
+}
+
 .visualizer-fallback {
   position: absolute;
   inset: 0;

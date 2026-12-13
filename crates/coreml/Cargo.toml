@@ -1,6 +1,6 @@
 [package]
 name = "overtone-coreml"
-description = "Runs a compiled Core ML model on macOS: the workspace's one reviewed exception to forbid(unsafe_code)"
+description = "Runs a compiled Core ML model on macOS: a reviewed exception to forbid(unsafe_code)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

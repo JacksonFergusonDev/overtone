@@ -149,6 +149,13 @@ function createBackend(): Mocked<Backend> {
       error: null,
     })),
     visualizerFrame: vi.fn(async () => new ArrayBuffer(272 * 4)),
+    nativeVisualizers: vi.fn(async () => [] as string[]),
+    showNativeVisualizer: vi.fn(async () => undefined),
+    prepareNativeVisualizer: vi.fn(async () => undefined),
+    moveNativeVisualizer: vi.fn(async () => undefined),
+    hideNativeVisualizer: vi.fn(async () => undefined),
+    nextNativeLook: vi.fn(async () => undefined),
+    setNativeBeats: vi.fn(async () => undefined),
     audioOutputDevices: vi.fn(async () => ({
       devices: [
         { id: "coreaudio:speakers", name: "MacBook Pro Speakers" },

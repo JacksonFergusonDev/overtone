@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-move-native-visualizer"
+description = "Enables the move_native_visualizer command without any pre-configured scope."
+commands.allow = ["move_native_visualizer"]
+
+[[permission]]
+identifier = "deny-move-native-visualizer"
+description = "Denies the move_native_visualizer command without any pre-configured scope."
+commands.deny = ["move_native_visualizer"]

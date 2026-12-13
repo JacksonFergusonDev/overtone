@@ -1111,6 +1111,15 @@ export function createMockBackend(): (
         };
       case "visualizer_frame":
         return new ArrayBuffer(FRAME_FLOATS * 4);
+      // Native visualizers need the desktop app; the page draws them here.
+      case "native_visualizers":
+        return [];
+      case "show_native_visualizer":
+      case "prepare_native_visualizer":
+      case "move_native_visualizer":
+      case "hide_native_visualizer":
+      case "next_native_look":
+      case "set_native_beats":
       case "media_subscribe":
       case "set_keep_display_awake":
         return null;

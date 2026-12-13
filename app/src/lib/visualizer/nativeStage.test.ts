@@ -1,0 +1,112 @@
+import { describe, expect, it, vi } from "vitest";
+import { NativeStage, type NativeStageBackend } from "./nativeStage";
+
+const AREA = { x: 200, y: 0, width: 800, height: 600, page_height: 700 };
+
+function backend(overrides: Partial<NativeStageBackend> = {}) {
+  return {
+    nativeVisualizers: vi.fn(async () => ["particles"]),
+    showNativeVisualizer: vi.fn(async () => undefined),
+    prepareNativeVisualizer: vi.fn(async () => undefined),
+    moveNativeVisualizer: vi.fn(async () => undefined),
+    hideNativeVisualizer: vi.fn(async () => undefined),
+    nextNativeLook: vi.fn(async () => undefined),
+    setNativeBeats: vi.fn(async () => undefined),
+    ...overrides,
+  };
+}
+
+async function openStage(overrides?: Partial<NativeStageBackend>) {
+  const calls = backend(overrides);
+  const hide = vi.mocked(calls.hideNativeVisualizer);
+  const onShown = vi.fn();
+  const painted: (() => void)[] = [];
+  const stage = new NativeStage(calls, onShown, (then) => painted.push(then));
+  await stage.open();
+  stage.place(AREA);
+  hide.mockClear();
+  const paint = () => painted.splice(0).forEach((then) => then());
+  return { calls, onShown, paint, stage };
+}
+
+describe("NativeStage", () => {
+  it("steps aside only once the picture is up", async () => {
+    let up = () => {};
+    const { calls, onShown, stage } = await openStage({
+      showNativeVisualizer: vi.fn(
+        () => new Promise<void>((resolve) => (up = resolve)),
+      ),
+    });
+    stage.want("particles");
+    stage.want("particles");
+    expect(calls.showNativeVisualizer).toHaveBeenCalledTimes(1);
+    expect(onShown).not.toHaveBeenCalled();
+    up();
+    await vi.waitFor(() => expect(onShown).toHaveBeenCalledWith(true));
+  });
+
+  it("leaves other visualizers to the page", async () => {
+    const { calls, stage } = await openStage();
+    stage.want("nebula");
+    expect(stage.draws("nebula")).toBe(false);
+    expect(calls.showNativeVisualizer).not.toHaveBeenCalled();
+  });
+
+  it("hides a visualizer that was dropped while it started", async () => {
+    let up = () => {};
+    const { calls, onShown, stage } = await openStage({
+      showNativeVisualizer: vi.fn(
+        () => new Promise<void>((resolve) => (up = resolve)),
+      ),
+    });
+    stage.want("particles");
+    stage.want(null);
+    up();
+    await vi.waitFor(() =>
+      expect(calls.hideNativeVisualizer).toHaveBeenCalledTimes(1),
+    );
+    expect(onShown).not.toHaveBeenCalled();
+  });
+
+  it("keeps the picture up until the page has painted its own", async () => {
+    const { calls, onShown, paint, stage } = await openStage();
+    stage.want("particles");
+    await vi.waitFor(() => expect(onShown).toHaveBeenCalledWith(true));
+    stage.want("pulsar");
+    expect(onShown).toHaveBeenLastCalledWith(false);
+    expect(calls.hideNativeVisualizer).not.toHaveBeenCalled();
+    paint();
+    expect(calls.hideNativeVisualizer).toHaveBeenCalledTimes(1);
+
+    // Coming straight back leaves nothing to hide.
+    stage.want("particles");
+    stage.want("pulsar");
+    stage.want("particles");
+    paint();
+    expect(calls.hideNativeVisualizer).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands a visualizer back to the page when the GPU fails", async () => {
+    const { onShown, stage } = await openStage({
+      showNativeVisualizer: vi.fn(async () => {
+        throw new Error("no GPU");
+      }),
+    });
+    stage.want("particles");
+    await vi.waitFor(() => expect(stage.draws("particles")).toBe(false));
+    expect(onShown).not.toHaveBeenCalled();
+  });
+
+  it("follows the page and skips moves that change nothing", async () => {
+    const { calls, onShown, stage } = await openStage();
+    stage.want("particles");
+    await vi.waitFor(() => expect(onShown).toHaveBeenCalledWith(true));
+    stage.place({ ...AREA });
+    expect(calls.moveNativeVisualizer).not.toHaveBeenCalled();
+    stage.place({ ...AREA, width: 900 });
+    expect(calls.moveNativeVisualizer).toHaveBeenCalledWith({
+      ...AREA,
+      width: 900,
+    });
+  });
+});

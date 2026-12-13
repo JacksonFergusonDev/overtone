@@ -4371,7 +4371,10 @@ dependencies = [
  "overtone-sync-serato",
  "overtone-sync-traktor",
  "overtone-testkit",
+ "overtone-underlay",
+ "overtone-visualizer",
  "playwire",
+ "pollster",
  "serde",
  "serde_json",
  "sysinfo",
@@ -4382,6 +4385,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "ts-rs",
+ "wgpu",
 ]
 
 [[package]]
@@ -4596,10 +4600,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "overtone-underlay"
+version = "0.1.0"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "tauri",
+]
+
+[[package]]
 name = "overtone-visualizer"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "log",
  "overtone-audio",
  "overtone-model",
  "png",

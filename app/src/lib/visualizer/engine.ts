@@ -213,6 +213,9 @@ export class VisualizerEngine {
   private elapsed = 0;
   private intensity = 0.9;
   private disposed = false;
+  /** Set while something else draws the active scene. */
+  private drawnElsewhere: (scene: VisualizerScene) => boolean = () => false;
+  private lookChanged = false;
   private width = 1;
   private height = 1;
   /** Full pixel ratio for this display, before any scene lowers it. */
@@ -281,6 +284,18 @@ export class VisualizerEngine {
     this.showScene(
       selection === "shuffle" ? this.shuffle.next(this.activeScene) : selection,
     );
+  }
+
+  /** Scenes for which `drawn` is true keep time here but aren't drawn. */
+  setDrawnElsewhere(drawn: (scene: VisualizerScene) => boolean): void {
+    this.drawnElsewhere = drawn;
+  }
+
+  /** Whether the active scene was due a new look since the last call. */
+  takeLookChange(): boolean {
+    const changed = this.lookChanged;
+    this.lookChanged = false;
+    return changed;
   }
 
   /** The current track's audited loudness, or null when it has no audit. */
@@ -372,7 +387,8 @@ export class VisualizerEngine {
     if (this.disposed) return;
     const dt = Math.min(0.05, Math.max(0.001, dtSec));
     this.elapsed += dt;
-    if (this.governor().observe(dtSec)) this.applyPixelRatio();
+    const elsewhere = this.drawnElsewhere(this.activeScene);
+    if (!elsewhere && this.governor().observe(dtSec)) this.applyPixelRatio();
 
     const palette = SECTION_PALETTES[beat.section?.kind ?? "verse"];
     // Over the run-up to the next section, lean toward its palette so the
@@ -448,6 +464,8 @@ export class VisualizerEngine {
       this.showScene(this.shuffle.next(this.activeScene));
     }
     const { activeScene } = this;
+    if (advance) this.lookChanged = true;
+    if (this.drawnElsewhere(activeScene)) return;
     if (activeScene in this.variations) {
       const variations =
         this.variations[activeScene as keyof typeof this.variations];

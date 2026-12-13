@@ -1,0 +1,29 @@
+[package]
+name = "overtone-underlay"
+description = "Puts a native view behind the web page on macOS: a reviewed exception to forbid(unsafe_code)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The crate is empty off macOS, so every dependency is macOS only.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+raw-window-handle.workspace = true
+tauri = { version = "2", default-features = false, features = ["wry"] }
+
+# The workspace forbids unsafe code; this crate denies it everywhere except
+# where it touches AppKit pointers, which is allowed with SAFETY comments.
+# The other lints match [workspace.lints].
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+undocumented_unsafe_blocks = "warn"

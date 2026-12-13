@@ -46,6 +46,7 @@ import type { ScanReport } from "./bindings/ScanReport";
 import type { SeratoSyncPlan } from "./bindings/SeratoSyncPlan";
 import type { SeratoSyncReport } from "./bindings/SeratoSyncReport";
 import type { SpectrogramImage } from "./bindings/SpectrogramImage";
+import type { StageArea } from "./bindings/StageArea";
 import type { SyncRun } from "./bindings/SyncRun";
 import type { Track } from "./bindings/Track";
 import type { TraktorSyncPlan } from "./bindings/TraktorSyncPlan";
@@ -500,6 +501,22 @@ export const commands = {
   setAudioOutputDevice: (device: OutputDevice | null) =>
     invoke<OutputDevices>("set_audio_output_device", { device }),
   visualizerFrame: () => invoke<ArrayBuffer>("visualizer_frame"),
+  /** The visualizers Rust draws behind the page on this system. */
+  nativeVisualizers: () => invoke<string[]>("native_visualizers"),
+  /** Shows a native visualizer, resolving once its first frame is up. */
+  showNativeVisualizer: (visualizer: string, area: StageArea) =>
+    invoke<void>("show_native_visualizer", { visualizer, area }),
+  /** Builds a native visualizer ahead of time, so showing it is instant. */
+  prepareNativeVisualizer: (visualizer: string) =>
+    invoke<void>("prepare_native_visualizer", { visualizer }),
+  moveNativeVisualizer: (area: StageArea) =>
+    invoke<void>("move_native_visualizer", { area }),
+  hideNativeVisualizer: () => invoke<void>("hide_native_visualizer"),
+  /** Morphs the native visualizer to its next look. */
+  nextNativeLook: () => invoke<void>("next_native_look"),
+  /** The playing track's beats, which native visualizers follow. */
+  setNativeBeats: (beats: BeatStructure | null) =>
+    invoke<void>("set_native_beats", { beats }),
   analyzeTrackBeats: (trackId: TrackId) =>
     invoke<BeatStructure>("analyze_track_beats", { trackId }),
   /** Streams commands from media keys, Control Center, and AirPods. */

@@ -84,3 +84,15 @@ pub enum MediaCommand {
         position_sec: f64,
     },
 }
+
+/// Where a natively drawn visualizer goes, in the page's own units.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, TS)]
+#[ts(export)]
+pub struct StageArea {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// The height of the whole page.
+    pub page_height: f64,
+}

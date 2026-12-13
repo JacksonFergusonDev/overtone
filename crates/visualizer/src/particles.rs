@@ -45,14 +45,7 @@ pub struct Particles {
 impl Particles {
     /// The limits to request from a device that will run this visualizer.
     pub fn required_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
-        let has = adapter.limits();
-        // Large pictures and particle counts need more than the defaults.
-        wgpu::Limits {
-            max_buffer_size: has.max_buffer_size,
-            max_storage_buffer_binding_size: has.max_storage_buffer_binding_size,
-            max_texture_dimension_2d: has.max_texture_dimension_2d,
-            ..wgpu::Limits::default()
-        }
+        crate::required_limits(adapter)
     }
 
     /// `output` is the format of the texture views passed to `render`.
@@ -119,5 +112,32 @@ impl Particles {
             e.bass_pitch,
             self.motion.beat,
         )
+    }
+}
+
+impl crate::Visualizer for Particles {
+    fn looks(&self) -> usize {
+        LOOKS
+    }
+
+    fn set_look(&mut self, index: usize, jump: bool) {
+        self.set_look(index, jump);
+    }
+
+    fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        self.resize(device, width, height);
+    }
+
+    fn update(&mut self, dt: f32, frame: &Frame, beat: &BeatState) {
+        self.update(dt, frame, beat);
+    }
+
+    fn render(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+    ) {
+        self.render(queue, encoder, target);
     }
 }

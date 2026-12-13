@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 bytemuck.workspace = true
+log.workspace = true
 overtone-model.workspace = true
 wgpu.workspace = true
 

@@ -74,12 +74,14 @@ ebur128 = "0.1.11"
 # changes verdicts and needs an analyzer version bump.
 lossprint = { version = "=1.1.0", default-features = false }
 objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSGraphics", "NSResponder", "NSView"] }
 objc2-core-ml = { version = "0.3.2", default-features = false, features = ["std", "MLModel", "MLModelConfiguration", "MLMultiArray", "MLFeatureValue", "MLFeatureProvider", "MLDictionaryFeatureProvider", "MLModelError"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSError", "NSString", "NSURL", "NSValue"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSError", "NSString", "NSURL", "NSValue", "NSGeometry", "objc2-core-foundation"] }
 flacenc = "0.5.1"
 indicatif = "0.18.6"
 hound = "3.5.1"
 lofty = "=0.25.5"
+raw-window-handle = "0.6.2"
 rayon = "1.12"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 log = "0.4.29"
@@ -124,3 +126,5 @@ overtone-apple-helper = { path = "crates/apple-helper" }
 overtone-coreml = { path = "crates/coreml" }
 overtone-metadata = { path = "crates/metadata" }
 overtone-testkit = { path = "crates/testkit" }
+overtone-underlay = { path = "crates/underlay" }
+overtone-visualizer = { path = "crates/visualizer" }

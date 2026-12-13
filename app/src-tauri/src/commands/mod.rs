@@ -17,6 +17,7 @@ pub mod library;
 pub mod metadata;
 pub mod player;
 pub mod quality;
+pub mod stage;
 pub mod sync;
 pub mod tags;
 pub mod vibes;

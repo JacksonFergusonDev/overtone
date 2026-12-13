@@ -86,6 +86,13 @@
     "allow-visualizer-frame",
     "allow-analyze-track-beats",
     "allow-media-subscribe",
-    "allow-set-keep-display-awake"
+    "allow-set-keep-display-awake",
+    "allow-native-visualizers",
+    "allow-show-native-visualizer",
+    "allow-prepare-native-visualizer",
+    "allow-move-native-visualizer",
+    "allow-hide-native-visualizer",
+    "allow-next-native-look",
+    "allow-set-native-beats"
   ]
 }

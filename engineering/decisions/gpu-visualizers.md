@@ -1,10 +1,10 @@
-# GPU visualizers in Rust: wgpu Particles prototype
+# GPU visualizers in Rust with wgpu
 
-**Status:** prototype in `crates/visualizer`, shown in its own window. The app still uses the WebGL Particles.
+**Status:** on macOS the app draws Particles with `crates/visualizer`. On Windows and Linux it still draws the WebGL Particles, until someone has tried the wgpu version there.
 
 ## Decision
 
-Draw demanding visualizers with [wgpu](https://wgpu.rs) compute shaders from Rust, starting with Particles. Compare the prototype side by side with the WebGL version before embedding it in the app.
+Draw demanding visualizers with [wgpu](https://wgpu.rs) compute shaders from Rust, starting with Particles. On macOS, show them in a native view behind the web page, so the page's controls stay on top.
 
 The app's visualizers run in a web view through WebGL 2, which has no compute shaders. A fluid simulation needs them: it writes to 3D grids, and drawing more than a million particles is only fast when a shader can add light straight into the picture. Compute shaders give Particles:
 
@@ -22,7 +22,7 @@ The app's visualizers run in a web view through WebGL 2, which has no compute sh
 
 wgpu keeps one renderer for every platform. Weaker GPUs run the same code with fewer particles and a coarser grid (`Quality`), not a separate fallback.
 
-`winit`, `pollster`, and `png` are only used by the examples and tests. `bytemuck` packs the shader parameters.
+`winit` and `png` are only used by the examples and tests. `bytemuck` packs the shader parameters.
 
 ## How it works
 
@@ -76,8 +76,40 @@ Port one only when its picture needs compute shaders, meaning a simulation, or m
 
 The fluid, lighting, bloom, film look, and music events in this crate can be shared, so a second wgpu visualizer costs less than the first.
 
-## Before embedding it in the app
+## In the app
+
+```text
+VisualizerView.tsx ── nativeStage.ts ──IPC──> commands/stage.rs ──> stage/renderer.rs ──> overtone-visualizer
+ controls, shuffle,    show, move, hide,                            render thread,         Stage, Particles
+ bar counting          next look, beats                             audio frames
+```
+
+- **Layers:** `crates/underlay` puts an empty `NSView` below the web view, and wgpu draws into it. While a native visualizer shows, the page clears its own background in that area. The window stays opaque and its `backgroundColor` matches the page's `--bg`, so it needs no private macOS API.
+- **Unsafe code:** reaching the web view's native window needs `unsafe`, which the workspace forbids. `crates/underlay` is the second reviewed exception, after `crates/coreml`, and holds nothing else.
+- **One reader for the audio:** reading an audio frame uses up the drum hits in it. Only the render thread reads frames while a native visualizer shows, and the page asks for the playhead ten times a second instead.
+- **One place for timing:** the page still counts bars and shuffles, for native and WebGL visualizers alike, and tells the renderer when to change looks.
+- **No gaps:** the app builds the shaders at startup, and the page keeps its old picture until the first native frame is up. Going the other way, the native picture stays until the page has painted.
+- **Cost while hidden:** none. The render thread sleeps until the page asks for a picture. While another window covers Overtone, it checks ten times a second whether it can draw again.
+- **If the GPU fails,** the page draws its WebGL Particles instead.
+
+To add a visualizer, implement `Visualizer` in `crates/visualizer`, then add its name to `VISUALIZERS` and `make` in `app/src-tauri/src/stage/renderer.rs`. The name is the scene's ID in the page.
+
+### Where the time goes
+
+GPU time for each step at 2560×1720 on an Apple M3, from timestamp queries over three runs of the benchmark above. Other programs were using the GPU, so these are the fastest tenth of frames:
+
+| Step | Time |
+| --- | --- |
+| Draw the particles (`splat`) | 2.8 ms |
+| Even out the pressure (`pressure`, 20 half passes) | 2.6 ms |
+| Move the particles (`dust`) | 2.5 ms |
+| Move the fluid (`curl`, `stir`, `gather`) | 1.4 ms |
+| Collect the picture (`resolve`) | 1.2 ms |
+| Haze, lighting, and `settle` | 1.2 ms |
+
+No step stands out, and there's no cheap speedup left that keeps the picture. Pressure passes shaped along rows in memory (16×4×1 instead of 4×4×4) were slower. Inside the app, with other programs busy on the same Mac, Particles reached 33 frames a second at 2980×1904. Quality that follows the load matters more than faster shaders.
+
+## Still to do
 
 - Lower `Quality` automatically when frames run late, as the WebGL visualizers do with their resolution.
-- Draw in a native layer behind or above the web view on macOS, and check that the player controls, fullscreen, and Reduce Motion still work.
-- Try a bare window on Windows and Linux before moving other visualizers over. Nothing has run there yet.
+- Try it on Windows and Linux, then remove the WebGL Particles. Nothing has run there yet, and the layers need their own version of `crates/underlay`.
