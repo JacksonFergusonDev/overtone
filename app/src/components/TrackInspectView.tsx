@@ -22,6 +22,7 @@ import {
   REVIEW_LABEL,
   trackTitle,
 } from "../lib/format";
+import { frequencyFraction, nyquist } from "../lib/frequency";
 import {
   convertFreqScale,
   freqZoomFactor,
@@ -234,10 +235,12 @@ function TrackInspectBody({
   const returnLabel = RETURN_LABELS[inspectReturnView] ?? "Back";
   const tZoom = timeZoomFactor(viewport);
   const fZoom = freqZoomFactor(viewport);
+  const highEndStart = frequencyFraction(14_000, sampleRate, prefs.log);
   const highEndActive =
     isFreqZoomed(viewport) &&
     viewport.freqEnd >= 0.999 &&
-    viewport.freqStart > 0.45;
+    Math.abs(viewport.freqStart - highEndStart) < 0.02;
+  const highEndLabel = `14–${Math.round(nyquist(sampleRate) / 1000)} kHz`;
 
   // Show step progress when both spectrogram/quality and Music Understanding
   // mapping run for this track; otherwise show an indeterminate bar for the
@@ -490,7 +493,7 @@ function TrackInspectBody({
                   )
                 }
               >
-                14–22 kHz
+                {highEndLabel}
               </button>
               {track.quality?.cutoff_hz != null && (
                 <button
@@ -603,7 +606,7 @@ function TrackInspectBody({
             leadingSilenceMs={details?.loudness?.leading_silence_ms ?? null}
           />
 
-          {analyzed || track.missing_since === null ? (
+          {track.missing_since === null || specImage !== undefined ? (
             <InteractiveSpectrogram
               track={track}
               log={prefs.log}

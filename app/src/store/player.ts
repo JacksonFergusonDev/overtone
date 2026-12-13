@@ -268,7 +268,8 @@ export function playTrackAt(trackId: TrackId, seconds: number): void {
   const track = useLibrary.getState().tracks.get(trackId);
   if (!track) return;
   const duration = (track.properties.duration_ms ?? 0) / 1000;
-  const target = clampTime(seconds, duration);
+  const target =
+    duration > 0 ? clampTime(seconds, duration) : Math.max(0, seconds);
   setClockAnchor(target, duration, true);
   usePlayer.setState({
     currentId: trackId,
