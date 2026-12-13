@@ -41,18 +41,18 @@ describe("PulsarMotion", () => {
     events.kick.strength = 0.9;
     frame.waveform.fill(0.4, 0, WAVEFORM_SAMPLES / 2);
     expect(step()).toBe(true);
-    const first = motion.bytes.slice(0, WAVEFORM_SAMPLES);
+    const first = motion.hits.bytes.slice(0, WAVEFORM_SAMPLES);
     expect(first[10]).toBe(255);
     frame.waveform.fill(-0.4);
     step();
     events.kickHit = false;
     expect(step()).toBe(false);
 
-    expect(motion.bytes.slice(0, WAVEFORM_SAMPLES)).toEqual(first);
-    expect(motion.bytes[WAVEFORM_SAMPLES + 10]).toBe(0);
-    expect(motion.kicks[0].x).toBeCloseTo(DT * 2);
-    expect(motion.kicks[1].x).toBeCloseTo(DT);
-    expect(motion.kicks[1].z).toBe(1);
+    expect(motion.hits.bytes.slice(0, WAVEFORM_SAMPLES)).toEqual(first);
+    expect(motion.hits.bytes[WAVEFORM_SAMPLES + 10]).toBe(0);
+    expect(motion.hits.kicks[0].x).toBeCloseTo(DT * 2);
+    expect(motion.hits.kicks[1].x).toBeCloseTo(DT);
+    expect(motion.hits.kicks[1].z).toBe(1);
   });
 
   it("keeps claps and hats out of the kick rings", () => {
@@ -64,9 +64,9 @@ describe("PulsarMotion", () => {
     events.hatHit = true;
     events.hat.strength = 1;
     step();
-    expect(motion.snares.filter((slot) => slot.x < 1)).toHaveLength(1);
-    expect(motion.hats.filter((slot) => slot.x < 1)).toHaveLength(1);
-    expect(motion.kicks.filter((slot) => slot.x < 1)).toHaveLength(0);
+    expect(motion.hits.snares.filter((slot) => slot.x < 1)).toHaveLength(1);
+    expect(motion.hits.hats.filter((slot) => slot.x < 1)).toHaveLength(1);
+    expect(motion.hits.kicks.filter((slot) => slot.x < 1)).toHaveLength(0);
   });
 
   it("fades rings and ejecta to nothing so the shader can skip them", () => {

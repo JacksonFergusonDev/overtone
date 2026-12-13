@@ -3,10 +3,11 @@ import type {
   VisualizerScene,
   VisualizerSelection,
 } from "../../store/visualizer";
-import { blackHoleFragment } from "./astronomyShaders";
+import { BlackHoleScene } from "./blackHoleScene";
 import { CathedralScene } from "./cathedral";
 import { coreFragment, screenVertex, tunnelFragment } from "./cinematicShaders";
 import { FeedbackScene } from "./feedbackScene";
+import { HdrStage } from "./hdrStage";
 import { AudioLevelTracker, type LoudnessReference } from "./loudness";
 import { createLatticeScene } from "./latticeScene";
 import { createParticleScene } from "./particleScene";
@@ -87,7 +88,9 @@ export class VisualizerEngine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly feedback: FeedbackScene;
   private readonly cathedral: CathedralScene;
+  private readonly stage: HdrStage;
   private readonly pulsar: PulsarScene;
+  private readonly blackHole: BlackHoleScene;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 160);
   private readonly spectrumBytes = new Uint8Array(SPECTRUM_BINS);
@@ -109,7 +112,6 @@ export class VisualizerEngine {
     uVariants: { value: new THREE.Vector3(1, 0, 0) },
     uKickAge: { value: 1 },
     uKickStrength: { value: 0 },
-    uDiskSpin: { value: 0 },
     uKick: { value: 0 },
     uHiHat: { value: 0 },
     uBrightness: { value: 0 },
@@ -168,7 +170,7 @@ export class VisualizerEngine {
     nebula: screen(coreFragment, this.uniforms),
     tunnel: screen(tunnelFragment, this.uniforms),
     fractal: this.fractal.group,
-    blackHole: screen(blackHoleFragment, this.uniforms),
+    blackHole: new THREE.Group(),
     pulsar: new THREE.Group(),
     ink: new THREE.Group(),
     afterimage: new THREE.Group(),
@@ -229,8 +231,15 @@ export class VisualizerEngine {
     this.feedback = new FeedbackScene(this.renderer, this.uniforms);
     this.cathedral = new CathedralScene(this.renderer, this.uniforms);
     this.scenes.cathedral.add(this.cathedral.mesh);
-    this.pulsar = new PulsarScene(this.renderer, this.uniforms);
+    this.stage = new HdrStage(this.renderer);
+    this.pulsar = new PulsarScene(this.renderer, this.stage, this.uniforms);
     this.scenes.pulsar.add(this.pulsar.mesh);
+    this.blackHole = new BlackHoleScene(
+      this.renderer,
+      this.stage,
+      this.uniforms,
+    );
+    this.scenes.blackHole.add(this.blackHole.mesh);
     this.particles = createParticleScene(this.renderer, this.sceneCtx);
     this.scenes.particles.add(this.particles.group);
     this.oscilloscopeTrace.reset();
@@ -256,6 +265,7 @@ export class VisualizerEngine {
     this.feedback.precompile(this.camera);
     this.cathedral.precompile(this.camera);
     this.pulsar.precompile();
+    this.blackHole.precompile();
   }
 
   /** The scene on screen, which Shuffle picks for itself. */
@@ -297,6 +307,9 @@ export class VisualizerEngine {
     }
     if (scene === "pulsar" && this.activeScene !== scene) {
       this.pulsar.reset();
+    }
+    if (scene === "blackHole" && this.activeScene !== scene) {
+      this.blackHole.reset();
     }
     if (scene === "oscilloscope" && this.activeScene !== scene) {
       this.oscilloscopeTrace.reset();
@@ -344,7 +357,9 @@ export class VisualizerEngine {
     this.fractal.resize?.(resolution.x, resolution.y);
     this.feedback.resize(resolution.x, resolution.y);
     this.cathedral.resize(resolution.x, resolution.y);
+    this.stage.resize(resolution.x, resolution.y);
     this.pulsar.resize(resolution.x, resolution.y);
+    this.blackHole.resize(resolution.x, resolution.y);
   }
 
   renderFrame(
@@ -476,13 +491,14 @@ export class VisualizerEngine {
               1.5);
         break;
       case "blackHole":
-        uniforms.uDiskSpin.value +=
-          dt *
-          (0.48 +
-            uniforms.uBass.value * 2 +
-            this.kickImpact.strength *
-              Math.exp(-this.kickImpact.age * 12) *
-              3.5);
+        if (advance) this.blackHole.motion.reseed();
+        this.blackHole.update(
+          dt,
+          this.events,
+          this.levels,
+          frame.waveform,
+          uniforms.uVariants.value,
+        );
         break;
       case "synthwave":
         uniforms.uDrive.value +=
@@ -571,6 +587,8 @@ export class VisualizerEngine {
     this.feedback.dispose();
     this.cathedral.dispose();
     this.pulsar.dispose();
+    this.blackHole.dispose();
+    this.stage.dispose();
     this.particles.dispose();
     this.lattice.dispose();
     this.particles.group.removeFromParent();

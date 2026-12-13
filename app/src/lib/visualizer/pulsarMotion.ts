@@ -13,18 +13,13 @@
  * | Drop           | A supernova, then a second pair of beams              |
  */
 import * as THREE from "three";
-import { WAVEFORM_SAMPLES, type LiveBeatState } from "./frame";
+import type { LiveBeatState } from "./frame";
+import { HitHistory, KICK_SLOTS, SNARE_SLOTS, SPENT } from "./hitHistory";
 import type { AudioLevels } from "./loudness";
 import type { MusicEvents } from "./musicEvents";
 
-export const PULSAR_KICKS = 6;
-export const PULSAR_SNARES = 3;
-export const PULSAR_HATS = 4;
-
 /** Spins per second without a beat grid. */
 const FREE_SPIN = 0.13;
-/** A ring or spark this old has faded out. */
-const SPENT = 10;
 const RADIANS = Math.PI / 180;
 
 interface Pose {
@@ -46,34 +41,22 @@ function wrapHalf(turns: number): number {
   return turns - Math.round(turns * 2) / 2;
 }
 
-function slots(count: number): THREE.Vector3[] {
-  return Array.from({ length: count }, () => new THREE.Vector3(SPENT, 0, 0));
-}
-
-function vectors4(count: number): THREE.Vector4[] {
-  return Array.from({ length: count }, () => new THREE.Vector4());
-}
-
 /**
  * Values that depend only on a hit's age are worked out here once per frame.
  * The shader would otherwise repeat them for every pixel.
  */
 export class PulsarMotion {
-  /** One kick's waveform per row, so every ring has its own shape. */
-  readonly bytes = new Uint8Array(WAVEFORM_SAMPLES * PULSAR_KICKS).fill(128);
-  /** Age, strength, and a seed (or texture row) for the latest hits. */
-  readonly kicks = slots(PULSAR_KICKS);
-  readonly snares = slots(PULSAR_SNARES);
-  readonly hats = slots(PULSAR_HATS);
+  readonly hits: HitHistory;
   readonly drop = new THREE.Vector3(SPENT, 0, 0);
   /** Per kick: ring radius, brightness (0 when spent), ripple, and width. */
-  readonly rings = vectors4(PULSAR_KICKS);
+  readonly rings = Array.from(
+    { length: KICK_SLOTS },
+    () => new THREE.Vector4(),
+  );
   /** Per snare: seed, how far its plasma has flown, and brightness. */
-  readonly shards = slots(PULSAR_SNARES);
-  /** Per hat: seed and brightness. */
-  readonly glints = Array.from(
-    { length: PULSAR_HATS },
-    () => new THREE.Vector2(),
+  readonly shards = Array.from(
+    { length: SNARE_SLOTS },
+    () => new THREE.Vector3(),
   );
   /** How hard the crust is cracking, and the seed of the crack pattern. */
   quake = 0;
@@ -96,9 +79,6 @@ export class PulsarMotion {
   bassLobes = 3;
   /** Distance matter has fallen during a build; only ever increases. */
   infall = 0;
-  private nextKick = 0;
-  private nextSnare = 0;
-  private nextHat = 0;
   private spinRate = FREE_SPIN;
   private barSeconds: number | null = null;
   private time = 0;
@@ -107,12 +87,12 @@ export class PulsarMotion {
   private readonly leanTarget = { inclination: 0, roll: 0, obliquity: 0 };
   private readonly side = new THREE.Vector3();
 
-  constructor(private readonly random: () => number = Math.random) {}
+  constructor(private readonly random: () => number = Math.random) {
+    this.hits = new HitHistory(random);
+  }
 
   reset(): void {
-    for (const slot of [...this.kicks, ...this.snares, ...this.hats]) {
-      slot.set(SPENT, 0, 0);
-    }
+    this.hits.reset();
     this.drop.set(SPENT, 0, 0);
     this.flare = 0;
     this.flareAge = SPENT;
@@ -142,26 +122,8 @@ export class PulsarMotion {
     looks: THREE.Vector3,
   ): boolean {
     this.time += dt;
-    for (const slot of [...this.kicks, ...this.snares, ...this.hats]) {
-      slot.x = Math.min(SPENT, slot.x + dt);
-    }
-    let stored = false;
-    if (events.kickHit) {
-      this.kicks[this.nextKick].set(0, events.kick.strength, this.nextKick);
-      this.storeWaveform(this.nextKick, waveform);
-      this.nextKick = (this.nextKick + 1) % PULSAR_KICKS;
-      this.shock = Math.max(this.shock, events.kick.strength);
-      stored = true;
-    }
-    if (events.snareHit) {
-      const seed = this.random() * 100;
-      this.snares[this.nextSnare].set(0, events.snare.strength, seed);
-      this.nextSnare = (this.nextSnare + 1) % PULSAR_SNARES;
-    }
-    if (events.hatHit) {
-      this.hats[this.nextHat].set(0, events.hat.strength, this.random() * 100);
-      this.nextHat = (this.nextHat + 1) % PULSAR_HATS;
-    }
+    const stored = this.hits.update(dt, events, waveform);
+    if (stored) this.shock = Math.max(this.shock, events.kick.strength);
 
     // The drop's size settles just after it lands, so follow it live.
     if (events.drop > 0) {
@@ -265,7 +227,7 @@ export class PulsarMotion {
   }
 
   private publish(): void {
-    this.kicks.forEach(({ x: age, y: strength }, i) => {
+    this.hits.kicks.forEach(({ x: age, y: strength }, i) => {
       const fade = THREE.MathUtils.smoothstep(age, 1.5, 2);
       this.rings[i].set(
         0.05 + age * (0.5 + strength * 0.2),
@@ -275,7 +237,7 @@ export class PulsarMotion {
       );
     });
     this.quake = 0;
-    this.snares.forEach(({ x: age, y: strength, z: seed }, i) => {
+    this.hits.snares.forEach(({ x: age, y: strength, z: seed }, i) => {
       this.quake += strength * Math.exp(-age * 7);
       this.shards[i].set(
         seed,
@@ -283,28 +245,5 @@ export class PulsarMotion {
         age > 1.1 ? 0 : strength * Math.exp(-age * 4.2) * 1.15,
       );
     });
-    this.hats.forEach(({ x: age, y: strength, z: seed }, i) => {
-      const level = strength * Math.exp(-age * 8.5);
-      this.glints[i].set(Math.floor(seed * 37), level > 0.01 ? level : 0);
-    });
-  }
-
-  /** Smooths the hit's waveform and scales it to its own peak. */
-  private storeWaveform(row: number, waveform: Float32Array): void {
-    const at = (i: number) => {
-      const sample = waveform[Math.max(0, Math.min(WAVEFORM_SAMPLES - 1, i))];
-      return Number.isFinite(sample) ? sample : 0;
-    };
-    const smooth = (i: number) =>
-      (at(i - 2) + at(i - 1) * 2 + at(i) * 3 + at(i + 1) * 2 + at(i + 2)) / 9;
-    let peak = 0.02;
-    for (let i = 0; i < WAVEFORM_SAMPLES; i += 1) {
-      peak = Math.max(peak, Math.abs(smooth(i)));
-    }
-    for (let i = 0; i < WAVEFORM_SAMPLES; i += 1) {
-      this.bytes[row * WAVEFORM_SAMPLES + i] = Math.round(
-        127.5 + (smooth(i) / peak) * 127.5,
-      );
-    }
   }
 }
