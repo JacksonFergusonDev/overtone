@@ -71,6 +71,7 @@ describe("visualizer frame parsing & beat evaluation", () => {
       ],
       duration_sec: 10.0,
       model_used: "beat_this_small",
+      grid_review: null,
     };
 
     const onDownbeat = evaluateBeatState(structure, 2.01);
@@ -107,6 +108,7 @@ describe("visualizer frame parsing & beat evaluation", () => {
       ],
       duration_sec: 64,
       model_used: "beat_this_small",
+      grid_review: null,
     };
     expect(sectionStartBars(structure)).toEqual([1, 9, 25]);
     // Section starts agree with the bar counter at the boundary.

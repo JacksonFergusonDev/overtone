@@ -243,7 +243,6 @@ mod tests {
     use std::sync::Mutex;
 
     use overtone_library::ScannedTrack;
-    use overtone_model::KeyBpmSource;
 
     use super::*;
 
@@ -318,9 +317,8 @@ mod tests {
 
         let summaries = library.music_summaries(MAP_VERSION).expect("summaries");
         assert_eq!(summaries.len(), 2);
-        let bpm = library.track(ids[0]).expect("track").key_bpm;
-        assert_eq!(bpm.bpm, Some(124.0));
-        assert_eq!(bpm.bpm_source, Some(KeyBpmSource::Analysis));
+        // The framework's BPM isn't saved; the fused grid supplies it.
+        assert_eq!(library.track(ids[0]).expect("track").key_bpm.bpm, None);
 
         // Failures and tracks with no map aren't retried.
         assert!(pending_ids(&library).expect("pending").is_empty());

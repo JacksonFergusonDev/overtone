@@ -1,8 +1,10 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { resetBackend } from "../test/backendMock";
+import { backend, resetBackend } from "../test/backendMock";
+import { TRACKS } from "../test/fixtures";
 import { renderApp, resetStores } from "../test/render";
-import { useVisualizer } from "../store/visualizer";
+import { useLibrary } from "../store/library";
+import { ensureBeatStructure, useVisualizer } from "../store/visualizer";
 
 vi.mock("../lib/backend", () => import("../test/backendMock"));
 
@@ -104,5 +106,53 @@ describe("Visualizer fullscreen and controls", () => {
     await user.click(cathedral);
     expect(useVisualizer.getState().scene).toBe("cathedral");
     expect(cathedral).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("refreshes the library track when beat analysis fuses or flags it", async () => {
+    await renderApp();
+    const target = TRACKS[0];
+    const updated = {
+      ...target,
+      key_bpm: {
+        ...target.key_bpm,
+        bpm: 174,
+        bpm_review: "beats_disagree" as const,
+      },
+    };
+    backend.getTrack.mockResolvedValue(updated);
+    backend.analyzeTrackBeats.mockResolvedValueOnce({
+      bpm: 174,
+      beats: [0, 0.345],
+      downbeats: [0],
+      phrase_boundaries: [0],
+      sections: [],
+      duration_sec: 210,
+      model_used: "beat_this_small_coreml",
+      grid_review: "beats_disagree",
+    });
+
+    await ensureBeatStructure(target.id);
+    await vi.waitFor(() => {
+      expect(backend.getTrack).toHaveBeenCalledWith(target.id);
+      expect(
+        useLibrary.getState().tracks.get(target.id)?.key_bpm.bpm_review,
+      ).toBe("beats_disagree");
+    });
+
+    // Single-source results leave the library alone.
+    backend.getTrack.mockClear();
+    const second = TRACKS[1];
+    backend.analyzeTrackBeats.mockResolvedValueOnce({
+      bpm: 128,
+      beats: [0, 0.468],
+      downbeats: [0],
+      phrase_boundaries: [0],
+      sections: [],
+      duration_sec: 210,
+      model_used: "beat_this_small_coreml",
+      grid_review: null,
+    });
+    await ensureBeatStructure(second.id);
+    expect(backend.getTrack).not.toHaveBeenCalled();
   });
 });

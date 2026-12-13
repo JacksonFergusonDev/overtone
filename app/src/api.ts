@@ -271,6 +271,8 @@ export const commands = {
 
   /** Every track in the library, including missing ones. */
   listTracks: () => invoke<Track[]>("list_tracks"),
+  /** Reloads a single track from the library. */
+  getTrack: (trackId: TrackId) => invoke<Track>("get_track", { trackId }),
   findDuplicates: (
     exactOnly: boolean,
     onProgress: (progress: DuplicateProgress) => void,

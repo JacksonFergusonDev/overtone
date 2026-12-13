@@ -8,8 +8,8 @@ use std::sync::Arc;
 use overtone_audio::analysis::beats::{analyze_beat_structure, estimate_bpm, is_model_result};
 use overtone_audio::playback::output_devices;
 use overtone_audio::tags::read_cover_art;
+use overtone_core::beat_fusion;
 use overtone_core::model::{BeatStructure, OutputDevice, OutputDevices, PlaybackState, TrackId};
-use overtone_core::music_map;
 use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, Manager, Runtime, State};
 
@@ -172,8 +172,9 @@ pub fn visualizer_frame(state: State<'_, AppState>) -> Response {
 /// on `track_id`, caching the result on disk so revisiting a track is instant.
 ///
 /// When Music Understanding is ready, its labeled sections replace the DSP
-/// segmentation, and its beat grid stands in when the Beat This! models
-/// can't load.
+/// segmentation. Its beat grid is fused with Beat This!'s when the two agree
+/// and flagged for review when they don't (`beat_fusion`), and stands in when
+/// the Beat This! models can't load.
 #[tauri::command]
 pub async fn analyze_track_beats<R: Runtime>(
     app: AppHandle<R>,
@@ -221,18 +222,24 @@ pub async fn analyze_track_beats<R: Runtime>(
         .await
         .map_err(|err| join_error(&err))??;
 
+    let is_model_result_flag = is_model_result(&beats);
     let map = tauri::async_runtime::spawn_blocking(move || {
         super::apple::music_map_for(&app.state::<AppState>(), track_id)
     })
     .await
     .map_err(|err| join_error(&err))??;
-    Ok(match map {
-        Some(map) if !is_model_result(&beats) => music_map::beat_structure(&map),
-        Some(map) => {
-            let mut beats = beats;
-            music_map::apply_structure(&mut beats, &map);
-            beats
+    // The cache holds Beat This! alone, so the fused grid is rebuilt from the
+    // two each time and a cached grid never mixes the sources.
+    let fusion = beat_fusion::combine(beats, is_model_result_flag, map.as_ref());
+    if fusion.compared() {
+        log::info!("beat grid for track {}: {}", track_id.0, fusion.reason());
+        // The flag and fused BPM are conveniences for the library; failing
+        // to save them doesn't stop the visualizer.
+        if let Err(err) =
+            state.with_library(|library| beat_fusion::save(library, track_id, &fusion))
+        {
+            log::warn!("couldn't save the beat grid review: {}", err.message);
         }
-        None => beats,
-    })
+    }
+    Ok(fusion.structure)
 }

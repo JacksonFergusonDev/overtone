@@ -19,6 +19,10 @@ function createBackend(): Mocked<Backend> {
       cancelled: false,
     })),
     listTracks: vi.fn(async () => TRACKS),
+    getTrack: vi.fn(
+      async (trackId: number) =>
+        TRACKS.find((t) => t.id === trackId) ?? TRACKS[0],
+    ),
     listVibes: vi.fn(async () => VIBES),
     damagedTracks: vi.fn(async () => []),
     importProblemTracks: vi.fn(async () => []),
@@ -194,6 +198,7 @@ function createBackend(): Mocked<Backend> {
       ],
       duration_sec: 210,
       model_used: "beat_this_small",
+      grid_review: null,
     })),
     importPaths: vi.fn(async () => ({
       added: 1,

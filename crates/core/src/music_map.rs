@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use overtone_library::{Analyzed, Analyzer, Library, MapVersion, StoredMusicMap};
+use overtone_library::{Library, MapVersion, StoredMusicMap};
 use overtone_model::{
     BeatStructure, Instrument, InstrumentLane, MusicMap, SectionKind, TimeRange, TrackId,
     TrackSection, activity_byte, activity_level, loudness_byte, loudness_lufs,
@@ -34,11 +34,6 @@ pub const MAP_VERSION: MapVersion<'static> = MapVersion {
     version: DERIVE_VERSION,
 };
 
-/// The analyzed BPM's provenance in `analyzed_key_bpm`.
-pub const BPM_ANALYZER: Analyzer<'static> = Analyzer {
-    algorithm: ALGORITHM,
-    version: DERIVE_VERSION,
-};
 /// Seconds between curve values Overtone asks the helper for.
 pub const CURVE_INTERVAL_SEC: f64 = 0.1;
 
@@ -163,11 +158,13 @@ pub fn to_stored(map: &MusicMap, os_build: &str, audio_hash: Option<&str>) -> St
     }
 }
 
-/// Saves what one analysis of `track` found: its map and summary, and the
-/// framework's BPM as Overtone's analyzed BPM (ranked below every other
-/// source, never written to files or DJ apps). With `None`, records that
-/// the track was analyzed and had no map, so a library pass doesn't retry
-/// it until the audio or [`DERIVE_VERSION`] changes.
+/// Saves what one analysis of `track` found: its map and summary. The
+/// framework's `beatsPerMinute` is not saved as the analyzed BPM: it is worse
+/// than the mean interval of its own beats and half tempo on many drum and
+/// bass tracks. The analyzed BPM comes from [`crate::beat_fusion::save`],
+/// once Beat This! has settled the octave. With `None`, records that the
+/// track was analyzed and had no map, so a library pass doesn't retry it
+/// until the audio or [`DERIVE_VERSION`] changes.
 pub fn save(
     library: &mut Library,
     track: TrackId,
@@ -187,16 +184,6 @@ pub fn save(
         },
     };
     library.save_music_map(track, &stored)?;
-    library.save_analyzed_bpms(
-        BPM_ANALYZER,
-        &[Analyzed {
-            track_id: track,
-            // f32 holds the framework's BPM to about 1e-5; keep two places.
-            value: found
-                .and_then(|(map, _)| map.bpm)
-                .map(|bpm| (f64::from(bpm) * 100.0).round() / 100.0),
-        }],
-    )?;
     Ok(())
 }
 
@@ -232,6 +219,7 @@ pub fn beat_structure(map: &MusicMap) -> BeatStructure {
         sections: Vec::new(),
         duration_sec: map.duration_sec,
         model_used: BEAT_MODEL.to_owned(),
+        grid_review: None,
     };
     apply_structure(&mut structure, map);
     structure

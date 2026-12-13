@@ -637,6 +637,7 @@ export function createMockBackend(): (
   const handlers: Record<string, (args: Args) => unknown> = {
     app_status: summary,
     list_tracks: () => state.tracks,
+    get_track: ({ trackId }) => find(trackId),
     find_duplicates: () => ({
       pairs: [],
       failed: [],
@@ -1192,6 +1193,7 @@ export function createMockBackend(): (
           ],
           duration_sec: 210,
           model_used: "beat_this_small",
+          grid_review: null,
         };
       case "import_paths":
         return {
