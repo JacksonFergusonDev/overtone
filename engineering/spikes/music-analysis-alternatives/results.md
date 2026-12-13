@@ -79,3 +79,21 @@ python -I score_activity.py umx activity.json
 ```
 
 [structure_dsp.py](structure_dsp.py) alone scores the prototype on Apple's grid. Open-Unmix downloads about 136 MB of MIT weights from Zenodo on first run.
+
+## Handoff
+
+**Goal (from the maintainer):** macOS, Linux, and Windows should get music analysis of similar quality, without adding significant complexity to builds and releases. Benchmarks should prefer cost measures that a busy machine doesn't distort.
+
+**Proposed next step, not yet approved:** port the prototype's approach into `segment_structure` in `crates/audio/src/analysis/beats.rs`, then score it with these scripts. The alternative offered was to check some disagreements by ear first.
+
+**What differs between the two detectors:**
+
+- Shipped: per bar `[rms, sub_bass, high_ratio]`, checkerboard half-width 4 bars plus energy and sub-bass jumps, threshold 1.15 times mean novelty, minimum gap 8 bars.
+- Prototype: per bar 40 log-mel bands, 12 chroma (weighted 10x before normalizing), and log energy, z-scored across the track; similarity `exp(-distance / median distance)` with a checkerboard kernel; peaks above a z-score threshold, with a bonus on the best-phase bar grid.
+- Winning prototype settings for sections (chosen on tracks 0-24): half-width 8 bars, minimum gap 8, threshold -0.5, grid 16 bars with bonus 0.5. For segments: half-width 4, gap 4, threshold -0.5, grid 8, bonus 1.0.
+
+Which of the changes (features, kernel width, threshold, grid bonus) earns the gain has not been measured. Test that before porting all of it, because chroma and mel features cost more in Rust than three energy values.
+
+**Open questions for the maintainer:** whether Apple's outputs may be used as training labels for a shipped model, and whether activity curves are worth about 136 MB of Open-Unmix weights.
+
+**Data:** Apple dumps and other intermediate output lived in a session scratch folder and are not kept. The 50 tracks are every 23rd audio file (mp3, flac, m4a, wav, aiff) of `local/music` in `find | sort` order, starting with the first. Re-running takes under an hour.
