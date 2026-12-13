@@ -5,11 +5,10 @@ import type {
 } from "../../store/visualizer";
 import { BlackHoleScene } from "./blackHoleScene";
 import { CathedralScene } from "./cathedral";
-import { coreFragment, screenVertex, tunnelFragment } from "./cinematicShaders";
+import { screenVertex, tunnelFragment } from "./cinematicShaders";
 import { FeedbackScene } from "./feedbackScene";
 import { HdrStage } from "./hdrStage";
 import { AudioLevelTracker, type LoudnessReference } from "./loudness";
-import { createLatticeScene } from "./latticeScene";
 import { createParticleScene } from "./particleScene";
 import {
   createKishimisuFractalScene,
@@ -29,11 +28,6 @@ import {
 } from "./oscilloscope";
 import { MusicEvents } from "./musicEvents";
 import { PulsarScene } from "./pulsarScene";
-import {
-  mosaicFragment,
-  pixelFragment,
-  synthwaveFragment,
-} from "./retroShaders";
 import type { MusicState } from "./musicMap";
 import { ResolutionGovernor } from "./resolution";
 import { subwooferFragment } from "./subwoofer";
@@ -117,7 +111,6 @@ export class VisualizerEngine {
     uBrightness: { value: 0 },
     uOnset: { value: 0 },
     uSubBass: { value: 0 },
-    uDrive: { value: 0 },
     uTravel: { value: 0 },
     uBass: { value: 0 },
     uMids: { value: 0 },
@@ -165,38 +158,25 @@ export class VisualizerEngine {
 
   private readonly fractal = createKishimisuFractalScene(this.sceneCtx);
   private readonly particles: ReturnType<typeof createParticleScene>;
-  private readonly lattice = createLatticeScene(this.sceneCtx);
   private readonly scenes: Record<VisualizerScene, THREE.Object3D> = {
-    nebula: screen(coreFragment, this.uniforms),
     tunnel: screen(tunnelFragment, this.uniforms),
     fractal: this.fractal.group,
     blackHole: new THREE.Group(),
     pulsar: new THREE.Group(),
     ink: new THREE.Group(),
-    afterimage: new THREE.Group(),
-    synthwave: screen(synthwaveFragment, this.uniforms),
-    pixel: screen(pixelFragment, this.uniforms),
     particles: new THREE.Group(),
-    lattice: this.lattice.group,
-    mosaic: screen(mosaicFragment, this.uniforms),
     oscilloscope: screen(oscilloscopeFragment, this.oscilloscopeUniforms),
     subwoofer: screen(subwooferFragment, this.uniforms),
     cathedral: new THREE.Group(),
   };
 
   private readonly variations = {
-    nebula: new SceneVariations(),
     tunnel: new SceneVariations(),
     pulsar: new SceneVariations(),
     blackHole: new SceneVariations(),
     fractal: new SceneVariations(KISHIMISU_LOOKS),
     ink: new SceneVariations(),
-    afterimage: new SceneVariations(),
-    synthwave: new SceneVariations(),
-    pixel: new SceneVariations(),
     particles: new SceneVariations(),
-    lattice: new SceneVariations(),
-    mosaic: new SceneVariations(),
     oscilloscope: new SceneVariations(),
     subwoofer: new SceneVariations(),
     cathedral: new SceneVariations(),
@@ -207,9 +187,9 @@ export class VisualizerEngine {
   private readonly shuffle = new SceneShuffle(
     Object.keys(this.scenes) as VisualizerScene[],
   );
-  private selection: VisualizerSelection = "nebula";
+  private selection: VisualizerSelection = "pulsar";
   private bars: SceneBars = 8;
-  private activeScene: VisualizerScene = "nebula";
+  private activeScene: VisualizerScene = "pulsar";
   private elapsed = 0;
   private intensity = 0.9;
   private disposed = false;
@@ -232,6 +212,7 @@ export class VisualizerEngine {
     this.renderer.setPixelRatio(this.maxPixelRatio);
     this.scene.background = new THREE.Color(0x06080f);
     this.feedback = new FeedbackScene(this.renderer, this.uniforms);
+    this.scenes.ink.add(this.feedback.mesh);
     this.cathedral = new CathedralScene(this.renderer, this.uniforms);
     this.scenes.cathedral.add(this.cathedral.mesh);
     this.stage = new HdrStage(this.renderer);
@@ -249,7 +230,7 @@ export class VisualizerEngine {
     this.oscilloscopeTexture.needsUpdate = true;
 
     this.scene.add(...Object.values(this.scenes));
-    this.showScene("nebula");
+    this.showScene("pulsar");
     this.resize(Math.max(1, width), Math.max(1, height));
     this.precompile();
   }
@@ -310,12 +291,8 @@ export class VisualizerEngine {
   }
 
   private showScene(scene: VisualizerScene): void {
-    if (
-      (scene === "ink" || scene === "afterimage") &&
-      scene !== this.activeScene
-    ) {
+    if (scene === "ink" && this.activeScene !== scene) {
       this.feedback.reset();
-      this.scenes[scene].add(this.feedback.mesh);
     }
     if (scene === "cathedral" && this.activeScene !== scene) {
       this.cathedral.reset();
@@ -493,8 +470,7 @@ export class VisualizerEngine {
 
     switch (activeScene) {
       case "ink":
-      case "afterimage":
-        this.feedback.update(activeScene, dt, frame);
+        this.feedback.update(dt, frame);
         break;
       case "cathedral":
         this.cathedral.update(dt, frame, beat, this.levels);
@@ -517,10 +493,6 @@ export class VisualizerEngine {
           frame.waveform,
           uniforms.uVariants.value,
         );
-        break;
-      case "synthwave":
-        uniforms.uDrive.value +=
-          dt * (frame.playing ? 3.4 + uniforms.uBass.value * 2.4 : 0.65);
         break;
       case "pulsar":
         if (advance) this.pulsar.motion.reseed();
@@ -548,16 +520,6 @@ export class VisualizerEngine {
         break;
       case "fractal":
         this.fractal.update(
-          dt,
-          this.elapsed,
-          this.intensity,
-          frame,
-          beat,
-          this.sceneCtx,
-        );
-        break;
-      case "lattice":
-        this.lattice.update(
           dt,
           this.elapsed,
           this.intensity,
@@ -608,7 +570,6 @@ export class VisualizerEngine {
     this.blackHole.dispose();
     this.stage.dispose();
     this.particles.dispose();
-    this.lattice.dispose();
     this.particles.group.removeFromParent();
     this.fractal.group.removeFromParent();
     this.spectrumTexture.dispose();

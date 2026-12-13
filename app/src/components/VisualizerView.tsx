@@ -1,28 +1,23 @@
 import {
   Activity,
-  AudioWaveform,
-  Boxes,
   Disc3,
   Droplets,
   Eclipse,
-  Gamepad2,
   Landmark,
-  LayoutGrid,
   Loader2,
   Maximize2,
   Minimize2,
-  Orbit,
   Snowflake,
   Shuffle,
   Sparkles,
   Speaker,
-  Sunset,
   Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { backend } from "../lib/backend";
 import { gridReviewText, gridSourceTitle, trackTitle } from "../lib/format";
+import { VISUALIZER_CREDITS } from "../lib/visualizer/credits";
 import { VisualizerEngine } from "../lib/visualizer/engine";
 import {
   createEmptyFrame,
@@ -60,23 +55,18 @@ import {
   useVisualizer,
   type VisualizerScene,
 } from "../store/visualizer";
+import { VisualizerCreditLink } from "./VisualizerCreditLink";
 
-const SCENES: { id: VisualizerScene; label: string; icon: typeof Orbit }[] = [
-  { id: "nebula", label: "Core", icon: Orbit },
+const SCENES: { id: VisualizerScene; label: string; icon: typeof Zap }[] = [
+  { id: "pulsar", label: "Pulsar", icon: Zap },
+  { id: "blackHole", label: "Black Hole", icon: Eclipse },
+  { id: "particles", label: "Particles", icon: Sparkles },
+  { id: "ink", label: "Ink", icon: Droplets },
   { id: "tunnel", label: "Tunnel", icon: Disc3 },
   { id: "fractal", label: "Fractal", icon: Snowflake },
-  { id: "blackHole", label: "Black Hole", icon: Eclipse },
-  { id: "pulsar", label: "Pulsar", icon: Zap },
-  { id: "ink", label: "Ink", icon: Droplets },
-  { id: "afterimage", label: "Afterimage", icon: AudioWaveform },
-  { id: "synthwave", label: "Synthwave", icon: Sunset },
-  { id: "pixel", label: "8-Bit", icon: Gamepad2 },
-  { id: "particles", label: "Particles", icon: Sparkles },
-  { id: "lattice", label: "Lattice", icon: Boxes },
-  { id: "mosaic", label: "Mosaic", icon: LayoutGrid },
+  { id: "cathedral", label: "Cathedral", icon: Landmark },
   { id: "oscilloscope", label: "Oscilloscope", icon: Activity },
   { id: "subwoofer", label: "Speaker", icon: Speaker },
-  { id: "cathedral", label: "Cathedral", icon: Landmark },
 ];
 
 /** How often to read the playhead while Rust draws the visualizer. */
@@ -137,6 +127,8 @@ export function VisualizerView() {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<VisualizerEngine | null>(null);
+  /** The scene on screen, which Shuffle picks for itself. */
+  const [shownScene, setShownScene] = useState<VisualizerScene | null>(null);
   // One stage for as long as the app runs, like the native view behind it.
   const [nativeStage] = useState(
     () =>
@@ -400,6 +392,7 @@ export function VisualizerView() {
       const revision = playbackReadRevision();
       const shown = engineRef.current?.currentScene ?? null;
       nativeStage.want(shown);
+      setShownScene(shown);
       if (!inFlight && revision !== null && nativeStage.visible) {
         // Reading a frame uses up its drum hits, so leave those to Rust and
         // ask only where the playhead is.
@@ -559,6 +552,9 @@ export function VisualizerView() {
     toggleFullscreen();
   };
 
+  const creditedScene = scene === "shuffle" ? shownScene : scene;
+  const credit = creditedScene && VISUALIZER_CREDITS[creditedScene];
+
   return (
     <div
       className={`visualizer-view${fullscreen && hudIdle ? " hud-idle" : ""}`}
@@ -693,6 +689,7 @@ export function VisualizerView() {
               <option value="16">Every 16 bars</option>
             </select>
           </div>
+          {credit && <VisualizerCreditLink credit={credit} />}
         </div>
       </header>
 

@@ -2,6 +2,11 @@ import * as THREE from "three";
 import type { LiveBeatState, ParsedVisualizerFrame } from "./frame";
 import type { SceneContext, VisualizerSceneModule } from "./scene";
 
+/**
+ * Inspired by the shader art of Kishimisu (https://www.shadertoy.com/user/kishimisu),
+ * whose folding rings the first look follows. The other seven fold different shapes.
+ */
+
 const TAU = Math.PI * 2;
 export const KISHIMISU_LOOKS = 8;
 

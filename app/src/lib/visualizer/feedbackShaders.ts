@@ -136,78 +136,10 @@ export const inkFragment = /* glsl */ `
   }
 `;
 
-export const afterimageFragment = /* glsl */ `
-  ${feedbackInputs}
-  uniform sampler2D uWaveform;
-
-  float trace(vec2 p, float offset, float signValue) {
-    float x = p.x / (screenScale().x * 0.78) + 0.5;
-    float edge = smoothstep(0.0, 0.14, x) * (1.0 - smoothstep(0.86, 1.0, x));
-    float wave = (texture2D(uWaveform, vec2(clamp(x, 0.0, 1.0), 0.5)).r * 2.0 - 1.0);
-    float distanceToTrace = p.y - wave * signValue * (0.29 + uBass * 0.15) - offset;
-    float d = abs(distanceToTrace);
-    float aa = max(0.92 / uResolution.y, min(fwidth(distanceToTrace) * 0.55, 0.016));
-    float stroke = 1.0 - smoothstep(0.0007, 0.0007 + aa * 1.9, d);
-    return edge * (stroke * 0.88 + exp(-d * 185.0) * 0.26);
-  }
-
-  // The waveform wrapped around a circle, folded so the ring closes cleanly.
-  float ringTrace(vec2 p, float radius) {
-    float r = length(p);
-    float x = abs(atan(p.y, p.x + 0.00001)) / (0.5 * TAU);
-    float wave = texture2D(uWaveform, vec2(x * 0.72 + 0.14, 0.5)).r * 2.0 - 1.0;
-    float distanceToTrace = r - radius - wave * (0.06 + uBass * 0.05);
-    float d = abs(distanceToTrace);
-    float aa = max(0.92 / uResolution.y, min(fwidth(distanceToTrace) * 0.55, 0.016));
-    float stroke = 1.0 - smoothstep(0.0007, 0.0007 + aa * 1.9, d);
-    return stroke * 0.88 + exp(-d * 185.0) * 0.26;
-  }
-
-  void main() {
-    vec2 p = (vUv - 0.5) * screenScale();
-    float t = uTime;
-    // Looks: x twin scope drifting outward, y ring scope, z star falling inward.
-    float yaw = (0.20 + 0.14 * sin(t * 0.51)) * uDelta * (1.0 - uVariants.y * 0.7);
-    float zoom = (0.39 + uBass * 0.24) * (uVariants.x + uVariants.y * 1.4)
-      - (0.55 + uBass * 0.3) * uVariants.z;
-    vec2 source = rotate(p, yaw) * exp(-uDelta * zoom);
-    source.x += uDelta * 0.008 * sin(source.y * 10.0 + t * 0.83);
-    vec3 past = previousLight(source) * exp(-uDelta * 6.2);
-    past = mix(past, past.zxy, uDelta * 0.32);
-
-    vec2 scope = rotate(p, sin(t * 0.71) * 0.32);
-    float separation = 0.034 + uKick * 0.032;
-    vec3 mint = vec3(0.075, 0.95, 0.68);
-    vec3 amber = vec3(1.0, 0.28, 0.13);
-    vec3 emit = vec3(0.0);
-    if (uVariants.x > 0.0) {
-      emit += uVariants.x * (mint * trace(scope, separation, 1.0)
-        + amber * trace(scope, -separation, -1.0) * 0.88);
-    }
-    if (uVariants.y > 0.0) {
-      emit += uVariants.y * (vec3(0.35, 0.55, 1.0) * ringTrace(p, 0.16 + uKick * 0.028)
-        + vec3(1.0, 0.35, 0.65) * ringTrace(rotate(p, 1.57), 0.26) * 0.7);
-    }
-    if (uVariants.z > 0.0) {
-      vec3 star = vec3(0.0);
-      for (int arm = 0; arm < 3; ++arm) {
-        vec2 q = rotate(p, float(arm) * TAU / 3.0 + t * 0.12);
-        star += mix(vec3(1.0, 0.75, 0.2), vec3(0.3, 1.0, 0.85), float(arm) * 0.5)
-          * trace(q * 1.4, 0.0, 1.0);
-      }
-      emit += uVariants.z * star * 0.8;
-    }
-    float power = min(1.0, uRunning * (0.23 + uOnset * 0.38 + uBass * 0.48));
-    // Composite by maximum to keep a centered waveform sharp at any refresh rate.
-    gl_FragColor = storeLight(max(past, emit * power + emit * emit * uHiHat * 0.22 * uRunning));
-  }
-`;
-
 export const feedbackDisplayFragment = /* glsl */ `
   ${sceneLighting}
   varying vec2 vUv;
   uniform sampler2D uImage;
-  uniform float uInk;
 
   void main() {
     vec2 p = (vUv - 0.5) * uResolution / uResolution.y;
@@ -217,11 +149,11 @@ export const feedbackDisplayFragment = /* glsl */ `
       + texture2D(uImage, vUv - vec2(blur.x, 0.0)).rgb
       + texture2D(uImage, vUv + vec2(0.0, blur.y)).rgb
       + texture2D(uImage, vUv - vec2(0.0, blur.y)).rgb;
-    // Ink fills the frame, so it gets a much gentler vignette.
-    float vignette = exp(-dot(p * vec2(0.75, 1.0), p * vec2(0.75, 1.0)) * mix(1.65, 0.38, uInk));
-    vec3 background = mix(vec3(0.0024, 0.0035, 0.0033), vec3(0.0044, 0.0032, 0.0070), uInk);
+    // Ink fills the frame, so the vignette stays gentle.
+    float vignette = exp(-dot(p * vec2(0.75, 1.0), p * vec2(0.75, 1.0)) * 0.38);
+    vec3 background = vec3(0.0044, 0.0032, 0.0070);
     vec3 light = BLACK * 0.38 + background * vignette;
-    light += (image * mix(1.02, 0.95, uInk) + halo * mix(0.074, 0.06, uInk)) * vignette;
+    light += (image * 0.95 + halo * 0.06) * vignette;
     gl_FragColor = vec4(film(musicStage(light, vUv)), 1.0);
     #include <colorspace_fragment>
   }
