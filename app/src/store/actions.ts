@@ -7,9 +7,12 @@ import { currentVisibleIds } from "./selectors";
 import { notify, notifyError } from "./toasts";
 import {
   activeTable,
+  closeTrackInspect,
   dispatchSelection,
   openModal,
+  openTrackInspect,
   rememberVibe,
+  setInspectedTrackId,
   setView,
   showVibe,
   useUi,
@@ -35,15 +38,51 @@ export function goTo(view: View): void {
   }
 }
 
-/** Selected tracks in the active table, in display order. */
+/** Selected tracks in the active table (or the pinned track on the inspect page). */
 export function selectedTrackIds(
   key: TableKey | null = activeTable(),
 ): TrackId[] {
+  const ui = useUi.getState();
+  if (ui.view === "inspect" && ui.inspectedTrackId !== null) {
+    return [ui.inspectedTrackId];
+  }
   if (!key) return [];
-  return selectedInOrder(
-    useUi.getState().tables[key].selection,
-    currentVisibleIds(key),
-  );
+  return selectedInOrder(ui.tables[key].selection, currentVisibleIds(key));
+}
+
+/**
+ * Opens the dedicated track inspector for the focused row (or playing track),
+ * or closes it if already open.
+ */
+export function inspectFocusedOrPlaying(): void {
+  const ui = useUi.getState();
+  if (ui.view === "inspect") {
+    closeTrackInspect();
+    return;
+  }
+  const key = activeTable(ui);
+  const focused = key ? ui.tables[key].selection.cursor : null;
+  const target =
+    focused ?? usePlayer.getState().currentId ?? ui.inspectedTrackId;
+  if (target === null) {
+    notify("Select or play a track to inspect.");
+    return;
+  }
+  openTrackInspect(target, key ?? undefined);
+}
+
+/** Moves the dedicated track inspector to the next (+1) or previous (-1) track in its source list. */
+export function stepInspectedTrack(direction: 1 | -1): void {
+  const ui = useUi.getState();
+  if (ui.inspectedTrackId === null) return;
+  const tableKey = ui.inspectSourceTable;
+  const ids = currentVisibleIds(tableKey);
+  const index = ids.indexOf(ui.inspectedTrackId);
+  if (index < 0) return;
+  const next = ids[index + direction];
+  if (next === undefined) return;
+  setInspectedTrackId(next);
+  dispatchSelection(tableKey, { type: "select", id: next });
 }
 
 export function openPalette(): void {
@@ -106,10 +145,23 @@ export async function reviewTrack(
       .find((id) => after.has(id));
   if (next === undefined) {
     dispatchSelection(key, { type: "clear" });
+    if (
+      useUi.getState().view === "inspect" &&
+      useUi.getState().inspectedTrackId === trackId
+    ) {
+      setInspectedTrackId(null);
+      closeTrackInspect();
+    }
     notify("Review queue is empty.");
     return;
   }
   dispatchSelection(key, { type: "select", id: next });
+  if (
+    useUi.getState().view === "inspect" &&
+    useUi.getState().inspectedTrackId === trackId
+  ) {
+    setInspectedTrackId(next);
+  }
   const player = usePlayer.getState();
   if (player.currentId === trackId && player.playing) playTrack(next);
 }

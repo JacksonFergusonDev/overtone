@@ -45,7 +45,13 @@ import type { KeyBpmImportReport } from "./bindings/KeyBpmImportReport";
 import type { ScanReport } from "./bindings/ScanReport";
 import type { SeratoSyncPlan } from "./bindings/SeratoSyncPlan";
 import type { SeratoSyncReport } from "./bindings/SeratoSyncReport";
+import type { ForensicFrameGrid } from "./bindings/ForensicFrameGrid";
+import type { ForensicOpusEdge } from "./bindings/ForensicOpusEdge";
+import type { ForensicWall } from "./bindings/ForensicWall";
+import type { ModelWindowScore } from "./bindings/ModelWindowScore";
 import type { SpectrogramImage } from "./bindings/SpectrogramImage";
+import type { TrackForensics } from "./bindings/TrackForensics";
+import type { WallShape } from "./bindings/WallShape";
 import type { SyncRun } from "./bindings/SyncRun";
 import type { Track } from "./bindings/Track";
 import type { TraktorSyncPlan } from "./bindings/TraktorSyncPlan";
@@ -115,12 +121,18 @@ export type {
   RunningApps,
   ScanProgress,
   ScanReport,
+  ForensicFrameGrid,
+  ForensicOpusEdge,
+  ForensicWall,
+  ModelWindowScore,
   SeratoSyncPlan,
   SeratoSyncReport,
   SpectrogramImage,
   SyncRun,
   Track,
+  TrackForensics,
   TrackId,
+  WallShape,
   TraktorSyncPlan,
   TraktorSyncReport,
   Vibe,
@@ -259,6 +271,8 @@ export const commands = {
 
   /** Every track in the library, including missing ones. */
   listTracks: () => invoke<Track[]>("list_tracks"),
+  /** Reloads a single track from the library. */
+  getTrack: (trackId: TrackId) => invoke<Track>("get_track", { trackId }),
   findDuplicates: (
     exactOnly: boolean,
     onProgress: (progress: DuplicateProgress) => void,
@@ -312,6 +326,9 @@ export const commands = {
   /** Pass `path` to `imageSrc`. */
   renderSpectrogram: (trackId: TrackId, log: boolean) =>
     invoke<SpectrogramImage>("render_spectrogram", { trackId, log }),
+  /** On-demand forensic evidence for spectrogram overlays and spectrum profile. */
+  trackForensics: (trackId: TrackId) =>
+    invoke<TrackForensics>("track_forensics", { trackId }),
 
   /** Nested vibes use `/`, for example `Dubs/Deep`. */
   createVibe: (path: string) => invoke<Vibe>("create_vibe", { path }),

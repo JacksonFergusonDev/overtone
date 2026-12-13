@@ -121,9 +121,13 @@ function sectionIndexAt(map: MusicMap, positionSec: number): number {
 }
 
 /** Start of the run-up to a section starting at `startSec`. */
-function runUpStart(map: MusicMap, startSec: number): number {
-  const barIdx = lastAtOrBefore(map.bars, startSec + 1e-3);
-  if (barIdx >= ANTICIPATION_BARS) return map.bars[barIdx - ANTICIPATION_BARS];
+function runUpStart(
+  map: MusicMap,
+  bars: readonly number[],
+  startSec: number,
+): number {
+  const barIdx = lastAtOrBefore(bars, startSec + 1e-3);
+  if (barIdx >= ANTICIPATION_BARS) return bars[barIdx - ANTICIPATION_BARS];
   const bpm = map.bpm ?? 0;
   const barSec = bpm > 0 ? 240 / bpm : 4;
   return startSec - ANTICIPATION_BARS * barSec;
@@ -132,6 +136,7 @@ function runUpStart(map: MusicMap, startSec: number): number {
 export function evaluateMusicState(
   map: MusicMap,
   positionSec: number,
+  bars: readonly number[] = map.bars,
 ): MusicState {
   const idx = sectionIndexAt(map, positionSec);
   const section =
@@ -144,10 +149,10 @@ export function evaluateMusicState(
   let barsToNext: number | null = null;
   let anticipation = 0;
   if (next) {
-    const nextBar = lastAtOrBefore(map.bars, next.start_sec + 1e-3);
-    const currentBar = lastAtOrBefore(map.bars, positionSec + 1e-3);
+    const nextBar = lastAtOrBefore(bars, next.start_sec + 1e-3);
+    const currentBar = lastAtOrBefore(bars, positionSec + 1e-3);
     if (nextBar >= 0 && currentBar >= 0) barsToNext = nextBar - currentBar;
-    const start = runUpStart(map, next.start_sec);
+    const start = runUpStart(map, bars, next.start_sec);
     const span = next.start_sec - start;
     if (span > 0 && positionSec >= start) {
       const t = Math.min(1, (positionSec - start) / span);

@@ -1,6 +1,7 @@
 import {
   Pause,
   Play,
+  ScanSearch,
   SkipBack,
   SkipForward,
   Sparkles,
@@ -20,7 +21,7 @@ import {
   togglePlay,
   usePlayer,
 } from "../store/player";
-import { useUi } from "../store/ui";
+import { closeTrackInspect, openTrackInspect, useUi } from "../store/ui";
 import { Waveform } from "./Waveform";
 
 /** Transport controls, native Rust playback status, and waveform scrubber. */
@@ -32,6 +33,7 @@ export function PlayerBar() {
   const volume = usePlayer((s) => s.volume);
   const error = usePlayer((s) => s.error);
   const view = useUi((s) => s.view);
+  const inspectedTrackId = useUi((s) => s.inspectedTrackId);
   const track = useLibrary((s) =>
     currentId === null ? undefined : s.tracks.get(currentId),
   );
@@ -103,6 +105,23 @@ export function PlayerBar() {
       <span className="clock num" aria-label="Duration">
         {formatClock(duration)}
       </span>
+      <button
+        type="button"
+        className={`icon-button${view === "inspect" && currentId !== null && inspectedTrackId === currentId ? " active" : ""}`}
+        aria-label="Inspect playing track"
+        title="Inspect playing track (Shift+I)"
+        disabled={currentId === null}
+        onClick={() => {
+          if (currentId === null) return;
+          if (view === "inspect" && inspectedTrackId === currentId) {
+            closeTrackInspect();
+          } else {
+            openTrackInspect(currentId);
+          }
+        }}
+      >
+        <ScanSearch size={16} aria-hidden="true" />
+      </button>
       <button
         type="button"
         className={`icon-button${view === "visualizer" ? " active" : ""}`}

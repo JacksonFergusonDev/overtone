@@ -7,6 +7,7 @@ import type {
   ScanReport,
   TrackId,
 } from "../lib/types";
+import { invalidateTrackForensics } from "./forensics";
 import { importKeyBpm, reloadTracks } from "./library";
 import { notify, notifyError } from "./toasts";
 
@@ -107,6 +108,7 @@ export async function runScan(refresh: boolean): Promise<void> {
     });
     notifyError(`Scan failed: ${message}`);
   }
+  invalidateTrackForensics();
   await reloadTracks();
   await importKeyBpm();
 }
@@ -161,6 +163,7 @@ export async function runAudit(
     });
     notifyError(`Audit failed: ${message}`);
   }
+  invalidateTrackForensics(trackIds);
   await reloadTracks();
   return result;
 }

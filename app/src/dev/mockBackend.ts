@@ -31,6 +31,7 @@ import type {
   SpectrogramImage,
   SyncRun,
   Track,
+  TrackForensics,
   TrackId,
   Vibe,
   VibeId,
@@ -637,6 +638,7 @@ export function createMockBackend(): (
   const handlers: Record<string, (args: Args) => unknown> = {
     app_status: summary,
     list_tracks: () => state.tracks,
+    get_track: ({ trackId }) => find(trackId),
     find_duplicates: () => ({
       pairs: [],
       failed: [],
@@ -695,6 +697,57 @@ export function createMockBackend(): (
         path: `mock://spectrogram/${track.id}-${axis}?cutoff=${Math.round(track.quality.cutoff_hz ?? 22_050)}`,
         report: track.quality,
         log_frequency: log === true,
+      };
+    },
+    track_forensics: ({ trackId }): TrackForensics => {
+      const track = find(trackId);
+      const sr = track.properties.sample_rate_hz ?? 44_100;
+      const nyquist = sr / 2;
+      const cutoff = track.quality?.cutoff_hz ?? nyquist * 0.96;
+      const flagged =
+        track.quality?.verdict === "suspect" ||
+        track.quality?.verdict === "warning";
+      const points = 256;
+      const mean_db: number[] = [];
+      const hold_db: number[] = [];
+      for (let i = 0; i < points; i += 1) {
+        const hz = (i / (points - 1)) * nyquist;
+        const base = -34 - 22 * (hz / nyquist);
+        const drop = hz > cutoff ? -48 * Math.min(1, (hz - cutoff) / 400) : 0;
+        const mean = Math.max(-120, Math.min(0, base + drop));
+        const hold = Math.max(-120, Math.min(0, mean + 14));
+        mean_db.push(mean);
+        hold_db.push(hold);
+      }
+      return {
+        sample_rate_hz: sr,
+        nyquist_hz: nyquist,
+        duration_sec: (track.properties.duration_ms ?? 240_000) / 1000,
+        expected_cutoff_hz: track.properties.format === "mp3" ? 19_500 : 20_800,
+        expected_cutoff_label:
+          track.properties.format === "mp3"
+            ? `${track.properties.bitrate_kbps ?? 320} kbps MP3`
+            : `${(sr / 1000).toFixed(1)} kHz lossless`,
+        wall: flagged
+          ? {
+              kind: track.quality?.verdict === "suspect" ? "hard" : "soft",
+              cutoff_hz: cutoff,
+              shelf_end_hz: cutoff < 16_500 ? cutoff + 700 : cutoff,
+              drop_db: 28,
+              steepness_db_per_oct:
+                track.quality?.verdict === "suspect" ? 620 : 180,
+              floor_spread_db: 1.4,
+              hold_gap_db: 26,
+              sporadic_content_to_hz: null,
+            }
+          : null,
+        opus_edge: null,
+        content_edge_hz: cutoff,
+        mean_db,
+        hold_db,
+        frame_grid: null,
+        padded_spans: [],
+        model_windows: [],
       };
     },
     create_vibe: ({ path }) => {
@@ -1141,6 +1194,7 @@ export function createMockBackend(): (
           ],
           duration_sec: 210,
           model_used: "beat_this_small",
+          grid_review: null,
         };
       case "import_paths":
         return {

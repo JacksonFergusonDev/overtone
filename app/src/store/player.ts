@@ -251,13 +251,53 @@ export function playTrack(trackId: TrackId): void {
   queueTransport(() => backend.playerLoad(trackId, true));
 }
 
+/**
+ * Seeks within `trackId` if it is already loaded, or starts playing `trackId`
+ * from `seconds` if another track (or nothing) is loaded.
+ */
+export function playTrackAt(trackId: TrackId, seconds: number): void {
+  if (usePlayer.getState().currentId === trackId) {
+    seek(seconds);
+    return;
+  }
+  const reason = unplayableReason(trackId);
+  if (reason) {
+    notifyError(reason);
+    return;
+  }
+  const track = useLibrary.getState().tracks.get(trackId);
+  if (!track) return;
+  const duration = (track.properties.duration_ms ?? 0) / 1000;
+  const target =
+    duration > 0 ? clampTime(seconds, duration) : Math.max(0, seconds);
+  setClockAnchor(target, duration, true);
+  usePlayer.setState({
+    currentId: trackId,
+    playing: true,
+    position: target,
+    duration,
+    error: null,
+  });
+  queueTransport(async () => {
+    const loaded = await backend.playerLoad(trackId, true);
+    if (target > 0) {
+      return backend.playerSeek(target);
+    }
+    return loaded;
+  });
+}
+
 export function togglePlay(): void {
   const { currentId, playing, position, duration } = usePlayer.getState();
   if (currentId === null) {
-    // Nothing loaded yet: play the focused row, or the first one.
+    // Nothing loaded yet: play the inspected track, or the focused row, or the first one.
+    const ui = useUi.getState();
+    if (ui.view === "inspect" && ui.inspectedTrackId !== null) {
+      playTrack(ui.inspectedTrackId);
+      return;
+    }
     const key = activeTable();
     if (!key) return;
-    const ui = useUi.getState();
     const ids = currentVisibleIds(key);
     const target = ui.tables[key].selection.cursor ?? ids[0];
     if (target !== undefined) playTrack(target);

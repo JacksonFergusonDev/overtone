@@ -1,5 +1,6 @@
 import type {
   AudioProperties,
+  GridReview,
   KeyBpm,
   KeyBpmSource,
   ModelOpinion,
@@ -49,6 +50,20 @@ export function formatKey(keyBpm: KeyBpm): string {
   return key.camelot ?? key.raw;
 }
 
+/** Why a track's beat grid needs a person's check. */
+export function gridReviewText(review: GridReview): string {
+  switch (review) {
+    case "tempo_disagrees":
+      return "Beat This! and Music Understanding found different tempos. Check the beat grid by ear.";
+    case "octave_disagrees":
+      return "Music Understanding counts twice as fast as Beat This!. Check the tempo octave.";
+    case "beats_disagree":
+      return "Beat This! and Music Understanding place beats in different spots. Check the beat grid by ear.";
+    case "tempo_varies":
+      return "The tempo varies, so one beat grid may drift. Check the grid by ear.";
+  }
+}
+
 /**
  * Hover text for the key or BPM cell: the value's other spellings, where
  * it came from, and what the other sources say when they differ.
@@ -62,11 +77,14 @@ export function keyBpmTitle(keyBpm: KeyBpm, field: "key" | "bpm"): string {
     lines.push(spellings.length > 0 ? spellings.join(" · ") : raw);
   }
   if (source) lines.push(`From ${sourceName(source)}`);
-  // Music Understanding often hears drum and bass at half tempo.
+  // Let the DJ check half or double tempo when the BPM came from analysis.
   if (field === "bpm" && source === "analysis" && keyBpm.bpm) {
     lines.push(
       `Or half (${formatBpm(keyBpm.bpm / 2)}) or double (${formatBpm(keyBpm.bpm * 2)})`,
     );
+  }
+  if (field === "bpm" && keyBpm.bpm_review) {
+    lines.push(gridReviewText(keyBpm.bpm_review));
   }
   const disagrees =
     field === "key" ? keyBpm.key_disagrees : keyBpm.bpm_disagrees;
@@ -180,4 +198,18 @@ export function formatModelOpinion(opinion: ModelOpinion): string {
       ? ""
       : `, about ${Math.round(opinion.bitrate_kbps)} kbps`;
   return `${lossy} · ${codec}${rate}`;
+}
+
+/** Which analysis made a beat grid, for the Visualizer's BPM chip. */
+export function gridSourceTitle(modelUsed: string): string {
+  const [beatThis, other] = modelUsed.split("+");
+  if (other?.startsWith("apple_music_understanding")) {
+    return "Beat This! tempo octave, Music Understanding beats and bars";
+  }
+  if (modelUsed.startsWith("apple_music_understanding")) {
+    return "Music Understanding beat analysis";
+  }
+  return beatThis.startsWith("beat_this")
+    ? "Beat This! analysis"
+    : "DSP beat analysis";
 }

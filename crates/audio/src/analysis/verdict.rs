@@ -277,8 +277,39 @@ pub struct OpusEdge {
     pub floor_spread_db: f32,
 }
 
+/// Expected frequency ceiling for a container/bitrate, paired with a short
+/// human-readable label for spectrogram overlays.
+pub(crate) fn expected_ceiling(
+    format: AudioFormat,
+    sample_rate: u32,
+    bitrate_kbps: Option<u32>,
+) -> Option<(f32, String)> {
+    match format {
+        AudioFormat::Mp3 | AudioFormat::Aac => {
+            let kbps = bitrate_kbps?;
+            let hz = expected_lossy_cutoff_hz(format, kbps)?;
+            let codec = if format == AudioFormat::Mp3 {
+                "MP3"
+            } else {
+                "AAC"
+            };
+            Some((hz, format!("{kbps} kbps {codec}")))
+        }
+        AudioFormat::Flac | AudioFormat::Wav | AudioFormat::Aiff | AudioFormat::Alac => {
+            if sample_rate >= HIRES_MIN_RATE_HZ {
+                let khz = sample_rate as f32 / 1000.0;
+                Some((HIRES_CONTENT_MIN_HZ, format!("{khz:.1} kHz hi-res")))
+            } else {
+                let khz = sample_rate as f32 / 1000.0;
+                Some((PASS_MIN_HZ, format!("{khz:.1} kHz lossless")))
+            }
+        }
+        AudioFormat::Other => None,
+    }
+}
+
 /// What the container declares, for context.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct Context {
     pub format: AudioFormat,
     pub sample_rate: u32,
@@ -646,7 +677,7 @@ fn describe_wall(wall: &Wall) -> String {
     )
 }
 
-pub(crate) fn judge(summary: &Summary, context: Context) -> Judgement {
+pub(crate) fn judge(summary: &Summary, context: &Context) -> Judgement {
     let grid = Grid::new(summary);
     let mut features = SpectralFeatures {
         reference_db: Grid::median_of(grid.smooth.get(grid.range(1000.0, 8000.0)))
@@ -657,7 +688,7 @@ pub(crate) fn judge(summary: &Summary, context: Context) -> Judgement {
         content_edge_hz: grid.content_edge(),
         active_seconds: summary.active_seconds,
         bitrate_kbps: context.bitrate_kbps,
-        frame_grid: context.frame_grid,
+        frame_grid: context.frame_grid.clone(),
         opus_edge: grid.opus_edge(),
     };
     if let Some(wall) = features.wall.as_mut() {
@@ -780,7 +811,7 @@ fn decoded_lossy(grid: &FrameGrid, features: &SpectralFeatures, container: &str)
     )
 }
 
-fn judge_lossless(features: &SpectralFeatures, context: Context) -> Outcome {
+fn judge_lossless(features: &SpectralFeatures, context: &Context) -> Outcome {
     let container = container_name(context.format);
     if let Some(grid) = features.frame_grid.found() {
         return decoded_lossy(grid, features, container);
@@ -904,7 +935,7 @@ fn judge_lossless(features: &SpectralFeatures, context: Context) -> Outcome {
     no_wall_inconclusive(features)
 }
 
-fn judge_hires(grid: &Grid, features: &SpectralFeatures, context: Context) -> Outcome {
+fn judge_hires(grid: &Grid, features: &SpectralFeatures, context: &Context) -> Outcome {
     let container = format!(
         "{:.1} kHz {}",
         context.sample_rate as f32 / 1000.0,
@@ -954,7 +985,7 @@ fn judge_hires(grid: &Grid, features: &SpectralFeatures, context: Context) -> Ou
     )
 }
 
-fn judge_lossy(features: &SpectralFeatures, context: Context) -> Outcome {
+fn judge_lossy(features: &SpectralFeatures, context: &Context) -> Outcome {
     let codec = container_name(context.format);
     let Some(kbps) = context.bitrate_kbps else {
         return Outcome::inconclusive(format!(

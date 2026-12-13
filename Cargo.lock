@@ -3816,6 +3816,7 @@ dependencies = [
 name = "overtone-audio"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "beat-this",
  "blake3",
  "cpal",

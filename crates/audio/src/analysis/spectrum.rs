@@ -236,6 +236,25 @@ impl Summary {
             })
             .collect()
     }
+
+    /// The 99th-percentile peak-hold spectrum resampled to `points` dB values
+    /// spanning 0 Hz to Nyquist, taking the peak in each bucket.
+    pub(crate) fn reduced_hold(&self, points: usize) -> Vec<f32> {
+        let bands = self.hold_db.len();
+        if bands == 0 || points == 0 {
+            return Vec::new();
+        }
+        (0..points)
+            .map(|p| {
+                let lo = p * bands / points;
+                let hi = ((p + 1) * bands / points).max(lo + 1).min(bands);
+                self.hold_db[lo..hi]
+                    .iter()
+                    .copied()
+                    .fold(FLOOR_DB, f32::max)
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]

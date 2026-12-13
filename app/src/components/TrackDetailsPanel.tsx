@@ -29,7 +29,7 @@ import { ISSUE_LABELS, IMPORT_PROBLEMS } from "../lib/importCheck";
 import { useJobs } from "../store/jobs";
 import { notifyError } from "../store/toasts";
 import { backend } from "../lib/backend";
-import { formatBpm, sourceName } from "../lib/format";
+import { formatBpm, gridReviewText, sourceName } from "../lib/format";
 import { drumBreaks, kindName, sectionRuns } from "../lib/arrangement";
 import { SECTION_COLORS_CSS } from "../lib/visualizer/frame";
 import { useLibrary } from "../store/library";
@@ -391,35 +391,44 @@ function ImportFindings({
  */
 function KeyBpmSources({ track }: { track: Track }) {
   const readings = track.key_bpm.readings;
-  if (readings.length === 0 || readings.every((r) => r.source === "file")) {
+  const review = track.key_bpm.bpm_review;
+  if (
+    !review &&
+    (readings.length === 0 || readings.every((r) => r.source === "file"))
+  ) {
     return null;
   }
   return (
-    <section className="details-section" aria-label="Key and BPM by source">
-      <h4>Key and BPM by source</h4>
-      <dl className="fields">
-        {readings.map((reading) => (
-          <div className="field-row" key={reading.source}>
-            <dt>
-              {sourceName(reading.source).replace(/^./, (c) => c.toUpperCase())}
-            </dt>
-            <dd>
-              {[
-                reading.key,
-                formatBpm(reading.bpm) && `${formatBpm(reading.bpm)} BPM`,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </dd>
-          </div>
-        ))}
-      </dl>
+    <div className="details-subsection" aria-label="Key and BPM by source">
+      <h5>Key and BPM by source</h5>
+      {readings.length > 0 && (
+        <dl className="fields">
+          {readings.map((reading) => (
+            <div className="field-row" key={reading.source}>
+              <dt>
+                {sourceName(reading.source).replace(/^./, (c) =>
+                  c.toUpperCase(),
+                )}
+              </dt>
+              <dd>
+                {[
+                  reading.key,
+                  formatBpm(reading.bpm) && `${formatBpm(reading.bpm)} BPM`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
       {(track.key_bpm.key_disagrees || track.key_bpm.bpm_disagrees) && (
         <p className="dim small">
           The sources disagree. The library shows the first one with a value.
         </p>
       )}
-    </section>
+      {review && <p className="dim small">{gridReviewText(review)}</p>}
+    </div>
   );
 }
 
@@ -663,9 +672,8 @@ export function TrackDetailsPanel({ track }: { track: Track }) {
             )}
           </p>
         )}
+        <KeyBpmSources track={track} />
       </section>
-
-      <KeyBpmSources track={track} />
 
       <section className="details-section" aria-label="Suggestions">
         <h4>
@@ -690,7 +698,7 @@ export function TrackDetailsPanel({ track }: { track: Track }) {
             ))}
           </ul>
         )}
-        <p className="dim small">
+        <p className="dim small inspect-card-note">
           Lookups only suggest. Nothing changes until you accept, and they never
           touch Comment, Grouping, or your Genre.
         </p>

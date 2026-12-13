@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
 import type { BeatStructure, TrackId } from "../lib/types";
 import type { SceneBars } from "../lib/visualizer/sceneMotion";
+import { replaceTrack } from "./library";
 import { ensureMusicMap } from "./musicMaps";
 
 export type VisualizerScene =
@@ -82,6 +83,18 @@ export async function ensureBeatStructure(trackId: TrackId): Promise<void> {
       nextAnalyzing.delete(trackId);
       return { structures: nextStructures, analyzing: nextAnalyzing };
     });
+    // Beat analysis may have saved a fused BPM or review flag to the library.
+    if (
+      result.grid_review !== null ||
+      result.model_used.includes("+apple_music_understanding")
+    ) {
+      void backend
+        .getTrack(trackId)
+        .then(replaceTrack)
+        .catch(() => {
+          // Library refresh is best-effort; the Visualizer already has the grid.
+        });
+    }
     // Beat analysis stored the map, so this read is quick.
     await ensureMusicMap(trackId);
   } catch (err) {

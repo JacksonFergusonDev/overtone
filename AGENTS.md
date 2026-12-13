@@ -23,7 +23,7 @@
 - Let normal `git commit` and `git push` run the checks selected by `.pre-commit-config.yaml`. Pre-commit runs formatters and quick checks, commit-msg validates the message, and pre-push runs builds, linters, type checks, and tests.
 - Do not run `just ci`, its alias `just check`, or the hook checks manually as a routine step before committing or pushing. Use `just ci` for diagnosing CI discrepancies or when explicitly requested.
 - If a hook fails, fix the cause and retry the Git command. If a hook edits files, review and stage the intended edits before retrying the commit. If a push failure requires a code change, commit the fix and retry the push.
-- Run focused checks during development or debugging. For example, use `cargo test --locked -p overtone-sync-serato` for Serato changes or `pnpm --dir app test src/App.test.tsx` for frontend changes.
+- Run focused checks during development or debugging. For example, use `cargo test --locked -p overtone-sync-serato` for Serato changes, `pnpm --dir app test src/App.test.tsx` for frontend changes, or `uv run --directory scripts --locked pytest -q` for the Python scripts. `uv` is a development dependency; run `uv lock --project scripts` after changing `scripts/pyproject.toml` and commit `scripts/uv.lock`.
 
 ## Autonomous execution
 

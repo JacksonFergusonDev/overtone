@@ -14,6 +14,7 @@ use ts_rs::TS;
 
 pub mod apple;
 pub mod audit;
+pub mod beat_fusion;
 pub mod convert;
 pub mod duplicates;
 pub mod export;
