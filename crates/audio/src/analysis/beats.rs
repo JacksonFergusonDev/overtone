@@ -80,6 +80,9 @@ pub fn is_model_result(structure: &BeatStructure) -> bool {
 /// Feature frame hop for structural segmentation (seconds).
 const FEATURE_HOP_SEC: f32 = 0.25;
 const FEATURE_FFT_SIZE: usize = 2048;
+/// Log-spaced spectral bands extracted from the 4 Hz FFT for structural
+/// self-similarity (`engineering/spikes/music-analysis-alternatives/results.md`).
+const SPECTRAL_BANDS: usize = 8;
 
 /// Coarse spectral/energy frame collected during the single decode pass.
 #[derive(Debug, Clone, Copy)]
@@ -88,6 +91,7 @@ struct CoarseFrame {
     rms: f32,
     sub_bass: f32,
     high_ratio: f32,
+    bands: [f32; SPECTRAL_BANDS],
 }
 
 /// Ensures the MIT-licensed `Beat This!` small ONNX beat network exists in
@@ -447,9 +451,10 @@ struct RawSection {
     slope: f32,
 }
 
-/// Bar-aligned hybrid DSP structural segmentation using a Foote checkerboard
-/// novelty curve over a bar-synchronous Self-Similarity Matrix plus multiband
-/// energy & sub-bass heuristics tailored for club/DJ tracks.
+/// Bar-aligned hybrid DSP structural segmentation using an edge-padded Foote
+/// checkerboard novelty curve over a bar-synchronous Self-Similarity Matrix
+/// built from 8 log-spaced spectral bands, with z-scored height-sorted peak
+/// picking and an 8-bar phase prior.
 fn segment_structure(
     coarse: &[CoarseFrame],
     beats: &[f32],
@@ -478,32 +483,42 @@ fn segment_structure(
         bars.insert(0, 0.0);
     }
 
-    // Aggregate normalized [rms, sub_bass, high_ratio] per bar.
+    // Aggregate normalized [rms, sub_bass, high_ratio] (for section labeling)
+    // and 8 log-spectral bands (for structural novelty) per bar.
     let max_rms = coarse.iter().map(|f| f.rms).fold(1e-5_f32, f32::max);
     let max_sub = coarse.iter().map(|f| f.sub_bass).fold(1e-5_f32, f32::max);
+    let last_frame = coarse[coarse.len() - 1];
 
-    let bar_features: Vec<[f32; 3]> = bars
-        .iter()
-        .enumerate()
-        .map(|(i, &start)| {
-            let end = bars.get(i + 1).copied().unwrap_or(duration_sec);
-            let mut sum = [0.0_f32; 3];
-            let mut cnt = 0.0_f32;
-            for f in coarse {
-                if f.time_sec >= start && f.time_sec < end {
-                    sum[0] += f.rms / max_rms;
-                    sum[1] += f.sub_bass / max_sub;
-                    sum[2] += f.high_ratio;
-                    cnt += 1.0;
+    let mut bar_features: Vec<[f32; 3]> = Vec::with_capacity(bars.len());
+    let mut bar_bands: Vec<[f32; SPECTRAL_BANDS]> = Vec::with_capacity(bars.len());
+    for (i, &start) in bars.iter().enumerate() {
+        let end = bars.get(i + 1).copied().unwrap_or(duration_sec);
+        let mut sum = [0.0_f32; 3];
+        let mut band_sum = [0.0_f32; SPECTRAL_BANDS];
+        let mut cnt = 0.0_f32;
+        for f in coarse {
+            if f.time_sec >= start && f.time_sec < end {
+                sum[0] += f.rms / max_rms;
+                sum[1] += f.sub_bass / max_sub;
+                sum[2] += f.high_ratio;
+                for (acc, &val) in band_sum.iter_mut().zip(&f.bands) {
+                    *acc += val;
                 }
+                cnt += 1.0;
             }
-            if cnt > 0.0 {
-                [sum[0] / cnt, sum[1] / cnt, sum[2] / cnt]
-            } else {
-                [0.0, 0.0, 0.0]
+        }
+        if cnt > 0.0 {
+            bar_features.push([sum[0] / cnt, sum[1] / cnt, sum[2] / cnt]);
+            let mut mean_bands = [0.0_f32; SPECTRAL_BANDS];
+            for (dst, &acc) in mean_bands.iter_mut().zip(&band_sum) {
+                *dst = acc / cnt;
             }
-        })
-        .collect();
+            bar_bands.push(mean_bands);
+        } else {
+            bar_features.push([0.0, 0.0, 0.0]);
+            bar_bands.push(last_frame.bands);
+        }
+    }
 
     let n = bar_features.len();
     if n < 8 {
@@ -519,54 +534,126 @@ fn segment_structure(
         );
     }
 
-    // Compute Foote checkerboard novelty along the bar sequence (half-width = 4 bars).
-    let half = 4_usize;
-    let mut novelty = vec![0.0_f32; n];
-    for i in half..n.saturating_sub(half) {
-        let mut same = 0.0_f32;
-        let mut cross = 0.0_f32;
-        for a in 0..half {
-            for b in 0..half {
-                same += cosine_sim(bar_features[i - half + a], bar_features[i - half + b]);
-                same += cosine_sim(bar_features[i + a], bar_features[i + b]);
-                cross += cosine_sim(bar_features[i - half + a], bar_features[i + b]);
-            }
+    // Z-score each spectral band across the track so every band contributes
+    // equally to the bar-to-bar Euclidean distance.
+    for dim in 0..SPECTRAL_BANDS {
+        let mean = bar_bands.iter().map(|b| b[dim]).sum::<f32>() / (n as f32);
+        let var = bar_bands
+            .iter()
+            .map(|b| {
+                let d = b[dim] - mean;
+                d * d
+            })
+            .sum::<f32>()
+            / (n as f32);
+        let denom = var.sqrt() + 1e-6;
+        for b in &mut bar_bands {
+            b[dim] = (b[dim] - mean) / denom;
         }
-        // Also weight direct energy jump so drops/breakdowns pop strongly.
-        let prev_e: f32 = (0..half)
-            .map(|k| bar_features[i - half + k][0])
-            .sum::<f32>()
-            / (half as f32);
-        let next_e: f32 = (0..half).map(|k| bar_features[i + k][0]).sum::<f32>() / (half as f32);
-        let prev_sub: f32 = (0..half)
-            .map(|k| bar_features[i - half + k][1])
-            .sum::<f32>()
-            / (half as f32);
-        let next_sub: f32 = (0..half).map(|k| bar_features[i + k][1]).sum::<f32>() / (half as f32);
-        let ssm_nov = ((same - 2.0 * cross) / ((half * half) as f32)).max(0.0);
-        novelty[i] = ssm_nov + (next_e - prev_e).abs() * 1.4 + (next_sub - prev_sub).abs() * 1.2;
     }
 
-    // Pick local peaks spaced at least 8 bars apart as phrase/section boundaries.
-    let min_gap = 8_usize;
-    let mean_nov = novelty.iter().sum::<f32>() / (n as f32);
-    let threshold = mean_nov * 1.15;
+    // Pairwise Euclidean distance matrix -> exp(-d / median(d)) SSM.
+    let mut dists = vec![0.0_f32; n * n];
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let mut sq = 0.0_f32;
+            for dim in 0..SPECTRAL_BANDS {
+                let diff = bar_bands[i][dim] - bar_bands[j][dim];
+                sq += diff * diff;
+            }
+            let d = sq.sqrt();
+            dists[i * n + j] = d;
+            dists[j * n + i] = d;
+        }
+    }
+    let median_dist = {
+        let mut sorted = dists.clone();
+        let mid = sorted.len() / 2;
+        let (_, med, _) = sorted.select_nth_unstable_by(mid, f32::total_cmp);
+        *med
+    };
+    let inv_scale = 1.0 / (median_dist + 1e-9);
+    let ssm: Vec<f32> = dists.iter().map(|&d| (-d * inv_scale).exp()).collect();
 
-    let mut boundary_bars = vec![0_usize];
-    let mut i = min_gap;
-    while i < n.saturating_sub(4) {
-        let is_peak =
-            novelty[i] >= threshold && novelty[i] >= novelty[i - 1] && novelty[i] >= novelty[i + 1];
-        if is_peak {
-            // Snap to nearest multiple of 4 bars if close, for clean DJ phrasing.
-            let last = *boundary_bars.last().unwrap_or(&0);
-            if i - last >= min_gap {
-                boundary_bars.push(i);
-                i += min_gap;
-                continue;
+    // Edge-padded Foote checkerboard novelty along the bar sequence (half-width = 4 bars).
+    let half = 4_usize;
+    let mut novelty = vec![0.0_f32; n];
+    let inv_area = 1.0 / ((half * half) as f32);
+    let ssm_at = |r: isize, c: isize| -> f32 {
+        #[allow(clippy::cast_sign_loss)]
+        let ri = r.clamp(0, (n - 1) as isize) as usize;
+        #[allow(clippy::cast_sign_loss)]
+        let ci = c.clamp(0, (n - 1) as isize) as usize;
+        ssm[ri * n + ci]
+    };
+    for (i, nov) in novelty.iter_mut().enumerate() {
+        let base = (i as isize) - (half as isize);
+        let mut same = 0.0_f32;
+        let mut cross = 0.0_f32;
+        for a in 0..(half as isize) {
+            for b in 0..(half as isize) {
+                same += ssm_at(base + a, base + b);
+                same += ssm_at(base + (half as isize) + a, base + (half as isize) + b);
+                cross += ssm_at(base + a, base + (half as isize) + b);
             }
         }
-        i += 1;
+        *nov = (same - 2.0 * cross) * inv_area;
+    }
+
+    // Z-score novelty, add an 8-bar best-phase prior, then pick local peaks
+    // in descending height order spaced at least 8 bars apart.
+    let mean_nov = novelty.iter().sum::<f32>() / (n as f32);
+    let std_nov = (novelty
+        .iter()
+        .map(|&v| {
+            let d = v - mean_nov;
+            d * d
+        })
+        .sum::<f32>()
+        / (n as f32))
+        .sqrt();
+    let mut z: Vec<f32> = novelty
+        .iter()
+        .map(|&v| (v - mean_nov) / (std_nov + 1e-9))
+        .collect();
+
+    const GRID_BARS: usize = 8;
+    const GRID_BONUS: f32 = 0.5;
+    const PEAK_THRESHOLD_SIGMA: f32 = 0.3;
+    const MIN_GAP: usize = 8;
+
+    let best_phase = (0..GRID_BARS)
+        .max_by(|&p1, &p2| {
+            let s1: f32 = z.iter().skip(p1).step_by(GRID_BARS).sum();
+            let s2: f32 = z.iter().skip(p2).step_by(GRID_BARS).sum();
+            s1.total_cmp(&s2)
+        })
+        .unwrap_or(0);
+    for (i, val) in z.iter_mut().enumerate() {
+        if i % GRID_BARS == best_phase {
+            *val += GRID_BONUS;
+        }
+    }
+
+    let mut candidates: Vec<usize> = (1..n.saturating_sub(1))
+        .filter(|&i| z[i] >= z[i - 1] && z[i] > z[i + 1] && z[i] > PEAK_THRESHOLD_SIGMA)
+        .collect();
+    candidates.sort_by(|&a, &b| z[b].total_cmp(&z[a]).then_with(|| a.cmp(&b)));
+
+    let mut kept: Vec<usize> = Vec::new();
+    for i in candidates {
+        if kept.iter().all(|&j| i.abs_diff(j) >= MIN_GAP) {
+            kept.push(i);
+        }
+    }
+    kept.sort_unstable();
+
+    let mut boundary_bars = Vec::with_capacity(kept.len() + 1);
+    boundary_bars.push(0);
+    for idx in kept {
+        if idx != 0 {
+            boundary_bars.push(idx);
+        }
     }
 
     let phrase_boundaries: Vec<f32> = boundary_bars.iter().map(|&idx| bars[idx]).collect();
@@ -643,17 +730,6 @@ fn segment_structure(
     (phrase_boundaries, sections)
 }
 
-fn cosine_sim(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let na = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
-    let nb = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
-    if na > 1e-6 && nb > 1e-6 {
-        dot / (na * nb)
-    } else {
-        1.0
-    }
-}
-
 struct CoarseFeatureExtractor {
     sample_rate: u32,
     hop_samples: usize,
@@ -665,6 +741,7 @@ struct CoarseFeatureExtractor {
     fft_in: Vec<f32>,
     fft_out: Vec<realfft::num_complex::Complex<f32>>,
     fft_scratch: Vec<realfft::num_complex::Complex<f32>>,
+    band_bins: [(usize, usize); SPECTRAL_BANDS],
 }
 
 impl CoarseFeatureExtractor {
@@ -680,6 +757,7 @@ impl CoarseFeatureExtractor {
         let window = (0..FEATURE_FFT_SIZE)
             .map(|i| 0.5 * (1.0 - (2.0 * PI * (i as f32) / denom).cos()))
             .collect();
+        let band_bins = log_band_bins(sr, FEATURE_FFT_SIZE, fft_out.len());
         Self {
             sample_rate: sr,
             hop_samples: hop_samples.max(FEATURE_FFT_SIZE),
@@ -691,6 +769,7 @@ impl CoarseFeatureExtractor {
             fft_in: vec![0.0; FEATURE_FFT_SIZE],
             fft_out,
             fft_scratch,
+            band_bins,
         }
     }
 
@@ -720,6 +799,7 @@ impl CoarseFeatureExtractor {
         let mut sub_energy = 0.0_f32;
         let mut high_energy = 0.0_f32;
         let mut total_energy = 0.0_f32;
+        let mut band_energy = [0.0_f32; SPECTRAL_BANDS];
 
         if self
             .fft
@@ -737,6 +817,13 @@ impl CoarseFeatureExtractor {
                     high_energy += mag2;
                 }
             }
+            for (energy, &(lo, hi)) in band_energy.iter_mut().zip(&self.band_bins) {
+                let mut sum = 0.0_f32;
+                for c in &self.fft_out[lo..hi] {
+                    sum += c.re * c.re + c.im * c.im;
+                }
+                *energy = sum;
+            }
         }
 
         let sub_bass = sub_energy.sqrt();
@@ -745,15 +832,55 @@ impl CoarseFeatureExtractor {
         } else {
             0.0
         };
+        let mut bands = [0.0_f32; SPECTRAL_BANDS];
+        for (dst, &energy) in bands.iter_mut().zip(&band_energy) {
+            *dst = (energy + 1e-10).log10();
+        }
 
         self.frames.push(CoarseFrame {
             time_sec: (self.frame_index as f32) * FEATURE_HOP_SEC,
             rms,
             sub_bass,
             high_ratio,
+            bands,
         });
         self.frame_index += 1;
     }
+}
+
+/// Computes `SPECTRAL_BANDS` log-spaced FFT bin ranges `[lo, hi)` spanning
+/// 30 Hz to `min(16 kHz, 0.49 * sample_rate)`, guaranteeing at least one bin
+/// per band.
+fn log_band_bins(
+    sample_rate: u32,
+    fft_size: usize,
+    num_bins: usize,
+) -> [(usize, usize); SPECTRAL_BANDS] {
+    let bin_hz = (sample_rate as f32) / (fft_size as f32);
+    let f_min = 30.0_f32;
+    let f_max = 16_000.0_f32
+        .min((sample_rate as f32) * 0.49)
+        .max(f_min + 1.0);
+    let ratio = (f_max / f_min).powf(1.0 / (SPECTRAL_BANDS as f32));
+    let mut out = [(0_usize, 1_usize); SPECTRAL_BANDS];
+    for (i, slot) in out.iter_mut().enumerate() {
+        let lo_hz = f_min * ratio.powi(i as i32);
+        let hi_hz = f_min * ratio.powi((i + 1) as i32);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let lo = (lo_hz / bin_hz).ceil().max(0.0) as usize;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let hi = (hi_hz / bin_hz).ceil().max(0.0) as usize;
+        if lo < hi && hi <= num_bins {
+            *slot = (lo, hi);
+        } else {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let center = ((0.5 * (lo_hz + hi_hz)) / bin_hz)
+                .round()
+                .clamp(0.0, (num_bins.saturating_sub(1)) as f32) as usize;
+            *slot = (center, (center + 1).min(num_bins));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1108,29 +1235,64 @@ mod tests {
         for i in 0_usize..(128 * 4) {
             let t = (i as f32) * FEATURE_HOP_SEC;
             let bar = i / 8;
-            let (rms, sub, high) = match bar {
-                16..=31 => (0.95, 0.9, 0.5),
-                32..=47 => (0.4, 0.08, 0.6),
-                _ => (0.2, 0.1, 0.2),
+            let (rms, sub, high, bands) = match bar {
+                16..=31 => (0.95, 0.9, 0.5, [2.0, 2.0, 1.5, 1.0, 1.0, 1.0, 0.5, 0.5]),
+                32..=47 => (0.4, 0.08, 0.6, [-1.0, -0.5, 0.5, 1.5, 1.8, 1.5, 1.0, 0.5]),
+                _ => (
+                    0.2,
+                    0.1,
+                    0.2,
+                    [-1.5, -1.5, -1.0, -0.5, -0.5, -1.0, -1.5, -2.0],
+                ),
             };
             coarse.push(CoarseFrame {
                 time_sec: t,
                 rms,
                 sub_bass: sub,
                 high_ratio: high,
+                bands,
             });
         }
         let downbeats: Vec<f32> = (0..64).map(|b| (b as f32) * 2.0).collect();
         let beats: Vec<f32> = (0..256).map(|b| (b as f32) * 0.5).collect();
         let (phrases, sections) = segment_structure(&coarse, &beats, &downbeats, 128.0);
-        assert!(
-            phrases.len() >= 3,
-            "expected >=3 phrases, got {}",
-            phrases.len()
-        );
+        assert!(phrases.len() >= 3, "expected >=3 phrases, got {phrases:?}");
         assert!(
             sections.iter().any(|s| s.kind == SectionKind::Drop),
             "expected a Drop section in {sections:?}"
+        );
+    }
+
+    #[test]
+    fn segments_timbre_shift_at_constant_energy() {
+        // 48-bar track with identical RMS/sub/high throughout, but a clear
+        // spectral shift at bars 16 and 32.
+        let mut coarse = Vec::new();
+        for i in 0_usize..(96 * 4) {
+            let t = (i as f32) * FEATURE_HOP_SEC;
+            let bar = i / 8;
+            let bands = match bar {
+                16..=31 => [-1.0, -1.0, 0.0, 2.0, 2.0, 1.5, 0.0, -1.0],
+                _ => [2.0, 1.5, 0.0, -1.0, -1.0, -1.0, 1.5, 2.0],
+            };
+            coarse.push(CoarseFrame {
+                time_sec: t,
+                rms: 0.6,
+                sub_bass: 0.5,
+                high_ratio: 0.4,
+                bands,
+            });
+        }
+        let downbeats: Vec<f32> = (0..48).map(|b| (b as f32) * 2.0).collect();
+        let beats: Vec<f32> = (0..192).map(|b| (b as f32) * 0.5).collect();
+        let (phrases, _) = segment_structure(&coarse, &beats, &downbeats, 96.0);
+        assert!(
+            phrases.iter().any(|&p| (p - 32.0).abs() <= 2.0),
+            "expected boundary near 32s (bar 16), got {phrases:?}"
+        );
+        assert!(
+            phrases.iter().any(|&p| (p - 64.0).abs() <= 2.0),
+            "expected boundary near 64s (bar 32), got {phrases:?}"
         );
     }
 }

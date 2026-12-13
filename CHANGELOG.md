@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- Improved section and phrase boundary detection on tracks analyzed without Apple's Music Understanding (including Linux, Windows, and Macs before macOS 27). Overtone now compares 8 log-spaced frequency bands per bar with an edge-padded self-similarity kernel and an 8-bar phrasing prior, catching intros, outros, and timbre shifts that the old energy-only detector missed at no extra CPU cost.
 - On a Mac, added the **Flame** visualizer: a 3D luminous flame fractal built from 1.8 million chaos-game samples per frame with log-density tone mapping, bokeh depth of field, motion blur, and filmic color. Its five looks (phoenix, lotus, helix, crown, and nebula) morph directly in 3D transform space so the same filaments unfold into the next shape. Kicks send localized radial shockwaves through the arms, bass swells and bends the core for as long as the note holds, snares and claps flash crystalline accent branches, hi-hats sparkle along outer tendrils, mids fold the internal filigree, builds tighten the structure inward, and drops release it into open luminous strands.
 - Removed six visualizers that no longer fit next to the rebuilt ones: **Core**, **Afterimage**, **Synthwave**, **8-Bit**, **Lattice**, and **Mosaic**. The Visualizer now opens on **Pulsar**, and the strongest ones come first.
 - The Visualizer now credits the artists behind its work (currently Martin for **Cathedral**). Click a credit, under the controls or in **Settings > About**, to see their work.
