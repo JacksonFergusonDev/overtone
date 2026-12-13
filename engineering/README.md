@@ -2,6 +2,10 @@
 
 [User documentation](../docs/dj-software-support.md) lives in `docs/`. This directory holds contributor references, implementation plans, and the evidence behind architectural decisions. See [PROGRESS.md](../PROGRESS.md) for the current maintainer handoff.
 
+## Guidelines
+
+- [Visualizer guidelines](visualizers.md): what a visualizer is, and the rules they all follow
+
 ## Decisions
 
 - [Architecture, data model, and UI stack](decisions/architecture-and-ui.md)
@@ -35,3 +39,4 @@
 - [Phase 6 plan: metadata provenance, lookup, ffmpeg, and format conversion](plans/metadata-and-conversion.md)
 - [Music Understanding integration plan](plans/music-understanding.md)
 - [Quick Double plan](plans/quick-double.md)
+- [Visualizer audit](plans/visualizer-audit.md)

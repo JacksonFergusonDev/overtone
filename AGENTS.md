@@ -66,3 +66,4 @@
 - Keep the desktop interface dark-first, legible, and keyboard-fast for listening and tagging workflows.
 - Verify presentation at default and minimum window sizes; adapt layout instead of shrinking text.
 - Keep views mounted once shown and draw cached data on first render: hide inactive tabs and sub-views instead of unmounting them, and avoid flashing loading states for local library data already in memory.
+- Read the [visualizer guidelines](engineering/visualizers.md) before adding or changing a visualizer.
