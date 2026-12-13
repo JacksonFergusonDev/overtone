@@ -66,6 +66,7 @@ cargo run -p overtone-visualizer --example capture -- "<track>" --at 57 --size 2
 
 Port one only when its picture needs compute shaders, meaning a simulation, or more particles than WebGL can move.
 
+- **Ink:** the best candidate. It smears the previous frame to suggest a fluid, and this crate already has a real one.
 - **Pulsar and Black Hole:** not yet. They already draw HDR light in about 6 ms per frame at 1280×860 at 2x. Most of Black Hole's work is tracing light for each pixel, which compute shaders don't make cheaper by themselves. Their dust and gas are the parts that could gain, so revisit them once Particles runs inside the app.
 - **Visualizers drawn by a single fragment shader** (Oscilloscope, Subwoofer, Cathedral, and the retro ones): no. The same shader would run on the same GPU and look the same.
 - **New visualizers** built on fluids, flocks, cloth, or millions of particles: start them in `crates/visualizer`.
