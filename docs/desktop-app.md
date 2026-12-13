@@ -23,6 +23,8 @@ The player bar shows the waveform of the playing track. Click or drag on it to s
 
 On Macs with macOS 27, the waveform also shows the track's arrangement from Apple's Music Understanding: a colored strip along the top for each section (intro, drop, breakdown, and so on), small ticks every 2 bars, and four lanes underneath that light up while the vocals, drums, bass, and everything else play. Hover anywhere to see the section, bar number, and what's playing there. Press `⌥ ←` or `⌥ →` to jump to the previous or next phrase, and `⌥ Shift ←` or `⌥ Shift →` for the previous or next section. The track's details show the same sections with their lengths in bars, how long the intro and outro run without vocals or drums, and where the drums drop out.
 
+The beat grid comes from two analyses: Overtone's own beat finder and Music Understanding. **Settings > Track maps > Map new tracks** compares them for every mapped track (`ot apple map` does the same). Where they agree you get the more precise grid and BPM. Where they don't, the library highlights the BPM and the **Check grid** filter lists the track: open it in the Visualizer and listen with the beat pulses on to see whether the grid is right.
+
 ## Tag vibes
 
 1. Select one or more tracks. Click, shift-click to select a range, or `⌘`-click to add single tracks. With the keyboard, use the arrow keys and hold `Shift` to extend the selection.

@@ -47,6 +47,8 @@ export interface TrackFilter {
   damagedIds: ReadonlySet<TrackId> | null;
   /** Only these tracks (DJ apps may refuse to import them); null shows all. */
   importIds: ReadonlySet<TrackId> | null;
+  /** Only tracks whose beat analyses disagree, to check by ear. */
+  gridReview: boolean;
   /** Only tracks whose music summary matches; null shows all. */
   music: {
     summaries: ReadonlyMap<TrackId, MusicSummary>;
@@ -62,6 +64,7 @@ export const EMPTY_FILTER: TrackFilter = {
   needsReview: false,
   damagedIds: null,
   importIds: null,
+  gridReview: false,
   music: null,
 };
 
@@ -106,6 +109,7 @@ export function matchesTrack(
   if (filter.needsReview && !needsReview(track)) return false;
   if (filter.damagedIds && !filter.damagedIds.has(track.id)) return false;
   if (filter.importIds && !filter.importIds.has(track.id)) return false;
+  if (filter.gridReview && !track.key_bpm.bpm_review) return false;
   if (
     filter.music &&
     !musicMatches(filter.music.summaries.get(track.id), filter.music.filter)

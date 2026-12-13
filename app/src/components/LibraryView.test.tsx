@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { usePlayer } from "../store/player";
 import { useToasts } from "../store/toasts";
 import { backend, resetBackend } from "../test/backendMock";
+import { TRACKS } from "../test/fixtures";
 import { renderApp, resetStores } from "../test/render";
 
 vi.mock("../lib/backend", () => import("../test/backendMock"));
@@ -52,6 +53,26 @@ describe("Library view", () => {
     );
     await user.click(screen.getByRole("button", { name: /Title/ }));
     expect(titles()).toEqual(["Echo", "Delta", "Charlie", "Bravo", "Alpha"]);
+  });
+
+  it("filters to the tracks whose beat grid is flagged", async () => {
+    backend.listTracks.mockResolvedValue(
+      TRACKS.map((track) =>
+        track.tags.title === "Bravo"
+          ? {
+              ...track,
+              key_bpm: { ...track.key_bpm, bpm_review: "beats_disagree" },
+            }
+          : track,
+      ),
+    );
+    const { user } = await renderApp();
+    const chip = screen.getByRole("button", { name: /Check grid/ });
+    expect(chip).toHaveTextContent("1");
+    await user.click(chip);
+    expect(titles()).toEqual(["Bravo"]);
+    await user.click(chip);
+    expect(titles()).toHaveLength(5);
   });
 
   it("moves and extends the selection with the keyboard", async () => {

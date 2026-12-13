@@ -22,7 +22,8 @@ use crate::CoreError;
 use crate::music_map;
 
 /// The analyzed BPM's provenance in `analyzed_key_bpm` when it comes from
-/// the fused grid. Bump the version when the policy changes.
+/// the fused grid. Bump the version when the policy or a threshold changes:
+/// the next library pass then recomputes every flag from cached results.
 pub const BPM_ANALYZER: Analyzer<'static> = Analyzer {
     algorithm: "hybrid-beat-grid",
     version: 1,
@@ -441,6 +442,7 @@ pub fn save(library: &mut Library, track: TrackId, fusion: &Fusion) -> Result<()
         )?;
     }
     library.save_grid_review(track, fusion.review())?;
+    library.save_grid_check(track, BPM_ANALYZER.version)?;
     Ok(())
 }
 

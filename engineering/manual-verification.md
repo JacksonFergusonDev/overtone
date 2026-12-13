@@ -399,6 +399,8 @@ See [hybrid beat grid](decisions/hybrid-beat-grid.md). Needs a Mac with macOS 27
 - [ ] Open the four garage tracks with a half-bar phase split (`We're Not The Same`, `Bogeyman`, `over you`, `Once Upon a Time`) and check by ear whether the bar's **1** is where you hear it. Note which source is right so the policy can change if Music Understanding's bars are the wrong half bar.
 - [ ] Open a house track and a FLAC: the fused grid's beat pulses should land on the kick, with no gaps in breakdowns (the old grid dropped out there).
 - [ ] After opening a fused track, check the library's BPM matches the Visualizer's and that hovering it says it came from Overtone's analysis.
+- [ ] Run **Settings > Track maps > Map new tracks** on your library: the progress line should change from **Mapping tracks** to **Checking beat grids**, **Cancel** should stop it, and running it again should pick up where it left off. Then use the library's **Check grid** filter.
+- [ ] Pick 5 to 10 flagged drum and bass tracks and listen with the beat pulses on. On 30 drum and bass tracks 23 were flagged, many only because Beat This! skipped the off-beats in places. If Music Understanding's doubled grid sounds right, the midpoint threshold should come down.
 - [ ] On a Mac without Music Understanding (macOS before 27, or Apple Intelligence off), or on Windows or Linux if you have one: a track's BPM, beats, and sections in the Visualizer are what they were before, there is no **CHECK GRID**, and nothing in Settings mentions the grid.
 
 ## Release packaging and updater

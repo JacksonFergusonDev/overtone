@@ -1,15 +1,14 @@
 //! Native Rust audio playback, real-time visualizer frame, and Beat This!
 //! structural analysis commands.
 
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use overtone_audio::analysis::beats::{analyze_beat_structure, estimate_bpm, is_model_result};
+use overtone_audio::analysis::beats::is_model_result;
 use overtone_audio::playback::output_devices;
 use overtone_audio::tags::read_cover_art;
-use overtone_core::beat_fusion;
 use overtone_core::model::{BeatStructure, OutputDevice, OutputDevices, PlaybackState, TrackId};
+use overtone_core::{beat_cache, beat_fusion};
 use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, Manager, Runtime, State};
 
@@ -186,41 +185,13 @@ pub async fn analyze_track_beats<R: Runtime>(
         Ok((PathBuf::from(track.path), track.audio_hash))
     })?;
 
-    let model_dir = state.model_dir().to_path_buf();
-    let beats_dir = state.beats_dir().to_path_buf();
-    let cache_key = audio_hash.unwrap_or_else(|| format!("track_{}", track_id.0));
-    let cache_path = beats_dir.join(format!("{cache_key}.json"));
+    let dirs = state.beat_dirs();
 
-    let beats =
-        tauri::async_runtime::spawn_blocking(move || -> Result<BeatStructure, CommandError> {
-            // A DSP placeholder grid (models unavailable, e.g. offline) is never
-            // reused or cached, so the track gets real beats once they load.
-            if let Ok(raw) = fs::read_to_string(&cache_path)
-                && let Ok(mut cached) = serde_json::from_str::<BeatStructure>(&raw)
-                && is_model_result(&cached)
-            {
-                // Older caches hold a tempo from the median beat interval, which
-                // Beat This!'s 20 ms grid skews; the beats themselves are fine.
-                cached.bpm = estimate_bpm(&cached.beats);
-                return Ok(cached);
-            }
-
-            let result = analyze_beat_structure(&path, &model_dir)
-                .map_err(|err| CommandError::internal(err.to_string()))?;
-
-            if is_model_result(&result)
-                && fs::create_dir_all(&beats_dir).is_ok()
-                && let Ok(json) = serde_json::to_string(&result)
-            {
-                let tmp = cache_path.with_extension("json.part");
-                if fs::write(&tmp, json).is_ok() {
-                    let _ = fs::rename(&tmp, &cache_path);
-                }
-            }
-            Ok(result)
-        })
-        .await
-        .map_err(|err| join_error(&err))??;
+    let beats = tauri::async_runtime::spawn_blocking(move || {
+        beat_cache::beats(&dirs, &path, audio_hash.as_deref()).map_err(CommandError::internal)
+    })
+    .await
+    .map_err(|err| join_error(&err))??;
 
     let is_model_result_flag = is_model_result(&beats);
     let map = tauri::async_runtime::spawn_blocking(move || {

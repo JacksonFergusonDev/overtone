@@ -8,10 +8,13 @@ use clap::{Args, Subcommand, ValueEnum};
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use overtone_core::CoreError;
 use overtone_core::apple::{self, AnalyzeOptions, HelperError, MusicAnalysis};
+use overtone_core::beat_cache::BeatDirs;
 use overtone_core::library::Library;
 use overtone_core::model::{Instrument, MusicMap, MusicalKey, SectionKind, TrackId};
 use overtone_core::music_map;
-use overtone_core::music_pass::{self, DEFAULT_SESSIONS, MusicPassOptions, MusicPassProgress};
+use overtone_core::music_pass::{
+    self, DEFAULT_SESSIONS, MusicPassOptions, MusicPassProgress, MusicPassStage,
+};
 use serde::Serialize;
 
 use super::resolve_track;
@@ -102,36 +105,51 @@ fn require_music_understanding() -> Result<(), CoreError> {
     .into())
 }
 
+fn progress_style(label: &str) -> ProgressStyle {
+    ProgressStyle::with_template(&format!("{label} {{wide_bar}} {{pos}}/{{len}} {{eta}}"))
+        .expect("valid template")
+}
+
 pub fn map(library: &mut Library, args: &MapArgs, out: &Output) -> Result<(), CoreError> {
     require_music_understanding()?;
-    let ids: Vec<TrackId> = if args.tracks.is_empty() {
-        music_pass::pending_ids(library)?
+    // `None` leaves the pass to choose: tracks to map, then every mapped
+    // track whose grids haven't been compared.
+    let ids: Option<Vec<TrackId>> = if args.tracks.is_empty() {
+        None
     } else {
-        args.tracks
-            .iter()
-            .map(|s| resolve_track(library, s).map(|t| t.id))
-            .collect::<Result<_, _>>()?
+        Some(
+            args.tracks
+                .iter()
+                .map(|s| resolve_track(library, s).map(|t| t.id))
+                .collect::<Result<_, _>>()?,
+        )
+    };
+    let to_map = match &ids {
+        Some(ids) => ids.len(),
+        None => music_pass::pending_ids(library)?.len(),
     };
     let bar = if out.is_json() {
         ProgressBar::hidden()
     } else {
-        ProgressBar::with_draw_target(Some(ids.len() as u64), ProgressDrawTarget::stderr())
+        ProgressBar::with_draw_target(Some(to_map as u64), ProgressDrawTarget::stderr())
     };
-    bar.set_style(
-        ProgressStyle::with_template("Mapping {wide_bar} {pos}/{len} {eta}")
-            .expect("valid template"),
-    );
+    bar.set_style(progress_style("Mapping"));
     let bar = Mutex::new(bar);
     let on_progress = |progress: MusicPassProgress| {
         if let Ok(bar) = bar.lock() {
+            if progress.stage == MusicPassStage::Grids && progress.done == 0 {
+                bar.set_style(progress_style("Checking beat grids"));
+                bar.set_length(u64::from(progress.total));
+            }
             bar.set_position(u64::from(progress.done));
         }
     };
     let options = MusicPassOptions {
         sessions: args.sessions.max(1),
         cancel: None,
+        beats: BeatDirs::app_default(),
     };
-    let report = music_pass::map_tracks(library, Some(&ids), &options, &on_progress)?;
+    let report = music_pass::map_tracks(library, ids.as_deref(), &options, &on_progress)?;
     if let Ok(bar) = bar.lock() {
         bar.finish_and_clear();
     }
@@ -142,7 +160,13 @@ pub fn map(library: &mut Library, args: &MapArgs, out: &Output) -> Result<(), Co
             report.analyzed,
             report.elapsed_ms as f64 / 1000.0
         );
-        for failure in &report.failed {
+        if report.grids_checked > 0 {
+            println!(
+                "Checked {} beat grid(s), {} to check by ear",
+                report.grids_checked, report.grids_flagged
+            );
+        }
+        for failure in report.failed.iter().chain(&report.grid_failed) {
             println!("  track {}: {}", failure.track_id.0, failure.message);
         }
         if let Some(reason) = &report.stopped {

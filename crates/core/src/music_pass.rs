@@ -4,21 +4,29 @@
 //! shared queue. Results come back to the calling thread, which owns the
 //! library connection and saves each one as it arrives, so a cancelled or
 //! interrupted pass keeps everything finished so far and the next pass
-//! picks up the rest. Audio files are only read; maps and the analyzed BPM
-//! stay in Overtone's database.
+//! picks up the rest.
+//!
+//! Then each mapped track not yet compared gets Beat This!, one at a time
+//! since both models use the Neural Engine, and the two grids are fused
+//! (`beat_fusion`) so the library knows which tracks to check by ear.
+//! Audio files are only read; maps, BPMs, and flags stay in Overtone's
+//! database.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
+use overtone_audio::analysis::beats::is_model_result;
 use overtone_library::Library;
-use overtone_model::{MusicMap, TrackId};
+use overtone_model::{BeatStructure, MusicMap, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
 use crate::apple::MusicAnalyzer;
+use crate::beat_cache::{self, BeatDirs};
+use crate::beat_fusion;
 use crate::music_map::{self, MAP_VERSION};
 
 /// Helper processes analyzing at once. Two gave 1.4 times the throughput of
@@ -33,6 +41,9 @@ pub struct MusicPassOptions {
     pub sessions: usize,
     /// Set to `true` to stop. Tracks being analyzed finish and are saved.
     pub cancel: Option<Arc<AtomicBool>>,
+    /// Where Beat This! models and results live. `None` maps without
+    /// comparing beat grids.
+    pub beats: Option<BeatDirs>,
 }
 
 impl Default for MusicPassOptions {
@@ -40,8 +51,19 @@ impl Default for MusicPassOptions {
         Self {
             sessions: DEFAULT_SESSIONS,
             cancel: None,
+            beats: None,
         }
     }
+}
+
+/// Which half of the pass a progress update is from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS, Deserialize)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum MusicPassStage {
+    Mapping,
+    /// Comparing Beat This! with the maps. `done` and `total` start over.
+    Grids,
 }
 
 /// Progress after each track.
@@ -50,7 +72,9 @@ impl Default for MusicPassOptions {
 pub struct MusicPassProgress {
     pub done: u32,
     pub total: u32,
-    pub track_id: TrackId,
+    /// The track just finished; `None` as the grid stage starts.
+    pub track_id: Option<TrackId>,
+    pub stage: MusicPassStage,
 }
 
 /// Summary of a finished pass.
@@ -69,6 +93,12 @@ pub struct MusicPassReport {
     pub cancelled: bool,
     /// Why the pass stopped early, such as the helper not starting.
     pub stopped: Option<String>,
+    /// Tracks whose Beat This! and Music Understanding grids were compared.
+    pub grids_checked: u32,
+    /// Of those, the ones that disagree and are flagged to check by ear.
+    pub grids_flagged: u32,
+    /// Tracks Beat This! couldn't analyze. The next pass retries them.
+    pub grid_failed: Vec<MusicPassFailure>,
     pub elapsed_ms: u64,
 }
 
@@ -85,20 +115,25 @@ pub fn pending_ids(library: &Library) -> Result<Vec<TrackId>, CoreError> {
     Ok(library.tracks_needing_music_map(MAP_VERSION)?)
 }
 
-/// Analyzes `ids` (every pending track for `None`) with Music Understanding
-/// and saves each map. Check that the feature is ready first.
+/// Analyzes `ids` (every pending track for `None`) with Music Understanding,
+/// saves each map, and compares beat grids when `options.beats` is set.
+/// Check that the feature is ready first.
 pub fn map_tracks(
     library: &mut Library,
     ids: Option<&[TrackId]>,
     options: &MusicPassOptions,
     on_progress: &(dyn Fn(MusicPassProgress) + Sync),
 ) -> Result<MusicPassReport, CoreError> {
+    let beats = options.beats.as_ref().map(|dirs| {
+        move |path: &Path, audio_hash: Option<&str>| beat_cache::beats(dirs, path, audio_hash)
+    });
     run(
         library,
         ids,
         options,
         MusicAnalyzer::start,
         music_map::analyze,
+        beats,
         on_progress,
     )
 }
@@ -118,9 +153,11 @@ pub(crate) fn run<A>(
     options: &MusicPassOptions,
     start: impl Fn() -> Result<A, CoreError> + Sync,
     analyze: impl Fn(&mut A, &Path) -> Result<Option<(MusicMap, String)>, CoreError> + Sync,
+    beats: Option<impl Fn(&Path, Option<&str>) -> Result<BeatStructure, String>>,
     on_progress: &(dyn Fn(MusicPassProgress) + Sync),
 ) -> Result<MusicPassReport, CoreError> {
     let started = Instant::now();
+    let chosen = ids;
     let ids = match ids {
         Some(ids) => ids.to_vec(),
         None => pending_ids(library)?,
@@ -140,6 +177,9 @@ pub(crate) fn run<A>(
         skipped: 0,
         cancelled: false,
         stopped: None,
+        grids_checked: 0,
+        grids_flagged: 0,
+        grid_failed: Vec::new(),
         elapsed_ms: 0,
     };
     let cancelled = || {
@@ -226,16 +266,96 @@ pub(crate) fn run<A>(
             on_progress(MusicPassProgress {
                 done: report.analyzed,
                 total,
-                track_id: finished.track,
+                track_id: Some(finished.track),
+                stage: MusicPassStage::Mapping,
             });
         }
         Ok(())
     })?;
     report.stopped = stop_receiver.try_iter().next();
     report.skipped = total.saturating_sub(report.analyzed);
-    report.cancelled = cancelled() && report.skipped > 0;
+    let mut grids_left = false;
+    if let Some(beats) = beats {
+        grids_left = check_grids(
+            library,
+            chosen,
+            &beats,
+            &cancelled,
+            &mut report,
+            on_progress,
+        )?;
+    }
+    report.cancelled = cancelled() && (report.skipped > 0 || grids_left);
     report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(report)
+}
+
+/// Compares Beat This! with the map of each of `ids` (for `None`, every
+/// mapped track not yet compared), one at a time. Returns whether it was
+/// cancelled with tracks left.
+fn check_grids(
+    library: &mut Library,
+    ids: Option<&[TrackId]>,
+    beats: &impl Fn(&Path, Option<&str>) -> Result<BeatStructure, String>,
+    cancelled: &impl Fn() -> bool,
+    report: &mut MusicPassReport,
+    on_progress: &(dyn Fn(MusicPassProgress) + Sync),
+) -> Result<bool, CoreError> {
+    let ids = match ids {
+        Some(ids) => ids.to_vec(),
+        None => {
+            library.tracks_needing_grid_check(MAP_VERSION, beat_fusion::BPM_ANALYZER.version)?
+        }
+    };
+    let mut jobs = Vec::new();
+    for id in ids {
+        let track = library.track(id)?;
+        if let Some(map) = music_map::load(library, id, track.audio_hash.as_deref())? {
+            jobs.push((id, PathBuf::from(track.path), track.audio_hash, map));
+        }
+    }
+    if jobs.is_empty() {
+        return Ok(false);
+    }
+    let total = u32::try_from(jobs.len()).unwrap_or(u32::MAX);
+    let progress = |done: u32, track_id: Option<TrackId>| {
+        on_progress(MusicPassProgress {
+            done,
+            total,
+            track_id,
+            stage: MusicPassStage::Grids,
+        });
+    };
+    progress(0, None);
+    for (done, (id, path, audio_hash, map)) in (1..).zip(jobs) {
+        if cancelled() {
+            return Ok(true);
+        }
+        match beats(&path, audio_hash.as_deref()) {
+            Ok(found) if is_model_result(&found) => {
+                let fusion = beat_fusion::combine(found, true, Some(&map));
+                if fusion.compared() {
+                    beat_fusion::save(library, id, &fusion)?;
+                } else {
+                    // Nothing to compare, so an earlier flag no longer holds.
+                    library.save_grid_review(id, None)?;
+                    library.save_grid_check(id, beat_fusion::BPM_ANALYZER.version)?;
+                }
+                report.grids_checked += 1;
+                report.grids_flagged += u32::from(fusion.review().is_some());
+            }
+            Ok(_) => report.grid_failed.push(MusicPassFailure {
+                track_id: id,
+                message: "the Beat This! models couldn't be loaded".to_owned(),
+            }),
+            Err(message) => report.grid_failed.push(MusicPassFailure {
+                track_id: id,
+                message,
+            }),
+        }
+        progress(done, Some(id));
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -261,6 +381,120 @@ mod tests {
             loudness: Vec::new(),
             integrated_lufs: None,
         }
+    }
+
+    type Beats = fn(&Path, Option<&str>) -> Result<BeatStructure, String>;
+    const NO_BEATS: Option<Beats> = None;
+
+    /// Beats at `interval`, as Beat This! would return them. `broken` fails.
+    fn fake_beats(path: &Path, interval: f32) -> Result<BeatStructure, String> {
+        if path.file_stem().is_some_and(|name| name == "broken") {
+            return Err("unreadable".into());
+        }
+        let beats: Vec<f32> = (0..16).map(|i| i as f32 * interval).collect();
+        Ok(BeatStructure {
+            bpm: 60.0 / interval,
+            downbeats: beats.iter().copied().step_by(4).collect(),
+            beats,
+            phrase_boundaries: Vec::new(),
+            sections: Vec::new(),
+            duration_sec: 8.0,
+            model_used: "beat_this_small_coreml".to_owned(),
+            grid_review: None,
+        })
+    }
+
+    /// Matches the fake map's 0.5 s grid.
+    fn agreeing(path: &Path, _: Option<&str>) -> Result<BeatStructure, String> {
+        fake_beats(path, 0.5)
+    }
+
+    /// A tempo unrelated to the fake map's.
+    fn disagreeing(path: &Path, _: Option<&str>) -> Result<BeatStructure, String> {
+        fake_beats(path, 0.4)
+    }
+
+    fn pass(library: &mut Library, ids: Option<&[TrackId]>, beats: Beats) -> MusicPassReport {
+        run(
+            library,
+            ids,
+            &MusicPassOptions::default(),
+            || Ok(()),
+            fake,
+            Some(beats),
+            &|_| {},
+        )
+        .expect("pass")
+    }
+
+    #[test]
+    fn compares_each_mapped_track_once() {
+        let (mut library, ids) = library(&["a", "silent", "broken"]);
+        let report = pass(&mut library, None, disagreeing);
+        assert_eq!((report.grids_checked, report.grids_flagged), (1, 1));
+        assert_eq!(report.grid_failed.len(), 1);
+        assert_eq!(report.grid_failed[0].track_id, ids[2]);
+        let flagged = library.track(ids[0]).expect("track").key_bpm.bpm_review;
+        assert!(flagged.is_some());
+
+        // Only the track Beat This! couldn't read is retried.
+        let again = pass(&mut library, None, agreeing);
+        assert_eq!((again.analyzed, again.grids_checked), (0, 0));
+        assert_eq!(again.grid_failed.len(), 1);
+
+        // Asking for a track compares it again and clears the flag.
+        let asked = pass(&mut library, Some(&ids[..1]), agreeing);
+        assert_eq!((asked.grids_checked, asked.grids_flagged), (1, 0));
+        let track = library.track(ids[0]).expect("track");
+        assert_eq!(track.key_bpm.bpm_review, None);
+        assert_eq!(track.key_bpm.bpm, Some(120.0));
+    }
+
+    #[test]
+    fn tracks_mapped_earlier_are_compared_later() {
+        let (mut library, ids) = library(&["a", "b"]);
+        run(
+            &mut library,
+            None,
+            &MusicPassOptions::default(),
+            || Ok(()),
+            fake,
+            NO_BEATS,
+            &|_| {},
+        )
+        .expect("map only");
+        let seen = Mutex::new(Vec::new());
+        let report = run(
+            &mut library,
+            None,
+            &MusicPassOptions::default(),
+            || Ok(()),
+            fake,
+            Some(agreeing as Beats),
+            &|p| seen.lock().expect("lock").push((p.stage, p.done, p.total)),
+        )
+        .expect("pass");
+        assert_eq!((report.analyzed, report.grids_checked), (0, 2));
+        assert_eq!(
+            seen.into_inner().expect("lock"),
+            (0..=2)
+                .map(|done| (MusicPassStage::Grids, done, 2))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            library.track(ids[1]).expect("track").key_bpm.bpm,
+            Some(120.0)
+        );
+
+        // A new map is due again.
+        music_map::save(
+            &mut library,
+            ids[1],
+            Some((&map(120.0), "26B131")),
+            Some("hash-b"),
+        )
+        .expect("save");
+        assert_eq!(pass(&mut library, None, agreeing).grids_checked, 1);
     }
 
     fn library(names: &[&str]) -> (Library, Vec<TrackId>) {
@@ -304,6 +538,7 @@ mod tests {
             &MusicPassOptions::default(),
             || Ok(()),
             fake,
+            NO_BEATS,
             &|p| seen.lock().expect("lock").push(p.done),
         )
         .expect("pass");
@@ -333,6 +568,7 @@ mod tests {
             &MusicPassOptions::default(),
             || Err::<(), _>(CoreError::Worker("no helper".into())),
             fake,
+            NO_BEATS,
             &|_| {},
         )
         .expect("pass");
@@ -354,9 +590,11 @@ mod tests {
             &MusicPassOptions {
                 sessions: 1,
                 cancel: Some(Arc::clone(&cancel)),
+                beats: None,
             },
             || Ok(()),
             fake,
+            NO_BEATS,
             &|_| {},
         )
         .expect("pass");

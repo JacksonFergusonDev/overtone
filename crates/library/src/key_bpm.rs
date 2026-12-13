@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use overtone_model::{GridReview, KeyBpmReading, KeyBpmSource, TrackId};
 use rusqlite::{OptionalExtension, params};
 
-use crate::{Library, LibraryError, now_millis};
+use crate::{Library, LibraryError, MapVersion, now_millis};
 
 /// One track's key and BPM as a DJ app's library has them.
 #[derive(Debug, Clone, PartialEq)]
@@ -150,6 +150,49 @@ impl Library {
             params![track.0, review.map(GridReview::as_str)],
         )?;
         Ok(())
+    }
+
+    /// Records that `track`'s grids were compared under `rules_version`, for
+    /// the audio it has now.
+    pub fn save_grid_check(
+        &mut self,
+        track: TrackId,
+        rules_version: u32,
+    ) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "INSERT INTO analyzed_key_bpm (track_id, grid_checked_version, \
+             grid_checked_audio_hash) SELECT id, ?2, audio_hash FROM tracks WHERE id = ?1 \
+             ON CONFLICT (track_id) DO UPDATE SET \
+             grid_checked_version = excluded.grid_checked_version, \
+             grid_checked_audio_hash = excluded.grid_checked_audio_hash",
+            params![track.0, rules_version],
+        )?;
+        Ok(())
+    }
+
+    /// Present tracks with a current track map from `map_version` whose grids
+    /// haven't been compared under `rules_version` for the audio they have
+    /// now, in path order.
+    pub fn tracks_needing_grid_check(
+        &self,
+        map_version: MapVersion<'_>,
+        rules_version: u32,
+    ) -> Result<Vec<TrackId>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id FROM tracks t JOIN music_maps m ON m.track_id = t.id \
+             LEFT JOIN analyzed_key_bpm a ON a.track_id = t.id \
+             WHERE t.missing_since IS NULL AND m.algorithm = ?1 AND m.version = ?2 \
+             AND m.audio_hash IS t.audio_hash AND m.summary IS NOT NULL \
+             AND (a.grid_checked_version IS NOT ?3 \
+             OR a.grid_checked_audio_hash IS NOT t.audio_hash) ORDER BY t.path",
+        )?;
+        let ids = stmt
+            .query_map(
+                params![map_version.algorithm, map_version.version, rules_version],
+                |row| Ok(TrackId(row.get(0)?)),
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
     }
 
     /// `track`'s grid review flag, if it was set for the audio it has now.

@@ -25,4 +25,16 @@ skipped: number, cancelled: boolean,
 /**
  * Why the pass stopped early, such as the helper not starting.
  */
-stopped: string | null, elapsed_ms: number, };
+stopped: string | null, 
+/**
+ * Tracks whose Beat This! and Music Understanding grids were compared.
+ */
+grids_checked: number, 
+/**
+ * Of those, the ones that disagree and are flagged to check by ear.
+ */
+grids_flagged: number, 
+/**
+ * Tracks Beat This! couldn't analyze. The next pass retries them.
+ */
+grid_failed: Array<MusicPassFailure>, elapsed_ms: number, };

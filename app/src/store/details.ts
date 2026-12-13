@@ -89,7 +89,14 @@ export async function decideSuggestion(
 }
 
 export type BackgroundKind =
-  "lookup" | "integrity" | "export" | "convert" | "write" | "repair" | "music";
+  | "lookup"
+  | "integrity"
+  | "export"
+  | "convert"
+  | "write"
+  | "repair"
+  | "music"
+  | "grids";
 
 const LABEL: Record<BackgroundKind, string> = {
   lookup: "Looking up",
@@ -99,6 +106,7 @@ const LABEL: Record<BackgroundKind, string> = {
   write: "Writing tags",
   repair: "Repairing",
   music: "Mapping tracks",
+  grids: "Checking beat grids",
 };
 
 /** The running background job's progress line, or null. */
@@ -161,19 +169,38 @@ export const runLookup = (trackIds: TrackId[] | null) =>
 
 /**
  * Maps the given tracks, or every track without a current map for null,
- * with Music Understanding. Says nothing when there was nothing to map.
+ * with Music Understanding, then compares beat grids for those not yet
+ * compared. Says nothing when there was nothing to do.
  */
 export const runMusicMap = (trackIds: TrackId[] | null) =>
   run(
     "music",
-    (onProgress) => backend.mapMusic(trackIds, onProgress),
+    (onProgress) =>
+      backend.mapMusic(trackIds, (p) => {
+        if (p.stage === "grids") {
+          useJobs.setState((s) => ({
+            background: { ...s.background, kind: "grids" },
+          }));
+        }
+        onProgress(p);
+      }),
     (r) => {
-      if (r.analyzed === 0 && !r.stopped) return null;
-      const parts = [`Mapped ${r.mapped} of ${r.analyzed} track(s)`];
+      if (r.analyzed === 0 && r.grids_checked === 0 && !r.stopped) {
+        if (r.grid_failed.length === 0) return null;
+      }
+      const parts: string[] = [];
+      if (r.analyzed > 0)
+        parts.push(`Mapped ${r.mapped} of ${r.analyzed} track(s)`);
+      if (r.grids_checked > 0)
+        parts.push(
+          `Checked ${r.grids_checked} beat grid(s), ${r.grids_flagged} to check by ear`,
+        );
       if (r.failed.length > 0)
         parts.push(`${r.failed.length} couldn't be read`);
+      if (r.grid_failed.length > 0)
+        parts.push(`${r.grid_failed.length} beat grid(s) couldn't be checked`);
       if (r.skipped > 0) parts.push(`${r.skipped} left for next time`);
-      return parts.join(", ");
+      return parts.join(", ") || null;
     },
   );
 

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use overtone_core::apple::{self, AppleFeatureState, AppleFeatures, MusicAnalyzer};
+use overtone_core::beat_cache::BeatDirs;
 use overtone_core::model::{MusicMap, MusicSummary, TrackId};
 use overtone_core::music_pass::{self, MusicPassOptions, MusicPassProgress, MusicPassReport};
 use overtone_core::{CoreError, library::Library, music_map};
@@ -157,7 +158,7 @@ pub fn music_summaries(state: State<'_, AppState>) -> Result<Vec<TrackMusicSumma
 }
 
 /// Maps `track_ids`, or every track without a current map for `None`, with
-/// Music Understanding. Shares the job slot with audits, so `cancel_audit`
+/// Music Understanding, then compares their beat grids with Beat This!. Shares the job slot with audits, so `cancel_audit`
 /// stops it after the tracks in flight.
 #[tauri::command]
 pub async fn map_music<R: Runtime>(
@@ -174,10 +175,17 @@ pub async fn map_music<R: Runtime>(
     }
     let slot = state.start_audit()?;
     let library_path = state.library_path().to_path_buf();
+    let beats = state.beat_dirs();
     tauri::async_runtime::spawn_blocking(move || {
-        run_music_pass(&library_path, track_ids, slot.cancel_flag(), &|progress| {
-            let _ = on_progress.send(progress);
-        })
+        run_music_pass(
+            &library_path,
+            track_ids,
+            beats,
+            slot.cancel_flag(),
+            &|progress| {
+                let _ = on_progress.send(progress);
+            },
+        )
     })
     .await
     .map_err(|err| join_error(&err))?
@@ -187,12 +195,14 @@ pub async fn map_music<R: Runtime>(
 pub fn run_music_pass(
     library_path: &Path,
     ids: Option<Vec<TrackId>>,
+    beats: BeatDirs,
     cancel: Arc<AtomicBool>,
     on_progress: &(dyn Fn(MusicPassProgress) + Sync),
 ) -> Result<MusicPassReport, CommandError> {
     let mut library = Library::open(library_path).map_err(CoreError::from)?;
     let options = MusicPassOptions {
         cancel: Some(cancel),
+        beats: Some(beats),
         ..MusicPassOptions::default()
     };
     let report = music_pass::map_tracks(&mut library, ids.as_deref(), &options, on_progress)?;
@@ -202,6 +212,13 @@ pub fn run_music_pass(
     for failure in &report.failed {
         log::warn!(
             "Music Understanding couldn't analyze track {}: {}",
+            failure.track_id.0,
+            failure.message
+        );
+    }
+    for failure in &report.grid_failed {
+        log::warn!(
+            "Beat This! couldn't analyze track {}: {}",
             failure.track_id.0,
             failure.message
         );
