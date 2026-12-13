@@ -1,11 +1,10 @@
-//! The change from one look to the next.
+//! The change from one look to the next, for a visualizer with `N` looks.
 //!
-//! The same particles make up both looks. A front sweeps through the old
-//! shape and melts it, and each melted particle feels its pull fade while the
-//! pull of the new shape grows.
+//! The same particles or ink make up both looks. A front sweeps through the
+//! old one, and whatever it reaches feels the old look's pull fade while the
+//! new look's pull grows.
 
-use super::LOOKS;
-use super::motion::{Vec3, Vec4};
+use crate::gpu::{Vec3, Vec4};
 use crate::levels::smoothstep;
 
 /// How long a change takes, in seconds.
@@ -24,7 +23,7 @@ const _: () = assert!(
 );
 
 #[derive(Debug, Clone)]
-pub struct Change {
+pub struct Change<const N: usize> {
     from: usize,
     to: usize,
     /// 0 at the old look, 1 at the new.
@@ -35,7 +34,7 @@ pub struct Change {
     direction: Vec3,
 }
 
-impl Default for Change {
+impl<const N: usize> Default for Change<N> {
     fn default() -> Self {
         Self {
             from: 0,
@@ -48,18 +47,18 @@ impl Default for Change {
     }
 }
 
-impl Change {
+impl<const N: usize> Change<N> {
     pub fn jump(&mut self, look: usize) {
         *self = Self {
-            from: look.min(LOOKS - 1),
-            to: look.min(LOOKS - 1),
+            from: look.min(N - 1),
+            to: look.min(N - 1),
             ..Self::default()
         };
     }
 
     /// Heads for `look`, sweeping along `direction`.
     pub fn start(&mut self, look: usize, direction: Vec3) {
-        let look = look.min(LOOKS - 1);
+        let look = look.min(N - 1);
         self.next = None;
         if self.from == self.to {
             self.to = look;
@@ -110,12 +109,25 @@ impl Change {
     }
 
     /// How much of each look there is, adding up to 1.
-    pub fn weights(&self) -> [f32; LOOKS] {
+    pub fn weights(&self) -> [f32; N] {
         let done = smoothstep(0.0, 1.0, self.progress);
-        let mut weights = [0.0; LOOKS];
+        let mut weights = [0.0; N];
         weights[self.from] = 1.0 - done;
         weights[self.to] += done;
         weights
+    }
+
+    pub const fn origin(&self) -> usize {
+        self.from
+    }
+
+    pub const fn target(&self) -> usize {
+        self.to
+    }
+
+    /// How far the change is, from 0 at the old look to 1 at the new.
+    pub const fn progress(&self) -> f32 {
+        self.progress
     }
 
     /// Old look, new look, direction, pace.
@@ -143,7 +155,7 @@ mod tests {
     const DT: f32 = 1.0 / 60.0;
     const UP: Vec3 = [0.0, 1.0, 0.0];
 
-    fn run(change: &mut Change, seconds: f32) {
+    fn run(change: &mut Change<5>, seconds: f32) {
         let mut last = change.weights();
         let mut left = seconds;
         while left > 0.0 {
@@ -160,7 +172,7 @@ mod tests {
 
     #[test]
     fn moves_to_the_new_look() {
-        let mut change = Change::default();
+        let mut change = Change::<5>::default();
         change.start(3, UP);
         run(&mut change, 2.0);
         assert!(change.weights()[0] > 0.1 && change.weights()[3] > 0.1);
@@ -170,7 +182,7 @@ mod tests {
 
     #[test]
     fn turning_back_leaves_every_particle_time_to_return() {
-        let mut change = Change::default();
+        let mut change = Change::<5>::default();
         change.start(3, UP);
         run(&mut change, 2.0);
         change.start(0, UP);
@@ -182,7 +194,7 @@ mod tests {
 
     #[test]
     fn a_third_look_waits_for_the_change_to_finish() {
-        let mut change = Change::default();
+        let mut change = Change::<5>::default();
         change.start(3, UP);
         run(&mut change, 2.0);
         change.start(2, UP);

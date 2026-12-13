@@ -45,6 +45,16 @@ describe("NativeStage", () => {
     await vi.waitFor(() => expect(onShown).toHaveBeenCalledWith(true));
   });
 
+  it("prepares every native visualizer at startup", async () => {
+    const { calls } = await openStage({
+      nativeVisualizers: vi.fn(async () => ["particles", "ink"]),
+    });
+    expect(vi.mocked(calls.prepareNativeVisualizer).mock.calls).toEqual([
+      ["particles"],
+      ["ink"],
+    ]);
+  });
+
   it("leaves other visualizers to the page", async () => {
     const { calls, stage } = await openStage();
     stage.want("tunnel");

@@ -10,6 +10,7 @@ use overtone_core::model::BeatStructure;
 use overtone_underlay::{Area, Underlay};
 use overtone_visualizer::Visualizer;
 use overtone_visualizer::frame::{BeatState, Frame};
+use overtone_visualizer::ink::{self, Ink};
 use overtone_visualizer::particles::{Particles, Quality};
 use overtone_visualizer::stage::{Drawn, Stage};
 use tauri::{Runtime, Webview};
@@ -18,7 +19,7 @@ use crate::error::CommandError;
 use crate::ipc::StageArea;
 
 /// The visualizers drawn here, by their names in the page.
-pub const VISUALIZERS: &[&str] = &["particles"];
+pub const VISUALIZERS: &[&str] = &["particles", "ink"];
 
 /// Longest the simulation steps at once, so a stall doesn't launch it.
 const LONGEST_STEP: f32 = 1.0 / 20.0;
@@ -270,8 +271,14 @@ impl Thread {
                     continue;
                 }
                 Ok(Message::Prepare(name)) => {
-                    if visualizer.is_none()
-                        && let Some(mut made) = make(&name, &stage)
+                    if visualizer.as_ref().is_some_and(|(now, _)| *now == name) {
+                        continue;
+                    }
+                    // Only one is kept, to save memory. Building another still
+                    // gets its shaders into the system's cache, after which
+                    // building it again is quick.
+                    if let Some(mut made) = make(&name, &stage)
+                        && visualizer.is_none()
                     {
                         let (width, height) = stage.size();
                         made.resize(stage.device(), width, height);
@@ -362,6 +369,12 @@ fn make(name: &str, stage: &Stage) -> Option<Box<dyn Visualizer>> {
             stage.queue(),
             stage.format(),
             Quality::default(),
+        )),
+        "ink" => Box::new(Ink::new(
+            stage.device(),
+            stage.queue(),
+            stage.format(),
+            ink::Quality::default(),
         )),
         _ => return None,
     };

@@ -52,8 +52,9 @@ export class NativeStage {
       for (const name of await this.backend.nativeVisualizers()) {
         this.available.add(name);
       }
-      const [first] = this.available;
-      if (first) await this.backend.prepareNativeVisualizer(first);
+      for (const name of this.available) {
+        await this.backend.prepareNativeVisualizer(name);
+      }
     } catch {
       // The page draws everything itself.
     }

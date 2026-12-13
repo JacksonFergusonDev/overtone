@@ -1,6 +1,5 @@
 //! Particles: a cloud of dust carried by a real fluid that the music stirs.
 
-mod change;
 mod gpu;
 mod motion;
 
@@ -100,18 +99,7 @@ impl Particles {
 
     /// One line about what the music is doing, for debugging.
     pub fn status(&self) -> String {
-        let e = &self.events;
-        format!(
-            "kick {:.2} clap {:.2} drive {:.2} tension {:.2} drop {:.2} bass {:.2} pitch {:.2} downbeat {:.2}",
-            e.kick.age.min(99.0),
-            e.snare.age.min(99.0),
-            e.drive,
-            e.tension,
-            e.drop_age.min(99.0),
-            self.motion.bass,
-            e.bass_pitch,
-            self.motion.beat,
-        )
+        self.events.status(self.motion.bass, self.motion.beat)
     }
 }
 

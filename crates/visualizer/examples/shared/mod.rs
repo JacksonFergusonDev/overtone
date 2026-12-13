@@ -8,10 +8,148 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use overtone_model::BeatStructure;
-use overtone_visualizer::particles::Particles;
+use overtone_visualizer::frame::{BeatState, Frame};
+use overtone_visualizer::ink::{self, Ink};
+use overtone_visualizer::particles::{self, Particles};
 
 /// The files the beat model needs inside the model directory.
 const MODEL_FILES: [&str; 2] = ["beat_this_small.onnx", "mel_spectrogram.onnx"];
+
+/// Which visualizer to draw, and how much of the GPU it may use.
+#[derive(Debug, Clone, Copy)]
+pub enum Choice {
+    Particles(particles::Quality),
+    Ink(ink::Quality),
+}
+
+/// Options that mean something to only some visualizers.
+#[derive(Debug, Default)]
+pub struct Options {
+    pub scene: Option<String>,
+    pub particles: Option<u32>,
+    pub grid: Option<u32>,
+    pub detail: Option<u32>,
+}
+
+impl Options {
+    /// Takes `flag` with its value if it is one of these options.
+    pub fn take(&mut self, flag: &str, value: &str) -> Result<bool, String> {
+        let number = || {
+            value
+                .parse::<u32>()
+                .ok()
+                .filter(|n| *n > 0)
+                .map(Some)
+                .ok_or_else(|| format!("{flag} needs a whole number above zero"))
+        };
+        match flag {
+            "--scene" => self.scene = Some(value.to_string()),
+            "--particles" => self.particles = number()?,
+            "--grid" => self.grid = number()?,
+            "--detail" => self.detail = number()?,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    pub fn choice(&self) -> Result<Choice, String> {
+        match self.scene.as_deref() {
+            None | Some("particles") => {
+                if self.detail.is_some() {
+                    return Err("--detail goes with --scene ink".to_string());
+                }
+                let usual = particles::Quality::default();
+                Ok(Choice::Particles(particles::Quality {
+                    particles: self.particles.unwrap_or(usual.particles),
+                    grid: self.grid.unwrap_or(usual.grid),
+                }))
+            }
+            Some("ink") => {
+                if self.particles.is_some() {
+                    return Err("--particles goes with --scene particles".to_string());
+                }
+                let usual = ink::Quality::default();
+                Ok(Choice::Ink(ink::Quality {
+                    grid: self.grid.unwrap_or(usual.grid),
+                    detail: self.detail.unwrap_or(usual.detail),
+                }))
+            }
+            Some(other) => Err(format!("no scene {other:?}: use particles or ink")),
+        }
+    }
+}
+
+impl Choice {
+    pub const fn looks(self) -> &'static [&'static str] {
+        match self {
+            Self::Particles(_) => &["cloud", "knot", "galaxy", "sphere", "hypercube"],
+            Self::Ink(_) => &["drops", "marble", "cells", "mandala", "brush"],
+        }
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Particles(_) => "Overtone Particles",
+            Self::Ink(_) => "Overtone Ink",
+        }
+    }
+
+    pub fn open(
+        self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+    ) -> Scene {
+        match self {
+            Self::Particles(quality) => {
+                Scene::Particles(Box::new(Particles::new(device, queue, format, quality)))
+            }
+            Self::Ink(quality) => Scene::Ink(Box::new(Ink::new(device, queue, format, quality))),
+        }
+    }
+}
+
+/// A running visualizer. They all have the same methods.
+pub enum Scene {
+    Particles(Box<Particles>),
+    Ink(Box<Ink>),
+}
+
+macro_rules! each {
+    ($scene:expr, $inner:ident => $call:expr) => {
+        match $scene {
+            Scene::Particles($inner) => $call,
+            Scene::Ink($inner) => $call,
+        }
+    };
+}
+
+impl Scene {
+    pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        each!(self, scene => scene.resize(device, width, height));
+    }
+
+    pub fn set_look(&mut self, index: usize, jump: bool) {
+        each!(self, scene => scene.set_look(index, jump));
+    }
+
+    pub fn update(&mut self, dt: f32, frame: &Frame, beat: &BeatState) {
+        each!(self, scene => scene.update(dt, frame, beat));
+    }
+
+    pub fn render(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+    ) {
+        each!(self, scene => scene.render(queue, encoder, target));
+    }
+
+    pub fn status(&self) -> String {
+        each!(self, scene => scene.status())
+    }
+}
 
 /// Picks the fastest adapter and opens a device with exactly the limits the
 /// visualizer asks for. Any GPU error ends the process, so a bad shader shows

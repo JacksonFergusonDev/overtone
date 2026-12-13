@@ -4,11 +4,14 @@
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 
 use super::Quality;
-use super::motion::{GLINTS, JETS, Motion, STREAMS, Vec3, Vec4, WAVES, cross, normalize};
+use super::motion::{GLINTS, JETS, Motion, STREAMS, WAVES, cross, normalize};
+use crate::gpu::{
+    Bloom, BloomPasses, Constants, Pass, Vec3, Vec4, bind, buffer, grade_pipeline, kernel, shader,
+    texture, view,
+};
 
 /// Rounds of pressure solving per step.
 const PRESSURE_ROUNDS: usize = 10;
-const BLOOM_LEVELS: usize = 6;
 /// Cells along each side of the light volume.
 const LIGHT_GRID: u32 = 64;
 /// Most pixels on the picture's short side. Each particle is one pixel, so
@@ -20,135 +23,34 @@ const HAZE_DIVISOR: u32 = 4;
 const LENS: f32 = 2.75;
 const PARAM_ROWS: usize = 18 + 4 * WAVES + JETS + STREAMS + GLINTS;
 const PARTICLE_BYTES: u64 = 32;
-const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
-/// Joins the shared WGSL with one shader's own.
-macro_rules! shader {
-    ($($file:literal),+) => {
-        concat!($(include_str!(concat!("shaders/", $file, ".wgsl")), "\n"),+)
-    };
-}
-
-const CURL: &str = shader!("common", "curl");
-const STIR: &str = shader!("common", "stir");
-const GATHER: &str = shader!("common", "gather");
-const PRESSURE: &str = shader!("pressure");
-const SETTLE: &str = shader!("common", "settle");
-const DUST: &str = shader!("common", "shapes", "dust");
-const LIGHT: &str = shader!("common", "light");
-const SPLAT: &str = shader!("common", "paint", "splat");
-const HAZE: &str = shader!("common", "paint", "haze");
-const RESOLVE: &str = shader!("common", "resolve");
-const BLOOM: &str = shader!("bloom");
-const GRADE: &str = shader!("common", "grade");
-
-/// A compute shader and the resources it runs on.
-#[derive(Debug)]
-struct Pass {
-    pipeline: wgpu::ComputePipeline,
-    bindings: wgpu::BindGroup,
-    groups: [u32; 3],
-}
-
-impl Pass {
-    fn run(&self, pass: &mut wgpu::ComputePass<'_>) {
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.bindings, &[]);
-        let [x, y, z] = self.groups;
-        pass.dispatch_workgroups(x, y, z);
-    }
-}
-
-type Constants<'a> = &'a [(&'a str, f64)];
-
-fn module(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
-    device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(source.into()),
-    })
-}
-
-fn kernel(
-    device: &wgpu::Device,
-    label: &str,
-    source: &str,
-    entry: &str,
-    constants: Constants<'_>,
-) -> wgpu::ComputePipeline {
-    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some(label),
-        layout: None,
-        module: &module(device, label, source),
-        entry_point: Some(entry),
-        compilation_options: wgpu::PipelineCompilationOptions {
-            constants,
-            ..Default::default()
-        },
-        cache: None,
-    })
-}
-
-/// Binds resources to a shader's slots, counted from `first`.
-fn bind(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    first: u32,
-    resources: &[wgpu::BindingResource<'_>],
-) -> wgpu::BindGroup {
-    let entries: Vec<_> = (first..)
-        .zip(resources)
-        .map(|(binding, resource)| wgpu::BindGroupEntry {
-            binding,
-            resource: resource.clone(),
-        })
-        .collect();
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: None,
-        layout,
-        entries: &entries,
-    })
-}
-
-fn buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size,
-        // Read back by the tests.
-        usage: wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::COPY_DST
-            | wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: false,
-    })
-}
-
-fn texture(device: &wgpu::Device, label: &str, size: [u32; 3]) -> wgpu::TextureView {
-    let [width, height, depth_or_array_layers] = size;
-    device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: if depth_or_array_layers > 1 {
-                wgpu::TextureDimension::D3
-            } else {
-                wgpu::TextureDimension::D2
-            },
-            format: HDR,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        })
-        .create_view(&wgpu::TextureViewDescriptor::default())
-}
-
-fn view(texture: &wgpu::TextureView) -> wgpu::BindingResource<'_> {
-    wgpu::BindingResource::TextureView(texture)
-}
+const CURL: &str = shader!("shaders/common.wgsl", "shaders/curl.wgsl");
+const STIR: &str = shader!("shaders/common.wgsl", "shaders/stir.wgsl");
+const GATHER: &str = shader!("shaders/common.wgsl", "shaders/gather.wgsl");
+const PRESSURE: &str = shader!("shaders/pressure.wgsl");
+const SETTLE: &str = shader!("shaders/common.wgsl", "shaders/settle.wgsl");
+const DUST: &str = shader!(
+    "shaders/common.wgsl",
+    "shaders/shapes.wgsl",
+    "shaders/dust.wgsl"
+);
+const LIGHT: &str = shader!("shaders/common.wgsl", "shaders/light.wgsl");
+const SPLAT: &str = shader!(
+    "shaders/common.wgsl",
+    "shaders/paint.wgsl",
+    "shaders/splat.wgsl"
+);
+const HAZE: &str = shader!(
+    "shaders/common.wgsl",
+    "shaders/paint.wgsl",
+    "shaders/haze.wgsl"
+);
+const RESOLVE: &str = shader!("shaders/common.wgsl", "shaders/resolve.wgsl");
+const GRADE: &str = shader!(
+    "shaders/common.wgsl",
+    "../shaders/screen.wgsl",
+    "shaders/grade.wgsl"
+);
 
 /// Everything sized to the picture.
 #[derive(Debug)]
@@ -161,7 +63,7 @@ struct Picture {
     /// One per frame parity: each reads the picture the other wrote.
     resolve: [Pass; 2],
     /// Per parity, the halvings and then the widenings.
-    bloom: [Vec<Pass>; 2],
+    bloom: BloomPasses,
     grade: [wgpu::BindGroup; 2],
 }
 
@@ -184,8 +86,7 @@ pub struct Gpu {
     splat: wgpu::ComputePipeline,
     haze: wgpu::ComputePipeline,
     resolve: wgpu::ComputePipeline,
-    bloom_down: wgpu::ComputePipeline,
-    bloom_up: wgpu::ComputePipeline,
+    bloom: Bloom,
     grade: wgpu::RenderPipeline,
     picture: Option<Picture>,
 }
@@ -334,9 +235,8 @@ impl Gpu {
             splat: kernel(device, "splat", SPLAT, "main", &[]),
             haze: kernel(device, "haze", HAZE, "main", &[]),
             resolve: kernel(device, "resolve", RESOLVE, "main", &[]),
-            bloom_down: kernel(device, "bloom down", BLOOM, "down", &[]),
-            bloom_up: kernel(device, "bloom up", BLOOM, "up", &[]),
-            grade: grade_pipeline(device, output),
+            bloom: Bloom::new(device),
+            grade: grade_pipeline(device, output, GRADE),
             quality,
             frame: 0,
             params,
@@ -368,10 +268,8 @@ impl Gpu {
     fn picture(&self, device: &wgpu::Device, size: [u32; 2]) -> Picture {
         let pass = |pipeline: &wgpu::ComputePipeline,
                     size: [u32; 2],
-                    resources: &[wgpu::BindingResource<'_>]| Pass {
-            bindings: bind(device, &pipeline.get_bind_group_layout(0), 0, resources),
-            pipeline: pipeline.clone(),
-            groups: [size[0].div_ceil(8), size[1].div_ceil(8), 1],
+                    resources: &[wgpu::BindingResource<'_>]| {
+            Pass::flat(device, pipeline, size, resources)
         };
         let uniform = || self.params.as_entire_binding();
         let filter = || wgpu::BindingResource::Sampler(&self.sampler);
@@ -385,40 +283,7 @@ impl Gpu {
         );
         let haze = flat("haze", haze_size);
         let pictures = [flat("picture 0", size), flat("picture 1", size)];
-        let level_size = |level: usize| size.map(|side| (side >> (level + 1)).max(1));
-        let levels: Vec<_> = (0..BLOOM_LEVELS)
-            .map(|level| flat("bloom", level_size(level)))
-            .collect();
-        // The smallest level has nothing wider to add, so it stays as it is.
-        let widened: Vec<_> = (0..BLOOM_LEVELS - 1)
-            .map(|level| flat("wide bloom", level_size(level)))
-            .collect();
-        let bloom = [0, 1].map(|parity| {
-            let down = (0..BLOOM_LEVELS).map(|level| {
-                let source = level
-                    .checked_sub(1)
-                    .map_or(&pictures[parity], |i| &levels[i]);
-                pass(
-                    &self.bloom_down,
-                    level_size(level),
-                    &[view(source), filter(), view(&levels[level])],
-                )
-            });
-            let up = (0..BLOOM_LEVELS - 1).rev().map(|level| {
-                let wider = widened.get(level + 1).unwrap_or(&levels[level + 1]);
-                pass(
-                    &self.bloom_up,
-                    level_size(level),
-                    &[
-                        view(&levels[level]),
-                        filter(),
-                        view(&widened[level]),
-                        view(wider),
-                    ],
-                )
-            });
-            down.chain(up).collect()
-        });
+        let bloom = self.bloom.passes(device, &self.sampler, &pictures, size);
         Picture {
             splat: Pass {
                 groups: [self.quality.particles.div_ceil(256), 1, 1],
@@ -453,7 +318,6 @@ impl Gpu {
                     ],
                 )
             }),
-            bloom,
             grade: [0, 1].map(|parity| {
                 bind(
                     device,
@@ -462,11 +326,12 @@ impl Gpu {
                     &[
                         uniform(),
                         view(&pictures[parity]),
-                        view(&widened[0]),
+                        view(&bloom.glow),
                         filter(),
                     ],
                 )
             }),
+            bloom,
             size,
             haze_size,
             specks,
@@ -512,7 +377,7 @@ impl Gpu {
             ] {
                 step.run(&mut pass);
             }
-            for step in &picture.bloom[parity] {
+            for step in &picture.bloom.steps[parity] {
                 step.run(&mut pass);
             }
         }
@@ -534,31 +399,6 @@ impl Gpu {
         pass.draw(0..3, 0..1);
         self.frame = self.frame.wrapping_add(1);
     }
-}
-
-fn grade_pipeline(device: &wgpu::Device, output: wgpu::TextureFormat) -> wgpu::RenderPipeline {
-    let module = module(device, "grade", GRADE);
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("grade"),
-        layout: None,
-        vertex: wgpu::VertexState {
-            module: &module,
-            entry_point: Some("corners"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[],
-        },
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &module,
-            entry_point: Some("develop"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(output.into())],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
 }
 
 /// Lays the motion out as `Params` in `common.wgsl`.
@@ -625,12 +465,12 @@ fn params(
 mod tests {
     use super::*;
     use crate::events::MusicEvents;
+    use crate::gpu::testing::{check_shader, test_device};
     use crate::levels::Levels;
 
     /// Catches shader mistakes on machines without a GPU, such as CI.
     #[test]
     fn every_shader_is_valid() {
-        use wgpu::naga::{front::wgsl, valid};
         for (name, source) in [
             ("curl", CURL),
             ("stir", STIR),
@@ -642,31 +482,17 @@ mod tests {
             ("splat", SPLAT),
             ("haze", HAZE),
             ("resolve", RESOLVE),
-            ("bloom", BLOOM),
+            ("bloom", crate::gpu::BLOOM),
             ("grade", GRADE),
         ] {
-            let module = wgsl::parse_str(source)
-                .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
-            valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all())
-                .validate(&module)
-                .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
+            check_shader(name, source);
         }
     }
 
     /// Runs the real shaders, where there is a GPU to run them on.
     #[test]
     fn draws_a_cloud_that_stays_finite_through_a_drop() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let Ok(adapter) =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-        else {
-            eprintln!("skipped: no GPU");
-            return;
-        };
-        let Ok((device, queue)) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-        else {
-            eprintln!("skipped: the GPU can't run this visualizer");
+        let Some((device, queue)) = test_device() else {
             return;
         };
         let size = 128;
