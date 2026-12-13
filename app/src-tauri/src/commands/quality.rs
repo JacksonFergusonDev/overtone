@@ -99,6 +99,7 @@ fn remove_stale_images(cache_dir: &Path, track_id: TrackId, modified: i64) {
             && Path::new(&name)
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+            && !name.ends_with(".partial.png")
             && !keep.contains(&name)
         {
             let _ = std::fs::remove_file(entry.path());
@@ -227,13 +228,18 @@ mod tests {
     fn stale_images_are_removed_and_current_ones_kept() {
         let dir = TempDir::new().expect("tempdir");
         let current = cache_name(TrackId(7), false, 99, ANALYZER_VERSION);
+        let in_flight = format!(
+            "{}.partial.png",
+            cache_name(TrackId(7), true, 99, ANALYZER_VERSION).trim_end_matches(".png")
+        );
         let old_style = format!("7-lin-99-{ANALYZER_VERSION}.png");
         let other_track = cache_name(TrackId(8), false, 99, ANALYZER_VERSION);
-        for name in [&current, &old_style, &other_track] {
+        for name in [&current, &in_flight, &old_style, &other_track] {
             std::fs::write(dir.path().join(name), b"png").expect("write");
         }
         remove_stale_images(dir.path(), TrackId(7), 99);
         assert!(dir.path().join(&current).exists());
+        assert!(dir.path().join(&in_flight).exists());
         assert!(!dir.path().join(&old_style).exists());
         assert!(dir.path().join(&other_track).exists());
     }

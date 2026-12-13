@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type PointerEvent,
-  type WheelEvent,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
   barAt,
   describeMoment,
@@ -17,6 +10,7 @@ import { formatClock } from "../lib/format";
 import {
   formatPreciseTime,
   isTimeZoomed,
+  MIN_TIME_SPAN,
   setTimeWindow,
   slicePeaksForViewport,
   zoomViewport,
@@ -136,6 +130,10 @@ function OverviewMinimap({
     if (canvas.width !== backing.width) canvas.width = backing.width;
     if (canvas.height !== backing.height) canvas.height = backing.height;
 
+    const rest = cssVar("--wave", "#475569");
+    const played = cssVar("--wave-played", "#f472b6");
+    const playheadColor = cssVar("--text", "#e5e7eb");
+
     const render = () => {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
@@ -158,8 +156,6 @@ function OverviewMinimap({
 
       const mid = (size.height + 3) / 2;
       const half = (size.height - 5) / 2;
-      const rest = cssVar("--wave", "#475569");
-      const played = cssVar("--wave-played", "#f472b6");
       const now = isPlayingThis ? playbackClock().position : -1;
       const playedX =
         isPlayingThis && duration > 0 ? timeToX(now, duration, size.width) : -1;
@@ -178,7 +174,7 @@ function OverviewMinimap({
       }
 
       if (playedX >= 0) {
-        ctx.fillStyle = cssVar("--text", "#e5e7eb");
+        ctx.fillStyle = playheadColor;
         ctx.fillRect(Math.min(size.width - 1, playedX), 0, 1.5, size.height);
       }
     };
@@ -203,6 +199,7 @@ function OverviewMinimap({
   };
 
   const onDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
     const rect = wrapRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0) return;
     const x = event.clientX - rect.left;
@@ -266,7 +263,7 @@ function OverviewMinimap({
       onViewportChange(
         setTimeWindow(
           viewport,
-          Math.min(frac, drag.origEnd - 0.02),
+          Math.min(frac, drag.origEnd - MIN_TIME_SPAN),
           drag.origEnd,
         ),
       );
@@ -276,7 +273,7 @@ function OverviewMinimap({
         setTimeWindow(
           viewport,
           drag.origStart,
-          Math.max(frac, drag.origStart + 0.02),
+          Math.max(frac, drag.origStart + MIN_TIME_SPAN),
         ),
       );
     }
@@ -300,6 +297,7 @@ function OverviewMinimap({
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
+        onPointerCancel={onUp}
         onDoubleClick={() => onViewportChange(setTimeWindow(viewport, 0, 1))}
       >
         <canvas ref={canvasRef} aria-hidden="true" />
@@ -379,8 +377,10 @@ export function ExpandedScrubber({
   const endSec = viewport.timeEnd * duration;
   const spanSec = Math.max(1e-6, endSec - startSec);
 
+  const sectionsRef = useRef<HTMLDivElement | null>(null);
   const waveWrapRef = useRef<HTMLDivElement | null>(null);
   const waveCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lanesWrapRef = useRef<HTMLDivElement | null>(null);
   const lanesCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [waveSize, setWaveSize] = useState({ width: 0, height: 0 });
   const scrubbing = useRef(false);
@@ -422,6 +422,9 @@ export function ExpandedScrubber({
 
     const secToX = (sec: number) =>
       ((sec - startSec) / spanSec) * waveSize.width;
+    const playedColor = cssVar("--wave-played", "#f472b6");
+    const restColor = cssVar("--wave", "#475569");
+    const playheadColor = cssVar("--text", "#e5e7eb");
 
     const render = () => {
       const ctx = canvas.getContext("2d");
@@ -521,20 +524,19 @@ export function ExpandedScrubber({
       const waveBottom = h - 4;
       const mid = (waveTop + waveBottom) / 2;
       const half = (waveBottom - waveTop) / 2;
-      const played = cssVar("--wave-played", "#f472b6");
-      const rest = cssVar("--wave", "#475569");
       const now = isPlayingThis ? playbackClock().position : -1;
       const playX = isPlayingThis && duration > 0 ? secToX(now) : -1;
 
       if (!visibleColumns) {
-        ctx.fillStyle = rest;
+        ctx.fillStyle = restColor;
         ctx.fillRect(0, mid - 0.5, w, 1);
       } else {
         visibleColumns.forEach(([min, max], index) => {
           const x = index * (BAR + GAP);
           const y0 = mid - Math.max(max, 0.02) * half;
           const y1 = mid - Math.min(min, -0.02) * half;
-          ctx.fillStyle = playX >= 0 && x + BAR <= playX ? played : rest;
+          ctx.fillStyle =
+            playX >= 0 && x + BAR <= playX ? playedColor : restColor;
           ctx.fillRect(x, y0, BAR, Math.max(1, y1 - y0));
         });
       }
@@ -569,7 +571,7 @@ export function ExpandedScrubber({
 
       // Live playhead.
       if (playX >= 0 && playX <= w) {
-        ctx.fillStyle = cssVar("--text", "#e5e7eb");
+        ctx.fillStyle = playheadColor;
         ctx.fillRect(Math.min(w - 1.5, playX), 0, 1.5, h);
       }
     };
@@ -608,6 +610,7 @@ export function ExpandedScrubber({
 
     const secToX = (sec: number) =>
       ((sec - startSec) / spanSec) * waveSize.width;
+    const playheadColor = cssVar("--text", "#e5e7eb");
 
     const render = () => {
       const ctx = canvas.getContext("2d");
@@ -705,7 +708,7 @@ export function ExpandedScrubber({
       if (isPlayingThis && duration > 0) {
         const playX = secToX(playbackClock().position);
         if (playX >= 0 && playX <= w) {
-          ctx.fillStyle = cssVar("--text", "#e5e7eb");
+          ctx.fillStyle = playheadColor;
           ctx.fillRect(Math.min(w - 1.5, playX), 0, 1.5, LANES_TOTAL_H);
         }
       }
@@ -744,18 +747,21 @@ export function ExpandedScrubber({
     return { sec: startSec + anchorX * spanSec, anchorX };
   };
 
-  const handleTimelineWheel = (event: WheelEvent<HTMLDivElement>) => {
+  const handleTimelineWheelRef = useRef<
+    (event: WheelEvent, el: HTMLElement) => void
+  >(() => {});
+  handleTimelineWheelRef.current = (event: WheelEvent, el: HTMLElement) => {
     if (duration <= 0) return;
     const absX = Math.abs(event.deltaX);
     const absY = Math.abs(event.deltaY);
     if (absY >= absX && absY > 0) {
       event.preventDefault();
-      const { anchorX } = timeFromClientX(event.clientX, event.currentTarget);
+      const { anchorX } = timeFromClientX(event.clientX, el);
       const factor = Math.exp(-event.deltaY * 0.0025);
       onViewportChange(zoomViewport(viewport, { timeFactor: factor, anchorX }));
     } else if (absX > 0 && isTimeZoomed(viewport)) {
       event.preventDefault();
-      const rect = event.currentTarget.getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
       const deltaFrac = rect.width > 0 ? event.deltaX / rect.width : 0;
       const span = viewport.timeEnd - viewport.timeStart;
       const nextStart = clamp(
@@ -766,6 +772,25 @@ export function ExpandedScrubber({
       onViewportChange(setTimeWindow(viewport, nextStart, nextStart + span));
     }
   };
+
+  const hasMap = Boolean(map);
+  useEffect(() => {
+    const targets = [
+      sectionsRef.current,
+      waveWrapRef.current,
+      lanesWrapRef.current,
+    ].filter((el): el is HTMLDivElement => el !== null);
+    if (targets.length === 0) return;
+    const listeners = targets.map((el) => {
+      const handler = (event: WheelEvent) =>
+        handleTimelineWheelRef.current(event, el);
+      el.addEventListener("wheel", handler, { passive: false });
+      return () => el.removeEventListener("wheel", handler);
+    });
+    return () => {
+      for (const cleanup of listeners) cleanup();
+    };
+  }, [hasMap, layers.sections, layers.instruments]);
 
   const hoverDescription = useMemo(() => {
     if (hoverSec === null || duration <= 0) return null;
@@ -817,10 +842,10 @@ export function ExpandedScrubber({
         <div className="inspect-row sections-row">
           <span className="inspect-gutter-label">Sections</span>
           <div
+            ref={sectionsRef}
             className="sections-strip"
             role="group"
             aria-label="Song sections"
-            onWheel={handleTimelineWheel}
             onPointerMove={(event) => {
               const { sec } = timeFromClientX(
                 event.clientX,
@@ -901,9 +926,8 @@ export function ExpandedScrubber({
           aria-valuemax={Math.round(duration)}
           aria-valuenow={Math.round(isPlayingThis ? playerPos : 0)}
           aria-valuetext={hoverDescription ?? `${formatClock(duration)} track`}
-          onWheel={handleTimelineWheel}
           onPointerDown={(event) => {
-            if (duration <= 0) return;
+            if (event.button !== 0 || duration <= 0) return;
             scrubbing.current = true;
             event.currentTarget.setPointerCapture?.(event.pointerId);
             const { sec } = timeFromClientX(event.clientX, event.currentTarget);
@@ -918,6 +942,10 @@ export function ExpandedScrubber({
             }
           }}
           onPointerUp={(event) => {
+            scrubbing.current = false;
+            event.currentTarget.releasePointerCapture?.(event.pointerId);
+          }}
+          onPointerCancel={(event) => {
             scrubbing.current = false;
             event.currentTarget.releasePointerCapture?.(event.pointerId);
           }}
@@ -951,12 +979,12 @@ export function ExpandedScrubber({
             ))}
           </div>
           <div
+            ref={lanesWrapRef}
             className="expanded-lanes-frame"
             role="group"
             aria-label="Instrument activity lanes"
-            onWheel={handleTimelineWheel}
             onPointerDown={(event) => {
-              if (duration <= 0) return;
+              if (event.button !== 0 || duration <= 0) return;
               const { sec } = timeFromClientX(
                 event.clientX,
                 event.currentTarget,
