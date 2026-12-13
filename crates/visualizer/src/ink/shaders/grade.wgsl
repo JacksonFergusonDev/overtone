@@ -28,8 +28,8 @@ fn develop(corner: Corner) -> @location(0) vec4f {
   let off = (at - 0.5) * 2.0;
   light *= 1.0 - 0.22 * smoothstep(0.5, 1.4, length(off));
   var graded = neutral(light);
-  // Just enough noise to keep slow gradients from banding.
+  // Fine grain, which also keeps slow gradients from banding.
   let noise = fract(52.9829189 * fract(dot(corner.place.xy + 5.588 * (params.time.z % 64.0), vec2f(0.06711056, 0.00583715)))) - 0.5;
-  graded += noise * 0.004 * (0.3 + sqrt(max(graded, vec3f(0.0))));
+  graded += noise * 0.010 * (0.3 + sqrt(max(graded, vec3f(0.0))));
   return vec4f(max(graded, vec3f(0.0)), 1.0);
 }

@@ -8,7 +8,14 @@ fn drops_flow(p: vec2f) -> vec2f {
   for (var i = 0u; i < 8u; i++) {
     let well = params.wells[i];
     let d = p - well.xy;
-    u += d * well.z / (dot(d, d) + 0.0016);
+    let r2 = dot(d, d);
+    // It blooms in uneven petals, which even out where drops meet.
+    let a = atan2(d.y, d.x);
+    let k = f32(i);
+    let petals = floor(5.0 + 4.0 * fract(k * 0.618));
+    let turn = params.time.x * 0.05 * (fract(k * 0.5) * 4.0 - 1.0) + k;
+    let bloom = sin(a * petals + turn * 3.0) + 0.6 * sin(a * (petals * 2.0 + 1.0) - turn * 5.0);
+    u += d * well.z / (r2 + 0.0016) * (1.0 + 0.34 * bloom * smoothstep(0.0, 0.01, r2) * exp(-r2 * 9.0));
   }
   return u;
 }

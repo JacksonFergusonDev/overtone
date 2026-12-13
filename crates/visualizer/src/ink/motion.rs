@@ -222,20 +222,25 @@ impl Motion {
             self.version += 1;
         }
         if events.dropped {
-            self.splash = self.random.next() * 100.0;
+            // Never twice the same splash, nor the same one in two looks.
+            self.splash = self.random.next() * 100.0 + self.look() as f32 * 1.9;
         }
         self.beat *= (-dt / 0.2).exp();
+    }
+
+    /// The look there is most of now.
+    fn look(&self) -> usize {
+        if self.looks[self.change.target()] > 0.5 {
+            self.change.target()
+        } else {
+            self.change.origin()
+        }
     }
 
     /// Where this kick swells: one of the places ink comes from.
     fn kick_spot(&mut self) -> Vec2 {
         let turn = self.kicks_heard;
-        let look = if self.looks[self.change.target()] > 0.5 {
-            self.change.target()
-        } else {
-            self.change.origin()
-        };
-        match look {
+        match self.look() {
             0 => {
                 let well = self.wells[turn * 3 % WELLS];
                 [well[0], well[1]]
@@ -348,8 +353,11 @@ impl Motion {
         let press = 0.75 + 0.35 * self.loudness + 0.35 * self.bass;
         self.press = ease(self.press, press, 0.35, dt);
         let press = self.press;
+        // The same few brushes cover a wide picture with broader strokes. They
+        // lift while a drop bursts, which would shear the strokes into steps.
+        let room = (self.extent[0] * self.extent[1] / 1.5).sqrt().min(1.5);
         let width = if self.looks[BRUSH] > 0.0 {
-            0.16 * press
+            0.16 * press * room * (1.0 - smoothstep(0.1, 0.8, self.burst))
         } else {
             0.0
         };
@@ -373,9 +381,122 @@ impl Motion {
 fn stroke([wide, tall]: Vec2, s: f32, k: f32) -> Vec2 {
     let way = if k % 2.0 < 0.5 { 1.0 } else { -1.0 };
     let (sin, cos) = (way * s * (1.5 + k * 0.17) + k).sin_cos();
-    let size = 0.38 + 0.10 * (s * 0.4 + k).sin();
+    let size = (0.40 + 0.10 * (s * 0.4 + k).sin()) * (wide * tall / 1.5).sqrt().min(1.5);
+    // The loops stay evenly spaced along one long knot, so that no part of the
+    // picture is left bare for long. They drift more slowly than the brush
+    // goes around, or it would stop and turn on the spot.
+    let place = k / NIBS as f32 * TAU;
     [
-        (s * (0.21 + k * 0.037) + k * 1.9).sin() * wide * 0.78 + cos * size,
-        (s * (0.27 + k * 0.029) + k * 2.7).sin() * tall * 0.70 + sin * size,
+        (s * 0.16 + place).sin() * wide * 0.84 + cos * size,
+        (s * 0.12 + place * 3.0).sin() * tall * 0.78 + sin * size,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DT: f32 = 1.0 / 60.0;
+
+    /// Runs `seconds` of music with the events `set` describes.
+    fn run(
+        motion: &mut Motion,
+        seconds: f32,
+        mut set: impl FnMut(&mut MusicEvents, f32),
+        mut check: impl FnMut(&Motion),
+    ) {
+        let levels = Levels::default();
+        let mut time = 0.0;
+        while time < seconds {
+            let mut events = MusicEvents::default();
+            set(&mut events, time);
+            motion.update(DT, &events, &levels);
+            check(motion);
+            time += DT;
+        }
+    }
+
+    fn kicks(events: &mut MusicEvents, time: f32) {
+        let since = time % 0.5;
+        events.kick.hit = since < DT;
+        events.kick.age = since;
+        events.kick.strength = 1.0;
+    }
+
+    #[test]
+    fn kicks_start_softly_and_fade_before_the_next() {
+        for look in 0..LOOKS {
+            let mut motion = Motion::default();
+            motion.set_look(look, true);
+            let mut last = [0.0; POPS];
+            let mut strongest = 0.0_f32;
+            run(&mut motion, 4.0, kicks, |motion| {
+                for (old, pop) in last.iter_mut().zip(&motion.pops) {
+                    assert!(pop[2] - *old < 1.4, "a kick jumped");
+                    strongest = strongest.max(pop[2]);
+                    *old = pop[2];
+                }
+                assert!(motion.pops.iter().filter(|pop| pop[2] > 0.3).count() <= 1);
+            });
+            assert!(strongest > 0.8);
+        }
+    }
+
+    #[test]
+    fn a_build_gathers_and_a_drop_bursts_once() {
+        let mut motion = Motion::default();
+        run(
+            &mut motion,
+            6.0,
+            |events, time| events.tension = time / 6.0,
+            |motion| assert!(motion.burst <= 0.0),
+        );
+        assert!(motion.tension > 0.9 && motion.drain > 0.8);
+        let mut burst = Vec::new();
+        let drop = |events: &mut MusicEvents, time: f32| {
+            events.dropped = time < DT;
+            events.drop_age = time;
+            events.drop_strength = 1.0;
+        };
+        run(&mut motion, 2.0, drop, |motion| burst.push(motion.burst));
+        let peak = burst.iter().copied().fold(0.0, f32::max);
+        assert!(peak > 2.0);
+        assert!(burst[0] < peak * 0.2, "the burst started at full strength");
+        assert!(burst[burst.len() - 1] <= 0.0);
+        assert!(motion.tension < 0.1);
+    }
+
+    #[test]
+    fn brushes_never_jump_and_stay_near_the_picture() {
+        for (width, height) in [(1500.0, 1000.0), (3440.0, 1440.0), (900.0, 1600.0)] {
+            let mut motion = Motion::default();
+            motion.resize(width, height);
+            motion.set_look(BRUSH, true);
+            run(&mut motion, 0.1, |_, _| {}, |_| {});
+            run(&mut motion, 60.0, kicks, |motion| {
+                for (nib, hair) in motion.nibs.iter().zip(&motion.hairs) {
+                    let moved = (nib[0] - nib[2]).hypot(nib[1] - nib[3]);
+                    assert!(moved < 0.06, "a brush jumped by {moved}");
+                    let turned = (hair[2] - hair[3]).abs();
+                    assert!(turned < 0.3, "a brush turned on the spot by {turned}");
+                    assert!(nib[0].abs() < motion.extent[0] + 0.7);
+                    assert!(nib[1].abs() < motion.extent[1] + 0.7);
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn wells_spread_over_any_shape_of_picture() {
+        for (width, height) in [(3440.0, 1440.0), (900.0, 1600.0), (1000.0, 1000.0)] {
+            let mut motion = Motion::default();
+            motion.resize(width, height);
+            motion.update(DT, &MusicEvents::default(), &Levels::default());
+            // Each half of the picture gets its share, both ways.
+            for side in 0..2 {
+                let near = motion.wells.iter().filter(|well| well[side] < 0.0).count();
+                assert!((3..=5).contains(&near), "{near} of 8 wells on one side");
+            }
+        }
+    }
 }

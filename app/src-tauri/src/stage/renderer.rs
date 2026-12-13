@@ -270,8 +270,11 @@ impl Thread {
                     continue;
                 }
                 Ok(Message::Prepare(name)) => {
-                    if visualizer.is_none()
-                        && let Some(mut made) = make(&name, &stage)
+                    // Only one is kept, to save memory. Building another still
+                    // gets its shaders into the system's cache, after which
+                    // building it again is quick.
+                    if let Some(mut made) = make(&name, &stage)
+                        && visualizer.is_none()
                     {
                         let (width, height) = stage.size();
                         made.resize(stage.device(), width, height);

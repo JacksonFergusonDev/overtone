@@ -158,15 +158,21 @@ impl Score {
             let now = self.pigments[voice];
             let roll = self.random.next();
             let dark = now < 2;
+            // One pigment leads each passage, so the picture keeps a color.
+            let (lead, second) = if (self.bars / 8).is_multiple_of(2) {
+                (2, 3)
+            } else {
+                (3, 2)
+            };
             let next = match roll {
-                _ if accent && voice % 2 == self.bars % 2 => 4,
-                r if dark && r < 0.42 => 2,
-                r if dark && r < 0.72 => 3,
-                r if dark && r < 0.82 => 4,
-                r if r < 0.55 => 0,
+                _ if accent && voice == self.bars % VOICES => 4,
+                r if dark && r < 0.62 => lead,
+                r if dark && r < 0.76 => second,
+                r if dark && r < 0.80 => 4,
+                r if r < 0.45 => 0,
                 _ => 1,
             };
-            self.pigments[voice] = if next == now { (now + 1) % 4 } else { next };
+            self.pigments[voice] = if next == now { 1 - now.min(1) } else { next };
         }
     }
 
@@ -198,7 +204,9 @@ impl Score {
         } else if cut || self.held > 1.6 {
             self.next_pigments(events.downbeat);
             self.held = 0.0;
-            self.shine = 1.0;
+            if cut {
+                self.shine = 1.0;
+            }
         }
         let quiet = 1.0 - smoothstep(0.1, 0.5, events.drive);
         self.shine = ease(self.shine, 0.5 * quiet, 0.35 + 0.8 * quiet, dt);
@@ -213,7 +221,7 @@ impl Score {
             };
         }
         if events.hat.hit {
-            self.hair = 1.0;
+            self.hair = 5.0;
         }
         let palette = PALETTES[self.palette];
         for (wash, pigment) in self.washes.iter_mut().zip([1, 1, 2, 1]) {
@@ -264,7 +272,8 @@ impl Score {
         }
         if self.hair > 0.0 {
             self.hair -= 1.0;
-            entry.height += 0.25;
+            // Rises and falls over five entries: a single one would glitter.
+            entry.height += 0.14 * (1.0 - ((self.hair - 2.0) / 3.0).powi(2));
         }
         if self.line > 0.0 {
             self.line -= 1.0;
@@ -290,7 +299,7 @@ impl Score {
     /// the shader can average any stretch of the score with two reads.
     pub fn totals(&self) -> Vec<Vec4> {
         let mut totals = vec![[0.0; 4]; TOTALS];
-        for (voice, row) in totals.chunks_exact_mut(LENGTH).enumerate() {
+        for (voice, row) in totals.as_chunks_mut::<LENGTH>().0.iter_mut().enumerate() {
             let mut sum = [0.0; 4];
             let oldest = self.entries.back();
             for (i, slot) in row.iter_mut().enumerate() {
@@ -305,5 +314,88 @@ impl Score {
             }
         }
         totals
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DT: f32 = 1.0 / 60.0;
+
+    fn step(score: &mut Score, time: f32, kicks: bool) {
+        let mut events = MusicEvents::default();
+        events.drive = if kicks { 1.0 } else { 0.0 };
+        if kicks {
+            events.kick.hit = time % 0.5 < DT;
+            events.kick.age = time % 0.5;
+            events.kick.strength = 1.0;
+        }
+        score.update(DT, &events, &Levels::default());
+    }
+
+    /// The sharpest change in color between neighbors in the last second.
+    fn sharpest(score: &Score) -> f32 {
+        (1..60)
+            .map(|i| {
+                let (a, b) = (score.entries[i].colors[0], score.entries[i - 1].colors[0]);
+                [0, 1, 2].map(|k| (a[k] - b[k]).abs()).into_iter().sum()
+            })
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn kicks_cut_hard_edges_and_quiet_passages_run_together() {
+        let mut score = Score::default();
+        let mut hardest = 0.0_f32;
+        for i in 0..600 {
+            step(&mut score, i as f32 * DT, true);
+            hardest = hardest.max(sharpest(&score));
+        }
+        assert!(hardest > 0.2, "{hardest}");
+        for i in 0..600 {
+            step(&mut score, i as f32 * DT, false);
+            if i > 60 {
+                assert!(sharpest(&score) < 0.1, "a hard edge without a drum");
+            }
+        }
+    }
+
+    #[test]
+    fn totals_average_back_to_the_entries() {
+        let mut score = Score::default();
+        for i in 0..200 {
+            step(&mut score, i as f32 * DT, true);
+        }
+        let totals = score.totals();
+        assert_eq!(totals.len(), TOTALS);
+        for (voice, i) in [(0, 0), (1, 40), (3, 150)] {
+            let row = voice * LENGTH + i;
+            let red = totals[row + 1][0] - totals[row][0];
+            assert!((red - score.entries[i].colors[voice][0]).abs() < 1e-3);
+        }
+        assert!(totals.iter().flatten().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn keeps_time_at_any_frame_rate() {
+        for rate in [30_u8, 60, 144] {
+            let mut score = Score::default();
+            let mut entries = 0;
+            let mut last = score.since();
+            for _ in 0..u32::from(rate) * 2 {
+                let before = score.entries.len();
+                score.entries.pop_back();
+                score.update(
+                    1.0 / f32::from(rate),
+                    &MusicEvents::default(),
+                    &Levels::default(),
+                );
+                entries += usize::from(score.entries.len() == before);
+                last = score.since();
+            }
+            assert!((0.0..1.0).contains(&last));
+            assert!(entries > 0);
+        }
     }
 }

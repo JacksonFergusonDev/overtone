@@ -1,6 +1,6 @@
 # GPU visualizers in Rust with wgpu
 
-**Status:** on macOS the app draws Particles with `crates/visualizer`. On Windows and Linux it still draws the WebGL Particles, until someone has tried the wgpu version there.
+**Status:** on macOS the app draws Particles and Ink with `crates/visualizer`. On Windows and Linux it still draws the WebGL versions, until someone has tried the wgpu ones there.
 
 ## Decision
 
@@ -24,7 +24,7 @@ wgpu keeps one renderer for every platform. Weaker GPUs run the same code with f
 
 `winit` and `png` are only used by the examples and tests. `bytemuck` packs the shader parameters.
 
-## How it works
+## How Particles works
 
 Each frame, `Particles::update` turns an audio frame and the beat grid into pushes and colors (`events.rs`, `levels.rs`, and `particles/motion.rs`), and `Particles::render` runs these shaders in order:
 
@@ -46,6 +46,38 @@ Choices worth keeping:
 - New particles start on thin sheets. Filling the cloud evenly hides the fluid's motion.
 - Strays fade out and start again. Holding them at a border piled them into a hard rim.
 
+## How Ink works
+
+Ink is wet paint on a fluid. The music is written into the paint: every ring, stripe, and band is a moment of the track, and the fluid then bends it.
+
+**Ink stores when it was poured, not its color.** Each cell of ink holds an age in seconds, one of four voices, and an amount. Sixty times a second, `ink/score.rs` adds one entry to a list: the color of each voice, how thick the ink was, and how much it glows. `develop.wgsl` looks up the color by age. This has three effects:
+
+- Lines stay sharp however long the fluid stretches them, because a blurred age is still one exact age. A blurred color is a smear. The list is stored as running totals, so the shader gets the exact average over a pixel from two reads, which removes aliasing.
+- Mixed ink becomes another real pigment, not brown.
+- Nothing needs to decide where a pattern goes. A source that keeps pouring leaves rings, and their spacing is the rhythm.
+
+Each frame runs these shaders:
+
+1. **Fluid** (`stir`, `gather`, `pressure`, `settle`): a 2D fluid, 240 cells along the short side. It adds eddies, whirls, claps, and drag.
+2. **Current** (`current`): adds the flow of the look itself, which is an exact formula (`flows.wgsl`), and stores the total at half the ink's resolution.
+3. **Ink** (`ink`): moves the ink, 960 cells along the short side, then pours new ink at the look's sources.
+4. **Picture** (`develop`, `bloom`, `grade`): finds the color, lights the surface from its thickness with one lamp close above it, and adds wet highlights.
+
+The five looks differ in where ink comes from and how it flows: eight wells that bloom in petals (drops), a spine with rows of teeth combed out of it (marble), cells that each pour from their middle (cells), a folded flower (mandala), and seven flat brushes (brush).
+
+Choices worth keeping:
+
+- The shape of a look comes from formulas, not from forces on the fluid. With forces, every look turned into the same turbulent swirl within a few seconds.
+- A change of look crosses the picture as a wavy front. At each point the two flows add up to full strength, and their share depends only on how far the change has come, so turning back partway is smooth. The old ink stays and the new flow carries it off.
+- Brushes get thinner during a change instead of fading. Blending the age of a stroke with the age below it made a screen of dots.
+- Where ink has been folded too finely to see, neighboring ages are blended until broad lines return (`ink_at`). Adding that as a separate diffusion step was unstable and broke the picture into specks.
+- Thickness changes over several entries. A clap that raised a single entry glittered along its line.
+- Tone mapping is Khronos PBR Neutral, which keeps pigments saturated. The film curve that Particles uses turned them pastel.
+- One bright pigment leads for eight bars. With every pigment equally common, the picture was confetti.
+- Brushes drift more slowly than they circle. At equal speeds a brush stopped and turned around within one frame, which tore its stroke.
+- Brushes lift while a drop bursts. The burst moved the ink so far between frames that a stroke became a row of steps.
+- Kicks push only one spot each. The lines they leave show the beat everywhere, without moving the whole picture.
+
 ## Measurements
 
 Apple M3, macOS 27.2.1, dev profile with optimized dependencies, December 12, 2026. Each is the best of three runs of 240 frames from 57 s into the same garage track, rendered offscreen as fast as possible.
@@ -57,7 +89,17 @@ Apple M3, macOS 27.2.1, dev profile with optimized dependencies, December 12, 20
 | wgpu Particles, 500,000 particles, 64³ grid | 2560×1720 | 5.9 ms |
 | WebGL Particles, 65,536 particles, in WKWebView | 1280×860 at 2x | 2.8 ms |
 
-The default fits a 60 Hz display on an M3 but not a 120 Hz one, which allows 8.3 ms. Other programs were using the Mac, so repeat these on an idle one before relying on small differences.
+Ink, measured the same way later that day while the same Particles benchmark took 10.8 to 10.9 ms:
+
+| Ink look | Picture | Time per frame |
+| --- | --- | --- |
+| Drops | 2560×1720 | 7.5 ms |
+| Marble | 2560×1720 | 7.1 ms |
+| Cells | 2560×1720 | 8.7 ms |
+| Mandala | 2560×1720 | 7.9 ms |
+| Brush | 2560×1720 | 7.5 ms |
+
+The Particles default fits a 60 Hz display on an M3 but not a 120 Hz one, which allows 8.3 ms. Other programs were using the Mac, so repeat these on an idle one before relying on small differences.
 
 To measure again, run the `capture` example with `--bench`:
 
@@ -77,18 +119,17 @@ wgpu's advantage over WebGL 2 is compute shaders: the GPU can keep a large state
 
 It gains little when every pixel can be worked out on its own from the time and the music, as in a ray-marched scene, a tunnel, or a waveform on a screen. The same shader on the same GPU costs and looks about the same. For the current ones:
 
-- **Ink:** the best candidate. It smears the previous frame to suggest a fluid, and this crate already has a real one.
 - **Pulsar and Black Hole:** not yet. They already draw HDR light in about 6 ms per frame at 1280×860 at 2x. Most of Black Hole's work is tracing light for each pixel, which compute shaders don't make cheaper by themselves. Their dust and gas are the parts that could gain, so revisit them once Particles runs inside the app.
 - **Visualizers drawn by a single fragment shader** (Oscilloscope, Subwoofer, Cathedral, and the retro ones): no. The same shader would run on the same GPU and look the same.
 - **New visualizers** built on fluids, flocks, cloth, or millions of particles: start them in `crates/visualizer`.
 
-The fluid, lighting, bloom, film look, and music events in this crate can be shared, so a second wgpu visualizer costs less than the first.
+The fluid, lighting, bloom, film look, and music events in this crate can be shared, so each one costs less than the last. Ink reused the bloom, the passes (`gpu.rs`), the hits (`hits.rs`), the changes of look (`change.rs`), and the music events, and needed its own 2D fluid.
 
 ## In the app
 
 ```text
 VisualizerView.tsx ── nativeStage.ts ──IPC──> commands/stage.rs ──> stage/renderer.rs ──> overtone-visualizer
- controls, shuffle,    show, move, hide,                            render thread,         Stage, Particles
+ controls, shuffle,    show, move, hide,                            render thread,         Stage, Particles, Ink
  bar counting          next look, beats                             audio frames
 ```
 
@@ -96,9 +137,9 @@ VisualizerView.tsx ── nativeStage.ts ──IPC──> commands/stage.rs ─�
 - **Unsafe code:** reaching the web view's native window needs `unsafe`, which the workspace forbids. `crates/underlay` is the second reviewed exception, after `crates/coreml`, and holds nothing else.
 - **One reader for the audio:** reading an audio frame uses up the drum hits in it. Only the render thread reads frames while a native visualizer shows, and the page asks for the playhead ten times a second instead.
 - **One place for timing:** the page still counts bars and shuffles, for native and WebGL visualizers alike, and tells the renderer when to change looks.
-- **No gaps:** the app builds the shaders at startup, and the page keeps its old picture until the first native frame is up. Going the other way, the native picture stays until the page has painted.
+- **No gaps:** the app builds every visualizer's shaders at startup but keeps only the first, to save memory. macOS caches the compiled shaders: on a busy M3, Ink took 4 s to build the first time and 0.2 s after that. The page keeps its old picture until the first native frame is up. Going the other way, the native picture stays until the page has painted.
 - **Cost while hidden:** none. The render thread sleeps until the page asks for a picture. While another window covers Overtone, it checks ten times a second whether it can draw again.
-- **If the GPU fails,** the page draws its WebGL Particles instead.
+- **If the GPU fails,** the page draws its WebGL version instead.
 
 To add a visualizer, implement `Visualizer` in `crates/visualizer`, then add its name to `VISUALIZERS` and `make` in `app/src-tauri/src/stage/renderer.rs`. The name is the scene's ID in the page.
 

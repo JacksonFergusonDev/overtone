@@ -51,7 +51,8 @@ struct Picture {
     /// Half the tank's size, with the picture's short side from -1 to 1.
     tank: [f32; 2],
     cells: [u32; 2],
-    /// Two textures that take turns holding the newest ink.
+    /// Two textures that take turns holding the newest ink. The tests read it.
+    #[cfg_attr(not(test), expect(dead_code))]
     ink: [wgpu::TextureView; 2],
     /// Stir and gather.
     stir: [Pass; 2],
@@ -139,11 +140,13 @@ impl Gpu {
     }
 
     fn picture(&self, device: &wgpu::Device, size: [u32; 2]) -> Picture {
-        let short = size[0].min(size[1]) as f32;
+        let short = size[0].min(size[1]);
         let cell = 2.0 * TANK / self.quality.grid as f32;
         // Whole blocks of 16 cells, half a checkerboard each.
         let cells = size.map(|side| {
-            ((side as f32 / short * 2.0 * TANK / cell).round() as u32).next_multiple_of(16)
+            (side * self.quality.grid)
+                .div_ceil(short)
+                .next_multiple_of(16)
         });
         let tank = cells.map(|n| n as f32 * cell / 2.0);
         let ink_size = cells.map(|n| n * self.quality.detail);
@@ -366,4 +369,142 @@ fn params(
         *slot = *value;
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::MusicEvents;
+    use crate::gpu::testing::{check_shader, test_device};
+    use crate::levels::Levels;
+
+    #[test]
+    fn every_shader_is_valid() {
+        for (name, source) in [
+            ("stir", STIR),
+            ("gather", GATHER),
+            ("pressure", PRESSURE),
+            ("settle", SETTLE),
+            ("current", CURRENT),
+            ("ink", INK),
+            ("develop", DEVELOP),
+            ("grade", GRADE),
+        ] {
+            check_shader(name, source);
+        }
+    }
+
+    /// Runs the real shaders, where there is a GPU to run them on.
+    #[test]
+    fn ink_stays_finite_through_drops_and_changes_of_look() {
+        let Some((device, queue)) = test_device() else {
+            return;
+        };
+        let [width, height] = [256_u32, 144];
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut gpu = Gpu::new(
+            &device,
+            format,
+            Quality {
+                grid: 32,
+                detail: 2,
+            },
+        );
+        gpu.resize(&device, width, height);
+        let picture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let target = picture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut motion = Motion::default();
+        motion.resize(width as f32, height as f32);
+        let mut events = MusicEvents::default();
+        for step in 0..420 {
+            // Goes through every look, turning back once and cutting in once.
+            match step {
+                20 => motion.set_look(4, false),
+                60 => motion.set_look(0, false),
+                90 => motion.set_look(1, false),
+                130 => motion.set_look(2, false),
+                300 => motion.set_look(3, true),
+                _ => {}
+            }
+            let since_drop = step % 200;
+            events.dropped = since_drop == 80;
+            events.drop_strength = 1.0;
+            events.drop_age = if since_drop < 80 {
+                99.0
+            } else {
+                (since_drop - 80) as f32 / 60.0
+            };
+            events.tension = if since_drop < 80 { 1.0 } else { 0.0 };
+            events.kick.hit = step % 20 == 0;
+            events.kick.strength = 1.0;
+            events.snare.hit = step % 40 == 10;
+            events.snare.strength = 1.0;
+            events.downbeat = step % 80 == 0;
+            motion.update(1.0 / 60.0, &events, &Levels::default());
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            gpu.render(&queue, &mut encoder, &target, &motion, 1.0 / 60.0);
+            queue.submit([encoder.finish()]);
+        }
+
+        let read = |texture: &wgpu::Texture, bytes_per_pixel: u32| {
+            let row = texture.width() * bytes_per_pixel;
+            let row = row.next_multiple_of(256);
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: u64::from(row * texture.height()),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            encoder.copy_texture_to_buffer(
+                texture.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(row),
+                        rows_per_image: None,
+                    },
+                },
+                texture.size(),
+            );
+            queue.submit([encoder.finish()]);
+            buffer
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, Result::unwrap);
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            buffer.slice(..).get_mapped_range().unwrap().to_vec()
+        };
+        let ink = gpu.picture.as_ref().unwrap().ink[0].texture();
+        for pair in read(ink, 8).as_chunks::<8>().0 {
+            let [age, _] = pair.as_chunks::<4>().0 else {
+                unreachable!()
+            };
+            let age = f32::from_le_bytes(*age);
+            assert!((-1.0..40.0).contains(&age), "ink of age {age}");
+        }
+        let lit = read(&picture, 4)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0].max(p[1]).max(p[2]) > 30)
+            .count();
+        assert!(lit > 8_000, "only {lit} of 36,864 pixels are lit");
+    }
 }

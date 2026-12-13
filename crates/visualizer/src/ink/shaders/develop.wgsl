@@ -90,7 +90,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   color = mix(max(mix(vec3f(grey), color, 1.0 + 0.5 * fine), vec3f(0.0)), wash, 0.8 * fine);
 
   // Height, and which way it slopes.
-  let body = max(wide * 0.5, 2.0);
+  let body = max(wide * 1.5, 3.0);
+  // Smoothed over a few entries and pixels, so that highlights don't bead.
   let tall = select(row + 1u, row, even);
   let before = total(tall, at - body).w;
   let here = total(tall, at).w;
@@ -102,9 +103,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let edge_slope = vec2f(s.dx.z, s.dy.z) * per_unit;
   let fade = max(length(edge_slope) * pixel, 0.004);
   let cover = smoothstep(0.5 - fade, 0.5 + fade, s.value.z);
-  let bank = 1.0 - smoothstep(0.5, 0.95, s.value.z);
+  let bank = 1.0 - smoothstep(0.5, 1.0, s.value.z);
 
-  var tilt = slope * rise * 0.022 * (1.0 + params.bass.x) + edge_slope * bank * 0.10;
+  var tilt = slope * rise * 0.022 * (1.0 + params.bass.x) + edge_slope * bank * 0.16;
   // Bass ripples across the wet surface, wide for low notes.
   let q = p * mix(9.0, 24.0, params.bass.y);
   let phase = params.bass.z;
@@ -114,21 +115,29 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   tilt /= 1.0 + 0.55 * length(tilt);
   let n = normalize(vec3f(-tilt, 1.0));
   // Finer lines than pixels would glitter, so they turn matte instead.
-  let rough = clamp(wide * 0.03, 0.0, 1.0) + 0.06;
+  let rough = clamp(wide * 0.10, 0.0, 1.0) + 0.05;
 
-  let key = normalize(vec3f(-0.50, -0.62, 0.60));
+  // One lamp close above the paint, up and to the left of the middle: the ink
+  // runs on past its light into the dark.
+  let lamp = vec3f(-0.34, -0.42, 0.95) - vec3f(p, 0.0);
+  let key = normalize(lamp);
+  let reach = 1.9 / (0.55 + dot(lamp, lamp));
   let lit = max(dot(n, key), 0.0);
   let mirror = vec3f(2.0 * n.z * n.xy, 2.0 * n.z * n.z - 1.0);
   let fresnel = 0.038 + 0.95 * pow(1.0 - n.z, 4.0);
   // Thin ink lets less light back out, so it looks deeper.
   let thick = 0.55 + 0.6 * height;
-  var light = color * (0.20 + 1.05 * lit) * thick;
+  var light = color * (0.10 + 1.30 * lit) * thick;
   light += color * color * 0.25 * pow(1.0 - n.z, 1.5);
   light += room(mirror, rough) * fresnel * (1.0 + min(glow, 1.0));
+  light *= reach * reach;
   light += color * glow * 2.2;
 
-  // Late in a build only the raised lines still catch light.
-  light *= 1.0 - 0.75 * params.mood.z * (1.0 - smoothstep(0.35, 1.2, height));
+  // Late in a build only the raised lines still catch light,
+  // and the ink winding up in the middle glows.
+  let core = exp(-dot(p - params.focus.xy, p - params.focus.xy) * 7.0);
+  light *= 1.0 - 0.75 * params.mood.z * (1.0 - smoothstep(0.35, 1.2, height)) * (1.0 - core);
+  light += color * core * params.mood.z * params.mood.z * (1.2 + 2.0 * height);
 
   // Bare ground: dark water with the ink's shadow in it.
   let ground = vec3f(0.004, 0.005, 0.010);

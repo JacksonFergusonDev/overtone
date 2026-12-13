@@ -489,7 +489,9 @@ fn run(args: &Args) -> Result<(), String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let (_adapter, device, queue) = shared::gpu(None, &instance);
     let target = Target::new(&device, args.size.0, args.size.1);
+    let started = Instant::now();
     let mut scene = args.scene.open(&device, &queue, FORMAT);
+    eprintln!("built the shaders in {:.0?}", started.elapsed());
     scene.resize(&device, args.size.0, args.size.1);
     scene.set_look(args.look, true);
 
