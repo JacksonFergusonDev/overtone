@@ -98,7 +98,7 @@ dependencies = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
     { name = "rotary-embedding-torch", marker = "python_full_version < '3.15'" },
     { name = "soxr", marker = "python_full_version < '3.15'" },
-    { name = "torch", version = "2.7.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
+    { name = "torch", marker = "python_full_version < '3.15'" },
     { name = "torchaudio", marker = "python_full_version < '3.15'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/d1/c4/7ce01e047c1e8d99490e95172d710e08901c24fb24e19a5dd4f885177c99/beat_this-1.1.0.tar.gz", hash = "sha256:3017c741f972972a650edcaccfe5760687fe4f5587feaa98896d90f866c2435c", size = 40635, upload-time = "2026-04-14T10:16:39.5Z" }
@@ -158,7 +158,7 @@ name = "cuda-bindings"
 version = "13.5.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cuda-pathfinder", marker = "python_full_version < '3.13'" },
+    { name = "cuda-pathfinder", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/03/ed/cebf3832661094e57804f4bb98cccbf756978a12d748f02dacb03f79f786/cuda_bindings-13.5.1-cp312-cp312-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:956b02834f51bbc18149f1b064ec494027bd30af164cbedcb2f836958ef36ddc", size = 7340228, upload-time = "2026-12-08T01:03:26.951Z" },
@@ -205,40 +205,40 @@ wheels = [
 
 [package.optional-dependencies]
 cublas = [
-    { name = "nvidia-cublas", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
-    { name = "nvidia-cuda-nvrtc", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
+    { name = "nvidia-cublas", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "nvidia-cuda-nvrtc", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 cudart = [
-    { name = "nvidia-cuda-runtime", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
+    { name = "nvidia-cuda-runtime", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 cufft = [
-    { name = "nvidia-cufft", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
-    { name = "nvidia-nvjitlink", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
+    { name = "nvidia-cufft", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "nvidia-nvjitlink", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 cufile = [
-    { name = "nvidia-cufile", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux'))" },
+    { name = "nvidia-cufile", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 cupti = [
-    { name = "nvidia-cuda-cupti", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
+    { name = "nvidia-cuda-cupti", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 cusolver = [
-    { name = "nvidia-cublas", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
-    { name = "nvidia-cusolver", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
-    { name = "nvidia-cusparse", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
-    { name = "nvidia-nvjitlink", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
+    { name = "nvidia-cublas", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "nvidia-cusolver", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "nvidia-cusparse", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "nvidia-nvjitlink", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 cusparse = [
-    { name = "nvidia-cusparse", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
-    { name = "nvidia-nvjitlink", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
+    { name = "nvidia-cusparse", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "nvidia-nvjitlink", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 nvjitlink = [
-    { name = "nvidia-nvjitlink", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
+    { name = "nvidia-nvjitlink", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 nvrtc = [
-    { name = "nvidia-cuda-nvrtc", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
+    { name = "nvidia-cuda-nvrtc", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 nvtx = [
-    { name = "nvidia-nvtx", marker = "python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
+    { name = "nvidia-nvtx", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this')) or python_full_version < '3.13' and ((platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-beat-this') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-16-overtone-scripts-lossprint')) or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 
 [[package]]
@@ -759,22 +759,12 @@ name = "nvidia-cublas"
 version = "13.4.1.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cuda-nvrtc", marker = "python_full_version < '3.13'" },
+    { name = "nvidia-cuda-nvrtc", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d0/a0/5cd9d4b08a8320f7ca150ee0d66c97e98092922e338336cb4b62da7500c3/nvidia_cublas-13.4.1.3-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:4eb1472bf92b741e7cf24da7978dde251b58ddec2092d9f6a04f3623eb4e9a15", size = 513048232, upload-time = "2026-07-16T09:45:07.751Z" },
     { url = "https://files.pythonhosted.org/packages/e1/97/d483a41da34df5c88727c57319576967f6d7befba5028d70928d2999635e/nvidia_cublas-13.4.1.3-py3-none-manylinux_2_27_x86_64.whl", hash = "sha256:a5917cb642cfb07f4a0231ee16aec7e2e0357d8cb8b1b78a0c9c68dba3e6afc7", size = 404870805, upload-time = "2026-07-16T09:46:05.62Z" },
     { url = "https://files.pythonhosted.org/packages/bc/0f/8982a363ab246d22876f3eb8baccce81f0da6304d39f86d63b67389c5457/nvidia_cublas-13.4.1.3-py3-none-win_amd64.whl", hash = "sha256:7e7f780caf07bde7b36b0d25bdad29e8ccbacfc4b75066907bdb601af1e6d4aa", size = 388920654, upload-time = "2026-07-16T10:05:36.737Z" },
-]
-
-[[package]]
-name = "nvidia-cublas-cu12"
-version = "12.6.4.1"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/af/eb/ff4b8c503fa1f1796679dce648854d58751982426e4e4b37d6fce49d259c/nvidia_cublas_cu12-12.6.4.1-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:08ed2686e9875d01b58e3cb379c6896df8e76c75e0d4a7f7dace3d7b6d9ef8eb", size = 393138322, upload-time = "2024-11-20T17:40:25.65Z" },
-    { url = "https://files.pythonhosted.org/packages/97/0d/f1f0cadbf69d5b9ef2e4f744c9466cb0a850741d08350736dfdb4aa89569/nvidia_cublas_cu12-12.6.4.1-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:235f728d6e2a409eddf1df58d5b0921cf80cfa9e72b9f2775ccb7b4a87984668", size = 390794615, upload-time = "2024-11-20T17:39:52.715Z" },
-    { url = "https://files.pythonhosted.org/packages/84/f7/985e9bdbe3e0ac9298fcc8cfa51a392862a46a0ffaccbbd56939b62a9c83/nvidia_cublas_cu12-12.6.4.1-py3-none-win_amd64.whl", hash = "sha256:9e4fa264f4d8a4eb0cdbd34beadc029f453b3bafae02401e999cf3d5a5af75f8", size = 434535301, upload-time = "2024-11-20T17:50:41.681Z" },
 ]
 
 [[package]]
@@ -799,18 +789,6 @@ wheels = [
 ]
 
 [[package]]
-name = "nvidia-cuda-cupti-cu12"
-version = "12.6.80"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/e6/8b/2f6230cb715646c3a9425636e513227ce5c93c4d65823a734f4bb86d43c3/nvidia_cuda_cupti_cu12-12.6.80-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:166ee35a3ff1587f2490364f90eeeb8da06cd867bd5b701bf7f9a02b78bc63fc", size = 8236764, upload-time = "2024-11-20T17:35:41.03Z" },
-    { url = "https://files.pythonhosted.org/packages/25/0f/acb326ac8fd26e13c799e0b4f3b2751543e1834f04d62e729485872198d4/nvidia_cuda_cupti_cu12-12.6.80-py3-none-manylinux2014_aarch64.whl", hash = "sha256:358b4a1d35370353d52e12f0a7d1769fc01ff74a191689d3870b2123156184c4", size = 8236756, upload-time = "2024-10-01T16:57:45.507Z" },
-    { url = "https://files.pythonhosted.org/packages/49/60/7b6497946d74bcf1de852a21824d63baad12cd417db4195fc1bfe59db953/nvidia_cuda_cupti_cu12-12.6.80-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:6768bad6cab4f19e8292125e5f1ac8aa7d1718704012a0e3272a6f61c4bce132", size = 8917980, upload-time = "2024-11-20T17:36:04.019Z" },
-    { url = "https://files.pythonhosted.org/packages/a5/24/120ee57b218d9952c379d1e026c4479c9ece9997a4fb46303611ee48f038/nvidia_cuda_cupti_cu12-12.6.80-py3-none-manylinux2014_x86_64.whl", hash = "sha256:a3eff6cdfcc6a4c35db968a06fcadb061cbc7d6dde548609a941ff8701b98b73", size = 8917972, upload-time = "2024-10-01T16:58:06.036Z" },
-    { url = "https://files.pythonhosted.org/packages/1c/81/7796f096afaf726796b1b648f3bc80cafc61fe7f77f44a483c89e6c5ef34/nvidia_cuda_cupti_cu12-12.6.80-py3-none-win_amd64.whl", hash = "sha256:bbe6ae76e83ce5251b56e8c8e61a964f757175682bbad058b170b136266ab00a", size = 5724175, upload-time = "2024-10-01T17:09:47.955Z" },
-]
-
-[[package]]
 name = "nvidia-cuda-nvrtc"
 version = "13.2.86"
 source = { registry = "https://pypi.org/simple" }
@@ -818,16 +796,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/1e/39/c58835ec8392a91b8d7bad83760eafc3085f64788b722ec2b44a27b3ca3e/nvidia_cuda_nvrtc-13.2.86-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl", hash = "sha256:8111c5130e967b78222ea2124145f8efe9ce201b752b2579a2513100a53be1c5", size = 47018468, upload-time = "2026-07-16T09:40:35.085Z" },
     { url = "https://files.pythonhosted.org/packages/13/95/029e91026e1d378cba9fb2cdb62394bb15d06de7586bab73d76397df6b7f/nvidia_cuda_nvrtc-13.2.86-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:1e5d7b411a2eb83f5c71c98d58133a763fc9fa86a4241ee320c5c4782d9ad1fd", size = 44755454, upload-time = "2026-07-16T09:39:59.909Z" },
     { url = "https://files.pythonhosted.org/packages/dd/4e/2a19f2aa79ffc822c0d2be7c161fcac5a8b43aebd554c79ff982bb44071e/nvidia_cuda_nvrtc-13.2.86-py3-none-win_amd64.whl", hash = "sha256:bf070582c2d8b03f681cea8d34a9de900d808607deb813a826ecb3a585606f9a", size = 40818138, upload-time = "2026-07-16T10:02:27.876Z" },
-]
-
-[[package]]
-name = "nvidia-cuda-nvrtc-cu12"
-version = "12.6.77"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/f4/2f/72df534873235983cc0a5371c3661bebef7c4682760c275590b972c7b0f9/nvidia_cuda_nvrtc_cu12-12.6.77-py3-none-manylinux2014_aarch64.whl", hash = "sha256:5847f1d6e5b757f1d2b3991a01082a44aad6f10ab3c5c0213fa3e25bddc25a13", size = 23162955, upload-time = "2024-10-01T16:59:50.922Z" },
-    { url = "https://files.pythonhosted.org/packages/75/2e/46030320b5a80661e88039f59060d1790298b4718944a65a7f2aeda3d9e9/nvidia_cuda_nvrtc_cu12-12.6.77-py3-none-manylinux2014_x86_64.whl", hash = "sha256:35b0cc6ee3a9636d5409133e79273ce1f3fd087abb0532d2d2e8fff1fe9efc53", size = 23650380, upload-time = "2024-10-01T17:00:14.643Z" },
-    { url = "https://files.pythonhosted.org/packages/f5/46/d3a1cdda8bb113c80f43a0a6f3a853356d487b830f3483f92d49ce87fa55/nvidia_cuda_nvrtc_cu12-12.6.77-py3-none-win_amd64.whl", hash = "sha256:f7007dbd914c56bd80ea31bc43e8e149da38f68158f423ba845fc3292684e45a", size = 39026742, upload-time = "2024-10-01T17:10:49.058Z" },
 ]
 
 [[package]]
@@ -841,36 +809,11 @@ wheels = [
 ]
 
 [[package]]
-name = "nvidia-cuda-runtime-cu12"
-version = "12.6.77"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/8f/ea/590b2ac00d772a8abd1c387a92b46486d2679ca6622fd25c18ff76265663/nvidia_cuda_runtime_cu12-12.6.77-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:6116fad3e049e04791c0256a9778c16237837c08b27ed8c8401e2e45de8d60cd", size = 908052, upload-time = "2024-11-20T17:35:19.905Z" },
-    { url = "https://files.pythonhosted.org/packages/b7/3d/159023799677126e20c8fd580cca09eeb28d5c5a624adc7f793b9aa8bbfa/nvidia_cuda_runtime_cu12-12.6.77-py3-none-manylinux2014_aarch64.whl", hash = "sha256:d461264ecb429c84c8879a7153499ddc7b19b5f8d84c204307491989a365588e", size = 908040, upload-time = "2024-10-01T16:57:22.221Z" },
-    { url = "https://files.pythonhosted.org/packages/e1/23/e717c5ac26d26cf39a27fbc076240fad2e3b817e5889d671b67f4f9f49c5/nvidia_cuda_runtime_cu12-12.6.77-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ba3b56a4f896141e25e19ab287cd71e52a6a0f4b29d0d31609f60e3b4d5219b7", size = 897690, upload-time = "2024-11-20T17:35:30.697Z" },
-    { url = "https://files.pythonhosted.org/packages/f0/62/65c05e161eeddbafeca24dc461f47de550d9fa8a7e04eb213e32b55cfd99/nvidia_cuda_runtime_cu12-12.6.77-py3-none-manylinux2014_x86_64.whl", hash = "sha256:a84d15d5e1da416dd4774cb42edf5e954a3e60cc945698dc1d5be02321c44dc8", size = 897678, upload-time = "2024-10-01T16:57:33.821Z" },
-    { url = "https://files.pythonhosted.org/packages/fa/76/4c80fa138333cc975743fd0687a745fccb30d167f906f13c1c7f9a85e5ea/nvidia_cuda_runtime_cu12-12.6.77-py3-none-win_amd64.whl", hash = "sha256:86c58044c824bf3c173c49a2dbc7a6c8b53cb4e4dca50068be0bf64e9dab3f7f", size = 891773, upload-time = "2024-10-01T17:09:26.362Z" },
-]
-
-[[package]]
-name = "nvidia-cudnn-cu12"
-version = "9.5.1.17"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "nvidia-cublas-cu12", marker = "python_full_version < '3.15'" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/99/93/a201a12d3ec1caa8c6ac34c1c2f9eeb696b886f0c36ff23c638b46603bd0/nvidia_cudnn_cu12-9.5.1.17-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:9fd4584468533c61873e5fda8ca41bac3a38bcb2d12350830c69b0a96a7e4def", size = 570523509, upload-time = "2024-10-25T19:53:03.148Z" },
-    { url = "https://files.pythonhosted.org/packages/2a/78/4535c9c7f859a64781e43c969a3a7e84c54634e319a996d43ef32ce46f83/nvidia_cudnn_cu12-9.5.1.17-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:30ac3869f6db17d170e0e556dd6cc5eee02647abc31ca856634d5a40f82c15b2", size = 570988386, upload-time = "2024-10-25T19:54:26.39Z" },
-    { url = "https://files.pythonhosted.org/packages/b6/b2/3f60d15f037fa5419d9d7f788b100ef33ea913ae5315c87ca6d6fa606c35/nvidia_cudnn_cu12-9.5.1.17-py3-none-win_amd64.whl", hash = "sha256:d7af0f8a4f3b4b9dbb3122f2ef553b45694ed9c384d5a75bab197b8eefb79ab8", size = 565440743, upload-time = "2024-10-25T19:55:49.74Z" },
-]
-
-[[package]]
 name = "nvidia-cudnn-cu13"
 version = "9.26.0.51"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cublas", marker = "python_full_version < '3.13'" },
+    { name = "nvidia-cublas", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/c5/1c/01e1dd3dec6ffe0baaff7e722b8946d867353d05a01301f128f1730fde0b/nvidia_cudnn_cu13-9.26.0.51-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:8e5b4f5eccff721416f70ecf4353172fc4d5cdd8ca869fe6f983a4a5b0147b20", size = 595329497, upload-time = "2026-09-10T16:45:39.945Z" },
@@ -883,27 +826,12 @@ name = "nvidia-cufft"
 version = "12.2.0.57"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-nvjitlink", marker = "python_full_version < '3.13'" },
+    { name = "nvidia-nvjitlink", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/07/8d/f650e6d527f9d22b5ded906c000eaebb037721c06d4ecd906df62f300979/nvidia_cufft-12.2.0.57-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:1ed438568ae1088ba2c25789d10205d4104b8b140b7bd942e39a787947a0fb74", size = 218244742, upload-time = "2026-07-16T09:47:08.76Z" },
     { url = "https://files.pythonhosted.org/packages/41/28/868ed0c6ade5e6a75b25166b3cf191f4a2ff58ad618c1e40befb776c97c5/nvidia_cufft-12.2.0.57-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:34da27fadf3979b0b042c43823f0530be8408b86df31ee0108e1ca0b621d4ef6", size = 218258101, upload-time = "2026-07-16T09:47:50.978Z" },
     { url = "https://files.pythonhosted.org/packages/b2/48/4a943a66093ec0e9e077bf584462d35d9feed297a76078a78582841985f2/nvidia_cufft-12.2.0.57-py3-none-win_amd64.whl", hash = "sha256:89b78b2b60d6ca1fb7dab7d1a4af135d69d586d18a216ca84e51db5901cd41d0", size = 217463602, upload-time = "2026-07-16T10:06:13.575Z" },
-]
-
-[[package]]
-name = "nvidia-cufft-cu12"
-version = "11.3.0.4"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "nvidia-nvjitlink-cu12", marker = "python_full_version < '3.15'" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/1f/37/c50d2b2f2c07e146776389e3080f4faf70bcc4fa6e19d65bb54ca174ebc3/nvidia_cufft_cu12-11.3.0.4-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:d16079550df460376455cba121db6564089176d9bac9e4f360493ca4741b22a6", size = 200164144, upload-time = "2024-11-20T17:40:58.288Z" },
-    { url = "https://files.pythonhosted.org/packages/ce/f5/188566814b7339e893f8d210d3a5332352b1409815908dad6a363dcceac1/nvidia_cufft_cu12-11.3.0.4-py3-none-manylinux2014_aarch64.whl", hash = "sha256:8510990de9f96c803a051822618d42bf6cb8f069ff3f48d93a8486efdacb48fb", size = 200164135, upload-time = "2024-10-01T17:03:24.212Z" },
-    { url = "https://files.pythonhosted.org/packages/8f/16/73727675941ab8e6ffd86ca3a4b7b47065edcca7a997920b831f8147c99d/nvidia_cufft_cu12-11.3.0.4-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ccba62eb9cef5559abd5e0d54ceed2d9934030f51163df018532142a8ec533e5", size = 200221632, upload-time = "2024-11-20T17:41:32.357Z" },
-    { url = "https://files.pythonhosted.org/packages/60/de/99ec247a07ea40c969d904fc14f3a356b3e2a704121675b75c366b694ee1/nvidia_cufft_cu12-11.3.0.4-py3-none-manylinux2014_x86_64.whl", hash = "sha256:768160ac89f6f7b459bee747e8d175dbf53619cfe74b2a5636264163138013ca", size = 200221622, upload-time = "2024-10-01T17:03:58.79Z" },
-    { url = "https://files.pythonhosted.org/packages/b4/38/36fd800cec8f6e89b7c1576edaaf8076e69ec631644cdbc1b5f2e2b5a9df/nvidia_cufft_cu12-11.3.0.4-py3-none-win_amd64.whl", hash = "sha256:6048ebddfb90d09d2707efb1fd78d4e3a77cb3ae4dc60e19aab6be0ece2ae464", size = 199356881, upload-time = "2024-10-01T17:13:01.861Z" },
 ]
 
 [[package]]
@@ -916,34 +844,13 @@ wheels = [
 ]
 
 [[package]]
-name = "nvidia-cufile-cu12"
-version = "1.11.1.6"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b2/66/cc9876340ac68ae71b15c743ddb13f8b30d5244af344ec8322b449e35426/nvidia_cufile_cu12-1.11.1.6-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:cc23469d1c7e52ce6c1d55253273d32c565dd22068647f3aa59b3c6b005bf159", size = 1142103, upload-time = "2024-11-20T17:42:11.83Z" },
-    { url = "https://files.pythonhosted.org/packages/17/bf/cc834147263b929229ce4aadd62869f0b195e98569d4c28b23edc72b85d9/nvidia_cufile_cu12-1.11.1.6-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:8f57a0051dcf2543f6dc2b98a98cb2719c37d3cee1baba8965d57f3bbc90d4db", size = 1066155, upload-time = "2024-11-20T17:41:49.376Z" },
-]
-
-[[package]]
-name = "nvidia-curand-cu12"
-version = "10.3.7.77"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/42/ac/36543605358a355632f1a6faa3e2d5dfb91eab1e4bc7d552040e0383c335/nvidia_curand_cu12-10.3.7.77-py3-none-manylinux2014_aarch64.whl", hash = "sha256:6e82df077060ea28e37f48a3ec442a8f47690c7499bff392a5938614b56c98d8", size = 56289881, upload-time = "2024-10-01T17:04:18.981Z" },
-    { url = "https://files.pythonhosted.org/packages/73/1b/44a01c4e70933637c93e6e1a8063d1e998b50213a6b65ac5a9169c47e98e/nvidia_curand_cu12-10.3.7.77-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:a42cd1344297f70b9e39a1e4f467a4e1c10f1da54ff7a85c12197f6c652c8bdf", size = 56279010, upload-time = "2024-11-20T17:42:50.958Z" },
-    { url = "https://files.pythonhosted.org/packages/4a/aa/2c7ff0b5ee02eaef890c0ce7d4f74bc30901871c5e45dee1ae6d0083cd80/nvidia_curand_cu12-10.3.7.77-py3-none-manylinux2014_x86_64.whl", hash = "sha256:99f1a32f1ac2bd134897fc7a203f779303261268a65762a623bf30cc9fe79117", size = 56279000, upload-time = "2024-10-01T17:04:45.274Z" },
-    { url = "https://files.pythonhosted.org/packages/a6/02/5362a9396f23f7de1dd8a64369e87c85ffff8216fc8194ace0fa45ba27a5/nvidia_curand_cu12-10.3.7.77-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:7b2ed8e95595c3591d984ea3603dd66fe6ce6812b886d59049988a712ed06b6e", size = 56289882, upload-time = "2024-11-20T17:42:25.222Z" },
-    { url = "https://files.pythonhosted.org/packages/a9/a8/0cd0cec757bd4b4b4ef150fca62ec064db7d08a291dced835a0be7d2c147/nvidia_curand_cu12-10.3.7.77-py3-none-win_amd64.whl", hash = "sha256:6d6d935ffba0f3d439b7cd968192ff068fafd9018dbf1b85b37261b13cfc9905", size = 55783873, upload-time = "2024-10-01T17:13:30.377Z" },
-]
-
-[[package]]
 name = "nvidia-cusolver"
 version = "12.2.0.11"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cublas", marker = "python_full_version < '3.13'" },
-    { name = "nvidia-cusparse", marker = "python_full_version < '3.13'" },
-    { name = "nvidia-nvjitlink", marker = "python_full_version < '3.13'" },
+    { name = "nvidia-cublas", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "nvidia-cusparse", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "nvidia-nvjitlink", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/60/df/9e6b603f1d64040ce3e076e9bce1b78e2d588d0aabc9783f351cecd861ab/nvidia_cusolver-12.2.0.11-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:8be097fca28de6be0990ab216ee9b804dd51077e1d1d83acf6c9850650bdc64d", size = 250383075, upload-time = "2026-07-16T09:50:16.355Z" },
@@ -952,58 +859,16 @@ wheels = [
 ]
 
 [[package]]
-name = "nvidia-cusolver-cu12"
-version = "11.7.1.2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "nvidia-cublas-cu12", marker = "python_full_version < '3.15'" },
-    { name = "nvidia-cusparse-cu12", marker = "python_full_version < '3.15'" },
-    { name = "nvidia-nvjitlink-cu12", marker = "python_full_version < '3.15'" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/93/17/dbe1aa865e4fdc7b6d4d0dd308fdd5aaab60f939abfc0ea1954eac4fb113/nvidia_cusolver_cu12-11.7.1.2-py3-none-manylinux2014_aarch64.whl", hash = "sha256:0ce237ef60acde1efc457335a2ddadfd7610b892d94efee7b776c64bb1cac9e0", size = 157833628, upload-time = "2024-10-01T17:05:05.591Z" },
-    { url = "https://files.pythonhosted.org/packages/f0/6e/c2cf12c9ff8b872e92b4a5740701e51ff17689c4d726fca91875b07f655d/nvidia_cusolver_cu12-11.7.1.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:e9e49843a7707e42022babb9bcfa33c29857a93b88020c4e4434656a655b698c", size = 158229790, upload-time = "2024-11-20T17:43:43.211Z" },
-    { url = "https://files.pythonhosted.org/packages/9f/81/baba53585da791d043c10084cf9553e074548408e04ae884cfe9193bd484/nvidia_cusolver_cu12-11.7.1.2-py3-none-manylinux2014_x86_64.whl", hash = "sha256:6cf28f17f64107a0c4d7802be5ff5537b2130bfc112f25d5a30df227058ca0e6", size = 158229780, upload-time = "2024-10-01T17:05:39.875Z" },
-    { url = "https://files.pythonhosted.org/packages/7c/5f/07d0ba3b7f19be5a5ec32a8679fc9384cfd9fc6c869825e93be9f28d6690/nvidia_cusolver_cu12-11.7.1.2-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:dbbe4fc38ec1289c7e5230e16248365e375c3673c9c8bac5796e2e20db07f56e", size = 157833630, upload-time = "2024-11-20T17:43:16.77Z" },
-    { url = "https://files.pythonhosted.org/packages/d4/53/fff50a0808df7113d77e3bbc7c2b7eaed6f57d5eb80fbe93ead2aea1e09a/nvidia_cusolver_cu12-11.7.1.2-py3-none-win_amd64.whl", hash = "sha256:6813f9d8073f555444a8705f3ab0296d3e1cb37a16d694c5fc8b862a0d8706d7", size = 149287877, upload-time = "2024-10-01T17:13:49.804Z" },
-]
-
-[[package]]
 name = "nvidia-cusparse"
 version = "12.7.10.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-nvjitlink", marker = "python_full_version < '3.13'" },
+    { name = "nvidia-nvjitlink", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/60/35/abbd278fb6d039fcfb5175efa10a21007a11878bec59920d84854b47d766/nvidia_cusparse-12.7.10.12-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:597eff2cd83e3ab1d1e3a0dce9c9c879d77cf64ec2659bfdb5af6a5d02e7aaa9", size = 169043093, upload-time = "2026-07-16T09:51:37.058Z" },
     { url = "https://files.pythonhosted.org/packages/bc/46/3a9700cc13f30c9279af9a862363535c814fa27597199b21fd93cad66237/nvidia_cusparse-12.7.10.12-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:25907c75e4db1581685f06f61cc6cdecc04611765516a52373e0a18ebd69fa00", size = 150999307, upload-time = "2026-07-16T09:52:17.727Z" },
     { url = "https://files.pythonhosted.org/packages/2c/28/355676e73dd07d1a41cc33904a8b4fbb22b6fe97662e5ec47c535fe7e9e3/nvidia_cusparse-12.7.10.12-py3-none-win_amd64.whl", hash = "sha256:6b1e82056a0865c5b4f5da6adbebb15244e9a2b8aeea0838a9cf725e16523c53", size = 149276551, upload-time = "2026-07-16T10:08:16.871Z" },
-]
-
-[[package]]
-name = "nvidia-cusparse-cu12"
-version = "12.5.4.2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "nvidia-nvjitlink-cu12", marker = "python_full_version < '3.15'" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/eb/eb/6681efd0aa7df96b4f8067b3ce7246833dd36830bb4cec8896182773db7d/nvidia_cusparse_cu12-12.5.4.2-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:d25b62fb18751758fe3c93a4a08eff08effedfe4edf1c6bb5afd0890fe88f887", size = 216451147, upload-time = "2024-11-20T17:44:18.055Z" },
-    { url = "https://files.pythonhosted.org/packages/d3/56/3af21e43014eb40134dea004e8d0f1ef19d9596a39e4d497d5a7de01669f/nvidia_cusparse_cu12-12.5.4.2-py3-none-manylinux2014_aarch64.whl", hash = "sha256:7aa32fa5470cf754f72d1116c7cbc300b4e638d3ae5304cfa4a638a5b87161b1", size = 216451135, upload-time = "2024-10-01T17:06:03.826Z" },
-    { url = "https://files.pythonhosted.org/packages/06/1e/b8b7c2f4099a37b96af5c9bb158632ea9e5d9d27d7391d7eb8fc45236674/nvidia_cusparse_cu12-12.5.4.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:7556d9eca156e18184b94947ade0fba5bb47d69cec46bf8660fd2c71a4b48b73", size = 216561367, upload-time = "2024-11-20T17:44:54.824Z" },
-    { url = "https://files.pythonhosted.org/packages/43/ac/64c4316ba163e8217a99680c7605f779accffc6a4bcd0c778c12948d3707/nvidia_cusparse_cu12-12.5.4.2-py3-none-manylinux2014_x86_64.whl", hash = "sha256:23749a6571191a215cb74d1cdbff4a86e7b19f1200c071b3fcf844a5bea23a2f", size = 216561357, upload-time = "2024-10-01T17:06:29.861Z" },
-    { url = "https://files.pythonhosted.org/packages/45/ef/876ad8e4260e1128e6d4aac803d9d51baf3791ebdb4a9b8d9b8db032b4b0/nvidia_cusparse_cu12-12.5.4.2-py3-none-win_amd64.whl", hash = "sha256:4acb8c08855a26d737398cba8fb6f8f5045d93f82612b4cfd84645a2332ccf20", size = 213712630, upload-time = "2024-10-01T17:14:23.779Z" },
-]
-
-[[package]]
-name = "nvidia-cusparselt-cu12"
-version = "0.6.3"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/62/da/4de092c61c6dea1fc9c936e69308a02531d122e12f1f649825934ad651b5/nvidia_cusparselt_cu12-0.6.3-py3-none-manylinux2014_aarch64.whl", hash = "sha256:8371549623ba601a06322af2133c4a44350575f5a3108fb75f3ef20b822ad5f1", size = 156402859, upload-time = "2024-10-16T02:23:17.184Z" },
-    { url = "https://files.pythonhosted.org/packages/3b/9a/72ef35b399b0e183bc2e8f6f558036922d453c4d8237dab26c666a04244b/nvidia_cusparselt_cu12-0.6.3-py3-none-manylinux2014_x86_64.whl", hash = "sha256:e5c8a26c36445dd2e6812f1177978a24e2d37cacce7e090f297a688d1ec44f46", size = 156785796, upload-time = "2024-10-15T21:29:17.709Z" },
-    { url = "https://files.pythonhosted.org/packages/46/3e/9e1e394a02a06f694be2c97bbe47288bb7c90ea84c7e9cf88f7b28afe165/nvidia_cusparselt_cu12-0.6.3-py3-none-win_amd64.whl", hash = "sha256:3b325bcbd9b754ba43df5a311488fca11a6b5dc3d11df4d190c000cf1a0765c7", size = 155595972, upload-time = "2024-10-15T22:58:35.426Z" },
 ]
 
 [[package]]
@@ -1014,15 +879,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/46/e1/cdc1797eadf82d3a9a575a19b33fdc871a97edbec42c00b5b5e914f4aff4/nvidia_cusparselt_cu13-0.8.1-py3-none-manylinux2014_aarch64.whl", hash = "sha256:4dca476c50bf4780d46cd0bfbd82e2bc10a08e4fef7950917ce8d7578d22a23f", size = 221051344, upload-time = "2025-09-05T18:49:51.289Z" },
     { url = "https://files.pythonhosted.org/packages/34/7d/2661f2fb3ac4302f3a246f5fc030213ac60c1fe0bce84f9783dbd831dbb7/nvidia_cusparselt_cu13-0.8.1-py3-none-manylinux2014_x86_64.whl", hash = "sha256:786ce87568c303fadb5afcc7102d454cd3040d75f6f8626f5db460d1871f4dd0", size = 170148586, upload-time = "2025-09-05T18:50:50.248Z" },
     { url = "https://files.pythonhosted.org/packages/31/83/f3647ce26916c94a6ca4ff1810623e2c405cff2dea6e78d29516b2514df9/nvidia_cusparselt_cu13-0.8.1-py3-none-win_amd64.whl", hash = "sha256:dccbd362f91a7b9024d1f55ee9f548ac065027ff15d8c8b0db889ab3a8f31215", size = 156885108, upload-time = "2025-09-05T18:51:35.958Z" },
-]
-
-[[package]]
-name = "nvidia-nccl-cu12"
-version = "2.26.2"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/69/5b/ca2f213f637305633814ae8c36b153220e40a07ea001966dcd87391f3acb/nvidia_nccl_cu12-2.26.2-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:5c196e95e832ad30fbbb50381eb3cbd1fadd5675e587a548563993609af19522", size = 291671495, upload-time = "2025-03-13T00:30:07.805Z" },
-    { url = "https://files.pythonhosted.org/packages/67/ca/f42388aed0fddd64ade7493dbba36e1f534d4e6fdbdd355c6a90030ae028/nvidia_nccl_cu12-2.26.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:694cf3879a206553cc9d7dbda76b13efaf610fdb70a50cba303de1b0d1530ac6", size = 201319755, upload-time = "2025-03-13T00:29:55.296Z" },
 ]
 
 [[package]]
@@ -1046,21 +902,11 @@ wheels = [
 ]
 
 [[package]]
-name = "nvidia-nvjitlink-cu12"
-version = "12.6.85"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/9d/d7/c5383e47c7e9bf1c99d5bd2a8c935af2b6d705ad831a7ec5c97db4d82f4f/nvidia_nvjitlink_cu12-12.6.85-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl", hash = "sha256:eedc36df9e88b682efe4309aa16b5b4e78c2407eac59e8c10a6a47535164369a", size = 19744971, upload-time = "2024-11-20T17:46:53.366Z" },
-    { url = "https://files.pythonhosted.org/packages/31/db/dc71113d441f208cdfe7ae10d4983884e13f464a6252450693365e166dcf/nvidia_nvjitlink_cu12-12.6.85-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:cf4eaa7d4b6b543ffd69d6abfb11efdeb2db48270d94dfd3a452c24150829e41", size = 19270338, upload-time = "2024-11-20T17:46:29.758Z" },
-    { url = "https://files.pythonhosted.org/packages/89/76/93c1467b1387387440a4d25102d86b7794535449b689f8e2dc22c1c8ff7f/nvidia_nvjitlink_cu12-12.6.85-py3-none-win_amd64.whl", hash = "sha256:e61120e52ed675747825cdd16febc6a0730537451d867ee58bee3853b1b13d1c", size = 161908572, upload-time = "2024-11-20T17:52:40.124Z" },
-]
-
-[[package]]
 name = "nvidia-nvshmem-cu13"
 version = "3.7.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cuda-cccl", marker = "python_full_version < '3.13'" },
+    { name = "nvidia-cuda-cccl", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/81/11/1767ef120299972822a43aceffbc81ac813aad2089d817e36e4e12aa4c9c/nvidia_nvshmem_cu13-3.7.2-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:0e748308b9e0a8a8d81859353f3e6c98fbe85a85f652a915a2ba60149a0bd124", size = 135174619, upload-time = "2026-07-17T19:24:15.404Z" },
@@ -1075,18 +921,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/49/ee/16bde09927e7ffacd50b117cd7d1dc764d145f03249fc41fdf6dfba3301f/nvidia_nvtx-13.2.86-py3-none-manylinux1_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:968ce72baee2a01791c7d3254000eac81f24677b0b91c62d21b449a1f309c245", size = 153463, upload-time = "2026-07-16T09:41:23.242Z" },
     { url = "https://files.pythonhosted.org/packages/52/5f/74e2d29240de30a971d59ca20f4a3c4f2720cd49752809eeb4177d385c2c/nvidia_nvtx-13.2.86-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:1c6ae1be92fba569dd271f7b9b3056f99f5642726dc6c53d1b93ae4110c398fb", size = 154292, upload-time = "2026-07-16T09:40:53.791Z" },
     { url = "https://files.pythonhosted.org/packages/df/b3/00239b7a93d2f44dabce1c2b5579d275e83678d6699727ec43de427523ac/nvidia_nvtx-13.2.86-py3-none-win_amd64.whl", hash = "sha256:7f3f430a87bb1e2db3371832d21a5c1efcf77bef7cacfd772fd71649e121cd58", size = 142533, upload-time = "2026-07-16T10:03:02.777Z" },
-]
-
-[[package]]
-name = "nvidia-nvtx-cu12"
-version = "12.6.77"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b9/93/80f8a520375af9d7ee44571a6544653a176e53c2b8ccce85b97b83c2491b/nvidia_nvtx_cu12-12.6.77-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:f44f8d86bb7d5629988d61c8d3ae61dddb2015dee142740536bc7481b022fe4b", size = 90549, upload-time = "2024-11-20T17:38:17.387Z" },
-    { url = "https://files.pythonhosted.org/packages/2b/53/36e2fd6c7068997169b49ffc8c12d5af5e5ff209df6e1a2c4d373b3a638f/nvidia_nvtx_cu12-12.6.77-py3-none-manylinux2014_aarch64.whl", hash = "sha256:adcaabb9d436c9761fca2b13959a2d237c5f9fd406c8e4b723c695409ff88059", size = 90539, upload-time = "2024-10-01T17:00:27.179Z" },
-    { url = "https://files.pythonhosted.org/packages/56/9a/fff8376f8e3d084cd1530e1ef7b879bb7d6d265620c95c1b322725c694f4/nvidia_nvtx_cu12-12.6.77-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:b90bed3df379fa79afbd21be8e04a0314336b8ae16768b58f2d34cb1d04cd7d2", size = 89276, upload-time = "2024-11-20T17:38:27.621Z" },
-    { url = "https://files.pythonhosted.org/packages/9e/4e/0d0c945463719429b7bd21dece907ad0bde437a2ff12b9b12fee94722ab0/nvidia_nvtx_cu12-12.6.77-py3-none-manylinux2014_x86_64.whl", hash = "sha256:6574241a3ec5fdc9334353ab8c479fe75841dbe8f4532a8fc97ce63503330ba1", size = 89265, upload-time = "2024-10-01T17:00:38.172Z" },
-    { url = "https://files.pythonhosted.org/packages/f7/cd/98a447919d4ed14d407ac82b14b0a0c9c1dbfe81099934b1fc3bfd1e6316/nvidia_nvtx_cu12-12.6.77-py3-none-win_amd64.whl", hash = "sha256:2fb11a4af04a5e6c84073e6404d26588a34afd35379f0855a99797897efa75c0", size = 56434, upload-time = "2024-10-01T17:11:13.124Z" },
 ]
 
 [[package]]
@@ -1160,7 +994,7 @@ beat-this = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "pyyaml", marker = "python_full_version < '3.13' and platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "rotary-embedding-torch", marker = "python_full_version < '3.13' and platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "torch", version = "2.7.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "torch", marker = "python_full_version < '3.13' and platform_machine == 'arm64' and sys_platform == 'darwin'" },
 ]
 dev = [
     { name = "mypy" },
@@ -1172,7 +1006,7 @@ lossprint = [
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "onnx", marker = "python_full_version < '3.13' and platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "onnxruntime", marker = "python_full_version < '3.13' and platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "torch", marker = "python_full_version < '3.13' and platform_machine == 'arm64' and sys_platform == 'darwin'" },
 ]
 
 [package.metadata]
@@ -1185,7 +1019,7 @@ beat-this = [
     { name = "numpy", marker = "python_full_version == '3.12.*' and platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = "==2.2.6" },
     { name = "pyyaml", marker = "python_full_version == '3.12.*' and platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = "==6.0.4" },
     { name = "rotary-embedding-torch", marker = "python_full_version == '3.12.*' and platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = "==0.9.2" },
-    { name = "torch", marker = "python_full_version == '3.12.*' and platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = "==2.7.0" },
+    { name = "torch", marker = "python_full_version == '3.12.*' and platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = "==2.15.0" },
 ]
 dev = [
     { name = "mypy", specifier = ">=2.4.1" },
@@ -1349,7 +1183,7 @@ version = "0.9.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "einops", marker = "python_full_version < '3.15'" },
-    { name = "torch", version = "2.7.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
+    { name = "torch", marker = "python_full_version < '3.15'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/42/45/a363e3848971bb77bfdbf02895f6d47e0db0b2eca19e3c256195c3511505/rotary_embedding_torch-0.9.2.tar.gz", hash = "sha256:5eb7c8e899af5fb3cfa24f9e5902663183ef77c9e3fa55f478d0de34d183431b", size = 13361, upload-time = "2026-11-07T14:09:09.22Z" }
 wheels = [
@@ -1430,72 +1264,23 @@ wheels = [
 
 [[package]]
 name = "torch"
-version = "2.7.0"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "python_full_version < '3.15'",
-]
-dependencies = [
-    { name = "filelock", marker = "python_full_version < '3.15'" },
-    { name = "fsspec", marker = "python_full_version < '3.15'" },
-    { name = "jinja2", marker = "python_full_version < '3.15'" },
-    { name = "networkx", marker = "python_full_version < '3.15'" },
-    { name = "nvidia-cublas-cu12", marker = "python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "nvidia-cuda-cupti-cu12", marker = "python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "nvidia-cuda-nvrtc-cu12", marker = "python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "nvidia-cuda-runtime-cu12", marker = "python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "nvidia-cudnn-cu12", marker = "python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "nvidia-cufft-cu12", marker = "python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "nvidia-cufile-cu12", marker = "python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "nvidia-curand-cu12", marker = "python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "nvidia-cusolver-cu12", marker = "python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "nvidia-cusparse-cu12", marker = "python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "nvidia-cusparselt-cu12", marker = "python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "nvidia-nccl-cu12", marker = "python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "nvidia-nvjitlink-cu12", marker = "python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "nvidia-nvtx-cu12", marker = "python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "setuptools", marker = "python_full_version < '3.15'" },
-    { name = "sympy", marker = "python_full_version < '3.15'" },
-    { name = "triton", version = "3.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "typing-extensions", marker = "python_full_version < '3.15'" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/aa/5e/ac759f4c0ab7c01feffa777bd68b43d2ac61560a9770eeac074b450f81d4/torch-2.7.0-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:36a6368c7ace41ad1c0f69f18056020b6a5ca47bedaca9a2f3b578f5a104c26c", size = 99013250, upload-time = "2025-04-23T14:35:15.589Z" },
-    { url = "https://files.pythonhosted.org/packages/9c/58/2d245b6f1ef61cf11dfc4aceeaacbb40fea706ccebac3f863890c720ab73/torch-2.7.0-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:15aab3e31c16feb12ae0a88dba3434a458874636f360c567caa6a91f6bfba481", size = 865042157, upload-time = "2025-04-23T14:32:56.011Z" },
-    { url = "https://files.pythonhosted.org/packages/44/80/b353c024e6b624cd9ce1d66dcb9d24e0294680f95b369f19280e241a0159/torch-2.7.0-cp312-cp312-win_amd64.whl", hash = "sha256:f56d4b2510934e072bab3ab8987e00e60e1262fb238176168f5e0c43a1320c6d", size = 212482262, upload-time = "2025-04-23T14:35:03.527Z" },
-    { url = "https://files.pythonhosted.org/packages/ee/8d/b2939e5254be932db1a34b2bd099070c509e8887e0c5a90c498a917e4032/torch-2.7.0-cp312-none-macosx_11_0_arm64.whl", hash = "sha256:30b7688a87239a7de83f269333651d8e582afffce6f591fff08c046f7787296e", size = 68574294, upload-time = "2025-04-23T14:34:47.098Z" },
-    { url = "https://files.pythonhosted.org/packages/14/24/720ea9a66c29151b315ea6ba6f404650834af57a26b2a04af23ec246b2d5/torch-2.7.0-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:868ccdc11798535b5727509480cd1d86d74220cfdc42842c4617338c1109a205", size = 99015553, upload-time = "2025-04-23T14:34:41.075Z" },
-    { url = "https://files.pythonhosted.org/packages/4b/27/285a8cf12bd7cd71f9f211a968516b07dcffed3ef0be585c6e823675ab91/torch-2.7.0-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:9b52347118116cf3dff2ab5a3c3dd97c719eb924ac658ca2a7335652076df708", size = 865046389, upload-time = "2025-04-23T14:32:01.16Z" },
-    { url = "https://files.pythonhosted.org/packages/74/c8/2ab2b6eadc45554af8768ae99668c5a8a8552e2012c7238ded7e9e4395e1/torch-2.7.0-cp313-cp313-win_amd64.whl", hash = "sha256:434cf3b378340efc87c758f250e884f34460624c0523fe5c9b518d205c91dd1b", size = 212490304, upload-time = "2025-04-23T14:33:57.108Z" },
-    { url = "https://files.pythonhosted.org/packages/28/fd/74ba6fde80e2b9eef4237fe668ffae302c76f0e4221759949a632ca13afa/torch-2.7.0-cp313-cp313t-macosx_14_0_arm64.whl", hash = "sha256:edad98dddd82220465b106506bb91ee5ce32bd075cddbcf2b443dfaa2cbd83bf", size = 68856166, upload-time = "2025-04-23T14:34:04.012Z" },
-    { url = "https://files.pythonhosted.org/packages/cb/b4/8df3f9fe6bdf59e56a0e538592c308d18638eb5f5dc4b08d02abb173c9f0/torch-2.7.0-cp313-cp313t-manylinux_2_28_aarch64.whl", hash = "sha256:2a885fc25afefb6e6eb18a7d1e8bfa01cc153e92271d980a49243b250d5ab6d9", size = 99091348, upload-time = "2025-04-23T14:33:48.975Z" },
-    { url = "https://files.pythonhosted.org/packages/9d/f5/0bd30e9da04c3036614aa1b935a9f7e505a9e4f1f731b15e165faf8a4c74/torch-2.7.0-cp313-cp313t-manylinux_2_28_x86_64.whl", hash = "sha256:176300ff5bc11a5f5b0784e40bde9e10a35c4ae9609beed96b4aeb46a27f5fae", size = 865104023, upload-time = "2025-04-23T14:30:40.537Z" },
-    { url = "https://files.pythonhosted.org/packages/d1/b7/2235d0c3012c596df1c8d39a3f4afc1ee1b6e318d469eda4c8bb68566448/torch-2.7.0-cp313-cp313t-win_amd64.whl", hash = "sha256:d0ca446a93f474985d81dc866fcc8dccefb9460a29a456f79d99c29a78a66993", size = 212750916, upload-time = "2025-04-23T14:32:22.91Z" },
-    { url = "https://files.pythonhosted.org/packages/90/48/7e6477cf40d48cc0a61fa0d41ee9582b9a316b12772fcac17bc1a40178e7/torch-2.7.0-cp313-none-macosx_11_0_arm64.whl", hash = "sha256:27f5007bdf45f7bb7af7f11d1828d5c2487e030690afb3d89a651fd7036a390e", size = 68575074, upload-time = "2025-04-23T14:32:38.136Z" },
-]
-
-[[package]]
-name = "torch"
 version = "2.15.0"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "python_full_version < '3.13'",
-]
 dependencies = [
-    { name = "cuda-bindings", marker = "python_full_version < '3.13' and sys_platform == 'linux'" },
-    { name = "cuda-toolkit", extra = ["cublas", "cudart", "cufft", "cufile", "cupti", "cusolver", "cusparse", "nvjitlink", "nvrtc", "nvtx"], marker = "(python_full_version < '3.13' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-lossprint') or (extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint')" },
-    { name = "filelock", marker = "python_full_version < '3.13'" },
-    { name = "fsspec", marker = "python_full_version < '3.13'" },
-    { name = "jinja2", marker = "python_full_version < '3.13'" },
-    { name = "networkx", marker = "python_full_version < '3.13'" },
-    { name = "nvidia-cudnn-cu13", marker = "python_full_version < '3.13' and sys_platform == 'linux'" },
-    { name = "nvidia-cusparselt-cu13", marker = "python_full_version < '3.13' and sys_platform == 'linux'" },
-    { name = "nvidia-nccl-cu13", marker = "python_full_version < '3.13' and sys_platform == 'linux'" },
-    { name = "nvidia-nvshmem-cu13", marker = "python_full_version < '3.13' and sys_platform == 'linux'" },
-    { name = "setuptools", marker = "python_full_version < '3.13'" },
-    { name = "sympy", marker = "python_full_version < '3.13'" },
-    { name = "triton", version = "3.9.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and sys_platform == 'linux'" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
+    { name = "cuda-bindings", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and sys_platform == 'linux' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "cuda-toolkit", extra = ["cublas", "cudart", "cufft", "cufile", "cupti", "cusolver", "cusparse", "nvjitlink", "nvrtc", "nvtx"], marker = "python_full_version >= '3.13' and python_full_version < '3.15' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and sys_platform == 'linux' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "filelock", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "fsspec", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "jinja2", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "networkx", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "nvidia-cudnn-cu13", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and sys_platform == 'linux' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "nvidia-cusparselt-cu13", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and sys_platform == 'linux' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "nvidia-nccl-cu13", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and sys_platform == 'linux' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "nvidia-nvshmem-cu13", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and sys_platform == 'linux' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "setuptools", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "sympy", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "triton", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and sys_platform == 'linux' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and sys_platform == 'linux' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
+    { name = "typing-extensions", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'group-16-overtone-scripts-beat-this' or python_full_version < '3.13' and (extra == 'group-16-overtone-scripts-beat-this' or extra == 'group-16-overtone-scripts-lossprint') or extra == 'group-16-overtone-scripts-beat-this' and extra == 'group-16-overtone-scripts-lossprint'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/17/24/7b9b755e8c4dd2395c6a94bab6a4ed8aded1735ff2538bc63cbba8abeddd/torch-2.15.0-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:593e5fd0c204284890d1c3dff643be34e549e1d24523e13402510f960d4da438", size = 138558517, upload-time = "2026-10-28T15:16:35.918Z" },
@@ -1561,19 +1346,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/0d/ea/b2a5bd54b28a324dae8211928b2d730b6547500342c7e6c6dea08bd0a485/tqdm-4.70.1.tar.gz", hash = "sha256:cefd0eca11b2a37a3aee776544d4f4ae913f02688135b5556b8788dfa474afc4", size = 171846, upload-time = "2026-09-11T07:25:16.601Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl", hash = "sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73", size = 80199, upload-time = "2026-09-11T07:25:14.599Z" },
-]
-
-[[package]]
-name = "triton"
-version = "3.3.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "setuptools", marker = "python_full_version < '3.15'" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/11/53/ce18470914ab6cfbec9384ee565d23c4d1c55f0548160b1c7b33000b11fd/triton-3.3.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:b68c778f6c4218403a6bd01be7484f6dc9e20fe2083d22dd8aef33e3b87a10a3", size = 156504509, upload-time = "2025-04-09T20:27:40.413Z" },
-    { url = "https://files.pythonhosted.org/packages/7d/74/4bf2702b65e93accaa20397b74da46fb7a0356452c1bb94dbabaf0582930/triton-3.3.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:47bc87ad66fa4ef17968299acacecaab71ce40a238890acc6ad197c3abe2b8f1", size = 156516468, upload-time = "2025-04-09T20:27:48.196Z" },
-    { url = "https://files.pythonhosted.org/packages/0a/93/f28a696fa750b9b608baa236f8225dd3290e5aff27433b06143adc025961/triton-3.3.0-cp313-cp313t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ce4700fc14032af1e049005ae94ba908e71cd6c2df682239aed08e49bc71b742", size = 156580729, upload-time = "2025-04-09T20:27:55.424Z" },
 ]
 
 [[package]]

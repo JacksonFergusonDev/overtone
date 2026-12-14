@@ -23,7 +23,7 @@ lossprint = [
 # convert-beat-this-coreml.py: uv run --group beat-this
 beat-this = [
     "coremltools==9.0 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "torch==2.7.0 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "torch==2.15.0; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
     "numpy==2.2.6 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
     "beat-this==1.1.0 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
     "einops==0.8.2 ; python_full_version == '3.12.*' and sys_platform == 'darwin' and platform_machine == 'arm64'",
