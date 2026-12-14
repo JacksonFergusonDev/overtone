@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { HotkeysProvider } from "react-hotkeys-hook";
+import { ContextMenu } from "./components/ContextMenu";
 import { DuplicatesView } from "./components/DuplicatesView";
 import { FileDropZone } from "./components/FileDropZone";
 import { Inspector } from "./components/Inspector";
@@ -55,6 +56,17 @@ function Shell() {
   return (
     <div
       className={`app${showInspector ? " with-inspector" : ""}${immersive ? " immersive" : ""}`}
+      onContextMenu={(event) => {
+        const target = event.target as HTMLElement | null;
+        if (
+          target?.closest(
+            'input, textarea, [contenteditable="true"], [contenteditable=""]',
+          )
+        ) {
+          return;
+        }
+        event.preventDefault();
+      }}
     >
       <Sidebar />
       <main className="main">
@@ -80,6 +92,7 @@ function Shell() {
       {modal === "palette" && <QuickTagPalette />}
       {modal === "shortcuts" && <ShortcutsOverlay />}
       <ConfirmDialog />
+      <ContextMenu />
     </div>
   );
 }

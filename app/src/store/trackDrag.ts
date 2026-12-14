@@ -1,12 +1,14 @@
 import { create } from "zustand";
-import type { TrackId, VibeId } from "../lib/types";
-import { addVibeToTracks } from "./actions";
+import type { DeckSide, TrackId, VibeId } from "../lib/types";
+import { addVibeToTracks, openTracksInQuickDouble } from "./actions";
+import { replaceQuickDoubleDeck } from "./quickDouble";
+import { notify } from "./toasts";
 
 /**
  * Tracks being dragged out of a table. On macOS, Tauri's native drag handler
  * takes every drag that enters the window, so the page never sees `drop`
  * for its own drags. `FileDropZone` reads this store instead and finds the
- * vibe under the pointer from Tauri's drag positions.
+ * drop target under the pointer from Tauri's drag positions.
  *
  * Those positions sit a fixed distance from the real pointer on macOS (about
  * the title bar's height, below it), so the page can't use them as they
@@ -18,11 +20,17 @@ interface TrackDragState {
   ids: TrackId[] | null;
   /** The vibe row under the pointer, highlighted as the drop target. */
   overVibe: VibeId | null;
+  /** Hover state on the Quick Double sidebar item ("accept" for 1-2 tracks, "reject" for >2). */
+  overDoubleNav: "accept" | "reject" | null;
+  /** Quick Double deck ("a" or "b") under the pointer during a drag. */
+  overDoubleDeck: DeckSide | null;
 }
 
 export const useTrackDrag = create<TrackDragState>(() => ({
   ids: null,
   overVibe: null,
+  overDoubleNav: null,
+  overDoubleDeck: null,
 }));
 
 type Point = { x: number; y: number };
@@ -38,7 +46,12 @@ export function startTrackDrag(ids: TrackId[], x: number, y: number): void {
   clearTimeout(clearTimer);
   origin = { x, y };
   offset = null;
-  useTrackDrag.setState({ ids, overVibe: null });
+  useTrackDrag.setState({
+    ids,
+    overVibe: null,
+    overDoubleNav: null,
+    overDoubleDeck: null,
+  });
 }
 
 /**
@@ -48,7 +61,12 @@ export function startTrackDrag(ids: TrackId[], x: number, y: number): void {
 export function endTrackDrag(): void {
   clearTimeout(clearTimer);
   clearTimer = setTimeout(() => {
-    useTrackDrag.setState({ ids: null, overVibe: null });
+    useTrackDrag.setState({
+      ids: null,
+      overVibe: null,
+      overDoubleNav: null,
+      overDoubleDeck: null,
+    });
   }, 1000);
 }
 
@@ -58,6 +76,20 @@ export function vibeAt(x: number, y: number): VibeId | null {
   const row = element?.closest<HTMLElement>("[data-vibe-id]");
   const id = Number(row?.dataset.vibeId);
   return row && Number.isFinite(id) ? id : null;
+}
+
+/** Whether the Quick Double sidebar nav item is at a point in CSS pixels. */
+export function doubleNavAt(x: number, y: number): boolean {
+  const element = document.elementFromPoint(x, y);
+  return element?.closest('[data-drop-target="quick-double"]') !== null;
+}
+
+/** The Quick Double deck card ("a" or "b") at a point in CSS pixels, if any. */
+export function doubleDeckAt(x: number, y: number): DeckSide | null {
+  const element = document.elementFromPoint(x, y);
+  const deck =
+    element?.closest<HTMLElement>("[data-double-deck]")?.dataset.doubleDeck;
+  return deck === "a" || deck === "b" ? deck : null;
 }
 
 /** Maps a Tauri drag position to the page, measuring the offset first. */
@@ -70,23 +102,64 @@ function toPage(x: number, y: number): Point {
 
 /** Follows the pointer during a track drag, from Tauri's position. */
 export function trackDragOver(x: number, y: number): void {
-  if (useTrackDrag.getState().ids === null) return;
+  const state = useTrackDrag.getState();
+  if (state.ids === null) return;
   const at = toPage(x, y);
   const overVibe = vibeAt(at.x, at.y);
-  if (overVibe !== useTrackDrag.getState().overVibe) {
-    useTrackDrag.setState({ overVibe });
+  const overDoubleNav: "accept" | "reject" | null = doubleNavAt(at.x, at.y)
+    ? state.ids.length <= 2
+      ? "accept"
+      : "reject"
+    : null;
+  const overDoubleDeck =
+    state.ids.length <= 2 ? doubleDeckAt(at.x, at.y) : null;
+  if (
+    overVibe !== state.overVibe ||
+    overDoubleNav !== state.overDoubleNav ||
+    overDoubleDeck !== state.overDoubleDeck
+  ) {
+    useTrackDrag.setState({ overVibe, overDoubleNav, overDoubleDeck });
   }
 }
 
-/** Ends a track drag at Tauri's position: tags the tracks with the vibe there. */
+/** Ends a track drag at Tauri's position: routes to vibe, Quick Double nav, or Quick Double deck. */
 export function dropTrackDrag(x: number, y: number): void {
   const { ids } = useTrackDrag.getState();
   const at = toPage(x, y);
   clearTimeout(clearTimer);
   origin = null;
   offset = null;
-  useTrackDrag.setState({ ids: null, overVibe: null });
+  useTrackDrag.setState({
+    ids: null,
+    overVibe: null,
+    overDoubleNav: null,
+    overDoubleDeck: null,
+  });
   if (ids === null || ids.length === 0) return;
+
   const vibe = vibeAt(at.x, at.y);
-  if (vibe !== null) void addVibeToTracks(ids, vibe);
+  if (vibe !== null) {
+    void addVibeToTracks(ids, vibe);
+    return;
+  }
+
+  if (doubleNavAt(at.x, at.y)) {
+    if (ids.length > 2) {
+      notify("Quick Double accepts at most two tracks.");
+    } else {
+      openTracksInQuickDouble(ids);
+    }
+    return;
+  }
+
+  const deck = doubleDeckAt(at.x, at.y);
+  if (deck !== null) {
+    if (ids.length === 1) {
+      replaceQuickDoubleDeck(deck, ids[0]);
+    } else if (ids.length === 2) {
+      openTracksInQuickDouble(ids);
+    } else {
+      notify("Quick Double accepts at most two tracks.");
+    }
+  }
 }

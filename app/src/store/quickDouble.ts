@@ -527,6 +527,67 @@ export function swapDoubleDecks(): void {
   });
 }
 
+/** Replaces Deck A or Deck B with `trackId`, swapping decks if it is already loaded on the other side. */
+export function replaceQuickDoubleDeck(
+  side: DeckSide,
+  trackId: TrackId,
+  autoplay = true,
+): void {
+  const s = useQuickDouble.getState();
+  if (side === "a") {
+    if (s.trackAId === trackId) return;
+    if (s.trackBId === trackId) {
+      swapDoubleDecks();
+      return;
+    }
+    const other =
+      s.trackBId ??
+      currentCandidatesForDeckA(trackId, {
+        harmonicOnly: false,
+        withinSixPct: false,
+        query: "",
+      })[0]?.track.id ??
+      null;
+    if (other === null) {
+      notify(
+        "Quick Double needs at least two playable tracks in your library.",
+      );
+      return;
+    }
+    void loadDoublePair(trackId, other, {
+      anchorAId: null,
+      barOffsetB: 0,
+      nudgeMs: null,
+      autoplay,
+    });
+    return;
+  }
+
+  if (s.trackBId === trackId) return;
+  if (s.trackAId === trackId) {
+    swapDoubleDecks();
+    return;
+  }
+  const other =
+    s.trackAId ??
+    currentCandidatesForDeckA(trackId, {
+      harmonicOnly: false,
+      withinSixPct: false,
+      query: "",
+    })[0]?.track.id ??
+    null;
+  if (other === null) {
+    notify("Quick Double needs at least two playable tracks in your library.");
+    return;
+  }
+  void loadDoublePair(other, trackId, {
+    anchorBId: null,
+    barOffsetB: 0,
+    nudgeMs: null,
+    autoplay,
+  });
+}
+
 /** Steps Deck B to the next (+1) or previous (-1) candidate in the ranked candidate list. */
 export function stepCandidateB(direction: 1 | -1): void {
   const s = useQuickDouble.getState();

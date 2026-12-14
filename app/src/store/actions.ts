@@ -34,14 +34,16 @@ export function goTo(view: View): void {
     showVibe(null);
     return;
   }
-  setView(view);
   if (view === "double") {
+    const sourceTable = activeTable(useUi.getState());
+    setView(view);
     const qd = useQuickDouble.getState();
     if (!qd.plan && !qd.loading) {
-      seedQuickDoubleFromContext(false);
+      seedQuickDoubleFromContext(false, sourceTable);
     }
     return;
   }
+  setView(view);
   if (view !== "review") return;
   const ids = currentVisibleIds("review");
   const cursor = useUi.getState().tables.review.selection.cursor;
@@ -57,13 +59,78 @@ export function goTo(view: View): void {
  *   compatible candidate in the library.
  */
 export function auditionQuickDouble(): void {
+  const sourceTable = activeTable(useUi.getState());
   setView("double");
-  seedQuickDoubleFromContext(true);
+  seedQuickDoubleFromContext(true, sourceTable);
 }
 
-function seedQuickDoubleFromContext(autoplay: boolean): void {
+/**
+ * Opens Quick Double with 1 or 2 explicit tracks (e.g., from drag-and-drop or a context menu).
+ * Rejects more than 2 tracks with a notification.
+ */
+export function openTracksInQuickDouble(
+  rawIds: readonly TrackId[],
+  autoplay = true,
+): void {
+  const uniqueIds = Array.from(new Set(rawIds));
+  if (uniqueIds.length === 0) return;
+  if (uniqueIds.length > 2) {
+    notify("Quick Double accepts at most two tracks.");
+    return;
+  }
+
+  const lib = useLibrary.getState();
+  const playable = (id: TrackId) => lib.tracks.get(id)?.missing_since === null;
+  const playableIds = uniqueIds.filter(playable);
+  if (playableIds.length === 0) {
+    notify("Choose a playable track to open in Quick Double.");
+    return;
+  }
+
+  setView("double");
+
+  if (playableIds.length === 2) {
+    void loadDoublePair(playableIds[0], playableIds[1], {
+      anchorAId: null,
+      anchorBId: null,
+      barOffsetB: 0,
+      nudgeMs: null,
+      autoplay,
+    });
+    return;
+  }
+
+  const deckA = playableIds[0];
+  const candidates = currentCandidatesForDeckA(deckA, {
+    harmonicOnly: false,
+    withinSixPct: false,
+    query: "",
+  });
+  const deckB =
+    candidates[0]?.track.id ??
+    lib.order.find((id) => id !== deckA && playable(id)) ??
+    null;
+
+  if (deckB === null) {
+    notify("Quick Double needs at least two playable tracks in your library.");
+    return;
+  }
+
+  void loadDoublePair(deckA, deckB, {
+    anchorAId: null,
+    anchorBId: null,
+    barOffsetB: 0,
+    nudgeMs: null,
+    autoplay,
+  });
+}
+
+function seedQuickDoubleFromContext(
+  autoplay: boolean,
+  sourceTable: TableKey | null = activeTable(useUi.getState()),
+): void {
   const ui = useUi.getState();
-  const key = activeTable(ui);
+  const key = sourceTable ?? activeTable(ui);
   const selected = key
     ? selectedInOrder(ui.tables[key].selection, currentVisibleIds(key))
     : [];

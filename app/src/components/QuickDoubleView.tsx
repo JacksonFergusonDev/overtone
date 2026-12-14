@@ -9,7 +9,15 @@ import {
   RotateCcw,
   Search,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { INSTRUMENTS } from "../lib/arrangement";
 import { formatBpm, formatClock, trackTitle } from "../lib/format";
@@ -33,8 +41,11 @@ import type {
 import { SECTION_COLORS_CSS } from "../lib/visualizer/frame";
 import { curveLevel } from "../lib/visualizer/musicMap";
 import { canvasSize, clampTime, timeToX, xToTime } from "../lib/waveform";
+import { openTracksInQuickDouble } from "../store/actions";
+import { openContextMenu } from "../store/contextMenu";
 import { useLibrary } from "../store/library";
 import { useMusicMap } from "../store/musicMaps";
+import { playTrack } from "../store/player";
 import {
   cycleDoubleEqPreset,
   doublePlaybackClock,
@@ -42,6 +53,7 @@ import {
   jumpDoublePreRoll,
   loadDoublePair,
   nudgeDeckB,
+  replaceQuickDoubleDeck,
   resetDeckBBars,
   resetDeckBNudge,
   seekDouble,
@@ -57,7 +69,10 @@ import {
   toggleDoublePlay,
   useQuickDouble,
 } from "../store/quickDouble";
-import { useUi } from "../store/ui";
+import { notify } from "../store/toasts";
+import { endTrackDrag, startTrackDrag, useTrackDrag } from "../store/trackDrag";
+import { openTrackInspect, useUi } from "../store/ui";
+import { TRACK_DRAG_TYPE } from "./TrackTable";
 import { LANE_COLORS } from "./Waveform";
 
 const COL_W = 2;
@@ -453,11 +468,97 @@ function DeckCard({
         ? `${formatBpm(deck.bpm)} ×${plan.compatibility.octave_factor} → ${formatBpm(plan.deck_a.bpm)} (${formatStretchPct(plan.compatibility.stretch_pct)})`
         : `${formatBpm(deck.bpm)} → ${formatBpm(plan.deck_a.bpm)} (${formatStretchPct(plan.compatibility.stretch_pct)})`;
 
+  const [htmlDropOver, setHtmlDropOver] = useState(false);
+  const nativeDropOver = useTrackDrag((s) => s.overDoubleDeck === side);
+  const draggedIds = useTrackDrag((s) => s.ids);
+  const isDropOver = htmlDropOver || nativeDropOver;
+  const draggedCount = draggedIds?.length ?? 1;
+
+  const parseDraggedIds = (event: DragEvent): number[] | null => {
+    const data = event.dataTransfer.getData(TRACK_DRAG_TYPE);
+    if (data) {
+      try {
+        const parsed = JSON.parse(data) as number[];
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        // Ignore malformed drag payloads.
+      }
+    }
+    return useTrackDrag.getState().ids;
+  };
+
+  const onDeckContextMenu = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const label = side.toUpperCase();
+    openContextMenu(event.clientX, event.clientY, [
+      {
+        label: "Swap Deck A ↔ B",
+        onSelect: () => swapDoubleDecks(),
+      },
+      {
+        label: isSolo ? `Unsolo Deck ${label}` : `Solo Deck ${label}`,
+        shortcut: label,
+        onSelect: () => toggleDeckSolo(side),
+      },
+      {
+        label: ownsBass
+          ? `Give Bass to Deck ${side === "a" ? "B" : "A"}`
+          : `Give Bass to Deck ${label}`,
+        shortcut: "X",
+        onSelect: () => flipBassOwner(),
+      },
+      { type: "separator" },
+      {
+        label: "Inspect Track",
+        onSelect: () => openTrackInspect(deck.track_id),
+      },
+    ]);
+  };
+
   return (
     <section
-      className={`qd-deck${ownsBass ? " owns-bass" : ""}${muted ? " is-muted" : ""}`}
+      className={`qd-deck${ownsBass ? " owns-bass" : ""}${muted ? " is-muted" : ""}${isDropOver ? " drop-target" : ""}`}
+      data-double-deck={side}
       aria-label={`Deck ${side.toUpperCase()}`}
+      onContextMenu={onDeckContextMenu}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes(TRACK_DRAG_TYPE)) return;
+        const count = useTrackDrag.getState().ids?.length ?? 1;
+        if (count > 2) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+        setHtmlDropOver(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setHtmlDropOver(false);
+        }
+      }}
+      onDrop={(event) => {
+        setHtmlDropOver(false);
+        if (!event.dataTransfer.types.includes(TRACK_DRAG_TYPE)) return;
+        event.preventDefault();
+        const ids = parseDraggedIds(event);
+        if (!ids || ids.length === 0) return;
+        if (ids.length === 1) {
+          replaceQuickDoubleDeck(side, ids[0]);
+        } else if (ids.length === 2) {
+          openTracksInQuickDouble(ids);
+        } else {
+          notify("Quick Double accepts at most two tracks.");
+        }
+      }}
     >
+      {isDropOver && (
+        <div className="qd-deck-drop-overlay" aria-live="polite">
+          <span>
+            {draggedCount === 2
+              ? "Drop to load Deck A + B"
+              : `Drop to replace Deck ${side.toUpperCase()}`}
+          </span>
+        </div>
+      )}
       <div className="qd-deck-head">
         <span className={`qd-deck-badge deck-${side}`}>
           {side.toUpperCase()}
@@ -968,7 +1069,8 @@ export function QuickDoubleView() {
         >
           <div className="filter-bar qd-candidate-bar">
             <span className="qd-cand-heading">
-              Deck B candidates for <strong>{trackTitle(trackA)}</strong>
+              Matches for <strong>{trackTitle(trackA)}</strong>
+              <span className="dim small"> · Drag onto A or B</span>
             </span>
             <label className="search qd-cand-search">
               <Search size={13} aria-hidden="true" />
@@ -1034,22 +1136,69 @@ export function QuickDoubleView() {
           >
             {candidates.slice(0, 150).map((cand) => {
               const selected = cand.track.id === trackBId;
+              const loadIntoDeckB = () => {
+                if (trackAId !== null) {
+                  void loadDoublePair(trackAId, cand.track.id, {
+                    anchorBId: null,
+                    barOffsetB: 0,
+                    nudgeMs: null,
+                    autoplay: true,
+                  });
+                }
+              };
               return (
-                <button
+                <div
                   key={cand.track.id}
-                  type="button"
                   role="option"
+                  tabIndex={0}
+                  draggable
                   aria-selected={selected}
                   className={`qd-cand-row${selected ? " selected" : ""}`}
-                  onClick={() => {
-                    if (trackAId !== null) {
-                      void loadDoublePair(trackAId, cand.track.id, {
-                        anchorBId: null,
-                        barOffsetB: 0,
-                        nudgeMs: null,
-                        autoplay: true,
-                      });
+                  onClick={loadIntoDeckB}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      loadIntoDeckB();
                     }
+                  }}
+                  onDragStart={(event) => {
+                    const dragged = [cand.track.id];
+                    event.dataTransfer.setData(
+                      TRACK_DRAG_TYPE,
+                      JSON.stringify(dragged),
+                    );
+                    event.dataTransfer.setData(
+                      "text/plain",
+                      trackTitle(cand.track),
+                    );
+                    event.dataTransfer.effectAllowed = "copy";
+                    startTrackDrag(dragged, event.clientX, event.clientY);
+                  }}
+                  onDragEnd={endTrackDrag}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    openContextMenu(event.clientX, event.clientY, [
+                      {
+                        label: "Load as Deck A",
+                        onSelect: () =>
+                          replaceQuickDoubleDeck("a", cand.track.id),
+                      },
+                      {
+                        label: "Load as Deck B",
+                        onSelect: () =>
+                          replaceQuickDoubleDeck("b", cand.track.id),
+                      },
+                      { type: "separator" },
+                      {
+                        label: "Play in Player",
+                        onSelect: () => playTrack(cand.track.id),
+                      },
+                      {
+                        label: "Inspect Track",
+                        onSelect: () => openTrackInspect(cand.track.id),
+                      },
+                    ]);
                   }}
                 >
                   <span
@@ -1100,7 +1249,30 @@ export function QuickDoubleView() {
                         ? `${cand.introBars}b intro`
                         : ""}
                   </span>
-                </button>
+                  <span
+                    className="qd-cand-deck-btns"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      className="qd-cand-deck-btn deck-a"
+                      title={`Load ${trackTitle(cand.track)} as Deck A`}
+                      aria-label={`Load ${trackTitle(cand.track)} as Deck A`}
+                      onClick={() => replaceQuickDoubleDeck("a", cand.track.id)}
+                    >
+                      A
+                    </button>
+                    <button
+                      type="button"
+                      className="qd-cand-deck-btn deck-b"
+                      title={`Load ${trackTitle(cand.track)} as Deck B`}
+                      aria-label={`Load ${trackTitle(cand.track)} as Deck B`}
+                      onClick={() => replaceQuickDoubleDeck("b", cand.track.id)}
+                    >
+                      B
+                    </button>
+                  </span>
+                </div>
               );
             })}
             {candidates.length === 0 && (
