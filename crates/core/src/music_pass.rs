@@ -146,6 +146,8 @@ pub fn map_tracks(
     )
 }
 
+type BeatGridFn = fn(&Path, Option<&str>) -> Result<BeatStructure, String>;
+
 /// Cross-platform library mapping (`Beat This!` + 8-band DSP sections +
 /// chunked `umxhq` + `yamnet.onnx` on `rten`) for Linux, Windows, and Macs
 /// without Apple Music Understanding.
@@ -191,7 +193,7 @@ pub fn map_tracks_local(
         let label = format!("{}+{}", beats.model_used, activity::ACTIVITY_MODEL);
         Ok(music_map::build_local(&beats, &act).map(|map| (map, label)))
     };
-    let no_beats: Option<fn(&Path, Option<&str>) -> Result<BeatStructure, String>> = None;
+    let no_beats: Option<BeatGridFn> = None;
     run_with_version(
         library,
         ids,
