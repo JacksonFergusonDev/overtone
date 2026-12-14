@@ -858,9 +858,9 @@ dependencies = [
 
 [[package]]
 name = "stratum-dsp"
-version = "1.5.0"
+version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12acaeca6576eb804bbefd2654cd84976644cf89bd861153ad909f48ec11ec19"
+checksum = "e3897af9ac19a515766f631ee5ee11d20f276408e4c2ee436838accefe5c43cd"
 dependencies = [
  "log",
  "rustfft",
