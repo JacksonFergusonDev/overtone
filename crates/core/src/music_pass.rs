@@ -17,8 +17,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
+use overtone_audio::analysis::activity::{self, ActivityModelPaths};
 use overtone_audio::analysis::beats::is_model_result;
-use overtone_library::Library;
+use overtone_library::{Library, MapVersion};
 use overtone_model::{BeatStructure, MusicMap, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -27,7 +28,7 @@ use crate::CoreError;
 use crate::apple::MusicAnalyzer;
 use crate::beat_cache::{self, BeatDirs};
 use crate::beat_fusion;
-use crate::music_map::{self, MAP_VERSION};
+use crate::music_map::{self, LOCAL_MAP_VERSION, MAP_VERSION};
 
 /// Helper processes analyzing at once. Two gave 1.4 times the throughput of
 /// one on an M3 and four gave 1.6 times, so two gets most of the gain and
@@ -110,9 +111,15 @@ pub struct MusicPassFailure {
     pub message: String,
 }
 
-/// Tracks a pass should analyze: present ones with no current map.
+/// Tracks a pass should analyze: present ones with no current Apple map.
 pub fn pending_ids(library: &Library) -> Result<Vec<TrackId>, CoreError> {
     Ok(library.tracks_needing_music_map(MAP_VERSION)?)
+}
+
+/// Tracks a cross-platform pass should analyze: present ones with no current
+/// local (`Beat This!` + `umxhq` + `yamnet.onnx`) map.
+pub fn pending_local_ids(library: &Library) -> Result<Vec<TrackId>, CoreError> {
+    Ok(library.tracks_needing_music_map(LOCAL_MAP_VERSION)?)
 }
 
 /// Analyzes `ids` (every pending track for `None`) with Music Understanding,
@@ -127,13 +134,72 @@ pub fn map_tracks(
     let beats = options.beats.as_ref().map(|dirs| {
         move |path: &Path, audio_hash: Option<&str>| beat_cache::beats(dirs, path, audio_hash)
     });
-    run(
+    run_with_version(
         library,
         ids,
         options,
+        MAP_VERSION,
         MusicAnalyzer::start,
         music_map::analyze,
         beats,
+        on_progress,
+    )
+}
+
+/// Cross-platform library mapping (`Beat This!` + 8-band DSP sections +
+/// chunked `umxhq` + `yamnet.onnx` on `rten`) for Linux, Windows, and Macs
+/// without Apple Music Understanding.
+pub fn map_tracks_local(
+    library: &mut Library,
+    ids: Option<&[TrackId]>,
+    options: &MusicPassOptions,
+    model_dir: &Path,
+    on_progress: &(dyn Fn(MusicPassProgress) + Sync),
+) -> Result<MusicPassReport, CoreError> {
+    let local_options = MusicPassOptions {
+        // `rten` parallelizes internally across cores, so one worker at a time
+        // avoids thread oversubscription and keeps peak memory around 200 MB.
+        sessions: 1,
+        cancel: options.cancel.clone(),
+        beats: None,
+    };
+    let beat_dirs = options.beats.clone();
+    let model_dir = model_dir.to_path_buf();
+    let start = move || -> Result<ActivityModelPaths, CoreError> {
+        activity::ensure_activity_models(&model_dir).map_err(|message| {
+            overtone_audio::AudioError::Decode {
+                path: model_dir.clone(),
+                message,
+            }
+            .into()
+        })
+    };
+    let analyze = move |models: &mut ActivityModelPaths, path: &Path| {
+        let beats = match beat_dirs.as_ref() {
+            Some(dirs) => beat_cache::beats(dirs, path, None).map_err(|message| {
+                overtone_audio::AudioError::Decode {
+                    path: path.to_path_buf(),
+                    message,
+                }
+            })?,
+            None => overtone_audio::analysis::beats::analyze_beat_structure(
+                path,
+                models.yamnet.parent().unwrap_or(Path::new(".")),
+            )?,
+        };
+        let act = activity::analyze_activity_with_models(path, models)?;
+        let label = format!("{}+{}", beats.model_used, activity::ACTIVITY_MODEL);
+        Ok(music_map::build_local(&beats, &act).map(|map| (map, label)))
+    };
+    let no_beats: Option<fn(&Path, Option<&str>) -> Result<BeatStructure, String>> = None;
+    run_with_version(
+        library,
+        ids,
+        &local_options,
+        LOCAL_MAP_VERSION,
+        start,
+        analyze,
+        no_beats,
         on_progress,
     )
 }
@@ -147,6 +213,7 @@ struct Finished {
 
 /// [`map_tracks`] with the analyzer supplied, so tests can run without the
 /// helper.
+#[cfg(test)]
 pub(crate) fn run<A>(
     library: &mut Library,
     ids: Option<&[TrackId]>,
@@ -156,11 +223,34 @@ pub(crate) fn run<A>(
     beats: Option<impl Fn(&Path, Option<&str>) -> Result<BeatStructure, String>>,
     on_progress: &(dyn Fn(MusicPassProgress) + Sync),
 ) -> Result<MusicPassReport, CoreError> {
+    run_with_version(
+        library,
+        ids,
+        options,
+        MAP_VERSION,
+        start,
+        analyze,
+        beats,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_with_version<A>(
+    library: &mut Library,
+    ids: Option<&[TrackId]>,
+    options: &MusicPassOptions,
+    version: MapVersion<'_>,
+    start: impl Fn() -> Result<A, CoreError> + Sync,
+    analyze: impl Fn(&mut A, &Path) -> Result<Option<(MusicMap, String)>, CoreError> + Sync,
+    beats: Option<impl Fn(&Path, Option<&str>) -> Result<BeatStructure, String>>,
+    on_progress: &(dyn Fn(MusicPassProgress) + Sync),
+) -> Result<MusicPassReport, CoreError> {
     let started = Instant::now();
     let chosen = ids;
     let ids = match ids {
         Some(ids) => ids.to_vec(),
-        None => pending_ids(library)?,
+        None => library.tracks_needing_music_map(version)?,
     };
     let jobs: Vec<(TrackId, PathBuf, Option<String>)> = ids
         .iter()
@@ -255,9 +345,10 @@ pub(crate) fn run<A>(
                     None
                 }
             };
-            music_map::save(
+            music_map::save_with_version(
                 library,
                 finished.track,
+                version,
                 found,
                 finished.audio_hash.as_deref(),
             )?;

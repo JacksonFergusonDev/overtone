@@ -3,6 +3,7 @@ import {
   useApple,
   useAppleFeatureReady,
 } from "../store/apple";
+import { useMusicMapsReady } from "../store/musicMaps";
 import type { AppleFeature, AppleFeatures } from "../lib/types";
 import { runMusicMap } from "../store/details";
 import { useJobs } from "../store/jobs";
@@ -68,12 +69,13 @@ export function AppleCard() {
 }
 
 /**
- * Maps the library with Music Understanding: sections, where vocals and
- * drums play, and tempo, for the library's columns and filters. Only on
- * Macs that can run it.
+ * Maps the library with Apple's Music Understanding on macOS 27+, or
+ * Overtone's cross-platform on-device models (Beat This!, Open-Unmix, and
+ * YAMNet) elsewhere.
  */
 export function MusicMapCard() {
-  const ready = useAppleFeatureReady("music_understanding");
+  const appleReady = useAppleFeatureReady("music_understanding");
+  const mapsReady = useMusicMapsReady();
   const busy = useJobs((s) => s.background.running || s.audit.running);
   const mapping = useJobs(
     (s) =>
@@ -88,19 +90,16 @@ export function MusicMapCard() {
     }
     return count;
   });
-  if (!ready) return null;
+  if (!mapsReady) return null;
   return (
     <section className="card" aria-labelledby="settings-music-map">
       <header className="card-header">
         <div>
           <h2 id="settings-music-map">Track maps</h2>
           <p className="dim">
-            Apple's Music Understanding finds each track's sections, where the
-            vocals and drums play, and its tempo, for the Intro and Outro
-            columns and filters. Overtone then checks its beat grid against its
-            own beat finder and marks the tracks to check by ear. A few seconds
-            a track; it only reads your files and never writes to them or to DJ
-            apps.
+            {appleReady
+              ? "Apple's Music Understanding finds each track's sections, where the vocals and drums play, and its tempo, for the Intro and Outro columns and filters. Overtone then checks its beat grid against its own beat finder and marks the tracks to check by ear. A few seconds a track; it only reads your files and never writes to them or to DJ apps."
+              : "Overtone's on-device models find each track's sections, where the vocals, drums, and bass play, and its tempo, for the Intro and Outro columns, stem lanes, and filters. Downloads about 158 MB of models on first use; it only reads your files and never writes to them or to DJ apps."}
           </p>
           <p className="dim small num">
             {mapped.toLocaleString()} of {present.toLocaleString()} tracks
