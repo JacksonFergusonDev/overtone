@@ -2,5 +2,43 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "github>JacksonFergusonDev/ci-cd-release-infrastructure:tauri-rust"
+  ],
+  "packageRules": [
+    {
+      "description": "Group Python dev tooling updates verified by CI into one PR.",
+      "matchManagers": [
+        "pep621"
+      ],
+      "matchFileNames": [
+        "scripts/pyproject.toml"
+      ],
+      "matchPackageNames": [
+        "mypy",
+        "pytest",
+        "ruff"
+      ],
+      "groupName": "python-dev-tools"
+    },
+    {
+      "description": "Keep Core ML converter dependencies pinned until models are regenerated and verified on Apple Silicon.",
+      "matchManagers": [
+        "pep621"
+      ],
+      "matchFileNames": [
+        "scripts/pyproject.toml"
+      ],
+      "matchPackageNames": [
+        "beat-this",
+        "coremltools",
+        "einops",
+        "numpy",
+        "onnx",
+        "onnxruntime",
+        "pyyaml",
+        "rotary-embedding-torch",
+        "torch"
+      ],
+      "enabled": false
+    }
   ]
 }
