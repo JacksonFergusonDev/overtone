@@ -39,6 +39,29 @@
         "torch"
       ],
       "enabled": false
+    },
+    {
+      "description": "Keep scripts/.python-version at 3.12 while Core ML converter groups require python_full_version == '3.12.*'.",
+      "matchManagers": [
+        "pyenv"
+      ],
+      "matchFileNames": [
+        "scripts/.python-version"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Keep model-coupled and corpus-pinned Rust crates fixed until verified manually.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchPackageNames": [
+        "beat-this",
+        "lofty",
+        "lossprint",
+        "symphonia"
+      ],
+      "enabled": false
     }
   ]
 }
