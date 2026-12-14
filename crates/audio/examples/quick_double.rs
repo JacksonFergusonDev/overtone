@@ -22,7 +22,8 @@ use overtone_audio::double::{
     trim_db_for_lufs,
 };
 use overtone_model::{
-    BeatStructure, DeckSide, DoubleEqPreset, DoubleLiveControls, DoubleStretchMode, SectionKind,
+    BeatStructure, DeckSide, DoubleLiveControls, DoubleStretchMode, DoubleTransitionConfig,
+    SectionKind,
 };
 
 fn first_drop_sec(structure: &BeatStructure) -> f64 {
@@ -221,7 +222,7 @@ fn main() -> anyhow::Result<()> {
             vocal_curve: Arc::new(Vec::new()),
         },
         initial_controls: DoubleLiveControls {
-            eq_preset: DoubleEqPreset::BassSwap,
+            transition: DoubleTransitionConfig::default(),
             bass_owner: DeckSide::A,
             solo: None,
             nudge_ms,

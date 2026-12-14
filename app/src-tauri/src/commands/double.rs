@@ -162,7 +162,7 @@ pub async fn double_prepare<R: Runtime>(
         .map_err(|err| join_error(&err))?
 }
 
-/// Updates live Quick Double mixer parameters (`eq_preset`, `bass_owner`, `solo`,
+/// Updates live Quick Double mixer parameters (`transition`, `bass_owner`, `solo`,
 /// `nudge_ms`, `bar_offset_b`) in real time with zero re-decode or re-stretch.
 #[tauri::command]
 pub async fn double_set_controls(
@@ -218,7 +218,7 @@ pub fn double_state(state: State<'_, AppState>) -> DoublePlaybackState {
 #[cfg(test)]
 mod tests {
     use overtone_core::library::ScannedTrack;
-    use overtone_core::model::{DeckSide, DoubleEqPreset, DoubleStretchMode};
+    use overtone_core::model::{DeckSide, DoubleStretchMode, DoubleTransitionConfig};
     use overtone_testkit::{Fixture, Signal, write_fixture};
     use tempfile::TempDir;
 
@@ -259,7 +259,7 @@ mod tests {
                 anchor_b_id: None,
                 pre_roll_bars: 4,
                 post_drop_bars: 8,
-                eq_preset: DoubleEqPreset::BassSwap,
+                transition: DoubleTransitionConfig::default(),
                 bass_owner: DeckSide::A,
                 stretch_mode: DoubleStretchMode::MasterTempo,
                 bar_offset_b: 0,
@@ -279,7 +279,7 @@ mod tests {
                 anchor_b_id: None,
                 pre_roll_bars: 4,
                 post_drop_bars: 8,
-                eq_preset: DoubleEqPreset::BassSwap,
+                transition: DoubleTransitionConfig::default(),
                 bass_owner: DeckSide::A,
                 stretch_mode: DoubleStretchMode::MasterTempo,
                 bar_offset_b: 0,

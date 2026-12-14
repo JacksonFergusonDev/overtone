@@ -2,7 +2,12 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { mockKeyBpm } from "./keyBpm";
 import { createMetadataMock } from "./mockMetadata";
 import { FRAME_FLOATS } from "../lib/visualizer/frame";
-import type { KeyBpmImportReport, KeyBpmReading } from "../lib/types";
+import { defaultTransitionConfig } from "../lib/quickDouble";
+import type {
+  DoubleTransitionConfig,
+  KeyBpmImportReport,
+  KeyBpmReading,
+} from "../lib/types";
 import type {
   AppStatus,
   AuditProgress,
@@ -1108,7 +1113,7 @@ export function createMockBackend(): (
     duration_sec: 0,
     drop_sec: 0,
     ended: false,
-    eq_preset: "bass_swap" as "bass_swap" | "vocal_aware" | "drop_swap",
+    transition: defaultTransitionConfig("double_drop"),
     bass_owner: "a" as "a" | "b",
     solo: null as "a" | "b" | null,
     nudge_ms: 0,
@@ -1214,7 +1219,7 @@ export function createMockBackend(): (
           anchor_b_id: string | null;
           pre_roll_bars: number;
           post_drop_bars: number;
-          eq_preset: "bass_swap" | "vocal_aware" | "drop_swap";
+          transition: DoubleTransitionConfig;
           bass_owner: "a" | "b";
           stretch_mode: "master_tempo" | "repitch";
           bar_offset_b: number;
@@ -1311,7 +1316,7 @@ export function createMockBackend(): (
           duration_sec: timelineDurationSec,
           drop_sec: dropTimelineSec,
           ended: false,
-          eq_preset: req.eq_preset,
+          transition: req.transition,
           bass_owner: req.bass_owner,
           solo: null,
           nudge_ms: nudge,
@@ -1410,7 +1415,7 @@ export function createMockBackend(): (
             auto_micro_offset_ms: autoMicro,
             nudge_ms: nudge,
             bar_offset_b: req.bar_offset_b,
-            eq_preset: req.eq_preset,
+            transition: req.transition,
             bass_owner: req.bass_owner,
             stretch_mode: req.stretch_mode,
           },
@@ -1419,7 +1424,7 @@ export function createMockBackend(): (
       }
       case "double_set_controls": {
         const c = args.controls as {
-          eq_preset: "bass_swap" | "vocal_aware" | "drop_swap";
+          transition: DoubleTransitionConfig;
           bass_owner: "a" | "b";
           solo: "a" | "b" | null;
           nudge_ms: number;
@@ -1427,7 +1432,7 @@ export function createMockBackend(): (
         };
         mockDoubleState = {
           ...mockDoubleState,
-          eq_preset: c.eq_preset,
+          transition: c.transition,
           bass_owner: c.bass_owner,
           solo: c.solo,
           nudge_ms: c.nudge_ms,

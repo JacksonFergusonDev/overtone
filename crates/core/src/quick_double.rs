@@ -10,13 +10,14 @@ use std::sync::Arc;
 
 use overtone_audio::double::{
     CANONICAL_SAMPLE_RATE, DecodedWindow, DoubleDeckAudio, DoubleSession, TARGET_DROP_LUFS,
-    VOCAL_ACTIVE_THRESHOLD, db_to_linear, decode_deck_window, measure_window_lufs,
-    micro_align_offset_ms, stretch_window, trim_db_for_lufs,
+    VOCAL_ACTIVE_THRESHOLD, db_to_linear, decode_deck_window, evaluate_transition,
+    measure_window_lufs, micro_align_offset_ms, stretch_window, trim_db_for_lufs,
 };
 use overtone_model::{
-    BeatStructure, DoubleAnchor, DoubleAnchorKind, DoubleCompatibility, DoubleDeckSummary,
-    DoubleEqPreset, DoubleLiveControls, DoublePlan, DoublePrepareRequest, GridReview, Instrument,
-    KeyBpm, MusicMap, MusicalKey, SectionKind, TimeRange, TrackId, activity_level, loudness_lufs,
+    BeatStructure, DeckSide, DoubleAnchor, DoubleAnchorKind, DoubleCompatibility,
+    DoubleDeckSummary, DoubleLiveControls, DoublePlan, DoublePrepareRequest,
+    DoubleTransitionConfig, GridReview, Instrument, KeyBpm, MusicMap, MusicalKey, SectionKind,
+    TimeRange, TrackId, activity_level, loudness_lufs,
 };
 use overtone_sync_serato::tags::read_serato_tags;
 
@@ -358,7 +359,7 @@ pub fn detect_vocal_clashes(
     bar_frames: usize,
     step_frames: usize,
     sample_rate: u32,
-    eq_preset: DoubleEqPreset,
+    transition: DoubleTransitionConfig,
     bar_offset_b: i32,
     nudge_ms: f32,
 ) -> (Vec<TimeRange>, u32) {
@@ -371,21 +372,12 @@ pub fn detect_vocal_clashes(
         return (Vec::new(), 0);
     }
 
-    let sr = f32::from(u16::try_from(sample_rate).unwrap_or(48_000));
-    let _ = sr;
     let sr_f32 = sample_rate as f32;
+    let bar_sec = (bar_frames.max(1) as f32) / sr_f32;
     #[allow(clippy::cast_possible_truncation)]
     let shift_b = (bar_offset_b as isize)
         .saturating_mul(isize::try_from(bar_frames).unwrap_or(0))
         .saturating_add((f64::from(nudge_ms) / 1000.0 * f64::from(sample_rate)).round() as isize);
-
-    // Where both decks actually overlap in the selected EQ preset.
-    let (overlap_start, overlap_end) = match eq_preset {
-        DoubleEqPreset::BassSwap | DoubleEqPreset::VocalAware => {
-            (drop_frame.saturating_sub(6 * bar_frames), timeline_frames)
-        }
-        DoubleEqPreset::DropSwap => (drop_frame.saturating_sub(4 * bar_frames), drop_frame),
-    };
 
     let steps = timeline_frames.div_ceil(step_frames);
     let step_sec = step_frames as f32 / sr_f32;
@@ -393,10 +385,13 @@ pub fn detect_vocal_clashes(
 
     for step in 0..steps {
         let frame = step * step_frames;
-        if frame < overlap_start || frame >= overlap_end {
+        let rel = isize::try_from(frame).unwrap_or(0) - isize::try_from(drop_frame).unwrap_or(0);
+        #[allow(clippy::cast_precision_loss)]
+        let bar_rel = rel as f32 / bar_frames.max(1) as f32;
+        let target = evaluate_transition(transition, bar_rel, bar_sec, DeckSide::A, None, 0.0, 0.0);
+        if target.deck_a.fader <= 0.15 || target.deck_b.fader <= 0.15 {
             continue;
         }
-        let rel = isize::try_from(frame).unwrap_or(0) - isize::try_from(drop_frame).unwrap_or(0);
         let idx_a = isize::try_from(anchor_a_frame).unwrap_or(0) + rel;
         let idx_b = isize::try_from(anchor_b_frame).unwrap_or(0) + rel - shift_b;
         if idx_a < 0 || idx_b < 0 {
@@ -653,6 +648,7 @@ pub fn build_double_session(
         CURVE_STEP_FRAMES,
     );
 
+    let transition = request.transition.sanitized();
     let (vocal_clash_spans, vocal_clash_bars) = detect_vocal_clashes(
         &vocal_a,
         win_a.anchor_frame,
@@ -663,7 +659,7 @@ pub fn build_double_session(
         bar_frames,
         CURVE_STEP_FRAMES,
         CANONICAL_SAMPLE_RATE,
-        request.eq_preset,
+        transition,
         bar_offset_b,
         nudge_ms,
     );
@@ -749,7 +745,7 @@ pub fn build_double_session(
         auto_micro_offset_ms,
         nudge_ms,
         bar_offset_b,
-        eq_preset: request.eq_preset,
+        transition,
         bass_owner: request.bass_owner,
         stretch_mode: request.stretch_mode,
     };
@@ -773,7 +769,7 @@ pub fn build_double_session(
             vocal_curve: Arc::new(vocal_b),
         },
         initial_controls: DoubleLiveControls {
-            eq_preset: request.eq_preset,
+            transition,
             bass_owner: request.bass_owner,
             solo: None,
             nudge_ms,
@@ -884,7 +880,10 @@ mod tests {
             bar_frames,
             CURVE_STEP_FRAMES,
             sr,
-            DoubleEqPreset::VocalAware,
+            DoubleTransitionConfig {
+                vocal_ducking: true,
+                ..DoubleTransitionConfig::default()
+            },
             0,
             0.0,
         );
@@ -904,7 +903,10 @@ mod tests {
             bar_frames,
             CURVE_STEP_FRAMES,
             sr,
-            DoubleEqPreset::VocalAware,
+            DoubleTransitionConfig {
+                vocal_ducking: true,
+                ..DoubleTransitionConfig::default()
+            },
             4,
             0.0,
         );
@@ -976,7 +978,10 @@ mod tests {
             anchor_b_id: None,
             pre_roll_bars: 4,
             post_drop_bars: 8,
-            eq_preset: DoubleEqPreset::VocalAware,
+            transition: DoubleTransitionConfig {
+                vocal_ducking: true,
+                ..DoubleTransitionConfig::default()
+            },
             bass_owner: DeckSide::A,
             stretch_mode: DoubleStretchMode::MasterTempo,
             bar_offset_b: 0,

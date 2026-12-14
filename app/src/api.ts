@@ -75,13 +75,17 @@ import type { DoubleAnchor } from "./bindings/DoubleAnchor";
 import type { DoubleAnchorKind } from "./bindings/DoubleAnchorKind";
 import type { DoubleCompatibility } from "./bindings/DoubleCompatibility";
 import type { DoubleDeckSummary } from "./bindings/DoubleDeckSummary";
-import type { DoubleEqPreset } from "./bindings/DoubleEqPreset";
 import type { DoubleLiveControls } from "./bindings/DoubleLiveControls";
 import type { DoublePlan } from "./bindings/DoublePlan";
 import type { DoublePlaybackState } from "./bindings/DoublePlaybackState";
 import type { DoublePrepareRequest } from "./bindings/DoublePrepareRequest";
 import type { DoubleSessionSnapshot } from "./bindings/DoubleSessionSnapshot";
 import type { DoubleStretchMode } from "./bindings/DoubleStretchMode";
+import type { DoubleTransitionConfig } from "./bindings/DoubleTransitionConfig";
+import type { DoubleTransitionPreset } from "./bindings/DoubleTransitionPreset";
+import type { EchoDivision } from "./bindings/EchoDivision";
+import type { TransitionAnchor } from "./bindings/TransitionAnchor";
+import type { TransitionCurve } from "./bindings/TransitionCurve";
 import type { SectionKind } from "./bindings/SectionKind";
 import type { TrackSection } from "./bindings/TrackSection";
 import { levelColour } from "./lib/spectrogramAxes";
@@ -161,13 +165,17 @@ export type {
   DoubleAnchorKind,
   DoubleCompatibility,
   DoubleDeckSummary,
-  DoubleEqPreset,
   DoubleLiveControls,
   DoublePlan,
   DoublePlaybackState,
   DoublePrepareRequest,
   DoubleSessionSnapshot,
   DoubleStretchMode,
+  DoubleTransitionConfig,
+  DoubleTransitionPreset,
+  EchoDivision,
+  TransitionAnchor,
+  TransitionCurve,
   SectionKind,
   TrackSection,
 };

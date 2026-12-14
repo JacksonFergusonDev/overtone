@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { track as fixtureTrack } from "../test/fixtures";
 import {
+  TRANSITION_PRESET_ORDER,
   checkCamelotCompatibility,
+  defaultTransitionConfig,
+  echoDivisionBarFraction,
+  evaluateTransition,
   foldTempo,
+  formatTransitionDuration,
+  isTransitionCustomized,
   rankDeckBCandidates,
   timelineToTrackSec,
+  transitionWindowBars,
 } from "./quickDouble";
-import type { MusicSummary, Track } from "./types";
+import type { MusicSummary, Track, TransitionCurve } from "./types";
 
 function makeTrack(
   id: number,
@@ -92,5 +99,217 @@ describe("quickDouble helpers", () => {
     expect(timelineToTrackSec(34, 32, 48, 2.0, 2.4, 0, 0)).toBeCloseTo(50.4, 5);
     // Shifting Deck B +1 bar later means Deck B's drop hits at timeline 34.0 s.
     expect(timelineToTrackSec(34, 32, 48, 2.0, 2.4, 1, 0)).toBeCloseTo(48, 5);
+  });
+
+  it("matches Rust DoubleTransitionConfig::for_preset defaults for all 6 presets", () => {
+    expect(TRANSITION_PRESET_ORDER).toEqual([
+      "breakdown_blend",
+      "drop_switchup",
+      "double_drop",
+      "extended_phrase",
+      "filter_sweep",
+      "echo_out_wash",
+    ]);
+
+    expect(defaultTransitionConfig("breakdown_blend")).toEqual({
+      preset: "breakdown_blend",
+      anchor: "pre_drop",
+      duration_bars: 16,
+      curve: "equal_power",
+      filter_sweep: 0.35,
+      filter_resonance: 0.15,
+      echo_division: "half",
+      echo_wet: 0,
+      echo_feedback: 0.4,
+      reverb_wet: 0.18,
+      reverb_decay: 0.55,
+      vocal_ducking: false,
+    });
+    expect(defaultTransitionConfig("drop_switchup")).toMatchObject({
+      anchor: "pre_drop",
+      duration_bars: 4,
+      curve: "step_cut",
+      filter_sweep: 0.25,
+      echo_wet: 0.18,
+    });
+    expect(defaultTransitionConfig("double_drop")).toMatchObject({
+      anchor: "pre_drop",
+      duration_bars: 8,
+      curve: "linear",
+      filter_sweep: 0,
+      echo_wet: 0,
+      reverb_wet: 0,
+    });
+    expect(defaultTransitionConfig("extended_phrase")).toMatchObject({
+      anchor: "straddle_drop",
+      duration_bars: 16,
+      curve: "s_curve",
+      filter_sweep: 0.45,
+    });
+    expect(defaultTransitionConfig("filter_sweep")).toMatchObject({
+      anchor: "pre_drop",
+      duration_bars: 8,
+      curve: "exponential",
+      filter_sweep: 0.78,
+      filter_resonance: 0.42,
+    });
+    expect(defaultTransitionConfig("echo_out_wash")).toMatchObject({
+      anchor: "pre_drop",
+      duration_bars: 4,
+      curve: "exponential",
+      echo_division: "three_quarter",
+      echo_wet: 0.65,
+      echo_feedback: 0.58,
+      reverb_wet: 0.48,
+      reverb_decay: 0.72,
+    });
+
+    for (const preset of TRANSITION_PRESET_ORDER) {
+      expect(isTransitionCustomized(defaultTransitionConfig(preset))).toBe(
+        false,
+      );
+    }
+    expect(
+      isTransitionCustomized({
+        ...defaultTransitionConfig("double_drop"),
+        vocal_ducking: true,
+      }),
+    ).toBe(false);
+    expect(
+      isTransitionCustomized({
+        ...defaultTransitionConfig("double_drop"),
+        duration_bars: 16,
+      }),
+    ).toBe(true);
+  });
+
+  it("computes transitionWindowBars for all anchors and formats durations/echo divisions", () => {
+    expect(
+      transitionWindowBars({
+        ...defaultTransitionConfig("double_drop"),
+        anchor: "pre_drop",
+        duration_bars: 8,
+      }),
+    ).toEqual([-8, 0]);
+    expect(
+      transitionWindowBars({
+        ...defaultTransitionConfig("extended_phrase"),
+        anchor: "straddle_drop",
+        duration_bars: 16,
+      }),
+    ).toEqual([-8, 8]);
+    expect(
+      transitionWindowBars({
+        ...defaultTransitionConfig("double_drop"),
+        anchor: "post_drop",
+        duration_bars: 4,
+      }),
+    ).toEqual([0, 4]);
+
+    expect(formatTransitionDuration(0)).toBe("Cut");
+    expect(formatTransitionDuration(0.25)).toBe("1b");
+    expect(formatTransitionDuration(16)).toBe("16b");
+
+    expect(echoDivisionBarFraction("quarter")).toBeCloseTo(1 / 16, 6);
+    expect(echoDivisionBarFraction("dotted_eighth")).toBeCloseTo(3 / 32, 6);
+    expect(echoDivisionBarFraction("half")).toBeCloseTo(1 / 8, 6);
+    expect(echoDivisionBarFraction("three_quarter")).toBeCloseTo(3 / 16, 6);
+    expect(echoDivisionBarFraction("one_bar")).toBe(1);
+  });
+
+  it("evaluates all 6 transition presets, curves, bass ownership, and solo cleanly", () => {
+    const barSec = 1.38; // ~174 BPM
+
+    // Breakdown Blend: equal-power midpoint + middle reverb glue + final 25% HPF on A.
+    const bb = defaultTransitionConfig("breakdown_blend");
+    const bbMid = evaluateTransition(bb, -8, barSec, "a", null);
+    expect(bbMid.a.fader).toBeCloseTo(Math.SQRT1_2, 4);
+    expect(bbMid.b.fader).toBeCloseTo(Math.SQRT1_2, 4);
+    expect(bbMid.a.reverbSend).toBeCloseTo(0.18, 4);
+    expect(bbMid.a.filter).toBeCloseTo(0, 4);
+    const bbLate = evaluateTransition(bb, -1, barSec, "a", null);
+    expect(bbLate.a.filter).toBeGreaterThan(0.2);
+    expect(bbLate.b.low).toBeCloseTo(1, 4);
+
+    // Drop Switchup: A full + HPF buildup + late echo kiss, B teases 0..0.55, cuts at Drop 0.
+    const sw = defaultTransitionConfig("drop_switchup");
+    const swPre = evaluateTransition(sw, -0.5, barSec, "a", null);
+    expect(swPre.a.fader).toBeCloseTo(1, 4);
+    expect(swPre.a.filter).toBeGreaterThan(0.1);
+    expect(swPre.a.echoSend).toBeGreaterThan(0.05);
+    expect(swPre.b.fader).toBeGreaterThan(0.4);
+    expect(swPre.b.fader).toBeLessThan(0.56);
+    expect(swPre.b.low).toBe(0);
+    const swDrop = evaluateTransition(sw, 0.1, barSec, "a", null);
+    expect(swDrop.a.fader).toBe(0);
+    expect(swDrop.b.fader).toBe(1);
+    expect(swDrop.b.low).toBe(1);
+
+    // Double Drop: B rises with Low killed pre-drop; post-drop both full and bassOwner owns Low.
+    const dd = defaultTransitionConfig("double_drop");
+    const ddMid = evaluateTransition(dd, -4, barSec, "a", null);
+    expect(ddMid.a.fader).toBe(1);
+    expect(ddMid.b.fader).toBeCloseTo(0.5, 4);
+    expect(ddMid.b.low).toBe(0);
+    const ddDropA = evaluateTransition(dd, 2, barSec, "a", null);
+    expect(ddDropA.a.fader).toBe(1);
+    expect(ddDropA.b.fader).toBe(1);
+    expect(ddDropA.a.low).toBe(1);
+    expect(ddDropA.b.low).toBe(0);
+    const ddDropB = evaluateTransition(dd, 2, barSec, "b", null);
+    expect(ddDropB.a.low).toBe(0);
+    expect(ddDropB.b.low).toBe(1);
+
+    // Extended Phrase: B enters pre-drop with LPF opening, Low swaps at Drop 0, A eases out post-drop.
+    const ep = defaultTransitionConfig("extended_phrase");
+    const epPre = evaluateTransition(ep, -4, barSec, "a", null);
+    expect(epPre.a.low).toBe(1);
+    expect(epPre.b.low).toBe(0);
+    expect(epPre.b.filter).toBeLessThan(-0.1);
+    const epPost = evaluateTransition(ep, 4, barSec, "a", null);
+    expect(epPost.a.low).toBe(0);
+    expect(epPost.b.low).toBe(1);
+    expect(epPost.a.fader).toBeCloseTo(0.5, 4);
+    expect(epPost.b.fader).toBe(1);
+
+    // Filter Sweep: A HPF positive, B LPF negative inside window.
+    const fs = defaultTransitionConfig("filter_sweep");
+    const fsMid = evaluateTransition(fs, -4, barSec, "a", null);
+    expect(fsMid.a.filter).toBeGreaterThan(0.1);
+    expect(fsMid.b.filter).toBeLessThan(-0.1);
+
+    // Echo Out Wash: A echo/reverb sends ramp up before Drop 0, then dry + sends cut at Drop 0.
+    const ew = defaultTransitionConfig("echo_out_wash");
+    const ewPre = evaluateTransition(ew, -0.5, barSec, "a", null);
+    expect(ewPre.a.echoSend).toBeGreaterThan(0.4);
+    expect(ewPre.a.reverbSend).toBeGreaterThan(0.3);
+    expect(ewPre.a.filter).toBeGreaterThan(0.1);
+    const ewPost = evaluateTransition(ew, 0.1, barSec, "a", null);
+    expect(ewPost.a.fader).toBe(0);
+    expect(ewPost.a.echoSend).toBe(0);
+    expect(ewPost.a.reverbSend).toBe(0);
+    expect(ewPost.b.fader).toBe(1);
+
+    // Solo overrides transition evaluation.
+    const soloA = evaluateTransition(ew, 2, barSec, "b", "a");
+    expect(soloA.a.fader).toBe(1);
+    expect(soloA.b.fader).toBe(0);
+
+    // All curves produce monotonic values in [0, 1].
+    const curves: TransitionCurve[] = [
+      "linear",
+      "equal_power",
+      "s_curve",
+      "exponential",
+      "step_cut",
+    ];
+    for (const curve of curves) {
+      const cfg = { ...dd, curve };
+      const early = evaluateTransition(cfg, -6, barSec, "a", null).b.fader;
+      const late = evaluateTransition(cfg, -2, barSec, "a", null).b.fader;
+      expect(early).toBeGreaterThanOrEqual(0);
+      expect(late).toBeLessThanOrEqual(1);
+      expect(late).toBeGreaterThanOrEqual(early);
+    }
   });
 });

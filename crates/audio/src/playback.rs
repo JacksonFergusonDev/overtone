@@ -188,7 +188,7 @@ impl SharedState {
                 duration_sec: 0.0,
                 drop_sec: 0.0,
                 ended: false,
-                eq_preset: controls.eq_preset,
+                transition: controls.transition,
                 bass_owner: controls.bass_owner,
                 solo: controls.solo,
                 nudge_ms: controls.nudge_ms,
@@ -205,7 +205,7 @@ impl SharedState {
             duration_sec: raw.duration_sec,
             drop_sec,
             ended: raw.ended,
-            eq_preset: controls.eq_preset,
+            transition: controls.transition,
             bass_owner: controls.bass_owner,
             solo: controls.solo,
             nudge_ms: controls.nudge_ms,
@@ -413,7 +413,7 @@ impl PlaybackEngine {
         self.double_state()
     }
 
-    /// Updates Quick Double's live mixer controls (`eq_preset`, `bass_owner`, `solo`,
+    /// Updates Quick Double's live mixer controls (`transition`, `bass_owner`, `solo`,
     /// `nudge_ms`, `bar_offset_b`) without interrupting playback.
     pub fn set_double_controls(&self, controls: DoubleLiveControls) -> DoublePlaybackState {
         let _ = self.request_state(EngineCmd::SetDoubleControls(controls));
@@ -1433,7 +1433,7 @@ mod tests {
     #[test]
     fn double_mode_tracks_controls_seeks_and_isolates_single_track_state() {
         use crate::double::{DoubleDeckAudio, DoubleSession};
-        use overtone_model::{DeckSide, DoubleEqPreset};
+        use overtone_model::{DeckSide, DoubleTransitionConfig, DoubleTransitionPreset};
 
         let engine = PlaybackEngine::new();
         let sr = 48_000_u32;
@@ -1467,14 +1467,16 @@ mod tests {
         assert!(!single.playing);
         assert!(!single.ended);
 
+        let custom_transition =
+            DoubleTransitionConfig::for_preset(DoubleTransitionPreset::EchoOutWash);
         let updated = engine.set_double_controls(DoubleLiveControls {
-            eq_preset: DoubleEqPreset::VocalAware,
+            transition: custom_transition,
             bass_owner: DeckSide::B,
             solo: Some(DeckSide::A),
             nudge_ms: -12.5,
             bar_offset_b: 1,
         });
-        assert_eq!(updated.eq_preset, DoubleEqPreset::VocalAware);
+        assert_eq!(updated.transition, custom_transition);
         assert_eq!(updated.bass_owner, DeckSide::B);
         assert_eq!(updated.solo, Some(DeckSide::A));
         assert!((updated.nudge_ms - (-12.5)).abs() < 1e-4);

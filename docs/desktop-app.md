@@ -59,13 +59,18 @@ Matching encoded audio comes from the scan’s audio hashes, which ignore tags. 
 
 Select a track in **Library** or **Needs review** and press `D` (or click **Double** in the header) to test how its drop mixes with compatible tracks in your library. If you select two tracks first, Overtone loads the first into Deck A and the second into Deck B. You can also open **Quick Double** from the sidebar or with `⌘ 5`.
 
-Overtone lines up both tracks' drops on a shared bar grid (16 bars of buildup plus 32 or 48 bars after the drop), folds half-time and double-time tempos (such as 87 and 174 BPM), stretches Deck B to Deck A's tempo with **Master Tempo** on by default, locks kick transients within 35 ms to prevent kick flamming, levels both drops toward `-12 LUFS`, and runs each deck through a 3-band Linkwitz-Riley isolator:
+Overtone lines up both tracks' drops on a shared bar grid (16 bars of buildup plus 32 or 48 bars after the drop), folds half-time and double-time tempos (such as 87 and 174 BPM), stretches Deck B to Deck A's tempo with **Master Tempo** on by default, locks kick transients within 35 ms to prevent kick flamming, levels both drops toward `-12 LUFS`, and blends them through a 3-band Linkwitz-Riley isolator, resonant DJ combo filter, beat-synced stereo echo, and plate reverb across six transition presets:
 
-- **Bass Swap:** Deck A leads the buildup while Deck B fades its Mids and Highs in over 8 bars with Low cut; at the drop one deck owns 100% of the Low band while the other cuts Low and dips Mid by 2.5 dB. Press `X` at any moment to flip bass ownership between Deck A and Deck B.
-- **Vocal-Aware:** adds smoothed Mid ducking on the non-vocal deck when only one track has active vocals in its track map, and flags **Vocal clash** (shading the colliding bars on both waveforms) when both tracks have vocals at the same time.
-- **Drop Swap:** tests a clean sequential transition where Deck A plays the buildup and cuts out on the drop downbeat as Deck B enters full-range.
+- **Breakdown Blend:** 16-bar pre-drop equal-power crossfade with a gradual bass handoff, gentle high-pass sweep on Deck A's tail, and light reverb glue.
+- **Drop Switchup:** Deck B teases Mids and Highs over 4 bars before the drop while Deck A builds light high-pass tension and cuts cleanly on Drop 0 as Deck B hits full-range.
+- **Double Drop:** Deck B fades Mids and Highs in over 8 bars with Low cut; at the drop one deck owns 100% of the Low band while the other cuts Low and dips Mid by 2.5 dB. Press `X` at any moment to flip bass ownership between Deck A and Deck B.
+- **Extended Phrase:** 16-bar S-curve blend straddling the drop (`-8` to `+8` bars) with Deck B's low-pass filter opening into Drop 0, bass swapping on the downbeat, and Deck A easing out post-drop.
+- **Filter Sweep:** 8-bar exponential high-pass sweep out on Deck A paired with a low-pass sweep in on Deck B into Drop 0.
+- **Echo-Out Wash:** 4-bar beat-synced dotted 3/4 stereo echo and plate reverb wash on Deck A whose wet tail rings out over Deck B after Deck A cuts on Drop 0.
 
-Each deck's anchor menu lists every detected drop alongside any Serato hot cues saved in the file. Below the two drop-locked waveforms, the candidate list ranks playable tracks by tempo closeness, Camelot key compatibility, and vocal overlap; press `J` and `K` (or click any row) to cycle candidate Track Bs while Deck A stays cached in memory. Overtone never writes anything to your audio files or DJ crates from Quick Double.
+Toggle **Vocal Duck** alongside any preset to duck the non-vocal deck's mids automatically when only one track sings, and press `T` (or click **Tune**) to adjust anchor placement, transition duration (`Cut` to `32` bars), curve shape, filter sweep and resonance, echo division/wet/feedback, and reverb wet/decay live while the dual waveforms preview the volume curve, bass handoff, filter sweep, and FX tail.
+
+Each deck's anchor menu lists every detected drop alongside any Serato hot cues saved in the file. Below the two drop-locked waveforms, the candidate list ranks playable tracks by tempo closeness, Camelot key compatibility, and vocal overlap; press `J` and `K` (or click any row) to cycle candidate Track Bs while Deck A stays cached in memory, drag any candidate onto Deck A or Deck B (or click its **A** / **B** buttons) to replace either deck, drag 1 or 2 tracks from **Library** onto **Quick Double** in the sidebar, or right-click tracks anywhere in the table or candidate list. Overtone never writes anything to your audio files or DJ crates from Quick Double.
 
 ## Check metadata, sound, and files
 
