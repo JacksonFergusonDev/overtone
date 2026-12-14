@@ -221,6 +221,19 @@ export function resetPlayer(): void {
   );
 }
 
+/** Pauses single-track UI state when Quick Double takes over the shared audio engine. */
+export function pauseForQuickDouble(): void {
+  const { playing, duration } = usePlayer.getState();
+  const pos = playbackClock().position;
+  transportRevision += 1;
+  transportPending = false;
+  stopPolling();
+  setClockAnchor(pos, duration, false);
+  if (playing) {
+    usePlayer.setState({ playing: false, position: pos });
+  }
+}
+
 /** Why a track can't be played, or null if it can. */
 export function unplayableReason(trackId: TrackId): string | null {
   const track = useLibrary.getState().tracks.get(trackId);

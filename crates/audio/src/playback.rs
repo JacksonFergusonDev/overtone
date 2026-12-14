@@ -23,17 +23,21 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use overtone_model::{OutputDevice, PlaybackState};
+use overtone_model::{DoubleLiveControls, DoublePlaybackState, OutputDevice, PlaybackState};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::AudioError;
 use crate::analysis::decode::Decoder;
 use crate::analysis::source::Source;
+use crate::double::{DoubleMixer, DoubleSession};
 use crate::resample::{StereoResampler, downmix_to_stereo};
 use crate::visualizer::VisualizerDsp;
 
 /// ~340 ms of stereo f32 at 48 kHz (must be even).
 const PLAYBACK_RING_SAMPLES: usize = 32_768;
+/// Maximum lookahead buffered in `playback_ring` for Quick Double (~42.6 ms at 48 kHz)
+/// so live bass swaps (`X`), solos (`A`/`B`), and micro-nudges respond almost immediately.
+const DOUBLE_MAX_BUFFERED_SAMPLES: usize = 4_096;
 /// ~340 ms of stereo f32 tap buffer for the visualizer.
 const TAP_RING_SAMPLES: usize = 32_768;
 /// Smoothing step per stereo frame for click-free play/pause/volume (~2.6 ms at 48 kHz).
@@ -56,6 +60,12 @@ enum EngineCmd {
         path: PathBuf,
         autoplay: bool,
     },
+    LoadDouble {
+        session: Box<DoubleSession>,
+        start_sec: f64,
+        autoplay: bool,
+    },
+    SetDoubleControls(DoubleLiveControls),
     Play,
     Pause,
     Seek(f64),
@@ -73,6 +83,9 @@ struct EngineRequest {
 struct SharedState {
     playing: AtomicBool,
     ended: AtomicBool,
+    double_active: AtomicBool,
+    double_drop_ms: AtomicU64,
+    double_controls: Mutex<DoubleLiveControls>,
     volume_bits: AtomicU32,
     played_frames: AtomicU64,
     sample_rate: AtomicU32,
@@ -95,6 +108,9 @@ impl SharedState {
         Self {
             playing: AtomicBool::new(false),
             ended: AtomicBool::new(false),
+            double_active: AtomicBool::new(false),
+            double_drop_ms: AtomicU64::new(0),
+            double_controls: Mutex::new(DoubleLiveControls::default()),
             volume_bits: AtomicU32::new(0.8_f32.to_bits()),
             played_frames: AtomicU64::new(0),
             sample_rate: AtomicU32::new(48_000),
@@ -121,7 +137,7 @@ impl SharedState {
         }
     }
 
-    fn snapshot(&self) -> PlaybackState {
+    fn raw_snapshot(&self) -> PlaybackState {
         let sr = f64::from(self.sample_rate.load(Ordering::Relaxed).max(1));
         let frames = self.played_frames.load(Ordering::Relaxed);
         let duration_sec = (self.duration_ms.load(Ordering::Relaxed) as f64) / 1000.0;
@@ -138,6 +154,63 @@ impl SharedState {
             volume: self.volume(),
             ended: self.ended.load(Ordering::Relaxed),
             error,
+        }
+    }
+
+    fn snapshot(&self) -> PlaybackState {
+        if self.double_active.load(Ordering::Acquire) {
+            // While Quick Double owns the engine, single-track transport reports idle
+            // so the single-track player bar never mistakes a finished audition window
+            // for the end of a library track.
+            return PlaybackState {
+                playing: false,
+                position_sec: 0.0,
+                duration_sec: 0.0,
+                volume: self.volume(),
+                ended: false,
+                error: None,
+            };
+        }
+        self.raw_snapshot()
+    }
+
+    fn double_snapshot(&self) -> DoublePlaybackState {
+        let active = self.double_active.load(Ordering::Acquire);
+        let controls = self
+            .double_controls
+            .lock()
+            .map_or_else(|_| DoubleLiveControls::default(), |g| *g);
+        if !active {
+            return DoublePlaybackState {
+                active: false,
+                playing: false,
+                position_sec: 0.0,
+                duration_sec: 0.0,
+                drop_sec: 0.0,
+                ended: false,
+                eq_preset: controls.eq_preset,
+                bass_owner: controls.bass_owner,
+                solo: controls.solo,
+                nudge_ms: controls.nudge_ms,
+                bar_offset_b: controls.bar_offset_b,
+                error: None,
+            };
+        }
+        let raw = self.raw_snapshot();
+        let drop_sec = (self.double_drop_ms.load(Ordering::Relaxed) as f64) / 1000.0;
+        DoublePlaybackState {
+            active: true,
+            playing: raw.playing,
+            position_sec: raw.position_sec,
+            duration_sec: raw.duration_sec,
+            drop_sec,
+            ended: raw.ended,
+            eq_preset: controls.eq_preset,
+            bass_owner: controls.bass_owner,
+            solo: controls.solo,
+            nudge_ms: controls.nudge_ms,
+            bar_offset_b: controls.bar_offset_b,
+            error: raw.error,
         }
     }
 }
@@ -319,10 +392,64 @@ impl PlaybackEngine {
         self.shared.snapshot()
     }
 
+    /// Loads a prepared Quick Double two-deck session into the engine at `start_sec`.
+    pub fn load_double(
+        &self,
+        session: DoubleSession,
+        start_sec: f64,
+        autoplay: bool,
+    ) -> DoublePlaybackState {
+        self.shared.set_error(None);
+        self.shared.ended.store(false, Ordering::Relaxed);
+        let _ = self.request_state(EngineCmd::LoadDouble {
+            session: Box::new(session),
+            start_sec: if start_sec.is_finite() {
+                start_sec.max(0.0)
+            } else {
+                0.0
+            },
+            autoplay,
+        });
+        self.double_state()
+    }
+
+    /// Updates Quick Double's live mixer controls (`eq_preset`, `bass_owner`, `solo`,
+    /// `nudge_ms`, `bar_offset_b`) without interrupting playback.
+    pub fn set_double_controls(&self, controls: DoubleLiveControls) -> DoublePlaybackState {
+        let _ = self.request_state(EngineCmd::SetDoubleControls(controls));
+        self.double_state()
+    }
+
+    pub fn double_play(&self) -> DoublePlaybackState {
+        let _ = self.request_state(EngineCmd::Play);
+        self.double_state()
+    }
+
+    pub fn double_pause(&self) -> DoublePlaybackState {
+        let _ = self.request_state(EngineCmd::Pause);
+        self.double_state()
+    }
+
+    pub fn double_seek(&self, seconds: f64) -> DoublePlaybackState {
+        if seconds.is_finite() {
+            let _ = self.request_state(EngineCmd::Seek(seconds.max(0.0)));
+        }
+        self.double_state()
+    }
+
+    pub fn double_stop(&self) -> DoublePlaybackState {
+        let _ = self.request_state(EngineCmd::Stop);
+        self.double_state()
+    }
+
+    pub fn double_state(&self) -> DoublePlaybackState {
+        self.shared.double_snapshot()
+    }
+
     /// Drains newly played audio from the lock-free visualizer tap, runs
     /// `realfft` NEON DSP, and returns the packed binary frame (`1104` bytes).
     pub fn visualizer_frame(&self) -> Vec<u8> {
-        let state = self.shared.snapshot();
+        let state = self.shared.raw_snapshot();
         let sr = self.shared.sample_rate.load(Ordering::Relaxed);
         let flush_gen = self.shared.flush_gen.load(Ordering::Acquire);
 
@@ -607,6 +734,9 @@ struct Transport {
     /// Output frame to (re)start decoding at once this batch of commands is
     /// handled, so a burst of seeks while scrubbing opens the file once.
     pending_start: Option<u64>,
+    /// Active Quick Double in-memory two-deck mixer, mutually exclusive with `track`/`session`.
+    double: Option<DoubleMixer>,
+    double_scratch: Vec<f32>,
 }
 
 /// Tracks how long playback has been stopped, to close an idle stream.
@@ -693,12 +823,11 @@ fn audio_control_loop(
             let _ = reply.send(shared.snapshot());
         }
 
-        // Feed the lock-free playback ring from the decode-ahead ring.
+        // Feed the lock-free playback ring from the active source (Quick Double mixer or single-track decode ring).
         if !shared.playing.load(Ordering::Relaxed) {
             continue;
         }
-        let (Some(stream), Some(session)) = (active_stream.as_mut(), transport.session.as_mut())
-        else {
+        let Some(stream) = active_stream.as_mut() else {
             continue;
         };
 
@@ -706,6 +835,41 @@ fn audio_control_loop(
         if shared.flush_ack.load(Ordering::Acquire) != shared.flush_gen.load(Ordering::Acquire) {
             continue;
         }
+
+        if let Some(mixer) = transport.double.as_mut() {
+            if mixer.output_sample_rate() != stream.sample_rate {
+                mixer.set_output_sample_rate(stream.sample_rate);
+            }
+            let free_ring = stream.playback_tx.slots() & !1;
+            let queued = PLAYBACK_RING_SAMPLES.saturating_sub(stream.playback_tx.slots());
+            let room = DOUBLE_MAX_BUFFERED_SAMPLES.saturating_sub(queued) & !1;
+            let want_samples = free_ring.min(room);
+            if want_samples >= 2 && !mixer.is_finished() {
+                transport.double_scratch.clear();
+                let frames_rendered =
+                    mixer.render_frames(want_samples / 2, &mut transport.double_scratch);
+                let samples_rendered = frames_rendered * 2;
+                if samples_rendered > 0
+                    && let Ok(mut out) = stream.playback_tx.write_chunk(samples_rendered)
+                {
+                    let (out_a, out_b) = out.as_mut_slices();
+                    let split = out_a.len();
+                    out_a.copy_from_slice(&transport.double_scratch[..split]);
+                    out_b.copy_from_slice(&transport.double_scratch[split..samples_rendered]);
+                    out.commit_all();
+                }
+            } else if mixer.is_finished()
+                && shared.played_frames.load(Ordering::Relaxed) + 256 >= mixer.total_output_frames()
+            {
+                shared.playing.store(false, Ordering::Relaxed);
+                shared.ended.store(true, Ordering::Relaxed);
+            }
+            continue;
+        }
+
+        let Some(session) = transport.session.as_mut() else {
+            continue;
+        };
 
         let free_slots = stream.playback_tx.slots() & !1;
         let available = session.consumer.slots() & !1;
@@ -765,13 +929,15 @@ fn handle_cmd(
                 device: transport.device.take(),
                 ..Transport::default()
             };
+            shared.double_active.store(false, Ordering::Release);
             shared.playing.store(false, Ordering::Relaxed);
+            shared.ended.store(false, Ordering::Relaxed);
             shared.played_frames.store(0, Ordering::Relaxed);
             shared.flush_gen.fetch_add(1, Ordering::AcqRel);
             false
         }
         EngineCmd::Play => {
-            if transport.track.is_some() {
+            if transport.track.is_some() || transport.double.is_some() {
                 if active_stream.is_none() && !reopen_stream(shared, tap, active_stream, transport)
                 {
                     return false;
@@ -818,6 +984,7 @@ fn handle_cmd(
                 device: transport.device.take(),
                 ..Transport::default()
             };
+            shared.double_active.store(false, Ordering::Release);
             shared.playing.store(false, Ordering::Relaxed);
             shared.ended.store(false, Ordering::Relaxed);
             shared.played_frames.store(0, Ordering::Relaxed);
@@ -839,6 +1006,80 @@ fn handle_cmd(
             transport.pending_start = Some(0);
             if autoplay {
                 shared.playing.store(true, Ordering::Relaxed);
+            }
+            false
+        }
+        EngineCmd::LoadDouble {
+            session,
+            start_sec,
+            autoplay,
+        } => {
+            *transport = Transport {
+                device: transport.device.take(),
+                ..Transport::default()
+            };
+            shared.playing.store(false, Ordering::Relaxed);
+            shared.ended.store(false, Ordering::Relaxed);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let dur_ms = (session.duration_sec() * 1000.0).round() as u64;
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let drop_ms = (session.drop_sec() * 1000.0).round() as u64;
+            shared.duration_ms.store(dur_ms, Ordering::Relaxed);
+            shared.double_drop_ms.store(drop_ms, Ordering::Relaxed);
+            if let Ok(mut guard) = shared.double_controls.lock() {
+                *guard = session.initial_controls;
+            }
+            shared.double_active.store(true, Ordering::Release);
+
+            if active_stream.is_none() {
+                match open_output_stream(shared, tap, transport.device.as_deref()) {
+                    Ok(stream) => *active_stream = Some(stream),
+                    Err(err) => {
+                        // Still instantiate the mixer at the fallback rate so transport state,
+                        // seeks, and control updates stay testable on headless runners.
+                        let sr = shared.sample_rate.load(Ordering::Relaxed).max(8_000);
+                        let mut mixer = DoubleMixer::new(*session, sr);
+                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                        let start_frame = (start_sec * f64::from(sr)).round() as u64;
+                        mixer.seek_output_frame(start_frame);
+                        shared
+                            .played_frames
+                            .store(mixer.cursor_output_frames(), Ordering::Relaxed);
+                        shared.flush_gen.fetch_add(1, Ordering::AcqRel);
+                        transport.double = Some(mixer);
+                        shared.set_error(Some(err));
+                        return false;
+                    }
+                }
+            }
+
+            let sr = active_stream
+                .as_ref()
+                .map_or_else(
+                    || shared.sample_rate.load(Ordering::Relaxed),
+                    |s| s.sample_rate,
+                )
+                .max(8_000);
+            let mut mixer = DoubleMixer::new(*session, sr);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let start_frame = (start_sec * f64::from(sr)).round() as u64;
+            mixer.seek_output_frame(start_frame);
+            shared
+                .played_frames
+                .store(mixer.cursor_output_frames(), Ordering::Relaxed);
+            shared.flush_gen.fetch_add(1, Ordering::AcqRel);
+            transport.double = Some(mixer);
+            if autoplay {
+                shared.playing.store(true, Ordering::Relaxed);
+            }
+            false
+        }
+        EngineCmd::SetDoubleControls(controls) => {
+            if let Ok(mut guard) = shared.double_controls.lock() {
+                *guard = controls;
+            }
+            if let Some(mixer) = transport.double.as_mut() {
+                mixer.set_controls(controls);
             }
             false
         }
@@ -875,6 +1116,16 @@ fn reopen_stream(
 /// playback ring, and starts decoding there once the command batch is done.
 fn restart_at(frame: u64, shared: &SharedState, transport: &mut Transport) {
     transport.session = None;
+    if let Some(mixer) = transport.double.as_mut() {
+        let sr = shared.sample_rate.load(Ordering::Relaxed).max(8_000);
+        mixer.set_output_sample_rate(sr);
+        mixer.seek_output_frame(frame);
+        shared
+            .played_frames
+            .store(mixer.cursor_output_frames(), Ordering::Relaxed);
+        shared.flush_gen.fetch_add(1, Ordering::AcqRel);
+        return;
+    }
     shared.played_frames.store(frame, Ordering::Relaxed);
     shared.flush_gen.fetch_add(1, Ordering::AcqRel);
     if transport.track.is_some() {
@@ -1177,5 +1428,62 @@ mod tests {
         assert!(!idle.expired(false, start + IDLE_RELEASE));
         assert!(!idle.expired(false, start + IDLE_RELEASE * 3 / 2));
         assert!(idle.expired(false, start + IDLE_RELEASE * 2));
+    }
+
+    #[test]
+    fn double_mode_tracks_controls_seeks_and_isolates_single_track_state() {
+        use crate::double::{DoubleDeckAudio, DoubleSession};
+        use overtone_model::{DeckSide, DoubleEqPreset};
+
+        let engine = PlaybackEngine::new();
+        let sr = 48_000_u32;
+        let frames = sr as usize * 10;
+        let deck = DoubleDeckAudio {
+            samples: Arc::new(vec![0.0_f32; frames * 2]),
+            anchor_frame: sr as usize * 4,
+            trim_gain: 1.0,
+            vocal_curve: Arc::new(Vec::new()),
+        };
+        let session = DoubleSession {
+            sample_rate: sr,
+            timeline_frames: frames,
+            drop_frame: sr as usize * 4,
+            bar_frames: sr as usize * 2,
+            curve_step_frames: 4_800,
+            deck_a: deck.clone(),
+            deck_b: deck,
+            initial_controls: DoubleLiveControls::default(),
+        };
+
+        let st = engine.load_double(session, 2.0, false);
+        assert!(st.active);
+        assert!(!st.playing);
+        assert!((st.position_sec - 2.0).abs() < 0.05);
+        assert!((st.duration_sec - 10.0).abs() < 0.05);
+        assert!((st.drop_sec - 4.0).abs() < 0.05);
+
+        // Single-track state stays idle while Quick Double is active.
+        let single = engine.state();
+        assert!(!single.playing);
+        assert!(!single.ended);
+
+        let updated = engine.set_double_controls(DoubleLiveControls {
+            eq_preset: DoubleEqPreset::VocalAware,
+            bass_owner: DeckSide::B,
+            solo: Some(DeckSide::A),
+            nudge_ms: -12.5,
+            bar_offset_b: 1,
+        });
+        assert_eq!(updated.eq_preset, DoubleEqPreset::VocalAware);
+        assert_eq!(updated.bass_owner, DeckSide::B);
+        assert_eq!(updated.solo, Some(DeckSide::A));
+        assert!((updated.nudge_ms - (-12.5)).abs() < 1e-4);
+        assert_eq!(updated.bar_offset_b, 1);
+
+        let seeked = engine.double_seek(5.5);
+        assert!((seeked.position_sec - 5.5).abs() < 0.05);
+
+        let stopped = engine.double_stop();
+        assert!(!stopped.active);
     }
 }

@@ -75,6 +75,36 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
   {
+    title: "Quick Double",
+    shortcuts: [
+      {
+        keys: ["D"],
+        action: "Audition focused or selected tracks in Quick Double",
+      },
+      { keys: ["X"], action: "Swap bass owner between Deck A and Deck B" },
+      { keys: ["A", "B"], action: "Solo Deck A or Deck B" },
+      {
+        keys: ["E"],
+        action: "Cycle Auto-EQ preset (Bass Swap, Vocal-Aware, Drop Swap)",
+      },
+      { keys: ["M"], action: "Switch between Master Tempo and Repitch" },
+      { keys: ["R", "Shift R"], action: "Jump 8 or 16 bars before the drop" },
+      { keys: ["0"], action: "Jump straight to the drop downbeat" },
+      {
+        keys: ["[", "]"],
+        action: "Shift Deck B earlier or later by 1 bar (Shift for 4 bars)",
+      },
+      {
+        keys: [",", "."],
+        action: "Micro-nudge Deck B by 5 ms (Shift for 1 ms)",
+      },
+      {
+        keys: ["J", "K"],
+        action: "Next or previous compatible Deck B candidate",
+      },
+    ],
+  },
+  {
     title: "Visualizer",
     shortcuts: [
       { keys: ["F"], action: "Fill the screen, or leave fullscreen" },
@@ -90,6 +120,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["⌘ 2"], action: "Needs review" },
       { keys: ["⌘ 3"], action: "Sync" },
       { keys: ["⌘ 4"], action: "Settings" },
+      { keys: ["⌘ 5"], action: "Quick Double" },
       { keys: ["?"], action: "Show this list" },
     ],
   },

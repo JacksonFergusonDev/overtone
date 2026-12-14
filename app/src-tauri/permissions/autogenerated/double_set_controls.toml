@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-double-set-controls"
+description = "Enables the double_set_controls command without any pre-configured scope."
+commands.allow = ["double_set_controls"]
+
+[[permission]]
+identifier = "deny-double-set-controls"
+description = "Denies the double_set_controls command without any pre-configured scope."
+commands.deny = ["double_set_controls"]

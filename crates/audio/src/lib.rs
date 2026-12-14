@@ -12,6 +12,7 @@
 
 pub mod analysis;
 pub mod convert;
+pub mod double;
 mod error;
 pub mod hash;
 pub mod import_check;

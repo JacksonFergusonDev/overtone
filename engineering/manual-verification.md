@@ -416,3 +416,16 @@ See [Releasing Overtone](releasing.md) for the secret and key setup.
 ## Compute units
 
 - [ ] Confirm watts per unit with root: run `scripts/compute_unit_power.py <flac>` (build steps are in its header). Expect ANE power during lossprint and Music Understanding, and none during `Beat This!`. See [compute unit usage](spikes/compute-unit-usage.md).
+
+## Quick Double
+
+See [Quick Double decision](decisions/quick-double.md) and [Quick Double plan](plans/quick-double.md).
+
+- [ ] Select one drum and bass, one UK garage, and one house track in **Library** and press `D`: **Quick Double** opens within about a second, aligns Deck A and the top compatible Deck B candidate at their first drops, starts 8 bars before the drop, and locks kicks without audible flamming. Check that a hot club master (around `-5 LUFS`) paired with a quieter older master (around `-14 LUFS`) plays at balanced loudness at the drop without clipping.
+- [ ] Select two specific tracks in **Library** (`⌘`-click), including a half-time pair (`87 BPM` and `174 BPM`), and press `D`: Overtone folds the tempo (`×2` or `×0.5`) rather than stretching by 50%, and both drops hit together on Bar 1.
+- [ ] While Quick Double plays at the drop, press `X` repeatedly to flip **Bass** between Deck A and Deck B, `A` and `B` to solo each deck, `E` to cycle **Bass Swap**, **Vocal-Aware**, and **Drop Swap**, `,` and `.` (`Shift` for 1 ms) to micro-nudge Deck B, `[` and `]` (`Shift` for 4 bars) to shift Deck B's phrasing, and `R` / `Shift R` / `0` to jump to `-8` bars, `-16` bars, and the drop: none of the live transitions click, pop, or interrupt single-track state in the bottom player bar.
+- [ ] Toggle **Master Tempo** and **Repitch** (`M`) on an in-key pair stretched by 3 to 5%: confirm **Master Tempo** keeps both tracks in key with clean transients and stereo sub-bass, while **Repitch** shifts Deck B's pitch proportionally like a turntable without keylock.
+- [ ] On macOS 27 with mapped vocal tracks, pair two vocal tracks in **Vocal-Aware** mode: when only one track sings, the other deck's mids duck smoothly without pumping; when both sing simultaneously, the header shows **Vocal clash** with the bar count and both waveforms shade the colliding bars. Shift Deck B by `+4` or `-4` bars (`Shift ]` / `Shift [`) and confirm the waveform alignment moves live.
+- [ ] Load a Serato-cued file from `local/music`: confirm its named Serato hot cues appear in the deck's anchor menu alongside detected drops and re-anchor cleanly when chosen.
+- [ ] Press `J` and `K` to step through 5 to 10 Deck B candidates in a row while Deck A stays fixed: confirm switching candidates takes under a second on Apple Silicon and memory stays steady.
+- [ ] Check the **Quick Double** view at both default (`1280x860`) and minimum (`840x560`) window sizes: confirm both drop-locked waveforms, the compatibility badges, transport/nudge controls, and candidate list stay reachable and legible without shrinking text.

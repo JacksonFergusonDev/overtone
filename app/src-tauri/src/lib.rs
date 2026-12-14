@@ -16,7 +16,7 @@ mod state;
 use tauri::Manager;
 
 use commands::{
-    apple, files, library, metadata, player, quality, stage as native, sync, tags, vibes,
+    apple, double, files, library, metadata, player, quality, stage as native, sync, tags, vibes,
 };
 pub use error::CommandError;
 pub use state::AppState;
@@ -103,6 +103,13 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         player::set_keep_display_awake,
         player::audio_output_devices,
         player::set_audio_output_device,
+        double::double_prepare,
+        double::double_set_controls,
+        double::double_play,
+        double::double_pause,
+        double::double_seek,
+        double::double_stop,
+        double::double_state,
         native::pace_visualizer,
         native::native_visualizers,
         native::show_native_visualizer,
@@ -276,6 +283,8 @@ mod tests {
             ("plan_repair", serde_json::json!({ "trackIds": [] })),
             ("player_profiles", serde_json::json!({})),
             ("audio_output_devices", serde_json::json!({})),
+            ("double_state", serde_json::json!({})),
+            ("double_stop", serde_json::json!({})),
             (
                 "pace_visualizer",
                 serde_json::json!({ "visualizer": "nebula", "frames": [0.016], "disturbed": false }),

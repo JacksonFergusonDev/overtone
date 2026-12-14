@@ -1,4 +1,4 @@
-import { Maximize2, Search, X } from "lucide-react";
+import { Layers, Maximize2, Search, X } from "lucide-react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useRef } from "react";
 import {
@@ -9,6 +9,7 @@ import {
 import { VERDICT_LABEL } from "../lib/format";
 import type { QualityVerdict } from "../lib/types";
 import { useLibrary } from "../store/library";
+import { auditionQuickDouble } from "../store/actions";
 import {
   useGridReviewCount,
   useVibeMap,
@@ -256,15 +257,26 @@ export function LibraryView({ tableKey }: { tableKey: TableKey }) {
           {selectedCount > 0 && ` · ${selectedCount.toLocaleString()} selected`}
         </span>
         {cursor !== null && (
-          <button
-            type="button"
-            className="btn btn-small view-header-action"
-            title="Open full track inspector (Shift+I)"
-            onClick={() => openTrackInspect(cursor, tableKey)}
-          >
-            <Maximize2 size={13} aria-hidden="true" />
-            Inspect
-          </button>
+          <>
+            <button
+              type="button"
+              className="btn btn-small view-header-action"
+              title="Audition in Quick Double (D)"
+              onClick={() => auditionQuickDouble()}
+            >
+              <Layers size={13} aria-hidden="true" />
+              Double
+            </button>
+            <button
+              type="button"
+              className="btn btn-small"
+              title="Open full track inspector (Shift+I)"
+              onClick={() => openTrackInspect(cursor, tableKey)}
+            >
+              <Maximize2 size={13} aria-hidden="true" />
+              Inspect
+            </button>
+          </>
         )}
       </header>
       <FilterBar tableKey={tableKey} />

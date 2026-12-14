@@ -7,6 +7,7 @@ import { resetForensics } from "../store/forensics";
 import { resetJobs } from "../store/jobs";
 import { resetLibrary } from "../store/library";
 import { resetPlayer } from "../store/player";
+import { resetQuickDouble } from "../store/quickDouble";
 import { useToasts } from "../store/toasts";
 import { resetUi } from "../store/ui";
 import { resetVisualizer } from "../store/visualizer";
@@ -21,6 +22,7 @@ export function resetStores(): void {
   resetLibrary();
   resetUi();
   resetPlayer();
+  resetQuickDouble();
   resetJobs();
   resetDetails();
   resetForensics();

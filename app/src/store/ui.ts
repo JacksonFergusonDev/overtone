@@ -13,6 +13,7 @@ export type View =
   | "library"
   | "review"
   | "inspect"
+  | "double"
   | "duplicates"
   | "visualizer"
   | "sync"

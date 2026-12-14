@@ -194,6 +194,238 @@ function createBackend(): Mocked<Backend> {
         selected: device,
       }),
     ),
+    doublePrepare: vi.fn(
+      async (request: {
+        track_a: number;
+        track_b: number;
+        anchor_a_id: string | null;
+        anchor_b_id: string | null;
+        pre_roll_bars: number;
+        post_drop_bars: number;
+        eq_preset: "bass_swap" | "vocal_aware" | "drop_swap";
+        bass_owner: "a" | "b";
+        stretch_mode: "master_tempo" | "repitch";
+        bar_offset_b: number;
+        nudge_ms: number | null;
+        autoplay: boolean;
+      }) => {
+        const barSec = (4 * 60) / 174;
+        const dropSec = request.pre_roll_bars * barSec;
+        const totalSec =
+          (request.pre_roll_bars + request.post_drop_bars) * barSec;
+        const nudge = request.nudge_ms ?? -3.5;
+        return {
+          plan: {
+            deck_a: {
+              track_id: request.track_a,
+              bpm: 174,
+              duration_sec: 240,
+              anchors: [
+                {
+                  id: "drop-1",
+                  label: "Drop 1",
+                  kind: "drop" as const,
+                  position_sec: 44.1,
+                  snapped_sec: 44.1,
+                  color: null,
+                },
+                {
+                  id: "cue-1",
+                  label: "Cue 1: Intro",
+                  kind: "serato_cue" as const,
+                  position_sec: 22.05,
+                  snapped_sec: 22.05,
+                  color: "#38bdf8",
+                },
+              ],
+              selected_anchor_id: request.anchor_a_id ?? "drop-1",
+              anchor_sec: 44.1,
+              window_start_sec: 44.1 - dropSec,
+              window_end_sec: 44.1 + request.post_drop_bars * barSec,
+              bar_sec: barSec,
+              drop_lufs: -9.5,
+              trim_db: -2.5,
+              has_music_map: false,
+              sections: [
+                {
+                  start_sec: 44.1,
+                  end_sec: 110,
+                  kind: "drop" as const,
+                  energy: 0.95,
+                },
+              ],
+            },
+            deck_b: {
+              track_id: request.track_b,
+              bpm: 172,
+              duration_sec: 240,
+              anchors: [
+                {
+                  id: "drop-1",
+                  label: "Drop 1",
+                  kind: "drop" as const,
+                  position_sec: 44.6,
+                  snapped_sec: 44.6,
+                  color: null,
+                },
+              ],
+              selected_anchor_id: request.anchor_b_id ?? "drop-1",
+              anchor_sec: 44.6,
+              window_start_sec: 44.6 - dropSec,
+              window_end_sec: 44.6 + request.post_drop_bars * barSec,
+              bar_sec: (4 * 60) / 172,
+              drop_lufs: -10.5,
+              trim_db: -1.5,
+              has_music_map: false,
+              sections: [
+                {
+                  start_sec: 44.6,
+                  end_sec: 112,
+                  kind: "drop" as const,
+                  energy: 0.92,
+                },
+              ],
+            },
+            compatibility: {
+              bpm_a: 174,
+              bpm_b: 172,
+              folded_bpm_b: 172,
+              octave_factor: 1,
+              stretch_pct: (174 / 172 - 1) * 100,
+              stretch_warning: false,
+              harmonic: true,
+              same_key: true,
+              camelot_a: "8A",
+              camelot_b: "8A",
+              vocal_clash_bars: 0,
+              vocal_clash_spans: [],
+              grid_review_a: null,
+              grid_review_b: null,
+              variable_tempo_a: false,
+              variable_tempo_b: false,
+              score: 91,
+            },
+            pre_roll_bars: request.pre_roll_bars,
+            post_drop_bars: request.post_drop_bars,
+            bar_duration_sec: barSec,
+            drop_timeline_sec: dropSec,
+            timeline_duration_sec: totalSec,
+            auto_micro_offset_ms: -3.5,
+            nudge_ms: nudge,
+            bar_offset_b: request.bar_offset_b,
+            eq_preset: request.eq_preset,
+            bass_owner: request.bass_owner,
+            stretch_mode: request.stretch_mode,
+          },
+          state: {
+            active: true,
+            playing: request.autoplay,
+            position_sec: Math.max(0, dropSec - 8 * barSec),
+            duration_sec: totalSec,
+            drop_sec: dropSec,
+            ended: false,
+            eq_preset: request.eq_preset,
+            bass_owner: request.bass_owner,
+            solo: null,
+            nudge_ms: nudge,
+            bar_offset_b: request.bar_offset_b,
+            error: null,
+          },
+        };
+      },
+    ),
+    doubleSetControls: vi.fn(
+      async (controls: {
+        eq_preset: "bass_swap" | "vocal_aware" | "drop_swap";
+        bass_owner: "a" | "b";
+        solo: "a" | "b" | null;
+        nudge_ms: number;
+        bar_offset_b: number;
+      }) => ({
+        active: true,
+        playing: false,
+        position_sec: 11,
+        duration_sec: 66,
+        drop_sec: 22,
+        ended: false,
+        eq_preset: controls.eq_preset,
+        bass_owner: controls.bass_owner,
+        solo: controls.solo,
+        nudge_ms: controls.nudge_ms,
+        bar_offset_b: controls.bar_offset_b,
+        error: null,
+      }),
+    ),
+    doublePlay: vi.fn(async () => ({
+      active: true,
+      playing: true,
+      position_sec: 11,
+      duration_sec: 66,
+      drop_sec: 22,
+      ended: false,
+      eq_preset: "bass_swap" as const,
+      bass_owner: "a" as const,
+      solo: null,
+      nudge_ms: -3.5,
+      bar_offset_b: 0,
+      error: null,
+    })),
+    doublePause: vi.fn(async () => ({
+      active: true,
+      playing: false,
+      position_sec: 11,
+      duration_sec: 66,
+      drop_sec: 22,
+      ended: false,
+      eq_preset: "bass_swap" as const,
+      bass_owner: "a" as const,
+      solo: null,
+      nudge_ms: -3.5,
+      bar_offset_b: 0,
+      error: null,
+    })),
+    doubleSeek: vi.fn(async (seconds: number) => ({
+      active: true,
+      playing: false,
+      position_sec: seconds,
+      duration_sec: 66,
+      drop_sec: 22,
+      ended: false,
+      eq_preset: "bass_swap" as const,
+      bass_owner: "a" as const,
+      solo: null,
+      nudge_ms: -3.5,
+      bar_offset_b: 0,
+      error: null,
+    })),
+    doubleStop: vi.fn(async () => ({
+      active: false,
+      playing: false,
+      position_sec: 0,
+      duration_sec: 0,
+      drop_sec: 0,
+      ended: false,
+      eq_preset: "bass_swap" as const,
+      bass_owner: "a" as const,
+      solo: null,
+      nudge_ms: 0,
+      bar_offset_b: 0,
+      error: null,
+    })),
+    doubleState: vi.fn(async () => ({
+      active: true,
+      playing: false,
+      position_sec: 11,
+      duration_sec: 66,
+      drop_sec: 22,
+      ended: false,
+      eq_preset: "bass_swap" as const,
+      bass_owner: "a" as const,
+      solo: null,
+      nudge_ms: -3.5,
+      bar_offset_b: 0,
+      error: null,
+    })),
     mediaSubscribe: vi.fn(async () => undefined),
     setKeepDisplayAwake: vi.fn(async () => undefined),
     analyzeTrackBeats: vi.fn(async () => ({

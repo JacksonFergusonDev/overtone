@@ -70,6 +70,18 @@ import type { TrackMusicSummary } from "./bindings/TrackMusicSummary";
 import type { OutputDevice } from "./bindings/OutputDevice";
 import type { OutputDevices } from "./bindings/OutputDevices";
 import type { PlaybackState } from "./bindings/PlaybackState";
+import type { DeckSide } from "./bindings/DeckSide";
+import type { DoubleAnchor } from "./bindings/DoubleAnchor";
+import type { DoubleAnchorKind } from "./bindings/DoubleAnchorKind";
+import type { DoubleCompatibility } from "./bindings/DoubleCompatibility";
+import type { DoubleDeckSummary } from "./bindings/DoubleDeckSummary";
+import type { DoubleEqPreset } from "./bindings/DoubleEqPreset";
+import type { DoubleLiveControls } from "./bindings/DoubleLiveControls";
+import type { DoublePlan } from "./bindings/DoublePlan";
+import type { DoublePlaybackState } from "./bindings/DoublePlaybackState";
+import type { DoublePrepareRequest } from "./bindings/DoublePrepareRequest";
+import type { DoubleSessionSnapshot } from "./bindings/DoubleSessionSnapshot";
+import type { DoubleStretchMode } from "./bindings/DoubleStretchMode";
 import type { SectionKind } from "./bindings/SectionKind";
 import type { TrackSection } from "./bindings/TrackSection";
 import { levelColour } from "./lib/spectrogramAxes";
@@ -144,6 +156,18 @@ export type {
   OutputDevice,
   OutputDevices,
   PlaybackState,
+  DeckSide,
+  DoubleAnchor,
+  DoubleAnchorKind,
+  DoubleCompatibility,
+  DoubleDeckSummary,
+  DoubleEqPreset,
+  DoubleLiveControls,
+  DoublePlan,
+  DoublePlaybackState,
+  DoublePrepareRequest,
+  DoubleSessionSnapshot,
+  DoubleStretchMode,
   SectionKind,
   TrackSection,
 };
@@ -518,6 +542,18 @@ export const commands = {
   /** Plays through `device` from now on, or the system default with null. */
   setAudioOutputDevice: (device: OutputDevice | null) =>
     invoke<OutputDevices>("set_audio_output_device", { device }),
+  /** Prepares, aligns, time-stretches, and loads a Quick Double pair. */
+  doublePrepare: (request: DoublePrepareRequest) =>
+    invoke<DoubleSessionSnapshot>("double_prepare", { request }),
+  /** Updates Quick Double's live EQ/bass-owner/solo/nudge/bar-offset controls atomically. */
+  doubleSetControls: (controls: DoubleLiveControls) =>
+    invoke<DoublePlaybackState>("double_set_controls", { controls }),
+  doublePlay: () => invoke<DoublePlaybackState>("double_play"),
+  doublePause: () => invoke<DoublePlaybackState>("double_pause"),
+  doubleSeek: (seconds: number) =>
+    invoke<DoublePlaybackState>("double_seek", { seconds }),
+  doubleStop: () => invoke<DoublePlaybackState>("double_stop"),
+  doubleState: () => invoke<DoublePlaybackState>("double_state"),
   visualizerFrame: () => invoke<ArrayBuffer>("visualizer_frame"),
   /** How much to draw of `visualizer`, given how long its frames took. */
   paceVisualizer: (visualizer: string, frames: number[], disturbed: boolean) =>

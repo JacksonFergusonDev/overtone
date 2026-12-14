@@ -3,6 +3,11 @@ import { selectedInOrder } from "../lib/selection";
 import type { ReviewStatus, TrackId, VibeId } from "../lib/types";
 import { setReview, toggleVibe, useLibrary } from "./library";
 import { playTrack, usePlayer } from "./player";
+import {
+  currentCandidatesForDeckA,
+  loadDoublePair,
+  useQuickDouble,
+} from "./quickDouble";
 import { currentVisibleIds } from "./selectors";
 import { notify, notifyError } from "./toasts";
 import {
@@ -30,12 +35,94 @@ export function goTo(view: View): void {
     return;
   }
   setView(view);
+  if (view === "double") {
+    const qd = useQuickDouble.getState();
+    if (!qd.plan && !qd.loading) {
+      seedQuickDoubleFromContext(false);
+    }
+    return;
+  }
   if (view !== "review") return;
   const ids = currentVisibleIds("review");
   const cursor = useUi.getState().tables.review.selection.cursor;
   if (ids.length > 0 && (cursor === null || !ids.includes(cursor))) {
     dispatchSelection("review", { type: "select", id: ids[0] });
   }
+}
+
+/**
+ * Opens Quick Double (`D` shortcut or Library header button):
+ * - With 2+ tracks selected in the active table: loads the first two into Deck A and Deck B.
+ * - With 1 focused/playing/inspected track: loads it into Deck A and pairs it with the top
+ *   compatible candidate in the library.
+ */
+export function auditionQuickDouble(): void {
+  setView("double");
+  seedQuickDoubleFromContext(true);
+}
+
+function seedQuickDoubleFromContext(autoplay: boolean): void {
+  const ui = useUi.getState();
+  const key = activeTable(ui);
+  const selected = key
+    ? selectedInOrder(ui.tables[key].selection, currentVisibleIds(key))
+    : [];
+  const lib = useLibrary.getState();
+  const playable = (id: TrackId) => lib.tracks.get(id)?.missing_since === null;
+
+  const selectedPlayable = selected.filter(playable);
+  if (selectedPlayable.length >= 2) {
+    void loadDoublePair(selectedPlayable[0], selectedPlayable[1], {
+      anchorAId: null,
+      anchorBId: null,
+      barOffsetB: 0,
+      nudgeMs: null,
+      autoplay,
+    });
+    return;
+  }
+
+  const focused = key ? ui.tables[key].selection.cursor : null;
+  const deckA =
+    selectedPlayable[0] ??
+    (focused !== null && playable(focused) ? focused : null) ??
+    (ui.inspectedTrackId !== null && playable(ui.inspectedTrackId)
+      ? ui.inspectedTrackId
+      : null) ??
+    (usePlayer.getState().currentId !== null &&
+    playable(usePlayer.getState().currentId as TrackId)
+      ? (usePlayer.getState().currentId as TrackId)
+      : null) ??
+    lib.order.find(playable) ??
+    null;
+
+  if (deckA === null) {
+    notify("Add at least two playable tracks to use Quick Double.");
+    return;
+  }
+
+  const candidates = currentCandidatesForDeckA(deckA, {
+    harmonicOnly: false,
+    withinSixPct: false,
+    query: "",
+  });
+  const deckB =
+    candidates[0]?.track.id ??
+    lib.order.find((id) => id !== deckA && playable(id)) ??
+    null;
+
+  if (deckB === null) {
+    notify("Quick Double needs at least two playable tracks in your library.");
+    return;
+  }
+
+  void loadDoublePair(deckA, deckB, {
+    anchorAId: null,
+    anchorBId: null,
+    barOffsetB: 0,
+    nudgeMs: null,
+    autoplay,
+  });
 }
 
 /** Selected tracks in the active table (or the pinned track on the inspect page). */

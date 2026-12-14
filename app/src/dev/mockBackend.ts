@@ -1101,6 +1101,20 @@ export function createMockBackend(): (
   });
 
   let mockOutputDevice: { id: string; name: string } | null = null;
+  let mockDoubleState = {
+    active: false,
+    playing: false,
+    position_sec: 0,
+    duration_sec: 0,
+    drop_sec: 0,
+    ended: false,
+    eq_preset: "bass_swap" as "bass_swap" | "vocal_aware" | "drop_swap",
+    bass_owner: "a" as "a" | "b",
+    solo: null as "a" | "b" | null,
+    nudge_ms: 0,
+    bar_offset_b: 0,
+    error: null as string | null,
+  };
 
   return async (cmd, args = {}) => {
     const job = metadata.async[cmd];
@@ -1192,6 +1206,258 @@ export function createMockBackend(): (
           default_id: "coreaudio:speakers",
           selected: mockOutputDevice,
         };
+      case "double_prepare": {
+        const req = args.request as {
+          track_a: TrackId;
+          track_b: TrackId;
+          anchor_a_id: string | null;
+          anchor_b_id: string | null;
+          pre_roll_bars: number;
+          post_drop_bars: number;
+          eq_preset: "bass_swap" | "vocal_aware" | "drop_swap";
+          bass_owner: "a" | "b";
+          stretch_mode: "master_tempo" | "repitch";
+          bar_offset_b: number;
+          nudge_ms: number | null;
+          autoplay: boolean;
+        };
+        if (req.track_a === req.track_b) {
+          fail(
+            "invalid_pair",
+            "Choose two different tracks for Deck A and Deck B.",
+          );
+        }
+        const trackA = find(req.track_a);
+        const trackB = find(req.track_b);
+        const bpmA = trackA.key_bpm.bpm ?? 174;
+        const bpmB = trackB.key_bpm.bpm ?? 172;
+        let octaveFactor = 1;
+        if (Math.abs(bpmA / (bpmB * 2) - 1) < Math.abs(bpmA / bpmB - 1)) {
+          octaveFactor = 2;
+        } else if (
+          Math.abs(bpmA / (bpmB * 0.5) - 1) < Math.abs(bpmA / bpmB - 1)
+        ) {
+          octaveFactor = 0.5;
+        }
+        const foldedB = bpmB * octaveFactor;
+        const stretchPct = (bpmA / foldedB - 1) * 100;
+        const barA = (4 * 60) / bpmA;
+        const barB = (4 * 60) / foldedB;
+        const preBars = req.pre_roll_bars || 16;
+        const postBars = req.post_drop_bars || 32;
+        const dropTimelineSec = preBars * barA;
+        const timelineDurationSec = (preBars + postBars) * barA;
+        const anchorsA = [
+          {
+            id: "drop-1",
+            label: "Drop 1",
+            kind: "drop",
+            position_sec: 44.1,
+            snapped_sec: 44.1,
+            color: null,
+          },
+          {
+            id: "drop-2",
+            label: "Drop 2",
+            kind: "drop",
+            position_sec: 132.4,
+            snapped_sec: 132.4,
+            color: null,
+          },
+          {
+            id: "cue-1",
+            label: "Cue 1: Double In",
+            kind: "serato_cue",
+            position_sec: 22.05,
+            snapped_sec: 22.05,
+            color: "#38bdf8",
+          },
+        ];
+        const anchorsB = [
+          {
+            id: "drop-1",
+            label: "Drop 1",
+            kind: "drop",
+            position_sec: 44.6,
+            snapped_sec: 44.6,
+            color: null,
+          },
+          {
+            id: "cue-1",
+            label: "Cue 1: Main Hook",
+            kind: "serato_cue",
+            position_sec: 66.9,
+            snapped_sec: 66.9,
+            color: "#f472b6",
+          },
+        ];
+        const selA =
+          anchorsA.find((a) => a.id === req.anchor_a_id) ?? anchorsA[0];
+        const selB =
+          anchorsB.find((a) => a.id === req.anchor_b_id) ?? anchorsB[0];
+        const autoMicro = -3.5;
+        const nudge = req.nudge_ms ?? autoMicro;
+        const startSec = Math.max(
+          0,
+          dropTimelineSec - Math.min(8, preBars) * barA,
+        );
+        const camA = trackA.key_bpm.key?.camelot ?? null;
+        const camB = trackB.key_bpm.key?.camelot ?? null;
+        const sameKey = camA !== null && camA === camB;
+        mockDoubleState = {
+          active: true,
+          playing: req.autoplay,
+          position_sec: startSec,
+          duration_sec: timelineDurationSec,
+          drop_sec: dropTimelineSec,
+          ended: false,
+          eq_preset: req.eq_preset,
+          bass_owner: req.bass_owner,
+          solo: null,
+          nudge_ms: nudge,
+          bar_offset_b: req.bar_offset_b,
+          error: null,
+        };
+        return {
+          plan: {
+            deck_a: {
+              track_id: trackA.id,
+              bpm: bpmA,
+              duration_sec: (trackA.properties.duration_ms ?? 210_000) / 1000,
+              anchors: anchorsA,
+              selected_anchor_id: selA.id,
+              anchor_sec: selA.snapped_sec,
+              window_start_sec: selA.snapped_sec - preBars * barA,
+              window_end_sec: selA.snapped_sec + postBars * barA,
+              bar_sec: barA,
+              drop_lufs: -9.4,
+              trim_db: -2.6,
+              has_music_map: true,
+              sections: [
+                { start_sec: 0, end_sec: 22.05, kind: "intro", energy: 0.3 },
+                {
+                  start_sec: 22.05,
+                  end_sec: 44.1,
+                  kind: "buildup",
+                  energy: 0.65,
+                },
+                { start_sec: 44.1, end_sec: 110.3, kind: "drop", energy: 0.98 },
+                {
+                  start_sec: 110.3,
+                  end_sec: 210,
+                  kind: "breakdown",
+                  energy: 0.45,
+                },
+              ],
+            },
+            deck_b: {
+              track_id: trackB.id,
+              bpm: bpmB,
+              duration_sec: (trackB.properties.duration_ms ?? 210_000) / 1000,
+              anchors: anchorsB,
+              selected_anchor_id: selB.id,
+              anchor_sec: selB.snapped_sec,
+              window_start_sec: selB.snapped_sec - preBars * barB,
+              window_end_sec: selB.snapped_sec + postBars * barB,
+              bar_sec: barB,
+              drop_lufs: -10.8,
+              trim_db: -1.2,
+              has_music_map: true,
+              sections: [
+                { start_sec: 0, end_sec: 22.3, kind: "intro", energy: 0.25 },
+                {
+                  start_sec: 22.3,
+                  end_sec: 44.6,
+                  kind: "buildup",
+                  energy: 0.6,
+                },
+                { start_sec: 44.6, end_sec: 112.0, kind: "drop", energy: 0.95 },
+                {
+                  start_sec: 112.0,
+                  end_sec: 210,
+                  kind: "outro",
+                  energy: 0.35,
+                },
+              ],
+            },
+            compatibility: {
+              bpm_a: bpmA,
+              bpm_b: bpmB,
+              folded_bpm_b: foldedB,
+              octave_factor: octaveFactor,
+              stretch_pct: stretchPct,
+              stretch_warning: Math.abs(stretchPct) > 6,
+              harmonic:
+                camA && camB
+                  ? sameKey || camA.slice(0, -1) === camB.slice(0, -1)
+                  : null,
+              same_key: sameKey,
+              camelot_a: camA,
+              camelot_b: camB,
+              vocal_clash_bars: 0,
+              vocal_clash_spans: [],
+              grid_review_a: trackA.key_bpm.bpm_review,
+              grid_review_b: trackB.key_bpm.bpm_review,
+              variable_tempo_a: false,
+              variable_tempo_b: false,
+              score: 88,
+            },
+            pre_roll_bars: preBars,
+            post_drop_bars: postBars,
+            bar_duration_sec: barA,
+            drop_timeline_sec: dropTimelineSec,
+            timeline_duration_sec: timelineDurationSec,
+            auto_micro_offset_ms: autoMicro,
+            nudge_ms: nudge,
+            bar_offset_b: req.bar_offset_b,
+            eq_preset: req.eq_preset,
+            bass_owner: req.bass_owner,
+            stretch_mode: req.stretch_mode,
+          },
+          state: { ...mockDoubleState },
+        };
+      }
+      case "double_set_controls": {
+        const c = args.controls as {
+          eq_preset: "bass_swap" | "vocal_aware" | "drop_swap";
+          bass_owner: "a" | "b";
+          solo: "a" | "b" | null;
+          nudge_ms: number;
+          bar_offset_b: number;
+        };
+        mockDoubleState = {
+          ...mockDoubleState,
+          eq_preset: c.eq_preset,
+          bass_owner: c.bass_owner,
+          solo: c.solo,
+          nudge_ms: c.nudge_ms,
+          bar_offset_b: c.bar_offset_b,
+        };
+        return { ...mockDoubleState };
+      }
+      case "double_play":
+        mockDoubleState = { ...mockDoubleState, playing: true, ended: false };
+        return { ...mockDoubleState };
+      case "double_pause":
+        mockDoubleState = { ...mockDoubleState, playing: false };
+        return { ...mockDoubleState };
+      case "double_seek":
+        mockDoubleState = {
+          ...mockDoubleState,
+          position_sec: Math.max(0, Number(args.seconds ?? 0)),
+          ended: false,
+        };
+        return { ...mockDoubleState };
+      case "double_stop":
+        mockDoubleState = {
+          ...mockDoubleState,
+          active: false,
+          playing: false,
+          position_sec: 0,
+        };
+        return { ...mockDoubleState };
+      case "double_state":
+        return { ...mockDoubleState };
       case "analyze_track_beats":
         return {
           bpm: 128,

@@ -2,6 +2,7 @@ import {
   ArrowLeftRight,
   Copy,
   Flag,
+  Layers,
   Library,
   Pencil,
   Plus,
@@ -254,6 +255,11 @@ export function Sidebar() {
         label="Needs review"
         count={reviewCount}
         highlight
+      />
+      <NavItem
+        view="double"
+        icon={<Layers size={16} aria-hidden="true" />}
+        label="Quick Double"
       />
       <NavItem
         view="duplicates"

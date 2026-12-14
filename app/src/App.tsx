@@ -11,6 +11,7 @@ import {
   Toasts,
 } from "./components/Overlays";
 import { PlayerBar } from "./components/PlayerBar";
+import { QuickDoubleView } from "./components/QuickDoubleView";
 import { QuickTagPalette } from "./components/QuickTagPalette";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
@@ -33,6 +34,7 @@ const VIEWS: { view: View; render: () => React.ReactNode }[] = [
   { view: "library", render: () => <LibraryView tableKey="library" /> },
   { view: "review", render: () => <LibraryView tableKey="review" /> },
   { view: "inspect", render: () => <TrackInspectView /> },
+  { view: "double", render: () => <QuickDoubleView /> },
   { view: "duplicates", render: () => <DuplicatesView /> },
   { view: "visualizer", render: () => <VisualizerView /> },
   { view: "sync", render: () => <SyncView /> },

@@ -28,6 +28,7 @@
 - [Apple on-device AI: Music Understanding, Foundation Models, and the rest](decisions/apple-on-device-ai.md)
 - [Music Understanding: everything it returns](decisions/music-understanding-outputs.md)
 - [Hybrid beat grid: Beat This! for the octave, Music Understanding for the grid](decisions/hybrid-beat-grid.md)
+- [Quick Double: time-stretching, drop alignment, and isolator DSP](decisions/quick-double.md)
 
 ## Plans and operations
 
