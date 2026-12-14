@@ -109,13 +109,13 @@ jobs:
     with:
       targets: >-
         [
-          {"platform": "macOS arm64", "os": "macos-15", "target": "aarch64-apple-darwin"},
-          {"platform": "macOS x64", "os": "macos-15-intel", "target": "x86_64-apple-darwin"}
+          {"platform": "macOS arm64", "os": "xcode-27", "target": "aarch64-apple-darwin"},
+          {"platform": "macOS x64", "os": "macos-26-intel", "target": "x86_64-apple-darwin"}
         ]
 
-  # The macOS 15 jobs check that the Apple helper builds without Music
-  # Understanding and Foundation Models (Xcode 16's SDK has neither). This one
-  # compiles the code behind those guards, as a release does.
+  # The Intel job runs on macOS 26 (whose SDK lacks Music Understanding), so
+  # it checks that the Apple helper builds without it. This job compiles the
+  # code behind the Music Understanding guard with Xcode 27.2, as a release does.
   apple-helper:
     name: Apple helper (Xcode 27)
     runs-on: xcode-27
