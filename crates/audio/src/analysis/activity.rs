@@ -266,7 +266,11 @@ pub fn analyze_activity_with_models(
     path: &Path,
     models: &ActivityModelPaths,
 ) -> Result<ActivityResult, AudioError> {
-    let (left, right, mono16) = decode_for_activity(path)?;
+    let DecodedActivityAudio {
+        left,
+        right,
+        mono16,
+    } = decode_for_activity(path)?;
     if left.is_empty() {
         return Err(AudioError::Decode {
             path: path.to_path_buf(),
@@ -362,7 +366,13 @@ pub fn analyze_activity_with_models(
 
 /// Decodes `path` once into 44.1 kHz stereo `(left, right)` for `umxhq` and
 /// `ebur128`, plus 16 kHz mono for `yamnet.onnx`.
-fn decode_for_activity(path: &Path) -> Result<(Vec<f32>, Vec<f32>, Vec<f32>), AudioError> {
+struct DecodedActivityAudio {
+    left: Vec<f32>,
+    right: Vec<f32>,
+    mono16: Vec<f32>,
+}
+
+fn decode_for_activity(path: &Path) -> Result<DecodedActivityAudio, AudioError> {
     let mut source = match Decoder::open(path) {
         Ok(d) => Source::Symphonia(d),
         Err(AudioError::UnsupportedCodec { .. }) => {
@@ -398,18 +408,22 @@ fn decode_for_activity(path: &Path) -> Result<(Vec<f32>, Vec<f32>, Vec<f32>), Au
     let frames_44k = stereo_44k.len() / 2;
     let mut left = Vec::with_capacity(frames_44k);
     let mut right = Vec::with_capacity(frames_44k);
-    for pair in stereo_44k.chunks_exact(2) {
-        left.push(pair[0]);
-        right.push(pair[1]);
+    for &[l, r] in stereo_44k.as_chunks::<2>().0 {
+        left.push(l);
+        right.push(r);
     }
     drop(stereo_44k);
 
     let mut mono16 = Vec::with_capacity(stereo_16k.len() / 2);
-    for pair in stereo_16k.chunks_exact(2) {
-        mono16.push(f32::midpoint(pair[0], pair[1]));
+    for &[l, r] in stereo_16k.as_chunks::<2>().0 {
+        mono16.push(f32::midpoint(l, r));
     }
 
-    Ok((left, right, mono16))
+    Ok(DecodedActivityAudio {
+        left,
+        right,
+        mono16,
+    })
 }
 
 /// Computes integrated LUFS and 0.1 s-stepped 3 s short-term LUFS from 44.1 kHz
