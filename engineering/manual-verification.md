@@ -463,3 +463,6 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 - [ ] Open the **Visualizer** view and switch between **Particles**, **Ink**, **Flame** (native Vulkan `wgpu` underlay) and **Pulsar** (WebGL 2): confirm each native scene aligns cleanly behind the HUD with no black/white flash, touch controls stay responsive on top, and switching to **Library** or **Settings** hides the native surface cleanly.
 - [ ] While a native Vulkan visualizer is active on Android, press Home to background the app, lock and unlock the screen, and return to Overtone: confirm no crash on `surfaceDestroyed` and rendering resumes cleanly on `surfaceCreated`.
 - [ ] Rotate the phone between portrait and landscape while a native Vulkan visualizer is active: confirm the `SurfaceView` resizes and realigns cleanly with the visualizer stage.
+- [ ] Switch directly between **Particles**, **Ink**, and **Flame** on Android: confirm each stays as sharp after the switch as on its first show.
+- [ ] Right after installing, open a native visualizer and press Home at once, before it appears: confirm the app leaves without freezing, and the visualizer draws when you return.
+- [ ] With a native visualizer showing, change the font size or display size in Android's settings and return: confirm the visualizer works when you open it again.

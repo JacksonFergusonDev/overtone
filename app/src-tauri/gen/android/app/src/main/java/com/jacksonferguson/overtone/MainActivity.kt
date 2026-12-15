@@ -60,44 +60,61 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(AndroidBridge(), "OvertoneAndroid")
   }
 
+  /** Called whenever a drawing thread starts. */
   fun attachUnderlay() {
     runOnUiThread {
-      if (underlayView != null) return@runOnUiThread
-      val page = webView ?: return@runOnUiThread
-      val parent = page.parent as? ViewGroup ?: return@runOnUiThread
-      val surfaceView = SurfaceView(this).apply {
-        visibility = View.GONE
-        layoutParams = FrameLayout.LayoutParams(
-          ViewGroup.LayoutParams.MATCH_PARENT,
-          ViewGroup.LayoutParams.MATCH_PARENT,
-        )
-        holder.addCallback(object : SurfaceHolder.Callback {
-          override fun surfaceCreated(holder: SurfaceHolder) {
-            nativeOnSurfaceCreated(holder.surface)
-          }
-
-          override fun surfaceChanged(
-            holder: SurfaceHolder,
-            format: Int,
-            width: Int,
-            height: Int,
-          ) {
-            nativeOnSurfaceChanged(width, height)
-          }
-
-          override fun surfaceDestroyed(holder: SurfaceHolder) {
-            nativeOnSurfaceDestroyed()
-          }
-        })
+      val view = ensureUnderlay() ?: return@runOnUiThread
+      // A thread that replaces one that stopped missed these events.
+      val holder = view.holder
+      if (holder.surface?.isValid == true) {
+        nativeOnSurfaceCreated(holder.surface)
+        nativeOnSurfaceChanged(holder.surfaceFrame.width(), holder.surfaceFrame.height())
       }
-      parent.addView(surfaceView, 0)
-      underlayView = surfaceView
     }
+  }
+
+  /**
+   * The view behind the page, added if this activity has none yet. Android may
+   * recreate the activity while the drawing thread lives on, so this can't
+   * wait for `attachUnderlay`.
+   */
+  private fun ensureUnderlay(): SurfaceView? {
+    underlayView?.let { return it }
+    val page = webView ?: return null
+    val parent = page.parent as? ViewGroup ?: return null
+    val surfaceView = SurfaceView(this).apply {
+      visibility = View.GONE
+      layoutParams = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+      )
+      holder.addCallback(object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) {
+          nativeOnSurfaceCreated(holder.surface)
+        }
+
+        override fun surfaceChanged(
+          holder: SurfaceHolder,
+          format: Int,
+          width: Int,
+          height: Int,
+        ) {
+          nativeOnSurfaceChanged(width, height)
+        }
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+          nativeOnSurfaceDestroyed()
+        }
+      })
+    }
+    parent.addView(surfaceView, 0)
+    underlayView = surfaceView
+    return surfaceView
   }
 
   fun setUnderlayArea(x: Float, y: Float, width: Float, height: Float) {
     runOnUiThread {
-      val view = underlayView ?: return@runOnUiThread
+      val view = ensureUnderlay() ?: return@runOnUiThread
       val density = resources.displayMetrics.density
       val params = (view.layoutParams as? FrameLayout.LayoutParams)
         ?: FrameLayout.LayoutParams(1, 1)
@@ -111,7 +128,7 @@ class MainActivity : TauriActivity() {
 
   fun setUnderlayVisible(visible: Boolean) {
     runOnUiThread {
-      val view = underlayView ?: return@runOnUiThread
+      val view = (if (visible) ensureUnderlay() else underlayView) ?: return@runOnUiThread
       val page = webView
       if (visible) {
         page?.setBackgroundColor(Color.TRANSPARENT)

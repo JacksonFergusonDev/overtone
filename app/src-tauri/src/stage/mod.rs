@@ -2,9 +2,9 @@
 //! for those drawn in Rust, and the display's limits for all of them.
 //!
 //! The page picks the visualizer and tells this module where it goes; a
-//! thread of its own draws it at the display's pace. Only macOS has the
-//! native view so far. Elsewhere [`Stage::visualizers`] is empty and the page
-//! keeps drawing with WebGL.
+//! thread of its own draws it at the display's pace. macOS and
+//! Android have the native view. Elsewhere [`Stage::visualizers`] is empty and
+//! the page keeps drawing with WebGL.
 
 #[cfg(any(target_os = "macos", target_os = "android"))]
 mod renderer;

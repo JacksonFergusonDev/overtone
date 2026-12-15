@@ -9,3 +9,8 @@
     public native void nativeOnSurfaceChanged(int, int);
     public native void nativeOnSurfaceDestroyed();
 }
+
+# Keep what the page calls through `window.OvertoneAndroid`.
+-keepclassmembers class com.jacksonferguson.overtone.** {
+    @android.webkit.JavascriptInterface <methods>;
+}

@@ -90,7 +90,7 @@ impl HasDisplayHandle for NativeSurface {
     }
 }
 
-/// Lifecycle events from the Android `SurfaceView` sitting behind the WebView.
+/// Lifecycle events from the Android `SurfaceView` sitting behind the `WebView`.
 pub enum SurfaceEvent {
     Created(NativeSurface),
     Changed(u32, u32),
@@ -173,7 +173,7 @@ impl Underlay {
     }
 
     /// Moves and resizes the `SurfaceView` to `area` (in CSS pixels from the
-    /// top-left of the WebView).
+    /// top-left of the `WebView`).
     #[allow(clippy::cast_possible_truncation)]
     pub fn set_area(self, area: Area) {
         let x = area.x as f32;
@@ -195,7 +195,7 @@ impl Underlay {
         });
     }
 
-    /// Shows or hides the `SurfaceView` and toggles the WebView's background
+    /// Shows or hides the `SurfaceView` and toggles the `WebView`'s background
     /// transparency.
     pub fn set_visible(self, visible: bool) {
         self.jni.exec(move |env, activity, _webview| {

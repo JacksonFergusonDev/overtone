@@ -55,6 +55,20 @@ describe("NativeStage", () => {
     ]);
   });
 
+  it("hands back to the page when the next visualizer fails", async () => {
+    const { onShown, stage } = await openStage({
+      nativeVisualizers: vi.fn(async () => ["particles", "ink"]),
+      showNativeVisualizer: vi.fn(async (name: string) => {
+        if (name === "ink") throw new Error("lost the GPU");
+      }),
+    });
+    stage.want("particles");
+    await vi.waitFor(() => expect(onShown).toHaveBeenLastCalledWith(true));
+    stage.want("ink");
+    await vi.waitFor(() => expect(onShown).toHaveBeenLastCalledWith(false));
+    expect(stage.draws("ink")).toBe(false);
+  });
+
   it("leaves other visualizers to the page", async () => {
     const { calls, stage } = await openStage();
     stage.want("tunnel");
