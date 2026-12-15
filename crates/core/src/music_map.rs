@@ -220,10 +220,10 @@ pub fn build_local(beats: &BeatStructure, activity: &ActivityResult) -> Option<M
         lane(Instrument::Other, &activity.other, &activity.other_spans),
     ];
 
-    let phrase_starts: Vec<f32> = if !beats.phrase_boundaries.is_empty() {
-        beats.phrase_boundaries.clone()
-    } else {
+    let phrase_starts: Vec<f32> = if beats.phrase_boundaries.is_empty() {
         section_spans.iter().map(|s| s.start as f32).collect()
+    } else {
+        beats.phrase_boundaries.clone()
     };
 
     let mut map = MusicMap {
