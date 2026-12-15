@@ -3,7 +3,11 @@ import { FolderPlus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { formatDateTime } from "../lib/format";
-import { isAndroid } from "../lib/platform";
+import {
+  hasAndroidFolderPicker,
+  isAndroid,
+  pickAndroidFolder,
+} from "../lib/platform";
 import type { LibraryRoot, OutputDevices } from "../lib/types";
 import { VISUALIZER_CREDITS } from "../lib/visualizer/credits";
 import { confirmAction } from "../store/confirm";
@@ -56,6 +60,7 @@ export function ProgressBar({
 function Folders() {
   const visible = useUi((s) => s.view === "settings");
   const android = isAndroid();
+  const androidPicker = android && hasAndroidFolderPicker();
   const [roots, setRoots] = useState<LibraryRoot[] | null>(null);
   const [androidPath, setAndroidPath] = useState(ANDROID_DEFAULT_MUSIC_DIR);
 
@@ -86,12 +91,16 @@ function Folders() {
   const add = async () => {
     let path: string | null;
     try {
-      const picked = await open({
-        directory: true,
-        multiple: false,
-        title: "Add a library folder",
-      });
-      path = typeof picked === "string" ? picked : null;
+      if (androidPicker) {
+        path = await pickAndroidFolder();
+      } else {
+        const picked = await open({
+          directory: true,
+          multiple: false,
+          title: "Add a library folder",
+        });
+        path = typeof picked === "string" ? picked : null;
+      }
     } catch (error) {
       notifyError(`Couldn't open the folder picker: ${errorMessage(error)}`);
       return;
@@ -120,9 +129,10 @@ function Folders() {
     <section className="card" aria-labelledby="settings-folders">
       <header className="card-header">
         <h2 id="settings-folders">Library folders</h2>
-        {!android && (
+        {(!android || androidPicker) && (
           <button type="button" className="btn" onClick={() => void add()}>
-            <FolderPlus size={14} aria-hidden="true" /> Add folder
+            <FolderPlus size={14} aria-hidden="true" />{" "}
+            {androidPicker ? "Choose folder" : "Add folder"}
           </button>
         )}
       </header>
@@ -143,7 +153,8 @@ function Folders() {
             placeholder={ANDROID_DEFAULT_MUSIC_DIR}
           />
           <button type="submit" className="btn" disabled={!androidPath.trim()}>
-            <FolderPlus size={14} aria-hidden="true" /> Add folder
+            <FolderPlus size={14} aria-hidden="true" />{" "}
+            {androidPicker ? "Add path" : "Add folder"}
           </button>
         </form>
       )}

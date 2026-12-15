@@ -119,6 +119,43 @@ describe("Settings view", () => {
       ua.mockRestore();
     }
   });
+
+  it("adds a library folder from the Android interactive folder picker", async () => {
+    const ua = vi
+      .spyOn(window.navigator, "userAgent", "get")
+      .mockReturnValue("Mozilla/5.0 (Linux; Android 15; Pixel 9)");
+    window.OvertoneAndroid = {
+      pickFolder: () => {
+        window.__overtoneFolderPicked?.("/storage/emulated/0/Music/DnB");
+      },
+    };
+    try {
+      backend.addRoot.mockResolvedValue({
+        id: 3,
+        path: "/storage/emulated/0/Music/DnB",
+        added_at: 0,
+      });
+      const { user } = await renderApp();
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      backend.listRoots.mockResolvedValue([
+        { id: 3, path: "/storage/emulated/0/Music/DnB", added_at: 0 },
+      ]);
+      await user.click(screen.getByRole("button", { name: "Choose folder" }));
+      await waitFor(() =>
+        expect(backend.addRoot).toHaveBeenCalledWith(
+          "/storage/emulated/0/Music/DnB",
+        ),
+      );
+      expect(
+        await screen.findByRole("button", {
+          name: "Remove /storage/emulated/0/Music/DnB",
+        }),
+      ).toBeInTheDocument();
+    } finally {
+      delete window.OvertoneAndroid;
+      ua.mockRestore();
+    }
+  });
 });
 
 describe("Metadata lookup settings", () => {
