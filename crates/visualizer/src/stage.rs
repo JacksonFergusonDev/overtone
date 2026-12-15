@@ -36,7 +36,7 @@ struct Held {
 /// A surface and the GPU that draws to it.
 #[derive(Debug)]
 pub struct Stage {
-    surface: wgpu::Surface<'static>,
+    surface: Option<wgpu::Surface<'static>>,
     config: wgpu::SurfaceConfiguration,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -103,7 +103,7 @@ impl Stage {
         }
         config.present_mode = wgpu::PresentMode::Fifo;
         Ok(Self {
-            surface,
+            surface: Some(surface),
             clock: GpuClock::new(&device, &queue),
             blitter: wgpu::util::TextureBlitter::new(&device, config.format),
             config,
@@ -162,12 +162,35 @@ impl Stage {
         self.config.format
     }
 
+    /// Releases the swapchain surface (for example when an Android
+    /// `SurfaceView` is hidden or backgrounded) while keeping the GPU device
+    /// and compiled visualizer pipelines alive.
+    pub fn detach_surface(&mut self) {
+        self.surface = None;
+        self.held = None;
+    }
+
+    /// Attaches a fresh swapchain surface and configures it at the current size.
+    pub fn attach_surface(&mut self, surface: wgpu::Surface<'static>) {
+        surface.configure(&self.device, &self.config);
+        self.surface = Some(surface);
+        self.held = None;
+        self.pace().disturb();
+    }
+
+    /// Whether a live presentation surface is currently attached.
+    pub fn has_surface(&self) -> bool {
+        self.surface.is_some()
+    }
+
     /// Matches the surface to its size in pixels. Resize the visualizers too.
     pub fn resize(&mut self, width: u32, height: u32) {
         let largest = self.device.limits().max_texture_dimension_2d;
         self.config.width = width.clamp(1, largest);
         self.config.height = height.clamp(1, largest);
-        self.surface.configure(&self.device, &self.config);
+        if let Some(surface) = &self.surface {
+            surface.configure(&self.device, &self.config);
+        }
         self.held = None;
         self.pace().disturb();
     }
@@ -296,21 +319,25 @@ impl Stage {
     /// again after it.
     fn acquire(&mut self) -> Result<(wgpu::SurfaceTexture, wgpu::TextureView, bool), Drawn> {
         use wgpu::CurrentSurfaceTexture as Texture;
-        let (texture, stale) = match self.surface.get_current_texture() {
+        let Some(surface) = &self.surface else {
+            return Err(Drawn::Occluded);
+        };
+        let (texture, stale) = match surface.get_current_texture() {
             Texture::Success(texture) => (texture, false),
             Texture::Suboptimal(texture) => (texture, true),
             other => {
-                // Whatever this was, it wasn't the GPU running late.
-                self.pace().disturb();
-                return Err(match other {
+                let outcome = match other {
                     Texture::Occluded => Drawn::Occluded,
                     Texture::Outdated => {
-                        self.surface.configure(&self.device, &self.config);
+                        surface.configure(&self.device, &self.config);
                         Drawn::Retry
                     }
                     Texture::Lost | Texture::Validation => Drawn::Lost,
                     _ => Drawn::Retry,
-                });
+                };
+                // Whatever this was, it wasn't the GPU running late.
+                self.pace().disturb();
+                return Err(outcome);
             }
         };
         let view = view_of(&texture.texture);
@@ -325,8 +352,8 @@ impl Stage {
     fn present(&self, encoder: wgpu::CommandEncoder, texture: wgpu::SurfaceTexture, stale: bool) {
         self.queue.submit([encoder.finish()]);
         self.queue.present(texture);
-        if stale {
-            self.surface.configure(&self.device, &self.config);
+        if stale && let Some(surface) = &self.surface {
+            surface.configure(&self.device, &self.config);
         }
     }
 }

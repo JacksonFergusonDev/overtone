@@ -1,6 +1,6 @@
 # GPU visualizers in Rust with wgpu
 
-**Status:** on macOS the app draws Particles, Ink, and Flame with `crates/visualizer`. On Windows and Linux it still draws the WebGL versions, until someone has tried the wgpu ones there.
+**Status:** on macOS and Android the app draws Particles, Ink, and Flame with `crates/visualizer`. On Windows and Linux it still draws the WebGL versions, until someone has tried the wgpu ones there.
 
 ## Decision
 
@@ -156,10 +156,11 @@ VisualizerView.tsx ── nativeStage.ts ──IPC──> commands/stage.rs ─�
 ```
 
 - **Layers:** `crates/underlay` puts an empty `NSView` below the web view, and wgpu draws into it. While a native visualizer shows, the page clears its own background in that area. The window stays opaque and its `backgroundColor` matches the page's `--bg`, so it needs no private macOS API.
+- **Layers on Android:** `MainActivity` puts a `SurfaceView` below the web view, and `crates/underlay` passes its surface to wgpu's Vulkan backend. Android takes the surface away whenever the view is hidden or the app leaves the screen, and waits for the render thread to let go of it first. The GPU device and the built visualizer stay, so coming back is quick. Sizes come from the surface events, because Tauri's scale factor is always 1 on Android.
 - **Unsafe code:** reaching the web view's native window needs `unsafe`, which the workspace forbids. `crates/underlay` is the second reviewed exception, after `crates/coreml`, and holds nothing else.
 - **One reader for the audio:** reading an audio frame uses up the drum hits in it. Only the render thread reads frames while a native visualizer shows, and the page asks for the playhead ten times a second instead.
 - **One place for timing:** the page still counts bars and shuffles, for native and WebGL visualizers alike, and tells the renderer when to change looks.
-- **No gaps:** the app builds every visualizer's shaders at startup but keeps only the first, to save memory. macOS caches the compiled shaders: on a busy M3, Ink took 4 s to build the first time and 0.2 s after that. The page keeps its old picture until the first native frame is up. Going the other way, the native picture stays until the page has painted.
+- **No gaps:** the app builds every visualizer's shaders at startup but keeps only the first, to save memory. macOS caches the compiled shaders: on a busy M3, Ink took 4 s to build the first time and 0.2 s after that. Building happens on a thread of its own, so the render thread can always answer at once. On Android there is no GPU device until the first surface exists, so nothing is built at startup and each visualizer's first show waits for its shaders. The page keeps its old picture until the first native frame is up. Going the other way, the native picture stays until the page has painted.
 - **Cost while hidden:** none. The render thread sleeps until the page asks for a picture. While another window covers Overtone, it checks ten times a second whether it can draw again.
 - **If the GPU fails,** the page draws its WebGL version instead.
 
@@ -222,7 +223,7 @@ On faster displays the fluid still moves 60 or 30 times a second, and its work i
 
 The page sends the times of its latest frames twice a second (`pace_visualizer`) and gets back how much to draw. That keeps one policy with one set of tests, at two small messages a second. The alternative was a second copy of the policy in TypeScript, sharing only its constants, and the two could drift apart.
 
-The page's visualizers only change their resolution, or draw on every other animation frame. They aim for 60 frames a second at most, because WebKit doesn't give pages more than that by default, even on faster displays. Elsewhere than macOS the app doesn't know the display's refresh rate yet and assumes 60 Hz.
+The page's visualizers only change their resolution, or draw on every other animation frame. They aim for 60 frames a second at most, because WebKit doesn't give pages more than that by default, even on faster displays. Elsewhere than macOS and Android the app doesn't know the display's refresh rate yet and assumes 60 Hz.
 
 ### Where the time goes
 

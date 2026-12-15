@@ -1,21 +1,16 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Keep JNI-invoked MainActivity methods and native callbacks for the Android underlay.
+-keepclassmembers class com.jacksonferguson.overtone.MainActivity {
+    public void attachUnderlay();
+    public void setUnderlayArea(float, float, float, float);
+    public void setUnderlayVisible(boolean);
+    public float getDisplayRefreshRate();
+    public boolean isDisplayPowerSaving();
+    public native void nativeOnSurfaceCreated(android.view.Surface);
+    public native void nativeOnSurfaceChanged(int, int);
+    public native void nativeOnSurfaceDestroyed();
+}
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
-
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep what the page calls through `window.OvertoneAndroid`.
+-keepclassmembers class com.jacksonferguson.overtone.** {
+    @android.webkit.JavascriptInterface <methods>;
+}

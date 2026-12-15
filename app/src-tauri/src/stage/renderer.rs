@@ -1,5 +1,6 @@
 //! The thread that draws native visualizers, and the messages that steer it.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
@@ -44,11 +45,20 @@ enum Message {
         /// Answered once a frame is on screen, or with why there is none.
         shown: Sender<Result<(), String>>,
     },
+    /// A visualizer finished building, or failed to.
+    Built {
+        name: String,
+        made: Option<Box<dyn Visualizer>>,
+    },
+    /// Android reports sizes with its surface events instead.
+    #[cfg(target_os = "macos")]
     Resize(u32, u32),
     Hide,
     NextLook,
     Beats(Option<Box<BeatStructure>>),
     Display(Display),
+    #[cfg(target_os = "android")]
+    Surface(overtone_underlay::SurfaceEvent),
 }
 
 /// Asks for a `Message::Display`.
@@ -61,6 +71,7 @@ pub struct Renderer {
     messages: Sender<Message>,
     underlay: Underlay,
     on_main: OnMain,
+    #[cfg(target_os = "macos")]
     scale: Arc<dyn Fn() -> f64 + Send + Sync>,
     stopped: Arc<AtomicBool>,
 }
@@ -72,34 +83,64 @@ impl Renderer {
         player: &Arc<PlaybackEngine>,
     ) -> Result<Self, CommandError> {
         let failed = |what: &str| CommandError::internal(format!("visualizer: {what}"));
-        let (made, underlay) = mpsc::channel();
-        webview
-            .with_webview(move |page| {
-                // AppKit and the surface both need the main thread.
-                let made_one = Underlay::behind(&page).map(|underlay| {
-                    let instance =
-                        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-                    let surface = instance.create_surface(underlay);
-                    (underlay, instance, surface)
-                });
-                let _ = made.send(made_one);
-            })
-            .map_err(|err| failed(&err.to_string()))?;
-        let (underlay, instance, surface) = underlay
-            .recv()
-            .ok()
-            .flatten()
-            .ok_or_else(|| failed("no window to draw in"))?;
-        let surface = surface.map_err(|err| failed(&err.to_string()))?;
+        let (messages, inbox) = mpsc::channel();
+
+        #[cfg(target_os = "macos")]
+        let (underlay, instance, initial_surface) = {
+            let (made, rx) = mpsc::channel();
+            webview
+                .with_webview(move |page| {
+                    // AppKit and the surface both need the main thread.
+                    let made_one = Underlay::behind(&page).map(|underlay| {
+                        let instance = wgpu::Instance::new(
+                            wgpu::InstanceDescriptor::new_without_display_handle(),
+                        );
+                        let surface = instance.create_surface(underlay);
+                        (underlay, instance, surface)
+                    });
+                    let _ = made.send(made_one);
+                })
+                .map_err(|err| failed(&err.to_string()))?;
+            let (underlay, instance, surface) = rx
+                .recv()
+                .ok()
+                .flatten()
+                .ok_or_else(|| failed("no window to draw in"))?;
+            let surface = surface.map_err(|err| failed(&err.to_string()))?;
+            (underlay, instance, Some(surface))
+        };
+
+        #[cfg(target_os = "android")]
+        let (underlay, instance, initial_surface) = {
+            let (made, rx) = mpsc::channel();
+            let surface_tx = messages.clone();
+            webview
+                .with_webview(move |page| {
+                    let underlay = Underlay::behind(&page, move |event| {
+                        let _ = surface_tx.send(Message::Surface(event));
+                    });
+                    let _ = made.send(underlay);
+                })
+                .map_err(|err| failed(&err.to_string()))?;
+            let underlay = rx
+                .recv()
+                .map_err(|_| failed("no Android WebView to draw behind"))?;
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::VULKAN,
+                ..wgpu::InstanceDescriptor::new_without_display_handle()
+            });
+            (underlay, instance, None::<wgpu::Surface<'static>>)
+        };
 
         let window = webview.window();
         let on_main: OnMain = Arc::new(move |f| {
             // Fails only while the app is shutting down.
             let _ = window.run_on_main_thread(f);
         });
+        #[cfg(target_os = "macos")]
         let window = webview.window();
+        #[cfg(target_os = "macos")]
         let scale = Arc::new(move || window.scale_factor().unwrap_or(1.0));
-        let (messages, inbox) = mpsc::channel();
         let page = webview.clone();
         let found = messages.clone();
         let look_up: LookUp = Box::new(move || {
@@ -112,11 +153,16 @@ impl Renderer {
         let stopped = Arc::new(AtomicBool::new(false));
         let thread = Thread {
             inbox,
+            messages: messages.clone(),
             look_up,
             player: Arc::clone(player),
             beats: None,
             size: (1, 1),
             visible: false,
+            wanted: None,
+            display: None,
+            building: false,
+            prepare: VecDeque::new(),
             waiting: Vec::new(),
         };
         let done = Arc::clone(&stopped);
@@ -124,16 +170,24 @@ impl Renderer {
             .name("visualizer".into())
             .spawn(move || {
                 let _done = SetOnDrop(done);
-                match pollster::block_on(Stage::open(&instance, surface)) {
-                    Ok(stage) => thread.run(stage),
-                    Err(reason) => thread.refuse(&reason),
-                }
+                let stage = match initial_surface {
+                    Some(surface) => match pollster::block_on(Stage::open(&instance, surface)) {
+                        Ok(stage) => Some(stage),
+                        Err(reason) => {
+                            thread.refuse(&reason);
+                            return;
+                        }
+                    },
+                    None => None,
+                };
+                thread.run(&instance, stage);
             })
             .map_err(|err| failed(&err.to_string()))?;
         Ok(Self {
             messages,
             underlay,
             on_main,
+            #[cfg(target_os = "macos")]
             scale,
             stopped,
         })
@@ -173,17 +227,22 @@ impl Renderer {
     }
 
     pub fn set_area(&self, area: StageArea) {
-        let scale = (self.scale)();
-        let pixels = |length: f64| {
-            // A display side is far below 2^32 pixels, and `max` rules out
-            // negative and missing sizes.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let pixels = (length * scale).round().max(1.0) as u32;
-            pixels
-        };
-        let _ = self
-            .messages
-            .send(Message::Resize(pixels(area.width), pixels(area.height)));
+        // On Android the window always claims a scale of 1, and the surface
+        // events carry the real size.
+        #[cfg(target_os = "macos")]
+        {
+            let scale = (self.scale)();
+            let pixels = |length: f64| {
+                // A display side is far below 2^32 pixels, and `max` rules out
+                // negative and missing sizes.
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let pixels = (length * scale).round().max(1.0) as u32;
+                pixels
+            };
+            let _ = self
+                .messages
+                .send(Message::Resize(pixels(area.width), pixels(area.height)));
+        }
         let underlay = self.underlay;
         (self.on_main)(Box::new(move || {
             underlay.set_area(Area {
@@ -225,11 +284,21 @@ impl Drop for SetOnDrop {
 
 struct Thread {
     inbox: Receiver<Message>,
+    /// For the threads that build visualizers to answer with.
+    messages: Sender<Message>,
     look_up: LookUp,
     player: Arc<PlaybackEngine>,
     beats: Option<Box<BeatStructure>>,
     size: (u32, u32),
     visible: bool,
+    /// Visualizer requested by the most recent `Show`.
+    wanted: Option<String>,
+    /// Most recent display info, re-applied if `Stage` opens lazily on Android.
+    display: Option<Display>,
+    /// Whether a visualizer is being built. One at a time, to save memory.
+    building: bool,
+    /// Visualizers to build once nothing else is.
+    prepare: VecDeque<String>,
     /// Pages waiting for a frame to be on screen.
     waiting: Vec<Sender<Result<(), String>>>,
 }
@@ -246,7 +315,51 @@ impl Thread {
         }
     }
 
-    fn run(mut self, mut stage: Stage) {
+    fn fail_waiting(&mut self, reason: &str) {
+        log::error!("visualizer: {reason}");
+        for page in self.waiting.drain(..) {
+            let _ = page.send(Err(reason.to_owned()));
+        }
+    }
+
+    /// Starts building the visualizer to show, or else the next one to
+    /// prepare, if `built` isn't it already. Building takes seconds, so it has
+    /// a thread of its own: Android stops the app's main thread until this one
+    /// has let go of a surface that is going away.
+    fn build_next(&mut self, stage: &Stage, built: Option<&str>) {
+        if self.building {
+            return;
+        }
+        let wanted = self.wanted.as_deref().filter(|_| self.visible);
+        let name = if let Some(name) = wanted.filter(|name| built != Some(name)) {
+            name.to_owned()
+        } else {
+            self.prepare.retain(|name| built != Some(name));
+            let Some(name) = self.prepare.pop_front() else {
+                return;
+            };
+            name
+        };
+        let build = Build {
+            name,
+            made: None,
+            messages: self.messages.clone(),
+        };
+        let (device, queue) = (stage.device().clone(), stage.queue().clone());
+        let format = stage.format();
+        self.building = std::thread::Builder::new()
+            .name("visualizer build".into())
+            .spawn(move || {
+                let mut build = build;
+                build.made = make(&build.name, &device, &queue, format);
+                drop(build); // Sends the answer.
+            })
+            .inspect_err(|err| log::error!("visualizer: {err}"))
+            .is_ok();
+    }
+
+    #[allow(unused_variables)]
+    fn run(mut self, instance: &wgpu::Instance, mut stage: Option<Stage>) {
         let mut visualizer: Option<(String, Box<dyn Visualizer>)> = None;
         let mut look = 0;
         let mut last = Instant::now();
@@ -256,8 +369,15 @@ impl Thread {
         let mut frames = 0_u32;
         let mut checked = Instant::now();
         loop {
-            // Waits for work while hidden, so it costs nothing then.
-            let message = if !self.visible {
+            let has_surface = stage.as_ref().is_some_and(Stage::has_surface);
+            let built = visualizer.as_ref().map(|(name, _)| name.as_str());
+            if let Some(stage) = &stage {
+                self.build_next(stage, built);
+            }
+            let unbuilt = self.wanted.is_some() && self.wanted.as_deref() != built;
+            // Waits for work while hidden, while Android has no surface, and
+            // while what to show is being built, so it costs nothing then.
+            let message = if !self.visible || !has_surface || unbuilt {
                 self.inbox
                     .recv()
                     .map_err(|_| RecvTimeoutError::Disconnected)
@@ -274,17 +394,7 @@ impl Thread {
                     visualizer: name,
                     shown,
                 }) => {
-                    if visualizer.as_ref().is_none_or(|(now, _)| *now != name) {
-                        let Some(mut made) = make(&name, &stage) else {
-                            let _ = shown.send(Err(format!("no native visualizer named {name}")));
-                            continue;
-                        };
-                        look = 0;
-                        let (width, height) = stage.size();
-                        made.resize(stage.device(), width, height);
-                        visualizer = Some((name.clone(), made));
-                    }
-                    stage.follow(&name);
+                    self.wanted = Some(name);
                     (self.look_up)();
                     self.visible = true;
                     covered = false;
@@ -295,21 +405,36 @@ impl Thread {
                     continue;
                 }
                 Ok(Message::Prepare(name)) => {
-                    if visualizer.as_ref().is_some_and(|(now, _)| *now == name) {
-                        continue;
-                    }
-                    // Only one is kept, to save memory. Building another still
-                    // gets its shaders into the system's cache, after which
-                    // building it again is quick.
-                    if let Some(mut made) = make(&name, &stage)
-                        && visualizer.is_none()
-                    {
-                        let (width, height) = stage.size();
-                        made.resize(stage.device(), width, height);
-                        visualizer = Some((name, made));
+                    // Android has no GPU open until it first shows a surface.
+                    if stage.is_some() {
+                        self.prepare.push_back(name);
                     }
                     continue;
                 }
+                Ok(Message::Built { name, made }) => {
+                    self.building = false;
+                    let wanted = self.wanted.as_deref() == Some(name.as_str());
+                    match (made, &stage) {
+                        // Only one is kept, to save memory. Building another still
+                        // gets its shaders into the system's cache, after which
+                        // building it again is quick.
+                        (Some(mut made), Some(stage)) if wanted || visualizer.is_none() => {
+                            let (width, height) = stage.size();
+                            made.resize(stage.device(), width, height);
+                            visualizer = Some((name, made));
+                            look = 0;
+                            last = Instant::now();
+                        }
+                        (None, _) if wanted => {
+                            self.fail_waiting(&format!("could not build {name}"));
+                            self.wanted = None;
+                            self.visible = false;
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                #[cfg(target_os = "macos")]
                 Ok(Message::Resize(width, height)) => {
                     self.size = (width, height);
                     continue;
@@ -339,16 +464,85 @@ impl Thread {
                     continue;
                 }
                 Ok(Message::Display(display)) => {
-                    stage.set_display(display);
+                    self.display = Some(display);
+                    if let Some(stage) = &mut stage {
+                        stage.set_display(display);
+                    }
+                    continue;
+                }
+                #[cfg(target_os = "android")]
+                Ok(Message::Surface(event)) => {
+                    match event {
+                        overtone_underlay::SurfaceEvent::Created(native) => {
+                            let size = native.size();
+                            let surface = match instance.create_surface(native) {
+                                Ok(surface) => surface,
+                                Err(err) => {
+                                    self.fail_waiting(&format!(
+                                        "could not create Vulkan surface: {err}"
+                                    ));
+                                    return;
+                                }
+                            };
+                            if let Some(stage) = &mut stage {
+                                stage.attach_surface(surface);
+                            } else {
+                                match pollster::block_on(Stage::open(instance, surface)) {
+                                    Ok(mut opened) => {
+                                        if let Some(display) = self.display {
+                                            opened.set_display(display);
+                                        }
+                                        stage = Some(opened);
+                                    }
+                                    Err(reason) => {
+                                        self.fail_waiting(&reason);
+                                        return;
+                                    }
+                                }
+                            }
+                            self.size = size;
+                            covered = false;
+                            last = Instant::now();
+                        }
+                        overtone_underlay::SurfaceEvent::Changed(width, height) => {
+                            self.size = (width, height);
+                        }
+                        overtone_underlay::SurfaceEvent::Destroyed(ack) => {
+                            if let Some(stage) = &mut stage {
+                                stage.detach_surface();
+                            }
+                            let _ = ack.send(());
+                            // Nobody can see it until there is a surface again,
+                            // which may take longer than the page waits.
+                            for page in self.waiting.drain(..) {
+                                let _ = page.send(Ok(()));
+                            }
+                        }
+                    }
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            let Some((_, visualizer)) = &mut visualizer else {
-                self.visible = false;
+            if !self.visible {
+                continue;
+            }
+            let Some(stage) = &mut stage else {
                 continue;
             };
+            if !stage.has_surface() {
+                continue;
+            }
+            let Some((name, visualizer)) = &mut visualizer else {
+                continue;
+            };
+            if let Some(wanted) = &self.wanted {
+                if wanted != name {
+                    continue;
+                }
+                stage.follow(name);
+                self.wanted = None;
+            }
             // Only the last of a run of sizes is worth allocating for.
             if stage.size() != self.size {
                 stage.resize(self.size.0, self.size.1);
@@ -386,10 +580,7 @@ impl Thread {
                     }
                 }
                 Drawn::Lost => {
-                    log::error!("visualizer: lost the GPU");
-                    for page in self.waiting.drain(..) {
-                        let _ = page.send(Err("lost the GPU".into()));
-                    }
+                    self.fail_waiting("lost the GPU");
                     return;
                 }
                 Drawn::Retry => {}
@@ -398,27 +589,34 @@ impl Thread {
     }
 }
 
-fn make(name: &str, stage: &Stage) -> Option<Box<dyn Visualizer>> {
+/// Reports a build when dropped, so that a panic in it counts as a failure
+/// instead of leaving the page waiting.
+struct Build {
+    name: String,
+    made: Option<Box<dyn Visualizer>>,
+    messages: Sender<Message>,
+}
+
+impl Drop for Build {
+    fn drop(&mut self) {
+        let _ = self.messages.send(Message::Built {
+            name: std::mem::take(&mut self.name),
+            made: self.made.take(),
+        });
+    }
+}
+
+fn make(
+    name: &str,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    format: wgpu::TextureFormat,
+) -> Option<Box<dyn Visualizer>> {
     let started = Instant::now();
     let made: Box<dyn Visualizer> = match name {
-        "particles" => Box::new(Particles::new(
-            stage.device(),
-            stage.queue(),
-            stage.format(),
-            Quality::default(),
-        )),
-        "ink" => Box::new(Ink::new(
-            stage.device(),
-            stage.queue(),
-            stage.format(),
-            ink::Quality::default(),
-        )),
-        "flame" => Box::new(Flame::new(
-            stage.device(),
-            stage.queue(),
-            stage.format(),
-            flame::Quality::default(),
-        )),
+        "particles" => Box::new(Particles::new(device, queue, format, Quality::default())),
+        "ink" => Box::new(Ink::new(device, queue, format, ink::Quality::default())),
+        "flame" => Box::new(Flame::new(device, queue, format, flame::Quality::default())),
         _ => return None,
     };
     log::info!("visualizer: built {name} in {:.0?}", started.elapsed());

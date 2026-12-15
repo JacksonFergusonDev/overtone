@@ -41,13 +41,15 @@ overtone-sync-serato.workspace = true
 overtone-sync-traktor.workspace = true
 tauri-plugin-updater = "2"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-keepawake = { version = "0.6.1", default-features = false }
+[target.'cfg(any(target_os = "macos", target_os = "android"))'.dependencies]
 overtone-underlay.workspace = true
 overtone-visualizer = { workspace = true, features = ["gpu"] }
-playwire = "2.1.0"
 pollster.workspace = true
 wgpu.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keepawake = { version = "0.6.1", default-features = false }
+playwire = "2.1.0"
 
 [dev-dependencies]
 overtone-testkit.workspace = true

@@ -133,7 +133,10 @@ export class NativeStage {
     } catch {
       // Let the page draw it from now on.
       this.available.delete(visualizer);
-      if (this.wanted === visualizer) this.wanted = null;
+      if (this.wanted === visualizer) {
+        this.wanted = null;
+        this.setShown(null);
+      }
       return;
     }
     if (this.wanted === visualizer) {
