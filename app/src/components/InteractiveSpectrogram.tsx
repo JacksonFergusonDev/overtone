@@ -13,7 +13,7 @@ import {
   zoomViewport,
   type InspectViewport,
 } from "../lib/inspectViewport";
-import type { Track, TrackForensics } from "../lib/types";
+import type { SpectrogramImage, Track, TrackForensics } from "../lib/types";
 import { clamp } from "../lib/waveform";
 import { loadSpectrogram, spectrogramKey, useLibrary } from "../store/library";
 import { playbackClock, playTrackAt, usePlayer } from "../store/player";
@@ -69,6 +69,15 @@ function projectTimeSpan(
  * optional forensic evidence overlays, aligned Mean + Peak-Hold spectrum
  * profile, synced playhead, click-to-seek, and crosshair frequency/time readout.
  */
+export interface ExternalSpectrogramSource {
+  key: string;
+  title: string;
+  image: SpectrogramImage | undefined;
+  load: () => Promise<unknown>;
+  isCurrent: boolean;
+  onSeek: (sec: number) => void;
+}
+
 export function InteractiveSpectrogram({
   track,
   log,
@@ -82,6 +91,7 @@ export function InteractiveSpectrogram({
   forensicsLoading,
   hoverSec,
   onHoverSec,
+  external,
 }: {
   track: Track;
   log: boolean;
@@ -95,9 +105,11 @@ export function InteractiveSpectrogram({
   forensicsLoading: boolean;
   hoverSec: number | null;
   onHoverSec: (sec: number | null) => void;
+  external?: ExternalSpectrogramSource;
 }) {
-  const key = spectrogramKey(track.id, log);
-  const image = useLibrary((s) => s.spectrograms.get(key));
+  const key = external?.key ?? spectrogramKey(track.id, log);
+  const libraryImage = useLibrary((s) => s.spectrograms.get(key));
+  const image = external ? external.image : libraryImage;
   const [failed, setFailed] = useState<{ key: string; message: string } | null>(
     null,
   );
@@ -111,7 +123,7 @@ export function InteractiveSpectrogram({
   const playing = usePlayer((s) => s.playing);
   const playerPos = usePlayer((s) => s.position);
   const playerDur = usePlayer((s) => s.duration);
-  const isPlayingThis = currentId === track.id;
+  const isPlayingThis = external ? external.isCurrent : currentId === track.id;
 
   const duration =
     (isPlayingThis && playerDur > 0 ? playerDur : 0) ||
@@ -128,13 +140,14 @@ export function InteractiveSpectrogram({
   useEffect(() => {
     if (image) return;
     let active = true;
-    loadSpectrogram(track.id, log).catch((error: unknown) => {
+    const loader = external ? external.load() : loadSpectrogram(track.id, log);
+    loader.catch((error: unknown) => {
       if (active) setFailed({ key, message: errorMessage(error) });
     });
     return () => {
       active = false;
     };
-  }, [image, track.id, log, key]);
+  }, [image, track.id, log, key, external]);
 
   const sampleRate =
     forensics?.sample_rate_hz ?? track.properties.sample_rate_hz ?? 44_100;
@@ -449,7 +462,11 @@ export function InteractiveSpectrogram({
         event.clientY,
         event.currentTarget,
       );
-      playTrackAt(track.id, startSec + anchorX * spanSec);
+      if (external) {
+        external.onSeek(startSec + anchorX * spanSec);
+      } else {
+        playTrackAt(track.id, startSec + anchorX * spanSec);
+      }
     }
   };
 
@@ -510,7 +527,7 @@ export function InteractiveSpectrogram({
         {image ? (
           <img
             src={imageSrc(image.path)}
-            alt={`${log ? "Logarithmic" : "Linear"} spectrogram of ${trackTitle(track)}, up to ${formatHz(topHz)}`}
+            alt={`${log ? "Logarithmic" : "Linear"} spectrogram of ${external?.title ?? trackTitle(track)}, up to ${formatHz(topHz)}`}
             draggable={false}
             style={{
               width: `${(1 / timeSpan) * 100}%`,

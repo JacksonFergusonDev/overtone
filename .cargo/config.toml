@@ -5,3 +5,6 @@
 TS_RS_EXPORT_DIR = { value = "app/src/bindings", relative = true }
 TS_RS_LARGE_INT = "number"
 OVERTONE_DEFAULT_LOOKUP_CONTACT = "jackson.ferguson0@gmail.com"
+# compress-tools finds libarchive with pkg-config on Unix. The shim handles
+# macOS's system libarchive and delegates to pkg-config on Linux.
+PKG_CONFIG = { value = "scripts/pkg-config-libarchive.sh", relative = true }

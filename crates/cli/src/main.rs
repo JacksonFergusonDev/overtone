@@ -13,8 +13,8 @@ use clap::{Parser, Subcommand};
 use overtone_core::CoreError;
 
 use crate::commands::{
-    apple, audit, convert, duplicates, export, key_bpm, meta, repair, roots, scan, sync, tag,
-    tracks, vibes,
+    apple, audit, check, convert, duplicates, export, key_bpm, meta, repair, roots, scan, sync,
+    tag, tracks, vibes,
 };
 use crate::output::Output;
 
@@ -49,6 +49,9 @@ enum Command {
     /// Check audio quality: flags likely fake lossless, upscaled, and fake
     /// hi-res files for you to review. Never deletes or moves anything.
     Audit(audit::AuditArgs),
+    /// Check audio quality of files, folders, or archives (.zip, .7z, .rar)
+    /// without importing them into your library.
+    Check(check::CheckArgs),
     /// Record your verdict on a flagged track after listening.
     Review(audit::ReviewArgs),
     /// Render a track's spectrogram to a PNG for visual inspection.
@@ -106,7 +109,10 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli, out: &Output) -> Result<(), CoreError> {
-    // Apple commands other than `map` don't touch the library.
+    // Standalone commands that don't touch the library.
+    if let Command::Check(args) = &cli.command {
+        return check::run(args, out);
+    }
     if let Command::Apple(command) = &cli.command
         && !matches!(command, apple::AppleCommand::Map(_))
     {
@@ -131,6 +137,7 @@ fn run(cli: &Cli, out: &Output) -> Result<(), CoreError> {
         Command::Roots(command) => roots::run(&library, command, out),
         Command::Scan(args) => scan::run(&mut library, args, out),
         Command::Audit(args) => audit::audit(&mut library, args, out),
+        Command::Check(_) => unreachable!("handled before opening the library"),
         Command::Review(args) => audit::review(&library, args, out),
         Command::Spectrogram(args) => audit::spectrogram(&library, args, out),
         Command::Meta(command) => meta::run(&mut library, command, out),

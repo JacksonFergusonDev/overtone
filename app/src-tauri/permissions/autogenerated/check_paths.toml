@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-check-paths"
+description = "Enables the check_paths command without any pre-configured scope."
+commands.allow = ["check_paths"]
+
+[[permission]]
+identifier = "deny-check-paths"
+description = "Denies the check_paths command without any pre-configured scope."
+commands.deny = ["check_paths"]

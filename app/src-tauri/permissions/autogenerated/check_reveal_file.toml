@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-check-reveal-file"
+description = "Enables the check_reveal_file command without any pre-configured scope."
+commands.allow = ["check_reveal_file"]
+
+[[permission]]
+identifier = "deny-check-reveal-file"
+description = "Denies the check_reveal_file command without any pre-configured scope."
+commands.deny = ["check_reveal_file"]

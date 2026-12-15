@@ -16,7 +16,8 @@ mod state;
 use tauri::Manager;
 
 use commands::{
-    apple, double, files, library, metadata, player, quality, stage as native, sync, tags, vibes,
+    apple, check, double, files, library, metadata, player, quality, stage as native, sync, tags,
+    vibes,
 };
 pub use error::CommandError;
 pub use state::AppState;
@@ -45,6 +46,14 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         quality::track_waveform,
         quality::render_spectrogram,
         quality::track_forensics,
+        check::check_paths,
+        check::cancel_check,
+        check::clear_check,
+        check::check_render_spectrogram,
+        check::check_forensics,
+        check::check_waveform,
+        check::check_play,
+        check::check_reveal_file,
         vibes::list_vibes,
         vibes::create_vibe,
         vibes::rename_vibe,

@@ -17,6 +17,7 @@ overtone-model.workspace = true
 overtone-sync-rekordbox.workspace = true
 overtone-sync-serato.workspace = true
 overtone-sync-traktor.workspace = true
+compress-tools.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -26,6 +27,7 @@ ts-rs.workspace = true
 unicode-normalization.workspace = true
 sysinfo = { workspace = true, features = ["disk"] }
 walkdir.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 overtone-sync-rekordbox = { workspace = true, features = ["fixture"] }

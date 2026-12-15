@@ -69,6 +69,7 @@ bytemuck = "1.25.2"
 sha2 = "0.11.3"
 clap = { version = "4", features = ["derive"] }
 comfy-table = "8.0.1"
+compress-tools = "0.16"
 cpal = "0.18.2"
 dirs = "7"
 ebur128 = "0.1.11"
@@ -118,6 +119,7 @@ wgpu = "31.0.1"
 winit = "0.30.13"
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 xattr = "1.7"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 overtone-audio = { path = "crates/audio" }
 overtone-library = { path = "crates/library" }
 overtone-sync-serato = { path = "crates/sync-serato" }

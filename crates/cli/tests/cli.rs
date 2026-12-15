@@ -540,3 +540,45 @@ fn show_summarizes_serato_cues_loops_and_beatgrid() {
     assert!(ok);
     assert_eq!(show["serato"], serde_json::Value::Null);
 }
+
+#[test]
+fn check_command_analyzes_files_and_zip_without_creating_library() {
+    use overtone_testkit::{Fixture, Signal, write_fixture};
+    use std::io::Write;
+
+    let dir = TempDir::new().expect("tempdir");
+    let wav = dir.path().join("fullband.wav");
+    write_fixture(&wav, &Signal::noise(21_000.0), Fixture::Wav { bits: 16 }).expect("wav");
+
+    let zip_path = dir.path().join("pack.zip");
+    {
+        let file = std::fs::File::create(&zip_path).expect("zip file");
+        let mut zip = zip::ZipWriter::new(file);
+        zip.start_file("01 Fullband.wav", zip::write::SimpleFileOptions::default())
+            .expect("start entry");
+        zip.write_all(&std::fs::read(&wav).expect("read wav"))
+            .expect("write entry");
+        zip.finish().expect("finish zip");
+    }
+
+    let output = cli(&dir)
+        .args(["--json", "check"])
+        .arg(&wav)
+        .arg(&zip_path)
+        .output()
+        .expect("run check");
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        !dir.path().join("data/library.sqlite").exists(),
+        "check must not open or create a library database"
+    );
+
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+    assert_eq!(json["analyzed"], 2);
+    assert_eq!(json["items"].as_array().unwrap().len(), 2);
+    assert_eq!(json["items"][0]["display_path"], "fullband.wav");
+    assert_eq!(
+        json["items"][1]["display_path"],
+        "pack.zip › 01 Fullband.wav"
+    );
+}

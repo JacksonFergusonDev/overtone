@@ -10,6 +10,7 @@ import type { Instrument, MusicMap, TrackId } from "../lib/types";
 import { SECTION_COLORS_CSS } from "../lib/visualizer/frame";
 import { curveLevel } from "../lib/visualizer/musicMap";
 import { canvasSize, resamplePeaks, timeToX, xToTime } from "../lib/waveform";
+import { loadCheckWaveform, useCheck } from "../store/check";
 import { loadWaveform, useLibrary } from "../store/library";
 import { useMusicMap } from "../store/musicMaps";
 import { playbackClock, seek, usePlayer } from "../store/player";
@@ -137,10 +138,20 @@ function draw(
  * a track map it also shows the sections, phrase starts, and where each
  * instrument plays, and hovering names the moment under the pointer.
  */
-export function Waveform({ trackId }: { trackId: TrackId | null }) {
-  const peaks = useLibrary((s) =>
+export function Waveform({
+  trackId,
+  checkId = null,
+}: {
+  trackId: TrackId | null;
+  checkId?: number | null;
+}) {
+  const libraryPeaks = useLibrary((s) =>
     trackId === null ? undefined : s.waveforms.get(trackId),
   );
+  const checkPeaks = useCheck((s) =>
+    checkId === null ? undefined : s.waveforms.get(checkId),
+  );
+  const peaks = trackId !== null ? libraryPeaks : (checkPeaks ?? undefined);
   const map = useMusicMap(trackId);
   const playing = usePlayer((s) => s.playing);
   const duration = usePlayer((s) => s.duration);
@@ -153,7 +164,8 @@ export function Waveform({ trackId }: { trackId: TrackId | null }) {
 
   useEffect(() => {
     if (trackId !== null) void loadWaveform(trackId);
-  }, [trackId]);
+    else if (checkId !== null) void loadCheckWaveform(checkId);
+  }, [trackId, checkId]);
 
   useEffect(() => {
     const element = wrapRef.current;
@@ -200,7 +212,8 @@ export function Waveform({ trackId }: { trackId: TrackId | null }) {
     if (canvas.height !== backing.height) canvas.height = backing.height;
     const render = () => {
       const clock = playbackClock();
-      const now = trackId !== null ? clock.position : position;
+      const now =
+        trackId !== null || checkId !== null ? clock.position : position;
       const total = clock.duration > 0 ? clock.duration : duration;
       draw(
         canvas,
@@ -218,7 +231,7 @@ export function Waveform({ trackId }: { trackId: TrackId | null }) {
       frame = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(frame);
-  }, [columns, size, playing, position, duration, trackId, layer]);
+  }, [columns, size, playing, position, duration, trackId, checkId, layer]);
 
   const timeAt = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();

@@ -437,3 +437,10 @@ See [Quick Double decision](decisions/quick-double.md) and [Quick Double plan](p
 - [ ] Publish the four 20 s-chunk `umxhq_*.onnx` files from `scripts/export-umxhq-onnx.py` to the `models-umxhq-v1` GitHub release before shipping.
 - [ ] On Linux, Windows, or a Mac before macOS 27, open **Settings > Track maps** and run **Map new tracks** on a small scratch library: confirm the ~158 MB model download completes cleanly once, progress advances, and playback stays responsive.
 - [ ] Play a mapped vocal track and an instrumental drum and bass track on a non-macOS-27 machine: verify the player bar and Track inspector show **Vocals / Drums / Bass / Other** stem lanes, `⌥ →` jumps on phrase starts, the vocal lane stays quiet on instrumental synths, and the Visualizer stays on the Beat This! grid without showing **CHECK GRID** or claiming Apple Music Understanding fusion.
+
+## Standalone quality check
+
+- [ ] Drop a `.zip`, `.7z`, and `.rar` archive containing mixed lossless and fake-lossless tracks onto the desktop window from **Library**: confirm Overtone switches to **Check**, extracts and analyzes the audio read-only without importing anything into the library, and cleans up temporary files when you click **Clear** or quit.
+- [ ] On the **Check** view, drop a folder and loose audio files (or pick them with **Check files / archives…** and **Check folder…**): confirm nothing is imported, filter by **Flagged**, click a track from an archive to open its full interactive spectrogram, **Evidence** overlays, **Profile**, and playback (including scrubbing in the player bar), and test **Reveal** / **Reveal archive**.
+- [ ] Run `overtone-cli check <file> <folder> <archive.zip|7z|rar>` and `overtone-cli --json check ...` from the terminal: confirm the verdict table and JSON output match the desktop app and no library database is touched.
+- [ ] Check the **Check** view and its inspection screen at both default (`1280x860`) and minimum (`840x560`) window sizes.

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-check-waveform"
+description = "Enables the check_waveform command without any pre-configured scope."
+commands.allow = ["check_waveform"]
+
+[[permission]]
+identifier = "deny-check-waveform"
+description = "Denies the check_waveform command without any pre-configured scope."
+commands.deny = ["check_waveform"]

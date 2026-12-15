@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-check-render-spectrogram"
+description = "Enables the check_render_spectrogram command without any pre-configured scope."
+commands.allow = ["check_render_spectrogram"]
+
+[[permission]]
+identifier = "deny-check-render-spectrogram"
+description = "Denies the check_render_spectrogram command without any pre-configured scope."
+commands.deny = ["check_render_spectrogram"]

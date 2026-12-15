@@ -1,8 +1,10 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Upload } from "lucide-react";
+import { ShieldCheck, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { droppedTrackId } from "../lib/drop";
+import { goTo } from "../store/actions";
+import { isArchivePath, runCheck } from "../store/check";
 import { reloadTracks, useLibrary } from "../store/library";
 import { playTrack } from "../store/player";
 import { dropTrackDrag, trackDragOver, useTrackDrag } from "../store/trackDrag";
@@ -14,7 +16,7 @@ import { useUi } from "../store/ui";
  * on the window, indexes them in place, and reloads the library.
  */
 export function FileDropZone() {
-  const [hovering, setHovering] = useState(false);
+  const [hoverMode, setHoverMode] = useState<"import" | "check" | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
@@ -36,8 +38,13 @@ export function FileDropZone() {
         const payload = event.payload;
         if (payload.type === "enter") {
           files = payload.paths.length > 0;
-          setHovering(files);
-          if (!files) {
+          if (files) {
+            const shouldCheck =
+              useUi.getState().view === "check" ||
+              payload.paths.some(isArchivePath);
+            setHoverMode(shouldCheck ? "check" : "import");
+          } else {
+            setHoverMode(null);
             const { x, y } = css(payload.position);
             trackDragOver(x, y);
           }
@@ -47,10 +54,10 @@ export function FileDropZone() {
             trackDragOver(x, y);
           }
         } else if (payload.type === "leave") {
-          setHovering(false);
+          setHoverMode(null);
           useTrackDrag.setState({ overVibe: null });
         } else if (payload.type === "drop") {
-          setHovering(false);
+          setHoverMode(null);
           if (!files) {
             const { x, y } = css(payload.position);
             dropTrackDrag(x, y);
@@ -58,6 +65,11 @@ export function FileDropZone() {
           }
           const paths = payload.paths;
           if (!paths || paths.length === 0) return;
+          if (useUi.getState().view === "check" || paths.some(isArchivePath)) {
+            goTo("check");
+            void runCheck(paths);
+            return;
+          }
           void handleDroppedPaths(paths);
         }
       })
@@ -78,16 +90,32 @@ export function FileDropZone() {
     };
   }, []);
 
-  if (!hovering) return null;
+  if (!hoverMode) return null;
 
   return (
     <div className="file-drop-overlay" aria-live="polite">
       <div className="file-drop-card">
-        <Upload size={28} aria-hidden="true" />
-        <p className="file-drop-title">Drop audio files or folders to import</p>
-        <p className="dim small">
-          Files are indexed in place and never moved or copied.
-        </p>
+        {hoverMode === "check" ? (
+          <>
+            <ShieldCheck size={28} aria-hidden="true" />
+            <p className="file-drop-title">
+              Drop files, folders, or archives to check quality
+            </p>
+            <p className="dim small">
+              Files are analyzed read-only and never imported into your library.
+            </p>
+          </>
+        ) : (
+          <>
+            <Upload size={28} aria-hidden="true" />
+            <p className="file-drop-title">
+              Drop audio files or folders to import
+            </p>
+            <p className="dim small">
+              Files are indexed in place and never moved or copied.
+            </p>
+          </>
+        )}
       </div>
     </div>
   );

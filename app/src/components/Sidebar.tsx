@@ -7,6 +7,7 @@ import {
   Pencil,
   Plus,
   Settings,
+  ShieldCheck,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -25,6 +26,7 @@ import {
   openTracksInQuickDouble,
 } from "../store/actions";
 import { confirmAction } from "../store/confirm";
+import { isFlaggedVerdict, useCheck } from "../store/check";
 import {
   createVibe,
   deleteVibe,
@@ -311,6 +313,12 @@ export function Sidebar() {
   const vibes = useLibrary((s) => s.vibes);
   const total = useLibrary((s) => s.order.length);
   const reviewCount = useNeedsReviewCount();
+  const checkFlagged = useCheck((s) =>
+    s.items.reduce(
+      (acc, item) => acc + (isFlaggedVerdict(item.report.verdict) ? 1 : 0),
+      0,
+    ),
+  );
   const counts = useVibeCounts();
   const tree = useMemo(() => vibeTree(vibes), [vibes]);
   const [creating, setCreating] = useState(false);
@@ -333,6 +341,13 @@ export function Sidebar() {
         icon={<Flag size={16} aria-hidden="true" />}
         label="Needs review"
         count={reviewCount}
+        highlight
+      />
+      <NavItem
+        view="check"
+        icon={<ShieldCheck size={16} aria-hidden="true" />}
+        label="Check"
+        count={checkFlagged > 0 ? checkFlagged : undefined}
         highlight
       />
       <QuickDoubleNavItem />

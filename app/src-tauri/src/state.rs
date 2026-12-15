@@ -1,6 +1,7 @@
 //! Shared application state: the main library connection plus the flags and
 //! paths that long-running jobs need.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -8,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use overtone_audio::PlaybackEngine;
 use overtone_core::apple::{AppleFeatures, MusicAnalyzer};
 use overtone_core::beat_cache::BeatDirs;
+use overtone_core::check::CheckedSessionItem;
 use overtone_core::library::Library;
 use overtone_core::{AppStatus, CoreError};
 
@@ -46,6 +48,27 @@ pub struct AppState {
     stage: Stage,
     audit_busy: Arc<AtomicBool>,
     audit_cancel: Arc<AtomicBool>,
+    check_session: Mutex<CheckSession>,
+    check_busy: Arc<AtomicBool>,
+    check_cancel: Arc<AtomicBool>,
+}
+
+/// Active standalone quality-check session (kept in memory for inspection and
+/// playback without touching the library database). Dropping or clearing it
+/// deletes extracted archive files automatically.
+#[derive(Default)]
+pub struct CheckSession {
+    pub generation: u64,
+    pub extract_dir: Option<tempfile::TempDir>,
+    pub items: HashMap<u32, CheckedSessionItem>,
+}
+
+impl CheckSession {
+    pub fn clear(&mut self) {
+        self.generation += 1;
+        self.items.clear();
+        self.extract_dir = None;
+    }
 }
 
 impl AppState {
@@ -78,6 +101,9 @@ impl AppState {
             stage: Stage::default(),
             audit_busy: Arc::default(),
             audit_cancel: Arc::default(),
+            check_session: Mutex::default(),
+            check_busy: Arc::default(),
+            check_cancel: Arc::default(),
         }
     }
 
@@ -207,6 +233,32 @@ impl AppState {
     /// Asks the running audit (if any) to stop after the tracks in flight.
     pub fn cancel_audit(&self) {
         self.audit_cancel.store(true, Ordering::Release);
+    }
+
+    pub fn check_session(&self) -> &Mutex<CheckSession> {
+        &self.check_session
+    }
+
+    /// Claims the standalone check slot, clearing any earlier cancel request.
+    /// Fails with code `busy` while another check runs.
+    pub fn start_check(&self) -> Result<AuditSlot, CommandError> {
+        if self
+            .check_busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err(CommandError::busy("a quality check is already running"));
+        }
+        self.check_cancel.store(false, Ordering::Release);
+        Ok(AuditSlot {
+            busy: Arc::clone(&self.check_busy),
+            cancel: Arc::clone(&self.check_cancel),
+        })
+    }
+
+    /// Asks the running standalone check (if any) to stop.
+    pub fn cancel_check(&self) {
+        self.check_cancel.store(true, Ordering::Release);
     }
 }
 

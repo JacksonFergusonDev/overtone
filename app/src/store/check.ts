@@ -1,0 +1,329 @@
+import { create } from "zustand";
+import { backend, errorMessage } from "../lib/backend";
+import type {
+  CheckFailure,
+  CheckPhase,
+  CheckProgress,
+  CheckReport,
+  CheckedFile,
+  QualityVerdict,
+  SpectrogramImage,
+  TrackForensics,
+  WaveformPeaks,
+} from "../lib/types";
+import { notify, notifyError } from "./toasts";
+
+export type CheckFilter = "all" | "flagged" | QualityVerdict;
+
+export interface CheckState {
+  running: boolean;
+  phase: CheckPhase | null;
+  done: number;
+  total: number;
+  current: string | null;
+  items: CheckedFile[];
+  failures: CheckFailure[];
+  report: CheckReport | null;
+  filter: CheckFilter;
+  inspectedId: number | null;
+  spectrograms: Map<string, SpectrogramImage>;
+  loadingSpectrograms: Set<string>;
+  forensics: Map<number, TrackForensics>;
+  loadingForensics: Set<number>;
+  waveforms: Map<number, WaveformPeaks | null>;
+}
+
+const initialState: CheckState = {
+  running: false,
+  phase: null,
+  done: 0,
+  total: 0,
+  current: null,
+  items: [],
+  failures: [],
+  report: null,
+  filter: "all",
+  inspectedId: null,
+  spectrograms: new Map(),
+  loadingSpectrograms: new Set(),
+  forensics: new Map(),
+  loadingForensics: new Set(),
+  waveforms: new Map(),
+};
+
+export const useCheck = create<CheckState>(() => initialState);
+
+export function resetCheck(): void {
+  useCheck.setState(
+    {
+      ...initialState,
+      spectrograms: new Map(),
+      loadingSpectrograms: new Set(),
+      forensics: new Map(),
+      loadingForensics: new Set(),
+      waveforms: new Map(),
+    },
+    true,
+  );
+}
+
+export function checkSpectrogramKey(itemId: number, log: boolean): string {
+  return `check:${itemId}:${log ? "log" : "lin"}`;
+}
+
+export function isArchivePath(path: string): boolean {
+  const lower = path.toLowerCase();
+  return (
+    lower.endsWith(".zip") || lower.endsWith(".7z") || lower.endsWith(".rar")
+  );
+}
+
+export function isFlaggedVerdict(verdict: QualityVerdict): boolean {
+  return verdict === "warning" || verdict === "suspect";
+}
+
+export function filteredCheckItems(
+  items: readonly CheckedFile[],
+  filter: CheckFilter,
+): CheckedFile[] {
+  if (filter === "all") return [...items];
+  if (filter === "flagged") {
+    return items.filter((item) => isFlaggedVerdict(item.report.verdict));
+  }
+  return items.filter((item) => item.report.verdict === filter);
+}
+
+export function setCheckFilter(filter: CheckFilter): void {
+  useCheck.setState({ filter });
+}
+
+export function openCheckInspect(itemId: number): void {
+  useCheck.setState({ inspectedId: itemId });
+}
+
+export function closeCheckInspect(): void {
+  useCheck.setState({ inspectedId: null });
+}
+
+export function stepCheckInspect(delta: -1 | 1): void {
+  const { items, filter, inspectedId } = useCheck.getState();
+  if (inspectedId === null) return;
+  const visible = filteredCheckItems(items, filter);
+  const idx = visible.findIndex((item) => item.id === inspectedId);
+  if (idx < 0) return;
+  const next = visible[idx + delta];
+  if (next) useCheck.setState({ inspectedId: next.id });
+}
+
+export async function runCheck(paths: string[]): Promise<void> {
+  if (paths.length === 0) return;
+  if (useCheck.getState().running) {
+    notify("A quality check is already running.");
+    return;
+  }
+
+  useCheck.setState({
+    running: true,
+    phase: "discovering",
+    done: 0,
+    total: 0,
+    current: null,
+    items: [],
+    failures: [],
+    report: null,
+    filter: "all",
+    inspectedId: null,
+    spectrograms: new Map(),
+    loadingSpectrograms: new Set(),
+    forensics: new Map(),
+    loadingForensics: new Set(),
+    waveforms: new Map(),
+  });
+
+  try {
+    const report = await backend.checkPaths(
+      paths,
+      (progress: CheckProgress) => {
+        useCheck.setState((state) => {
+          const nextItems = progress.item
+            ? [...state.items, progress.item].sort((a, b) => a.id - b.id)
+            : state.items;
+          return {
+            phase: progress.phase,
+            done: progress.done,
+            total: progress.total,
+            current: progress.current,
+            items: nextItems,
+          };
+        });
+      },
+    );
+
+    useCheck.setState({
+      running: false,
+      phase: null,
+      done: report.analyzed,
+      total: report.analyzed + report.skipped,
+      current: null,
+      items: report.items,
+      failures: report.failures,
+      report,
+    });
+
+    if (report.cancelled) {
+      notify(`Check stopped after ${report.analyzed} file(s).`);
+    } else if (report.analyzed === 0 && report.failures.length > 0) {
+      notifyError(
+        report.failures[0]?.reason ?? "Couldn't check selected files",
+      );
+    } else if (report.analyzed === 0) {
+      notify("No supported audio files found.");
+    } else {
+      const flagged = report.verdicts.warning + report.verdicts.suspect;
+      notify(
+        flagged > 0
+          ? `Checked ${report.analyzed} file(s) — ${flagged} flagged`
+          : `Checked ${report.analyzed} file(s) — all clear`,
+      );
+    }
+  } catch (err) {
+    useCheck.setState({ running: false, phase: null, current: null });
+    notifyError(`Quality check failed: ${errorMessage(err)}`);
+  }
+}
+
+export async function cancelCheck(): Promise<void> {
+  try {
+    await backend.cancelCheck();
+  } catch (err) {
+    notifyError(`Couldn't cancel check: ${errorMessage(err)}`);
+  }
+}
+
+export async function clearCheck(): Promise<void> {
+  try {
+    await backend.clearCheck();
+  } catch {
+    // Ignore errors clearing an empty session.
+  }
+  resetCheck();
+}
+
+const inFlightSpectrograms = new Map<string, Promise<SpectrogramImage>>();
+
+export async function loadCheckSpectrogram(
+  itemId: number,
+  log: boolean,
+): Promise<SpectrogramImage> {
+  const key = checkSpectrogramKey(itemId, log);
+  const existing = useCheck.getState().spectrograms.get(key);
+  if (existing) return existing;
+  const inflight = inFlightSpectrograms.get(key);
+  if (inflight) return inflight;
+
+  useCheck.setState((state) => {
+    const next = new Set(state.loadingSpectrograms);
+    next.add(key);
+    return { loadingSpectrograms: next };
+  });
+
+  const promise = backend
+    .checkRenderSpectrogram(itemId, log)
+    .then((img) => {
+      useCheck.setState((state) => {
+        const spectrograms = new Map(state.spectrograms);
+        spectrograms.set(key, img);
+        const loadingSpectrograms = new Set(state.loadingSpectrograms);
+        loadingSpectrograms.delete(key);
+        return { spectrograms, loadingSpectrograms };
+      });
+      return img;
+    })
+    .catch((err: unknown) => {
+      useCheck.setState((state) => {
+        const loadingSpectrograms = new Set(state.loadingSpectrograms);
+        loadingSpectrograms.delete(key);
+        return { loadingSpectrograms };
+      });
+      throw err;
+    })
+    .finally(() => {
+      inFlightSpectrograms.delete(key);
+    });
+
+  inFlightSpectrograms.set(key, promise);
+  return promise;
+}
+
+const inFlightForensics = new Map<
+  number,
+  Promise<TrackForensics | undefined>
+>();
+
+export async function ensureCheckForensics(
+  itemId: number,
+): Promise<TrackForensics | undefined> {
+  const cached = useCheck.getState().forensics.get(itemId);
+  if (cached) return cached;
+  const inflight = inFlightForensics.get(itemId);
+  if (inflight) return inflight;
+
+  useCheck.setState((state) => {
+    const next = new Set(state.loadingForensics);
+    next.add(itemId);
+    return { loadingForensics: next };
+  });
+
+  const promise = backend
+    .checkForensics(itemId)
+    .then((data) => {
+      useCheck.setState((state) => {
+        const forensics = new Map(state.forensics);
+        forensics.set(itemId, data);
+        const loadingForensics = new Set(state.loadingForensics);
+        loadingForensics.delete(itemId);
+        return { forensics, loadingForensics };
+      });
+      return data;
+    })
+    .catch(() => {
+      useCheck.setState((state) => {
+        const loadingForensics = new Set(state.loadingForensics);
+        loadingForensics.delete(itemId);
+        return { loadingForensics };
+      });
+      return undefined;
+    })
+    .finally(() => {
+      inFlightForensics.delete(itemId);
+    });
+
+  inFlightForensics.set(itemId, promise);
+  return promise;
+}
+
+export async function loadCheckWaveform(
+  itemId: number,
+): Promise<WaveformPeaks | null> {
+  const existing = useCheck.getState().waveforms;
+  if (existing.has(itemId)) return existing.get(itemId) ?? null;
+  try {
+    const peaks = await backend.checkWaveform(itemId);
+    useCheck.setState((state) => {
+      const waveforms = new Map(state.waveforms);
+      waveforms.set(itemId, peaks);
+      return { waveforms };
+    });
+    return peaks;
+  } catch {
+    return null;
+  }
+}
+
+export async function revealCheckFile(itemId: number): Promise<void> {
+  try {
+    await backend.checkRevealFile(itemId);
+  } catch (err) {
+    notifyError(`Couldn't reveal file: ${errorMessage(err)}`);
+  }
+}

@@ -12,6 +12,7 @@ import type { QualityVerdict, TrackId, VibeId } from "../lib/types";
 export type View =
   | "library"
   | "review"
+  | "check"
   | "inspect"
   | "double"
   | "duplicates"

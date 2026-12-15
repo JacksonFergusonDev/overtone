@@ -79,7 +79,7 @@ pub struct VerdictCounts {
 }
 
 impl VerdictCounts {
-    fn add(&mut self, verdict: QualityVerdict) {
+    pub(crate) fn add(&mut self, verdict: QualityVerdict) {
         let slot = match verdict {
             QualityVerdict::Pass => &mut self.pass,
             QualityVerdict::Warning => &mut self.warning,

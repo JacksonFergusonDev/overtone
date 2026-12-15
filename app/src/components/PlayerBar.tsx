@@ -26,6 +26,9 @@ import { Waveform } from "./Waveform";
 /** Transport controls, native Rust playback status, and waveform scrubber. */
 export function PlayerBar() {
   const currentId = usePlayer((s) => s.currentId);
+  const currentCheckId = usePlayer((s) => s.currentCheckId);
+  const currentCheckTitle = usePlayer((s) => s.currentCheckTitle);
+  const currentCheckSubtitle = usePlayer((s) => s.currentCheckSubtitle);
   const playing = usePlayer((s) => s.playing);
   const position = usePlayer((s) => s.position);
   const duration = usePlayer((s) => s.duration);
@@ -93,6 +96,19 @@ export function PlayerBar() {
               )}
             </span>
           </>
+        ) : currentCheckId !== null && currentCheckTitle ? (
+          <>
+            <span className="np-title truncate" title={currentCheckTitle}>
+              {currentCheckTitle}
+            </span>
+            <span className="np-artist truncate">
+              {error ? (
+                <span className="error-text">{error}</span>
+              ) : (
+                (currentCheckSubtitle ?? "Quality check")
+              )}
+            </span>
+          </>
         ) : (
           <span className="dim">Nothing playing</span>
         )}
@@ -100,7 +116,7 @@ export function PlayerBar() {
       <span className="clock num" aria-label="Position">
         {formatClock(position)}
       </span>
-      <Waveform trackId={currentId} />
+      <Waveform trackId={currentId} checkId={currentCheckId} />
       <span className="clock num" aria-label="Duration">
         {formatClock(duration)}
       </span>

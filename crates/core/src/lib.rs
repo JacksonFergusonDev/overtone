@@ -16,6 +16,7 @@ pub mod apple;
 pub mod audit;
 pub mod beat_cache;
 pub mod beat_fusion;
+pub mod check;
 pub mod convert;
 pub mod duplicates;
 pub mod export;

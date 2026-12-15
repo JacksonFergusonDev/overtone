@@ -26,6 +26,7 @@ overtone-sync-rekordbox = { workspace = true, features = ["fixture"] }
 overtone-testkit.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true

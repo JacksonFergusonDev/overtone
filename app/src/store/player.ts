@@ -3,8 +3,9 @@ import { backend, errorMessage } from "../lib/backend";
 import { boundaries, nextBoundary, type Boundary } from "../lib/arrangement";
 import { trackTitle } from "../lib/format";
 import type { MediaCommand } from "../bindings/MediaCommand";
-import type { PlaybackState, TrackId } from "../lib/types";
+import type { CheckedFile, PlaybackState, TrackId } from "../lib/types";
 import { clampTime } from "../lib/waveform";
+import { useCheck } from "./check";
 import { useLibrary } from "./library";
 import { musicMapOf } from "./musicMaps";
 import { currentVisibleIds } from "./selectors";
@@ -13,6 +14,10 @@ import { activeTable, useUi } from "./ui";
 
 export interface PlayerState {
   currentId: TrackId | null;
+  /** Active ad-hoc checked item when playing a file from Check view. */
+  currentCheckId: number | null;
+  currentCheckTitle: string | null;
+  currentCheckSubtitle: string | null;
   playing: boolean;
   /** Seconds; synced from the native Rust audio engine. */
   position: number;
@@ -54,6 +59,9 @@ let unmutedVolume = savedVolume(UNMUTED_VOLUME_KEY, DEFAULT_VOLUME);
 
 const initialState: PlayerState = {
   currentId: null,
+  currentCheckId: null,
+  currentCheckTitle: null,
+  currentCheckSubtitle: null,
   playing: false,
   position: 0,
   duration: 0,
@@ -108,7 +116,7 @@ export function syncClockFromFrame(
   ended: boolean,
 ): void {
   const state = usePlayer.getState();
-  if (state.currentId === null) return;
+  if (state.currentId === null && state.currentCheckId === null) return;
   const wasPlaying = state.playing;
   playing = playing && !ended;
   setClockAnchor(position, duration, playing);
@@ -256,12 +264,63 @@ export function playTrack(trackId: TrackId): void {
   setClockAnchor(0, duration, true);
   usePlayer.setState({
     currentId: trackId,
+    currentCheckId: null,
+    currentCheckTitle: null,
+    currentCheckSubtitle: null,
     playing: true,
     position: 0,
     duration,
     error: null,
   });
   queueTransport(() => backend.playerLoad(trackId, true));
+}
+
+export function playCheckedItem(item: CheckedFile): void {
+  const duration = (item.duration_ms ?? 0) / 1000;
+  setClockAnchor(0, duration, true);
+  usePlayer.setState({
+    currentId: null,
+    currentCheckId: item.id,
+    currentCheckTitle: item.display_path,
+    currentCheckSubtitle: item.archive_entry
+      ? "Archive check"
+      : "Quality check",
+    playing: true,
+    position: 0,
+    duration,
+    error: null,
+  });
+  queueTransport(() => backend.checkPlay(item.id, true));
+}
+
+export function playCheckedItemAt(item: CheckedFile, seconds: number): void {
+  if (usePlayer.getState().currentCheckId === item.id) {
+    seek(seconds);
+    return;
+  }
+  const duration = (item.duration_ms ?? 0) / 1000;
+  const target =
+    duration > 0 ? clampTime(seconds, duration) : Math.max(0, seconds);
+  setClockAnchor(target, duration, true);
+  usePlayer.setState({
+    currentId: null,
+    currentCheckId: item.id,
+    currentCheckTitle: item.display_path,
+    currentCheckSubtitle: item.archive_entry
+      ? "Archive check"
+      : "Quality check",
+    playing: true,
+    position: target,
+    duration,
+    error: null,
+  });
+  queueTransport(async () => {
+    const loaded = await backend.checkPlay(item.id, true);
+    if (target > 0) {
+      return backend.playerSeek(target);
+    }
+    return loaded;
+  });
 }
 
 /**
@@ -286,6 +345,9 @@ export function playTrackAt(trackId: TrackId, seconds: number): void {
   setClockAnchor(target, duration, true);
   usePlayer.setState({
     currentId: trackId,
+    currentCheckId: null,
+    currentCheckTitle: null,
+    currentCheckSubtitle: null,
     playing: true,
     position: target,
     duration,
@@ -301,10 +363,18 @@ export function playTrackAt(trackId: TrackId, seconds: number): void {
 }
 
 export function togglePlay(): void {
-  const { currentId, playing, position, duration } = usePlayer.getState();
-  if (currentId === null) {
+  const { currentId, currentCheckId, playing, position, duration } =
+    usePlayer.getState();
+  if (currentId === null && currentCheckId === null) {
     // Nothing loaded yet: play the inspected track, or the focused row, or the first one.
     const ui = useUi.getState();
+    if (ui.view === "check") {
+      const check = useCheck.getState();
+      const target =
+        check.items.find((i) => i.id === check.inspectedId) ?? check.items[0];
+      if (target) playCheckedItem(target);
+      return;
+    }
     if (ui.view === "inspect" && ui.inspectedTrackId !== null) {
       playTrack(ui.inspectedTrackId);
       return;
