@@ -110,5 +110,9 @@ fn main() {
     let attributes = tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
 
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "android") {
+        // The static C++ library chosen in .cargo/config.toml leaves this out.
+        println!("cargo:rustc-link-lib=static:-bundle=c++abi");
+    }
     tauri_build::try_build(attributes).expect("failed to run the Tauri build script");
 }

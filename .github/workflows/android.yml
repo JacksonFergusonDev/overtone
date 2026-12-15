@@ -131,6 +131,17 @@ jobs:
             sleep 15
           done
 
+      - name: Check that the native library needs only system libraries
+        # The APK has no libc++_shared.so, so needing it would crash at launch.
+        run: |
+          needed="$("$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+            --needed-libs target/aarch64-linux-android/debug/libovertone_app_lib.so)"
+          echo "$needed"
+          if grep -q 'libc++_shared' <<< "$needed"; then
+            echo "::error::libovertone_app_lib.so needs libc++_shared.so, which the APK does not contain."
+            exit 1
+          fi
+
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
