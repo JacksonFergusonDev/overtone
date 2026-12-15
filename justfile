@@ -90,3 +90,25 @@ dev-optimized: sync apple-helper
 # Build the macOS app bundle (target/release/bundle/macos/)
 build: sync apple-helper
     pnpm --dir app tauri build --bundles app --config src-tauri/tauri.sidecars.conf.json
+
+# One-time setup: install Android SDK/NDK and create an arm64 Pixel emulator AVD
+android-setup:
+    scripts/android.sh setup
+
+# Boot the local Android emulator (reuses an already-running device or emulator)
+android-emu:
+    scripts/android.sh emu
+
+# Preview the Android app in the local emulator (or plugged-in phone) with hot reload
+android-dev: sync
+    scripts/android.sh dev
+
+alias android-preview := android-dev
+
+# Build a local aarch64 debug APK
+android-build: sync
+    scripts/android.sh build
+
+# Copy a test music folder (default: local/music) into the emulator's /sdcard/Music
+android-push-music dir="local/music":
+    scripts/android.sh push-music "{{ dir }}"
