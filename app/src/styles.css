@@ -3235,12 +3235,34 @@ details summary {
 
 /* Quick Double */
 
+.visually-hidden-empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .qd-view {
   container-type: inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
   overflow: hidden;
+}
+
+@media (max-height: 700px) {
+  .qd-view {
+    overflow-y: auto;
+  }
+
+  .qd-candidates {
+    min-height: 180px;
+  }
 }
 
 .qd-header {

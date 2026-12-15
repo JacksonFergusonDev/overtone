@@ -41,6 +41,6 @@ reverb_wet: number,
  */
 reverb_decay: number, 
 /**
- * Automatically duck the non-bass-owner's Mids by -3.5 dB when both decks have active vocals.
+ * Automatically duck the opposing instrumental deck's Mids by -3.5 dB when only one deck has active vocals.
  */
 vocal_ducking: boolean, };

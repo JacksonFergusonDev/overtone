@@ -169,6 +169,7 @@ function startDoublePolling(): void {
 // When single-track playback starts in the main player bar, yield Quick Double polling.
 usePlayer.subscribe((state, prev) => {
   if (state.playing && !prev.playing && useQuickDouble.getState().playing) {
+    transportSeq += 1;
     const pos = doublePlaybackClock().position;
     stopDoublePolling();
     setDoubleClock(pos, useQuickDouble.getState().duration, false);
@@ -290,7 +291,7 @@ export async function loadDoublePair(
   if (libMusic.has(trackBId)) void ensureMusicMap(trackBId);
 
   const seq = ++prepareSeq;
-  transportSeq += 1;
+  const prepareTransportSeq = ++transportSeq;
   stopDoublePolling();
   useQuickDouble.setState({
     trackAId,
@@ -323,17 +324,32 @@ export async function loadDoublePair(
       autoplay,
     });
     if (seq !== prepareSeq) return;
+    const controlsChangedDuringLoad = transportSeq !== prepareTransportSeq;
+    const latest = useQuickDouble.getState();
     useQuickDouble.setState({
       loading: false,
       plan: snapshot.plan,
       anchorAId: snapshot.plan.deck_a.selected_anchor_id,
       anchorBId: snapshot.plan.deck_b.selected_anchor_id,
-      nudgeMs: snapshot.plan.nudge_ms,
-      barOffsetB: snapshot.plan.bar_offset_b,
+      nudgeMs: controlsChangedDuringLoad
+        ? latest.nudgeMs
+        : snapshot.plan.nudge_ms,
+      barOffsetB: controlsChangedDuringLoad
+        ? latest.barOffsetB
+        : snapshot.plan.bar_offset_b,
       dropSec: snapshot.plan.drop_timeline_sec,
       duration: snapshot.plan.timeline_duration_sec,
     });
     applyDoublePlaybackState(snapshot.state);
+    if (controlsChangedDuringLoad) {
+      pushLiveControls({
+        transition: latest.transition,
+        bass_owner: latest.bassOwner,
+        solo: latest.solo,
+        nudge_ms: latest.nudgeMs,
+        bar_offset_b: latest.barOffsetB,
+      });
+    }
   } catch (err) {
     if (seq !== prepareSeq) return;
     const msg = errorMessage(err);
@@ -360,7 +376,8 @@ function pushLiveControls(next: DoubleLiveControls): void {
         }
       : null,
   }));
-  if (!useQuickDouble.getState().plan) return;
+  const current = useQuickDouble.getState();
+  if (!current.plan || current.loading) return;
   void backend
     .doubleSetControls(next)
     .then((state) => {
@@ -486,17 +503,40 @@ export function toggleDoublePlay(): void {
     stopDoublePolling();
     setDoubleClock(pos, s.duration, false);
     useQuickDouble.setState({ playing: false, position: pos });
-    void backend.doublePause().then((native) => {
-      if (seq === transportSeq) applyDoublePlaybackState(native);
-    });
+    void backend
+      .doublePause()
+      .then((native) => {
+        if (seq === transportSeq) applyDoublePlaybackState(native);
+      })
+      .catch((err) => {
+        if (seq === transportSeq) {
+          stopDoublePolling();
+          useQuickDouble.setState({
+            playing: false,
+            error: errorMessage(err),
+          });
+        }
+      });
   } else {
     pauseForQuickDouble();
     setDoubleClock(s.position, s.duration, true);
     useQuickDouble.setState({ playing: true, error: null });
     startDoublePolling();
-    void backend.doublePlay().then((native) => {
-      if (seq === transportSeq) applyDoublePlaybackState(native);
-    });
+    void backend
+      .doublePlay()
+      .then((native) => {
+        if (seq === transportSeq) applyDoublePlaybackState(native);
+      })
+      .catch((err) => {
+        if (seq === transportSeq) {
+          stopDoublePolling();
+          setDoubleClock(s.position, s.duration, false);
+          useQuickDouble.setState({
+            playing: false,
+            error: errorMessage(err),
+          });
+        }
+      });
   }
 }
 
@@ -507,9 +547,16 @@ export function seekDouble(seconds: number): void {
   const seq = ++transportSeq;
   setDoubleClock(target, s.duration, s.playing);
   useQuickDouble.setState({ position: target });
-  void backend.doubleSeek(target).then((native) => {
-    if (seq === transportSeq) applyDoublePlaybackState(native);
-  });
+  void backend
+    .doubleSeek(target)
+    .then((native) => {
+      if (seq === transportSeq) applyDoublePlaybackState(native);
+    })
+    .catch((err) => {
+      if (seq === transportSeq) {
+        useQuickDouble.setState({ error: errorMessage(err) });
+      }
+    });
 }
 
 export function seekDoubleBy(deltaSec: number): void {

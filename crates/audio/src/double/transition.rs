@@ -322,7 +322,11 @@ fn eval_drop_switchup(
             low: 1.0 - cut,
             mid: 1.0,
             high: 1.0,
-            filter: cfg.filter_sweep * (1.0 - cut),
+            filter: if span <= 1e-4 {
+                0.0
+            } else {
+                cfg.filter_sweep * (1.0 - cut)
+            },
             filter_res: res,
             echo_send: 0.0,
             reverb_send: 0.0,
@@ -376,13 +380,18 @@ fn eval_double_drop(
     }
 
     let sec_mid = db_to_linear(-2.5);
+    let cut = if span <= 1e-4 || cfg.curve == TransitionCurve::StepCut {
+        cut_ramp(bar_rel, end_bar, bar_sec)
+    } else {
+        1.0
+    };
     match bass_owner {
         DeckSide::A => TransitionFrameTarget {
             deck_a: DeckAutomation::full(res),
             deck_b: DeckAutomation {
-                fader: 1.0,
+                fader: cut,
                 low: 0.0,
-                mid: sec_mid,
+                mid: 1.0 + (sec_mid - 1.0) * cut,
                 high: 1.0,
                 filter: 0.0,
                 filter_res: res,
@@ -393,15 +402,24 @@ fn eval_double_drop(
         DeckSide::B => TransitionFrameTarget {
             deck_a: DeckAutomation {
                 fader: 1.0,
-                low: 0.0,
-                mid: sec_mid,
+                low: 1.0 - cut,
+                mid: 1.0 + (sec_mid - 1.0) * cut,
                 high: 1.0,
                 filter: 0.0,
                 filter_res: res,
                 echo_send: 0.0,
                 reverb_send: 0.0,
             },
-            deck_b: DeckAutomation::full(res),
+            deck_b: DeckAutomation {
+                fader: cut,
+                low: cut,
+                mid: 1.0,
+                high: 1.0,
+                filter: 0.0,
+                filter_res: res,
+                echo_send: 0.0,
+                reverb_send: 0.0,
+            },
         },
     }
 }
@@ -438,7 +456,10 @@ fn eval_extended_phrase(
         };
     }
 
-    if bar_rel >= end_bar {
+    let cut_bars = (CUT_RAMP_SEC / bar_sec.max(0.1)).max(1e-4);
+    if bar_rel >= end_bar
+        && (cfg.curve != TransitionCurve::StepCut || bar_rel >= end_bar + cut_bars)
+    {
         return TransitionFrameTarget {
             deck_a: DeckAutomation::muted(res),
             deck_b: DeckAutomation::full(res),
@@ -469,10 +490,15 @@ fn eval_extended_phrase(
         // Second half (from Drop 0 onward for StraddleDrop): Low swaps to B; A eases out.
         let u2 = ((bar_rel - mid_bar) / half_span).clamp(0.0, 1.0);
         let a_out = curve_value(cfg.curve, u2, bar_rel, end_bar, bar_sec);
+        let mid_cut = if cfg.curve == TransitionCurve::StepCut {
+            cut_ramp(bar_rel, mid_bar, bar_sec)
+        } else {
+            1.0
+        };
         TransitionFrameTarget {
             deck_a: DeckAutomation {
                 fader: 1.0 - a_out,
-                low: 0.0,
+                low: 1.0 - mid_cut,
                 mid: 1.0,
                 high: 1.0,
                 filter: 0.0,
@@ -480,7 +506,16 @@ fn eval_extended_phrase(
                 echo_send: 0.0,
                 reverb_send: 0.0,
             },
-            deck_b: DeckAutomation::full(res),
+            deck_b: DeckAutomation {
+                fader: mid_cut,
+                low: mid_cut,
+                mid: 1.0,
+                high: 1.0,
+                filter: 0.0,
+                filter_res: res,
+                echo_send: 0.0,
+                reverb_send: 0.0,
+            },
         }
     }
 }
@@ -565,12 +600,38 @@ fn eval_echo_out_wash(
     res: f32,
 ) -> TransitionFrameTarget {
     if bar_rel >= end_bar {
-        // At end_bar, Deck A's dry fader AND FX sends drop to 0.0 so the wet echo/reverb
-        // tail rings out cleanly over Deck B's full-range entry.
-        let _ = bar_sec;
+        // At end_bar, Deck A's dry fader and FX sends drop to 0.0 over a 30 ms click-free
+        // cut ramp while holding the HPF so no unfiltered sub-bass pops back in, letting the
+        // wet echo/reverb tail ring out cleanly over Deck B's full-range entry.
+        let cut = cut_ramp(bar_rel, end_bar, bar_sec);
+        if cut >= 1.0 {
+            return TransitionFrameTarget {
+                deck_a: DeckAutomation::muted(res),
+                deck_b: DeckAutomation::full(res),
+            };
+        }
+        let a_pre = if span <= 1e-4 { 1.0 } else { 0.45 };
         return TransitionFrameTarget {
-            deck_a: DeckAutomation::muted(res),
-            deck_b: DeckAutomation::full(res),
+            deck_a: DeckAutomation {
+                fader: a_pre * (1.0 - cut),
+                low: 1.0 - cut,
+                mid: 1.0,
+                high: 1.0,
+                filter: if span <= 1e-4 { 0.0 } else { cfg.filter_sweep },
+                filter_res: res,
+                echo_send: 0.0,
+                reverb_send: 0.0,
+            },
+            deck_b: DeckAutomation {
+                fader: cut,
+                low: cut,
+                mid: 1.0,
+                high: 1.0,
+                filter: 0.0,
+                filter_res: res,
+                echo_send: 0.0,
+                reverb_send: 0.0,
+            },
         };
     }
 
@@ -721,12 +782,17 @@ mod tests {
         assert!(build.deck_a.filter > 0.15);
         assert!(build.deck_b.fader.abs() < 1e-5);
 
-        let drop = evaluate_transition(cfg, 0.0, 2.0, DeckSide::A, None, 0.0, 0.0);
-        assert!(drop.deck_a.fader.abs() < 1e-5);
-        assert!(drop.deck_a.echo_send.abs() < 1e-5);
-        assert!(drop.deck_a.reverb_send.abs() < 1e-5);
-        assert!((drop.deck_b.fader - 1.0).abs() < 1e-5);
-        assert!((drop.deck_b.low - 1.0).abs() < 1e-5);
+        let at_drop = evaluate_transition(cfg, 0.0, 2.0, DeckSide::A, None, 0.0, 0.0);
+        assert!(at_drop.deck_a.echo_send.abs() < 1e-5);
+        assert!(at_drop.deck_a.reverb_send.abs() < 1e-5);
+        assert!((at_drop.deck_a.filter - cfg.filter_sweep).abs() < 1e-5);
+
+        let after_cut = evaluate_transition(cfg, 0.05, 2.0, DeckSide::A, None, 0.0, 0.0);
+        assert!(after_cut.deck_a.fader.abs() < 1e-5);
+        assert!(after_cut.deck_a.echo_send.abs() < 1e-5);
+        assert!(after_cut.deck_a.reverb_send.abs() < 1e-5);
+        assert!((after_cut.deck_b.fader - 1.0).abs() < 1e-5);
+        assert!((after_cut.deck_b.low - 1.0).abs() < 1e-5);
     }
 
     #[test]

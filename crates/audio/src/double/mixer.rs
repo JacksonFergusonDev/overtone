@@ -138,8 +138,7 @@ impl DoubleMixer {
         let out_total_frames = ((session.timeline_frames as f64) * f64::from(out_sr)
             / f64::from(src_sr))
         .round() as u64;
-        let mut controls = session.initial_controls;
-        controls.transition = controls.transition.sanitized();
+        let controls = session.initial_controls.sanitized();
         let shift = compute_shift_frames(&session, controls);
         #[allow(clippy::cast_possible_truncation)]
         let smooth_alpha = (1.0 - (-1.0 / (0.006 * f64::from(out_sr))).exp()) as f32;
@@ -236,8 +235,8 @@ impl DoubleMixer {
     }
 
     /// Updates live transition/bass-owner/solo/nudge/bar-offset controls without interrupting playback.
-    pub fn set_controls(&mut self, mut next: DoubleLiveControls) {
-        next.transition = next.transition.sanitized();
+    pub fn set_controls(&mut self, next: DoubleLiveControls) {
+        let next = next.sanitized();
         let new_shift = compute_shift_frames(&self.session, next);
         if new_shift != self.active_shift_b {
             self.prev_shift_b = self.active_shift_b;
@@ -331,14 +330,18 @@ impl DoubleMixer {
             let src_idx = src_pos.round() as isize;
             let rel_from_drop = src_idx - drop_isize;
 
-            let idx_a = anchor_a + rel_from_drop;
-            let idx_b = anchor_b + rel_from_drop - self.active_shift_b;
+            let idx_a = anchor_a.saturating_add(rel_from_drop);
+            let idx_b = anchor_b
+                .saturating_add(rel_from_drop)
+                .saturating_sub(self.active_shift_b);
 
             let (raw_al, raw_ar, raw_bl, raw_br) = if same_rate {
                 let (al, ar) = self.session.deck_a.sample_at(idx_a);
                 let (mut bl, mut br) = self.session.deck_b.sample_at(idx_b);
                 if self.xfade_remaining > 0 {
-                    let prev_idx_b = anchor_b + rel_from_drop - self.prev_shift_b;
+                    let prev_idx_b = anchor_b
+                        .saturating_add(rel_from_drop)
+                        .saturating_sub(self.prev_shift_b);
                     let (pl, pr) = self.session.deck_b.sample_at(prev_idx_b);
                     let w_prev = self.xfade_remaining as f32 / self.xfade_total as f32;
                     let w_new = 1.0 - w_prev;

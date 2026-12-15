@@ -35,9 +35,10 @@ use crate::visualizer::VisualizerDsp;
 
 /// ~340 ms of stereo f32 at 48 kHz (must be even).
 const PLAYBACK_RING_SAMPLES: usize = 32_768;
-/// Maximum lookahead buffered in `playback_ring` for Quick Double (~42.6 ms at 48 kHz)
-/// so live bass swaps (`X`), solos (`A`/`B`), and micro-nudges respond almost immediately.
-const DOUBLE_MAX_BUFFERED_SAMPLES: usize = 4_096;
+/// Target lookahead buffered in `playback_ring` for Quick Double (~42 ms)
+/// so live bass swaps (`X`), solos (`A`/`B`), and micro-nudges respond almost immediately
+/// while preserving enough headroom at high sample rates (96–192 kHz).
+const DOUBLE_TARGET_BUFFERED_SEC: f64 = 0.042;
 /// ~340 ms of stereo f32 tap buffer for the visualizer.
 const TAP_RING_SAMPLES: usize = 32_768;
 /// Smoothing step per stereo frame for click-free play/pause/volume (~2.6 ms at 48 kHz).
@@ -54,6 +55,12 @@ const DECODE_BACKOFF: Duration = Duration::from_millis(5);
 /// moment to wake, don't clip the first second.
 const IDLE_RELEASE: Duration = Duration::from_secs(45);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TransportMode {
+    Single,
+    Double,
+}
+
 #[derive(Debug)]
 enum EngineCmd {
     Load {
@@ -66,12 +73,12 @@ enum EngineCmd {
         autoplay: bool,
     },
     SetDoubleControls(DoubleLiveControls),
-    Play,
-    Pause,
-    Seek(f64),
+    Play(TransportMode),
+    Pause(TransportMode),
+    Seek(TransportMode, f64),
     /// Plays through the device with this id, or the system default.
     SetDevice(Option<String>),
-    Stop,
+    Stop(TransportMode),
     Shutdown,
 }
 
@@ -359,22 +366,22 @@ impl PlaybackEngine {
     }
 
     pub fn play(&self) -> PlaybackState {
-        self.request_state(EngineCmd::Play)
+        self.request_state(EngineCmd::Play(TransportMode::Single))
     }
 
     pub fn pause(&self) -> PlaybackState {
-        self.request_state(EngineCmd::Pause)
+        self.request_state(EngineCmd::Pause(TransportMode::Single))
     }
 
     pub fn seek(&self, seconds: f64) -> PlaybackState {
         if seconds.is_finite() {
-            return self.request_state(EngineCmd::Seek(seconds.max(0.0)));
+            return self.request_state(EngineCmd::Seek(TransportMode::Single, seconds.max(0.0)));
         }
         self.state()
     }
 
     pub fn stop(&self) {
-        self.send(EngineCmd::Stop);
+        self.send(EngineCmd::Stop(TransportMode::Single));
     }
 
     pub fn set_volume(&self, volume: f32) {
@@ -421,24 +428,24 @@ impl PlaybackEngine {
     }
 
     pub fn double_play(&self) -> DoublePlaybackState {
-        let _ = self.request_state(EngineCmd::Play);
+        let _ = self.request_state(EngineCmd::Play(TransportMode::Double));
         self.double_state()
     }
 
     pub fn double_pause(&self) -> DoublePlaybackState {
-        let _ = self.request_state(EngineCmd::Pause);
+        let _ = self.request_state(EngineCmd::Pause(TransportMode::Double));
         self.double_state()
     }
 
     pub fn double_seek(&self, seconds: f64) -> DoublePlaybackState {
         if seconds.is_finite() {
-            let _ = self.request_state(EngineCmd::Seek(seconds.max(0.0)));
+            let _ = self.request_state(EngineCmd::Seek(TransportMode::Double, seconds.max(0.0)));
         }
         self.double_state()
     }
 
     pub fn double_stop(&self) -> DoublePlaybackState {
-        let _ = self.request_state(EngineCmd::Stop);
+        let _ = self.request_state(EngineCmd::Stop(TransportMode::Double));
         self.double_state()
     }
 
@@ -842,7 +849,14 @@ fn audio_control_loop(
             }
             let free_ring = stream.playback_tx.slots() & !1;
             let queued = PLAYBACK_RING_SAMPLES.saturating_sub(stream.playback_tx.slots());
-            let room = DOUBLE_MAX_BUFFERED_SAMPLES.saturating_sub(queued) & !1;
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let max_buffered = (((DOUBLE_TARGET_BUFFERED_SEC
+                * f64::from(stream.sample_rate.max(8_000)))
+            .round() as usize)
+                * 2)
+            .clamp(2_048, PLAYBACK_RING_SAMPLES)
+                & !1;
+            let room = max_buffered.saturating_sub(queued) & !1;
             let want_samples = free_ring.min(room);
             if want_samples >= 2 && !mixer.is_finished() {
                 transport.double_scratch.clear();
@@ -924,20 +938,30 @@ fn handle_cmd(
             shared.playing.store(false, Ordering::Relaxed);
             true
         }
-        EngineCmd::Stop => {
-            *transport = Transport {
-                device: transport.device.take(),
-                ..Transport::default()
+        EngineCmd::Stop(mode) => {
+            let matches_mode = match mode {
+                TransportMode::Single => transport.double.is_none(),
+                TransportMode::Double => transport.double.is_some(),
             };
-            shared.double_active.store(false, Ordering::Release);
-            shared.playing.store(false, Ordering::Relaxed);
-            shared.ended.store(false, Ordering::Relaxed);
-            shared.played_frames.store(0, Ordering::Relaxed);
-            shared.flush_gen.fetch_add(1, Ordering::AcqRel);
+            if matches_mode {
+                *transport = Transport {
+                    device: transport.device.take(),
+                    ..Transport::default()
+                };
+                shared.double_active.store(false, Ordering::Release);
+                shared.playing.store(false, Ordering::Relaxed);
+                shared.ended.store(false, Ordering::Relaxed);
+                shared.played_frames.store(0, Ordering::Relaxed);
+                shared.flush_gen.fetch_add(1, Ordering::AcqRel);
+            }
             false
         }
-        EngineCmd::Play => {
-            if transport.track.is_some() || transport.double.is_some() {
+        EngineCmd::Play(mode) => {
+            let matches_mode = match mode {
+                TransportMode::Single => transport.track.is_some() && transport.double.is_none(),
+                TransportMode::Double => transport.double.is_some(),
+            };
+            if matches_mode {
                 if active_stream.is_none() && !reopen_stream(shared, tap, active_stream, transport)
                 {
                     return false;
@@ -967,16 +991,28 @@ fn handle_cmd(
             }
             false
         }
-        EngineCmd::Pause => {
-            shared.playing.store(false, Ordering::Relaxed);
+        EngineCmd::Pause(mode) => {
+            let matches_mode = match mode {
+                TransportMode::Single => transport.double.is_none(),
+                TransportMode::Double => transport.double.is_some(),
+            };
+            if matches_mode {
+                shared.playing.store(false, Ordering::Relaxed);
+            }
             false
         }
-        EngineCmd::Seek(seconds) => {
-            let sr = f64::from(shared.sample_rate.load(Ordering::Relaxed).max(1));
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let target_frame = (seconds * sr).round().max(0.0) as u64;
-            shared.ended.store(false, Ordering::Relaxed);
-            restart_at(target_frame, shared, transport);
+        EngineCmd::Seek(mode, seconds) => {
+            let matches_mode = match mode {
+                TransportMode::Single => transport.double.is_none(),
+                TransportMode::Double => transport.double.is_some(),
+            };
+            if matches_mode {
+                let sr = f64::from(shared.sample_rate.load(Ordering::Relaxed).max(1));
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let target_frame = (seconds * sr).round().max(0.0) as u64;
+                shared.ended.store(false, Ordering::Relaxed);
+                restart_at(target_frame, shared, transport);
+            }
             false
         }
         EngineCmd::Load { path, autoplay } => {
@@ -1027,7 +1063,7 @@ fn handle_cmd(
             shared.duration_ms.store(dur_ms, Ordering::Relaxed);
             shared.double_drop_ms.store(drop_ms, Ordering::Relaxed);
             if let Ok(mut guard) = shared.double_controls.lock() {
-                *guard = session.initial_controls;
+                *guard = session.initial_controls.sanitized();
             }
             shared.double_active.store(true, Ordering::Release);
 
@@ -1075,11 +1111,12 @@ fn handle_cmd(
             false
         }
         EngineCmd::SetDoubleControls(controls) => {
+            let sanitized = controls.sanitized();
             if let Ok(mut guard) = shared.double_controls.lock() {
-                *guard = controls;
+                *guard = sanitized;
             }
             if let Some(mixer) = transport.double.as_mut() {
-                mixer.set_controls(controls);
+                mixer.set_controls(sanitized);
             }
             false
         }

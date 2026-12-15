@@ -512,7 +512,7 @@ function DropLockedWaveform({
   const peaks = useLibrary((s) => s.waveforms.get(deck.track_id));
   const map = useMusicMap(deck.track_id);
   const playing = useQuickDouble((s) => s.playing);
-  const position = useQuickDouble((s) => s.position);
+  const pausedPosition = useQuickDouble((s) => (s.playing ? 0 : s.position));
   const duration = useQuickDouble((s) => s.duration);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -532,20 +532,24 @@ function DropLockedWaveform({
 
   const barOffset = side === "b" ? plan.bar_offset_b : 0;
   const nudge = side === "b" ? plan.nudge_ms : 0;
+  const timelineDurationSec = plan.timeline_duration_sec;
+  const dropTimelineSec = plan.drop_timeline_sec;
+  const barDurationSec = plan.bar_duration_sec;
+  const vocalClashSpans = plan.compatibility.vocal_clash_spans;
 
   const columns = useMemo(() => {
-    if (!peaks || size.width <= 0 || plan.timeline_duration_sec <= 0) {
+    if (!peaks || size.width <= 0 || timelineDurationSec <= 0) {
       return null;
     }
     const count = Math.max(1, Math.floor(size.width / (COL_W + COL_GAP)));
     const out: [number, number][] = [];
     for (let i = 0; i < count; i += 1) {
-      const tTimeline = ((i + 0.5) / count) * plan.timeline_duration_sec;
+      const tTimeline = ((i + 0.5) / count) * timelineDurationSec;
       const origSec = timelineToTrackSec(
         tTimeline,
-        plan.drop_timeline_sec,
+        dropTimelineSec,
         deck.anchor_sec,
-        plan.bar_duration_sec,
+        barDurationSec,
         deck.bar_sec,
         barOffset,
         nudge,
@@ -553,7 +557,16 @@ function DropLockedWaveform({
       out.push(samplePeakAt(peaks, deck.duration_sec, origSec) ?? [0, 0]);
     }
     return out;
-  }, [peaks, size.width, plan, deck, barOffset, nudge]);
+  }, [
+    peaks,
+    size.width,
+    timelineDurationSec,
+    dropTimelineSec,
+    barDurationSec,
+    deck,
+    barOffset,
+    nudge,
+  ]);
 
   const layer = useMemo(() => {
     if (
@@ -577,10 +590,22 @@ function DropLockedWaveform({
       deck,
       side,
       map ?? null,
-      plan.compatibility.vocal_clash_spans,
+      vocalClashSpans,
     );
     return offscreen;
-  }, [size, plan, deck, side, map]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on plan fields used by drawDeckLayer so live transition tweaks don't rebuild the static layer
+  }, [
+    size,
+    timelineDurationSec,
+    dropTimelineSec,
+    barDurationSec,
+    barOffset,
+    nudge,
+    vocalClashSpans,
+    deck,
+    side,
+    map,
+  ]);
 
   const overlayLayer = useMemo(() => {
     if (
@@ -608,7 +633,18 @@ function DropLockedWaveform({
       solo,
     );
     return offscreen;
-  }, [size, plan, side, map, transition, bassOwner, solo]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on plan timing fields + transition state
+  }, [
+    size,
+    timelineDurationSec,
+    dropTimelineSec,
+    barDurationSec,
+    side,
+    map,
+    transition,
+    bassOwner,
+    solo,
+  ]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -618,11 +654,17 @@ function DropLockedWaveform({
     if (canvas.width !== backing.width) canvas.width = backing.width;
     if (canvas.height !== backing.height) canvas.height = backing.height;
 
+    const playedColor = ownsBass
+      ? cssVar("--wave-played", "#f472b6")
+      : "#38bdf8";
+    const restColor = cssVar("--wave", "#475569");
+    const playheadColor = cssVar("--text", "#e5e7eb");
+
     const render = () => {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       const clock = doublePlaybackClock();
-      const total = plan.timeline_duration_sec || clock.duration || 1;
+      const total = timelineDurationSec || clock.duration || 1;
       const playedX = timeToX(clock.position, total, size.width);
 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -630,10 +672,6 @@ function DropLockedWaveform({
       if (layer) ctx.drawImage(layer, 0, 0);
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
 
-      const playedColor = ownsBass
-        ? cssVar("--wave-played", "#f472b6")
-        : "#38bdf8";
-      const restColor = cssVar("--wave", "#475569");
       const top = SECTION_STRIP_H + 2;
       const bottom = map ? size.height - LANES_TOTAL_H - 3 : size.height - 2;
       const mid = (top + bottom) / 2;
@@ -661,7 +699,7 @@ function DropLockedWaveform({
         ctx.drawImage(overlayLayer, 0, 0);
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       }
-      ctx.fillStyle = cssVar("--text", "#e5e7eb");
+      ctx.fillStyle = playheadColor;
       ctx.fillRect(Math.min(size.width - 1, playedX), 0, 1.5, size.height);
     };
 
@@ -676,9 +714,9 @@ function DropLockedWaveform({
     columns,
     size,
     playing,
-    position,
+    pausedPosition,
     duration,
-    plan,
+    timelineDurationSec,
     layer,
     overlayLayer,
     map,
@@ -688,7 +726,7 @@ function DropLockedWaveform({
 
   const scrubAt = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
-    const total = plan.timeline_duration_sec || duration;
+    const total = timelineDurationSec || duration;
     return clampTime(
       xToTime(event.clientX - rect.left, rect.width, total),
       total,
@@ -702,8 +740,10 @@ function DropLockedWaveform({
       role="slider"
       aria-label={`Deck ${side.toUpperCase()} drop-locked timeline`}
       aria-valuemin={0}
-      aria-valuemax={Math.round(plan.timeline_duration_sec)}
-      aria-valuenow={Math.round(position)}
+      aria-valuemax={Math.round(timelineDurationSec)}
+      aria-valuenow={Math.round(
+        playing ? doublePlaybackClock().position : pausedPosition,
+      )}
       onPointerDown={(event) => {
         dragging.current = true;
         event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -717,6 +757,9 @@ function DropLockedWaveform({
       onPointerUp={(event) => {
         dragging.current = false;
         event.currentTarget.releasePointerCapture?.(event.pointerId);
+      }}
+      onPointerCancel={() => {
+        dragging.current = false;
       }}
     >
       <canvas ref={canvasRef} aria-hidden="true" />
@@ -883,23 +926,18 @@ function DeckCard({
           </span>
         </div>
         <div className="qd-deck-controls">
-          <label className="qd-anchor-label">
-            <span className="visually-hidden-empty">
-              Deck {side.toUpperCase()} anchor
-            </span>
-            <select
-              aria-label={`Deck ${side.toUpperCase()} anchor`}
-              className="qd-select"
-              value={deck.selected_anchor_id}
-              onChange={(e) => selectDeckAnchor(side, e.target.value)}
-            >
-              {deck.anchors.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label} ({formatClock(a.snapped_sec)})
-                </option>
-              ))}
-            </select>
-          </label>
+          <select
+            aria-label={`Deck ${side.toUpperCase()} anchor`}
+            className="qd-select"
+            value={deck.selected_anchor_id}
+            onChange={(e) => selectDeckAnchor(side, e.target.value)}
+          >
+            {deck.anchors.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.label} ({formatClock(a.snapped_sec)})
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             className={`chip qd-bass-btn${ownsBass ? " active" : ""}`}
@@ -936,6 +974,33 @@ function DeckCard({
   );
 }
 
+function QuickDoubleClock({
+  dropTimelineSec,
+  barDurationSec,
+  duration,
+}: {
+  dropTimelineSec: number;
+  barDurationSec: number;
+  duration: number;
+}) {
+  const position = useQuickDouble((s) => s.position);
+  const relativeBarLabel = useMemo(() => {
+    if (barDurationSec <= 0) return "";
+    const rel = (position - dropTimelineSec) / barDurationSec;
+    if (rel < -0.05) {
+      return `${Math.floor(rel)} bars`;
+    }
+    return `Bar ${Math.floor(rel) + 1}`;
+  }, [dropTimelineSec, barDurationSec, position]);
+
+  return (
+    <span className="qd-clock num">
+      <strong>{relativeBarLabel}</strong> · {formatClock(position)} /{" "}
+      {formatClock(duration)}
+    </span>
+  );
+}
+
 export function QuickDoubleView() {
   const view = useUi((s) => s.view);
   const active = view === "double";
@@ -949,7 +1014,6 @@ export function QuickDoubleView() {
   const plan = useQuickDouble((s) => s.plan);
   const loading = useQuickDouble((s) => s.loading);
   const playing = useQuickDouble((s) => s.playing);
-  const position = useQuickDouble((s) => s.position);
   const duration = useQuickDouble((s) => s.duration);
   const transition = useQuickDouble((s) => s.transition);
   const bassOwner = useQuickDouble((s) => s.bassOwner);
@@ -1068,16 +1132,6 @@ export function QuickDoubleView() {
     }
     return result;
   }, [trackA, order, tracks, pickerQuery]);
-
-  // Relative bar readout (e.g. "-4 bars" during buildup, "Bar 1" on the drop).
-  const relativeBarLabel = useMemo(() => {
-    if (!plan || plan.bar_duration_sec <= 0) return "";
-    const rel = (position - plan.drop_timeline_sec) / plan.bar_duration_sec;
-    if (rel < -0.05) {
-      return `${Math.floor(rel)} bars`;
-    }
-    return `Bar ${Math.floor(rel) + 1}`;
-  }, [plan, position]);
 
   const comp = plan?.compatibility;
 
@@ -1214,6 +1268,7 @@ export function QuickDoubleView() {
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
+                    event.stopPropagation();
                     openTracksInQuickDouble([t.id], true);
                   }
                 }}
@@ -1320,10 +1375,11 @@ export function QuickDoubleView() {
               >
                 Drop
               </button>
-              <span className="qd-clock num">
-                <strong>{relativeBarLabel}</strong> · {formatClock(position)} /{" "}
-                {formatClock(duration)}
-              </span>
+              <QuickDoubleClock
+                dropTimelineSec={plan.drop_timeline_sec}
+                barDurationSec={plan.bar_duration_sec}
+                duration={duration}
+              />
             </div>
 
             <div
@@ -1787,6 +1843,7 @@ export function QuickDoubleView() {
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
+                      event.stopPropagation();
                       loadIntoDeckB();
                     }
                   }}

@@ -55,6 +55,8 @@ pub struct CachedDeckWindow {
     pub anchor_id: String,
     pub pre_roll_bars: u32,
     pub post_drop_bars: u32,
+    pub bar_sec_bits: u32,
+    pub anchor_sec_bits: u32,
     pub window: DecodedWindow,
 }
 
@@ -66,7 +68,12 @@ pub struct CachedDeckWindow {
 /// tempos (such as 128 BPM house vs. 175 BPM DnB) do not fold to 256 BPM and slow down.
 pub fn fold_tempo(bpm_a: f32, bpm_b: f32) -> (f32, f32, f32) {
     if !bpm_a.is_finite() || !bpm_b.is_finite() || bpm_a <= 0.0 || bpm_b <= 0.0 {
-        return (bpm_b.max(120.0), 1.0, 0.0);
+        let fallback = if bpm_b.is_finite() && bpm_b > 0.0 {
+            bpm_b
+        } else {
+            120.0
+        };
+        return (fallback, 1.0, 0.0);
     }
     let mut best_factor = 1.0_f32;
     let mut best_abs_pct = ((bpm_a / bpm_b - 1.0) * 100.0).abs();
@@ -254,16 +261,16 @@ pub fn resolve_anchors(path: &Path, structure: &BeatStructure, bpm: f32) -> Vec<
 pub fn select_anchor<'a>(
     anchors: &'a [DoubleAnchor],
     requested_id: Option<&str>,
-) -> &'a DoubleAnchor {
+) -> Option<&'a DoubleAnchor> {
     if let Some(id) = requested_id
         && let Some(found) = anchors.iter().find(|a| a.id == id)
     {
-        return found;
+        return Some(found);
     }
     anchors
         .iter()
         .find(|a| a.kind == DoubleAnchorKind::Drop)
-        .unwrap_or(&anchors[0])
+        .or_else(|| anchors.first())
 }
 
 /// Estimates a deck's drop loudness (in LUFS), preferring `MusicMap.loudness` over the
@@ -396,8 +403,13 @@ pub fn detect_vocal_clashes(
         if target.deck_a.fader <= 0.15 || target.deck_b.fader <= 0.15 {
             continue;
         }
-        let idx_a = isize::try_from(anchor_a_frame).unwrap_or(0) + rel;
-        let idx_b = isize::try_from(anchor_b_frame).unwrap_or(0) + rel - shift_b;
+        let idx_a = isize::try_from(anchor_a_frame)
+            .unwrap_or(0)
+            .saturating_add(rel);
+        let idx_b = isize::try_from(anchor_b_frame)
+            .unwrap_or(0)
+            .saturating_add(rel)
+            .saturating_sub(shift_b);
         if idx_a < 0 || idx_b < 0 {
             continue;
         }
@@ -528,10 +540,31 @@ pub fn build_double_session(
     let bpm_a = effective_deck_bpm(&input_a.key_bpm, &input_a.structure);
     let bpm_b_raw = effective_deck_bpm(&input_b.key_bpm, &input_b.structure);
     let (folded_bpm_b, octave_factor, stretch_pct) = fold_tempo(bpm_a, bpm_b_raw);
-    let tempo_ratio = f64::from(bpm_a) / f64::from(folded_bpm_b.max(30.0));
+    let tempo_ratio = (f64::from(bpm_a) / f64::from(folded_bpm_b.max(30.0))).clamp(
+        overtone_audio::double::stretch::MIN_TEMPO_RATIO,
+        overtone_audio::double::stretch::MAX_TEMPO_RATIO,
+    );
 
-    let anchor_a = select_anchor(&input_a.anchors, request.anchor_a_id.as_deref());
-    let anchor_b = select_anchor(&input_b.anchors, request.anchor_b_id.as_deref());
+    let anchor_a =
+        select_anchor(&input_a.anchors, request.anchor_a_id.as_deref()).ok_or_else(|| {
+            CoreError::Audio(overtone_audio::AudioError::Io {
+                path: input_a.path.clone(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "Deck A has no drop or beat anchors",
+                ),
+            })
+        })?;
+    let anchor_b =
+        select_anchor(&input_b.anchors, request.anchor_b_id.as_deref()).ok_or_else(|| {
+            CoreError::Audio(overtone_audio::AudioError::Io {
+                path: input_b.path.clone(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "Deck B has no drop or beat anchors",
+                ),
+            })
+        })?;
 
     let anchor_a_sec = anchor_a.snapped_sec;
     let anchor_b_sec = anchor_b.snapped_sec;
@@ -542,12 +575,16 @@ pub fn build_double_session(
     let pre_a_sec = f64::from(pre_roll_bars) * f64::from(bar_a_sec);
     let post_a_sec = f64::from(post_drop_bars) * f64::from(bar_a_sec);
 
-    // Reuse cached Deck A window if track, anchor, and bar lengths match.
+    // Reuse cached Deck A window if track, anchor, bar duration, anchor time, and bar lengths match.
+    let bar_sec_bits = bar_a_sec.to_bits();
+    let anchor_sec_bits = anchor_a_sec.to_bits();
     let deck_a_cache = if let Some(c) = cached_a
         && c.track_id == input_a.track_id
         && c.anchor_id == anchor_a.id
         && c.pre_roll_bars == pre_roll_bars
         && c.post_drop_bars == post_drop_bars
+        && c.bar_sec_bits == bar_sec_bits
+        && c.anchor_sec_bits == anchor_sec_bits
     {
         c.clone()
     } else {
@@ -563,6 +600,8 @@ pub fn build_double_session(
             anchor_id: anchor_a.id.clone(),
             pre_roll_bars,
             post_drop_bars,
+            bar_sec_bits,
+            anchor_sec_bits,
             window: win,
         }
     };
@@ -611,8 +650,16 @@ pub fn build_double_session(
 
     let auto_micro_offset_ms =
         micro_align_offset_ms(drop_slice_a, drop_slice_b, CANONICAL_SAMPLE_RATE);
-    let nudge_ms = request.nudge_ms.unwrap_or(auto_micro_offset_ms);
-    let bar_offset_b = request.bar_offset_b.clamp(-16, 16);
+    let sanitized_controls = DoubleLiveControls {
+        transition: request.transition,
+        bass_owner: request.bass_owner,
+        solo: None,
+        nudge_ms: request.nudge_ms.unwrap_or(auto_micro_offset_ms),
+        bar_offset_b: request.bar_offset_b,
+    }
+    .sanitized();
+    let nudge_ms = sanitized_controls.nudge_ms;
+    let bar_offset_b = sanitized_controls.bar_offset_b.clamp(-16, 16);
 
     let drop_lufs_a = resolve_drop_lufs(
         input_a.music_map.as_ref(),

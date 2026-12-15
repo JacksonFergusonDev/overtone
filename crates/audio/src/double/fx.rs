@@ -3,7 +3,7 @@
 //! - [`StereoTptSvf`]: Cytomic Linear Trapezoidal Integrated state-variable filter
 //!   with bipolar LPF/HPF sweep, bit-transparent bypass, resonance gain compensation,
 //!   and ~10 ms parameter smoothing.
-//! - [`BeatSyncedEcho`]: stereo ping-pong dub echo with pre-allocated 2.5 s ring
+//! - [`BeatSyncedEcho`]: stereo ping-pong dub echo with pre-allocated 4.5 s ring
 //!   buffers, 250 Hz HPF / 5.5 kHz LPF feedback damping, and soft `tanh` saturation.
 //! - [`DattorroPlate`]: Jon Dattorro (1997) stereo plate reverb with 180 Hz input
 //!   HPF, 4 input all-pass diffusers, figure-8 damped tank, and stereo output taps.
@@ -19,12 +19,12 @@ pub const SVF_BYPASS_THRESHOLD: f32 = 0.005;
 /// Above this absolute bipolar knob value, [`StereoTptSvf`] is 100% wet (smooth blend in between).
 pub const SVF_FULL_WET_THRESHOLD: f32 = 0.04;
 
-/// Maximum pre-allocated stereo echo buffer duration in seconds.
-pub const MAX_ECHO_BUFFER_SEC: f64 = 2.5;
+/// Maximum pre-allocated stereo echo buffer duration in seconds (covers 1-bar echo down to ~55 BPM).
+pub const MAX_ECHO_BUFFER_SEC: f64 = 4.5;
 /// Minimum clamped echo delay time in seconds.
 pub const MIN_ECHO_DELAY_SEC: f64 = 0.02;
 /// Maximum clamped echo delay time in seconds.
-pub const MAX_ECHO_DELAY_SEC: f64 = 2.4;
+pub const MAX_ECHO_DELAY_SEC: f64 = 4.4;
 
 /// Computes the beat-synced delay time in seconds for a bar duration and [`EchoDivision`].
 #[inline]
@@ -43,6 +43,7 @@ pub fn echo_delay_sec(bar_sec: f64, division: EchoDivision) -> f64 {
 pub struct StereoTptSvf {
     sample_rate: f64,
     smooth_alpha: f64,
+    cur_knob: f64,
     cur_cutoff_hz: f64,
     cur_k: f64,
     was_bypassed: bool,
@@ -56,11 +57,14 @@ pub struct StereoTptSvf {
 impl StereoTptSvf {
     const MIN_Q: f64 = FRAC_1_SQRT_2;
     const MAX_Q: f64 = 4.5;
+    /// Absolute knob threshold where full resonance Q is reached (ramps smoothly from bypass).
+    const RES_RAMP_END: f64 = 0.15;
 
     pub fn new(sample_rate: u32) -> Self {
         let mut svf = Self {
             sample_rate: 48_000.0,
             smooth_alpha: 0.0,
+            cur_knob: 0.0,
             cur_cutoff_hz: 1_000.0,
             cur_k: 1.0 / Self::MIN_Q,
             was_bypassed: true,
@@ -77,12 +81,13 @@ impl StereoTptSvf {
     pub fn set_sample_rate(&mut self, sample_rate: u32) {
         let sr = f64::from(sample_rate.max(8_000));
         self.sample_rate = sr;
-        // ~10 ms 1-pole parameter smoothing on cutoff and damping.
+        // ~10 ms 1-pole parameter smoothing on knob, cutoff, and damping.
         self.smooth_alpha = 1.0 - (-1.0 / (0.010 * sr)).exp();
         self.reset();
     }
 
     pub fn reset(&mut self) {
+        self.cur_knob = 0.0;
         self.ic1eq_l = 0.0;
         self.ic2eq_l = 0.0;
         self.ic1eq_r = 0.0;
@@ -94,17 +99,39 @@ impl StereoTptSvf {
     /// `resonance in [0.0, 1.0]`.
     #[inline]
     pub fn process(&mut self, in_l: f32, in_r: f32, knob: f32, resonance: f32) -> (f32, f32) {
-        let p = knob.clamp(-1.0, 1.0);
+        let safe_l = if in_l.is_finite() { in_l } else { 0.0 };
+        let safe_r = if in_r.is_finite() { in_r } else { 0.0 };
+        let target_p = if knob.is_finite() {
+            f64::from(knob.clamp(-1.0, 1.0))
+        } else {
+            0.0
+        };
+        let bypass = f64::from(SVF_BYPASS_THRESHOLD);
+        if self.was_bypassed && target_p.abs() < bypass {
+            return (safe_l, safe_r);
+        }
+
+        // Smooth the bipolar knob first so returning to 0.0 or flipping LPF<->HPF
+        // glides through the wet/dry crossfade without a hard state-reset click.
+        self.cur_knob += self.smooth_alpha * (target_p - self.cur_knob);
+        let p = self.cur_knob;
         let abs_p = p.abs();
-        if abs_p < SVF_BYPASS_THRESHOLD {
+        if abs_p < bypass {
             if !self.was_bypassed {
-                self.reset();
+                self.ic1eq_l = 0.0;
+                self.ic2eq_l = 0.0;
+                self.ic1eq_r = 0.0;
+                self.ic2eq_r = 0.0;
+                self.was_bypassed = true;
             }
-            return (in_l, in_r);
+            if target_p.abs() < bypass {
+                self.cur_knob = 0.0;
+            }
+            return (safe_l, safe_r);
         }
 
         let is_highpass = p > 0.0;
-        let t = f64::from(abs_p);
+        let t = abs_p;
         let max_cutoff = self.sample_rate * 0.45;
         let target_cutoff = if is_highpass {
             (20.0 * (12_000.0_f64 / 20.0).powf(t)).min(max_cutoff)
@@ -112,8 +139,14 @@ impl StereoTptSvf {
             (20_000.0 * (80.0_f64 / 20_000.0).powf(t)).min(max_cutoff)
         };
 
-        let res = f64::from(resonance.clamp(0.0, 1.0));
-        let target_q = Self::MIN_Q + res * (Self::MAX_Q - Self::MIN_Q);
+        let raw_res = if resonance.is_finite() {
+            f64::from(resonance.clamp(0.0, 1.0))
+        } else {
+            0.0
+        };
+        // Ramp effective resonance smoothly from 0 at bypass so entering/exiting bypass never jumps in level.
+        let res_scale = ((abs_p - bypass) / (Self::RES_RAMP_END - bypass)).clamp(0.0, 1.0);
+        let target_q = Self::MIN_Q + (raw_res * res_scale) * (Self::MAX_Q - Self::MIN_Q);
         let target_k = 1.0 / target_q;
 
         if self.was_bypassed || self.last_highpass != is_highpass {
@@ -136,14 +169,14 @@ impl StereoTptSvf {
         let a2 = g * a1;
         let a3 = g * a2;
 
-        let v0_l = f64::from(in_l);
+        let v0_l = f64::from(safe_l);
         let v3_l = v0_l - self.ic2eq_l;
         let v1_l = a1 * self.ic1eq_l + a2 * v3_l;
         let v2_l = self.ic2eq_l + a2 * self.ic1eq_l + a3 * v3_l;
         self.ic1eq_l = 2.0 * v1_l - self.ic1eq_l;
         self.ic2eq_l = 2.0 * v2_l - self.ic2eq_l;
 
-        let v0_r = f64::from(in_r);
+        let v0_r = f64::from(safe_r);
         let v3_r = v0_r - self.ic2eq_r;
         let v1_r = a1 * self.ic1eq_r + a2 * v3_r;
         let v2_r = self.ic2eq_r + a2 * self.ic1eq_r + a3 * v3_r;
@@ -156,16 +189,15 @@ impl StereoTptSvf {
             (v2_l, v2_r)
         };
 
-        // Resonance gain compensation: 1 / sqrt(Q / 0.707) prevents resonant peaks from blowing up.
+        // Gentle resonance gain compensation keeps resonant peaks controlled without gutting passband level.
         let cur_q = (1.0 / k).max(Self::MIN_Q);
-        let comp = 1.0 / (cur_q / Self::MIN_Q).sqrt();
+        let comp = 1.0 / (cur_q / Self::MIN_Q).powf(0.25);
 
-        let wet = if abs_p >= SVF_FULL_WET_THRESHOLD {
+        let full_wet = f64::from(SVF_FULL_WET_THRESHOLD);
+        let wet = if abs_p >= full_wet {
             1.0
         } else {
-            f64::from(
-                (abs_p - SVF_BYPASS_THRESHOLD) / (SVF_FULL_WET_THRESHOLD - SVF_BYPASS_THRESHOLD),
-            )
+            (abs_p - bypass) / (full_wet - bypass)
         };
         let dry = 1.0 - wet;
 
@@ -177,7 +209,7 @@ impl StereoTptSvf {
     }
 }
 
-/// Beat-synced stereo ping-pong dub echo with pre-allocated 2.5 s ring buffers.
+/// Beat-synced stereo ping-pong dub echo with pre-allocated 4.5 s ring buffers.
 ///
 /// Feedback path applies a `250 Hz` 1-pole HPF, a `5,500 Hz` 1-pole LPF, soft `tanh`
 /// saturation, and L<->R cross-feedback for wide stereo ping-pong repeats.
@@ -249,7 +281,13 @@ impl BeatSyncedEcho {
             return (0.0, 0.0);
         }
 
-        let clamped_sec = delay_sec.clamp(MIN_ECHO_DELAY_SEC, MAX_ECHO_DELAY_SEC);
+        let safe_l = if in_l.is_finite() { in_l } else { 0.0 };
+        let safe_r = if in_r.is_finite() { in_r } else { 0.0 };
+        let clamped_sec = if delay_sec.is_finite() {
+            delay_sec.clamp(MIN_ECHO_DELAY_SEC, MAX_ECHO_DELAY_SEC)
+        } else {
+            0.5
+        };
         let max_delay = (len - 2) as f64;
         let target_delay = (clamped_sec * self.sample_rate).clamp(1.0, max_delay);
         if self.cur_delay_samples <= 0.0 {
@@ -274,12 +312,16 @@ impl BeatSyncedEcho {
         self.lp_state_r += self.lp_alpha * (hp_r - self.lp_state_r);
         let damped_r = self.lp_state_r;
 
-        let fb = f64::from(feedback.clamp(0.0, 0.85));
+        let fb = if feedback.is_finite() {
+            f64::from(feedback.clamp(0.0, 0.85))
+        } else {
+            0.0
+        };
 
         // Asymmetric stereo injection + L<->R cross-feedback creates distinct ping-pong bounce
         // even for mono/centered inputs while preserving stereo width.
-        let inject_l = 0.75 * f64::from(in_l) + 0.25 * f64::from(in_r);
-        let inject_r = 0.25 * f64::from(in_r);
+        let inject_l = 0.75 * f64::from(safe_l) + 0.25 * f64::from(safe_r);
+        let inject_r = 0.25 * f64::from(safe_r);
 
         #[allow(clippy::cast_possible_truncation)]
         let write_l = (inject_l + damped_r * fb).tanh() as f32;
@@ -532,10 +574,16 @@ impl DattorroPlate {
     /// Processes one stereo send frame with `decay in [0.2, 0.92]` and returns the wet stereo plate tail.
     #[inline]
     pub fn process(&mut self, in_l: f32, in_r: f32, decay: f32) -> (f32, f32) {
-        let decay = decay.clamp(0.2, 0.92);
+        let safe_l = if in_l.is_finite() { in_l } else { 0.0 };
+        let safe_r = if in_r.is_finite() { in_r } else { 0.0 };
+        let decay = if decay.is_finite() {
+            decay.clamp(0.2, 0.92)
+        } else {
+            0.5
+        };
 
         // Mono sum -> 180 Hz input HPF -> bandwidth LPF -> 4 cascaded input diffusers.
-        let mono = f32::midpoint(in_l, in_r);
+        let mono = f32::midpoint(safe_l, safe_r);
         self.hp_state += self.hp_alpha * (mono - self.hp_state);
         let hp = mono - self.hp_state;
         self.bw_state += self.bw_alpha * (hp - self.bw_state);

@@ -398,7 +398,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
           { type: "separator" },
           {
             label: "Tag Vibes…",
-            shortcut: "V",
+            shortcut: "T",
             onSelect: () => openPalette(),
           },
         );
@@ -412,7 +412,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
           { type: "separator" },
           {
             label: "Tag Vibes (2 tracks)…",
-            shortcut: "V",
+            shortcut: "T",
             onSelect: () => openPalette(),
           },
         );
@@ -426,7 +426,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
           { type: "separator" },
           {
             label: `Tag Vibes (${targetIds.length} tracks)…`,
-            shortcut: "V",
+            shortcut: "T",
             onSelect: () => openPalette(),
           },
         );

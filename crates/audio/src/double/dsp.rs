@@ -255,6 +255,8 @@ impl SoftLimiter {
 
     #[inline]
     pub fn process_frame(&mut self, l: f32, r: f32) -> (f32, f32) {
+        let l = if l.is_finite() { l } else { 0.0 };
+        let r = if r.is_finite() { r } else { 0.0 };
         let peak = l.abs().max(r.abs());
         if peak > self.env {
             self.env = self.attack_coeff * self.env + (1.0 - self.attack_coeff) * peak;

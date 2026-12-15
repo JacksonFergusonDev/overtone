@@ -296,7 +296,21 @@ function smoothstep(u: number): number {
   return t * t * (3 - 2 * t);
 }
 
-function shapeCurve(u: number, curve: TransitionCurve): number {
+const SEC_MID_GAIN = Math.pow(10, -2.5 / 20);
+const CUT_RAMP_SEC = 0.03;
+
+function cutRamp(barRel: number, edgeBar: number, barSec: number): number {
+  const cutBars = Math.max(CUT_RAMP_SEC / Math.max(barSec, 0.1), 1e-4);
+  return clamp01((barRel - edgeBar) / cutBars);
+}
+
+function curveValue(
+  curve: TransitionCurve,
+  u: number,
+  barRel: number,
+  endBar: number,
+  barSec: number,
+): number {
   const t = clamp01(u);
   switch (curve) {
     case "linear":
@@ -308,11 +322,17 @@ function shapeCurve(u: number, curve: TransitionCurve): number {
     case "exponential":
       return t * t;
     case "step_cut":
-      return t >= 1 ? 1 : 0;
+      return cutRamp(barRel, endBar, barSec);
   }
 }
 
-function crossfadePair(u: number, curve: TransitionCurve): [number, number] {
+function crossfadePair(
+  u: number,
+  curve: TransitionCurve,
+  barRel: number,
+  endBar: number,
+  barSec: number,
+): [number, number] {
   const t = clamp01(u);
   switch (curve) {
     case "equal_power":
@@ -327,14 +347,16 @@ function crossfadePair(u: number, curve: TransitionCurve): [number, number] {
       const e = t * t;
       return [1 - e, e];
     }
-    case "step_cut":
-      return t >= 1 ? [0, 1] : [1, 0];
+    case "step_cut": {
+      const s = cutRamp(barRel, endBar, barSec);
+      return [1 - s, s];
+    }
   }
 }
 
 /**
  * Evaluates both decks' fader, 3-band EQ, bipolar filter, and FX send levels
- * at `barRel` (bars relative to Drop 0), matching the Rust mixer presets.
+ * at `barRel` (bars relative to Drop 0), matching `crates/audio/src/double/transition.rs`.
  */
 export function evaluateTransition(
   config: DoubleTransitionConfig,
@@ -348,60 +370,46 @@ export function evaluateTransition(
 
   const [startBar, endBar] = transitionWindowBars(config);
   const span = endBar - startBar;
-  const cutBars = barSec > 0 ? 0.03 / barSec : 0.015;
-
-  // Before transition window: Deck A plays full, Deck B is silent.
-  if (span > 0 ? barRel <= startBar : barRel <= endBar - cutBars) {
-    return { a: { ...FULL_DECK }, b: { ...SILENT_DECK } };
-  }
-
-  // After transition window:
-  if (barRel >= endBar) {
-    if (config.preset === "double_drop") {
-      return {
-        a: {
-          fader: 1,
-          low: bassOwner === "a" ? 1 : 0,
-          mid: 1,
-          high: 1,
-          filter: 0,
-          echoSend: 0,
-          reverbSend: 0,
-        },
-        b: {
-          fader: 1,
-          low: bassOwner === "b" ? 1 : 0,
-          mid: 1,
-          high: 1,
-          filter: 0,
-          echoSend: 0,
-          reverbSend: 0,
-        },
-      };
-    }
-    return { a: { ...SILENT_DECK }, b: { ...FULL_DECK } };
-  }
-
-  const u =
-    span > 0
-      ? clamp01((barRel - startBar) / span)
-      : clamp01((barRel - (endBar - cutBars)) / Math.max(cutBars, 1e-4));
+  const cutBars = Math.max(CUT_RAMP_SEC / Math.max(barSec, 0.1), 1e-4);
 
   switch (config.preset) {
     case "breakdown_blend": {
-      const [faderA, faderB] = crossfadePair(u, config.curve);
-      const lowMix = smoothstep((u - 0.25) / 0.5);
-      const hpfDepth = clamp01((u - 0.75) / 0.25) * config.filter_sweep;
-      const bell = Math.sin(u * Math.PI);
+      if (span <= 1e-4) {
+        const cut = cutRamp(barRel, endBar, barSec);
+        return {
+          a: { ...FULL_DECK, fader: 1 - cut, low: 1 - cut },
+          b: { ...FULL_DECK, fader: cut, low: cut },
+        };
+      }
+      if (barRel <= startBar) {
+        return { a: { ...FULL_DECK }, b: { ...SILENT_DECK } };
+      }
+      if (
+        barRel >= endBar &&
+        (config.curve !== "step_cut" || barRel >= endBar + cutBars)
+      ) {
+        return { a: { ...SILENT_DECK }, b: { ...FULL_DECK } };
+      }
+      const u = clamp01((barRel - startBar) / span);
+      const [faderA, faderB] = crossfadePair(
+        u,
+        config.curve,
+        barRel,
+        endBar,
+        barSec,
+      );
+      const lowMix = clamp01((u - 0.25) / 0.5);
+      const hpfT = clamp01((u - 0.75) / 0.25);
+      const revEnv = barRel < endBar ? Math.sin(u * Math.PI) : 0;
       return {
         a: {
           fader: faderA,
           low: 1 - lowMix,
           mid: 1,
           high: 1,
-          filter: hpfDepth,
-          echoSend: bell * config.echo_wet,
-          reverbSend: bell * config.reverb_wet,
+          filter: config.filter_sweep * hpfT,
+          echoSend: barRel < endBar ? config.echo_wet * hpfT : 0,
+          reverbSend: config.reverb_wet * revEnv,
         },
         b: {
           fader: faderB,
@@ -410,34 +418,54 @@ export function evaluateTransition(
           high: 1,
           filter: 0,
           echoSend: 0,
-          reverbSend: bell * config.reverb_wet * 0.5,
+          reverbSend: 0.5 * config.reverb_wet * revEnv,
         },
       };
     }
 
     case "drop_switchup": {
-      const rampCurve =
-        config.curve === "step_cut" ? "exponential" : config.curve;
-      const s = shapeCurve(u, rampCurve);
-      const cutRamp =
-        cutBars > 0 && endBar - barRel < cutBars
-          ? clamp01((endBar - barRel) / cutBars)
-          : 1;
-      const kiss = clamp01((u - 0.75) / 0.25);
-      const tease = 0.55 * u;
+      if (barRel < endBar) {
+        if (span <= 1e-4 || barRel <= startBar) {
+          return { a: { ...FULL_DECK }, b: { ...SILENT_DECK } };
+        }
+        const u = clamp01((barRel - startBar) / span);
+        const kiss = clamp01((u - 0.75) / 0.25);
+        return {
+          a: {
+            fader: 1,
+            low: 1,
+            mid: 1,
+            high: 1,
+            filter: config.filter_sweep * u,
+            echoSend: config.echo_wet * kiss,
+            reverbSend: config.reverb_wet * kiss,
+          },
+          b: {
+            fader: 0.55 * u,
+            low: 0,
+            mid: 1,
+            high: 1,
+            filter: 0,
+            echoSend: 0,
+            reverbSend: 0,
+          },
+        };
+      }
+      const cut = cutRamp(barRel, endBar, barSec);
+      const bPre = span <= 1e-4 ? 0 : 0.55;
       return {
         a: {
-          fader: cutRamp,
-          low: cutRamp,
+          fader: 1 - cut,
+          low: 1 - cut,
           mid: 1,
           high: 1,
-          filter: s * config.filter_sweep,
-          echoSend: kiss * config.echo_wet,
-          reverbSend: kiss * config.reverb_wet,
+          filter: span <= 1e-4 ? 0 : config.filter_sweep * (1 - cut),
+          echoSend: 0,
+          reverbSend: 0,
         },
         b: {
-          fader: tease + (1 - cutRamp) * (1 - tease),
-          low: 1 - cutRamp,
+          fader: bPre + (1 - bPre) * cut,
+          low: cut,
           mid: 1,
           high: 1,
           filter: 0,
@@ -448,23 +476,59 @@ export function evaluateTransition(
     }
 
     case "double_drop": {
-      const s = shapeCurve(u, config.curve);
+      if (barRel < endBar) {
+        if (span <= 1e-4 || barRel <= startBar) {
+          return { a: { ...FULL_DECK }, b: { ...SILENT_DECK } };
+        }
+        const u = clamp01((barRel - startBar) / span);
+        const bFader = curveValue(config.curve, u, barRel, endBar, barSec);
+        return {
+          a: { ...FULL_DECK },
+          b: {
+            fader: bFader,
+            low: 0,
+            mid: 1,
+            high: 1,
+            filter: -config.filter_sweep * (1 - u),
+            echoSend: 0,
+            reverbSend: 0,
+          },
+        };
+      }
+      const cut =
+        span <= 1e-4 || config.curve === "step_cut"
+          ? cutRamp(barRel, endBar, barSec)
+          : 1;
+      if (bassOwner === "a") {
+        return {
+          a: { ...FULL_DECK },
+          b: {
+            fader: cut,
+            low: 0,
+            mid: 1 + (SEC_MID_GAIN - 1) * cut,
+            high: 1,
+            filter: 0,
+            echoSend: 0,
+            reverbSend: 0,
+          },
+        };
+      }
       return {
         a: {
           fader: 1,
-          low: 1,
+          low: 1 - cut,
+          mid: 1 + (SEC_MID_GAIN - 1) * cut,
+          high: 1,
+          filter: 0,
+          echoSend: 0,
+          reverbSend: 0,
+        },
+        b: {
+          fader: cut,
+          low: cut,
           mid: 1,
           high: 1,
           filter: 0,
-          echoSend: s * config.echo_wet,
-          reverbSend: s * config.reverb_wet,
-        },
-        b: {
-          fader: s,
-          low: 0,
-          mid: 1,
-          high: 1,
-          filter: -(1 - s) * config.filter_sweep,
           echoSend: 0,
           reverbSend: 0,
         },
@@ -472,48 +536,57 @@ export function evaluateTransition(
     }
 
     case "extended_phrase": {
-      const rawDropU = span > 0 ? clamp01((0 - startBar) / span) : 0.5;
-      const dropU = rawDropU > 0.05 && rawDropU < 0.95 ? rawDropU : 0.5;
-      const bell = Math.sin(u * Math.PI);
-      if (u < dropU) {
-        const p = clamp01(u / dropU);
-        const s = shapeCurve(p, config.curve);
+      if (span <= 1e-4) {
+        const cut = cutRamp(barRel, endBar, barSec);
         return {
-          a: {
-            fader: 1,
-            low: 1,
-            mid: 1,
-            high: 1,
-            filter: 0,
-            echoSend: 0,
-            reverbSend: bell * config.reverb_wet,
-          },
+          a: { ...FULL_DECK, fader: 1 - cut, low: 1 - cut },
+          b: { ...FULL_DECK, fader: cut, low: cut },
+        };
+      }
+      if (barRel <= startBar) {
+        return { a: { ...FULL_DECK }, b: { ...SILENT_DECK } };
+      }
+      if (
+        barRel >= endBar &&
+        (config.curve !== "step_cut" || barRel >= endBar + cutBars)
+      ) {
+        return { a: { ...SILENT_DECK }, b: { ...FULL_DECK } };
+      }
+      const midBar = (startBar + endBar) * 0.5;
+      const halfSpan = Math.max(0.5 * span, 1e-4);
+      if (barRel < midBar) {
+        const u1 = clamp01((barRel - startBar) / halfSpan);
+        const bFader = curveValue(config.curve, u1, barRel, midBar, barSec);
+        return {
+          a: { ...FULL_DECK },
           b: {
-            fader: s,
+            fader: bFader,
             low: 0,
             mid: 1,
             high: 1,
-            filter: -(1 - s) * config.filter_sweep,
+            filter: -config.filter_sweep * (1 - u1),
             echoSend: 0,
             reverbSend: 0,
           },
         };
       }
-      const p = clamp01((u - dropU) / Math.max(1e-4, 1 - dropU));
-      const s = shapeCurve(p, config.curve);
+      const u2 = clamp01((barRel - midBar) / halfSpan);
+      const aOut = curveValue(config.curve, u2, barRel, endBar, barSec);
+      const midCut =
+        config.curve === "step_cut" ? cutRamp(barRel, midBar, barSec) : 1;
       return {
         a: {
-          fader: 1 - s,
-          low: 0,
+          fader: 1 - aOut,
+          low: 1 - midCut,
           mid: 1,
           high: 1,
-          filter: s * config.filter_sweep * 0.6,
-          echoSend: p * config.echo_wet,
-          reverbSend: bell * config.reverb_wet,
+          filter: 0,
+          echoSend: 0,
+          reverbSend: 0,
         },
         b: {
-          fader: 1,
-          low: 1,
+          fader: midCut,
+          low: midCut,
           mid: 1,
           high: 1,
           filter: 0,
@@ -524,25 +597,47 @@ export function evaluateTransition(
     }
 
     case "filter_sweep": {
-      const [faderA, faderB] = crossfadePair(u, config.curve);
-      const s = shapeCurve(u, config.curve);
-      const lowMix = smoothstep((u - 0.35) / 0.3);
+      if (span <= 1e-4) {
+        const cut = cutRamp(barRel, endBar, barSec);
+        return {
+          a: { ...FULL_DECK, fader: 1 - cut, low: 1 - cut },
+          b: { ...FULL_DECK, fader: cut, low: cut },
+        };
+      }
+      if (barRel <= startBar) {
+        return { a: { ...FULL_DECK }, b: { ...SILENT_DECK } };
+      }
+      if (
+        barRel >= endBar &&
+        (config.curve !== "step_cut" || barRel >= endBar + cutBars)
+      ) {
+        return { a: { ...SILENT_DECK }, b: { ...FULL_DECK } };
+      }
+      const u = clamp01((barRel - startBar) / span);
+      const [faderA, faderB] = crossfadePair(
+        u,
+        config.curve,
+        barRel,
+        endBar,
+        barSec,
+      );
+      const bLow = clamp01((u - 0.75) / 0.25);
       return {
         a: {
           fader: faderA,
-          low: 1 - lowMix,
+          low: 1 - bLow,
           mid: 1,
           high: 1,
-          filter: s * config.filter_sweep,
-          echoSend: s * config.echo_wet,
-          reverbSend: Math.sin(u * Math.PI) * config.reverb_wet,
+          filter: config.filter_sweep * u,
+          echoSend: 0,
+          reverbSend: 0,
         },
         b: {
           fader: faderB,
-          low: lowMix,
+          low: bLow,
           mid: 1,
           high: 1,
-          filter: -(1 - s) * config.filter_sweep,
+          filter: -config.filter_sweep * (1 - u),
           echoSend: 0,
           reverbSend: 0,
         },
@@ -550,27 +645,49 @@ export function evaluateTransition(
     }
 
     case "echo_out_wash": {
-      const s = shapeCurve(u, config.curve);
-      const lowA = 1 - clamp01((u - 0.5) / 0.5);
+      if (barRel >= endBar) {
+        const cut = cutRamp(barRel, endBar, barSec);
+        if (cut >= 1) {
+          return { a: { ...SILENT_DECK }, b: { ...FULL_DECK } };
+        }
+        const aPre = span <= 1e-4 ? 1 : 0.45;
+        return {
+          a: {
+            fader: aPre * (1 - cut),
+            low: 1 - cut,
+            mid: 1,
+            high: 1,
+            filter: span <= 1e-4 ? 0 : config.filter_sweep,
+            echoSend: 0,
+            reverbSend: 0,
+          },
+          b: {
+            fader: cut,
+            low: cut,
+            mid: 1,
+            high: 1,
+            filter: 0,
+            echoSend: 0,
+            reverbSend: 0,
+          },
+        };
+      }
+      if (span <= 1e-4 || barRel <= startBar) {
+        return { a: { ...FULL_DECK }, b: { ...SILENT_DECK } };
+      }
+      const u = clamp01((barRel - startBar) / span);
+      const s = curveValue(config.curve, u, barRel, endBar, barSec);
       return {
         a: {
-          fader: 1 - 0.55 * s,
-          low: lowA,
+          fader: clamp01(1 - 0.55 * s),
+          low: 1,
           mid: 1,
           high: 1,
-          filter: s * config.filter_sweep,
-          echoSend: s * config.echo_wet,
-          reverbSend: s * config.reverb_wet,
+          filter: config.filter_sweep * u,
+          echoSend: config.echo_wet * u,
+          reverbSend: config.reverb_wet * u,
         },
-        b: {
-          fader: 0.35 * s,
-          low: 0,
-          mid: 1,
-          high: 1,
-          filter: 0,
-          echoSend: 0,
-          reverbSend: 0,
-        },
+        b: { ...SILENT_DECK },
       };
     }
   }

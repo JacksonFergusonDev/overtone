@@ -52,15 +52,21 @@ fn resolve_deck_input(state: &AppState, track_id: TrackId) -> Result<DeckInput, 
             ))
         })?;
 
-    // Reuse cached deck input if the same track and file path were already analyzed in this session.
+    // Reuse cached deck input if the same track and file path were already analyzed in this session,
+    // unless a newly generated MusicMap appeared (which needs beat_fusion + anchor re-resolution).
     if let Ok(cache) = state.double_cache().lock() {
         for existing in [&cache.input_a, &cache.input_b].into_iter().flatten() {
-            if existing.track_id == track_id && existing.path == path {
+            if existing.track_id == track_id
+                && existing.path == path
+                && !(stored_map.is_some() && existing.music_map.is_none())
+            {
                 let mut reused = existing.clone();
-                // Pick up newly edited key/BPM or newly mapped MusicMap if present.
+                let prev_bpm = effective_deck_bpm(&reused.key_bpm, &reused.structure);
                 reused.key_bpm = key_bpm;
-                if stored_map.is_some() && reused.music_map.is_none() {
-                    reused.music_map = stored_map;
+                reused.integrated_lufs = integrated_lufs;
+                let next_bpm = effective_deck_bpm(&reused.key_bpm, &reused.structure);
+                if (next_bpm - prev_bpm).abs() > 1e-3 {
+                    reused.anchors = resolve_anchors(&path, &reused.structure, next_bpm);
                 }
                 return Ok(reused);
             }
@@ -104,9 +110,18 @@ fn resolve_deck_input(state: &AppState, track_id: TrackId) -> Result<DeckInput, 
     })
 }
 
+#[cfg(test)]
 pub fn prepare_sync(
     state: &AppState,
     request: &DoublePrepareRequest,
+) -> Result<DoubleSessionSnapshot, CommandError> {
+    prepare_sync_with_gen(state, request, None)
+}
+
+fn prepare_sync_with_gen(
+    state: &AppState,
+    request: &DoublePrepareRequest,
+    expected_gen: Option<u64>,
 ) -> Result<DoubleSessionSnapshot, CommandError> {
     if request.track_a == request.track_b {
         return Err(CommandError {
@@ -126,6 +141,15 @@ pub fn prepare_sync(
 
     let (plan, session, next_win_a) =
         quick_double::build_double_session(&input_a, &input_b, request, cached_win.as_ref())?;
+
+    if let Some(expected) = expected_gen
+        && state.double_prepare_gen() != expected
+    {
+        return Err(CommandError {
+            code: "superseded".into(),
+            message: "Superseded by a newer playback request.".into(),
+        });
+    }
 
     if let Ok(mut cache) = state.double_cache().lock() {
         cache.input_a = Some(input_a);
@@ -157,9 +181,12 @@ pub async fn double_prepare<R: Runtime>(
     app: AppHandle<R>,
     request: DoublePrepareRequest,
 ) -> Result<DoubleSessionSnapshot, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || prepare_sync(&app.state::<AppState>(), &request))
-        .await
-        .map_err(|err| join_error(&err))?
+    let prepare_gen = app.state::<AppState>().next_double_prepare_gen();
+    tauri::async_runtime::spawn_blocking(move || {
+        prepare_sync_with_gen(&app.state::<AppState>(), &request, Some(prepare_gen))
+    })
+    .await
+    .map_err(|err| join_error(&err))?
 }
 
 /// Updates live Quick Double mixer parameters (`transition`, `bass_owner`, `solo`,
@@ -204,6 +231,7 @@ pub async fn double_seek(
 
 #[tauri::command]
 pub async fn double_stop(state: State<'_, AppState>) -> Result<DoublePlaybackState, CommandError> {
+    state.next_double_prepare_gen();
     let player = Arc::clone(state.player());
     tauri::async_runtime::spawn_blocking(move || player.double_stop())
         .await

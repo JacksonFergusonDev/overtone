@@ -126,7 +126,7 @@ pub struct DoubleTransitionConfig {
     pub reverb_wet: f32,
     /// Reverb decay (`0.2..=0.92`).
     pub reverb_decay: f32,
-    /// Automatically duck the non-bass-owner's Mids by -3.5 dB when both decks have active vocals.
+    /// Automatically duck the opposing instrumental deck's Mids by -3.5 dB when only one deck has active vocals.
     pub vocal_ducking: bool,
 }
 
@@ -221,16 +221,27 @@ impl DoubleTransitionConfig {
         }
     }
 
-    /// Returns a clamped copy with every numeric parameter inside safe DSP bounds.
+    /// Returns a clamped copy with every numeric parameter finite and inside safe DSP bounds.
     pub const fn sanitized(mut self) -> Self {
-        self.duration_bars = self.duration_bars.clamp(0.0, 32.0);
-        self.filter_sweep = self.filter_sweep.clamp(0.0, 1.0);
-        self.filter_resonance = self.filter_resonance.clamp(0.0, 1.0);
-        self.echo_wet = self.echo_wet.clamp(0.0, 1.0);
-        self.echo_feedback = self.echo_feedback.clamp(0.0, 0.85);
-        self.reverb_wet = self.reverb_wet.clamp(0.0, 1.0);
-        self.reverb_decay = self.reverb_decay.clamp(0.2, 0.92);
+        let defaults = Self::for_preset(self.preset);
+        self.duration_bars = clamp_finite(self.duration_bars, 0.0, 32.0, defaults.duration_bars);
+        self.filter_sweep = clamp_finite(self.filter_sweep, 0.0, 1.0, defaults.filter_sweep);
+        self.filter_resonance =
+            clamp_finite(self.filter_resonance, 0.0, 1.0, defaults.filter_resonance);
+        self.echo_wet = clamp_finite(self.echo_wet, 0.0, 1.0, defaults.echo_wet);
+        self.echo_feedback = clamp_finite(self.echo_feedback, 0.0, 0.85, defaults.echo_feedback);
+        self.reverb_wet = clamp_finite(self.reverb_wet, 0.0, 1.0, defaults.reverb_wet);
+        self.reverb_decay = clamp_finite(self.reverb_decay, 0.2, 0.92, defaults.reverb_decay);
         self
+    }
+}
+
+#[inline]
+const fn clamp_finite(value: f32, lo: f32, hi: f32, fallback: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(lo, hi)
+    } else {
+        fallback
     }
 }
 
@@ -374,6 +385,22 @@ pub struct DoubleLiveControls {
     pub solo: Option<DeckSide>,
     pub nudge_ms: f32,
     pub bar_offset_b: i32,
+}
+
+impl DoubleLiveControls {
+    /// Returns a copy with transition parameters, `nudge_ms`, and `bar_offset_b` clamped to safe bounds.
+    pub const fn sanitized(mut self) -> Self {
+        self.transition = self.transition.sanitized();
+        self.nudge_ms = clamp_finite(self.nudge_ms, -500.0, 500.0, 0.0);
+        self.bar_offset_b = if self.bar_offset_b < -32 {
+            -32
+        } else if self.bar_offset_b > 32 {
+            32
+        } else {
+            self.bar_offset_b
+        };
+        self
+    }
 }
 
 impl Default for DoubleLiveControls {
