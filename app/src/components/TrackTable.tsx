@@ -6,7 +6,9 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
+  type CSSProperties,
   type DragEvent,
   type MouseEvent,
 } from "react";
@@ -19,25 +21,29 @@ import {
   keyBpmTitle,
   trackTitle,
 } from "../lib/format";
+import { TOUCH_ROWS, useMediaQuery } from "../hooks/useMediaQuery";
 import { isAndroid } from "../lib/platform";
 import { nextSort, type SortKey } from "../lib/sort";
 import type { MusicSummary, Track, TrackId, Vibe, VibeId } from "../lib/types";
 import { openPalette, openTracksInQuickDouble } from "../store/actions";
 import { openContextMenu, type ContextMenuItem } from "../store/contextMenu";
 import { useLibrary } from "../store/library";
-import { playTrack, usePlayer } from "../store/player";
+import { playTrack, togglePlay, usePlayer } from "../store/player";
 import { currentVisibleIds, useVibeMap } from "../store/selectors";
 import { endTrackDrag, startTrackDrag } from "../store/trackDrag";
 import {
   dispatchSelection,
   openTrackInspect,
+  setSelecting,
   updateTable,
   useUi,
   type TableKey,
 } from "../store/ui";
 import { VerdictBadge, VibePills } from "./Badges";
 
-export const ROW_HEIGHT = 30;
+const ROW_HEIGHT = 30;
+/** Tall enough to tap. */
+const TOUCH_ROW_HEIGHT = 44;
 
 /**
  * Lets tests give the virtualizer a fixed viewport, since jsdom has no
@@ -151,7 +157,8 @@ const TrackRow = memo(function TrackRow({
       aria-selected={selected}
       aria-rowindex={index + 2}
       data-id={track.id}
-      draggable
+      // A long press opens the menu on Android, so it can't start a drag.
+      draggable={!isAndroid()}
       style={{ transform: `translateY(${start}px)` }}
     >
       <span role="gridcell" className="cell col-state">
@@ -228,6 +235,13 @@ const TrackRow = memo(function TrackRow({
   );
 });
 
+/** Plays a tapped track. The current one carries on instead of restarting. */
+function playOrResume(id: TrackId): void {
+  const { currentId, playing } = usePlayer.getState();
+  if (id !== currentId) playTrack(id);
+  else if (!playing) togglePlay();
+}
+
 export interface TrackTableProps {
   tableKey: TableKey;
   ids: readonly TrackId[];
@@ -245,13 +259,14 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
   const currentId = usePlayer((s) => s.currentId);
   const fixedRect = useContext(TableRectContext);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const rowHeight = useMediaQuery(TOUCH_ROWS) ? TOUCH_ROW_HEIGHT : ROW_HEIGHT;
 
   // The app doesn't use React Compiler; rows memoize themselves.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: ids.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => rowHeight,
     overscan: 12,
     getItemKey: (index) => ids[index],
     ...(fixedRect
@@ -265,6 +280,11 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
       : {}),
   });
 
+  useLayoutEffect(() => {
+    // Rows keep their measured positions until told that the height changed.
+    virtualizer.measure();
+  }, [rowHeight, virtualizer]);
+
   const cursor = selection.cursor;
   const cursorIndex = cursor === null ? -1 : ids.indexOf(cursor);
   useEffect(() => {
@@ -276,7 +296,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
     Math.max(
       1,
       Math.floor(
-        (scrollRef.current?.clientHeight || ROW_HEIGHT * 10) / ROW_HEIGHT,
+        (scrollRef.current?.clientHeight || rowHeight * 10) / rowHeight,
       ) - 1,
     );
 
@@ -345,17 +365,22 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
           id,
           order: currentVisibleIds(tableKey),
         });
-      } else if (event.metaKey || event.ctrlKey) {
+      } else if (
+        event.metaKey ||
+        event.ctrlKey ||
+        useUi.getState().selecting === tableKey
+      ) {
         dispatchSelection(tableKey, { type: "toggle", id });
       } else {
         dispatchSelection(tableKey, { type: "select", id });
-        if (isAndroid()) playTrack(id);
+        if (isAndroid()) playOrResume(id);
       }
     },
     [tableKey],
   );
 
   const onDoubleClick = useCallback((event: MouseEvent) => {
+    if (isAndroid()) return; // The first tap already played it.
     const id = rowIdFromEvent(event);
     if (id !== null) playTrack(id);
   }, []);
@@ -432,6 +457,13 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
             onSelect: () => openPalette(),
           },
         );
+      }
+
+      if (isAndroid() && useUi.getState().selecting !== tableKey) {
+        items.push({
+          label: "Select Several…",
+          onSelect: () => setSelecting(tableKey),
+        });
       }
 
       openContextMenu(event.clientX, event.clientY, items);
@@ -536,7 +568,12 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
       >
         <div
           className="table-spacer"
-          style={{ height: virtualizer.getTotalSize() }}
+          style={
+            {
+              height: virtualizer.getTotalSize(),
+              "--row-h": `${rowHeight}px`,
+            } as CSSProperties
+          }
         >
           {virtualizer.getVirtualItems().map((item) => {
             const id = ids[item.index];

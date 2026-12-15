@@ -9,9 +9,17 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  Tags,
   Trash2,
 } from "lucide-react";
-import { useMemo, useState, type DragEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type DragEvent,
+  type ReactNode,
+} from "react";
+import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
 import { errorMessage } from "../lib/backend";
 import { isAndroid } from "../lib/platform";
 import type { Vibe } from "../lib/types";
@@ -324,6 +332,18 @@ export function Sidebar() {
   const tree = useMemo(() => vibeTree(vibes), [vibes]);
   const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState<number | null>(null);
+  const phone = useMediaQuery(PHONE_LAYOUT);
+  const [vibesOpen, setVibesOpen] = useState(false);
+
+  // Choosing a vibe or another view puts the phone's vibes drawer away.
+  useEffect(
+    () =>
+      useUi.subscribe((now, before) => {
+        if (now.view !== before.view || now.vibeFilter !== before.vibeFilter)
+          setVibesOpen(false);
+      }),
+    [],
+  );
 
   return (
     <nav className="sidebar" aria-label="Main">
@@ -357,63 +377,88 @@ export function Sidebar() {
         icon={<Copy size={16} aria-hidden="true" />}
         label="Duplicates"
       />
-      <NavItem
-        view="visualizer"
-        icon={<Sparkles size={16} aria-hidden="true" />}
-        label="Visualizer"
-      />
-      <div className="sidebar-section">
-        <h2 className="sidebar-heading">Vibes</h2>
-        <button
-          type="button"
-          className="icon-button small"
-          aria-label="New vibe"
-          onClick={() => setCreating(true)}
-        >
-          <Plus size={14} aria-hidden="true" />
-        </button>
-      </div>
-      {creating && (
-        <VibeNameInput
-          initial=""
-          label="New vibe name"
-          onCancel={() => setCreating(false)}
-          onSubmit={async (path) => {
-            await createVibe(path);
-            setCreating(false);
-          }}
+      {/* The player has a button for it, and a phone's bar is short. */}
+      {!phone && (
+        <NavItem
+          view="visualizer"
+          icon={<Sparkles size={16} aria-hidden="true" />}
+          label="Visualizer"
         />
       )}
-      <ul className="vibe-tree" aria-label="Vibes">
-        {tree.map((node) =>
-          renaming === node.vibe.id ? (
-            <li key={node.vibe.id} style={{ paddingLeft: 8 + node.depth * 14 }}>
-              <VibeNameInput
-                initial={node.vibe.path}
-                label={`New name for ${node.vibe.path}`}
-                onCancel={() => setRenaming(null)}
-                onSubmit={async (path) => {
-                  await renameVibe(node.vibe.id, path);
-                  setRenaming(null);
-                }}
+      {phone && (
+        <button
+          type="button"
+          className="nav-item"
+          aria-expanded={vibesOpen}
+          aria-controls="sidebar-vibes"
+          onClick={() => setVibesOpen((open) => !open)}
+        >
+          <Tags size={16} aria-hidden="true" />
+          <span className="nav-label">Vibes</span>
+        </button>
+      )}
+      <div
+        id="sidebar-vibes"
+        className={`sidebar-vibes${vibesOpen ? " open" : ""}`}
+      >
+        <div className="sidebar-section">
+          <h2 className="sidebar-heading">Vibes</h2>
+          <button
+            type="button"
+            className="icon-button small"
+            aria-label="New vibe"
+            onClick={() => setCreating(true)}
+          >
+            <Plus size={14} aria-hidden="true" />
+          </button>
+        </div>
+        {creating && (
+          <VibeNameInput
+            initial=""
+            label="New vibe name"
+            onCancel={() => setCreating(false)}
+            onSubmit={async (path) => {
+              await createVibe(path);
+              setCreating(false);
+            }}
+          />
+        )}
+        <ul className="vibe-tree" aria-label="Vibes">
+          {tree.map((node) =>
+            renaming === node.vibe.id ? (
+              <li
+                key={node.vibe.id}
+                style={{ paddingLeft: 8 + node.depth * 14 }}
+              >
+                <VibeNameInput
+                  initial={node.vibe.path}
+                  label={`New name for ${node.vibe.path}`}
+                  onCancel={() => setRenaming(null)}
+                  onSubmit={async (path) => {
+                    await renameVibe(node.vibe.id, path);
+                    setRenaming(null);
+                  }}
+                />
+              </li>
+            ) : (
+              <VibeRow
+                key={node.vibe.id}
+                vibe={node.vibe}
+                depth={node.depth}
+                count={counts.get(node.vibe.id) ?? 0}
+                onRename={() => setRenaming(node.vibe.id)}
               />
+            ),
+          )}
+          {tree.length === 0 && !creating && (
+            <li className="dim small sidebar-empty">
+              {isAndroid()
+                ? "No vibes yet. Add one with +, or hold a track and choose Tag Vibes."
+                : "No vibes yet. Select tracks and press T."}
             </li>
-          ) : (
-            <VibeRow
-              key={node.vibe.id}
-              vibe={node.vibe}
-              depth={node.depth}
-              count={counts.get(node.vibe.id) ?? 0}
-              onRename={() => setRenaming(node.vibe.id)}
-            />
-          ),
-        )}
-        {tree.length === 0 && !creating && (
-          <li className="dim small sidebar-empty">
-            No vibes yet. Select tracks and press T.
-          </li>
-        )}
-      </ul>
+          )}
+        </ul>
+      </div>
       <div className="sidebar-bottom">
         {!isAndroid() && (
           <NavItem

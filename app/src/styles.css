@@ -155,6 +155,9 @@ kbd {
     "player player"
     "status status";
   position: relative;
+  /* Phones draw the page under the status bar, camera, and gesture bar. */
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
 }
 
 .app.with-inspector {
@@ -167,6 +170,7 @@ kbd {
 
 /* Fullscreen Visualizer: only the visualizer view fills the window. */
 .app.immersive {
+  padding: 0;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   grid-template-areas: "main";
@@ -324,6 +328,11 @@ kbd {
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--muted);
+}
+
+/* A box of its own only in the phone layout. */
+.sidebar-vibes {
+  display: contents;
 }
 
 .vibe-tree {
@@ -4167,27 +4176,46 @@ details summary {
   margin: 0;
 }
 
-/* Phone viewports: bottom navigation bar, stacked mini-player, full-screen inspector sheet. */
+/* Phone viewports: bottom navigation bar, stacked mini-player, full-screen
+   inspector sheet. The width matches PHONE_LAYOUT in useMediaQuery.ts. */
 
 @media (pointer: coarse) {
   kbd {
     display: none;
   }
 
-  .waveform {
-    touch-action: none;
+  /* Nothing to hover with. */
+  .vibe-actions {
+    position: static;
+    display: flex;
+    background: none;
+  }
+
+  .vibe-actions .icon-button {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* A phone held sideways: too short for the vibes to scroll on their own. */
+@media (max-height: 500px) {
+  .sidebar {
+    overflow-y: auto;
+  }
+
+  .vibe-tree {
+    flex: none;
+    overflow: visible;
   }
 }
 
 @media (max-width: 720px) {
   :root {
-    --row-h: 44px;
-    --cols: 28px minmax(0, 1fr) 52px 84px;
+    --cols: 28px minmax(0, 1fr) 52px 100px;
   }
 
   .app,
   .app.with-inspector {
-    padding-top: env(safe-area-inset-top, 0px);
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto auto;
     grid-template-areas:
@@ -4204,18 +4232,40 @@ details summary {
     flex-direction: row;
     align-items: stretch;
     gap: 2px;
-    padding: 4px 6px max(6px, env(safe-area-inset-bottom, 0px));
+    padding: 4px 6px 6px;
     border-right: none;
-    border-top: 1px solid var(--border);
-    overflow-x: auto;
-    overflow-y: hidden;
+    border-top: 1px solid var(--line);
+    position: relative;
   }
 
   .sidebar .brand,
-  .sidebar .sidebar-section,
-  .sidebar .vibe-tree,
-  .sidebar .vibe-input {
+  .sidebar-vibes {
     display: none;
+  }
+
+  /* Drawer above the navigation bar. */
+  .sidebar-vibes.open {
+    position: absolute;
+    z-index: 20;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    max-height: 60vh;
+    padding: 0 8px 8px;
+    border-top: 1px solid var(--line-strong);
+    background: var(--panel);
+    box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.45);
+  }
+
+  .sidebar-vibes .icon-button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .sidebar-vibes .vibe-button {
+    min-height: 44px;
   }
 
   .sidebar-bottom {
@@ -4227,13 +4277,14 @@ details summary {
     flex-direction: column;
     justify-content: center;
     gap: 3px;
+    min-width: 0;
     min-height: 48px;
-    padding: 4px 6px;
+    padding: 4px 2px;
     font-size: 11px;
     text-align: center;
   }
 
-  .sidebar .nav-count {
+  .sidebar .nav-item .nav-count {
     display: none;
   }
 
@@ -4254,14 +4305,25 @@ details summary {
     padding: 8px 12px;
   }
 
-  .player .waveform {
-    order: -1;
-    flex: 1 0 100%;
-    height: 30px;
-    touch-action: none;
+  /* The scrubber between its clocks, with the controls below. */
+  .player .clock[aria-label="Position"] {
+    order: -3;
   }
 
-  .player .clock,
+  .player .waveform {
+    order: -2;
+    flex: 1 0 calc(100% - 108px);
+    height: 30px;
+  }
+
+  .player .waveform.mapped {
+    height: 52px;
+  }
+
+  .player .clock[aria-label="Duration"] {
+    order: -1;
+  }
+
   .player .volume {
     display: none;
   }
@@ -4274,7 +4336,8 @@ details summary {
 
   .inspector {
     position: fixed;
-    inset: env(safe-area-inset-top, 0px) 0 0 0;
+    inset: 0;
+    padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
     width: 100%;
     max-width: 100%;
     z-index: 30;
@@ -4287,12 +4350,21 @@ details summary {
     padding: 10px 12px;
   }
 
-  .settings-view {
-    padding: 12px;
+  .scroll-view {
+    padding: 0 12px 16px;
   }
 
   .android-folder-form {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .checkbox {
+    white-space: normal;
+  }
+
+  .android-folder-form input {
+    flex: none;
+    height: 40px;
   }
 }
