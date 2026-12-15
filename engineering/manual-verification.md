@@ -429,3 +429,9 @@ See [Quick Double decision](decisions/quick-double.md) and [Quick Double plan](p
 - [ ] Load a Serato-cued file from `local/music`: confirm its named Serato hot cues appear in the deck's anchor menu alongside detected drops and re-anchor cleanly when chosen.
 - [ ] Press `J` and `K` to step through 5 to 10 Deck B candidates in a row while Deck A stays fixed: confirm switching candidates takes under a second on Apple Silicon and memory stays steady.
 - [ ] Check the **Quick Double** view at both default (`1280x860`) and minimum (`840x560`) window sizes: confirm both drop-locked waveforms, the compatibility badges, transport/nudge controls, and candidate list stay reachable and legible without shrinking text.
+
+## Cross-platform Track maps (`umxhq` + YAMNet on `rten`)
+
+- [ ] Publish the four 20 s-chunk `umxhq_*.onnx` files from `scripts/export-umxhq-onnx.py` to the `models-umxhq-v1` GitHub release before shipping.
+- [ ] On Linux, Windows, or a Mac before macOS 27, open **Settings > Track maps** and run **Map new tracks** on a small scratch library: confirm the ~158 MB model download completes cleanly once, progress advances, and playback stays responsive.
+- [ ] Play a mapped vocal track and an instrumental drum and bass track on a non-macOS-27 machine: verify the player bar and Track inspector show **Vocals / Drums / Bass / Other** stem lanes, `⌥ →` jumps on phrase starts, the vocal lane stays quiet on instrumental synths, and the Visualizer stays on the Beat This! grid without showing **CHECK GRID** or claiming Apple Music Understanding fusion.

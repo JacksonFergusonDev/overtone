@@ -12,6 +12,8 @@
 
 use std::path::Path;
 
+use overtone_audio::analysis::activity::{self, ACTIVITY_MODEL, ActivityResult};
+use overtone_audio::analysis::beats::analyze_beat_structure;
 use overtone_library::{Library, MapVersion, StoredMusicMap};
 use overtone_model::{
     BeatStructure, Instrument, InstrumentLane, MusicMap, SectionKind, TimeRange, TrackId,
@@ -21,6 +23,7 @@ use overtone_model::{
 use crate::CoreError;
 use crate::apple::MusicAnalyzer;
 use crate::apple::music::{AnalyzeOptions, Curve, MusicAnalysis, TimeSpan};
+use crate::beat_cache::{self, BeatDirs};
 
 /// The analysis that produced a map, stored beside it.
 pub const ALGORITHM: &str = "apple-music-understanding";
@@ -28,10 +31,23 @@ pub const ALGORITHM: &str = "apple-music-understanding";
 /// summary). Bump it when they change so stored maps are rebuilt.
 pub const DERIVE_VERSION: u32 = 2;
 
-/// What a stored map must match to be current.
+/// What a stored Apple Music Understanding map must match to be current.
 pub const MAP_VERSION: MapVersion<'static> = MapVersion {
     algorithm: ALGORITHM,
     version: DERIVE_VERSION,
+};
+
+/// Cross-platform algorithm (`Beat This!` + 8-band DSP sections + chunked
+/// `umxhq` + `yamnet.onnx` on `rten`), used on Linux, Windows, and Macs
+/// without Apple Music Understanding.
+pub const LOCAL_ALGORITHM: &str = "overtone-rten-umxhq-yamnet";
+/// Version of the cross-platform map's derived parts.
+pub const LOCAL_DERIVE_VERSION: u32 = 1;
+
+/// What a stored cross-platform map must match to be current.
+pub const LOCAL_MAP_VERSION: MapVersion<'static> = MapVersion {
+    algorithm: LOCAL_ALGORITHM,
+    version: LOCAL_DERIVE_VERSION,
 };
 
 /// Seconds between curve values Overtone asks the helper for.
@@ -144,11 +160,127 @@ pub fn analyze(
     Ok(build(&analysis).map(|map| (map, analysis.os_build)))
 }
 
-/// `map` as the library stores it.
-pub fn to_stored(map: &MusicMap, os_build: &str, audio_hash: Option<&str>) -> StoredMusicMap {
+/// Builds a map from cross-platform Beat This! + DSP sections + `umxhq` /
+/// `yamnet.onnx` activity and `ebur128` loudness. `None` when no beats or
+/// positive duration were found.
+pub fn build_local(beats: &BeatStructure, activity: &ActivityResult) -> Option<MusicMap> {
+    if beats.beats.is_empty() || activity.duration_sec <= 0.0 {
+        return None;
+    }
+    let duration_sec = activity.duration_sec.max(beats.duration_sec);
+    let bars: Vec<f32> = if beats.downbeats.len() >= 4 {
+        beats.downbeats.clone()
+    } else {
+        beats.beats.iter().step_by(4).copied().collect()
+    };
+
+    let section_spans: Vec<TimeSpan> = if !beats.sections.is_empty() {
+        beats
+            .sections
+            .iter()
+            .map(|s| TimeSpan {
+                start: f64::from(s.start_sec),
+                end: f64::from(s.end_sec),
+            })
+            .collect()
+    } else if !beats.phrase_boundaries.is_empty() {
+        beats
+            .phrase_boundaries
+            .iter()
+            .enumerate()
+            .map(|(i, &start)| {
+                let end = beats
+                    .phrase_boundaries
+                    .get(i + 1)
+                    .copied()
+                    .unwrap_or(duration_sec);
+                TimeSpan {
+                    start: f64::from(start),
+                    end: f64::from(end),
+                }
+            })
+            .collect()
+    } else {
+        vec![TimeSpan {
+            start: 0.0,
+            end: f64::from(duration_sec),
+        }]
+    };
+
+    let lane = |instrument, values: &[f32], spans: &[TimeRange]| InstrumentLane {
+        instrument,
+        spans: spans.to_vec(),
+        activity: values.iter().map(|&v| activity_byte(v)).collect(),
+    };
+
+    let instruments = vec![
+        lane(Instrument::Vocal, &activity.vocals, &activity.vocal_spans),
+        lane(Instrument::Drum, &activity.drums, &activity.drum_spans),
+        lane(Instrument::Bass, &activity.bass, &activity.bass_spans),
+        lane(Instrument::Other, &activity.other, &activity.other_spans),
+    ];
+
+    let phrase_starts: Vec<f32> = if beats.phrase_boundaries.is_empty() {
+        section_spans.iter().map(|s| s.start as f32).collect()
+    } else {
+        beats.phrase_boundaries.clone()
+    };
+
+    let mut map = MusicMap {
+        duration_sec,
+        bpm: (beats.bpm > 0.0).then_some(beats.bpm),
+        beats: beats.beats.clone(),
+        bars,
+        sections: Vec::new(),
+        segment_starts: Vec::new(),
+        phrase_starts,
+        curve_start_sec: 0.0,
+        curve_interval_sec: activity.curve_interval_sec,
+        instruments,
+        loudness: activity
+            .short_term_lufs
+            .iter()
+            .map(|&v| loudness_byte(v))
+            .collect(),
+        integrated_lufs: activity.integrated_lufs,
+    };
+    map.sections = label_sections(&map, &section_spans);
+    Some(map)
+}
+
+/// Runs cross-platform analysis (`Beat This!` + `umxhq` + `yamnet.onnx`) on
+/// `path` and builds its [`MusicMap`]. Reuses the cached Beat This! structure
+/// when `beat_dirs` is set.
+pub fn analyze_local(
+    path: &Path,
+    beat_dirs: Option<&BeatDirs>,
+    model_dir: &Path,
+    audio_hash: Option<&str>,
+) -> Result<Option<(MusicMap, String)>, CoreError> {
+    let beats = match beat_dirs {
+        Some(dirs) => beat_cache::beats(dirs, path, audio_hash).map_err(|message| {
+            overtone_audio::AudioError::Decode {
+                path: path.to_path_buf(),
+                message,
+            }
+        })?,
+        None => analyze_beat_structure(path, model_dir)?,
+    };
+    let activity = activity::analyze_activity(path, model_dir)?;
+    let label = format!("{}+{ACTIVITY_MODEL}", beats.model_used);
+    Ok(build_local(&beats, &activity).map(|map| (map, label)))
+}
+
+/// `map` as the library stores it under `version`.
+pub fn to_stored_with_version(
+    map: &MusicMap,
+    version: MapVersion<'_>,
+    os_build: &str,
+    audio_hash: Option<&str>,
+) -> StoredMusicMap {
     StoredMusicMap {
-        algorithm: ALGORITHM.to_owned(),
-        version: DERIVE_VERSION,
+        algorithm: version.algorithm.to_owned(),
+        version: version.version,
         os_build: os_build.to_owned(),
         audio_hash: audio_hash.map(str::to_owned),
         // A map holds only numbers and plain enums, so encoding can't fail.
@@ -156,6 +288,35 @@ pub fn to_stored(map: &MusicMap, os_build: &str, audio_hash: Option<&str>) -> St
         summary: Some(map.summary()),
         analyzed_at: 0,
     }
+}
+
+/// `map` as the library stores it.
+pub fn to_stored(map: &MusicMap, os_build: &str, audio_hash: Option<&str>) -> StoredMusicMap {
+    to_stored_with_version(map, MAP_VERSION, os_build, audio_hash)
+}
+
+/// Saves what one analysis of `track` found under `version`.
+pub fn save_with_version(
+    library: &mut Library,
+    track: TrackId,
+    version: MapVersion<'_>,
+    found: Option<(&MusicMap, &str)>,
+    audio_hash: Option<&str>,
+) -> Result<(), CoreError> {
+    let stored = match found {
+        Some((map, os_build)) => to_stored_with_version(map, version, os_build, audio_hash),
+        None => StoredMusicMap {
+            algorithm: version.algorithm.to_owned(),
+            version: version.version,
+            os_build: String::new(),
+            audio_hash: audio_hash.map(str::to_owned),
+            data: Vec::new(),
+            summary: None,
+            analyzed_at: 0,
+        },
+    };
+    library.save_music_map(track, &stored)?;
+    Ok(())
 }
 
 /// Saves what one analysis of `track` found: its map and summary. The
@@ -171,31 +332,52 @@ pub fn save(
     found: Option<(&MusicMap, &str)>,
     audio_hash: Option<&str>,
 ) -> Result<(), CoreError> {
-    let stored = match found {
-        Some((map, os_build)) => to_stored(map, os_build, audio_hash),
-        None => StoredMusicMap {
-            algorithm: ALGORITHM.to_owned(),
-            version: DERIVE_VERSION,
-            os_build: String::new(),
-            audio_hash: audio_hash.map(str::to_owned),
-            data: Vec::new(),
-            summary: None,
-            analyzed_at: 0,
-        },
-    };
-    library.save_music_map(track, &stored)?;
-    Ok(())
+    save_with_version(library, track, MAP_VERSION, found, audio_hash)
+}
+
+/// The stored map, if it matches `version` and `audio_hash` (when known).
+pub fn fresh_for(
+    stored: &StoredMusicMap,
+    version: MapVersion<'_>,
+    audio_hash: Option<&str>,
+) -> Option<MusicMap> {
+    let current = stored.algorithm == version.algorithm
+        && stored.version == version.version
+        && (audio_hash.is_none() || stored.audio_hash.as_deref() == audio_hash);
+    current
+        .then(|| serde_json::from_slice(&stored.data).ok())
+        .flatten()
 }
 
 /// The stored map, if it was built by this version of Overtone from the
 /// audio the track has now (`audio_hash`, when known).
 pub fn fresh(stored: &StoredMusicMap, audio_hash: Option<&str>) -> Option<MusicMap> {
-    let current = stored.algorithm == ALGORITHM
-        && stored.version == DERIVE_VERSION
-        && (audio_hash.is_none() || stored.audio_hash.as_deref() == audio_hash);
-    current
-        .then(|| serde_json::from_slice(&stored.data).ok())
-        .flatten()
+    fresh_for(stored, MAP_VERSION, audio_hash)
+}
+
+/// `track`'s fresh stored map for `version`, if any.
+pub fn load_for(
+    library: &Library,
+    track: TrackId,
+    version: MapVersion<'_>,
+    audio_hash: Option<&str>,
+) -> Result<Option<MusicMap>, CoreError> {
+    Ok(library
+        .music_map(track)?
+        .and_then(|stored| fresh_for(&stored, version, audio_hash)))
+}
+
+/// `track`'s fresh stored map from either Apple Music Understanding or the
+/// cross-platform analyzer, if any.
+pub fn load_any(
+    library: &Library,
+    track: TrackId,
+    audio_hash: Option<&str>,
+) -> Result<Option<MusicMap>, CoreError> {
+    Ok(library.music_map(track)?.and_then(|stored| {
+        fresh_for(&stored, MAP_VERSION, audio_hash)
+            .or_else(|| fresh_for(&stored, LOCAL_MAP_VERSION, audio_hash))
+    }))
 }
 
 /// `track`'s fresh stored map, if any.
@@ -204,9 +386,7 @@ pub fn load(
     track: TrackId,
     audio_hash: Option<&str>,
 ) -> Result<Option<MusicMap>, CoreError> {
-    Ok(library
-        .music_map(track)?
-        .and_then(|stored| fresh(&stored, audio_hash)))
+    load_for(library, track, MAP_VERSION, audio_hash)
 }
 
 /// A beat structure entirely from `map`, for when Beat This! can't run.
@@ -549,5 +729,73 @@ mod tests {
         let mut partial = analysis(&[(0.7, 0.6, -9.0)]);
         partial.structure = None;
         assert!(build(&partial).is_none());
+    }
+
+    #[test]
+    fn build_local_labels_sections_and_summarizes_vocals() {
+        // 4 sections x 32 s = 128 s at 120 BPM (2 s bars):
+        // 0..32: intro (no drums, no vocals)
+        // 32..64: drop (drums + bass + vocals, loud)
+        // 64..96: outro (no drums, quiet)
+        // 96..128: outro (no drums, no vocals)
+        let beats = BeatStructure {
+            bpm: 120.0,
+            beats: (0..256).map(|i| i as f32 * 0.5).collect(),
+            downbeats: (0..64).map(|i| i as f32 * 2.0).collect(),
+            phrase_boundaries: vec![0.0, 32.0, 64.0, 96.0],
+            sections: Vec::new(),
+            duration_sec: 128.0,
+            model_used: "beat_this_small".to_owned(),
+            grid_review: None,
+        };
+        let steps = 1280_usize;
+        let mut drums = vec![0.1_f32; steps];
+        let mut bass = vec![0.1_f32; steps];
+        let mut vocals = vec![0.05_f32; steps];
+        let other = vec![0.6_f32; steps];
+        let mut lufs = vec![-16.0_f32; steps];
+        for i in 320..640 {
+            drums[i] = 0.85;
+            bass[i] = 0.80;
+            vocals[i] = 0.75;
+            lufs[i] = -7.0;
+        }
+        let act = ActivityResult {
+            duration_sec: 128.0,
+            curve_interval_sec: 0.1,
+            drums,
+            drum_spans: vec![TimeRange {
+                start_sec: 32.0,
+                end_sec: 64.0,
+            }],
+            bass,
+            bass_spans: vec![TimeRange {
+                start_sec: 32.0,
+                end_sec: 64.0,
+            }],
+            vocals,
+            vocal_spans: vec![TimeRange {
+                start_sec: 32.0,
+                end_sec: 64.0,
+            }],
+            other,
+            other_spans: vec![TimeRange {
+                start_sec: 0.0,
+                end_sec: 128.0,
+            }],
+            short_term_lufs: lufs,
+            integrated_lufs: Some(-11.0),
+        };
+        let map = build_local(&beats, &act).expect("local map");
+        let kinds: Vec<SectionKind> = map.sections.iter().map(|s| s.kind).collect();
+        assert_eq!(kinds, vec![Intro, Drop, Outro, Outro]);
+        assert_eq!(map.phrase_starts, vec![0.0, 32.0, 64.0, 96.0]);
+        let summary = map.summary();
+        assert_eq!(summary.vocal_free_intro_bars, 16);
+        assert_eq!(summary.vocal_free_outro_bars, 32);
+
+        let stored = to_stored_with_version(&map, LOCAL_MAP_VERSION, "local", Some("h1"));
+        assert_eq!(fresh_for(&stored, LOCAL_MAP_VERSION, Some("h1")), Some(map));
+        assert_eq!(fresh(&stored, Some("h1")), None);
     }
 }

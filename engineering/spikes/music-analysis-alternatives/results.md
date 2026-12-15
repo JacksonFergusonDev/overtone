@@ -87,6 +87,26 @@ All 50 tracks (mean duration 249.1 s), scored against Apple with [score_activity
 
 Agreement matches or edges out whole-track PyTorch + ISTFT on every stem while dropping peak memory from 11 GB to 183 MB mean (253 MB max, even on a 6 m 49 s track). Mean wall time is 15.4 s per 249.1 s track (16.2x realtime, multi-threaded `rten`), retiring 468.6 G instructions and 147.3 G cycles (45.3 CPU-s). The prototype computes the STFT four times (once per stem) and pays 1.67x chunk overlap (`430 / 258`); caching the STFT once and using a 20 s chunk with 1 s overlap should cut instructions by roughly 40%.
 
+### Follow-up: `umxhq` precision, chunking, Core ML, and vocal activity (2026-12-13)
+
+- **ONNX FP16 / int8 on `rten` 0.24.0:** `rten` does not support `FLOAT16` ONNX initializers (`17.83 MB`/stem, `rel_err = 0.0038` in ORT) or ORT's `com.microsoft/DynamicQuantizeLSTM` int8 op (`9.05 MB`/stem, `rel_err = 0.326` in ORT). Pure-Rust `rten` therefore uses FP32 ONNX (`35.64 MB`/stem, `142.6 MB` for 4 stems).
+- **20 s chunks / 1 s overlap (Track 0, 1-thread ORT):** switching from 10 s / 2 s (`1.67x` compute) to 20 s / 1 s (`1.11x` compute) dropped instructions `214.1 G -> 143.8 G` (-33%), cycles `80.4 G -> 40.4 G` (-50%), and CPU time `28.7 s -> 10.7 s` (2.7x faster) while slightly improving agreement (`vocal 0.449 -> 0.479`, `drum 0.737 -> 0.742`).
+- **Core ML FP16 & ANE (`ane-watch`, 80 chunks of `umxhq_vocals`):** `coremltools 9.0` converts `umxhq` cleanly to a `17.83 MB` FP16 ML Program (`rel_err = 0.0025`). `CPU_AND_NE` and `ALL` power the Neural Engine (`69%` / `66%` of polls) at `35.1 ms` per 10 s chunk (`~71x` realtime for 4 stems). `CPU_ONLY` (Core ML BNNS + AMX) runs in `9.1 ms`/chunk (`~275x` realtime for 4 stems, `rel_err = 0.0045`) because sequential 3-layer BiLSTM GEMMs have lower dispatch overhead on AMX than ANE. Because macOS 27+ already has Apple Music Understanding, Core ML `umxhq` would only benefit macOS 14-26 Apple Silicon Macs; using one on-demand `rten` FP32 path for all non-Music-Understanding platforms keeps release packaging simpler.
+- **Vocal ear-check and dedicated vocal detectors:** listening to the five largest Apple vs `umxhq` vocal disagreements confirmed Apple was right and `umxhq` was wrong: `Sub Focus - Triple X` and `Cesco - Esoteric` have no vocals at all, yet `umxhq` routed formant-like synths into its vocal stem (up to 92% of total local stem energy on `Esoteric`). Benchmarked five permissively licensed alternatives:
+
+| Vocal detector | License | Size | `Triple X` (no vocals) | Vocal Spearman | Vocal AUC | Held-out F1 | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `umxhq` vocals alone (`rten`) | MIT | 35.6 MB | 95% FP | 0.540 | 0.778 | 0.715 | Leaks EDM synths |
+| Silero VAD v5 (raw mix) | MIT | 2 MB | 0% | 0.417 | 0.749 | 0.307 | Drowned out by drums |
+| Silero VAD on `umxhq` vocals (10 tracks) | MIT | 2 MB | 5% | 0.369 | 0.728 | — | Misses melodic singing |
+| `elemusic-voicedetect-v1` on `umxhq` | Apache-2.0 | 6.4 MB | 99% FP | — | — | — | Calibrated for Spleeter, ~30 s/track CPU |
+| PANNs `Cnn14_DecisionLevelMax` (10 tracks) | MIT / CC-BY-4.0 | 312 MB | 0% | 0.443 | 0.765 | — | Heavy, weak on melodic DnB |
+| `UVR-MDX-NET-Voc_FT` (Track 13 only) | MIT | 64 MB | 79% FP | — | — | — | 158.5 s CPU on one track (`7337 G` instr) |
+| YAMNet ONNX (`andrelgomes/yamnet-onnx`, 50 tracks) | Apache-2.0 | 16.1 MB | 24-30% | 0.500 | 0.786-0.801 | 0.707 | Pure-Rust `rten`: `0.035 s` per 10 s (`289x` realtime) |
+| **50/50 fusion: `umxhq` dB + YAMNet log-prob (50 tracks)** | **MIT + Apache-2.0** | **+16.1 MB** | **25%** | **0.649** | **0.859** | **0.723** | Complementary errors; `Peach` 20% vs Apple 15% |
+
+All 26 ops in `yamnet.onnx` run natively on `rten` 0.24.0 (`0.035 s` for 10 s of 16 kHz mono audio = `289x` realtime, `< 1 s` per track, zero new Cargo dependencies).
+
 ## Cost per track (mean 245 s)
 
 Instructions retired and cycles are hardware counters, chosen because the machine was busy. They count CPU work only, so Neural Engine and GPU work is invisible: the Apple and Beat This! rows understate total cost and can't be compared to the CPU-only rows as energy.
@@ -136,10 +156,9 @@ python -I score_activity.py umx activity.json
 - Ran the section-boundary ablation ([ablate_structure.py](ablate_structure.py)) and ported the winning zero-overhead pieces (8 log-spaced bands from the existing 4 Hz FFT, z-scored `exp(-d/median)` SSM, edge-padded `L=4` Foote kernel, 8-bar best-phase bonus, height-sorted peak picking) into `segment_structure` in `crates/audio/src/analysis/beats.rs`. Agreement with Apple rose from 0.496 to 0.611 F1 within 2 s across all 50 tracks (held-out Garage + House: 0.569 to 0.634) with no measurable CPU or memory increase.
 - Exported Open-Unmix `umxhq` to ONNX and proved chunked pure-Rust `rten` inference without ISTFT ([umx_rten_bench.rs](umx_rten_bench.rs)) across all 50 tracks: 183 MB mean peak memory (253 MB max, down from 11 GB), 16.2x realtime, matching or slightly beating whole-track PyTorch on every stem, with zero new Cargo dependencies.
 
-**Next steps (if wiring activity curves into Overtone):**
+**Next steps (wiring cross-platform `MusicMap` into Overtone for Linux, Windows, and macOS < 27):**
 
-1. Decide whether to ship/download the four `umxhq` ONNX models (~143 MB FP32, or ~71 MB if FP16/quantized and verified) on demand into the model cache (same pattern as `beat_this_small.onnx` with pinned BLAKE3 hashes).
-2. If yes, optimize `umx_rten_bench` into a library module in `crates/audio`: resample non-44.1 kHz tracks, compute the STFT once instead of 4x (or stream chunk-by-chunk across all 4 stems if ~260 MB RAM is acceptable), test 20 s chunks with 1 s overlap (to cut overlap compute from 1.67x to 1.11x), and check FP16 weight size vs accuracy.
-3. Spot-check a few vocal disagreements between Apple and Open-Unmix by ear before relying on vocal intro/outro bar counts on Linux and Windows.
+1. Add an on-demand model cache module in `crates/audio` for the four `umxhq` 20 s-chunk FP32 ONNX models (`142.6 MB`) plus `yamnet.onnx` (`16.1 MB`, Apache-2.0), verified by pinned BLAKE3 hashes (same pattern as `beat_this_small.onnx`). Keep macOS 27+ on Apple Music Understanding with zero extra downloads.
+2. Implement the pure-Rust `rten` activity analyzer in `crates/audio`: resample to 44.1 kHz (for `umxhq`) and 16 kHz mono (for `yamnet.onnx`), compute the 44.1 kHz STFT once, stream 20 s chunks with 1 s overlap, fuse `umxhq` vocal dB + YAMNet vocal log-prob 50/50, and calibrate the curves + hysteresis spans to `MusicMap` (`crates/core/src/music_map.rs`).
 
 **Data:** Apple dumps and other intermediate output lived in a session scratch folder and are not kept. The 50 tracks are every 23rd audio file (mp3, flac, m4a, wav, aiff) of `local/music` in `find | sort` order, starting with the first. Re-running takes under 20 minutes.

@@ -59,7 +59,14 @@ fn errors_are_json_in_json_mode() {
 
 fn run_json(dir: &TempDir, args: &[&str]) -> (bool, serde_json::Value) {
     let output = cli(dir).arg("--json").args(args).output().expect("run cli");
-    let json = serde_json::from_slice(&output.stdout).unwrap_or(serde_json::Value::Null);
+    let json = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+        panic!(
+            "stdout is not valid JSON ({err}); status: {}\nstdout: {}\nstderr: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        )
+    });
     (output.status.success(), json)
 }
 

@@ -35,6 +35,9 @@ pub struct AppState {
     /// two analyses of the same track from running at once.
     music_analyzer: Mutex<Option<MusicAnalyzer>>,
     double_cache: Mutex<DoubleCache>,
+    /// Serializes on-demand cross-platform (`rten`) music map analyses so
+    /// concurrent UI requests don't oversubscribe CPU threads or memory.
+    local_music_analyzer: Mutex<()>,
     player: Arc<PlaybackEngine>,
     media: MediaSession,
     stage: Stage,
@@ -65,6 +68,7 @@ impl AppState {
             apple_features: Mutex::default(),
             music_analyzer: Mutex::default(),
             double_cache: Mutex::default(),
+            local_music_analyzer: Mutex::default(),
             player: Arc::new(PlaybackEngine::new()),
             media: MediaSession::default(),
             stage: Stage::default(),
@@ -115,6 +119,10 @@ impl AppState {
 
     pub fn double_cache(&self) -> &Mutex<DoubleCache> {
         &self.double_cache
+    }
+
+    pub fn local_music_analyzer(&self) -> &Mutex<()> {
+        &self.local_music_analyzer
     }
 
     pub fn player(&self) -> &Arc<PlaybackEngine> {

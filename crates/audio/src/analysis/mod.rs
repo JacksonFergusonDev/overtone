@@ -12,6 +12,7 @@
 //! Verdicts only flag tracks for a human to check by ear and spectrogram.
 //! Nothing here deletes, moves, or rewrites audio.
 
+pub mod activity;
 pub mod beats;
 pub mod bit_depth;
 pub mod decode;
