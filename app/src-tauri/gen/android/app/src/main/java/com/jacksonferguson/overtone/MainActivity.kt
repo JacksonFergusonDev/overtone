@@ -1,16 +1,25 @@
 package com.jacksonferguson.overtone
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,13 +27,20 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
 
 class MainActivity : TauriActivity() {
   private var webView: WebView? = null
+  private var underlayView: SurfaceView? = null
   private lateinit var folderPickerLauncher: ActivityResultLauncher<Uri?>
+
+  external fun nativeOnSurfaceCreated(surface: Surface)
+  external fun nativeOnSurfaceChanged(width: Int, height: Int)
+  external fun nativeOnSurfaceDestroyed()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
+    window.decorView.setBackgroundColor(APP_BG_COLOR)
     folderPickerLauncher = registerForActivityResult(
       ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
@@ -42,6 +58,88 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     this.webView = webView
     webView.addJavascriptInterface(AndroidBridge(), "OvertoneAndroid")
+  }
+
+  fun attachUnderlay() {
+    runOnUiThread {
+      if (underlayView != null) return@runOnUiThread
+      val page = webView ?: return@runOnUiThread
+      val parent = page.parent as? ViewGroup ?: return@runOnUiThread
+      val surfaceView = SurfaceView(this).apply {
+        visibility = View.GONE
+        layoutParams = FrameLayout.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT,
+          ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        holder.addCallback(object : SurfaceHolder.Callback {
+          override fun surfaceCreated(holder: SurfaceHolder) {
+            nativeOnSurfaceCreated(holder.surface)
+          }
+
+          override fun surfaceChanged(
+            holder: SurfaceHolder,
+            format: Int,
+            width: Int,
+            height: Int,
+          ) {
+            nativeOnSurfaceChanged(width, height)
+          }
+
+          override fun surfaceDestroyed(holder: SurfaceHolder) {
+            nativeOnSurfaceDestroyed()
+          }
+        })
+      }
+      parent.addView(surfaceView, 0)
+      underlayView = surfaceView
+    }
+  }
+
+  fun setUnderlayArea(x: Float, y: Float, width: Float, height: Float) {
+    runOnUiThread {
+      val view = underlayView ?: return@runOnUiThread
+      val density = resources.displayMetrics.density
+      val params = (view.layoutParams as? FrameLayout.LayoutParams)
+        ?: FrameLayout.LayoutParams(1, 1)
+      params.leftMargin = (x * density).roundToInt()
+      params.topMargin = (y * density).roundToInt()
+      params.width = (width * density).roundToInt().coerceAtLeast(1)
+      params.height = (height * density).roundToInt().coerceAtLeast(1)
+      view.layoutParams = params
+    }
+  }
+
+  fun setUnderlayVisible(visible: Boolean) {
+    runOnUiThread {
+      val view = underlayView ?: return@runOnUiThread
+      val page = webView
+      if (visible) {
+        page?.setBackgroundColor(Color.TRANSPARENT)
+        view.visibility = View.VISIBLE
+      } else {
+        view.visibility = View.GONE
+        page?.setBackgroundColor(APP_BG_COLOR)
+      }
+    }
+  }
+
+  fun getDisplayRefreshRate(): Float {
+    val rate = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      display?.refreshRate
+    } else {
+      @Suppress("DEPRECATION")
+      windowManager.defaultDisplay?.refreshRate
+    }
+    return if (rate != null && rate.isFinite() && rate > 0f) rate else 60f
+  }
+
+  fun isDisplayPowerSaving(): Boolean {
+    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+    if (pm.isPowerSaveMode) return true
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      return pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+    }
+    return false
   }
 
   /** Keeps the result of the folder picker for the page and tells it to look. */
@@ -171,6 +269,7 @@ class MainActivity : TauriActivity() {
 
   companion object {
     private const val REQUEST_STORAGE = 1001
+    private const val APP_BG_COLOR = 0xFF0B1120.toInt()
     private const val PREF_STORAGE_ASKED = "storage_asked"
 
     /** Outlives the activity, which Android may recreate behind the picker. */

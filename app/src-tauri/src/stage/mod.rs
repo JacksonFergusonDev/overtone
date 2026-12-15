@@ -6,7 +6,7 @@
 //! native view so far. Elsewhere [`Stage::visualizers`] is empty and the page
 //! keeps drawing with WebGL.
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "android"))]
 mod renderer;
 
 use std::collections::HashMap;
@@ -26,7 +26,7 @@ const PAGE_HZ: f32 = 60.0;
 /// The one native stage of the main window.
 #[derive(Default)]
 pub struct Stage {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "android"))]
     renderer: Mutex<Option<renderer::Renderer>>,
     /// The pace of each visualizer the page draws.
     page: Mutex<HashMap<String, Pace>>,
@@ -98,15 +98,30 @@ fn look_up_display<R: tauri::Runtime>(
     });
 }
 
+#[cfg(target_os = "android")]
+fn look_up_display<R: tauri::Runtime>(
+    webview: &tauri::Webview<R>,
+    found: impl FnOnce(Display) + Send + 'static,
+) {
+    let _ = webview.with_webview(move |page| {
+        overtone_underlay::Display::showing_async(&page, move |display| {
+            found(Display {
+                hz: display.hz,
+                sharpness: display.sharpness,
+            });
+        });
+    });
+}
+
 /// Nothing to look up yet elsewhere, so the defaults stand.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
 fn look_up_display<R: tauri::Runtime>(
     _webview: &tauri::Webview<R>,
     _found: impl FnOnce(Display) + Send + 'static,
 ) {
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "android"))]
 impl Stage {
     /// The visualizers this stage can draw, by their names in the page.
     #[allow(clippy::unused_self)]
@@ -185,7 +200,7 @@ impl Stage {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
 #[allow(clippy::unused_self, clippy::unnecessary_wraps)]
 impl Stage {
     pub fn visualizers(&self) -> &'static [&'static str] {
