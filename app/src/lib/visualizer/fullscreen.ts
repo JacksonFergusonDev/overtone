@@ -7,8 +7,13 @@ import { isTauri } from "@tauri-apps/api/core";
  */
 export async function setWindowFullscreen(on: boolean): Promise<void> {
   if (isTauri()) {
-    const { getCurrentWindow } = await import("@tauri-apps/api/window");
-    await getCurrentWindow().setFullscreen(on);
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().setFullscreen(on);
+    } catch {
+      // Mobile windows do not grant or support desktop window fullscreen;
+      // the caller still toggles the immersive CSS layout.
+    }
     return;
   }
   if (typeof document === "undefined") return;
@@ -52,7 +57,8 @@ export function watchWindowFullscreen(
         .then((fn) => {
           if (disposed) fn();
           else unlisten = fn;
-        });
+        })
+        .catch(() => undefined);
     });
     return () => {
       disposed = true;

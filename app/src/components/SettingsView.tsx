@@ -3,6 +3,7 @@ import { FolderPlus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { formatDateTime } from "../lib/format";
+import { isAndroid } from "../lib/platform";
 import type { LibraryRoot, OutputDevices } from "../lib/types";
 import { VISUALIZER_CREDITS } from "../lib/visualizer/credits";
 import { confirmAction } from "../store/confirm";
@@ -22,6 +23,8 @@ import { useUi } from "../store/ui";
 import { AppleCard, MusicMapCard } from "./AppleSettings";
 import { FilesCard, LookupCard } from "./FilesSettings";
 import { VisualizerCreditLink } from "./VisualizerCreditLink";
+
+const ANDROID_DEFAULT_MUSIC_DIR = "/storage/emulated/0/Music";
 
 export function ProgressBar({
   value,
@@ -52,7 +55,9 @@ export function ProgressBar({
 
 function Folders() {
   const visible = useUi((s) => s.view === "settings");
+  const android = isAndroid();
   const [roots, setRoots] = useState<LibraryRoot[] | null>(null);
+  const [androidPath, setAndroidPath] = useState(ANDROID_DEFAULT_MUSIC_DIR);
 
   const refresh = useCallback(() => {
     backend
@@ -65,6 +70,18 @@ function Folders() {
   useEffect(() => {
     if (visible) refresh();
   }, [visible, refresh]);
+
+  const addPath = async (rawPath: string) => {
+    const trimmed = rawPath.trim();
+    if (!trimmed) return;
+    try {
+      await backend.addRoot(trimmed);
+      notify("Folder added. Scan to index its tracks.");
+      refresh();
+    } catch (error) {
+      notifyError(`Couldn't add the folder: ${errorMessage(error)}`);
+    }
+  };
 
   const add = async () => {
     let path: string | null;
@@ -80,13 +97,7 @@ function Folders() {
       return;
     }
     if (!path) return;
-    try {
-      await backend.addRoot(path);
-      notify("Folder added. Scan to index its tracks.");
-      refresh();
-    } catch (error) {
-      notifyError(`Couldn't add the folder: ${errorMessage(error)}`);
-    }
+    await addPath(path);
   };
 
   const remove = async (root: LibraryRoot) => {
@@ -109,10 +120,33 @@ function Folders() {
     <section className="card" aria-labelledby="settings-folders">
       <header className="card-header">
         <h2 id="settings-folders">Library folders</h2>
-        <button type="button" className="btn" onClick={() => void add()}>
-          <FolderPlus size={14} aria-hidden="true" /> Add folder
-        </button>
+        {!android && (
+          <button type="button" className="btn" onClick={() => void add()}>
+            <FolderPlus size={14} aria-hidden="true" /> Add folder
+          </button>
+        )}
       </header>
+      {android && (
+        <form
+          className="android-folder-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void addPath(androidPath);
+          }}
+        >
+          <input
+            type="text"
+            className="mono"
+            aria-label="Music folder path"
+            value={androidPath}
+            onChange={(event) => setAndroidPath(event.target.value)}
+            placeholder={ANDROID_DEFAULT_MUSIC_DIR}
+          />
+          <button type="submit" className="btn" disabled={!androidPath.trim()}>
+            <FolderPlus size={14} aria-hidden="true" /> Add folder
+          </button>
+        </form>
+      )}
       {roots === null ? (
         <p className="dim">Loading folders…</p>
       ) : roots.length === 0 ? (

@@ -444,3 +444,14 @@ See [Quick Double decision](decisions/quick-double.md) and [Quick Double plan](p
 - [ ] On the **Check** view, drop a folder and loose audio files (or pick them with **Check files / archives…** and **Check folder…**): confirm nothing is imported, filter by **Flagged**, click a track from an archive to open its full interactive spectrogram, **Evidence** overlays, **Profile**, and playback (including scrubbing in the player bar), and test **Reveal** / **Reveal archive**.
 - [ ] Run `overtone-cli check <file> <folder> <archive.zip|7z|rar>` and `overtone-cli --json check ...` from the terminal: confirm the verdict table and JSON output match the desktop app and no library database is touched.
 - [ ] Check the **Check** view and its inspection screen at both default (`1280x860`) and minimum (`840x560`) window sizes.
+
+## Android APK
+
+Download the `overtone-android-aarch64-debug-apk` artifact from the **Android APK** GitHub Actions workflow and sideload it onto an `arm64-v8a` Android 8.0+ phone.
+
+- [ ] Install and launch Overtone: on Android 11+, confirm the **All files access** settings screen opens on first launch and granting it returns to the app cleanly without crashing.
+- [ ] In **Settings > Library folders**, add `/storage/emulated/0/Music` (or a folder holding test copies of FLAC, MP3, and WAV tracks) and run **Scan library**: confirm tracks index with tags and durations.
+- [ ] Play a track and scrub the waveform: confirm AAudio output plays cleanly through phone speakers and headphones with no glitches or crashes.
+- [ ] Open a track in the inspector and render a spectrogram: confirm the PNG loads via the Tauri asset protocol without CSP errors.
+- [ ] Run a quality audit on a handful of tracks, assign a vibe, and write a tag edit to a test copy: confirm the in-place write succeeds on Android shared storage without extended-attribute (`xattr`) or hard-link (`persist_noclobber`) errors.
+- [ ] Open the **Visualizer** view and toggle fullscreen: confirm the WebGL 2 visualizer renders smoothly and immersive mode toggles without throwing an unhandled window error.

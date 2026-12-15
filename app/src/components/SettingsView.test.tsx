@@ -86,6 +86,39 @@ describe("Settings view", () => {
       await screen.findByRole("button", { name: "Remove /Volumes/Music" }),
     ).toBeInTheDocument();
   });
+
+  it("adds a library folder by path on Android", async () => {
+    const ua = vi
+      .spyOn(window.navigator, "userAgent", "get")
+      .mockReturnValue("Mozilla/5.0 (Linux; Android 15; Pixel 9)");
+    try {
+      backend.addRoot.mockResolvedValue({
+        id: 2,
+        path: "/storage/emulated/0/Music",
+        added_at: 0,
+      });
+      const { user } = await renderApp();
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      const input = screen.getByRole("textbox", { name: "Music folder path" });
+      expect(input).toHaveValue("/storage/emulated/0/Music");
+      backend.listRoots.mockResolvedValue([
+        { id: 2, path: "/storage/emulated/0/Music", added_at: 0 },
+      ]);
+      await user.click(screen.getByRole("button", { name: "Add folder" }));
+      await waitFor(() =>
+        expect(backend.addRoot).toHaveBeenCalledWith(
+          "/storage/emulated/0/Music",
+        ),
+      );
+      expect(
+        await screen.findByRole("button", {
+          name: "Remove /storage/emulated/0/Music",
+        }),
+      ).toBeInTheDocument();
+    } finally {
+      ua.mockRestore();
+    }
+  });
 });
 
 describe("Metadata lookup settings", () => {
