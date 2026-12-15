@@ -137,7 +137,6 @@ fn run(cli: &Cli, out: &Output) -> Result<(), CoreError> {
         Command::Roots(command) => roots::run(&library, command, out),
         Command::Scan(args) => scan::run(&mut library, args, out),
         Command::Audit(args) => audit::audit(&mut library, args, out),
-        Command::Check(_) => unreachable!("handled before opening the library"),
         Command::Review(args) => audit::review(&library, args, out),
         Command::Spectrogram(args) => audit::spectrogram(&library, args, out),
         Command::Meta(command) => meta::run(&mut library, command, out),
@@ -152,6 +151,8 @@ fn run(cli: &Cli, out: &Output) -> Result<(), CoreError> {
         Command::KeyBpm(args) => key_bpm::run(&mut library, args, out),
         Command::Sync(command) => sync::run(&library, command, out),
         Command::Apple(apple::AppleCommand::Map(args)) => apple::map(&mut library, args, out),
-        Command::Apple(_) => unreachable!("handled before opening the library"),
+        Command::Check(_) | Command::Apple(_) => {
+            unreachable!("handled before opening the library")
+        }
     }
 }
