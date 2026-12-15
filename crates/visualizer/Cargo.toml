@@ -23,5 +23,13 @@ png.workspace = true
 serde_json.workspace = true
 winit.workspace = true
 
+[[example]]
+name = "capture"
+required-features = ["gpu"]
+
+[[example]]
+name = "particles"
+required-features = ["gpu"]
+
 [lints]
 workspace = true

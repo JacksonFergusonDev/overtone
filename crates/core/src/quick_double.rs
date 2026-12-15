@@ -19,7 +19,6 @@ use overtone_model::{
     DoubleTransitionConfig, GridReview, Instrument, KeyBpm, MusicMap, MusicalKey, SectionKind,
     TimeRange, TrackId, activity_level, loudness_lufs,
 };
-use overtone_sync_serato::tags::read_serato_tags;
 
 use crate::CoreError;
 
@@ -187,8 +186,42 @@ pub fn resolve_anchors(path: &Path, structure: &BeatStructure, bpm: f32) -> Vec<
         }
     }
 
-    // 3. On-demand Serato hot cues (`Markers2`, falling back to legacy `Markers_`).
-    if let Ok(serato) = read_serato_tags(path) {
+    // 3. On-demand Serato hot cues, in builds that include DJ software sync.
+    #[cfg(feature = "dj-sync")]
+    anchors.extend(serato_cue_anchors(path, structure, bar_sec));
+    #[cfg(not(feature = "dj-sync"))]
+    let _ = path;
+
+    // 4. Downbeat grid fallback if the file had neither sections nor cues.
+    if anchors.is_empty() {
+        let default_sec = structure
+            .downbeats
+            .get(16)
+            .or_else(|| structure.downbeats.first())
+            .copied()
+            .unwrap_or((structure.duration_sec * 0.25).max(0.0));
+        anchors.push(DoubleAnchor {
+            id: "downbeat-1".to_owned(),
+            label: if structure.downbeats.len() > 16 {
+                "Bar 17".to_owned()
+            } else {
+                "Bar 1".to_owned()
+            },
+            kind: DoubleAnchorKind::Downbeat,
+            position_sec: default_sec,
+            snapped_sec: default_sec,
+            color: None,
+        });
+    }
+
+    anchors
+}
+
+/// Reads a track's Serato hot cues (`Markers2`, falling back to legacy `Markers_`).
+#[cfg(feature = "dj-sync")]
+fn serato_cue_anchors(path: &Path, structure: &BeatStructure, bar_sec: f32) -> Vec<DoubleAnchor> {
+    let mut anchors = Vec::new();
+    if let Ok(serato) = overtone_sync_serato::tags::read_serato_tags(path) {
         if let Some(m2) = serato.markers2.as_ref().filter(|m| !m.cues.is_empty()) {
             let mut cues = m2.cues.clone();
             cues.sort_by_key(|c| c.index);
@@ -231,29 +264,6 @@ pub fn resolve_anchors(path: &Path, structure: &BeatStructure, bpm: f32) -> Vec<
             }
         }
     }
-
-    // 4. Downbeat grid fallback if the file had neither sections nor cues.
-    if anchors.is_empty() {
-        let default_sec = structure
-            .downbeats
-            .get(16)
-            .or_else(|| structure.downbeats.first())
-            .copied()
-            .unwrap_or((structure.duration_sec * 0.25).max(0.0));
-        anchors.push(DoubleAnchor {
-            id: "downbeat-1".to_owned(),
-            label: if structure.downbeats.len() > 16 {
-                "Bar 17".to_owned()
-            } else {
-                "Bar 1".to_owned()
-            },
-            kind: DoubleAnchorKind::Downbeat,
-            position_sec: default_sec,
-            snapped_sec: default_sec,
-            color: None,
-        });
-    }
-
     anchors
 }
 
