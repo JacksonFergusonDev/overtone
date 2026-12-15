@@ -89,8 +89,16 @@ impl Models {
 /// load them, and the caller falls back to tract.
 pub fn models() -> Option<&'static Models> {
     static MODELS: OnceLock<Option<Models>> = OnceLock::new();
+    // Intel Macs have no Neural Engine, and macOS 26's MPSGraph GPU path
+    // prints "MPSGraph doesn't support padded tensors on Intel macs" to
+    // stdout, which corrupts CLI `--json` output.
+    let units = if cfg!(target_arch = "x86_64") {
+        ComputeUnits::CpuOnly
+    } else {
+        ComputeUnits::All
+    };
     MODELS
-        .get_or_init(|| match load(ComputeUnits::All) {
+        .get_or_init(|| match load(units) {
             Ok(models) => Some(models),
             Err(error) => {
                 log::warn!("Core ML model unavailable, using tract: {error}");
