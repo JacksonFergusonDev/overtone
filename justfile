@@ -17,6 +17,10 @@ nc := '\033[0m'
 default:
     just --list
 
+# Set up a fresh checkout: Homebrew tools, Rust, frontend deps, Git hooks, test music (--check, --android, --help)
+setup *args:
+    scripts/setup-dev.sh {{ args }}
+
 # Install locked frontend dependencies
 sync:
     printf "\n{{ blue }}=== Installing Dependencies ==={{ nc }}\n"
@@ -63,7 +67,6 @@ release version *flags:
 ci: fmt-check lint typecheck test
     printf "\n{{ green }}✔ Local CI pipeline completed successfully.{{ nc }}\n"
 
-alias setup := sync
 alias fmt := format
 alias check := ci
 

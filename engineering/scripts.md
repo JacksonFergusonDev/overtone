@@ -30,6 +30,36 @@ Running a converter installs its group into `scripts/.venv`, so mypy runs with `
 
 The converters are not tested in CI: they need Xcode, a network download, and minutes of CPU, and their output is verified by the Rust tests and `crates/audio/models/SHA256SUMS`.
 
+## Contributor setup
+
+`setup-dev.sh` gets a fresh checkout ready for development: `just setup`, or `scripts/setup-dev.sh` before `just` is installed. It is bash because it runs before uv, Rust, or a current Python exist, and it sticks to what macOS's bash 3.2 supports. It assumes macOS with Homebrew and the Command Line Tools, checks for both first, and stops with the fix if either is missing (it never installs Homebrew, which needs your password, and never uses sudo).
+
+In order, it installs any missing Homebrew packages (rustup, just, pnpm, uv, prek, ffmpeg, Spek, and Node when nothing else provides it), installs the Rust toolchain pinned in `rust-toolchain.toml`, runs `just sync`, runs `prek install`, and runs `fetch_free_music.py` if `local/` has no audio. Each step reports success, a warning, or a failure with the command to retry, and later steps still run after a failure that doesn't block them. It exits non-zero if anything needs attention and is safe to rerun.
+
+- **Options.** `--check` reports what is missing and changes nothing. `--skip-music`, `--music-count N`, and `--skip-optional` trim it. `--android` also runs `scripts/android.sh setup` (several GB) when that script exists.
+- **PATH.** It puts Homebrew's `bin` and keg-only rustup ahead of your PATH for its own run, and warns if your shell would pick a different pnpm (a Volta or npm copy that can't switch to the pinned version). It prints the line to add to `~/.zshrc` and never edits your shell configuration.
+- **What a new dependency needs.** When you add a tool contributors must have, add it to `REQUIRED_FORMULAE` in the script, and mention it in the README's manual list.
+
+## Free test music
+
+`fetch_free_music.py` downloads a small set of openly licensed tracks from the Internet Archive, for contributors and machines that have no music collection of their own. Run it from the repository root:
+
+```bash
+uv run --directory scripts --locked python fetch_free_music.py --dry-run
+uv run --directory scripts --locked python fetch_free_music.py --count 40
+```
+
+It writes to `local/free-music/internet-archive/`, which Git ignores, and uses only Python's standard library. The default is 40 FLAC tracks, about 1.3 GB, taken two at a time from different netlabel releases (techno, house, electro, breakbeat, drum and bass, dub, downtempo, ambient, IDM, and experimental). `--format flac mp3`, `--subject`, `--collection`, `--max-total-mb`, and `--per-item` change the mix. Each track is checked against the MD5 the Archive publishes.
+
+- **It only adds files.** A file already at a destination path is skipped and left untouched. Downloads go to a temporary file and are hard-linked into place, which fails if the name is taken, so nothing can be replaced. A track downloaded earlier is recognized from `manifest.json`, so a rerun fetches only what is missing, and raising `--count` adds tracks without touching the others. A `manifest.json` the script cannot read is never overwritten.
+- **It refuses protected folders.** A destination inside `~/Music`, `~/Library/Application Support/Serato`, `~/Library/Pioneer`, or `~/Documents/Native Instruments` stops the run.
+- **Licences.** By default it takes only Creative Commons licences that allow adaptations (BY, BY-SA, BY-NC, BY-NC-SA, CC0, public domain) and skips NoDerivatives, because Overtone's tag writing, convert, and repair commands modify files. The licence, artist, and source URL of every track are in `manifest.json`. Don't commit these files or share them outside those licences.
+- **Politeness.** It uses the Archive's search and metadata APIs and plain file downloads, sends a descriptive User-Agent, waits a second between requests, and backs off on 429 and 5xx responses.
+
+The default set works as a test corpus. Scanned and audited on December 15, 2026 (40 FLAC tracks from 21 releases, 1.0 GB), it gives 35 pass, 3 warning, and 2 suspect, with no decode errors and no duplicates, so it exercises the quality audit's different verdicts: two real MP3-sourced fake FLACs, steep low-pass masters, a very quiet ambient track, and a clipped one. Two things it does not cover: none of the tracks carries BPM tags, so BPM and the beat grid need Music Understanding (`overtone-cli apple map`, macOS 27 with Xcode 27) or a DJ app, and every track is FLAC, so MP3 and AIFF import problems need `--format flac mp3` or your own files.
+
+`tests/test_fetch_free_music.py` runs offline against a fake Archive, including the cases where a user already has files in the destination.
+
 ## What is Python and what is not
 
 - `compute_unit_power.py` is Python because it parses `powermetrics` output and averages samples, which the old awk one-liner made hard to test. `tests/` runs it against a captured sample. The `sudo powermetrics` run itself is manual (see [manual verification](manual-verification.md)).

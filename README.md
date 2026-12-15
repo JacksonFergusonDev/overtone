@@ -29,9 +29,15 @@ Licensed under [GPL-3.0-only](LICENSE).
 
 ## Development
 
-Requires Rust (stable, pinned via `rust-toolchain.toml`), Node and pnpm, [uv](https://docs.astral.sh/uv/) for the Python scripts, and [just](https://github.com/casey/just).
+On a Mac with [Homebrew](https://brew.sh) and the Xcode Command Line Tools, one command sets up a fresh checkout:
 
-Run `just sync` to install locked frontend dependencies and `prek install` to enable the Git hooks. Commits run formatting and quick checks on changed files. Pushes run the slower builds, linters, type checks, and tests.
+```bash
+scripts/setup-dev.sh
+```
+
+It installs what is missing through Homebrew (rustup, pnpm, just, uv, prek, ffmpeg, and Spek), installs the pinned Rust toolchain and the locked frontend dependencies, enables the Git hooks, and downloads about 40 free tracks into `local/` if it has no music. It never uses sudo and only adds things, so it is safe to rerun. Once `just` is installed, `just setup` does the same. `--check` reports what is missing without changing anything, and `--android` adds the Android tooling. See [scripts](engineering/scripts.md#contributor-setup).
+
+To set up by hand instead, you need Rust (stable, pinned via `rust-toolchain.toml`), Node and pnpm, [uv](https://docs.astral.sh/uv/) for the Python scripts, [just](https://github.com/casey/just), and [prek](https://github.com/j178/prek). Run `just sync` to install locked frontend dependencies and `prek install` to enable the Git hooks. Commits run formatting and quick checks on changed files. Pushes run the slower builds, linters, type checks, and tests.
 
 ```bash
 just          # list available recipes

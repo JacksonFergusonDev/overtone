@@ -17,6 +17,11 @@
 - Use a PR when the change needs a lasting explanation beyond a commit message. Record the problem, why you chose the approach, and how you verified it. Document any architectural boundaries or invariants the change affects.
 - Use a PR when the diff is large or the work is complex, even if it has a single goal.
 
+## Setup
+
+- In a new checkout, or when a tool is missing, run `just setup` (or `scripts/setup-dev.sh` before `just` is installed). It installs the Homebrew tools, the pinned Rust toolchain, the frontend dependencies, and the Git hooks, and it is safe to rerun. `just setup --check` reports what is missing without changing anything. Do not install these by hand first.
+- If `local/` has no audio files, run `just setup` (or only the download: `uv run --directory scripts --locked python fetch_free_music.py`) to fetch free, openly licensed test tracks into `local/free-music/`. The download only adds files and skips anything that already exists, so it is safe when `local/` holds a user's own clones. Use `local/music/` clones of the real library instead when they exist, and never commit downloaded audio.
+
 ## Verification
 
 - Run `prek install` in a new checkout or when hooks are missing. See [development setup](README.md#development) for dependencies. Run `just sync` after dependency changes so the pnpm lockfile hook can check them offline.
