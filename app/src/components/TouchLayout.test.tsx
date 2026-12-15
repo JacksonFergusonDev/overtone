@@ -74,10 +74,13 @@ describe("Touch layout", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("shows the review queue instead of covering it, and hides Sync", async () => {
+  it("shows the review queue instead of covering it, and hides desktop views", async () => {
     const { user } = await renderApp();
     expect(
       screen.queryByRole("button", { name: "Sync" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Check" }),
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Needs review/ }));
     expect(useUi.getState().inspectorOpen).toBe(false);
