@@ -52,11 +52,14 @@ strict = true
 module = [
     "beat_this",
     "beat_this.*",
+    "blake3",
     "coremltools",
     "coremltools.*",
     "numpy",
     "onnx",
     "onnxruntime",
+    "openunmix",
+    "openunmix.*",
     "torch",
     "torch.*",
 ]

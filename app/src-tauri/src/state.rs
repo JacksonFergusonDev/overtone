@@ -33,6 +33,9 @@ pub struct AppState {
     /// kept so later tracks skip loading its models. The lock also keeps
     /// two analyses of the same track from running at once.
     music_analyzer: Mutex<Option<MusicAnalyzer>>,
+    /// Serializes on-demand cross-platform (`rten`) music map analyses so
+    /// concurrent UI requests don't oversubscribe CPU threads or memory.
+    local_music_analyzer: Mutex<()>,
     player: Arc<PlaybackEngine>,
     media: MediaSession,
     stage: Stage,
@@ -62,6 +65,7 @@ impl AppState {
             apple_cache_file: cache_root.join("apple-capabilities.json"),
             apple_features: Mutex::default(),
             music_analyzer: Mutex::default(),
+            local_music_analyzer: Mutex::default(),
             player: Arc::new(PlaybackEngine::new()),
             media: MediaSession::default(),
             stage: Stage::default(),
@@ -108,6 +112,10 @@ impl AppState {
 
     pub fn music_analyzer(&self) -> &Mutex<Option<MusicAnalyzer>> {
         &self.music_analyzer
+    }
+
+    pub fn local_music_analyzer(&self) -> &Mutex<()> {
+        &self.local_music_analyzer
     }
 
     pub fn player(&self) -> &Arc<PlaybackEngine> {

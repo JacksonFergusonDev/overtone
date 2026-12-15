@@ -39,9 +39,10 @@ pub enum AppleCommand {
         #[arg(long, value_enum, value_delimiter = ',')]
         only: Vec<Analysis>,
     },
-    /// Map library tracks with Music Understanding (macOS 27) and save each
-    /// map, its summary, and the analyzed BPM in Overtone's database. Files
-    /// are only read; nothing is written to tags or DJ apps.
+    /// Map library tracks with Apple Music Understanding (macOS 27+) or
+    /// Overtone's cross-platform on-device models elsewhere, saving each map
+    /// and summary in Overtone's database. Files are only read; nothing is
+    /// written to tags or DJ apps.
     Map(MapArgs),
 }
 
@@ -89,6 +90,11 @@ pub fn run(command: &AppleCommand, out: &Output) -> Result<(), CoreError> {
     }
 }
 
+fn apple_music_understanding_ready() -> bool {
+    let caps = apple::capabilities(apple::default_cache_file().as_deref());
+    caps.get(apple::music::FEATURE).is_ready()
+}
+
 fn require_music_understanding() -> Result<(), CoreError> {
     let caps = apple::capabilities(apple::default_cache_file().as_deref());
     let capability = caps.get(apple::music::FEATURE);
@@ -111,7 +117,7 @@ fn progress_style(label: &str) -> ProgressStyle {
 }
 
 pub fn map(library: &mut Library, args: &MapArgs, out: &Output) -> Result<(), CoreError> {
-    require_music_understanding()?;
+    let apple_ready = apple_music_understanding_ready();
     // `None` leaves the pass to choose: tracks to map, then every mapped
     // track whose grids haven't been compared.
     let ids: Option<Vec<TrackId>> = if args.tracks.is_empty() {
@@ -126,7 +132,8 @@ pub fn map(library: &mut Library, args: &MapArgs, out: &Output) -> Result<(), Co
     };
     let to_map = match &ids {
         Some(ids) => ids.len(),
-        None => music_pass::pending_ids(library)?.len(),
+        None if apple_ready => music_pass::pending_ids(library)?.len(),
+        None => music_pass::pending_local_ids(library)?.len(),
     };
     let bar = if out.is_json() {
         ProgressBar::hidden()
@@ -144,12 +151,31 @@ pub fn map(library: &mut Library, args: &MapArgs, out: &Output) -> Result<(), Co
             bar.set_position(u64::from(progress.done));
         }
     };
+    let beats = BeatDirs::app_default();
     let options = MusicPassOptions {
         sessions: args.sessions.max(1),
         cancel: None,
-        beats: BeatDirs::app_default(),
+        beats: beats.clone(),
     };
-    let report = music_pass::map_tracks(library, ids.as_deref(), &options, &on_progress)?;
+    let report = if apple_ready {
+        music_pass::map_tracks(library, ids.as_deref(), &options, &on_progress)?
+    } else {
+        let model_dir = beats
+            .as_ref()
+            .map(|d| d.models.clone())
+            .or_else(|| {
+                std::env::var_os("OVERTONE_ACTIVITY_MODELS_DIR")
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from)
+            })
+            .ok_or_else(|| HelperError::Command {
+                code: "unavailable".into(),
+                message:
+                    "couldn't locate Overtone's cache directory; set OVERTONE_ACTIVITY_MODELS_DIR"
+                        .into(),
+            })?;
+        music_pass::map_tracks_local(library, ids.as_deref(), &options, &model_dir, &on_progress)?
+    };
     if let Ok(bar) = bar.lock() {
         bar.finish_and_clear();
     }
