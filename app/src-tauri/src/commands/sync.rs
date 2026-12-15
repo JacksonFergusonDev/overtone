@@ -1,12 +1,18 @@
 //! Syncing vibes to DJ software.
 
+#[cfg(desktop)]
 use std::path::Path;
 
+#[cfg(desktop)]
 use overtone_core::fs::ProtectedRoots;
 use overtone_core::library::SyncRun;
+#[cfg(desktop)]
 use overtone_core::rekordbox_db::{self, RekordboxTagPlan, RekordboxTagReport};
+#[cfg(desktop)]
 use overtone_core::sync::{self, RekordboxExportPlan, RekordboxExportReport, SeratoSyncReport};
+#[cfg(desktop)]
 use overtone_core::traktor::{self as traktor_sync, TraktorSyncPlan, TraktorSyncReport};
+#[cfg(desktop)]
 use overtone_sync_serato::SeratoSyncPlan;
 use tauri::State;
 
@@ -14,6 +20,7 @@ use crate::error::CommandError;
 use crate::ipc::RunningApps;
 use crate::state::AppState;
 
+#[cfg(desktop)]
 pub fn running_apps() -> RunningApps {
     RunningApps {
         serato: overtone_sync_serato::serato_running(),
@@ -22,6 +29,16 @@ pub fn running_apps() -> RunningApps {
     }
 }
 
+#[cfg(mobile)]
+pub fn running_apps() -> RunningApps {
+    RunningApps {
+        serato: false,
+        rekordbox: false,
+        traktor: false,
+    }
+}
+
+#[cfg(desktop)]
 pub fn plan_serato(
     state: &AppState,
     serato_dir: Option<&Path>,
@@ -30,6 +47,7 @@ pub fn plan_serato(
 }
 
 /// Re-plans so the write matches the library now, then applies.
+#[cfg(desktop)]
 pub fn apply_serato(
     state: &AppState,
     serato_dir: Option<&Path>,
@@ -41,6 +59,7 @@ pub fn apply_serato(
     })
 }
 
+#[cfg(desktop)]
 pub fn plan_rekordbox(
     state: &AppState,
     path: Option<&Path>,
@@ -48,6 +67,7 @@ pub fn plan_rekordbox(
     state.with_own_library(|library| sync::plan_rekordbox_export(library, path))
 }
 
+#[cfg(desktop)]
 pub fn export_rekordbox(
     state: &AppState,
     path: Option<&Path>,
@@ -56,6 +76,7 @@ pub fn export_rekordbox(
     state.with_own_library(|library| sync::export_rekordbox_xml(library, path, roots))
 }
 
+#[cfg(desktop)]
 pub fn plan_rekordbox_my_tags(
     state: &AppState,
     db: Option<&Path>,
@@ -63,6 +84,7 @@ pub fn plan_rekordbox_my_tags(
     state.with_own_library(|library| rekordbox_db::plan_rekordbox_tags(library, db))
 }
 
+#[cfg(desktop)]
 pub fn apply_rekordbox_my_tags(
     state: &AppState,
     db: Option<&Path>,
@@ -71,6 +93,7 @@ pub fn apply_rekordbox_my_tags(
     state.with_own_library(|library| rekordbox_db::apply_rekordbox_tags(library, db, roots))
 }
 
+#[cfg(desktop)]
 pub fn plan_traktor(
     state: &AppState,
     collection: Option<&Path>,
@@ -78,6 +101,7 @@ pub fn plan_traktor(
     state.with_own_library(|library| traktor_sync::plan_traktor_sync(library, collection))
 }
 
+#[cfg(desktop)]
 pub fn apply_traktor(
     state: &AppState,
     collection: Option<&Path>,
@@ -95,6 +119,7 @@ pub fn dj_apps_running() -> RunningApps {
     running_apps()
 }
 
+#[cfg(desktop)]
 #[tauri::command(async)]
 pub fn plan_serato_sync(
     state: State<'_, AppState>,
@@ -103,6 +128,7 @@ pub fn plan_serato_sync(
     plan_serato(&state, serato_dir.as_deref().map(Path::new))
 }
 
+#[cfg(desktop)]
 #[tauri::command(async)]
 pub fn apply_serato_sync(
     state: State<'_, AppState>,
@@ -116,6 +142,7 @@ pub fn apply_serato_sync(
 }
 
 /// `path` defaults to `rekordbox.xml` in the app data folder.
+#[cfg(desktop)]
 #[tauri::command(async)]
 pub fn plan_rekordbox_export(
     state: State<'_, AppState>,
@@ -124,6 +151,7 @@ pub fn plan_rekordbox_export(
     plan_rekordbox(&state, path.as_deref().map(Path::new))
 }
 
+#[cfg(desktop)]
 #[tauri::command(async)]
 pub fn export_rekordbox_xml(
     state: State<'_, AppState>,
@@ -138,6 +166,7 @@ pub fn export_rekordbox_xml(
 
 /// `db` defaults to `~/Library/Pioneer/rekordbox/master.db`. Planning reads
 /// a copy, so it works while Rekordbox is open.
+#[cfg(desktop)]
 #[tauri::command(async)]
 pub fn plan_rekordbox_tags(
     state: State<'_, AppState>,
@@ -146,6 +175,7 @@ pub fn plan_rekordbox_tags(
     plan_rekordbox_my_tags(&state, db.as_deref().map(Path::new))
 }
 
+#[cfg(desktop)]
 #[tauri::command(async)]
 pub fn apply_rekordbox_tags(
     state: State<'_, AppState>,
@@ -159,6 +189,7 @@ pub fn apply_rekordbox_tags(
 }
 
 /// `collection` defaults to the only `collection.nml` Traktor has.
+#[cfg(desktop)]
 #[tauri::command(async)]
 pub fn plan_traktor_sync(
     state: State<'_, AppState>,
@@ -167,6 +198,7 @@ pub fn plan_traktor_sync(
     plan_traktor(&state, collection.as_deref().map(Path::new))
 }
 
+#[cfg(desktop)]
 #[tauri::command(async)]
 pub fn apply_traktor_sync(
     state: State<'_, AppState>,
@@ -179,12 +211,89 @@ pub fn apply_traktor_sync(
     )
 }
 
+#[cfg(mobile)]
+fn sync_unavailable() -> CommandError {
+    CommandError::unavailable("DJ software sync is only available on desktop.")
+}
+
+#[cfg(mobile)]
+#[tauri::command(async)]
+pub fn plan_serato_sync(
+    _state: State<'_, AppState>,
+    _serato_dir: Option<String>,
+) -> Result<(), CommandError> {
+    Err(sync_unavailable())
+}
+
+#[cfg(mobile)]
+#[tauri::command(async)]
+pub fn apply_serato_sync(
+    _state: State<'_, AppState>,
+    _serato_dir: Option<String>,
+) -> Result<(), CommandError> {
+    Err(sync_unavailable())
+}
+
+#[cfg(mobile)]
+#[tauri::command(async)]
+pub fn plan_rekordbox_export(
+    _state: State<'_, AppState>,
+    _path: Option<String>,
+) -> Result<(), CommandError> {
+    Err(sync_unavailable())
+}
+
+#[cfg(mobile)]
+#[tauri::command(async)]
+pub fn export_rekordbox_xml(
+    _state: State<'_, AppState>,
+    _path: Option<String>,
+) -> Result<(), CommandError> {
+    Err(sync_unavailable())
+}
+
+#[cfg(mobile)]
+#[tauri::command(async)]
+pub fn plan_rekordbox_tags(
+    _state: State<'_, AppState>,
+    _db: Option<String>,
+) -> Result<(), CommandError> {
+    Err(sync_unavailable())
+}
+
+#[cfg(mobile)]
+#[tauri::command(async)]
+pub fn apply_rekordbox_tags(
+    _state: State<'_, AppState>,
+    _db: Option<String>,
+) -> Result<(), CommandError> {
+    Err(sync_unavailable())
+}
+
+#[cfg(mobile)]
+#[tauri::command(async)]
+pub fn plan_traktor_sync(
+    _state: State<'_, AppState>,
+    _collection: Option<String>,
+) -> Result<(), CommandError> {
+    Err(sync_unavailable())
+}
+
+#[cfg(mobile)]
+#[tauri::command(async)]
+pub fn apply_traktor_sync(
+    _state: State<'_, AppState>,
+    _collection: Option<String>,
+) -> Result<(), CommandError> {
+    Err(sync_unavailable())
+}
+
 #[tauri::command(async)]
 pub fn sync_history(state: State<'_, AppState>, limit: u32) -> Result<Vec<SyncRun>, CommandError> {
     history(&state, limit)
 }
 
-#[cfg(test)]
+#[cfg(all(test, desktop))]
 mod tests {
     use tempfile::TempDir;
 

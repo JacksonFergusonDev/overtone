@@ -8,3 +8,7 @@ OVERTONE_DEFAULT_LOOKUP_CONTACT = "jackson.ferguson0@gmail.com"
 # compress-tools finds libarchive with pkg-config on Unix. The shim handles
 # macOS's system libarchive and delegates to pkg-config on Linux.
 PKG_CONFIG = { value = "scripts/pkg-config-libarchive.sh", relative = true }
+# C++ dependencies (Signalsmith Stretch) link `libc++_shared.so` on Android by
+# default, which the APK doesn't contain. The app is the only native library
+# in it, so link the static one. app/src-tauri/build.rs adds `c++abi`.
+CXXSTDLIB_aarch64_linux_android = "static:-bundle=c++_static"

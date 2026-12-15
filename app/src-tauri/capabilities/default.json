@@ -7,7 +7,6 @@
   ],
   "permissions": [
     "core:default",
-    "core:window:allow-set-fullscreen",
     "dialog:allow-open",
     "dialog:allow-message",
     "dialog:allow-save",

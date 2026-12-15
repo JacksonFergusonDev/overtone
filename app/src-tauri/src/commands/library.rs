@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use overtone_core::duplicates::{self, DuplicateProgress, DuplicateReport};
+#[cfg(desktop)]
 use overtone_core::key_bpm::{self, KeyBpmImportReport, KeyBpmSources};
 use overtone_core::library::{Library, LibraryRoot};
 use overtone_core::model::{Track, TrackId};
@@ -160,6 +161,7 @@ pub async fn scan_library(
 /// Reads key and BPM from Serato's, Traktor's, and Rekordbox's libraries
 /// at their default locations, on its own connection. The apps' files are
 /// only read (databases through copies), so this is safe while they run.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn import_key_bpm(
     state: State<'_, AppState>,
@@ -172,6 +174,14 @@ pub async fn import_key_bpm(
     })
     .await
     .map_err(|err| join_error(&err))?
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn import_key_bpm(_state: State<'_, AppState>) -> Result<(), CommandError> {
+    Err(CommandError::unavailable(
+        "Importing key and BPM from DJ software is only available on desktop.",
+    ))
 }
 
 /// Imports audio files and/or folders dragged from Finder into the app.
