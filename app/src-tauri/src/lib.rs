@@ -183,15 +183,18 @@ fn log_panics() {
 ///
 /// # Panics
 ///
-/// Panics if Tauri fails to build or run the desktop application.
+/// Panics if Tauri fails to build or run the application.
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    builder::<tauri::Wry>()
+    let app_builder = builder::<tauri::Wry>()
         // First, so everything after it is logged.
         .plugin(logging())
         .plugin(tauri_plugin_dialog::init())
         // Only for the addresses listed in `capabilities/default.json`.
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_opener::init());
+    #[cfg(desktop)]
+    let app_builder = app_builder.plugin(tauri_plugin_updater::Builder::new().build());
+    app_builder
         .setup(|app| {
             log_environment(&app.package_info().version.to_string());
             log_panics();
@@ -200,7 +203,16 @@ pub fn run() {
                 .app_cache_dir()
                 .map_err(|err| err.to_string())?
                 .join("spectrograms");
-            let state = AppState::open(None, cache);
+            #[cfg(target_os = "android")]
+            let library_path = Some(
+                app.path()
+                    .app_data_dir()
+                    .map_err(|err| err.to_string())?
+                    .join("library.sqlite"),
+            );
+            #[cfg(not(target_os = "android"))]
+            let library_path: Option<std::path::PathBuf> = None;
+            let state = AppState::open(library_path.as_deref(), cache);
             library::allow_startup_directories(app.handle(), &state);
             player::restore_output_device(&state);
             let handle = app.handle().clone();

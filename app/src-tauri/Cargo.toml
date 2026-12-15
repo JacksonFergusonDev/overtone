@@ -13,7 +13,7 @@ path = "src/main.rs"
 [lib]
 # The `_lib` suffix avoids a name clash with the bin target on Windows (cargo#8519).
 name = "overtone_app_lib"
-crate-type = ["rlib"]
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -22,25 +22,29 @@ tauri-build = { version = "2", features = [] }
 image.workspace = true
 log.workspace = true
 overtone-audio.workspace = true
-overtone-core.workspace = true
-overtone-sync-rekordbox.workspace = true
-overtone-sync-serato.workspace = true
-overtone-sync-traktor.workspace = true
-overtone-visualizer.workspace = true
+overtone-core = { workspace = true, default-features = false }
+overtone-visualizer = { workspace = true, default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-log = "2"
 tauri-plugin-opener = "2"
-tauri-plugin-updater = "2"
 sysinfo.workspace = true
 tempfile.workspace = true
 ts-rs.workspace = true
 
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+overtone-core = { workspace = true, features = ["dj-sync"] }
+overtone-sync-rekordbox.workspace = true
+overtone-sync-serato.workspace = true
+overtone-sync-traktor.workspace = true
+tauri-plugin-updater = "2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 keepawake = { version = "0.6.1", default-features = false }
 overtone-underlay.workspace = true
+overtone-visualizer = { workspace = true, features = ["gpu"] }
 playwire = "2.1.0"
 pollster.workspace = true
 wgpu.workspace = true

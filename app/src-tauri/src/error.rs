@@ -36,6 +36,14 @@ impl CommandError {
             message: message.into(),
         }
     }
+
+    #[cfg(mobile)]
+    pub fn unavailable(message: impl Into<String>) -> Self {
+        Self {
+            code: "unavailable".into(),
+            message: message.into(),
+        }
+    }
 }
 
 impl From<&CoreError> for CommandError {
