@@ -13,8 +13,12 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 AVD_NAME="${OVERTONE_ANDROID_AVD:-overtone-phone}"
+# The emulator's Android version. Gradle downloads the platform and build tools
+# that compileSdk in app/src-tauri/gen/android/app/build.gradle.kts names.
 API_LEVEL="35"
-BUILD_TOOLS="35.0.0"
+# Fixes the serial of the emulator this script starts. Away from the default
+# 5554, which another emulator may use.
+EMU_PORT="5584"
 NDK_VERSION="27.2.12479018"
 
 if [[ "$(uname -m)" == "arm64" || "$(uname -m)" == "aarch64" ]]; then
@@ -34,8 +38,8 @@ resolve_java_home() {
         "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
         "/usr/local/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
         "/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-        "/usr/lib/jvm/java-21-openjdk-amd64"
-        "/usr/lib/jvm/java-17-openjdk-amd64"
+        /usr/lib/jvm/java-21-openjdk*
+        /usr/lib/jvm/java-17-openjdk*
     )
     local dir
     for dir in "${candidates[@]}"; do
@@ -86,7 +90,11 @@ export_env() {
     local java_home
     java_home="$(resolve_java_home)"
     if [[ -z "$java_home" ]]; then
-        echo "error: JDK 17 or 21 not found. Run 'just android-setup' first." >&2
+        if [[ "$(uname -s)" == "Darwin" ]]; then
+            echo "error: JDK 17 or 21 not found. Run 'just android-setup' first." >&2
+        else
+            echo "error: JDK 17 or 21 not found. Install one, or set JAVA_HOME to it." >&2
+        fi
         exit 1
     fi
     export JAVA_HOME="$java_home"
@@ -126,13 +134,9 @@ cmd_setup() {
     export_env
     mkdir -p "$ANDROID_HOME"
 
-    local sdkmanager avdmanager
+    local sdkmanager
     sdkmanager="$(find_cmdline_tool sdkmanager)" || {
         echo "error: sdkmanager not found. Install Android command-line tools and retry." >&2
-        exit 1
-    }
-    avdmanager="$(find_cmdline_tool avdmanager)" || {
-        echo "error: avdmanager not found. Install Android command-line tools and retry." >&2
         exit 1
     }
 
@@ -142,16 +146,17 @@ cmd_setup() {
     echo "Accepting Android SDK licenses..."
     yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
 
-    echo "Installing Android SDK platform, NDK ${NDK_VERSION}, emulator, and ${EMU_ABI} system image..."
+    echo "Installing Android NDK ${NDK_VERSION}, emulator, and ${EMU_ABI} system image..."
     "$sdkmanager" --sdk_root="$ANDROID_HOME" \
         "cmdline-tools;latest" \
         "platform-tools" \
         "emulator" \
-        "platforms;android-${API_LEVEL}" \
-        "build-tools;${BUILD_TOOLS}" \
         "ndk;${NDK_VERSION}" \
         "$SYSTEM_IMAGE"
 
+    # avdmanager looks for system images in the SDK it was installed in, so
+    # name this one, in case it is Homebrew's copy.
+    local avdmanager
     avdmanager="$(find_cmdline_tool avdmanager)"
     local avd_opts="-Dcom.android.sdkmanager.toolsdir=${ANDROID_HOME}/cmdline-tools/latest"
 
@@ -169,10 +174,33 @@ cmd_setup() {
     echo "Android emulator setup complete. Run 'just android-dev' to preview Overtone."
 }
 
-has_online_device() {
-    adb devices | awk 'NR>1 && $2=="device" { found=1 } END { exit !found }'
+# Serials of the devices in one of adb's states, such as "device".
+devices_in_state() {
+    adb devices | awk -v state="$1" 'NR>1 && $2==state { print $1 }'
 }
 
+# Waits until a device has booted. With the emulator's process id, also stops
+# when that process ends.
+wait_for_boot() {
+    local serial="$1" pid="${2:-}" log="${3:-}"
+    local tries=0
+    while [[ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ]]; do
+        if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null; then
+            echo "error: the emulator stopped before it finished booting:" >&2
+            tail -n 5 "$log" >&2
+            exit 1
+        fi
+        tries=$((tries + 1))
+        if (( tries > 120 )); then
+            echo "error: timed out waiting for ${serial} to boot${log:+ (see ${log})}." >&2
+            exit 1
+        fi
+        sleep 2
+    done
+}
+
+# Picks the one device to use and exports it as ANDROID_SERIAL, which adb
+# follows, so other attached devices don't get in the way.
 cmd_emu() {
     export_env
     if ! command -v adb >/dev/null 2>&1 || ! command -v emulator >/dev/null 2>&1; then
@@ -180,9 +208,22 @@ cmd_emu() {
         exit 1
     fi
 
-    if has_online_device; then
-        echo "Using already-running Android device/emulator:"
-        adb devices
+    if [[ -z "${ANDROID_SERIAL:-}" ]]; then
+        local ready
+        ready="$(devices_in_state device)"
+        if [[ "$ready" == *$'\n'* ]]; then
+            echo "error: several Android devices are connected. Choose one with ANDROID_SERIAL:" >&2
+            echo "$ready" >&2
+            exit 1
+        fi
+        # An emulator that is still starting shows as offline.
+        ANDROID_SERIAL="${ready:-$(devices_in_state offline | grep '^emulator-' | head -n 1 || true)}"
+    fi
+
+    if [[ -n "$ANDROID_SERIAL" ]]; then
+        export ANDROID_SERIAL
+        echo "Using the Android device ${ANDROID_SERIAL}."
+        wait_for_boot "$ANDROID_SERIAL"
         return 0
     fi
 
@@ -191,21 +232,13 @@ cmd_emu() {
         exit 1
     fi
 
-    local log="/tmp/overtone-android-emulator.log"
+    export ANDROID_SERIAL="emulator-${EMU_PORT}"
+    local log="${TMPDIR:-/tmp}/overtone-android-emulator.log"
     echo "Starting Android emulator '${AVD_NAME}' (log: ${log})..."
-    nohup emulator -avd "$AVD_NAME" -no-snapshot-save >"$log" 2>&1 </dev/null &
+    nohup emulator -avd "$AVD_NAME" -port "$EMU_PORT" -no-snapshot-save >"$log" 2>&1 </dev/null &
 
     echo "Waiting for Android to finish booting..."
-    adb wait-for-device
-    local tries=0
-    while [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ]]; do
-        tries=$((tries + 1))
-        if (( tries > 120 )); then
-            echo "error: timed out waiting for emulator to boot (see ${log})." >&2
-            exit 1
-        fi
-        sleep 2
-    done
+    wait_for_boot "$ANDROID_SERIAL" "$!" "$log"
     echo "Android emulator '${AVD_NAME}' is ready."
 }
 
@@ -238,7 +271,7 @@ cmd_push_music() {
     fi
     cmd_emu
     local dest="/sdcard/Music/overtone-test"
-    echo "Pushing '${src}' to emulator '${dest}'..."
+    echo "Pushing '${src}' to '${dest}' on ${ANDROID_SERIAL}..."
     adb shell mkdir -p "$dest"
     adb push "${src}/." "$dest/"
     echo "Done. In Overtone Settings > Library folders, add /storage/emulated/0/Music and scan."
