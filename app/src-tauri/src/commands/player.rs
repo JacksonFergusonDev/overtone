@@ -7,8 +7,9 @@ use std::sync::Arc;
 use overtone_audio::analysis::beats::is_model_result;
 use overtone_audio::playback::output_devices;
 use overtone_audio::tags::read_cover_art;
+use overtone_core::apple::AppleFeatureState;
 use overtone_core::model::{BeatStructure, OutputDevice, OutputDevices, PlaybackState, TrackId};
-use overtone_core::{beat_cache, beat_fusion};
+use overtone_core::{beat_cache, beat_fusion, music_map};
 use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, Manager, Runtime, State};
 
@@ -188,11 +189,30 @@ pub async fn analyze_track_beats<R: Runtime>(
 
     let dirs = state.beat_dirs();
 
+    let beat_hash = audio_hash.clone();
     let beats = tauri::async_runtime::spawn_blocking(move || {
-        beat_cache::beats(&dirs, &path, audio_hash.as_deref()).map_err(CommandError::internal)
+        beat_cache::beats(&dirs, &path, beat_hash.as_deref()).map_err(CommandError::internal)
     })
     .await
     .map_err(|err| join_error(&err))??;
+
+    let apple_ready = super::apple::features(&state, false)
+        .music_understanding
+        .state
+        == AppleFeatureState::Ready;
+    if !apple_ready {
+        // Don't block beat-grid loading on cross-platform stem analysis or
+        // fuse Beat This! with its own grid; just apply labeled sections if
+        // a map is already stored.
+        let mut beats = beats;
+        let stored = state.with_library(|library| {
+            music_map::load_any(library, track_id, audio_hash.as_deref())
+        })?;
+        if let Some(map) = stored {
+            music_map::apply_structure(&mut beats, &map);
+        }
+        return Ok(beats);
+    }
 
     let is_model_result_flag = is_model_result(&beats);
     let map = tauri::async_runtime::spawn_blocking(move || {

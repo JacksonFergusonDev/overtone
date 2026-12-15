@@ -29,7 +29,13 @@ export function resetMusicMaps(): void {
 }
 
 function ready(): boolean {
-  return useApple.getState().features?.music_understanding.state === "ready";
+  return useApple.getState().features !== null;
+}
+
+/** Whether track music maps are ready to load (Apple Music Understanding on
+ * macOS 27+, or Overtone's cross-platform on-device models elsewhere). */
+export function useMusicMapsReady(): boolean {
+  return useApple((s) => s.features !== null);
 }
 
 /**

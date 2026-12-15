@@ -72,16 +72,61 @@ pub(crate) fn music_map_for(
     state: &AppState,
     track_id: TrackId,
 ) -> Result<Option<MusicMap>, CommandError> {
+    let apple_ready = features(state, false).music_understanding.state == AppleFeatureState::Ready;
     let (path, audio_hash, stored) = state.with_library(|library| {
         let track = library.track(track_id)?;
-        let stored = music_map::load(library, track_id, track.audio_hash.as_deref())?;
+        let stored = music_map::load_any(library, track_id, track.audio_hash.as_deref())?;
         Ok((PathBuf::from(track.path), track.audio_hash, stored))
     })?;
     if stored.is_some() {
         return Ok(stored);
     }
-    if features(state, false).music_understanding.state != AppleFeatureState::Ready {
-        return Ok(None);
+    if !apple_ready {
+        let _guard = state
+            .local_music_analyzer()
+            .lock()
+            .map_err(|_| CommandError::internal("local music analyzer lock poisoned"))?;
+        // Another request may have analyzed it while this one waited.
+        let stored = state.with_library(|library| {
+            music_map::load_any(library, track_id, audio_hash.as_deref())
+        })?;
+        if stored.is_some() {
+            return Ok(stored);
+        }
+        let beats = state.beat_dirs();
+        match music_map::analyze_local(&path, Some(&beats), &beats.models, audio_hash.as_deref()) {
+            Ok(Some((map, label))) => {
+                state.with_library(|library| {
+                    music_map::save_with_version(
+                        library,
+                        track_id,
+                        music_map::LOCAL_MAP_VERSION,
+                        Some((&map, &label)),
+                        audio_hash.as_deref(),
+                    )
+                })?;
+                return Ok(Some(map));
+            }
+            Ok(None) => {
+                state.with_library(|library| {
+                    music_map::save_with_version(
+                        library,
+                        track_id,
+                        music_map::LOCAL_MAP_VERSION,
+                        None,
+                        audio_hash.as_deref(),
+                    )
+                })?;
+                return Ok(None);
+            }
+            Err(err) => {
+                log::warn!(
+                    "Cross-platform music map couldn't analyze {}: {err}",
+                    path.display()
+                );
+                return Ok(None);
+            }
+        }
     }
     let mut analyzer = state
         .music_analyzer()
@@ -144,22 +189,25 @@ pub struct TrackMusicSummary {
     pub summary: MusicSummary,
 }
 
-/// Summaries of every track with a current music map. Empty on Macs
-/// without Music Understanding, unless an earlier one stored maps.
+/// Summaries of every track with a current music map (Apple Music Understanding
+/// on macOS 27+, or Overtone's cross-platform `rten` models elsewhere).
 #[tauri::command(async)]
 pub fn music_summaries(state: State<'_, AppState>) -> Result<Vec<TrackMusicSummary>, CommandError> {
     state.with_library(|library| {
-        Ok(library
-            .music_summaries(music_map::MAP_VERSION)?
+        let mut summaries = library.music_summaries(music_map::MAP_VERSION)?;
+        summaries.extend(library.music_summaries(music_map::LOCAL_MAP_VERSION)?);
+        Ok(summaries
             .into_iter()
             .map(|(track_id, summary)| TrackMusicSummary { track_id, summary })
             .collect())
     })
 }
 
-/// Maps `track_ids`, or every track without a current map for `None`, with
-/// Music Understanding, then compares their beat grids with Beat This!. Shares the job slot with audits, so `cancel_audit`
-/// stops it after the tracks in flight.
+/// Maps `track_ids`, or every track without a current map for `None`, using
+/// Apple Music Understanding when available or Overtone's cross-platform
+/// `rten` models (`Beat This!` + `umxhq` + `yamnet.onnx`) elsewhere. Shares
+/// the job slot with audits, so `cancel_audit` stops it after the tracks in
+/// flight.
 #[tauri::command]
 pub async fn map_music<R: Runtime>(
     app: AppHandle<R>,
@@ -167,12 +215,7 @@ pub async fn map_music<R: Runtime>(
     on_progress: Channel<MusicPassProgress>,
 ) -> Result<MusicPassReport, CommandError> {
     let state = app.state::<AppState>();
-    if features(&state, false).music_understanding.state != AppleFeatureState::Ready {
-        return Err(CommandError {
-            code: "unavailable".into(),
-            message: "Music Understanding isn't available on this Mac".into(),
-        });
-    }
+    let apple_ready = features(&state, false).music_understanding.state == AppleFeatureState::Ready;
     let slot = state.start_audit()?;
     let library_path = state.library_path().to_path_buf();
     let beats = state.beat_dirs();
@@ -181,6 +224,7 @@ pub async fn map_music<R: Runtime>(
             &library_path,
             track_ids,
             beats,
+            apple_ready,
             slot.cancel_flag(),
             &|progress| {
                 let _ = on_progress.send(progress);
@@ -196,22 +240,34 @@ pub fn run_music_pass(
     library_path: &Path,
     ids: Option<Vec<TrackId>>,
     beats: BeatDirs,
+    apple_ready: bool,
     cancel: Arc<AtomicBool>,
     on_progress: &(dyn Fn(MusicPassProgress) + Sync),
 ) -> Result<MusicPassReport, CommandError> {
     let mut library = Library::open(library_path).map_err(CoreError::from)?;
+    let model_dir = beats.models.clone();
     let options = MusicPassOptions {
         cancel: Some(cancel),
         beats: Some(beats),
         ..MusicPassOptions::default()
     };
-    let report = music_pass::map_tracks(&mut library, ids.as_deref(), &options, on_progress)?;
+    let report = if apple_ready {
+        music_pass::map_tracks(&mut library, ids.as_deref(), &options, on_progress)?
+    } else {
+        music_pass::map_tracks_local(
+            &mut library,
+            ids.as_deref(),
+            &options,
+            &model_dir,
+            on_progress,
+        )?
+    };
     if let Some(reason) = &report.stopped {
-        log::warn!("Music Understanding pass stopped early: {reason}");
+        log::warn!("Music map pass stopped early: {reason}");
     }
     for failure in &report.failed {
         log::warn!(
-            "Music Understanding couldn't analyze track {}: {}",
+            "Music map couldn't analyze track {}: {}",
             failure.track_id.0,
             failure.message
         );

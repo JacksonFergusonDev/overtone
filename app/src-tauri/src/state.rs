@@ -38,6 +38,9 @@ pub struct AppState {
     /// Monotonic generation token for Quick Double prepare/stop and single-track loads
     /// so slower superseded `double_prepare` tasks never clobber newer cache or playback state.
     double_prepare_gen: AtomicU64,
+    /// Serializes on-demand cross-platform (`rten`) music map analyses so
+    /// concurrent UI requests don't oversubscribe CPU threads or memory.
+    local_music_analyzer: Mutex<()>,
     player: Arc<PlaybackEngine>,
     media: MediaSession,
     stage: Stage,
@@ -69,6 +72,7 @@ impl AppState {
             music_analyzer: Mutex::default(),
             double_cache: Mutex::default(),
             double_prepare_gen: AtomicU64::new(0),
+            local_music_analyzer: Mutex::default(),
             player: Arc::new(PlaybackEngine::new()),
             media: MediaSession::default(),
             stage: Stage::default(),
@@ -127,6 +131,10 @@ impl AppState {
 
     pub fn double_prepare_gen(&self) -> u64 {
         self.double_prepare_gen.load(Ordering::Acquire)
+    }
+
+    pub fn local_music_analyzer(&self) -> &Mutex<()> {
+        &self.local_music_analyzer
     }
 
     pub fn player(&self) -> &Arc<PlaybackEngine> {

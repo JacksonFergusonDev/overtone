@@ -36,7 +36,6 @@ import {
 } from "../lib/inspectViewport";
 import type { ReviewStatus, Track } from "../lib/types";
 import { openPalette, reviewTrack, stepInspectedTrack } from "../store/actions";
-import { useAppleFeatureReady } from "../store/apple";
 import { useDetails } from "../store/details";
 import {
   ensureTrackForensics,
@@ -55,6 +54,7 @@ import {
   useMusicMap,
   useMusicMapChecked,
   useMusicMapLoading,
+  useMusicMapsReady,
 } from "../store/musicMaps";
 import { playTrack, togglePlay, usePlayer } from "../store/player";
 import { useVisibleIds } from "../store/selectors";
@@ -136,7 +136,7 @@ function TrackInspectBody({
   const map = useMusicMap(track.id);
   const mapLoading = useMusicMapLoading(track.id);
   const mapChecked = useMusicMapChecked(track.id);
-  const mapsReady = useAppleFeatureReady("music_understanding");
+  const mapsReady = useMusicMapsReady();
   const specKey = spectrogramKey(track.id, prefs.log);
   const specImage = useLibrary((s) => s.spectrograms.get(specKey));
   const specLoading = useLibrary((s) => s.loadingSpectrograms.has(specKey));
