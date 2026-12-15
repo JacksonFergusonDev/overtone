@@ -6,6 +6,14 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+default = ["dj-sync"]
+dj-sync = [
+    "dep:overtone-sync-rekordbox",
+    "dep:overtone-sync-serato",
+    "dep:overtone-sync-traktor",
+]
+
 [dependencies]
 overtone-apple-helper.workspace = true
 overtone-audio.workspace = true
@@ -14,10 +22,9 @@ overtone-metadata.workspace = true
 overtone-fs.workspace = true
 overtone-library.workspace = true
 overtone-model.workspace = true
-overtone-sync-rekordbox.workspace = true
-overtone-sync-serato.workspace = true
-overtone-sync-traktor.workspace = true
-compress-tools.workspace = true
+overtone-sync-rekordbox = { workspace = true, optional = true }
+overtone-sync-serato = { workspace = true, optional = true }
+overtone-sync-traktor = { workspace = true, optional = true }
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -28,6 +35,10 @@ unicode-normalization.workspace = true
 sysinfo = { workspace = true, features = ["disk"] }
 walkdir.workspace = true
 zip.workspace = true
+
+# Android has no system libarchive to link.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+compress-tools.workspace = true
 
 [dev-dependencies]
 overtone-sync-rekordbox = { workspace = true, features = ["fixture"] }

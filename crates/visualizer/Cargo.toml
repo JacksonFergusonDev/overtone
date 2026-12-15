@@ -6,11 +6,15 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+default = ["gpu"]
+gpu = ["dep:bytemuck", "dep:log", "dep:overtone-model", "dep:wgpu"]
+
 [dependencies]
-bytemuck.workspace = true
-log.workspace = true
-overtone-model.workspace = true
-wgpu.workspace = true
+bytemuck = { workspace = true, optional = true }
+log = { workspace = true, optional = true }
+overtone-model = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
 
 [dev-dependencies]
 overtone-audio.workspace = true
@@ -18,6 +22,14 @@ pollster.workspace = true
 png.workspace = true
 serde_json.workspace = true
 winit.workspace = true
+
+[[example]]
+name = "capture"
+required-features = ["gpu"]
+
+[[example]]
+name = "particles"
+required-features = ["gpu"]
 
 [lints]
 workspace = true

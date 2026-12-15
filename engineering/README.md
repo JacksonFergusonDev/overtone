@@ -41,3 +41,4 @@
 - [Music Understanding integration plan](plans/music-understanding.md)
 - [Quick Double plan](plans/quick-double.md)
 - [Visualizer audit](plans/visualizer-audit.md)
+- [Android APK port plan](plans/android-port.md)

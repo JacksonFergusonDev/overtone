@@ -73,9 +73,7 @@ pub fn edit_via_copy(
     let temp = tempfile::Builder::new()
         .prefix(".overtone-")
         .suffix(".tmp")
-        .make_in(dir, |temp_path| {
-            reflink_copy::reflink_or_copy(path, temp_path).map(|_| ())
-        })
+        .make_in(dir, |temp_path| clone_or_copy(path, temp_path))
         .map_err(|source| FsError::io(path, source))?;
     edit(temp.path())?;
     sync_file(temp.path()).map_err(|source| FsError::io(temp.path(), source))?;
@@ -114,10 +112,22 @@ pub fn create_new_via_temp(
             .map_err(|source| FsError::io(&*temp, source))?;
     }
     sync_file(&temp).map_err(|source| FsError::io(&*temp, source))?;
-    // `persist_noclobber` uses a hard link plus unlink, so it fails rather
-    // than replacing a file that appeared meanwhile.
+    // `persist_noclobber` uses an exclusive rename or a hard link, so it
+    // fails rather than replacing a file that appeared meanwhile. Android's
+    // shared storage supports neither, so there the name is reserved first.
+    #[cfg(not(target_os = "android"))]
     temp.persist_noclobber(path)
         .map_err(|err| FsError::io(path, err.error))?;
+    #[cfg(target_os = "android")]
+    if let Err(err) = temp.persist_noclobber(path) {
+        if !matches!(
+            err.error.kind(),
+            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::Unsupported
+        ) {
+            return Err(FsError::io(path, err.error));
+        }
+        persist_reserving(err.path, path).map_err(|source| FsError::io(path, source))?;
+    }
     sync_dir(dir);
     Ok(())
 }
@@ -141,7 +151,7 @@ pub fn backup_file(
         .file_name()
         .ok_or_else(|| FsError::io(source, std::io::Error::other("path has no file name")))?;
     let dest = unique_path(&folder.join(name));
-    reflink_copy::reflink_or_copy(source, &dest).map_err(|err| FsError::io(source, err))?;
+    clone_or_copy(source, &dest).map_err(|err| FsError::io(source, err))?;
     Ok(dest)
 }
 
@@ -163,9 +173,52 @@ pub fn backup_files(
             .file_name()
             .ok_or_else(|| FsError::io(source, std::io::Error::other("path has no file name")))?;
         let dest = unique_path(&folder.join(name));
-        reflink_copy::reflink_or_copy(source, &dest).map_err(|err| FsError::io(source, err))?;
+        clone_or_copy(source, &dest).map_err(|err| FsError::io(source, err))?;
     }
     Ok(folder)
+}
+
+/// Clones `from` to the new file `to`, or copies it where cloning isn't
+/// supported. Fails if `to` exists.
+fn clone_or_copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    match reflink_copy::reflink_or_copy(from, to) {
+        // Android's security policy answers the clone request itself with
+        // "permission denied", which `reflink_or_copy` takes as final.
+        Err(err)
+            if cfg!(target_os = "android")
+                && err.kind() == std::io::ErrorKind::PermissionDenied =>
+        {
+            copy_new(from, to)
+        }
+        result => result.map(|_| ()),
+    }
+}
+
+/// Copies `from` with its permissions to the new file `to`. Fails if `to`
+/// exists, and removes a partial copy.
+fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut source = File::open(from)?;
+    let mut dest = File::options().write(true).create_new(true).open(to)?;
+    let copied = std::io::copy(&mut source, &mut dest)
+        .and_then(|_| source.metadata())
+        .and_then(|metadata| dest.set_permissions(metadata.permissions()));
+    if copied.is_err() {
+        drop(dest);
+        let _ = std::fs::remove_file(to);
+    }
+    copied
+}
+
+/// Moves `temp` to `path` where neither exclusive renames nor hard links
+/// work. Creating an empty file reserves the name atomically, so a file that
+/// is already there fails the move instead of being replaced.
+#[cfg(any(test, target_os = "android"))]
+fn persist_reserving(temp: tempfile::TempPath, path: &Path) -> std::io::Result<()> {
+    File::options().write(true).create_new(true).open(path)?;
+    temp.persist(path).map_err(|err| {
+        let _ = std::fs::remove_file(path);
+        err.error
+    })
 }
 
 fn parent_dir(path: &Path) -> &Path {
@@ -389,6 +442,47 @@ mod tests {
 #[cfg(test)]
 mod create_new_tests {
     use super::*;
+
+    #[test]
+    fn copy_new_keeps_permissions_and_never_replaces() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let from = dir.path().join("a.flac");
+        let to = dir.path().join("b.flac");
+        std::fs::write(&from, b"audio").expect("seed");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o640)).expect("chmod");
+        }
+        copy_new(&from, &to).expect("copy");
+        assert_eq!(std::fs::read(&to).expect("read"), b"audio");
+        assert_eq!(
+            std::fs::metadata(&to).expect("stat").permissions(),
+            std::fs::metadata(&from).expect("stat").permissions()
+        );
+
+        std::fs::write(&to, b"someone else's").expect("seed");
+        let err = copy_new(&from, &to).expect_err("exists");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&to).expect("read"), b"someone else's");
+    }
+
+    #[test]
+    fn persist_reserving_moves_once_and_never_replaces() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let path = dir.path().join("out.m4a");
+        let temp = |contents: &[u8]| {
+            let temp = tempfile::NamedTempFile::new_in(dir.path()).expect("temp");
+            std::fs::write(temp.path(), contents).expect("fill");
+            temp.into_temp_path()
+        };
+        persist_reserving(temp(b"first"), &path).expect("move");
+        assert_eq!(std::fs::read(&path).expect("read"), b"first");
+        let err = persist_reserving(temp(b"second"), &path).expect_err("exists");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).expect("read"), b"first");
+        assert_eq!(std::fs::read_dir(dir.path()).expect("list").count(), 1);
+    }
 
     #[test]
     fn creates_once_and_never_replaces() {
