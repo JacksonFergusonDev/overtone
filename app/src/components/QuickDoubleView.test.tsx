@@ -69,10 +69,17 @@ describe("QuickDoubleView", () => {
       expect.objectContaining({ solo: null }),
     );
 
-    // E cycles from Bass Swap to Vocal-Aware.
+    // E cycles from Double Drop to Ext. Phrase.
     await user.keyboard("e");
     expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
-      expect.objectContaining({ eq_preset: "vocal_aware" }),
+      expect.objectContaining({
+        transition: expect.objectContaining({
+          preset: "extended_phrase",
+          anchor: "straddle_drop",
+          duration_bars: 16,
+          curve: "s_curve",
+        }),
+      }),
     );
 
     // . nudges Deck B +5 ms from -3.5 ms to +1.5 ms.
@@ -80,6 +87,129 @@ describe("QuickDoubleView", () => {
     expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
       expect.objectContaining({ nudge_ms: 1.5 }),
     );
+  });
+
+  it("switches all 6 transition presets, toggles Vocal Duck, and tunes/resets Fine-Tune parameters", async () => {
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("row", { name: /Alpha/ }));
+    await user.keyboard("d");
+    await screen.findByText(/Match 91/);
+
+    // Verify all 6 preset buttons are visible and Double Drop is active initially.
+    const presetGroup = screen.getByRole("group", {
+      name: "Transition preset",
+    });
+    expect(
+      within(presetGroup).getByRole("button", { name: "Double Drop" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    // Click Filter Sweep preset.
+    await user.click(
+      within(presetGroup).getByRole("button", { name: "Filter Sweep" }),
+    );
+    expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        transition: expect.objectContaining({
+          preset: "filter_sweep",
+          duration_bars: 8,
+          curve: "exponential",
+          filter_sweep: 0.78,
+        }),
+      }),
+    );
+
+    // Toggle Vocal Duck and verify it persists when switching to Echo Wash.
+    const vocalDuckBtn = within(presetGroup).getByRole("button", {
+      name: "Vocal Duck",
+    });
+    await user.click(vocalDuckBtn);
+    expect(vocalDuckBtn).toHaveAttribute("aria-pressed", "true");
+    expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        transition: expect.objectContaining({
+          preset: "filter_sweep",
+          vocal_ducking: true,
+        }),
+      }),
+    );
+
+    await user.click(
+      within(presetGroup).getByRole("button", { name: "Echo Wash" }),
+    );
+    expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        transition: expect.objectContaining({
+          preset: "echo_out_wash",
+          echo_wet: 0.65,
+          reverb_wet: 0.48,
+          vocal_ducking: true,
+        }),
+      }),
+    );
+
+    // Fine-Tune strip starts collapsed and opens with T shortcut.
+    expect(
+      screen.queryByRole("region", { name: "Transition fine-tune" }),
+    ).not.toBeInTheDocument();
+    await user.keyboard("t");
+    const fineTune = screen.getByRole("region", {
+      name: "Transition fine-tune",
+    });
+    expect(fineTune).toBeInTheDocument();
+
+    // Change Duration to 16b, Curve to S-Curve, and Filter Sweep slider to 0.9.
+    await user.click(
+      within(
+        within(fineTune).getByRole("group", { name: "Duration" }),
+      ).getByRole("button", { name: "16b" }),
+    );
+    expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        transition: expect.objectContaining({ duration_bars: 16 }),
+      }),
+    );
+
+    await user.click(
+      within(within(fineTune).getByRole("group", { name: "Curve" })).getByRole(
+        "button",
+        { name: "S-Curve" },
+      ),
+    );
+    expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        transition: expect.objectContaining({ curve: "s_curve" }),
+      }),
+    );
+
+    const sweepSlider = within(fineTune).getByRole("slider", {
+      name: "Filter sweep",
+    });
+    fireEvent.change(sweepSlider, { target: { value: "0.9" } });
+    expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        transition: expect.objectContaining({ filter_sweep: 0.9 }),
+      }),
+    );
+
+    // Tune button shows active customization dot; Reset restores preset defaults while keeping Vocal Duck.
+    expect(
+      screen.getByLabelText("Customized from preset defaults"),
+    ).toBeInTheDocument();
+    await user.click(within(fineTune).getByRole("button", { name: "Reset" }));
+    expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        transition: expect.objectContaining({
+          preset: "echo_out_wash",
+          duration_bars: 4,
+          curve: "exponential",
+          filter_sweep: 0.3,
+          vocal_ducking: true,
+        }),
+      }),
+    );
+    expect(
+      screen.queryByLabelText("Customized from preset defaults"),
+    ).not.toBeInTheDocument();
   });
 
   it("loads two explicitly selected library tracks as Deck A and Deck B", async () => {
@@ -201,5 +331,25 @@ describe("QuickDoubleView", () => {
         track_b: 1,
       }),
     );
+  });
+
+  it("shows a Deck A picker when opened from sidebar with no selection and loads clicked song as Deck A", async () => {
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: /Quick Double/ }));
+
+    // Should NOT silently auto-load an arbitrary track into Deck A.
+    expect(backend.doublePrepare).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("region", { name: "Choose Deck A" }),
+    ).toBeInTheDocument();
+
+    // Clicking a track in the picker loads THAT track as Deck A with its best-fit Deck B.
+    await user.click(screen.getByRole("option", { name: /Bravo/ }));
+    expect(backend.doublePrepare).toHaveBeenCalledWith(
+      expect.objectContaining({
+        track_a: 2,
+      }),
+    );
+    expect(backend.doublePrepare.mock.calls[0][0].track_b).not.toBe(2);
   });
 });

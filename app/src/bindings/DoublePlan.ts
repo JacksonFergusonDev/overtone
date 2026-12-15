@@ -2,8 +2,8 @@
 import type { DeckSide } from "./DeckSide";
 import type { DoubleCompatibility } from "./DoubleCompatibility";
 import type { DoubleDeckSummary } from "./DoubleDeckSummary";
-import type { DoubleEqPreset } from "./DoubleEqPreset";
 import type { DoubleStretchMode } from "./DoubleStretchMode";
+import type { DoubleTransitionConfig } from "./DoubleTransitionConfig";
 
 /**
  * Complete alignment, EQ, and loudness plan for a loaded Quick Double pair.
@@ -32,4 +32,4 @@ nudge_ms: number,
 /**
  * Whole-bar phrase offset applied to Deck B relative to Deck A's drop.
  */
-bar_offset_b: number, eq_preset: DoubleEqPreset, bass_owner: DeckSide, stretch_mode: DoubleStretchMode, };
+bar_offset_b: number, transition: DoubleTransitionConfig, bass_owner: DeckSide, stretch_mode: DoubleStretchMode, };

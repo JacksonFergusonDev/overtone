@@ -39,7 +39,7 @@ export function goTo(view: View): void {
     setView(view);
     const qd = useQuickDouble.getState();
     if (!qd.plan && !qd.loading) {
-      seedQuickDoubleFromContext(false, sourceTable);
+      seedQuickDoubleFromContext(false, sourceTable, false);
     }
     return;
   }
@@ -128,6 +128,7 @@ export function openTracksInQuickDouble(
 function seedQuickDoubleFromContext(
   autoplay: boolean,
   sourceTable: TableKey | null = activeTable(useUi.getState()),
+  allowArbitraryFallback = true,
 ): void {
   const ui = useUi.getState();
   const key = sourceTable ?? activeTable(ui);
@@ -160,11 +161,12 @@ function seedQuickDoubleFromContext(
     playable(usePlayer.getState().currentId as TrackId)
       ? (usePlayer.getState().currentId as TrackId)
       : null) ??
-    lib.order.find(playable) ??
-    null;
+    (allowArbitraryFallback ? (lib.order.find(playable) ?? null) : null);
 
   if (deckA === null) {
-    notify("Add at least two playable tracks to use Quick Double.");
+    if (allowArbitraryFallback) {
+      notify("Add at least two playable tracks to use Quick Double.");
+    }
     return;
   }
 

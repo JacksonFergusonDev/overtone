@@ -1,18 +1,20 @@
 import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
 import {
-  EQ_PRESET_ORDER,
+  TRANSITION_PRESET_ORDER,
+  defaultTransitionConfig,
   rankDeckBCandidates,
   type CandidateFilters,
   type CandidateMatch,
 } from "../lib/quickDouble";
 import type {
   DeckSide,
-  DoubleEqPreset,
   DoubleLiveControls,
   DoublePlan,
   DoublePlaybackState,
   DoubleStretchMode,
+  DoubleTransitionConfig,
+  DoubleTransitionPreset,
   TrackId,
 } from "../lib/types";
 import { clampTime } from "../lib/waveform";
@@ -29,7 +31,7 @@ export interface QuickDoubleStore {
   preRollBars: number;
   postDropBars: 32 | 48;
   stretchMode: DoubleStretchMode;
-  eqPreset: DoubleEqPreset;
+  transition: DoubleTransitionConfig;
   bassOwner: DeckSide;
   solo: DeckSide | null;
   barOffsetB: number;
@@ -53,7 +55,7 @@ const initialState: QuickDoubleStore = {
   preRollBars: 16,
   postDropBars: 32,
   stretchMode: "master_tempo",
-  eqPreset: "bass_swap",
+  transition: defaultTransitionConfig("double_drop"),
   bassOwner: "a",
   solo: null,
   barOffsetB: 0,
@@ -132,7 +134,7 @@ function applyDoublePlaybackState(native: DoublePlaybackState): void {
     duration,
     dropSec:
       native.drop_sec > 0 ? native.drop_sec : useQuickDouble.getState().dropSec,
-    eqPreset: native.eq_preset,
+    transition: native.transition,
     bassOwner: native.bass_owner,
     solo: native.solo,
     nudgeMs: native.nudge_ms,
@@ -167,6 +169,7 @@ function startDoublePolling(): void {
 // When single-track playback starts in the main player bar, yield Quick Double polling.
 usePlayer.subscribe((state, prev) => {
   if (state.playing && !prev.playing && useQuickDouble.getState().playing) {
+    transportSeq += 1;
     const pos = doublePlaybackClock().position;
     stopDoublePolling();
     setDoubleClock(pos, useQuickDouble.getState().duration, false);
@@ -197,7 +200,17 @@ export function currentCandidatesForDeckA(
   const lib = useLibrary.getState();
   const trackA = lib.tracks.get(trackAId);
   if (!trackA) return [];
-  return rankDeckBCandidates(trackA, lib.tracks, lib.order, lib.music, filters);
+  const plan = useQuickDouble.getState().plan;
+  const resolvedBpmA =
+    plan && plan.deck_a.track_id === trackAId ? plan.deck_a.bpm : null;
+  return rankDeckBCandidates(
+    trackA,
+    lib.tracks,
+    lib.order,
+    lib.music,
+    filters,
+    resolvedBpmA,
+  );
 }
 
 interface PrepareOverrides {
@@ -205,7 +218,7 @@ interface PrepareOverrides {
   anchorBId?: string | null;
   postDropBars?: 32 | 48;
   stretchMode?: DoubleStretchMode;
-  eqPreset?: DoubleEqPreset;
+  transition?: DoubleTransitionConfig;
   bassOwner?: DeckSide;
   barOffsetB?: number;
   nudgeMs?: number | null;
@@ -247,7 +260,7 @@ export async function loadDoublePair(
         : null;
   const postDropBars = overrides.postDropBars ?? prev.postDropBars;
   const stretchMode = overrides.stretchMode ?? prev.stretchMode;
-  const eqPreset = overrides.eqPreset ?? prev.eqPreset;
+  const transition = overrides.transition ?? prev.transition;
   const bassOwner = overrides.bassOwner ?? prev.bassOwner;
   const barOffsetB =
     overrides.barOffsetB !== undefined
@@ -278,7 +291,7 @@ export async function loadDoublePair(
   if (libMusic.has(trackBId)) void ensureMusicMap(trackBId);
 
   const seq = ++prepareSeq;
-  transportSeq += 1;
+  const prepareTransportSeq = ++transportSeq;
   stopDoublePolling();
   useQuickDouble.setState({
     trackAId,
@@ -287,7 +300,7 @@ export async function loadDoublePair(
     anchorBId,
     postDropBars,
     stretchMode,
-    eqPreset,
+    transition,
     bassOwner,
     solo: null,
     barOffsetB,
@@ -303,7 +316,7 @@ export async function loadDoublePair(
       anchor_b_id: anchorBId,
       pre_roll_bars: prev.preRollBars,
       post_drop_bars: postDropBars,
-      eq_preset: eqPreset,
+      transition,
       bass_owner: bassOwner,
       stretch_mode: stretchMode,
       bar_offset_b: barOffsetB,
@@ -311,17 +324,32 @@ export async function loadDoublePair(
       autoplay,
     });
     if (seq !== prepareSeq) return;
+    const controlsChangedDuringLoad = transportSeq !== prepareTransportSeq;
+    const latest = useQuickDouble.getState();
     useQuickDouble.setState({
       loading: false,
       plan: snapshot.plan,
       anchorAId: snapshot.plan.deck_a.selected_anchor_id,
       anchorBId: snapshot.plan.deck_b.selected_anchor_id,
-      nudgeMs: snapshot.plan.nudge_ms,
-      barOffsetB: snapshot.plan.bar_offset_b,
+      nudgeMs: controlsChangedDuringLoad
+        ? latest.nudgeMs
+        : snapshot.plan.nudge_ms,
+      barOffsetB: controlsChangedDuringLoad
+        ? latest.barOffsetB
+        : snapshot.plan.bar_offset_b,
       dropSec: snapshot.plan.drop_timeline_sec,
       duration: snapshot.plan.timeline_duration_sec,
     });
     applyDoublePlaybackState(snapshot.state);
+    if (controlsChangedDuringLoad) {
+      pushLiveControls({
+        transition: latest.transition,
+        bass_owner: latest.bassOwner,
+        solo: latest.solo,
+        nudge_ms: latest.nudgeMs,
+        bar_offset_b: latest.barOffsetB,
+      });
+    }
   } catch (err) {
     if (seq !== prepareSeq) return;
     const msg = errorMessage(err);
@@ -333,7 +361,7 @@ export async function loadDoublePair(
 function pushLiveControls(next: DoubleLiveControls): void {
   const seq = ++transportSeq;
   useQuickDouble.setState((s) => ({
-    eqPreset: next.eq_preset,
+    transition: next.transition,
     bassOwner: next.bass_owner,
     solo: next.solo,
     nudgeMs: next.nudge_ms,
@@ -341,14 +369,15 @@ function pushLiveControls(next: DoubleLiveControls): void {
     plan: s.plan
       ? {
           ...s.plan,
-          eq_preset: next.eq_preset,
+          transition: next.transition,
           bass_owner: next.bass_owner,
           nudge_ms: next.nudge_ms,
           bar_offset_b: next.bar_offset_b,
         }
       : null,
   }));
-  if (!useQuickDouble.getState().plan) return;
+  const current = useQuickDouble.getState();
+  if (!current.plan || current.loading) return;
   void backend
     .doubleSetControls(next)
     .then((state) => {
@@ -364,7 +393,7 @@ function pushLiveControls(next: DoubleLiveControls): void {
 function currentControls(): DoubleLiveControls {
   const s = useQuickDouble.getState();
   return {
-    eq_preset: s.eqPreset,
+    transition: s.transition,
     bass_owner: s.bassOwner,
     solo: s.solo,
     nudge_ms: s.nudgeMs,
@@ -388,16 +417,50 @@ export function toggleDeckSolo(side: DeckSide): void {
   });
 }
 
-export function setDoubleEqPreset(preset: DoubleEqPreset): void {
+export function setTransitionPreset(preset: DoubleTransitionPreset): void {
   const cur = currentControls();
-  pushLiveControls({ ...cur, eq_preset: preset });
+  pushLiveControls({
+    ...cur,
+    transition: {
+      ...defaultTransitionConfig(preset),
+      vocal_ducking: cur.transition.vocal_ducking,
+    },
+  });
 }
 
-export function cycleDoubleEqPreset(): void {
+export function cycleTransitionPreset(): void {
   const cur = currentControls();
-  const idx = EQ_PRESET_ORDER.indexOf(cur.eq_preset);
-  const next = EQ_PRESET_ORDER[(idx + 1) % EQ_PRESET_ORDER.length];
-  setDoubleEqPreset(next);
+  const idx = TRANSITION_PRESET_ORDER.indexOf(cur.transition.preset);
+  const next =
+    TRANSITION_PRESET_ORDER[(idx + 1) % TRANSITION_PRESET_ORDER.length];
+  setTransitionPreset(next);
+}
+
+export function patchTransition(patch: Partial<DoubleTransitionConfig>): void {
+  const cur = currentControls();
+  pushLiveControls({
+    ...cur,
+    transition: {
+      ...cur.transition,
+      ...patch,
+    },
+  });
+}
+
+export function toggleVocalDucking(): void {
+  const cur = currentControls();
+  patchTransition({ vocal_ducking: !cur.transition.vocal_ducking });
+}
+
+export function resetTransitionToPreset(): void {
+  const cur = currentControls();
+  pushLiveControls({
+    ...cur,
+    transition: {
+      ...defaultTransitionConfig(cur.transition.preset),
+      vocal_ducking: cur.transition.vocal_ducking,
+    },
+  });
 }
 
 export function nudgeDeckB(deltaMs: number): void {
@@ -440,17 +503,40 @@ export function toggleDoublePlay(): void {
     stopDoublePolling();
     setDoubleClock(pos, s.duration, false);
     useQuickDouble.setState({ playing: false, position: pos });
-    void backend.doublePause().then((native) => {
-      if (seq === transportSeq) applyDoublePlaybackState(native);
-    });
+    void backend
+      .doublePause()
+      .then((native) => {
+        if (seq === transportSeq) applyDoublePlaybackState(native);
+      })
+      .catch((err) => {
+        if (seq === transportSeq) {
+          stopDoublePolling();
+          useQuickDouble.setState({
+            playing: false,
+            error: errorMessage(err),
+          });
+        }
+      });
   } else {
     pauseForQuickDouble();
     setDoubleClock(s.position, s.duration, true);
     useQuickDouble.setState({ playing: true, error: null });
     startDoublePolling();
-    void backend.doublePlay().then((native) => {
-      if (seq === transportSeq) applyDoublePlaybackState(native);
-    });
+    void backend
+      .doublePlay()
+      .then((native) => {
+        if (seq === transportSeq) applyDoublePlaybackState(native);
+      })
+      .catch((err) => {
+        if (seq === transportSeq) {
+          stopDoublePolling();
+          setDoubleClock(s.position, s.duration, false);
+          useQuickDouble.setState({
+            playing: false,
+            error: errorMessage(err),
+          });
+        }
+      });
   }
 }
 
@@ -461,9 +547,16 @@ export function seekDouble(seconds: number): void {
   const seq = ++transportSeq;
   setDoubleClock(target, s.duration, s.playing);
   useQuickDouble.setState({ position: target });
-  void backend.doubleSeek(target).then((native) => {
-    if (seq === transportSeq) applyDoublePlaybackState(native);
-  });
+  void backend
+    .doubleSeek(target)
+    .then((native) => {
+      if (seq === transportSeq) applyDoublePlaybackState(native);
+    })
+    .catch((err) => {
+      if (seq === transportSeq) {
+        useQuickDouble.setState({ error: errorMessage(err) });
+      }
+    });
 }
 
 export function seekDoubleBy(deltaSec: number): void {

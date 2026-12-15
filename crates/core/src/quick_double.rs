@@ -10,13 +10,14 @@ use std::sync::Arc;
 
 use overtone_audio::double::{
     CANONICAL_SAMPLE_RATE, DecodedWindow, DoubleDeckAudio, DoubleSession, TARGET_DROP_LUFS,
-    VOCAL_ACTIVE_THRESHOLD, db_to_linear, decode_deck_window, measure_window_lufs,
-    micro_align_offset_ms, stretch_window, trim_db_for_lufs,
+    VOCAL_ACTIVE_THRESHOLD, db_to_linear, decode_deck_window, evaluate_transition,
+    measure_window_lufs, micro_align_offset_ms, stretch_window, trim_db_for_lufs,
 };
 use overtone_model::{
-    BeatStructure, DoubleAnchor, DoubleAnchorKind, DoubleCompatibility, DoubleDeckSummary,
-    DoubleEqPreset, DoubleLiveControls, DoublePlan, DoublePrepareRequest, GridReview, Instrument,
-    KeyBpm, MusicMap, MusicalKey, SectionKind, TimeRange, TrackId, activity_level, loudness_lufs,
+    BeatStructure, DeckSide, DoubleAnchor, DoubleAnchorKind, DoubleCompatibility,
+    DoubleDeckSummary, DoubleLiveControls, DoublePlan, DoublePrepareRequest,
+    DoubleTransitionConfig, GridReview, Instrument, KeyBpm, MusicMap, MusicalKey, SectionKind,
+    TimeRange, TrackId, activity_level, loudness_lufs,
 };
 use overtone_sync_serato::tags::read_serato_tags;
 
@@ -54,22 +55,33 @@ pub struct CachedDeckWindow {
     pub anchor_id: String,
     pub pre_roll_bars: u32,
     pub post_drop_bars: u32,
+    pub bar_sec_bits: u32,
+    pub anchor_sec_bits: u32,
     pub window: DecodedWindow,
 }
 
 /// Folds `bpm_b` into `bpm_a`'s tempo octave (`1.0x`, `2.0x`, or `0.5x`),
 /// returning `(folded_bpm_b, octave_factor, stretch_pct)`.
+///
+/// Half-time (`0.5x`) and double-time (`2.0x`) folding only apply when the folded
+/// tempo actually lands within `20%` of `bpm_a` and closer than `1.0x`, so unrelated
+/// tempos (such as 128 BPM house vs. 175 BPM DnB) do not fold to 256 BPM and slow down.
 pub fn fold_tempo(bpm_a: f32, bpm_b: f32) -> (f32, f32, f32) {
     if !bpm_a.is_finite() || !bpm_b.is_finite() || bpm_a <= 0.0 || bpm_b <= 0.0 {
-        return (bpm_b.max(120.0), 1.0, 0.0);
+        let fallback = if bpm_b.is_finite() && bpm_b > 0.0 {
+            bpm_b
+        } else {
+            120.0
+        };
+        return (fallback, 1.0, 0.0);
     }
     let mut best_factor = 1.0_f32;
-    let mut best_abs_pct = f32::INFINITY;
-    for factor in [1.0_f32, 2.0, 0.5] {
+    let mut best_abs_pct = ((bpm_a / bpm_b - 1.0) * 100.0).abs();
+    for factor in [2.0_f32, 0.5] {
         let folded = bpm_b * factor;
-        let pct = (bpm_a / folded - 1.0) * 100.0;
-        if pct.abs() < best_abs_pct {
-            best_abs_pct = pct.abs();
+        let abs_pct = ((bpm_a / folded - 1.0) * 100.0).abs();
+        if abs_pct <= 20.0 && abs_pct < best_abs_pct {
+            best_abs_pct = abs_pct;
             best_factor = factor;
         }
     }
@@ -249,16 +261,16 @@ pub fn resolve_anchors(path: &Path, structure: &BeatStructure, bpm: f32) -> Vec<
 pub fn select_anchor<'a>(
     anchors: &'a [DoubleAnchor],
     requested_id: Option<&str>,
-) -> &'a DoubleAnchor {
+) -> Option<&'a DoubleAnchor> {
     if let Some(id) = requested_id
         && let Some(found) = anchors.iter().find(|a| a.id == id)
     {
-        return found;
+        return Some(found);
     }
     anchors
         .iter()
         .find(|a| a.kind == DoubleAnchorKind::Drop)
-        .unwrap_or(&anchors[0])
+        .or_else(|| anchors.first())
 }
 
 /// Estimates a deck's drop loudness (in LUFS), preferring `MusicMap.loudness` over the
@@ -358,7 +370,7 @@ pub fn detect_vocal_clashes(
     bar_frames: usize,
     step_frames: usize,
     sample_rate: u32,
-    eq_preset: DoubleEqPreset,
+    transition: DoubleTransitionConfig,
     bar_offset_b: i32,
     nudge_ms: f32,
 ) -> (Vec<TimeRange>, u32) {
@@ -371,21 +383,12 @@ pub fn detect_vocal_clashes(
         return (Vec::new(), 0);
     }
 
-    let sr = f32::from(u16::try_from(sample_rate).unwrap_or(48_000));
-    let _ = sr;
     let sr_f32 = sample_rate as f32;
+    let bar_sec = (bar_frames.max(1) as f32) / sr_f32;
     #[allow(clippy::cast_possible_truncation)]
     let shift_b = (bar_offset_b as isize)
         .saturating_mul(isize::try_from(bar_frames).unwrap_or(0))
         .saturating_add((f64::from(nudge_ms) / 1000.0 * f64::from(sample_rate)).round() as isize);
-
-    // Where both decks actually overlap in the selected EQ preset.
-    let (overlap_start, overlap_end) = match eq_preset {
-        DoubleEqPreset::BassSwap | DoubleEqPreset::VocalAware => {
-            (drop_frame.saturating_sub(6 * bar_frames), timeline_frames)
-        }
-        DoubleEqPreset::DropSwap => (drop_frame.saturating_sub(4 * bar_frames), drop_frame),
-    };
 
     let steps = timeline_frames.div_ceil(step_frames);
     let step_sec = step_frames as f32 / sr_f32;
@@ -393,12 +396,20 @@ pub fn detect_vocal_clashes(
 
     for step in 0..steps {
         let frame = step * step_frames;
-        if frame < overlap_start || frame >= overlap_end {
+        let rel = isize::try_from(frame).unwrap_or(0) - isize::try_from(drop_frame).unwrap_or(0);
+        #[allow(clippy::cast_precision_loss)]
+        let bar_rel = rel as f32 / bar_frames.max(1) as f32;
+        let target = evaluate_transition(transition, bar_rel, bar_sec, DeckSide::A, None, 0.0, 0.0);
+        if target.deck_a.fader <= 0.15 || target.deck_b.fader <= 0.15 {
             continue;
         }
-        let rel = isize::try_from(frame).unwrap_or(0) - isize::try_from(drop_frame).unwrap_or(0);
-        let idx_a = isize::try_from(anchor_a_frame).unwrap_or(0) + rel;
-        let idx_b = isize::try_from(anchor_b_frame).unwrap_or(0) + rel - shift_b;
+        let idx_a = isize::try_from(anchor_a_frame)
+            .unwrap_or(0)
+            .saturating_add(rel);
+        let idx_b = isize::try_from(anchor_b_frame)
+            .unwrap_or(0)
+            .saturating_add(rel)
+            .saturating_sub(shift_b);
         if idx_a < 0 || idx_b < 0 {
             continue;
         }
@@ -529,10 +540,31 @@ pub fn build_double_session(
     let bpm_a = effective_deck_bpm(&input_a.key_bpm, &input_a.structure);
     let bpm_b_raw = effective_deck_bpm(&input_b.key_bpm, &input_b.structure);
     let (folded_bpm_b, octave_factor, stretch_pct) = fold_tempo(bpm_a, bpm_b_raw);
-    let tempo_ratio = f64::from(bpm_a) / f64::from(folded_bpm_b.max(30.0));
+    let tempo_ratio = (f64::from(bpm_a) / f64::from(folded_bpm_b.max(30.0))).clamp(
+        overtone_audio::double::stretch::MIN_TEMPO_RATIO,
+        overtone_audio::double::stretch::MAX_TEMPO_RATIO,
+    );
 
-    let anchor_a = select_anchor(&input_a.anchors, request.anchor_a_id.as_deref());
-    let anchor_b = select_anchor(&input_b.anchors, request.anchor_b_id.as_deref());
+    let anchor_a =
+        select_anchor(&input_a.anchors, request.anchor_a_id.as_deref()).ok_or_else(|| {
+            CoreError::Audio(overtone_audio::AudioError::Io {
+                path: input_a.path.clone(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "Deck A has no drop or beat anchors",
+                ),
+            })
+        })?;
+    let anchor_b =
+        select_anchor(&input_b.anchors, request.anchor_b_id.as_deref()).ok_or_else(|| {
+            CoreError::Audio(overtone_audio::AudioError::Io {
+                path: input_b.path.clone(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "Deck B has no drop or beat anchors",
+                ),
+            })
+        })?;
 
     let anchor_a_sec = anchor_a.snapped_sec;
     let anchor_b_sec = anchor_b.snapped_sec;
@@ -543,12 +575,16 @@ pub fn build_double_session(
     let pre_a_sec = f64::from(pre_roll_bars) * f64::from(bar_a_sec);
     let post_a_sec = f64::from(post_drop_bars) * f64::from(bar_a_sec);
 
-    // Reuse cached Deck A window if track, anchor, and bar lengths match.
+    // Reuse cached Deck A window if track, anchor, bar duration, anchor time, and bar lengths match.
+    let bar_sec_bits = bar_a_sec.to_bits();
+    let anchor_sec_bits = anchor_a_sec.to_bits();
     let deck_a_cache = if let Some(c) = cached_a
         && c.track_id == input_a.track_id
         && c.anchor_id == anchor_a.id
         && c.pre_roll_bars == pre_roll_bars
         && c.post_drop_bars == post_drop_bars
+        && c.bar_sec_bits == bar_sec_bits
+        && c.anchor_sec_bits == anchor_sec_bits
     {
         c.clone()
     } else {
@@ -564,6 +600,8 @@ pub fn build_double_session(
             anchor_id: anchor_a.id.clone(),
             pre_roll_bars,
             post_drop_bars,
+            bar_sec_bits,
+            anchor_sec_bits,
             window: win,
         }
     };
@@ -612,8 +650,16 @@ pub fn build_double_session(
 
     let auto_micro_offset_ms =
         micro_align_offset_ms(drop_slice_a, drop_slice_b, CANONICAL_SAMPLE_RATE);
-    let nudge_ms = request.nudge_ms.unwrap_or(auto_micro_offset_ms);
-    let bar_offset_b = request.bar_offset_b.clamp(-16, 16);
+    let sanitized_controls = DoubleLiveControls {
+        transition: request.transition,
+        bass_owner: request.bass_owner,
+        solo: None,
+        nudge_ms: request.nudge_ms.unwrap_or(auto_micro_offset_ms),
+        bar_offset_b: request.bar_offset_b,
+    }
+    .sanitized();
+    let nudge_ms = sanitized_controls.nudge_ms;
+    let bar_offset_b = sanitized_controls.bar_offset_b.clamp(-16, 16);
 
     let drop_lufs_a = resolve_drop_lufs(
         input_a.music_map.as_ref(),
@@ -653,6 +699,7 @@ pub fn build_double_session(
         CURVE_STEP_FRAMES,
     );
 
+    let transition = request.transition.sanitized();
     let (vocal_clash_spans, vocal_clash_bars) = detect_vocal_clashes(
         &vocal_a,
         win_a.anchor_frame,
@@ -663,7 +710,7 @@ pub fn build_double_session(
         bar_frames,
         CURVE_STEP_FRAMES,
         CANONICAL_SAMPLE_RATE,
-        request.eq_preset,
+        transition,
         bar_offset_b,
         nudge_ms,
     );
@@ -749,7 +796,7 @@ pub fn build_double_session(
         auto_micro_offset_ms,
         nudge_ms,
         bar_offset_b,
-        eq_preset: request.eq_preset,
+        transition,
         bass_owner: request.bass_owner,
         stretch_mode: request.stretch_mode,
     };
@@ -773,7 +820,7 @@ pub fn build_double_session(
             vocal_curve: Arc::new(vocal_b),
         },
         initial_controls: DoubleLiveControls {
-            eq_preset: request.eq_preset,
+            transition,
             bass_owner: request.bass_owner,
             solo: None,
             nudge_ms,
@@ -884,7 +931,10 @@ mod tests {
             bar_frames,
             CURVE_STEP_FRAMES,
             sr,
-            DoubleEqPreset::VocalAware,
+            DoubleTransitionConfig {
+                vocal_ducking: true,
+                ..DoubleTransitionConfig::default()
+            },
             0,
             0.0,
         );
@@ -904,7 +954,10 @@ mod tests {
             bar_frames,
             CURVE_STEP_FRAMES,
             sr,
-            DoubleEqPreset::VocalAware,
+            DoubleTransitionConfig {
+                vocal_ducking: true,
+                ..DoubleTransitionConfig::default()
+            },
             4,
             0.0,
         );
@@ -976,7 +1029,10 @@ mod tests {
             anchor_b_id: None,
             pre_roll_bars: 4,
             post_drop_bars: 8,
-            eq_preset: DoubleEqPreset::VocalAware,
+            transition: DoubleTransitionConfig {
+                vocal_ducking: true,
+                ..DoubleTransitionConfig::default()
+            },
             bass_owner: DeckSide::A,
             stretch_mode: DoubleStretchMode::MasterTempo,
             bar_offset_b: 0,

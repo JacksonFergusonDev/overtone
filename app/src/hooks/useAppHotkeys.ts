@@ -94,12 +94,18 @@ export function useGlobalHotkeys(): void {
   // With a track map: Option jumps by phrase, Option-Shift by section.
   useHotkeys(
     ["alt+left", "alt+shift+left"],
-    (event) => jumpTo(event.shiftKey ? "section" : "phrase", -1),
+    (event) => {
+      if (useUi.getState().view === "double") return;
+      jumpTo(event.shiftKey ? "section" : "phrase", -1);
+    },
     global,
   );
   useHotkeys(
     ["alt+right", "alt+shift+right"],
-    (event) => jumpTo(event.shiftKey ? "section" : "phrase", 1),
+    (event) => {
+      if (useUi.getState().view === "double") return;
+      jumpTo(event.shiftKey ? "section" : "phrase", 1);
+    },
     global,
   );
   useHotkeys(
@@ -111,8 +117,22 @@ export function useGlobalHotkeys(): void {
     },
     global,
   );
-  useHotkeys("d", () => auditionQuickDouble(), global);
-  useHotkeys("t", () => openPalette(), global);
+  useHotkeys(
+    "d",
+    () => {
+      if (useUi.getState().view === "double") return;
+      auditionQuickDouble();
+    },
+    global,
+  );
+  useHotkeys(
+    "t",
+    () => {
+      if (useUi.getState().view === "double") return;
+      openPalette();
+    },
+    global,
+  );
   // Cmd+K also works from the search field.
   useHotkeys("mod+k", () => openPalette(), {
     ...global,

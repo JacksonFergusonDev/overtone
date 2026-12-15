@@ -1,16 +1,18 @@
-//! Real-time two-deck drop-anchored mixer with LR4 isolators, vocal-aware Mid
-//! ducking, click-free micro-nudge/bar-offset crossfading, and soft limiting.
+//! Real-time two-deck drop-anchored mixer with LR4 isolators, TPT SVF filters,
+//! beat-synced stereo ping-pong echo, Dattorro plate reverb, transition automation,
+//! click-free micro-nudge/bar-offset crossfading, and soft limiting.
 
 use std::sync::Arc;
 
-use overtone_model::{DeckSide, DoubleEqPreset, DoubleLiveControls};
+use overtone_model::DoubleLiveControls;
 
-use super::dsp::{DeckGains, SoftLimiter, ThreeBandIsolator, db_to_linear};
+use super::dsp::{DeckGains, SoftLimiter, ThreeBandIsolator};
+use super::fx::{BeatSyncedEcho, DattorroPlate, StereoTptSvf, echo_delay_sec};
+pub use super::transition::VOCAL_ACTIVE_THRESHOLD;
+use super::transition::{TransitionFrameTarget, evaluate_transition};
 
 /// Canonical internal sample rate for Quick Double deck buffers (`48 kHz`).
 pub const CANONICAL_SAMPLE_RATE: u32 = 48_000;
-/// Vocal activity threshold (`0.0..=1.0`) above which a deck counts as having active vocals.
-pub const VOCAL_ACTIVE_THRESHOLD: f32 = 0.30;
 
 /// Decoded (and for Deck B, time-stretched) in-memory audio and curve data for one deck.
 #[derive(Debug, Clone)]
@@ -107,11 +109,19 @@ pub struct DoubleMixer {
     controls: DoubleLiveControls,
     iso_a: ThreeBandIsolator,
     iso_b: ThreeBandIsolator,
+    svf_a: StereoTptSvf,
+    svf_b: StereoTptSvf,
+    echo: BeatSyncedEcho,
+    reverb: DattorroPlate,
     limiter: SoftLimiter,
-    /// Smoothed vocal-ducking Mid multiplier (`0.668..=1.0`, ~250 ms time constant) per deck.
-    vocal_duck_a: f32,
-    vocal_duck_b: f32,
-    vocal_duck_alpha: f32,
+    /// ~6 ms 1-pole smoothing coefficient for faders and FX sends.
+    smooth_alpha: f32,
+    cur_fader_a: f32,
+    cur_fader_b: f32,
+    cur_echo_a: f32,
+    cur_echo_b: f32,
+    cur_reverb_a: f32,
+    cur_reverb_b: f32,
     /// Active Deck B offset in `session.sample_rate` frames (`bar_offset * bar + nudge`).
     active_shift_b: isize,
     /// Previous Deck B offset during an 8 ms click-free nudge/bar jump crossfade.
@@ -128,10 +138,10 @@ impl DoubleMixer {
         let out_total_frames = ((session.timeline_frames as f64) * f64::from(out_sr)
             / f64::from(src_sr))
         .round() as u64;
-        let controls = session.initial_controls;
+        let controls = session.initial_controls.sanitized();
         let shift = compute_shift_frames(&session, controls);
         #[allow(clippy::cast_possible_truncation)]
-        let vocal_duck_alpha = (1.0 - (-1.0 / (0.250 * f64::from(out_sr))).exp()) as f32;
+        let smooth_alpha = (1.0 - (-1.0 / (0.006 * f64::from(out_sr))).exp()) as f32;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let xfade_total = ((0.008 * f64::from(out_sr)).round() as usize).max(32);
 
@@ -143,10 +153,18 @@ impl DoubleMixer {
             controls,
             iso_a: ThreeBandIsolator::new(out_sr),
             iso_b: ThreeBandIsolator::new(out_sr),
+            svf_a: StereoTptSvf::new(out_sr),
+            svf_b: StereoTptSvf::new(out_sr),
+            echo: BeatSyncedEcho::new(out_sr),
+            reverb: DattorroPlate::new(out_sr),
             limiter: SoftLimiter::new(out_sr),
-            vocal_duck_a: 1.0,
-            vocal_duck_b: 1.0,
-            vocal_duck_alpha,
+            smooth_alpha,
+            cur_fader_a: 1.0,
+            cur_fader_b: 0.0,
+            cur_echo_a: 0.0,
+            cur_echo_b: 0.0,
+            cur_reverb_a: 0.0,
+            cur_reverb_b: 0.0,
             active_shift_b: shift,
             prev_shift_b: shift,
             xfade_remaining: 0,
@@ -196,14 +214,19 @@ impl DoubleMixer {
         self.out_total_frames = out_total;
         self.iso_a = ThreeBandIsolator::new(new_sr);
         self.iso_b = ThreeBandIsolator::new(new_sr);
+        self.svf_a.set_sample_rate(new_sr);
+        self.svf_b.set_sample_rate(new_sr);
+        self.echo.set_sample_rate(new_sr);
+        self.reverb.set_sample_rate(new_sr);
         self.limiter = SoftLimiter::new(new_sr);
-        self.vocal_duck_alpha = (1.0 - (-1.0 / (0.250 * f64::from(new_sr))).exp()) as f32;
+        self.smooth_alpha = (1.0 - (-1.0 / (0.006 * f64::from(new_sr))).exp()) as f32;
         self.xfade_total = ((0.008 * f64::from(new_sr)).round() as usize).max(32);
         let new_cursor = ((sec * f64::from(new_sr)).round() as u64).min(out_total);
         self.seek_output_frame(new_cursor);
     }
 
-    /// Seeks to `out_frame` (in `out_sample_rate` frames) and resets isolator/limiter states.
+    /// Seeks to `out_frame` (in `out_sample_rate` frames) and resets isolator, filter,
+    /// echo, reverb, and limiter states so seeking never bleeds stale tails.
     pub fn seek_output_frame(&mut self, out_frame: u64) {
         self.out_cursor = out_frame.min(self.out_total_frames);
         self.xfade_remaining = 0;
@@ -211,8 +234,9 @@ impl DoubleMixer {
         self.reset_dsp_at_cursor();
     }
 
-    /// Updates live EQ/solo/nudge/bar-offset controls without interrupting playback.
+    /// Updates live transition/bass-owner/solo/nudge/bar-offset controls without interrupting playback.
     pub fn set_controls(&mut self, next: DoubleLiveControls) {
+        let next = next.sanitized();
         let new_shift = compute_shift_frames(&self.session, next);
         if new_shift != self.active_shift_b {
             self.prev_shift_b = self.active_shift_b;
@@ -223,20 +247,59 @@ impl DoubleMixer {
     }
 
     fn reset_dsp_at_cursor(&mut self) {
-        let src_frame = self.out_to_src_frame(self.out_cursor);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let t_src = src_frame.round().max(0.0) as usize;
-        let (ga, gb) = self.target_gains_at(t_src, 1.0, 1.0);
-        self.iso_a.reset(ga);
-        self.iso_b.reset(gb);
+        let src_pos = self.out_to_src_frame(self.out_cursor);
+        let target = self.evaluate_at(src_pos, 0.0, 0.0);
+        self.iso_a.reset(DeckGains {
+            low: target.deck_a.low,
+            mid: target.deck_a.mid,
+            high: target.deck_a.high,
+            fader: 1.0,
+        });
+        self.iso_b.reset(DeckGains {
+            low: target.deck_b.low,
+            mid: target.deck_b.mid,
+            high: target.deck_b.high,
+            fader: 1.0,
+        });
+        self.svf_a.reset();
+        self.svf_b.reset();
+        self.echo.reset();
+        self.reverb.reset();
         self.limiter.reset();
-        self.vocal_duck_a = 1.0;
-        self.vocal_duck_b = 1.0;
+        self.cur_fader_a = target.deck_a.fader;
+        self.cur_fader_b = target.deck_b.fader;
+        self.cur_echo_a = target.deck_a.echo_send;
+        self.cur_echo_b = target.deck_b.echo_send;
+        self.cur_reverb_a = target.deck_a.reverb_send;
+        self.cur_reverb_b = target.deck_b.reverb_send;
     }
 
     #[inline]
     fn out_to_src_frame(&self, out_frame: u64) -> f64 {
         (out_frame as f64) * f64::from(self.session.sample_rate) / f64::from(self.out_sr)
+    }
+
+    #[inline]
+    fn bar_sec_f64(&self) -> f64 {
+        self.session.bar_frames.max(1) as f64 / f64::from(self.session.sample_rate.max(1))
+    }
+
+    #[inline]
+    fn evaluate_at(&self, src_pos: f64, vocal_a: f32, vocal_b: f32) -> TransitionFrameTarget {
+        let bar_frames = self.session.bar_frames.max(1) as f64;
+        #[allow(clippy::cast_possible_truncation)]
+        let bar_rel = ((src_pos - self.session.drop_frame as f64) / bar_frames) as f32;
+        #[allow(clippy::cast_possible_truncation)]
+        let bar_sec = self.bar_sec_f64() as f32;
+        evaluate_transition(
+            self.controls.transition,
+            bar_rel,
+            bar_sec,
+            self.controls.bass_owner,
+            self.controls.solo,
+            vocal_a,
+            vocal_b,
+        )
     }
 
     /// Renders up to `max_frames` stereo frames, appending interleaved `(L, R)` samples to `out`.
@@ -254,8 +317,12 @@ impl DoubleMixer {
         let drop_isize = isize::try_from(self.session.drop_frame).unwrap_or(isize::MAX);
         let anchor_a = isize::try_from(self.session.deck_a.anchor_frame).unwrap_or(0);
         let anchor_b = isize::try_from(self.session.deck_b.anchor_frame).unwrap_or(0);
+        let trim_a = self.session.deck_a.trim_gain;
+        let trim_b = self.session.deck_b.trim_gain;
         let step_frames = self.session.curve_step_frames.max(1);
-        let duck_target = db_to_linear(-3.5);
+        let cfg = self.controls.transition;
+        let delay_sec = echo_delay_sec(self.bar_sec_f64(), cfg.echo_division);
+        let alpha = self.smooth_alpha;
 
         for _ in 0..count {
             let src_pos = self.out_to_src_frame(self.out_cursor);
@@ -263,14 +330,18 @@ impl DoubleMixer {
             let src_idx = src_pos.round() as isize;
             let rel_from_drop = src_idx - drop_isize;
 
-            let idx_a = anchor_a + rel_from_drop;
-            let idx_b = anchor_b + rel_from_drop - self.active_shift_b;
+            let idx_a = anchor_a.saturating_add(rel_from_drop);
+            let idx_b = anchor_b
+                .saturating_add(rel_from_drop)
+                .saturating_sub(self.active_shift_b);
 
             let (raw_al, raw_ar, raw_bl, raw_br) = if same_rate {
                 let (al, ar) = self.session.deck_a.sample_at(idx_a);
                 let (mut bl, mut br) = self.session.deck_b.sample_at(idx_b);
                 if self.xfade_remaining > 0 {
-                    let prev_idx_b = anchor_b + rel_from_drop - self.prev_shift_b;
+                    let prev_idx_b = anchor_b
+                        .saturating_add(rel_from_drop)
+                        .saturating_sub(self.prev_shift_b);
                     let (pl, pr) = self.session.deck_b.sample_at(prev_idx_b);
                     let w_prev = self.xfade_remaining as f32 / self.xfade_total as f32;
                     let w_new = 1.0 - w_prev;
@@ -296,33 +367,76 @@ impl DoubleMixer {
                 (al, ar, bl, br)
             };
 
-            // Update 250 ms smoothed vocal-aware Mid ducking multipliers.
-            let (target_duck_a, target_duck_b) =
-                if self.controls.eq_preset == DoubleEqPreset::VocalAware {
-                    let va = self.session.deck_a.vocal_at(idx_a, step_frames);
-                    let vb = self.session.deck_b.vocal_at(idx_b, step_frames);
-                    let a_active = va > VOCAL_ACTIVE_THRESHOLD;
-                    let b_active = vb > VOCAL_ACTIVE_THRESHOLD;
-                    match (a_active, b_active) {
-                        (true, false) => (1.0, duck_target),
-                        (false, true) => (duck_target, 1.0),
-                        _ => (1.0, 1.0),
-                    }
-                } else {
-                    (1.0, 1.0)
-                };
-            self.vocal_duck_a += self.vocal_duck_alpha * (target_duck_a - self.vocal_duck_a);
-            self.vocal_duck_b += self.vocal_duck_alpha * (target_duck_b - self.vocal_duck_b);
+            let (va, vb) = if cfg.vocal_ducking {
+                (
+                    self.session.deck_a.vocal_at(idx_a, step_frames),
+                    self.session.deck_b.vocal_at(idx_b, step_frames),
+                )
+            } else {
+                (0.0, 0.0)
+            };
 
-            #[allow(clippy::cast_sign_loss)]
-            let t_src = src_idx.max(0) as usize;
-            let (gains_a, gains_b) =
-                self.target_gains_at(t_src, self.vocal_duck_a, self.vocal_duck_b);
+            let target = self.evaluate_at(src_pos, va, vb);
 
-            let (eq_al, eq_ar) = self.iso_a.process_frame(raw_al, raw_ar, gains_a);
-            let (eq_bl, eq_br) = self.iso_b.process_frame(raw_bl, raw_br, gains_b);
+            // Per-deck chain: raw * trim_gain -> ThreeBandIsolator -> StereoTptSvf.
+            let (iso_al, iso_ar) = self.iso_a.process_frame(
+                raw_al * trim_a,
+                raw_ar * trim_a,
+                DeckGains {
+                    low: target.deck_a.low,
+                    mid: target.deck_a.mid,
+                    high: target.deck_a.high,
+                    fader: 1.0,
+                },
+            );
+            let (iso_bl, iso_br) = self.iso_b.process_frame(
+                raw_bl * trim_b,
+                raw_br * trim_b,
+                DeckGains {
+                    low: target.deck_b.low,
+                    mid: target.deck_b.mid,
+                    high: target.deck_b.high,
+                    fader: 1.0,
+                },
+            );
 
-            let (lim_l, lim_r) = self.limiter.process_frame(eq_al + eq_bl, eq_ar + eq_br);
+            let (filt_al, filt_ar) = self.svf_a.process(
+                iso_al,
+                iso_ar,
+                target.deck_a.filter,
+                target.deck_a.filter_res,
+            );
+            let (filt_bl, filt_br) = self.svf_b.process(
+                iso_bl,
+                iso_br,
+                target.deck_b.filter,
+                target.deck_b.filter_res,
+            );
+
+            // Smooth dry faders and pre-fader FX sends to avoid clicks on cuts/solos.
+            self.cur_fader_a += alpha * (target.deck_a.fader - self.cur_fader_a);
+            self.cur_fader_b += alpha * (target.deck_b.fader - self.cur_fader_b);
+            self.cur_echo_a += alpha * (target.deck_a.echo_send - self.cur_echo_a);
+            self.cur_echo_b += alpha * (target.deck_b.echo_send - self.cur_echo_b);
+            self.cur_reverb_a += alpha * (target.deck_a.reverb_send - self.cur_reverb_a);
+            self.cur_reverb_b += alpha * (target.deck_b.reverb_send - self.cur_reverb_b);
+
+            let dry_l = filt_al * self.cur_fader_a + filt_bl * self.cur_fader_b;
+            let dry_r = filt_ar * self.cur_fader_a + filt_br * self.cur_fader_b;
+
+            let echo_in_l = filt_al * self.cur_echo_a + filt_bl * self.cur_echo_b;
+            let echo_in_r = filt_ar * self.cur_echo_a + filt_br * self.cur_echo_b;
+            let (echo_l, echo_r) =
+                self.echo
+                    .process(echo_in_l, echo_in_r, delay_sec, cfg.echo_feedback);
+
+            let rev_in_l = filt_al * self.cur_reverb_a + filt_bl * self.cur_reverb_b;
+            let rev_in_r = filt_ar * self.cur_reverb_a + filt_br * self.cur_reverb_b;
+            let (rev_l, rev_r) = self.reverb.process(rev_in_l, rev_in_r, cfg.reverb_decay);
+
+            let (lim_l, lim_r) = self
+                .limiter
+                .process_frame(dry_l + echo_l + rev_l, dry_r + echo_r + rev_r);
             out.push(lim_l);
             out.push(lim_r);
 
@@ -330,183 +444,6 @@ impl DoubleMixer {
         }
 
         count
-    }
-
-    #[inline]
-    fn target_gains_at(
-        &self,
-        t_src: usize,
-        vocal_duck_a: f32,
-        vocal_duck_b: f32,
-    ) -> (DeckGains, DeckGains) {
-        let trim_a = self.session.deck_a.trim_gain;
-        let trim_b = self.session.deck_b.trim_gain;
-
-        if let Some(solo) = self.controls.solo {
-            return match solo {
-                DeckSide::A => (
-                    DeckGains {
-                        fader: trim_a,
-                        ..DeckGains::default()
-                    },
-                    DeckGains {
-                        fader: 0.0,
-                        ..DeckGains::default()
-                    },
-                ),
-                DeckSide::B => (
-                    DeckGains {
-                        fader: 0.0,
-                        ..DeckGains::default()
-                    },
-                    DeckGains {
-                        fader: trim_b,
-                        ..DeckGains::default()
-                    },
-                ),
-            };
-        }
-
-        let drop = self.session.drop_frame;
-        let bar = self.session.bar_frames.max(1);
-
-        match self.controls.eq_preset {
-            DoubleEqPreset::BassSwap | DoubleEqPreset::VocalAware => {
-                if t_src < drop {
-                    // Pre-roll: Deck A plays full; Deck B fades Mids/Highs in over the last 8 bars with Low killed.
-                    let fade_bars = 8 * bar;
-                    let fade_start = drop.saturating_sub(fade_bars);
-                    let fade_span = (drop - fade_start).max(1);
-                    let progress = if t_src <= fade_start {
-                        0.0
-                    } else {
-                        ((t_src - fade_start) as f32 / fade_span as f32).clamp(0.0, 1.0)
-                    };
-                    let ga = DeckGains {
-                        low: 1.0,
-                        mid: vocal_duck_a,
-                        high: 1.0,
-                        fader: trim_a,
-                    };
-                    let gb = DeckGains {
-                        low: 0.0,
-                        mid: 0.80 * vocal_duck_b,
-                        high: 0.90,
-                        fader: trim_b * progress,
-                    };
-                    (ga, gb)
-                } else {
-                    // Drop & post-drop: active bass owner holds 100% Low; secondary deck kills Low and dips Mid -2.5 dB.
-                    let sec_mid = db_to_linear(-2.5);
-                    let sec_high = db_to_linear(-1.0);
-                    let vocal_mode = self.controls.eq_preset == DoubleEqPreset::VocalAware;
-                    match self.controls.bass_owner {
-                        DeckSide::A => {
-                            let b_mid = if vocal_mode && vocal_duck_a < 0.95 {
-                                // Deck B has solo vocals -> restore its Mid presence.
-                                1.0
-                            } else {
-                                sec_mid.min(vocal_duck_b)
-                            };
-                            (
-                                DeckGains {
-                                    low: 1.0,
-                                    mid: vocal_duck_a,
-                                    high: 1.0,
-                                    fader: trim_a,
-                                },
-                                DeckGains {
-                                    low: 0.0,
-                                    mid: b_mid,
-                                    high: sec_high,
-                                    fader: trim_b,
-                                },
-                            )
-                        }
-                        DeckSide::B => {
-                            let a_mid = if vocal_mode && vocal_duck_b < 0.95 {
-                                1.0
-                            } else {
-                                sec_mid.min(vocal_duck_a)
-                            };
-                            (
-                                DeckGains {
-                                    low: 0.0,
-                                    mid: a_mid,
-                                    high: sec_high,
-                                    fader: trim_a,
-                                },
-                                DeckGains {
-                                    low: 1.0,
-                                    mid: vocal_duck_b,
-                                    high: 1.0,
-                                    fader: trim_b,
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-            DoubleEqPreset::DropSwap => {
-                if t_src < drop {
-                    // Sequential transition buildup: Deck A leads, easing Low over last 2 bars while Deck B teases Mids/Highs over last 4 bars.
-                    let tease_start = drop.saturating_sub(4 * bar);
-                    let tease_span = (drop - tease_start).max(1);
-                    let b_tease = if t_src <= tease_start {
-                        0.0
-                    } else {
-                        ((t_src - tease_start) as f32 / tease_span as f32).clamp(0.0, 1.0)
-                    };
-                    let ease_start = drop.saturating_sub(2 * bar);
-                    let ease_span = (drop - ease_start).max(1);
-                    let a_low = if t_src <= ease_start {
-                        1.0
-                    } else {
-                        1.0 - 0.35
-                            * ((t_src - ease_start) as f32 / ease_span as f32).clamp(0.0, 1.0)
-                    };
-                    (
-                        DeckGains {
-                            low: a_low,
-                            mid: 1.0,
-                            high: 1.0,
-                            fader: trim_a,
-                        },
-                        DeckGains {
-                            low: 0.0,
-                            mid: 0.75,
-                            high: 0.85,
-                            fader: trim_b * 0.55 * b_tease,
-                        },
-                    )
-                } else {
-                    // Clean cut on the drop downbeat: Deck A fades out over ~30 ms while Deck B lands full-range.
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let cut_frames =
-                        ((0.030 * f64::from(self.session.sample_rate)).round() as usize).max(1);
-                    let past = t_src - drop;
-                    let a_fade = if past >= cut_frames {
-                        0.0
-                    } else {
-                        1.0 - (past as f32 / cut_frames as f32)
-                    };
-                    (
-                        DeckGains {
-                            low: 0.0,
-                            mid: 1.0,
-                            high: 1.0,
-                            fader: trim_a * a_fade,
-                        },
-                        DeckGains {
-                            low: 1.0,
-                            mid: 1.0,
-                            high: 1.0,
-                            fader: trim_b,
-                        },
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -522,6 +459,8 @@ fn compute_shift_frames(session: &DoubleSession, controls: DoubleLiveControls) -
 #[cfg(test)]
 mod tests {
     use std::f64::consts::TAU;
+
+    use overtone_model::{DeckSide, DoubleTransitionConfig, DoubleTransitionPreset};
 
     use super::*;
     use crate::double::align::micro_align_offset_ms;
@@ -640,6 +579,55 @@ mod tests {
         assert!(
             rms_b < 0.01,
             "expected killed sub-bass with owner B, got {rms_b}"
+        );
+    }
+
+    #[test]
+    fn echo_out_wash_tail_rings_out_after_deck_a_cuts_at_drop_and_seek_clears_it() {
+        let sr = 48_000_u32;
+        let bar_frames = sr as usize; // 1.0 s per bar
+        let drop_frame = 4 * bar_frames; // 4 bars pre-roll
+        let total_frames = 7 * bar_frames; // 3 bars post-drop
+
+        // Deck A = steady 1 kHz tone; Deck B = silence (so any post-drop energy must be A's wet tail).
+        let tone_a: Vec<f32> = (0..total_frames)
+            .flat_map(|n| {
+                #[allow(clippy::cast_possible_truncation)]
+                let s = (0.4 * (TAU * 1_000.0 * n as f64 / f64::from(sr)).sin()) as f32;
+                [s, s]
+            })
+            .collect();
+        let silent_b = vec![0.0_f32; total_frames * 2];
+
+        let mut session = make_session(tone_a, silent_b, drop_frame);
+        session.bar_frames = bar_frames;
+        session.initial_controls.transition =
+            DoubleTransitionConfig::for_preset(DoubleTransitionPreset::EchoOutWash);
+
+        let mut mixer = DoubleMixer::new(session, sr);
+        let mut out = Vec::new();
+        mixer.render_frames(total_frames, &mut out);
+
+        // 0.05 s .. 0.55 s AFTER Drop 0 (well past the 6 ms fader cut), Deck A's dry fader is 0
+        // and Deck B is silent, so the echo + reverb tail must still have strong energy!
+        let tail_start = (drop_frame + sr as usize / 20) * 2;
+        let tail_end = (drop_frame + (sr as usize * 11) / 20) * 2;
+        let tail_rms: f32 = (out[tail_start..tail_end].iter().map(|s| s * s).sum::<f32>()
+            / (tail_end - tail_start) as f32)
+            .sqrt();
+        assert!(
+            tail_rms > 0.05,
+            "expected audible echo/reverb tail after Drop 0 cut, got RMS {tail_rms}"
+        );
+
+        // Seeking directly to Drop 0 + 0.25 s resets echo/reverb so no stale tail bleeds in.
+        mixer.seek_output_frame((drop_frame + sr as usize / 4) as u64);
+        let mut seek_out = Vec::new();
+        mixer.render_frames(sr as usize / 4, &mut seek_out);
+        let seek_peak = seek_out.iter().map(|s| s.abs()).fold(0.0_f32, f32::max);
+        assert!(
+            seek_peak < 1e-5,
+            "seek failed to clear FX tails, got peak {seek_peak}"
         );
     }
 }

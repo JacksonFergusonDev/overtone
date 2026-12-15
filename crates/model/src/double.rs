@@ -25,21 +25,230 @@ impl DeckSide {
     }
 }
 
-/// Automatic 3-band Linkwitz-Riley EQ blend preset for Quick Double.
+/// High-level DJ transition preset for Quick Double.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "snake_case")]
-pub enum DoubleEqPreset {
-    /// Layered double drop: Deck B fades Mids/Highs in over 8 bars of pre-roll with Low killed;
-    /// at the drop one deck owns 100% Low while the other gets 0% Low and -2.5 dB Mid.
+pub enum DoubleTransitionPreset {
+    /// Smooth 16-bar pre-drop equal-power blend with gradual low handoff and subtle reverb glue.
+    BreakdownBlend,
+    /// 4-bar Deck B tease with light HPF tension on Deck A, then a crisp 30 ms cut to Deck B on Drop 0.
+    DropSwitchup,
+    /// 8-bar pre-drop blend into a full layered double drop where `bass_owner` owns Low.
     #[default]
-    BassSwap,
-    /// Like [`Self::BassSwap`], plus smoothed (-3.5 dB) Mid ducking on the non-vocal deck
-    /// whenever only one deck has active vocals in its `MusicMap`.
-    VocalAware,
-    /// Sequential transition test: Deck A plays full-range through the buildup and cuts/fades out
-    /// on the drop downbeat as Deck B takes over full-range.
-    DropSwap,
+    DoubleDrop,
+    /// 16-bar S-curve blend straddling Drop 0 (`-8b` to `+8b`) with LPF entry and drop bass handoff.
+    ExtendedPhrase,
+    /// 8-bar exponential HPF sweep out on Deck A + LPF sweep in on Deck B into Drop 0.
+    FilterSweep,
+    /// 4-bar dotted 3/4 beat-synced stereo echo + plate reverb wash on Deck A that rings over Deck B's drop.
+    EchoOutWash,
+}
+
+/// How the transition window is anchored relative to `Drop 0`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionAnchor {
+    /// Window `[-duration, 0]`: transition completes on the Drop 0 downbeat.
+    #[default]
+    PreDrop,
+    /// Window `[-duration/2, +duration/2]`: Deck B enters pre-drop, bass swaps at Drop 0, Deck A rides out post-drop.
+    StraddleDrop,
+    /// Window `[0, +duration]`: both tracks hit Drop 0 together, then Deck A blends out over `duration` bars.
+    PostDrop,
+}
+
+/// Automation curve shape for fader and filter sweeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionCurve {
+    Linear,
+    #[default]
+    EqualPower,
+    SCurve,
+    Exponential,
+    StepCut,
+}
+
+/// Beat-synced delay division relative to a 4-beat bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum EchoDivision {
+    /// 1/4 beat (sixteenth note = `bar / 16`).
+    Quarter,
+    /// 3/8 beat (dotted eighth = `3 * bar / 32`).
+    DottedEighth,
+    /// 1/2 beat (eighth note = `bar / 8`).
+    Half,
+    /// 3/4 beat (dotted quarter = `3 * bar / 16`, classic DJM echo-out).
+    #[default]
+    ThreeQuarter,
+    /// 1 full bar (`bar`).
+    OneBar,
+}
+
+impl EchoDivision {
+    /// Fraction of one 4-beat bar corresponding to this delay division.
+    pub const fn bar_fraction(self) -> f64 {
+        match self {
+            Self::Quarter => 1.0 / 16.0,
+            Self::DottedEighth => 3.0 / 32.0,
+            Self::Half => 1.0 / 8.0,
+            Self::ThreeQuarter => 3.0 / 16.0,
+            Self::OneBar => 1.0,
+        }
+    }
+}
+
+/// Composable, zero-allocation transition configuration evaluated over the Quick Double timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DoubleTransitionConfig {
+    pub preset: DoubleTransitionPreset,
+    pub anchor: TransitionAnchor,
+    /// Transition length in bars (`0.0` = instant 30 ms cut, `0.25` = 1 beat, `4.0`, `8.0`, `16.0`, `32.0`).
+    pub duration_bars: f32,
+    pub curve: TransitionCurve,
+    /// Filter sweep intensity (`0.0..=1.0`, scales preset HPF/LPF depth).
+    pub filter_sweep: f32,
+    /// Filter resonance (`0.0..=1.0`, maps to Q in `[0.707, 4.5]`).
+    pub filter_resonance: f32,
+    /// Beat-synced echo division.
+    pub echo_division: EchoDivision,
+    /// Echo send peak intensity (`0.0..=1.0`).
+    pub echo_wet: f32,
+    /// Echo feedback (`0.0..=0.85`).
+    pub echo_feedback: f32,
+    /// Reverb send peak intensity (`0.0..=1.0`).
+    pub reverb_wet: f32,
+    /// Reverb decay (`0.2..=0.92`).
+    pub reverb_decay: f32,
+    /// Automatically duck the opposing instrumental deck's Mids by -3.5 dB when only one deck has active vocals.
+    pub vocal_ducking: bool,
+}
+
+impl DoubleTransitionConfig {
+    /// Returns the default transition configuration for a given DJ preset.
+    pub const fn for_preset(preset: DoubleTransitionPreset) -> Self {
+        match preset {
+            DoubleTransitionPreset::BreakdownBlend => Self {
+                preset,
+                anchor: TransitionAnchor::PreDrop,
+                duration_bars: 16.0,
+                curve: TransitionCurve::EqualPower,
+                filter_sweep: 0.35,
+                filter_resonance: 0.15,
+                echo_division: EchoDivision::Half,
+                echo_wet: 0.0,
+                echo_feedback: 0.4,
+                reverb_wet: 0.18,
+                reverb_decay: 0.55,
+                vocal_ducking: false,
+            },
+            DoubleTransitionPreset::DropSwitchup => Self {
+                preset,
+                anchor: TransitionAnchor::PreDrop,
+                duration_bars: 4.0,
+                curve: TransitionCurve::StepCut,
+                filter_sweep: 0.25,
+                filter_resonance: 0.25,
+                echo_division: EchoDivision::Half,
+                echo_wet: 0.18,
+                echo_feedback: 0.42,
+                reverb_wet: 0.0,
+                reverb_decay: 0.45,
+                vocal_ducking: false,
+            },
+            DoubleTransitionPreset::DoubleDrop => Self {
+                preset,
+                anchor: TransitionAnchor::PreDrop,
+                duration_bars: 8.0,
+                curve: TransitionCurve::Linear,
+                filter_sweep: 0.0,
+                filter_resonance: 0.0,
+                echo_division: EchoDivision::ThreeQuarter,
+                echo_wet: 0.0,
+                echo_feedback: 0.45,
+                reverb_wet: 0.0,
+                reverb_decay: 0.5,
+                vocal_ducking: false,
+            },
+            DoubleTransitionPreset::ExtendedPhrase => Self {
+                preset,
+                anchor: TransitionAnchor::StraddleDrop,
+                duration_bars: 16.0,
+                curve: TransitionCurve::SCurve,
+                filter_sweep: 0.45,
+                filter_resonance: 0.2,
+                echo_division: EchoDivision::Half,
+                echo_wet: 0.0,
+                echo_feedback: 0.4,
+                reverb_wet: 0.0,
+                reverb_decay: 0.5,
+                vocal_ducking: false,
+            },
+            DoubleTransitionPreset::FilterSweep => Self {
+                preset,
+                anchor: TransitionAnchor::PreDrop,
+                duration_bars: 8.0,
+                curve: TransitionCurve::Exponential,
+                filter_sweep: 0.78,
+                filter_resonance: 0.42,
+                echo_division: EchoDivision::ThreeQuarter,
+                echo_wet: 0.0,
+                echo_feedback: 0.45,
+                reverb_wet: 0.0,
+                reverb_decay: 0.5,
+                vocal_ducking: false,
+            },
+            DoubleTransitionPreset::EchoOutWash => Self {
+                preset,
+                anchor: TransitionAnchor::PreDrop,
+                duration_bars: 4.0,
+                curve: TransitionCurve::Exponential,
+                filter_sweep: 0.3,
+                filter_resonance: 0.2,
+                echo_division: EchoDivision::ThreeQuarter,
+                echo_wet: 0.65,
+                echo_feedback: 0.58,
+                reverb_wet: 0.48,
+                reverb_decay: 0.72,
+                vocal_ducking: false,
+            },
+        }
+    }
+
+    /// Returns a clamped copy with every numeric parameter finite and inside safe DSP bounds.
+    pub const fn sanitized(mut self) -> Self {
+        let defaults = Self::for_preset(self.preset);
+        self.duration_bars = clamp_finite(self.duration_bars, 0.0, 32.0, defaults.duration_bars);
+        self.filter_sweep = clamp_finite(self.filter_sweep, 0.0, 1.0, defaults.filter_sweep);
+        self.filter_resonance =
+            clamp_finite(self.filter_resonance, 0.0, 1.0, defaults.filter_resonance);
+        self.echo_wet = clamp_finite(self.echo_wet, 0.0, 1.0, defaults.echo_wet);
+        self.echo_feedback = clamp_finite(self.echo_feedback, 0.0, 0.85, defaults.echo_feedback);
+        self.reverb_wet = clamp_finite(self.reverb_wet, 0.0, 1.0, defaults.reverb_wet);
+        self.reverb_decay = clamp_finite(self.reverb_decay, 0.2, 0.92, defaults.reverb_decay);
+        self
+    }
+}
+
+#[inline]
+const fn clamp_finite(value: f32, lo: f32, hi: f32, fallback: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(lo, hi)
+    } else {
+        fallback
+    }
+}
+
+impl Default for DoubleTransitionConfig {
+    fn default() -> Self {
+        Self::for_preset(DoubleTransitionPreset::DoubleDrop)
+    }
 }
 
 /// How Deck B's tempo is matched to Deck A's tempo.
@@ -162,7 +371,7 @@ pub struct DoublePlan {
     pub nudge_ms: f32,
     /// Whole-bar phrase offset applied to Deck B relative to Deck A's drop.
     pub bar_offset_b: i32,
-    pub eq_preset: DoubleEqPreset,
+    pub transition: DoubleTransitionConfig,
     pub bass_owner: DeckSide,
     pub stretch_mode: DoubleStretchMode,
 }
@@ -171,17 +380,33 @@ pub struct DoublePlan {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DoubleLiveControls {
-    pub eq_preset: DoubleEqPreset,
+    pub transition: DoubleTransitionConfig,
     pub bass_owner: DeckSide,
     pub solo: Option<DeckSide>,
     pub nudge_ms: f32,
     pub bar_offset_b: i32,
 }
 
+impl DoubleLiveControls {
+    /// Returns a copy with transition parameters, `nudge_ms`, and `bar_offset_b` clamped to safe bounds.
+    pub const fn sanitized(mut self) -> Self {
+        self.transition = self.transition.sanitized();
+        self.nudge_ms = clamp_finite(self.nudge_ms, -500.0, 500.0, 0.0);
+        self.bar_offset_b = if self.bar_offset_b < -32 {
+            -32
+        } else if self.bar_offset_b > 32 {
+            32
+        } else {
+            self.bar_offset_b
+        };
+        self
+    }
+}
+
 impl Default for DoubleLiveControls {
     fn default() -> Self {
         Self {
-            eq_preset: DoubleEqPreset::BassSwap,
+            transition: DoubleTransitionConfig::default(),
             bass_owner: DeckSide::A,
             solo: None,
             nudge_ms: 0.0,
@@ -200,7 +425,7 @@ pub struct DoublePlaybackState {
     pub duration_sec: f64,
     pub drop_sec: f64,
     pub ended: bool,
-    pub eq_preset: DoubleEqPreset,
+    pub transition: DoubleTransitionConfig,
     pub bass_owner: DeckSide,
     pub solo: Option<DeckSide>,
     pub nudge_ms: f32,
@@ -218,7 +443,8 @@ pub struct DoublePrepareRequest {
     pub anchor_b_id: Option<String>,
     pub pre_roll_bars: u32,
     pub post_drop_bars: u32,
-    pub eq_preset: DoubleEqPreset,
+    #[serde(default)]
+    pub transition: DoubleTransitionConfig,
     pub bass_owner: DeckSide,
     pub stretch_mode: DoubleStretchMode,
     pub bar_offset_b: i32,

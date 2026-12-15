@@ -21,8 +21,9 @@ mod visualizer;
 pub use conversion::{Conversion, ConversionStatus};
 pub use double::{
     DeckSide, DoubleAnchor, DoubleAnchorKind, DoubleCompatibility, DoubleDeckSummary,
-    DoubleEqPreset, DoubleLiveControls, DoublePlan, DoublePlaybackState, DoublePrepareRequest,
-    DoubleSessionSnapshot, DoubleStretchMode,
+    DoubleLiveControls, DoublePlan, DoublePlaybackState, DoublePrepareRequest,
+    DoubleSessionSnapshot, DoubleStretchMode, DoubleTransitionConfig, DoubleTransitionPreset,
+    EchoDivision, TransitionAnchor, TransitionCurve,
 };
 pub use import_check::{ImportCheck, ImportFinding, ImportIssue, ImportSeverity};
 pub use integrity::IntegrityCheck;

@@ -5,6 +5,8 @@
  */
 import { vi } from "vitest";
 import type { Backend } from "../lib/backend";
+import { defaultTransitionConfig } from "../lib/quickDouble";
+import type { DoubleTransitionConfig } from "../lib/types";
 import { STATUS, TRACKS, VIBES } from "./fixtures";
 
 type Mocked<T> = { [K in keyof T]: T[K] & ReturnType<typeof vi.fn> };
@@ -202,7 +204,7 @@ function createBackend(): Mocked<Backend> {
         anchor_b_id: string | null;
         pre_roll_bars: number;
         post_drop_bars: number;
-        eq_preset: "bass_swap" | "vocal_aware" | "drop_swap";
+        transition: DoubleTransitionConfig;
         bass_owner: "a" | "b";
         stretch_mode: "master_tempo" | "repitch";
         bar_offset_b: number;
@@ -313,7 +315,7 @@ function createBackend(): Mocked<Backend> {
             auto_micro_offset_ms: -3.5,
             nudge_ms: nudge,
             bar_offset_b: request.bar_offset_b,
-            eq_preset: request.eq_preset,
+            transition: request.transition,
             bass_owner: request.bass_owner,
             stretch_mode: request.stretch_mode,
           },
@@ -324,7 +326,7 @@ function createBackend(): Mocked<Backend> {
             duration_sec: totalSec,
             drop_sec: dropSec,
             ended: false,
-            eq_preset: request.eq_preset,
+            transition: request.transition,
             bass_owner: request.bass_owner,
             solo: null,
             nudge_ms: nudge,
@@ -336,7 +338,7 @@ function createBackend(): Mocked<Backend> {
     ),
     doubleSetControls: vi.fn(
       async (controls: {
-        eq_preset: "bass_swap" | "vocal_aware" | "drop_swap";
+        transition: DoubleTransitionConfig;
         bass_owner: "a" | "b";
         solo: "a" | "b" | null;
         nudge_ms: number;
@@ -348,7 +350,7 @@ function createBackend(): Mocked<Backend> {
         duration_sec: 66,
         drop_sec: 22,
         ended: false,
-        eq_preset: controls.eq_preset,
+        transition: controls.transition,
         bass_owner: controls.bass_owner,
         solo: controls.solo,
         nudge_ms: controls.nudge_ms,
@@ -363,7 +365,7 @@ function createBackend(): Mocked<Backend> {
       duration_sec: 66,
       drop_sec: 22,
       ended: false,
-      eq_preset: "bass_swap" as const,
+      transition: defaultTransitionConfig("double_drop"),
       bass_owner: "a" as const,
       solo: null,
       nudge_ms: -3.5,
@@ -377,7 +379,7 @@ function createBackend(): Mocked<Backend> {
       duration_sec: 66,
       drop_sec: 22,
       ended: false,
-      eq_preset: "bass_swap" as const,
+      transition: defaultTransitionConfig("double_drop"),
       bass_owner: "a" as const,
       solo: null,
       nudge_ms: -3.5,
@@ -391,7 +393,7 @@ function createBackend(): Mocked<Backend> {
       duration_sec: 66,
       drop_sec: 22,
       ended: false,
-      eq_preset: "bass_swap" as const,
+      transition: defaultTransitionConfig("double_drop"),
       bass_owner: "a" as const,
       solo: null,
       nudge_ms: -3.5,
@@ -405,7 +407,7 @@ function createBackend(): Mocked<Backend> {
       duration_sec: 0,
       drop_sec: 0,
       ended: false,
-      eq_preset: "bass_swap" as const,
+      transition: defaultTransitionConfig("double_drop"),
       bass_owner: "a" as const,
       solo: null,
       nudge_ms: 0,
@@ -419,7 +421,7 @@ function createBackend(): Mocked<Backend> {
       duration_sec: 66,
       drop_sec: 22,
       ended: false,
-      eq_preset: "bass_swap" as const,
+      transition: defaultTransitionConfig("double_drop"),
       bass_owner: "a" as const,
       solo: null,
       nudge_ms: -3.5,

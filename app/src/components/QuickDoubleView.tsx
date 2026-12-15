@@ -8,6 +8,7 @@ import {
   Play,
   RotateCcw,
   Search,
+  SlidersHorizontal,
 } from "lucide-react";
 import {
   useEffect,
@@ -22,17 +23,28 @@ import { useHotkeys } from "react-hotkeys-hook";
 import { INSTRUMENTS } from "../lib/arrangement";
 import { formatBpm, formatClock, trackTitle } from "../lib/format";
 import {
-  EQ_PRESET_DESCRIPTIONS,
-  EQ_PRESET_LABELS,
-  EQ_PRESET_ORDER,
+  ANCHOR_OPTIONS,
+  CURVE_OPTIONS,
+  DURATION_OPTIONS,
+  ECHO_DIVISION_OPTIONS,
+  TRANSITION_PRESET_DESCRIPTIONS,
+  TRANSITION_PRESET_LABELS,
+  TRANSITION_PRESET_ORDER,
+  echoDivisionBarFraction,
+  evaluateTransition,
   formatStretchPct,
+  formatTransitionDuration,
+  isTransitionCustomized,
   rankDeckBCandidates,
   timelineToTrackSec,
+  transitionWindowBars,
 } from "../lib/quickDouble";
 import type {
   DeckSide,
   DoubleDeckSummary,
   DoublePlan,
+  DoubleTransitionConfig,
+  EchoDivision,
   MusicMap,
   TimeRange,
   Track,
@@ -47,26 +59,29 @@ import { useLibrary } from "../store/library";
 import { useMusicMap } from "../store/musicMaps";
 import { playTrack } from "../store/player";
 import {
-  cycleDoubleEqPreset,
+  cycleTransitionPreset,
   doublePlaybackClock,
   flipBassOwner,
   jumpDoublePreRoll,
   loadDoublePair,
   nudgeDeckB,
+  patchTransition,
   replaceQuickDoubleDeck,
   resetDeckBBars,
   resetDeckBNudge,
+  resetTransitionToPreset,
   seekDouble,
   selectDeckAnchor,
   setCandidateFilters,
-  setDoubleEqPreset,
   setDoublePostDropBars,
   setDoubleStretchMode,
+  setTransitionPreset,
   shiftDeckBBars,
   stepCandidateB,
   swapDoubleDecks,
   toggleDeckSolo,
   toggleDoublePlay,
+  toggleVocalDucking,
   useQuickDouble,
 } from "../store/quickDouble";
 import { notify } from "../store/toasts";
@@ -235,23 +250,269 @@ function drawDeckLayer(
   ctx.globalAlpha = 1;
 }
 
+function drawTransitionOverlay(
+  overlay: HTMLCanvasElement,
+  cssWidth: number,
+  cssHeight: number,
+  ratio: number,
+  plan: DoublePlan,
+  side: DeckSide,
+  map: MusicMap | null,
+  transition: DoubleTransitionConfig,
+  bassOwner: DeckSide,
+  solo: DeckSide | null,
+): void {
+  const ctx = overlay.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, cssWidth, cssHeight);
+
+  const totalSec = plan.timeline_duration_sec;
+  const barSec = plan.bar_duration_sec;
+  if (totalSec <= 0 || barSec <= 0 || cssWidth <= 0) return;
+
+  const top = SECTION_STRIP_H + 1;
+  const waveBottom = map ? cssHeight - LANES_TOTAL_H - 3 : cssHeight - 1;
+  const waveH = Math.max(4, waveBottom - top);
+  const deckColor = side === "a" ? "#f472b6" : "#38bdf8";
+
+  // 1. Transition zone bracket span across [startX, endX].
+  const [startBar, endBar] = transitionWindowBars(transition);
+  const startSec = plan.drop_timeline_sec + startBar * barSec;
+  const endSec = plan.drop_timeline_sec + endBar * barSec;
+  const startX = Math.max(
+    0,
+    Math.min(cssWidth, timeToX(startSec, totalSec, cssWidth)),
+  );
+  const endX = Math.max(
+    0,
+    Math.min(cssWidth, timeToX(endSec, totalSec, cssWidth)),
+  );
+
+  if (endX > startX + 0.5) {
+    ctx.fillStyle =
+      side === "a" ? "rgba(244, 114, 182, 0.06)" : "rgba(56, 189, 248, 0.06)";
+    ctx.fillRect(startX, top, endX - startX, waveH);
+  }
+  ctx.fillStyle = "rgba(148, 163, 184, 0.42)";
+  if (startX > 0 && startX < cssWidth) {
+    ctx.fillRect(Math.round(startX), top, 1, waveH);
+  }
+  if (endX > 0 && endX < cssWidth && Math.abs(endX - startX) > 1) {
+    ctx.fillRect(Math.round(endX), top, 1, waveH);
+  }
+
+  // Sample transition state across the canvas width.
+  const stepPx = 2;
+  const sampleCount = Math.max(2, Math.ceil(cssWidth / stepPx) + 1);
+  const xs: number[] = [];
+  const faders: number[] = [];
+  const lows: number[] = [];
+  const filters: number[] = [];
+  let peakEcho = 0;
+  let lastEchoBar = endBar;
+  let peakReverb = 0;
+  let lastReverbBar = endBar;
+
+  for (let i = 0; i < sampleCount; i += 1) {
+    const x = i === sampleCount - 1 ? cssWidth : Math.min(cssWidth, i * stepPx);
+    const tTimeline = (x / cssWidth) * totalSec;
+    const barRel = (tTimeline - plan.drop_timeline_sec) / barSec;
+    const evalState = evaluateTransition(
+      transition,
+      barRel,
+      barSec,
+      bassOwner,
+      solo,
+    )[side];
+    xs.push(x);
+    faders.push(evalState.fader);
+    lows.push(evalState.low);
+    filters.push(evalState.filter);
+
+    if (evalState.echoSend > 0.02) {
+      if (evalState.echoSend >= peakEcho) peakEcho = evalState.echoSend;
+      lastEchoBar = barRel;
+    }
+    if (evalState.reverbSend > 0.02) {
+      if (evalState.reverbSend >= peakReverb) peakReverb = evalState.reverbSend;
+      lastReverbBar = barRel;
+    }
+  }
+
+  // 2. Volume attenuation mask above the fader curve (dims attenuated waveform sections).
+  ctx.beginPath();
+  ctx.moveTo(xs[0], top);
+  for (let i = 0; i < xs.length; i += 1) {
+    const y = waveBottom - faders[i] * waveH;
+    ctx.lineTo(xs[i], y);
+  }
+  ctx.lineTo(xs[xs.length - 1], top);
+  ctx.closePath();
+  ctx.fillStyle = "rgba(9, 13, 22, 0.52)";
+  ctx.fill();
+
+  // 3. Filter sweep shading: HPF (> +0.05) warm wedge rising from bottom; LPF (< -0.05) cool cyan descending from top.
+  let hasHpf = false;
+  let hasLpf = false;
+  for (let i = 0; i < filters.length; i += 1) {
+    if (filters[i] > 0.05) hasHpf = true;
+    if (filters[i] < -0.05) hasLpf = true;
+  }
+
+  if (hasHpf) {
+    ctx.beginPath();
+    ctx.moveTo(xs[0], waveBottom);
+    for (let i = 0; i < xs.length; i += 1) {
+      const depth = filters[i] > 0.05 ? filters[i] : 0;
+      const y = waveBottom - depth * waveH * 0.72;
+      ctx.lineTo(xs[i], y);
+    }
+    ctx.lineTo(xs[xs.length - 1], waveBottom);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(251, 146, 60, 0.22)";
+    ctx.fill();
+  }
+
+  if (hasLpf) {
+    ctx.beginPath();
+    ctx.moveTo(xs[0], top);
+    for (let i = 0; i < xs.length; i += 1) {
+      const depth = filters[i] < -0.05 ? -filters[i] : 0;
+      const y = top + depth * waveH * 0.72;
+      ctx.lineTo(xs[i], y);
+    }
+    ctx.lineTo(xs[xs.length - 1], top);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+    ctx.fill();
+  }
+
+  // 4. FX tail visualization: decaying reverb wash + rhythmic echo taps extending past send/cut.
+  if (peakReverb > 0.02) {
+    const tailOriginSec = plan.drop_timeline_sec + lastReverbBar * barSec;
+    const tailBars = 1 + transition.reverb_decay * 4;
+    const tailEndSec = Math.min(totalSec, tailOriginSec + tailBars * barSec);
+    const rx0 = Math.max(0, timeToX(tailOriginSec, totalSec, cssWidth));
+    const rx1 = Math.min(cssWidth, timeToX(tailEndSec, totalSec, cssWidth));
+    if (rx1 > rx0 + 1) {
+      const grad = ctx.createLinearGradient(rx0, 0, rx1, 0);
+      grad.addColorStop(
+        0,
+        `rgba(167, 139, 250, ${Math.min(0.42, peakReverb * 0.55).toFixed(3)})`,
+      );
+      grad.addColorStop(1, "rgba(167, 139, 250, 0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(rx0, top, rx1 - rx0, waveH);
+    }
+  }
+
+  if (peakEcho > 0.02) {
+    const divBars = echoDivisionBarFraction(transition.echo_division);
+    const feedback = Math.max(0.15, Math.min(0.85, transition.echo_feedback));
+    let amp = peakEcho;
+    for (let tap = 1; tap <= 10 && amp >= 0.05; tap += 1) {
+      const tapSec =
+        plan.drop_timeline_sec + (lastEchoBar + tap * divBars) * barSec;
+      if (tapSec > totalSec) break;
+      const tx = Math.round(timeToX(tapSec, totalSec, cssWidth));
+      if (tx >= 0 && tx <= cssWidth) {
+        const tickH = Math.max(4, amp * waveH * 0.78);
+        const tickTop = waveBottom - tickH;
+        ctx.fillStyle =
+          side === "a"
+            ? `rgba(251, 191, 36, ${Math.min(0.85, 0.2 + amp * 0.8).toFixed(3)})`
+            : `rgba(56, 189, 248, ${Math.min(0.85, 0.2 + amp * 0.8).toFixed(3)})`;
+        ctx.fillRect(tx, tickTop, 2, tickH);
+      }
+      amp *= feedback;
+    }
+  }
+
+  // 5. Crisp 1.5 px volume envelope curve.
+  ctx.beginPath();
+  for (let i = 0; i < xs.length; i += 1) {
+    const y = waveBottom - faders[i] * waveH;
+    if (i === 0) ctx.moveTo(xs[i], y);
+    else ctx.lineTo(xs[i], y);
+  }
+  ctx.strokeStyle = deckColor;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // 6. Dynamic 3 px bass-ownership strip along the bottom edge wherever low(t) > 0.5.
+  ctx.fillStyle = deckColor;
+  ctx.globalAlpha = 0.9;
+  let runStart: number | null = null;
+  for (let i = 0; i < xs.length; i += 1) {
+    const owns = lows[i] > 0.5;
+    if (owns && runStart === null) {
+      runStart = xs[i];
+    } else if (!owns && runStart !== null) {
+      ctx.fillRect(runStart, waveBottom - 3, Math.max(1, xs[i] - runStart), 3);
+      runStart = null;
+    }
+  }
+  if (runStart !== null) {
+    ctx.fillRect(
+      runStart,
+      waveBottom - 3,
+      Math.max(1, xs[xs.length - 1] - runStart),
+      3,
+    );
+  }
+  ctx.globalAlpha = 1;
+
+  // 7. Small transition pill at the top edge on Deck A.
+  if (side === "a") {
+    const pillText = `${formatTransitionDuration(transition.duration_bars)} ${TRANSITION_PRESET_LABELS[transition.preset]}`;
+    ctx.font = "600 10px system-ui, -apple-system, sans-serif";
+    const textW = ctx.measureText(pillText).width;
+    const pillW = textW + 10;
+    const pillH = 14;
+    const dropX = timeToX(plan.drop_timeline_sec, totalSec, cssWidth);
+    const anchorX =
+      endX > startX + pillW + 8 ? startX + 4 : Math.max(4, startX - pillW - 4);
+    // Avoid overlapping the DROP badge (placed immediately right of dropX).
+    let pillX = Math.max(4, Math.min(cssWidth - pillW - 4, anchorX));
+    if (pillX < dropX + 44 && pillX + pillW > dropX - 2) {
+      pillX = Math.max(4, dropX - pillW - 6);
+    }
+    const pillY = top + 2;
+    ctx.fillStyle = "rgba(11, 17, 32, 0.82)";
+    ctx.fillRect(pillX, pillY, pillW, pillH);
+    ctx.strokeStyle = "rgba(244, 114, 182, 0.45)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(pillX + 0.5, pillY + 0.5, pillW - 1, pillH - 1);
+    ctx.fillStyle = "#e2e8f0";
+    ctx.textBaseline = "middle";
+    ctx.fillText(pillText, pillX + 5, pillY + pillH / 2 + 0.5);
+  }
+}
+
 function DropLockedWaveform({
   side,
   plan,
   deck,
+  transition,
+  bassOwner,
+  solo,
   muted,
   ownsBass,
 }: {
   side: DeckSide;
   plan: DoublePlan;
   deck: DoubleDeckSummary;
+  transition: DoubleTransitionConfig;
+  bassOwner: DeckSide;
+  solo: DeckSide | null;
   muted: boolean;
   ownsBass: boolean;
 }) {
   const peaks = useLibrary((s) => s.waveforms.get(deck.track_id));
   const map = useMusicMap(deck.track_id);
   const playing = useQuickDouble((s) => s.playing);
-  const position = useQuickDouble((s) => s.position);
+  const pausedPosition = useQuickDouble((s) => (s.playing ? 0 : s.position));
   const duration = useQuickDouble((s) => s.duration);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -271,20 +532,24 @@ function DropLockedWaveform({
 
   const barOffset = side === "b" ? plan.bar_offset_b : 0;
   const nudge = side === "b" ? plan.nudge_ms : 0;
+  const timelineDurationSec = plan.timeline_duration_sec;
+  const dropTimelineSec = plan.drop_timeline_sec;
+  const barDurationSec = plan.bar_duration_sec;
+  const vocalClashSpans = plan.compatibility.vocal_clash_spans;
 
   const columns = useMemo(() => {
-    if (!peaks || size.width <= 0 || plan.timeline_duration_sec <= 0) {
+    if (!peaks || size.width <= 0 || timelineDurationSec <= 0) {
       return null;
     }
     const count = Math.max(1, Math.floor(size.width / (COL_W + COL_GAP)));
     const out: [number, number][] = [];
     for (let i = 0; i < count; i += 1) {
-      const tTimeline = ((i + 0.5) / count) * plan.timeline_duration_sec;
+      const tTimeline = ((i + 0.5) / count) * timelineDurationSec;
       const origSec = timelineToTrackSec(
         tTimeline,
-        plan.drop_timeline_sec,
+        dropTimelineSec,
         deck.anchor_sec,
-        plan.bar_duration_sec,
+        barDurationSec,
         deck.bar_sec,
         barOffset,
         nudge,
@@ -292,7 +557,16 @@ function DropLockedWaveform({
       out.push(samplePeakAt(peaks, deck.duration_sec, origSec) ?? [0, 0]);
     }
     return out;
-  }, [peaks, size.width, plan, deck, barOffset, nudge]);
+  }, [
+    peaks,
+    size.width,
+    timelineDurationSec,
+    dropTimelineSec,
+    barDurationSec,
+    deck,
+    barOffset,
+    nudge,
+  ]);
 
   const layer = useMemo(() => {
     if (
@@ -316,10 +590,61 @@ function DropLockedWaveform({
       deck,
       side,
       map ?? null,
-      plan.compatibility.vocal_clash_spans,
+      vocalClashSpans,
     );
     return offscreen;
-  }, [size, plan, deck, side, map]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on plan fields used by drawDeckLayer so live transition tweaks don't rebuild the static layer
+  }, [
+    size,
+    timelineDurationSec,
+    dropTimelineSec,
+    barDurationSec,
+    barOffset,
+    nudge,
+    vocalClashSpans,
+    deck,
+    side,
+    map,
+  ]);
+
+  const overlayLayer = useMemo(() => {
+    if (
+      size.width <= 0 ||
+      size.height <= 0 ||
+      typeof document === "undefined"
+    ) {
+      return null;
+    }
+    const ratio = window.devicePixelRatio || 1;
+    const backing = canvasSize(size.width, size.height, ratio);
+    const offscreen = document.createElement("canvas");
+    offscreen.width = backing.width;
+    offscreen.height = backing.height;
+    drawTransitionOverlay(
+      offscreen,
+      size.width,
+      size.height,
+      ratio,
+      plan,
+      side,
+      map ?? null,
+      transition,
+      bassOwner,
+      solo,
+    );
+    return offscreen;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on plan timing fields + transition state
+  }, [
+    size,
+    timelineDurationSec,
+    dropTimelineSec,
+    barDurationSec,
+    side,
+    map,
+    transition,
+    bassOwner,
+    solo,
+  ]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -329,11 +654,17 @@ function DropLockedWaveform({
     if (canvas.width !== backing.width) canvas.width = backing.width;
     if (canvas.height !== backing.height) canvas.height = backing.height;
 
+    const playedColor = ownsBass
+      ? cssVar("--wave-played", "#f472b6")
+      : "#38bdf8";
+    const restColor = cssVar("--wave", "#475569");
+    const playheadColor = cssVar("--text", "#e5e7eb");
+
     const render = () => {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       const clock = doublePlaybackClock();
-      const total = plan.timeline_duration_sec || clock.duration || 1;
+      const total = timelineDurationSec || clock.duration || 1;
       const playedX = timeToX(clock.position, total, size.width);
 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -341,10 +672,6 @@ function DropLockedWaveform({
       if (layer) ctx.drawImage(layer, 0, 0);
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
 
-      const playedColor = ownsBass
-        ? cssVar("--wave-played", "#f472b6")
-        : "#38bdf8";
-      const restColor = cssVar("--wave", "#475569");
       const top = SECTION_STRIP_H + 2;
       const bottom = map ? size.height - LANES_TOTAL_H - 3 : size.height - 2;
       const mid = (top + bottom) / 2;
@@ -367,7 +694,12 @@ function DropLockedWaveform({
         }
       }
       ctx.globalAlpha = 1;
-      ctx.fillStyle = cssVar("--text", "#e5e7eb");
+      if (overlayLayer) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(overlayLayer, 0, 0);
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      }
+      ctx.fillStyle = playheadColor;
       ctx.fillRect(Math.min(size.width - 1, playedX), 0, 1.5, size.height);
     };
 
@@ -382,10 +714,11 @@ function DropLockedWaveform({
     columns,
     size,
     playing,
-    position,
+    pausedPosition,
     duration,
-    plan,
+    timelineDurationSec,
     layer,
+    overlayLayer,
     map,
     muted,
     ownsBass,
@@ -393,7 +726,7 @@ function DropLockedWaveform({
 
   const scrubAt = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
-    const total = plan.timeline_duration_sec || duration;
+    const total = timelineDurationSec || duration;
     return clampTime(
       xToTime(event.clientX - rect.left, rect.width, total),
       total,
@@ -407,8 +740,10 @@ function DropLockedWaveform({
       role="slider"
       aria-label={`Deck ${side.toUpperCase()} drop-locked timeline`}
       aria-valuemin={0}
-      aria-valuemax={Math.round(plan.timeline_duration_sec)}
-      aria-valuenow={Math.round(position)}
+      aria-valuemax={Math.round(timelineDurationSec)}
+      aria-valuenow={Math.round(
+        playing ? doublePlaybackClock().position : pausedPosition,
+      )}
       onPointerDown={(event) => {
         dragging.current = true;
         event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -422,6 +757,9 @@ function DropLockedWaveform({
       onPointerUp={(event) => {
         dragging.current = false;
         event.currentTarget.releasePointerCapture?.(event.pointerId);
+      }}
+      onPointerCancel={() => {
+        dragging.current = false;
       }}
     >
       <canvas ref={canvasRef} aria-hidden="true" />
@@ -446,6 +784,7 @@ function DeckCard({
   track,
   deck,
   plan,
+  transition,
   bassOwner,
   solo,
 }: {
@@ -453,6 +792,7 @@ function DeckCard({
   track: Track | undefined;
   deck: DoubleDeckSummary;
   plan: DoublePlan;
+  transition: DoubleTransitionConfig;
   bassOwner: DeckSide;
   solo: DeckSide | null;
 }) {
@@ -586,23 +926,18 @@ function DeckCard({
           </span>
         </div>
         <div className="qd-deck-controls">
-          <label className="qd-anchor-label">
-            <span className="visually-hidden-empty">
-              Deck {side.toUpperCase()} anchor
-            </span>
-            <select
-              aria-label={`Deck ${side.toUpperCase()} anchor`}
-              className="qd-select"
-              value={deck.selected_anchor_id}
-              onChange={(e) => selectDeckAnchor(side, e.target.value)}
-            >
-              {deck.anchors.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label} ({formatClock(a.snapped_sec)})
-                </option>
-              ))}
-            </select>
-          </label>
+          <select
+            aria-label={`Deck ${side.toUpperCase()} anchor`}
+            className="qd-select"
+            value={deck.selected_anchor_id}
+            onChange={(e) => selectDeckAnchor(side, e.target.value)}
+          >
+            {deck.anchors.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.label} ({formatClock(a.snapped_sec)})
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             className={`chip qd-bass-btn${ownsBass ? " active" : ""}`}
@@ -629,10 +964,40 @@ function DeckCard({
         side={side}
         plan={plan}
         deck={deck}
+        transition={transition}
+        bassOwner={bassOwner}
+        solo={solo}
         muted={muted}
         ownsBass={ownsBass}
       />
     </section>
+  );
+}
+
+function QuickDoubleClock({
+  dropTimelineSec,
+  barDurationSec,
+  duration,
+}: {
+  dropTimelineSec: number;
+  barDurationSec: number;
+  duration: number;
+}) {
+  const position = useQuickDouble((s) => s.position);
+  const relativeBarLabel = useMemo(() => {
+    if (barDurationSec <= 0) return "";
+    const rel = (position - dropTimelineSec) / barDurationSec;
+    if (rel < -0.05) {
+      return `${Math.floor(rel)} bars`;
+    }
+    return `Bar ${Math.floor(rel) + 1}`;
+  }, [dropTimelineSec, barDurationSec, position]);
+
+  return (
+    <span className="qd-clock num">
+      <strong>{relativeBarLabel}</strong> · {formatClock(position)} /{" "}
+      {formatClock(duration)}
+    </span>
   );
 }
 
@@ -649,9 +1014,8 @@ export function QuickDoubleView() {
   const plan = useQuickDouble((s) => s.plan);
   const loading = useQuickDouble((s) => s.loading);
   const playing = useQuickDouble((s) => s.playing);
-  const position = useQuickDouble((s) => s.position);
   const duration = useQuickDouble((s) => s.duration);
-  const eqPreset = useQuickDouble((s) => s.eqPreset);
+  const transition = useQuickDouble((s) => s.transition);
   const bassOwner = useQuickDouble((s) => s.bassOwner);
   const solo = useQuickDouble((s) => s.solo);
   const stretchMode = useQuickDouble((s) => s.stretchMode);
@@ -661,7 +1025,12 @@ export function QuickDoubleView() {
   const error = useQuickDouble((s) => s.error);
   const filters = useQuickDouble((s) => s.filters);
 
+  const [tuneOpen, setTuneOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const customized = useMemo(
+    () => isTransitionCustomized(transition),
+    [transition],
+  );
 
   const scoped = {
     scopes: "global",
@@ -672,7 +1041,8 @@ export function QuickDoubleView() {
   useHotkeys("a", () => toggleDeckSolo("a"), scoped);
   useHotkeys("b", () => toggleDeckSolo("b"), scoped);
   useHotkeys("x", () => flipBassOwner(), scoped);
-  useHotkeys("e", () => cycleDoubleEqPreset(), scoped);
+  useHotkeys("e", () => cycleTransitionPreset(), scoped);
+  useHotkeys("t", () => setTuneOpen((open) => !open), scoped);
   useHotkeys(
     "m",
     () =>
@@ -719,21 +1089,49 @@ export function QuickDoubleView() {
 
   const trackA = trackAId !== null ? tracks.get(trackAId) : undefined;
   const trackB = trackBId !== null ? tracks.get(trackBId) : undefined;
+  const [candidateLimit, setCandidateLimit] = useState(150);
+  const [pickerQuery, setPickerQuery] = useState("");
+
+  const resolvedBpmA =
+    trackA && plan && plan.deck_a.track_id === trackA.id
+      ? plan.deck_a.bpm
+      : null;
+  const effectiveBpmA =
+    trackA && trackA.key_bpm.bpm !== null && trackA.key_bpm.bpm > 0
+      ? trackA.key_bpm.bpm
+      : resolvedBpmA;
 
   const candidates = useMemo(() => {
     if (!trackA) return [];
-    return rankDeckBCandidates(trackA, tracks, order, music, filters);
-  }, [trackA, tracks, order, music, filters]);
+    return rankDeckBCandidates(
+      trackA,
+      tracks,
+      order,
+      music,
+      filters,
+      resolvedBpmA,
+    );
+  }, [trackA, tracks, order, music, filters, resolvedBpmA]);
 
-  // Relative bar readout (e.g. "-4 bars" during buildup, "Bar 1" on the drop).
-  const relativeBarLabel = useMemo(() => {
-    if (!plan || plan.bar_duration_sec <= 0) return "";
-    const rel = (position - plan.drop_timeline_sec) / plan.bar_duration_sec;
-    if (rel < -0.05) {
-      return `${Math.floor(rel)} bars`;
+  const pickerTracks = useMemo(() => {
+    if (trackA) return [];
+    const q = pickerQuery.trim().toLowerCase();
+    const result: Track[] = [];
+    for (const id of order) {
+      const t = tracks.get(id);
+      if (!t || t.missing_since !== null) continue;
+      if (q) {
+        const title = trackTitle(t).toLowerCase();
+        const artist = (t.tags.artist ?? "").toLowerCase();
+        const cam = (t.key_bpm.key?.camelot ?? "").toLowerCase();
+        if (!title.includes(q) && !artist.includes(q) && !cam.includes(q)) {
+          continue;
+        }
+      }
+      result.push(t);
     }
-    return `Bar ${Math.floor(rel) + 1}`;
-  }, [plan, position]);
+    return result;
+  }, [trackA, order, tracks, pickerQuery]);
 
   const comp = plan?.compatibility;
 
@@ -828,28 +1226,76 @@ export function QuickDoubleView() {
       )}
 
       {!plan && !loading && (
-        <div className="qd-empty">
-          <p>
-            Select one or two tracks in <strong>Library</strong> and press{" "}
-            <kbd>D</kbd> to audition their drops together.
-          </p>
-          {order.length >= 2 && (
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                const firstPlayable = order.filter(
-                  (id) => tracks.get(id)?.missing_since === null,
-                );
-                if (firstPlayable.length >= 2) {
-                  void loadDoublePair(firstPlayable[0], firstPlayable[1]);
-                }
-              }}
-            >
-              Load first compatible pair
-            </button>
-          )}
-        </div>
+        <section className="qd-candidates" aria-label="Choose Deck A">
+          <div className="filter-bar qd-candidate-bar">
+            <span className="qd-cand-heading">
+              Pick a track for <strong>Deck A</strong>
+              <span className="dim small">
+                {" "}
+                · Click a song to pair it with its best match, or drag 1–2
+                tracks from Library
+              </span>
+            </span>
+            <label className="search qd-cand-search">
+              <Search size={13} aria-hidden="true" />
+              <input
+                ref={searchRef}
+                type="search"
+                aria-label="Search library for Deck A"
+                placeholder="Search tracks"
+                value={pickerQuery}
+                onChange={(e) => setPickerQuery(e.target.value)}
+              />
+            </label>
+            <span className="dim small num">
+              {pickerTracks.length.toLocaleString()}{" "}
+              {pickerTracks.length === 1 ? "track" : "tracks"}
+            </span>
+          </div>
+          <div
+            className="qd-candidate-list"
+            role="listbox"
+            aria-label="Library tracks for Deck A"
+          >
+            {pickerTracks.slice(0, 150).map((t) => (
+              <div
+                key={t.id}
+                role="option"
+                tabIndex={0}
+                aria-selected={false}
+                className="qd-cand-row"
+                onClick={() => openTracksInQuickDouble([t.id], true)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    openTracksInQuickDouble([t.id], true);
+                  }
+                }}
+              >
+                <span className="qd-cand-score dim num">A</span>
+                <span className="qd-cand-title truncate">{trackTitle(t)}</span>
+                <span className="qd-cand-artist dim truncate">
+                  {t.tags.artist ?? ""}
+                </span>
+                <span className="qd-cand-bpm num">
+                  {formatBpm(t.key_bpm.bpm)}
+                </span>
+                <span className="qd-cand-stretch dim num">—</span>
+                <span className="qd-cand-key dim">
+                  {t.key_bpm.key?.camelot ?? "—"}
+                </span>
+                <span className="qd-cand-intro dim num" />
+                <span className="qd-cand-deck-btns" />
+              </div>
+            ))}
+            {pickerTracks.length === 0 && (
+              <p className="empty small">
+                No playable tracks match your search.
+              </p>
+            )}
+          </div>
+        </section>
       )}
 
       {loading && !plan && (
@@ -868,6 +1314,7 @@ export function QuickDoubleView() {
               track={trackA}
               deck={plan.deck_a}
               plan={plan}
+              transition={transition}
               bassOwner={bassOwner}
               solo={solo}
             />
@@ -876,6 +1323,7 @@ export function QuickDoubleView() {
               track={trackB}
               deck={plan.deck_b}
               plan={plan}
+              transition={transition}
               bassOwner={bassOwner}
               solo={solo}
             />
@@ -927,29 +1375,56 @@ export function QuickDoubleView() {
               >
                 Drop
               </button>
-              <span className="qd-clock num">
-                <strong>{relativeBarLabel}</strong> · {formatClock(position)} /{" "}
-                {formatClock(duration)}
-              </span>
+              <QuickDoubleClock
+                dropTimelineSec={plan.drop_timeline_sec}
+                barDurationSec={plan.bar_duration_sec}
+                duration={duration}
+              />
             </div>
 
             <div
-              className="qd-transport-group"
+              className="qd-transport-group qd-preset-group"
               role="group"
-              aria-label="Auto-EQ preset"
+              aria-label="Transition preset"
             >
-              {EQ_PRESET_ORDER.map((preset) => (
+              {TRANSITION_PRESET_ORDER.map((preset) => (
                 <button
                   key={preset}
                   type="button"
                   className="chip"
-                  aria-pressed={eqPreset === preset}
-                  title={`${EQ_PRESET_DESCRIPTIONS[preset]} (E cycles)`}
-                  onClick={() => setDoubleEqPreset(preset)}
+                  aria-pressed={transition.preset === preset}
+                  title={`${TRANSITION_PRESET_DESCRIPTIONS[preset]} (E cycles)`}
+                  onClick={() => setTransitionPreset(preset)}
                 >
-                  {EQ_PRESET_LABELS[preset]}
+                  {TRANSITION_PRESET_LABELS[preset]}
                 </button>
               ))}
+              <button
+                type="button"
+                className="chip qd-vocal-duck-btn"
+                aria-pressed={transition.vocal_ducking}
+                title="Automatically duck the non-bass-owner's Mids by -3.5 dB when both decks have active vocals"
+                onClick={() => toggleVocalDucking()}
+              >
+                Vocal Duck
+              </button>
+              <button
+                type="button"
+                className="chip qd-tune-btn"
+                aria-expanded={tuneOpen}
+                aria-controls="qd-fine-tune"
+                title="Toggle Fine-Tune transition parameters (T)"
+                onClick={() => setTuneOpen((open) => !open)}
+              >
+                <SlidersHorizontal size={12} aria-hidden="true" />
+                Tune
+                {customized && (
+                  <span
+                    className="qd-tune-dot"
+                    aria-label="Customized from preset defaults"
+                  />
+                )}
+              </button>
             </div>
 
             <div className="qd-transport-group">
@@ -1059,6 +1534,206 @@ export function QuickDoubleView() {
               </span>
             </div>
           </div>
+
+          {tuneOpen && (
+            <div
+              id="qd-fine-tune"
+              className="qd-fine-tune"
+              role="region"
+              aria-label="Transition fine-tune"
+            >
+              <div className="qd-tune-group" role="group" aria-label="Anchor">
+                <span className="qd-tune-label">Anchor</span>
+                {ANCHOR_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className="chip qd-tune-chip"
+                    aria-pressed={transition.anchor === opt.value}
+                    onClick={() => patchTransition({ anchor: opt.value })}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="qd-tune-group" role="group" aria-label="Duration">
+                <span className="qd-tune-label">Duration</span>
+                {DURATION_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    className="chip qd-tune-chip num"
+                    aria-pressed={
+                      Math.abs(transition.duration_bars - opt.value) < 0.01
+                    }
+                    onClick={() =>
+                      patchTransition({ duration_bars: opt.value })
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="qd-tune-group" role="group" aria-label="Curve">
+                <span className="qd-tune-label">Curve</span>
+                {CURVE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className="chip qd-tune-chip"
+                    aria-pressed={transition.curve === opt.value}
+                    onClick={() => patchTransition({ curve: opt.value })}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="qd-tune-group" role="group" aria-label="Filter">
+                <span className="qd-tune-label">Filter</span>
+                <label className="qd-slider-field">
+                  <span>Sweep</span>
+                  <input
+                    type="range"
+                    aria-label="Filter sweep"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={transition.filter_sweep}
+                    onChange={(e) =>
+                      patchTransition({ filter_sweep: Number(e.target.value) })
+                    }
+                  />
+                  <span className="qd-slider-val num">
+                    {Math.round(transition.filter_sweep * 100)}%
+                  </span>
+                </label>
+                <label className="qd-slider-field">
+                  <span>Res</span>
+                  <input
+                    type="range"
+                    aria-label="Filter resonance"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={transition.filter_resonance}
+                    onChange={(e) =>
+                      patchTransition({
+                        filter_resonance: Number(e.target.value),
+                      })
+                    }
+                  />
+                  <span className="qd-slider-val num">
+                    {Math.round(transition.filter_resonance * 100)}%
+                  </span>
+                </label>
+              </div>
+
+              <div className="qd-tune-group" role="group" aria-label="Echo">
+                <span className="qd-tune-label">Echo</span>
+                <select
+                  aria-label="Echo division"
+                  className="qd-select qd-tune-select num"
+                  value={transition.echo_division}
+                  onChange={(e) =>
+                    patchTransition({
+                      echo_division: e.target.value as EchoDivision,
+                    })
+                  }
+                >
+                  {ECHO_DIVISION_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <label className="qd-slider-field">
+                  <span>Wet</span>
+                  <input
+                    type="range"
+                    aria-label="Echo wet"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={transition.echo_wet}
+                    onChange={(e) =>
+                      patchTransition({ echo_wet: Number(e.target.value) })
+                    }
+                  />
+                  <span className="qd-slider-val num">
+                    {Math.round(transition.echo_wet * 100)}%
+                  </span>
+                </label>
+                <label className="qd-slider-field">
+                  <span>Fb</span>
+                  <input
+                    type="range"
+                    aria-label="Echo feedback"
+                    min={0}
+                    max={0.85}
+                    step={0.01}
+                    value={transition.echo_feedback}
+                    onChange={(e) =>
+                      patchTransition({ echo_feedback: Number(e.target.value) })
+                    }
+                  />
+                  <span className="qd-slider-val num">
+                    {Math.round(transition.echo_feedback * 100)}%
+                  </span>
+                </label>
+              </div>
+
+              <div className="qd-tune-group" role="group" aria-label="Reverb">
+                <span className="qd-tune-label">Reverb</span>
+                <label className="qd-slider-field">
+                  <span>Wet</span>
+                  <input
+                    type="range"
+                    aria-label="Reverb wet"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={transition.reverb_wet}
+                    onChange={(e) =>
+                      patchTransition({ reverb_wet: Number(e.target.value) })
+                    }
+                  />
+                  <span className="qd-slider-val num">
+                    {Math.round(transition.reverb_wet * 100)}%
+                  </span>
+                </label>
+                <label className="qd-slider-field">
+                  <span>Decay</span>
+                  <input
+                    type="range"
+                    aria-label="Reverb decay"
+                    min={0.2}
+                    max={0.92}
+                    step={0.01}
+                    value={transition.reverb_decay}
+                    onChange={(e) =>
+                      patchTransition({ reverb_decay: Number(e.target.value) })
+                    }
+                  />
+                  <span className="qd-slider-val num">
+                    {Math.round(transition.reverb_decay * 100)}%
+                  </span>
+                </label>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-small qd-tune-reset"
+                title="Restore active preset defaults"
+                disabled={!customized}
+                onClick={() => resetTransitionToPreset()}
+              >
+                <RotateCcw size={12} aria-hidden="true" /> Reset
+              </button>
+            </div>
+          )}
         </>
       )}
 
@@ -1097,15 +1772,25 @@ export function QuickDoubleView() {
               type="button"
               className="chip"
               aria-pressed={filters.withinSixPct}
+              disabled={effectiveBpmA === null}
+              title={
+                effectiveBpmA === null
+                  ? "Deck A BPM is unknown"
+                  : "Hide tracks more than ±6% away from Deck A's BPM (list is already sorted by best BPM & key match first)"
+              }
               onClick={() =>
                 setCandidateFilters({ withinSixPct: !filters.withinSixPct })
               }
             >
               Within ±6% BPM
             </button>
-            <span className="dim small num">
-              {candidates.length.toLocaleString()}{" "}
-              {candidates.length === 1 ? "candidate" : "candidates"}
+            <span
+              className="dim small num"
+              title="Sorted by best BPM and key match first"
+            >
+              {candidates.length > candidateLimit
+                ? `Showing ${candidateLimit.toLocaleString()} of ${candidates.length.toLocaleString()}`
+                : `${candidates.length.toLocaleString()} ${candidates.length === 1 ? "candidate" : "candidates"}`}
             </span>
             <div className="qd-step-buttons">
               <button
@@ -1134,7 +1819,7 @@ export function QuickDoubleView() {
             role="listbox"
             aria-label="Candidates"
           >
-            {candidates.slice(0, 150).map((cand) => {
+            {candidates.slice(0, candidateLimit).map((cand) => {
               const selected = cand.track.id === trackBId;
               const loadIntoDeckB = () => {
                 if (trackAId !== null) {
@@ -1158,6 +1843,7 @@ export function QuickDoubleView() {
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
+                      event.stopPropagation();
                       loadIntoDeckB();
                     }
                   }}
@@ -1275,6 +1961,17 @@ export function QuickDoubleView() {
                 </div>
               );
             })}
+            {candidates.length > candidateLimit && (
+              <button
+                type="button"
+                className="btn btn-small qd-show-more"
+                onClick={() => setCandidateLimit((n) => n + 150)}
+              >
+                Show more (
+                {(candidates.length - candidateLimit).toLocaleString()}{" "}
+                remaining)
+              </button>
+            )}
             {candidates.length === 0 && (
               <p className="empty small">
                 No compatible tracks match these filters.

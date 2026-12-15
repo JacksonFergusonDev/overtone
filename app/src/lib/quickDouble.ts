@@ -1,28 +1,697 @@
 import { trackTitle } from "./format";
-import type { DoubleEqPreset, MusicSummary, Track, TrackId } from "./types";
+import type {
+  DeckSide,
+  DoubleTransitionConfig,
+  DoubleTransitionPreset,
+  EchoDivision,
+  MusicSummary,
+  Track,
+  TrackId,
+  TransitionAnchor,
+  TransitionCurve,
+} from "./types";
 
 export const STRETCH_WARNING_PCT = 6.0;
 
-export const EQ_PRESET_LABELS: Record<DoubleEqPreset, string> = {
-  bass_swap: "Bass Swap",
-  vocal_aware: "Vocal-Aware",
-  drop_swap: "Drop Swap",
-};
-
-export const EQ_PRESET_DESCRIPTIONS: Record<DoubleEqPreset, string> = {
-  bass_swap:
-    "Deck B fades Mids and Highs in over 8 bars with Low killed; at the drop one deck owns 100% Low (press X to swap)",
-  vocal_aware:
-    "Bass Swap plus smoothed -3.5 dB Mid ducking on the non-vocal deck when only one track has active vocals",
-  drop_swap:
-    "Sequential transition: Deck A leads the buildup and cuts out on the drop downbeat as Deck B enters full-range",
-};
-
-export const EQ_PRESET_ORDER: readonly DoubleEqPreset[] = [
-  "bass_swap",
-  "vocal_aware",
-  "drop_swap",
+export const TRANSITION_PRESET_ORDER: readonly DoubleTransitionPreset[] = [
+  "breakdown_blend",
+  "drop_switchup",
+  "double_drop",
+  "extended_phrase",
+  "filter_sweep",
+  "echo_out_wash",
 ];
+
+export const TRANSITION_PRESET_LABELS: Record<DoubleTransitionPreset, string> =
+  {
+    breakdown_blend: "Breakdown",
+    drop_switchup: "Switchup",
+    double_drop: "Double Drop",
+    extended_phrase: "Ext. Phrase",
+    filter_sweep: "Filter Sweep",
+    echo_out_wash: "Echo Wash",
+  };
+
+export const TRANSITION_PRESET_DESCRIPTIONS: Record<
+  DoubleTransitionPreset,
+  string
+> = {
+  breakdown_blend:
+    "Smooth 16-bar pre-drop equal-power blend with gradual low handoff, gentle HPF on Deck A, and subtle reverb glue",
+  drop_switchup:
+    "4-bar Deck B tease with light HPF buildup and brief echo kiss on Deck A, then a crisp cut to Deck B on Drop 0",
+  double_drop:
+    "8-bar pre-drop blend into a full layered double drop where the bass owner holds 100% Low (press X to swap)",
+  extended_phrase:
+    "16-bar S-curve blend straddling Drop 0 (-8b to +8b) with LPF entry on Deck B, bass swap at Drop 0, and Deck A easing out",
+  filter_sweep:
+    "8-bar exponential HPF sweep out on Deck A paired with an LPF sweep in on Deck B into Drop 0",
+  echo_out_wash:
+    "4-bar dotted 3/4 beat-synced stereo echo and plate reverb wash on Deck A whose wet tail rings over Deck B's drop",
+};
+
+export const DURATION_OPTIONS: readonly { value: number; label: string }[] = [
+  { value: 0, label: "Cut" },
+  { value: 0.25, label: "1b" },
+  { value: 4, label: "4b" },
+  { value: 8, label: "8b" },
+  { value: 16, label: "16b" },
+  { value: 32, label: "32b" },
+];
+
+export const CURVE_OPTIONS: readonly {
+  value: TransitionCurve;
+  label: string;
+}[] = [
+  { value: "equal_power", label: "Equal-Power" },
+  { value: "s_curve", label: "S-Curve" },
+  { value: "linear", label: "Linear" },
+  { value: "exponential", label: "Exp" },
+  { value: "step_cut", label: "Cut" },
+];
+
+export const ANCHOR_OPTIONS: readonly {
+  value: TransitionAnchor;
+  label: string;
+}[] = [
+  { value: "pre_drop", label: "Pre-drop" },
+  { value: "straddle_drop", label: "Straddle" },
+  { value: "post_drop", label: "Post-drop" },
+];
+
+export const ECHO_DIVISION_OPTIONS: readonly {
+  value: EchoDivision;
+  label: string;
+  barFraction: number;
+}[] = [
+  { value: "quarter", label: "1/4", barFraction: 1 / 16 },
+  { value: "dotted_eighth", label: "3/8", barFraction: 3 / 32 },
+  { value: "half", label: "1/2", barFraction: 1 / 8 },
+  { value: "three_quarter", label: "3/4", barFraction: 3 / 16 },
+  { value: "one_bar", label: "1b", barFraction: 1 },
+];
+
+/** Returns the fraction of one 4-beat bar corresponding to `division`. */
+export function echoDivisionBarFraction(division: EchoDivision): number {
+  switch (division) {
+    case "quarter":
+      return 1 / 16;
+    case "dotted_eighth":
+      return 3 / 32;
+    case "half":
+      return 1 / 8;
+    case "three_quarter":
+      return 3 / 16;
+    case "one_bar":
+      return 1;
+  }
+}
+
+/**
+ * Returns the default transition configuration for `preset`, matching
+ * `DoubleTransitionConfig::for_preset` in `crates/model/src/double.rs` exactly.
+ */
+export function defaultTransitionConfig(
+  preset: DoubleTransitionPreset,
+): DoubleTransitionConfig {
+  switch (preset) {
+    case "breakdown_blend":
+      return {
+        preset,
+        anchor: "pre_drop",
+        duration_bars: 16,
+        curve: "equal_power",
+        filter_sweep: 0.35,
+        filter_resonance: 0.15,
+        echo_division: "half",
+        echo_wet: 0,
+        echo_feedback: 0.4,
+        reverb_wet: 0.18,
+        reverb_decay: 0.55,
+        vocal_ducking: false,
+      };
+    case "drop_switchup":
+      return {
+        preset,
+        anchor: "pre_drop",
+        duration_bars: 4,
+        curve: "step_cut",
+        filter_sweep: 0.25,
+        filter_resonance: 0.25,
+        echo_division: "half",
+        echo_wet: 0.18,
+        echo_feedback: 0.42,
+        reverb_wet: 0,
+        reverb_decay: 0.45,
+        vocal_ducking: false,
+      };
+    case "double_drop":
+      return {
+        preset,
+        anchor: "pre_drop",
+        duration_bars: 8,
+        curve: "linear",
+        filter_sweep: 0,
+        filter_resonance: 0,
+        echo_division: "three_quarter",
+        echo_wet: 0,
+        echo_feedback: 0.45,
+        reverb_wet: 0,
+        reverb_decay: 0.5,
+        vocal_ducking: false,
+      };
+    case "extended_phrase":
+      return {
+        preset,
+        anchor: "straddle_drop",
+        duration_bars: 16,
+        curve: "s_curve",
+        filter_sweep: 0.45,
+        filter_resonance: 0.2,
+        echo_division: "half",
+        echo_wet: 0,
+        echo_feedback: 0.4,
+        reverb_wet: 0,
+        reverb_decay: 0.5,
+        vocal_ducking: false,
+      };
+    case "filter_sweep":
+      return {
+        preset,
+        anchor: "pre_drop",
+        duration_bars: 8,
+        curve: "exponential",
+        filter_sweep: 0.78,
+        filter_resonance: 0.42,
+        echo_division: "three_quarter",
+        echo_wet: 0,
+        echo_feedback: 0.45,
+        reverb_wet: 0,
+        reverb_decay: 0.5,
+        vocal_ducking: false,
+      };
+    case "echo_out_wash":
+      return {
+        preset,
+        anchor: "pre_drop",
+        duration_bars: 4,
+        curve: "exponential",
+        filter_sweep: 0.3,
+        filter_resonance: 0.2,
+        echo_division: "three_quarter",
+        echo_wet: 0.65,
+        echo_feedback: 0.58,
+        reverb_wet: 0.48,
+        reverb_decay: 0.72,
+        vocal_ducking: false,
+      };
+  }
+}
+
+/** True when any Fine-Tune parameter differs from the active preset's defaults. */
+export function isTransitionCustomized(
+  config: DoubleTransitionConfig,
+): boolean {
+  const def = defaultTransitionConfig(config.preset);
+  const diff = (a: number, b: number) => Math.abs(a - b) > 1e-4;
+  return (
+    config.anchor !== def.anchor ||
+    config.curve !== def.curve ||
+    config.echo_division !== def.echo_division ||
+    diff(config.duration_bars, def.duration_bars) ||
+    diff(config.filter_sweep, def.filter_sweep) ||
+    diff(config.filter_resonance, def.filter_resonance) ||
+    diff(config.echo_wet, def.echo_wet) ||
+    diff(config.echo_feedback, def.echo_feedback) ||
+    diff(config.reverb_wet, def.reverb_wet) ||
+    diff(config.reverb_decay, def.reverb_decay)
+  );
+}
+
+/** Compact duration label for waveform pills, e.g. `"8b"`, `"1b"`, or `"Cut"`. */
+export function formatTransitionDuration(durationBars: number): string {
+  if (durationBars <= 0.001) return "Cut";
+  if (Math.abs(durationBars - 0.25) < 0.01) return "1b";
+  return `${Math.round(durationBars)}b`;
+}
+
+/** Returns `[startBar, endBar]` of the transition window relative to Drop 0. */
+export function transitionWindowBars(
+  config: DoubleTransitionConfig,
+): [number, number] {
+  const dur = Math.max(0, config.duration_bars);
+  switch (config.anchor) {
+    case "pre_drop":
+      return [-dur, 0];
+    case "straddle_drop":
+      return [-dur / 2, dur / 2];
+    case "post_drop":
+      return [0, dur];
+  }
+}
+
+export interface DeckTransitionState {
+  fader: number;
+  low: number;
+  mid: number;
+  high: number;
+  /** Bipolar DJ filter: `-1..0` = LPF, `0` = bypass, `0..+1` = HPF. */
+  filter: number;
+  echoSend: number;
+  reverbSend: number;
+}
+
+export interface TransitionEvaluation {
+  a: DeckTransitionState;
+  b: DeckTransitionState;
+}
+
+const FULL_DECK: DeckTransitionState = {
+  fader: 1,
+  low: 1,
+  mid: 1,
+  high: 1,
+  filter: 0,
+  echoSend: 0,
+  reverbSend: 0,
+};
+
+const SILENT_DECK: DeckTransitionState = {
+  fader: 0,
+  low: 0,
+  mid: 0,
+  high: 0,
+  filter: 0,
+  echoSend: 0,
+  reverbSend: 0,
+};
+
+function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(1, value));
+}
+
+function smoothstep(u: number): number {
+  const t = clamp01(u);
+  return t * t * (3 - 2 * t);
+}
+
+const SEC_MID_GAIN = Math.pow(10, -2.5 / 20);
+const CUT_RAMP_SEC = 0.03;
+
+function cutRamp(barRel: number, edgeBar: number, barSec: number): number {
+  const cutBars = Math.max(CUT_RAMP_SEC / Math.max(barSec, 0.1), 1e-4);
+  return clamp01((barRel - edgeBar) / cutBars);
+}
+
+function curveValue(
+  curve: TransitionCurve,
+  u: number,
+  barRel: number,
+  endBar: number,
+  barSec: number,
+): number {
+  const t = clamp01(u);
+  switch (curve) {
+    case "linear":
+      return t;
+    case "equal_power":
+      return Math.sin(t * Math.PI * 0.5);
+    case "s_curve":
+      return smoothstep(t);
+    case "exponential":
+      return t * t;
+    case "step_cut":
+      return cutRamp(barRel, endBar, barSec);
+  }
+}
+
+function crossfadePair(
+  u: number,
+  curve: TransitionCurve,
+  barRel: number,
+  endBar: number,
+  barSec: number,
+): [number, number] {
+  const t = clamp01(u);
+  switch (curve) {
+    case "equal_power":
+      return [Math.cos(t * Math.PI * 0.5), Math.sin(t * Math.PI * 0.5)];
+    case "linear":
+      return [1 - t, t];
+    case "s_curve": {
+      const s = smoothstep(t);
+      return [1 - s, s];
+    }
+    case "exponential": {
+      const e = t * t;
+      return [1 - e, e];
+    }
+    case "step_cut": {
+      const s = cutRamp(barRel, endBar, barSec);
+      return [1 - s, s];
+    }
+  }
+}
+
+/**
+ * Evaluates both decks' fader, 3-band EQ, bipolar filter, and FX send levels
+ * at `barRel` (bars relative to Drop 0), matching `crates/audio/src/double/transition.rs`.
+ */
+export function evaluateTransition(
+  config: DoubleTransitionConfig,
+  barRel: number,
+  barSec: number,
+  bassOwner: DeckSide,
+  solo: DeckSide | null,
+): TransitionEvaluation {
+  if (solo === "a") return { a: { ...FULL_DECK }, b: { ...SILENT_DECK } };
+  if (solo === "b") return { a: { ...SILENT_DECK }, b: { ...FULL_DECK } };
+
+  const [startBar, endBar] = transitionWindowBars(config);
+  const span = endBar - startBar;
+  const cutBars = Math.max(CUT_RAMP_SEC / Math.max(barSec, 0.1), 1e-4);
+
+  switch (config.preset) {
+    case "breakdown_blend": {
+      if (span <= 1e-4) {
+        const cut = cutRamp(barRel, endBar, barSec);
+        return {
+          a: { ...FULL_DECK, fader: 1 - cut, low: 1 - cut },
+          b: { ...FULL_DECK, fader: cut, low: cut },
+        };
+      }
+      if (barRel <= startBar) {
+        return { a: { ...FULL_DECK }, b: { ...SILENT_DECK } };
+      }
+      if (
+        barRel >= endBar &&
+        (config.curve !== "step_cut" || barRel >= endBar + cutBars)
+      ) {
+        return { a: { ...SILENT_DECK }, b: { ...FULL_DECK } };
+      }
+      const u = clamp01((barRel - startBar) / span);
+      const [faderA, faderB] = crossfadePair(
+        u,
+        config.curve,
+        barRel,
+        endBar,
+        barSec,
+      );
+      const lowMix = clamp01((u - 0.25) / 0.5);
+      const hpfT = clamp01((u - 0.75) / 0.25);
+      const revEnv = barRel < endBar ? Math.sin(u * Math.PI) : 0;
+      return {
+        a: {
+          fader: faderA,
+          low: 1 - lowMix,
+          mid: 1,
+          high: 1,
+          filter: config.filter_sweep * hpfT,
+          echoSend: barRel < endBar ? config.echo_wet * hpfT : 0,
+          reverbSend: config.reverb_wet * revEnv,
+        },
+        b: {
+          fader: faderB,
+          low: lowMix,
+          mid: 1,
+          high: 1,
+          filter: 0,
+          echoSend: 0,
+          reverbSend: 0.5 * config.reverb_wet * revEnv,
+        },
+      };
+    }
+
+    case "drop_switchup": {
+      if (barRel < endBar) {
+        if (span <= 1e-4 || barRel <= startBar) {
+          return { a: { ...FULL_DECK }, b: { ...SILENT_DECK } };
+        }
+        const u = clamp01((barRel - startBar) / span);
+        const kiss = clamp01((u - 0.75) / 0.25);
+        return {
+          a: {
+            fader: 1,
+            low: 1,
+            mid: 1,
+            high: 1,
+            filter: config.filter_sweep * u,
+            echoSend: config.echo_wet * kiss,
+            reverbSend: config.reverb_wet * kiss,
+          },
+          b: {
+            fader: 0.55 * u,
+            low: 0,
+            mid: 1,
+            high: 1,
+            filter: 0,
+            echoSend: 0,
+            reverbSend: 0,
+          },
+        };
+      }
+      const cut = cutRamp(barRel, endBar, barSec);
+      const bPre = span <= 1e-4 ? 0 : 0.55;
+      return {
+        a: {
+          fader: 1 - cut,
+          low: 1 - cut,
+          mid: 1,
+          high: 1,
+          filter: span <= 1e-4 ? 0 : config.filter_sweep * (1 - cut),
+          echoSend: 0,
+          reverbSend: 0,
+        },
+        b: {
+          fader: bPre + (1 - bPre) * cut,
+          low: cut,
+          mid: 1,
+          high: 1,
+          filter: 0,
+          echoSend: 0,
+          reverbSend: 0,
+        },
+      };
+    }
+
+    case "double_drop": {
+      if (barRel < endBar) {
+        if (span <= 1e-4 || barRel <= startBar) {
+          return { a: { ...FULL_DECK }, b: { ...SILENT_DECK } };
+        }
+        const u = clamp01((barRel - startBar) / span);
+        const bFader = curveValue(config.curve, u, barRel, endBar, barSec);
+        return {
+          a: { ...FULL_DECK },
+          b: {
+            fader: bFader,
+            low: 0,
+            mid: 1,
+            high: 1,
+            filter: -config.filter_sweep * (1 - u),
+            echoSend: 0,
+            reverbSend: 0,
+          },
+        };
+      }
+      const cut =
+        span <= 1e-4 || config.curve === "step_cut"
+          ? cutRamp(barRel, endBar, barSec)
+          : 1;
+      if (bassOwner === "a") {
+        return {
+          a: { ...FULL_DECK },
+          b: {
+            fader: cut,
+            low: 0,
+            mid: 1 + (SEC_MID_GAIN - 1) * cut,
+            high: 1,
+            filter: 0,
+            echoSend: 0,
+            reverbSend: 0,
+          },
+        };
+      }
+      return {
+        a: {
+          fader: 1,
+          low: 1 - cut,
+          mid: 1 + (SEC_MID_GAIN - 1) * cut,
+          high: 1,
+          filter: 0,
+          echoSend: 0,
+          reverbSend: 0,
+        },
+        b: {
+          fader: cut,
+          low: cut,
+          mid: 1,
+          high: 1,
+          filter: 0,
+          echoSend: 0,
+          reverbSend: 0,
+        },
+      };
+    }
+
+    case "extended_phrase": {
+      if (span <= 1e-4) {
+        const cut = cutRamp(barRel, endBar, barSec);
+        return {
+          a: { ...FULL_DECK, fader: 1 - cut, low: 1 - cut },
+          b: { ...FULL_DECK, fader: cut, low: cut },
+        };
+      }
+      if (barRel <= startBar) {
+        return { a: { ...FULL_DECK }, b: { ...SILENT_DECK } };
+      }
+      if (
+        barRel >= endBar &&
+        (config.curve !== "step_cut" || barRel >= endBar + cutBars)
+      ) {
+        return { a: { ...SILENT_DECK }, b: { ...FULL_DECK } };
+      }
+      const midBar = (startBar + endBar) * 0.5;
+      const halfSpan = Math.max(0.5 * span, 1e-4);
+      if (barRel < midBar) {
+        const u1 = clamp01((barRel - startBar) / halfSpan);
+        const bFader = curveValue(config.curve, u1, barRel, midBar, barSec);
+        return {
+          a: { ...FULL_DECK },
+          b: {
+            fader: bFader,
+            low: 0,
+            mid: 1,
+            high: 1,
+            filter: -config.filter_sweep * (1 - u1),
+            echoSend: 0,
+            reverbSend: 0,
+          },
+        };
+      }
+      const u2 = clamp01((barRel - midBar) / halfSpan);
+      const aOut = curveValue(config.curve, u2, barRel, endBar, barSec);
+      const midCut =
+        config.curve === "step_cut" ? cutRamp(barRel, midBar, barSec) : 1;
+      return {
+        a: {
+          fader: 1 - aOut,
+          low: 1 - midCut,
+          mid: 1,
+          high: 1,
+          filter: 0,
+          echoSend: 0,
+          reverbSend: 0,
+        },
+        b: {
+          fader: midCut,
+          low: midCut,
+          mid: 1,
+          high: 1,
+          filter: 0,
+          echoSend: 0,
+          reverbSend: 0,
+        },
+      };
+    }
+
+    case "filter_sweep": {
+      if (span <= 1e-4) {
+        const cut = cutRamp(barRel, endBar, barSec);
+        return {
+          a: { ...FULL_DECK, fader: 1 - cut, low: 1 - cut },
+          b: { ...FULL_DECK, fader: cut, low: cut },
+        };
+      }
+      if (barRel <= startBar) {
+        return { a: { ...FULL_DECK }, b: { ...SILENT_DECK } };
+      }
+      if (
+        barRel >= endBar &&
+        (config.curve !== "step_cut" || barRel >= endBar + cutBars)
+      ) {
+        return { a: { ...SILENT_DECK }, b: { ...FULL_DECK } };
+      }
+      const u = clamp01((barRel - startBar) / span);
+      const [faderA, faderB] = crossfadePair(
+        u,
+        config.curve,
+        barRel,
+        endBar,
+        barSec,
+      );
+      const bLow = clamp01((u - 0.75) / 0.25);
+      return {
+        a: {
+          fader: faderA,
+          low: 1 - bLow,
+          mid: 1,
+          high: 1,
+          filter: config.filter_sweep * u,
+          echoSend: 0,
+          reverbSend: 0,
+        },
+        b: {
+          fader: faderB,
+          low: bLow,
+          mid: 1,
+          high: 1,
+          filter: -config.filter_sweep * (1 - u),
+          echoSend: 0,
+          reverbSend: 0,
+        },
+      };
+    }
+
+    case "echo_out_wash": {
+      if (barRel >= endBar) {
+        const cut = cutRamp(barRel, endBar, barSec);
+        if (cut >= 1) {
+          return { a: { ...SILENT_DECK }, b: { ...FULL_DECK } };
+        }
+        const aPre = span <= 1e-4 ? 1 : 0.45;
+        return {
+          a: {
+            fader: aPre * (1 - cut),
+            low: 1 - cut,
+            mid: 1,
+            high: 1,
+            filter: span <= 1e-4 ? 0 : config.filter_sweep,
+            echoSend: 0,
+            reverbSend: 0,
+          },
+          b: {
+            fader: cut,
+            low: cut,
+            mid: 1,
+            high: 1,
+            filter: 0,
+            echoSend: 0,
+            reverbSend: 0,
+          },
+        };
+      }
+      if (span <= 1e-4 || barRel <= startBar) {
+        return { a: { ...FULL_DECK }, b: { ...SILENT_DECK } };
+      }
+      const u = clamp01((barRel - startBar) / span);
+      const s = curveValue(config.curve, u, barRel, endBar, barSec);
+      return {
+        a: {
+          fader: clamp01(1 - 0.55 * s),
+          low: 1,
+          mid: 1,
+          high: 1,
+          filter: config.filter_sweep * u,
+          echoSend: config.echo_wet * u,
+          reverbSend: config.reverb_wet * u,
+        },
+        b: { ...SILENT_DECK },
+      };
+    }
+  }
+}
 
 export interface ParsedCamelot {
   number: number;
@@ -84,7 +753,11 @@ export interface FoldedTempo {
   stretchPct: number;
 }
 
-/** Folds `bpmB` into `bpmA`'s tempo octave (`1.0x`, `2.0x`, or `0.5x`). */
+/**
+ * Folds `bpmB` into `bpmA`'s tempo octave (`1.0x`, `2.0x`, or `0.5x`).
+ * Only folds to half-time or double-time when the folded tempo lands within 20%
+ * of `bpmA` and closer than `1.0x`.
+ */
 export function foldTempo(bpmA: number, bpmB: number): FoldedTempo {
   if (
     !Number.isFinite(bpmA) ||
@@ -95,12 +768,12 @@ export function foldTempo(bpmA: number, bpmB: number): FoldedTempo {
     return { foldedBpm: bpmB || 128, octaveFactor: 1, stretchPct: 0 };
   }
   let bestFactor = 1;
-  let bestAbsPct = Number.POSITIVE_INFINITY;
-  for (const factor of [1, 2, 0.5]) {
+  let bestAbsPct = Math.abs((bpmA / bpmB - 1) * 100);
+  for (const factor of [2, 0.5]) {
     const folded = bpmB * factor;
-    const pct = (bpmA / folded - 1) * 100;
-    if (Math.abs(pct) < bestAbsPct) {
-      bestAbsPct = Math.abs(pct);
+    const absPct = Math.abs((bpmA / folded - 1) * 100);
+    if (absPct <= 20 && absPct < bestAbsPct) {
+      bestAbsPct = absPct;
       bestFactor = factor;
     }
   }
@@ -143,8 +816,14 @@ export function rankDeckBCandidates(
   order: readonly TrackId[],
   music: ReadonlyMap<TrackId, MusicSummary>,
   filters: CandidateFilters,
+  resolvedBpmA: number | null = null,
 ): CandidateMatch[] {
-  const bpmA = deckA.key_bpm.bpm;
+  const bpmA =
+    deckA.key_bpm.bpm !== null && deckA.key_bpm.bpm > 0
+      ? deckA.key_bpm.bpm
+      : resolvedBpmA !== null && resolvedBpmA > 0
+        ? resolvedBpmA
+        : null;
   const camelotA = deckA.key_bpm.key?.camelot ?? null;
   const sumA = music.get(deckA.id);
   const aHasVocals = sumA ? !sumA.instrumental : false;

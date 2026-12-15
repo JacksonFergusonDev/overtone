@@ -46,6 +46,7 @@ pub async fn player_load(
         };
         Ok((path, duration, now_playing))
     })?;
+    state.next_double_prepare_gen();
     let player = Arc::clone(state.player());
     let artwork_dir = state.now_playing_dir().to_path_buf();
     let (playback, artwork) = tauri::async_runtime::spawn_blocking(move || {

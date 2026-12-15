@@ -2,7 +2,7 @@
 //! paths that long-running jobs need.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use overtone_audio::PlaybackEngine;
@@ -35,6 +35,9 @@ pub struct AppState {
     /// two analyses of the same track from running at once.
     music_analyzer: Mutex<Option<MusicAnalyzer>>,
     double_cache: Mutex<DoubleCache>,
+    /// Monotonic generation token for Quick Double prepare/stop and single-track loads
+    /// so slower superseded `double_prepare` tasks never clobber newer cache or playback state.
+    double_prepare_gen: AtomicU64,
     /// Serializes on-demand cross-platform (`rten`) music map analyses so
     /// concurrent UI requests don't oversubscribe CPU threads or memory.
     local_music_analyzer: Mutex<()>,
@@ -68,6 +71,7 @@ impl AppState {
             apple_features: Mutex::default(),
             music_analyzer: Mutex::default(),
             double_cache: Mutex::default(),
+            double_prepare_gen: AtomicU64::new(0),
             local_music_analyzer: Mutex::default(),
             player: Arc::new(PlaybackEngine::new()),
             media: MediaSession::default(),
@@ -119,6 +123,14 @@ impl AppState {
 
     pub fn double_cache(&self) -> &Mutex<DoubleCache> {
         &self.double_cache
+    }
+
+    pub fn next_double_prepare_gen(&self) -> u64 {
+        self.double_prepare_gen.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub fn double_prepare_gen(&self) -> u64 {
+        self.double_prepare_gen.load(Ordering::Acquire)
     }
 
     pub fn local_music_analyzer(&self) -> &Mutex<()> {
