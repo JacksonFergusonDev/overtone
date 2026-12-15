@@ -140,7 +140,7 @@ pub fn map_tracks(
         options,
         MAP_VERSION,
         MusicAnalyzer::start,
-        music_map::analyze,
+        |analyzer, path, _audio_hash| music_map::analyze(analyzer, path),
         beats,
         on_progress,
     )
@@ -176,9 +176,9 @@ pub fn map_tracks_local(
             .into()
         })
     };
-    let analyze = move |models: &mut ActivityModelPaths, path: &Path| {
+    let analyze = move |models: &mut ActivityModelPaths, path: &Path, audio_hash: Option<&str>| {
         let beats = match beat_dirs.as_ref() {
-            Some(dirs) => beat_cache::beats(dirs, path, None).map_err(|message| {
+            Some(dirs) => beat_cache::beats(dirs, path, audio_hash).map_err(|message| {
                 overtone_audio::AudioError::Decode {
                     path: path.to_path_buf(),
                     message,
@@ -231,7 +231,7 @@ pub(crate) fn run<A>(
         options,
         MAP_VERSION,
         start,
-        analyze,
+        |analyzer, path, _audio_hash| analyze(analyzer, path),
         beats,
         on_progress,
     )
@@ -244,7 +244,8 @@ fn run_with_version<A>(
     options: &MusicPassOptions,
     version: MapVersion<'_>,
     start: impl Fn() -> Result<A, CoreError> + Sync,
-    analyze: impl Fn(&mut A, &Path) -> Result<Option<(MusicMap, String)>, CoreError> + Sync,
+    analyze: impl Fn(&mut A, &Path, Option<&str>) -> Result<Option<(MusicMap, String)>, CoreError>
+    + Sync,
     beats: Option<impl Fn(&Path, Option<&str>) -> Result<BeatStructure, String>>,
     on_progress: &(dyn Fn(MusicPassProgress) + Sync),
 ) -> Result<MusicPassReport, CoreError> {
@@ -313,7 +314,7 @@ fn run_with_version<A>(
                             }
                         },
                     };
-                    let result = analyze(running, path).map_err(|err| {
+                    let result = analyze(running, path, audio_hash.as_deref()).map_err(|err| {
                         // A failed request may leave the helper in a bad
                         // state; start a fresh one for the next track.
                         analyzer = None;

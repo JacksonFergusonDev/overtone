@@ -73,30 +73,26 @@ pub(crate) fn music_map_for(
     track_id: TrackId,
 ) -> Result<Option<MusicMap>, CommandError> {
     let apple_ready = features(state, false).music_understanding.state == AppleFeatureState::Ready;
-    let active_version = if apple_ready {
-        music_map::MAP_VERSION
-    } else {
-        music_map::LOCAL_MAP_VERSION
-    };
     let (path, audio_hash, stored) = state.with_library(|library| {
         let track = library.track(track_id)?;
-        let stored = music_map::load_for(
-            library,
-            track_id,
-            active_version,
-            track.audio_hash.as_deref(),
-        )?
-        .or(music_map::load_any(
-            library,
-            track_id,
-            track.audio_hash.as_deref(),
-        )?);
+        let stored = music_map::load_any(library, track_id, track.audio_hash.as_deref())?;
         Ok((PathBuf::from(track.path), track.audio_hash, stored))
     })?;
     if stored.is_some() {
         return Ok(stored);
     }
     if !apple_ready {
+        let _guard = state
+            .local_music_analyzer()
+            .lock()
+            .map_err(|_| CommandError::internal("local music analyzer lock poisoned"))?;
+        // Another request may have analyzed it while this one waited.
+        let stored = state.with_library(|library| {
+            music_map::load_any(library, track_id, audio_hash.as_deref())
+        })?;
+        if stored.is_some() {
+            return Ok(stored);
+        }
         let beats = state.beat_dirs();
         match music_map::analyze_local(&path, Some(&beats), &beats.models, audio_hash.as_deref()) {
             Ok(Some((map, label))) => {
@@ -197,14 +193,10 @@ pub struct TrackMusicSummary {
 /// on macOS 27+, or Overtone's cross-platform `rten` models elsewhere).
 #[tauri::command(async)]
 pub fn music_summaries(state: State<'_, AppState>) -> Result<Vec<TrackMusicSummary>, CommandError> {
-    let version = if features(&state, false).music_understanding.state == AppleFeatureState::Ready {
-        music_map::MAP_VERSION
-    } else {
-        music_map::LOCAL_MAP_VERSION
-    };
     state.with_library(|library| {
-        Ok(library
-            .music_summaries(version)?
+        let mut summaries = library.music_summaries(music_map::MAP_VERSION)?;
+        summaries.extend(library.music_summaries(music_map::LOCAL_MAP_VERSION)?);
+        Ok(summaries
             .into_iter()
             .map(|(track_id, summary)| TrackMusicSummary { track_id, summary })
             .collect())

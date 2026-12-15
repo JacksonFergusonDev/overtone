@@ -220,6 +220,12 @@ pub fn build_local(beats: &BeatStructure, activity: &ActivityResult) -> Option<M
         lane(Instrument::Other, &activity.other, &activity.other_spans),
     ];
 
+    let phrase_starts: Vec<f32> = if !beats.phrase_boundaries.is_empty() {
+        beats.phrase_boundaries.clone()
+    } else {
+        section_spans.iter().map(|s| s.start as f32).collect()
+    };
+
     let mut map = MusicMap {
         duration_sec,
         bpm: (beats.bpm > 0.0).then_some(beats.bpm),
@@ -227,7 +233,7 @@ pub fn build_local(beats: &BeatStructure, activity: &ActivityResult) -> Option<M
         bars,
         sections: Vec::new(),
         segment_starts: Vec::new(),
-        phrase_starts: Vec::new(),
+        phrase_starts,
         curve_start_sec: 0.0,
         curve_interval_sec: activity.curve_interval_sec,
         instruments,
@@ -783,6 +789,7 @@ mod tests {
         let map = build_local(&beats, &act).expect("local map");
         let kinds: Vec<SectionKind> = map.sections.iter().map(|s| s.kind).collect();
         assert_eq!(kinds, vec![Intro, Drop, Outro, Outro]);
+        assert_eq!(map.phrase_starts, vec![0.0, 32.0, 64.0, 96.0]);
         let summary = map.summary();
         assert_eq!(summary.vocal_free_intro_bars, 16);
         assert_eq!(summary.vocal_free_outro_bars, 32);

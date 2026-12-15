@@ -416,3 +416,9 @@ See [Releasing Overtone](releasing.md) for the secret and key setup.
 ## Compute units
 
 - [ ] Confirm watts per unit with root: run `scripts/compute_unit_power.py <flac>` (build steps are in its header). Expect ANE power during lossprint and Music Understanding, and none during `Beat This!`. See [compute unit usage](spikes/compute-unit-usage.md).
+
+## Cross-platform Track maps (`umxhq` + YAMNet on `rten`)
+
+- [ ] Publish the four 20 s-chunk `umxhq_*.onnx` files from `scripts/export-umxhq-onnx.py` to the `models-umxhq-v1` GitHub release before shipping.
+- [ ] On Linux, Windows, or a Mac before macOS 27, open **Settings > Track maps** and run **Map new tracks** on a small scratch library: confirm the ~158 MB model download completes cleanly once, progress advances, and playback stays responsive.
+- [ ] Play a mapped vocal track and an instrumental drum and bass track on a non-macOS-27 machine: verify the player bar and Track inspector show **Vocals / Drums / Bass / Other** stem lanes, `⌥ →` jumps on phrase starts, the vocal lane stays quiet on instrumental synths, and the Visualizer stays on the Beat This! grid without showing **CHECK GRID** or claiming Apple Music Understanding fusion.

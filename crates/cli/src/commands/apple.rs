@@ -39,9 +39,10 @@ pub enum AppleCommand {
         #[arg(long, value_enum, value_delimiter = ',')]
         only: Vec<Analysis>,
     },
-    /// Map library tracks with Music Understanding (macOS 27) and save each
-    /// map, its summary, and the analyzed BPM in Overtone's database. Files
-    /// are only read; nothing is written to tags or DJ apps.
+    /// Map library tracks with Apple Music Understanding (macOS 27+) or
+    /// Overtone's cross-platform on-device models elsewhere, saving each map
+    /// and summary in Overtone's database. Files are only read; nothing is
+    /// written to tags or DJ apps.
     Map(MapArgs),
 }
 
@@ -161,7 +162,18 @@ pub fn map(library: &mut Library, args: &MapArgs, out: &Output) -> Result<(), Co
     } else {
         let model_dir = beats
             .as_ref()
-            .map_or_else(|| PathBuf::from("models"), |d| d.models.clone());
+            .map(|d| d.models.clone())
+            .or_else(|| {
+                std::env::var_os("OVERTONE_ACTIVITY_MODELS_DIR")
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from)
+            })
+            .ok_or_else(|| HelperError::Command {
+                code: "unavailable".into(),
+                message:
+                    "couldn't locate Overtone's cache directory; set OVERTONE_ACTIVITY_MODELS_DIR"
+                        .into(),
+            })?;
         music_pass::map_tracks_local(library, ids.as_deref(), &options, &model_dir, &on_progress)?
     };
     if let Ok(bar) = bar.lock() {
