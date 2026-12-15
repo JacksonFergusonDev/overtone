@@ -60,17 +60,21 @@ pub struct CachedDeckWindow {
 
 /// Folds `bpm_b` into `bpm_a`'s tempo octave (`1.0x`, `2.0x`, or `0.5x`),
 /// returning `(folded_bpm_b, octave_factor, stretch_pct)`.
+///
+/// Half-time (`0.5x`) and double-time (`2.0x`) folding only apply when the folded
+/// tempo actually lands within `20%` of `bpm_a` and closer than `1.0x`, so unrelated
+/// tempos (such as 128 BPM house vs. 175 BPM DnB) do not fold to 256 BPM and slow down.
 pub fn fold_tempo(bpm_a: f32, bpm_b: f32) -> (f32, f32, f32) {
     if !bpm_a.is_finite() || !bpm_b.is_finite() || bpm_a <= 0.0 || bpm_b <= 0.0 {
         return (bpm_b.max(120.0), 1.0, 0.0);
     }
     let mut best_factor = 1.0_f32;
-    let mut best_abs_pct = f32::INFINITY;
-    for factor in [1.0_f32, 2.0, 0.5] {
+    let mut best_abs_pct = ((bpm_a / bpm_b - 1.0) * 100.0).abs();
+    for factor in [2.0_f32, 0.5] {
         let folded = bpm_b * factor;
-        let pct = (bpm_a / folded - 1.0) * 100.0;
-        if pct.abs() < best_abs_pct {
-            best_abs_pct = pct.abs();
+        let abs_pct = ((bpm_a / folded - 1.0) * 100.0).abs();
+        if abs_pct <= 20.0 && abs_pct < best_abs_pct {
+            best_abs_pct = abs_pct;
             best_factor = factor;
         }
     }

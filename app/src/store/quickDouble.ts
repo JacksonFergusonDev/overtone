@@ -199,7 +199,17 @@ export function currentCandidatesForDeckA(
   const lib = useLibrary.getState();
   const trackA = lib.tracks.get(trackAId);
   if (!trackA) return [];
-  return rankDeckBCandidates(trackA, lib.tracks, lib.order, lib.music, filters);
+  const plan = useQuickDouble.getState().plan;
+  const resolvedBpmA =
+    plan && plan.deck_a.track_id === trackAId ? plan.deck_a.bpm : null;
+  return rankDeckBCandidates(
+    trackA,
+    lib.tracks,
+    lib.order,
+    lib.music,
+    filters,
+    resolvedBpmA,
+  );
 }
 
 interface PrepareOverrides {

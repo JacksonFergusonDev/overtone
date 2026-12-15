@@ -312,4 +312,35 @@ describe("quickDouble helpers", () => {
       expect(late).toBeGreaterThanOrEqual(early);
     }
   });
+
+  it("does not fold unrelated tempos into double-time and falls back to resolvedBpmA", () => {
+    // 175 BPM DnB vs 128 BPM house should stay 1.0x rather than doubling 128 -> 256 (-31.6%).
+    const unrelated = foldTempo(175, 128);
+    expect(unrelated.octaveFactor).toBe(1);
+    expect(unrelated.stretchPct).toBeGreaterThan(30);
+
+    // Real half-time pairing (174 vs 87) still folds cleanly.
+    const halftime = foldTempo(174, 87);
+    expect(halftime.octaveFactor).toBe(2);
+    expect(Math.abs(halftime.stretchPct)).toBeLessThan(0.1);
+
+    // When Deck A lacks a tag BPM in SQLite, resolvedBpmA still enables ±6% filtering.
+    const deckA = makeTrack(10, "Untagged DnB", null, "8A");
+    const matching = makeTrack(11, "174 Match", 174, "8A");
+    const house = makeTrack(12, "128 House", 128, "8A");
+    const map = new Map([
+      [10, deckA],
+      [11, matching],
+      [12, house],
+    ]);
+    const filtered = rankDeckBCandidates(
+      deckA,
+      map,
+      [10, 11, 12],
+      new Map(),
+      { harmonicOnly: false, withinSixPct: true, query: "" },
+      175,
+    );
+    expect(filtered.map((c) => c.track.id)).toEqual([11]);
+  });
 });

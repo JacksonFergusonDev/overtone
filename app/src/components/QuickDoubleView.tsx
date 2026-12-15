@@ -1025,11 +1025,49 @@ export function QuickDoubleView() {
 
   const trackA = trackAId !== null ? tracks.get(trackAId) : undefined;
   const trackB = trackBId !== null ? tracks.get(trackBId) : undefined;
+  const [candidateLimit, setCandidateLimit] = useState(150);
+  const [pickerQuery, setPickerQuery] = useState("");
+
+  const resolvedBpmA =
+    trackA && plan && plan.deck_a.track_id === trackA.id
+      ? plan.deck_a.bpm
+      : null;
+  const effectiveBpmA =
+    trackA && trackA.key_bpm.bpm !== null && trackA.key_bpm.bpm > 0
+      ? trackA.key_bpm.bpm
+      : resolvedBpmA;
 
   const candidates = useMemo(() => {
     if (!trackA) return [];
-    return rankDeckBCandidates(trackA, tracks, order, music, filters);
-  }, [trackA, tracks, order, music, filters]);
+    return rankDeckBCandidates(
+      trackA,
+      tracks,
+      order,
+      music,
+      filters,
+      resolvedBpmA,
+    );
+  }, [trackA, tracks, order, music, filters, resolvedBpmA]);
+
+  const pickerTracks = useMemo(() => {
+    if (trackA) return [];
+    const q = pickerQuery.trim().toLowerCase();
+    const result: Track[] = [];
+    for (const id of order) {
+      const t = tracks.get(id);
+      if (!t || t.missing_since !== null) continue;
+      if (q) {
+        const title = trackTitle(t).toLowerCase();
+        const artist = (t.tags.artist ?? "").toLowerCase();
+        const cam = (t.key_bpm.key?.camelot ?? "").toLowerCase();
+        if (!title.includes(q) && !artist.includes(q) && !cam.includes(q)) {
+          continue;
+        }
+      }
+      result.push(t);
+    }
+    return result;
+  }, [trackA, order, tracks, pickerQuery]);
 
   // Relative bar readout (e.g. "-4 bars" during buildup, "Bar 1" on the drop).
   const relativeBarLabel = useMemo(() => {
@@ -1134,28 +1172,75 @@ export function QuickDoubleView() {
       )}
 
       {!plan && !loading && (
-        <div className="qd-empty">
-          <p>
-            Select one or two tracks in <strong>Library</strong> and press{" "}
-            <kbd>D</kbd> to audition their drops together.
-          </p>
-          {order.length >= 2 && (
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                const firstPlayable = order.filter(
-                  (id) => tracks.get(id)?.missing_since === null,
-                );
-                if (firstPlayable.length >= 2) {
-                  void loadDoublePair(firstPlayable[0], firstPlayable[1]);
-                }
-              }}
-            >
-              Load first compatible pair
-            </button>
-          )}
-        </div>
+        <section className="qd-candidates" aria-label="Choose Deck A">
+          <div className="filter-bar qd-candidate-bar">
+            <span className="qd-cand-heading">
+              Pick a track for <strong>Deck A</strong>
+              <span className="dim small">
+                {" "}
+                · Click a song to pair it with its best match, or drag 1–2
+                tracks from Library
+              </span>
+            </span>
+            <label className="search qd-cand-search">
+              <Search size={13} aria-hidden="true" />
+              <input
+                ref={searchRef}
+                type="search"
+                aria-label="Search library for Deck A"
+                placeholder="Search tracks"
+                value={pickerQuery}
+                onChange={(e) => setPickerQuery(e.target.value)}
+              />
+            </label>
+            <span className="dim small num">
+              {pickerTracks.length.toLocaleString()}{" "}
+              {pickerTracks.length === 1 ? "track" : "tracks"}
+            </span>
+          </div>
+          <div
+            className="qd-candidate-list"
+            role="listbox"
+            aria-label="Library tracks for Deck A"
+          >
+            {pickerTracks.slice(0, 150).map((t) => (
+              <div
+                key={t.id}
+                role="option"
+                tabIndex={0}
+                aria-selected={false}
+                className="qd-cand-row"
+                onClick={() => openTracksInQuickDouble([t.id], true)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    openTracksInQuickDouble([t.id], true);
+                  }
+                }}
+              >
+                <span className="qd-cand-score dim num">A</span>
+                <span className="qd-cand-title truncate">{trackTitle(t)}</span>
+                <span className="qd-cand-artist dim truncate">
+                  {t.tags.artist ?? ""}
+                </span>
+                <span className="qd-cand-bpm num">
+                  {formatBpm(t.key_bpm.bpm)}
+                </span>
+                <span className="qd-cand-stretch dim num">—</span>
+                <span className="qd-cand-key dim">
+                  {t.key_bpm.key?.camelot ?? "—"}
+                </span>
+                <span className="qd-cand-intro dim num" />
+                <span className="qd-cand-deck-btns" />
+              </div>
+            ))}
+            {pickerTracks.length === 0 && (
+              <p className="empty small">
+                No playable tracks match your search.
+              </p>
+            )}
+          </div>
+        </section>
       )}
 
       {loading && !plan && (
@@ -1631,15 +1716,25 @@ export function QuickDoubleView() {
               type="button"
               className="chip"
               aria-pressed={filters.withinSixPct}
+              disabled={effectiveBpmA === null}
+              title={
+                effectiveBpmA === null
+                  ? "Deck A BPM is unknown"
+                  : "Hide tracks more than ±6% away from Deck A's BPM (list is already sorted by best BPM & key match first)"
+              }
               onClick={() =>
                 setCandidateFilters({ withinSixPct: !filters.withinSixPct })
               }
             >
               Within ±6% BPM
             </button>
-            <span className="dim small num">
-              {candidates.length.toLocaleString()}{" "}
-              {candidates.length === 1 ? "candidate" : "candidates"}
+            <span
+              className="dim small num"
+              title="Sorted by best BPM and key match first"
+            >
+              {candidates.length > candidateLimit
+                ? `Showing ${candidateLimit.toLocaleString()} of ${candidates.length.toLocaleString()}`
+                : `${candidates.length.toLocaleString()} ${candidates.length === 1 ? "candidate" : "candidates"}`}
             </span>
             <div className="qd-step-buttons">
               <button
@@ -1668,7 +1763,7 @@ export function QuickDoubleView() {
             role="listbox"
             aria-label="Candidates"
           >
-            {candidates.slice(0, 150).map((cand) => {
+            {candidates.slice(0, candidateLimit).map((cand) => {
               const selected = cand.track.id === trackBId;
               const loadIntoDeckB = () => {
                 if (trackAId !== null) {
@@ -1809,6 +1904,17 @@ export function QuickDoubleView() {
                 </div>
               );
             })}
+            {candidates.length > candidateLimit && (
+              <button
+                type="button"
+                className="btn btn-small qd-show-more"
+                onClick={() => setCandidateLimit((n) => n + 150)}
+              >
+                Show more (
+                {(candidates.length - candidateLimit).toLocaleString()}{" "}
+                remaining)
+              </button>
+            )}
             {candidates.length === 0 && (
               <p className="empty small">
                 No compatible tracks match these filters.

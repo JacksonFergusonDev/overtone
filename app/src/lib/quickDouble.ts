@@ -636,7 +636,11 @@ export interface FoldedTempo {
   stretchPct: number;
 }
 
-/** Folds `bpmB` into `bpmA`'s tempo octave (`1.0x`, `2.0x`, or `0.5x`). */
+/**
+ * Folds `bpmB` into `bpmA`'s tempo octave (`1.0x`, `2.0x`, or `0.5x`).
+ * Only folds to half-time or double-time when the folded tempo lands within 20%
+ * of `bpmA` and closer than `1.0x`.
+ */
 export function foldTempo(bpmA: number, bpmB: number): FoldedTempo {
   if (
     !Number.isFinite(bpmA) ||
@@ -647,12 +651,12 @@ export function foldTempo(bpmA: number, bpmB: number): FoldedTempo {
     return { foldedBpm: bpmB || 128, octaveFactor: 1, stretchPct: 0 };
   }
   let bestFactor = 1;
-  let bestAbsPct = Number.POSITIVE_INFINITY;
-  for (const factor of [1, 2, 0.5]) {
+  let bestAbsPct = Math.abs((bpmA / bpmB - 1) * 100);
+  for (const factor of [2, 0.5]) {
     const folded = bpmB * factor;
-    const pct = (bpmA / folded - 1) * 100;
-    if (Math.abs(pct) < bestAbsPct) {
-      bestAbsPct = Math.abs(pct);
+    const absPct = Math.abs((bpmA / folded - 1) * 100);
+    if (absPct <= 20 && absPct < bestAbsPct) {
+      bestAbsPct = absPct;
       bestFactor = factor;
     }
   }
@@ -695,8 +699,14 @@ export function rankDeckBCandidates(
   order: readonly TrackId[],
   music: ReadonlyMap<TrackId, MusicSummary>,
   filters: CandidateFilters,
+  resolvedBpmA: number | null = null,
 ): CandidateMatch[] {
-  const bpmA = deckA.key_bpm.bpm;
+  const bpmA =
+    deckA.key_bpm.bpm !== null && deckA.key_bpm.bpm > 0
+      ? deckA.key_bpm.bpm
+      : resolvedBpmA !== null && resolvedBpmA > 0
+        ? resolvedBpmA
+        : null;
   const camelotA = deckA.key_bpm.key?.camelot ?? null;
   const sumA = music.get(deckA.id);
   const aHasVocals = sumA ? !sumA.instrumental : false;

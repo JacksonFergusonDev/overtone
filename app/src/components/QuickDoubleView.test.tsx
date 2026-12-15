@@ -332,4 +332,24 @@ describe("QuickDoubleView", () => {
       }),
     );
   });
+
+  it("shows a Deck A picker when opened from sidebar with no selection and loads clicked song as Deck A", async () => {
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: /Quick Double/ }));
+
+    // Should NOT silently auto-load an arbitrary track into Deck A.
+    expect(backend.doublePrepare).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("region", { name: "Choose Deck A" }),
+    ).toBeInTheDocument();
+
+    // Clicking a track in the picker loads THAT track as Deck A with its best-fit Deck B.
+    await user.click(screen.getByRole("option", { name: /Bravo/ }));
+    expect(backend.doublePrepare).toHaveBeenCalledWith(
+      expect.objectContaining({
+        track_a: 2,
+      }),
+    );
+    expect(backend.doublePrepare.mock.calls[0][0].track_b).not.toBe(2);
+  });
 });

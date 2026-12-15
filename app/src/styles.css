@@ -3702,6 +3702,11 @@ details summary {
   background: var(--selected);
 }
 
+.qd-show-more {
+  margin: 8px auto;
+  align-self: center;
+}
+
 .qd-cand-deck-btns {
   display: inline-flex;
   align-items: center;
