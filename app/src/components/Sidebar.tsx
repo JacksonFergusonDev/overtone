@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState, type DragEvent, type ReactNode } from "react";
 import { errorMessage } from "../lib/backend";
+import { isAndroid } from "../lib/platform";
 import type { Vibe } from "../lib/types";
 import {
   parseVibePath,
@@ -414,11 +415,13 @@ export function Sidebar() {
         )}
       </ul>
       <div className="sidebar-bottom">
-        <NavItem
-          view="sync"
-          icon={<ArrowLeftRight size={16} aria-hidden="true" />}
-          label="Sync"
-        />
+        {!isAndroid() && (
+          <NavItem
+            view="sync"
+            icon={<ArrowLeftRight size={16} aria-hidden="true" />}
+            label="Sync"
+          />
+        )}
         <NavItem
           view="settings"
           icon={<Settings size={16} aria-hidden="true" />}

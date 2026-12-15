@@ -19,6 +19,7 @@ import {
   keyBpmTitle,
   trackTitle,
 } from "../lib/format";
+import { isAndroid } from "../lib/platform";
 import { nextSort, type SortKey } from "../lib/sort";
 import type { MusicSummary, Track, TrackId, Vibe, VibeId } from "../lib/types";
 import { openPalette, openTracksInQuickDouble } from "../store/actions";
@@ -348,6 +349,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
         dispatchSelection(tableKey, { type: "toggle", id });
       } else {
         dispatchSelection(tableKey, { type: "select", id });
+        if (isAndroid()) playTrack(id);
       }
     },
     [tableKey],
