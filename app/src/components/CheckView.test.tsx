@@ -103,7 +103,7 @@ describe("CheckView", () => {
   it("detects supported archive extensions", () => {
     expect(isArchivePath("/Users/dj/pack.zip")).toBe(true);
     expect(isArchivePath("/Users/dj/pack.7Z")).toBe(true);
-    expect(isArchivePath("/Users/dj/pack.rar")).toBe(true);
+    expect(isArchivePath("/Users/dj/pack.rar")).toBe(false);
     expect(isArchivePath("/Users/dj/track.flac")).toBe(false);
   });
 
@@ -156,5 +156,66 @@ describe("CheckView", () => {
     // Return to the Check list.
     fireEvent.click(screen.getByRole("button", { name: /^Check$/i }));
     expect(useCheck.getState().inspectedId).toBeNull();
+  });
+
+  it("uses Android native file and folder pickers on Android", async () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (Linux; Android 15; Pixel 9)",
+    );
+    const pickFiles = vi.fn(() => {
+      window.__overtoneFilesPicked?.();
+    });
+    const pickFolder = vi.fn(() => {
+      window.__overtoneFolderPicked?.();
+    });
+    window.OvertoneAndroid = {
+      pickFiles,
+      takePickedFiles: vi
+        .fn()
+        .mockReturnValueOnce(null)
+        .mockReturnValueOnce(
+          JSON.stringify({ paths: ["/storage/emulated/0/Download/pack.7z"] }),
+        ),
+      pickFolder,
+      takePickedFolder: vi
+        .fn()
+        .mockReturnValueOnce(
+          JSON.stringify({ path: "/storage/emulated/0/Music/Promo" }),
+        ),
+    };
+    backend.checkPaths.mockResolvedValue(sampleReport());
+
+    render(<CheckView />);
+    expect(
+      screen.getByText(/Choose files, folders, or archives to check/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Check files \/ archives/i }),
+    );
+    await waitFor(() => {
+      expect(pickFiles).toHaveBeenCalledOnce();
+      expect(backend.checkPaths).toHaveBeenCalledWith(
+        ["/storage/emulated/0/Download/pack.7z"],
+        expect.any(Function),
+      );
+    });
+
+    // Reveal buttons are hidden on Android.
+    expect(
+      screen.queryByRole("button", { name: /Reveal/i }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Check folder/i }));
+    await waitFor(() => {
+      expect(pickFolder).toHaveBeenCalledOnce();
+      expect(backend.checkPaths).toHaveBeenCalledWith(
+        ["/storage/emulated/0/Music/Promo"],
+        expect.any(Function),
+      );
+    });
+
+    delete window.OvertoneAndroid;
+    vi.restoreAllMocks();
   });
 });

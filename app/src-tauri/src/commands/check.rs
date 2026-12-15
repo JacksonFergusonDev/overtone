@@ -1,4 +1,4 @@
-//! Standalone quality check commands (files, folders, and `.zip`/`.7z`/`.rar`
+//! Standalone quality check commands (files, folders, and `.zip`/`.7z`
 //! archives) without importing into Overtone's library.
 
 use std::path::{Path, PathBuf};

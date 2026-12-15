@@ -73,9 +73,7 @@ export function checkSpectrogramKey(itemId: number, log: boolean): string {
 
 export function isArchivePath(path: string): boolean {
   const lower = path.toLowerCase();
-  return (
-    lower.endsWith(".zip") || lower.endsWith(".7z") || lower.endsWith(".rar")
-  );
+  return lower.endsWith(".zip") || lower.endsWith(".7z");
 }
 
 export function isFlaggedVerdict(verdict: QualityVerdict): boolean {

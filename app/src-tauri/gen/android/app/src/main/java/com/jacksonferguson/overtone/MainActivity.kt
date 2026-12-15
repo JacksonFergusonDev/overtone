@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -25,7 +26,9 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
@@ -33,6 +36,7 @@ class MainActivity : TauriActivity() {
   private var webView: WebView? = null
   private var underlayView: SurfaceView? = null
   private lateinit var folderPickerLauncher: ActivityResultLauncher<Uri?>
+  private lateinit var filesPickerLauncher: ActivityResultLauncher<Array<String>>
 
   external fun nativeOnSurfaceCreated(surface: Surface)
   external fun nativeOnSurfaceChanged(width: Int, height: Int)
@@ -45,6 +49,11 @@ class MainActivity : TauriActivity() {
       ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
       deliverPick(uri)
+    }
+    filesPickerLauncher = registerForActivityResult(
+      ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+      deliverFilePicks(uris)
     }
     super.onCreate(savedInstanceState)
     // Settings keeps offering this, so ask at launch only once.
@@ -176,6 +185,98 @@ class MainActivity : TauriActivity() {
     webView?.evaluateJavascript("window.__overtoneFolderPicked?.()", null)
   }
 
+  /** Resolves picked files (or stages content-URI copies into app cache) off the UI thread. */
+  private fun deliverFilePicks(uris: List<Uri>) {
+    if (uris.isEmpty()) {
+      deliverFilesResult(JSONObject())
+      return
+    }
+    Thread {
+      val resolved = JSONArray()
+      val stageRoot = File(cacheDir, "check-picked")
+      stageRoot.deleteRecursively()
+      for ((index, uri) in uris.withIndex()) {
+        val direct = resolveDocumentUri(uri)
+        if (direct != null && File(direct).let { it.isFile && it.canRead() }) {
+          resolved.put(direct)
+          continue
+        }
+        val staged = stageContentUri(uri, stageRoot, index)
+        if (staged != null) {
+          resolved.put(staged)
+        }
+      }
+      val result = JSONObject()
+      if (resolved.length() > 0) {
+        result.put("paths", resolved)
+      } else {
+        result.put("error", "unreadable")
+      }
+      deliverFilesResult(result)
+    }.start()
+  }
+
+  private fun deliverFilesResult(result: JSONObject) {
+    pickedFiles.set(result.toString())
+    runOnUiThread {
+      webView?.evaluateJavascript("window.__overtoneFilesPicked?.()", null)
+    }
+  }
+
+  private fun resolveDocumentUri(uri: Uri): String? {
+    val docId = try {
+      DocumentsContract.getDocumentId(uri)
+    } catch (_: Exception) {
+      return null
+    }
+    val shared = Environment.getExternalStorageDirectory().absolutePath
+    return when (uri.authority) {
+      "com.android.externalstorage.documents" -> {
+        val volume = docId.substringBefore(':')
+        val relative = docId.substringAfter(':', "").trim('/')
+        val base = when {
+          volume.equals("primary", ignoreCase = true) -> shared
+          volume.equals("home", ignoreCase = true) -> "$shared/Documents"
+          volume.isNotEmpty() -> "/storage/$volume"
+          else -> return null
+        }
+        if (relative.isEmpty()) base else "$base/$relative"
+      }
+      "com.android.providers.downloads.documents" ->
+        if (docId.startsWith("raw:/")) docId.removePrefix("raw:") else null
+      else -> null
+    }
+  }
+
+  private fun stageContentUri(uri: Uri, stageRoot: File, index: Int): String? {
+    val rawName = queryDisplayName(uri) ?: "file-$index"
+    val safeName = rawName.substringAfterLast('/').substringAfterLast('\\')
+      .filter { it >= ' ' && it != ':' }
+      .ifEmpty { "file-$index" }
+      .take(255)
+    val slot = File(stageRoot, String.format("%04d", index))
+    if (!slot.mkdirs() && !slot.isDirectory) return null
+    val dest = File(slot, safeName)
+    return try {
+      contentResolver.openInputStream(uri)?.use { input ->
+        dest.outputStream().use { output -> input.copyTo(output) }
+      } ?: return null
+      dest.absolutePath
+    } catch (_: Exception) {
+      dest.delete()
+      null
+    }
+  }
+
+  private fun queryDisplayName(uri: Uri): String? = try {
+    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+      val col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+      if (col >= 0 && cursor.moveToFirst()) cursor.getString(col) else null
+    }
+  } catch (_: Exception) {
+    null
+  }
+
   /** The file system path of a picked folder, or null where it has none. */
   private fun resolveTreeUri(uri: Uri): String? {
     val docId = try {
@@ -276,6 +377,21 @@ class MainActivity : TauriActivity() {
     fun takePickedFolder(): String? = pickedFolder.getAndSet(null)
 
     @JavascriptInterface
+    fun pickFiles() {
+      runOnUiThread {
+        try {
+          filesPickerLauncher.launch(arrayOf("*/*"))
+        } catch (_: Exception) {
+          deliverFilesResult(JSONObject().put("error", "unavailable"))
+        }
+      }
+    }
+
+    /** The file picker's result as JSON, once, or null if there is none. */
+    @JavascriptInterface
+    fun takePickedFiles(): String? = pickedFiles.getAndSet(null)
+
+    @JavascriptInterface
     fun hasStorageAccess(): Boolean = this@MainActivity.hasStorageAccess()
 
     @JavascriptInterface
@@ -291,5 +407,6 @@ class MainActivity : TauriActivity() {
 
     /** Outlives the activity, which Android may recreate behind the picker. */
     private val pickedFolder = AtomicReference<String?>(null)
+    private val pickedFiles = AtomicReference<String?>(null)
   }
 }

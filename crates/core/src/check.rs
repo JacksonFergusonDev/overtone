@@ -1,5 +1,5 @@
 //! Standalone spectral quality check for files, folders, and archives
-//! (`.zip`, `.7z`, `.rar`) without importing into Overtone's library.
+//! (`.zip`, `.7z`) without importing into Overtone's library.
 //!
 //! Runs the same spectral + trained transcode model (`lossprint`) + `ffmpeg`
 //! fallback analysis as library audits, read-only and in parallel on a bounded
@@ -24,7 +24,7 @@ use walkdir::{DirEntry, WalkDir};
 use crate::CoreError;
 use crate::audit::{DEFAULT_AUDIT_THREADS, VerdictCounts};
 
-pub use archive::{ArchiveFormat, is_archive_path};
+pub use archive::{ArchiveFormat, is_archive_path, is_rar_path};
 
 /// Folder and file names skipped during recursive folder walks, beyond
 /// dot-prefixed hidden entries.
@@ -399,6 +399,16 @@ fn discover_input(
         return;
     }
 
+    if is_rar_path(raw) {
+        failures.push(CheckFailure {
+            path: display_input,
+            reason:
+                "RAR archives aren't supported directly. Extract the archive first and check the folder."
+                    .into(),
+        });
+        return;
+    }
+
     if is_archive_path(raw) {
         let archive_name = raw.file_name().map_or_else(
             || display_input.clone(),
@@ -471,8 +481,7 @@ fn discover_input(
     } else {
         failures.push(CheckFailure {
             path: display_input,
-            reason: "Unsupported file format (expected an audio file or .zip/.7z/.rar archive)."
-                .into(),
+            reason: "Unsupported file format (expected an audio file or .zip/.7z archive).".into(),
         });
     }
 }
@@ -708,5 +717,71 @@ mod tests {
 
         assert_eq!(outcome.report.analyzed, 0);
         assert!(outcome.report.cancelled);
+    }
+
+    #[test]
+    fn checks_sevenz_archive_and_filters_junk_entries() {
+        let dir = TempDir::new().unwrap();
+        let wav_path = dir.path().join("source.wav");
+        write_test_wav(&wav_path);
+
+        let sevenz_path = dir.path().join("promo.7z");
+        {
+            let mut writer = sevenz_rust2::ArchiveWriter::create(&sevenz_path).unwrap();
+            let entry = sevenz_rust2::ArchiveEntry::from_path(&wav_path, "EP/01 Track.wav".into());
+            let file = std::fs::File::open(&wav_path).unwrap();
+            writer.push_archive_entry(entry, Some(file)).unwrap();
+
+            let junk_path = dir.path().join("cover.jpg");
+            std::fs::write(&junk_path, b"not audio").unwrap();
+            let junk_entry =
+                sevenz_rust2::ArchiveEntry::from_path(&junk_path, "EP/cover.jpg".into());
+            let junk_file = std::fs::File::open(&junk_path).unwrap();
+            writer
+                .push_archive_entry(junk_entry, Some(junk_file))
+                .unwrap();
+
+            writer.finish().unwrap();
+        }
+
+        let extract_dir = TempDir::new().unwrap();
+        let outcome = check_paths_with(
+            std::slice::from_ref(&sevenz_path),
+            &CheckOptions {
+                extract_dir: Some(extract_dir.path().to_path_buf()),
+                ..CheckOptions::default()
+            },
+            &|_| {},
+        )
+        .unwrap();
+
+        assert_eq!(outcome.report.analyzed, 1);
+        assert!(outcome.report.failures.is_empty());
+        let item = &outcome.report.items[0];
+        assert_eq!(item.display_path, "promo.7z › EP/01 Track.wav");
+        assert_eq!(item.archive_entry.as_deref(), Some("EP/01 Track.wav"));
+        assert!(outcome.session_items[0].readable_path.exists());
+    }
+
+    #[test]
+    fn reports_clear_error_for_rar_archives() {
+        let dir = TempDir::new().unwrap();
+        let rar_path = dir.path().join("pack.rar");
+        std::fs::write(&rar_path, b"Rar!\x1a\x07\x01\x00").unwrap();
+
+        let outcome = check_paths_with(
+            std::slice::from_ref(&rar_path),
+            &CheckOptions::default(),
+            &|_| {},
+        )
+        .unwrap();
+
+        assert_eq!(outcome.report.analyzed, 0);
+        assert_eq!(outcome.report.failures.len(), 1);
+        assert!(
+            outcome.report.failures[0]
+                .reason
+                .contains("RAR archives aren't supported directly")
+        );
     }
 }

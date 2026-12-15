@@ -79,9 +79,7 @@ describe("Touch layout", () => {
     expect(
       screen.queryByRole("button", { name: "Sync" }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Check" }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Needs review/ }));
     expect(useUi.getState().inspectorOpen).toBe(false);
     act(() => {
