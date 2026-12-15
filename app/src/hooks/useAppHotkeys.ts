@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useHotkeys, useHotkeysContext } from "react-hotkeys-hook";
+import { isAndroid } from "../lib/platform";
 import { digitFraction } from "../lib/waveform";
 import {
   auditionQuickDouble,
@@ -143,7 +144,11 @@ export function useGlobalHotkeys(): void {
   useHotkeys("shift+slash", () => openModal("shortcuts"), global);
   useHotkeys("mod+1", () => goTo("library"), global);
   useHotkeys("mod+2", () => goTo("review"), global);
-  useHotkeys("mod+3", () => goTo("sync"), global);
+  useHotkeys("mod+3", () => goTo("sync"), {
+    ...global,
+    // DJ software sync is desktop-only.
+    enabled: !isAndroid(),
+  });
   useHotkeys("mod+4", () => goTo("settings"), global);
   useHotkeys("mod+5", () => goTo("double"), global);
 }

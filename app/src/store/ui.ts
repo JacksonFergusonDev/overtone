@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { matchesMedia, PHONE_LAYOUT } from "../hooks/useMediaQuery";
 import type { MissingFilter, MusicFilter } from "../lib/filter";
 import {
   EMPTY_SELECTION,
@@ -45,6 +46,8 @@ export interface UiState {
   /** Vibe chosen in the sidebar; filters the library to it and its children. */
   vibeFilter: VibeId | null;
   tables: Record<TableKey, TableState>;
+  /** Table where a tap selects rather than plays, on touch screens. */
+  selecting: TableKey | null;
   inspectorOpen: boolean;
   /** Track pinned in the dedicated full-page track inspector view. */
   inspectedTrackId: TrackId | null;
@@ -77,6 +80,7 @@ const initialState: UiState = {
     library: table({ key: "artist", dir: "asc" }),
     review: table({ key: "quality", dir: "asc" }),
   },
+  selecting: null,
   inspectorOpen: false,
   inspectedTrackId: null,
   inspectReturnView: "library",
@@ -97,8 +101,10 @@ export function setView(view: View): void {
     visited: state.visited.has(view)
       ? state.visited
       : new Set([...state.visited, view]),
-    // The review queue is driven from the inspector.
-    inspectorOpen: view === "review" ? true : state.inspectorOpen,
+    // The review queue is driven from the inspector. On a phone the inspector
+    // would cover the queue, so it opens from there instead.
+    inspectorOpen:
+      view === "review" ? !matchesMedia(PHONE_LAYOUT) : state.inspectorOpen,
   }));
 }
 
@@ -133,6 +139,11 @@ export function dispatchSelection(
     if (selection === current.selection) return state;
     return { tables: { ...state.tables, [key]: { ...current, selection } } };
   });
+}
+
+/** Starts or stops selecting several tracks by tapping. */
+export function setSelecting(table: TableKey | null): void {
+  useUi.setState({ selecting: table });
 }
 
 export function toggleInspector(): void {

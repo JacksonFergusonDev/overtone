@@ -457,3 +457,6 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 - [ ] Open a track in the inspector and render a spectrogram: confirm the PNG loads via the Tauri asset protocol without CSP errors.
 - [ ] Run a quality audit on a handful of tracks, assign a vibe, and write a tag edit to a test copy: confirm the in-place write succeeds on Android shared storage without extended-attribute (`xattr`) or hard-link (`persist_noclobber`) errors.
 - [ ] Open the **Visualizer** view and toggle fullscreen: confirm the WebGL 2 visualizer renders smoothly and immersive mode toggles without throwing an unhandled window error.
+- [ ] In the **Library**, tap near the top and bottom edges of several rows: confirm the row you touch is the one that plays, and tapping the playing track doesn't restart it. Hold a row and confirm the menu opens (no drag starts), then use **Select Several…** to tag two tracks at once.
+- [ ] Open **Vibes** in the bottom bar: create, rename, open, and delete a vibe with the on-screen keyboard showing.
+- [ ] Rotate the phone both ways on a device with a camera cutout: confirm nothing sits under the cutout, status bar, or gesture bar, and the sidebar scrolls to every vibe in landscape.

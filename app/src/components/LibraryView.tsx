@@ -1,4 +1,4 @@
-import { Layers, Maximize2, Search, X } from "lucide-react";
+import { Layers, Maximize2, Search, Tag, X } from "lucide-react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useRef } from "react";
 import {
@@ -9,7 +9,7 @@ import {
 import { VERDICT_LABEL } from "../lib/format";
 import type { QualityVerdict } from "../lib/types";
 import { useLibrary } from "../store/library";
-import { auditionQuickDouble } from "../store/actions";
+import { auditionQuickDouble, openPalette } from "../store/actions";
 import {
   useGridReviewCount,
   useVibeMap,
@@ -17,6 +17,7 @@ import {
 } from "../store/selectors";
 import {
   openTrackInspect,
+  setSelecting,
   showVibe,
   updateTable,
   useUi,
@@ -227,6 +228,7 @@ export function LibraryView({ tableKey }: { tableKey: TableKey }) {
     (s) => s.tables[tableKey].selection.selected.size,
   );
   const cursor = useUi((s) => s.tables[tableKey].selection.cursor);
+  const selecting = useUi((s) => s.selecting === tableKey);
   const vibeFilter = useUi((s) => s.vibeFilter);
   const vibes = useVibeMap();
   const vibe =
@@ -256,7 +258,27 @@ export function LibraryView({ tableKey }: { tableKey: TableKey }) {
           {ids.length.toLocaleString()} {ids.length === 1 ? "track" : "tracks"}
           {selectedCount > 0 && ` · ${selectedCount.toLocaleString()} selected`}
         </span>
-        {cursor !== null && (
+        {selecting && (
+          <>
+            <button
+              type="button"
+              className="btn btn-small view-header-action"
+              disabled={selectedCount === 0}
+              onClick={() => openPalette()}
+            >
+              <Tag size={13} aria-hidden="true" />
+              Tag vibes
+            </button>
+            <button
+              type="button"
+              className="btn btn-small"
+              onClick={() => setSelecting(null)}
+            >
+              Done
+            </button>
+          </>
+        )}
+        {!selecting && cursor !== null && (
           <>
             <button
               type="button"

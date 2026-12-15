@@ -1,0 +1,96 @@
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PHONE_LAYOUT, TOUCH_ROWS } from "../hooks/useMediaQuery";
+import { usePlayer } from "../store/player";
+import { useUi } from "../store/ui";
+import { backend, resetBackend } from "../test/backendMock";
+import { renderApp, resetStores } from "../test/render";
+
+vi.mock("../lib/backend", () => import("../test/backendMock"));
+
+/** An Android phone held upright. */
+beforeEach(() => {
+  resetBackend();
+  resetStores();
+  vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(
+    "Mozilla/5.0 (Linux; Android 15; Pixel 9)",
+  );
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === PHONE_LAYOUT || query === TOUCH_ROWS,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const rows = () =>
+  within(screen.getByRole("grid", { name: "Library" }))
+    .getAllByRole("row")
+    .filter((row) => row.dataset.id);
+
+describe("Touch layout", () => {
+  it("spaces rows as far apart as they are tall", async () => {
+    await renderApp();
+    const [first, second] = rows();
+    expect(first.style.transform).toBe("translateY(0px)");
+    expect(second.style.transform).toBe("translateY(44px)");
+    expect(first.parentElement?.style.getPropertyValue("--row-h")).toBe("44px");
+  });
+
+  it("plays a tapped track once and doesn't restart it", async () => {
+    const { user } = await renderApp();
+    const [first] = rows();
+    const id = Number(first.dataset.id);
+    await user.dblClick(first);
+    expect(usePlayer.getState().currentId).toBe(id);
+    expect(backend.playerLoad).toHaveBeenCalledOnce();
+  });
+
+  it("selects several tracks from the long-press menu", async () => {
+    const { user } = await renderApp();
+    const [first, second] = rows();
+    fireEvent.contextMenu(first);
+    await user.click(screen.getByRole("menuitem", { name: "Select Several…" }));
+    await user.click(second);
+    expect(useUi.getState().tables.library.selection.selected.size).toBe(2);
+    expect(usePlayer.getState().currentId).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(useUi.getState().selecting).toBeNull();
+  });
+
+  it("opens vibes in a drawer that closes once one is chosen", async () => {
+    const { user } = await renderApp();
+    const toggle = screen.getByRole("button", { name: "Vibes" });
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const tree = screen.getByRole("list", { name: "Vibes" });
+    const vibe = tree.querySelector<HTMLElement>(".vibe-button");
+    await user.click(vibe!);
+    expect(useUi.getState().vibeFilter).not.toBeNull();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("shows the review queue instead of covering it, and hides desktop views", async () => {
+    const { user } = await renderApp();
+    expect(
+      screen.queryByRole("button", { name: "Sync" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Check" }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Needs review/ }));
+    expect(useUi.getState().inspectorOpen).toBe(false);
+    act(() => {
+      fireEvent.keyDown(document.body, {
+        key: "3",
+        code: "Digit3",
+        ctrlKey: true,
+      });
+    });
+    expect(useUi.getState().view).toBe("review");
+  });
+});
