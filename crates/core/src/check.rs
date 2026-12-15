@@ -162,7 +162,7 @@ struct Target {
 /// `.7z`, `.rar`) without opening or modifying Overtone's library.
 pub fn check_paths_with(
     paths: &[PathBuf],
-    options: CheckOptions,
+    options: &CheckOptions,
     on_progress: &(dyn Fn(CheckProgress) + Sync),
 ) -> Result<CheckOutcome, CoreError> {
     let started = Instant::now();
@@ -267,9 +267,8 @@ pub fn check_paths_with(
             });
         });
 
-        let mut done = 0_u32;
-        for (checked, session) in rx {
-            done += 1;
+        for (idx, (checked, session)) in rx.into_iter().enumerate() {
+            let done = u32::try_from(idx + 1).unwrap_or(u32::MAX);
             verdicts.add(checked.report.verdict);
             if checked.decoded_with_ffmpeg {
                 decoded_with_ffmpeg += 1;
@@ -342,8 +341,7 @@ fn discover_input(
         });
         let root_name = raw
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|n| n.to_string_lossy().into_owned());
         let walker = WalkDir::new(raw)
             .follow_links(false)
             .into_iter()
@@ -491,7 +489,7 @@ fn analyze_target(target: &Target, options: &AnalysisOptions) -> (CheckedFile, C
                 format: Some(analysis.stream.format),
                 duration_ms: Some(analysis.duration_ms),
                 sample_rate_hz: Some(analysis.sample_rate_hz),
-                channels: u16::try_from(analysis.stream.channels).ok(),
+                channels: Some(analysis.stream.channels),
                 bits_per_sample: analysis
                     .stream
                     .bits_per_sample
@@ -614,7 +612,7 @@ mod tests {
 
         let outcome = check_paths_with(
             &[loose.clone(), folder.clone()],
-            CheckOptions::default(),
+            &CheckOptions::default(),
             &|_| {},
         )
         .unwrap();
@@ -659,8 +657,8 @@ mod tests {
 
         let extract_dir = TempDir::new().unwrap();
         let outcome = check_paths_with(
-            &[zip_path.clone()],
-            CheckOptions {
+            std::slice::from_ref(&zip_path),
+            &CheckOptions {
                 extract_dir: Some(extract_dir.path().to_path_buf()),
                 ..CheckOptions::default()
             },
@@ -685,7 +683,7 @@ mod tests {
         let missing = dir.path().join("does-not-exist.flac");
 
         let outcome =
-            check_paths_with(&[fake_zip, missing], CheckOptions::default(), &|_| {}).unwrap();
+            check_paths_with(&[fake_zip, missing], &CheckOptions::default(), &|_| {}).unwrap();
 
         assert_eq!(outcome.report.analyzed, 0);
         assert_eq!(outcome.report.failures.len(), 2);
@@ -700,7 +698,7 @@ mod tests {
         let cancel = Arc::new(AtomicBool::new(true));
         let outcome = check_paths_with(
             &[wav],
-            CheckOptions {
+            &CheckOptions {
                 cancel: Some(cancel),
                 ..CheckOptions::default()
             },

@@ -78,7 +78,7 @@ pub fn run(args: &CheckArgs, out: &Output) -> Result<(), CoreError> {
         threads: args.threads.max(1),
         ..CheckOptions::default()
     };
-    let outcome = check::check_paths_with(&args.paths, options, &on_progress)?;
+    let outcome = check::check_paths_with(&args.paths, &options, &on_progress)?;
     if let Ok(bar) = bar.lock() {
         bar.finish_and_clear();
     }

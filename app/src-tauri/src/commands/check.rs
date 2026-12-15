@@ -69,7 +69,7 @@ pub async fn check_paths(
         };
         // `slot` lives until the check finishes, then frees the check slot.
         let _guard = slot;
-        check::check_paths_with(&input_paths, options, &|progress| {
+        check::check_paths_with(&input_paths, &options, &|progress| {
             let _ = on_progress.send(progress);
         })
     })
