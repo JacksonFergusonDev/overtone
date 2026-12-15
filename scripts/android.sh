@@ -144,6 +144,7 @@ cmd_setup() {
 
     echo "Installing Android SDK platform, NDK ${NDK_VERSION}, emulator, and ${EMU_ABI} system image..."
     "$sdkmanager" --sdk_root="$ANDROID_HOME" \
+        "cmdline-tools;latest" \
         "platform-tools" \
         "emulator" \
         "platforms;android-${API_LEVEL}" \
@@ -151,11 +152,14 @@ cmd_setup() {
         "ndk;${NDK_VERSION}" \
         "$SYSTEM_IMAGE"
 
-    if "$avdmanager" list avd -c | grep -qx "$AVD_NAME"; then
+    avdmanager="$(find_cmdline_tool avdmanager)"
+    local avd_opts="-Dcom.android.sdkmanager.toolsdir=${ANDROID_HOME}/cmdline-tools/latest"
+
+    if AVDMANAGER_OPTS="${avd_opts} ${AVDMANAGER_OPTS:-}" "$avdmanager" list avd -c | grep -qx "$AVD_NAME"; then
         echo "AVD '${AVD_NAME}' already exists."
     else
         echo "Creating AVD '${AVD_NAME}' (${EMU_ABI}, Pixel 7)..."
-        echo "no" | "$avdmanager" create avd \
+        echo "no" | AVDMANAGER_OPTS="${avd_opts} ${AVDMANAGER_OPTS:-}" "$avdmanager" create avd \
             --name "$AVD_NAME" \
             --package "$SYSTEM_IMAGE" \
             --device "pixel_7" \
