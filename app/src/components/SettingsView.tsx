@@ -5,8 +5,11 @@ import { backend, errorMessage } from "../lib/backend";
 import { formatDateTime } from "../lib/format";
 import {
   hasAndroidFolderPicker,
+  hasStorageAccess,
   isAndroid,
   pickAndroidFolder,
+  requestStorageAccess,
+  takeAndroidFolder,
 } from "../lib/platform";
 import type { LibraryRoot, OutputDevices } from "../lib/types";
 import { VISUALIZER_CREDITS } from "../lib/visualizer/credits";
@@ -57,6 +60,34 @@ export function ProgressBar({
   );
 }
 
+/** Asks for Android's storage permission while Overtone doesn't have it. */
+function StorageAccessNotice() {
+  const [granted, setGranted] = useState(hasStorageAccess);
+
+  useEffect(() => {
+    // Granting it happens in system settings, so look again on return.
+    const check = () => setGranted(hasStorageAccess());
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  }, []);
+
+  if (granted) return null;
+  return (
+    <div className="banner banner-warn storage-access">
+      <span>
+        Overtone needs access to your files to scan music and save tags.
+      </span>
+      <button type="button" className="btn" onClick={requestStorageAccess}>
+        Allow access
+      </button>
+    </div>
+  );
+}
+
 function Folders() {
   const visible = useUi((s) => s.view === "settings");
   const android = isAndroid();
@@ -76,17 +107,30 @@ function Folders() {
     if (visible) refresh();
   }, [visible, refresh]);
 
-  const addPath = async (rawPath: string) => {
-    const trimmed = rawPath.trim();
-    if (!trimmed) return;
+  const addPath = useCallback(
+    async (rawPath: string) => {
+      const trimmed = rawPath.trim();
+      if (!trimmed) return;
+      try {
+        await backend.addRoot(trimmed);
+        notify("Folder added. Scan to index its tracks.");
+        refresh();
+      } catch (error) {
+        notifyError(`Couldn't add the folder: ${errorMessage(error)}`);
+      }
+    },
+    [refresh],
+  );
+
+  useEffect(() => {
+    // Picked before Android recreated the app behind the folder picker.
     try {
-      await backend.addRoot(trimmed);
-      notify("Folder added. Scan to index its tracks.");
-      refresh();
+      const path = takeAndroidFolder();
+      if (path) void addPath(path);
     } catch (error) {
       notifyError(`Couldn't add the folder: ${errorMessage(error)}`);
     }
-  };
+  }, [addPath]);
 
   const add = async () => {
     let path: string | null;
@@ -102,7 +146,7 @@ function Folders() {
         path = typeof picked === "string" ? picked : null;
       }
     } catch (error) {
-      notifyError(`Couldn't open the folder picker: ${errorMessage(error)}`);
+      notifyError(`Couldn't use the folder picker: ${errorMessage(error)}`);
       return;
     }
     if (!path) return;
@@ -136,6 +180,7 @@ function Folders() {
           </button>
         )}
       </header>
+      {android && <StorageAccessNotice />}
       {android && (
         <form
           className="android-folder-form"

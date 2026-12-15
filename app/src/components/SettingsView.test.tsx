@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuditReport, ScanProgress, ScanReport } from "../lib/types";
 import { backend, resetBackend } from "../test/backendMock";
@@ -124,9 +124,16 @@ describe("Settings view", () => {
     const ua = vi
       .spyOn(window.navigator, "userAgent", "get")
       .mockReturnValue("Mozilla/5.0 (Linux; Android 15; Pixel 9)");
+    let picked: string | null = null;
     window.OvertoneAndroid = {
       pickFolder: () => {
-        window.__overtoneFolderPicked?.("/storage/emulated/0/Music/DnB");
+        picked = JSON.stringify({ path: "/storage/emulated/0/Music/DnB" });
+        window.__overtoneFolderPicked?.();
+      },
+      takePickedFolder: () => {
+        const taken = picked;
+        picked = null;
+        return taken;
       },
     };
     try {
@@ -151,6 +158,65 @@ describe("Settings view", () => {
           name: "Remove /storage/emulated/0/Music/DnB",
         }),
       ).toBeInTheDocument();
+    } finally {
+      delete window.OvertoneAndroid;
+      ua.mockRestore();
+    }
+  });
+
+  it("explains when a picked Android folder has no path", async () => {
+    const ua = vi
+      .spyOn(window.navigator, "userAgent", "get")
+      .mockReturnValue("Mozilla/5.0 (Linux; Android 15; Pixel 9)");
+    let picked: string | null = null;
+    window.OvertoneAndroid = {
+      pickFolder: () => {
+        picked = JSON.stringify({ error: "unsupported" });
+        window.__overtoneFolderPicked?.();
+      },
+      takePickedFolder: () => {
+        const taken = picked;
+        picked = null;
+        return taken;
+      },
+    };
+    try {
+      const { user } = await renderApp();
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      await user.click(screen.getByRole("button", { name: "Choose folder" }));
+      expect(
+        await screen.findByText(/only use folders on this device/),
+      ).toBeInTheDocument();
+      expect(backend.addRoot).not.toHaveBeenCalled();
+    } finally {
+      delete window.OvertoneAndroid;
+      ua.mockRestore();
+    }
+  });
+
+  it("asks for Android storage access until it is granted", async () => {
+    const ua = vi
+      .spyOn(window.navigator, "userAgent", "get")
+      .mockReturnValue("Mozilla/5.0 (Linux; Android 15; Pixel 9)");
+    let granted = false;
+    const requestStorageAccess = vi.fn(() => {
+      granted = true;
+    });
+    window.OvertoneAndroid = {
+      hasStorageAccess: () => granted,
+      requestStorageAccess,
+    };
+    try {
+      const { user } = await renderApp();
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      await user.click(screen.getByRole("button", { name: "Allow access" }));
+      expect(requestStorageAccess).toHaveBeenCalledOnce();
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(
+        screen.queryByRole("button", { name: "Allow access" }),
+      ).not.toBeInTheDocument();
     } finally {
       delete window.OvertoneAndroid;
       ua.mockRestore();
