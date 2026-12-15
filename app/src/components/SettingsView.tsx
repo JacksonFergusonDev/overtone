@@ -3,6 +3,14 @@ import { FolderPlus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { formatDateTime } from "../lib/format";
+import {
+  hasAndroidFolderPicker,
+  hasStorageAccess,
+  isAndroid,
+  pickAndroidFolder,
+  requestStorageAccess,
+  takeAndroidFolder,
+} from "../lib/platform";
 import type { LibraryRoot, OutputDevices } from "../lib/types";
 import { VISUALIZER_CREDITS } from "../lib/visualizer/credits";
 import { confirmAction } from "../store/confirm";
@@ -22,6 +30,8 @@ import { useUi } from "../store/ui";
 import { AppleCard, MusicMapCard } from "./AppleSettings";
 import { FilesCard, LookupCard } from "./FilesSettings";
 import { VisualizerCreditLink } from "./VisualizerCreditLink";
+
+const ANDROID_DEFAULT_MUSIC_DIR = "/storage/emulated/0/Music";
 
 export function ProgressBar({
   value,
@@ -50,9 +60,40 @@ export function ProgressBar({
   );
 }
 
+/** Asks for Android's storage permission while Overtone doesn't have it. */
+function StorageAccessNotice() {
+  const [granted, setGranted] = useState(hasStorageAccess);
+
+  useEffect(() => {
+    // Granting it happens in system settings, so look again on return.
+    const check = () => setGranted(hasStorageAccess());
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  }, []);
+
+  if (granted) return null;
+  return (
+    <div className="banner banner-warn storage-access">
+      <span>
+        Overtone needs access to your files to scan music and save tags.
+      </span>
+      <button type="button" className="btn" onClick={requestStorageAccess}>
+        Allow access
+      </button>
+    </div>
+  );
+}
+
 function Folders() {
   const visible = useUi((s) => s.view === "settings");
+  const android = isAndroid();
+  const androidPicker = android && hasAndroidFolderPicker();
   const [roots, setRoots] = useState<LibraryRoot[] | null>(null);
+  const [androidPath, setAndroidPath] = useState(ANDROID_DEFAULT_MUSIC_DIR);
 
   const refresh = useCallback(() => {
     backend
@@ -66,27 +107,50 @@ function Folders() {
     if (visible) refresh();
   }, [visible, refresh]);
 
-  const add = async () => {
-    let path: string | null;
+  const addPath = useCallback(
+    async (rawPath: string) => {
+      const trimmed = rawPath.trim();
+      if (!trimmed) return;
+      try {
+        await backend.addRoot(trimmed);
+        notify("Folder added. Scan to index its tracks.");
+        refresh();
+      } catch (error) {
+        notifyError(`Couldn't add the folder: ${errorMessage(error)}`);
+      }
+    },
+    [refresh],
+  );
+
+  useEffect(() => {
+    // Picked before Android recreated the app behind the folder picker.
     try {
-      const picked = await open({
-        directory: true,
-        multiple: false,
-        title: "Add a library folder",
-      });
-      path = typeof picked === "string" ? picked : null;
-    } catch (error) {
-      notifyError(`Couldn't open the folder picker: ${errorMessage(error)}`);
-      return;
-    }
-    if (!path) return;
-    try {
-      await backend.addRoot(path);
-      notify("Folder added. Scan to index its tracks.");
-      refresh();
+      const path = takeAndroidFolder();
+      if (path) void addPath(path);
     } catch (error) {
       notifyError(`Couldn't add the folder: ${errorMessage(error)}`);
     }
+  }, [addPath]);
+
+  const add = async () => {
+    let path: string | null;
+    try {
+      if (androidPicker) {
+        path = await pickAndroidFolder();
+      } else {
+        const picked = await open({
+          directory: true,
+          multiple: false,
+          title: "Add a library folder",
+        });
+        path = typeof picked === "string" ? picked : null;
+      }
+    } catch (error) {
+      notifyError(`Couldn't use the folder picker: ${errorMessage(error)}`);
+      return;
+    }
+    if (!path) return;
+    await addPath(path);
   };
 
   const remove = async (root: LibraryRoot) => {
@@ -109,10 +173,36 @@ function Folders() {
     <section className="card" aria-labelledby="settings-folders">
       <header className="card-header">
         <h2 id="settings-folders">Library folders</h2>
-        <button type="button" className="btn" onClick={() => void add()}>
-          <FolderPlus size={14} aria-hidden="true" /> Add folder
-        </button>
+        {(!android || androidPicker) && (
+          <button type="button" className="btn" onClick={() => void add()}>
+            <FolderPlus size={14} aria-hidden="true" />{" "}
+            {androidPicker ? "Choose folder" : "Add folder"}
+          </button>
+        )}
       </header>
+      {android && <StorageAccessNotice />}
+      {android && (
+        <form
+          className="android-folder-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void addPath(androidPath);
+          }}
+        >
+          <input
+            type="text"
+            className="mono"
+            aria-label="Music folder path"
+            value={androidPath}
+            onChange={(event) => setAndroidPath(event.target.value)}
+            placeholder={ANDROID_DEFAULT_MUSIC_DIR}
+          />
+          <button type="submit" className="btn" disabled={!androidPath.trim()}>
+            <FolderPlus size={14} aria-hidden="true" />{" "}
+            {androidPicker ? "Add path" : "Add folder"}
+          </button>
+        </form>
+      )}
       {roots === null ? (
         <p className="dim">Loading folders…</p>
       ) : roots.length === 0 ? (
