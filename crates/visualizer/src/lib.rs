@@ -6,22 +6,35 @@
 //! draws into whatever texture it is given, so it knows nothing about
 //! windows.
 
+#[cfg(feature = "gpu")]
 mod change;
+#[cfg(feature = "gpu")]
 pub mod clock;
+#[cfg(feature = "gpu")]
 pub mod events;
+#[cfg(feature = "gpu")]
 pub mod flame;
+#[cfg(feature = "gpu")]
 pub mod frame;
+#[cfg(feature = "gpu")]
 mod gpu;
+#[cfg(feature = "gpu")]
 mod hits;
+#[cfg(feature = "gpu")]
 pub mod ink;
+#[cfg(feature = "gpu")]
 pub mod levels;
 pub mod pace;
+#[cfg(feature = "gpu")]
 pub mod particles;
+#[cfg(feature = "gpu")]
 pub mod stage;
 
+#[cfg(feature = "gpu")]
 use frame::{BeatState, Frame};
 
 /// What every visualizer in this crate can do.
+#[cfg(feature = "gpu")]
 pub trait Visualizer: Send {
     /// The number of looks `set_look` accepts.
     fn looks(&self) -> usize;
@@ -45,6 +58,7 @@ pub trait Visualizer: Send {
 }
 
 /// The limits to request from a device that will run these visualizers.
+#[cfg(feature = "gpu")]
 pub fn required_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
     let has = adapter.limits();
     // Large pictures and particle counts need more than the defaults.

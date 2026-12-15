@@ -10,7 +10,7 @@ license.workspace = true
 overtone-fs.workspace = true
 overtone-model.workspace = true
 quick-xml.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }
 sysinfo.workspace = true
 tempfile = { workspace = true, optional = true }
 thiserror.workspace = true

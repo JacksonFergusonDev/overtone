@@ -115,9 +115,26 @@ pub fn create_new_via_temp(
     }
     sync_file(&temp).map_err(|source| FsError::io(&*temp, source))?;
     // `persist_noclobber` uses a hard link plus unlink, so it fails rather
-    // than replacing a file that appeared meanwhile.
+    // than replacing a file that appeared meanwhile. Android shared FUSE
+    // storage does not support hard links, so fall back to rename there if
+    // the destination does not exist.
+    #[cfg(not(target_os = "android"))]
     temp.persist_noclobber(path)
         .map_err(|err| FsError::io(path, err.error))?;
+    #[cfg(target_os = "android")]
+    if let Err(err) = temp.persist_noclobber(path) {
+        if matches!(
+            err.error.kind(),
+            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::Unsupported
+        ) && !path.exists()
+        {
+            err.path
+                .persist(path)
+                .map_err(|persist_err| FsError::io(path, persist_err.error))?;
+        } else {
+            return Err(FsError::io(path, err.error));
+        }
+    }
     sync_dir(dir);
     Ok(())
 }

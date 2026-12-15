@@ -5,8 +5,11 @@ use std::path::{Path, PathBuf};
 use overtone_audio::AudioError;
 use overtone_fs::FsError;
 use overtone_library::{Library, LibraryError, LibrarySummary};
+#[cfg(feature = "dj-sync")]
 use overtone_sync_rekordbox::RekordboxError;
+#[cfg(feature = "dj-sync")]
 use overtone_sync_serato::SeratoError;
+#[cfg(feature = "dj-sync")]
 use overtone_sync_traktor::TraktorError;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -22,16 +25,20 @@ pub mod duplicates;
 pub mod export;
 pub mod import_check;
 pub mod integrity;
+#[cfg(feature = "dj-sync")]
 pub mod key_bpm;
 pub mod lookup;
 pub mod music_map;
 pub mod music_pass;
 pub mod players;
 pub mod quick_double;
+#[cfg(feature = "dj-sync")]
 pub mod rekordbox_db;
 pub mod scan;
+#[cfg(feature = "dj-sync")]
 pub mod sync;
 pub mod tags;
+#[cfg(feature = "dj-sync")]
 pub mod traktor;
 pub mod writeback;
 
@@ -49,10 +56,13 @@ pub enum CoreError {
     Fs(#[from] FsError),
     #[error(transparent)]
     Library(#[from] LibraryError),
+    #[cfg(feature = "dj-sync")]
     #[error(transparent)]
     Serato(#[from] SeratoError),
+    #[cfg(feature = "dj-sync")]
     #[error(transparent)]
     Rekordbox(#[from] RekordboxError),
+    #[cfg(feature = "dj-sync")]
     #[error(transparent)]
     Traktor(#[from] TraktorError),
     #[error(transparent)]
@@ -76,8 +86,9 @@ impl CoreError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Audio(_) => "audio",
-            Self::Fs(FsError::Protected { .. })
-            | Self::Serato(SeratoError::Fs(FsError::Protected { .. }))
+            Self::Fs(FsError::Protected { .. }) => "protected_path",
+            #[cfg(feature = "dj-sync")]
+            Self::Serato(SeratoError::Fs(FsError::Protected { .. }))
             | Self::Rekordbox(RekordboxError::Fs(FsError::Protected { .. })) => "protected_path",
             Self::Fs(_) => "io",
             Self::Library(LibraryError::NotFound { .. } | LibraryError::NotFoundByName { .. }) => {
@@ -90,13 +101,17 @@ impl CoreError {
             Self::Library(LibraryError::WouldReplace { .. }) => "would_replace",
             Self::Library(LibraryError::SuggestionDecided { .. }) => "already_decided",
             Self::Library(_) => "library",
+            #[cfg(feature = "dj-sync")]
             Self::Serato(SeratoError::SeratoRunning)
             | Self::Rekordbox(RekordboxError::AppRunning | RekordboxError::AgentRunning)
             | Self::Traktor(TraktorError::AppRunning) => "dj_app_running",
+            #[cfg(feature = "dj-sync")]
             Self::Traktor(TraktorError::NoCollection(_) | TraktorError::SeveralCollections(_)) => {
                 "traktor_collection"
             }
+            #[cfg(feature = "dj-sync")]
             Self::Rekordbox(RekordboxError::Stale(_)) => "rekordbox_db_changed",
+            #[cfg(feature = "dj-sync")]
             Self::Rekordbox(
                 RekordboxError::Db(_)
                 | RekordboxError::NotMasterDb(_)
@@ -104,8 +119,11 @@ impl CoreError {
                 | RekordboxError::Unsupported(_)
                 | RekordboxError::VerifyFailed(_),
             ) => "rekordbox_db",
+            #[cfg(feature = "dj-sync")]
             Self::Serato(_) => "serato",
+            #[cfg(feature = "dj-sync")]
             Self::Rekordbox(_) => "rekordbox",
+            #[cfg(feature = "dj-sync")]
             Self::Traktor(_) => "traktor",
             Self::Ffmpeg(overtone_ffmpeg::FfmpegError::NotFound) => "ffmpeg_missing",
             Self::Ffmpeg(_) => "ffmpeg",
@@ -193,29 +211,32 @@ mod tests {
         let err = CoreError::from(LibraryError::VibeExists("Dubs".into()));
         assert_eq!(err.code(), "vibe_exists");
         assert_eq!(CoreError::NoDataDir.code(), "no_data_dir");
-        assert_eq!(
-            CoreError::from(SeratoError::SeratoRunning).code(),
-            "dj_app_running"
-        );
-        assert_eq!(
-            CoreError::from(TraktorError::AppRunning).code(),
-            "dj_app_running"
-        );
-        assert_eq!(
-            CoreError::from(TraktorError::SeveralCollections(Vec::new())).code(),
-            "traktor_collection"
-        );
-        assert_eq!(
-            CoreError::from(RekordboxError::AgentRunning).code(),
-            "dj_app_running"
-        );
-        assert_eq!(
-            CoreError::from(RekordboxError::AmbiguousCategory(2)).code(),
-            "rekordbox_db"
-        );
-        assert_eq!(
-            CoreError::from(RekordboxError::Stale(PathBuf::from("master.db"))).code(),
-            "rekordbox_db_changed"
-        );
+        #[cfg(feature = "dj-sync")]
+        {
+            assert_eq!(
+                CoreError::from(SeratoError::SeratoRunning).code(),
+                "dj_app_running"
+            );
+            assert_eq!(
+                CoreError::from(TraktorError::AppRunning).code(),
+                "dj_app_running"
+            );
+            assert_eq!(
+                CoreError::from(TraktorError::SeveralCollections(Vec::new())).code(),
+                "traktor_collection"
+            );
+            assert_eq!(
+                CoreError::from(RekordboxError::AgentRunning).code(),
+                "dj_app_running"
+            );
+            assert_eq!(
+                CoreError::from(RekordboxError::AmbiguousCategory(2)).code(),
+                "rekordbox_db"
+            );
+            assert_eq!(
+                CoreError::from(RekordboxError::Stale(PathBuf::from("master.db"))).code(),
+                "rekordbox_db_changed"
+            );
+        }
     }
 }

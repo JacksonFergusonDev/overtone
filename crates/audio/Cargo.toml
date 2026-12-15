@@ -32,8 +32,9 @@ symphonia.workspace = true
 thiserror.workspace = true
 ureq.workspace = true
 
-# Extended attributes don't exist on Windows, and the crate doesn't build there.
-[target.'cfg(unix)'.dependencies]
+# Extended attributes don't exist on Windows, and Android shared FUSE storage
+# refuses them with EOPNOTSUPP.
+[target.'cfg(all(unix, not(target_os = "android")))'.dependencies]
 xattr.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
