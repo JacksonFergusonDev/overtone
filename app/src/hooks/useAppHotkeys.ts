@@ -1,7 +1,12 @@
 import { useEffect } from "react";
 import { useHotkeys, useHotkeysContext } from "react-hotkeys-hook";
 import { digitFraction } from "../lib/waveform";
-import { goTo, inspectFocusedOrPlaying, openPalette } from "../store/actions";
+import {
+  auditionQuickDouble,
+  goTo,
+  inspectFocusedOrPlaying,
+  openPalette,
+} from "../store/actions";
 import {
   jumpTo,
   seekBy,
@@ -9,6 +14,11 @@ import {
   skip,
   togglePlay,
 } from "../store/player";
+import {
+  seekDoubleBy,
+  stepCandidateB,
+  toggleDoublePlay,
+} from "../store/quickDouble";
 import { openModal, toggleInspector, useUi, type Modal } from "../store/ui";
 
 /** Scopes active when no modal is open. */
@@ -39,17 +49,46 @@ const global = { scopes: "global", preventDefault: true } as const;
 
 /** App-wide shortcuts. They never fire while you type in a field. */
 export function useGlobalHotkeys(): void {
-  useHotkeys("space", () => togglePlay(), global);
-  useHotkeys("j", () => skip(1), global);
-  useHotkeys("k", () => skip(-1), global);
+  useHotkeys(
+    "space",
+    () => {
+      if (useUi.getState().view === "double") toggleDoublePlay();
+      else togglePlay();
+    },
+    global,
+  );
+  useHotkeys(
+    "j",
+    () => {
+      if (useUi.getState().view === "double") stepCandidateB(1);
+      else skip(1);
+    },
+    global,
+  );
+  useHotkeys(
+    "k",
+    () => {
+      if (useUi.getState().view === "double") stepCandidateB(-1);
+      else skip(-1);
+    },
+    global,
+  );
   useHotkeys(
     ["left", "shift+left"],
-    (event) => seekBy(event.shiftKey ? -30 : -5),
+    (event) => {
+      const delta = event.shiftKey ? -15 : -5;
+      if (useUi.getState().view === "double") seekDoubleBy(delta);
+      else seekBy(event.shiftKey ? -30 : -5);
+    },
     global,
   );
   useHotkeys(
     ["right", "shift+right"],
-    (event) => seekBy(event.shiftKey ? 30 : 5),
+    (event) => {
+      const delta = event.shiftKey ? 15 : 5;
+      if (useUi.getState().view === "double") seekDoubleBy(delta);
+      else seekBy(event.shiftKey ? 30 : 5);
+    },
     global,
   );
   // With a track map: Option jumps by phrase, Option-Shift by section.
@@ -66,11 +105,13 @@ export function useGlobalHotkeys(): void {
   useHotkeys(
     ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
     (event) => {
+      if (useUi.getState().view === "double") return;
       const fraction = digitFraction(event.code.replace("Digit", ""));
       if (fraction !== null) seekFraction(fraction);
     },
     global,
   );
+  useHotkeys("d", () => auditionQuickDouble(), global);
   useHotkeys("t", () => openPalette(), global);
   // Cmd+K also works from the search field.
   useHotkeys("mod+k", () => openPalette(), {
@@ -84,4 +125,5 @@ export function useGlobalHotkeys(): void {
   useHotkeys("mod+2", () => goTo("review"), global);
   useHotkeys("mod+3", () => goTo("sync"), global);
   useHotkeys("mod+4", () => goTo("settings"), global);
+  useHotkeys("mod+5", () => goTo("double"), global);
 }

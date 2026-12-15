@@ -55,6 +55,18 @@ Open **Duplicates** and choose **Find matches**. Each pair shows its two files w
 
 Matching encoded audio comes from the scan’s audio hashes, which ignore tags. For files with different encodes, Overtone checks pairs with matching artist and base title and listens for aligned audio throughout the track. A possible extended edit shares almost all of the shorter track but adds material to the longer one. Play both files to decide whether they serve different purposes in your sets. The search only reads your files, and substantially different tags or complicated edits can hide a match.
 
+## Audition transitions in Quick Double
+
+Select a track in **Library** or **Needs review** and press `D` (or click **Double** in the header) to test how its drop mixes with compatible tracks in your library. If you select two tracks first, Overtone loads the first into Deck A and the second into Deck B. You can also open **Quick Double** from the sidebar or with `⌘ 5`.
+
+Overtone lines up both tracks' drops on a shared bar grid (16 bars of buildup plus 32 or 48 bars after the drop), folds half-time and double-time tempos (such as 87 and 174 BPM), stretches Deck B to Deck A's tempo with **Master Tempo** on by default, locks kick transients within 35 ms to prevent kick flamming, levels both drops toward `-12 LUFS`, and runs each deck through a 3-band Linkwitz-Riley isolator:
+
+- **Bass Swap:** Deck A leads the buildup while Deck B fades its Mids and Highs in over 8 bars with Low cut; at the drop one deck owns 100% of the Low band while the other cuts Low and dips Mid by 2.5 dB. Press `X` at any moment to flip bass ownership between Deck A and Deck B.
+- **Vocal-Aware:** adds smoothed Mid ducking on the non-vocal deck when only one track has active vocals in its track map, and flags **Vocal clash** (shading the colliding bars on both waveforms) when both tracks have vocals at the same time.
+- **Drop Swap:** tests a clean sequential transition where Deck A plays the buildup and cuts out on the drop downbeat as Deck B enters full-range.
+
+Each deck's anchor menu lists every detected drop alongside any Serato hot cues saved in the file. Below the two drop-locked waveforms, the candidate list ranks playable tracks by tempo closeness, Camelot key compatibility, and vocal overlap; press `J` and `K` (or click any row) to cycle candidate Track Bs while Deck A stays cached in memory. Overtone never writes anything to your audio files or DJ crates from Quick Double.
+
 ## Check metadata, sound, and files
 
 The inspector (`I`) also shows, below the quality section, everything Overtone knows about the focused track.
@@ -142,6 +154,24 @@ These work while the full-page **Track inspector** is open. You can also scroll 
 | `[` / `]` | Previous or next track in the list |
 | `Esc` | Reset zoom, or return to the previous view |
 
+### Quick Double
+
+Press `D` from the track table to load the focused or selected tracks into **Quick Double**. The shortcuts below work while **Quick Double** is open.
+
+| Keys | Action |
+| --- | --- |
+| `D` | Audition focused or selected tracks in Quick Double |
+| `Space` | Play or pause the blend |
+| `X` | Swap bass owner between Deck A and Deck B |
+| `A` / `B` | Solo Deck A or Deck B |
+| `E` | Cycle Auto-EQ preset (**Bass Swap**, **Vocal-Aware**, **Drop Swap**) |
+| `M` | Switch between **Master Tempo** and **Repitch** |
+| `R` / `Shift R` | Jump 8 or 16 bars before the drop |
+| `0` | Jump straight to the drop downbeat |
+| `[` / `]` | Shift Deck B earlier or later by 1 bar (`Shift` for 4 bars) |
+| `,` / `.` | Micro-nudge Deck B by 5 ms (`Shift` for 1 ms) |
+| `J` / `K` | Next or previous compatible Deck B candidate |
+
 ### Visualizer
 
 These work while the **Visualizer** is open. You can also double-click the canvas or click the fullscreen button to enter or leave fullscreen.
@@ -161,4 +191,5 @@ These work while the **Visualizer** is open. You can also double-click the canva
 | `⌘ 2` | Needs review |
 | `⌘ 3` | Sync |
 | `⌘ 4` | Settings |
+| `⌘ 5` | Quick Double |
 | `?` | Show all shortcuts |

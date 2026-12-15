@@ -12,6 +12,7 @@ use overtone_core::model::VibePath;
 use crate::error::CommandError;
 
 pub mod apple;
+pub mod double;
 pub mod files;
 pub mod library;
 pub mod metadata;

@@ -88,8 +88,10 @@ Keep a `TimeStretcher` trait in `overtone-audio` so backends can be swapped clea
 2. **Core planner and `PlaybackEngine` mixer mode.** Move pure alignment, compatibility, vocal-clash, and EQ-envelope logic into `overtone-core` (unit-tested with synthetic `MusicMap`s and `overtone-testkit` fixtures). Add the lock-free `DoubleDeckMixer` mode to `overtone-audio`'s `PlaybackEngine`.
 3. **Desktop UI and Tauri commands.** Add `#[ts(export)]` model types, Tauri IPC commands, the keep-mounted Quick Double view with dual aligned waveforms and fast Deck B candidate cycling, and manual listening checks in [engineering/manual-verification.md](../manual-verification.md).
 
-## Open decisions to settle in Phase 1
+## Settled Phase 1 decisions
 
-- **Time-stretching backend:** Confirm whether Rubber Band R3 (Rust wrapper crate), Signalsmith Stretch, or `ffmpeg atempo` gives the best balance of transient clarity, build simplicity, and license hygiene on Apple Silicon.
-- **Window length default:** Confirm whether 16 bars pre-roll + 32 bars post-drop feels long enough for house/techno blends or if 48 bars post-drop is better.
-- **UI surface:** Decide whether Quick Double is a top-level view (`⌘5`) or a docked audition drawer over the library table so browsing Deck B candidates stays one keystroke away.
+Recorded with Apple M3 measurements in [Quick Double: time-stretching, drop alignment, and isolator DSP](../decisions/quick-double.md):
+
+- **Time-stretching backend:** `signalsmith-stretch` 0.1.3 (`preset_default` + `exact`, MIT) for **Master Tempo** (`617 ms` per 90 s stereo at 48 kHz, `66.3 dB` tonal SNR, `4.17 ms` kick timing error, exact frame count), with `rubato` 5.0.0 sinc for **Repitch** and identity pass-through within `0.01%` of `1.0x`.
+- **Window length default:** 16 bars pre-roll + 32 bars post-drop by default, with a 48 bars post-drop option.
+- **UI surface:** Keep-mounted top-level **Quick Double** view (`⌘5`, or `D` on one or two selected library tracks) with an integrated in-memory Deck B candidate table below the dual drop-locked waveforms.

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-double-state"
+description = "Enables the double_state command without any pre-configured scope."
+commands.allow = ["double_state"]
+
+[[permission]]
+identifier = "deny-double-state"
+description = "Denies the double_state command without any pre-configured scope."
+commands.deny = ["double_state"]

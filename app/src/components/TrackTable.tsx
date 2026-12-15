@@ -21,12 +21,15 @@ import {
 } from "../lib/format";
 import { nextSort, type SortKey } from "../lib/sort";
 import type { MusicSummary, Track, TrackId, Vibe, VibeId } from "../lib/types";
+import { openPalette, openTracksInQuickDouble } from "../store/actions";
+import { openContextMenu, type ContextMenuItem } from "../store/contextMenu";
 import { useLibrary } from "../store/library";
 import { playTrack, usePlayer } from "../store/player";
 import { currentVisibleIds, useVibeMap } from "../store/selectors";
 import { endTrackDrag, startTrackDrag } from "../store/trackDrag";
 import {
   dispatchSelection,
+  openTrackInspect,
   updateTable,
   useUi,
   type TableKey,
@@ -355,6 +358,85 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
     if (id !== null) playTrack(id);
   }, []);
 
+  const onContextMenu = useCallback(
+    (event: MouseEvent) => {
+      const id = rowIdFromEvent(event);
+      if (id === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+
+      const current = useUi.getState().tables[tableKey].selection;
+      let targetIds: TrackId[];
+      if (current.selected.has(id)) {
+        targetIds = currentVisibleIds(tableKey).filter((t) =>
+          current.selected.has(t),
+        );
+      } else {
+        dispatchSelection(tableKey, { type: "select", id });
+        targetIds = [id];
+      }
+
+      const items: ContextMenuItem[] = [];
+      if (targetIds.length === 1) {
+        const trackId = targetIds[0];
+        items.push(
+          {
+            label: "Play",
+            shortcut: "Enter",
+            onSelect: () => playTrack(trackId),
+          },
+          {
+            label: "Open in Quick Double (Deck A)",
+            shortcut: "D",
+            onSelect: () => openTracksInQuickDouble([trackId]),
+          },
+          {
+            label: "Inspect Track",
+            shortcut: "Shift+I",
+            onSelect: () => openTrackInspect(trackId, tableKey),
+          },
+          { type: "separator" },
+          {
+            label: "Tag Vibes…",
+            shortcut: "V",
+            onSelect: () => openPalette(),
+          },
+        );
+      } else if (targetIds.length === 2) {
+        items.push(
+          {
+            label: "Quick Double Selected Pair (A + B)",
+            shortcut: "D",
+            onSelect: () => openTracksInQuickDouble(targetIds),
+          },
+          { type: "separator" },
+          {
+            label: "Tag Vibes (2 tracks)…",
+            shortcut: "V",
+            onSelect: () => openPalette(),
+          },
+        );
+      } else {
+        items.push(
+          {
+            label: "Quick Double (select at most 2 tracks)",
+            disabled: true,
+            onSelect: () => {},
+          },
+          { type: "separator" },
+          {
+            label: `Tag Vibes (${targetIds.length} tracks)…`,
+            shortcut: "V",
+            onSelect: () => openPalette(),
+          },
+        );
+      }
+
+      openContextMenu(event.clientX, event.clientY, items);
+    },
+    [tableKey],
+  );
+
   const onDragStart = useCallback(
     (event: DragEvent) => {
       const id = rowIdFromEvent(event);
@@ -446,6 +528,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
         className="table-body"
         onClick={onClick}
         onDoubleClick={onDoubleClick}
+        onContextMenu={onContextMenu}
         onDragStart={onDragStart}
         onDragEnd={endTrackDrag}
       >

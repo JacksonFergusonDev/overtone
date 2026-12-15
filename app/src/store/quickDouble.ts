@@ -1,0 +1,619 @@
+import { create } from "zustand";
+import { backend, errorMessage } from "../lib/backend";
+import {
+  EQ_PRESET_ORDER,
+  rankDeckBCandidates,
+  type CandidateFilters,
+  type CandidateMatch,
+} from "../lib/quickDouble";
+import type {
+  DeckSide,
+  DoubleEqPreset,
+  DoubleLiveControls,
+  DoublePlan,
+  DoublePlaybackState,
+  DoubleStretchMode,
+  TrackId,
+} from "../lib/types";
+import { clampTime } from "../lib/waveform";
+import { loadWaveform, useLibrary } from "./library";
+import { ensureMusicMap } from "./musicMaps";
+import { pauseForQuickDouble, unplayableReason, usePlayer } from "./player";
+import { notify, notifyError } from "./toasts";
+
+export interface QuickDoubleStore {
+  trackAId: TrackId | null;
+  trackBId: TrackId | null;
+  anchorAId: string | null;
+  anchorBId: string | null;
+  preRollBars: number;
+  postDropBars: 32 | 48;
+  stretchMode: DoubleStretchMode;
+  eqPreset: DoubleEqPreset;
+  bassOwner: DeckSide;
+  solo: DeckSide | null;
+  barOffsetB: number;
+  nudgeMs: number;
+  /** True while decoding / time-stretching a new pair or anchor off-thread. */
+  loading: boolean;
+  plan: DoublePlan | null;
+  playing: boolean;
+  position: number;
+  duration: number;
+  dropSec: number;
+  error: string | null;
+  filters: CandidateFilters;
+}
+
+const initialState: QuickDoubleStore = {
+  trackAId: null,
+  trackBId: null,
+  anchorAId: null,
+  anchorBId: null,
+  preRollBars: 16,
+  postDropBars: 32,
+  stretchMode: "master_tempo",
+  eqPreset: "bass_swap",
+  bassOwner: "a",
+  solo: null,
+  barOffsetB: 0,
+  nudgeMs: 0,
+  loading: false,
+  plan: null,
+  playing: false,
+  position: 0,
+  duration: 0,
+  dropSec: 0,
+  error: null,
+  filters: {
+    harmonicOnly: false,
+    withinSixPct: false,
+    query: "",
+  },
+};
+
+export const useQuickDouble = create<QuickDoubleStore>(() => initialState);
+
+let anchorPos = 0;
+let anchorMs = 0;
+let anchorDur = 0;
+let anchorPlaying = false;
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+let prepareSeq = 0;
+let transportSeq = 0;
+
+function nowMs(): number {
+  return typeof performance !== "undefined" ? performance.now() : Date.now();
+}
+
+function setDoubleClock(
+  position: number,
+  duration: number,
+  playing: boolean,
+): void {
+  anchorPos = position;
+  anchorDur = duration;
+  anchorPlaying = playing;
+  anchorMs = nowMs();
+}
+
+/** Sub-frame interpolated clock for the dual drop-locked `rAF` waveform renderers. */
+export function doublePlaybackClock(): { position: number; duration: number } {
+  const { position, duration, playing } = useQuickDouble.getState();
+  const dur = anchorDur > 0 ? anchorDur : duration;
+  if (!playing && !anchorPlaying) {
+    return { position, duration: dur };
+  }
+  const elapsed = Math.max(0, (nowMs() - anchorMs) / 1000);
+  const next = anchorPos + elapsed;
+  return {
+    position: dur > 0 ? Math.min(dur, next) : next,
+    duration: dur,
+  };
+}
+
+function stopDoublePolling(): void {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function applyDoublePlaybackState(native: DoublePlaybackState): void {
+  const playing = native.active && native.playing && !native.ended;
+  const duration =
+    native.duration_sec > 0
+      ? native.duration_sec
+      : useQuickDouble.getState().duration;
+  setDoubleClock(native.position_sec, duration, playing);
+  useQuickDouble.setState({
+    playing,
+    position: native.position_sec,
+    duration,
+    dropSec:
+      native.drop_sec > 0 ? native.drop_sec : useQuickDouble.getState().dropSec,
+    eqPreset: native.eq_preset,
+    bassOwner: native.bass_owner,
+    solo: native.solo,
+    nudgeMs: native.nudge_ms,
+    barOffsetB: native.bar_offset_b,
+    error: native.error,
+  });
+  if (playing) startDoublePolling();
+  else stopDoublePolling();
+}
+
+function startDoublePolling(): void {
+  if (pollTimer !== null) return;
+  pollTimer = setInterval(() => {
+    if (!useQuickDouble.getState().playing) {
+      stopDoublePolling();
+      return;
+    }
+    const seq = transportSeq;
+    void backend
+      .doubleState()
+      .then((native) => {
+        if (seq === transportSeq && native) {
+          applyDoublePlaybackState(native);
+        }
+      })
+      .catch(() => {
+        // Ignore transient poll errors.
+      });
+  }, 120);
+}
+
+// When single-track playback starts in the main player bar, yield Quick Double polling.
+usePlayer.subscribe((state, prev) => {
+  if (state.playing && !prev.playing && useQuickDouble.getState().playing) {
+    const pos = doublePlaybackClock().position;
+    stopDoublePolling();
+    setDoubleClock(pos, useQuickDouble.getState().duration, false);
+    useQuickDouble.setState({ playing: false, position: pos });
+  }
+});
+
+export function resetQuickDouble(): void {
+  prepareSeq += 1;
+  transportSeq += 1;
+  stopDoublePolling();
+  setDoubleClock(0, 0, false);
+  useQuickDouble.setState(initialState, true);
+}
+
+export function setCandidateFilters(patch: Partial<CandidateFilters>): void {
+  useQuickDouble.setState((s) => ({
+    filters: { ...s.filters, ...patch },
+  }));
+}
+
+/** Current ranked Deck B candidates for the active Deck A track. */
+export function currentCandidatesForDeckA(
+  trackAId: TrackId | null = useQuickDouble.getState().trackAId,
+  filters: CandidateFilters = useQuickDouble.getState().filters,
+): CandidateMatch[] {
+  if (trackAId === null) return [];
+  const lib = useLibrary.getState();
+  const trackA = lib.tracks.get(trackAId);
+  if (!trackA) return [];
+  return rankDeckBCandidates(trackA, lib.tracks, lib.order, lib.music, filters);
+}
+
+interface PrepareOverrides {
+  anchorAId?: string | null;
+  anchorBId?: string | null;
+  postDropBars?: 32 | 48;
+  stretchMode?: DoubleStretchMode;
+  eqPreset?: DoubleEqPreset;
+  bassOwner?: DeckSide;
+  barOffsetB?: number;
+  nudgeMs?: number | null;
+  autoplay?: boolean;
+}
+
+/** Prepares and loads a Track A + Track B pair into Quick Double. */
+export async function loadDoublePair(
+  trackAId: TrackId,
+  trackBId: TrackId,
+  overrides: PrepareOverrides = {},
+): Promise<void> {
+  if (trackAId === trackBId) {
+    notify("Choose two different tracks for Deck A and Deck B.");
+    return;
+  }
+  for (const id of [trackAId, trackBId]) {
+    const reason = unplayableReason(id);
+    if (reason) {
+      notifyError(reason);
+      return;
+    }
+  }
+
+  const prev = useQuickDouble.getState();
+  const sameA = prev.trackAId === trackAId;
+  const sameB = prev.trackBId === trackBId;
+  const anchorAId =
+    overrides.anchorAId !== undefined
+      ? overrides.anchorAId
+      : sameA
+        ? prev.anchorAId
+        : null;
+  const anchorBId =
+    overrides.anchorBId !== undefined
+      ? overrides.anchorBId
+      : sameB
+        ? prev.anchorBId
+        : null;
+  const postDropBars = overrides.postDropBars ?? prev.postDropBars;
+  const stretchMode = overrides.stretchMode ?? prev.stretchMode;
+  const eqPreset = overrides.eqPreset ?? prev.eqPreset;
+  const bassOwner = overrides.bassOwner ?? prev.bassOwner;
+  const barOffsetB =
+    overrides.barOffsetB !== undefined
+      ? overrides.barOffsetB
+      : sameB
+        ? prev.barOffsetB
+        : 0;
+  const nudgeMs =
+    overrides.nudgeMs !== undefined
+      ? overrides.nudgeMs
+      : sameA &&
+          sameB &&
+          anchorAId === prev.anchorAId &&
+          anchorBId === prev.anchorBId
+        ? prev.nudgeMs
+        : null;
+  const autoplay = overrides.autoplay ?? true;
+
+  if (autoplay) {
+    pauseForQuickDouble();
+  }
+
+  // Warm waveforms and existing music maps in parallel with audio preparation.
+  void loadWaveform(trackAId);
+  void loadWaveform(trackBId);
+  const libMusic = useLibrary.getState().music;
+  if (libMusic.has(trackAId)) void ensureMusicMap(trackAId);
+  if (libMusic.has(trackBId)) void ensureMusicMap(trackBId);
+
+  const seq = ++prepareSeq;
+  transportSeq += 1;
+  stopDoublePolling();
+  useQuickDouble.setState({
+    trackAId,
+    trackBId,
+    anchorAId,
+    anchorBId,
+    postDropBars,
+    stretchMode,
+    eqPreset,
+    bassOwner,
+    solo: null,
+    barOffsetB,
+    loading: true,
+    error: null,
+  });
+
+  try {
+    const snapshot = await backend.doublePrepare({
+      track_a: trackAId,
+      track_b: trackBId,
+      anchor_a_id: anchorAId,
+      anchor_b_id: anchorBId,
+      pre_roll_bars: prev.preRollBars,
+      post_drop_bars: postDropBars,
+      eq_preset: eqPreset,
+      bass_owner: bassOwner,
+      stretch_mode: stretchMode,
+      bar_offset_b: barOffsetB,
+      nudge_ms: nudgeMs,
+      autoplay,
+    });
+    if (seq !== prepareSeq) return;
+    useQuickDouble.setState({
+      loading: false,
+      plan: snapshot.plan,
+      anchorAId: snapshot.plan.deck_a.selected_anchor_id,
+      anchorBId: snapshot.plan.deck_b.selected_anchor_id,
+      nudgeMs: snapshot.plan.nudge_ms,
+      barOffsetB: snapshot.plan.bar_offset_b,
+      dropSec: snapshot.plan.drop_timeline_sec,
+      duration: snapshot.plan.timeline_duration_sec,
+    });
+    applyDoublePlaybackState(snapshot.state);
+  } catch (err) {
+    if (seq !== prepareSeq) return;
+    const msg = errorMessage(err);
+    useQuickDouble.setState({ loading: false, playing: false, error: msg });
+    notifyError(`Couldn't prepare Quick Double: ${msg}`);
+  }
+}
+
+function pushLiveControls(next: DoubleLiveControls): void {
+  const seq = ++transportSeq;
+  useQuickDouble.setState((s) => ({
+    eqPreset: next.eq_preset,
+    bassOwner: next.bass_owner,
+    solo: next.solo,
+    nudgeMs: next.nudge_ms,
+    barOffsetB: next.bar_offset_b,
+    plan: s.plan
+      ? {
+          ...s.plan,
+          eq_preset: next.eq_preset,
+          bass_owner: next.bass_owner,
+          nudge_ms: next.nudge_ms,
+          bar_offset_b: next.bar_offset_b,
+        }
+      : null,
+  }));
+  if (!useQuickDouble.getState().plan) return;
+  void backend
+    .doubleSetControls(next)
+    .then((state) => {
+      if (seq === transportSeq) applyDoublePlaybackState(state);
+    })
+    .catch((err) => {
+      if (seq === transportSeq) {
+        useQuickDouble.setState({ error: errorMessage(err) });
+      }
+    });
+}
+
+function currentControls(): DoubleLiveControls {
+  const s = useQuickDouble.getState();
+  return {
+    eq_preset: s.eqPreset,
+    bass_owner: s.bassOwner,
+    solo: s.solo,
+    nudge_ms: s.nudgeMs,
+    bar_offset_b: s.barOffsetB,
+  };
+}
+
+export function flipBassOwner(): void {
+  const cur = currentControls();
+  pushLiveControls({
+    ...cur,
+    bass_owner: cur.bass_owner === "a" ? "b" : "a",
+  });
+}
+
+export function toggleDeckSolo(side: DeckSide): void {
+  const cur = currentControls();
+  pushLiveControls({
+    ...cur,
+    solo: cur.solo === side ? null : side,
+  });
+}
+
+export function setDoubleEqPreset(preset: DoubleEqPreset): void {
+  const cur = currentControls();
+  pushLiveControls({ ...cur, eq_preset: preset });
+}
+
+export function cycleDoubleEqPreset(): void {
+  const cur = currentControls();
+  const idx = EQ_PRESET_ORDER.indexOf(cur.eq_preset);
+  const next = EQ_PRESET_ORDER[(idx + 1) % EQ_PRESET_ORDER.length];
+  setDoubleEqPreset(next);
+}
+
+export function nudgeDeckB(deltaMs: number): void {
+  const cur = currentControls();
+  const clamped = Math.max(
+    -150,
+    Math.min(150, Math.round((cur.nudge_ms + deltaMs) * 10) / 10),
+  );
+  pushLiveControls({ ...cur, nudge_ms: clamped });
+}
+
+export function resetDeckBNudge(): void {
+  const auto = useQuickDouble.getState().plan?.auto_micro_offset_ms ?? 0;
+  const cur = currentControls();
+  pushLiveControls({ ...cur, nudge_ms: auto });
+}
+
+export function shiftDeckBBars(deltaBars: number): void {
+  const cur = currentControls();
+  const clamped = Math.max(-8, Math.min(8, cur.bar_offset_b + deltaBars));
+  pushLiveControls({ ...cur, bar_offset_b: clamped });
+}
+
+export function resetDeckBBars(): void {
+  const cur = currentControls();
+  pushLiveControls({ ...cur, bar_offset_b: 0 });
+}
+
+export function toggleDoublePlay(): void {
+  const s = useQuickDouble.getState();
+  if (!s.plan) {
+    if (s.trackAId !== null && s.trackBId !== null && !s.loading) {
+      void loadDoublePair(s.trackAId, s.trackBId, { autoplay: true });
+    }
+    return;
+  }
+  const seq = ++transportSeq;
+  if (s.playing) {
+    const pos = doublePlaybackClock().position;
+    stopDoublePolling();
+    setDoubleClock(pos, s.duration, false);
+    useQuickDouble.setState({ playing: false, position: pos });
+    void backend.doublePause().then((native) => {
+      if (seq === transportSeq) applyDoublePlaybackState(native);
+    });
+  } else {
+    pauseForQuickDouble();
+    setDoubleClock(s.position, s.duration, true);
+    useQuickDouble.setState({ playing: true, error: null });
+    startDoublePolling();
+    void backend.doublePlay().then((native) => {
+      if (seq === transportSeq) applyDoublePlaybackState(native);
+    });
+  }
+}
+
+export function seekDouble(seconds: number): void {
+  const s = useQuickDouble.getState();
+  if (!s.plan) return;
+  const target = clampTime(seconds, s.duration);
+  const seq = ++transportSeq;
+  setDoubleClock(target, s.duration, s.playing);
+  useQuickDouble.setState({ position: target });
+  void backend.doubleSeek(target).then((native) => {
+    if (seq === transportSeq) applyDoublePlaybackState(native);
+  });
+}
+
+export function seekDoubleBy(deltaSec: number): void {
+  seekDouble(doublePlaybackClock().position + deltaSec);
+}
+
+/** Jumps `barsBeforeDrop` bars before the drop (`0` jumps straight to the drop downbeat). */
+export function jumpDoublePreRoll(barsBeforeDrop = 8): void {
+  const plan = useQuickDouble.getState().plan;
+  if (!plan) return;
+  const target = Math.max(
+    0,
+    plan.drop_timeline_sec - barsBeforeDrop * plan.bar_duration_sec,
+  );
+  seekDouble(target);
+}
+
+export function selectDeckAnchor(side: DeckSide, anchorId: string): void {
+  const s = useQuickDouble.getState();
+  if (s.trackAId === null || s.trackBId === null) return;
+  void loadDoublePair(s.trackAId, s.trackBId, {
+    anchorAId: side === "a" ? anchorId : s.anchorAId,
+    anchorBId: side === "b" ? anchorId : s.anchorBId,
+    nudgeMs: null,
+    autoplay: s.playing,
+  });
+}
+
+export function setDoubleStretchMode(mode: DoubleStretchMode): void {
+  const s = useQuickDouble.getState();
+  useQuickDouble.setState({ stretchMode: mode });
+  if (s.trackAId !== null && s.trackBId !== null) {
+    void loadDoublePair(s.trackAId, s.trackBId, {
+      stretchMode: mode,
+      autoplay: s.playing,
+    });
+  }
+}
+
+export function setDoublePostDropBars(bars: 32 | 48): void {
+  const s = useQuickDouble.getState();
+  useQuickDouble.setState({ postDropBars: bars });
+  if (s.trackAId !== null && s.trackBId !== null) {
+    void loadDoublePair(s.trackAId, s.trackBId, {
+      postDropBars: bars,
+      autoplay: s.playing,
+    });
+  }
+}
+
+export function swapDoubleDecks(): void {
+  const s = useQuickDouble.getState();
+  if (s.trackAId === null || s.trackBId === null) return;
+  void loadDoublePair(s.trackBId, s.trackAId, {
+    anchorAId: s.anchorBId,
+    anchorBId: s.anchorAId,
+    bassOwner: s.bassOwner === "a" ? "b" : "a",
+    barOffsetB: -s.barOffsetB,
+    nudgeMs: null,
+    autoplay: s.playing,
+  });
+}
+
+/** Replaces Deck A or Deck B with `trackId`, swapping decks if it is already loaded on the other side. */
+export function replaceQuickDoubleDeck(
+  side: DeckSide,
+  trackId: TrackId,
+  autoplay = true,
+): void {
+  const s = useQuickDouble.getState();
+  if (side === "a") {
+    if (s.trackAId === trackId) return;
+    if (s.trackBId === trackId) {
+      swapDoubleDecks();
+      return;
+    }
+    const other =
+      s.trackBId ??
+      currentCandidatesForDeckA(trackId, {
+        harmonicOnly: false,
+        withinSixPct: false,
+        query: "",
+      })[0]?.track.id ??
+      null;
+    if (other === null) {
+      notify(
+        "Quick Double needs at least two playable tracks in your library.",
+      );
+      return;
+    }
+    void loadDoublePair(trackId, other, {
+      anchorAId: null,
+      barOffsetB: 0,
+      nudgeMs: null,
+      autoplay,
+    });
+    return;
+  }
+
+  if (s.trackBId === trackId) return;
+  if (s.trackAId === trackId) {
+    swapDoubleDecks();
+    return;
+  }
+  const other =
+    s.trackAId ??
+    currentCandidatesForDeckA(trackId, {
+      harmonicOnly: false,
+      withinSixPct: false,
+      query: "",
+    })[0]?.track.id ??
+    null;
+  if (other === null) {
+    notify("Quick Double needs at least two playable tracks in your library.");
+    return;
+  }
+  void loadDoublePair(other, trackId, {
+    anchorBId: null,
+    barOffsetB: 0,
+    nudgeMs: null,
+    autoplay,
+  });
+}
+
+/** Steps Deck B to the next (+1) or previous (-1) candidate in the ranked candidate list. */
+export function stepCandidateB(direction: 1 | -1): void {
+  const s = useQuickDouble.getState();
+  if (s.trackAId === null) return;
+  const candidates = currentCandidatesForDeckA(s.trackAId, s.filters);
+  if (candidates.length === 0) return;
+  const currentIdx =
+    s.trackBId === null
+      ? -1
+      : candidates.findIndex((c) => c.track.id === s.trackBId);
+  let nextIdx: number;
+  if (currentIdx < 0) {
+    nextIdx = direction > 0 ? 0 : candidates.length - 1;
+  } else {
+    nextIdx = Math.max(
+      0,
+      Math.min(candidates.length - 1, currentIdx + direction),
+    );
+  }
+  const next = candidates[nextIdx];
+  if (next && next.track.id !== s.trackBId) {
+    void loadDoublePair(s.trackAId, next.track.id, {
+      anchorBId: null,
+      barOffsetB: 0,
+      nudgeMs: null,
+      autoplay: true,
+    });
+  }
+}

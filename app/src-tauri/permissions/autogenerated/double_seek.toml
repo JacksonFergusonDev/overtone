@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-double-seek"
+description = "Enables the double_seek command without any pre-configured scope."
+commands.allow = ["double_seek"]
+
+[[permission]]
+identifier = "deny-double-seek"
+description = "Denies the double_seek command without any pre-configured scope."
+commands.deny = ["double_seek"]

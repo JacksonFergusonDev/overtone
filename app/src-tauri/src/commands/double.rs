@@ -1,0 +1,295 @@
+//! Quick Double Tauri commands: deck analysis/window caching, two-deck session
+//! preparation off the main thread, and real-time mixer transport/EQ controls.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use overtone_audio::analysis::beats::is_model_result;
+use overtone_core::model::{
+    DoubleLiveControls, DoublePlaybackState, DoublePrepareRequest, DoubleSessionSnapshot, TrackId,
+};
+use overtone_core::quick_double::{
+    self, CachedDeckWindow, DeckInput, effective_deck_bpm, resolve_anchors,
+};
+use overtone_core::{beat_cache, beat_fusion, music_map};
+use tauri::{AppHandle, Manager, Runtime, State};
+
+use super::join_error;
+use crate::error::CommandError;
+use crate::state::AppState;
+
+/// In-memory cache of recently analyzed Quick Double decks and Deck A's decoded
+/// 48 kHz window so cycling candidate Track Bs skips re-analyzing and re-decoding Deck A.
+#[derive(Debug, Default)]
+pub struct DoubleCache {
+    pub input_a: Option<DeckInput>,
+    pub input_b: Option<DeckInput>,
+    pub window_a: Option<CachedDeckWindow>,
+}
+
+fn resolve_deck_input(state: &AppState, track_id: TrackId) -> Result<DeckInput, CommandError> {
+    let (path, audio_hash, duration_sec, key_bpm, stored_map, integrated_lufs) = state
+        .with_library(|library| {
+            let track = library.track(track_id)?;
+            #[allow(clippy::cast_precision_loss)]
+            let duration_sec = track
+                .properties
+                .duration_ms
+                .map_or(0.0_f32, |ms| ms as f32 / 1000.0);
+            let stored_map = music_map::load(library, track_id, track.audio_hash.as_deref())?;
+            #[allow(clippy::cast_possible_truncation)]
+            let integrated_lufs = library
+                .loudness(track_id)?
+                .and_then(|rep| rep.integrated_lufs)
+                .map(|lufs| lufs as f32);
+            Ok((
+                PathBuf::from(track.path),
+                track.audio_hash,
+                duration_sec,
+                track.key_bpm,
+                stored_map,
+                integrated_lufs,
+            ))
+        })?;
+
+    // Reuse cached deck input if the same track and file path were already analyzed in this session.
+    if let Ok(cache) = state.double_cache().lock() {
+        for existing in [&cache.input_a, &cache.input_b].into_iter().flatten() {
+            if existing.track_id == track_id && existing.path == path {
+                let mut reused = existing.clone();
+                // Pick up newly edited key/BPM or newly mapped MusicMap if present.
+                reused.key_bpm = key_bpm;
+                if stored_map.is_some() && reused.music_map.is_none() {
+                    reused.music_map = stored_map;
+                }
+                return Ok(reused);
+            }
+        }
+    }
+
+    let dirs = state.beat_dirs();
+    let beats =
+        beat_cache::beats(&dirs, &path, audio_hash.as_deref()).map_err(CommandError::internal)?;
+    let model_ok = is_model_result(&beats);
+    let fusion = beat_fusion::combine(beats, model_ok, stored_map.as_ref());
+    if fusion.compared()
+        && let Err(err) =
+            state.with_library(|library| beat_fusion::save(library, track_id, &fusion))
+    {
+        log::warn!(
+            "couldn't save beat grid review for track {}: {}",
+            track_id.0,
+            err.message
+        );
+    }
+
+    let structure = fusion.structure;
+    let effective_duration = if duration_sec > 0.0 {
+        duration_sec
+    } else {
+        structure.duration_sec
+    };
+    let bpm = effective_deck_bpm(&key_bpm, &structure);
+    let anchors = resolve_anchors(&path, &structure, bpm);
+
+    Ok(DeckInput {
+        track_id,
+        path,
+        duration_sec: effective_duration,
+        key_bpm,
+        structure,
+        music_map: stored_map,
+        integrated_lufs,
+        anchors,
+    })
+}
+
+pub fn prepare_sync(
+    state: &AppState,
+    request: &DoublePrepareRequest,
+) -> Result<DoubleSessionSnapshot, CommandError> {
+    if request.track_a == request.track_b {
+        return Err(CommandError {
+            code: "invalid_pair".into(),
+            message: "Choose two different tracks for Deck A and Deck B.".into(),
+        });
+    }
+
+    let input_a = resolve_deck_input(state, request.track_a)?;
+    let input_b = resolve_deck_input(state, request.track_b)?;
+
+    let cached_win = state
+        .double_cache()
+        .lock()
+        .ok()
+        .and_then(|c| c.window_a.clone());
+
+    let (plan, session, next_win_a) =
+        quick_double::build_double_session(&input_a, &input_b, request, cached_win.as_ref())?;
+
+    if let Ok(mut cache) = state.double_cache().lock() {
+        cache.input_a = Some(input_a);
+        cache.input_b = Some(input_b);
+        cache.window_a = Some(next_win_a);
+    }
+
+    // Start 8 bars before the drop (where Deck B's buildup blend enters), while keeping all
+    // `pre_roll_bars` (default 16) decoded on the timeline for scrubbing back.
+    let entry_pre_bars = plan.pre_roll_bars.min(8);
+    #[allow(clippy::cast_precision_loss)]
+    let start_sec = f64::from(
+        (plan.drop_timeline_sec - entry_pre_bars as f32 * plan.bar_duration_sec).max(0.0),
+    );
+    let playback = state
+        .player()
+        .load_double(session, start_sec, request.autoplay);
+    state.media().sync_transport(&state.player().state());
+
+    Ok(DoubleSessionSnapshot {
+        plan,
+        state: playback,
+    })
+}
+
+/// Decodes, time-stretches, aligns, and loads a Quick Double pair into `PlaybackEngine`.
+#[tauri::command]
+pub async fn double_prepare<R: Runtime>(
+    app: AppHandle<R>,
+    request: DoublePrepareRequest,
+) -> Result<DoubleSessionSnapshot, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || prepare_sync(&app.state::<AppState>(), &request))
+        .await
+        .map_err(|err| join_error(&err))?
+}
+
+/// Updates live Quick Double mixer parameters (`eq_preset`, `bass_owner`, `solo`,
+/// `nudge_ms`, `bar_offset_b`) in real time with zero re-decode or re-stretch.
+#[tauri::command]
+pub async fn double_set_controls(
+    state: State<'_, AppState>,
+    controls: DoubleLiveControls,
+) -> Result<DoublePlaybackState, CommandError> {
+    let player = Arc::clone(state.player());
+    tauri::async_runtime::spawn_blocking(move || player.set_double_controls(controls))
+        .await
+        .map_err(|err| join_error(&err))
+}
+
+#[tauri::command]
+pub async fn double_play(state: State<'_, AppState>) -> Result<DoublePlaybackState, CommandError> {
+    let player = Arc::clone(state.player());
+    tauri::async_runtime::spawn_blocking(move || player.double_play())
+        .await
+        .map_err(|err| join_error(&err))
+}
+
+#[tauri::command]
+pub async fn double_pause(state: State<'_, AppState>) -> Result<DoublePlaybackState, CommandError> {
+    let player = Arc::clone(state.player());
+    tauri::async_runtime::spawn_blocking(move || player.double_pause())
+        .await
+        .map_err(|err| join_error(&err))
+}
+
+#[tauri::command]
+pub async fn double_seek(
+    state: State<'_, AppState>,
+    seconds: f64,
+) -> Result<DoublePlaybackState, CommandError> {
+    let player = Arc::clone(state.player());
+    tauri::async_runtime::spawn_blocking(move || player.double_seek(seconds))
+        .await
+        .map_err(|err| join_error(&err))
+}
+
+#[tauri::command]
+pub async fn double_stop(state: State<'_, AppState>) -> Result<DoublePlaybackState, CommandError> {
+    let player = Arc::clone(state.player());
+    tauri::async_runtime::spawn_blocking(move || player.double_stop())
+        .await
+        .map_err(|err| join_error(&err))
+}
+
+#[tauri::command]
+pub fn double_state(state: State<'_, AppState>) -> DoublePlaybackState {
+    state.player().double_state()
+}
+
+#[cfg(test)]
+mod tests {
+    use overtone_core::library::ScannedTrack;
+    use overtone_core::model::{DeckSide, DoubleEqPreset, DoubleStretchMode};
+    use overtone_testkit::{Fixture, Signal, write_fixture};
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::state::tests::state_in;
+
+    #[test]
+    fn prepare_sync_rejects_identical_tracks_and_loads_valid_pair() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = state_in(&dir);
+        let wav_a = dir.path().join("a.wav");
+        let wav_b = dir.path().join("b.wav");
+        write_fixture(&wav_a, &Signal::cd(12_000.0), Fixture::Wav { bits: 16 }).expect("wav a");
+        write_fixture(&wav_b, &Signal::cd(10_000.0), Fixture::Wav { bits: 16 }).expect("wav b");
+
+        let (id_a, id_b) = state
+            .with_library(|library| {
+                let (a, _) = library.upsert_scanned(&ScannedTrack {
+                    path: wav_a.display().to_string(),
+                    audio_hash: Some("hash-a".into()),
+                    ..ScannedTrack::default()
+                })?;
+                let (b, _) = library.upsert_scanned(&ScannedTrack {
+                    path: wav_b.display().to_string(),
+                    audio_hash: Some("hash-b".into()),
+                    ..ScannedTrack::default()
+                })?;
+                Ok((a, b))
+            })
+            .expect("seed");
+
+        let same_err = prepare_sync(
+            &state,
+            &DoublePrepareRequest {
+                track_a: id_a,
+                track_b: id_a,
+                anchor_a_id: None,
+                anchor_b_id: None,
+                pre_roll_bars: 4,
+                post_drop_bars: 8,
+                eq_preset: DoubleEqPreset::BassSwap,
+                bass_owner: DeckSide::A,
+                stretch_mode: DoubleStretchMode::MasterTempo,
+                bar_offset_b: 0,
+                nudge_ms: None,
+                autoplay: false,
+            },
+        )
+        .expect_err("same track must fail");
+        assert_eq!(same_err.code, "invalid_pair");
+
+        let snap = prepare_sync(
+            &state,
+            &DoublePrepareRequest {
+                track_a: id_a,
+                track_b: id_b,
+                anchor_a_id: None,
+                anchor_b_id: None,
+                pre_roll_bars: 4,
+                post_drop_bars: 8,
+                eq_preset: DoubleEqPreset::BassSwap,
+                bass_owner: DeckSide::A,
+                stretch_mode: DoubleStretchMode::MasterTempo,
+                bar_offset_b: 0,
+                nudge_ms: None,
+                autoplay: false,
+            },
+        )
+        .expect("prepare pair");
+        assert_eq!(snap.plan.deck_a.track_id, id_a);
+        assert_eq!(snap.plan.deck_b.track_id, id_b);
+        assert!(snap.state.active);
+    }
+}

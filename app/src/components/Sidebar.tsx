@@ -2,6 +2,7 @@ import {
   ArrowLeftRight,
   Copy,
   Flag,
+  Layers,
   Library,
   Pencil,
   Plus,
@@ -18,7 +19,11 @@ import {
   vibeTree,
   vibeWithDescendants,
 } from "../lib/vibes";
-import { addVibeToTracks, goTo } from "../store/actions";
+import {
+  addVibeToTracks,
+  goTo,
+  openTracksInQuickDouble,
+} from "../store/actions";
 import { confirmAction } from "../store/confirm";
 import {
   createVibe,
@@ -27,7 +32,7 @@ import {
   useLibrary,
 } from "../store/library";
 import { useNeedsReviewCount, useVibeCounts } from "../store/selectors";
-import { notifyError } from "../store/toasts";
+import { notify, notifyError } from "../store/toasts";
 import { useTrackDrag } from "../store/trackDrag";
 import { showVibe, useUi, type View } from "../store/ui";
 import { TRACK_DRAG_TYPE } from "./TrackTable";
@@ -227,6 +232,81 @@ function VibeRow({
   );
 }
 
+function QuickDoubleNavItem() {
+  const current = useUi((s) => s.view === "double");
+  const nativeOver = useTrackDrag((s) => s.overDoubleNav);
+  const draggedIds = useTrackDrag((s) => s.ids);
+  const [htmlOver, setHtmlOver] = useState<"accept" | "reject" | null>(null);
+
+  const dropState = htmlOver ?? nativeOver;
+  const draggedCount = draggedIds?.length ?? 0;
+
+  const parseDraggedIds = (event: DragEvent): number[] | null => {
+    const data = event.dataTransfer.getData(TRACK_DRAG_TYPE);
+    if (data) {
+      try {
+        const parsed = JSON.parse(data) as number[];
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        // Ignore malformed payloads.
+      }
+    }
+    return useTrackDrag.getState().ids;
+  };
+
+  return (
+    <button
+      type="button"
+      className={`nav-item${
+        dropState === "accept"
+          ? " drop-target"
+          : dropState === "reject"
+            ? " drop-target-reject"
+            : ""
+      }`}
+      data-drop-target="quick-double"
+      aria-current={current ? "page" : undefined}
+      onClick={() => goTo("double")}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes(TRACK_DRAG_TYPE)) return;
+        const count = useTrackDrag.getState().ids?.length ?? 1;
+        event.preventDefault();
+        if (count > 2) {
+          event.dataTransfer.dropEffect = "none";
+          setHtmlOver("reject");
+        } else {
+          event.dataTransfer.dropEffect = "copy";
+          setHtmlOver("accept");
+        }
+      }}
+      onDragLeave={() => setHtmlOver(null)}
+      onDrop={(event) => {
+        setHtmlOver(null);
+        if (!event.dataTransfer.types.includes(TRACK_DRAG_TYPE)) return;
+        event.preventDefault();
+        const ids = parseDraggedIds(event);
+        if (!ids || ids.length === 0) return;
+        if (ids.length > 2) {
+          notify("Quick Double accepts at most two tracks.");
+          return;
+        }
+        openTracksInQuickDouble(ids);
+      }}
+    >
+      <Layers size={16} aria-hidden="true" />
+      <span className="nav-label">Quick Double</span>
+      {dropState === "accept" && (
+        <span className="nav-drop-pill">
+          {draggedCount === 2 ? "Load A + B" : "Load A"}
+        </span>
+      )}
+      {dropState === "reject" && (
+        <span className="nav-drop-pill reject">Max 2</span>
+      )}
+    </button>
+  );
+}
+
 export function Sidebar() {
   const vibes = useLibrary((s) => s.vibes);
   const total = useLibrary((s) => s.order.length);
@@ -255,6 +335,7 @@ export function Sidebar() {
         count={reviewCount}
         highlight
       />
+      <QuickDoubleNavItem />
       <NavItem
         view="duplicates"
         icon={<Copy size={16} aria-hidden="true" />}

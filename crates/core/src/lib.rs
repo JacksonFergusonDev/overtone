@@ -26,6 +26,7 @@ pub mod lookup;
 pub mod music_map;
 pub mod music_pass;
 pub mod players;
+pub mod quick_double;
 pub mod rekordbox_db;
 pub mod scan;
 pub mod sync;
