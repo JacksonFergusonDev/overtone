@@ -2,17 +2,21 @@
 //!
 //! ZIP is read in pure Rust through `zip`. RAR (RAR4/RAR5) and 7z are read
 //! through `compress-tools` (macOS's system `libarchive` on Darwin, system
-//! `libarchive` via `pkg-config` on Linux).
+//! `libarchive` via `pkg-config` on Linux). Android has no `libarchive` to link,
+//! so it reads only ZIP.
 //!
 //! Archive paths are never trusted as filesystem paths: each matched audio
 //! entry is written under a private numbered subdirectory using only its
 //! validated basename.
 
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read};
+#[cfg(not(target_os = "android"))]
+use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(not(target_os = "android"))]
 use compress_tools::{ArchiveContents, ArchiveIterator, ArchiveIteratorBuilder};
 use overtone_model::is_audio_extension;
 
@@ -95,6 +99,13 @@ pub fn extract_audio_entries(
     };
     match format {
         ArchiveFormat::Zip => extract_zip(source, &mut staging)?,
+        #[cfg(target_os = "android")]
+        ArchiveFormat::Rar | ArchiveFormat::SevenZip => {
+            return Err(io::Error::other(
+                "Overtone can't open RAR and 7z archives on Android. Use a ZIP file.",
+            ));
+        }
+        #[cfg(not(target_os = "android"))]
         ArchiveFormat::Rar | ArchiveFormat::SevenZip => {
             extract_native(NativeSource { source, format }, &mut staging)?;
         }
@@ -170,6 +181,7 @@ fn extract_zip(source: BufReader<File>, staging: &mut Staging<'_>) -> io::Result
     Ok(())
 }
 
+#[cfg(not(target_os = "android"))]
 fn extract_native(source: NativeSource, staging: &mut Staging<'_>) -> io::Result<()> {
     let mut entries = ArchiveIteratorBuilder::new(source)
         .mtree_format(false)
@@ -205,6 +217,7 @@ fn extract_native(source: NativeSource, staging: &mut Staging<'_>) -> io::Result
     Ok(())
 }
 
+#[cfg(not(target_os = "android"))]
 fn copy_native_entry(
     entries: &mut ArchiveIterator<NativeSource>,
     out: &mut File,
@@ -228,17 +241,20 @@ fn copy_native_entry(
     Err(io::Error::other("Incomplete archive entry."))
 }
 
+#[cfg(not(target_os = "android"))]
 struct NativeSource {
     source: BufReader<File>,
     format: ArchiveFormat,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Read for NativeSource {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         self.source.read(buffer)
     }
 }
 
+#[cfg(not(target_os = "android"))]
 impl Seek for NativeSource {
     fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
         // RAR streams forward. A tail probe would let libarchive mistake an
