@@ -18,7 +18,7 @@ mod walk;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use overtone_audio::AudioError;
 use overtone_audio::hash::hash_payload;
@@ -51,6 +51,10 @@ pub struct ScanReport {
     /// Tracks under a scanned folder whose file wasn't found. Their records,
     /// vibes, and reports are kept and flagged as missing.
     pub missing: u64,
+    /// New or changed files left for a later scan because they were modified
+    /// less than [`ScanOptions::min_age`] ago, so they may still be copying.
+    #[serde(default)]
+    pub deferred: u64,
     /// Files that couldn't be fully read. Tracks are still stored when the
     /// file exists; a failed hash just leaves `audio_hash` empty.
     pub failed: Vec<ScanFailure>,
@@ -116,6 +120,15 @@ pub struct ScanOptions {
     /// Reread every file, even unchanged ones. Happens automatically when
     /// the metadata reader is newer than the one that filled the library.
     pub refresh: bool,
+    /// Leave alone any new or changed file modified less than this long ago,
+    /// so a file still being copied in is not read, hashed, and stored half
+    /// written. Such files are counted as `deferred`, are never marked
+    /// missing, and are picked up by the first scan after they settle. Zero
+    /// (the default) reads everything, which is what the desktop app does.
+    ///
+    /// A modification time more than an hour in the future is treated as
+    /// settled, so a file with a wrong date can't wait forever.
+    pub min_age: Duration,
 }
 
 /// Scans every folder in the library.
@@ -173,6 +186,7 @@ pub fn scan_roots_with(
         .filter(|file| !waiting.contains(&file.path))
         .collect();
 
+    let now = unix_millis(SystemTime::now());
     let mut reappeared = Vec::new();
     let mut to_read = Vec::new();
     for file in &found {
@@ -187,6 +201,7 @@ pub fn scan_roots_with(
                     reappeared.push(state.id);
                 }
             }
+            _ if is_unsettled(file, now, options.min_age) => report.deferred += 1,
             _ => to_read.push(*file),
         }
     }
@@ -201,6 +216,20 @@ pub fn scan_roots_with(
 
     report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(report)
+}
+
+/// How far ahead of the clock a modification time can be before it stops
+/// counting as "being written right now".
+const MAX_FUTURE_SKEW_MS: i64 = 3_600_000;
+
+/// Whether `file` was modified within `min_age` of `now` (Unix milliseconds).
+fn is_unsettled(file: &FoundFile, now: i64, min_age: Duration) -> bool {
+    if min_age.is_zero() {
+        return false;
+    }
+    let min_age_ms = i64::try_from(min_age.as_millis()).unwrap_or(i64::MAX);
+    file.modified_at > now.saturating_sub(min_age_ms)
+        && file.modified_at <= now.saturating_add(MAX_FUTURE_SKEW_MS)
 }
 
 /// Imports arbitrary audio files and/or folders dropped into the app.

@@ -1,0 +1,468 @@
+//! End to end: the real server against a temporary music folder, with a phone
+//! library syncing from it over HTTP. Only `tempfile` directories are used.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime};
+
+use overtone_companion::{CompanionClient, ensure_track_cached, sync_with_host};
+use overtone_library::Library;
+use overtone_server::{RunningServer, ServerConfig, ServerError, run_pass};
+use overtone_testkit::{Fixture, Signal, write_fixture};
+use tempfile::TempDir;
+
+struct Env {
+    _dir: TempDir,
+    music: PathBuf,
+    state: PathBuf,
+    scratch: PathBuf,
+}
+
+fn env() -> Env {
+    let dir = TempDir::new().expect("tempdir");
+    let base = std::fs::canonicalize(dir.path()).expect("canonical");
+    let music = base.join("music");
+    let state = base.join("state");
+    let scratch = base.join("scratch");
+    for folder in [&music, &scratch] {
+        std::fs::create_dir_all(folder).expect("mkdir");
+    }
+    Env {
+        _dir: dir,
+        music,
+        state,
+        scratch,
+    }
+}
+
+fn write_track(path: &Path, seed: u64, fixture: Fixture) {
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    let signal = Signal {
+        seconds: 1.0,
+        seed,
+        ..Signal::cd(18_000.0)
+    };
+    write_fixture(path, &signal, fixture).expect("fixture");
+}
+
+fn set_mtime(path: &Path, time: SystemTime) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .expect("open")
+        .set_modified(time)
+        .expect("mtime");
+}
+
+/// Writes three tracks that look settled (modified an hour ago).
+fn three_tracks(env: &Env) -> Vec<PathBuf> {
+    let old = SystemTime::now() - Duration::from_hours(1);
+    let files = [
+        ("a.flac", 1, Fixture::Flac { bits: 16 }),
+        ("sub/b.wav", 2, Fixture::Wav { bits: 16 }),
+        ("sub/c.flac", 3, Fixture::Flac { bits: 16 }),
+    ];
+    files
+        .into_iter()
+        .map(|(name, seed, fixture)| {
+            let path = env.music.join(name);
+            write_track(&path, seed, fixture);
+            set_mtime(&path, old);
+            path
+        })
+        .collect()
+}
+
+fn config(env: &Env) -> ServerConfig {
+    ServerConfig {
+        state_dir: env.state.clone(),
+        music_roots: vec![env.music.clone()],
+        bind: "127.0.0.1:0".parse().expect("address"),
+        host_name: "Test Server".to_owned(),
+        scan_interval: Duration::ZERO,
+        settle: Duration::from_secs(30),
+        audit_threads: 2,
+        transcode_cache_limit_bytes: 1 << 30,
+        max_concurrent_transcodes: 1,
+    }
+}
+
+/// Every file under `dir` with its bytes and modification time.
+fn snapshot(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime)> {
+    fn walk(dir: &Path, out: &mut BTreeMap<PathBuf, (Vec<u8>, SystemTime)>) {
+        for entry in std::fs::read_dir(dir).expect("read_dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else {
+                let mtime = std::fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .expect("mtime");
+                out.insert(path.clone(), (std::fs::read(&path).expect("read"), mtime));
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, &mut out);
+    out
+}
+
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    for _ in 0..600 {
+        if done() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn library(env: &Env) -> Library {
+    Library::open(&env.state.join("library.sqlite")).expect("library")
+}
+
+/// Pairs a fresh phone library with `server` and returns it with the host id.
+fn pair_phone(env: &Env, server: &RunningServer, name: &str) -> (Library, String) {
+    let payload = server.create_pairing();
+    let url = format!("http://{}", server.addr());
+    let paired = CompanionClient::pair(&url, &payload.code, "Test Phone").expect("pair");
+    assert_eq!(paired.host_id, payload.host_id);
+    let phone = Library::open(&env.scratch.join(format!("{name}.sqlite"))).expect("phone");
+    phone
+        .upsert_companion_host(&paired.host_id, &paired.host_name, &url, &paired.token)
+        .expect("host");
+    (phone, paired.host_id)
+}
+
+fn sync(phone: &mut Library, host_id: &str) {
+    let host = phone.companion_host(host_id).expect("query").expect("host");
+    sync_with_host(phone, &host).expect("sync");
+}
+
+#[test]
+fn scans_audits_pairs_and_serves_a_phone() {
+    let env = env();
+    let files = three_tracks(&env);
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let server = runtime
+        .block_on(RunningServer::start(config(&env)))
+        .expect("start");
+
+    // The first scan and audit run in the background; wait for them.
+    wait_for("the first scan and audit", || {
+        let lib = library(&env);
+        let tracks = lib.tracks().expect("tracks");
+        tracks.len() == 3 && tracks.iter().all(|t| t.quality.is_some())
+    });
+
+    let (mut phone, host_id) = pair_phone(&env, &server, "phone");
+    sync(&mut phone, &host_id);
+    let phone_tracks = phone.tracks().expect("phone tracks");
+    assert_eq!(phone_tracks.len(), 3);
+    assert!(phone_tracks.iter().all(|t| t.quality.is_some()));
+
+    // The real audio comes down byte for byte.
+    let host = phone.companion_host(&host_id).expect("q").expect("host");
+    let cache = env.scratch.join("cache");
+    let sources: Vec<Vec<u8>> = files
+        .iter()
+        .map(|f| std::fs::read(f).expect("read"))
+        .collect();
+    for track in &phone_tracks {
+        let cached = ensure_track_cached(&phone, &host, track.id, &cache).expect("download");
+        let served = std::fs::read(&cached).expect("cached");
+        assert!(
+            sources.contains(&served),
+            "served bytes match no source file"
+        );
+    }
+    assert_eq!(phone_tracks.len(), sources.len());
+    runtime.block_on(server.shutdown());
+}
+
+#[test]
+fn the_server_never_touches_audio_files() {
+    let env = env();
+    let files = three_tracks(&env);
+    let before = snapshot(&env.music);
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let server = runtime
+        .block_on(RunningServer::start(config(&env)))
+        .expect("start");
+    wait_for("the audit", || {
+        let tracks = library(&env).tracks().expect("tracks");
+        tracks.len() == 3 && tracks.iter().all(|t| t.quality.is_some())
+    });
+
+    // Serve every track, in every quality, so the transcode path runs too.
+    let (mut phone, host_id) = pair_phone(&env, &server, "phone");
+    sync(&mut phone, &host_id);
+    let url = format!("http://{}", server.addr());
+    let host = phone.companion_host(&host_id).expect("q").expect("host");
+    let client = CompanionClient::new(&url, &host.token);
+    for track in library(&env).tracks().expect("tracks") {
+        for quality in [
+            overtone_library::CompanionAudioQuality::Original,
+            overtone_library::CompanionAudioQuality::Aac256,
+        ] {
+            let dest = env
+                .scratch
+                .join(format!("{}-{}", track.id.0, quality.as_str()));
+            // Compact AAC needs ffmpeg; the request may fail without it, which
+            // is fine here. What matters is that no audio file changes.
+            let _ = client.download_audio(track.id.0, quality, &dest);
+        }
+    }
+    server.scan_now();
+    std::thread::sleep(Duration::from_millis(300));
+    runtime.block_on(server.shutdown());
+
+    // Nothing was added, changed, moved or removed under the music folder.
+    assert_eq!(snapshot(&env.music), before);
+    // And the transcode cache is in the state folder, not beside the music.
+    assert!(env.state.join("library.sqlite").exists());
+    assert!(files.iter().all(|f| f.exists()));
+}
+
+#[test]
+fn a_file_that_changes_on_disk_is_read_again_but_never_rewritten() {
+    let env = env();
+    let files = three_tracks(&env);
+    let config = config(&env);
+    let prepared = config.prepare().expect("prepare");
+    let cancel = Arc::new(AtomicBool::new(false));
+    run_pass(&prepared, config.settle, 2, &cancel).expect("first pass");
+    let old_hash = library(&env)
+        .track_by_path(files[0].to_str().expect("utf-8"))
+        .expect("q")
+        .expect("track")
+        .audio_hash;
+
+    // Someone replaces the audio over SMB, an hour ago by its timestamp.
+    write_track(&files[0], 99, Fixture::Flac { bits: 16 });
+    set_mtime(&files[0], SystemTime::now() - Duration::from_mins(30));
+    let replaced = std::fs::read(&files[0]).expect("read");
+    let mtime = std::fs::metadata(&files[0])
+        .and_then(|m| m.modified())
+        .expect("mtime");
+
+    let report = run_pass(&prepared, config.settle, 2, &cancel).expect("second pass");
+    assert_eq!(report.scan.updated, 1);
+    let new_hash = library(&env)
+        .track_by_path(files[0].to_str().expect("utf-8"))
+        .expect("q")
+        .expect("track")
+        .audio_hash;
+    assert_ne!(new_hash, old_hash, "the new audio is hashed");
+    // The server's copy of the file is exactly what was written.
+    assert_eq!(std::fs::read(&files[0]).expect("read"), replaced);
+    assert_eq!(
+        std::fs::metadata(&files[0])
+            .and_then(|m| m.modified())
+            .expect("mtime"),
+        mtime
+    );
+}
+
+#[test]
+fn a_file_that_disappears_is_flagged_missing_and_nothing_else_is_deleted() {
+    let env = env();
+    let files = three_tracks(&env);
+    let config = config(&env);
+    let prepared = config.prepare().expect("prepare");
+    let cancel = Arc::new(AtomicBool::new(false));
+    run_pass(&prepared, config.settle, 2, &cancel).expect("first pass");
+
+    let others_before: BTreeMap<_, _> = snapshot(&env.music)
+        .into_iter()
+        .filter(|(path, _)| *path != files[1])
+        .collect();
+    std::fs::remove_file(&files[1]).expect("remove");
+
+    let report = run_pass(&prepared, config.settle, 2, &cancel).expect("second pass");
+    assert_eq!(report.scan.missing, 1);
+    let lib = library(&env);
+    let track = lib
+        .track_by_path(files[1].to_str().expect("utf-8"))
+        .expect("q")
+        .expect("the record is kept");
+    assert!(track.missing_since.is_some());
+    assert_eq!(lib.summary().expect("summary").missing_count, 1);
+    // The other files are untouched, and the removed one was not recreated.
+    assert_eq!(snapshot(&env.music), others_before);
+    assert!(!files[1].exists());
+
+    // The API refuses to serve it, and does not go looking elsewhere.
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let server = runtime
+        .block_on(RunningServer::start(self::config(&env)))
+        .expect("start");
+    let (phone, host_id) = pair_phone(&env, &server, "phone");
+    let host = phone.companion_host(&host_id).expect("q").expect("host");
+    let client = CompanionClient::new(format!("http://{}", server.addr()), &host.token);
+    let err = client
+        .download_audio(
+            track.id.0,
+            overtone_library::CompanionAudioQuality::Original,
+            &env.scratch.join("gone"),
+        )
+        .expect_err("a missing file can't be served");
+    assert!(
+        matches!(err, overtone_companion::CompanionError::TrackNotFound(_)),
+        "{err}"
+    );
+    runtime.block_on(server.shutdown());
+    assert_eq!(snapshot(&env.music), others_before);
+}
+
+#[test]
+fn files_still_copying_in_are_left_until_they_settle() {
+    let env = env();
+    three_tracks(&env);
+    let fresh = env.music.join("incoming.flac");
+    write_track(&fresh, 7, Fixture::Flac { bits: 16 });
+    let config = config(&env);
+    let prepared = config.prepare().expect("prepare");
+    let cancel = Arc::new(AtomicBool::new(false));
+
+    let report = run_pass(&prepared, config.settle, 2, &cancel).expect("pass");
+    assert_eq!((report.scan.added, report.scan.deferred), (3, 1));
+    assert!(
+        library(&env)
+            .track_by_path(fresh.to_str().expect("utf-8"))
+            .expect("q")
+            .is_none()
+    );
+
+    set_mtime(&fresh, SystemTime::now() - Duration::from_mins(2));
+    let report = run_pass(&prepared, config.settle, 2, &cancel).expect("pass");
+    assert_eq!((report.scan.added, report.scan.deferred), (1, 0));
+}
+
+#[test]
+fn refuses_a_state_folder_that_overlaps_the_music() {
+    let env = env();
+    three_tracks(&env);
+    let before = snapshot(&env.music);
+
+    for state in [
+        env.music.clone(),
+        env.music.join("server-data"),
+        env.music.parent().expect("parent").to_path_buf(),
+    ] {
+        let config = ServerConfig {
+            state_dir: state.clone(),
+            ..config(&env)
+        };
+        let err = config.prepare().expect_err("must refuse");
+        assert!(
+            matches!(err, ServerError::StateInsideMusic { .. }),
+            "{state:?}: {err}"
+        );
+    }
+    assert_eq!(
+        snapshot(&env.music),
+        before,
+        "nothing was created or changed"
+    );
+    assert!(!env.music.join("server-data").exists());
+}
+
+#[test]
+fn refuses_a_missing_or_absent_music_folder() {
+    let env = env();
+    let none = ServerConfig {
+        music_roots: vec![],
+        ..config(&env)
+    };
+    assert!(matches!(none.prepare(), Err(ServerError::NoMusicRoot)));
+    let gone = ServerConfig {
+        music_roots: vec![env.scratch.join("nope")],
+        ..config(&env)
+    };
+    assert!(matches!(
+        gone.prepare(),
+        Err(ServerError::MusicRootUnavailable(_))
+    ));
+}
+
+#[test]
+fn stopping_mid_audit_leaves_a_consistent_library_that_the_next_pass_finishes() {
+    let env = env();
+    let old = SystemTime::now() - Duration::from_hours(1);
+    for seed in 0..12 {
+        let path = env.music.join(format!("t{seed:02}.flac"));
+        write_track(&path, seed, Fixture::Flac { bits: 16 });
+        set_mtime(&path, old);
+    }
+    let config = config(&env);
+    let prepared = config.prepare().expect("prepare");
+
+    // Stopped before the audit: the scan still ran and saved.
+    let stopped = Arc::new(AtomicBool::new(true));
+    let report = run_pass(&prepared, config.settle, 1, &stopped).expect("pass");
+    assert_eq!(report.scan.added, 12);
+    assert!(report.audit.is_none());
+
+    // Stopped while the audit runs.
+    let cancel = Arc::new(AtomicBool::new(false));
+    let worker = {
+        let (prepared, cancel) = (prepared.clone(), Arc::clone(&cancel));
+        std::thread::spawn(move || run_pass(&prepared, Duration::from_secs(30), 1, &cancel))
+    };
+    std::thread::sleep(Duration::from_millis(50));
+    cancel.store(true, Ordering::Relaxed);
+    let interrupted = worker.join().expect("thread").expect("pass");
+    let audit = interrupted.audit.expect("audit started");
+    assert_eq!(audit.analyzed + audit.skipped, 12);
+
+    let check: String = rusqlite::Connection::open(env.state.join("library.sqlite"))
+        .expect("open")
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .expect("integrity");
+    assert_eq!(check, "ok");
+
+    // The next pass does what was left.
+    let cancel = Arc::new(AtomicBool::new(false));
+    run_pass(&prepared, config.settle, 2, &cancel).expect("final pass");
+    assert!(
+        library(&env)
+            .tracks()
+            .expect("tracks")
+            .iter()
+            .all(|t| t.quality.is_some())
+    );
+}
+
+#[test]
+fn a_restart_keeps_the_host_identity_and_paired_phones() {
+    let env = env();
+    three_tracks(&env);
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let first = runtime
+        .block_on(RunningServer::start(config(&env)))
+        .expect("start");
+    let host_id = first.prepared().host_id.clone();
+    let (mut phone, paired_host) = pair_phone(&env, &first, "phone");
+    assert_eq!(paired_host, host_id);
+    wait_for("the audit", || {
+        let tracks = library(&env).tracks().expect("tracks");
+        tracks.len() == 3 && tracks.iter().all(|t| t.quality.is_some())
+    });
+    runtime.block_on(first.shutdown());
+
+    // Same folders, new process (new port). The phone's token still works.
+    let second = runtime
+        .block_on(RunningServer::start(config(&env)))
+        .expect("restart");
+    assert_eq!(second.prepared().host_id, host_id);
+    let url = format!("http://{}", second.addr());
+    phone
+        .update_companion_host_address(&host_id, &url)
+        .expect("new address");
+    sync(&mut phone, &host_id);
+    assert_eq!(phone.tracks().expect("tracks").len(), 3);
+    runtime.block_on(second.shutdown());
+}

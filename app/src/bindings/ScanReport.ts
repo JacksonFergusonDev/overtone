@@ -24,6 +24,11 @@ unchanged: number,
  */
 missing: number, 
 /**
+ * New or changed files left for a later scan because they were modified
+ * less than [`ScanOptions::min_age`] ago, so they may still be copying.
+ */
+deferred: number, 
+/**
  * Files that couldn't be fully read. Tracks are still stored when the
  * file exists; a failed hash just leaves `audio_hash` empty.
  */

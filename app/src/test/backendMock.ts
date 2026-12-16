@@ -447,6 +447,7 @@ function createBackend(): Mocked<Backend> {
       updated: 0,
       unchanged: 0,
       missing: 0,
+      deferred: 0,
       failed: [],
       unavailable_roots: [],
       import: {

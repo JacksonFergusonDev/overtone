@@ -492,3 +492,17 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 - [ ] Pin a Vibe and tap **Download pinned**, then clear Overtone's cache in Android's app settings: confirm the pinned tracks still play in Airplane Mode.
 - [ ] Open a phone track from the Mac in the visualizer, **Quick Double**, and the track inspector's spectrogram: confirm beats, the double, and the spectrogram load.
 - [ ] On the Mac, click **Revoke** next to the paired phone: confirm **Sync now** on the phone fails as unauthorized, and that **Reconnect** with a newly scanned QR code fixes it without losing downloads.
+
+## Home server (`overtone-server`)
+
+Needs a Linux machine: a Raspberry Pi 5 (and a Pi 4, or a mini PC, if you have them) running Debian 13 or Raspberry Pi OS based on it. Use a copy of some music, never your only copy. The server does not write to the music folder, but the drop-folder checks below copy files into it.
+
+- [ ] Run `ldd overtone-server` on the Pi: confirm no `libasound.so.2` and no `libssl` or `libcrypto`. The container check in the pull request used Debian 13 on arm64 but not a Pi.
+- [ ] First scan and audit of a few thousand tracks on a Pi 5, then a Pi 4: note the time, the peak memory (`/usr/bin/time -v`), and that the phone can still sync while it runs. The estimates in `engineering/plans/home-server-sync.md` are scaled from an M3 and are not measurements.
+- [ ] Rescan an unchanged library of about 20,000 tracks on the Pi, with the music on a USB disk and then on a network mount: note how long the folder walk takes, and pick the scan interval from that.
+- [ ] Copy new files into the drop folder with a Finder copy over SMB, with `rsync -a`, and with an SFTP app: confirm no half-copied file appears in the library, and that 30 seconds is long enough for each client. Note any client that writes in a way the settle time does not cover.
+- [ ] While the server runs, pull the power during a scan and again during the audit, then start it: confirm it starts, the library opens, and the next scan finishes what was left.
+- [ ] Suspend and resume the machine mid-audit: confirm the audit carries on or restarts cleanly.
+- [ ] Run the integrity check on Debian 13's ffmpeg 7.1 against a deliberately corrupted FLAC. The research found ffmpeg 6.1 misses one, and 7.1 was not tested.
+- [ ] Listen to native-AAC transcodes at 256 and 192 kbps against the original FLAC on a few tracks. Confirm they are good enough to leave as the default.
+- [ ] Request compact AAC for ten different lossless tracks at once from the phone on a Pi: confirm only one ffmpeg runs at a time (`ps`), all ten arrive, and the phone's five minute timeout is enough.

@@ -50,6 +50,7 @@ describe("Settings view", () => {
       updated: 1,
       unchanged: 96,
       missing: 0,
+      deferred: 0,
       failed: [],
       unavailable_roots: [],
       import: {
@@ -111,6 +112,7 @@ describe("Settings view", () => {
       updated: 0,
       unchanged: 0,
       missing: 0,
+      deferred: 0,
       failed: [],
       unavailable_roots: [],
       elapsed_ms: 1,
