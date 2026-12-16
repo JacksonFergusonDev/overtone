@@ -675,6 +675,8 @@ export const commands = {
       deviceName,
       hostId,
     }),
+  companionDismissRejectedOp: (id: number) =>
+    invoke<boolean>("companion_dismiss_rejected_op", { id }),
   companionUnpair: (hostId: string) =>
     invoke<boolean>("companion_unpair", { hostId }),
   companionSetAddress: (hostId: string, baseUrl: string) =>

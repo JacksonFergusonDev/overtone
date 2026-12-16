@@ -4688,6 +4688,7 @@ name = "overtone-companion"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "flate2",
  "overtone-ffmpeg",
  "overtone-library",
  "overtone-model",
@@ -4772,6 +4773,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "ts-rs",
+ "uuid",
 ]
 
 [[package]]

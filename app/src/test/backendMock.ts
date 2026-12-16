@@ -577,6 +577,7 @@ function createBackend(): Mocked<Backend> {
         vibes_synced: 0,
       },
     })),
+    companionDismissRejectedOp: vi.fn(async () => true),
     companionUnpair: vi.fn(async () => true),
     companionSetAddress: vi.fn(async () => ({
       host_id: "mock-host-1",

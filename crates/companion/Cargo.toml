@@ -8,7 +8,7 @@ license.workspace = true
 
 [features]
 default = ["server"]
-server = ["dep:axum", "dep:overtone-ffmpeg", "dep:tokio", "dep:tokio-util"]
+server = ["dep:axum", "dep:flate2", "dep:overtone-ffmpeg", "dep:tokio", "dep:tokio-util"]
 
 [dependencies]
 overtone-library.workspace = true
@@ -22,11 +22,14 @@ ureq.workspace = true
 uuid.workspace = true
 
 axum = { workspace = true, optional = true }
+# Already compiled for ureq's gzip support; compresses the catalog.
+flate2 = { version = "1.1", optional = true }
 overtone-ffmpeg = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
 
 [dev-dependencies]
+flate2 = "1.1"
 overtone-ffmpeg.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true

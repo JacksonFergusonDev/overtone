@@ -6,6 +6,7 @@
 
 mod companion;
 mod conversions;
+mod edit_times;
 mod error;
 mod import_checks;
 mod integrity;
@@ -19,6 +20,7 @@ mod settings;
 mod snapshots;
 mod sync_runs;
 mod tracks;
+mod transaction;
 mod vibes;
 mod waveforms;
 
@@ -30,10 +32,11 @@ use ts_rs::TS;
 
 pub use companion::{
     CompanionAudioQuality, CompanionDevice, CompanionHost, CompanionOutboxEntry,
-    CompanionPinnedVibe, CompanionTrack,
+    CompanionPinnedVibe, CompanionRejectedOp, CompanionTrack,
 };
 pub use error::LibraryError;
 pub use key_bpm::{Analyzed, Analyzer, DjKeyBpm};
+pub use metadata::FieldOverrides;
 pub use migrations::SCHEMA_VERSION;
 pub use music_maps::{MapVersion, StoredMusicMap};
 pub use overtone_model as model;

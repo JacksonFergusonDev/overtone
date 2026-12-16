@@ -38,6 +38,7 @@ impl RunningServer {
             transcode_cache_limit_bytes: config.transcode_cache_limit_bytes,
             bind_addr: config.bind,
             max_concurrent_transcodes: config.max_concurrent_transcodes,
+            epoch_marker: Some(prepared.epoch_marker.clone()),
         })
         .await?;
         crate::pairing::record_bind(&prepared.library_path, api.addr())?;

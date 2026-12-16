@@ -117,6 +117,7 @@ export type { CompanionDevice } from "../bindings/CompanionDevice";
 export type { CompanionDownloadSummary } from "../bindings/CompanionDownloadSummary";
 export type { CompanionHost } from "../bindings/CompanionHost";
 export type { CompanionHostSummary } from "../bindings/CompanionHostSummary";
+export type { CompanionRejectedOp } from "../bindings/CompanionRejectedOp";
 export type { CompanionServerStatus } from "../bindings/CompanionServerStatus";
 export type { PairingPayload } from "../bindings/PairingPayload";
 export type { SyncImportStats } from "../bindings/SyncImportStats";

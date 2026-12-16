@@ -108,6 +108,25 @@ pub struct CompanionOutboxEntry {
     pub created_at: UnixMillis,
 }
 
+/// An edit this device made that a host turned down, kept for 30 days.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CompanionRejectedOp {
+    pub id: i64,
+    pub host_id: String,
+    pub kind: String,
+    /// The edit, as JSON.
+    pub payload: String,
+    /// Why the host did not apply it.
+    pub reason: String,
+    pub created_at: UnixMillis,
+    pub rejected_at: UnixMillis,
+}
+
+/// Library setting holding the catalog epoch (see
+/// [`Library::companion_catalog_epoch`]).
+const CATALOG_EPOCH_SETTING: &str = "companion_catalog_epoch";
+
 fn decode_host(row: &rusqlite::Row<'_>) -> rusqlite::Result<CompanionHost> {
     let quality_raw: String = row.get(6)?;
     let audio_quality = CompanionAudioQuality::parse(&quality_raw).map_err(|err| {
@@ -225,6 +244,172 @@ impl Library {
             params![host_id, last_rev, now],
         )?;
         Ok(())
+    }
+
+    /// Makes the next sync with `host_id` take the full catalog, as if it had
+    /// not synced before. Leaves `last_synced_at` alone: the data on the phone
+    /// is as recent as it was.
+    pub fn forget_companion_host_rev(&self, host_id: &str) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "UPDATE companion_hosts SET last_rev = 0 WHERE host_id = ?1",
+            [host_id],
+        )?;
+        Ok(())
+    }
+
+    /// The catalog epoch this device last synced `host_id` with, if any.
+    pub fn companion_host_epoch(&self, host_id: &str) -> Result<Option<String>, LibraryError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT catalog_epoch FROM companion_hosts WHERE host_id = ?1",
+                [host_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    /// Remembers the catalog epoch of the last sync with `host_id`.
+    pub fn set_companion_host_epoch(&self, host_id: &str, epoch: &str) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "UPDATE companion_hosts SET catalog_epoch = ?2 WHERE host_id = ?1",
+            params![host_id, epoch],
+        )?;
+        Ok(())
+    }
+
+    /// Names this database's history of catalog revisions, created on first
+    /// use. Revision numbers only compare within one epoch, so a restored
+    /// backup or a new database needs a new one (see
+    /// [`Self::rotate_companion_catalog_epoch`]).
+    pub fn companion_catalog_epoch(&self) -> Result<String, LibraryError> {
+        if let Some(epoch) = self.setting::<String>(CATALOG_EPOCH_SETTING)?
+            && !epoch.is_empty()
+        {
+            return Ok(epoch);
+        }
+        self.rotate_companion_catalog_epoch()
+    }
+
+    /// Starts a new catalog epoch, so every client takes a full catalog next.
+    pub fn rotate_companion_catalog_epoch(&self) -> Result<String, LibraryError> {
+        let epoch = uuid::Uuid::new_v4().simple().to_string();
+        self.set_setting(CATALOG_EPOCH_SETTING, &epoch)?;
+        Ok(epoch)
+    }
+
+    /// Leaves a gap in the IDs of new tracks and Vibes. After a backup is
+    /// restored, IDs handed out since the backup would be handed out again, and
+    /// a phone's queued edit could reach a different track or Vibe.
+    pub fn skip_reused_ids(&self) -> Result<(), LibraryError> {
+        const GAP: i64 = 1_000_000;
+        let tx = self.write_tx()?;
+        for table in ["track_id_high_water", "vibe_id_high_water"] {
+            tx.execute(&format!("UPDATE {table} SET high = high + ?1"), [GAP])?;
+        }
+        tx.commit()
+    }
+
+    /// The newest edit queued for `host_id`, as its place in the queue. Cheap
+    /// enough to ask between tracks of a catalog import.
+    pub fn companion_outbox_head(&self, host_id: &str) -> Result<i64, LibraryError> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM companion_outbox WHERE host_id = ?1",
+            [host_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Track IDs on `host_id` (the host's own IDs) that have a queued edit not
+    /// yet sent. A catalog import leaves their Vibes, overrides, and review
+    /// alone, so it does not undo an edit that is still on its way.
+    pub fn companion_pending_track_ids(
+        &self,
+        host_id: &str,
+    ) -> Result<std::collections::HashSet<i64>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT json_extract(payload, '$.remote_track_id') FROM companion_outbox \
+             WHERE host_id = ?1 AND json_extract(payload, '$.remote_track_id') IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([host_id], |row| row.get::<_, i64>(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Keeps an edit the host turned down, with the reason it gave.
+    pub fn record_rejected_companion_op(
+        &self,
+        host_id: &str,
+        entry: &CompanionOutboxEntry,
+        reason: &str,
+    ) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "INSERT INTO companion_rejected_ops \
+             (host_id, op_id, kind, payload, reason, created_at, rejected_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                host_id,
+                entry.op_id,
+                entry.kind,
+                entry.payload,
+                reason,
+                entry.created_at,
+                now_millis()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Edits the host turned down, newest first.
+    pub fn list_rejected_companion_ops(&self) -> Result<Vec<CompanionRejectedOp>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, host_id, kind, payload, reason, created_at, rejected_at \
+             FROM companion_rejected_ops ORDER BY rejected_at DESC, id DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(CompanionRejectedOp {
+                id: row.get(0)?,
+                host_id: row.get(1)?,
+                kind: row.get(2)?,
+                payload: row.get(3)?,
+                reason: row.get(4)?,
+                created_at: row.get(5)?,
+                rejected_at: row.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Forgets rejected edits turned down before `before`, and returns how
+    /// many.
+    pub fn prune_rejected_companion_ops(&self, before: UnixMillis) -> Result<usize, LibraryError> {
+        Ok(self.conn.execute(
+            "DELETE FROM companion_rejected_ops WHERE rejected_at < ?1",
+            [before],
+        )?)
+    }
+
+    /// Dismisses one rejected edit from the list.
+    pub fn delete_rejected_companion_op(&self, id: i64) -> Result<bool, LibraryError> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM companion_rejected_ops WHERE id = ?1", [id])?
+            > 0)
+    }
+
+    /// Runs `read` against one consistent snapshot of the database: a write
+    /// that lands meanwhile, from another connection, is not seen partway.
+    /// `read` must only read.
+    pub fn read_snapshot<T, E: From<LibraryError>>(
+        &self,
+        read: impl FnOnce(&Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.conn
+            .execute_batch("BEGIN")
+            .map_err(LibraryError::from)?;
+        let result = read(self);
+        let _ = self.conn.execute_batch("ROLLBACK");
+        result
     }
 
     /// Changes where a paired desktop is reached, such as after its router
@@ -723,7 +908,9 @@ impl Library {
     }
 
     pub fn delete_companion_outbox_ops(&self, op_ids: &[String]) -> Result<usize, LibraryError> {
-        let tx = self.conn.unchecked_transaction()?;
+        // A savepoint inside [`Self::transaction`], so a caller can settle the
+        // queue and record why in one step.
+        let tx = self.write_tx()?;
         let mut deleted = 0usize;
         for op_id in op_ids {
             deleted += tx.execute("DELETE FROM companion_outbox WHERE op_id = ?1", [op_id])?;

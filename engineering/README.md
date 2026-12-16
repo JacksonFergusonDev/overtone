@@ -21,6 +21,7 @@
 - [QR codes for pairing a phone](decisions/pairing-qr-codes.md)
 - [Home server: binary, ingest, and safety](decisions/home-server.md)
 - [Home server: pairing from the terminal](decisions/home-server-pairing.md)
+- [Home server: edits from several devices](decisions/home-server-conflicts.md)
 - [Vibe tags in audio files and DJ software](decisions/vibe-tags.md)
 - [Writing Comment tags safely](decisions/tag-writing.md)
 - [Key and BPM from tags and DJ app libraries](decisions/key-and-bpm.md)

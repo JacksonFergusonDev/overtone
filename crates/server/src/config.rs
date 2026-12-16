@@ -91,12 +91,21 @@ impl ServerConfig {
 
         let library = Library::open(&state.join("library.sqlite"))?;
         let host_id = overtone_companion::ensure_host_id(&library)?;
+        let epoch_marker = state.join("catalog-epoch");
+        let (_, new_epoch) = overtone_companion::epoch::check_on_start(&library, &epoch_marker)?;
+        if new_epoch {
+            log::warn!(
+                "the library database is older than, or not the one, this server last ran with (a restored backup?): \
+                 starting a new catalog epoch, so phones download the full catalog once"
+            );
+        }
         for root in &roots {
             add_root(&library, root)?;
         }
         Ok(Prepared {
             library_path: state.join("library.sqlite"),
             transcode_dir: state.join("transcode-cache"),
+            epoch_marker,
             host_id,
             music_roots: roots,
         })
@@ -136,6 +145,8 @@ fn overlaps(a: &Path, b: &Path) -> bool {
 pub struct Prepared {
     pub library_path: PathBuf,
     pub transcode_dir: PathBuf,
+    /// Remembers the highest catalog revision phones were told.
+    pub epoch_marker: PathBuf,
     pub host_id: String,
     /// Canonical music folders.
     pub music_roots: Vec<PathBuf>,

@@ -157,6 +157,11 @@ pub struct CatalogResponse {
     pub protocol_version: u32,
     pub host_id: String,
     pub server_rev: u64,
+    /// Names this database's history of revisions. Revision numbers only
+    /// compare within one epoch, so a client that sees a new one takes a full
+    /// catalog. Empty from a host that predates it.
+    #[serde(default)]
+    pub catalog_epoch: String,
     pub unchanged: bool,
     pub vibes: Vec<CatalogVibe>,
     pub tracks: Vec<CatalogTrack>,
@@ -169,20 +174,32 @@ pub enum CompanionOp {
     VibeCreate {
         path: String,
     },
+    // The Vibe ops name the Vibe by the host's `remote_vibe_id` when the
+    // sender knows it, and by slug otherwise. A slug changes when anyone
+    // renames the Vibe, so an op queued before a rename would fail. Hosts that
+    // predate `vibe_id` ignore it and use the slug.
     VibeRename {
         old_slug: String,
         new_path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vibe_id: Option<i64>,
     },
     VibeDelete {
         slug: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vibe_id: Option<i64>,
     },
     VibeAssign {
         remote_track_id: i64,
         vibe_slug: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vibe_id: Option<i64>,
     },
     VibeUnassign {
         remote_track_id: i64,
         vibe_slug: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vibe_id: Option<i64>,
     },
     SetReview {
         remote_track_id: i64,
@@ -200,6 +217,20 @@ pub enum CompanionOp {
 }
 
 impl CompanionOp {
+    /// This op with the host's ID for the Vibe it names. Ops that name no Vibe
+    /// are returned as they are.
+    #[must_use]
+    pub fn with_vibe_id(mut self, id: Option<i64>) -> Self {
+        match &mut self {
+            Self::VibeRename { vibe_id, .. }
+            | Self::VibeDelete { vibe_id, .. }
+            | Self::VibeAssign { vibe_id, .. }
+            | Self::VibeUnassign { vibe_id, .. } => *vibe_id = id,
+            _ => {}
+        }
+        self
+    }
+
     pub const fn kind_str(&self) -> &'static str {
         match self {
             Self::VibeCreate { .. } => "vibe_create",
@@ -230,6 +261,16 @@ pub struct OpsBatchRequest {
     /// clock is wrong still has its edits ordered correctly.
     pub sent_at: UnixMillis,
     pub ops: Vec<CompanionOpEnvelope>,
+    /// The catalog epoch the sender last synced with, and `last_rev` the
+    /// revision it stored with it. A sender that saw a higher revision of the
+    /// host's current epoch than the host has proves the host's database went
+    /// back (a restored backup). A sender of another epoch holds IDs from
+    /// before the host's current one, so its Vibe ops are resolved by slug.
+    /// Left out by a sender that has no revision stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_rev: Option<u64>,
 }
 
 /// An operation the desktop host will never apply (for example, the track no

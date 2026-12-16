@@ -10,6 +10,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import {
+  describeEdit,
   pairingLink,
   parsePairingLink,
   type PairingLink,
@@ -382,6 +383,15 @@ function MobileHostPanel({
     }
   };
 
+  const dismissRejected = async (id: number) => {
+    try {
+      await backend.companionDismissRejectedOp(id);
+      onChanged();
+    } catch (error) {
+      notifyError(`Couldn't dismiss the edit: ${errorMessage(error)}`);
+    }
+  };
+
   const unpair = async () => {
     const unsent =
       summary.pending_ops > 0
@@ -477,6 +487,37 @@ function MobileHostPanel({
           Unpair
         </button>
       </div>
+
+      {summary.rejected_ops.length > 0 && (
+        <section
+          className="companion-rejected"
+          aria-label="Edits your Mac didn't take"
+        >
+          <h4>Edits your Mac didn't take</h4>
+          <p className="hint">
+            These were made on this phone, but your Mac had a newer edit to the
+            same thing, or no longer has it. They are kept for 30 days.
+          </p>
+          <ul>
+            {summary.rejected_ops.map((op) => (
+              <li key={op.id}>
+                <span>
+                  {describeEdit(op.kind, op.payload)}
+                  <small> {formatDateTime(op.created_at)}</small>
+                </span>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => void dismissRejected(op.id)}
+                >
+                  Dismiss
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {reconnecting && (
         <ReconnectForm

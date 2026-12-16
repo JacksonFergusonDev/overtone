@@ -202,6 +202,7 @@ describe("CompanionCard", () => {
             pending_ops: 0,
             cache_bytes: 0,
             pinned_vibes: [],
+            rejected_ops: [],
           },
         ],
       });
@@ -277,9 +278,50 @@ describe("CompanionCard", () => {
       useToasts.setState({ toasts: [] });
       vi.spyOn(backend, "companionStatus").mockResolvedValue({
         hosts: [
-          { host, pending_ops: 2, cache_bytes: 0, pinned_vibes: ["peak"] },
+          {
+            host,
+            pending_ops: 2,
+            cache_bytes: 0,
+            pinned_vibes: ["peak"],
+            rejected_ops: [],
+          },
         ],
       });
+    });
+
+    it("lists the edits the Mac didn't take, and dismisses one", async () => {
+      const rejected = {
+        id: 5,
+        host_id: "mac-1",
+        kind: "vibe_assign",
+        payload: JSON.stringify({ kind: "vibe_assign", vibe_slug: "dubs" }),
+        reason: "a newer edit to this was already applied",
+        created_at: 1_700_000_000_000,
+        rejected_at: 1_700_000_100_000,
+      };
+      vi.spyOn(backend, "companionStatus").mockResolvedValue({
+        hosts: [
+          {
+            host,
+            pending_ops: 0,
+            cache_bytes: 0,
+            pinned_vibes: [],
+            rejected_ops: [rejected],
+          },
+        ],
+      });
+      const dismiss = vi
+        .spyOn(backend, "companionDismissRejectedOp")
+        .mockResolvedValue(true);
+      const user = userEvent.setup();
+      render(<CompanionCard />);
+
+      const list = await screen.findByRole("region", {
+        name: "Edits your Mac didn't take",
+      });
+      expect(list).toHaveTextContent("Add a track to dubs");
+      await user.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(dismiss).toHaveBeenCalledWith(5);
     });
 
     it("changes the address without unpairing", async () => {

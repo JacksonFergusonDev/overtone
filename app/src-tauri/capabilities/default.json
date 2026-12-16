@@ -123,6 +123,7 @@
     "allow-companion-start-server",
     "allow-companion-stop-server",
     "allow-companion-create-pairing",
+    "allow-companion-dismiss-rejected-op",
     "allow-companion-revoke-device",
     "allow-companion-status",
     "allow-companion-pair",

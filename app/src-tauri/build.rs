@@ -108,6 +108,7 @@ const COMMANDS: &[&str] = &[
     "companion_start_server",
     "companion_stop_server",
     "companion_create_pairing",
+    "companion_dismiss_rejected_op",
     "companion_revoke_device",
     "companion_status",
     "companion_pair",

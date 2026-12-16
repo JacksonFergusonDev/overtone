@@ -325,12 +325,15 @@ fn upsert_in(
         }
         None => {
             tx.execute(
-                "INSERT INTO tracks (path, file_size, modified_at, audio_hash, format, \
+                // One past the highest id ever used, so that a removed track's
+                // id never comes back (see migration 0020).
+                "INSERT INTO tracks (id, path, file_size, modified_at, audio_hash, format, \
                  sample_rate_hz, bit_depth, channels, bitrate_kbps, duration_ms, title, artist, \
                  album, album_artist, remixer, label, genre, year, bpm, musical_key, comment, \
                  grouping, added_at, updated_at, catalog_number, isrc, release_date, track_number, \
                  disc_number, embedded_bpm, embedded_bpm_source, embedded_key, \
-                 embedded_key_source) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, \
+                 embedded_key_source) VALUES \
+                 ((SELECT high + 1 FROM track_id_high_water WHERE id = 1), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, \
                  ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?23, ?24, ?25, ?26, ?27, \
                  ?28, ?29, ?30, ?31, ?32)",
                 params![
