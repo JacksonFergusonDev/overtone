@@ -36,7 +36,7 @@ The converters are not tested in CI: they need Xcode, a network download, and mi
 
 In order, it installs any missing Homebrew packages (rustup, just, pnpm, uv, prek, ffmpeg, Spek, and Node when nothing else provides it), installs the Rust toolchain pinned in `rust-toolchain.toml`, runs `just sync`, runs `prek install`, and runs `fetch_free_music.py` if `local/` has no audio. Each step reports success, a warning, or a failure with the command to retry, and later steps still run after a failure that doesn't block them. It exits non-zero if anything needs attention and is safe to rerun.
 
-- **Options.** `--check` reports what is missing and changes nothing. `--skip-music`, `--music-count N`, and `--skip-optional` trim it. `--android` also runs `scripts/android.sh setup` (several GB) when that script exists.
+- **Options.** `--check` reports what is missing and changes nothing. `--skip-music`, `--music-count N`, and `--skip-optional` trim it. `--android` also runs `scripts/android.sh setup` (several GB), and with `--check` it lists the Android pieces that are missing (`scripts/android.sh check`).
 - **PATH.** It puts Homebrew's `bin` and keg-only rustup ahead of your PATH for its own run, and warns if your shell would pick a different pnpm (a Volta or npm copy that can't switch to the pinned version). It prints the line to add to `~/.zshrc` and never edits your shell configuration.
 - **What a new dependency needs.** When you add a tool contributors must have, add it to `REQUIRED_FORMULAE` in the script, and mention it in the README's manual list.
 
@@ -64,4 +64,5 @@ The default set works as a test corpus. Scanned and audited on December 15, 2026
 
 - `compute_unit_power.py` is Python because it parses `powermetrics` output and averages samples, which the old awk one-liner made hard to test. `tests/` runs it against a captured sample. The `sudo powermetrics` run itself is manual (see [manual verification](manual-verification.md)).
 - `build-apple-helper.sh` and `build-readme-logos.sh` stay bash: they are short sequences of `swift`, `xcrun`, `lipo`, and `inkscape` commands with almost no logic of their own.
+- `setup-dev.sh` and `android.sh` are bash because they install or launch other tools, and `setup-dev.sh` runs before uv exists. See [contributor setup](#contributor-setup) and the [Android emulator preview](plans/android-port.md#local-emulator-preview-on-apple-silicon).
 - `ane-watch.c` stays C: it polls IOKit registry properties every 20 ms.
