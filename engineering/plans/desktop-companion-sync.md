@@ -18,6 +18,7 @@ This is the first of three multi-device sync plans. The HTTP protocol and mutati
   - Vibes: `vibe_create`, `vibe_rename`, `vibe_delete`, `vibe_assign`, `vibe_unassign` (keyed by Vibe slug and desktop `remote_track_id` / `audio_hash`).
   - Audit reviews: `set_review` (`unreviewed`, `verified_ok`, `replace_wanted`).
   - Metadata overrides and suggestions: `set_field_override`, `clear_field_override`, `decide_suggestion`.
+
   On sync, mobile posts pending outbox ops to `POST /v1/ops`. Desktop applies each op idempotently (deduplicated by `op_id` in `companion_applied_ops`) using last-write-wins against desktop timestamps (`reviewed_at`, `set_at`, `decided_at`), returns acknowledgments, and mobile pulls the updated catalog delta.
 - **Track identity across devices**: Synced tracks on Android store `companion_host_id` and `remote_track_id` alongside `audio_hash` in a `companion_tracks` mapping table. This preserves exact 1:1 identity even when two library files share an `audio_hash` (duplicates) or have a `NULL` hash, while still allowing local-folder tracks and companion tracks to coexist cleanly.
 
