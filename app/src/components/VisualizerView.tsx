@@ -4,7 +4,6 @@ import {
   Droplets,
   Eclipse,
   Flame,
-  Landmark,
   Loader2,
   Maximize2,
   Minimize2,
@@ -66,7 +65,6 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Zap }[] = [
   { id: "flame", label: "Flame", icon: Flame },
   { id: "tunnel", label: "Tunnel", icon: Disc3 },
   { id: "fractal", label: "Fractal", icon: Snowflake },
-  { id: "cathedral", label: "Cathedral", icon: Landmark },
   { id: "oscilloscope", label: "Oscilloscope", icon: Activity },
   { id: "subwoofer", label: "Speaker", icon: Speaker },
 ];
