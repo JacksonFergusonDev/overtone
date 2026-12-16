@@ -97,7 +97,7 @@ describe("Visualizer fullscreen and controls", () => {
     expect(useVisualizer.getState().scene).toBe("pulsar");
   });
 
-  it("selects the Speaker and Cathedral scenes from the scene controls", async () => {
+  it("selects the Speaker and Fractal scenes from the scene controls", async () => {
     const { user } = await openVisualizer();
     const speaker = screen.getByRole("button", { name: "Speaker" });
     expect(speaker).toHaveAttribute("aria-pressed", "false");
@@ -105,17 +105,17 @@ describe("Visualizer fullscreen and controls", () => {
     expect(useVisualizer.getState().scene).toBe("subwoofer");
     expect(speaker).toHaveAttribute("aria-pressed", "true");
 
-    const cathedral = screen.getByRole("button", { name: "Cathedral" });
-    expect(cathedral).toHaveAttribute("aria-pressed", "false");
-    await user.click(cathedral);
-    expect(useVisualizer.getState().scene).toBe("cathedral");
-    expect(cathedral).toHaveAttribute("aria-pressed", "true");
+    const fractal = screen.getByRole("button", { name: "Fractal" });
+    expect(fractal).toHaveAttribute("aria-pressed", "false");
+    await user.click(fractal);
+    expect(useVisualizer.getState().scene).toBe("fractal");
+    expect(fractal).toHaveAttribute("aria-pressed", "true");
   });
-  it("credits the author of a ported visualizer and opens their work", async () => {
+  it("credits the artist behind a visualizer and opens their work", async () => {
     const { user } = await openVisualizer();
-    expect(screen.queryByRole("link", { name: /Martin/ })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Cathedral" }));
-    const credit = await screen.findByRole("link", { name: /by Martin$/ });
+    expect(screen.queryByRole("link", { name: /Kishimisu/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Fractal" }));
+    const credit = await screen.findByRole("link", { name: /by Kishimisu$/ });
     await user.click(credit);
     expect(openUrl).toHaveBeenCalledWith(credit.getAttribute("href"));
   });
