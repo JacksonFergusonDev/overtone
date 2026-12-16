@@ -87,6 +87,93 @@ describe("Settings view", () => {
     ).toBeInTheDocument();
   });
 
+  it("offers to scan only after adding a folder", async () => {
+    backend.addRoot.mockResolvedValue({
+      id: 1,
+      path: "/Volumes/Music",
+      added_at: 0,
+    });
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(screen.getByRole("button", { name: "Add folder" }));
+    const dialog = await screen.findByRole("dialog", { name: "Folder added" });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Scan folder only" }),
+    );
+    await waitFor(() => expect(backend.scanLibrary).toHaveBeenCalledTimes(1));
+    expect(backend.auditTracks).not.toHaveBeenCalled();
+    expect(backend.mapMusic).not.toHaveBeenCalled();
+  });
+
+  it("chains scan, audit and map after adding a folder", async () => {
+    backend.scanLibrary.mockResolvedValue({
+      added: 1,
+      updated: 0,
+      unchanged: 0,
+      missing: 0,
+      failed: [],
+      unavailable_roots: [],
+      elapsed_ms: 1,
+    });
+    backend.auditTracks.mockResolvedValue({
+      analyzed: 1,
+      skipped: 0,
+      cancelled: false,
+      verdicts: {
+        pass: 1,
+        warning: 0,
+        suspect: 0,
+        inconclusive: 0,
+        unchecked: 0,
+      },
+      flagged: [],
+      analyzer_version: 4,
+      elapsed_ms: 1,
+      decoded_with_ffmpeg: 0,
+      ffmpeg_available: true,
+    });
+    backend.mapMusic.mockResolvedValue({
+      analyzed: 0,
+      mapped: 0,
+      grids_checked: 0,
+      grids_flagged: 0,
+      failed: [],
+      grid_failed: [],
+      skipped: 0,
+      stopped: false,
+    });
+    backend.addRoot.mockResolvedValue({
+      id: 1,
+      path: "/Volumes/Music",
+      added_at: 0,
+    });
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(screen.getByRole("button", { name: "Add folder" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Scan, audit & map" }),
+    );
+    await waitFor(() => expect(backend.mapMusic).toHaveBeenCalledTimes(1));
+    const order = (m: { mock: { invocationCallOrder: number[] } }) =>
+      m.mock.invocationCallOrder[0];
+    expect(order(backend.scanLibrary)).toBeLessThan(order(backend.auditTracks));
+    expect(order(backend.auditTracks)).toBeLessThan(order(backend.mapMusic));
+  });
+
+  it("does nothing more when the prompt is dismissed", async () => {
+    backend.addRoot.mockResolvedValue({
+      id: 1,
+      path: "/Volumes/Music",
+      added_at: 0,
+    });
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(screen.getByRole("button", { name: "Add folder" }));
+    await user.click(await screen.findByRole("button", { name: "Not now" }));
+    expect(screen.queryByRole("dialog", { name: "Folder added" })).toBeNull();
+    expect(backend.scanLibrary).not.toHaveBeenCalled();
+  });
+
   it("adds a library folder by path on Android", async () => {
     const ua = vi
       .spyOn(window.navigator, "userAgent", "get")
