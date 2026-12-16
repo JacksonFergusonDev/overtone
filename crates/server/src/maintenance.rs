@@ -10,6 +10,10 @@ use overtone_library::Library;
 
 use crate::config::{Prepared, ServerError};
 
+/// Files with problems named in the log per pass. A folder the server may not
+/// read would otherwise fill it every few minutes.
+const FAILURES_LOGGED: usize = 20;
+
 /// What one pass did.
 #[derive(Debug)]
 pub struct PassReport {
@@ -37,6 +41,7 @@ pub fn run_pass(
         &ScanOptions {
             min_age: settle,
             empty_root_is_unavailable: true,
+            skip_unreadable: true,
             cancel: Some(Arc::clone(cancel)),
             ..ScanOptions::default()
         },
@@ -57,8 +62,14 @@ pub fn run_pass(
             ""
         }
     );
-    for failure in &scan.failed {
+    for failure in scan.failed.iter().take(FAILURES_LOGGED) {
         log::warn!("scan: {}: {}", failure.path, failure.reason);
+    }
+    if scan.failed.len() > FAILURES_LOGGED {
+        log::warn!(
+            "scan: and {} more files with problems (can this user read the music folder?)",
+            scan.failed.len() - FAILURES_LOGGED
+        );
     }
     for root in &scan.unavailable_roots {
         log::warn!(
@@ -81,6 +92,7 @@ pub fn run_pass(
         AuditOptions {
             threads: audit_threads,
             cancel: Some(Arc::clone(cancel)),
+            skip_unreadable: true,
         },
         &|_| {},
     )?;
@@ -96,6 +108,12 @@ pub fn run_pass(
         audit.flagged.len(),
         audit.elapsed_ms
     );
+    if audit.skipped > 0 && !audit.cancelled {
+        log::warn!(
+            "audit: {} files could not be opened and will be tried again at the next pass",
+            audit.skipped
+        );
+    }
     if !audit.ffmpeg_available {
         log::warn!("audit: ffmpeg was not found, so files Symphonia cannot decode are skipped");
     }
