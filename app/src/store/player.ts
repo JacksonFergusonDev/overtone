@@ -595,6 +595,25 @@ export function subscribeMediaCommands(): void {
   });
 }
 
+/**
+ * Shares audio with other apps on Android: playing takes audio focus, which
+ * pauses SoundCloud or Spotify, and another app taking it pauses Overtone.
+ * Call once at startup. Returns a function that stops.
+ */
+export function shareAudioFocus(): () => void {
+  const bridge = window.OvertoneAndroid;
+  if (typeof bridge?.setPlaying !== "function") return () => {};
+  const unsubscribe = usePlayer.subscribe((state, prev) => {
+    if (state.playing !== prev.playing) bridge.setPlaying?.(state.playing);
+  });
+  window.__overtoneAudioFocus = (command) =>
+    handleMediaCommand({ kind: command });
+  return () => {
+    unsubscribe();
+    delete window.__overtoneAudioFocus;
+  };
+}
+
 /** Whether a call to keep the display awake is in effect. */
 let displayAwake = false;
 

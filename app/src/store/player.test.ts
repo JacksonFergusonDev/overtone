@@ -16,6 +16,7 @@ import {
   resetPlayer,
   seek,
   setVolume,
+  shareAudioFocus,
   syncClockFromFrame,
   toggleMute,
   togglePlay,
@@ -374,5 +375,47 @@ describe("auto-advance on track end", () => {
     expect(usePlayer.getState().currentId).toBe(last);
     expect(usePlayer.getState().playing).toBe(false);
     expect(backend.playerLoad).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Android audio focus", () => {
+  afterEach(() => {
+    delete window.OvertoneAndroid;
+  });
+
+  it("reports playback to the shell and follows its focus commands", async () => {
+    vi.useFakeTimers();
+    const setPlaying = vi.fn();
+    window.OvertoneAndroid = { setPlaying };
+    const stop = shareAudioFocus();
+    const track = TRACKS[0];
+    useLibrary.setState({ tracks: new Map([[track.id, track]]) });
+    backend.playerLoad.mockResolvedValueOnce(playing);
+
+    playTrack(track.id);
+    expect(setPlaying).toHaveBeenLastCalledWith(true);
+    await vi.advanceTimersByTimeAsync(0);
+
+    backend.playerPause.mockResolvedValueOnce({ ...playing, playing: false });
+    window.__overtoneAudioFocus?.("pause");
+    expect(usePlayer.getState().playing).toBe(false);
+    expect(setPlaying).toHaveBeenLastCalledWith(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(backend.playerPause).toHaveBeenCalledOnce();
+
+    backend.playerPlay.mockResolvedValueOnce(playing);
+    window.__overtoneAudioFocus?.("play");
+    expect(usePlayer.getState().playing).toBe(true);
+    expect(setPlaying).toHaveBeenLastCalledWith(true);
+    await vi.advanceTimersByTimeAsync(0);
+
+    stop();
+    expect(window.__overtoneAudioFocus).toBeUndefined();
+  });
+
+  it("does nothing outside Android", () => {
+    const stop = shareAudioFocus();
+    expect(window.__overtoneAudioFocus).toBeUndefined();
+    stop();
   });
 });
