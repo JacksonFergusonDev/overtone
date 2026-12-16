@@ -73,6 +73,7 @@ pub struct CompanionDownloadSummary {
     pub error: Option<String>,
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn ensure_host_id(library: &Library) -> Result<String, CoreError> {
     Ok(overtone_companion::ensure_host_id(library)?)
 }
