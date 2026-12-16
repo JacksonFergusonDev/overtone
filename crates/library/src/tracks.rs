@@ -472,6 +472,29 @@ pub(crate) mod tests {
         }
     }
 
+    /// A transaction that reads first and takes the write lock later fails at
+    /// once, without waiting, when another connection wrote in between.
+    #[test]
+    fn a_transaction_holds_the_write_lock_from_its_start() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let path = dir.path().join("library.sqlite");
+        let mut scan = Library::open(&path).expect("open");
+        let api = Library::open(&path).expect("open");
+        api.conn
+            .busy_timeout(std::time::Duration::ZERO)
+            .expect("timeout");
+
+        let tx = scan.conn.transaction().expect("begin");
+        tx.query_row("SELECT COUNT(*) FROM tracks", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .expect("read");
+        api.set_setting("seen", &1).expect_err("must wait");
+        upsert_in(&tx, &scanned("/m/a.flac"), 1, false).expect("write after reading");
+        tx.commit().expect("commit");
+        api.set_setting("seen", &1).expect("its turn");
+    }
+
     #[test]
     fn inserts_then_skips_unchanged_then_updates() {
         let mut lib = Library::open_in_memory().expect("open");

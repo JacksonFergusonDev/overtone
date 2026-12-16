@@ -17,7 +17,25 @@ pub mod transcode;
 
 use std::path::PathBuf;
 
+use overtone_library::{Library, LibraryError};
 use thiserror::Error;
+use uuid::Uuid;
+
+/// Library setting holding this machine's persistent companion host ID.
+pub const HOST_ID_SETTING_KEY: &str = "companion_host_id";
+
+/// The persistent random ID that tells phones which host they paired with,
+/// created on first use. The desktop app and `overtone-server` share this.
+pub fn ensure_host_id(library: &Library) -> Result<String, LibraryError> {
+    if let Some(existing) = library.setting::<String>(HOST_ID_SETTING_KEY)?
+        && !existing.is_empty()
+    {
+        return Ok(existing);
+    }
+    let id = Uuid::new_v4().to_string();
+    library.set_setting(HOST_ID_SETTING_KEY, &id)?;
+    Ok(id)
+}
 
 pub use catalog::{SyncImportStats, apply_ops, export_catalog, import_catalog};
 pub use client::{

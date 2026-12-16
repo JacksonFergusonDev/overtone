@@ -19,7 +19,6 @@ use super::join_error;
 use crate::error::CommandError;
 use crate::state::AppState;
 
-const HOST_ID_SETTING_KEY: &str = "companion_host_id";
 /// Whether the host was running when the app last quit, so it starts again.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 const HOST_ENABLED_SETTING_KEY: &str = "companion_host_enabled";
@@ -70,14 +69,7 @@ pub struct CompanionDownloadSummary {
 }
 
 fn ensure_host_id(library: &Library) -> Result<String, CoreError> {
-    if let Some(existing) = library.setting::<String>(HOST_ID_SETTING_KEY)?
-        && !existing.is_empty()
-    {
-        return Ok(existing);
-    }
-    let id = Uuid::new_v4().to_string();
-    library.set_setting(HOST_ID_SETTING_KEY, &id)?;
-    Ok(id)
+    Ok(overtone_companion::ensure_host_id(library)?)
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -285,6 +277,7 @@ pub(crate) async fn start_host(state: &AppState, port: Option<u16>) -> Result<()
         transcode_cache_dir: state.companion_transcode_dir().to_path_buf(),
         transcode_cache_limit_bytes: overtone_companion::transcode::DEFAULT_CACHE_LIMIT_BYTES,
         bind_addr: std::net::SocketAddr::from(([0, 0, 0, 0], bind_port)),
+        max_concurrent_transcodes: 2,
     };
 
     let handle = match overtone_companion::start_server(config(desired_port)).await {

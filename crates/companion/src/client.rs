@@ -562,6 +562,7 @@ mod integration_tests {
             transcode_cache_dir: tmp.path().join("transcode-cache"),
             transcode_cache_limit_bytes: crate::transcode::DEFAULT_CACHE_LIMIT_BYTES,
             bind_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            max_concurrent_transcodes: 2,
         })
         .await
         .expect("start server");

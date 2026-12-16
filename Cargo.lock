@@ -4799,6 +4799,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "overtone-server"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "log",
+ "overtone-companion",
+ "overtone-core",
+ "overtone-fs",
+ "overtone-library",
+ "overtone-model",
+ "overtone-testkit",
+ "rusqlite",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "overtone-sync-rekordbox"
 version = "0.1.0"
 dependencies = [

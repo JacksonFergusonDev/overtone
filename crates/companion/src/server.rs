@@ -15,7 +15,7 @@ use overtone_model::TrackId;
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot};
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
@@ -26,7 +26,7 @@ use crate::protocol::{
     PairResponse, PairingPayload,
 };
 use crate::token::{ActivePairing, generate_token, hash_token};
-use crate::transcode::{AudioSource, TranscodeCache, resolve_audio_file};
+use crate::transcode::{AudioSource, TranscodeCache, needs_transcode, resolve_audio_file};
 
 /// Configuration for starting the desktop companion HTTP server.
 #[derive(Debug, Clone)]
@@ -39,12 +39,17 @@ pub struct CompanionServerConfig {
     /// [`crate::transcode::DEFAULT_CACHE_LIMIT_BYTES`].
     pub transcode_cache_limit_bytes: u64,
     pub bind_addr: SocketAddr,
+    /// How many ffmpeg encodes may run at once. Further first-time requests
+    /// for compact audio wait their turn; requests for original files or for
+    /// transcodes already cached never wait. At least 1.
+    pub max_concurrent_transcodes: usize,
 }
 
 #[derive(Clone)]
 struct ServerState {
     config: Arc<CompanionServerConfig>,
     pairing: Arc<Mutex<Option<ActivePairing>>>,
+    transcode_permits: Arc<Semaphore>,
 }
 
 /// Handle to a running companion HTTP server. Dropping the handle does not
@@ -54,6 +59,7 @@ pub struct CompanionServerHandle {
     host_id: String,
     host_name: String,
     pairing: Arc<Mutex<Option<ActivePairing>>>,
+    transcode_permits: Arc<Semaphore>,
     shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -85,8 +91,11 @@ impl CompanionServerHandle {
         }
     }
 
-    /// Signals the background server task to shut down gracefully.
+    /// Signals the background server task to shut down gracefully. Requests
+    /// waiting for their turn to transcode are turned away, so only encodes
+    /// that already started hold up the process's exit.
     pub fn shutdown(&self) {
+        self.transcode_permits.close();
         if let Ok(mut guard) = self.shutdown_tx.lock()
             && let Some(tx) = guard.take()
         {
@@ -109,9 +118,11 @@ pub async fn start_server(
     let pairing = Arc::new(Mutex::new(None));
     let host_id = config.host_id.clone();
     let host_name = config.host_name.clone();
+    let transcode_permits = Arc::new(Semaphore::new(config.max_concurrent_transcodes.max(1)));
     let state = ServerState {
         config: Arc::new(config),
         pairing: Arc::clone(&pairing),
+        transcode_permits: Arc::clone(&transcode_permits),
     };
 
     let app = Router::new()
@@ -139,6 +150,7 @@ pub async fn start_server(
         host_id,
         host_name,
         pairing,
+        transcode_permits,
         shutdown_tx: Mutex::new(Some(shutdown_tx)),
     })
 }
@@ -393,6 +405,8 @@ async fn handle_audio(
         dir: state.config.transcode_cache_dir.clone(),
         limit_bytes: state.config.transcode_cache_limit_bytes,
     };
+    let permits = Arc::clone(&state.transcode_permits);
+    let runtime = tokio::runtime::Handle::current();
     let range_header = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
@@ -412,20 +426,32 @@ async fn handle_audio(
                 format!("audio file for track {id} is missing"),
             ));
         }
-        resolve_audio_file(
-            &AudioSource {
-                path: &source,
-                format: track.properties.format,
-                sample_rate_hz: track.properties.sample_rate_hz,
-                audio_hash: track.audio_hash.as_deref(),
-                track_id: id,
-                file_size: track.file_size,
-                modified_at: track.modified_at,
-            },
-            query.quality,
-            &cache,
-        )
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+        let audio = AudioSource {
+            path: &source,
+            format: track.properties.format,
+            sample_rate_hz: track.properties.sample_rate_hz,
+            audio_hash: track.audio_hash.as_deref(),
+            track_id: id,
+            file_size: track.file_size,
+            modified_at: track.modified_at,
+        };
+        // Hold a permit while ffmpeg runs, so a burst of first-time requests
+        // on a small machine queues instead of starting one encode each.
+        // `resolve_audio_file` checks the cache again, so a request that waited
+        // behind an encode of the same track reuses it.
+        let _permit = if needs_transcode(&audio, query.quality, &cache) {
+            // Closed means the server is stopping: don't start an encode then.
+            Some(runtime.block_on(permits.acquire()).map_err(|_| {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the server is stopping".to_owned(),
+                )
+            })?)
+        } else {
+            None
+        };
+        resolve_audio_file(&audio, query.quality, &cache)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
     })
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
