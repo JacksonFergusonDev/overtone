@@ -21,7 +21,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 image.workspace = true
 log.workspace = true
-overtone-audio.workspace = true
+overtone-audio = { workspace = true, features = ["playback"] }
 overtone-companion = { workspace = true, default-features = false }
 overtone-core = { workspace = true, default-features = false }
 overtone-visualizer = { workspace = true, default-features = false }
