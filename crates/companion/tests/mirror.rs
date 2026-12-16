@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use overtone_companion::mirror::{MirrorPlan, ServerMirrorReport, plan_mirror, run_mirror};
+use overtone_companion::mirror::{
+    FREE_SPACE_MARGIN_BYTES, FreeSpace, MirrorPlan, ServerMirrorReport, plan_mirror, run_mirror,
+};
 use overtone_companion::server::{CompanionServerHandle, start_server};
 use overtone_companion::{
     CatalogResponse, CompanionClient, CompanionError, CompanionServerConfig, export_catalog,
@@ -70,6 +72,7 @@ impl World {
         mac.upsert_companion_host(HOST, "Pi", &url, &token)
             .expect("host");
         let mirror_root = base.join("Mirror");
+        std::fs::create_dir(&mirror_root).expect("mirror folder");
         Self {
             client: CompanionClient::new(&url, token),
             dir,
@@ -118,12 +121,46 @@ impl World {
     }
 
     fn plan(&self, config: &MirrorConfig) -> MirrorPlan {
+        self.plan_for(config, &self.catalog())
+    }
+
+    fn plan_for(&self, config: &MirrorConfig, catalog: &CatalogResponse) -> MirrorPlan {
         let links = self.mac.mirror_links(HOST).expect("links");
-        plan_mirror(&self.catalog(), &links, config, &|hash| {
+        plan_mirror(catalog, &links, config, &|hash| {
             self.mac
                 .mirror_candidates_with_hash(hash)
                 .expect("candidates")
         })
+    }
+
+    /// Adds a file to the Mac's library, as the app does.
+    fn ingest(&self, file: &Path) -> Result<TrackId, CompanionError> {
+        let mut lib = Library::open(&self.mac_lib_path)?;
+        import_paths(&mut lib, &[file.to_path_buf()]).expect("import");
+        lib.track_by_path(file.to_str().expect("utf-8"))?
+            .map(|track| track.id)
+            .ok_or_else(|| CompanionError::Mirror(format!("{} not found", file.display())))
+    }
+
+    fn try_run(
+        &self,
+        config: &MirrorConfig,
+        catalog: &CatalogResponse,
+        free: FreeSpace<'_>,
+        ingest: &mut dyn FnMut(&Path) -> Result<TrackId, CompanionError>,
+        cancel: &AtomicBool,
+    ) -> Result<ServerMirrorReport, CompanionError> {
+        run_mirror(
+            &self.mac,
+            &self.client,
+            catalog,
+            config,
+            &self.plan_for(config, catalog),
+            free,
+            ingest,
+            &|_| {},
+            cancel,
+        )
     }
 
     fn run_with(
@@ -132,25 +169,11 @@ impl World {
         free: impl Fn(&Path) -> Option<u64>,
         cancel: &AtomicBool,
     ) -> ServerMirrorReport {
-        let plan = self.plan(config);
-        let path = self.mac_lib_path.clone();
-        let mut ingest = move |file: &Path| -> Result<TrackId, CompanionError> {
-            let mut lib = Library::open(&path)?;
-            import_paths(&mut lib, &[file.to_path_buf()]).expect("import");
-            Ok(lib
-                .track_by_path(file.to_str().expect("utf-8"))?
-                .expect("scanned")
-                .id)
-        };
-        run_mirror(
-            &self.mac,
-            &self.client,
-            &self.catalog(),
+        self.try_run(
             config,
-            &plan,
+            &self.catalog(),
             &free,
-            &mut ingest,
-            &|_| {},
+            &mut |file| self.ingest(file),
             cancel,
         )
         .expect("mirror")
@@ -306,7 +329,6 @@ fn only_the_chosen_vibes_are_mirrored() {
 fn a_file_with_the_same_name_is_never_overwritten() {
     let mut w = World::new();
     w.server_track("a.flac", 1);
-    std::fs::create_dir_all(&w.mirror_root).expect("mkdir");
     // The DJ already has a different file called a.flac in the folder.
     std::fs::write(w.mirror_root.join("a.flac"), b"the DJ's own file").expect("write");
     let config = w.config(true, &[]);
@@ -404,7 +426,6 @@ fn a_download_stopped_part_way_picks_up_where_it_left_off() {
     let bytes = std::fs::read(&source).expect("read");
     let config = w.config(true, &[]);
     let hash = w.catalog().tracks[0].audio_hash.clone().expect("hash");
-    std::fs::create_dir_all(&w.mirror_root).expect("mkdir");
     let part = w
         .mirror_root
         .join(format!(".{}.part", hash.replace([':', '/'], "_")));
@@ -427,7 +448,6 @@ fn a_download_that_does_not_match_is_refused_and_tried_again_next_time() {
     let bytes = std::fs::read(&source).expect("read");
     let config = w.config(true, &[]);
     let hash = w.catalog().tracks[0].audio_hash.clone().expect("hash");
-    std::fs::create_dir_all(&w.mirror_root).expect("mkdir");
     let part = w
         .mirror_root
         .join(format!(".{}.part", hash.replace([':', '/'], "_")));
@@ -454,4 +474,169 @@ fn stopping_leaves_the_rest_for_next_time() {
     assert!(report.cancelled);
     assert_eq!(report.downloaded, 0);
     assert_eq!(w.run(&config).downloaded, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_reached_through_a_link_works_like_any_other() {
+    let mut w = World::new();
+    w.server_track("a.flac", 1);
+    w.server_track("b.flac", 2);
+    let link = w.mirror_root.with_file_name("Link to the mirror");
+    std::os::unix::fs::symlink(&w.mirror_root, &link).expect("link");
+    w.mirror_root = link;
+    let config = w.config(true, &[]);
+    let report = w.run(&config);
+    assert_eq!(
+        (report.downloaded, report.failed.len()),
+        (2, 0),
+        "{report:?}"
+    );
+    assert_eq!(w.plan(&config).already, 2);
+}
+
+#[test]
+fn a_missing_folder_is_not_created() {
+    let mut w = World::new();
+    w.server_track("a.flac", 1);
+    // The disk the folder is on is not connected.
+    std::fs::remove_dir(&w.mirror_root).expect("unplug");
+    let config = w.config(true, &[]);
+    let result = w.try_run(
+        &config,
+        &w.catalog(),
+        &|_| None,
+        &mut |file| w.ingest(file),
+        &AtomicBool::new(false),
+    );
+    assert!(matches!(result, Err(CompanionError::MirrorFolder { .. })));
+    assert!(!w.mirror_root.exists());
+}
+
+#[test]
+fn a_pass_that_would_not_fit_downloads_nothing() {
+    let mut w = World::new();
+    w.server_track("a.flac", 1);
+    w.server_track("b.flac", 2);
+    let config = w.config(true, &[]);
+    let all = w.plan(&config).download_bytes();
+    let just_short = FREE_SPACE_MARGIN_BYTES + all - 1;
+    let report = w.run_with(&config, |_| Some(just_short), &AtomicBool::new(false));
+    assert!(report.out_of_space);
+    assert_eq!(report.downloaded, 0, "each file alone would fit");
+    assert!(files(&w.mirror_root).is_empty());
+
+    let report = w.run_with(&config, |_| Some(just_short + 1), &AtomicBool::new(false));
+    assert_eq!((report.downloaded, report.out_of_space), (2, false));
+}
+
+#[test]
+fn a_file_that_was_placed_but_not_added_is_picked_up_without_a_second_copy() {
+    let mut w = World::new();
+    w.server_track("a.flac", 1);
+    w.server_track("b.flac", 2);
+    let config = w.config(true, &[]);
+    // Adding the first file to the library fails, as it would in a crash.
+    let mut calls = 0;
+    let report = w
+        .try_run(
+            &config,
+            &w.catalog(),
+            &|_| None,
+            &mut |file| {
+                calls += 1;
+                if calls == 1 {
+                    Err(CompanionError::Mirror("busy".to_owned()))
+                } else {
+                    w.ingest(file)
+                }
+            },
+            &AtomicBool::new(false),
+        )
+        .expect("the other file still goes through");
+    assert_eq!((report.downloaded, report.failed.len()), (1, 1));
+    let placed = files(&w.mirror_root);
+    assert_eq!(placed.len(), 2);
+
+    let report = w.run(&config);
+    assert_eq!(
+        (report.linked, report.downloaded, report.failed.len()),
+        (1, 0, 0)
+    );
+    assert_eq!(files(&w.mirror_root), placed, "no second copy");
+    assert_eq!(w.plan(&config).already, 2);
+}
+
+#[test]
+fn two_server_tracks_with_the_same_audio_and_name_get_a_file_each() {
+    let mut w = World::new();
+    w.server_track("one/a.flac", 1);
+    w.server_track("two/a.flac", 1);
+    let config = w.config(true, &[]);
+    let report = w.run(&config);
+    assert_eq!(report.downloaded, 2, "{report:?}");
+    let names: Vec<String> = files(&w.mirror_root).into_keys().collect();
+    assert_eq!(names, ["a (2).flac", "a.flac"]);
+    assert_eq!(w.plan(&config).already, 2);
+}
+
+#[test]
+fn a_file_that_is_not_named_like_audio_is_refused() {
+    let mut w = World::new();
+    w.server_track("a.flac", 1);
+    let config = w.config(true, &[]);
+    let mut catalog = w.catalog();
+    catalog.tracks[0].file_name = "a.command".to_owned();
+    let report = w
+        .try_run(
+            &config,
+            &catalog,
+            &|_| None,
+            &mut |file| w.ingest(file),
+            &AtomicBool::new(false),
+        )
+        .expect("mirror");
+    assert_eq!((report.downloaded, report.failed.len()), (0, 1));
+    assert!(files(&w.mirror_root).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_a_partial_file_is_not_written_through() {
+    let mut w = World::new();
+    w.server_track("a.flac", 1);
+    let config = w.config(true, &[]);
+    let hash = w.catalog().tracks[0].audio_hash.clone().expect("hash");
+    let part = format!(".{}.part", hash.replace([':', '/'], "_"));
+    let mine = w.dir.path().join("mine.txt");
+    std::fs::write(&mine, b"").expect("write");
+    std::os::unix::fs::symlink(&mine, w.mirror_root.join(part)).expect("link");
+    let report = w.run(&config);
+    assert_eq!((report.downloaded, report.failed.len()), (0, 1));
+    assert_eq!(std::fs::read(&mine).expect("read"), b"");
+}
+
+#[test]
+fn the_servers_ids_for_its_vibes_are_kept_for_later_edits() {
+    let mut w = World::new();
+    let (a, _) = w.server_track("a.flac", 1);
+    let dubs = w
+        .server_lib
+        .create_vibe(&"Dubs".parse().expect("path"))
+        .expect("vibe")
+        .id;
+    w.server_lib.assign_vibe(&[a], dubs).expect("assign");
+    let config = w.config(true, &[]);
+    w.run(&config);
+    let mine = w.mac.vibes().expect("vibes")[0].id;
+    let map = w.mac.companion_vibe_map(HOST).expect("map");
+    assert_eq!(map.get(&dubs.0), Some(&mine));
+
+    // A rename on the server does not lose the match.
+    w.server_lib
+        .rename_vibe(dubs, &"Rollers".parse().expect("path"))
+        .expect("rename");
+    w.run(&config);
+    let map = w.mac.companion_vibe_map(HOST).expect("map");
+    assert_eq!(map.get(&dubs.0), Some(&mine));
 }

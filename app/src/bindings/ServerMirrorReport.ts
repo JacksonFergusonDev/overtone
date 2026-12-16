@@ -6,6 +6,15 @@ import type { ServerMirrorFailure } from "./ServerMirrorFailure";
  */
 export type ServerMirrorReport = { linked: number, downloaded: number, superseded: number, gone: number, failed: Array<ServerMirrorFailure>, 
 /**
- * The pass stopped because the disk is too full for the next file.
+ * The disk is too full: nothing was downloaded, or, if something else
+ * filled it meanwhile, the pass stopped before the next file.
  */
-out_of_space: boolean, cancelled: boolean, bytes_downloaded: number, };
+out_of_space: boolean, cancelled: boolean, bytes_downloaded: number, 
+/**
+ * Edits made here that the server took.
+ */
+edits_sent: number, 
+/**
+ * Edits made here that the server turned down (listed in the status).
+ */
+edits_rejected: number, };
