@@ -123,7 +123,9 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "fs", "io-util"] }
 tokio-util = { version = "0.7", default-features = false, features = ["io"] }
-overtone-audio = { path = "crates/audio" }
+# Default features off so headless crates (the server) need no ALSA. The desktop
+# app and the visualizer enable `playback` themselves.
+overtone-audio = { path = "crates/audio", default-features = false }
 overtone-companion = { path = "crates/companion" }
 overtone-library = { path = "crates/library" }
 overtone-sync-serato = { path = "crates/sync-serato" }

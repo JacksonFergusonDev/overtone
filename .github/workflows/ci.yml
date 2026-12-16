@@ -88,6 +88,17 @@ jobs:
       - name: Check TypeScript
         run: pnpm --dir app typecheck
 
+      # A headless build (overtone-server) must not link ALSA. This reads the
+      # dependency graph, so the runner needs no sound libraries either way.
+      - name: Check headless crates need no ALSA
+        run: |
+          cargo tree --locked --edges normal --target aarch64-unknown-linux-gnu \
+            -p overtone-core --no-default-features > "${RUNNER_TEMP}/headless-tree.txt"
+          if grep -q "alsa-sys v\|cpal v" "${RUNNER_TEMP}/headless-tree.txt"; then
+            echo "A headless crate pulls in cpal or alsa-sys" >&2
+            exit 1
+          fi
+
       - name: Check Python formatting
         run: uv run --directory scripts --locked ruff format --check .
 
