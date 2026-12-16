@@ -595,6 +595,9 @@ export function subscribeMediaCommands(): void {
   });
 }
 
+/** How long playback must stay stopped before Overtone gives up audio focus. */
+const FOCUS_RELEASE_MS = 300;
+
 /**
  * Shares audio with other apps on Android: playing takes audio focus, which
  * pauses SoundCloud or Spotify, and another app taking it pauses Overtone.
@@ -602,13 +605,41 @@ export function subscribeMediaCommands(): void {
  */
 export function shareAudioFocus(): () => void {
   const bridge = window.OvertoneAndroid;
-  if (typeof bridge?.setPlaying !== "function") return () => {};
+  const setPlaying = bridge?.setPlaying;
+  if (typeof setPlaying !== "function") return () => {};
+  const report = (playing: boolean) => setPlaying.call(bridge, playing);
+  let release: ReturnType<typeof setTimeout> | null = null;
+  const cancelRelease = () => {
+    if (release !== null) clearTimeout(release);
+    release = null;
+  };
   const unsubscribe = usePlayer.subscribe((state, prev) => {
-    if (state.playing !== prev.playing) bridge.setPlaying?.(state.playing);
+    if (state.playing === prev.playing) return;
+    cancelRelease();
+    if (state.playing) {
+      report(true);
+    } else {
+      // Moving on to the next track stops for a moment: keep focus over it.
+      release = setTimeout(() => {
+        release = null;
+        report(false);
+      }, FOCUS_RELEASE_MS);
+    }
   });
-  window.__overtoneAudioFocus = (command) =>
-    handleMediaCommand({ kind: command });
+  window.__overtoneAudioFocus = (command) => {
+    const { currentId, currentCheckId } = usePlayer.getState();
+    if (command === "pause") {
+      handleMediaCommand({ kind: "pause" });
+      // The shell waits for this, even if playback had already stopped.
+      cancelRelease();
+      report(false);
+    } else if (currentId !== null || currentCheckId !== null) {
+      // Resume what was playing; never start a track nobody chose.
+      handleMediaCommand({ kind: "play" });
+    }
+  };
   return () => {
+    cancelRelease();
     unsubscribe();
     delete window.__overtoneAudioFocus;
   };

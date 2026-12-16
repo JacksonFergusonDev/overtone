@@ -54,7 +54,11 @@ export function ContextMenu() {
       }
     };
     const onBlur = () => closeContextMenu();
-    const onScroll = () => closeContextMenu();
+    const onScroll = (event: Event) => {
+      // A long menu scrolls on its own.
+      if (menuRef.current?.contains(event.target as Node)) return;
+      closeContextMenu();
+    };
 
     window.addEventListener("mousedown", onPointerDown, true);
     window.addEventListener("keydown", onKeyDown, true);

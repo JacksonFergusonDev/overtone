@@ -29,6 +29,13 @@ class AudioFocus(context: Context, private val onCommand: (String) -> Unit) {
 
   /** Paused for a call or a short sound, so focus returning resumes playback. */
   private var resumeOnGain = false
+
+  /**
+   * A "pause" this sent hasn't reached the page yet. Until it does, the page
+   * starting playback (such as the next track at the end of one) is not the
+   * user's choice and mustn't cancel resuming after the interruption.
+   */
+  private var pausePending = false
   private var noisyRegistered = false
 
   private val request: AudioFocusRequest =
@@ -41,14 +48,15 @@ class AudioFocus(context: Context, private val onCommand: (String) -> Unit) {
       )
       // Navigation prompts and notifications duck Overtone instead of pausing it.
       .setWillPauseWhenDucked(false)
+      // Play pressed during a call waits for the call to end.
+      .setAcceptsDelayedFocusGain(true)
       .setOnAudioFocusChangeListener(::onFocusChange)
       .build()
 
   private val noisyReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-        synchronized(lock) { resumeOnGain = false }
-        onCommand("pause")
+        synchronized(lock) { pauseFor(resume = false) }
       }
     }
   }
@@ -57,15 +65,26 @@ class AudioFocus(context: Context, private val onCommand: (String) -> Unit) {
   fun setPlaying(playing: Boolean) {
     synchronized(lock) {
       if (playing) {
+        if (pausePending) return
         resumeOnGain = false
         if (!held) {
-          // A refusal (during a call) still lets playback start: the user
-          // pressed play, and Android grants focus once the call ends.
-          audioManager.requestAudioFocus(request)
-          held = true
+          when (audioManager.requestAudioFocus(request)) {
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> held = true
+            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
+              // During a call: wait, and start once Android grants focus.
+              held = true
+              pauseFor(resume = true)
+              return
+            }
+            else -> {
+              pauseFor(resume = false)
+              return
+            }
+          }
         }
         registerNoisy()
       } else {
+        pausePending = false
         unregisterNoisy()
         // Keep focus through a call or a short interruption, so Android
         // hands it back and playback resumes.
@@ -87,20 +106,21 @@ class AudioFocus(context: Context, private val onCommand: (String) -> Unit) {
         }
         if (resume) onCommand("play")
       }
-      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-        synchronized(lock) { resumeOnGain = true }
-        onCommand("pause")
-      }
-      AudioManager.AUDIOFOCUS_LOSS -> {
-        synchronized(lock) {
-          resumeOnGain = false
-          held = false
-          audioManager.abandonAudioFocusRequest(request)
-        }
-        onCommand("pause")
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> synchronized(lock) { pauseFor(resume = true) }
+      AudioManager.AUDIOFOCUS_LOSS -> synchronized(lock) {
+        held = false
+        audioManager.abandonAudioFocusRequest(request)
+        pauseFor(resume = false)
       }
       // AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK: Android lowers the volume itself.
     }
+  }
+
+  /** Tells the page to pause. Call holding [lock]. */
+  private fun pauseFor(resume: Boolean) {
+    resumeOnGain = resume
+    pausePending = true
+    onCommand("pause")
   }
 
   private fun registerNoisy() {
