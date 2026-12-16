@@ -587,8 +587,18 @@ fn restoring_an_older_backup_of_the_same_library_starts_a_new_catalog_epoch() {
     assert!(new.id > last_made, "{:?} was handed out before", new.id);
 }
 
+/// Takes the library back to the schema before migration 21, as if the
+/// previous version of the server had written it.
+fn downgrade(env: &Env) -> i64 {
+    let raw = rusqlite::Connection::open(env.state.join("library.sqlite")).expect("raw");
+    raw.execute_batch("DROP TABLE mirror_tracks; DROP TABLE mirror_hosts;")
+        .expect("undo migration 21");
+    raw.pragma_update(None, "user_version", 20).expect("older");
+    20
+}
+
 #[test]
-fn an_upgrade_keeps_one_copy_of_the_old_database_first() {
+fn an_upgrade_keeps_a_copy_of_the_old_database_first() {
     let env = env();
     three_tracks(&env);
     let config = config(&env);
@@ -597,32 +607,65 @@ fn an_upgrade_keeps_one_copy_of_the_old_database_first() {
         !env.state.join("backups").exists(),
         "no backup when nothing is migrated"
     );
+    library(&env)
+        .create_vibe(&"Dubs".parse().expect("path"))
+        .expect("vibe");
+    let old = downgrade(&env);
 
-    // The database was written by the version before this one.
-    let raw = rusqlite::Connection::open(env.state.join("library.sqlite")).expect("raw");
-    let current = overtone_library::SCHEMA_VERSION;
-    // Undo the last migration's effect on the version number only, and
-    // keep the data, to look like an older file. It is never opened as
-    // current again: the copy is what is examined.
-    raw.pragma_update(None, "user_version", current - 1)
-        .expect("older");
-    drop(raw);
-    // This file already has the last migration's tables, so applying it again
-    // fails. That is a side effect of faking an old file here. What matters is
-    // that the copy was made before the attempt.
-    let _ = config.prepare();
-    let backup = env
-        .state
-        .join("backups")
-        .join(format!("library-before-schema-{current}.sqlite"));
-    assert!(
-        backup.is_file(),
-        "the old database was copied before it was opened"
+    // Half a copy from an attempt that ran out of space, under the final name
+    // (as the first version left it) and under the temporary one.
+    let backups = env.state.join("backups");
+    let backup = backups.join(format!("library-before-schema-{}.sqlite", old + 1));
+    std::fs::create_dir_all(&backups).expect("mkdir");
+    std::fs::write(&backup, b"SQLite format 3\0 and then nothing").expect("half");
+    std::fs::write(backup.with_extension("partial"), b"half").expect("half");
+
+    config.prepare().expect("upgrade");
+    assert_eq!(
+        library(&env).summary().expect("summary").schema_version,
+        overtone_library::SCHEMA_VERSION
     );
     assert_eq!(
         Library::schema_version_on_disk(&backup).expect("version"),
-        Some(current - 1)
+        Some(old)
     );
+    let vibes: i64 = rusqlite::Connection::open(&backup)
+        .expect("copy")
+        .query_row("SELECT COUNT(*) FROM vibes", [], |row| row.get(0))
+        .expect("vibes");
+    assert_eq!(vibes, 1, "the copy has the data");
+    assert_eq!(std::fs::read_dir(&backups).expect("list").count(), 1);
+}
+
+#[test]
+fn an_upgrade_does_not_go_ahead_without_its_copy() {
+    let env = env();
+    let config = config(&env);
+    config.prepare().expect("first start");
+    let old = downgrade(&env);
+    // The copy can't be made: a file is where its folder goes.
+    std::fs::write(env.state.join("backups"), b"").expect("in the way");
+    config.prepare().expect_err("no copy, no upgrade");
+    assert_eq!(
+        Library::schema_version_on_disk(&env.state.join("library.sqlite")).expect("version"),
+        Some(old)
+    );
+}
+
+#[test]
+fn pairing_and_device_commands_leave_an_old_library_to_the_server() {
+    let env = env();
+    config(&env).prepare().expect("first start");
+    let old = downgrade(&env);
+    let refused = overtone_server::pairing::list_devices(&env.state).expect_err("old library");
+    assert!(matches!(refused, ServerError::NeedsUpgrade(_)), "{refused}");
+    assert_eq!(
+        Library::schema_version_on_disk(&env.state.join("library.sqlite")).expect("version"),
+        Some(old),
+        "not upgraded behind the server's back"
+    );
+    config(&env).prepare().expect("the server upgrades it");
+    overtone_server::pairing::list_devices(&env.state).expect("then it works");
 }
 
 #[test]
