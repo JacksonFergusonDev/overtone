@@ -466,3 +466,12 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 - [ ] Switch directly between **Particles**, **Ink**, and **Flame** on Android: confirm each stays as sharp after the switch as on its first show.
 - [ ] Right after installing, open a native visualizer and press Home at once, before it appears: confirm the app leaves without freezing, and the visualizer draws when you return.
 - [ ] With a native visualizer showing, change the font size or display size in Android's settings and return: confirm the visualizer works when you open it again.
+
+## Desktop-to-mobile companion sync
+
+- [ ] On your Mac, open **Settings > Mobile companion**, click **Start host**, then **Pair a phone**: confirm the LAN address and a 6-digit code appear.
+- [ ] On your Android phone on the same Wi-Fi (or Tailscale), open **Settings > Desktop companion**, enter the Mac address and 6-digit code, and tap **Pair and sync**: confirm your Mac's tracks, Vibes, and waveforms appear in the mobile Library without manually copying files.
+- [ ] Tap an uncached track in the mobile Library: confirm it downloads on demand into the phone cache and starts playing with scrubbing and visualizers working.
+- [ ] Switch **Audio quality** to **Compact AAC 256 kbps**, pin a Vibe with lossless FLAC tracks, and tap **Download pinned**: confirm the tracks transcode on the Mac via `ffmpeg` (`aac_at`) and play on the phone even in Airplane Mode.
+- [ ] On the phone, assign a Vibe, mark a flagged track as **Verified OK**, and edit a metadata field, then tap **Sync now**: confirm all three edits appear in your Mac's desktop Library.
+- [ ] On the Mac, click **Revoke** next to the paired phone: confirm subsequent sync requests from that phone are rejected with an unauthorized error until re-paired.

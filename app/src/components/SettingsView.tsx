@@ -28,6 +28,7 @@ import { useLibrary } from "../store/library";
 import { notify, notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";
 import { AppleCard, MusicMapCard } from "./AppleSettings";
+import { CompanionCard } from "./CompanionSettings";
 import { FilesCard, LookupCard } from "./FilesSettings";
 import { VisualizerCreditLink } from "./VisualizerCreditLink";
 
@@ -541,6 +542,7 @@ export function SettingsView() {
         <h1 className="view-title">Settings</h1>
       </header>
       <Folders />
+      <CompanionCard />
       <Scan />
       <ImportCheckCard />
       <PlaybackCard />

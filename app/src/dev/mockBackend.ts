@@ -1496,6 +1496,80 @@ export function createMockBackend(): (
           },
           elapsed_ms: 5,
         };
+      case "companion_server_status":
+        return {
+          running: false,
+          port: null,
+          host_id: "mock-host-1",
+          host_name: "Mock MacBook Air",
+          urls: [],
+          devices: [],
+          transcode_available: true,
+        };
+      case "companion_start_server":
+        return {
+          running: true,
+          port: 4242,
+          host_id: "mock-host-1",
+          host_name: "Mock MacBook Air",
+          urls: ["http://192.168.1.42:4242"],
+          devices: [],
+          transcode_available: true,
+        };
+      case "companion_stop_server":
+        return {
+          running: false,
+          port: null,
+          host_id: "mock-host-1",
+          host_name: "Mock MacBook Air",
+          urls: [],
+          devices: [],
+          transcode_available: true,
+        };
+      case "companion_create_pairing":
+        return {
+          protocol_version: 1,
+          host_id: "mock-host-1",
+          host_name: "Mock MacBook Air",
+          urls: ["http://192.168.1.42:4242"],
+          code: "123456",
+          expires_at: Date.now() + 300_000,
+        };
+      case "companion_revoke_device":
+        return true;
+      case "companion_status":
+        return { hosts: [] };
+      case "companion_pair":
+      case "companion_sync":
+        return {
+          host_id: "mock-host-1",
+          ops_pushed: 0,
+          ops_skipped: 0,
+          import: {
+            server_rev: 1,
+            unchanged: false,
+            tracks_imported: state.tracks.length,
+            tracks_removed: 0,
+            vibes_synced: state.vibes.length,
+          },
+        };
+      case "companion_unpair":
+        return true;
+      case "companion_set_prefs":
+        return {
+          host_id: String(args.hostId ?? "mock-host-1"),
+          name: "Mock MacBook Air",
+          base_url: "http://192.168.1.42:4242",
+          last_rev: 1,
+          last_synced_at: Date.now(),
+          audio_quality: String(args.audioQuality ?? "original"),
+          cache_limit_mb: Number(args.cacheLimitMb ?? 4096),
+          created_at: Date.now(),
+        };
+      case "companion_pin_vibe":
+        return args.pinned ? [String(args.vibeSlug ?? "")] : [];
+      case "companion_download_pinned":
+        return { downloaded: 0, failed: 0, cache_bytes: 0 };
       default: {
         const handler = handlers[cmd] ?? metadata.sync[cmd];
         if (!handler) fail("internal", `mock backend has no command ${cmd}`);
