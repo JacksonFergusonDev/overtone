@@ -13,24 +13,78 @@ pub fn vibes(state: &AppState) -> Result<Vec<Vibe>, CommandError> {
 
 pub fn create(state: &AppState, path: &str) -> Result<Vibe, CommandError> {
     let path = parse_vibe(path)?;
-    state.with_library(|library| Ok(library.create_vibe(&path)?))
+    state.with_library(|library| {
+        let vibe = library.create_vibe(&path)?;
+        super::companion::record_global_op(
+            library,
+            &overtone_companion::CompanionOp::VibeCreate {
+                path: vibe.path.to_string(),
+            },
+        );
+        Ok(vibe)
+    })
 }
 
 pub fn rename(state: &AppState, id: VibeId, new_path: &str) -> Result<Vibe, CommandError> {
     let new_path = parse_vibe(new_path)?;
-    state.with_library(|library| Ok(library.rename_vibe(id, &new_path)?))
+    state.with_library(|library| {
+        let old_slug = library.vibe(id)?.path.slug();
+        let vibe = library.rename_vibe(id, &new_path)?;
+        super::companion::record_global_op(
+            library,
+            &overtone_companion::CompanionOp::VibeRename {
+                old_slug,
+                new_path: vibe.path.to_string(),
+            },
+        );
+        Ok(vibe)
+    })
 }
 
 pub fn delete(state: &AppState, id: VibeId) -> Result<(), CommandError> {
-    state.with_library(|library| Ok(library.delete_vibe(id)?))
+    state.with_library(|library| {
+        let slug = library.vibe(id)?.path.slug();
+        library.delete_vibe(id)?;
+        super::companion::record_global_op(
+            library,
+            &overtone_companion::CompanionOp::VibeDelete { slug },
+        );
+        Ok(())
+    })
 }
 
 pub fn assign(state: &AppState, tracks: &[TrackId], id: VibeId) -> Result<(), CommandError> {
-    state.with_library(|library| Ok(library.assign_vibe(tracks, id)?))
+    state.with_library(|library| {
+        library.assign_vibe(tracks, id)?;
+        let slug = library.vibe(id)?.path.slug();
+        for &track_id in tracks {
+            let vibe_slug = slug.clone();
+            super::companion::record_track_op(library, track_id, |remote_track_id| {
+                overtone_companion::CompanionOp::VibeAssign {
+                    remote_track_id,
+                    vibe_slug,
+                }
+            });
+        }
+        Ok(())
+    })
 }
 
 pub fn unassign(state: &AppState, tracks: &[TrackId], id: VibeId) -> Result<(), CommandError> {
-    state.with_library(|library| Ok(library.unassign_vibe(tracks, id)?))
+    state.with_library(|library| {
+        library.unassign_vibe(tracks, id)?;
+        let slug = library.vibe(id)?.path.slug();
+        for &track_id in tracks {
+            let vibe_slug = slug.clone();
+            super::companion::record_track_op(library, track_id, |remote_track_id| {
+                overtone_companion::CompanionOp::VibeUnassign {
+                    remote_track_id,
+                    vibe_slug,
+                }
+            });
+        }
+        Ok(())
+    })
 }
 
 #[tauri::command(async)]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-companion-pin-vibe"
+description = "Enables the companion_pin_vibe command without any pre-configured scope."
+commands.allow = ["companion_pin_vibe"]
+
+[[permission]]
+identifier = "deny-companion-pin-vibe"
+description = "Denies the companion_pin_vibe command without any pre-configured scope."
+commands.deny = ["companion_pin_vibe"]

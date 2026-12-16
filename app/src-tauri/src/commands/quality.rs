@@ -26,6 +26,12 @@ pub fn mark_review(
 ) -> Result<Track, CommandError> {
     state.with_library(|library| {
         library.set_review(track_id, review)?;
+        super::companion::record_track_op(library, track_id, |remote_track_id| {
+            overtone_companion::CompanionOp::SetReview {
+                remote_track_id,
+                review,
+            }
+        });
         Ok(library.track(track_id)?)
     })
 }
@@ -34,14 +40,41 @@ pub fn waveform_peaks(
     state: &AppState,
     track_id: TrackId,
 ) -> Result<Option<WaveformPeaks>, CommandError> {
-    state.with_library(|library| {
+    if let Some(local) = state.with_library(|library| {
         Ok(library
             .waveform(track_id)?
             .and_then(|stored| Waveform::decode(&stored.data))
             .map(|waveform| WaveformPeaks {
                 buckets: waveform.buckets,
             }))
-    })
+    })? {
+        return Ok(Some(local));
+    }
+
+    // If this is a companion track without a cached waveform yet, fetch it on demand.
+    let remote = state.with_library(|library| {
+        let Some(ct) = library.companion_track_by_local_id(track_id)? else {
+            return Ok(None);
+        };
+        let Some(host) = library.companion_host(&ct.host_id)? else {
+            return Ok(None);
+        };
+        Ok(Some((host, ct.remote_track_id)))
+    })?;
+    let Some((host, remote_track_id)) = remote else {
+        return Ok(None);
+    };
+    let client = overtone_companion::CompanionClient::new(&host.base_url, &host.token);
+    let Ok(Some(bytes)) = client.fetch_waveform(remote_track_id) else {
+        return Ok(None);
+    };
+    let _ = state.with_library(|library| {
+        library.save_waveform(track_id, ANALYZER_VERSION, &bytes)?;
+        Ok(())
+    });
+    Ok(Waveform::decode(&bytes).map(|waveform| WaveformPeaks {
+        buckets: waveform.buckets,
+    }))
 }
 
 /// Audits `ids` (or every track needing analysis, including a key, when

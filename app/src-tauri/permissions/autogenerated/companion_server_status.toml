@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-companion-server-status"
+description = "Enables the companion_server_status command without any pre-configured scope."
+commands.allow = ["companion_server_status"]
+
+[[permission]]
+identifier = "deny-companion-server-status"
+description = "Denies the companion_server_status command without any pre-configured scope."
+commands.deny = ["companion_server_status"]

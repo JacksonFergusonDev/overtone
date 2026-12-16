@@ -49,15 +49,23 @@ pub async fn player_load(
     state.next_double_prepare_gen();
     let player = Arc::clone(state.player());
     let artwork_dir = state.now_playing_dir().to_path_buf();
+    let library_path = state.library_path().to_path_buf();
+    let companion_cache_dir = state.companion_cache_dir().to_path_buf();
     let (playback, artwork) = tauri::async_runtime::spawn_blocking(move || {
-        let playback = player.load(path.clone(), autoplay, duration_sec);
+        let playable_path = super::companion::resolve_playable_path(
+            &library_path,
+            &companion_cache_dir,
+            track_id,
+            path,
+        )?;
+        let playback = player.load(playable_path.clone(), autoplay, duration_sec);
         // Only the tags are read, after playback has started.
-        let artwork =
-            read_cover_art(&path).and_then(|bytes| cache_artwork(&artwork_dir, track_id, &bytes));
-        (playback, artwork)
+        let artwork = read_cover_art(&playable_path)
+            .and_then(|bytes| cache_artwork(&artwork_dir, track_id, &bytes));
+        Ok::<_, CommandError>((playback, artwork))
     })
     .await
-    .map_err(|err| join_error(&err))?;
+    .map_err(|err| join_error(&err))??;
     now_playing.artwork = artwork;
     state.media().set_track(now_playing, &playback);
     Ok(playback)

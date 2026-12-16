@@ -204,7 +204,18 @@ pub fn set_track_field(
     value: Option<String>,
 ) -> Result<FieldValue, CommandError> {
     let field = parse_field(&field)?;
-    state.with_library(|library| Ok(library.set_user_field(track_id, field, value.as_deref())?))
+    state.with_library(|library| {
+        let updated = library.set_user_field(track_id, field, value.as_deref())?;
+        let op_value = updated.value.clone();
+        super::companion::record_track_op(library, track_id, |remote_track_id| {
+            overtone_companion::CompanionOp::SetFieldOverride {
+                remote_track_id,
+                field,
+                value: op_value,
+            }
+        });
+        Ok(updated)
+    })
 }
 
 #[tauri::command(async)]
@@ -216,6 +227,12 @@ pub fn reset_track_field(
     let field = parse_field(&field)?;
     state.with_library(|library| {
         library.clear_field_override(track_id, field)?;
+        super::companion::record_track_op(library, track_id, |remote_track_id| {
+            overtone_companion::CompanionOp::ClearFieldOverride {
+                remote_track_id,
+                field,
+            }
+        });
         Ok(library.field_value(track_id, field)?)
     })
 }

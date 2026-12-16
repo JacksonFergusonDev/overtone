@@ -29,6 +29,9 @@ pub struct AppState {
     model_dir: PathBuf,
     beats_dir: PathBuf,
     now_playing_dir: PathBuf,
+    companion_cache_dir: PathBuf,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    companion_transcode_dir: PathBuf,
     apple_cache_file: PathBuf,
     /// The Apple feature probe's answer, once it has run this session.
     apple_features: Mutex<Option<AppleFeatures>>,
@@ -51,6 +54,8 @@ pub struct AppState {
     check_session: Mutex<CheckSession>,
     check_busy: Arc<AtomicBool>,
     check_cancel: Arc<AtomicBool>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    companion_server: Mutex<Option<overtone_companion::CompanionServerHandle>>,
 }
 
 /// Active standalone quality-check session (kept in memory for inspection and
@@ -90,6 +95,9 @@ impl AppState {
             model_dir: cache_root.join("models"),
             beats_dir: cache_root.join("beats"),
             now_playing_dir: cache_root.join("now-playing"),
+            companion_cache_dir: cache_root.join("companion-cache"),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            companion_transcode_dir: cache_root.join("companion-transcode"),
             apple_cache_file: cache_root.join("apple-capabilities.json"),
             apple_features: Mutex::default(),
             music_analyzer: Mutex::default(),
@@ -104,6 +112,8 @@ impl AppState {
             check_session: Mutex::default(),
             check_busy: Arc::default(),
             check_cancel: Arc::default(),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            companion_server: Mutex::default(),
         }
     }
 
@@ -113,6 +123,20 @@ impl AppState {
 
     pub fn spectrogram_dir(&self) -> &Path {
         &self.spectrogram_dir
+    }
+
+    pub fn companion_cache_dir(&self) -> &Path {
+        &self.companion_cache_dir
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn companion_transcode_dir(&self) -> &Path {
+        &self.companion_transcode_dir
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn companion_server(&self) -> &Mutex<Option<overtone_companion::CompanionServerHandle>> {
+        &self.companion_server
     }
 
     /// Beat This! models and cached results.
