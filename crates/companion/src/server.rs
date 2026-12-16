@@ -1,8 +1,10 @@
 //! Embedded `axum` HTTP server for the desktop companion host.
 
+use std::io::Write as _;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, Query, State};
@@ -10,6 +12,8 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use overtone_library::Library;
 use overtone_model::TrackId;
 use serde::Deserialize;
@@ -52,6 +56,28 @@ pub struct CompanionServerConfig {
 struct ServerState {
     config: Arc<CompanionServerConfig>,
     transcode_permits: Arc<Semaphore>,
+    catalog_cache: Arc<Mutex<Option<Arc<CachedCatalog>>>>,
+    catalog_builds: Arc<AtomicU64>,
+}
+
+/// The full catalog as of one revision, as JSON, and gzipped once someone asks.
+/// Building it reads every track, so it is built once per revision and shared.
+struct CachedCatalog {
+    rev: u64,
+    epoch: String,
+    json: Vec<u8>,
+    gzip: OnceLock<Vec<u8>>,
+}
+
+impl CachedCatalog {
+    fn gzipped(&self) -> &[u8] {
+        self.gzip.get_or_init(|| {
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+            // Writing to a Vec cannot fail.
+            let _ = encoder.write_all(&self.json);
+            encoder.finish().unwrap_or_default()
+        })
+    }
 }
 
 /// Handle to a running companion HTTP server. Dropping the handle does not
@@ -61,6 +87,7 @@ pub struct CompanionServerHandle {
     host_id: String,
     host_name: String,
     library_path: PathBuf,
+    catalog_builds: Arc<AtomicU64>,
     shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -86,6 +113,14 @@ impl CompanionServerHandle {
             &self.host_name,
             reachable_urls(self.addr.port()),
         )
+    }
+
+    /// How many times the full catalog has been built from the library since
+    /// the server started. It is built once per revision, however many clients
+    /// ask.
+    #[must_use]
+    pub fn catalog_builds(&self) -> u64 {
+        self.catalog_builds.load(Ordering::Relaxed)
     }
 
     /// Signals the background server task to shut down gracefully.
@@ -133,12 +168,15 @@ pub async fn start_server(
         .map_err(|err| CompanionError::Server(format!("local_addr: {err}")))?;
 
     let library_path = config.library_path.clone();
+    let catalog_builds = Arc::new(AtomicU64::new(0));
     let host_id = config.host_id.clone();
     let host_name = config.host_name.clone();
     let permits = config.max_concurrent_transcodes.max(1);
     let state = ServerState {
         config: Arc::new(config),
         transcode_permits: Arc::new(Semaphore::new(permits)),
+        catalog_cache: Arc::new(Mutex::new(None)),
+        catalog_builds: Arc::clone(&catalog_builds),
     };
 
     let app = Router::new()
@@ -165,6 +203,7 @@ pub async fn start_server(
         host_id,
         host_name,
         library_path,
+        catalog_builds,
         shutdown_tx: Mutex::new(Some(shutdown_tx)),
     })
 }
@@ -357,20 +396,75 @@ async fn handle_catalog(
     State(state): State<ServerState>,
     headers: HeaderMap,
     Query(query): Query<CatalogQuery>,
-) -> Result<Json<crate::protocol::CatalogResponse>, (StatusCode, String)> {
+) -> Result<Response, (StatusCode, String)> {
     let lib_path = state.config.library_path.clone();
     let host_id = state.config.host_id.clone();
+    let cache = Arc::clone(&state.catalog_cache);
+    let builds = Arc::clone(&state.catalog_builds);
+    let wants_gzip = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|part| part.trim().starts_with("gzip")));
 
     tokio::task::spawn_blocking(move || {
-        let lib = Library::open(&lib_path)
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let internal =
+            |e: &dyn std::fmt::Display| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+        let lib = Library::open(&lib_path).map_err(|e| internal(&e))?;
         let _device_id = authenticate_request(&lib, &headers)?;
-        let catalog = export_catalog(&lib, &host_id, query.since_rev)
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        Ok(Json(catalog))
+        let rev = lib.companion_server_rev().map_err(|e| internal(&e))?;
+
+        // Nothing new: a small answer, not worth caching.
+        if query.since_rev > 0 && query.since_rev == rev {
+            let unchanged =
+                export_catalog(&lib, &host_id, query.since_rev).map_err(|e| internal(&e))?;
+            let json = serde_json::to_vec(&unchanged).map_err(|e| internal(&e))?;
+            return Ok(json_response(json, false));
+        }
+
+        let epoch = lib.companion_catalog_epoch().map_err(|e| internal(&e))?;
+        let cached = {
+            // Held while building, so requests that arrive together share one
+            // build instead of each reading the whole library.
+            let mut slot = cache
+                .lock()
+                .map_err(|_| internal(&"catalog cache lock poisoned"))?;
+            if let Some(hit) = slot.as_ref().filter(|c| c.rev == rev && c.epoch == epoch) {
+                Arc::clone(hit)
+            } else {
+                let catalog = export_catalog(&lib, &host_id, 0).map_err(|e| internal(&e))?;
+                builds.fetch_add(1, Ordering::Relaxed);
+                let built = Arc::new(CachedCatalog {
+                    rev: catalog.server_rev,
+                    epoch: catalog.catalog_epoch.clone(),
+                    json: serde_json::to_vec(&catalog).map_err(|e| internal(&e))?,
+                    gzip: OnceLock::new(),
+                });
+                *slot = Some(Arc::clone(&built));
+                built
+            }
+        };
+        Ok(if wants_gzip {
+            json_response(cached.gzipped().to_vec(), true)
+        } else {
+            json_response(cached.json.clone(), false)
+        })
     })
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+}
+
+fn json_response(body: Vec<u8>, gzip: bool) -> Response {
+    let mut response = Response::new(Body::from(body));
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    headers.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    if gzip {
+        headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
+    response
 }
 
 async fn handle_waveform(

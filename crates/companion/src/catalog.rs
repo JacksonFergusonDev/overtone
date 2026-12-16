@@ -44,12 +44,26 @@ pub fn export_catalog(
     host_id: &str,
     since_rev: u64,
 ) -> Result<CatalogResponse, CompanionError> {
+    // Created before the snapshot: the first call writes a setting.
+    let catalog_epoch = lib.companion_catalog_epoch()?;
+    // One snapshot, so a scan or an edit landing meanwhile can't leave the
+    // revision describing different data than the tracks and Vibes.
+    lib.read_snapshot(|lib| export_catalog_snapshot(lib, host_id, since_rev, catalog_epoch))
+}
+
+fn export_catalog_snapshot(
+    lib: &Library,
+    host_id: &str,
+    since_rev: u64,
+    catalog_epoch: String,
+) -> Result<CatalogResponse, CompanionError> {
     let server_rev = lib.companion_server_rev()?;
     if since_rev > 0 && since_rev == server_rev {
         return Ok(CatalogResponse {
             protocol_version: PROTOCOL_VERSION,
             host_id: host_id.to_string(),
             server_rev,
+            catalog_epoch,
             unchanged: true,
             vibes: Vec::new(),
             tracks: Vec::new(),
@@ -121,6 +135,7 @@ pub fn export_catalog(
         protocol_version: PROTOCOL_VERSION,
         host_id: host_id.to_string(),
         server_rev,
+        catalog_epoch,
         unchanged: false,
         vibes: catalog_vibes,
         tracks: catalog_tracks,
@@ -134,6 +149,9 @@ pub fn import_catalog(
     catalog: &CatalogResponse,
 ) -> Result<SyncImportStats, CompanionError> {
     if catalog.unchanged {
+        if !catalog.catalog_epoch.is_empty() {
+            lib.set_companion_host_epoch(host_id, &catalog.catalog_epoch)?;
+        }
         return Ok(SyncImportStats {
             server_rev: catalog.server_rev,
             unchanged: true,
@@ -151,6 +169,12 @@ pub fn import_catalog(
             .entry(existing.path.slug())
             .or_insert(existing.id);
     }
+
+    // A track with an edit still queued keeps its Vibes, overrides, and review
+    // as the user left them. The edit is on its way, and the sync after it
+    // settles brings this device in line either way. Reverting it here would
+    // flip the screen back and forth.
+    let pending = lib.companion_pending_track_ids(host_id)?;
 
     // 2. Upsert each desktop track and reconcile its metadata/vibes/reports.
     let mut seen_remote_ids: HashSet<i64> = HashSet::with_capacity(catalog.tracks.len());
@@ -203,15 +227,24 @@ pub fn import_catalog(
         lib.replace_track_key_bpm(local_id, &ct.key_bpm)?;
         lib.save_grid_review(local_id, ct.grid_review)?;
 
+        let edits_pending = pending.contains(&ct.remote_track_id);
+
         // Reconcile quality report (preserving reviewed state from desktop).
         if let Some(report) = &ct.quality {
             lib.save_quality_report(local_id, report)?;
-            lib.set_review(local_id, report.review)?;
+            if !edits_pending {
+                lib.set_review(local_id, report.review)?;
+            }
         }
 
         // Reconcile loudness report.
         if let Some(loudness) = &ct.loudness {
             lib.save_loudness(local_id, loudness)?;
+        }
+
+        if edits_pending {
+            tracks_imported += 1;
+            continue;
         }
 
         // Reconcile vibe assignments for this companion track.
@@ -267,6 +300,9 @@ pub fn import_catalog(
     }
 
     lib.update_companion_host_sync(host_id, catalog.server_rev)?;
+    if !catalog.catalog_epoch.is_empty() {
+        lib.set_companion_host_epoch(host_id, &catalog.catalog_epoch)?;
+    }
 
     Ok(SyncImportStats {
         server_rev: catalog.server_rev,
@@ -474,16 +510,37 @@ fn find_vibe_by_slug(lib: &Library, slug: &str) -> Result<Option<VibeId>, Librar
         .map(|v| v.id))
 }
 
-fn require_vibe(lib: &Library, slug: &str) -> Result<VibeId, OpError> {
-    find_vibe_by_slug(lib, slug)?
-        .ok_or_else(|| OpError::Rejected(format!("vibe '{slug}' not found")))
+/// The Vibe an op names: by the host's ID when the op has one, which survives a
+/// rename, and by slug when it does not. An ID that no longer exists means the
+/// Vibe was deleted, even if another Vibe has taken its name.
+fn find_vibe_for_op(
+    lib: &Library,
+    vibe_id: Option<i64>,
+    slug: &str,
+) -> Result<Option<VibeId>, LibraryError> {
+    match vibe_id {
+        Some(id) => Ok(find_vibe(lib, VibeId(id))?.map(|v| v.id)),
+        None => find_vibe_by_slug(lib, slug),
+    }
 }
 
-/// Last write wins: rejects an edit older than the desktop's own.
-fn require_newer(edited_at: UnixMillis, desktop_at: Option<UnixMillis>) -> Result<(), OpError> {
-    if desktop_at.is_some_and(|at| at > edited_at) {
+fn require_vibe(lib: &Library, vibe_id: Option<i64>, slug: &str) -> Result<VibeId, OpError> {
+    find_vibe_for_op(lib, vibe_id, slug)?.ok_or_else(|| {
+        OpError::Rejected(if vibe_id.is_some() {
+            format!("vibe '{slug}' was deleted")
+        } else {
+            format!("vibe '{slug}' not found")
+        })
+    })
+}
+
+/// Last write wins: rejects an edit made before the latest change to the same
+/// thing. `latest` is when that thing last changed here, as a time on this
+/// machine's clock, and includes removals (see `edit_times` in the library).
+fn require_newer(edited_at: UnixMillis, latest: Option<UnixMillis>) -> Result<(), OpError> {
+    if latest.is_some_and(|at| at > edited_at) {
         return Err(OpError::Rejected(
-            "the desktop has a newer edit".to_string(),
+            "a newer edit to this was already applied".to_string(),
         ));
     }
     Ok(())
@@ -494,28 +551,41 @@ fn apply_single_op(lib: &Library, op: &CompanionOp, edited_at: UnixMillis) -> Re
         CompanionOp::VibeCreate { path } => {
             lib.create_vibe(&VibePath::parse(path)?)?;
         }
-        CompanionOp::VibeRename { old_slug, new_path } => {
-            let id = require_vibe(lib, old_slug)?;
+        CompanionOp::VibeRename {
+            old_slug,
+            new_path,
+            vibe_id,
+        } => {
+            let id = require_vibe(lib, *vibe_id, old_slug)?;
             lib.rename_vibe(id, &VibePath::parse(new_path)?)?;
         }
-        CompanionOp::VibeDelete { slug } => {
-            if let Some(id) = find_vibe_by_slug(lib, slug)? {
+        CompanionOp::VibeDelete { slug, vibe_id } => {
+            // A delete beats edits to the Vibe's assignments, whenever they
+            // were made: afterwards they are refused as "deleted".
+            if let Some(id) = find_vibe_for_op(lib, *vibe_id, slug)? {
                 lib.delete_vibe(id)?;
             }
         }
         CompanionOp::VibeAssign {
             remote_track_id,
             vibe_slug,
+            vibe_id,
         } => {
-            let id = require_vibe(lib, vibe_slug)?;
-            lib.assign_vibe(&[TrackId(*remote_track_id)], id)?;
+            let vibe = require_vibe(lib, *vibe_id, vibe_slug)?;
+            let track = TrackId(*remote_track_id);
+            require_newer(edited_at, lib.vibe_pair_changed_at(track, vibe)?)?;
+            lib.assign_vibe_at(&[track], vibe, edited_at)?;
         }
         CompanionOp::VibeUnassign {
             remote_track_id,
             vibe_slug,
+            vibe_id,
         } => {
-            if let Some(id) = find_vibe_by_slug(lib, vibe_slug)? {
-                lib.unassign_vibe(&[TrackId(*remote_track_id)], id)?;
+            // Nothing to remove from a Vibe that is gone.
+            if let Some(vibe) = find_vibe_for_op(lib, *vibe_id, vibe_slug)? {
+                let track = TrackId(*remote_track_id);
+                require_newer(edited_at, lib.vibe_pair_changed_at(track, vibe)?)?;
+                lib.unassign_vibe_at(&[track], vibe, edited_at)?;
             }
         }
         CompanionOp::SetReview {
@@ -523,8 +593,7 @@ fn apply_single_op(lib: &Library, op: &CompanionOp, edited_at: UnixMillis) -> Re
             review,
         } => {
             let track = TrackId(*remote_track_id);
-            let reviewed_at = lib.track(track)?.quality.and_then(|q| q.reviewed_at);
-            require_newer(edited_at, reviewed_at)?;
+            require_newer(edited_at, lib.review_changed_at(track)?)?;
             lib.set_review_at(track, *review, edited_at)?;
         }
         CompanionOp::SetFieldOverride {
@@ -533,7 +602,7 @@ fn apply_single_op(lib: &Library, op: &CompanionOp, edited_at: UnixMillis) -> Re
             value,
         } => {
             let track = TrackId(*remote_track_id);
-            require_newer(edited_at, lib.field_override_set_at(track, *field)?)?;
+            require_newer(edited_at, lib.field_override_changed_at(track, *field)?)?;
             lib.set_user_field_at(track, *field, value.as_deref(), edited_at)?;
         }
         CompanionOp::ClearFieldOverride {
@@ -541,8 +610,8 @@ fn apply_single_op(lib: &Library, op: &CompanionOp, edited_at: UnixMillis) -> Re
             field,
         } => {
             let track = TrackId(*remote_track_id);
-            require_newer(edited_at, lib.field_override_set_at(track, *field)?)?;
-            lib.clear_field_override(track, *field)?;
+            require_newer(edited_at, lib.field_override_changed_at(track, *field)?)?;
+            lib.clear_field_override_at(track, *field, edited_at)?;
         }
     }
     Ok(())

@@ -131,6 +131,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         companion::companion_start_server,
         companion::companion_stop_server,
         companion::companion_create_pairing,
+        companion::companion_dismiss_rejected_op,
         companion::companion_revoke_device,
         companion::companion_status,
         companion::companion_pair,

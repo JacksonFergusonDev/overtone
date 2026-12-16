@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use overtone_library::{CompanionAudioQuality, CompanionHost, Library};
+use overtone_library::{CompanionAudioQuality, CompanionHost, CompanionOutboxEntry, Library};
 use overtone_model::TrackId;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -34,6 +34,9 @@ const AUDIO_READ_TIMEOUT: Duration = Duration::from_mins(5);
 /// Largest JSON response accepted. A catalog takes about 1.2 KB per track, so
 /// this leaves room for several hundred thousand tracks.
 const MAX_JSON_BYTES: u64 = 512 * 1024 * 1024;
+
+/// How long an edit the host turned down stays in the list (30 days).
+const REJECTED_OP_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 /// Ops sent per request, well under the server's 2 MB request limit.
 const OPS_PER_REQUEST: usize = 500;
@@ -302,6 +305,10 @@ pub fn sync_with_host(
     let mut ops_pushed = 0usize;
     let mut ops_skipped = 0usize;
 
+    let queued: HashMap<String, CompanionOutboxEntry> = outbox
+        .iter()
+        .map(|entry| (entry.op_id.clone(), entry.clone()))
+        .collect();
     let envelopes = outbox
         .into_iter()
         .map(|entry| {
@@ -317,15 +324,34 @@ pub fn sync_with_host(
         ops_pushed += resp.applied.len();
         ops_skipped += resp.skipped.len();
 
+        // An edit the host turns down is dropped from the queue, but kept for
+        // 30 days with the reason, so a lost edit leaves a trace.
+        for skipped in &resp.skipped {
+            if let Some(entry) = queued.get(&skipped.op_id) {
+                lib.record_rejected_companion_op(&host.host_id, entry, &skipped.reason)?;
+            }
+        }
         let mut settled = resp.applied;
         settled.extend(resp.skipped.into_iter().map(|s| s.op_id));
         lib.delete_companion_outbox_ops(&settled)?;
     }
+    lib.prune_rejected_companion_ops(now_millis().saturating_sub(REJECTED_OP_RETENTION_MS))?;
 
     // The desktop turned an edit down, so this phone shows a value the desktop
     // doesn't have. Ask for everything, even if the revision hasn't moved.
     let since_rev = if ops_skipped > 0 { 0 } else { host.last_rev };
-    let catalog = client.fetch_catalog(since_rev)?;
+    let mut catalog = client.fetch_catalog(since_rev)?;
+    // Revision numbers only compare within one epoch. If the host's database
+    // was restored or replaced, an equal or lower number means nothing, so
+    // take everything.
+    let known_epoch = lib.companion_host_epoch(&host.host_id)?;
+    if since_rev > 0
+        && known_epoch.is_some_and(|known| {
+            !catalog.catalog_epoch.is_empty() && known != catalog.catalog_epoch
+        })
+    {
+        catalog = client.fetch_catalog(0)?;
+    }
     let import = import_catalog(lib, &host.host_id, &catalog)?;
 
     Ok(SyncSummary {
@@ -620,6 +646,7 @@ mod integration_tests {
                     CompanionOp::VibeAssign {
                         remote_track_id: ct.remote_track_id,
                         vibe_slug: "peak-time".to_string(),
+                        vibe_id: None,
                     },
                     CompanionOp::SetReview {
                         remote_track_id: ct.remote_track_id,

@@ -2,6 +2,8 @@
 //! covering what each side may have changed since the last sync.
 #![cfg(feature = "server")]
 
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 
 use overtone_companion::server::{CompanionServerHandle, start_server};
@@ -592,6 +594,7 @@ fn a_rejected_edit_is_undone_on_the_phone() {
     pair.queue(&CompanionOp::VibeAssign {
         remote_track_id: track.0,
         vibe_slug: "nowhere".to_string(),
+        vibe_id: None,
     });
     // The desktop has no such Vibe and nothing else changed there.
     let summary = pair.sync();
@@ -658,4 +661,206 @@ fn hi_res_files_transcode_to_compact_aac() {
         .expect("prefs");
     let audio = std::fs::read(pair.download(pair.phone_id(track))).expect("read");
     assert_eq!(&audio[4..8], b"ftyp", "an MP4 file");
+}
+
+/// One plain HTTP request, so the test sees the headers `ureq` hides: the
+/// response's `Content-Encoding` and its raw body.
+fn raw_get(port: u16, path: &str, token: &str, gzip: bool) -> (String, Vec<u8>) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    let encoding = if gzip {
+        "Accept-Encoding: gzip\r\n"
+    } else {
+        ""
+    };
+    write!(
+        stream,
+        "GET {path} HTTP/1.0\r\nAuthorization: Bearer {token}\r\n{encoding}\r\n"
+    )
+    .expect("send");
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).expect("read");
+    let split = response
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("headers end");
+    let headers = String::from_utf8_lossy(&response[..split]).to_lowercase();
+    (headers, response[split + 4..].to_vec())
+}
+
+#[test]
+fn the_catalog_is_built_once_per_revision_and_compressed_on_request() {
+    let mut pair = Pair::new();
+    for name in ["a.flac", "b.flac", "c.flac"] {
+        pair.add_file(name, name.as_bytes(), Some(name));
+    }
+    let token = pair.host().token;
+    let port = pair.server.port();
+    let get = |gzip: bool| raw_get(port, "/v1/catalog?since_rev=0", &token, gzip);
+
+    let (headers, plain) = get(false);
+    assert!(headers.starts_with("http/1.0 200") || headers.starts_with("http/1.1 200"));
+    assert!(!headers.contains("content-encoding"), "{headers}");
+    let (_, again) = get(false);
+    assert_eq!(plain, again);
+    assert_eq!(pair.server.catalog_builds(), 1, "same revision, same build");
+
+    let (headers, compressed) = get(true);
+    assert!(headers.contains("content-encoding: gzip"), "{headers}");
+    assert!(compressed.len() < plain.len());
+    let mut unzipped = Vec::new();
+    flate2::read::GzDecoder::new(compressed.as_slice())
+        .read_to_end(&mut unzipped)
+        .expect("gunzip");
+    assert_eq!(unzipped, plain, "compression changes nothing but size");
+    assert_eq!(pair.server.catalog_builds(), 1);
+
+    // A change raises the revision. Many phones asking at once share one build.
+    pair.desktop.create_vibe(&path("Dubs")).expect("vibe");
+    let readers: Vec<_> = (0..8)
+        .map(|_| {
+            let token = token.clone();
+            std::thread::spawn(move || {
+                raw_get(port, "/v1/catalog?since_rev=0", &token, true)
+                    .1
+                    .len()
+            })
+        })
+        .collect();
+    let sizes: Vec<usize> = readers
+        .into_iter()
+        .map(|t| t.join().expect("thread"))
+        .collect();
+    assert!(sizes.windows(2).all(|w| w[0] == w[1]));
+    assert_eq!(pair.server.catalog_builds(), 2, "one more build, not eight");
+    assert!(
+        pair.sync().import.vibes_synced >= 1,
+        "the phone reads the compressed catalog"
+    );
+}
+
+#[test]
+fn a_new_catalog_epoch_makes_the_phone_take_a_full_catalog() {
+    let mut pair = Pair::new();
+    pair.add_file("a.flac", b"a", Some("a"));
+    assert!(!pair.sync().import.unchanged);
+    assert!(pair.sync().import.unchanged, "nothing changed");
+
+    // The desktop's database was restored from a backup: revision numbers may
+    // repeat, so equal numbers mean nothing.
+    pair.desktop
+        .rotate_companion_catalog_epoch()
+        .expect("rotate");
+    let summary = pair.sync();
+    assert!(!summary.import.unchanged, "took everything again");
+    assert!(
+        pair.sync().import.unchanged,
+        "and is settled on the new epoch"
+    );
+}
+
+#[test]
+fn a_turned_down_edit_is_kept_with_the_reason() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    pair.sync();
+    let local = pair.phone_id(track);
+    let vibe = pair.phone.create_vibe(&path("Nowhere")).expect("vibe");
+    pair.phone.assign_vibe(&[local], vibe.id).expect("assign");
+    pair.queue(&CompanionOp::VibeAssign {
+        remote_track_id: track.0,
+        vibe_slug: "nowhere".to_string(),
+        vibe_id: None,
+    });
+    assert_eq!(pair.sync().ops_skipped, 1);
+
+    let kept = pair.phone.list_rejected_companion_ops().expect("list");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].kind, "vibe_assign");
+    assert!(kept[0].reason.contains("nowhere"), "{}", kept[0].reason);
+    assert!(kept[0].payload.contains("\"nowhere\""));
+    assert_eq!(pair.pending(), 0, "it is out of the queue");
+}
+
+#[test]
+fn a_catalog_import_does_not_undo_an_edit_that_is_still_queued() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    let report = QualityReport {
+        verdict: QualityVerdict::Warning,
+        cutoff_hz: None,
+        confidence: None,
+        reason: None,
+        analyzer_version: 1,
+        analyzed_at: 1,
+        review: ReviewStatus::Unreviewed,
+        reviewed_at: None,
+        spectral_verdict: None,
+        spectral_confidence: None,
+        model: None,
+    };
+    pair.desktop
+        .save_quality_report(track, &report)
+        .expect("report");
+    pair.desktop.create_vibe(&path("Dubs")).expect("vibe");
+    pair.sync();
+    let local = pair.phone_id(track);
+    let dubs = pair.phone.vibes().expect("vibes")[0].id;
+
+    // The user edits on the phone between the push and the import of a sync.
+    pair.phone.assign_vibe(&[local], dubs).expect("assign");
+    pair.queue(&CompanionOp::VibeAssign {
+        remote_track_id: track.0,
+        vibe_slug: "dubs".to_string(),
+        vibe_id: None,
+    });
+    pair.phone
+        .set_user_field(local, MetadataField::Label, Some("Mine"))
+        .expect("label");
+    pair.queue(&CompanionOp::SetFieldOverride {
+        remote_track_id: track.0,
+        field: MetadataField::Label,
+        value: Some("Mine".to_string()),
+    });
+    pair.phone
+        .set_review(local, ReviewStatus::VerifiedOk)
+        .expect("review");
+    pair.queue(&CompanionOp::SetReview {
+        remote_track_id: track.0,
+        review: ReviewStatus::VerifiedOk,
+    });
+
+    // The host's catalog, which does not have those edits yet.
+    pair.desktop
+        .create_vibe(&path("Rollers"))
+        .expect("bump the revision");
+    let catalog = overtone_companion::export_catalog(&pair.desktop, HOST, 0).expect("catalog");
+    overtone_companion::import_catalog(&mut pair.phone, HOST, &catalog).expect("import");
+    let on_phone = pair.phone.track(local).expect("track");
+    assert_eq!(on_phone.vibes, [dubs], "the assignment is still there");
+    assert_eq!(
+        on_phone.quality.expect("report").review,
+        ReviewStatus::VerifiedOk
+    );
+    assert_eq!(
+        pair.phone
+            .field_value(local, MetadataField::Label)
+            .expect("field")
+            .value
+            .as_deref(),
+        Some("Mine")
+    );
+
+    // The next sync sends them, and both sides agree.
+    assert_eq!(pair.sync().ops_pushed, 3);
+    assert_eq!(pair.desktop.track(track).expect("track").vibes.len(), 1);
+    assert_eq!(
+        pair.desktop
+            .track(track)
+            .expect("track")
+            .quality
+            .expect("report")
+            .review,
+        ReviewStatus::VerifiedOk
+    );
+    assert_eq!(pair.phone.track(local).expect("track").vibes, [dubs]);
 }

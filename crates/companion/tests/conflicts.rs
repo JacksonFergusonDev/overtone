@@ -1,0 +1,428 @@
+//! Edits from several devices to one library. The host decides between them by
+//! the time each edit was made, not by when it arrived, and a delete leaves a
+//! time behind so an older edit that shows up later is refused.
+//!
+//! Time is controlled through the batch's `sent_at` and each op's
+//! `created_at`: an op's age is their difference, and the host places the edit
+//! that long before its own clock.
+
+use overtone_companion::{
+    CompanionOp, CompanionOpEnvelope, OpsBatchRequest, OpsBatchResponse, apply_ops,
+};
+use overtone_library::{Library, ScannedTrack};
+use overtone_model::{
+    AudioFormat, AudioProperties, EmbeddedKeyBpm, MetadataField, QualityReport, QualityVerdict,
+    ReviewStatus, TrackId, TrackTags, VibeId, VibePath,
+};
+
+struct Host {
+    lib: Library,
+    track: TrackId,
+    next_op: u32,
+}
+
+const NOW_ON_DEVICE: i64 = 1_000_000_000;
+
+fn now_ms() -> i64 {
+    i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis(),
+    )
+    .expect("fits")
+}
+
+impl Host {
+    fn new() -> Self {
+        let mut lib = Library::open_in_memory().expect("library");
+        let track = lib
+            .upsert_scanned(&ScannedTrack {
+                path: "/m/a.flac".to_owned(),
+                file_size: 1,
+                modified_at: 1,
+                audio_hash: Some("a".to_owned()),
+                properties: AudioProperties {
+                    format: Some(AudioFormat::Flac),
+                    sample_rate_hz: Some(44_100),
+                    bit_depth: Some(16),
+                    channels: Some(2),
+                    bitrate_kbps: None,
+                    duration_ms: Some(1),
+                },
+                tags: TrackTags::default(),
+                embedded: EmbeddedKeyBpm::default(),
+            })
+            .expect("track")
+            .0;
+        lib.save_quality_report(
+            track,
+            &QualityReport {
+                verdict: QualityVerdict::Warning,
+                cutoff_hz: None,
+                confidence: None,
+                reason: None,
+                analyzer_version: 1,
+                analyzed_at: 1,
+                review: ReviewStatus::Unreviewed,
+                reviewed_at: None,
+                spectral_verdict: None,
+                spectral_confidence: None,
+                model: None,
+            },
+        )
+        .expect("report");
+        Self {
+            lib,
+            track,
+            next_op: 0,
+        }
+    }
+
+    fn vibe(&self, name: &str) -> VibeId {
+        self.lib
+            .create_vibe(&VibePath::parse(name).expect("path"))
+            .expect("vibe")
+            .id
+    }
+
+    /// Delivers `op` from a device now, for an edit made `age_ms` ago.
+    fn send(&mut self, op: CompanionOp, age_ms: i64) -> OpsBatchResponse {
+        self.next_op += 1;
+        apply_ops(
+            &mut self.lib,
+            "device",
+            &OpsBatchRequest {
+                sent_at: NOW_ON_DEVICE,
+                ops: vec![CompanionOpEnvelope {
+                    op_id: format!("op-{}", self.next_op),
+                    created_at: NOW_ON_DEVICE - age_ms,
+                    op,
+                }],
+            },
+        )
+        .expect("apply")
+    }
+
+    fn assign(&self, vibe: VibeId, age_ms: i64) -> (CompanionOp, i64) {
+        (
+            CompanionOp::VibeAssign {
+                remote_track_id: self.track.0,
+                vibe_slug: "dubs".to_owned(),
+                vibe_id: Some(vibe.0),
+            },
+            age_ms,
+        )
+    }
+
+    fn assigned(&self, vibe: VibeId) -> bool {
+        self.lib
+            .track(self.track)
+            .expect("track")
+            .vibes
+            .contains(&vibe)
+    }
+
+    fn title(&self) -> Option<String> {
+        self.lib
+            .field_value(self.track, MetadataField::Title)
+            .expect("field")
+            .value
+    }
+
+    fn review(&self) -> ReviewStatus {
+        self.lib
+            .track(self.track)
+            .expect("track")
+            .quality
+            .expect("report")
+            .review
+    }
+}
+
+fn unassign(host: &Host, vibe: VibeId) -> CompanionOp {
+    CompanionOp::VibeUnassign {
+        remote_track_id: host.track.0,
+        vibe_slug: "dubs".to_owned(),
+        vibe_id: Some(vibe.0),
+    }
+}
+
+fn set_title(host: &Host, value: &str) -> CompanionOp {
+    CompanionOp::SetFieldOverride {
+        remote_track_id: host.track.0,
+        field: MetadataField::Title,
+        value: Some(value.to_owned()),
+    }
+}
+
+fn clear_title(host: &Host) -> CompanionOp {
+    CompanionOp::ClearFieldOverride {
+        remote_track_id: host.track.0,
+        field: MetadataField::Title,
+    }
+}
+
+fn review(host: &Host, status: ReviewStatus) -> CompanionOp {
+    CompanionOp::SetReview {
+        remote_track_id: host.track.0,
+        review: status,
+    }
+}
+
+// An edit made at T=100 that arrives at T=300 must not beat another device's
+// edit made at T=200 that arrives at T=310. Ages stand in for the times: 900 ms
+// old is T=100, 800 ms old is T=200.
+const MADE_FIRST: i64 = 900;
+const MADE_LATER: i64 = 800;
+
+#[test]
+fn a_later_vibe_unassign_beats_an_earlier_assign_that_arrived_first() {
+    let mut host = Host::new();
+    let vibe = host.vibe("Dubs");
+    let (assign, age) = host.assign(vibe, MADE_FIRST);
+    assert_eq!(host.send(assign, age).applied.len(), 1);
+    assert!(host.assigned(vibe));
+
+    let response = host.send(unassign(&host, vibe), MADE_LATER);
+    assert_eq!(response.applied.len(), 1, "{:?}", response.skipped);
+    assert!(!host.assigned(vibe), "the later edit wins");
+}
+
+#[test]
+fn an_earlier_assign_that_arrives_after_a_later_unassign_is_refused() {
+    let mut host = Host::new();
+    let vibe = host.vibe("Dubs");
+    // Assigned here a minute ago.
+    host.lib
+        .assign_vibe_at(&[host.track], vibe, now_ms() - 60_000)
+        .expect("assign");
+    host.send(unassign(&host, vibe), MADE_LATER);
+    assert!(!host.assigned(vibe));
+
+    let (assign, age) = host.assign(vibe, MADE_FIRST);
+    let response = host.send(assign, age);
+    assert_eq!(response.skipped.len(), 1, "stale edit refused");
+    assert!(!host.assigned(vibe), "and the removal stands");
+}
+
+#[test]
+fn an_earlier_unassign_that_arrives_after_a_later_assign_is_refused() {
+    let mut host = Host::new();
+    let vibe = host.vibe("Dubs");
+    let (assign, age) = host.assign(vibe, MADE_LATER);
+    host.send(assign, age);
+    let response = host.send(unassign(&host, vibe), MADE_FIRST);
+    assert_eq!(response.skipped.len(), 1);
+    assert!(host.assigned(vibe));
+}
+
+#[test]
+fn an_unassign_for_a_pair_that_was_never_assigned_still_blocks_an_older_assign() {
+    let mut host = Host::new();
+    let vibe = host.vibe("Dubs");
+    host.send(unassign(&host, vibe), MADE_LATER);
+    let (assign, age) = host.assign(vibe, MADE_FIRST);
+    assert_eq!(host.send(assign, age).skipped.len(), 1);
+    assert!(!host.assigned(vibe));
+}
+
+#[test]
+fn the_host_stores_the_time_the_edit_was_made_not_when_it_arrived() {
+    let mut host = Host::new();
+    let vibe = host.vibe("Dubs");
+    let before = now_ms();
+    let (assign, age) = host.assign(vibe, 60_000);
+    host.send(assign, age);
+    host.send(set_title(&host, "Old"), 60_000);
+    host.send(review(&host, ReviewStatus::VerifiedOk), 60_000);
+    host.send(unassign(&host, vibe), 50_000);
+    // Arrival was within a second of `before`, so a time this old was not the
+    // arrival time.
+    let made = |at: Option<i64>, age: i64| at.expect("time") <= before - age + 1_000;
+    let title = |host: &Host| {
+        host.lib
+            .field_override_changed_at(host.track, MetadataField::Title)
+            .expect("t")
+    };
+    assert!(made(
+        host.lib.vibe_pair_changed_at(host.track, vibe).expect("t"),
+        50_000
+    ));
+    assert!(made(title(&host), 60_000));
+    assert!(made(
+        host.lib.review_changed_at(host.track).expect("t"),
+        60_000
+    ));
+    host.send(clear_title(&host), 40_000);
+    assert!(made(title(&host), 40_000));
+    host.send(review(&host, ReviewStatus::Unreviewed), 40_000);
+    assert!(made(
+        host.lib.review_changed_at(host.track).expect("t"),
+        40_000
+    ));
+}
+
+#[test]
+fn a_later_override_clear_beats_an_earlier_set_that_arrived_first() {
+    let mut host = Host::new();
+    host.send(set_title(&host, "From the phone"), MADE_FIRST);
+    assert_eq!(host.title().as_deref(), Some("From the phone"));
+    let response = host.send(clear_title(&host), MADE_LATER);
+    assert_eq!(response.applied.len(), 1, "{:?}", response.skipped);
+    assert_eq!(host.title(), None, "cleared: the file's value shows again");
+}
+
+#[test]
+fn an_older_override_set_cannot_bring_back_a_cleared_value() {
+    let mut host = Host::new();
+    host.lib
+        .set_user_field_at(host.track, MetadataField::Title, Some("Mine"), 1)
+        .expect("set");
+    // The Mac clears it (a plain library call, stamped by the trigger), then a
+    // phone that was offline sends the edit it made before that.
+    host.lib
+        .clear_field_override(host.track, MetadataField::Title)
+        .expect("clear");
+    let response = host.send(set_title(&host, "Stale"), 60_000);
+    assert_eq!(response.skipped.len(), 1, "no resurrection");
+    assert_eq!(host.title(), None);
+}
+
+#[test]
+fn a_newer_set_after_a_clear_is_accepted_and_the_tombstone_goes() {
+    let mut host = Host::new();
+    host.send(clear_title(&host), MADE_FIRST);
+    let response = host.send(set_title(&host, "New"), MADE_LATER);
+    assert_eq!(response.applied.len(), 1);
+    assert_eq!(host.title().as_deref(), Some("New"));
+}
+
+#[test]
+fn a_later_review_reset_beats_an_earlier_verify_that_arrived_first() {
+    let mut host = Host::new();
+    host.send(review(&host, ReviewStatus::VerifiedOk), MADE_FIRST);
+    assert_eq!(host.review(), ReviewStatus::VerifiedOk);
+    let response = host.send(review(&host, ReviewStatus::Unreviewed), MADE_LATER);
+    assert_eq!(response.applied.len(), 1, "{:?}", response.skipped);
+    assert_eq!(host.review(), ReviewStatus::Unreviewed);
+}
+
+#[test]
+fn an_older_verify_cannot_undo_a_later_reset() {
+    let mut host = Host::new();
+    host.send(review(&host, ReviewStatus::VerifiedOk), 5_000);
+    host.send(review(&host, ReviewStatus::Unreviewed), MADE_LATER);
+    // `reviewed_at` is empty for Unreviewed, so without a time of its own the
+    // reset would lose to any older verify.
+    let response = host.send(review(&host, ReviewStatus::ReplaceWanted), MADE_FIRST);
+    assert_eq!(response.skipped.len(), 1);
+    assert_eq!(host.review(), ReviewStatus::Unreviewed);
+}
+
+#[test]
+fn a_desktop_review_made_here_beats_an_older_phone_edit() {
+    let mut host = Host::new();
+    host.lib
+        .set_review(host.track, ReviewStatus::ReplaceWanted)
+        .expect("review");
+    let response = host.send(review(&host, ReviewStatus::VerifiedOk), 60_000);
+    assert_eq!(response.skipped.len(), 1);
+    assert_eq!(host.review(), ReviewStatus::ReplaceWanted);
+}
+
+#[test]
+fn ops_name_a_vibe_by_id_so_a_rename_does_not_lose_them() {
+    let mut host = Host::new();
+    let vibe = host.vibe("Dubs");
+    host.lib
+        .rename_vibe(vibe, &VibePath::parse("Rollers").expect("path"))
+        .expect("rename");
+    // The phone queued this before it saw the rename, so it says "dubs".
+    let (assign, age) = host.assign(vibe, 1_000);
+    assert_eq!(host.send(assign, age).applied.len(), 1);
+    assert!(host.assigned(vibe));
+
+    // An older host or phone that only knows the slug still works.
+    let by_slug = CompanionOp::VibeAssign {
+        remote_track_id: host.track.0,
+        vibe_slug: "rollers".to_owned(),
+        vibe_id: None,
+    };
+    assert_eq!(host.send(by_slug, 500).applied.len(), 1);
+}
+
+#[test]
+fn a_deleted_vibe_wins_over_an_assign_made_after_the_delete_by_the_clock() {
+    let mut host = Host::new();
+    let vibe = host.vibe("Dubs");
+    host.lib.delete_vibe(vibe).expect("delete");
+    let (assign, age) = host.assign(vibe, 10);
+    let response = host.send(assign, age);
+    assert_eq!(response.skipped.len(), 1);
+    assert!(
+        response.skipped[0].reason.contains("deleted"),
+        "{:?}",
+        response.skipped
+    );
+    // An unassign from a Vibe that is gone has nothing to do, and is not an error.
+    assert_eq!(host.send(unassign(&host, vibe), 10).applied.len(), 1);
+}
+
+#[test]
+fn a_new_vibe_never_takes_over_a_deleted_vibes_id() {
+    let mut host = Host::new();
+    let old = host.vibe("Dubs");
+    host.lib.delete_vibe(old).expect("delete");
+    let new = host.vibe("Rollers");
+    // An offline phone still means the old Vibe.
+    let (assign, age) = host.assign(old, 10);
+    assert_eq!(host.send(assign, age).skipped.len(), 1);
+    assert!(
+        !host.assigned(new),
+        "the edit must not land in an unrelated Vibe"
+    );
+}
+
+#[test]
+fn deleting_a_vibe_or_a_track_leaves_no_tombstones() {
+    let mut host = Host::new();
+    let vibe = host.vibe("Dubs");
+    host.send(set_title(&host, "x"), 5_000);
+    let (assign, age) = host.assign(vibe, 5_000);
+    host.send(assign, age);
+    host.lib.delete_vibe(vibe).expect("delete vibe");
+    assert_eq!(
+        host.lib.vibe_pair_changed_at(host.track, vibe).expect("t"),
+        None
+    );
+    host.lib.forget_track(host.track).expect("forget");
+    assert_eq!(
+        host.lib
+            .field_override_changed_at(host.track, MetadataField::Title)
+            .expect("t"),
+        None
+    );
+}
+
+#[test]
+fn resending_an_op_does_not_apply_it_twice() {
+    let mut host = Host::new();
+    let vibe = host.vibe("Dubs");
+    let envelope = CompanionOpEnvelope {
+        op_id: "same".to_owned(),
+        created_at: NOW_ON_DEVICE - 1000,
+        op: host.assign(vibe, 0).0,
+    };
+    let batch = OpsBatchRequest {
+        sent_at: NOW_ON_DEVICE,
+        ops: vec![envelope],
+    };
+    apply_ops(&mut host.lib, "device", &batch).expect("first");
+    host.lib
+        .unassign_vibe(&[host.track], vibe)
+        .expect("unassign");
+    let second = apply_ops(&mut host.lib, "device", &batch).expect("second");
+    assert_eq!(second.applied, ["same"]);
+    assert!(!host.assigned(vibe), "the repeat changed nothing");
+}

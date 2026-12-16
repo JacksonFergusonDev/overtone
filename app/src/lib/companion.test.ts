@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pairingLink, parsePairingLink } from "./companion";
+import { describeEdit, pairingLink, parsePairingLink } from "./companion";
 
 describe("pairing links", () => {
   it("carries the Mac, the code, and every address", () => {
@@ -35,5 +35,30 @@ describe("pairing links", () => {
     "",
   ])("rejects %j", (text) => {
     expect(parsePairingLink(text)).toBeNull();
+  });
+});
+
+describe("describeEdit", () => {
+  it("says what the edit was", () => {
+    expect(
+      describeEdit(
+        "vibe_unassign",
+        '{"kind":"vibe_unassign","vibe_slug":"dubs"}',
+      ),
+    ).toBe("Remove a track from dubs");
+    expect(
+      describeEdit(
+        "set_field_override",
+        '{"kind":"set_field_override","field":"title"}',
+      ),
+    ).toBe("Set a track's title");
+    expect(describeEdit("set_review", "{}")).toBe("Change a track's review");
+  });
+
+  it("copes with an edit it cannot read", () => {
+    expect(describeEdit("vibe_assign", "not json")).toBe(
+      "Add a track to a Vibe",
+    );
+    expect(describeEdit("something_new", "{}")).toBe("An edit");
   });
 });

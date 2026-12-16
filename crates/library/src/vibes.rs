@@ -233,8 +233,11 @@ fn insert_if_missing(
     {
         return Ok(VibeId(id));
     }
+    // The id is one past the highest ever used, not one past the highest now,
+    // so a deleted Vibe's id never comes back (see migration 0020).
     tx.execute(
-        "INSERT INTO vibes (path, slug, created_at) VALUES (?1, ?2, ?3)",
+        "INSERT INTO vibes (id, path, slug, created_at) VALUES \
+         ((SELECT high + 1 FROM vibe_id_high_water WHERE id = 1), ?1, ?2, ?3)",
         params![path.to_string(), slug, now],
     )?;
     Ok(VibeId(tx.last_insert_rowid()))

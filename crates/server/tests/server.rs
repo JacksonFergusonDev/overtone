@@ -466,3 +466,78 @@ fn a_restart_keeps_the_host_identity_and_paired_phones() {
     assert_eq!(phone.tracks().expect("tracks").len(), 3);
     runtime.block_on(second.shutdown());
 }
+
+#[test]
+fn a_restored_database_starts_a_new_catalog_epoch_and_an_untouched_one_keeps_it() {
+    let env = env();
+    three_tracks(&env);
+    let config = config(&env);
+    config.prepare().expect("first start");
+    let epoch = library(&env).companion_catalog_epoch().expect("epoch");
+    config.prepare().expect("restart");
+    assert_eq!(
+        library(&env).companion_catalog_epoch().expect("epoch"),
+        epoch,
+        "a normal restart keeps it"
+    );
+
+    // Someone restores an older copy of the database over the current one.
+    let backup = env.scratch.join("backup.sqlite");
+    let old = Library::open(&backup).expect("backup");
+    let old_epoch = old.companion_catalog_epoch().expect("epoch");
+    drop(old);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(env.state.join(format!("library.sqlite{suffix}")));
+    }
+    std::fs::copy(&backup, env.state.join("library.sqlite")).expect("restore");
+
+    config.prepare().expect("start after the restore");
+    let after = library(&env).companion_catalog_epoch().expect("epoch");
+    assert_ne!(after, old_epoch, "the restored database got a new epoch");
+    assert_ne!(after, epoch);
+    config.prepare().expect("restart again");
+    assert_eq!(
+        library(&env).companion_catalog_epoch().expect("epoch"),
+        after
+    );
+}
+
+#[test]
+fn a_pass_forgets_removals_older_than_ninety_days_and_keeps_newer_ones() {
+    let env = env();
+    let files = three_tracks(&env);
+    let config = config(&env);
+    let prepared = config.prepare().expect("prepare");
+    let cancel = Arc::new(AtomicBool::new(false));
+    run_pass(&prepared, config.settle, 1, &cancel).expect("first pass");
+
+    let lib = library(&env);
+    let track = lib
+        .track_by_path(files[0].to_str().expect("utf-8"))
+        .expect("q")
+        .expect("track")
+        .id;
+    let vibe = lib
+        .create_vibe(&"Dubs".parse().expect("path"))
+        .expect("vibe")
+        .id;
+    let now = i64::try_from(
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis(),
+    )
+    .expect("fits");
+    let day = 24 * 60 * 60 * 1000;
+    lib.unassign_vibe_at(&[track], vibe, now - 100 * day)
+        .expect("old");
+    lib.clear_field_override_at(track, overtone_model::MetadataField::Title, now - 10 * day)
+        .expect("recent");
+    run_pass(&prepared, config.settle, 1, &cancel).expect("second pass");
+    assert_eq!(lib.vibe_pair_changed_at(track, vibe).expect("t"), None);
+    assert!(
+        lib.field_override_changed_at(track, overtone_model::MetadataField::Title)
+            .expect("t")
+            .is_some()
+    );
+}

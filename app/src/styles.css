@@ -4539,6 +4539,32 @@ details summary {
   margin-bottom: 0;
 }
 
+.companion-rejected h4 {
+  font-size: 13px;
+  margin: 0 0 4px;
+  color: var(--muted);
+}
+
+.companion-rejected ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.companion-rejected li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.companion-rejected small {
+  color: var(--muted);
+}
+
 .companion-prefs {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

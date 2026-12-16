@@ -6,6 +6,7 @@ import { defaultTransitionConfig } from "../lib/quickDouble";
 import type {
   CompanionAudioQuality,
   CompanionHost,
+  CompanionRejectedOp,
   CompanionServerStatus,
   SyncSummary,
 } from "../lib/types";
@@ -447,6 +448,36 @@ const companion = {
   running: false,
   paired: false,
   pins: [] as string[],
+  // Edits the Mac turned down, so the list can be previewed.
+  rejected: [
+    {
+      id: 1,
+      host_id: "mock-host-1",
+      kind: "vibe_assign",
+      payload: JSON.stringify({
+        kind: "vibe_assign",
+        remote_track_id: 7,
+        vibe_slug: "dubs",
+      }),
+      reason: "a newer edit to this was already applied",
+      created_at: Date.now() - 3_600_000,
+      rejected_at: Date.now() - 3_000_000,
+    },
+    {
+      id: 2,
+      host_id: "mock-host-1",
+      kind: "set_field_override",
+      payload: JSON.stringify({
+        kind: "set_field_override",
+        remote_track_id: 9,
+        field: "title",
+        value: "Edited on the phone",
+      }),
+      reason: "a newer edit to this was already applied",
+      created_at: Date.now() - 7_200_000,
+      rejected_at: Date.now() - 3_000_000,
+    },
+  ] as CompanionRejectedOp[],
   host: {
     host_id: "mock-host-1",
     name: "Mock MacBook Air",
@@ -1580,6 +1611,7 @@ export function createMockBackend(): (
                   pending_ops: 2,
                   cache_bytes: 734_003_200,
                   pinned_vibes: companion.pins,
+                  rejected_ops: companion.rejected,
                 },
               ]
             : [],
@@ -1591,6 +1623,11 @@ export function createMockBackend(): (
       case "companion_sync":
         companion.host.last_synced_at = Date.now();
         return companionSync(state.tracks.length, state.vibes.length);
+      case "companion_dismiss_rejected_op":
+        companion.rejected = companion.rejected.filter(
+          (op) => op.id !== args.id,
+        );
+        return true;
       case "companion_unpair":
         companion.paired = false;
         return true;

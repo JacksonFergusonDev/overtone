@@ -29,13 +29,16 @@ pub fn rename(state: &AppState, id: VibeId, new_path: &str) -> Result<Vibe, Comm
     let new_path = parse_vibe(new_path)?;
     state.with_library(|library| {
         let old_slug = library.vibe(id)?.path.slug();
+        let remote_ids = super::companion::remote_vibe_ids(library, id);
         let vibe = library.rename_vibe(id, &new_path)?;
-        super::companion::record_global_op(
+        super::companion::record_global_vibe_op(
             library,
             &overtone_companion::CompanionOp::VibeRename {
                 old_slug,
                 new_path: vibe.path.to_string(),
+                vibe_id: None,
             },
+            &remote_ids,
         );
         Ok(vibe)
     })
@@ -44,10 +47,16 @@ pub fn rename(state: &AppState, id: VibeId, new_path: &str) -> Result<Vibe, Comm
 pub fn delete(state: &AppState, id: VibeId) -> Result<(), CommandError> {
     state.with_library(|library| {
         let slug = library.vibe(id)?.path.slug();
+        // Read first: the mapping goes with the Vibe.
+        let remote_ids = super::companion::remote_vibe_ids(library, id);
         library.delete_vibe(id)?;
-        super::companion::record_global_op(
+        super::companion::record_global_vibe_op(
             library,
-            &overtone_companion::CompanionOp::VibeDelete { slug },
+            &overtone_companion::CompanionOp::VibeDelete {
+                slug,
+                vibe_id: None,
+            },
+            &remote_ids,
         );
         Ok(())
     })
@@ -59,12 +68,16 @@ pub fn assign(state: &AppState, tracks: &[TrackId], id: VibeId) -> Result<(), Co
         let slug = library.vibe(id)?.path.slug();
         for &track_id in tracks {
             let vibe_slug = slug.clone();
-            super::companion::record_track_op(library, track_id, |remote_track_id| {
-                overtone_companion::CompanionOp::VibeAssign {
+            super::companion::record_track_vibe_op(
+                library,
+                track_id,
+                Some(id),
+                |remote_track_id| overtone_companion::CompanionOp::VibeAssign {
                     remote_track_id,
                     vibe_slug,
-                }
-            });
+                    vibe_id: None,
+                },
+            );
         }
         Ok(())
     })
@@ -76,12 +89,16 @@ pub fn unassign(state: &AppState, tracks: &[TrackId], id: VibeId) -> Result<(), 
         let slug = library.vibe(id)?.path.slug();
         for &track_id in tracks {
             let vibe_slug = slug.clone();
-            super::companion::record_track_op(library, track_id, |remote_track_id| {
-                overtone_companion::CompanionOp::VibeUnassign {
+            super::companion::record_track_vibe_op(
+                library,
+                track_id,
+                Some(id),
+                |remote_track_id| overtone_companion::CompanionOp::VibeUnassign {
                     remote_track_id,
                     vibe_slug,
-                }
-            });
+                    vibe_id: None,
+                },
+            );
         }
         Ok(())
     })

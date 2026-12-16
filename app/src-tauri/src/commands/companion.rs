@@ -1,6 +1,7 @@
 //! Desktop-to-mobile companion sync commands (host server lifecycle on desktop
 //! and pairing/sync/offline-pinning client on mobile).
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use overtone_companion::{
@@ -8,8 +9,10 @@ use overtone_companion::{
     ensure_track_cached, evict_cache_if_needed, pinned_tracks_to_download, sync_with_host,
 };
 use overtone_core::CoreError;
-use overtone_core::library::{CompanionAudioQuality, CompanionDevice, CompanionHost, Library};
-use overtone_core::model::{AudioFormat, Track, TrackId};
+use overtone_core::library::{
+    CompanionAudioQuality, CompanionDevice, CompanionHost, CompanionRejectedOp, Library,
+};
+use overtone_core::model::{AudioFormat, Track, TrackId, VibeId};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use ts_rs::TS;
@@ -48,6 +51,8 @@ pub struct CompanionHostSummary {
     pub pending_ops: u64,
     pub cache_bytes: u64,
     pub pinned_vibes: Vec<String>,
+    /// Edits the desktop turned down in the last 30 days, newest first.
+    pub rejected_ops: Vec<CompanionRejectedOp>,
 }
 
 /// Status of paired desktop hosts on mobile.
@@ -83,16 +88,45 @@ fn default_host_name() -> String {
 /// Records a global Vibe mutation (`VibeCreate`, `VibeRename`, `VibeDelete`)
 /// into the outbox for every paired desktop host.
 pub(crate) fn record_global_op(library: &Library, op: &CompanionOp) {
+    record_global_vibe_op(library, op, &HashMap::new());
+}
+
+/// Each paired host's ID for the Vibe `vibe`, for the hosts that know it. Read
+/// before the Vibe is deleted, because its mapping goes with it.
+pub(crate) fn remote_vibe_ids(library: &Library, vibe: VibeId) -> HashMap<String, i64> {
+    let Ok(hosts) = library.list_companion_hosts() else {
+        return HashMap::new();
+    };
+    hosts
+        .into_iter()
+        .filter_map(|host| {
+            let remote = library
+                .companion_vibe_map(&host.host_id)
+                .ok()?
+                .into_iter()
+                .find_map(|(remote, local)| (local == vibe).then_some(remote))?;
+            Some((host.host_id, remote))
+        })
+        .collect()
+}
+
+/// [`record_global_op`] for an op that names a Vibe, with each host's ID for
+/// it (see [`remote_vibe_ids`]). A host without an ID gets the slug alone.
+pub(crate) fn record_global_vibe_op(
+    library: &Library,
+    op: &CompanionOp,
+    remote_ids: &HashMap<String, i64>,
+) {
     let Ok(hosts) = library.list_companion_hosts() else {
         return;
     };
-    if hosts.is_empty() {
-        return;
-    }
-    let Ok(payload) = serde_json::to_string(op) else {
-        return;
-    };
     for host in hosts {
+        let op = op
+            .clone()
+            .with_vibe_id(remote_ids.get(&host.host_id).copied());
+        let Ok(payload) = serde_json::to_string(&op) else {
+            continue;
+        };
         let op_id = Uuid::new_v4().to_string();
         let _ = library.enqueue_companion_op(&op_id, &host.host_id, op.kind_str(), &payload);
     }
@@ -104,10 +138,30 @@ pub(crate) fn record_track_op<F>(library: &Library, track_id: TrackId, build_op:
 where
     F: FnOnce(i64) -> CompanionOp,
 {
+    record_track_vibe_op(library, track_id, None, build_op);
+}
+
+/// [`record_track_op`] for an op that names the Vibe `vibe`, which the host is
+/// told by its own ID when it has one.
+pub(crate) fn record_track_vibe_op<F>(
+    library: &Library,
+    track_id: TrackId,
+    vibe: Option<VibeId>,
+    build_op: F,
+) where
+    F: FnOnce(i64) -> CompanionOp,
+{
     let Ok(Some(ct)) = library.companion_track_by_local_id(track_id) else {
         return;
     };
-    let op = build_op(ct.remote_track_id);
+    let remote_vibe = vibe.and_then(|vibe| {
+        library
+            .companion_vibe_map(&ct.host_id)
+            .ok()?
+            .into_iter()
+            .find_map(|(remote, local)| (local == vibe).then_some(remote))
+    });
+    let op = build_op(ct.remote_track_id).with_vibe_id(remote_vibe);
     if let Ok(payload) = serde_json::to_string(&op) {
         let op_id = Uuid::new_v4().to_string();
         let _ = library.enqueue_companion_op(&op_id, &ct.host_id, op.kind_str(), &payload);
@@ -411,15 +465,30 @@ pub fn companion_status(state: State<'_, AppState>) -> Result<CompanionClientSta
                 .into_iter()
                 .map(|p| p.vibe_slug)
                 .collect();
+            let rejected_ops = library
+                .list_rejected_companion_ops()?
+                .into_iter()
+                .filter(|op| op.host_id == host.host_id)
+                .collect();
             summaries.push(CompanionHostSummary {
                 host,
                 pending_ops,
                 cache_bytes,
                 pinned_vibes,
+                rejected_ops,
             });
         }
         Ok(CompanionClientStatus { hosts: summaries })
     })
+}
+
+/// Removes one turned-down edit from the list.
+#[tauri::command(async)]
+pub fn companion_dismiss_rejected_op(
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<bool, CommandError> {
+    state.with_library(|library| Ok(library.delete_rejected_companion_op(id)?))
 }
 
 #[tauri::command]

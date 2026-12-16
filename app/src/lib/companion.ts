@@ -38,3 +38,35 @@ export function parsePairingLink(text: string): PairingLink | null {
   const urls = params.getAll("url").filter(Boolean);
   return hostId && code && urls.length > 0 ? { hostId, code, urls } : null;
 }
+
+/** What a turned-down edit was, in words. `payload` is the edit as JSON. */
+export function describeEdit(kind: string, payload: string): string {
+  let edit: Record<string, unknown> = {};
+  try {
+    edit = JSON.parse(payload) as Record<string, unknown>;
+  } catch {
+    // Falls back to the kind alone.
+  }
+  const text = (key: string) =>
+    typeof edit[key] === "string" ? edit[key] : "a Vibe";
+  switch (kind) {
+    case "vibe_assign":
+      return `Add a track to ${text("vibe_slug")}`;
+    case "vibe_unassign":
+      return `Remove a track from ${text("vibe_slug")}`;
+    case "vibe_create":
+      return `Create the Vibe ${text("path")}`;
+    case "vibe_rename":
+      return `Rename ${text("old_slug")} to ${text("new_path")}`;
+    case "vibe_delete":
+      return `Delete ${text("slug")}`;
+    case "set_review":
+      return "Change a track's review";
+    case "set_field_override":
+      return `Set a track's ${text("field")}`;
+    case "clear_field_override":
+      return `Reset a track's ${text("field")}`;
+    default:
+      return "An edit";
+  }
+}

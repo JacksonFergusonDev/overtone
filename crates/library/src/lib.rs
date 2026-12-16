@@ -6,6 +6,7 @@
 
 mod companion;
 mod conversions;
+mod edit_times;
 mod error;
 mod import_checks;
 mod integrity;
@@ -30,7 +31,7 @@ use ts_rs::TS;
 
 pub use companion::{
     CompanionAudioQuality, CompanionDevice, CompanionHost, CompanionOutboxEntry,
-    CompanionPinnedVibe, CompanionTrack,
+    CompanionPinnedVibe, CompanionRejectedOp, CompanionTrack,
 };
 pub use error::LibraryError;
 pub use key_bpm::{Analyzed, Analyzer, DjKeyBpm};
