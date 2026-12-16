@@ -193,19 +193,14 @@ async fn main() -> ExitCode {
 }
 
 async fn scan_once(args: &ScanArgs) -> Result<(), ServerError> {
-    let prepared = config(&args.state, &args.music, None).prepare()?;
-    let (settle, threads) = (
-        Duration::from_secs(args.music.settle_secs),
-        args.music.audit_threads,
-    );
+    let config = config(&args.state, &args.music, None);
+    let prepared = config.prepare()?;
+    let (settle, threads) = (config.settle, config.audit_threads);
     let cancel = Arc::new(AtomicBool::new(false));
     let job = tokio::task::spawn_blocking(move || run_pass(&prepared, settle, threads, &cancel));
     match job.await {
         Ok(result) => result.map(|_| ()),
-        Err(err) => {
-            log::error!("scan stopped unexpectedly: {err}");
-            Ok(())
-        }
+        Err(err) => Err(ServerError::ScanStopped(err.to_string())),
     }
 }
 

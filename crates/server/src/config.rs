@@ -171,6 +171,8 @@ pub enum ServerError {
     AmbiguousDevice { name: String, ids: Vec<String> },
     #[error("could not draw the QR code: {0}")]
     Qr(String),
+    #[error("the scan stopped unexpectedly: {0}")]
+    ScanStopped(String),
     #[error(transparent)]
     Library(#[from] overtone_library::LibraryError),
     #[error(transparent)]

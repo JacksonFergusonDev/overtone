@@ -1,6 +1,7 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use overtone_library::Library;
@@ -364,4 +365,71 @@ fn zero_min_age_reads_fresh_files_and_far_future_dates_count_as_settled() {
     set_mtime(&c, SystemTime::now() + Duration::from_hours(10));
     let report = scan_settled(&mut setup, Duration::from_secs(30));
     assert_eq!((report.updated, report.deferred), (1, 0));
+}
+
+#[test]
+fn an_emptied_folder_is_unavailable_only_when_asked() {
+    let mut setup = setup();
+    scan(&mut setup);
+    // What an unmounted drive leaves on Linux: the folder, with nothing in it.
+    std::fs::remove_dir_all(&setup.music).expect("unmount");
+    std::fs::create_dir(&setup.music).expect("mount point");
+
+    let roots = [setup.music.clone()];
+    let guarded = ScanOptions {
+        empty_root_is_unavailable: true,
+        ..ScanOptions::default()
+    };
+    let report =
+        scan_roots_with(&mut setup.library, &roots, guarded.clone(), &|_| {}).expect("scan");
+    assert_eq!(report.missing, 0);
+    assert_eq!(
+        report.unavailable_roots,
+        [setup.music.to_str().expect("utf-8")]
+    );
+    assert_eq!(setup.library.summary().expect("summary").missing_count, 0);
+
+    // The desktop app's default is as before: the files are gone.
+    assert_eq!(scan(&mut setup).missing, 3);
+    // Tracks already flagged missing do not make the folder unavailable.
+    let report = scan_roots_with(&mut setup.library, &roots, guarded, &|_| {}).expect("scan");
+    assert!(report.unavailable_roots.is_empty());
+}
+
+#[test]
+fn a_cancelled_scan_saves_what_it_read_and_marks_nothing_missing() {
+    let mut setup = setup();
+    scan(&mut setup);
+    std::fs::remove_file(setup.music.join("a.flac")).expect("remove");
+    for n in 0..64 {
+        write(
+            &setup.music.join(format!("new{n}.flac")),
+            100 + n,
+            Fixture::Flac { bits: 16 },
+        );
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let options = ScanOptions {
+        cancel: Some(Arc::clone(&cancel)),
+        ..ScanOptions::default()
+    };
+    let roots = [setup.music.clone()];
+    // Stops as soon as one file has been read.
+    let report = scan_roots_with(&mut setup.library, &roots, options, &|progress| {
+        if matches!(progress, ScanProgress::Processing { .. }) {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    })
+    .expect("scan");
+    assert!(report.cancelled);
+    assert!((1..64).contains(&report.added), "{report:?}");
+    assert_eq!(
+        report.missing, 0,
+        "an unfinished scan can't tell what is gone"
+    );
+
+    let added = report.added;
+    let report = scan(&mut setup);
+    assert!(!report.cancelled);
+    assert_eq!((report.added, report.missing), (64 - added, 1));
 }

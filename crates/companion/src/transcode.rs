@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use overtone_library::CompanionAudioQuality;
 use overtone_model::{AudioFormat, UnixMillis};
@@ -53,6 +54,13 @@ impl AudioSource<'_> {
     }
 }
 
+/// Start of the name of a transcode that is still being written.
+const TEMP_PREFIX: &str = ".tmp-";
+
+/// An unfinished transcode untouched for this long was left by a process that
+/// was killed, not one still being written (a day).
+const ABANDONED_AFTER: Duration = Duration::from_hours(24);
+
 /// Where transcodes are kept, and how much space they may use.
 #[derive(Debug, Clone)]
 pub struct TranscodeCache {
@@ -63,13 +71,25 @@ pub struct TranscodeCache {
 impl TranscodeCache {
     /// Deletes the least recently served transcodes until the cache fits its
     /// limit. `keep` is never deleted, and neither is a transcode that is
-    /// still being written.
+    /// still being written. One that was abandoned half written is deleted.
     fn trim(&self, keep: &Path) -> std::io::Result<()> {
         let mut files = Vec::new();
         for entry in std::fs::read_dir(&self.dir)? {
             let entry = entry?;
             let meta = entry.metadata()?;
-            if meta.is_file() && !entry.file_name().to_string_lossy().starts_with('.') {
+            if !meta.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(TEMP_PREFIX) {
+                if meta
+                    .modified()?
+                    .elapsed()
+                    .is_ok_and(|age| age > ABANDONED_AFTER)
+                {
+                    std::fs::remove_file(entry.path())?;
+                }
+            } else if !name.starts_with('.') {
                 files.push((meta.modified()?, meta.len(), entry.path()));
             }
         }
@@ -169,7 +189,7 @@ pub fn resolve_audio_file(
         .map_err(|err| CompanionError::Transcode(err.to_string()))?;
 
     let tmp_path = cache.dir.join(format!(
-        ".tmp-{key}-{bitrate_kbps}k-{}.m4a",
+        "{TEMP_PREFIX}{key}-{bitrate_kbps}k-{}.m4a",
         uuid::Uuid::new_v4().simple()
     ));
 
@@ -221,7 +241,7 @@ pub fn resolve_audio_file(
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, SystemTime};
+    use std::time::SystemTime;
 
     use super::*;
 
@@ -327,6 +347,13 @@ mod tests {
                 .expect("age");
         }
         std::fs::write(dir.path().join(".tmp-x.m4a"), [0u8; 500]).expect("in flight");
+        // Left by a server that was killed while it was encoding.
+        let abandoned = dir.path().join(".tmp-killed.m4a");
+        std::fs::write(&abandoned, [0u8; 500]).expect("abandoned");
+        std::fs::File::open(&abandoned)
+            .expect("open")
+            .set_modified(now - Duration::from_hours(25))
+            .expect("age");
         let cache = TranscodeCache {
             dir: dir.path().to_path_buf(),
             limit_bytes: 250,
@@ -336,5 +363,6 @@ mod tests {
         assert!(!dir.path().join("mid.m4a").exists());
         assert!(dir.path().join("new.m4a").exists());
         assert!(dir.path().join(".tmp-x.m4a").exists());
+        assert!(!abandoned.exists());
     }
 }
