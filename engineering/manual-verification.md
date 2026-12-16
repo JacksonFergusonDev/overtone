@@ -440,10 +440,14 @@ See [Quick Double decision](decisions/quick-double.md) and [Quick Double plan](p
 
 ## Standalone quality check
 
-- [ ] Drop a `.zip`, `.7z`, and `.rar` archive containing mixed lossless and fake-lossless tracks onto the desktop window from **Library**: confirm Overtone switches to **Check**, extracts and analyzes the audio read-only without importing anything into the library, and cleans up temporary files when you click **Clear** or quit.
+- [ ] Drop a `.zip` and `.7z` archive containing mixed lossless and fake-lossless tracks onto the desktop window from **Library**: confirm Overtone switches to **Check**, extracts and analyzes the audio read-only without importing anything into the library, and cleans up temporary files when you click **Clear** or quit. Confirm dropping a `.rar` explains that RAR archives must be extracted first.
 - [ ] On the **Check** view, drop a folder and loose audio files (or pick them with **Check files / archives…** and **Check folder…**): confirm nothing is imported, filter by **Flagged**, click a track from an archive to open its full interactive spectrogram, **Evidence** overlays, **Profile**, and playback (including scrubbing in the player bar), and test **Reveal** / **Reveal archive**.
-- [ ] Run `overtone-cli check <file> <folder> <archive.zip|7z|rar>` and `overtone-cli --json check ...` from the terminal: confirm the verdict table and JSON output match the desktop app and no library database is touched.
-- [ ] Check the **Check** view and its inspection screen at both default (`1280x860`) and minimum (`840x560`) window sizes.
+- [ ] Run `overtone-cli check <file> <folder> <archive.zip|7z>` and `overtone-cli --json check ...` from the terminal: confirm the verdict table and JSON output match the desktop app and no library database is touched.
+- [ ] On Android, open **Check** from the bottom bar, pick a `.zip` or `.7z` archive and a folder with the native pickers, and confirm results stream in, full spectrogram inspection and playback work, and nothing is imported into the library.
+- [ ] On Android 12 or earlier, check one audio file and one archive, and confirm both finish without a temp folder error.
+- [ ] On Android, pick several files from a cloud provider in **Check** with one unavailable (for example, not downloaded while offline), and confirm the rest are checked and the missing one is listed as skipped. Tap **Clear** and confirm the app's cache size drops back in system settings.
+- [ ] On Android, turn on **Don't keep activities** in developer options, then pick a folder with **Check folder…** and open **Check** again. Confirm the check runs and the folder isn't added under **Settings > Library folders**.
+- [ ] Check the **Check** view and its inspection screen at default (`1280x860`), minimum (`840x560`), and phone (`390x844`) window sizes.
 
 ## Android APK
 
