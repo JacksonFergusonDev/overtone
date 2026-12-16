@@ -20,7 +20,7 @@ import type {
   SyncSummary,
 } from "../lib/types";
 import { confirmAction } from "../store/confirm";
-import { loadLibrary, useLibrary } from "../store/library";
+import { reloadTracks, useLibrary } from "../store/library";
 import { notify, notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";
 
@@ -41,7 +41,7 @@ function plural(count: number, noun: string): string {
 /** Shows what a sync changed. Waveforms may have been recomputed. */
 async function reloadAfterSync(): Promise<void> {
   useLibrary.setState({ waveforms: new Map() });
-  await loadLibrary();
+  await reloadTracks();
 }
 
 function syncMessage({
@@ -347,7 +347,7 @@ function MobileHostPanel({
     setBusy(true);
     try {
       await backend.companionUnpair(host.host_id);
-      await loadLibrary();
+      await reloadTracks();
       onChanged();
       notify(`Unpaired ${host.name}.`);
     } catch (error) {

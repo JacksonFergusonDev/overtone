@@ -185,6 +185,47 @@ describe("CompanionCard", () => {
       );
     });
 
+    it("shows what a sync brought in without a restart", async () => {
+      useLibrary.setState({ load: "ready", vibes: [] });
+      vi.spyOn(backend, "companionSync").mockResolvedValue({
+        host_id: "mac-1",
+        ops_pushed: 0,
+        ops_skipped: 0,
+        import: {
+          server_rev: 4,
+          unchanged: false,
+          tracks_imported: 1,
+          tracks_removed: 0,
+          vibes_synced: 1,
+        },
+      });
+      vi.spyOn(backend, "appStatus").mockResolvedValue({
+        version: "0.1.0",
+        library_path: "/data/library.sqlite",
+        library: {
+          schema_version: 18,
+          track_count: 0,
+          missing_count: 0,
+          vibe_count: 1,
+          needs_review_count: 0,
+        },
+      });
+      vi.spyOn(backend, "listTracks").mockResolvedValue([]);
+      vi.spyOn(backend, "damagedTracks").mockResolvedValue([]);
+      vi.spyOn(backend, "importProblemTracks").mockResolvedValue([]);
+      vi.spyOn(backend, "musicSummaries").mockResolvedValue([]);
+      vi.spyOn(backend, "listVibes").mockResolvedValue([
+        { id: 1, path: "Peak", created_at: 1, track_count: 1 },
+      ]);
+      const user = userEvent.setup();
+      render(<CompanionCard />);
+
+      await user.click(await screen.findByRole("button", { name: "Sync now" }));
+      expect(
+        await screen.findByRole("button", { name: "Peak" }),
+      ).toBeInTheDocument();
+    });
+
     it("warns about unsynced edits before unpairing", async () => {
       const unpair = vi.spyOn(backend, "companionUnpair");
       const user = userEvent.setup();
