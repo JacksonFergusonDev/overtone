@@ -98,7 +98,7 @@ fn is_update_available(
 fn validate_manifest(manifest: &AndroidUpdateManifest) -> Result<(), CommandError> {
     let apk_name = manifest.apk_url.strip_prefix(RELEASE_BASE_URL);
     if !apk_name.is_some_and(|name| {
-        name.ends_with(".apk")
+        Path::new(name).extension().is_some_and(|ext| ext == "apk")
             && name.bytes().all(|byte| {
                 byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b'.'
             })
