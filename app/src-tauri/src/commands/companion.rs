@@ -120,7 +120,21 @@ pub(crate) fn record_global_vibe_op(
     let Ok(hosts) = library.list_companion_hosts() else {
         return;
     };
+    // A mirror holds part of the server's library, so deleting a Vibe here says
+    // nothing about the tracks in it that were never mirrored.
+    let mirrored: BTreeSet<String> = match op {
+        CompanionOp::VibeDelete { .. } => library
+            .mirror_configs()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|config| config.host_id)
+            .collect(),
+        _ => BTreeSet::new(),
+    };
     for host in hosts {
+        if mirrored.contains(&host.host_id) {
+            continue;
+        }
         let op = op
             .clone()
             .with_vibe_id(remote_ids.get(&host.host_id).copied());
@@ -141,6 +155,17 @@ where
     record_track_vibe_op(library, track_id, None, build_op);
 }
 
+/// The host a track belongs to and its ID there: a track on a paired desktop (a
+/// phone's placeholder), or a track here that is a mirrored copy of a home
+/// server's.
+fn track_on_host(library: &Library, track: TrackId) -> Option<(String, i64)> {
+    if let Ok(Some(ct)) = library.companion_track_by_local_id(track) {
+        return Some((ct.host_id, ct.remote_track_id));
+    }
+    let (host_id, link) = library.mirror_link_for_track(track).ok()??;
+    Some((host_id, link.remote_track_id))
+}
+
 /// Queues the creation of `vibe` for each host of `tracks` that has not been
 /// seen to have it, for example because it was made before pairing. Without
 /// this the host would turn the assignment that follows down as "not found".
@@ -153,8 +178,8 @@ pub(crate) fn record_vibe_unknown_to_hosts(
 ) {
     let hosts: BTreeSet<String> = tracks
         .iter()
-        .filter_map(|track| library.companion_track_by_local_id(*track).ok().flatten())
-        .map(|track| track.host_id)
+        .filter_map(|track| track_on_host(library, *track))
+        .map(|(host_id, _)| host_id)
         .collect();
     let known = remote_vibe_ids(library, vibe);
     let op = CompanionOp::VibeCreate {
@@ -179,14 +204,8 @@ pub(crate) fn record_track_vibe_op<F>(
 ) where
     F: FnOnce(i64) -> CompanionOp,
 {
-    // A track on a paired desktop (a phone's placeholder), or a track here that
-    // is a mirrored copy of a home server's.
-    let (host_id, remote_track_id) = match library.companion_track_by_local_id(track_id) {
-        Ok(Some(ct)) => (ct.host_id, ct.remote_track_id),
-        _ => match library.mirror_link_for_track(track_id) {
-            Ok(Some((host_id, link))) => (host_id, link.remote_track_id),
-            _ => return,
-        },
+    let Some((host_id, remote_track_id)) = track_on_host(library, track_id) else {
+        return;
     };
     let remote_vibe = vibe.and_then(|vibe| {
         library
@@ -348,6 +367,14 @@ pub(crate) async fn start_host(state: &AppState, port: Option<u16>) -> Result<()
         .is_some()
     {
         return Ok(());
+    }
+
+    // A phone paired with both would see every track twice, and its edits here
+    // would not reach the server.
+    if state.with_library(|library| Ok(!library.mirror_configs()?.is_empty()))? {
+        return Err(CommandError::unavailable(
+            "This Mac mirrors a home server, so it can't host for phones too. Pair your phone with the home server instead.",
+        ));
     }
 
     let (host_id, saved_port) = state.with_library(|library| {
@@ -1038,6 +1065,89 @@ mod tests {
             })
             .expect("prefs");
         assert_eq!(original(&track).expect_err("compact").code, "unavailable");
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_mac_that_mirrors_a_server_does_not_host_for_phones() {
+        use crate::commands::mirror;
+        let dir = TempDir::new().expect("tempdir");
+        let server = desktop(&dir);
+        let code = || {
+            let guard = server.companion_server().lock().expect("lock");
+            let running = guard.as_ref().expect("running");
+            running.create_pairing().expect("pairing").code
+        };
+        let mac = app(&dir, "mac");
+        block_on(start_host(&mac, Some(0))).expect("hosting");
+        let root = dir.path().join("Mirror");
+        let pair = |code: String| {
+            block_on(mirror::pair(
+                &mac,
+                vec![format!("127.0.0.1:{}", port(&server))],
+                code,
+                "Mac mirror".to_owned(),
+                root.to_string_lossy().into_owned(),
+            ))
+        };
+
+        // A folder that can't be used is refused before the code is spent.
+        let code = code();
+        pair(code.clone()).expect_err("no such folder");
+        assert!(mac.companion_server().lock().expect("lock").is_some());
+        std::fs::create_dir(&root).expect("mkdir");
+        let host_id = pair(code).expect("pair").host.host_id;
+
+        assert!(mac.companion_server().lock().expect("lock").is_none());
+        let refused = block_on(start_host(&mac, Some(0))).expect_err("one role at a time");
+        assert_eq!(refused.code, "unavailable");
+        block_on(resume_host(&mac));
+        assert!(mac.companion_server().lock().expect("lock").is_none());
+
+        mirror::unlink(&mac, &host_id).expect("unlink");
+        block_on(start_host(&mac, Some(0))).expect("hosting again");
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_vibe_edit_on_a_mirror_reaches_the_server_but_deleting_one_does_not() {
+        use crate::commands::vibes;
+        use overtone_core::library::{MirrorConfig, MirrorState};
+        let dir = TempDir::new().expect("tempdir");
+        let mac = app(&dir, "mac");
+        let track = mac
+            .with_library(|library| {
+                library.upsert_companion_host("pi", "Pi", "http://pi:4242", "token")?;
+                library.set_mirror_config(&MirrorConfig {
+                    host_id: "pi".to_owned(),
+                    root: "/m".to_owned(),
+                    all_tracks: true,
+                    vibe_slugs: Vec::new(),
+                })?;
+                let (track, _) = library.upsert_scanned(&ScannedTrack {
+                    path: "/m/a.flac".to_owned(),
+                    file_size: 1,
+                    modified_at: 1,
+                    audio_hash: Some("a".to_owned()),
+                    properties: AudioProperties::default(),
+                    tags: TrackTags::default(),
+                    embedded: EmbeddedKeyBpm::default(),
+                })?;
+                library.link_mirror_track("pi", track, 42, Some("a"), MirrorState::Linked)?;
+                library.create_vibe(&VibePath::parse("Mine").expect("path"))?;
+                Ok(track)
+            })
+            .expect("seed");
+        let vibe = vibes::vibes(&mac).expect("vibes")[0].id;
+        vibes::assign(&mac, &[track], vibe).expect("assign");
+        vibes::delete(&mac, vibe).expect("delete");
+        let queued: Vec<String> = mac
+            .with_library(|library| Ok(library.list_companion_outbox("pi")?))
+            .expect("outbox")
+            .into_iter()
+            .map(|entry| entry.kind)
+            .collect();
+        assert_eq!(queued, ["vibe_create", "vibe_assign"]);
     }
 
     #[cfg(desktop)]

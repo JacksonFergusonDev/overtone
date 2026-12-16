@@ -7,6 +7,7 @@ import type { MirrorPreview, MirrorStatus } from "../lib/types";
 import { useConfirm } from "../store/confirm";
 import { useLibrary } from "../store/library";
 import { useToasts } from "../store/toasts";
+import { useUi } from "../store/ui";
 import { MirrorCard } from "./MirrorSettings";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
@@ -35,6 +36,8 @@ const STATUS: MirrorStatus = {
   linked: 18,
   superseded: [],
   gone: [],
+  pending_ops: 0,
+  rejected_ops: [],
 };
 
 const PREVIEW: MirrorPreview = {
@@ -71,6 +74,8 @@ const REPORT = {
   out_of_space: false,
   cancelled: false,
   bytes_downloaded: 50 * 1024 * 1024,
+  edits_sent: 0,
+  edits_rejected: 0,
 };
 
 describe("MirrorCard", () => {
@@ -78,6 +83,7 @@ describe("MirrorCard", () => {
     vi.restoreAllMocks();
     vi.spyOn(platform, "isAndroid").mockReturnValue(false);
     useToasts.setState({ toasts: [] });
+    useUi.setState({ view: "settings" });
   });
 
   it("pairs with a server using a pasted pairing link", async () => {
@@ -215,11 +221,65 @@ describe("MirrorCard", () => {
     ).toHaveTextContent("Old.flac");
   });
 
-  it("is not shown on a phone", async () => {
+  it("asks a phone's backend nothing, because it has no mirror command", () => {
     vi.spyOn(platform, "isAndroid").mockReturnValue(true);
-    vi.spyOn(backend, "mirrorStatus").mockResolvedValue([]);
+    const status = vi.spyOn(backend, "mirrorStatus").mockResolvedValue([]);
     const { container } = render(<MirrorCard />);
-    await waitFor(() => expect(backend.mirrorStatus).toHaveBeenCalled());
     expect(container).toBeEmptyDOMElement();
+    expect(status).not.toHaveBeenCalled();
+  });
+
+  it("shows its heading before the mirror has loaded", () => {
+    vi.spyOn(backend, "mirrorStatus").mockReturnValue(new Promise(() => {}));
+    render(<MirrorCard />);
+    expect(
+      screen.getByRole("region", { name: "Home server mirror" }),
+    ).toBeInTheDocument();
+  });
+
+  it("lists edits the server turned down, and lets you dismiss them", async () => {
+    vi.spyOn(backend, "mirrorStatus").mockResolvedValue([
+      {
+        ...STATUS,
+        pending_ops: 2,
+        rejected_ops: [
+          {
+            id: 5,
+            host_id: "pi-1",
+            kind: "vibe_assign",
+            payload: JSON.stringify({ vibe_slug: "dubs" }),
+            reason: "a newer edit to this was already applied",
+            created_at: 1,
+            rejected_at: 2,
+          },
+        ],
+      },
+    ]);
+    const dismiss = vi
+      .spyOn(backend, "companionDismissRejectedOp")
+      .mockResolvedValue(true);
+    const user = userEvent.setup();
+    render(<MirrorCard />);
+    const list = await screen.findByRole("region", {
+      name: "Edits the server didn't take",
+    });
+    expect(list).toHaveTextContent("Add a track to dubs");
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(dismiss).toHaveBeenCalledWith(5);
+
+    // Ending the mirror says that unsent edits go with it.
+    await user.click(screen.getByRole("button", { name: /Stop mirroring/ }));
+    expect(useConfirm.getState().request?.body).toContain("2 edits");
+  });
+
+  it("tells the rest of Settings when the mirror changes", async () => {
+    vi.spyOn(backend, "mirrorStatus").mockResolvedValue([STATUS]);
+    vi.spyOn(backend, "mirrorPreview").mockResolvedValue(PREVIEW);
+    vi.spyOn(backend, "mirrorSetScope").mockResolvedValue(STATUS);
+    const changed = vi.fn();
+    const user = userEvent.setup();
+    render(<MirrorCard onChanged={changed} />);
+    await user.click(await screen.findByLabelText("dubs"));
+    await waitFor(() => expect(changed).toHaveBeenCalled());
   });
 });

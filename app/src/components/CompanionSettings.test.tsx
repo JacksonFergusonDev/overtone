@@ -71,11 +71,15 @@ describe("CompanionCard", () => {
         linked: 0,
         superseded: [],
         gone: [],
+        pending_ops: 0,
+        rejected_ops: [],
       },
     ]);
     render(<CompanionCard />);
     const start = await screen.findByRole("button", { name: /Start host/i });
     await waitFor(() => expect(start).toBeDisabled());
+    // Making a pairing code starts the host too.
+    expect(screen.getByRole("button", { name: /Pair a phone/ })).toBeDisabled();
     expect(
       screen.getByText(/Pair your phone with the home server/),
     ).toBeInTheDocument();

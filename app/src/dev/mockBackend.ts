@@ -537,6 +537,8 @@ function mirrorStatus(): MirrorStatus[] {
           gone: [
             { track_id: 9, path: `${mirror.root}/Removed on server.flac` },
           ],
+          pending_ops: 3,
+          rejected_ops: companion.rejected,
         },
       ]
     : [];
@@ -1666,6 +1668,7 @@ export function createMockBackend(): (
         return mirrorStatus();
       case "mirror_pair":
         mirror.paired = true;
+        companion.running = false;
         mirror.root = String(args.root);
         return mirrorStatus()[0];
       case "mirror_set_scope":
@@ -1715,6 +1718,8 @@ export function createMockBackend(): (
           out_of_space: false,
           cancelled: false,
           bytes_downloaded: 38_000_000,
+          edits_sent: 3,
+          edits_rejected: 0,
         } satisfies ServerMirrorReport;
       case "mirror_cancel":
         return null;

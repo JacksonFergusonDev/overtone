@@ -14,6 +14,8 @@ import type {
 import { confirmAction } from "../store/confirm";
 import { reloadTracks } from "../store/library";
 import { notify, notifyError } from "../store/toasts";
+import { useUi } from "../store/ui";
+import { RejectedEdits } from "./RejectedEdits";
 
 const DEVICE_NAME = "Mac mirror";
 
@@ -27,7 +29,14 @@ function reportMessage(report: ServerMirrorReport): string {
     `linked ${plural(report.linked, "track you already had")}`,
   ];
   if (report.superseded > 0) parts.push(`${report.superseded} replaced`);
-  const text = `${parts.join(", ")}.`;
+  if (report.edits_sent > 0)
+    parts.push(`sent ${plural(report.edits_sent, "edit")}`);
+  let text = `${parts.join(", ")}.`;
+  if (report.edits_rejected > 0)
+    text += ` The server didn't take ${plural(report.edits_rejected, "edit")}: see the list in this card.`;
+  if (report.out_of_space && report.downloaded === 0) {
+    return "Nothing was downloaded: the files don't fit on the disk. Choose fewer Vibes or free up space.";
+  }
   if (report.out_of_space) {
     return `${text} Stopped: the disk is too full for the next file.`;
   }
@@ -214,9 +223,13 @@ function Mirror({
   };
 
   const unlink = async () => {
+    const unsent =
+      status.pending_ops > 0
+        ? ` ${plural(status.pending_ops, "edit")} you haven't sent to it will be lost there: use Mirror now first to send them.`
+        : "";
     const ok = await confirmAction({
       title: `Stop mirroring ${host.name}?`,
-      body: "Your mirrored files and their tracks stay exactly where they are. Overtone just stops syncing with the server.",
+      body: `Your mirrored files and their tracks stay exactly where they are. Overtone just stops syncing with the server.${unsent}`,
       confirmLabel: "Stop mirroring",
       danger: true,
     });
@@ -255,6 +268,10 @@ function Mirror({
         <div>
           <dt>Mirrored tracks</dt>
           <dd className="num">{status.linked}</dd>
+        </div>
+        <div>
+          <dt>Edits to send</dt>
+          <dd className="num">{status.pending_ops}</dd>
         </div>
       </dl>
 
@@ -373,6 +390,14 @@ function Mirror({
         </section>
       )}
 
+      <RejectedEdits
+        title="Edits the server didn't take"
+        hint="These were made on this Mac, but the server had a newer edit to the same thing, or no longer has it. They are kept for 30 days."
+        edits={status.rejected_ops}
+        disabled={busy}
+        onDismissed={onChanged}
+      />
+
       {status.superseded.length > 0 && (
         <section aria-label="Replaced on the server">
           <h4>Replaced on the server</h4>
@@ -405,8 +430,16 @@ function Mirror({
   );
 }
 
-/** Settings card for mirroring a home server's library onto this Mac. */
-export function MirrorCard() {
+/**
+ * Settings card for mirroring a home server's library onto this Mac. A phone
+ * has no mirror, and no command to ask for one.
+ */
+export function MirrorCard({ onChanged }: { onChanged?: () => void }) {
+  return isAndroid() ? null : <DesktopMirrorCard onChanged={onChanged} />;
+}
+
+function DesktopMirrorCard({ onChanged }: { onChanged?: () => void }) {
+  const visible = useUi((s) => s.view === "settings");
   const [statuses, setStatuses] = useState<MirrorStatus[] | null>(null);
 
   const refresh = useCallback(() => {
@@ -415,9 +448,16 @@ export function MirrorCard() {
     });
   }, []);
 
-  useEffect(() => refresh(), [refresh]);
+  // Edits made in other views change how many wait to be sent.
+  useEffect(() => {
+    if (visible) refresh();
+  }, [visible, refresh]);
 
-  if (isAndroid() || statuses === null) return null;
+  const changed = () => {
+    refresh();
+    onChanged?.();
+  };
+
   return (
     <section className="card" aria-labelledby="settings-mirror">
       <header className="card-header">
@@ -428,19 +468,13 @@ export function MirrorCard() {
       <p className="hint">
         Keep real copies of a home server&apos;s tracks in a folder on this Mac,
         so Serato, Rekordbox, and Traktor can use them. Overtone only adds
-        files: it never deletes, replaces, or moves one.
+        files: it never deletes, replaces, or moves one. While this Mac mirrors
+        a server, it stops hosting for phones.
       </p>
-      {statuses.length === 0 ? (
-        <SetUp onDone={refresh} />
-      ) : (
-        statuses.map((status) => (
-          <Mirror
-            key={status.host.host_id}
-            status={status}
-            onChanged={refresh}
-          />
-        ))
-      )}
+      {statuses?.length === 0 && <SetUp onDone={changed} />}
+      {statuses?.map((status) => (
+        <Mirror key={status.host.host_id} status={status} onChanged={changed} />
+      ))}
     </section>
   );
 }

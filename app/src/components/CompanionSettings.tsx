@@ -10,7 +10,6 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import {
-  describeEdit,
   pairingLink,
   parsePairingLink,
   type PairingLink,
@@ -33,6 +32,7 @@ import { notify, notifyError } from "../store/toasts";
 import { closeModal, openModal, useUi } from "../store/ui";
 import { QrCode } from "./QrCode";
 import { QrScanner } from "./QrScanner";
+import { RejectedEdits } from "./RejectedEdits";
 
 const QUALITY_OPTIONS: { value: CompanionAudioQuality; label: string }[] = [
   { value: "original", label: "Original (lossless / source)" },
@@ -78,7 +78,7 @@ function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function DesktopCompanionCard() {
+function DesktopCompanionCard({ mirrorChanges }: { mirrorChanges: number }) {
   const visible = useUi((s) => s.view === "settings");
   const [status, setStatus] = useState<CompanionServerStatus | null>(null);
   const [pairing, setPairing] = useState<PairingPayload | null>(null);
@@ -100,9 +100,10 @@ function DesktopCompanionCard() {
     );
   }, []);
 
+  // Setting up or ending a mirror changes whether this Mac can host.
   useEffect(() => {
     if (visible) refresh();
-  }, [visible, refresh]);
+  }, [visible, refresh, mirrorChanges]);
 
   // Ends the pairing on screen once a phone has used its code or it expires.
   const knownDevices = useRef(new Set<string>());
@@ -201,7 +202,7 @@ function DesktopCompanionCard() {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy}
+            disabled={busy || mirroring}
             onClick={() => void generateCode()}
           >
             <Smartphone size={14} aria-hidden="true" />
@@ -399,15 +400,6 @@ function MobileHostPanel({
     }
   };
 
-  const dismissRejected = async (id: number) => {
-    try {
-      await backend.companionDismissRejectedOp(id);
-      onChanged();
-    } catch (error) {
-      notifyError(`Couldn't dismiss the edit: ${errorMessage(error)}`);
-    }
-  };
-
   const unpair = async () => {
     const unsent =
       summary.pending_ops > 0
@@ -504,36 +496,13 @@ function MobileHostPanel({
         </button>
       </div>
 
-      {summary.rejected_ops.length > 0 && (
-        <section
-          className="companion-rejected"
-          aria-label="Edits your Mac didn't take"
-        >
-          <h4>Edits your Mac didn't take</h4>
-          <p className="hint">
-            These were made on this phone, but your Mac had a newer edit to the
-            same thing, or no longer has it. They are kept for 30 days.
-          </p>
-          <ul>
-            {summary.rejected_ops.map((op) => (
-              <li key={op.id}>
-                <span>
-                  {describeEdit(op.kind, op.payload)}
-                  <small> {formatDateTime(op.created_at)}</small>
-                </span>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy}
-                  onClick={() => void dismissRejected(op.id)}
-                >
-                  Dismiss
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <RejectedEdits
+        title="Edits your Mac didn't take"
+        hint="These were made on this phone, but your Mac had a newer edit to the same thing, or no longer has it. They are kept for 30 days."
+        edits={summary.rejected_ops}
+        disabled={busy}
+        onDismissed={onChanged}
+      />
 
       {reconnecting && (
         <ReconnectForm
@@ -842,6 +811,15 @@ function MobileCompanionCard() {
   );
 }
 
-export function CompanionCard() {
-  return isAndroid() ? <MobileCompanionCard /> : <DesktopCompanionCard />;
+/** `mirrorChanges` counts changes to the home server mirror on this Mac. */
+export function CompanionCard({
+  mirrorChanges = 0,
+}: {
+  mirrorChanges?: number;
+}) {
+  return isAndroid() ? (
+    <MobileCompanionCard />
+  ) : (
+    <DesktopCompanionCard mirrorChanges={mirrorChanges} />
+  );
 }

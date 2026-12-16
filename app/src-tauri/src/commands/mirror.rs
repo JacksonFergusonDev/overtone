@@ -5,14 +5,19 @@
 //! Nothing here deletes, replaces, or moves an audio file. The mirror folder
 //! only gains files.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use overtone_companion::mirror::{
-    MirrorPlan, MirrorProgress, ServerMirrorReport, disk_free_space, plan_mirror, run_mirror,
+    MirrorPlan, MirrorProgress, ServerMirrorReport, check_mirror_folder, disk_free_space,
+    plan_mirror, run_mirror,
 };
 use overtone_companion::{CompanionClient, PairRequest, push_outbox};
 use overtone_core::CoreError;
-use overtone_core::library::{CompanionHost, Library, MirrorConfig, MirrorLink, MirrorState};
+use overtone_core::fs::ProtectedRoots;
+use overtone_core::library::{
+    CompanionHost, CompanionRejectedOp, Library, MirrorConfig, MirrorLink, MirrorState,
+};
 use overtone_core::model::TrackId;
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -44,6 +49,10 @@ pub struct MirrorStatus {
     pub superseded: Vec<MirrorTrackRef>,
     /// Files the server no longer has. They stay here.
     pub gone: Vec<MirrorTrackRef>,
+    /// Edits made here that wait for the next pass.
+    pub pending_ops: u64,
+    /// Edits the server turned down in the last 30 days, newest first.
+    pub rejected_ops: Vec<CompanionRejectedOp>,
 }
 
 /// A Vibe on the server, to choose from.
@@ -114,6 +123,15 @@ fn status_for(library: &Library, config: MirrorConfig) -> Result<MirrorStatus, C
         linked,
         superseded: refs(MirrorState::Superseded)?,
         gone: refs(MirrorState::Gone)?,
+        pending_ops: library
+            .companion_outbox_count(&config.host_id)
+            .map_err(CoreError::from)?,
+        rejected_ops: library
+            .list_rejected_companion_ops()
+            .map_err(CoreError::from)?
+            .into_iter()
+            .filter(|op| op.host_id == config.host_id)
+            .collect(),
         config,
     })
 }
@@ -140,8 +158,20 @@ pub async fn mirror_pair(
     device_name: String,
     root: String,
 ) -> Result<MirrorStatus, CommandError> {
+    pair(&state, base_urls, code, device_name, root).await
+}
+
+pub(crate) async fn pair(
+    state: &AppState,
+    base_urls: Vec<String>,
+    code: String,
+    device_name: String,
+    root: String,
+) -> Result<MirrorStatus, CommandError> {
     let library_path = state.library_path().to_path_buf();
-    tauri::async_runtime::spawn_blocking(move || {
+    let status = tauri::async_runtime::spawn_blocking(move || {
+        // Checked first, because the code works once.
+        check_folder(&root)?;
         let library = Library::open(&library_path).map_err(CoreError::from)?;
         let addresses: Vec<String> = base_urls.iter().map(|a| normalize_address(a)).collect();
         let (base_url, paired) = CompanionClient::pair_at_any(
@@ -169,7 +199,16 @@ pub async fn mirror_pair(
         status_for(&library, config)
     })
     .await
-    .map_err(|err| join_error(&err))?
+    .map_err(|err| join_error(&err))??;
+    // One role at a time: phones pair with the server from now on.
+    super::companion::stop_host(state)?;
+    Ok(status)
+}
+
+fn check_folder(root: &str) -> Result<(), CommandError> {
+    check_mirror_folder(ProtectedRoots::global(), Path::new(root))
+        .map(drop)
+        .map_err(|err| CommandError::io(err.to_string()))
 }
 
 /// Chooses what to mirror and where it goes.
@@ -182,7 +221,10 @@ pub fn mirror_set_scope(
     vibe_slugs: Vec<String>,
 ) -> Result<MirrorStatus, CommandError> {
     let library = open(&state)?;
-    host_and_config(&library, &host_id)?;
+    let (_, before) = host_and_config(&library, &host_id)?;
+    if before.root != root {
+        check_folder(&root)?;
+    }
     let config = MirrorConfig {
         host_id,
         root,
@@ -210,12 +252,20 @@ fn make_plan(
     let links = library
         .mirror_links(&config.host_id)
         .map_err(CoreError::from)?;
+    // Taking an error for "not here" would download tracks this Mac has.
+    let failed = RefCell::new(None);
     let plan = plan_mirror(&catalog, &links, config, &|hash| {
         library
             .mirror_candidates_with_hash(hash)
-            .unwrap_or_default()
+            .unwrap_or_else(|err| {
+                failed.replace(Some(err));
+                Vec::new()
+            })
     });
-    Ok((catalog, plan))
+    match failed.into_inner() {
+        Some(err) => Err(CoreError::from(err).into()),
+        None => Ok((catalog, plan)),
+    }
 }
 
 /// What a pass would do, without downloading anything.
@@ -265,13 +315,14 @@ pub async fn mirror_run(
         let (host, config) = host_and_config(&library, &host_id)?;
         let client = client_for(&host);
         // Edits made here go first, so the server's catalog already has them.
-        push_outbox(&library, &host, &client).map_err(|err| CommandError::io(err.to_string()))?;
+        let (sent, rejected) = push_outbox(&library, &host, &client)
+            .map_err(|err| CommandError::io(err.to_string()))?;
         let (catalog, plan) = make_plan(&library, &client, &config)?;
         let ingest_path: PathBuf = library_path.clone();
         let mut ingest = move |file: &Path| -> Result<TrackId, overtone_companion::CompanionError> {
             let mut lib = Library::open(&ingest_path)?;
             overtone_core::scan::import_paths(&mut lib, &[file.to_path_buf()]).map_err(|err| {
-                overtone_companion::CompanionError::Server(format!(
+                overtone_companion::CompanionError::Mirror(format!(
                     "scanning {}: {err}",
                     file.display()
                 ))
@@ -279,13 +330,13 @@ pub async fn mirror_run(
             lib.track_by_path(&file.to_string_lossy())?
                 .map(|track| track.id)
                 .ok_or_else(|| {
-                    overtone_companion::CompanionError::Server(format!(
+                    overtone_companion::CompanionError::Mirror(format!(
                         "{} was not added to the library",
                         file.display()
                     ))
                 })
         };
-        run_mirror(
+        let report = run_mirror(
             &library,
             &client,
             &catalog,
@@ -298,7 +349,12 @@ pub async fn mirror_run(
             },
             guard.cancel_flag(),
         )
-        .map_err(|err| CommandError::io(err.to_string()))
+        .map_err(|err| CommandError::io(err.to_string()))?;
+        Ok(ServerMirrorReport {
+            edits_sent: sent as u64,
+            edits_rejected: rejected as u64,
+            ..report
+        })
     })
     .await
     .map_err(|err| join_error(&err))?
@@ -313,12 +369,16 @@ pub fn mirror_cancel(state: State<'_, AppState>) {
 /// Stops mirroring and forgets the server. Every file and every track stays.
 #[tauri::command(async)]
 pub fn mirror_unlink(state: State<'_, AppState>, host_id: String) -> Result<(), CommandError> {
-    let library = open(&state)?;
+    unlink(&state, &host_id)
+}
+
+pub(crate) fn unlink(state: &AppState, host_id: &str) -> Result<(), CommandError> {
+    let library = open(state)?;
     library
-        .remove_mirror_config(&host_id)
+        .remove_mirror_config(host_id)
         .map_err(CoreError::from)?;
     library
-        .delete_companion_host(&host_id)
+        .delete_companion_host(host_id)
         .map_err(CoreError::from)?;
     Ok(())
 }
