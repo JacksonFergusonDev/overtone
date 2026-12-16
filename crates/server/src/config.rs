@@ -155,6 +155,8 @@ pub enum ServerError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("the scan stopped unexpectedly: {0}")]
+    ScanStopped(String),
     #[error(transparent)]
     Library(#[from] overtone_library::LibraryError),
     #[error(transparent)]

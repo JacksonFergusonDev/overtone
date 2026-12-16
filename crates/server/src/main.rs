@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
-use overtone_server::{RunningServer, ServerConfig, logging, run_pass};
+use overtone_server::{RunningServer, ServerConfig, ServerError, logging, run_pass};
 
 #[derive(Parser)]
 #[command(
@@ -125,21 +125,19 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn scan_once(args: &CommonArgs) -> Result<(), overtone_server::ServerError> {
-    let prepared = config(args, None).prepare()?;
-    let (settle, threads) = (Duration::from_secs(args.settle_secs), args.audit_threads);
+async fn scan_once(args: &CommonArgs) -> Result<(), ServerError> {
+    let config = config(args, None);
+    let prepared = config.prepare()?;
+    let (settle, threads) = (config.settle, config.audit_threads);
     let cancel = Arc::new(AtomicBool::new(false));
     let job = tokio::task::spawn_blocking(move || run_pass(&prepared, settle, threads, &cancel));
     match job.await {
         Ok(result) => result.map(|_| ()),
-        Err(err) => {
-            log::error!("scan stopped unexpectedly: {err}");
-            Ok(())
-        }
+        Err(err) => Err(ServerError::ScanStopped(err.to_string())),
     }
 }
 
-async fn run(args: &RunArgs) -> Result<(), overtone_server::ServerError> {
+async fn run(args: &RunArgs) -> Result<(), ServerError> {
     let config = config(&args.common, Some(args));
     log::info!("overtone-server {} starting", env!("CARGO_PKG_VERSION"));
     if overtone_core::ffmpeg::Ffmpeg::locate().is_err() {
