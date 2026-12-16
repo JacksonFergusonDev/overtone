@@ -28,7 +28,7 @@ Overtone targets macOS as its primary desktop platform, with portable Rust crate
 
 Apple Silicon Macs run `arm64-v8a` Android Emulator system images natively through Hypervisor.framework, matching modern Android phones without needing an `x86_64` build:
 
-- Run `just android-setup` once to install OpenJDK 21, Android command-line tools, NDK `27.2.12479018`, the `arm64-v8a` system image, the `aarch64-linux-android` Rust target, and the `overtone-phone` AVD.
+- Run `just android-setup` once (or `just setup --android` in a fresh checkout, which runs it after the regular setup) to install OpenJDK 21, Android command-line tools, NDK `27.2.12479018`, the `arm64-v8a` system image, the `aarch64-linux-android` Rust target, and the `overtone-phone` AVD.
 - Run `just android-preview` (alias for `just android-dev`) to boot the emulator if needed and launch Overtone with hot reload. The first build also downloads the SDK platform that `compileSdk` names.
 - With several devices connected, set `ANDROID_SERIAL` to the one to use (`adb devices` lists them).
-- Optionally run `just android-push-music` (defaults to `local/music`) to copy test tracks into `/sdcard/Music/overtone-test` on the emulator, then add `/storage/emulated/0/Music` in **Settings > Library folders** and scan.
+- Optionally run `just android-push-music` (defaults to `local/music`, or to the free tracks `just setup` downloads when that folder doesn't exist) to copy test tracks into `/sdcard/Music/overtone-test` on the emulator, then add `/storage/emulated/0/Music` in **Settings > Library folders** and scan.

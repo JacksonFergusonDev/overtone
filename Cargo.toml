@@ -114,7 +114,7 @@ rusty-chromaprint = "0.3.0"
 rustfft = "6.4.1"
 uuid = { version = "1.29", features = ["v4"] }
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
-walkdir = "2.5.1"
+walkdir = "3.0.0"
 wgpu = "31.0.1"
 winit = "0.30.13"
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
