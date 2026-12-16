@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlaybackState } from "../lib/types";
 import { backend } from "../test/backendMock";
 import { TRACKS } from "../test/fixtures";
@@ -10,9 +10,11 @@ import {
   isCurrentPlaybackRead,
   jumpTo,
   keepDisplayAwake,
+  playbackClock,
   playbackReadRevision,
   playTrack,
   resetPlayer,
+  seek,
   setVolume,
   syncClockFromFrame,
   toggleMute,
@@ -98,6 +100,78 @@ describe("player transport", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(backend.playerPlay).toHaveBeenCalledOnce();
     expect(usePlayer.getState().playing).toBe(true);
+  });
+});
+
+describe("tracks from a paired desktop", () => {
+  const remote = { ...TRACKS[0], path: "companion://mac/7/a.flac" };
+  const local = TRACKS[1];
+  let arrive!: () => void;
+  let fail!: (error: unknown) => void;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    useLibrary.setState({
+      tracks: new Map([
+        [remote.id, remote],
+        [local.id, local],
+      ]),
+    });
+    backend.companionPrepareTrack.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          arrive = resolve;
+          fail = reject;
+        }),
+    );
+  });
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+
+  it("plays another track at once while one downloads", async () => {
+    playTrack(remote.id);
+    await settle();
+    expect(usePlayer.getState().downloading).toBe(true);
+    expect(backend.playerPause).toHaveBeenCalledOnce();
+    expect(backend.playerLoad).not.toHaveBeenCalled();
+
+    playTrack(local.id);
+    await settle();
+    expect(backend.playerLoad).toHaveBeenCalledExactlyOnceWith(local.id, true);
+
+    arrive();
+    await settle();
+    expect(backend.playerLoad).toHaveBeenCalledOnce();
+    expect(usePlayer.getState().currentId).toBe(local.id);
+  });
+
+  it("holds the clock, then starts from where the DJ left it", async () => {
+    playTrack(remote.id);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(playbackClock().position).toBe(0);
+    expect(playbackReadRevision()).toBeNull();
+    seek(42);
+    togglePlay();
+    expect(backend.playerSeek).not.toHaveBeenCalled();
+
+    arrive();
+    await settle();
+    expect(backend.playerLoad).toHaveBeenCalledExactlyOnceWith(
+      remote.id,
+      false,
+    );
+    expect(backend.playerSeek).toHaveBeenCalledExactlyOnceWith(42);
+    expect(usePlayer.getState().downloading).toBe(false);
+  });
+
+  it("stops and shows why a download failed", async () => {
+    playTrack(remote.id);
+    fail(new Error("Mac is asleep"));
+    await settle();
+    expect(usePlayer.getState()).toMatchObject({
+      playing: false,
+      downloading: false,
+      error: "Mac is asleep",
+    });
   });
 });
 

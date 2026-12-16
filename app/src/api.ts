@@ -663,6 +663,10 @@ export const commands = {
     invoke<SyncSummary>("companion_pair", { baseUrl, code, deviceName }),
   companionUnpair: (hostId: string) =>
     invoke<boolean>("companion_unpair", { hostId }),
+  companionSetAddress: (hostId: string, baseUrl: string) =>
+    invoke<CompanionHost>("companion_set_address", { hostId, baseUrl }),
+  companionPrepareTrack: (trackId: TrackId) =>
+    invoke<void>("companion_prepare_track", { trackId }),
   companionSync: (hostId: string) =>
     invoke<SyncSummary>("companion_sync", { hostId }),
   companionSetPrefs: (

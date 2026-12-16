@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../lib/backend";
 import * as platform from "../lib/platform";
 import { useLibrary } from "../store/library";
+import { useConfirm } from "../store/confirm";
+import { useToasts } from "../store/toasts";
 import { useUi } from "../store/ui";
 import { CompanionCard } from "./CompanionSettings";
 
@@ -113,11 +115,11 @@ describe("CompanionCard", () => {
     render(<CompanionCard />);
 
     await waitFor(() =>
-      expect(screen.getByLabelText("Mac address")).toBeInTheDocument(),
+      expect(screen.getByLabelText("Mac's address")).toBeInTheDocument(),
     );
 
     await user.type(
-      screen.getByLabelText("Mac address"),
+      screen.getByLabelText("Mac's address"),
       "http://192.168.1.42:4242",
     );
     await user.type(screen.getByLabelText("6-digit pairing code"), "654321");
@@ -134,5 +136,85 @@ describe("CompanionCard", () => {
       expect(screen.getByText("Jackson's MacBook Air")).toBeInTheDocument(),
     );
     expect(statusSpy).toHaveBeenCalledTimes(2);
+  });
+
+  describe("with a paired Mac", () => {
+    const host = {
+      host_id: "mac-1",
+      name: "Studio Mac",
+      base_url: "http://192.168.1.42:4242",
+      last_rev: 3,
+      last_synced_at: null,
+      audio_quality: "original" as const,
+      cache_limit_mb: 4096,
+      created_at: 1,
+    };
+    const toasts = () => useToasts.getState().toasts.map((t) => t.message);
+
+    beforeEach(() => {
+      vi.spyOn(platform, "isAndroid").mockReturnValue(true);
+      useToasts.setState({ toasts: [] });
+      vi.spyOn(backend, "companionStatus").mockResolvedValue({
+        hosts: [
+          { host, pending_ops: 2, cache_bytes: 0, pinned_vibes: ["peak"] },
+        ],
+      });
+    });
+
+    it("changes the address without unpairing", async () => {
+      const setAddress = vi
+        .spyOn(backend, "companionSetAddress")
+        .mockResolvedValue(host);
+      const unpair = vi.spyOn(backend, "companionUnpair");
+      const user = userEvent.setup();
+      render(<CompanionCard />);
+
+      await user.click(
+        await screen.findByRole("button", { name: "Reconnect" }),
+      );
+      const field = screen.getByLabelText("Mac's address");
+      expect(field).toHaveValue(host.base_url);
+      await user.clear(field);
+      await user.type(field, "10.0.0.7");
+      await user.click(screen.getByRole("button", { name: "Save address" }));
+
+      expect(setAddress).toHaveBeenCalledWith("mac-1", "10.0.0.7");
+      expect(unpair).not.toHaveBeenCalled();
+      await waitFor(() =>
+        expect(screen.queryByLabelText("Mac's address")).toBeNull(),
+      );
+    });
+
+    it("warns about unsynced edits before unpairing", async () => {
+      const unpair = vi.spyOn(backend, "companionUnpair");
+      const user = userEvent.setup();
+      render(<CompanionCard />);
+
+      await user.click(await screen.findByRole("button", { name: "Unpair" }));
+      const { request, resolve } = useConfirm.getState();
+      expect(request?.body).toContain("2 edits you haven't synced");
+      resolve?.(false);
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Unpair" })).toBeEnabled(),
+      );
+      expect(unpair).not.toHaveBeenCalled();
+    });
+
+    it("says when pinned downloads failed and why", async () => {
+      vi.spyOn(backend, "companionDownloadPinned").mockResolvedValue({
+        downloaded: 0,
+        failed: 4,
+        cache_bytes: 0,
+        error: "connection refused",
+      });
+      const user = userEvent.setup();
+      render(<CompanionCard />);
+      await user.click(
+        await screen.findByRole("button", { name: "Download pinned" }),
+      );
+      await waitFor(() =>
+        expect(toasts().join()).toMatch(/4 failed: connection refused/),
+      );
+    });
   });
 });

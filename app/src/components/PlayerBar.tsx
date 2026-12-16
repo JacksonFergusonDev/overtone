@@ -34,6 +34,7 @@ export function PlayerBar() {
   const duration = usePlayer((s) => s.duration);
   const volume = usePlayer((s) => s.volume);
   const error = usePlayer((s) => s.error);
+  const downloading = usePlayer((s) => s.downloading);
   const view = useUi((s) => s.view);
   const inspectedTrackId = useUi((s) => s.inspectedTrackId);
   const track = useLibrary((s) =>
@@ -91,6 +92,8 @@ export function PlayerBar() {
             >
               {error ? (
                 <span className="error-text">{error}</span>
+              ) : downloading ? (
+                "Downloading from your Mac…"
               ) : (
                 (track.tags.artist ?? "")
               )}

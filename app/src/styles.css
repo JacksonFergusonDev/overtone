@@ -4373,8 +4373,8 @@ details summary {
   margin-top: 12px;
   padding: 12px;
   border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface-2, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
 }
 
 .companion-code-row {
@@ -4390,6 +4390,13 @@ details summary {
   font-weight: 700;
   letter-spacing: 0.16em;
   color: var(--accent);
+}
+
+/* One address per line, so each can be read and copied on its own. */
+.companion-addresses {
+  display: flex;
+  flex-direction: column;
+  user-select: text;
 }
 
 .companion-pair-form {
@@ -4411,8 +4418,8 @@ details summary {
   min-height: 36px;
   padding: 6px 10px;
   border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
   color: var(--text);
 }
 
@@ -4421,6 +4428,14 @@ details summary {
   flex-direction: column;
   gap: 12px;
   margin-top: 8px;
+}
+
+.companion-host .facts dd {
+  overflow-wrap: anywhere;
+}
+
+.companion-host .details-actions {
+  margin-bottom: 0;
 }
 
 .companion-prefs {

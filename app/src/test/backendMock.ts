@@ -576,6 +576,17 @@ function createBackend(): Mocked<Backend> {
       },
     })),
     companionUnpair: vi.fn(async () => true),
+    companionSetAddress: vi.fn(async () => ({
+      host_id: "mock-host-1",
+      name: "Mock MacBook Air",
+      base_url: "http://192.168.1.42:4242",
+      last_rev: 1,
+      last_synced_at: Date.now(),
+      audio_quality: "original" as const,
+      cache_limit_mb: 4096,
+      created_at: Date.now(),
+    })),
+    companionPrepareTrack: vi.fn(async () => undefined),
     companionSync: vi.fn(async () => ({
       host_id: "mock-host-1",
       ops_pushed: 0,
@@ -603,6 +614,7 @@ function createBackend(): Mocked<Backend> {
       downloaded: 0,
       failed: 0,
       cache_bytes: 0,
+      error: null,
     })),
   } as unknown as Mocked<Backend>;
 }

@@ -4,6 +4,12 @@ import { createMetadataMock } from "./mockMetadata";
 import { FRAME_FLOATS } from "../lib/visualizer/frame";
 import { defaultTransitionConfig } from "../lib/quickDouble";
 import type {
+  CompanionAudioQuality,
+  CompanionHost,
+  CompanionServerStatus,
+  SyncSummary,
+} from "../lib/types";
+import type {
   DoubleTransitionConfig,
   KeyBpmImportReport,
   KeyBpmReading,
@@ -436,6 +442,53 @@ type Args = Record<string, unknown>;
  * Builds the command handler with its own fresh data. `installMockBackend`
  * wires one into `mockIPC`; tests can call it directly.
  */
+/** One desktop and one phone, paired or not. */
+const companion = {
+  running: false,
+  paired: false,
+  pins: [] as string[],
+  host: {
+    host_id: "mock-host-1",
+    name: "Mock MacBook Air",
+    base_url: "http://192.168.1.42:4242",
+    last_rev: 1,
+    last_synced_at: Date.now(),
+    audio_quality: "original",
+    cache_limit_mb: 4096,
+    created_at: Date.now(),
+  } as CompanionHost,
+};
+
+function companionServer(): CompanionServerStatus {
+  const { running, host } = companion;
+  return {
+    running,
+    port: running ? 4242 : null,
+    host_id: host.host_id,
+    host_name: host.name,
+    urls: running
+      ? ["http://192.168.1.42:4242", "http://100.101.102.103:4242"]
+      : [],
+    devices: [],
+    transcode_available: true,
+  };
+}
+
+function companionSync(tracks: number, vibes: number): SyncSummary {
+  return {
+    host_id: companion.host.host_id,
+    ops_pushed: 0,
+    ops_skipped: 0,
+    import: {
+      server_rev: 1,
+      unchanged: false,
+      tracks_imported: tracks,
+      tracks_removed: 0,
+      vibes_synced: vibes,
+    },
+  };
+}
+
 export function createMockBackend(): (
   cmd: string,
   args?: Args,
@@ -1496,80 +1549,72 @@ export function createMockBackend(): (
           },
           elapsed_ms: 5,
         };
-      case "companion_server_status":
-        return {
-          running: false,
-          port: null,
-          host_id: "mock-host-1",
-          host_name: "Mock MacBook Air",
-          urls: [],
-          devices: [],
-          transcode_available: true,
-        };
       case "companion_start_server":
-        return {
-          running: true,
-          port: 4242,
-          host_id: "mock-host-1",
-          host_name: "Mock MacBook Air",
-          urls: ["http://192.168.1.42:4242"],
-          devices: [],
-          transcode_available: true,
-        };
+        companion.running = true;
+        return companionServer();
       case "companion_stop_server":
-        return {
-          running: false,
-          port: null,
-          host_id: "mock-host-1",
-          host_name: "Mock MacBook Air",
-          urls: [],
-          devices: [],
-          transcode_available: true,
-        };
+        companion.running = false;
+        return companionServer();
+      case "companion_server_status":
+        return companionServer();
       case "companion_create_pairing":
+        companion.running = true;
         return {
           protocol_version: 1,
-          host_id: "mock-host-1",
-          host_name: "Mock MacBook Air",
-          urls: ["http://192.168.1.42:4242"],
+          host_id: companion.host.host_id,
+          host_name: companion.host.name,
+          urls: companionServer().urls,
           code: "123456",
           expires_at: Date.now() + 300_000,
         };
       case "companion_revoke_device":
         return true;
       case "companion_status":
-        return { hosts: [] };
+        return {
+          hosts: companion.paired
+            ? [
+                {
+                  host: companion.host,
+                  pending_ops: 2,
+                  cache_bytes: 734_003_200,
+                  pinned_vibes: companion.pins,
+                },
+              ]
+            : [],
+        };
       case "companion_pair":
+        companion.paired = true;
+        companion.host.base_url = String(args.baseUrl);
+        return companionSync(state.tracks.length, state.vibes.length);
       case "companion_sync":
-        return {
-          host_id: "mock-host-1",
-          ops_pushed: 0,
-          ops_skipped: 0,
-          import: {
-            server_rev: 1,
-            unchanged: false,
-            tracks_imported: state.tracks.length,
-            tracks_removed: 0,
-            vibes_synced: state.vibes.length,
-          },
-        };
+        companion.host.last_synced_at = Date.now();
+        return companionSync(state.tracks.length, state.vibes.length);
       case "companion_unpair":
+        companion.paired = false;
         return true;
+      case "companion_set_address":
+        companion.host.base_url = String(args.baseUrl);
+        return companion.host;
+      case "companion_prepare_track":
+        return null;
       case "companion_set_prefs":
-        return {
-          host_id: String(args.hostId ?? "mock-host-1"),
-          name: "Mock MacBook Air",
-          base_url: "http://192.168.1.42:4242",
-          last_rev: 1,
-          last_synced_at: Date.now(),
-          audio_quality: String(args.audioQuality ?? "original"),
-          cache_limit_mb: Number(args.cacheLimitMb ?? 4096),
-          created_at: Date.now(),
-        };
-      case "companion_pin_vibe":
-        return args.pinned ? [String(args.vibeSlug ?? "")] : [];
+        companion.host.audio_quality =
+          args.audioQuality as CompanionAudioQuality;
+        companion.host.cache_limit_mb = Number(args.cacheLimitMb);
+        return companion.host;
+      case "companion_pin_vibe": {
+        const pin = String(args.vibeSlug);
+        companion.pins = companion.pins.filter((p) => p !== pin);
+        if (args.pinned) companion.pins.push(pin);
+        return companion.pins;
+      }
       case "companion_download_pinned":
-        return { downloaded: 0, failed: 0, cache_bytes: 0 };
+        return {
+          downloaded: 3,
+          failed: 1,
+          cache_bytes: 734_003_200,
+          error: "track 12 not found",
+        };
       default: {
         const handler = handlers[cmd] ?? metadata.sync[cmd];
         if (!handler) fail("internal", `mock backend has no command ${cmd}`);

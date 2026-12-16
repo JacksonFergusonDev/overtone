@@ -10,13 +10,16 @@ import { useCallback, useEffect, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { formatDateTime } from "../lib/format";
 import { isAndroid } from "../lib/platform";
+import { vibeSlug } from "../lib/vibes";
 import type {
   CompanionAudioQuality,
   CompanionClientStatus,
   CompanionHostSummary,
   CompanionServerStatus,
   PairingPayload,
+  SyncSummary,
 } from "../lib/types";
+import { confirmAction } from "../store/confirm";
 import { loadLibrary, useLibrary } from "../store/library";
 import { notify, notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";
@@ -28,6 +31,35 @@ const QUALITY_OPTIONS: { value: CompanionAudioQuality; label: string }[] = [
 ];
 
 const CACHE_LIMIT_OPTIONS = [1024, 2048, 4096, 8192];
+
+const DEFAULT_PHONE_NAME = "Android Phone";
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** Shows what a sync changed. Waveforms may have been recomputed. */
+async function reloadAfterSync(): Promise<void> {
+  useLibrary.setState({ waveforms: new Map() });
+  await loadLibrary();
+}
+
+function syncMessage({
+  import: imported,
+  ops_pushed,
+  ops_skipped,
+}: SyncSummary) {
+  const parts = [
+    imported.unchanged
+      ? "Already up to date"
+      : `Synced ${plural(imported.tracks_imported, "track")}`,
+  ];
+  if (ops_pushed > 0) parts.push(`sent ${plural(ops_pushed, "edit")}`);
+  const message = `${parts.join(" and ")}.`;
+  return ops_skipped > 0
+    ? `${message} ${plural(ops_skipped, "edit")} didn't apply because your Mac had a newer one or no longer has the item.`
+    : message;
+}
 
 function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -101,9 +133,11 @@ function DesktopCompanionCard() {
 
   return (
     <section className="card" aria-labelledby="settings-companion">
-      <div className="card-head">
-        <h2 id="settings-companion">Mobile companion</h2>
-        <div className="row-actions">
+      <header className="card-header">
+        <div>
+          <h2 id="settings-companion">Mobile companion</h2>
+        </div>
+        <div className="card-actions">
           <button
             type="button"
             className="btn"
@@ -123,12 +157,13 @@ function DesktopCompanionCard() {
             Pair a phone
           </button>
         </div>
-      </div>
+      </header>
 
-      <p className="hint">
+      <p className="dim">
         Stream your library to Overtone on Android, pin Vibes offline, and sync
         back mobile Vibe tags, review verdicts, and metadata edits over Wi-Fi or
-        Tailscale.
+        Tailscale. Once started, the host starts with Overtone until you stop
+        it.
       </p>
 
       {status && (
@@ -156,13 +191,19 @@ function DesktopCompanionCard() {
 
       {pairing && (
         <div className="companion-pairing" role="status">
-          <p className="hint">
-            Enter this address and 6-digit code in Overtone on Android (valid
-            for 5 minutes):
+          <p className="dim">
+            Enter this address and 6-digit code in Overtone on Android. The code
+            works once, for 5 minutes, and stops after 5 wrong guesses.
+            {pairing.urls.length > 1 &&
+              " Use the second address (Tailscale) when the phone is away from your Wi-Fi."}
           </p>
           <div className="companion-code-row">
             <span className="companion-code mono">{pairing.code}</span>
-            <span className="mono">{pairing.urls[0] ?? ""}</span>
+            <span className="companion-addresses mono">
+              {pairing.urls.map((url) => (
+                <span key={url}>{url}</span>
+              ))}
+            </span>
           </div>
         </div>
       )}
@@ -170,11 +211,11 @@ function DesktopCompanionCard() {
       {activeDevices.length > 0 && (
         <ul className="root-list" aria-label="Paired phones">
           {activeDevices.map((device) => (
-            <li key={device.device_id} className="root-item">
+            <li key={device.device_id}>
               <div>
                 <strong>{device.name}</strong>
                 {device.last_seen_at !== null && (
-                  <span className="hint">
+                  <span className="dim">
                     {" "}
                     · last seen {formatDateTime(device.last_seen_at)}
                   </span>
@@ -182,7 +223,7 @@ function DesktopCompanionCard() {
               </div>
               <button
                 type="button"
-                className="btn btn-quiet"
+                className="btn"
                 onClick={() => void revoke(device.device_id, device.name)}
               >
                 <Unlink size={14} aria-hidden="true" />
@@ -205,6 +246,7 @@ function MobileHostPanel({
 }) {
   const vibes = useLibrary((s) => s.vibes);
   const [busy, setBusy] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const { host } = summary;
   const pinnedSet = new Set(summary.pinned_vibes);
 
@@ -212,11 +254,9 @@ function MobileHostPanel({
     setBusy(true);
     try {
       const result = await backend.companionSync(host.host_id);
-      await loadLibrary();
+      await reloadAfterSync();
       onChanged();
-      notify(
-        `Synced ${result.import.tracks_imported} tracks and pushed ${result.ops_pushed} edits.`,
-      );
+      notify(syncMessage(result));
     } catch (error) {
       notifyError(`Sync failed: ${errorMessage(error)}`);
     } finally {
@@ -229,9 +269,17 @@ function MobileHostPanel({
     try {
       const result = await backend.companionDownloadPinned(host.host_id);
       onChanged();
-      notify(
-        `Downloaded ${result.downloaded} offline tracks (${formatMb(result.cache_bytes)} cached).`,
-      );
+      if (result.failed > 0) {
+        notifyError(
+          `Downloaded ${plural(result.downloaded, "offline track")}, but ${result.failed} failed: ${result.error ?? "unknown error"}`,
+        );
+      } else {
+        notify(
+          result.downloaded > 0
+            ? `Downloaded ${plural(result.downloaded, "offline track")} (${formatMb(result.cache_bytes)} cached).`
+            : "Every pinned track is already on this phone.",
+        );
+      }
     } catch (error) {
       notifyError(`Offline download failed: ${errorMessage(error)}`);
     } finally {
@@ -260,7 +308,42 @@ function MobileHostPanel({
     }
   };
 
+  const reconnect = async (address: string, code: string) => {
+    setBusy(true);
+    try {
+      if (code) {
+        const result = await backend.companionPair(
+          address,
+          code,
+          DEFAULT_PHONE_NAME,
+        );
+        await reloadAfterSync();
+        notify(syncMessage(result));
+      } else {
+        await backend.companionSetAddress(host.host_id, address);
+        notify(`Reconnected to ${host.name}.`);
+      }
+      setReconnecting(false);
+      onChanged();
+    } catch (error) {
+      notifyError(`Couldn't reconnect: ${errorMessage(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const unpair = async () => {
+    const unsent =
+      summary.pending_ops > 0
+        ? ` ${plural(summary.pending_ops, "edit")} you haven't synced will be lost.`
+        : "";
+    const ok = await confirmAction({
+      title: `Unpair ${host.name}?`,
+      body: `This removes its tracks, downloaded audio, and offline pins from this phone.${unsent} If only the address changed, use Reconnect instead.`,
+      confirmLabel: "Unpair",
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       await backend.companionUnpair(host.host_id);
@@ -305,7 +388,7 @@ function MobileHostPanel({
         </div>
       </dl>
 
-      <div className="row-actions">
+      <div className="details-actions">
         <button
           type="button"
           className="btn btn-primary"
@@ -326,7 +409,17 @@ function MobileHostPanel({
         </button>
         <button
           type="button"
-          className="btn btn-quiet"
+          className="btn"
+          aria-expanded={reconnecting}
+          disabled={busy}
+          onClick={() => setReconnecting(!reconnecting)}
+        >
+          <Wifi size={14} aria-hidden="true" />
+          Reconnect
+        </button>
+        <button
+          type="button"
+          className="btn"
           disabled={busy}
           onClick={() => void unpair()}
         >
@@ -334,6 +427,14 @@ function MobileHostPanel({
           Unpair
         </button>
       </div>
+
+      {reconnecting && (
+        <ReconnectForm
+          address={host.base_url}
+          busy={busy}
+          onSubmit={(address, code) => void reconnect(address, code)}
+        />
+      )}
 
       <div className="companion-prefs">
         <label className="field">
@@ -379,13 +480,13 @@ function MobileHostPanel({
           <h3>Pin Vibes for offline</h3>
           <div className="vibe-chip-list">
             {vibes.map((vibe) => {
-              const slug = vibe.path.toLowerCase().replace(/\s+/g, "-");
+              const slug = vibeSlug(vibe.path);
               const pinned = pinnedSet.has(slug);
               return (
                 <button
                   key={vibe.id}
                   type="button"
-                  className={`btn btn-sm${pinned ? " btn-primary" : ""}`}
+                  className="btn btn-small"
                   aria-pressed={pinned}
                   onClick={() => void togglePin(slug, !pinned)}
                 >
@@ -401,12 +502,68 @@ function MobileHostPanel({
   );
 }
 
+/** Changes a paired Mac's address, or pairs with it again after a revoke. */
+function ReconnectForm({
+  address: current,
+  busy,
+  onSubmit,
+}: {
+  address: string;
+  busy: boolean;
+  onSubmit: (address: string, code: string) => void;
+}) {
+  const [address, setAddress] = useState(current);
+  const [code, setCode] = useState("");
+  return (
+    <form
+      className="companion-pair-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit(address.trim(), code.trim());
+      }}
+    >
+      <p className="dim">
+        Use this when your Mac has a new address. Your downloads, pins, and
+        unsynced edits stay.
+      </p>
+      <label className="field">
+        <span>Mac's address</span>
+        <input
+          type="text"
+          inputMode="url"
+          autoCapitalize="none"
+          autoCorrect="off"
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+          required
+        />
+      </label>
+      <label className="field">
+        <span>New pairing code (only if this phone was revoked)</span>
+        <input
+          type="text"
+          inputMode="numeric"
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+        />
+      </label>
+      <button
+        type="submit"
+        className="btn btn-primary"
+        disabled={busy || !address.trim()}
+      >
+        {code.trim() ? "Pair again" : "Save address"}
+      </button>
+    </form>
+  );
+}
+
 function MobileCompanionCard() {
   const visible = useUi((s) => s.view === "settings");
   const [status, setStatus] = useState<CompanionClientStatus | null>(null);
   const [baseUrl, setBaseUrl] = useState("");
   const [code, setCode] = useState("");
-  const [deviceName, setDeviceName] = useState("Android Phone");
+  const [deviceName, setDeviceName] = useState(DEFAULT_PHONE_NAME);
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(() => {
@@ -431,9 +588,9 @@ function MobileCompanionCard() {
       const result = await backend.companionPair(
         url,
         trimmedCode,
-        deviceName.trim() || "Android Phone",
+        deviceName.trim() || DEFAULT_PHONE_NAME,
       );
-      await loadLibrary();
+      await reloadAfterSync();
       setCode("");
       refresh();
       notify(`Paired and synced ${result.import.tracks_imported} tracks.`);
@@ -449,7 +606,7 @@ function MobileCompanionCard() {
   return (
     <section className="card" aria-labelledby="settings-companion">
       <h2 id="settings-companion">Desktop companion</h2>
-      <p className="hint">
+      <p className="dim">
         Pair with Overtone on your Mac to browse your library, stream tracks on
         tap, pin Vibes offline, and sync back your mobile edits.
       </p>
@@ -465,10 +622,13 @@ function MobileCompanionCard() {
       {hosts.length === 0 && (
         <form className="companion-pair-form" onSubmit={(e) => void pair(e)}>
           <label className="field">
-            <span>Mac address</span>
+            <span>Mac's address</span>
             <input
-              type="url"
-              placeholder="http://192.168.1.10:4242"
+              type="text"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              placeholder="192.168.1.10:4242"
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
               required
