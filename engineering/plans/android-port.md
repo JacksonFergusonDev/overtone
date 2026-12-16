@@ -32,3 +32,12 @@ Apple Silicon Macs run `arm64-v8a` Android Emulator system images natively throu
 - Run `just android-preview` (alias for `just android-dev`) to boot the emulator if needed and launch Overtone with hot reload. The first build also downloads the SDK platform that `compileSdk` names.
 - With several devices connected, set `ANDROID_SERIAL` to the one to use (`adb devices` lists them).
 - Optionally run `just android-push-music` (defaults to `local/music`, or to the free tracks `just setup` downloads when that folder doesn't exist) to copy test tracks into `/sdcard/Music/overtone-test` on the emulator, then add `/storage/emulated/0/Music` in **Settings > Library folders** and scan.
+
+## Hot-reloading on a physical Android phone over Wi-Fi
+
+`just android-dev` automatically reuses any online `adb` device instead of booting the emulator, so you can develop on an Apple Silicon Mac and see frontend and CSS edits hot-reload on a phone (such as a Galaxy S25) in about a second without cables:
+
+- **One-time phone setup**: Enable **Developer options** (**Settings > About phone > Software information**, tap **Build number** 7 times), then turn on **Wireless debugging** under **Developer options**.
+- **Pair once on the same Wi-Fi**: On the phone open **Wireless debugging > Pair device with pairing code**, then on your Mac run `adb pair <phone-ip>:<pairing-port>` followed by `adb connect <phone-ip>:<connect-port>` (using the IP and port shown on the main **Wireless debugging** screen).
+- **Daily dev loop**: Run `just android-dev` on your Mac. It installs the dev shell on your phone once and connects the phone's WebView to Vite over `adb`. Frontend and CSS changes hot-reload immediately, and Rust changes rebuild and re-push automatically.
+- **Standalone APK install without wiping app data**: To push a standalone debug build over USB or Wireless ADB while keeping granted permissions and your library database, run `just android-build && adb install -r app/src-tauri/gen/android/app/build/outputs/apk/arm64/debug/app-arm64-debug.apk`.

@@ -11,6 +11,14 @@ use ts_rs::TS;
 /// Companion HTTP protocol version.
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// Response from `GET /v1/identity`, the one request that needs no token. A
+/// phone asks it which host is at an address before it sends a pairing code
+/// there. The ID is random and says nothing about the host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdentityResponse {
+    pub host_id: String,
+}
+
 /// Response from `GET /v1/health`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
