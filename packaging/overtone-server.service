@@ -10,7 +10,10 @@
 [Unit]
 Description=Overtone home server
 Documentation=https://github.com/JacksonFergusonDev/overtone/blob/main/docs/home-server.md
-After=network-online.target
+# Edits from several devices are decided by this machine's clock, and a Raspberry
+# Pi has none that runs while it is off. `systemctl enable
+# systemd-time-wait-sync` makes the server wait for the right time.
+After=network-online.target time-sync.target
 Wants=network-online.target
 
 [Service]
@@ -24,8 +27,8 @@ ExecStart=/usr/local/bin/overtone-server run
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=5
-# A scan in progress finishes before the server stops (the audit stops between
-# tracks), so allow time.
+# A scan and an audit stop after the file they are on, and an encode that has
+# started finishes, so allow time.
 TimeoutStopSec=120
 
 # Analysis is background work: stay out of the way of file sharing.
@@ -35,6 +38,7 @@ IOSchedulingClass=idle
 
 # Where it may write: its own folder, created for it.
 StateDirectory=overtone-server
+StateDirectoryMode=0750
 UMask=0027
 
 # Everything else is closed off.
