@@ -1,0 +1,549 @@
+//! Catalog export (desktop), catalog import (mobile), and idempotent outbox
+//! mutation application (desktop).
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use overtone_library::{CompanionTrack, Library, LibraryError, ScannedTrack, UpsertOutcome};
+use overtone_model::{EmbeddedKeyBpm, FieldSource, TrackId, UnixMillis, VibeId, VibePath};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::CompanionError;
+use crate::protocol::{
+    CatalogFieldOverride, CatalogResponse, CatalogTrack, CatalogVibe, CompanionOp, OpsBatchRequest,
+    OpsBatchResponse, PROTOCOL_VERSION, SkippedOp,
+};
+use crate::token::now_millis;
+
+/// Summary returned after importing a desktop catalog snapshot into mobile.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SyncImportStats {
+    pub server_rev: u64,
+    pub unchanged: bool,
+    pub tracks_imported: usize,
+    pub tracks_removed: usize,
+    pub vibes_synced: usize,
+}
+
+/// Builds the synthetic `tracks.path` used for companion tracks on mobile.
+/// Including the file name as the final segment ensures filename-based UI
+/// fallbacks display the track's real file name.
+pub fn companion_track_path(host_id: &str, remote_track_id: i64, file_name: &str) -> String {
+    let clean_name = file_name.replace(['/', '\\'], "_");
+    format!("companion://{host_id}/{remote_track_id}/{clean_name}")
+}
+
+/// Exports the desktop library catalog for companion clients.
+///
+/// If `since_rev` matches the current `server_rev` (and is non-zero), returns
+/// an `unchanged: true` response with empty lists.
+pub fn export_catalog(
+    lib: &Library,
+    host_id: &str,
+    since_rev: u64,
+) -> Result<CatalogResponse, CompanionError> {
+    let server_rev = lib.companion_server_rev()?;
+    if since_rev > 0 && since_rev == server_rev {
+        return Ok(CatalogResponse {
+            protocol_version: PROTOCOL_VERSION,
+            host_id: host_id.to_string(),
+            server_rev,
+            unchanged: true,
+            vibes: Vec::new(),
+            tracks: Vec::new(),
+        });
+    }
+
+    let vibes = lib.vibes()?;
+    let vibe_slug_by_id: HashMap<VibeId, String> =
+        vibes.iter().map(|v| (v.id, v.path.slug())).collect();
+
+    let catalog_vibes = vibes
+        .into_iter()
+        .map(|v| CatalogVibe {
+            remote_vibe_id: v.id.0,
+            slug: v.path.slug(),
+            path: v.path.to_string(),
+            created_at: v.created_at,
+        })
+        .collect();
+
+    let tracks = lib.tracks()?;
+    let mut loudness = lib.all_loudness()?;
+    let waveform_times = lib.waveform_times()?;
+    let mut catalog_tracks = Vec::with_capacity(tracks.len());
+    for track in tracks {
+        let file_name = Path::new(&track.path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("track")
+            .to_string();
+
+        let vibe_slugs = track
+            .vibes
+            .iter()
+            .filter_map(|id| vibe_slug_by_id.get(id).cloned())
+            .collect();
+
+        let field_overrides = lib
+            .field_values(track.id)?
+            .into_iter()
+            .filter(|fv| !matches!(fv.source, FieldSource::File))
+            .map(|fv| CatalogFieldOverride {
+                field: fv.field,
+                value: fv.value,
+            })
+            .collect();
+
+        catalog_tracks.push(CatalogTrack {
+            remote_track_id: track.id.0,
+            file_name,
+            file_size: track.file_size,
+            modified_at: track.modified_at,
+            audio_hash: track.audio_hash,
+            properties: track.properties,
+            tags: track.tags,
+            key_bpm: track.key_bpm.readings,
+            grid_review: track.key_bpm.bpm_review,
+            vibe_slugs,
+            quality: track.quality,
+            loudness: loudness.remove(&track.id),
+            field_overrides,
+            waveform_at: waveform_times.get(&track.id).copied(),
+            added_at: track.added_at,
+            missing_since: track.missing_since,
+        });
+    }
+
+    Ok(CatalogResponse {
+        protocol_version: PROTOCOL_VERSION,
+        host_id: host_id.to_string(),
+        server_rev,
+        unchanged: false,
+        vibes: catalog_vibes,
+        tracks: catalog_tracks,
+    })
+}
+
+/// Imports a desktop [`CatalogResponse`] into the mobile SQLite library.
+pub fn import_catalog(
+    lib: &mut Library,
+    host_id: &str,
+    catalog: &CatalogResponse,
+) -> Result<SyncImportStats, CompanionError> {
+    if catalog.unchanged {
+        return Ok(SyncImportStats {
+            server_rev: catalog.server_rev,
+            unchanged: true,
+            ..SyncImportStats::default()
+        });
+    }
+
+    // 1. Bring the local Vibes in line with the desktop's.
+    let mut vibe_id_by_slug = reconcile_vibes(lib, host_id, &catalog.vibes)?;
+    let vibes_synced = vibe_id_by_slug.len();
+
+    // Also include any pre-existing local vibes so we can reconcile assignments.
+    for existing in lib.vibes()? {
+        vibe_id_by_slug
+            .entry(existing.path.slug())
+            .or_insert(existing.id);
+    }
+
+    // 2. Upsert each desktop track and reconcile its metadata/vibes/reports.
+    let mut seen_remote_ids: HashSet<i64> = HashSet::with_capacity(catalog.tracks.len());
+    let mut tracks_imported = 0usize;
+
+    for ct in &catalog.tracks {
+        seen_remote_ids.insert(ct.remote_track_id);
+        let synthetic_path = companion_track_path(host_id, ct.remote_track_id, &ct.file_name);
+        let scanned = ScannedTrack {
+            path: synthetic_path,
+            file_size: ct.file_size,
+            modified_at: ct.modified_at,
+            audio_hash: ct.audio_hash.clone(),
+            properties: ct.properties.clone(),
+            tags: ct.tags.clone(),
+            // Sent as readings below, where each source is kept.
+            embedded: EmbeddedKeyBpm::default(),
+        };
+        let previous = lib.companion_track_by_remote_id(host_id, ct.remote_track_id)?;
+        if let Some(previous) = &previous {
+            // The path holds the file name, which the desktop may have changed
+            // (for example by converting a WAV to FLAC).
+            lib.set_companion_track_path(previous.track_id, &scanned.path)?;
+        }
+        let (local_id, outcome) = lib.upsert_scanned(&scanned)?;
+        if let Some(previous) = &previous
+            && audio_changed(previous, ct.audio_hash.as_deref(), outcome)
+        {
+            drop_cached_audio(lib, previous)?;
+        }
+        lib.upsert_companion_track(
+            local_id,
+            host_id,
+            ct.remote_track_id,
+            ct.audio_hash.as_deref(),
+        )?;
+        if previous.and_then(|p| p.remote_waveform_at) != ct.waveform_at {
+            lib.delete_waveform(local_id)?;
+            lib.set_companion_waveform_time(local_id, ct.waveform_at)?;
+        }
+        // A track whose file is missing on the desktop can't be fetched, but a
+        // copy already on the phone still plays.
+        let playable_here = lib
+            .companion_track_by_local_id(local_id)?
+            .and_then(|t| t.cache_path)
+            .is_some_and(|path| path.is_file());
+        if ct.missing_since.is_some() && !playable_here {
+            lib.set_missing(&[local_id], ct.missing_since)?;
+        }
+        lib.replace_track_key_bpm(local_id, &ct.key_bpm)?;
+        lib.save_grid_review(local_id, ct.grid_review)?;
+
+        // Reconcile quality report (preserving reviewed state from desktop).
+        if let Some(report) = &ct.quality {
+            lib.save_quality_report(local_id, report)?;
+            lib.set_review(local_id, report.review)?;
+        }
+
+        // Reconcile loudness report.
+        if let Some(loudness) = &ct.loudness {
+            lib.save_loudness(local_id, loudness)?;
+        }
+
+        // Reconcile vibe assignments for this companion track.
+        let desired_vibes: HashSet<VibeId> = ct
+            .vibe_slugs
+            .iter()
+            .filter_map(|slug| vibe_id_by_slug.get(slug).copied())
+            .collect();
+        let current_track = lib.track(local_id)?;
+        let current_vibes: HashSet<VibeId> = current_track.vibes.into_iter().collect();
+
+        for &vibe_id in desired_vibes.difference(&current_vibes) {
+            lib.assign_vibe(&[local_id], vibe_id)?;
+        }
+        for &vibe_id in current_vibes.difference(&desired_vibes) {
+            lib.unassign_vibe(&[local_id], vibe_id)?;
+        }
+
+        // Reconcile field overrides: apply desktop overrides and clear stale ones.
+        let desired_override_fields: HashSet<_> =
+            ct.field_overrides.iter().map(|o| o.field).collect();
+        for existing_fv in lib.field_values(local_id)? {
+            if !matches!(existing_fv.source, FieldSource::File)
+                && !desired_override_fields.contains(&existing_fv.field)
+            {
+                let _ = lib.clear_field_override(local_id, existing_fv.field);
+            }
+        }
+        for ov in &ct.field_overrides {
+            if ov.field != overtone_model::MetadataField::Comment {
+                let _ = lib.set_user_field(local_id, ov.field, ov.value.as_deref());
+            }
+        }
+
+        tracks_imported += 1;
+    }
+
+    // 3. Remove companion tracks that were deleted on desktop.
+    let mut tracks_removed = 0usize;
+    let existing_tracks = lib.tracks()?;
+    let prefix = format!("companion://{host_id}/");
+    for track in existing_tracks {
+        if track.path.starts_with(&prefix)
+            && let Some(ct) = lib.companion_track_by_local_id(track.id)?
+            && !seen_remote_ids.contains(&ct.remote_track_id)
+        {
+            if let Some(cache_path) = ct.cache_path {
+                let _ = std::fs::remove_file(cache_path);
+            }
+            lib.forget_track(track.id)?;
+            tracks_removed += 1;
+        }
+    }
+
+    lib.update_companion_host_sync(host_id, catalog.server_rev)?;
+
+    Ok(SyncImportStats {
+        server_rev: catalog.server_rev,
+        unchanged: false,
+        tracks_imported,
+        tracks_removed,
+        vibes_synced,
+    })
+}
+
+/// Makes the local Vibes match the desktop's and returns each desktop Vibe's
+/// slug with its local ID. Vibes renamed on the desktop are renamed in place,
+/// so their offline pins stay. Vibes deleted there are deleted here unless a
+/// track from somewhere else, such as a folder on the phone, still uses them.
+fn reconcile_vibes(
+    lib: &Library,
+    host_id: &str,
+    remote: &[CatalogVibe],
+) -> Result<HashMap<String, VibeId>, CompanionError> {
+    let known = lib.companion_vibe_map(host_id)?;
+    let remote: Vec<(i64, VibePath)> = remote
+        .iter()
+        .filter_map(|v| Some((v.remote_vibe_id, VibePath::parse(&v.path).ok()?)))
+        .collect();
+    let remote_slugs: HashSet<String> = remote.iter().map(|(_, path)| path.slug()).collect();
+
+    // Parents come first, so renaming one carries its nested Vibes along.
+    // A name still taken by another Vibe is settled after the deletes.
+    let mut name_taken = Vec::new();
+    for (remote_id, path) in &remote {
+        if let Some(&id) = known.get(remote_id)
+            && !rename_if_free(lib, id, path)?
+        {
+            name_taken.push((id, path));
+        }
+    }
+
+    let remote_ids: HashSet<i64> = remote.iter().map(|(id, _)| *id).collect();
+    for (remote_id, &id) in &known {
+        if remote_ids.contains(remote_id) {
+            continue;
+        }
+        let Some(vibe) = find_vibe(lib, id)? else {
+            continue; // Went with its parent.
+        };
+        if !remote_slugs.contains(&vibe.path.slug())
+            && !lib.vibe_has_tracks_outside_host(id, host_id)?
+        {
+            lib.delete_vibe(id)?;
+        }
+    }
+
+    for (id, path) in name_taken {
+        if rename_if_free(lib, id, path)? {
+            continue;
+        }
+        // The name belongs to a Vibe that stays. Track assignments follow the
+        // catalog either way; only the pin has to move over.
+        let Some(old) = find_vibe(lib, id)? else {
+            continue;
+        };
+        let old_slug = old.path.slug();
+        let pinned = lib
+            .list_pinned_companion_vibes(host_id)?
+            .iter()
+            .any(|pin| pin.vibe_slug == old_slug);
+        if pinned {
+            lib.pin_companion_vibe(host_id, &path.slug())?;
+        }
+        if !remote_slugs.contains(&old_slug) && !lib.vibe_has_tracks_outside_host(id, host_id)? {
+            lib.delete_vibe(id)?;
+        }
+    }
+
+    let mut by_slug = HashMap::with_capacity(remote.len());
+    let mut map = HashMap::with_capacity(remote.len());
+    for (remote_id, path) in &remote {
+        let vibe = lib.create_vibe(path)?;
+        by_slug.insert(vibe.path.slug(), vibe.id);
+        map.insert(*remote_id, vibe.id);
+    }
+    lib.replace_companion_vibe_map(host_id, &map)?;
+    Ok(by_slug)
+}
+
+fn find_vibe(lib: &Library, id: VibeId) -> Result<Option<overtone_model::Vibe>, LibraryError> {
+    match lib.vibe(id) {
+        Ok(vibe) => Ok(Some(vibe)),
+        Err(LibraryError::NotFound { .. }) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+/// Renames the Vibe to `path` if it isn't already. Returns `false` when another
+/// Vibe has that name.
+fn rename_if_free(lib: &Library, id: VibeId, path: &VibePath) -> Result<bool, LibraryError> {
+    let Some(vibe) = find_vibe(lib, id)? else {
+        return Ok(true);
+    };
+    if vibe.path.to_string() == path.to_string() {
+        return Ok(true);
+    }
+    match lib.rename_vibe(id, path) {
+        Ok(_) => Ok(true),
+        Err(LibraryError::VibeExists(_)) => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+/// Whether the desktop's audio for a track differs from what this phone last
+/// saw. A tag edit changes the file but not the audio hash.
+fn audio_changed(
+    previous: &CompanionTrack,
+    audio_hash: Option<&str>,
+    outcome: UpsertOutcome,
+) -> bool {
+    match (previous.remote_audio_hash.as_deref(), audio_hash) {
+        (Some(before), Some(now)) => before != now,
+        _ => outcome != UpsertOutcome::Unchanged,
+    }
+}
+
+/// Forgets and deletes a track's cached audio, so it is downloaded again.
+pub(crate) fn drop_cached_audio(lib: &Library, track: &CompanionTrack) -> Result<(), LibraryError> {
+    if let Some(path) = &track.cache_path {
+        lib.update_companion_track_cache(track.track_id, None, None, 0)?;
+        let _ = std::fs::remove_file(path);
+    }
+    Ok(())
+}
+
+/// Applies a batch of mobile outbox operations to the desktop library
+/// idempotently (deduplicated via `companion_applied_ops`).
+///
+/// An op that can never apply is reported as skipped. A problem that may pass,
+/// such as a locked database, fails the batch instead, so the phone keeps its
+/// queue and tries again.
+pub fn apply_ops(
+    lib: &mut Library,
+    device_id: &str,
+    batch: &OpsBatchRequest,
+) -> Result<OpsBatchResponse, CompanionError> {
+    let received_at = now_millis();
+    let mut applied = Vec::new();
+    let mut skipped = Vec::new();
+
+    for env in &batch.ops {
+        if lib.has_applied_companion_op(&env.op_id)? {
+            applied.push(env.op_id.clone());
+            continue;
+        }
+        // The edit's age by the phone's clock, placed on the desktop's.
+        let age = batch.sent_at.saturating_sub(env.created_at).max(0);
+        let edited_at = received_at.saturating_sub(age);
+
+        match apply_single_op(lib, &env.op, edited_at) {
+            Ok(()) => {
+                lib.record_applied_companion_op(&env.op_id, device_id)?;
+                applied.push(env.op_id.clone());
+            }
+            Err(OpError::Rejected(reason)) => skipped.push(SkippedOp {
+                op_id: env.op_id.clone(),
+                reason,
+            }),
+            Err(OpError::Failed(err)) => return Err(err.into()),
+        }
+    }
+
+    Ok(OpsBatchResponse {
+        applied,
+        skipped,
+        server_rev: lib.companion_server_rev()?,
+    })
+}
+
+/// Why an op wasn't applied.
+enum OpError {
+    /// It can never apply here; the phone should drop it.
+    Rejected(String),
+    /// It may apply later; the phone should keep it.
+    Failed(LibraryError),
+}
+
+impl From<LibraryError> for OpError {
+    fn from(err: LibraryError) -> Self {
+        if err.is_transient() {
+            Self::Failed(err)
+        } else {
+            Self::Rejected(err.to_string())
+        }
+    }
+}
+
+impl From<overtone_model::VibePathError> for OpError {
+    fn from(err: overtone_model::VibePathError) -> Self {
+        Self::Rejected(err.to_string())
+    }
+}
+
+fn find_vibe_by_slug(lib: &Library, slug: &str) -> Result<Option<VibeId>, LibraryError> {
+    Ok(lib
+        .vibes()?
+        .into_iter()
+        .find(|v| v.path.slug() == slug)
+        .map(|v| v.id))
+}
+
+fn require_vibe(lib: &Library, slug: &str) -> Result<VibeId, OpError> {
+    find_vibe_by_slug(lib, slug)?
+        .ok_or_else(|| OpError::Rejected(format!("vibe '{slug}' not found")))
+}
+
+/// Last write wins: rejects an edit older than the desktop's own.
+fn require_newer(edited_at: UnixMillis, desktop_at: Option<UnixMillis>) -> Result<(), OpError> {
+    if desktop_at.is_some_and(|at| at > edited_at) {
+        return Err(OpError::Rejected(
+            "the desktop has a newer edit".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn apply_single_op(lib: &Library, op: &CompanionOp, edited_at: UnixMillis) -> Result<(), OpError> {
+    match op {
+        CompanionOp::VibeCreate { path } => {
+            lib.create_vibe(&VibePath::parse(path)?)?;
+        }
+        CompanionOp::VibeRename { old_slug, new_path } => {
+            let id = require_vibe(lib, old_slug)?;
+            lib.rename_vibe(id, &VibePath::parse(new_path)?)?;
+        }
+        CompanionOp::VibeDelete { slug } => {
+            if let Some(id) = find_vibe_by_slug(lib, slug)? {
+                lib.delete_vibe(id)?;
+            }
+        }
+        CompanionOp::VibeAssign {
+            remote_track_id,
+            vibe_slug,
+        } => {
+            let id = require_vibe(lib, vibe_slug)?;
+            lib.assign_vibe(&[TrackId(*remote_track_id)], id)?;
+        }
+        CompanionOp::VibeUnassign {
+            remote_track_id,
+            vibe_slug,
+        } => {
+            if let Some(id) = find_vibe_by_slug(lib, vibe_slug)? {
+                lib.unassign_vibe(&[TrackId(*remote_track_id)], id)?;
+            }
+        }
+        CompanionOp::SetReview {
+            remote_track_id,
+            review,
+        } => {
+            let track = TrackId(*remote_track_id);
+            let reviewed_at = lib.track(track)?.quality.and_then(|q| q.reviewed_at);
+            require_newer(edited_at, reviewed_at)?;
+            lib.set_review_at(track, *review, edited_at)?;
+        }
+        CompanionOp::SetFieldOverride {
+            remote_track_id,
+            field,
+            value,
+        } => {
+            let track = TrackId(*remote_track_id);
+            require_newer(edited_at, lib.field_override_set_at(track, *field)?)?;
+            lib.set_user_field_at(track, *field, value.as_deref(), edited_at)?;
+        }
+        CompanionOp::ClearFieldOverride {
+            remote_track_id,
+            field,
+        } => {
+            let track = TrackId(*remote_track_id);
+            require_newer(edited_at, lib.field_override_set_at(track, *field)?)?;
+            lib.clear_field_override(track, *field)?;
+        }
+    }
+    Ok(())
+}

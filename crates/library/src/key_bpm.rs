@@ -297,6 +297,34 @@ impl Library {
         Ok(stored)
     }
 
+    /// Replaces every imported reading for one track with `readings`, whatever
+    /// their source. A paired phone uses this to show the key and BPM its
+    /// desktop resolved, since it has no DJ apps or analysis of its own.
+    pub fn replace_track_key_bpm(
+        &self,
+        track: TrackId,
+        readings: &[KeyBpmReading],
+    ) -> Result<(), LibraryError> {
+        let now = now_millis();
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM dj_key_bpm WHERE track_id = ?1", [track.0])?;
+        for reading in readings {
+            tx.execute(
+                "INSERT OR REPLACE INTO dj_key_bpm \
+                 (track_id, source, bpm, musical_key, imported_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    track.0,
+                    reading.source.as_str(),
+                    reading.bpm,
+                    reading.key,
+                    now
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub(crate) fn dj_key_bpm_for(
         &self,
         track: TrackId,

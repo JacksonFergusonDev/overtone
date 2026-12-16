@@ -1,0 +1,601 @@
+//! `ureq`-based HTTP client for the mobile companion, plus high-level sync,
+//! audio cache download, and LRU eviction helpers.
+
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use overtone_library::{CompanionAudioQuality, CompanionHost, Library};
+use overtone_model::TrackId;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::CompanionError;
+use crate::catalog::{SyncImportStats, drop_cached_audio, import_catalog};
+use crate::protocol::{
+    CatalogResponse, CompanionOp, CompanionOpEnvelope, HealthResponse, OpsBatchRequest,
+    OpsBatchResponse, PairRequest, PairResponse,
+};
+use crate::token::now_millis;
+
+/// Time allowed to reach the desktop, so an offline Mac fails quickly.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Longest silence accepted while waiting for data. There is no limit on a
+/// whole transfer: a long WAV over a slow link takes as long as it takes.
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Longest silence accepted for audio, where the desktop may first have to
+/// transcode hours of music before sending its first byte.
+const AUDIO_READ_TIMEOUT: Duration = Duration::from_mins(5);
+
+/// Largest JSON response accepted. A catalog takes about 1.2 KB per track, so
+/// this leaves room for several hundred thousand tracks.
+const MAX_JSON_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Ops sent per request, well under the server's 2 MB request limit.
+const OPS_PER_REQUEST: usize = 500;
+
+fn agent(read_timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_per_read(Some(read_timeout))
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
+/// Result of a full two-way companion sync cycle (push outbox + pull catalog).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SyncSummary {
+    pub host_id: String,
+    pub ops_pushed: usize,
+    pub ops_skipped: usize,
+    pub import: SyncImportStats,
+}
+
+/// HTTP client for talking to a paired desktop Overtone companion server.
+#[derive(Debug, Clone)]
+pub struct CompanionClient {
+    base_url: String,
+    token: String,
+    agent: ureq::Agent,
+    audio_agent: ureq::Agent,
+}
+
+impl CompanionClient {
+    pub fn new(base_url: impl Into<String>, token: impl Into<String>) -> Self {
+        let base_url = base_url.into().trim_end_matches('/').to_string();
+        Self {
+            base_url,
+            token: token.into(),
+            agent: agent(READ_TIMEOUT),
+            audio_agent: agent(AUDIO_READ_TIMEOUT),
+        }
+    }
+
+    /// Exchanges a desktop 6-digit pairing code for a long-lived device token.
+    pub fn pair(
+        base_url: &str,
+        code: &str,
+        device_name: &str,
+    ) -> Result<PairResponse, CompanionError> {
+        let url = format!("{}/v1/pair", base_url.trim_end_matches('/'));
+        let req = PairRequest {
+            code: code.trim().to_string(),
+            device_name: device_name.to_string(),
+        };
+        let mut resp = agent(READ_TIMEOUT)
+            .post(&url)
+            .send_json(&req)
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        let status = resp.status().as_u16();
+        let body = resp
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        if status == 401 {
+            return Err(CompanionError::InvalidPairingCode);
+        }
+        if status != 200 {
+            return Err(CompanionError::HttpStatus { status, body });
+        }
+        Ok(serde_json::from_str(&body)?)
+    }
+
+    fn auth_header(&self) -> String {
+        format!("Bearer {}", self.token)
+    }
+
+    pub fn health(&self) -> Result<HealthResponse, CompanionError> {
+        let url = format!("{}/v1/health", self.base_url);
+        let mut resp = self
+            .agent
+            .get(&url)
+            .header("Authorization", &self.auth_header())
+            .call()
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        parse_json_response(&mut resp)
+    }
+
+    pub fn fetch_catalog(&self, since_rev: u64) -> Result<CatalogResponse, CompanionError> {
+        let url = format!("{}/v1/catalog?since_rev={since_rev}", self.base_url);
+        let mut resp = self
+            .agent
+            .get(&url)
+            .header("Authorization", &self.auth_header())
+            .call()
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        parse_json_response(&mut resp)
+    }
+
+    pub fn fetch_waveform(&self, remote_track_id: i64) -> Result<Option<Vec<u8>>, CompanionError> {
+        let url = format!("{}/v1/tracks/{remote_track_id}/waveform", self.base_url);
+        let mut resp = self
+            .agent
+            .get(&url)
+            .header("Authorization", &self.auth_header())
+            .call()
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        let status = resp.status().as_u16();
+        if status == 204 {
+            return Ok(None);
+        }
+        if status == 401 {
+            return Err(CompanionError::Unauthorized);
+        }
+        if status != 200 {
+            let body = resp.body_mut().read_to_string().unwrap_or_default();
+            return Err(CompanionError::HttpStatus { status, body });
+        }
+        let mut bytes = Vec::new();
+        resp.body_mut()
+            .as_reader()
+            .read_to_end(&mut bytes)
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        Ok(Some(bytes))
+    }
+
+    /// Downloads audio for `remote_track_id` at `quality` into `dest_path`
+    /// atomically (temp file + rename) and returns the number of bytes written.
+    pub fn download_audio(
+        &self,
+        remote_track_id: i64,
+        quality: CompanionAudioQuality,
+        dest_path: &Path,
+    ) -> Result<u64, CompanionError> {
+        let url = format!(
+            "{}/v1/tracks/{remote_track_id}/audio?quality={}",
+            self.base_url,
+            quality.as_str()
+        );
+        let mut resp = self
+            .audio_agent
+            .get(&url)
+            .header("Authorization", &self.auth_header())
+            .call()
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        let status = resp.status().as_u16();
+        if status == 401 {
+            return Err(CompanionError::Unauthorized);
+        }
+        if status == 404 {
+            return Err(CompanionError::TrackNotFound(remote_track_id));
+        }
+        if status != 200 {
+            let body = resp.body_mut().read_to_string().unwrap_or_default();
+            return Err(CompanionError::HttpStatus { status, body });
+        }
+
+        if let Some(parent) = dest_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|source| CompanionError::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        }
+
+        let tmp_path = dest_path.with_extension(format!("part-{}", uuid::Uuid::new_v4().simple()));
+        let mut file = std::fs::File::create(&tmp_path).map_err(|source| CompanionError::Io {
+            path: tmp_path.clone(),
+            source,
+        })?;
+        let written = std::io::copy(&mut resp.body_mut().as_reader(), &mut file).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp_path);
+            CompanionError::Http(e.to_string())
+        })?;
+        drop(file);
+
+        std::fs::rename(&tmp_path, dest_path).map_err(|source| {
+            let _ = std::fs::remove_file(&tmp_path);
+            CompanionError::Io {
+                path: dest_path.to_path_buf(),
+                source,
+            }
+        })?;
+
+        Ok(written)
+    }
+
+    pub fn push_ops(
+        &self,
+        ops: &[CompanionOpEnvelope],
+    ) -> Result<OpsBatchResponse, CompanionError> {
+        let url = format!("{}/v1/ops", self.base_url);
+        let req = OpsBatchRequest {
+            sent_at: now_millis(),
+            ops: ops.to_vec(),
+        };
+        let mut resp = self
+            .agent
+            .post(&url)
+            .header("Authorization", &self.auth_header())
+            .send_json(&req)
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        parse_json_response(&mut resp)
+    }
+}
+
+fn parse_json_response<T: serde::de::DeserializeOwned>(
+    resp: &mut ureq::http::Response<ureq::Body>,
+) -> Result<T, CompanionError> {
+    let status = resp.status().as_u16();
+    let body = resp
+        .body_mut()
+        .with_config()
+        .limit(MAX_JSON_BYTES)
+        .read_to_string()
+        .map_err(|e| CompanionError::Http(e.to_string()))?;
+    if status == 401 {
+        return Err(CompanionError::Unauthorized);
+    }
+    if status != 200 {
+        return Err(CompanionError::HttpStatus { status, body });
+    }
+    Ok(serde_json::from_str(&body)?)
+}
+
+/// Runs a full two-way sync cycle with `host`:
+/// 1. Pushes queued mobile outbox mutations to desktop and clears acknowledged ops.
+/// 2. Pulls the desktop catalog delta (if revision changed) and imports it into `lib`.
+pub fn sync_with_host(
+    lib: &mut Library,
+    host: &CompanionHost,
+) -> Result<SyncSummary, CompanionError> {
+    let client = CompanionClient::new(&host.base_url, &host.token);
+
+    let outbox = lib.list_companion_outbox(&host.host_id)?;
+    let mut ops_pushed = 0usize;
+    let mut ops_skipped = 0usize;
+
+    let envelopes = outbox
+        .into_iter()
+        .map(|entry| {
+            Ok(CompanionOpEnvelope {
+                op: serde_json::from_str::<CompanionOp>(&entry.payload)?,
+                op_id: entry.op_id,
+                created_at: entry.created_at,
+            })
+        })
+        .collect::<Result<Vec<_>, CompanionError>>()?;
+    for batch in envelopes.chunks(OPS_PER_REQUEST) {
+        let resp = client.push_ops(batch)?;
+        ops_pushed += resp.applied.len();
+        ops_skipped += resp.skipped.len();
+
+        let mut settled = resp.applied;
+        settled.extend(resp.skipped.into_iter().map(|s| s.op_id));
+        lib.delete_companion_outbox_ops(&settled)?;
+    }
+
+    // The desktop turned an edit down, so this phone shows a value the desktop
+    // doesn't have. Ask for everything, even if the revision hasn't moved.
+    let since_rev = if ops_skipped > 0 { 0 } else { host.last_rev };
+    let catalog = client.fetch_catalog(since_rev)?;
+    let import = import_catalog(lib, &host.host_id, &catalog)?;
+
+    Ok(SyncSummary {
+        host_id: host.host_id.clone(),
+        ops_pushed,
+        ops_skipped,
+        import,
+    })
+}
+
+/// Ensures a companion track's audio file is cached locally at `host.audio_quality`,
+/// downloading it on demand if missing, and enforces the host's LRU cache limit.
+pub fn ensure_track_cached(
+    lib: &Library,
+    host: &CompanionHost,
+    track_id: TrackId,
+    cache_dir: &Path,
+) -> Result<PathBuf, CompanionError> {
+    let ct = lib
+        .companion_track_by_local_id(track_id)?
+        .ok_or(CompanionError::TrackNotFound(track_id.0))?;
+
+    if let Some(existing) = &ct.cache_path
+        && existing.is_file()
+        && ct.cache_quality == Some(host.audio_quality)
+    {
+        lib.touch_companion_track_played(track_id)?;
+        return Ok(existing.clone());
+    }
+
+    let ext = match host.audio_quality {
+        CompanionAudioQuality::Original => {
+            let track = lib.track(track_id)?;
+            Path::new(&track.path)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("audio")
+                .to_string()
+        }
+        CompanionAudioQuality::Aac256 | CompanionAudioQuality::Aac192 => "m4a".to_string(),
+    };
+
+    let dest_path = cache_dir.join(&host.host_id).join(format!(
+        "{}-{}.{ext}",
+        ct.remote_track_id,
+        host.audio_quality.as_str()
+    ));
+
+    let client = CompanionClient::new(&host.base_url, &host.token);
+    let bytes = client.download_audio(ct.remote_track_id, host.audio_quality, &dest_path)?;
+
+    if let Some(old) = ct.cache_path
+        && old != dest_path
+    {
+        let _ = std::fs::remove_file(old);
+    }
+
+    lib.update_companion_track_cache(track_id, Some(&dest_path), Some(host.audio_quality), bytes)?;
+    lib.touch_companion_track_played(track_id)?;
+    let _ = evict_cache_if_needed(lib, host, Some(track_id));
+
+    Ok(dest_path)
+}
+
+/// Evicts least-recently-played unpinned cached tracks when total cache bytes
+/// exceed `host.cache_limit_mb`. `keep` is the track about to be played: it
+/// stays even when pinned Vibes alone fill the limit.
+pub fn evict_cache_if_needed(
+    lib: &Library,
+    host: &CompanionHost,
+    keep: Option<TrackId>,
+) -> Result<usize, CompanionError> {
+    let limit_bytes = host.cache_limit_mb.saturating_mul(1024 * 1024);
+    let mut total = lib.companion_cache_total_bytes(&host.host_id)?;
+    if total <= limit_bytes {
+        return Ok(0);
+    }
+
+    let mut evicted = 0usize;
+    for candidate in lib.companion_cache_eviction_candidates(&host.host_id)? {
+        if total <= limit_bytes {
+            break;
+        }
+        if Some(candidate.track_id) == keep {
+            continue;
+        }
+        drop_cached_audio(lib, &candidate)?;
+        total = total.saturating_sub(candidate.cache_bytes);
+        evicted += 1;
+    }
+    Ok(evicted)
+}
+
+#[cfg(all(test, feature = "server"))]
+mod integration_tests {
+    use std::net::{Ipv4Addr, SocketAddr};
+
+    use super::*;
+    use crate::server::{CompanionServerConfig, start_server};
+    use overtone_library::ScannedTrack;
+    use overtone_model::{
+        AudioFormat, AudioProperties, MetadataField, ReviewStatus, TrackTags, VibePath,
+    };
+
+    #[tokio::test]
+    async fn end_to_end_pair_sync_download_and_two_way_mutations() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let desktop_db_path = tmp.path().join("desktop.sqlite");
+        let mobile_db_path = tmp.path().join("mobile.sqlite");
+        let audio_file = tmp.path().join("dub-plate.flac");
+        std::fs::write(&audio_file, b"FAKE_FLAC_PAYLOAD_BYTES_1234567890").expect("write audio");
+
+        // 1. Seed desktop library with one track + one vibe.
+        let desktop_track_id = {
+            let mut desktop_lib = Library::open(&desktop_db_path).expect("open desktop");
+            let (tid, _) = desktop_lib
+                .upsert_scanned(&ScannedTrack {
+                    path: audio_file.to_string_lossy().into_owned(),
+                    file_size: 34,
+                    modified_at: 1000,
+                    audio_hash: Some("blake3-payload-v1:1234".to_string()),
+                    properties: AudioProperties {
+                        format: Some(AudioFormat::Flac),
+                        sample_rate_hz: Some(44_100),
+                        bit_depth: Some(16),
+                        channels: Some(2),
+                        bitrate_kbps: None,
+                        duration_ms: Some(180_000),
+                    },
+                    tags: TrackTags {
+                        title: Some("Dub Plate".to_string()),
+                        artist: Some("Overtone".to_string()),
+                        ..TrackTags::default()
+                    },
+                    embedded: overtone_model::EmbeddedKeyBpm::default(),
+                })
+                .expect("upsert");
+            let vibe = desktop_lib
+                .create_vibe(&VibePath::parse("Warmup").expect("vibe"))
+                .expect("create vibe");
+            desktop_lib.assign_vibe(&[tid], vibe.id).expect("assign");
+            desktop_lib
+                .save_quality_report(
+                    tid,
+                    &overtone_model::QualityReport {
+                        verdict: overtone_model::QualityVerdict::Warning,
+                        cutoff_hz: Some(16_000.0),
+                        confidence: Some(0.85),
+                        reason: Some("test".to_string()),
+                        analyzer_version: 1,
+                        analyzed_at: 1000,
+                        review: ReviewStatus::Unreviewed,
+                        reviewed_at: None,
+                        spectral_verdict: None,
+                        spectral_confidence: None,
+                        model: None,
+                    },
+                )
+                .expect("save quality");
+            tid
+        };
+
+        // 2. Start desktop companion server on an ephemeral localhost port.
+        let handle = start_server(CompanionServerConfig {
+            library_path: desktop_db_path.clone(),
+            host_id: "mac-host-1".to_string(),
+            host_name: "Jackson's MacBook Air".to_string(),
+            transcode_cache_dir: tmp.path().join("transcode-cache"),
+            transcode_cache_limit_bytes: crate::transcode::DEFAULT_CACHE_LIMIT_BYTES,
+            bind_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        })
+        .await
+        .expect("start server");
+
+        let base_url = format!("http://127.0.0.1:{}", handle.port());
+        let pairing = handle.create_pairing();
+
+        // 3. Pair mobile client using the 6-digit code.
+        let pair_resp = tokio::task::spawn_blocking({
+            let base_url = base_url.clone();
+            let code = pairing.code.clone();
+            move || CompanionClient::pair(&base_url, &code, "Galaxy S25")
+        })
+        .await
+        .expect("join")
+        .expect("pair");
+        assert_eq!(pair_resp.host_id, "mac-host-1");
+
+        // Reusing the single-use code must fail.
+        let reuse = tokio::task::spawn_blocking({
+            let base_url = base_url.clone();
+            let code = pairing.code.clone();
+            move || CompanionClient::pair(&base_url, &code, "Second Phone")
+        })
+        .await
+        .expect("join");
+        assert!(matches!(reuse, Err(CompanionError::InvalidPairingCode)));
+
+        // 4. Sync catalog onto mobile + download audio into mobile cache.
+        let cache_dir = tmp.path().join("mobile-cache");
+        let (mobile_track_id, cached_path) = tokio::task::spawn_blocking({
+            let mobile_db_path = mobile_db_path.clone();
+            let base_url = base_url.clone();
+            let token = pair_resp.token.clone();
+            let cache_dir = cache_dir.clone();
+            move || {
+                let mut mobile_lib = Library::open(&mobile_db_path).expect("open mobile");
+                let host = mobile_lib
+                    .upsert_companion_host("mac-host-1", "Jackson's MacBook Air", &base_url, &token)
+                    .expect("save host");
+
+                let summary = sync_with_host(&mut mobile_lib, &host).expect("sync");
+                assert_eq!(summary.import.tracks_imported, 1);
+                assert_eq!(summary.import.vibes_synced, 1);
+
+                let tracks = mobile_lib.tracks().expect("tracks");
+                assert_eq!(tracks.len(), 1);
+                assert_eq!(tracks[0].tags.title.as_deref(), Some("Dub Plate"));
+                assert_eq!(tracks[0].vibes.len(), 1);
+
+                let local_tid = tracks[0].id;
+                let cached =
+                    ensure_track_cached(&mobile_lib, &host, local_tid, &cache_dir).expect("cache");
+                (local_tid, cached)
+            }
+        })
+        .await
+        .expect("join");
+
+        assert_eq!(
+            std::fs::read(&cached_path).expect("read cached"),
+            b"FAKE_FLAC_PAYLOAD_BYTES_1234567890"
+        );
+
+        // 5. Queue mobile mutations (new Vibe + assign + review + metadata override) and sync back.
+        tokio::task::spawn_blocking({
+            let mobile_db_path = mobile_db_path.clone();
+            move || {
+                let mut mobile_lib = Library::open(&mobile_db_path).expect("open mobile");
+                let host = mobile_lib
+                    .companion_host("mac-host-1")
+                    .expect("get host")
+                    .expect("host");
+                let ct = mobile_lib
+                    .companion_track_by_local_id(mobile_track_id)
+                    .expect("ct")
+                    .expect("some");
+
+                let ops = [
+                    CompanionOp::VibeCreate {
+                        path: "Peak Time".to_string(),
+                    },
+                    CompanionOp::VibeAssign {
+                        remote_track_id: ct.remote_track_id,
+                        vibe_slug: "peak-time".to_string(),
+                    },
+                    CompanionOp::SetReview {
+                        remote_track_id: ct.remote_track_id,
+                        review: ReviewStatus::VerifiedOk,
+                    },
+                    CompanionOp::SetFieldOverride {
+                        remote_track_id: ct.remote_track_id,
+                        field: MetadataField::Label,
+                        value: Some("Overtone Records".to_string()),
+                    },
+                ];
+                for (i, op) in ops.iter().enumerate() {
+                    mobile_lib
+                        .enqueue_companion_op(
+                            &format!("op-{i}"),
+                            &host.host_id,
+                            op.kind_str(),
+                            &serde_json::to_string(op).expect("json"),
+                        )
+                        .expect("enqueue");
+                }
+
+                let summary = sync_with_host(&mut mobile_lib, &host).expect("sync back");
+                assert_eq!(summary.ops_pushed, 4);
+                assert_eq!(summary.ops_skipped, 0);
+                assert_eq!(
+                    mobile_lib
+                        .companion_outbox_count(&host.host_id)
+                        .expect("outbox"),
+                    0
+                );
+            }
+        })
+        .await
+        .expect("join");
+
+        // 6. Verify all mobile edits landed in the desktop SQLite library!
+        let desktop_lib = Library::open(&desktop_db_path).expect("open desktop");
+        let desktop_track = desktop_lib.track(desktop_track_id).expect("track");
+        assert_eq!(desktop_track.vibes.len(), 2);
+        assert_eq!(
+            desktop_track.quality.expect("quality").review,
+            ReviewStatus::VerifiedOk
+        );
+        let label = desktop_lib
+            .field_value(desktop_track_id, MetadataField::Label)
+            .expect("label");
+        assert_eq!(label.value.as_deref(), Some("Overtone Records"));
+
+        handle.shutdown();
+    }
+}
