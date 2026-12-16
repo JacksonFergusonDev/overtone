@@ -13,7 +13,7 @@ import {
 } from "../lib/platform";
 import type { LibraryRoot, OutputDevices } from "../lib/types";
 import { VISUALIZER_CREDITS } from "../lib/visualizer/credits";
-import { confirmAction } from "../store/confirm";
+import { chooseAction, confirmAction } from "../store/confirm";
 import { useApple } from "../store/apple";
 import { refreshCached, runMusicMap } from "../store/details";
 import {
@@ -89,6 +89,19 @@ function StorageAccessNotice() {
   );
 }
 
+/** Scans, then (for "full") audits and maps, stopping when a step is cancelled or fails. */
+async function runAfterAdd(choice: "scan" | "full"): Promise<void> {
+  if (useJobs.getState().scan.running) {
+    notify("A scan is already running. Scan again when it finishes.");
+    return;
+  }
+  await runScan(false);
+  if (choice === "scan" || useJobs.getState().scan.error) return;
+  const report = await runAudit(null);
+  if (!report || report.cancelled) return;
+  await runMusicMap(null);
+}
+
 function Folders() {
   const visible = useUi((s) => s.view === "settings");
   const android = isAndroid();
@@ -114,11 +127,21 @@ function Folders() {
       if (!trimmed) return;
       try {
         await backend.addRoot(trimmed);
-        notify("Folder added. Scan to index its tracks.");
         refresh();
       } catch (error) {
         notifyError(`Couldn't add the folder: ${errorMessage(error)}`);
+        return;
       }
+      const choice = await chooseAction({
+        title: "Folder added",
+        body: `${trimmed}\n\nWhat should Overtone do with its tracks?`,
+        choices: [
+          { value: "scan", label: "Scan folder only", primary: true },
+          { value: "full", label: "Scan, audit & map" },
+        ],
+        dismissLabel: "Not now",
+      });
+      if (choice === "scan" || choice === "full") await runAfterAdd(choice);
     },
     [refresh],
   );

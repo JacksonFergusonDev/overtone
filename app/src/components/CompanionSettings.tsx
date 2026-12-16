@@ -29,7 +29,7 @@ import type {
 import { confirmAction } from "../store/confirm";
 import { reloadTracks, useLibrary } from "../store/library";
 import { notify, notifyError } from "../store/toasts";
-import { useUi } from "../store/ui";
+import { closeModal, openModal, useUi } from "../store/ui";
 import { QrCode } from "./QrCode";
 import { QrScanner } from "./QrScanner";
 
@@ -565,14 +565,15 @@ function ScanButton({
   busy: boolean;
   onLink: (link: PairingLink) => void;
 }) {
-  const [scanning, setScanning] = useState(false);
+  // A dialog of the app, so Android's back gesture closes it.
+  const scanning = useUi((s) => s.modal === "scanner");
   return (
     <>
       <button
         type="button"
         className="btn btn-primary"
         disabled={busy}
-        onClick={() => setScanning(true)}
+        onClick={() => openModal("scanner")}
       >
         <QrIcon size={14} aria-hidden="true" />
         Scan QR code
@@ -581,14 +582,14 @@ function ScanButton({
         <QrScanner
           title="Scan your Mac's QR code"
           hint="On your Mac, open Settings and click Pair a phone. Then point the camera at the code."
-          onClose={() => setScanning(false)}
+          onClose={closeModal}
           onScan={(text) => {
             const link = parsePairingLink(text);
             if (!link) return "That isn't an Overtone pairing code.";
             if (host && link.hostId !== host.host_id) {
               return `That code is from another Mac, not ${host.name}.`;
             }
-            setScanning(false);
+            closeModal();
             onLink(link);
             return null;
           }}

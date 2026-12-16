@@ -21,7 +21,7 @@ export type View =
   | "sync"
   | "settings";
 export type TableKey = "library" | "review";
-export type Modal = "palette" | "shortcuts" | "confirm" | null;
+export type Modal = "palette" | "shortcuts" | "confirm" | "scanner" | null;
 
 export interface TableState {
   sort: SortSpec;

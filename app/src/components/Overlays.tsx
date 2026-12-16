@@ -2,7 +2,7 @@ import { X } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { SHORTCUT_GROUPS } from "../lib/shortcuts";
 import { scanFraction, scanLabel, useJobs } from "../store/jobs";
-import { settleConfirm, useConfirm } from "../store/confirm";
+import { settleChoice, settleConfirm, useConfirm } from "../store/confirm";
 import { useLibrary } from "../store/library";
 import { dismissToast, useToasts } from "../store/toasts";
 import { closeModal } from "../store/ui";
@@ -79,8 +79,68 @@ export function StatusBar() {
   );
 }
 
+function ChoiceDialog() {
+  const request = useConfirm((s) => s.choiceRequest);
+  const firstRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!request) return;
+    const previous = document.activeElement as HTMLElement | null;
+    firstRef.current?.focus();
+    return () => previous?.focus?.();
+  }, [request]);
+  if (!request) return null;
+  return (
+    <div
+      className="overlay"
+      onMouseDown={(event) =>
+        event.target === event.currentTarget && settleChoice(null)
+      }
+    >
+      <div
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="choice-title"
+        aria-describedby="choice-body"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            settleChoice(null);
+          }
+        }}
+      >
+        <h2 id="choice-title">{request.title}</h2>
+        <p id="choice-body" className="pre-line">
+          {request.body}
+        </p>
+        <div className="dialog-actions dialog-choices">
+          {request.choices.map((choice, index) => (
+            <button
+              key={choice.value}
+              ref={index === 0 ? firstRef : undefined}
+              type="button"
+              className={`btn ${choice.primary ? "btn-primary" : ""}`}
+              onClick={() => settleChoice(choice.value)}
+            >
+              {choice.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="btn"
+            onClick={() => settleChoice(null)}
+          >
+            {request.dismissLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ConfirmDialog() {
   const request = useConfirm((s) => s.request);
+  const choiceRequest = useConfirm((s) => s.choiceRequest);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (!request) return;
@@ -88,6 +148,7 @@ export function ConfirmDialog() {
     confirmRef.current?.focus();
     return () => previous?.focus?.();
   }, [request]);
+  if (choiceRequest) return <ChoiceDialog />;
   if (!request) return null;
   return (
     <div

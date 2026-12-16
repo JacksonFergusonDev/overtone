@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { handleAndroidBack } from "../lib/androidBack";
 import { backend } from "../lib/backend";
 import * as platform from "../lib/platform";
 import { useLibrary } from "../store/library";
@@ -34,7 +35,7 @@ const SYNCED = {
 describe("CompanionCard", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    useUi.setState({ view: "settings" });
+    useUi.setState({ view: "settings", modal: null });
     useLibrary.setState({ vibes: [] });
   });
 
@@ -162,6 +163,22 @@ describe("CompanionCard", () => {
       ),
     );
     expect(screen.queryByText("Camera")).toBeNull();
+  });
+
+  it("closes the scanner with Android's back gesture", async () => {
+    vi.spyOn(platform, "isAndroid").mockReturnValue(true);
+    vi.spyOn(backend, "companionStatus").mockResolvedValue({ hosts: [] });
+    const user = userEvent.setup();
+    render(<CompanionCard />);
+    await user.click(
+      await screen.findByRole("button", { name: "Scan QR code" }),
+    );
+    expect(screen.getByText("Camera")).toBeInTheDocument();
+    act(() => {
+      expect(handleAndroidBack()).toBe(true);
+    });
+    expect(screen.queryByText("Camera")).toBeNull();
+    expect(useUi.getState().view).toBe("settings");
   });
 
   it("pairs an Android phone with a desktop host", async () => {
