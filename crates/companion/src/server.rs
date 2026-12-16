@@ -59,6 +59,7 @@ pub struct CompanionServerHandle {
     host_id: String,
     host_name: String,
     pairing: Arc<Mutex<Option<ActivePairing>>>,
+    transcode_permits: Arc<Semaphore>,
     shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -90,8 +91,11 @@ impl CompanionServerHandle {
         }
     }
 
-    /// Signals the background server task to shut down gracefully.
+    /// Signals the background server task to shut down gracefully. Requests
+    /// waiting for their turn to transcode are turned away, so only encodes
+    /// that already started hold up the process's exit.
     pub fn shutdown(&self) {
+        self.transcode_permits.close();
         if let Ok(mut guard) = self.shutdown_tx.lock()
             && let Some(tx) = guard.take()
         {
@@ -114,11 +118,11 @@ pub async fn start_server(
     let pairing = Arc::new(Mutex::new(None));
     let host_id = config.host_id.clone();
     let host_name = config.host_name.clone();
-    let permits = config.max_concurrent_transcodes.max(1);
+    let transcode_permits = Arc::new(Semaphore::new(config.max_concurrent_transcodes.max(1)));
     let state = ServerState {
         config: Arc::new(config),
         pairing: Arc::clone(&pairing),
-        transcode_permits: Arc::new(Semaphore::new(permits)),
+        transcode_permits: Arc::clone(&transcode_permits),
     };
 
     let app = Router::new()
@@ -145,6 +149,7 @@ pub async fn start_server(
         host_id,
         host_name,
         pairing,
+        transcode_permits,
         shutdown_tx: Mutex::new(Some(shutdown_tx)),
     })
 }
@@ -428,7 +433,13 @@ async fn handle_audio(
         // `resolve_audio_file` checks the cache again, so a request that waited
         // behind an encode of the same track reuses it.
         let _permit = if needs_transcode(&audio, query.quality, &cache) {
-            runtime.block_on(permits.acquire()).ok()
+            // Closed means the server is stopping: don't start an encode then.
+            Some(runtime.block_on(permits.acquire()).map_err(|_| {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the server is stopping".to_owned(),
+                )
+            })?)
         } else {
             None
         };
