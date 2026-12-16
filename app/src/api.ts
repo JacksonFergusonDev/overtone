@@ -1,6 +1,9 @@
 import type { DuplicateProgress } from "./bindings/DuplicateProgress";
 import type { DuplicateReport } from "./bindings/DuplicateReport";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
+import type { AndroidUpdateDownload } from "./bindings/AndroidUpdateDownload";
+import type { AndroidUpdateProgress } from "./bindings/AndroidUpdateProgress";
+import type { AndroidUpdateStatus } from "./bindings/AndroidUpdateStatus";
 import type { AppStatus } from "./bindings/AppStatus";
 import type { AppleFeatures } from "./bindings/AppleFeatures";
 import type { AuditProgress } from "./bindings/AuditProgress";
@@ -752,4 +755,11 @@ export const commands = {
     invoke<string[]>("companion_pin_vibe", { hostId, vibeSlug, pinned }),
   companionDownloadPinned: (hostId: string) =>
     invoke<CompanionDownloadSummary>("companion_download_pinned", { hostId }),
+  androidUpdateCheck: () => invoke<AndroidUpdateStatus>("android_update_check"),
+  androidUpdateDownload: (
+    onProgress?: (progress: AndroidUpdateProgress) => void,
+  ) =>
+    invoke<AndroidUpdateDownload>("android_update_download", {
+      onProgress: channel(onProgress),
+    }),
 };

@@ -6,8 +6,7 @@ on:
   pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
@@ -18,6 +17,11 @@ jobs:
     name: Android APK (aarch64 debug)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    permissions:
+      contents: read
+    outputs:
+      version_code: ${{ steps.build-meta.outputs.version_code }}
+      signed: ${{ steps.build-meta.outputs.signed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,10 +78,56 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm --dir app install --frozen-lockfile
 
+      - name: Prepare Android version code and signing keystore
+        id: build-meta
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          COMMIT_SHA: ${{ github.sha }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          VERSION_CODE=$((10000 + RUN_NUMBER))
+          {
+            echo "ANDROID_VERSION_CODE=${VERSION_CODE}"
+            echo "OVERTONE_ANDROID_VERSION_CODE=${VERSION_CODE}"
+            echo "OVERTONE_GIT_SHA=${COMMIT_SHA}"
+          } >> "$GITHUB_ENV"
+
+          # Rolling updates install in place only when every build is signed
+          # with the same key, so publishing requires all four secrets.
+          present=0
+          for value in "${ANDROID_KEYSTORE_BASE64:-}" "${ANDROID_KEYSTORE_PASSWORD:-}" \
+            "${ANDROID_KEY_ALIAS:-}" "${ANDROID_KEY_PASSWORD:-}"; do
+            if [ -n "$value" ]; then
+              present=$((present + 1))
+            fi
+          done
+          signed=false
+          if [ "$present" -eq 4 ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android.keystore"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/android.keystore" >> "$GITHUB_ENV"
+            signed=true
+          elif [ "$present" -gt 0 ]; then
+            echo "::error::Only ${present} of the 4 Android signing secrets are set (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)."
+            exit 1
+          else
+            echo "::warning::Android signing secrets are not set; this APK uses a throwaway debug key and will not be published to android-latest."
+          fi
+          {
+            echo "version_code=${VERSION_CODE}"
+            echo "signed=${signed}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Lint Android Rust crates
         run: scripts/android.sh lint
 
       - name: Build Android APK (aarch64 debug)
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           for attempt in 1 2 3; do
             if pnpm --dir app tauri android build --apk --debug --target aarch64 --ci; then
@@ -107,3 +157,114 @@ jobs:
           name: overtone-android-aarch64-debug-apk
           path: app/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
+
+  publish:
+    name: Publish rolling android-latest prerelease
+    needs: [android]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.android.outputs.signed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # One publish at a time, so parallel main builds can't interleave uploads.
+    concurrency:
+      group: android-latest-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Download built APK artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: overtone-android-aarch64-debug-apk
+          path: dist-apk
+
+      - name: Publish APK and latest.json to android-latest prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          VERSION_CODE: ${{ needs.android.outputs.version_code }}
+        run: |
+          release_exists=false
+          if gh release view android-latest >/dev/null 2>&1; then
+            release_exists=true
+          fi
+
+          # Never roll the release back: an older run that finishes late, or a
+          # re-run of an old run, must not replace a newer build.
+          if [ "$release_exists" = true ] &&
+            gh release download android-latest --pattern latest.json --output current.json 2>/dev/null; then
+            published="$(jq -r '.version_code // 0' current.json)"
+            if [ "$published" -ge "$VERSION_CODE" ]; then
+              echo "android-latest already has versionCode ${published} (this run: ${VERSION_CODE}); skipping."
+              exit 0
+            fi
+          fi
+
+          apk="$(find dist-apk -name 'app-arm64-debug.apk' | head -n 1)"
+          if [ -z "$apk" ]; then
+            apk="$(find dist-apk -name '*.apk' | head -n 1)"
+          fi
+          test -f "$apk"
+
+          # Each build gets its own asset name, so the APK a client downloads
+          # always matches the latest.json it read, even mid-publish.
+          versioned_apk="overtone-aarch64-${VERSION_CODE}.apk"
+          cp "$apk" "$versioned_apk"
+          cp "$apk" overtone-aarch64.apk
+          apk_sha256="$(sha256sum "$versioned_apk" | awk '{print $1}')"
+          apk_size="$(stat -c%s "$versioned_apk")"
+          built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          apk_url="https://github.com/${GH_REPO}/releases/download/android-latest/${versioned_apk}"
+
+          jq -n \
+            --argjson version_code "$VERSION_CODE" \
+            --arg commit_sha "$COMMIT_SHA" \
+            --arg built_at "$built_at" \
+            --arg apk_url "$apk_url" \
+            --arg apk_sha256 "$apk_sha256" \
+            --argjson apk_size "$apk_size" \
+            '{
+              version_code: $version_code,
+              commit_sha: $commit_sha,
+              built_at: $built_at,
+              apk_url: $apk_url,
+              apk_sha256: $apk_sha256,
+              apk_size: $apk_size
+            }' > latest.json
+
+          notes="Rolling main build for Android (aarch64). Commit: ${COMMIT_SHA} (versionCode ${VERSION_CODE})."
+          if [ "$release_exists" = false ]; then
+            gh release create android-latest "$versioned_apk" latest.json overtone-aarch64.apk \
+              --prerelease \
+              --title "Android (latest main)" \
+              --target "$COMMIT_SHA" \
+              --notes "$notes"
+            exit 0
+          fi
+
+          # Upload the new APK first, then switch latest.json to it, then
+          # refresh the stable-name copy for people downloading by hand.
+          gh release upload android-latest "$versioned_apk" --clobber
+          gh release upload android-latest latest.json --clobber
+          gh release upload android-latest overtone-aarch64.apk --clobber
+
+          # --target is ignored once the tag exists, so move the tag directly.
+          gh api --method PATCH "repos/${GH_REPO}/git/refs/tags/android-latest" \
+            -f sha="$COMMIT_SHA" -F force=true >/dev/null
+          gh release edit android-latest \
+            --prerelease \
+            --title "Android (latest main)" \
+            --notes "$notes"
+
+          # Keep this build and the one before it, so a client that read the
+          # previous latest.json can still finish its download.
+          gh release view android-latest --json assets --jq '.assets[].name' |
+            { grep -E '^overtone-aarch64-[0-9]+\.apk$' || true; } |
+            sed -E 's/^overtone-aarch64-([0-9]+)\.apk$/\1 &/' |
+            sort -rn |
+            tail -n +3 |
+            while read -r _ name; do
+              gh release delete-asset android-latest "$name" --yes
+            done

@@ -541,3 +541,8 @@ Needs a Linux machine: a Raspberry Pi 5 (and a Pi 4, or a mini PC, if you have t
 The Mac side is checked (see [platform boundary](platform-boundary.md#checked-on-apple-silicon)). One decision is left.
 
 - [ ] Decide whether Overtone's minimum ffmpeg version (6) is right for the integrity check. In a Linux container, ffmpeg 6.1 missed the corrupted FLAC that two tests use, and 9.0.2 caught it.
+
+## Android in-app APK updater
+
+- [ ] Configure the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` GitHub Actions secrets, push a commit to `main`, and confirm the **Android APK** workflow updates the `android-latest` prerelease with `overtone-aarch64-<versionCode>.apk`, `overtone-aarch64.apk`, and `latest.json`, moves the `android-latest` tag to that commit, keeps only the two newest versioned APKs, and leaves the desktop `/releases/latest` target unchanged. Re-run an older successful `main` run and confirm its publish job skips without replacing the newer build.
+- [ ] On Android, open **Settings > App updates**, tap **Check for update**, then **Download & install**: confirm the first install prompts for **Allow from this source** once, and tapping **Install update** updates Overtone in place while preserving your library database, paired Mac token, and granted storage access.

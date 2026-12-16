@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-android-update-check"
+description = "Enables the android_update_check command without any pre-configured scope."
+commands.allow = ["android_update_check"]
+
+[[permission]]
+identifier = "deny-android-update-check"
+description = "Denies the android_update_check command without any pre-configured scope."
+commands.deny = ["android_update_check"]

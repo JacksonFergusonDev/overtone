@@ -31,6 +31,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -492,6 +493,56 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun requestStorageAccess() {
       runOnUiThread { this@MainActivity.requestStorageAccess() }
+    }
+
+    @JavascriptInterface
+    fun canInstallPackages(): Boolean = packageManager.canRequestPackageInstalls()
+
+    /**
+     * Launches Android's package installer for an APK inside `cacheDir/updates`,
+     * or opens the "Install unknown apps" settings screen if permission has not
+     * been granted yet.
+     */
+    @JavascriptInterface
+    fun installApk(path: String): String {
+      return try {
+        val updatesRoot = File(cacheDir, "updates").canonicalFile
+        val apkFile = File(path).canonicalFile
+        val rootPrefix = updatesRoot.path + File.separator
+        if (!apkFile.isFile || !apkFile.path.startsWith(rootPrefix)) {
+          return "error:invalid_path"
+        }
+        if (!packageManager.canRequestPackageInstalls()) {
+          runOnUiThread {
+            openFirstAvailable(
+              Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName")
+              ),
+              Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName")
+              )
+            )
+          }
+          return "needs_permission"
+        }
+        val uri = FileProvider.getUriForFile(
+          this@MainActivity,
+          "$packageName.fileprovider",
+          apkFile
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+          setDataAndType(uri, "application/vnd.android.package-archive")
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runOnUiThread {
+          startActivity(intent)
+        }
+        "launched"
+      } catch (e: Exception) {
+        "error:${e.message ?: e.javaClass.simpleName}"
+      }
     }
   }
 

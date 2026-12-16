@@ -19,7 +19,7 @@ use tauri::Manager;
 use commands::mirror;
 use commands::{
     apple, check, companion, double, files, library, metadata, player, quality, stage as native,
-    sync, tags, vibes,
+    sync, tags, update, vibes,
 };
 pub use error::CommandError;
 pub use state::AppState;
@@ -160,6 +160,8 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         mirror::mirror_unlink,
         #[cfg(desktop)]
         mirror::mirror_reconnect,
+        update::android_update_check,
+        update::android_update_download,
     ])
 }
 

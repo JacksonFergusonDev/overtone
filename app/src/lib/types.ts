@@ -127,3 +127,7 @@ export type { CompanionServerStatus } from "../bindings/CompanionServerStatus";
 export type { PairingPayload } from "../bindings/PairingPayload";
 export type { SyncImportStats } from "../bindings/SyncImportStats";
 export type { SyncSummary } from "../bindings/SyncSummary";
+export type { AndroidUpdateDownload } from "../bindings/AndroidUpdateDownload";
+export type { AndroidUpdateManifest } from "../bindings/AndroidUpdateManifest";
+export type { AndroidUpdateProgress } from "../bindings/AndroidUpdateProgress";
+export type { AndroidUpdateStatus } from "../bindings/AndroidUpdateStatus";

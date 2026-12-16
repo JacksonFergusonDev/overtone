@@ -4604,6 +4604,7 @@ dependencies = [
  "pollster",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "sysinfo",
  "tauri",
  "tauri-build",
@@ -4613,6 +4614,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "ts-rs",
+ "ureq",
  "uuid",
  "wgpu",
 ]

@@ -25,6 +25,7 @@ pub mod quality;
 pub mod stage;
 pub mod sync;
 pub mod tags;
+pub mod update;
 pub mod vibes;
 
 /// Parses a vibe path typed by the DJ, mapping failures to `invalid_vibe`.
