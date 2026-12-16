@@ -26,6 +26,7 @@ The maintainer handoff: where things stand, what's open, and what's next. Update
 
 ## Unresolved
 
+- **ffmpeg 6 and the integrity check:** ffmpeg 6.1 on Ubuntu misses damage that ffmpeg 9 reports, and Overtone accepts 6 or newer. See [known differences on Linux](engineering/platform-boundary.md#known-differences-on-linux).
 - **Manual checks pending:** real DJ app behavior (Serato DJ 4 accepting written crates, Rekordbox importing the XML and opening a database with Overtone's My Tags, Traktor loading the patched collection, cues surviving Comment writes), listening to the 15 flagged suspects, and the desktop app in a real window (WKWebView playback of FLAC and AIFF, layout at 840x560, keyboard flow). The UI has only been exercised in a browser against the mock backend. All of them are in the [manual verification checklist](engineering/manual-verification.md).
 - **Detection limits:** the frame grid search finds MP3 and AAC sources in lossless files, but not Opus, Vorbis, or resampled ones, and doesn't run on MP3 or AAC files themselves or above 48 kHz. Lossless files with a steep 20 kHz wall and no grid stay Warning (13 on `local/`) until a spot-check shows whether a clean search can clear them. HE-AAC, Opus, WMA, and files Symphonia can't read are analyzed through ffmpeg when it's installed (analyzer version 2).
 - **Integrity check findings:** on `local/`, 16 files have decode errors inside the music, 14 of them MP3s with `bits_left` warnings whose audibility is unknown (listening check on the checklist).

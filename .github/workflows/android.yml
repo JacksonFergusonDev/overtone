@@ -69,51 +69,7 @@ jobs:
         # Google's GCS mirror avoids those failures for :buildSrc and :app.
         run: |
           mkdir -p "$HOME/.gradle/init.d"
-          cat > "$HOME/.gradle/init.d/maven-mirror.gradle" << 'EOF'
-          def gcsMirror = "https://maven-central.storage-download.googleapis.com/maven2/"
-
-          settingsEvaluated { settings ->
-              def repos = settings.pluginManagement.repositories
-              if (repos.isEmpty()) {
-                  repos.gradlePluginPortal()
-              }
-              def mirror = repos.maven {
-                  name = "GoogleMavenCentralMirror"
-                  url = uri(gcsMirror)
-              }
-              repos.remove(mirror)
-              repos.addFirst(mirror)
-          }
-
-          allprojects {
-              buildscript {
-                  repositories {
-                      all { ArtifactRepository repo ->
-                          if (repo instanceof MavenArtifactRepository &&
-                              repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
-                              repo.url = uri(gcsMirror)
-                          }
-                      }
-                      maven {
-                          name = "GoogleMavenCentralMirror"
-                          url = uri(gcsMirror)
-                      }
-                  }
-              }
-              repositories {
-                  all { ArtifactRepository repo ->
-                      if (repo instanceof MavenArtifactRepository &&
-                          repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
-                          repo.url = uri(gcsMirror)
-                      }
-                  }
-                  maven {
-                      name = "GoogleMavenCentralMirror"
-                      url = uri(gcsMirror)
-                  }
-              }
-          }
-          EOF
+          cp scripts/gradle/maven-mirror.init.gradle "$HOME/.gradle/init.d/maven-mirror.gradle"
 
       - name: Install frontend dependencies
         run: pnpm --dir app install --frozen-lockfile

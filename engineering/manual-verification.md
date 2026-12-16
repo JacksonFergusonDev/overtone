@@ -530,3 +530,9 @@ Needs a Linux machine: a Raspberry Pi 5 (and a Pi 4, or a mini PC, if you have t
 - [ ] Run `gh workflow run release.yml --ref <branch>` (a dry run) after merging this stack: confirm both Linux archives and their `.sha256` files are built, `overtone-server --version` matches, the archives unpack flat with the four files, and they run on a Pi and on Ubuntu 24.04.
 - [ ] Check the oldest glibc the release archive needs (`objdump -T overtone-server | grep GLIBC_ | sort -uV | tail -1`) against Raspberry Pi OS (Debian 13).
 - [ ] Upgrade a server that has a library from the previous release: confirm a copy appears in `backups/` and the server starts on the migrated library.
+
+## Linux setup and platform boundary
+
+The Mac side is checked (see [platform boundary](platform-boundary.md#checked-on-apple-silicon)). One decision is left.
+
+- [ ] Decide whether Overtone's minimum ffmpeg version (6) is right for the integrity check. In a Linux container, ffmpeg 6.1 missed the corrupted FLAC that two tests use, and 9.0.2 caught it.
