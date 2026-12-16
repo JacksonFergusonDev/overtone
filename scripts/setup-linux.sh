@@ -50,7 +50,9 @@ ANDROID_APT_PACKAGES="openjdk-21-jdk-headless"
 MIN_FFMPEG_MAJOR=9
 # A PyPI wheel that bundles a static ffmpeg binary. Ubuntu 24.04 ships 6.1.
 FFMPEG_WHEEL="imageio-ffmpeg==0.8.2"
-FFMPEG_VENV="${XDG_DATA_HOME:-$HOME/.local/share}/overtone-setup/ffmpeg"
+# Everything this script downloads itself goes here, with links in LOCAL_BIN.
+SETUP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/overtone-setup"
+FFMPEG_VENV="$SETUP_DIR/ffmpeg"
 LOCAL_BIN="$HOME/.local/bin"
 
 # prek builds the gitleaks and actionlint hooks from source, which needs the
@@ -160,7 +162,7 @@ install_apt() {
   fi
   say "Installing ${missing}..."
   # shellcheck disable=SC2086
-  if $SUDO apt-get update -qq && DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y --no-install-recommends $missing; then
+  if $SUDO apt-get update -qq && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $missing; then
     ok "$label installed"
   else
     fail "Could not install ${missing}. Try: apt-get update && apt-get install -y ${missing}"
@@ -231,6 +233,18 @@ install_tools() {
   done
 }
 
+# --- Links in ~/.local/bin ---
+
+# True when $LOCAL_BIN/$1 is free, or is a link this script made earlier. A
+# program or link of your own there is never replaced.
+may_link() {
+  local link="$LOCAL_BIN/$1"
+  if [ -L "$link" ]; then
+    case "$(readlink "$link")" in "$SETUP_DIR"/*) return 0 ;; *) return 1 ;; esac
+  fi
+  [ ! -e "$link" ]
+}
+
 # --- Go (for the gitleaks and actionlint hooks) ---
 
 # True when version $1 is at least version $2.
@@ -257,8 +271,12 @@ install_go() {
       return 0
       ;;
   esac
+  if ! may_link go; then
+    fail "Go ${have:-missing from PATH}: need $GO_VERSION or newer. $LOCAL_BIN/go is your own, so it was left alone. Update it, put $LOCAL_BIN first in PATH if it is new enough, or move it away and rerun."
+    return 0
+  fi
   say "Installing Go $GO_VERSION (Go ${have:-none} is installed)..."
-  local dest="${XDG_DATA_HOME:-$HOME/.local/share}/overtone-setup/go-$GO_VERSION" tmp
+  local dest="$SETUP_DIR/go-$GO_VERSION" tmp
   tmp=$(mktemp -d)
   if curl -fsSL --retry 3 -o "$tmp/go.tgz" "https://dl.google.com/go/go${GO_VERSION}.linux-${arch}.tar.gz" &&
     [ "$(sha256sum "$tmp/go.tgz" | cut -d' ' -f1)" = "$sha" ]; then
@@ -294,6 +312,10 @@ install_ffmpeg() {
     fail "uv is missing, so a recent ffmpeg was not installed"
     return 0
   }
+  if ! may_link ffmpeg; then
+    fail "ffmpeg ${major:-missing from PATH}: need $MIN_FFMPEG_MAJOR or newer. $LOCAL_BIN/ffmpeg is your own, so it was left alone. Update it, put $LOCAL_BIN first in PATH if it is new enough, or move it away and rerun."
+    return 0
+  fi
   say "Installing a static ffmpeg from the $FFMPEG_WHEEL wheel (ffmpeg ${major:-none} is installed; need $MIN_FFMPEG_MAJOR or newer)..."
   local bin
   if uv venv --quiet "$FFMPEG_VENV" &&

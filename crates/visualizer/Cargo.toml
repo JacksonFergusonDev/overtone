@@ -17,7 +17,7 @@ overtone-model = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 
 [dev-dependencies]
-overtone-audio.workspace = true
+overtone-audio = { workspace = true, features = ["playback"] }
 pollster.workspace = true
 png.workspace = true
 serde_json.workspace = true

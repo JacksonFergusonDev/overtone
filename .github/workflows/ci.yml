@@ -88,6 +88,17 @@ jobs:
       - name: Check TypeScript
         run: pnpm --dir app typecheck
 
+      # A headless build (overtone-server) must not link ALSA. This reads the
+      # dependency graph, so the runner needs no sound libraries either way.
+      - name: Check headless crates need no ALSA
+        run: |
+          cargo tree --locked --edges normal --target aarch64-unknown-linux-gnu \
+            -p overtone-core --no-default-features > "${RUNNER_TEMP}/headless-tree.txt"
+          if grep -q "alsa-sys v\|cpal v" "${RUNNER_TEMP}/headless-tree.txt"; then
+            echo "A headless crate pulls in cpal or alsa-sys" >&2
+            exit 1
+          fi
+
       - name: Check Python formatting
         run: uv run --directory scripts --locked ruff format --check .
 
@@ -119,6 +130,75 @@ jobs:
           {"platform": "macOS arm64", "os": "xcode-27", "target": "aarch64-apple-darwin"},
           {"platform": "macOS x64", "os": "macos-26-intel", "target": "x86_64-apple-darwin"}
         ]' }}
+
+  # The home server must build and run on a Linux machine that has no sound
+  # libraries (a Raspberry Pi with no sound card), so this checks the binary
+  # itself: what it links, that it starts and scans, and that its systemd unit
+  # is valid. It is a debug build: the release archives are built in release.yml.
+  server:
+    name: Home server (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the build tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libclang-dev cmake pkg-config
+
+      - name: Install Rust
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
+        with:
+          toolchain: 1.100.1-${{ matrix.target }}
+
+      - name: Build the server
+        run: cargo build --locked -p overtone-server
+
+      - name: Check what the binary links
+        run: |
+          ldd target/debug/overtone-server | tee ldd.txt
+          if grep -Ei 'libasound|libssl|libcrypto' ldd.txt; then
+            echo "The server must not need ALSA or OpenSSL." >&2
+            exit 1
+          fi
+          # The oldest glibc it can run on. Debian 13 has 2.41.
+          objdump -T target/debug/overtone-server | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+
+      - name: Start it, scan a folder, and stop it
+        run: |
+          set -o pipefail
+          music="$RUNNER_TEMP/music"
+          state="$RUNNER_TEMP/state"
+          mkdir -p "$music"
+          target/debug/overtone-server --version
+          target/debug/overtone-server scan --state-dir "$state" --music "$music" 2>&1 | tee scan.log
+          grep -q 'scan: 0 added' scan.log
+          # A state folder inside the music folder is refused.
+          if target/debug/overtone-server scan --state-dir "$music/data" --music "$music"; then
+            echo "A state folder inside the music folder must be refused." >&2
+            exit 1
+          fi
+          target/debug/overtone-server run --state-dir "$state" --music "$music" --scan-minutes 0 &
+          pid=$!
+          sleep 5
+          code="$(target/debug/overtone-server pair --state-dir "$state" --public-url https://pi.example.ts.net | grep -o 'Code: *[0-9]*' | grep -o '[0-9]*')"
+          test "${#code}" = 6
+          kill -TERM "$pid"
+          wait "$pid"
+
+      - name: Check the systemd unit
+        run: |
+          sudo install -m 0755 target/debug/overtone-server /usr/local/bin/overtone-server
+          systemd-analyze verify packaging/overtone-server.service
 
   # The Intel job runs on macOS 26 (whose SDK lacks Music Understanding), so
   # it checks that the Apple helper builds without it. This job compiles the

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-companion-download-pinned"
+description = "Enables the companion_download_pinned command without any pre-configured scope."
+commands.allow = ["companion_download_pinned"]
+
+[[permission]]
+identifier = "deny-companion-download-pinned"
+description = "Denies the companion_download_pinned command without any pre-configured scope."
+commands.deny = ["companion_download_pinned"]

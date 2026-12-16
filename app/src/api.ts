@@ -9,7 +9,18 @@ import type { CheckProgress } from "./bindings/CheckProgress";
 import type { CheckReport } from "./bindings/CheckReport";
 import type { CommandError } from "./bindings/CommandError";
 import type { CommentChange } from "./bindings/CommentChange";
+import type { CompanionAudioQuality } from "./bindings/CompanionAudioQuality";
+import type { CompanionClientStatus } from "./bindings/CompanionClientStatus";
+import type { CompanionDownloadSummary } from "./bindings/CompanionDownloadSummary";
+import type { CompanionHost } from "./bindings/CompanionHost";
+import type { CompanionServerStatus } from "./bindings/CompanionServerStatus";
+import type { MirrorPreview } from "./bindings/MirrorPreview";
+import type { MirrorProgress } from "./bindings/MirrorProgress";
+import type { MirrorStatus } from "./bindings/MirrorStatus";
+import type { ServerMirrorReport } from "./bindings/ServerMirrorReport";
 import type { ConvertProgress } from "./bindings/ConvertProgress";
+import type { PairingPayload } from "./bindings/PairingPayload";
+import type { SyncSummary } from "./bindings/SyncSummary";
 import type { ConvertReport } from "./bindings/ConvertReport";
 import type { ExportProgress } from "./bindings/ExportProgress";
 import type { ExportReport } from "./bindings/ExportReport";
@@ -641,4 +652,104 @@ export const commands = {
     invoke<PlaybackState>("check_play", { itemId, autoplay }),
   checkRevealFile: (itemId: number) =>
     invoke<void>("check_reveal_file", { itemId }),
+  companionServerStatus: () =>
+    invoke<CompanionServerStatus>("companion_server_status"),
+  companionStartServer: (port: number | null = null) =>
+    invoke<CompanionServerStatus>("companion_start_server", { port }),
+  companionStopServer: () =>
+    invoke<CompanionServerStatus>("companion_stop_server"),
+  companionCreatePairing: () =>
+    invoke<PairingPayload>("companion_create_pairing"),
+  companionRevokeDevice: (deviceId: string) =>
+    invoke<boolean>("companion_revoke_device", { deviceId }),
+  companionStatus: () => invoke<CompanionClientStatus>("companion_status"),
+  /**
+   * Pairs at the first of `baseUrls` that works. With `hostId`, only that
+   * desktop will do, and this phone's earlier pairing with it is replaced.
+   */
+  companionPair: (
+    baseUrls: string[],
+    code: string,
+    deviceName: string,
+    hostId: string | null,
+  ) =>
+    invoke<SyncSummary>("companion_pair", {
+      baseUrls,
+      code,
+      deviceName,
+      hostId,
+    }),
+  /** The home servers this Mac mirrors. */
+  mirrorStatus: () => invoke<MirrorStatus[]>("mirror_status"),
+  /** Pairs with a home server for mirroring into the folder `root`. */
+  mirrorPair: (
+    baseUrls: string[],
+    code: string,
+    deviceName: string,
+    root: string,
+  ) =>
+    invoke<MirrorStatus>("mirror_pair", {
+      baseUrls,
+      code,
+      deviceName,
+      root,
+    }),
+  mirrorSetScope: (
+    hostId: string,
+    root: string,
+    allTracks: boolean,
+    vibeSlugs: string[],
+  ) =>
+    invoke<MirrorStatus>("mirror_set_scope", {
+      hostId,
+      root,
+      allTracks,
+      vibeSlugs,
+    }),
+  /** What a pass would do, without downloading anything. */
+  mirrorPreview: (hostId: string) =>
+    invoke<MirrorPreview>("mirror_preview", { hostId }),
+  /** Downloads and links what is missing. Rejects with `busy` if one runs. */
+  mirrorRun: (
+    hostId: string,
+    onProgress?: (progress: MirrorProgress) => void,
+  ) =>
+    invoke<ServerMirrorReport>("mirror_run", {
+      hostId,
+      onProgress: channel(onProgress),
+    }),
+  mirrorCancel: () => invoke<void>("mirror_cancel"),
+  /** Stops mirroring. Every file and track stays. */
+  mirrorUnlink: (hostId: string) => invoke<void>("mirror_unlink", { hostId }),
+  /**
+   * Points a mirror at its server's new address (without a `code`), or pairs
+   * again with a new code. The folder, choices, links and queued edits stay.
+   * Rejects with `busy` while a pass runs.
+   */
+  mirrorReconnect: (hostId: string, baseUrls: string[], code: string | null) =>
+    invoke<MirrorStatus>("mirror_reconnect", { hostId, baseUrls, code }),
+  companionDismissRejectedOp: (id: number) =>
+    invoke<boolean>("companion_dismiss_rejected_op", { id }),
+  companionUnpair: (hostId: string) =>
+    invoke<boolean>("companion_unpair", { hostId }),
+  companionSetAddress: (hostId: string, baseUrl: string) =>
+    invoke<CompanionHost>("companion_set_address", { hostId, baseUrl }),
+  companionPrepareTrack: (trackId: TrackId) =>
+    invoke<void>("companion_prepare_track", { trackId }),
+  companionSync: (hostId: string) =>
+    invoke<SyncSummary>("companion_sync", { hostId }),
+  companionSetPrefs: (
+    hostId: string,
+    audioQuality: CompanionAudioQuality,
+    cacheLimitMb: number,
+  ) =>
+    invoke<CompanionHost>("companion_set_prefs", {
+      hostId,
+      audioQuality,
+      cacheLimitMb,
+    }),
+  companionPinVibe: (hostId: string, vibeSlug: string, pinned: boolean) =>
+    invoke<string[]>("companion_pin_vibe", { hostId, vibeSlug, pinned }),
+  companionDownloadPinned: (hostId: string) =>
+    invoke<CompanionDownloadSummary>("companion_download_pinned", { hostId }),
 };

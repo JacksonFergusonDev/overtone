@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-companion-start-server"
+description = "Enables the companion_start_server command without any pre-configured scope."
+commands.allow = ["companion_start_server"]
+
+[[permission]]
+identifier = "deny-companion-start-server"
+description = "Denies the companion_start_server command without any pre-configured scope."
+commands.deny = ["companion_start_server"]

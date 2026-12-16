@@ -92,7 +92,9 @@ impl Library {
         let mut stmt = self.conn.prepare(
             "SELECT t.id FROM tracks t LEFT JOIN music_maps m ON m.track_id = t.id \
              WHERE t.missing_since IS NULL AND (m.track_id IS NULL OR m.algorithm != ?1 \
-             OR m.version != ?2 OR m.audio_hash IS NOT t.audio_hash) ORDER BY t.path",
+             OR m.version != ?2 OR m.audio_hash IS NOT t.audio_hash) \
+             AND NOT EXISTS (SELECT 1 FROM companion_tracks c WHERE c.track_id = t.id) \
+             ORDER BY t.path",
         )?;
         let ids = stmt
             .query_map(params![version.algorithm, version.version], |row| {

@@ -30,6 +30,9 @@ pub struct AppState {
     model_dir: PathBuf,
     beats_dir: PathBuf,
     now_playing_dir: PathBuf,
+    companion_cache_dir: PathBuf,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    companion_transcode_dir: PathBuf,
     apple_cache_file: PathBuf,
     /// The Apple feature probe's answer, once it has run this session.
     apple_features: Mutex<Option<AppleFeatures>>,
@@ -52,6 +55,29 @@ pub struct AppState {
     check_session: Mutex<CheckSession>,
     check_busy: Arc<AtomicBool>,
     check_cancel: Arc<AtomicBool>,
+    mirror_busy: Arc<AtomicBool>,
+    mirror_cancel: Arc<AtomicBool>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    companion_server: Mutex<Option<overtone_companion::CompanionServerHandle>>,
+}
+
+/// Held while a server mirror pass runs.
+pub struct MirrorGuard {
+    busy: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl MirrorGuard {
+    /// Whether the user asked to stop.
+    pub fn cancel_flag(&self) -> &AtomicBool {
+        &self.cancel
+    }
+}
+
+impl Drop for MirrorGuard {
+    fn drop(&mut self) {
+        self.busy.store(false, Ordering::Release);
+    }
 }
 
 /// Active standalone quality-check session (kept in memory for inspection and
@@ -89,6 +115,12 @@ impl AppState {
             .parent()
             .unwrap_or(&spectrogram_dir)
             .to_path_buf();
+        // Beside the library rather than in the cache folder, which Android
+        // may empty at any time: pinned Vibes must stay playable offline.
+        let companion_cache_dir = library_path
+            .parent()
+            .unwrap_or(&cache_root)
+            .join("companion-cache");
         Self {
             library,
             library_path,
@@ -97,6 +129,9 @@ impl AppState {
             model_dir: cache_root.join("models"),
             beats_dir: cache_root.join("beats"),
             now_playing_dir: cache_root.join("now-playing"),
+            companion_cache_dir,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            companion_transcode_dir: cache_root.join("companion-transcode"),
             apple_cache_file: cache_root.join("apple-capabilities.json"),
             apple_features: Mutex::default(),
             music_analyzer: Mutex::default(),
@@ -111,7 +146,29 @@ impl AppState {
             check_session: Mutex::default(),
             check_busy: Arc::default(),
             check_cancel: Arc::default(),
+            mirror_busy: Arc::default(),
+            mirror_cancel: Arc::default(),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            companion_server: Mutex::default(),
         }
+    }
+
+    /// Claims the right to run a server mirror pass. `None` if one is running.
+    /// The pass ends, and another may start, when the guard is dropped.
+    pub fn begin_mirror(&self) -> Option<MirrorGuard> {
+        self.mirror_busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()?;
+        self.mirror_cancel.store(false, Ordering::Release);
+        Some(MirrorGuard {
+            busy: Arc::clone(&self.mirror_busy),
+            cancel: Arc::clone(&self.mirror_cancel),
+        })
+    }
+
+    /// Asks the running mirror pass to stop after the file it is on.
+    pub fn cancel_mirror(&self) {
+        self.mirror_cancel.store(true, Ordering::Release);
     }
 
     pub fn library_path(&self) -> &Path {
@@ -120,6 +177,20 @@ impl AppState {
 
     pub fn spectrogram_dir(&self) -> &Path {
         &self.spectrogram_dir
+    }
+
+    pub fn companion_cache_dir(&self) -> &Path {
+        &self.companion_cache_dir
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn companion_transcode_dir(&self) -> &Path {
+        &self.companion_transcode_dir
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn companion_server(&self) -> &Mutex<Option<overtone_companion::CompanionServerHandle>> {
+        &self.companion_server
     }
 
     /// Where Android keeps picked copies and extracted archives for **Check**.

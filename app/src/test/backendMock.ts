@@ -447,6 +447,8 @@ function createBackend(): Mocked<Backend> {
       updated: 0,
       unchanged: 0,
       missing: 0,
+      deferred: 0,
+      cancelled: false,
       failed: [],
       unavailable_roots: [],
       import: {
@@ -526,6 +528,115 @@ function createBackend(): Mocked<Backend> {
       error: null,
     })),
     checkRevealFile: vi.fn(async () => undefined),
+    companionServerStatus: vi.fn(async () => ({
+      running: false,
+      port: null,
+      host_id: "mock-host-1",
+      host_name: "Mock MacBook Air",
+      urls: [],
+      devices: [],
+      transcode_available: true,
+    })),
+    companionStartServer: vi.fn(async () => ({
+      running: true,
+      port: 4242,
+      host_id: "mock-host-1",
+      host_name: "Mock MacBook Air",
+      urls: ["http://192.168.1.42:4242"],
+      devices: [],
+      transcode_available: true,
+    })),
+    companionStopServer: vi.fn(async () => ({
+      running: false,
+      port: null,
+      host_id: "mock-host-1",
+      host_name: "Mock MacBook Air",
+      urls: [],
+      devices: [],
+      transcode_available: true,
+    })),
+    companionCreatePairing: vi.fn(async () => ({
+      protocol_version: 1,
+      host_id: "mock-host-1",
+      host_name: "Mock MacBook Air",
+      urls: ["http://192.168.1.42:4242"],
+      code: "123456",
+      expires_at: Date.now() + 300_000,
+    })),
+    companionRevokeDevice: vi.fn(async () => true),
+    companionStatus: vi.fn(async () => ({ hosts: [] })),
+    companionPair: vi.fn(async () => ({
+      host_id: "mock-host-1",
+      ops_pushed: 0,
+      ops_skipped: 0,
+      import: {
+        server_rev: 1,
+        unchanged: false,
+        tracks_imported: 0,
+        tracks_removed: 0,
+        vibes_synced: 0,
+      },
+    })),
+    mirrorStatus: vi.fn(async () => []),
+    mirrorPair: vi.fn(async () => {
+      throw new Error("mirrorPair was not mocked");
+    }),
+    mirrorSetScope: vi.fn(async () => {
+      throw new Error("mirrorSetScope was not mocked");
+    }),
+    mirrorPreview: vi.fn(async () => {
+      throw new Error("mirrorPreview was not mocked");
+    }),
+    mirrorRun: vi.fn(async () => {
+      throw new Error("mirrorRun was not mocked");
+    }),
+    mirrorCancel: vi.fn(async () => undefined),
+    mirrorUnlink: vi.fn(async () => undefined),
+    mirrorReconnect: vi.fn(async () => {
+      throw new Error("mirrorReconnect was not mocked");
+    }),
+    companionDismissRejectedOp: vi.fn(async () => true),
+    companionUnpair: vi.fn(async () => true),
+    companionSetAddress: vi.fn(async () => ({
+      host_id: "mock-host-1",
+      name: "Mock MacBook Air",
+      base_url: "http://192.168.1.42:4242",
+      last_rev: 1,
+      last_synced_at: Date.now(),
+      audio_quality: "original" as const,
+      cache_limit_mb: 4096,
+      created_at: Date.now(),
+    })),
+    companionPrepareTrack: vi.fn(async () => undefined),
+    companionSync: vi.fn(async () => ({
+      host_id: "mock-host-1",
+      ops_pushed: 0,
+      ops_skipped: 0,
+      import: {
+        server_rev: 1,
+        unchanged: false,
+        tracks_imported: 0,
+        tracks_removed: 0,
+        vibes_synced: 0,
+      },
+    })),
+    companionSetPrefs: vi.fn(async () => ({
+      host_id: "mock-host-1",
+      name: "Mock MacBook Air",
+      base_url: "http://192.168.1.42:4242",
+      last_rev: 1,
+      last_synced_at: Date.now(),
+      audio_quality: "original" as const,
+      cache_limit_mb: 4096,
+      created_at: Date.now(),
+    })),
+    companionPinVibe: vi.fn(async () => []),
+    companionDownloadPinned: vi.fn(async () => ({
+      downloaded: 0,
+      failed: 0,
+      cache_bytes: 0,
+      error: null,
+    })),
   } as unknown as Mocked<Backend>;
 }
 

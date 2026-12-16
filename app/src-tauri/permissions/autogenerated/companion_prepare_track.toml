@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-companion-prepare-track"
+description = "Enables the companion_prepare_track command without any pre-configured scope."
+commands.allow = ["companion_prepare_track"]
+
+[[permission]]
+identifier = "deny-companion-prepare-track"
+description = "Denies the companion_prepare_track command without any pre-configured scope."
+commands.deny = ["companion_prepare_track"]

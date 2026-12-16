@@ -11,13 +11,18 @@
 //! - Accepting one suggestion rejects the field's other pending ones; a
 //!   rejected value is never suggested again by the same provider.
 
+use std::collections::HashMap;
+
 use overtone_model::{
     FieldSource, FieldValue, MetadataField, MetadataSuggestion, NewSuggestion, SuggestionId,
-    SuggestionStatus, TrackId, TrackTags,
+    SuggestionStatus, TrackId, TrackTags, UnixMillis,
 };
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Library, LibraryError, now_millis};
+
+/// A track's overridden fields and their values. `None` hides the file's value.
+pub type FieldOverrides = Vec<(MetadataField, Option<String>)>;
 
 struct Override {
     value: Option<String>,
@@ -119,6 +124,33 @@ impl Library {
             .collect()
     }
 
+    /// Every track's overrides, each track's in [`MetadataField::ALL`] order.
+    /// For reading a whole library, where [`Self::field_values`] would cost
+    /// dozens of queries per track.
+    pub fn all_field_overrides(&self) -> Result<HashMap<TrackId, FieldOverrides>, LibraryError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT track_id, field, value FROM track_field_overrides")?;
+        let mut all: HashMap<TrackId, FieldOverrides> = HashMap::new();
+        for row in stmt.query_map([], |row| {
+            Ok((
+                TrackId(row.get(0)?),
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })? {
+            let (track, field, value) = row?;
+            all.entry(track)
+                .or_default()
+                .push((parse_field(field)?, value));
+        }
+        let order = |field: MetadataField| MetadataField::ALL.iter().position(|f| *f == field);
+        for overrides in all.values_mut() {
+            overrides.sort_by_key(|(field, _)| order(*field));
+        }
+        Ok(all)
+    }
+
     /// Sets a field to a value the DJ entered (`None` or blank clears it).
     /// The DJ's value wins over the file and over every lookup. Comment is
     /// refused: it changes only through vibe mirroring.
@@ -127,6 +159,18 @@ impl Library {
         track: TrackId,
         field: MetadataField,
         value: Option<&str>,
+    ) -> Result<FieldValue, LibraryError> {
+        self.set_user_field_at(track, field, value, now_millis())
+    }
+
+    /// [`Self::set_user_field`] for an edit made at `set_at`, such as one
+    /// made on a paired phone before it synced.
+    pub fn set_user_field_at(
+        &self,
+        track: TrackId,
+        field: MetadataField,
+        value: Option<&str>,
+        set_at: UnixMillis,
     ) -> Result<FieldValue, LibraryError> {
         if field == MetadataField::Comment {
             return Err(LibraryError::FieldNotAllowed {
@@ -142,9 +186,25 @@ impl Library {
              ON CONFLICT (track_id, field) DO UPDATE SET value = excluded.value, \
              source = 'user', provider = NULL, provider_ref = NULL, suggestion_id = NULL, \
              set_at = excluded.set_at",
-            params![track.0, field.as_str(), value, now_millis()],
+            params![track.0, field.as_str(), value, set_at],
         )?;
         Ok(resolve(field, &tags, self.field_override(track, field)?))
+    }
+
+    /// When the field's current override was set, if it has one.
+    pub fn field_override_set_at(
+        &self,
+        track: TrackId,
+        field: MetadataField,
+    ) -> Result<Option<UnixMillis>, LibraryError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT set_at FROM track_field_overrides WHERE track_id = ?1 AND field = ?2",
+                params![track.0, field.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     /// Drops the DJ's or an accepted lookup's value, so the file's value
@@ -403,7 +463,9 @@ impl Library {
         let mut stmt = self.conn.prepare(
             "SELECT t.id FROM tracks t \
              LEFT JOIN lookup_runs l ON l.track_id = t.id AND l.provider = ?1 \
-             WHERE t.missing_since IS NULL AND l.track_id IS NULL ORDER BY t.path",
+             WHERE t.missing_since IS NULL AND l.track_id IS NULL \
+             AND NOT EXISTS (SELECT 1 FROM companion_tracks c WHERE c.track_id = t.id) \
+             ORDER BY t.path",
         )?;
         let ids = stmt
             .query_map([provider], |row| row.get::<_, i64>(0))?

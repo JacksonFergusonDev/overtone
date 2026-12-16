@@ -92,6 +92,8 @@ log = "0.4.29"
 png = "0.18.1"
 pollster = "1.0.3"
 quick-xml = "0.42"
+# Draws the pairing QR code in a terminal. No image support: a headless server only needs text. Surveyed in engineering/decisions/home-server-pairing.md.
+qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
 realfft = "3.5.1"
 regex = "1.12"
 reflink-copy = "0.1.33"
@@ -109,7 +111,7 @@ symphonia = { version = "=0.6.1", default-features = false, features = ["flac", 
 tempfile = "3.27"
 thiserror = "2"
 unicode-normalization = "0.1"
-ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip", "json"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls", "gzip", "json"] }
 rusty-chromaprint = "0.3.0"
 rustfft = "6.4.1"
 uuid = { version = "1.29", features = ["v4"] }
@@ -120,7 +122,13 @@ winit = "0.30.13"
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 xattr = "1.7"
 zip = { version = "9", default-features = false, features = ["deflate"] }
-overtone-audio = { path = "crates/audio" }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "fs", "io-util"] }
+tokio-util = { version = "0.7", default-features = false, features = ["io"] }
+# Default features off so headless crates (the server) need no ALSA. The desktop
+# app and the visualizer enable `playback` themselves.
+overtone-audio = { path = "crates/audio", default-features = false }
+overtone-companion = { path = "crates/companion" }
 overtone-library = { path = "crates/library" }
 overtone-sync-serato = { path = "crates/sync-serato" }
 overtone-sync-rekordbox = { path = "crates/sync-rekordbox" }

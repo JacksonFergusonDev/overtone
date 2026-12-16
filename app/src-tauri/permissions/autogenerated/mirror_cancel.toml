@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mirror-cancel"
+description = "Enables the mirror_cancel command without any pre-configured scope."
+commands.allow = ["mirror_cancel"]
+
+[[permission]]
+identifier = "deny-mirror-cancel"
+description = "Denies the mirror_cancel command without any pre-configured scope."
+commands.deny = ["mirror_cancel"]

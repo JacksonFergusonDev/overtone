@@ -1,0 +1,1126 @@
+//! Sync between a desktop library served over localhost and a phone library,
+//! covering what each side may have changed since the last sync.
+#![cfg(feature = "server")]
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+
+use overtone_companion::server::{CompanionServerHandle, start_server};
+use overtone_companion::token::{MAX_PAIRING_ATTEMPTS, now_millis};
+use overtone_companion::{
+    CompanionClient, CompanionError, CompanionOp, CompanionServerConfig, PairRequest, SyncSummary,
+    ensure_track_cached, pinned_tracks_to_download, sync_with_host,
+};
+use overtone_library::{CompanionAudioQuality, CompanionHost, Library, ScannedTrack};
+use overtone_model::{
+    AudioFormat, AudioProperties, EmbeddedKeyBpm, KeyBpmSource, MetadataField, QualityReport,
+    QualityVerdict, ReviewStatus, TrackId, TrackTags, Vibe, VibePath,
+};
+
+const HOST: &str = "mac";
+const MEGABYTE: usize = 1024 * 1024;
+
+struct Pair {
+    dir: tempfile::TempDir,
+    server: CompanionServerHandle,
+    desktop: Library,
+    phone: Library,
+    runtime: tokio::runtime::Runtime,
+}
+
+impl Pair {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let desktop = Library::open(&dir.path().join("desktop.sqlite")).expect("desktop");
+        let phone = Library::open(&dir.path().join("phone.sqlite")).expect("phone");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let server = runtime
+            .block_on(start_server(CompanionServerConfig {
+                library_path: dir.path().join("desktop.sqlite"),
+                host_id: HOST.to_string(),
+                host_name: "Mac".to_string(),
+                transcode_cache_dir: dir.path().join("transcodes"),
+                transcode_cache_limit_bytes: 1 << 30,
+                bind_addr: "127.0.0.1:0".parse().expect("address"),
+                max_concurrent_transcodes: 2,
+                epoch_marker: None,
+            }))
+            .expect("server");
+        let url = format!("http://127.0.0.1:{}", server.port());
+        let code = server.create_pairing().expect("pairing").code;
+        let token = CompanionClient::pair(&url, &code, "Phone")
+            .expect("pair")
+            .token;
+        phone
+            .upsert_companion_host(HOST, "Mac", &url, &token)
+            .expect("host");
+        Self {
+            dir,
+            server,
+            desktop,
+            phone,
+            runtime,
+        }
+    }
+
+    fn url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.server.port())
+    }
+
+    fn cache_dir(&self) -> PathBuf {
+        self.dir.path().join("cache")
+    }
+
+    /// Writes a file and adds it to the desktop library.
+    fn add_file(&mut self, name: &str, content: &[u8], hash: Option<&str>) -> TrackId {
+        let path = self.dir.path().join(name);
+        std::fs::write(&path, content).expect("write");
+        self.desktop
+            .upsert_scanned(&scanned(&path, content.len(), hash))
+            .expect("scan")
+            .0
+    }
+
+    fn host(&self) -> CompanionHost {
+        self.phone
+            .companion_host(HOST)
+            .expect("query")
+            .expect("host")
+    }
+
+    fn try_sync(&mut self) -> Result<SyncSummary, CompanionError> {
+        let host = self.host();
+        sync_with_host(&mut self.phone, &host)
+    }
+
+    fn sync(&mut self) -> SyncSummary {
+        self.try_sync().expect("sync")
+    }
+
+    fn phone_id(&self, desktop: TrackId) -> TrackId {
+        self.phone
+            .companion_track_by_remote_id(HOST, desktop.0)
+            .expect("query")
+            .expect("mapped")
+            .track_id
+    }
+
+    fn download(&self, phone_track: TrackId) -> PathBuf {
+        ensure_track_cached(&self.phone, &self.host(), phone_track, &self.cache_dir())
+            .expect("download")
+    }
+
+    fn queue(&self, op: &CompanionOp) {
+        let id = format!("op-{}", uuid::Uuid::new_v4());
+        let payload = serde_json::to_string(op).expect("json");
+        self.phone
+            .enqueue_companion_op(&id, HOST, op.kind_str(), &payload)
+            .expect("queue");
+    }
+
+    fn pending(&self) -> u64 {
+        self.phone.companion_outbox_count(HOST).expect("count")
+    }
+
+    fn limit_cache_to_mb(&self, limit: u64) {
+        self.phone
+            .update_companion_host_prefs(HOST, CompanionAudioQuality::Original, limit)
+            .expect("prefs");
+    }
+}
+
+fn scanned(path: &Path, size: usize, hash: Option<&str>) -> ScannedTrack {
+    ScannedTrack {
+        path: path.to_string_lossy().into_owned(),
+        file_size: size as u64,
+        modified_at: now_millis(),
+        audio_hash: hash.map(str::to_string),
+        properties: AudioProperties {
+            format: Some(AudioFormat::Flac),
+            sample_rate_hz: Some(44_100),
+            bit_depth: Some(16),
+            channels: Some(2),
+            bitrate_kbps: None,
+            duration_ms: Some(180_000),
+        },
+        tags: TrackTags::default(),
+        embedded: EmbeddedKeyBpm::default(),
+    }
+}
+
+fn path(input: &str) -> VibePath {
+    input.parse().expect("vibe path")
+}
+
+fn names(library: &Library) -> Vec<String> {
+    let vibes: Vec<Vibe> = library.vibes().expect("vibes");
+    vibes.iter().map(|v| v.path.to_string()).collect()
+}
+
+fn pins(library: &Library) -> Vec<String> {
+    library
+        .list_pinned_companion_vibes(HOST)
+        .expect("pins")
+        .into_iter()
+        .map(|p| p.vibe_slug)
+        .collect()
+}
+
+#[test]
+fn guessing_pairing_codes_withdraws_the_code() {
+    let pair = Pair::new();
+    let code = pair.server.create_pairing().expect("pairing").code;
+    for _ in 0..MAX_PAIRING_ATTEMPTS {
+        let guess = CompanionClient::pair(&pair.url(), "not-it", "Stranger");
+        assert!(matches!(guess, Err(CompanionError::InvalidPairingCode)));
+    }
+    let late = CompanionClient::pair(&pair.url(), &code, "Stranger");
+    assert!(matches!(late, Err(CompanionError::InvalidPairingCode)));
+}
+
+fn pair_request(code: &str, host_id: &str) -> PairRequest {
+    PairRequest {
+        code: code.to_string(),
+        device_name: "Phone".to_string(),
+        host_id: Some(host_id.to_string()),
+        previous_token: None,
+    }
+}
+
+#[test]
+fn pairing_moves_on_from_an_address_that_does_not_answer() {
+    let pair = Pair::new();
+    let code = pair.server.create_pairing().expect("pairing").code;
+    // Port 9 refuses the connection, like a LAN address away from home.
+    let urls = ["http://127.0.0.1:9".to_string(), pair.url()];
+    let (url, response) =
+        CompanionClient::pair_at_any(&urls, &pair_request(&code, HOST)).expect("pair");
+    assert_eq!(url, pair.url());
+    assert_eq!(response.host_id, HOST);
+
+    let wrong = CompanionClient::pair_at_any(&urls, &pair_request("not-it", HOST));
+    assert!(matches!(wrong, Err(CompanionError::InvalidPairingCode)));
+}
+
+#[test]
+fn another_desktop_refuses_without_using_up_its_code() {
+    let pair = Pair::new();
+    let code = pair.server.create_pairing().expect("pairing").code;
+    let urls = [pair.url()];
+    let refused = CompanionClient::pair_at_any(&urls, &pair_request(&code, "another-mac"));
+    assert!(matches!(refused, Err(CompanionError::OtherDesktop(_))));
+    // The desktop refuses too, for a client that doesn't ask first.
+    let refused = CompanionClient::pair_with(&urls[0], &pair_request(&code, "another-mac"));
+    assert!(matches!(
+        refused,
+        Err(CompanionError::HttpStatus { status: 409, .. })
+    ));
+    CompanionClient::pair_at_any(&urls, &pair_request(&code, HOST)).expect("code still works");
+}
+
+/// A web server that answers every request with a 404, like a router at the
+/// Mac's home address on another network. Returns everything it is sent.
+fn stranger() -> (String, std::sync::mpsc::Receiver<String>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    let (sender, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(300)));
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            while let Ok(count @ 1..) = stream.read(&mut buffer) {
+                request.extend_from_slice(&buffer[..count]);
+            }
+            let _ = stream.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            if sender
+                .send(String::from_utf8_lossy(&request).into_owned())
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
+    (url, received)
+}
+
+#[test]
+fn a_stranger_at_the_first_address_gets_no_secrets_and_does_not_hide_the_answer() {
+    let pair = Pair::new();
+    let code = pair.server.create_pairing().expect("pairing").code;
+    let (url, received) = stranger();
+    let urls = [url, pair.url()];
+    let mut request = pair_request("not-it", HOST);
+    request.previous_token = Some("earlier-token".to_string());
+
+    let wrong = CompanionClient::pair_at_any(&urls, &request);
+    assert!(
+        matches!(wrong, Err(CompanionError::InvalidPairingCode)),
+        "the Mac's answer, not the stranger's 404: {wrong:?}"
+    );
+    request.code = code;
+    CompanionClient::pair_at_any(&urls, &request).expect("pair at the second address");
+
+    let seen: Vec<String> = received.try_iter().collect();
+    assert_eq!(seen.len(), 2, "asked once per attempt: {seen:?}");
+    for request in seen {
+        assert!(request.starts_with("GET /v1/identity "), "{request}");
+        assert!(!request.contains("earlier-token"), "{request}");
+    }
+}
+
+#[test]
+fn a_wrong_code_costs_one_guess_however_many_addresses_there_are() {
+    let pair = Pair::new();
+    let code = pair.server.create_pairing().expect("pairing").code;
+    let urls = [pair.url(), pair.url()];
+    for _ in 1..MAX_PAIRING_ATTEMPTS {
+        let wrong = CompanionClient::pair_at_any(&urls, &pair_request("not-it", HOST));
+        assert!(matches!(wrong, Err(CompanionError::InvalidPairingCode)));
+    }
+    CompanionClient::pair_at_any(&urls, &pair_request(&code, HOST)).expect("one guess is left");
+}
+
+#[test]
+fn pairing_again_replaces_the_phone_on_the_desktop() {
+    let pair = Pair::new();
+    let previous = pair
+        .phone
+        .companion_host(HOST)
+        .expect("host")
+        .expect("paired");
+    let code = pair.server.create_pairing().expect("pairing").code;
+    let mut request = pair_request(&code, HOST);
+    request.device_name = "Renamed".to_string();
+    request.previous_token = Some(previous.token);
+    CompanionClient::pair_at_any(&[pair.url()], &request).expect("pair");
+    let active: Vec<String> = pair
+        .desktop
+        .list_companion_devices()
+        .expect("devices")
+        .into_iter()
+        .filter(|device| device.revoked_at.is_none())
+        .map(|device| device.name)
+        .collect();
+    assert_eq!(active, ["Phone"], "under the name it had before");
+}
+
+#[test]
+fn tracks_scanned_after_a_sync_reach_the_phone() {
+    let mut pair = Pair::new();
+    pair.add_file("a.flac", b"a", Some("a"));
+    pair.sync();
+    assert!(pair.sync().import.unchanged, "nothing changed in between");
+    pair.add_file("b.flac", b"b", Some("b"));
+    assert_eq!(pair.sync().import.tracks_imported, 2);
+}
+
+#[test]
+fn a_catalog_over_ten_megabytes_syncs() {
+    let mut pair = Pair::new();
+    let long_comment = "x".repeat(20_000);
+    let tracks: Vec<ScannedTrack> = (0..600)
+        .map(|i| {
+            let mut track = scanned(Path::new(&format!("/m/{i}.flac")), 1, None);
+            track.tags.comment = Some(long_comment.clone());
+            track
+        })
+        .collect();
+    pair.desktop.upsert_scanned_batch(&tracks).expect("scan");
+    assert_eq!(pair.sync().import.tracks_imported, 600);
+}
+
+#[test]
+fn key_bpm_and_missing_files_show_on_the_phone() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    pair.desktop
+        .replace_dj_key_bpm(
+            KeyBpmSource::Rekordbox,
+            &[overtone_library::DjKeyBpm {
+                track_id: track,
+                bpm: Some(174.0),
+                key: Some("Am".to_string()),
+            }],
+        )
+        .expect("import");
+    pair.desktop
+        .set_missing(&[track], Some(5))
+        .expect("missing");
+    pair.sync();
+
+    let on_phone = pair.phone.track(pair.phone_id(track)).expect("track");
+    let on_desktop = pair.desktop.track(track).expect("track");
+    assert_eq!(on_phone.key_bpm, on_desktop.key_bpm);
+    assert_eq!(on_phone.missing_since, Some(5));
+}
+
+#[test]
+fn a_missing_track_stays_playable_when_its_audio_is_on_the_phone() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    pair.sync();
+    let local = pair.phone_id(track);
+    pair.download(local);
+    pair.desktop
+        .set_missing(&[track], Some(5))
+        .expect("missing");
+    pair.sync();
+    assert_eq!(pair.phone.track(local).expect("track").missing_since, None);
+}
+
+#[test]
+fn a_replaced_file_is_downloaded_again_but_a_retagged_one_is_not() {
+    for hashes in [(Some("before"), Some("after")), (None, None)] {
+        let mut pair = Pair::new();
+        let track = pair.add_file("a.flac", b"before", hashes.0);
+        pair.sync();
+        let local = pair.phone_id(track);
+        pair.download(local);
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        pair.add_file("a.flac", b"after!!", hashes.1);
+        pair.sync();
+        let audio = std::fs::read(pair.download(local)).expect("read");
+        assert_eq!(audio, b"after!!");
+    }
+
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"audio", Some("same"));
+    pair.sync();
+    let local = pair.phone_id(track);
+    let cached = pair.download(local);
+    pair.add_file("a.flac", b"audio and tags", Some("same"));
+    pair.sync();
+    assert!(cached.is_file(), "a tag edit keeps the cached audio");
+}
+
+#[test]
+fn a_renamed_desktop_file_keeps_its_phone_track() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.wav", b"a", Some("a"));
+    pair.sync();
+    let local = pair.phone_id(track);
+
+    // As a conversion does: the same track, at a new path.
+    let database = rusqlite::Connection::open(pair.dir.path().join("desktop.sqlite")).expect("db");
+    database
+        .execute(
+            "UPDATE tracks SET path = '/m/a.flac' WHERE id = ?1",
+            [track.0],
+        )
+        .expect("move");
+    pair.sync();
+    assert_eq!(pair.phone_id(track), local);
+    let tracks = pair.phone.tracks().expect("tracks");
+    assert_eq!(tracks.len(), 1);
+    assert!(tracks[0].path.ends_with("/a.flac"));
+}
+
+#[test]
+fn a_recomputed_waveform_replaces_the_phones_copy() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    pair.desktop.save_waveform(track, 1, &[1]).expect("save");
+    pair.sync();
+    let local = pair.phone_id(track);
+    pair.phone.save_waveform(local, 1, &[1]).expect("fetched");
+
+    pair.desktop.create_vibe(&path("Other")).expect("vibe");
+    pair.sync();
+    assert!(
+        pair.phone.waveform(local).expect("query").is_some(),
+        "an unrelated change keeps it"
+    );
+
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    pair.desktop.save_waveform(track, 2, &[2]).expect("save");
+    pair.sync();
+    assert!(pair.phone.waveform(local).expect("query").is_none());
+}
+
+#[test]
+fn a_new_download_survives_pins_that_fill_the_cache() {
+    let mut pair = Pair::new();
+    let pinned = pair.add_file("pinned.flac", &vec![0; 2 * MEGABYTE], Some("a"));
+    let other = pair.add_file("other.flac", &vec![1; MEGABYTE], Some("b"));
+    let third = pair.add_file("third.flac", &vec![2; MEGABYTE], Some("c"));
+    let vibe = pair.desktop.create_vibe(&path("Peak")).expect("vibe");
+    pair.desktop
+        .assign_vibe(&[pinned], vibe.id)
+        .expect("assign");
+    pair.sync();
+    pair.phone.pin_companion_vibe(HOST, "peak").expect("pin");
+    pair.limit_cache_to_mb(1);
+
+    let pinned = pair.download(pair.phone_id(pinned));
+    let other = pair.download(pair.phone_id(other));
+    assert!(other.is_file(), "the track about to play stays");
+    let third = pair.download(pair.phone_id(third));
+    assert!(third.is_file());
+    assert!(!other.is_file(), "older unpinned tracks still make room");
+    assert!(pinned.is_file());
+}
+
+#[test]
+fn pinned_audio_deleted_from_disk_is_downloaded_again() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    let vibe = pair.desktop.create_vibe(&path("Peak")).expect("vibe");
+    pair.desktop.assign_vibe(&[track], vibe.id).expect("assign");
+    pair.sync();
+    pair.phone.pin_companion_vibe(HOST, "peak").expect("pin");
+    let local = pair.phone_id(track);
+    let to_download =
+        |pair: &Pair| pinned_tracks_to_download(&pair.phone, &pair.host()).expect("pending");
+
+    assert_eq!(to_download(&pair), [local]);
+    let cached = pair.download(local);
+    assert_eq!(to_download(&pair), []);
+    std::fs::remove_file(cached).expect("delete");
+    assert_eq!(to_download(&pair), [local]);
+}
+
+#[test]
+fn desktop_vibe_renames_and_deletes_reach_the_phone() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    let dubs = pair.desktop.create_vibe(&path("Dubs")).expect("vibe");
+    let deep = pair.desktop.create_vibe(&path("Dubs/Deep")).expect("vibe");
+    let gone = pair.desktop.create_vibe(&path("Gone")).expect("vibe");
+    let used = pair.desktop.create_vibe(&path("Used here")).expect("vibe");
+    pair.desktop.assign_vibe(&[track], deep.id).expect("assign");
+    pair.sync();
+    pair.phone
+        .pin_companion_vibe(HOST, "dubs/deep")
+        .expect("pin");
+    pair.phone.pin_companion_vibe(HOST, "gone").expect("pin");
+    // A track in a folder on the phone uses one of the desktop's Vibes.
+    let (local_file, _) = pair
+        .phone
+        .upsert_scanned(&scanned(Path::new("/sdcard/x.flac"), 1, None))
+        .expect("scan");
+    let used_on_phone = pair
+        .phone
+        .vibe_by_path(&path("Used here"))
+        .expect("query")
+        .expect("vibe");
+    pair.phone
+        .assign_vibe(&[local_file], used_on_phone.id)
+        .expect("assign");
+
+    pair.desktop
+        .rename_vibe(dubs.id, &path("Rollers"))
+        .expect("rename");
+    pair.desktop.delete_vibe(gone.id).expect("delete");
+    pair.desktop.delete_vibe(used.id).expect("delete");
+    pair.sync();
+
+    assert_eq!(names(&pair.phone), ["Rollers", "Rollers/Deep", "Used here"]);
+    assert_eq!(pins(&pair.phone), ["rollers/deep"]);
+    let on_phone = pair.phone.track(pair.phone_id(track)).expect("track");
+    let deep = pair
+        .phone
+        .vibe_by_path(&path("Rollers/Deep"))
+        .expect("query")
+        .expect("vibe");
+    assert_eq!(on_phone.vibes, [deep.id]);
+}
+
+#[test]
+fn vibes_that_trade_or_reuse_names_end_up_like_the_desktop() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    let a = pair.desktop.create_vibe(&path("A")).expect("vibe");
+    let b = pair.desktop.create_vibe(&path("B")).expect("vibe");
+    pair.desktop.assign_vibe(&[track], a.id).expect("assign");
+    pair.sync();
+    pair.phone.pin_companion_vibe(HOST, "a").expect("pin");
+
+    // B goes and A takes its name.
+    pair.desktop.delete_vibe(b.id).expect("delete");
+    pair.desktop.rename_vibe(a.id, &path("B")).expect("rename");
+    pair.sync();
+    assert_eq!(names(&pair.phone), ["B"]);
+    assert_eq!(pins(&pair.phone), ["b"]);
+
+    // B and C trade names.
+    let c = pair.desktop.create_vibe(&path("C")).expect("vibe");
+    pair.sync();
+    for (id, name) in [(a.id, "Z"), (c.id, "B"), (a.id, "C")] {
+        pair.desktop.rename_vibe(id, &path(name)).expect("rename");
+    }
+    pair.sync();
+    assert_eq!(names(&pair.phone), ["B", "C"]);
+    let on_phone = pair.phone.track(pair.phone_id(track)).expect("track");
+    let c_on_phone = pair
+        .phone
+        .vibe_by_path(&path("C"))
+        .expect("query")
+        .expect("vibe");
+    assert_eq!(on_phone.vibes, [c_on_phone.id]);
+}
+
+#[test]
+fn a_locked_desktop_library_keeps_phone_edits_queued() {
+    let mut pair = Pair::new();
+    let database = rusqlite::Connection::open(pair.dir.path().join("desktop.sqlite")).expect("db");
+    pair.queue(&CompanionOp::VibeCreate {
+        path: "From phone".to_string(),
+    });
+    database.execute_batch("BEGIN IMMEDIATE").expect("lock");
+    let blocked = pair.try_sync();
+    database.execute_batch("ROLLBACK").expect("unlock");
+    assert!(
+        matches!(blocked, Err(CompanionError::HttpStatus { status: 503, .. })),
+        "{blocked:?}"
+    );
+    assert_eq!(pair.pending(), 1);
+
+    assert_eq!(pair.sync().ops_pushed, 1);
+    assert_eq!(pair.pending(), 0);
+    assert_eq!(names(&pair.desktop), ["From phone"]);
+}
+
+#[test]
+fn the_newer_edit_wins() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    let report = QualityReport {
+        verdict: QualityVerdict::Warning,
+        cutoff_hz: None,
+        confidence: None,
+        reason: None,
+        analyzer_version: 1,
+        analyzed_at: 1,
+        review: ReviewStatus::Unreviewed,
+        reviewed_at: None,
+        spectral_verdict: None,
+        spectral_confidence: None,
+        model: None,
+    };
+    pair.desktop
+        .save_quality_report(track, &report)
+        .expect("report");
+    pair.sync();
+    let local = pair.phone_id(track);
+    let edit_on_phone = |pair: &Pair, value: &str| {
+        pair.phone
+            .set_user_field(local, MetadataField::Label, Some(value))
+            .expect("edit");
+        pair.queue(&CompanionOp::SetFieldOverride {
+            remote_track_id: track.0,
+            field: MetadataField::Label,
+            value: Some(value.to_string()),
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let label = |library: &Library, id: TrackId| {
+        library
+            .field_value(id, MetadataField::Label)
+            .expect("field")
+            .value
+    };
+
+    // The phone edits first, then the desktop. The phone syncs last.
+    edit_on_phone(&pair, "older");
+    pair.queue(&CompanionOp::SetReview {
+        remote_track_id: track.0,
+        review: ReviewStatus::ReplaceWanted,
+    });
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    pair.desktop
+        .set_user_field(track, MetadataField::Label, Some("newer"))
+        .expect("edit");
+    pair.desktop
+        .set_review(track, ReviewStatus::VerifiedOk)
+        .expect("review");
+    let summary = pair.sync();
+    assert_eq!((summary.ops_pushed, summary.ops_skipped), (0, 2));
+    assert_eq!(label(&pair.desktop, track).as_deref(), Some("newer"));
+    assert_eq!(label(&pair.phone, local).as_deref(), Some("newer"));
+    let review = pair.desktop.track(track).expect("track").quality;
+    assert_eq!(review.expect("report").review, ReviewStatus::VerifiedOk);
+
+    // The phone edits last.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    edit_on_phone(&pair, "newest");
+    assert_eq!(pair.sync().ops_pushed, 1);
+    assert_eq!(label(&pair.desktop, track).as_deref(), Some("newest"));
+}
+
+#[test]
+fn a_rejected_edit_is_undone_on_the_phone() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    pair.sync();
+    let local = pair.phone_id(track);
+    let vibe = pair.phone.create_vibe(&path("Nowhere")).expect("vibe");
+    pair.phone.assign_vibe(&[local], vibe.id).expect("assign");
+    pair.queue(&CompanionOp::VibeAssign {
+        remote_track_id: track.0,
+        vibe_slug: "nowhere".to_string(),
+        vibe_id: None,
+    });
+    // The desktop has no such Vibe and nothing else changed there.
+    let summary = pair.sync();
+    assert_eq!(summary.ops_skipped, 1);
+    assert_eq!(pair.phone.track(local).expect("track").vibes, []);
+}
+
+#[test]
+fn pairing_again_keeps_preferences_pins_and_queued_edits() {
+    let mut pair = Pair::new();
+    pair.sync();
+    pair.limit_cache_to_mb(8192);
+    pair.phone.create_vibe(&path("Peak")).expect("vibe");
+    pair.phone.pin_companion_vibe(HOST, "peak").expect("pin");
+    pair.queue(&CompanionOp::VibeCreate {
+        path: "Peak".to_string(),
+    });
+    let host = pair
+        .phone
+        .upsert_companion_host(HOST, "Mac", "http://10.0.0.2:4242", "new-token")
+        .expect("pair again");
+    assert_eq!(host.cache_limit_mb, 8192);
+    assert_eq!(host.last_rev, 0, "the next sync asks for everything");
+    assert_eq!(pins(&pair.phone), ["peak"]);
+    assert_eq!(pair.pending(), 1);
+}
+
+/// Writes one second of 24-bit stereo silence.
+fn write_wav(path: &Path, sample_rate: u32) {
+    let data_len = sample_rate * 6;
+    let mut wav = Vec::new();
+    wav.extend(b"RIFF");
+    wav.extend((36 + data_len).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(2u16.to_le_bytes());
+    wav.extend(sample_rate.to_le_bytes());
+    wav.extend((sample_rate * 6).to_le_bytes());
+    wav.extend(6u16.to_le_bytes());
+    wav.extend(24u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(data_len.to_le_bytes());
+    wav.resize(44 + data_len as usize, 0);
+    std::fs::write(path, wav).expect("write wav");
+}
+
+#[test]
+fn hi_res_files_transcode_to_compact_aac() {
+    if overtone_ffmpeg::Ffmpeg::locate().is_err() {
+        eprintln!("skipped: ffmpeg isn't installed");
+        return;
+    }
+    let mut pair = Pair::new();
+    let file = pair.dir.path().join("hires.wav");
+    write_wav(&file, 96_000);
+    let mut track = scanned(&file, 1, Some("hires"));
+    track.properties.format = Some(AudioFormat::Wav);
+    track.properties.sample_rate_hz = Some(96_000);
+    let (track, _) = pair.desktop.upsert_scanned(&track).expect("scan");
+    pair.sync();
+    pair.phone
+        .update_companion_host_prefs(HOST, CompanionAudioQuality::Aac256, 4096)
+        .expect("prefs");
+    let audio = std::fs::read(pair.download(pair.phone_id(track))).expect("read");
+    assert_eq!(&audio[4..8], b"ftyp", "an MP4 file");
+}
+
+/// One plain HTTP request, so the test sees the headers `ureq` hides: the
+/// response's `Content-Encoding` and its raw body.
+fn raw_get(port: u16, path: &str, token: &str, gzip: bool) -> (String, Vec<u8>) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    let encoding = if gzip {
+        "Accept-Encoding: gzip\r\n"
+    } else {
+        ""
+    };
+    write!(
+        stream,
+        "GET {path} HTTP/1.0\r\nAuthorization: Bearer {token}\r\n{encoding}\r\n"
+    )
+    .expect("send");
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).expect("read");
+    let split = response
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("headers end");
+    let headers = String::from_utf8_lossy(&response[..split]).to_lowercase();
+    (headers, response[split + 4..].to_vec())
+}
+
+#[test]
+fn the_catalog_is_built_once_per_revision_and_compressed_on_request() {
+    let mut pair = Pair::new();
+    for name in ["a.flac", "b.flac", "c.flac"] {
+        pair.add_file(name, name.as_bytes(), Some(name));
+    }
+    let token = pair.host().token;
+    let port = pair.server.port();
+    let get = |gzip: bool| raw_get(port, "/v1/catalog?since_rev=0", &token, gzip);
+
+    let (headers, plain) = get(false);
+    assert!(headers.starts_with("http/1.0 200") || headers.starts_with("http/1.1 200"));
+    assert!(!headers.contains("content-encoding"), "{headers}");
+    let (_, again) = get(false);
+    assert_eq!(plain, again);
+    assert_eq!(pair.server.catalog_builds(), 1, "same revision, same build");
+
+    let (headers, compressed) = get(true);
+    assert!(headers.contains("content-encoding: gzip"), "{headers}");
+    assert!(compressed.len() < plain.len());
+    let mut unzipped = Vec::new();
+    flate2::read::GzDecoder::new(compressed.as_slice())
+        .read_to_end(&mut unzipped)
+        .expect("gunzip");
+    assert_eq!(unzipped, plain, "compression changes nothing but size");
+    assert_eq!(pair.server.catalog_builds(), 1);
+
+    // A change raises the revision. Many phones asking at once share one build.
+    pair.desktop.create_vibe(&path("Dubs")).expect("vibe");
+    let readers: Vec<_> = (0..8)
+        .map(|_| {
+            let token = token.clone();
+            std::thread::spawn(move || {
+                raw_get(port, "/v1/catalog?since_rev=0", &token, true)
+                    .1
+                    .len()
+            })
+        })
+        .collect();
+    let sizes: Vec<usize> = readers
+        .into_iter()
+        .map(|t| t.join().expect("thread"))
+        .collect();
+    assert!(sizes.windows(2).all(|w| w[0] == w[1]));
+    assert_eq!(pair.server.catalog_builds(), 2, "one more build, not eight");
+    assert!(
+        pair.sync().import.vibes_synced >= 1,
+        "the phone reads the compressed catalog"
+    );
+}
+
+#[test]
+fn a_new_catalog_epoch_makes_the_phone_take_a_full_catalog() {
+    let mut pair = Pair::new();
+    pair.add_file("a.flac", b"a", Some("a"));
+    assert!(!pair.sync().import.unchanged);
+    assert!(pair.sync().import.unchanged, "nothing changed");
+
+    // The desktop's database was restored from a backup: revision numbers may
+    // repeat, so equal numbers mean nothing.
+    pair.desktop
+        .rotate_companion_catalog_epoch()
+        .expect("rotate");
+    let summary = pair.sync();
+    assert!(!summary.import.unchanged, "took everything again");
+    assert!(
+        pair.sync().import.unchanged,
+        "and is settled on the new epoch"
+    );
+}
+
+#[test]
+fn a_turned_down_edit_is_kept_with_the_reason() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    pair.sync();
+    let local = pair.phone_id(track);
+    let vibe = pair.phone.create_vibe(&path("Nowhere")).expect("vibe");
+    pair.phone.assign_vibe(&[local], vibe.id).expect("assign");
+    pair.queue(&CompanionOp::VibeAssign {
+        remote_track_id: track.0,
+        vibe_slug: "nowhere".to_string(),
+        vibe_id: None,
+    });
+    assert_eq!(pair.sync().ops_skipped, 1);
+
+    let kept = pair.phone.list_rejected_companion_ops().expect("list");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].kind, "vibe_assign");
+    assert!(kept[0].reason.contains("nowhere"), "{}", kept[0].reason);
+    assert!(kept[0].payload.contains("\"nowhere\""));
+    assert_eq!(pair.pending(), 0, "it is out of the queue");
+}
+
+#[test]
+fn a_catalog_import_does_not_undo_an_edit_that_is_still_queued() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    let report = QualityReport {
+        verdict: QualityVerdict::Warning,
+        cutoff_hz: None,
+        confidence: None,
+        reason: None,
+        analyzer_version: 1,
+        analyzed_at: 1,
+        review: ReviewStatus::Unreviewed,
+        reviewed_at: None,
+        spectral_verdict: None,
+        spectral_confidence: None,
+        model: None,
+    };
+    pair.desktop
+        .save_quality_report(track, &report)
+        .expect("report");
+    pair.desktop.create_vibe(&path("Dubs")).expect("vibe");
+    pair.sync();
+    let local = pair.phone_id(track);
+    let dubs = pair.phone.vibes().expect("vibes")[0].id;
+
+    // The user edits on the phone between the push and the import of a sync.
+    pair.phone.assign_vibe(&[local], dubs).expect("assign");
+    pair.queue(&CompanionOp::VibeAssign {
+        remote_track_id: track.0,
+        vibe_slug: "dubs".to_string(),
+        vibe_id: None,
+    });
+    pair.phone
+        .set_user_field(local, MetadataField::Label, Some("Mine"))
+        .expect("label");
+    pair.queue(&CompanionOp::SetFieldOverride {
+        remote_track_id: track.0,
+        field: MetadataField::Label,
+        value: Some("Mine".to_string()),
+    });
+    pair.phone
+        .set_review(local, ReviewStatus::VerifiedOk)
+        .expect("review");
+    pair.queue(&CompanionOp::SetReview {
+        remote_track_id: track.0,
+        review: ReviewStatus::VerifiedOk,
+    });
+
+    // The host's catalog, which does not have those edits yet.
+    pair.desktop
+        .create_vibe(&path("Rollers"))
+        .expect("bump the revision");
+    let catalog = overtone_companion::export_catalog(&pair.desktop, HOST, 0).expect("catalog");
+    overtone_companion::import_catalog(&mut pair.phone, HOST, &catalog).expect("import");
+    let on_phone = pair.phone.track(local).expect("track");
+    assert_eq!(on_phone.vibes, [dubs], "the assignment is still there");
+    assert_eq!(
+        on_phone.quality.expect("report").review,
+        ReviewStatus::VerifiedOk
+    );
+    assert_eq!(
+        pair.phone
+            .field_value(local, MetadataField::Label)
+            .expect("field")
+            .value
+            .as_deref(),
+        Some("Mine")
+    );
+
+    // The next sync sends them, and both sides agree.
+    assert_eq!(pair.sync().ops_pushed, 3);
+    assert_eq!(pair.desktop.track(track).expect("track").vibes.len(), 1);
+    assert_eq!(
+        pair.desktop
+            .track(track)
+            .expect("track")
+            .quality
+            .expect("report")
+            .review,
+        ReviewStatus::VerifiedOk
+    );
+    assert_eq!(pair.phone.track(local).expect("track").vibes, [dubs]);
+}
+
+#[test]
+fn an_edit_made_while_a_catalog_is_being_imported_is_not_undone() {
+    let mut pair = Pair::new();
+    let first = pair.add_file("a.flac", b"a", Some("a"));
+    let second = pair.add_file("b.flac", b"b", Some("b"));
+    pair.sync();
+    let local = pair.phone_id(second);
+
+    // Stands in for the user, who edits the second track while the import is
+    // at the first.
+    let payload = serde_json::to_string(&CompanionOp::SetFieldOverride {
+        remote_track_id: second.0,
+        field: MetadataField::Label,
+        value: Some("Mine".to_string()),
+    })
+    .expect("json");
+    let user = rusqlite::Connection::open(pair.dir.path().join("phone.sqlite")).expect("open");
+    user.execute_batch(&format!(
+        "CREATE TRIGGER user_edits AFTER UPDATE ON companion_tracks
+         WHEN NEW.remote_track_id = {first}
+             AND NOT EXISTS (SELECT 1 FROM track_field_overrides WHERE track_id = {local})
+         BEGIN
+             INSERT INTO track_field_overrides (track_id, field, value, source, set_at)
+             VALUES ({local}, 'label', 'Mine', 'user', 1);
+             INSERT INTO companion_outbox (op_id, host_id, kind, payload, created_at)
+             VALUES ('mid-import', '{HOST}', 'set_field_override', '{payload}', 1);
+         END;",
+        first = first.0,
+        local = local.0,
+    ))
+    .expect("trigger");
+
+    let catalog = overtone_companion::export_catalog(&pair.desktop, HOST, 0).expect("catalog");
+    overtone_companion::import_catalog(&mut pair.phone, HOST, &catalog).expect("import");
+    assert_eq!(pair.pending(), 1, "the edit was made");
+    let label = pair
+        .phone
+        .field_value(local, MetadataField::Label)
+        .expect("label");
+    assert_eq!(label.value.as_deref(), Some("Mine"));
+}
+
+/// Queues, as the user would while a sync's import runs, an edit for `track`
+/// that changes nothing on the host: clearing a label override the host does
+/// not have only writes a removal time, which doesn't move the revision. The
+/// edit is queued when the import reaches `during`'s row, once.
+fn queue_a_no_op_edit_during_the_next_import(pair: &Pair, track: TrackId, during: TrackId) {
+    let payload = serde_json::to_string(&CompanionOp::ClearFieldOverride {
+        remote_track_id: track.0,
+        field: MetadataField::Label,
+    })
+    .expect("json");
+    let user = rusqlite::Connection::open(pair.dir.path().join("phone.sqlite")).expect("open");
+    user.execute_batch(&format!(
+        "CREATE TRIGGER user_edits AFTER UPDATE ON companion_tracks
+         WHEN NEW.remote_track_id = {during}
+         BEGIN
+             INSERT INTO companion_outbox (op_id, host_id, kind, payload, created_at)
+             VALUES ('mid-import', '{HOST}', 'clear_field_override', '{payload}', 1);
+         END;",
+        during = during.0,
+    ))
+    .expect("trigger");
+}
+
+#[test]
+fn an_edit_that_changes_nothing_on_the_host_does_not_hide_its_other_changes() {
+    let mut pair = Pair::new();
+    let first = pair.add_file("a.flac", b"a", Some("a"));
+    let second = pair.add_file("b.flac", b"b", Some("b"));
+    pair.sync();
+    let local = pair.phone_id(second);
+
+    // Another device puts the second track in a Vibe. The user edits that
+    // track on the phone while the import of the next sync is at the first.
+    let dubs = pair.desktop.create_vibe(&path("Dubs")).expect("vibe").id;
+    pair.desktop.assign_vibe(&[second], dubs).expect("assign");
+    queue_a_no_op_edit_during_the_next_import(&pair, second, first);
+    pair.sync();
+    assert_eq!(pair.pending(), 1, "the edit was made during the import");
+    assert_eq!(
+        pair.phone.track(local).expect("track").vibes,
+        [],
+        "the track is left as the user has it until its edit is sent"
+    );
+    rusqlite::Connection::open(pair.dir.path().join("phone.sqlite"))
+        .expect("open")
+        .execute_batch("DROP TRIGGER user_edits")
+        .expect("drop");
+
+    // The edit changes nothing on the host, so its revision stays where it is.
+    let rev = pair.desktop.companion_server_rev().expect("rev");
+    assert_eq!(pair.sync().ops_pushed, 1);
+    assert_eq!(pair.desktop.companion_server_rev().expect("rev"), rev);
+    let vibes = pair.phone.track(local).expect("track").vibes;
+    assert_eq!(vibes.len(), 1, "the host's change reached the phone");
+}
+
+#[test]
+fn a_refused_edit_is_undone_even_if_the_catalog_cannot_be_fetched_after_it() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    pair.sync();
+    let local = pair.phone_id(track);
+    let vibe = pair.phone.create_vibe(&path("Nowhere")).expect("vibe");
+    pair.phone.assign_vibe(&[local], vibe.id).expect("assign");
+    pair.queue(&CompanionOp::VibeAssign {
+        remote_track_id: track.0,
+        vibe_slug: "nowhere".to_string(),
+        vibe_id: None,
+    });
+
+    // The host refuses the edit (it has no such Vibe) and nothing else changes
+    // there, but it can't build the catalog: the waveform table is out of the
+    // way, and only the catalog reads it. A host just started has no catalog
+    // built yet to answer from.
+    let fresh = pair
+        .runtime
+        .block_on(start_server(CompanionServerConfig {
+            library_path: pair.dir.path().join("desktop.sqlite"),
+            host_id: HOST.to_string(),
+            host_name: "Mac".to_string(),
+            transcode_cache_dir: pair.dir.path().join("transcodes"),
+            transcode_cache_limit_bytes: 1 << 30,
+            bind_addr: "127.0.0.1:0".parse().expect("address"),
+            max_concurrent_transcodes: 2,
+            epoch_marker: None,
+        }))
+        .expect("server");
+    pair.phone
+        .update_companion_host_address(HOST, &format!("http://127.0.0.1:{}", fresh.port()))
+        .expect("address");
+    let host_db = rusqlite::Connection::open(pair.dir.path().join("desktop.sqlite")).expect("open");
+    host_db
+        .execute_batch("ALTER TABLE waveforms RENAME TO waveforms_away")
+        .expect("rename");
+    let failure = pair.try_sync().expect_err("no catalog");
+    assert!(
+        matches!(failure, CompanionError::HttpStatus { .. }),
+        "{failure}"
+    );
+    assert_eq!(pair.pending(), 0, "the refused edit left the queue");
+    host_db
+        .execute_batch("ALTER TABLE waveforms_away RENAME TO waveforms")
+        .expect("rename back");
+
+    // Nothing moved on the host, yet the phone must not go on showing what it
+    // refused.
+    let summary = pair.sync();
+    assert!(!summary.import.unchanged, "the phone asked for everything");
+    assert_eq!(pair.phone.track(local).expect("track").vibes, []);
+}
+
+#[test]
+fn a_client_of_another_epoch_is_never_told_nothing_changed() {
+    let mut pair = Pair::new();
+    pair.add_file("a.flac", b"a", Some("a"));
+    pair.sync();
+    let host = pair.host();
+    let epoch = pair
+        .phone
+        .companion_host_epoch(HOST)
+        .expect("epoch")
+        .expect("synced");
+    let client = CompanionClient::new(pair.url(), &host.token);
+    let same = client
+        .fetch_catalog(host.last_rev, Some(&epoch))
+        .expect("fetch");
+    assert!(same.unchanged, "same epoch, same revision");
+    let old_client = client.fetch_catalog(host.last_rev, None).expect("fetch");
+    assert!(
+        old_client.unchanged,
+        "a client that names no epoch is as before"
+    );
+
+    // The host's history was replaced, and it has reached the same number
+    // again with different data.
+    let new_epoch = pair
+        .desktop
+        .rotate_companion_catalog_epoch()
+        .expect("rotate");
+    let other = client
+        .fetch_catalog(host.last_rev, Some(&epoch))
+        .expect("fetch");
+    assert!(!other.unchanged);
+    assert_eq!(other.catalog_epoch, new_epoch);
+    assert_eq!(other.tracks.len(), 1, "with everything");
+}
