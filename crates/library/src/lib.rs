@@ -95,6 +95,28 @@ impl Library {
         Ok(Self { conn })
     }
 
+    /// The schema version of the database at `path`, read without changing it:
+    /// `None` if the file does not exist. A server compares it with
+    /// [`SCHEMA_VERSION`] before opening, to back up a database an upgrade is
+    /// about to migrate.
+    pub fn schema_version_on_disk(path: &Path) -> Result<Option<i64>, LibraryError> {
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Ok(Some(migrations::current_version(&conn)?))
+    }
+
+    /// Copies the database at `path` to `dest` with SQLite's online backup,
+    /// without migrating it. Nothing else may be writing to it.
+    pub fn backup_file(path: &Path, dest: &Path) -> Result<(), LibraryError> {
+        let source = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut target = Connection::open(dest)?;
+        let backup = rusqlite::backup::Backup::new(&source, &mut target)?;
+        backup.run_to_completion(256, std::time::Duration::ZERO, None)?;
+        Ok(())
+    }
+
     pub fn summary(&self) -> Result<LibrarySummary, LibraryError> {
         let count = |sql: &str| -> Result<u64, LibraryError> {
             Ok(self.conn.query_row(sql, [], |row| row.get::<_, u64>(0))?)
@@ -133,6 +155,46 @@ pub(crate) fn now_millis() -> i64 {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn an_older_database_is_seen_and_can_be_copied_before_it_is_migrated() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("lib.sqlite");
+        assert_eq!(Library::schema_version_on_disk(&path).expect("none"), None);
+        {
+            let lib = Library::open(&path).expect("open");
+            lib.set_setting("note", &"before").expect("setting");
+        }
+        assert_eq!(
+            Library::schema_version_on_disk(&path).expect("version"),
+            Some(SCHEMA_VERSION)
+        );
+        // Make it look like it came from the version before.
+        Connection::open(&path)
+            .expect("raw")
+            .pragma_update(None, "user_version", SCHEMA_VERSION - 1)
+            .expect("older");
+        assert_eq!(
+            Library::schema_version_on_disk(&path).expect("version"),
+            Some(SCHEMA_VERSION - 1),
+            "reading the version does not migrate"
+        );
+
+        let backup = dir.path().join("backup.sqlite");
+        Library::backup_file(&path, &backup).expect("backup");
+        assert_eq!(
+            Library::schema_version_on_disk(&backup).expect("version"),
+            Some(SCHEMA_VERSION - 1),
+            "the copy is the old database, not migrated"
+        );
+        let copy = Connection::open(&backup).expect("copy");
+        let note: String = copy
+            .query_row("SELECT value FROM settings WHERE key = 'note'", [], |r| {
+                r.get(0)
+            })
+            .expect("data is there");
+        assert_eq!(note, "\"before\"");
+    }
 
     #[test]
     fn opens_in_memory_library_with_empty_summary() {

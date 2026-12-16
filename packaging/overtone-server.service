@@ -1,0 +1,61 @@
+# Overtone home server. Install as /etc/systemd/system/overtone-server.service
+# (docs/home-server.md has the steps). Settings come from
+# /etc/overtone-server.env; at least OVERTONE_SERVER_MUSIC must be set there.
+#
+# The service can read the music folder and write only its own data folder
+# (/var/lib/overtone-server). It cannot change your music: the rest of the file
+# system is read-only to it. If your music is under /home, that works as it is
+# (ProtectHome=read-only).
+
+[Unit]
+Description=Overtone home server
+Documentation=https://github.com/JacksonFergusonDev/overtone/blob/main/docs/home-server.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=overtone
+Group=overtone
+Environment=OVERTONE_SERVER_STATE_DIR=/var/lib/overtone-server
+EnvironmentFile=-/etc/overtone-server.env
+ExecStart=/usr/local/bin/overtone-server run
+# SIGHUP starts a scan and audit now.
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+# A scan in progress finishes before the server stops (the audit stops between
+# tracks), so allow time.
+TimeoutStopSec=120
+
+# Analysis is background work: stay out of the way of file sharing.
+Nice=10
+CPUWeight=50
+IOSchedulingClass=idle
+
+# Where it may write: its own folder, created for it.
+StateDirectory=overtone-server
+UMask=0027
+
+# Everything else is closed off.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

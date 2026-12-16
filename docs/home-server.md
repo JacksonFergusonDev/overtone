@@ -4,30 +4,63 @@
 
 The server reads your music and never changes it. It does not modify, move, rename, or delete audio files. It writes only to its own data folder, which must be separate from your music.
 
-This page covers pairing a phone and securing the connection. Installing and running the server as a service comes with the packages.
+This page covers installing the server, pairing a phone, securing the connection, and mirroring the server onto your Mac.
 
 ## Before you start
 
-- A Linux machine running Debian 13 or Raspberry Pi OS based on it, with a folder of music on it.
-- `ffmpeg` 6 or newer (`sudo apt install ffmpeg`). Without it the server still runs, but compact AAC streaming is off.
-- A data folder for the server, such as `/var/lib/overtone`. Never use your music folder or a folder inside it. The server refuses to start if you do.
+- A Linux machine running Debian 13 or Raspberry Pi OS based on it (or Ubuntu 24.04 or newer), 64-bit, on a Raspberry Pi 4 or 5, a mini PC, or similar. Use at least 4 GB of memory. Debian 12 is not supported, because its ffmpeg is too old.
+- A folder of music on it. The server reads it and never changes it.
+- `ffmpeg` 6 or newer (`sudo apt install ffmpeg`). Without it the server still runs, but compact AAC streaming and decoding some files are off.
+- A data folder for the server. The steps below use `/var/lib/overtone-server`. It must not be your music folder or a folder inside it. The server refuses to start if it is.
 
-## Start the server
+## Install
+
+Each release has an archive for each of `x86_64` and `aarch64` (a Raspberry Pi 4 or 5 with 64-bit Raspberry Pi OS is `aarch64`): `overtone-server-<version>-<architecture>-unknown-linux-gnu.tar.gz`, with a `.sha256` file to check it. Download both, then:
 
 ```bash
-overtone-server run --state-dir /var/lib/overtone --music /srv/music
+sha256sum --check overtone-server-*.tar.gz.sha256
+mkdir overtone-server && tar xzf overtone-server-*.tar.gz -C overtone-server
+cd overtone-server
+sudo install -m 0755 overtone-server /usr/local/bin/overtone-server
+sudo useradd --system --home-dir /var/lib/overtone-server --shell /usr/sbin/nologin overtone
+sudo install -m 0644 overtone-server.env.example /etc/overtone-server.env
+sudo install -m 0644 overtone-server.service /etc/systemd/system/overtone-server.service
 ```
 
-It scans your music folder, then analyzes new tracks for quality, waveform, loudness, and key. It repeats every 10 minutes, and `kill -HUP` on the process starts a scan at once. Files that were modified in the last 30 seconds wait for the next scan, so a copy that is still running is not read half finished.
+Edit `/etc/overtone-server.env` and set `OVERTONE_SERVER_MUSIC` to your music folder. The file lists the other settings. Then:
 
-Add music by copying files into the music folder over SMB, SFTP, or rsync. Do not rename or move files after they are scanned: a moved file looks like a new track, and the old one is flagged missing with its Vibes still attached. Never run `rsync --delete` into the music folder.
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now overtone-server
+journalctl -u overtone-server -f
+```
+
+The log shows the first scan and the analysis of each new track. A first scan reads every file once, so it takes as long as copying your library takes. The analysis of a large library takes hours on a Raspberry Pi. You can pair a phone while it runs.
+
+The service runs as its own user, can write only to `/var/lib/overtone-server`, and sees the rest of the disk as read only. Your music is readable by it, so the `overtone` user needs permission to read the folder (for example, make it readable by everyone, or add `overtone` to the group that owns it).
+
+To run it by hand instead of as a service: `overtone-server run --state-dir /var/lib/overtone-server --music /srv/music`.
+
+## Add music
+
+Copy files into the music folder over SMB, SFTP, or rsync. The server notices new files at its next scan (every 10 minutes by default). `sudo systemctl reload overtone-server` scans at once. Files that were modified in the last 30 seconds wait for the next scan, so a copy that is still running is not read half finished.
+
+- Do not rename or move files after they are scanned. A moved file looks like a new track, and the old one is flagged missing with its Vibes still attached.
+- Never run `rsync --delete` into the music folder, and don't clean it up from the server's side while the server runs. Overtone never deletes your files, but another program can.
+- Lower the scan interval, or turn scans off (`OVERTONE_SERVER_SCAN_MINUTES=0`) and reload when you add music, if scanning a very large folder on a slow disk is too much work to repeat every 10 minutes.
+
+## Upgrade and back up
+
+To upgrade, stop the service, install the new binary, and start it again. If the new version changes the library's format, the server first keeps one copy of the old library in `/var/lib/overtone-server/backups/`, because a binary cannot go back to an older format afterwards.
+
+Back up `/var/lib/overtone-server/library.sqlite` (your Vibes, reviews, and analysis; the server can rebuild the analysis but not your Vibes) with the service stopped, or with `sqlite3 library.sqlite ".backup copy.sqlite"`. If you restore an older copy over the current one, the server notices when it starts and tells phones to download the full catalog again once.
 
 ## Pair a phone
 
-On the server, in a second terminal:
+On the server, in a second terminal (run it as the `overtone` user, so it can read the server's data):
 
 ```bash
-overtone-server pair --state-dir /var/lib/overtone --public-url https://pi.example.ts.net
+sudo -u overtone overtone-server pair --state-dir /var/lib/overtone-server --public-url https://pi.example.ts.net
 ```
 
 It prints a QR code, the address, and a 6-digit code. In Overtone on your phone, open **Settings > Desktop companion** and tap **Scan QR code**, or type the address and code. The code works once and expires after 5 minutes. After five wrong guesses it stops working, and you run `pair` again for a new one.
@@ -37,8 +70,8 @@ It prints a QR code, the address, and a 6-digit code. In Overtone on your phone,
 ## See and remove paired phones
 
 ```bash
-overtone-server devices list --state-dir /var/lib/overtone
-overtone-server devices revoke --state-dir /var/lib/overtone "Pixel 9"
+sudo -u overtone overtone-server devices list --state-dir /var/lib/overtone-server
+sudo -u overtone overtone-server devices revoke --state-dir /var/lib/overtone-server "Pixel 9"
 ```
 
 Revoking works by device ID, or by name when only one active phone has it. The phone stops working at once. It can pair again with a new code.
@@ -72,4 +105,4 @@ While a Mac mirrors a server, it stops hosting for phones. Pair your phone with 
 
 ## What is not tested
 
-The server has been run in a Debian 13 container, but not yet on a Raspberry Pi, with a real tailnet, or with the Android app on a phone. The checks for those are in the manual verification list.
+The server has been built and run in a Debian 13 container (also under a read-only root, no privileges, and a non-root user, which is what the service unit asks of systemd), and the unit passes `systemd-analyze verify`. It has not yet been run under systemd on a Raspberry Pi, with a real tailnet, or with the Android app on a phone, and no speed or memory figure for a Pi has been measured. The checks for those are in the manual verification list.

@@ -86,6 +86,7 @@ impl ServerConfig {
             source,
         })?;
 
+        backup_before_migration(&state)?;
         let library = Library::open(&state.join("library.sqlite"))?;
         let host_id = overtone_companion::ensure_host_id(&library)?;
         let epoch_marker = state.join("catalog-epoch");
@@ -107,6 +108,34 @@ impl ServerConfig {
             music_roots: roots,
         })
     }
+}
+
+/// A database written by an older version is migrated when it is opened, and
+/// a binary cannot be downgraded afterwards. Before that, one copy of it is
+/// kept in `backups/`, named for the version it was at.
+fn backup_before_migration(state: &Path) -> Result<(), ServerError> {
+    let path = state.join("library.sqlite");
+    let Some(found) = Library::schema_version_on_disk(&path)? else {
+        return Ok(());
+    };
+    if found >= overtone_library::SCHEMA_VERSION {
+        return Ok(());
+    }
+    let dir = state.join("backups");
+    std::fs::create_dir_all(&dir).map_err(|source| ServerError::Io {
+        path: dir.clone(),
+        source,
+    })?;
+    let dest = dir.join(format!("library-before-schema-{}.sqlite", found + 1));
+    if dest.exists() {
+        return Ok(());
+    }
+    log::info!(
+        "the library is at schema version {found} and will be upgraded: keeping a copy at {}",
+        dest.display()
+    );
+    Library::backup_file(&path, &dest)?;
+    Ok(())
 }
 
 /// The absolute form of `path` with symlinks resolved in the part that exists,

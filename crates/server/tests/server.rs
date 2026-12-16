@@ -583,3 +583,41 @@ fn a_pass_forgets_removals_older_than_ninety_days_and_keeps_newer_ones() {
             .is_some()
     );
 }
+
+#[test]
+fn an_upgrade_keeps_one_copy_of_the_old_database_first() {
+    let env = env();
+    three_tracks(&env);
+    let config = config(&env);
+    config.prepare().expect("first start");
+    assert!(
+        !env.state.join("backups").exists(),
+        "no backup when nothing is migrated"
+    );
+
+    // The database was written by the version before this one.
+    let raw = rusqlite::Connection::open(env.state.join("library.sqlite")).expect("raw");
+    let current = overtone_library::SCHEMA_VERSION;
+    // Undo the last migration's effect on the version number only, and
+    // keep the data, to look like an older file. It is never opened as
+    // current again: the copy is what is examined.
+    raw.pragma_update(None, "user_version", current - 1)
+        .expect("older");
+    drop(raw);
+    // This file already has the last migration's tables, so applying it again
+    // fails. That is a side effect of faking an old file here. What matters is
+    // that the copy was made before the attempt.
+    let _ = config.prepare();
+    let backup = env
+        .state
+        .join("backups")
+        .join(format!("library-before-schema-{current}.sqlite"));
+    assert!(
+        backup.is_file(),
+        "the old database was copied before it was opened"
+    );
+    assert_eq!(
+        Library::schema_version_on_disk(&backup).expect("version"),
+        Some(current - 1)
+    );
+}
