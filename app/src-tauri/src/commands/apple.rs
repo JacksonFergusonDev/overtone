@@ -93,6 +93,19 @@ pub(crate) fn music_map_for(
         if stored.is_some() {
             return Ok(stored);
         }
+        let playable = super::companion::resolve_playable_path(
+            state.library_path(),
+            state.companion_cache_dir(),
+            track_id,
+            path.clone(),
+        );
+        let path = match playable {
+            Ok(path) => path,
+            Err(err) => {
+                log::warn!("Music map couldn't get {}: {}", path.display(), err.message);
+                return Ok(None);
+            }
+        };
         let beats = state.beat_dirs();
         match music_map::analyze_local(&path, Some(&beats), &beats.models, audio_hash.as_deref()) {
             Ok(Some((map, label))) => {
