@@ -246,6 +246,17 @@ impl Library {
         Ok(())
     }
 
+    /// Makes the next sync with `host_id` take the full catalog, as if it had
+    /// not synced before. Leaves `last_synced_at` alone: the data on the phone
+    /// is as recent as it was.
+    pub fn forget_companion_host_rev(&self, host_id: &str) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "UPDATE companion_hosts SET last_rev = 0 WHERE host_id = ?1",
+            [host_id],
+        )?;
+        Ok(())
+    }
+
     /// The catalog epoch this device last synced `host_id` with, if any.
     pub fn companion_host_epoch(&self, host_id: &str) -> Result<Option<String>, LibraryError> {
         Ok(self
@@ -897,7 +908,9 @@ impl Library {
     }
 
     pub fn delete_companion_outbox_ops(&self, op_ids: &[String]) -> Result<usize, LibraryError> {
-        let tx = self.conn.unchecked_transaction()?;
+        // A savepoint inside [`Self::transaction`], so a caller can settle the
+        // queue and record why in one step.
+        let tx = self.write_tx()?;
         let mut deleted = 0usize;
         for op_id in op_ids {
             deleted += tx.execute("DELETE FROM companion_outbox WHERE op_id = ?1", [op_id])?;

@@ -12,6 +12,12 @@
 //! starts a new epoch, and every client takes a full catalog once. It also
 //! skips ahead in track and Vibe IDs, because the ones handed out since the
 //! backup may still be in a client's queued edits.
+//!
+//! The marker cannot see a restore that brings the marker back with the
+//! database (a snapshot of the whole state folder). Clients cover that: each request names the epoch and
+//! revision the client last saw, and a client that saw a higher revision than
+//! the host has now, in the host's current epoch, proves the database went
+//! back. See [`check_client`].
 
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
@@ -35,6 +41,10 @@ fn read(path: &Path) -> Option<Marker> {
         highest_rev: lines.next()?.trim().parse().ok()?,
     })
 }
+
+/// Serializes writes of the marker file: requests run side by side, and
+/// without this one could write its lower revision over another's higher one.
+static WRITING: Mutex<()> = Mutex::new(());
 
 /// Replaces the marker in one step, so a crash never leaves half of one.
 fn write(path: &Path, epoch: &str, highest_rev: u64) -> Result<(), CompanionError> {
@@ -67,14 +77,81 @@ pub fn check_on_start(lib: &Library, path: &Path) -> Result<(String, bool), Comp
     Ok((epoch, went_back))
 }
 
-/// Records that a client was told revision `rev`. Best effort: a failure to
-/// write only weakens the check at the next start.
+/// Records that a client was told revision `rev` of `epoch`. Best effort: a
+/// failure to write only weakens the check at the next start.
+///
+/// A different epoch is ignored. The marker is written with a new epoch when
+/// one starts (at start, or by [`check_client`]), so a request that is still
+/// serving the epoch before a rotation must not put the old one back: the next
+/// start would take that for a restore and rotate again.
 pub fn record_served(path: &Path, epoch: &str, rev: u64) {
-    // Requests run side by side: without this, one could write its lower
-    // revision over another's higher one.
-    static WRITING: Mutex<()> = Mutex::new(());
     let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-    if read(path).is_none_or(|m| m.epoch != epoch || m.highest_rev < rev) {
+    let current = read(path);
+    if current
+        .as_ref()
+        .is_none_or(|m| m.epoch == epoch && m.highest_rev < rev)
+    {
         let _ = write(path, epoch, rev);
     }
+}
+
+/// What a client says it last saw: the catalog epoch, and the revision of it
+/// that it stored.
+#[derive(Debug, Clone, Copy)]
+pub struct Seen<'a> {
+    pub epoch: &'a str,
+    pub rev: u64,
+}
+
+/// Checks what a client last saw against the database, and starts a new epoch
+/// if that proves the database went back. Returns the epoch in force after the
+/// check, which the caller compares with the client's own: a client with a
+/// different one holds IDs from before.
+///
+/// A client in this host's current epoch that saw a revision above the
+/// current one is the proof. Revisions only grow within an epoch, so the host
+/// once reached that number and has since lost it: a backup was restored, with
+/// or without its marker file, or the desktop app's own library was. The
+/// client of another epoch proves nothing: it saw a database that was
+/// replaced before, and the epoch changed then.
+///
+/// This is the second layer. A restore made while the server is stopped is
+/// noticed at start by [`check_on_start`] when the marker disagrees with the
+/// database. This catches the rest, but only once a client that had seen later
+/// data asks. Until then the host hands out IDs the restore took back.
+///
+/// The comparison, the skip in IDs, and the new epoch happen in one write
+/// transaction, so two requests that both detect it cause one rotation: the
+/// second finds a new epoch and no longer matches.
+pub fn check_client(
+    lib: &Library,
+    marker: Option<&Path>,
+    seen: Option<Seen<'_>>,
+) -> Result<String, CompanionError> {
+    let epoch = lib.companion_catalog_epoch()?;
+    let Some(seen) = seen else {
+        return Ok(epoch);
+    };
+    // Almost every request is an ordinary client. Looking first keeps them
+    // from taking the write lock. Revisions only grow, so a client that is not
+    // ahead now will not be later, and one that looks ahead is checked again
+    // under the lock.
+    if seen.epoch != epoch || seen.rev <= lib.companion_server_rev()? {
+        return Ok(epoch);
+    }
+    let (epoch, rotated_at) = lib.transaction(|lib| {
+        let epoch = lib.companion_catalog_epoch()?;
+        let rev = lib.companion_server_rev()?;
+        if seen.epoch != epoch || seen.rev <= rev {
+            return Ok::<_, CompanionError>((epoch, None));
+        }
+        lib.skip_reused_ids()?;
+        Ok((lib.rotate_companion_catalog_epoch()?, Some(rev)))
+    })?;
+    if let (Some(marker), Some(rev)) = (marker, rotated_at) {
+        let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        // The revisions clients were told belong to the epoch before.
+        write(marker, &epoch, rev)?;
+    }
+    Ok(epoch)
 }

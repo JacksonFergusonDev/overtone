@@ -44,19 +44,22 @@ pub fn export_catalog(
     host_id: &str,
     since_rev: u64,
 ) -> Result<CatalogResponse, CompanionError> {
-    // Created before the snapshot: the first call writes a setting.
-    let catalog_epoch = lib.companion_catalog_epoch()?;
+    // Created before the snapshot: the first call writes a setting, which a
+    // read snapshot can't.
+    lib.companion_catalog_epoch()?;
     // One snapshot, so a scan or an edit landing meanwhile can't leave the
-    // revision describing different data than the tracks and Vibes.
-    lib.read_snapshot(|lib| export_catalog_snapshot(lib, host_id, since_rev, catalog_epoch))
+    // revision describing different data than the tracks and Vibes. The epoch
+    // is read in it too: a new epoch starting meanwhile (see `epoch`) must not
+    // leave the old one on data that has IDs from the new.
+    lib.read_snapshot(|lib| export_catalog_snapshot(lib, host_id, since_rev))
 }
 
 fn export_catalog_snapshot(
     lib: &Library,
     host_id: &str,
     since_rev: u64,
-    catalog_epoch: String,
 ) -> Result<CatalogResponse, CompanionError> {
+    let catalog_epoch = lib.companion_catalog_epoch()?;
     let server_rev = lib.companion_server_rev()?;
     if since_rev > 0 && since_rev == server_rev {
         return Ok(CatalogResponse {
@@ -178,6 +181,8 @@ pub fn import_catalog(
     // 2. Upsert each desktop track and reconcile its metadata/vibes/reports.
     let mut seen_remote_ids: HashSet<i64> = HashSet::with_capacity(catalog.tracks.len());
     let mut tracks_imported = 0usize;
+    // Whether any track was left as the user has it because of a queued edit.
+    let mut skipped_any = false;
 
     for ct in &catalog.tracks {
         seen_remote_ids.insert(ct.remote_track_id);
@@ -233,6 +238,7 @@ pub fn import_catalog(
             pending = lib.companion_pending_track_ids(host_id)?;
         }
         let edits_pending = pending.contains(&ct.remote_track_id);
+        skipped_any |= edits_pending;
 
         // Reconcile quality report (preserving reviewed state from desktop).
         if let Some(report) = &ct.quality {
@@ -304,7 +310,19 @@ pub fn import_catalog(
         }
     }
 
-    lib.update_companion_host_sync(host_id, catalog.server_rev)?;
+    // A track that was skipped may now differ from the host in ways this
+    // revision describes. Its queued edit settles that only if it changes
+    // something on the host: one that changes nothing (unassigning a Vibe that
+    // is already off, clearing an override that isn't there) leaves the
+    // revision where it is, the next sync would hear "unchanged", and the
+    // host's other changes to the track would never arrive. Revision 0 makes
+    // the next sync take the full catalog.
+    let stored_rev = if skipped_any { 0 } else { catalog.server_rev };
+    // The revision goes first, then its epoch: a failure in between leaves a
+    // revision with the epoch before it, which the host never matches wrongly.
+    // The other order could pair a revision from one epoch with the next
+    // epoch's name.
+    lib.update_companion_host_sync(host_id, stored_rev)?;
     if !catalog.catalog_epoch.is_empty() {
         lib.set_companion_host_epoch(host_id, &catalog.catalog_epoch)?;
     }
@@ -462,8 +480,17 @@ pub fn apply_ops(
         // One step per op: another device's edit, or this one sent twice,
         // can't get in between the check and the change.
         let outcome = lib.transaction(|lib| {
+            // A sender from another epoch holds Vibe IDs from a history this
+            // host no longer has, and the same ID may name another Vibe now.
+            // Asked inside the op's transaction, so a new epoch that starts
+            // meanwhile counts. (Track IDs can't be told apart this way; see
+            // `epoch`.)
+            let trust_ids = match &batch.catalog_epoch {
+                Some(sent) => *sent == lib.companion_catalog_epoch()?,
+                None => true,
+            };
             if !lib.has_applied_companion_op(&env.op_id)? {
-                apply_single_op(lib, device_id, &env.op, edited_at)?;
+                apply_single_op(lib, device_id, &env.op, edited_at, trust_ids)?;
                 lib.record_applied_companion_op(&env.op_id, device_id)?;
             }
             Ok(())
@@ -579,7 +606,11 @@ fn apply_single_op(
     device_id: &str,
     op: &CompanionOp,
     edited_at: UnixMillis,
+    trust_ids: bool,
 ) -> Result<(), OpError> {
+    // Without trust, a Vibe is found by its slug, as for a sender that sent no
+    // ID.
+    let trusted_id = |sent: &Option<i64>| sent.filter(|_| trust_ids);
     let apply_if_last =
         |track, what: &str, latest, apply: &dyn Fn(UnixMillis) -> Result<(), LibraryError>| {
             apply_if_last(lib, device_id, (track, what), edited_at, latest, apply)
@@ -593,13 +624,21 @@ fn apply_single_op(
             new_path,
             vibe_id,
         } => {
-            let id = require_vibe(lib, *vibe_id, old_slug)?;
+            let id = require_vibe(lib, trusted_id(vibe_id), old_slug)?;
             lib.rename_vibe(id, &VibePath::parse(new_path)?)?;
         }
         CompanionOp::VibeDelete { slug, vibe_id } => {
             // A delete beats edits to the Vibe's assignments, whenever they
             // were made: afterwards they are refused as "deleted".
-            if let Some(id) = find_vibe_for_op(lib, *vibe_id, slug)? {
+            if let Some(id) = find_vibe_for_op(lib, trusted_id(vibe_id), slug)? {
+                // Other ops fall back to the name. A delete can't be undone, and
+                // after a restore the name may belong to a Vibe made since.
+                if !trust_ids {
+                    return Err(OpError::Rejected(format!(
+                        "the library was restored from a backup since, so '{slug}' was kept. \
+                         Delete it again if you still want to"
+                    )));
+                }
                 lib.delete_vibe(id)?;
             }
         }
@@ -608,7 +647,7 @@ fn apply_single_op(
             vibe_slug,
             vibe_id,
         } => {
-            let vibe = require_vibe(lib, *vibe_id, vibe_slug)?;
+            let vibe = require_vibe(lib, trusted_id(vibe_id), vibe_slug)?;
             let track = TrackId(*remote_track_id);
             let latest = lib.vibe_pair_changed_at(track, vibe)?;
             apply_if_last(track, &format!("vibe:{}", vibe.0), latest, &|at| {
@@ -621,7 +660,7 @@ fn apply_single_op(
             vibe_id,
         } => {
             // Nothing to remove from a Vibe that is gone.
-            if let Some(vibe) = find_vibe_for_op(lib, *vibe_id, vibe_slug)? {
+            if let Some(vibe) = find_vibe_for_op(lib, trusted_id(vibe_id), vibe_slug)? {
                 let track = TrackId(*remote_track_id);
                 let latest = lib.vibe_pair_changed_at(track, vibe)?;
                 apply_if_last(track, &format!("vibe:{}", vibe.0), latest, &|at| {

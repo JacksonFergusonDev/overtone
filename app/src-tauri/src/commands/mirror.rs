@@ -247,7 +247,7 @@ fn make_plan(
     config: &MirrorConfig,
 ) -> Result<(overtone_companion::CatalogResponse, MirrorPlan), CommandError> {
     let catalog = client
-        .fetch_catalog(0)
+        .fetch_catalog(0, None)
         .map_err(|err| CommandError::io(err.to_string()))?;
     let links = library
         .mirror_links(&config.host_id)
