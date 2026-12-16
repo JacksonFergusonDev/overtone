@@ -19,9 +19,10 @@ Decided December 16, 2026. This records how `overtone-server` is built, shipped,
 - `systemd-analyze verify` on Debian 13 (systemd 257) accepts the unit, with and without the `overtone` user existing.
 - The server ran in a Debian 13 container with a read-only root file system, a private `/tmp` (tmpfs), a non-root user, all capabilities dropped, `no-new-privileges`, and the music mounted read-only: it scanned, audited, paired, served, and made an AAC transcode, writing only to its state folder. Writing to the music folder or to `/etc` failed with "Read-only file system". That is what the unit asks of systemd, but a container is not systemd.
 - Tests take a library back to the previous schema and upgrade it: the copy has the old version and the data and replaces half a copy, no copy means no upgrade, and `pair` and `devices` leave an old library alone.
+- The unit ran under real systemd (257) in a privileged Debian 13 (arm64) container, with the unit and env file as shipped and a release build: `reload` scans, `stop` took 2.2 seconds during the audit, 0.4 seconds during a scan (21 of 40 tracks saved, none flagged missing), and 4.8 seconds with 12 AAC requests waiting. The service could not write to the music folder even when its permissions allowed it. An upgrade from schema 20 kept a copy, and on a disk with no room for the copy the server refused to start and left the library at schema 20. `systemd-analyze security` gives the unit 3.1 ("OK").
 
 ## Not checked
 
-- The unit has not run under systemd on a real machine (`SystemCallFilter` and `MemoryDenyWriteExecute` are left out for that reason: ffmpeg and the analysis may need what they forbid, and I could not test).
+- The unit has not run on a real machine (`SystemCallFilter` and `MemoryDenyWriteExecute` are left out for that reason: ffmpeg and the analysis may need what they forbid, and I could not test).
 - The release job has not run (no dry run), so the archive names, the version check, and the `extra-files` layout are from reading the shared action, not from a run.
 - No Raspberry Pi.

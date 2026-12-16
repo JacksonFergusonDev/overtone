@@ -37,7 +37,7 @@ journalctl -u overtone-server -f
 
 The log shows the first scan and the analysis of each new track. A first scan reads every file once, so it takes as long as copying your library takes. The analysis of a large library takes hours on a Raspberry Pi. You can pair a phone while it runs.
 
-The service runs as its own user, can write only to `/var/lib/overtone-server`, and sees the rest of the disk as read only. Your music is readable by it, so the `overtone` user needs permission to read the folder (for example, make it readable by everyone, or add `overtone` to the group that owns it).
+The service runs as its own user, can write only to `/var/lib/overtone-server`, and sees the rest of the disk as read only. Your music is readable by it, so the `overtone` user needs permission to read the folder (for example, make it readable by everyone, or add `overtone` to the group that owns it). The log names files it can't read. Once you fix the permissions, the next scan picks them up.
 
 To run it by hand instead of as a service: `overtone-server run --state-dir /var/lib/overtone-server --music /srv/music`.
 
@@ -110,4 +110,4 @@ To end it, click **Stop mirroring**. Your files and tracks stay. Then revoke `"M
 
 ## What is not tested
 
-The server has been built and run in a Debian 13 container (also under a read-only root, no privileges, and a non-root user, which is what the service unit asks of systemd), and the unit passes `systemd-analyze verify`. It has not yet been run under systemd on a Raspberry Pi, with a real tailnet, or with the Android app on a phone, and no speed or memory figure for a Pi has been measured. The checks for those are in the manual verification list.
+The server has been built and run in a Debian 13 container, as the service described here under systemd: installing, starting, reloading, stopping, pairing, and upgrading. It has not yet been run on a Raspberry Pi, with a real tailnet, or with the Android app on a phone, and no speed or memory figure for a Pi has been measured. The checks for those are in the manual verification list.
