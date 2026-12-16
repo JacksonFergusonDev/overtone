@@ -13,6 +13,8 @@ declare global {
   interface Window {
     OvertoneAndroid?: OvertoneAndroidBridge;
     __overtoneFolderPicked?: () => void;
+    /** Called by the Android shell on back; true if the page handled it. */
+    __overtoneBack?: () => boolean;
     __overtoneCheckPicked?: () => void;
   }
 }
