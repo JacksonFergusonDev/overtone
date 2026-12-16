@@ -19,6 +19,7 @@ use super::join_error;
 use crate::error::CommandError;
 use crate::state::AppState;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const HOST_ID_SETTING_KEY: &str = "companion_host_id";
 /// Whether the host was running when the app last quit, so it starts again.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -69,6 +70,7 @@ pub struct CompanionDownloadSummary {
     pub error: Option<String>,
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn ensure_host_id(library: &Library) -> Result<String, CoreError> {
     if let Some(existing) = library.setting::<String>(HOST_ID_SETTING_KEY)?
         && !existing.is_empty()

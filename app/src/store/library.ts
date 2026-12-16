@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
+import { isAndroid } from "../lib/platform";
 import type {
   AppStatus,
   MusicSummary,
@@ -126,6 +127,7 @@ export async function loadMusicSummaries(): Promise<void> {
  * logs, since the file tags still show.
  */
 export async function importKeyBpm(): Promise<void> {
+  if (isAndroid()) return;
   try {
     const report = await backend.importKeyBpm();
     for (const item of report.imports) {

@@ -105,6 +105,10 @@ android-dev: sync
 
 alias android-preview := android-dev
 
+# Lint the Android Rust crates with clippy (-D warnings)
+android-lint:
+    scripts/android.sh lint
+
 # Build a local aarch64 debug APK
 android-build: sync
     scripts/android.sh build

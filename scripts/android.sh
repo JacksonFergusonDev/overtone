@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sets up and launches an Android emulator or builds the Android APK locally.
 #
-# usage: scripts/android.sh <setup|check|emu|dev|build|push-music [dir]>
+# usage: scripts/android.sh <setup|check|emu|dev|lint|build|push-music [dir]>
 #
 # On Apple Silicon Macs, this uses native arm64-v8a emulator images via
 # Hypervisor.framework so the emulator runs the same aarch64 ABI as modern
@@ -280,6 +280,31 @@ cmd_dev() {
     pnpm --dir app tauri android dev
 }
 
+cmd_lint() {
+    export_env
+    if [[ -z "${NDK_HOME:-}" ]]; then
+        echo "error: Android NDK not found. Run 'just android-setup' first." >&2
+        exit 1
+    fi
+    local llvm_bin
+    llvm_bin="$(find "$NDK_HOME/toolchains/llvm/prebuilt" -mindepth 2 -maxdepth 2 -type d -name bin | head -n 1)"
+    if [[ -z "$llvm_bin" || ! -x "$llvm_bin/aarch64-linux-android26-clang" ]]; then
+        echo "error: Android NDK LLVM toolchain not found under ${NDK_HOME}." >&2
+        exit 1
+    fi
+    CC_aarch64_linux_android="$llvm_bin/aarch64-linux-android26-clang" \
+        CXX_aarch64_linux_android="$llvm_bin/aarch64-linux-android26-clang++" \
+        AR_aarch64_linux_android="$llvm_bin/llvm-ar" \
+        RANLIB_aarch64_linux_android="$llvm_bin/llvm-ranlib" \
+        CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$llvm_bin/aarch64-linux-android26-clang" \
+        cargo clippy --locked --target aarch64-linux-android \
+            -p overtone-app \
+            -p overtone-underlay \
+            -p overtone-audio \
+            -p overtone-fs \
+            --lib -- -D warnings
+}
+
 cmd_build() {
     export_env
     if [[ -z "${NDK_HOME:-}" ]]; then
@@ -318,10 +343,11 @@ case "${1:-}" in
     check) cmd_check ;;
     emu) cmd_emu ;;
     dev) cmd_dev ;;
+    lint) cmd_lint ;;
     build) cmd_build ;;
     push-music) cmd_push_music "${2:-}" ;;
     *)
-        echo "usage: scripts/android.sh <setup|check|emu|dev|build|push-music [dir]>" >&2
+        echo "usage: scripts/android.sh <setup|check|emu|dev|lint|build|push-music [dir]>" >&2
         exit 2
         ;;
 esac

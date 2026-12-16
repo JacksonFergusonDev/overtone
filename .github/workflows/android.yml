@@ -118,6 +118,9 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm --dir app install --frozen-lockfile
 
+      - name: Lint Android Rust crates
+        run: scripts/android.sh lint
+
       - name: Build Android APK (aarch64 debug)
         run: |
           for attempt in 1 2 3; do
