@@ -29,6 +29,7 @@ const MODAL_SCOPES: Record<Exclude<Modal, null>, string> = {
   palette: "palette",
   shortcuts: "modal",
   confirm: "modal",
+  scanner: "modal",
 };
 
 /** Turns off the app's shortcuts while a modal (palette, dialog) is open. */
