@@ -413,6 +413,8 @@ async fn handle_health(
 struct CatalogQuery {
     #[serde(default)]
     since_rev: u64,
+    /// The catalog epoch `since_rev` belongs to, from a client that has one.
+    epoch: Option<String>,
 }
 
 async fn handle_catalog(
@@ -435,48 +437,81 @@ async fn handle_catalog(
             |e: &dyn std::fmt::Display| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
         let lib = Library::open(&lib_path).map_err(|e| internal(&e))?;
         let _device_id = authenticate_request(&lib, &headers)?;
-        let rev = lib.companion_server_rev().map_err(|e| internal(&e))?;
-        let epoch = lib.companion_catalog_epoch().map_err(|e| internal(&e))?;
-        let record_served = |rev: u64| {
+        // First, so that what follows is of the epoch in force after it: a
+        // client that proves the database went back gets the new epoch with
+        // the full catalog, never the old one.
+        let seen = query
+            .epoch
+            .as_deref()
+            .filter(|_| query.since_rev > 0)
+            .map(|epoch| crate::epoch::Seen {
+                epoch,
+                rev: query.since_rev,
+            });
+        crate::epoch::check_client(&lib, marker.as_deref(), seen).map_err(|e| internal(&e))?;
+        // A revision means something only in its own epoch.
+        let same_epoch = |epoch: &str| query.epoch.as_deref().is_none_or(|sent| sent == epoch);
+        let record_served = |epoch: &str, rev: u64| {
             if let Some(marker) = &marker {
-                crate::epoch::record_served(marker, &epoch, rev);
+                crate::epoch::record_served(marker, epoch, rev);
             }
         };
 
         // Nothing new: a small answer, not worth caching.
-        if query.since_rev > 0 && query.since_rev == rev {
+        let rev = lib.companion_server_rev().map_err(|e| internal(&e))?;
+        let epoch = lib.companion_catalog_epoch().map_err(|e| internal(&e))?;
+        if query.since_rev > 0 && query.since_rev == rev && same_epoch(&epoch) {
             let unchanged =
                 export_catalog(&lib, &host_id, query.since_rev).map_err(|e| internal(&e))?;
-            record_served(unchanged.server_rev);
-            let json = serde_json::to_vec(&unchanged).map_err(|e| internal(&e))?;
-            return Ok(json_response(json.into(), false));
+            // The epoch could have changed since it was read above.
+            if same_epoch(&unchanged.catalog_epoch) {
+                record_served(&unchanged.catalog_epoch, unchanged.server_rev);
+                let json = serde_json::to_vec(&unchanged).map_err(|e| internal(&e))?;
+                return Ok(json_response(json.into(), false));
+            }
         }
 
-        let cached = {
-            // Held while building, so requests that arrive together share one
-            // build instead of each reading the whole library.
-            let mut slot = cache
-                .lock()
-                .map_err(|_| internal(&"catalog cache lock poisoned"))?;
-            if let Some(hit) = slot.as_ref().filter(|c| c.rev == rev && c.epoch == epoch) {
-                Arc::clone(hit)
-            } else {
-                let catalog = export_catalog(&lib, &host_id, 0).map_err(|e| internal(&e))?;
-                builds.fetch_add(1, Ordering::Relaxed);
-                let built = Arc::new(CachedCatalog {
-                    rev: catalog.server_rev,
-                    epoch: catalog.catalog_epoch.clone(),
-                    json: serde_json::to_vec(&catalog)
-                        .map_err(|e| internal(&e))?
-                        .into(),
-                    gzip: OnceLock::new(),
-                });
-                *slot = Some(Arc::clone(&built));
-                built
+        // A new epoch can start between reading the epoch and building the
+        // catalog, by another request that finds the database went back. A
+        // build is read in one snapshot, so it is whole, but its epoch may be
+        // the one before. Try again, which finds the new one.
+        let mut attempts = 0;
+        let cached = loop {
+            attempts += 1;
+            let rev = lib.companion_server_rev().map_err(|e| internal(&e))?;
+            let epoch = lib.companion_catalog_epoch().map_err(|e| internal(&e))?;
+            let cached = {
+                // Held while building, so requests that arrive together share
+                // one build instead of each reading the whole library.
+                let mut slot = cache
+                    .lock()
+                    .map_err(|_| internal(&"catalog cache lock poisoned"))?;
+                if let Some(hit) = slot.as_ref().filter(|c| c.rev == rev && c.epoch == epoch) {
+                    Arc::clone(hit)
+                } else {
+                    let catalog = export_catalog(&lib, &host_id, 0).map_err(|e| internal(&e))?;
+                    builds.fetch_add(1, Ordering::Relaxed);
+                    let built = Arc::new(CachedCatalog {
+                        rev: catalog.server_rev,
+                        epoch: catalog.catalog_epoch.clone(),
+                        json: serde_json::to_vec(&catalog)
+                            .map_err(|e| internal(&e))?
+                            .into(),
+                        gzip: OnceLock::new(),
+                    });
+                    *slot = Some(Arc::clone(&built));
+                    built
+                }
+            };
+            let current = lib.companion_catalog_epoch().map_err(|e| internal(&e))?;
+            // Three tries is far more than rotations in a row: each one needs
+            // a client that saw more than the host has.
+            if cached.epoch == current || attempts >= 3 {
+                break cached;
             }
         };
         // The catalog can be newer than `rev`: a write may have landed since.
-        record_served(cached.rev);
+        record_served(&cached.epoch, cached.rev);
         Ok(if wants_gzip {
             json_response(cached.gzipped(), true)
         } else {
@@ -667,6 +702,7 @@ async fn handle_ops(
     Json(req): Json<OpsBatchRequest>,
 ) -> Result<Json<crate::protocol::OpsBatchResponse>, (StatusCode, String)> {
     let lib_path = state.config.library_path.clone();
+    let marker = state.config.epoch_marker.clone();
 
     tokio::task::spawn_blocking(move || {
         let mut lib = Library::open(&lib_path)
@@ -674,7 +710,7 @@ async fn handle_ops(
         let device_id = authenticate_request(&lib, &headers)?;
         // A busy database fails the whole batch. The phone keeps its queue and
         // sends it again; ops that did land are recognized by their ID.
-        let resp = apply_ops(&mut lib, &device_id, &req).map_err(|e| {
+        let failed = |e: CompanionError| {
             let status = match &e {
                 CompanionError::Library(err) if err.is_transient() => {
                     StatusCode::SERVICE_UNAVAILABLE
@@ -682,7 +718,16 @@ async fn handle_ops(
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
             };
             (status, e.to_string())
-        })?;
+        };
+        // Before any op: a sender that saw more than this host has proves the
+        // database went back, and the Vibe IDs in its ops are then not to be
+        // trusted (`apply_ops` finds its Vibes by slug).
+        let seen = match (&req.catalog_epoch, req.last_rev) {
+            (Some(epoch), Some(rev)) if rev > 0 => Some(crate::epoch::Seen { epoch, rev }),
+            _ => None,
+        };
+        crate::epoch::check_client(&lib, marker.as_deref(), seen).map_err(failed)?;
+        let resp = apply_ops(&mut lib, &device_id, &req).map_err(failed)?;
         Ok(Json(resp))
     })
     .await

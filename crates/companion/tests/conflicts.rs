@@ -105,6 +105,8 @@ impl Host {
                     created_at: NOW_ON_DEVICE - age_ms,
                     op,
                 }],
+                catalog_epoch: None,
+                last_rev: None,
             },
         )
         .expect("apply")
@@ -423,6 +425,8 @@ fn resending_an_op_does_not_apply_it_twice() {
     let batch = OpsBatchRequest {
         sent_at: NOW_ON_DEVICE,
         ops: vec![envelope],
+        catalog_epoch: None,
+        last_rev: None,
     };
     apply_ops(&mut host.lib, "device", &batch).expect("first");
     host.lib
@@ -523,6 +527,8 @@ fn edits_arriving_at_the_same_moment_still_resolve_by_time() {
                         created_at: NOW_ON_DEVICE - age_ms,
                         op,
                     }],
+                    catalog_epoch: None,
+                    last_rev: None,
                 },
             )
             .expect("apply");
@@ -576,4 +582,54 @@ fn an_edit_for_a_removed_track_never_lands_on_another() {
     assert_eq!(host.send(assign, age).skipped.len(), 1);
     assert_ne!(old, new, "SQLite would have reused the id");
     assert!(host.lib.track(new).expect("track").vibes.is_empty());
+}
+
+#[test]
+fn a_delete_from_before_a_restore_never_removes_a_vibe_by_its_name() {
+    let mut host = Host::new();
+    let vibe = host.vibe("Dubs");
+    let batch = OpsBatchRequest {
+        sent_at: NOW_ON_DEVICE,
+        ops: vec![CompanionOpEnvelope {
+            op_id: "stale".to_owned(),
+            created_at: NOW_ON_DEVICE,
+            op: CompanionOp::VibeDelete {
+                slug: "dubs".to_owned(),
+                vibe_id: Some(vibe.0),
+            },
+        }],
+        catalog_epoch: Some("an-earlier-epoch".to_owned()),
+        last_rev: Some(1),
+    };
+    let kept = apply_ops(&mut host.lib, "phone", &batch).expect("apply");
+    let left = host.lib.vibes().expect("vibes").len();
+    assert_eq!((kept.skipped.len(), left), (1, 1), "{kept:?}");
+    assert!(
+        kept.skipped[0].reason.contains("restored"),
+        "{:?}",
+        kept.skipped[0]
+    );
+}
+
+#[test]
+fn a_delete_from_the_current_epoch_removes_the_vibe() {
+    let mut host = Host::new();
+    let vibe = host.vibe("Dubs");
+    let epoch = host.lib.companion_catalog_epoch().expect("epoch");
+    let batch = OpsBatchRequest {
+        sent_at: NOW_ON_DEVICE,
+        ops: vec![CompanionOpEnvelope {
+            op_id: "current".to_owned(),
+            created_at: NOW_ON_DEVICE,
+            op: CompanionOp::VibeDelete {
+                slug: "dubs".to_owned(),
+                vibe_id: Some(vibe.0),
+            },
+        }],
+        catalog_epoch: Some(epoch),
+        last_rev: Some(1),
+    };
+    let response = apply_ops(&mut host.lib, "phone", &batch).expect("apply");
+    assert_eq!(response.applied, ["current"]);
+    assert!(host.lib.vibes().expect("vibes").is_empty());
 }

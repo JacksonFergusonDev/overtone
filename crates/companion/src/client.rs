@@ -184,8 +184,22 @@ impl CompanionClient {
         parse_json_response(&mut resp)
     }
 
-    pub fn fetch_catalog(&self, since_rev: u64) -> Result<CatalogResponse, CompanionError> {
-        let url = format!("{}/v1/catalog?since_rev={since_rev}", self.base_url);
+    /// Fetches the catalog. `epoch` is the catalog epoch `since_rev` belongs
+    /// to, for a client that has one: the host takes a different epoch to mean
+    /// the revision is no use, and a higher revision than its own in its
+    /// current epoch to mean its database went back.
+    pub fn fetch_catalog(
+        &self,
+        since_rev: u64,
+        epoch: Option<&str>,
+    ) -> Result<CatalogResponse, CompanionError> {
+        let mut url = format!("{}/v1/catalog?since_rev={since_rev}", self.base_url);
+        // Hosts name epochs with hex digits. Anything else is not sent, rather
+        // than put into the address as it is.
+        if let Some(epoch) = epoch.filter(|e| is_plain_epoch(e)) {
+            url.push_str("&epoch=");
+            url.push_str(epoch);
+        }
         let mut resp = self
             .agent
             .get(&url)
@@ -282,14 +296,20 @@ impl CompanionClient {
         Ok(written)
     }
 
+    /// Sends queued edits. `seen` is the catalog epoch this device last synced
+    /// with and the revision stored with it, if it has both (see
+    /// [`OpsBatchRequest::catalog_epoch`]).
     pub fn push_ops(
         &self,
         ops: &[CompanionOpEnvelope],
+        seen: Option<(&str, u64)>,
     ) -> Result<OpsBatchResponse, CompanionError> {
         let url = format!("{}/v1/ops", self.base_url);
         let req = OpsBatchRequest {
             sent_at: now_millis(),
             ops: ops.to_vec(),
+            catalog_epoch: seen.map(|(epoch, _)| epoch.to_owned()),
+            last_rev: seen.map(|(_, rev)| rev),
         };
         let mut resp = self
             .agent
@@ -299,6 +319,13 @@ impl CompanionClient {
             .map_err(|e| CompanionError::Http(e.to_string()))?;
         parse_json_response(&mut resp)
     }
+}
+
+fn is_plain_epoch(epoch: &str) -> bool {
+    !epoch.is_empty()
+        && epoch
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 fn parse_json_response<T: serde::de::DeserializeOwned>(
@@ -347,38 +374,61 @@ pub fn sync_with_host(
             })
         })
         .collect::<Result<Vec<_>, CompanionError>>()?;
+    // What the host is told this device last saw, so it can tell that its own
+    // database went back. Nothing without a revision: revision 0 means "I have
+    // nothing", which proves nothing, and the epoch means something only with
+    // the revision it was stored with.
+    let known_epoch = lib
+        .companion_host_epoch(&host.host_id)?
+        .filter(|epoch| !epoch.is_empty());
+    let seen = known_epoch
+        .as_deref()
+        .filter(|_| host.last_rev > 0)
+        .map(|epoch| (epoch, host.last_rev));
     for batch in envelopes.chunks(OPS_PER_REQUEST) {
-        let resp = client.push_ops(batch)?;
+        let resp = client.push_ops(batch, seen)?;
         ops_pushed += resp.applied.len();
         ops_skipped += resp.skipped.len();
 
         // An edit the host turns down is dropped from the queue, but kept for
-        // 30 days with the reason, so a lost edit leaves a trace.
-        for skipped in &resp.skipped {
-            if let Some(entry) = queued.get(&skipped.op_id) {
-                lib.record_rejected_companion_op(&host.host_id, entry, &skipped.reason)?;
+        // 30 days with the reason, so a lost edit leaves a trace. The same
+        // step stores that this phone must take the full catalog next: it
+        // shows a value the host refused, and the host's revision may not move
+        // to say so. In memory alone that would not survive a failed fetch or
+        // import after this point, and the next sync would hear "unchanged".
+        lib.transaction(|lib| {
+            for skipped in &resp.skipped {
+                if let Some(entry) = queued.get(&skipped.op_id) {
+                    lib.record_rejected_companion_op(&host.host_id, entry, &skipped.reason)?;
+                }
             }
-        }
-        let mut settled = resp.applied;
-        settled.extend(resp.skipped.into_iter().map(|s| s.op_id));
-        lib.delete_companion_outbox_ops(&settled)?;
+            if !resp.skipped.is_empty() {
+                lib.forget_companion_host_rev(&host.host_id)?;
+            }
+            let mut settled = resp.applied.clone();
+            settled.extend(resp.skipped.iter().map(|s| s.op_id.clone()));
+            lib.delete_companion_outbox_ops(&settled)?;
+            Ok::<_, CompanionError>(())
+        })?;
     }
     lib.prune_rejected_companion_ops(now_millis().saturating_sub(REJECTED_OP_RETENTION_MS))?;
 
     // The desktop turned an edit down, so this phone shows a value the desktop
     // doesn't have. Ask for everything, even if the revision hasn't moved.
     let since_rev = if ops_skipped > 0 { 0 } else { host.last_rev };
-    let mut catalog = client.fetch_catalog(since_rev)?;
+    let mut catalog =
+        client.fetch_catalog(since_rev, seen.filter(|_| since_rev > 0).map(|s| s.0))?;
     // Revision numbers only compare within one epoch. If the host's database
     // was restored or replaced, an equal or lower number means nothing, so
-    // take everything.
-    let known_epoch = lib.companion_host_epoch(&host.host_id)?;
+    // take everything. A host that knows this device's epoch has answered with
+    // everything already, unless it is one from before that.
     if since_rev > 0
+        && catalog.unchanged
         && known_epoch.is_some_and(|known| {
             !catalog.catalog_epoch.is_empty() && known != catalog.catalog_epoch
         })
     {
-        catalog = client.fetch_catalog(0)?;
+        catalog = client.fetch_catalog(0, None)?;
     }
     let import = import_catalog(lib, &host.host_id, &catalog)?;
 

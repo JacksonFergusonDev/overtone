@@ -261,6 +261,16 @@ pub struct OpsBatchRequest {
     /// clock is wrong still has its edits ordered correctly.
     pub sent_at: UnixMillis,
     pub ops: Vec<CompanionOpEnvelope>,
+    /// The catalog epoch the sender last synced with, and `last_rev` the
+    /// revision it stored with it. A sender that saw a higher revision of the
+    /// host's current epoch than the host has proves the host's database went
+    /// back (a restored backup). A sender of another epoch holds IDs from
+    /// before the host's current one, so its Vibe ops are resolved by slug.
+    /// Left out by a sender that has no revision stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_rev: Option<u64>,
 }
 
 /// An operation the desktop host will never apply (for example, the track no

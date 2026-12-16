@@ -330,6 +330,18 @@ pub async fn companion_server_status(
     }
 }
 
+/// The file beside the library that remembers the highest catalog revision
+/// phones were told (see `overtone_companion::epoch`). Named after the library
+/// file, so libraries in one folder don't share it.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn epoch_marker_path(library_path: &Path) -> std::path::PathBuf {
+    let mut name = library_path
+        .file_name()
+        .map_or_else(|| "library".into(), std::ffi::OsStr::to_os_string);
+    name.push(".catalog-epoch");
+    library_path.with_file_name(name)
+}
+
 /// Starts the companion host unless it is running, and remembers to start it
 /// with the app from now on.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -352,6 +364,29 @@ pub(crate) async fn start_host(state: &AppState, port: Option<u16>) -> Result<()
     })?;
     let host_name = default_host_name();
     let desired_port = port.or(saved_port).unwrap_or(DEFAULT_COMPANION_PORT);
+
+    // A library restored from a backup would hand out IDs again that phones
+    // still hold. The marker remembers what phones were told, so this notices
+    // a restore that left the marker behind. One that brought it back is
+    // caught later, by a phone that saw more than the library has.
+    let library_path = state.library_path().to_path_buf();
+    let epoch_marker = epoch_marker_path(&library_path);
+    let marker = epoch_marker.clone();
+    let new_epoch = tauri::async_runtime::spawn_blocking(move || -> Result<bool, CommandError> {
+        let library = Library::open(&library_path).map_err(CoreError::from)?;
+        let (_, new_epoch) = overtone_companion::epoch::check_on_start(&library, &marker)
+            .map_err(|err| CommandError::io(err.to_string()))?;
+        Ok(new_epoch)
+    })
+    .await
+    .map_err(|err| join_error(&err))??;
+    if new_epoch {
+        log::warn!(
+            "the library is older than, or not the one, the companion host last ran with (a restored backup?): \
+             starting a new catalog epoch, so phones download the full catalog once"
+        );
+    }
+
     let config = |bind_port: u16| overtone_companion::CompanionServerConfig {
         library_path: state.library_path().to_path_buf(),
         host_id: host_id.clone(),
@@ -360,7 +395,7 @@ pub(crate) async fn start_host(state: &AppState, port: Option<u16>) -> Result<()
         transcode_cache_limit_bytes: overtone_companion::transcode::DEFAULT_CACHE_LIMIT_BYTES,
         bind_addr: std::net::SocketAddr::from(([0, 0, 0, 0], bind_port)),
         max_concurrent_transcodes: 2,
-        epoch_marker: None,
+        epoch_marker: Some(epoch_marker.clone()),
     };
 
     let handle = match overtone_companion::start_server(config(desired_port)).await {
@@ -882,6 +917,64 @@ mod tests {
         let third = app(&dir, "desktop");
         block_on(resume_host(&third));
         assert!(third.companion_server().lock().expect("lock").is_none());
+    }
+
+    fn catalog_epoch(state: &AppState) -> String {
+        state
+            .with_library(|library| Ok(library.companion_catalog_epoch()?))
+            .expect("epoch")
+    }
+
+    /// Quits the app the way the test above does, leaving the host's files.
+    fn quit(state: AppState) {
+        let handle = state.companion_server().lock().expect("lock").take();
+        handle.expect("running").shutdown();
+    }
+
+    #[test]
+    fn a_restored_library_starts_a_new_catalog_epoch() {
+        let dir = TempDir::new().expect("tempdir");
+        let first = desktop(&dir);
+        let library_file = first.library_path().to_path_buf();
+        let backup = dir.path().join("backup.sqlite");
+        first
+            .with_library(|library| Ok(library.backup_to(&backup)?))
+            .expect("backup");
+
+        // The library moves on and a phone is told about it.
+        first
+            .with_library(|library| {
+                library.create_vibe(&VibePath::parse("Dubs").expect("path"))?;
+                library.create_vibe(&VibePath::parse("Rollers").expect("path"))?;
+                Ok(())
+            })
+            .expect("vibes");
+        let (_phone, _) = paired_phone(&dir, &first);
+        let marker = library_file.with_file_name("library.sqlite.catalog-epoch");
+        assert!(marker.is_file(), "the marker is beside the library");
+        let epoch = catalog_epoch(&first);
+        quit(first);
+
+        // An ordinary restart keeps the epoch.
+        let second = app(&dir, "desktop");
+        block_on(start_host(&second, Some(0))).expect("restart");
+        assert_eq!(catalog_epoch(&second), epoch);
+        quit(second);
+
+        // Someone puts the older library back, and the app starts. The backup
+        // is of the same library, so it has the same epoch, and a revision
+        // from before the one the phone was told.
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(
+                library_file.with_file_name(format!("library.sqlite{suffix}")),
+            );
+        }
+        std::fs::copy(&backup, &library_file).expect("restore");
+        let third = app(&dir, "desktop");
+        assert_eq!(catalog_epoch(&third), epoch);
+        block_on(start_host(&third, Some(0))).expect("start after the restore");
+        assert_ne!(catalog_epoch(&third), epoch, "a new epoch");
+        quit(third);
     }
 
     #[test]
