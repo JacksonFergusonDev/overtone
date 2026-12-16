@@ -11,11 +11,39 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CompanionError;
-use crate::catalog::{SyncImportStats, import_catalog};
+use crate::catalog::{SyncImportStats, drop_cached_audio, import_catalog};
 use crate::protocol::{
     CatalogResponse, CompanionOp, CompanionOpEnvelope, HealthResponse, OpsBatchRequest,
     OpsBatchResponse, PairRequest, PairResponse,
 };
+use crate::token::now_millis;
+
+/// Time allowed to reach the desktop, so an offline Mac fails quickly.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Longest silence accepted while waiting for data. There is no limit on a
+/// whole transfer: a long WAV over a slow link takes as long as it takes.
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Longest silence accepted for audio, where the desktop may first have to
+/// transcode hours of music before sending its first byte.
+const AUDIO_READ_TIMEOUT: Duration = Duration::from_mins(5);
+
+/// Largest JSON response accepted. A catalog takes about 1.2 KB per track, so
+/// this leaves room for several hundred thousand tracks.
+const MAX_JSON_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Ops sent per request, well under the server's 2 MB request limit.
+const OPS_PER_REQUEST: usize = 500;
+
+fn agent(read_timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_per_read(Some(read_timeout))
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
 
 /// Result of a full two-way companion sync cycle (push outbox + pull catalog).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -33,19 +61,17 @@ pub struct CompanionClient {
     base_url: String,
     token: String,
     agent: ureq::Agent,
+    audio_agent: ureq::Agent,
 }
 
 impl CompanionClient {
     pub fn new(base_url: impl Into<String>, token: impl Into<String>) -> Self {
-        let config = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(60)))
-            .http_status_as_error(false)
-            .build();
         let base_url = base_url.into().trim_end_matches('/').to_string();
         Self {
             base_url,
             token: token.into(),
-            agent: config.into(),
+            agent: agent(READ_TIMEOUT),
+            audio_agent: agent(AUDIO_READ_TIMEOUT),
         }
     }
 
@@ -55,17 +81,12 @@ impl CompanionClient {
         code: &str,
         device_name: &str,
     ) -> Result<PairResponse, CompanionError> {
-        let config = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(15)))
-            .http_status_as_error(false)
-            .build();
-        let agent: ureq::Agent = config.into();
         let url = format!("{}/v1/pair", base_url.trim_end_matches('/'));
         let req = PairRequest {
             code: code.trim().to_string(),
             device_name: device_name.to_string(),
         };
-        let mut resp = agent
+        let mut resp = agent(READ_TIMEOUT)
             .post(&url)
             .send_json(&req)
             .map_err(|e| CompanionError::Http(e.to_string()))?;
@@ -150,7 +171,7 @@ impl CompanionClient {
             quality.as_str()
         );
         let mut resp = self
-            .agent
+            .audio_agent
             .get(&url)
             .header("Authorization", &self.auth_header())
             .call()
@@ -201,7 +222,10 @@ impl CompanionClient {
         ops: &[CompanionOpEnvelope],
     ) -> Result<OpsBatchResponse, CompanionError> {
         let url = format!("{}/v1/ops", self.base_url);
-        let req = OpsBatchRequest { ops: ops.to_vec() };
+        let req = OpsBatchRequest {
+            sent_at: now_millis(),
+            ops: ops.to_vec(),
+        };
         let mut resp = self
             .agent
             .post(&url)
@@ -218,6 +242,8 @@ fn parse_json_response<T: serde::de::DeserializeOwned>(
     let status = resp.status().as_u16();
     let body = resp
         .body_mut()
+        .with_config()
+        .limit(MAX_JSON_BYTES)
         .read_to_string()
         .map_err(|e| CompanionError::Http(e.to_string()))?;
     if status == 401 {
@@ -242,26 +268,30 @@ pub fn sync_with_host(
     let mut ops_pushed = 0usize;
     let mut ops_skipped = 0usize;
 
-    if !outbox.is_empty() {
-        let mut envelopes = Vec::with_capacity(outbox.len());
-        for entry in &outbox {
-            let op: CompanionOp = serde_json::from_str(&entry.payload)?;
-            envelopes.push(CompanionOpEnvelope {
-                op_id: entry.op_id.clone(),
+    let envelopes = outbox
+        .into_iter()
+        .map(|entry| {
+            Ok(CompanionOpEnvelope {
+                op: serde_json::from_str::<CompanionOp>(&entry.payload)?,
+                op_id: entry.op_id,
                 created_at: entry.created_at,
-                op,
-            });
-        }
-        let batch_resp = client.push_ops(&envelopes)?;
-        ops_pushed = batch_resp.applied.len();
-        ops_skipped = batch_resp.skipped.len();
+            })
+        })
+        .collect::<Result<Vec<_>, CompanionError>>()?;
+    for batch in envelopes.chunks(OPS_PER_REQUEST) {
+        let resp = client.push_ops(batch)?;
+        ops_pushed += resp.applied.len();
+        ops_skipped += resp.skipped.len();
 
-        let mut to_delete = batch_resp.applied;
-        to_delete.extend(batch_resp.skipped.into_iter().map(|s| s.op_id));
-        lib.delete_companion_outbox_ops(&to_delete)?;
+        let mut settled = resp.applied;
+        settled.extend(resp.skipped.into_iter().map(|s| s.op_id));
+        lib.delete_companion_outbox_ops(&settled)?;
     }
 
-    let catalog = client.fetch_catalog(host.last_rev)?;
+    // The desktop turned an edit down, so this phone shows a value the desktop
+    // doesn't have. Ask for everything, even if the revision hasn't moved.
+    let since_rev = if ops_skipped > 0 { 0 } else { host.last_rev };
+    let catalog = client.fetch_catalog(since_rev)?;
     let import = import_catalog(lib, &host.host_id, &catalog)?;
 
     Ok(SyncSummary {
@@ -321,14 +351,19 @@ pub fn ensure_track_cached(
 
     lib.update_companion_track_cache(track_id, Some(&dest_path), Some(host.audio_quality), bytes)?;
     lib.touch_companion_track_played(track_id)?;
-    let _ = evict_cache_if_needed(lib, host);
+    let _ = evict_cache_if_needed(lib, host, Some(track_id));
 
     Ok(dest_path)
 }
 
 /// Evicts least-recently-played unpinned cached tracks when total cache bytes
-/// exceed `host.cache_limit_mb`.
-pub fn evict_cache_if_needed(lib: &Library, host: &CompanionHost) -> Result<usize, CompanionError> {
+/// exceed `host.cache_limit_mb`. `keep` is the track about to be played: it
+/// stays even when pinned Vibes alone fill the limit.
+pub fn evict_cache_if_needed(
+    lib: &Library,
+    host: &CompanionHost,
+    keep: Option<TrackId>,
+) -> Result<usize, CompanionError> {
     let limit_bytes = host.cache_limit_mb.saturating_mul(1024 * 1024);
     let mut total = lib.companion_cache_total_bytes(&host.host_id)?;
     if total <= limit_bytes {
@@ -340,10 +375,10 @@ pub fn evict_cache_if_needed(lib: &Library, host: &CompanionHost) -> Result<usiz
         if total <= limit_bytes {
             break;
         }
-        if let Some(path) = candidate.cache_path {
-            let _ = std::fs::remove_file(path);
+        if Some(candidate.track_id) == keep {
+            continue;
         }
-        lib.update_companion_track_cache(candidate.track_id, None, None, 0)?;
+        drop_cached_audio(lib, &candidate)?;
         total = total.saturating_sub(candidate.cache_bytes);
         evicted += 1;
     }
@@ -425,6 +460,7 @@ mod integration_tests {
             host_id: "mac-host-1".to_string(),
             host_name: "Jackson's MacBook Air".to_string(),
             transcode_cache_dir: tmp.path().join("transcode-cache"),
+            transcode_cache_limit_bytes: crate::transcode::DEFAULT_CACHE_LIMIT_BYTES,
             bind_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
         })
         .await

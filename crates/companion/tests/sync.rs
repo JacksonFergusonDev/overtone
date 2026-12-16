@@ -1,0 +1,580 @@
+//! Sync between a desktop library served over localhost and a phone library,
+//! covering what each side may have changed since the last sync.
+#![cfg(feature = "server")]
+
+use std::path::{Path, PathBuf};
+
+use overtone_companion::server::{CompanionServerHandle, start_server};
+use overtone_companion::token::{MAX_PAIRING_ATTEMPTS, now_millis};
+use overtone_companion::{
+    CompanionClient, CompanionError, CompanionOp, CompanionServerConfig, SyncSummary,
+    ensure_track_cached, sync_with_host,
+};
+use overtone_library::{CompanionAudioQuality, CompanionHost, Library, ScannedTrack};
+use overtone_model::{
+    AudioFormat, AudioProperties, EmbeddedKeyBpm, KeyBpmSource, MetadataField, QualityReport,
+    QualityVerdict, ReviewStatus, TrackId, TrackTags, Vibe, VibePath,
+};
+
+const HOST: &str = "mac";
+const MEGABYTE: usize = 1024 * 1024;
+
+struct Pair {
+    dir: tempfile::TempDir,
+    server: CompanionServerHandle,
+    desktop: Library,
+    phone: Library,
+    _runtime: tokio::runtime::Runtime,
+}
+
+impl Pair {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let desktop = Library::open(&dir.path().join("desktop.sqlite")).expect("desktop");
+        let phone = Library::open(&dir.path().join("phone.sqlite")).expect("phone");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let server = runtime
+            .block_on(start_server(CompanionServerConfig {
+                library_path: dir.path().join("desktop.sqlite"),
+                host_id: HOST.to_string(),
+                host_name: "Mac".to_string(),
+                transcode_cache_dir: dir.path().join("transcodes"),
+                transcode_cache_limit_bytes: 1 << 30,
+                bind_addr: "127.0.0.1:0".parse().expect("address"),
+            }))
+            .expect("server");
+        let url = format!("http://127.0.0.1:{}", server.port());
+        let code = server.create_pairing().code;
+        let token = CompanionClient::pair(&url, &code, "Phone")
+            .expect("pair")
+            .token;
+        phone
+            .upsert_companion_host(HOST, "Mac", &url, &token)
+            .expect("host");
+        Self {
+            dir,
+            server,
+            desktop,
+            phone,
+            _runtime: runtime,
+        }
+    }
+
+    fn url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.server.port())
+    }
+
+    fn cache_dir(&self) -> PathBuf {
+        self.dir.path().join("cache")
+    }
+
+    /// Writes a file and adds it to the desktop library.
+    fn add_file(&mut self, name: &str, content: &[u8], hash: Option<&str>) -> TrackId {
+        let path = self.dir.path().join(name);
+        std::fs::write(&path, content).expect("write");
+        self.desktop
+            .upsert_scanned(&scanned(&path, content.len(), hash))
+            .expect("scan")
+            .0
+    }
+
+    fn host(&self) -> CompanionHost {
+        self.phone
+            .companion_host(HOST)
+            .expect("query")
+            .expect("host")
+    }
+
+    fn try_sync(&mut self) -> Result<SyncSummary, CompanionError> {
+        let host = self.host();
+        sync_with_host(&mut self.phone, &host)
+    }
+
+    fn sync(&mut self) -> SyncSummary {
+        self.try_sync().expect("sync")
+    }
+
+    fn phone_id(&self, desktop: TrackId) -> TrackId {
+        self.phone
+            .companion_track_by_remote_id(HOST, desktop.0)
+            .expect("query")
+            .expect("mapped")
+            .track_id
+    }
+
+    fn download(&self, phone_track: TrackId) -> PathBuf {
+        ensure_track_cached(&self.phone, &self.host(), phone_track, &self.cache_dir())
+            .expect("download")
+    }
+
+    fn queue(&self, op: &CompanionOp) {
+        let id = format!("op-{}", uuid::Uuid::new_v4());
+        let payload = serde_json::to_string(op).expect("json");
+        self.phone
+            .enqueue_companion_op(&id, HOST, op.kind_str(), &payload)
+            .expect("queue");
+    }
+
+    fn pending(&self) -> u64 {
+        self.phone.companion_outbox_count(HOST).expect("count")
+    }
+
+    fn limit_cache_to_mb(&self, limit: u64) {
+        self.phone
+            .update_companion_host_prefs(HOST, CompanionAudioQuality::Original, limit)
+            .expect("prefs");
+    }
+}
+
+fn scanned(path: &Path, size: usize, hash: Option<&str>) -> ScannedTrack {
+    ScannedTrack {
+        path: path.to_string_lossy().into_owned(),
+        file_size: size as u64,
+        modified_at: now_millis(),
+        audio_hash: hash.map(str::to_string),
+        properties: AudioProperties {
+            format: Some(AudioFormat::Flac),
+            sample_rate_hz: Some(44_100),
+            bit_depth: Some(16),
+            channels: Some(2),
+            bitrate_kbps: None,
+            duration_ms: Some(180_000),
+        },
+        tags: TrackTags::default(),
+        embedded: EmbeddedKeyBpm::default(),
+    }
+}
+
+fn path(input: &str) -> VibePath {
+    input.parse().expect("vibe path")
+}
+
+fn names(library: &Library) -> Vec<String> {
+    let vibes: Vec<Vibe> = library.vibes().expect("vibes");
+    vibes.iter().map(|v| v.path.to_string()).collect()
+}
+
+fn pins(library: &Library) -> Vec<String> {
+    library
+        .list_pinned_companion_vibes(HOST)
+        .expect("pins")
+        .into_iter()
+        .map(|p| p.vibe_slug)
+        .collect()
+}
+
+#[test]
+fn guessing_pairing_codes_withdraws_the_code() {
+    let pair = Pair::new();
+    let code = pair.server.create_pairing().code;
+    for _ in 0..MAX_PAIRING_ATTEMPTS {
+        let guess = CompanionClient::pair(&pair.url(), "not-it", "Stranger");
+        assert!(matches!(guess, Err(CompanionError::InvalidPairingCode)));
+    }
+    let late = CompanionClient::pair(&pair.url(), &code, "Stranger");
+    assert!(matches!(late, Err(CompanionError::InvalidPairingCode)));
+}
+
+#[test]
+fn tracks_scanned_after_a_sync_reach_the_phone() {
+    let mut pair = Pair::new();
+    pair.add_file("a.flac", b"a", Some("a"));
+    pair.sync();
+    assert!(pair.sync().import.unchanged, "nothing changed in between");
+    pair.add_file("b.flac", b"b", Some("b"));
+    assert_eq!(pair.sync().import.tracks_imported, 2);
+}
+
+#[test]
+fn a_catalog_over_ten_megabytes_syncs() {
+    let mut pair = Pair::new();
+    let long_comment = "x".repeat(20_000);
+    let tracks: Vec<ScannedTrack> = (0..600)
+        .map(|i| {
+            let mut track = scanned(Path::new(&format!("/m/{i}.flac")), 1, None);
+            track.tags.comment = Some(long_comment.clone());
+            track
+        })
+        .collect();
+    pair.desktop.upsert_scanned_batch(&tracks).expect("scan");
+    assert_eq!(pair.sync().import.tracks_imported, 600);
+}
+
+#[test]
+fn key_bpm_and_missing_files_show_on_the_phone() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    pair.desktop
+        .replace_dj_key_bpm(
+            KeyBpmSource::Rekordbox,
+            &[overtone_library::DjKeyBpm {
+                track_id: track,
+                bpm: Some(174.0),
+                key: Some("Am".to_string()),
+            }],
+        )
+        .expect("import");
+    pair.desktop
+        .set_missing(&[track], Some(5))
+        .expect("missing");
+    pair.sync();
+
+    let on_phone = pair.phone.track(pair.phone_id(track)).expect("track");
+    let on_desktop = pair.desktop.track(track).expect("track");
+    assert_eq!(on_phone.key_bpm, on_desktop.key_bpm);
+    assert_eq!(on_phone.missing_since, Some(5));
+}
+
+#[test]
+fn a_missing_track_stays_playable_when_its_audio_is_on_the_phone() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    pair.sync();
+    let local = pair.phone_id(track);
+    pair.download(local);
+    pair.desktop
+        .set_missing(&[track], Some(5))
+        .expect("missing");
+    pair.sync();
+    assert_eq!(pair.phone.track(local).expect("track").missing_since, None);
+}
+
+#[test]
+fn a_replaced_file_is_downloaded_again_but_a_retagged_one_is_not() {
+    for hashes in [(Some("before"), Some("after")), (None, None)] {
+        let mut pair = Pair::new();
+        let track = pair.add_file("a.flac", b"before", hashes.0);
+        pair.sync();
+        let local = pair.phone_id(track);
+        pair.download(local);
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        pair.add_file("a.flac", b"after!!", hashes.1);
+        pair.sync();
+        let audio = std::fs::read(pair.download(local)).expect("read");
+        assert_eq!(audio, b"after!!");
+    }
+
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"audio", Some("same"));
+    pair.sync();
+    let local = pair.phone_id(track);
+    let cached = pair.download(local);
+    pair.add_file("a.flac", b"audio and tags", Some("same"));
+    pair.sync();
+    assert!(cached.is_file(), "a tag edit keeps the cached audio");
+}
+
+#[test]
+fn a_renamed_desktop_file_keeps_its_phone_track() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.wav", b"a", Some("a"));
+    pair.sync();
+    let local = pair.phone_id(track);
+
+    // As a conversion does: the same track, at a new path.
+    let database = rusqlite::Connection::open(pair.dir.path().join("desktop.sqlite")).expect("db");
+    database
+        .execute(
+            "UPDATE tracks SET path = '/m/a.flac' WHERE id = ?1",
+            [track.0],
+        )
+        .expect("move");
+    pair.sync();
+    assert_eq!(pair.phone_id(track), local);
+    let tracks = pair.phone.tracks().expect("tracks");
+    assert_eq!(tracks.len(), 1);
+    assert!(tracks[0].path.ends_with("/a.flac"));
+}
+
+#[test]
+fn a_recomputed_waveform_replaces_the_phones_copy() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    pair.desktop.save_waveform(track, 1, &[1]).expect("save");
+    pair.sync();
+    let local = pair.phone_id(track);
+    pair.phone.save_waveform(local, 1, &[1]).expect("fetched");
+
+    pair.desktop.create_vibe(&path("Other")).expect("vibe");
+    pair.sync();
+    assert!(
+        pair.phone.waveform(local).expect("query").is_some(),
+        "an unrelated change keeps it"
+    );
+
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    pair.desktop.save_waveform(track, 2, &[2]).expect("save");
+    pair.sync();
+    assert!(pair.phone.waveform(local).expect("query").is_none());
+}
+
+#[test]
+fn a_new_download_survives_pins_that_fill_the_cache() {
+    let mut pair = Pair::new();
+    let pinned = pair.add_file("pinned.flac", &vec![0; 2 * MEGABYTE], Some("a"));
+    let other = pair.add_file("other.flac", &vec![1; MEGABYTE], Some("b"));
+    let third = pair.add_file("third.flac", &vec![2; MEGABYTE], Some("c"));
+    let vibe = pair.desktop.create_vibe(&path("Peak")).expect("vibe");
+    pair.desktop
+        .assign_vibe(&[pinned], vibe.id)
+        .expect("assign");
+    pair.sync();
+    pair.phone.pin_companion_vibe(HOST, "peak").expect("pin");
+    pair.limit_cache_to_mb(1);
+
+    let pinned = pair.download(pair.phone_id(pinned));
+    let other = pair.download(pair.phone_id(other));
+    assert!(other.is_file(), "the track about to play stays");
+    let third = pair.download(pair.phone_id(third));
+    assert!(third.is_file());
+    assert!(!other.is_file(), "older unpinned tracks still make room");
+    assert!(pinned.is_file());
+}
+
+#[test]
+fn desktop_vibe_renames_and_deletes_reach_the_phone() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    let dubs = pair.desktop.create_vibe(&path("Dubs")).expect("vibe");
+    let deep = pair.desktop.create_vibe(&path("Dubs/Deep")).expect("vibe");
+    let gone = pair.desktop.create_vibe(&path("Gone")).expect("vibe");
+    let used = pair.desktop.create_vibe(&path("Used here")).expect("vibe");
+    pair.desktop.assign_vibe(&[track], deep.id).expect("assign");
+    pair.sync();
+    pair.phone
+        .pin_companion_vibe(HOST, "dubs/deep")
+        .expect("pin");
+    pair.phone.pin_companion_vibe(HOST, "gone").expect("pin");
+    // A track in a folder on the phone uses one of the desktop's Vibes.
+    let (local_file, _) = pair
+        .phone
+        .upsert_scanned(&scanned(Path::new("/sdcard/x.flac"), 1, None))
+        .expect("scan");
+    let used_on_phone = pair
+        .phone
+        .vibe_by_path(&path("Used here"))
+        .expect("query")
+        .expect("vibe");
+    pair.phone
+        .assign_vibe(&[local_file], used_on_phone.id)
+        .expect("assign");
+
+    pair.desktop
+        .rename_vibe(dubs.id, &path("Rollers"))
+        .expect("rename");
+    pair.desktop.delete_vibe(gone.id).expect("delete");
+    pair.desktop.delete_vibe(used.id).expect("delete");
+    pair.sync();
+
+    assert_eq!(names(&pair.phone), ["Rollers", "Rollers/Deep", "Used here"]);
+    assert_eq!(pins(&pair.phone), ["rollers/deep"]);
+    let on_phone = pair.phone.track(pair.phone_id(track)).expect("track");
+    let deep = pair
+        .phone
+        .vibe_by_path(&path("Rollers/Deep"))
+        .expect("query")
+        .expect("vibe");
+    assert_eq!(on_phone.vibes, [deep.id]);
+}
+
+#[test]
+fn vibes_that_trade_or_reuse_names_end_up_like_the_desktop() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    let a = pair.desktop.create_vibe(&path("A")).expect("vibe");
+    let b = pair.desktop.create_vibe(&path("B")).expect("vibe");
+    pair.desktop.assign_vibe(&[track], a.id).expect("assign");
+    pair.sync();
+    pair.phone.pin_companion_vibe(HOST, "a").expect("pin");
+
+    // B goes and A takes its name.
+    pair.desktop.delete_vibe(b.id).expect("delete");
+    pair.desktop.rename_vibe(a.id, &path("B")).expect("rename");
+    pair.sync();
+    assert_eq!(names(&pair.phone), ["B"]);
+    assert_eq!(pins(&pair.phone), ["b"]);
+
+    // B and C trade names.
+    let c = pair.desktop.create_vibe(&path("C")).expect("vibe");
+    pair.sync();
+    for (id, name) in [(a.id, "Z"), (c.id, "B"), (a.id, "C")] {
+        pair.desktop.rename_vibe(id, &path(name)).expect("rename");
+    }
+    pair.sync();
+    assert_eq!(names(&pair.phone), ["B", "C"]);
+    let on_phone = pair.phone.track(pair.phone_id(track)).expect("track");
+    let c_on_phone = pair
+        .phone
+        .vibe_by_path(&path("C"))
+        .expect("query")
+        .expect("vibe");
+    assert_eq!(on_phone.vibes, [c_on_phone.id]);
+}
+
+#[test]
+fn a_locked_desktop_library_keeps_phone_edits_queued() {
+    let mut pair = Pair::new();
+    let database = rusqlite::Connection::open(pair.dir.path().join("desktop.sqlite")).expect("db");
+    pair.queue(&CompanionOp::VibeCreate {
+        path: "From phone".to_string(),
+    });
+    database.execute_batch("BEGIN IMMEDIATE").expect("lock");
+    let blocked = pair.try_sync();
+    database.execute_batch("ROLLBACK").expect("unlock");
+    assert!(
+        matches!(blocked, Err(CompanionError::HttpStatus { status: 503, .. })),
+        "{blocked:?}"
+    );
+    assert_eq!(pair.pending(), 1);
+
+    assert_eq!(pair.sync().ops_pushed, 1);
+    assert_eq!(pair.pending(), 0);
+    assert_eq!(names(&pair.desktop), ["From phone"]);
+}
+
+#[test]
+fn the_newer_edit_wins() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    let report = QualityReport {
+        verdict: QualityVerdict::Warning,
+        cutoff_hz: None,
+        confidence: None,
+        reason: None,
+        analyzer_version: 1,
+        analyzed_at: 1,
+        review: ReviewStatus::Unreviewed,
+        reviewed_at: None,
+        spectral_verdict: None,
+        spectral_confidence: None,
+        model: None,
+    };
+    pair.desktop
+        .save_quality_report(track, &report)
+        .expect("report");
+    pair.sync();
+    let local = pair.phone_id(track);
+    let edit_on_phone = |pair: &Pair, value: &str| {
+        pair.phone
+            .set_user_field(local, MetadataField::Label, Some(value))
+            .expect("edit");
+        pair.queue(&CompanionOp::SetFieldOverride {
+            remote_track_id: track.0,
+            field: MetadataField::Label,
+            value: Some(value.to_string()),
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let label = |library: &Library, id: TrackId| {
+        library
+            .field_value(id, MetadataField::Label)
+            .expect("field")
+            .value
+    };
+
+    // The phone edits first, then the desktop. The phone syncs last.
+    edit_on_phone(&pair, "older");
+    pair.queue(&CompanionOp::SetReview {
+        remote_track_id: track.0,
+        review: ReviewStatus::ReplaceWanted,
+    });
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    pair.desktop
+        .set_user_field(track, MetadataField::Label, Some("newer"))
+        .expect("edit");
+    pair.desktop
+        .set_review(track, ReviewStatus::VerifiedOk)
+        .expect("review");
+    let summary = pair.sync();
+    assert_eq!((summary.ops_pushed, summary.ops_skipped), (0, 2));
+    assert_eq!(label(&pair.desktop, track).as_deref(), Some("newer"));
+    assert_eq!(label(&pair.phone, local).as_deref(), Some("newer"));
+    let review = pair.desktop.track(track).expect("track").quality;
+    assert_eq!(review.expect("report").review, ReviewStatus::VerifiedOk);
+
+    // The phone edits last.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    edit_on_phone(&pair, "newest");
+    assert_eq!(pair.sync().ops_pushed, 1);
+    assert_eq!(label(&pair.desktop, track).as_deref(), Some("newest"));
+}
+
+#[test]
+fn a_rejected_edit_is_undone_on_the_phone() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    pair.sync();
+    let local = pair.phone_id(track);
+    let vibe = pair.phone.create_vibe(&path("Nowhere")).expect("vibe");
+    pair.phone.assign_vibe(&[local], vibe.id).expect("assign");
+    pair.queue(&CompanionOp::VibeAssign {
+        remote_track_id: track.0,
+        vibe_slug: "nowhere".to_string(),
+    });
+    // The desktop has no such Vibe and nothing else changed there.
+    let summary = pair.sync();
+    assert_eq!(summary.ops_skipped, 1);
+    assert_eq!(pair.phone.track(local).expect("track").vibes, []);
+}
+
+#[test]
+fn pairing_again_keeps_preferences_pins_and_queued_edits() {
+    let mut pair = Pair::new();
+    pair.sync();
+    pair.limit_cache_to_mb(8192);
+    pair.phone.create_vibe(&path("Peak")).expect("vibe");
+    pair.phone.pin_companion_vibe(HOST, "peak").expect("pin");
+    pair.queue(&CompanionOp::VibeCreate {
+        path: "Peak".to_string(),
+    });
+    let host = pair
+        .phone
+        .upsert_companion_host(HOST, "Mac", "http://10.0.0.2:4242", "new-token")
+        .expect("pair again");
+    assert_eq!(host.cache_limit_mb, 8192);
+    assert_eq!(host.last_rev, 0, "the next sync asks for everything");
+    assert_eq!(pins(&pair.phone), ["peak"]);
+    assert_eq!(pair.pending(), 1);
+}
+
+/// Writes one second of 24-bit stereo silence.
+fn write_wav(path: &Path, sample_rate: u32) {
+    let data_len = sample_rate * 6;
+    let mut wav = Vec::new();
+    wav.extend(b"RIFF");
+    wav.extend((36 + data_len).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(2u16.to_le_bytes());
+    wav.extend(sample_rate.to_le_bytes());
+    wav.extend((sample_rate * 6).to_le_bytes());
+    wav.extend(6u16.to_le_bytes());
+    wav.extend(24u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(data_len.to_le_bytes());
+    wav.resize(44 + data_len as usize, 0);
+    std::fs::write(path, wav).expect("write wav");
+}
+
+#[test]
+fn hi_res_files_transcode_to_compact_aac() {
+    if overtone_ffmpeg::Ffmpeg::locate().is_err() {
+        eprintln!("skipped: ffmpeg isn't installed");
+        return;
+    }
+    let mut pair = Pair::new();
+    let file = pair.dir.path().join("hires.wav");
+    write_wav(&file, 96_000);
+    let mut track = scanned(&file, 1, Some("hires"));
+    track.properties.format = Some(AudioFormat::Wav);
+    track.properties.sample_rate_hz = Some(96_000);
+    let (track, _) = pair.desktop.upsert_scanned(&track).expect("scan");
+    pair.sync();
+    pair.phone
+        .update_companion_host_prefs(HOST, CompanionAudioQuality::Aac256, 4096)
+        .expect("prefs");
+    let audio = std::fs::read(pair.download(pair.phone_id(track))).expect("read");
+    assert_eq!(&audio[4..8], b"ftyp", "an MP4 file");
+}

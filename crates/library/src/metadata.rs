@@ -13,7 +13,7 @@
 
 use overtone_model::{
     FieldSource, FieldValue, MetadataField, MetadataSuggestion, NewSuggestion, SuggestionId,
-    SuggestionStatus, TrackId, TrackTags,
+    SuggestionStatus, TrackId, TrackTags, UnixMillis,
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -128,6 +128,18 @@ impl Library {
         field: MetadataField,
         value: Option<&str>,
     ) -> Result<FieldValue, LibraryError> {
+        self.set_user_field_at(track, field, value, now_millis())
+    }
+
+    /// [`Self::set_user_field`] for an edit made at `set_at`, such as one
+    /// made on a paired phone before it synced.
+    pub fn set_user_field_at(
+        &self,
+        track: TrackId,
+        field: MetadataField,
+        value: Option<&str>,
+        set_at: UnixMillis,
+    ) -> Result<FieldValue, LibraryError> {
         if field == MetadataField::Comment {
             return Err(LibraryError::FieldNotAllowed {
                 field,
@@ -142,9 +154,25 @@ impl Library {
              ON CONFLICT (track_id, field) DO UPDATE SET value = excluded.value, \
              source = 'user', provider = NULL, provider_ref = NULL, suggestion_id = NULL, \
              set_at = excluded.set_at",
-            params![track.0, field.as_str(), value, now_millis()],
+            params![track.0, field.as_str(), value, set_at],
         )?;
         Ok(resolve(field, &tags, self.field_override(track, field)?))
+    }
+
+    /// When the field's current override was set, if it has one.
+    pub fn field_override_set_at(
+        &self,
+        track: TrackId,
+        field: MetadataField,
+    ) -> Result<Option<UnixMillis>, LibraryError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT set_at FROM track_field_overrides WHERE track_id = ?1 AND field = ?2",
+                params![track.0, field.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     /// Drops the DJ's or an accepted lookup's value, so the file's value

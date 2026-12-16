@@ -2,9 +2,10 @@
 //! devices, remote track mappings + local audio cache state, offline vibe
 //! pins, mobile mutation outbox, and desktop op deduplication.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use overtone_model::{TrackId, UnixMillis};
+use overtone_model::{TrackId, UnixMillis, VibeId};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -83,6 +84,8 @@ pub struct CompanionTrack {
     pub cache_quality: Option<CompanionAudioQuality>,
     pub cache_bytes: u64,
     pub last_played_at: Option<UnixMillis>,
+    /// When the desktop computed the waveform last seen in its catalog.
+    pub remote_waveform_at: Option<UnixMillis>,
 }
 
 /// A Vibe slug pinned for offline download on mobile.
@@ -104,8 +107,6 @@ pub struct CompanionOutboxEntry {
     pub payload: String,
     pub created_at: UnixMillis,
 }
-
-const SERVER_REV_SETTING_KEY: &str = "companion_server_rev";
 
 fn decode_host(row: &rusqlite::Row<'_>) -> rusqlite::Result<CompanionHost> {
     let quality_raw: String = row.get(6)?;
@@ -144,26 +145,27 @@ fn decode_companion_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<Companion
         cache_quality,
         cache_bytes: row.get::<_, u64>(6)?,
         last_played_at: row.get(7)?,
+        remote_waveform_at: row.get(8)?,
     })
 }
 
 impl Library {
     // --- Server revision counter (desktop) ---
 
-    /// Returns the monotonic companion catalog revision on this desktop host.
+    /// Returns the companion catalog revision on this desktop host. Database
+    /// triggers raise it on every write to a table the catalog is built from
+    /// (see `0018_companion_revision.sql`), so nothing bumps it by hand.
     pub fn companion_server_rev(&self) -> Result<u64, LibraryError> {
-        Ok(self.setting::<u64>(SERVER_REV_SETTING_KEY)?.unwrap_or(1))
-    }
-
-    /// Increments and returns the desktop companion catalog revision.
-    pub fn bump_companion_server_rev(&self) -> Result<u64, LibraryError> {
-        let next = self.companion_server_rev()?.saturating_add(1);
-        self.set_setting(SERVER_REV_SETTING_KEY, &next)?;
-        Ok(next)
+        Ok(self
+            .conn
+            .query_row("SELECT rev FROM companion_revision", [], |row| row.get(0))?)
     }
 
     // --- Paired hosts (mobile) ---
 
+    /// Saves a paired desktop. Pairing again with a known host keeps its
+    /// preferences, pins, and queued edits, and asks for a full catalog on the
+    /// next sync in case the desktop library was replaced.
     pub fn upsert_companion_host(
         &self,
         host_id: &str,
@@ -178,7 +180,8 @@ impl Library {
              ON CONFLICT (host_id) DO UPDATE SET \
                 name = excluded.name, \
                 base_url = excluded.base_url, \
-                token = excluded.token",
+                token = excluded.token, \
+                last_rev = 0",
             params![host_id, name, base_url, token, now],
         )?;
         self.companion_host(host_id)?
@@ -358,7 +361,7 @@ impl Library {
             .conn
             .query_row(
                 "SELECT track_id, host_id, remote_track_id, remote_audio_hash, \
-                        cache_path, cache_quality, cache_bytes, last_played_at \
+                        cache_path, cache_quality, cache_bytes, last_played_at, remote_waveform_at \
                  FROM companion_tracks WHERE track_id = ?1",
                 [track_id.0],
                 decode_companion_track,
@@ -375,12 +378,39 @@ impl Library {
             .conn
             .query_row(
                 "SELECT track_id, host_id, remote_track_id, remote_audio_hash, \
-                        cache_path, cache_quality, cache_bytes, last_played_at \
+                        cache_path, cache_quality, cache_bytes, last_played_at, remote_waveform_at \
                  FROM companion_tracks WHERE host_id = ?1 AND remote_track_id = ?2",
                 params![host_id, remote_track_id],
                 decode_companion_track,
             )
             .optional()?)
+    }
+
+    /// Changes the synthetic path of a companion track after the desktop moved
+    /// or renamed its file. Nothing on disk moves.
+    pub fn set_companion_track_path(
+        &self,
+        track_id: TrackId,
+        path: &str,
+    ) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "UPDATE tracks SET path = ?2 WHERE id = ?1 \
+             AND id IN (SELECT track_id FROM companion_tracks)",
+            params![track_id.0, path],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_companion_waveform_time(
+        &self,
+        track_id: TrackId,
+        remote_waveform_at: Option<UnixMillis>,
+    ) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "UPDATE companion_tracks SET remote_waveform_at = ?2 WHERE track_id = ?1",
+            params![track_id.0, remote_waveform_at],
+        )?;
+        Ok(())
     }
 
     pub fn update_companion_track_cache(
@@ -426,7 +456,8 @@ impl Library {
     ) -> Result<Vec<CompanionTrack>, LibraryError> {
         let mut stmt = self.conn.prepare(
             "SELECT ct.track_id, ct.host_id, ct.remote_track_id, ct.remote_audio_hash, \
-                    ct.cache_path, ct.cache_quality, ct.cache_bytes, ct.last_played_at \
+                    ct.cache_path, ct.cache_quality, ct.cache_bytes, ct.last_played_at, \
+                    ct.remote_waveform_at \
              FROM companion_tracks ct \
              WHERE ct.host_id = ?1 \
                AND ct.cache_path IS NOT NULL \
@@ -441,6 +472,57 @@ impl Library {
         )?;
         let rows = stmt.query_map([host_id], decode_companion_track)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    // --- Vibe mapping (mobile) ---
+
+    /// The local Vibe for each desktop Vibe of `host_id` seen in the last sync.
+    pub fn companion_vibe_map(&self, host_id: &str) -> Result<HashMap<i64, VibeId>, LibraryError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT remote_vibe_id, vibe_id FROM companion_vibes WHERE host_id = ?1")?;
+        let rows = stmt.query_map([host_id], |row| Ok((row.get(0)?, VibeId(row.get(1)?))))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Replaces the desktop-to-local Vibe mapping of `host_id`.
+    pub fn replace_companion_vibe_map(
+        &self,
+        host_id: &str,
+        pairs: &HashMap<i64, VibeId>,
+    ) -> Result<(), LibraryError> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM companion_vibes WHERE host_id = ?1", [host_id])?;
+        for (remote_id, vibe) in pairs {
+            tx.execute(
+                "INSERT OR REPLACE INTO companion_vibes (vibe_id, host_id, remote_vibe_id) \
+                 VALUES (?1, ?2, ?3)",
+                params![vibe.0, host_id, remote_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Whether `vibe` or a Vibe nested in it holds a track that isn't from
+    /// `host_id`, such as one in a folder on the phone.
+    pub fn vibe_has_tracks_outside_host(
+        &self,
+        vibe: VibeId,
+        host_id: &str,
+    ) -> Result<bool, LibraryError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS ( \
+                 SELECT 1 FROM vibes root \
+                 JOIN vibes v ON v.id = root.id \
+                    OR substr(v.slug, 1, length(root.slug) + 1) = root.slug || '/' \
+                 JOIN track_vibes tv ON tv.vibe_id = v.id \
+                 LEFT JOIN companion_tracks ct \
+                    ON ct.track_id = tv.track_id AND ct.host_id = ?2 \
+                 WHERE root.id = ?1 AND ct.track_id IS NULL)",
+            params![vibe.0, host_id],
+            |row| row.get(0),
+        )?)
     }
 
     // --- Offline Vibe pins (mobile) ---
@@ -495,7 +577,8 @@ impl Library {
     ) -> Result<Vec<CompanionTrack>, LibraryError> {
         let mut stmt = self.conn.prepare(
             "SELECT DISTINCT ct.track_id, ct.host_id, ct.remote_track_id, ct.remote_audio_hash, \
-                    ct.cache_path, ct.cache_quality, ct.cache_bytes, ct.last_played_at \
+                    ct.cache_path, ct.cache_quality, ct.cache_bytes, ct.last_played_at, \
+                    ct.remote_waveform_at \
              FROM companion_tracks ct \
              JOIN track_vibes tv ON tv.track_id = ct.track_id \
              JOIN vibes v ON v.id = tv.vibe_id \
@@ -708,5 +791,92 @@ mod tests {
         lib.record_applied_companion_op("op-1", "dev-1")
             .expect("record");
         assert!(lib.has_applied_companion_op("op-1").expect("applied"));
+    }
+
+    /// Runs `write` and asserts the catalog revision went up.
+    fn assert_bumps(lib: &mut Library, what: &str, write: impl FnOnce(&mut Library)) {
+        let before = lib.companion_server_rev().expect("rev");
+        write(lib);
+        assert!(
+            lib.companion_server_rev().expect("rev") > before,
+            "{what} must raise the catalog revision"
+        );
+    }
+
+    #[test]
+    fn every_kind_of_catalog_change_raises_the_revision() {
+        let mut lib = Library::open_in_memory().expect("open");
+        let mut track = TrackId(0);
+        assert_bumps(&mut lib, "a scanned track", |lib| {
+            track = insert_dummy_track(lib, "/m/a.flac");
+        });
+        assert_bumps(&mut lib, "a missing file", |lib| {
+            lib.set_missing(&[track], Some(5)).expect("missing");
+        });
+        assert_bumps(&mut lib, "an analyzed key", |lib| {
+            let analyzer = crate::Analyzer {
+                algorithm: "test",
+                version: 1,
+            };
+            let row = crate::Analyzed {
+                track_id: track,
+                value: Some("Am".to_string()),
+            };
+            lib.save_analyzed_keys(analyzer, &[row]).expect("key");
+        });
+        assert_bumps(&mut lib, "a waveform", |lib| {
+            lib.save_waveform(track, 1, &[1, 2, 3]).expect("waveform");
+        });
+        assert_bumps(&mut lib, "an accepted suggestion", |lib| {
+            let suggestion = overtone_model::NewSuggestion {
+                field: overtone_model::MetadataField::Year,
+                value: "2015".to_string(),
+                provider: "test".to_string(),
+                provider_ref: None,
+                confidence: None,
+            };
+            lib.add_suggestions(track, &[suggestion]).expect("add");
+            let id = lib.suggestions(Some(track), None).expect("list")[0].id;
+            lib.accept_suggestion(id, true).expect("accept");
+        });
+        assert_bumps(&mut lib, "a Vibe", |lib| {
+            let vibe = lib
+                .create_vibe(&"Dubs".parse().expect("path"))
+                .expect("vibe");
+            lib.assign_vibe(&[track], vibe.id).expect("assign");
+        });
+        assert_bumps(&mut lib, "a forgotten track", |lib| {
+            lib.forget_track(track).expect("forget");
+        });
+
+        let before = lib.companion_server_rev().expect("rev");
+        lib.set_setting("theme", &"dark").expect("setting");
+        assert_eq!(lib.companion_server_rev().expect("rev"), before);
+    }
+
+    #[test]
+    fn pins_follow_renames_and_deletes() {
+        let lib = Library::open_in_memory().expect("open");
+        lib.upsert_companion_host("h", "Mac", "http://mac", "tok")
+            .expect("host");
+        let dubs = lib.create_vibe(&"Dubs".parse().expect("path")).expect("a");
+        lib.create_vibe(&"Dubs/Deep".parse().expect("path"))
+            .expect("b");
+        lib.pin_companion_vibe("h", "dubs").expect("pin");
+        lib.pin_companion_vibe("h", "dubs/deep").expect("pin");
+
+        lib.rename_vibe(dubs.id, &"Rollers".parse().expect("path"))
+            .expect("rename");
+        let pins = |lib: &Library| -> Vec<String> {
+            lib.list_pinned_companion_vibes("h")
+                .expect("pins")
+                .into_iter()
+                .map(|p| p.vibe_slug)
+                .collect()
+        };
+        assert_eq!(pins(&lib), ["rollers", "rollers/deep"]);
+
+        lib.delete_vibe(dubs.id).expect("delete");
+        assert!(pins(&lib).is_empty());
     }
 }

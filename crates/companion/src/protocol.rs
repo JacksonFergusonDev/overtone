@@ -2,8 +2,8 @@
 
 use overtone_library::CompanionAudioQuality;
 use overtone_model::{
-    AudioProperties, EmbeddedKeyBpm, LoudnessReport, MetadataField, QualityReport, ReviewStatus,
-    TrackTags, UnixMillis,
+    AudioProperties, GridReview, KeyBpmReading, LoudnessReport, MetadataField, QualityReport,
+    ReviewStatus, TrackTags, UnixMillis,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -58,6 +58,8 @@ pub struct PairResponse {
 /// A Vibe exported in the catalog snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogVibe {
+    /// The desktop's ID for the Vibe, which stays the same when it is renamed.
+    pub remote_vibe_id: i64,
     pub path: String,
     pub slug: String,
     pub created_at: UnixMillis,
@@ -80,12 +82,15 @@ pub struct CatalogTrack {
     pub audio_hash: Option<String>,
     pub properties: AudioProperties,
     pub tags: TrackTags,
-    pub embedded: EmbeddedKeyBpm,
+    /// Every key and BPM source the desktop knows for the track.
+    pub key_bpm: Vec<KeyBpmReading>,
+    pub grid_review: Option<GridReview>,
     pub vibe_slugs: Vec<String>,
     pub quality: Option<QualityReport>,
     pub loudness: Option<LoudnessReport>,
     pub field_overrides: Vec<CatalogFieldOverride>,
-    pub has_waveform: bool,
+    /// When the desktop computed the waveform; `None` if it has none.
+    pub waveform_at: Option<UnixMillis>,
     pub added_at: UnixMillis,
     pub missing_since: Option<UnixMillis>,
 }
@@ -164,11 +169,15 @@ pub struct CompanionOpEnvelope {
 /// Request body for `POST /v1/ops`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpsBatchRequest {
+    /// The phone's clock when it sent the batch. The desktop subtracts each
+    /// op's `created_at` from it to learn the edit's age, so a phone whose
+    /// clock is wrong still has its edits ordered correctly.
+    pub sent_at: UnixMillis,
     pub ops: Vec<CompanionOpEnvelope>,
 }
 
-/// An operation that the desktop host skipped (for example, the track no longer
-/// exists on desktop) so the mobile client can still clear it from its outbox.
+/// An operation the desktop host will never apply (for example, the track no
+/// longer exists there, or the desktop has a newer edit), so the mobile client can still clear it from its outbox.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkippedOp {
     pub op_id: String,

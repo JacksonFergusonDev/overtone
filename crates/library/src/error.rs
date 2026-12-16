@@ -43,3 +43,28 @@ pub enum LibraryError {
     #[error("unexpected value {value:?} in column {column}")]
     Corrupt { column: &'static str, value: String },
 }
+
+impl LibraryError {
+    /// Whether the same operation could succeed later: the database was
+    /// locked or the disk was full or unreadable, rather than the request
+    /// being impossible.
+    pub fn is_transient(&self) -> bool {
+        use rusqlite::ErrorCode;
+        match self {
+            Self::Io { .. } => true,
+            Self::Sqlite(err) => matches!(
+                err.sqlite_error_code(),
+                Some(
+                    ErrorCode::DatabaseBusy
+                        | ErrorCode::DatabaseLocked
+                        | ErrorCode::DiskFull
+                        | ErrorCode::SystemIoFailure
+                        | ErrorCode::CannotOpen
+                        | ErrorCode::ReadOnly
+                        | ErrorCode::OutOfMemory
+                )
+            ),
+            _ => false,
+        }
+    }
+}

@@ -9,6 +9,11 @@ use uuid::Uuid;
 /// Lifetime of a generated 6-digit pairing code.
 pub const PAIRING_CODE_TTL: Duration = Duration::from_mins(5);
 
+/// Wrong guesses allowed before a pairing code stops working. A 6-digit code
+/// has only a million values, so without a limit anyone on the network could
+/// try them all before it expires.
+pub const MAX_PAIRING_ATTEMPTS: u32 = 5;
+
 /// Generates a 256-bit random hex bearer token from two v4 UUIDs.
 pub fn generate_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
@@ -46,6 +51,7 @@ pub fn now_millis() -> UnixMillis {
 pub struct ActivePairing {
     pub code: String,
     pub expires_at: UnixMillis,
+    failed_attempts: u32,
 }
 
 impl ActivePairing {
@@ -54,11 +60,29 @@ impl ActivePairing {
         Self {
             code: generate_pairing_code(),
             expires_at: now_millis().saturating_add(ttl_ms),
+            failed_attempts: 0,
         }
     }
 
     pub fn matches(&self, candidate: &str) -> bool {
         now_millis() <= self.expires_at && self.code == candidate.trim()
+    }
+
+    /// Checks `candidate` against the code in `slot`. The code is used up by a
+    /// match, and withdrawn after [`MAX_PAIRING_ATTEMPTS`] wrong guesses.
+    pub fn redeem(slot: &mut Option<Self>, candidate: &str) -> bool {
+        let Some(session) = slot.as_mut() else {
+            return false;
+        };
+        if session.matches(candidate) {
+            *slot = None;
+            return true;
+        }
+        session.failed_attempts += 1;
+        if session.failed_attempts >= MAX_PAIRING_ATTEMPTS {
+            *slot = None;
+        }
+        false
     }
 }
 
@@ -90,5 +114,25 @@ mod tests {
         assert!(session.code.chars().all(|c| c.is_ascii_digit()));
         assert!(session.matches(&session.code));
         assert!(!session.matches("000000x"));
+    }
+
+    #[test]
+    fn a_code_works_once_and_not_after_too_many_wrong_guesses() {
+        let session = ActivePairing::new();
+        let code = session.code.clone();
+        let mut slot = Some(session);
+        for _ in 1..MAX_PAIRING_ATTEMPTS {
+            assert!(!ActivePairing::redeem(&mut slot, "wrong"));
+        }
+        assert!(ActivePairing::redeem(&mut slot, &code));
+        assert!(!ActivePairing::redeem(&mut slot, &code), "single use");
+
+        let session = ActivePairing::new();
+        let code = session.code.clone();
+        let mut slot = Some(session);
+        for _ in 0..MAX_PAIRING_ATTEMPTS {
+            assert!(!ActivePairing::redeem(&mut slot, "wrong"));
+        }
+        assert!(!ActivePairing::redeem(&mut slot, &code), "locked out");
     }
 }
