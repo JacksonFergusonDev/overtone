@@ -197,7 +197,7 @@ describe("MirrorCard", () => {
 
   it("never counts past the last file", async () => {
     vi.spyOn(backend, "mirrorStatus").mockResolvedValue([STATUS]);
-    let finish = (_: ServerMirrorReport) => {};
+    let finish: (report: ServerMirrorReport) => void = () => {};
     let report: ((progress: MirrorProgress) => void) | undefined;
     vi.spyOn(backend, "mirrorRun").mockImplementation((_, onProgress) => {
       report = onProgress;
