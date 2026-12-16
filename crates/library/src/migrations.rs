@@ -30,6 +30,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0020_companion_conflicts.sql"),
     include_str!("../migrations/0021_mirror.sql"),
     include_str!("../migrations/0022_mirror_vibe_ids.sql"),
+    include_str!("../migrations/0023_review_fixes.sql"),
 ];
 
 /// Schema version this build creates and understands.
@@ -175,6 +176,35 @@ mod tests {
             )
             .expect("query");
         assert_eq!((slugs.as_str(), ids.as_str()), ("[\"dubs\"]", "{}"));
+    }
+
+    #[test]
+    fn a_library_from_before_migration_23_keeps_its_reader_version_mapping_and_queue() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        apply_up_to(&mut conn, 22).expect("old schema");
+        conn.execute_batch(
+            "INSERT INTO settings (key, value) VALUES ('scan.reader_version', '3');
+             INSERT INTO tracks (id, path, file_size, modified_at, added_at, updated_at)
+                 VALUES (1, '/m/a.flac', 1, 1, 1, 1);
+             INSERT INTO vibes (id, path, slug, created_at) VALUES (5, 'Dubs', 'dubs', 1);
+             INSERT INTO companion_hosts (host_id, name, base_url, token, created_at)
+                 VALUES ('mac', 'Mac', 'http://mac', 't', 1);
+             INSERT INTO companion_vibes (vibe_id, host_id, remote_vibe_id) VALUES (5, 'mac', 9);
+             INSERT INTO companion_outbox (op_id, host_id, kind, payload, created_at)
+                 VALUES ('op', 'mac', 'vibe_create', '{}', 7);",
+        )
+        .expect("a library in use");
+        apply(&mut conn).expect("migrate");
+        let one = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).expect("query") };
+        assert_eq!(one("SELECT reader_version FROM tracks"), 3);
+        assert_eq!(
+            one("SELECT remote_vibe_id FROM companion_vibes WHERE vibe_id = 5 AND host_id = 'mac'"),
+            9
+        );
+        assert_eq!(
+            one("SELECT COUNT(*) FROM companion_outbox WHERE created_at = 7 AND boot_id IS NULL"),
+            1
+        );
     }
 
     #[test]

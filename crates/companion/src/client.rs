@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use overtone_library::{CompanionAudioQuality, CompanionHost, CompanionOutboxEntry, Library};
+use overtone_library::{
+    CompanionAudioQuality, CompanionHost, CompanionOutboxEntry, Library, SteadyTime,
+    on_todays_clock,
+};
 use overtone_model::TrackId;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -301,8 +304,13 @@ impl CompanionClient {
     /// writing to that exact path (no temporary file, no rename), and picks up
     /// where an earlier attempt stopped if a partial file is there: the server
     /// is asked for the rest with a `Range` header. Returns the file's final
-    /// size. The caller owns `dest`: nothing here deletes it, and the bytes are
-    /// not checked, so verify them before using the file.
+    /// size. The caller owns `dest`: it is only replaced when it can't be
+    /// continued, and the bytes are not checked, so verify them before using
+    /// the file.
+    ///
+    /// The server names each version of a file (`ETag`), and the name is kept
+    /// beside `dest` while it is incomplete. The rest is only added if it is of
+    /// the same version. A partial file without that name is started again.
     pub fn download_original_resumable(
         &self,
         remote_track_id: i64,
@@ -316,13 +324,17 @@ impl CompanionClient {
             path: dest.to_path_buf(),
             source,
         };
+        let tag_path = version_tag_path(dest);
+        let tag = std::fs::read_to_string(&tag_path).ok();
         let have = std::fs::metadata(dest).map_or(0, |m| m.len());
         let mut request = self
             .audio_agent
             .get(&url)
             .header("Authorization", &self.auth_header());
-        if have > 0 {
-            request = request.header("Range", &format!("bytes={have}-"));
+        if let Some(tag) = tag.filter(|_| have > 0) {
+            request = request
+                .header("Range", &format!("bytes={have}-"))
+                .header("If-Range", &tag);
         }
         let mut resp = request
             .call()
@@ -343,6 +355,17 @@ impl CompanionClient {
             }
         }
         let resumed = resp.status().as_u16() == 206;
+        if !resumed {
+            // In this order, so that stopping at any point leaves either no
+            // name or the name of the version that is in the file.
+            remove_if_there(&tag_path).map_err(io)?;
+            remove_if_there(dest).map_err(io)?;
+            let tag = resp.headers().get("ETag").and_then(|v| v.to_str().ok());
+            // A weak name does not promise the same bytes.
+            if let Some(tag) = tag.filter(|tag| tag.starts_with('"')) {
+                std::fs::write(&tag_path, tag).map_err(io)?;
+            }
+        }
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .write(true)
@@ -352,6 +375,7 @@ impl CompanionClient {
             .map_err(io)?;
         std::io::copy(&mut resp.body_mut().as_reader(), &mut file)
             .map_err(|e| CompanionError::Http(e.to_string()))?;
+        remove_if_there(&tag_path).map_err(io)?;
         Ok(file.metadata().map_err(io)?.len())
     }
 
@@ -377,6 +401,20 @@ impl CompanionClient {
             .send_json(&req)
             .map_err(|e| CompanionError::Http(e.to_string()))?;
         parse_json_response(&mut resp)
+    }
+}
+
+/// Where the server's name for the version in a partial file is kept.
+fn version_tag_path(partial: &Path) -> PathBuf {
+    let mut name = partial.as_os_str().to_owned();
+    name.push(".etag");
+    PathBuf::from(name)
+}
+
+fn remove_if_there(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
     }
 }
 
@@ -433,13 +471,21 @@ pub fn push_outbox(
         .iter()
         .map(|entry| (entry.op_id.clone(), entry.clone()))
         .collect();
+    // The host places an edit by its age, so the age must not depend on whether
+    // this device's clock was set meanwhile.
+    let (wall_now, steady_now) = (now_millis(), SteadyTime::now());
     let envelopes = outbox
         .into_iter()
         .map(|entry| {
             Ok(CompanionOpEnvelope {
                 op: serde_json::from_str::<CompanionOp>(&entry.payload)?,
                 op_id: entry.op_id,
-                created_at: entry.created_at,
+                created_at: on_todays_clock(
+                    entry.created_at,
+                    entry.queued_at.as_ref(),
+                    wall_now,
+                    steady_now.as_ref(),
+                ),
             })
         })
         .collect::<Result<Vec<_>, CompanionError>>()?;

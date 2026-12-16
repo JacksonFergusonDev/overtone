@@ -28,6 +28,12 @@ download: Array<PlannedDownload>,
  */
 superseded: Array<[TrackId, PlannedDownload]>, 
 /**
+ * Server tracks whose audio changed to one this Mac has already: `(old local
+ * track, local track with the new audio, server track, audio hash)`. The
+ * link goes to the second and the first is flagged superseded. No download.
+ */
+replaced: Array<[TrackId, TrackId, number, string]>, 
+/**
  * Linked tracks the server no longer has. Their files stay.
  */
 gone: Array<TrackId>, 

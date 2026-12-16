@@ -1124,3 +1124,32 @@ fn a_client_of_another_epoch_is_never_told_nothing_changed() {
     assert_eq!(other.catalog_epoch, new_epoch);
     assert_eq!(other.tracks.len(), 1, "with everything");
 }
+
+// Only where there is a clock that setting the time does not move.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_edit_keeps_its_age_when_the_phones_clock_is_corrected() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"audio", Some("a"));
+    pair.sync();
+    pair.queue(&CompanionOp::SetFieldOverride {
+        remote_track_id: track.0,
+        field: MetadataField::Title,
+        value: Some("From the phone".to_owned()),
+    });
+    // The clock was three hours slow when the edit was made.
+    rusqlite::Connection::open(pair.dir.path().join("phone.sqlite"))
+        .expect("open")
+        .execute(
+            "UPDATE companion_outbox SET created_at = created_at - 10800000",
+            [],
+        )
+        .expect("clock");
+    pair.sync();
+    let set_at = pair
+        .desktop
+        .field_override_set_at(track, MetadataField::Title)
+        .expect("query")
+        .expect("set");
+    assert!((now_millis() - set_at).abs() < 60_000, "{set_at}");
+}

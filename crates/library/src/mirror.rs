@@ -262,19 +262,25 @@ impl Library {
     /// that is linked to this server is here too, because the server may have
     /// moved its track: the plan decides, from the catalog, whether the link
     /// still is live.
+    ///
+    /// Each comes with its file name, which tells copies of one audio apart.
     pub fn mirror_candidates_with_hash(
         &self,
         host_id: &str,
         hash: &str,
-    ) -> Result<Vec<TrackId>, LibraryError> {
+    ) -> Result<Vec<(TrackId, String)>, LibraryError> {
         let mut stmt = self.conn.prepare(
-            "SELECT t.id FROM tracks t LEFT JOIN mirror_tracks m ON m.track_id = t.id \
+            "SELECT t.id, t.path FROM tracks t LEFT JOIN mirror_tracks m ON m.track_id = t.id \
              WHERE t.audio_hash = ?2 AND t.missing_since IS NULL \
              AND NOT EXISTS (SELECT 1 FROM companion_tracks c WHERE c.track_id = t.id) \
              AND (m.track_id IS NULL OR (m.host_id = ?1 AND m.state IN ('linked', 'gone'))) \
              ORDER BY t.id",
         )?;
-        let rows = stmt.query_map(params![host_id, hash], |row| Ok(TrackId(row.get(0)?)))?;
+        let rows = stmt.query_map(params![host_id, hash], |row| {
+            let path: String = row.get(1)?;
+            let name = path.rsplit(std::path::is_separator).next().unwrap_or(&path);
+            Ok((TrackId(row.get(0)?), name.to_owned()))
+        })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 }
@@ -334,7 +340,7 @@ mod tests {
         // A linked track is a candidate too: the plan checks if its link is live.
         assert_eq!(
             lib.mirror_candidates_with_hash("pi", "same").expect("c"),
-            [a, b]
+            [(a, "a.flac".to_owned()), (b, "b.flac".to_owned())]
         );
 
         // Changing only the chosen Vibes leaves the rest of the choice alone.
@@ -386,7 +392,11 @@ mod tests {
             .expect("link");
         lib.set_missing(&[missing], Some(1)).expect("missing");
         assert_eq!(
-            lib.mirror_candidates_with_hash("pi", "same").expect("c"),
+            lib.mirror_candidates_with_hash("pi", "same")
+                .expect("c")
+                .into_iter()
+                .map(|(track, _)| track)
+                .collect::<Vec<_>>(),
             [a, b, gone],
             "linked, unlinked and gone; not a placeholder, a replaced file, another server's, or a missing file"
         );

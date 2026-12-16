@@ -45,6 +45,9 @@ pub struct StoredFileState {
     pub file_size: u64,
     pub modified_at: UnixMillis,
     pub missing_since: Option<UnixMillis>,
+    /// Version of the metadata reader that last read the file, or 0 if no scan
+    /// said.
+    pub reader_version: u32,
 }
 
 const TRACK_COLUMNS: &str = "id, path, file_size, modified_at, audio_hash, format, \
@@ -89,6 +92,45 @@ impl Library {
             .collect::<Result<Vec<_>, _>>()?;
         tx.commit()?;
         Ok(results)
+    }
+
+    /// [`Self::upsert_scanned_batch_with`] for files read by version
+    /// `reader_version` of the metadata reader, which is remembered for every
+    /// record written (see [`StoredFileState::reader_version`]).
+    pub fn upsert_read_batch(
+        &mut self,
+        scanned: &[ScannedTrack],
+        refresh: bool,
+        reader_version: u32,
+    ) -> Result<Vec<(TrackId, UpsertOutcome)>, LibraryError> {
+        let now = now_millis();
+        let tx = self.conn.transaction()?;
+        let results = scanned
+            .iter()
+            .map(|track| {
+                let (id, outcome) = upsert_in(&tx, track, now, refresh)?;
+                if outcome != UpsertOutcome::Unchanged {
+                    tx.execute(
+                        "UPDATE tracks SET reader_version = ?2 \
+                         WHERE id = ?1 AND reader_version <> ?2",
+                        params![id.0, reader_version],
+                    )?;
+                }
+                Ok((id, outcome))
+            })
+            .collect::<Result<Vec<_>, LibraryError>>()?;
+        tx.commit()?;
+        Ok(results)
+    }
+
+    /// The highest track ID handed out so far. IDs are never reused, so a track
+    /// added from now on has a higher one.
+    pub fn newest_track_id(&self) -> Result<TrackId, LibraryError> {
+        Ok(TrackId(self.conn.query_row(
+            "SELECT high FROM track_id_high_water WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )?))
     }
 
     pub fn track(&self, id: TrackId) -> Result<Track, LibraryError> {
@@ -180,7 +222,7 @@ impl Library {
     pub fn file_states_under(&self, root: &str) -> Result<Vec<StoredFileState>, LibraryError> {
         let folder = root.trim_end_matches(std::path::is_separator);
         let mut stmt = self.conn.prepare(
-            "SELECT id, path, file_size, modified_at, missing_since FROM tracks \
+            "SELECT id, path, file_size, modified_at, missing_since, reader_version FROM tracks \
              WHERE ?1 = '' OR (substr(path, 1, length(?1)) = ?1 \
              AND substr(path, length(?1) + 1, 1) IN ('/', ?2)) ORDER BY path",
         )?;
@@ -192,6 +234,7 @@ impl Library {
                     file_size: row.get(2)?,
                     modified_at: row.get(3)?,
                     missing_since: row.get(4)?,
+                    reader_version: row.get(5)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -568,6 +611,7 @@ pub(crate) mod tests {
                 file_size: 1_000,
                 modified_at: 1_700_000_000_000,
                 missing_since: Some(9),
+                reader_version: 0,
             }]
         );
     }

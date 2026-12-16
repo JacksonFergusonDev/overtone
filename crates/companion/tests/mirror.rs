@@ -499,6 +499,11 @@ fn a_download_stopped_part_way_picks_up_where_it_left_off() {
         .mirror_root
         .join(format!(".{}.part", hash.replace([':', '/'], "_")));
     std::fs::write(&part, &bytes[..bytes.len() / 2]).expect("partial");
+    let tag = w.mirror_root.join(format!(
+        "{}.etag",
+        part.file_name().expect("name").to_string_lossy()
+    ));
+    std::fs::write(&tag, server_file_tag(&source)).expect("tag");
 
     let report = w.run(&config);
     assert_eq!(
@@ -507,7 +512,111 @@ fn a_download_stopped_part_way_picks_up_where_it_left_off() {
         "{report:?}"
     );
     assert_eq!(files(&w.mirror_root)["a.flac"], bytes);
-    assert!(!part.exists());
+    assert!(!part.exists() && !tag.exists());
+}
+
+/// The server's name for this version of a file.
+fn server_file_tag(path: &Path) -> String {
+    let meta = std::fs::metadata(path).expect("metadata");
+    let modified = meta
+        .modified()
+        .expect("modified")
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970");
+    format!("\"{:x}-{:x}\"", meta.len(), modified.as_nanos())
+}
+
+#[test]
+fn a_partial_file_of_another_version_is_started_again() {
+    let mut w = World::new();
+    let (id, source) = w.server_track("a.flac", 1);
+    let bytes = std::fs::read(&source).expect("read");
+    let dest = w.dir.path().join("partial");
+    let tag = w.dir.path().join("partial.etag");
+    let stale = vec![7u8; bytes.len() / 2];
+    let download = || {
+        w.client
+            .download_original_resumable(id.0, &dest)
+            .expect("download");
+        assert!(!tag.exists());
+        std::fs::read(&dest).expect("read")
+    };
+
+    // The right version goes on from what is there, whatever it holds.
+    std::fs::write(&dest, &stale).expect("partial");
+    std::fs::write(&tag, server_file_tag(&source)).expect("tag");
+    let resumed = download();
+    assert_eq!(resumed[..stale.len()], stale);
+    assert_eq!(resumed[stale.len()..], bytes[stale.len()..]);
+
+    // Retagged at the same size since, or never named: from the start.
+    for old_tag in [Some("\"1-1\""), None] {
+        std::fs::write(&dest, &stale).expect("partial");
+        if let Some(old_tag) = old_tag {
+            std::fs::write(&tag, old_tag).expect("tag");
+        }
+        assert_eq!(download(), bytes);
+    }
+}
+
+#[test]
+fn mirroring_again_after_stopping_links_the_copies_of_duplicates() {
+    let mut w = World::new();
+    let (one, _) = w.server_track("one/a.flac", 1);
+    let (two, _) = w.server_track("two/a.flac", 1);
+    let config = w.config(true, &[]);
+    assert_eq!(w.run(&config).downloaded, 2);
+    let links = |w: &World| -> BTreeMap<i64, TrackId> {
+        let links = w.mac.mirror_links(HOST).expect("links");
+        links
+            .into_iter()
+            .map(|link| (link.remote_track_id, link.track_id))
+            .collect()
+    };
+    let before = links(&w);
+    assert_eq!(before.keys().copied().collect::<Vec<_>>(), [one.0, two.0]);
+
+    w.mac.remove_mirror_config(HOST).expect("stop");
+    let config = w.config(true, &[]);
+    let report = w.run(&config);
+    assert_eq!((report.linked, report.downloaded), (2, 0), "{report:?}");
+    assert_eq!(links(&w), before, "each to the track it was");
+}
+
+#[test]
+fn audio_replaced_with_a_file_the_mac_has_is_linked_not_downloaded() {
+    let mut w = World::new();
+    let (id, source) = w.server_track("a.flac", 1);
+    let config = w.config(true, &[]);
+    w.run(&config);
+    // A better rip of the same track, copied from the Mac over the server's.
+    let mine = w.dir.path().join("my music/better.flac");
+    write_audio(&mine, 2, Fixture::Flac { bits: 16 });
+    let mine = std::fs::canonicalize(&mine).expect("canonical");
+    let mine = w.ingest(&mine).expect("ingest");
+    write_audio(&source, 2, Fixture::Flac { bits: 16 });
+    std::fs::File::options()
+        .write(true)
+        .open(&source)
+        .expect("open")
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+        .expect("mtime");
+    import_paths(&mut w.server_lib, &[source]).expect("rescan");
+
+    let files_before = files(&w.mirror_root);
+    let report = w.run(&config);
+    assert_eq!(
+        (report.superseded, report.linked, report.downloaded),
+        (1, 1, 0),
+        "{report:?}"
+    );
+    assert_eq!(files(&w.mirror_root), files_before);
+    let (_, link) = w.mac.mirror_link_for_track(mine).expect("q").expect("link");
+    assert_eq!(
+        (link.remote_track_id, link.state),
+        (id.0, MirrorState::Linked)
+    );
+    assert_eq!(w.plan(&config).already, 1);
 }
 
 #[test]
@@ -522,6 +631,8 @@ fn a_download_that_does_not_match_is_refused_and_tried_again_next_time() {
         .join(format!(".{}.part", hash.replace([':', '/'], "_")));
     // A damaged partial file: right size to resume from, wrong bytes.
     std::fs::write(&part, vec![7u8; bytes.len() / 2]).expect("damaged");
+    let tag = format!("{}.etag", part.display());
+    std::fs::write(tag, server_file_tag(&source)).expect("tag");
 
     let report = w.run(&config);
     assert_eq!(report.downloaded, 0);

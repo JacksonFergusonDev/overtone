@@ -11,6 +11,7 @@ use overtone_companion::{
 use overtone_core::CoreError;
 use overtone_core::library::{
     CompanionAudioQuality, CompanionDevice, CompanionHost, CompanionRejectedOp, Library,
+    LibraryError,
 };
 use overtone_core::model::{AudioFormat, Track, TrackId, VibeId, VibePath};
 use serde::{Deserialize, Serialize};
@@ -86,29 +87,52 @@ fn default_host_name() -> String {
         .unwrap_or_else(|| "Overtone Desktop".to_string())
 }
 
+// Edits for paired hosts. Each of these is called in the `Library::transaction`
+// that makes the edit, so that the edit and its place in the queue are one step.
+// Apart, a catalog import that came in between would take the edit for an old
+// value and undo it, and an edit that failed to be queued would never be sent.
+
+fn enqueue(library: &Library, host_id: &str, op: &CompanionOp) -> Result<(), LibraryError> {
+    let payload = serde_json::to_string(op).map_err(|err| LibraryError::Corrupt {
+        column: "companion_outbox.payload",
+        value: err.to_string(),
+    })?;
+    let op_id = Uuid::new_v4().to_string();
+    library.enqueue_companion_op(&op_id, host_id, op.kind_str(), &payload)?;
+    Ok(())
+}
+
 /// Records a global Vibe mutation (`VibeCreate`, `VibeRename`, `VibeDelete`)
 /// into the outbox for every paired desktop host.
-pub(crate) fn record_global_op(library: &Library, op: &CompanionOp) {
-    record_global_vibe_op(library, op, &HashMap::new());
+pub(crate) fn record_global_op(library: &Library, op: &CompanionOp) -> Result<(), LibraryError> {
+    record_global_vibe_op(library, op, &HashMap::new())
+}
+
+/// The ID `host_id` has for the Vibe `vibe`, if it is known to have it.
+fn remote_vibe_id(
+    library: &Library,
+    host_id: &str,
+    vibe: VibeId,
+) -> Result<Option<i64>, LibraryError> {
+    Ok(library
+        .companion_vibe_map(host_id)?
+        .into_iter()
+        .find_map(|(remote, local)| (local == vibe).then_some(remote)))
 }
 
 /// Each paired host's ID for the Vibe `vibe`, for the hosts that know it. Read
 /// before the Vibe is deleted, because its mapping goes with it.
-pub(crate) fn remote_vibe_ids(library: &Library, vibe: VibeId) -> HashMap<String, i64> {
-    let Ok(hosts) = library.list_companion_hosts() else {
-        return HashMap::new();
-    };
-    hosts
-        .into_iter()
-        .filter_map(|host| {
-            let remote = library
-                .companion_vibe_map(&host.host_id)
-                .ok()?
-                .into_iter()
-                .find_map(|(remote, local)| (local == vibe).then_some(remote))?;
-            Some((host.host_id, remote))
-        })
-        .collect()
+pub(crate) fn remote_vibe_ids(
+    library: &Library,
+    vibe: VibeId,
+) -> Result<HashMap<String, i64>, LibraryError> {
+    let mut ids = HashMap::new();
+    for host in library.list_companion_hosts()? {
+        if let Some(remote) = remote_vibe_id(library, &host.host_id, vibe)? {
+            ids.insert(host.host_id, remote);
+        }
+    }
+    Ok(ids)
 }
 
 /// [`record_global_op`] for an op that names a Vibe, with each host's ID for
@@ -117,54 +141,52 @@ pub(crate) fn record_global_vibe_op(
     library: &Library,
     op: &CompanionOp,
     remote_ids: &HashMap<String, i64>,
-) {
-    let Ok(hosts) = library.list_companion_hosts() else {
-        return;
-    };
+) -> Result<(), LibraryError> {
     // A mirror holds part of the server's library, so deleting a Vibe here says
     // nothing about the tracks in it that were never mirrored.
     let mirrored: BTreeSet<String> = match op {
         CompanionOp::VibeDelete { .. } => library
-            .mirror_configs()
-            .unwrap_or_default()
+            .mirror_configs()?
             .into_iter()
             .map(|config| config.host_id)
             .collect(),
         _ => BTreeSet::new(),
     };
-    for host in hosts {
+    for host in library.list_companion_hosts()? {
         if mirrored.contains(&host.host_id) {
             continue;
         }
         let op = op
             .clone()
             .with_vibe_id(remote_ids.get(&host.host_id).copied());
-        let Ok(payload) = serde_json::to_string(&op) else {
-            continue;
-        };
-        let op_id = Uuid::new_v4().to_string();
-        let _ = library.enqueue_companion_op(&op_id, &host.host_id, op.kind_str(), &payload);
+        enqueue(library, &host.host_id, &op)?;
     }
+    Ok(())
 }
 
 /// Records a track-scoped mutation into the companion outbox if `track_id`
 /// belongs to a paired desktop host.
-pub(crate) fn record_track_op<F>(library: &Library, track_id: TrackId, build_op: F)
+pub(crate) fn record_track_op<F>(
+    library: &Library,
+    track_id: TrackId,
+    build_op: F,
+) -> Result<(), LibraryError>
 where
     F: FnOnce(i64) -> CompanionOp,
 {
-    record_track_vibe_op(library, track_id, None, build_op);
+    record_track_vibe_op(library, track_id, None, build_op)
 }
 
 /// The host a track belongs to and its ID there: a track on a paired desktop (a
 /// phone's placeholder), or a track here that is a mirrored copy of a home
 /// server's.
-fn track_on_host(library: &Library, track: TrackId) -> Option<(String, i64)> {
-    if let Ok(Some(ct)) = library.companion_track_by_local_id(track) {
-        return Some((ct.host_id, ct.remote_track_id));
+fn track_on_host(library: &Library, track: TrackId) -> Result<Option<(String, i64)>, LibraryError> {
+    if let Some(ct) = library.companion_track_by_local_id(track)? {
+        return Ok(Some((ct.host_id, ct.remote_track_id)));
     }
-    let (host_id, link) = library.mirror_link_for_track(track).ok()??;
-    Some((host_id, link.remote_track_id))
+    Ok(library
+        .mirror_link_for_track(track)?
+        .map(|(host_id, link)| (host_id, link.remote_track_id)))
 }
 
 /// Queues the creation of `vibe` for each host of `tracks` that has not been
@@ -176,23 +198,20 @@ pub(crate) fn record_vibe_unknown_to_hosts(
     tracks: &[TrackId],
     vibe: VibeId,
     path: &VibePath,
-) {
-    let hosts: BTreeSet<String> = tracks
-        .iter()
-        .filter_map(|track| track_on_host(library, *track))
-        .map(|(host_id, _)| host_id)
-        .collect();
-    let known = remote_vibe_ids(library, vibe);
+) -> Result<(), LibraryError> {
+    let mut hosts = BTreeSet::new();
+    for track in tracks {
+        hosts.extend(track_on_host(library, *track)?.map(|(host_id, _)| host_id));
+    }
     let op = CompanionOp::VibeCreate {
         path: path.to_string(),
     };
-    let Ok(payload) = serde_json::to_string(&op) else {
-        return;
-    };
-    for host_id in hosts.iter().filter(|host| !known.contains_key(*host)) {
-        let op_id = Uuid::new_v4().to_string();
-        let _ = library.enqueue_companion_op(&op_id, host_id, op.kind_str(), &payload);
+    for host_id in hosts {
+        if remote_vibe_id(library, &host_id, vibe)?.is_none() {
+            enqueue(library, &host_id, &op)?;
+        }
     }
+    Ok(())
 }
 
 /// [`record_track_op`] for an op that names the Vibe `vibe`, which the host is
@@ -202,24 +221,19 @@ pub(crate) fn record_track_vibe_op<F>(
     track_id: TrackId,
     vibe: Option<VibeId>,
     build_op: F,
-) where
+) -> Result<(), LibraryError>
+where
     F: FnOnce(i64) -> CompanionOp,
 {
-    let Some((host_id, remote_track_id)) = track_on_host(library, track_id) else {
-        return;
+    let Some((host_id, remote_track_id)) = track_on_host(library, track_id)? else {
+        return Ok(());
     };
-    let remote_vibe = vibe.and_then(|vibe| {
-        library
-            .companion_vibe_map(&host_id)
-            .ok()?
-            .into_iter()
-            .find_map(|(remote, local)| (local == vibe).then_some(remote))
-    });
+    let remote_vibe = match vibe {
+        Some(vibe) => remote_vibe_id(library, &host_id, vibe)?,
+        None => None,
+    };
     let op = build_op(remote_track_id).with_vibe_id(remote_vibe);
-    if let Ok(payload) = serde_json::to_string(&op) {
-        let op_id = Uuid::new_v4().to_string();
-        let _ = library.enqueue_companion_op(&op_id, &host_id, op.kind_str(), &payload);
-    }
+    enqueue(library, &host_id, &op)
 }
 
 /// Resolves a track's local audio path, downloading it into `companion_cache_dir`
@@ -522,15 +536,18 @@ pub async fn companion_create_pairing(
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         start_host(&state, None).await?;
-        let guard = state
+        // It writes to the library, which can mean waiting for another writer:
+        // not while holding the lock, and not on a thread other commands need.
+        let pairing = state
             .companion_server()
             .lock()
-            .map_err(|_| CommandError::internal("companion server lock poisoned"))?;
-        let handle = guard
+            .map_err(|_| CommandError::internal("companion server lock poisoned"))?
             .as_ref()
-            .ok_or_else(|| CommandError::internal("companion server not running"))?;
-        handle
-            .create_pairing()
+            .ok_or_else(|| CommandError::internal("companion server not running"))?
+            .pairing();
+        tauri::async_runtime::spawn_blocking(move || pairing.start())
+            .await
+            .map_err(|err| join_error(&err))?
             .map_err(|err| CommandError::internal(err.to_string()))
     }
     #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -1051,6 +1068,47 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_that_cannot_be_queued_is_not_made() {
+        let dir = TempDir::new().expect("tempdir");
+        let desktop = desktop(&dir);
+        let (phone, _) = paired_phone(&dir, &desktop);
+        let track = only_track(&phone).id;
+        let vibe = crate::commands::vibes::create(&phone, "Dubs")
+            .expect("vibe")
+            .id;
+        let before = only_track(&phone);
+        let names = || -> Vec<String> {
+            crate::commands::vibes::vibes(&phone)
+                .expect("vibes")
+                .iter()
+                .map(|vibe| vibe.path.to_string())
+                .collect()
+        };
+        let names_before = names();
+        rusqlite::Connection::open(phone.library_path())
+            .expect("open")
+            .execute_batch(
+                "CREATE TRIGGER no_queue BEFORE INSERT ON companion_outbox BEGIN
+                     SELECT RAISE(ABORT, 'disk full');
+                 END;",
+            )
+            .expect("trigger");
+        crate::commands::vibes::assign(&phone, &[track], vibe).expect_err("assign");
+        crate::commands::quality::mark_review(
+            &phone,
+            track,
+            overtone_core::model::ReviewStatus::VerifiedOk,
+        )
+        .expect_err("review");
+        crate::commands::vibes::rename(&phone, vibe, "Rollers").expect_err("rename");
+        crate::commands::vibes::delete(&phone, vibe).expect_err("delete");
+        crate::commands::vibes::create(&phone, "Other").expect_err("create");
+        assert_eq!(only_track(&phone).vibes, before.vibes);
+        assert_eq!(only_track(&phone).quality, before.quality);
+        assert_eq!(names(), names_before);
+    }
+
+    #[test]
     fn a_vibe_the_desktop_does_not_have_is_created_there_when_it_is_used() {
         let dir = TempDir::new().expect("tempdir");
         let desktop = desktop(&dir);
@@ -1277,8 +1335,8 @@ mod tests {
             review: overtone_core::model::ReviewStatus::VerifiedOk,
         };
 
-        record_track_op(&library, mirrored, review);
-        record_track_op(&library, other, review);
+        record_track_op(&library, mirrored, review).expect("queue");
+        record_track_op(&library, other, review).expect("nothing to queue");
 
         let queued = library.list_companion_outbox("pi").expect("outbox");
         assert_eq!(queued.len(), 1, "only the mirrored track's edit is sent");

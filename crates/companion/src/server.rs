@@ -85,6 +85,28 @@ impl CachedCatalog {
     }
 }
 
+/// What a running server needs to start a pairing session, apart from the
+/// server, so that it can be taken to a thread that may block.
+pub struct Pairing {
+    library_path: PathBuf,
+    host_id: String,
+    host_name: String,
+    port: u16,
+}
+
+impl Pairing {
+    /// See [`CompanionServerHandle::create_pairing`].
+    pub fn start(&self) -> Result<PairingPayload, CompanionError> {
+        let lib = Library::open(&self.library_path)?;
+        start_pairing(
+            &lib,
+            &self.host_id,
+            &self.host_name,
+            reachable_urls(self.port),
+        )
+    }
+}
+
 /// Handle to a running companion HTTP server. Dropping the handle does not
 /// block; call [`Self::shutdown`] to stop the server cleanly.
 pub struct CompanionServerHandle {
@@ -112,13 +134,17 @@ impl CompanionServerHandle {
     /// another process, such as `overtone-server pair`, starts it instead (see
     /// [`start_pairing`]).
     pub fn create_pairing(&self) -> Result<PairingPayload, CompanionError> {
-        let lib = Library::open(&self.library_path)?;
-        start_pairing(
-            &lib,
-            &self.host_id,
-            &self.host_name,
-            reachable_urls(self.addr.port()),
-        )
+        self.pairing().start()
+    }
+
+    /// [`Self::create_pairing`], to be started elsewhere.
+    pub fn pairing(&self) -> Pairing {
+        Pairing {
+            library_path: self.library_path.clone(),
+            host_id: self.host_id.clone(),
+            host_name: self.host_name.clone(),
+            port: self.addr.port(),
+        }
     }
 
     /// How many times the full catalog has been built from the library since
@@ -583,6 +609,7 @@ async fn handle_audio(
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
         .map(ToOwned::to_owned);
+    let if_range = headers.get(header::IF_RANGE).cloned();
 
     let (file_path, content_type) = tokio::task::spawn_blocking(move || {
         let lib = Library::open(&lib_path)
@@ -636,8 +663,12 @@ async fn handle_audio(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let total_len = meta.len();
+    let etag = file_etag(&meta);
 
-    if let Some(range_raw) = range_header
+    // The rest of a file that has changed since the start was sent does not
+    // belong to that start, so then the whole file goes out.
+    let range_applies = if_range.is_none() || if_range == etag;
+    if let Some(range_raw) = range_header.filter(|_| range_applies)
         && let Some((start, end)) = parse_byte_range(&range_raw, total_len)
     {
         let chunk_len = end.saturating_sub(start).saturating_add(1);
@@ -656,6 +687,9 @@ async fn handle_audio(
         if let Ok(val) = HeaderValue::from_str(&chunk_len.to_string()) {
             h.insert(header::CONTENT_LENGTH, val);
         }
+        if let Some(etag) = etag {
+            h.insert(header::ETAG, etag);
+        }
         return Ok(resp);
     }
 
@@ -666,7 +700,20 @@ async fn handle_audio(
     if let Ok(val) = HeaderValue::from_str(&total_len.to_string()) {
         h.insert(header::CONTENT_LENGTH, val);
     }
+    if let Some(etag) = etag {
+        h.insert(header::ETAG, etag);
+    }
     Ok(resp)
+}
+
+/// Names this version of a file, from its size and modification time.
+fn file_etag(meta: &std::fs::Metadata) -> Option<HeaderValue> {
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    HeaderValue::from_str(&format!("\"{:x}-{:x}\"", meta.len(), modified.as_nanos())).ok()
 }
 
 /// Streams `len` bytes from the file's current position, so a long WAV is never

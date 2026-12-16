@@ -11,8 +11,10 @@
 //! - **Only the exact audio is accepted.** A download is checked against the
 //!   server's audio hash before it takes its place.
 //! - **Existing files are matched, not duplicated.** A local track with the
-//!   same audio hash becomes the link, with no download. If two local tracks
-//!   share the hash, or the server has none, nothing is linked automatically.
+//!   same audio hash becomes the link, with no download, also when the server's
+//!   audio for a track changed to one this Mac has. If more local tracks share
+//!   the hash than the server has tracks for, or the server has no hash,
+//!   nothing is linked automatically.
 //! - **A track the server moved is the same track.** The server keys tracks by
 //!   path, so a move there is a new server track with the same audio and the old
 //!   one goes missing. A link whose server track is gone is pointed at the new
@@ -82,6 +84,10 @@ pub struct MirrorPlan {
     /// Server tracks whose audio changed: download the new audio as a new file,
     /// then flag the old track (the `TrackId`) superseded.
     pub superseded: Vec<(TrackId, PlannedDownload)>,
+    /// Server tracks whose audio changed to one this Mac has already: `(old local
+    /// track, local track with the new audio, server track, audio hash)`. The
+    /// link goes to the second and the first is flagged superseded. No download.
+    pub replaced: Vec<(TrackId, TrackId, i64, String)>,
     /// Linked tracks the server no longer has. Their files stay.
     pub gone: Vec<TrackId>,
     /// Linked or gone tracks the server has again with the same audio.
@@ -107,6 +113,43 @@ impl MirrorPlan {
     }
 }
 
+/// A chosen server track with no file here yet that has its audio.
+struct Wanted {
+    download: PlannedDownload,
+    /// The local track linked to it, which has the audio from before.
+    old: Option<TrackId>,
+}
+
+/// Which local track each of `wanted`, which all want one audio, gets: a
+/// position in `wanted` and a track from `copies`. `None` if there are more
+/// copies than are wanted, because then it would be a guess which to leave out.
+///
+/// With enough takers every copy is used, so the only question is which goes
+/// where, and they sound the same. A copy with the server's file name goes to
+/// that track, so that tracks linked before find each other again.
+fn share_out(wanted: &[&Wanted], copies: &[(TrackId, String)]) -> Option<HashMap<usize, TrackId>> {
+    if copies.len() > wanted.len() {
+        return None;
+    }
+    let mut given: HashMap<usize, TrackId> = HashMap::new();
+    let mut left: Vec<&(TrackId, String)> = copies.iter().collect();
+    for (index, want) in wanted.iter().enumerate() {
+        let name = safe_file_name(&want.download.file_name);
+        if let Some(same) = left.iter().position(|(_, copy)| *copy == name) {
+            given.insert(index, left.remove(same).0);
+        }
+    }
+    let mut left = left.into_iter();
+    for index in 0..wanted.len() {
+        if let std::collections::hash_map::Entry::Vacant(open) = given.entry(index)
+            && let Some((copy, _)) = left.next()
+        {
+            open.insert(*copy);
+        }
+    }
+    Some(given)
+}
+
 fn selected(track: &CatalogTrack, config: &MirrorConfig) -> bool {
     config.all_tracks
         || track
@@ -116,15 +159,15 @@ fn selected(track: &CatalogTrack, config: &MirrorConfig) -> bool {
 }
 
 /// Decides what mirroring needs, from the server's catalog, the links so far,
-/// and a lookup of local tracks by audio hash (which also returns the tracks
-/// that are linked already, see `Library::mirror_candidates_with_hash`). Pure:
+/// and a lookup of local tracks (with their file names) by audio hash, which also
+/// returns the tracks that are linked already (see `Library::mirror_candidates_with_hash`). Pure:
 /// it reads nothing and changes nothing.
 #[must_use]
 pub fn plan_mirror(
     catalog: &CatalogResponse,
     links: &[MirrorLink],
     config: &MirrorConfig,
-    local_by_hash: &dyn Fn(&str) -> Vec<TrackId>,
+    local_by_hash: &dyn Fn(&str) -> Vec<(TrackId, String)>,
 ) -> MirrorPlan {
     let mut plan = MirrorPlan::default();
     let current: HashMap<i64, &MirrorLink> = links
@@ -165,8 +208,15 @@ pub fn plan_mirror(
         .map(|link| link.track_id)
         .collect();
 
+    // Linked to a server track that is gone, so free to be another's.
+    let left_over = |id: &TrackId| {
+        link_of
+            .get(id)
+            .is_some_and(|link| !on_server.contains_key(&link.remote_track_id))
+    };
+
     let mut claimed: HashSet<TrackId> = HashSet::new();
-    let mut re_pointed: HashSet<TrackId> = HashSet::new();
+    let mut wanted: Vec<Wanted> = Vec::new();
     // A file moved on the server is a new track there, without the Vibes of the
     // old one, so it is usually outside the choice. Its copy here is still its
     // copy: those are only looked at for moved links, after the chosen tracks.
@@ -215,50 +265,96 @@ pub fn plan_mirror(
             if link.remote_audio_hash.as_deref() == Some(hash) {
                 plan.already += 1;
             } else {
-                plan.superseded.push((link.track_id, download));
+                wanted.push(Wanted {
+                    download,
+                    old: Some(link.track_id),
+                });
             }
             continue;
         }
-        let mut moved: Vec<TrackId> = Vec::new();
-        let mut unlinked: Vec<TrackId> = Vec::new();
-        for id in local_by_hash(hash) {
-            if claimed.contains(&id) || replaced.contains(&id) {
-                continue;
-            }
-            match link_of.get(&id) {
-                None => unlinked.push(id),
-                // Still the server's track under its own ID.
-                Some(link) if on_server.contains_key(&link.remote_track_id) => {}
-                Some(_) => moved.push(id),
-            }
-        }
         // Moved links are interchangeable, because they have this audio. The
         // lowest goes first, so the same catalog always gives the same plan.
-        moved.sort_unstable();
+        let moved = local_by_hash(hash)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| !claimed.contains(id) && left_over(id))
+            .min();
         // A track DJ software already knows beats one it doesn't.
-        if let Some(&first) = moved.first() {
+        if let Some(first) = moved {
             claimed.insert(first);
-            re_pointed.insert(first);
             plan.moved
                 .push((first, track.remote_track_id, hash.to_owned()));
             continue;
         }
-        if only_moved {
-            continue;
-        }
-        match unlinked.as_slice() {
-            [] => plan.download.push(download),
-            [only] => {
-                claimed.insert(*only);
-                plan.link.push((*only, track.remote_track_id, hash.to_owned()));
-            }
-            _ => plan.unmatched.push(unmatched(
-                "Several tracks on this Mac have this audio, so none was picked. Remove the duplicates, then mirror again.",
-            )),
+        if !only_moved {
+            wanted.push(Wanted {
+                download,
+                old: None,
+            });
         }
     }
-    // A moved track is not gone.
-    plan.gone.retain(|track| !re_pointed.contains(track));
+
+    // The rest get a local copy if there is one, with all server tracks that
+    // want the same audio looked at together.
+    let mut by_hash: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, want) in wanted.iter().enumerate() {
+        by_hash
+            .entry(&want.download.audio_hash)
+            .or_default()
+            .push(index);
+    }
+    let mut given: HashMap<usize, TrackId> = HashMap::new();
+    let mut unclear: HashSet<usize> = HashSet::new();
+    for (hash, indexes) in by_hash {
+        let mut indexes = indexes;
+        let mut copies = local_by_hash(hash);
+        copies.retain(|(id, _)| !claimed.contains(id) && !replaced.contains(id));
+        // A file that took another's place on the server was mirrored under its
+        // own name. Its link is free now, and goes to the track it replaced.
+        let mut free: Vec<TrackId> = copies
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(&left_over)
+            .collect();
+        free.sort_unstable_by(|a, b| b.cmp(a));
+        indexes.retain(|index| {
+            let taken = wanted[*index].old.and_then(|_| free.pop());
+            if let Some(copy) = taken {
+                given.insert(*index, copy);
+            }
+            taken.is_none()
+        });
+        copies.retain(|(id, _)| !link_of.contains_key(id));
+        let takers: Vec<&Wanted> = indexes.iter().map(|index| &wanted[*index]).collect();
+        match share_out(&takers, &copies) {
+            Some(shared) => {
+                given.extend(shared.into_iter().map(|(at, copy)| (indexes[at], copy)));
+            }
+            None => unclear.extend(indexes),
+        }
+    }
+    for (index, Wanted { download, old }) in wanted.into_iter().enumerate() {
+        if unclear.contains(&index) {
+            plan.unmatched.push(Unmatched {
+                remote_track_id: download.remote_track_id,
+                file_name: download.file_name,
+                reason: "Several tracks on this Mac have this audio, so none was picked. Remove the duplicates, then mirror again.".to_owned(),
+            });
+            continue;
+        }
+        let (remote, hash) = (download.remote_track_id, download.audio_hash.clone());
+        match (given.get(&index), old) {
+            (Some(&copy), Some(old)) => {
+                claimed.insert(copy);
+                plan.replaced.push((old, copy, remote, hash));
+            }
+            (Some(&copy), None) => plan.link.push((copy, remote, hash)),
+            (None, Some(old)) => plan.superseded.push((old, download)),
+            (None, None) => plan.download.push(download),
+        }
+    }
+    // A track whose link moves on is not gone.
+    plan.gone.retain(|track| !claimed.contains(track));
     if !config.all_tracks {
         plan.missing_vibes = config
             .vibe_slugs
@@ -429,6 +525,36 @@ pub struct ServerMirrorReport {
 /// Free bytes on the disk holding a folder, or `None` if unknown (then the
 /// check is skipped).
 pub type FreeSpace<'a> = &'a dyn Fn(&Path) -> Option<u64>;
+
+/// Where a download goes until it is complete and checked.
+fn part_of(root: &Path, job: &PlannedDownload) -> PathBuf {
+    root.join(format!(".{}.part", job.audio_hash.replace([':', '/'], "_")))
+}
+
+/// Bytes still to come. A partial file from an earlier attempt counts.
+fn bytes_needed(root: &Path, job: &PlannedDownload) -> u64 {
+    let have = part_of(root, job).symlink_metadata().map_or(0, |m| m.len());
+    job.file_size.saturating_sub(have)
+}
+
+fn has_room(free: Option<u64>, bytes: u64) -> bool {
+    free.is_none_or(|free| free >= bytes.saturating_add(FREE_SPACE_MARGIN_BYTES))
+}
+
+/// Whether everything `plan` downloads into `root` fits on a disk with `free`
+/// bytes left (`None` if unknown), with [`FREE_SPACE_MARGIN_BYTES`] to spare. A
+/// pass that does not fit downloads nothing.
+#[must_use]
+pub fn plan_fits(plan: &MirrorPlan, root: &Path, free: Option<u64>) -> bool {
+    let bytes = plan
+        .superseded
+        .iter()
+        .map(|(_, job)| job)
+        .chain(&plan.download)
+        .map(|job| bytes_needed(root, job))
+        .sum();
+    bytes == 0 || has_room(free, bytes)
+}
 
 /// Makes a server's file name safe as a name in the mirror folder: no
 /// separators or control characters, no leading dot, not empty.
@@ -615,6 +741,13 @@ pub fn run_mirror(
         union_vibes(lib, *track, vibes_of(*remote), &server_vibes)?;
         report.moved += 1;
     }
+    // Audio that replaced another's on the server, and is here already.
+    for (old, new, remote, hash) in &plan.replaced {
+        lib.supersede_mirror_track(&config.host_id, *old, *new, *remote, hash)?;
+        union_vibes(lib, *new, vibes_of(*remote), &server_vibes)?;
+        report.superseded += 1;
+        report.linked += 1;
+    }
     for track in &plan.gone {
         lib.set_mirror_state(*track, MirrorState::Gone)?;
         report.gone += 1;
@@ -633,19 +766,8 @@ pub fn run_mirror(
     map_server_vibes(lib, &config.host_id, catalog)?;
 
     let total = jobs.len() as u64;
-    let part_of = |job: &PlannedDownload| {
-        root.join(format!(".{}.part", job.audio_hash.replace([':', '/'], "_")))
-    };
-    // A partial file from an earlier attempt counts towards the space needed.
-    let needed = |job: &PlannedDownload| {
-        let have = part_of(job).symlink_metadata().map_or(0, |m| m.len());
-        job.file_size.saturating_sub(have)
-    };
-    let fits = |bytes: u64| {
-        free_space(root).is_none_or(|free| free >= bytes.saturating_add(FREE_SPACE_MARGIN_BYTES))
-    };
-    let all: u64 = jobs.iter().map(|(_, job)| needed(job)).sum();
-    if all > 0 && !fits(all) {
+    let fits = |bytes: u64| has_room(free_space(root), bytes);
+    if !plan_fits(plan, root, free_space(root)) {
         report.out_of_space = true;
         return Ok(report);
     }
@@ -659,12 +781,21 @@ pub fn run_mirror(
             total,
             file_name: job.file_name.clone(),
         });
-        if !fits(needed(job)) {
+        if !fits(bytes_needed(root, job)) {
             report.out_of_space = true;
             break;
         }
         // One file that can't be mirrored doesn't stop the others.
-        match mirror_one(lib, client, config, root, &part_of(job), old, job, ingest) {
+        match mirror_one(
+            lib,
+            client,
+            config,
+            root,
+            &part_of(root, job),
+            old,
+            job,
+            ingest,
+        ) {
             Ok((track, downloaded)) => {
                 union_vibes(lib, track, vibes_of(job.remote_track_id), &server_vibes)?;
                 report.superseded += u64::from(old.is_some());
@@ -978,6 +1109,13 @@ mod tests {
         }
     }
 
+    /// Local tracks whose files are named after their IDs.
+    fn copies(ids: &[i64]) -> Vec<(TrackId, String)> {
+        ids.iter()
+            .map(|id| (TrackId(*id), format!("{id}.flac")))
+            .collect()
+    }
+
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(ToString::to_string).collect()
     }
@@ -1013,7 +1151,7 @@ mod tests {
             remote(1, Some("same"), false, &[]),
             remote(2, Some("same"), false, &[]),
         ]);
-        let plan = plan_mirror(&catalog, &[], &all(), &|_| vec![TrackId(7)]);
+        let plan = plan_mirror(&catalog, &[], &all(), &|_| copies(&[7]));
         assert_eq!(plan.link.len(), 1);
         assert_eq!(plan.download.len(), 1, "the second has no local track left");
     }
@@ -1235,7 +1373,7 @@ mod tests {
                 case.local
                     .iter()
                     .find(|(h, _)| *h == hash)
-                    .map_or_default(|(_, ids)| ids.iter().map(|id| TrackId(*id)).collect())
+                    .map_or_default(|(_, ids)| copies(ids))
             });
             let name = case.name;
             let ids = |plan: &[(TrackId, i64, String)]| -> Vec<(i64, i64)> {
@@ -1262,6 +1400,89 @@ mod tests {
     }
 
     #[test]
+    fn copies_on_the_mac_are_shared_out_only_if_every_one_is_used() {
+        let plan = |server: &[i64], local: &[i64]| {
+            let tracks = server
+                .iter()
+                .map(|id| remote(*id, Some("h"), false, &[]))
+                .collect();
+            let plan = plan_mirror(&catalog(tracks), &[], &all(), &|_| copies(local));
+            (
+                plan.link.iter().map(|(t, r, _)| (t.0, *r)).collect(),
+                plan.download
+                    .iter()
+                    .map(|d| d.remote_track_id)
+                    .collect::<Vec<_>>(),
+                plan.unmatched.len(),
+            )
+        };
+        let none: Vec<(i64, i64)> = Vec::new();
+        // As many copies as server tracks, each with a file of its own name.
+        assert_eq!(plan(&[1, 2], &[2, 1]), (vec![(1, 1), (2, 2)], vec![], 0));
+        // Names that say nothing: lowest first. Named ones are not taken.
+        assert_eq!(
+            plan(&[1, 2, 3], &[9, 2, 8]),
+            (vec![(9, 1), (2, 2), (8, 3)], vec![], 0)
+        );
+        assert_eq!(
+            plan(&[1, 2, 3], &[2, 9]),
+            (vec![(9, 1), (2, 2)], vec![3], 0)
+        );
+        // One copy too many: which to leave out is for the user to say.
+        assert_eq!(plan(&[1, 2], &[7, 8, 9]), (none, vec![], 2));
+    }
+
+    #[test]
+    fn audio_the_server_replaced_with_one_the_mac_has_needs_no_download() {
+        let links = [
+            link(10, 1, "old", MirrorState::Linked),
+            link(11, 2, "new", MirrorState::Linked),
+        ];
+        let local = |hash: &str| match hash {
+            "old" => copies(&[10]),
+            _ => copies(&[11, 12]),
+        };
+        let expected = |new: i64| vec![(TrackId(10), TrackId(new), 1, "new".to_owned())];
+        // The Mac's own copy of the new audio, while track 2 is still there.
+        let server = catalog(vec![
+            remote(1, Some("new"), false, &[]),
+            remote(2, Some("new"), false, &[]),
+        ]);
+        let plan = plan_mirror(&server, &links, &all(), &local);
+        assert_eq!((plan.replaced, plan.already), (expected(12), 1));
+        assert!(plan.superseded.is_empty() && plan.gone.is_empty());
+        // Track 2's file was moved over track 1's: its copy is the new audio.
+        let server = catalog(vec![remote(1, Some("new"), false, &[])]);
+        let plan = plan_mirror(&server, &links, &all(), &local);
+        assert_eq!(plan.replaced, expected(11));
+        assert!(plan.superseded.is_empty() && plan.gone.is_empty());
+        // A copy that is another server track's does not count.
+        let plan = plan_mirror(
+            &catalog(vec![
+                remote(1, Some("new"), false, &[]),
+                remote(2, Some("new"), false, &[]),
+            ]),
+            &links,
+            &all(),
+            &|_| copies(&[11]),
+        );
+        assert_eq!((plan.replaced.len(), plan.superseded.len()), (0, 1));
+    }
+
+    #[test]
+    fn a_plan_fits_with_room_to_spare_and_counts_what_is_there() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let server = catalog(vec![remote(1, Some("h"), false, &[])]);
+        let plan = plan_mirror(&server, &[], &all(), &|_| Vec::new());
+        let fits = |free| plan_fits(&plan, dir.path(), free);
+        assert!(fits(None) && fits(Some(FREE_SPACE_MARGIN_BYTES + 10)));
+        assert!(!fits(Some(FREE_SPACE_MARGIN_BYTES + 9)));
+        std::fs::write(dir.path().join(".h.part"), b"123").expect("partial");
+        assert!(fits(Some(FREE_SPACE_MARGIN_BYTES + 7)));
+        assert!(plan_fits(&MirrorPlan::default(), dir.path(), Some(0)));
+    }
+
+    #[test]
     fn a_chosen_track_gets_a_moved_link_before_one_outside_the_choice() {
         let config = MirrorConfig {
             all_tracks: false,
@@ -1273,7 +1494,7 @@ mod tests {
             remote(3, Some("h1"), false, &["dubs"]),
         ]);
         let links = [link(10, 1, "h1", MirrorState::Linked)];
-        let plan = plan_mirror(&server, &links, &config, &|_| vec![TrackId(10)]);
+        let plan = plan_mirror(&server, &links, &config, &|_| copies(&[10]));
         assert_eq!(plan.moved, [(TrackId(10), 3, "h1".to_owned())]);
         assert!(plan.download.is_empty(), "{:?}", plan.download);
     }

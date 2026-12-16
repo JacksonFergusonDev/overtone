@@ -116,14 +116,11 @@ pub fn add_root(library: &Library, path: &Path) -> Result<LibraryRoot, CoreError
     Ok(library.add_root(text)?)
 }
 
-/// Library setting recording which metadata reader filled the library.
-const READER_VERSION_SETTING: &str = "scan.reader_version";
-
 /// Options for a scan.
 #[derive(Debug, Clone, Default)]
 pub struct ScanOptions {
-    /// Reread every file, even unchanged ones. Happens automatically when
-    /// the metadata reader is newer than the one that filled the library.
+    /// Reread every file, even unchanged ones. Happens automatically for each
+    /// file last read by an older version of the metadata reader.
     pub refresh: bool,
     /// Leave alone any new or changed file modified less than this long ago,
     /// so a file still being copied in is not read, hashed, and stored half
@@ -199,16 +196,17 @@ pub fn scan_roots_with(
     on_progress: &(dyn Fn(ScanProgress) + Sync),
 ) -> Result<ScanReport, CoreError> {
     let reader_version = overtone_audio::tags::READER_VERSION;
-    let stored_version: u32 = library.setting(READER_VERSION_SETTING)?.unwrap_or(0);
-    let refresh = options.refresh || stored_version < reader_version;
     let started = Instant::now();
     let mut report = ScanReport::default();
+    // Another process can add a track while the folders are being walked, such
+    // as a mirror pass. The walk may have missed its file.
+    let newest_before_walk = library.newest_track_id()?;
 
     let mut walks = walk_all(roots, on_progress, &mut report);
     if options.empty_root_is_unavailable {
         drop_emptied_roots(library, &mut walks, &mut report)?;
     }
-    let stored = stored_states(library, &walks)?;
+    let mut stored = stored_states(library, &walks)?;
     // FLACs from conversions waiting for relocation aren't tracks yet.
     let waiting = library.pending_conversion_outputs()?;
     let found: Vec<&FoundFile> = unique_files(&walks)
@@ -219,10 +217,16 @@ pub fn scan_roots_with(
     let now = unix_millis(SystemTime::now());
     let mut reappeared = Vec::new();
     let mut to_read = Vec::new();
+    // Files skipped below keep the version that read them last, so the first
+    // scan that can read them does.
+    let mut refresh = options.refresh;
     for file in &found {
-        match stored.get(file.path.as_str()) {
+        let state = stored.get(file.path.as_str());
+        let outdated = state.is_some_and(|state| state.reader_version < reader_version);
+        match state {
             Some(state)
-                if !refresh
+                if !options.refresh
+                    && !outdated
                     && state.file_size == file.file_size
                     && state.modified_at == file.modified_at =>
             {
@@ -232,7 +236,10 @@ pub fn scan_roots_with(
                 }
             }
             _ if is_unsettled(file, now, options.min_age) => report.deferred += 1,
-            _ => to_read.push(*file),
+            _ => {
+                refresh |= outdated;
+                to_read.push(*file);
+            }
         }
     }
     library.set_missing(&reappeared, None)?;
@@ -253,11 +260,9 @@ pub fn scan_roots_with(
         report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         return Ok(report);
     }
+    stored.retain(|_, state| state.id <= newest_before_walk);
     mark_missing(library, &walks, &found, &stored, &mut report)?;
     report.import = crate::import_check::check_pending(library)?;
-    if stored_version < reader_version {
-        library.set_setting(READER_VERSION_SETTING, &reader_version)?;
-    }
 
     report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(report)
@@ -473,7 +478,11 @@ fn read_and_save(
         let (tracks, failures): (Vec<_>, Vec<_>) = results.into_iter().unzip();
         let tracks: Vec<ScannedTrack> = tracks.into_iter().flatten().collect();
         report.failed.extend(failures.into_iter().flatten());
-        for (_, outcome) in library.upsert_scanned_batch_with(&tracks, options.refresh)? {
+        for (_, outcome) in library.upsert_read_batch(
+            &tracks,
+            options.refresh,
+            overtone_audio::tags::READER_VERSION,
+        )? {
             match outcome {
                 UpsertOutcome::Inserted => report.added += 1,
                 UpsertOutcome::Updated => report.updated += 1,

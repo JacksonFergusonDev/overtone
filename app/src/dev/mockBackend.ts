@@ -1691,6 +1691,7 @@ export function createMockBackend(): (
               },
             ],
             superseded: [],
+            replaced: [],
             gone: [],
             back: [],
             unmatched: [
@@ -1708,6 +1709,7 @@ export function createMockBackend(): (
           },
           download_bytes: 38_000_000,
           free_bytes: 120_000_000_000,
+          fits: true,
           server_vibes: [
             { slug: "dubs", path: "Dubs" },
             { slug: "rollers", path: "Rollers" },
