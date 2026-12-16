@@ -3,4 +3,8 @@
 /**
  * Summary of downloading pinned offline Vibe tracks.
  */
-export type CompanionDownloadSummary = { downloaded: number, failed: number, cache_bytes: number, };
+export type CompanionDownloadSummary = { downloaded: number, failed: number, cache_bytes: number, 
+/**
+ * Why the last failed track failed.
+ */
+error: string | null, };

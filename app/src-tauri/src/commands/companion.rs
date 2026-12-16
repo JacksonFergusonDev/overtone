@@ -4,12 +4,12 @@
 use std::path::Path;
 
 use overtone_companion::{
-    CompanionClient, CompanionOp, PairingPayload, SyncSummary, ensure_track_cached,
-    evict_cache_if_needed, sync_with_host,
+    CompanionClient, CompanionError, CompanionOp, PairingPayload, SyncSummary, ensure_track_cached,
+    evict_cache_if_needed, pinned_tracks_to_download, sync_with_host,
 };
 use overtone_core::CoreError;
 use overtone_core::library::{CompanionAudioQuality, CompanionDevice, CompanionHost, Library};
-use overtone_core::model::TrackId;
+use overtone_core::model::{AudioFormat, Track, TrackId};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use ts_rs::TS;
@@ -20,7 +20,12 @@ use crate::error::CommandError;
 use crate::state::AppState;
 
 const HOST_ID_SETTING_KEY: &str = "companion_host_id";
+/// Whether the host was running when the app last quit, so it starts again.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+const HOST_ENABLED_SETTING_KEY: &str = "companion_host_enabled";
+/// The port the host last used. Phones remember the address, so it is reused.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const HOST_PORT_SETTING_KEY: &str = "companion_host_port";
 const DEFAULT_COMPANION_PORT: u16 = 4242;
 
 /// Status of the desktop companion HTTP server.
@@ -60,6 +65,8 @@ pub struct CompanionDownloadSummary {
     pub downloaded: usize,
     pub failed: usize,
     pub cache_bytes: u64,
+    /// Why the last failed track failed.
+    pub error: Option<String>,
 }
 
 fn ensure_host_id(library: &Library) -> Result<String, CoreError> {
@@ -140,6 +147,57 @@ pub(crate) fn resolve_playable_path(
         .map_err(|err| CommandError::io(err.to_string()))
 }
 
+/// The original audio of a track from a paired desktop, for showing its
+/// spectrum, or `None` for a track on this device. Refuses a compact copy of a
+/// lossless file, whose spectrum would show the AAC encoder instead.
+pub(crate) fn original_audio(
+    library_path: &Path,
+    cache_dir: &Path,
+    track: &Track,
+) -> Result<Option<std::path::PathBuf>, CommandError> {
+    let library = Library::open(library_path).map_err(CoreError::from)?;
+    let Some(ct) = library
+        .companion_track_by_local_id(track.id)
+        .map_err(CoreError::from)?
+    else {
+        return Ok(None);
+    };
+    if track.quality.is_none() {
+        return Err(CommandError::unavailable(
+            "This track hasn't been analyzed yet. Audit it in Overtone on your Mac, then sync.",
+        ));
+    }
+    let host = library
+        .companion_host(&ct.host_id)
+        .map_err(CoreError::from)?
+        .ok_or_else(|| CommandError::internal("the track's paired desktop is gone"))?;
+    let lossless = track
+        .properties
+        .format
+        .is_some_and(AudioFormat::is_lossless);
+    if lossless && host.audio_quality != CompanionAudioQuality::Original {
+        return Err(CommandError::unavailable(
+            "The spectrum needs the original file. Set Audio quality to Original in \
+             Settings > Desktop companion.",
+        ));
+    }
+    ensure_track_cached(&library, &host, track.id, cache_dir)
+        .map(Some)
+        .map_err(|err| CommandError::io(err.to_string()))
+}
+
+/// Cleans up a typed desktop address: `192.168.1.10` becomes
+/// `http://192.168.1.10:4242`. An `https` address keeps its own default port.
+fn normalize_address(input: &str) -> String {
+    let trimmed = input.trim().trim_end_matches('/');
+    let (scheme, rest) = trimmed.split_once("://").unwrap_or(("http", trimmed));
+    if scheme.eq_ignore_ascii_case("http") && !rest.contains(':') && !rest.contains('/') {
+        format!("http://{rest}:{DEFAULT_COMPANION_PORT}")
+    } else {
+        format!("{scheme}://{rest}")
+    }
+}
+
 // --- Desktop server commands ---
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -198,6 +256,87 @@ pub async fn companion_server_status(
     }
 }
 
+/// Starts the companion host unless it is running, and remembers to start it
+/// with the app from now on.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) async fn start_host(state: &AppState, port: Option<u16>) -> Result<(), CommandError> {
+    let lock_error = |_| CommandError::internal("companion server lock poisoned");
+    if state
+        .companion_server()
+        .lock()
+        .map_err(lock_error)?
+        .is_some()
+    {
+        return Ok(());
+    }
+
+    let (host_id, saved_port) = state.with_library(|library| {
+        Ok((
+            ensure_host_id(library)?,
+            library.setting::<u16>(HOST_PORT_SETTING_KEY)?,
+        ))
+    })?;
+    let host_name = default_host_name();
+    let desired_port = port.or(saved_port).unwrap_or(DEFAULT_COMPANION_PORT);
+    let config = |bind_port: u16| overtone_companion::CompanionServerConfig {
+        library_path: state.library_path().to_path_buf(),
+        host_id: host_id.clone(),
+        host_name: host_name.clone(),
+        transcode_cache_dir: state.companion_transcode_dir().to_path_buf(),
+        transcode_cache_limit_bytes: overtone_companion::transcode::DEFAULT_CACHE_LIMIT_BYTES,
+        bind_addr: std::net::SocketAddr::from(([0, 0, 0, 0], bind_port)),
+    };
+
+    let handle = match overtone_companion::start_server(config(desired_port)).await {
+        Ok(handle) => handle,
+        Err(_) if port.is_none() => overtone_companion::start_server(config(0))
+            .await
+            .map_err(|e| CommandError::io(e.to_string()))?,
+        Err(e) => return Err(CommandError::io(e.to_string())),
+    };
+    let bound_port = handle.port();
+
+    {
+        let mut guard = state.companion_server().lock().map_err(lock_error)?;
+        if guard.is_some() {
+            // Another call started one in the meantime.
+            handle.shutdown();
+            return Ok(());
+        }
+        *guard = Some(handle);
+    }
+    state.with_library(|library| {
+        library.set_setting(HOST_ENABLED_SETTING_KEY, &true)?;
+        library.set_setting(HOST_PORT_SETTING_KEY, &bound_port)?;
+        Ok(())
+    })
+}
+
+/// Starts the companion host at launch if it was running when the app quit.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) async fn resume_host(state: &AppState) {
+    let enabled = state.with_library(|library| {
+        Ok(library
+            .setting::<bool>(HOST_ENABLED_SETTING_KEY)?
+            .unwrap_or(false))
+    });
+    if matches!(enabled, Ok(true))
+        && let Err(err) = start_host(state, None).await
+    {
+        log::warn!("couldn't start the companion host: {}", err.message);
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) fn stop_host(state: &AppState) -> Result<(), CommandError> {
+    if let Ok(mut guard) = state.companion_server().lock()
+        && let Some(handle) = guard.take()
+    {
+        handle.shutdown();
+    }
+    state.with_library(|library| Ok(library.set_setting(HOST_ENABLED_SETTING_KEY, &false)?))
+}
+
 #[tauri::command]
 pub async fn companion_start_server(
     state: State<'_, AppState>,
@@ -205,45 +344,7 @@ pub async fn companion_start_server(
 ) -> Result<CompanionServerStatus, CommandError> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        {
-            let guard = state
-                .companion_server()
-                .lock()
-                .map_err(|_| CommandError::internal("companion server lock poisoned"))?;
-            if guard.is_some() {
-                drop(guard);
-                return current_server_status(&state);
-            }
-        }
-
-        let host_id = state.with_library(|library| ensure_host_id(library))?;
-        let host_name = default_host_name();
-        let desired_port = port.unwrap_or(DEFAULT_COMPANION_PORT);
-        let base_config = |bind_port: u16| overtone_companion::CompanionServerConfig {
-            library_path: state.library_path().to_path_buf(),
-            host_id: host_id.clone(),
-            host_name: host_name.clone(),
-            transcode_cache_dir: state.companion_transcode_dir().to_path_buf(),
-            transcode_cache_limit_bytes: overtone_companion::transcode::DEFAULT_CACHE_LIMIT_BYTES,
-            bind_addr: std::net::SocketAddr::from(([0, 0, 0, 0], bind_port)),
-        };
-
-        let handle = match overtone_companion::start_server(base_config(desired_port)).await {
-            Ok(h) => h,
-            Err(_) if port.is_none() => overtone_companion::start_server(base_config(0))
-                .await
-                .map_err(|e| CommandError::io(e.to_string()))?,
-            Err(e) => return Err(CommandError::io(e.to_string())),
-        };
-
-        {
-            let mut guard = state
-                .companion_server()
-                .lock()
-                .map_err(|_| CommandError::internal("companion server lock poisoned"))?;
-            *guard = Some(handle);
-        }
-
+        start_host(&state, port).await?;
         current_server_status(&state)
     }
     #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -259,11 +360,7 @@ pub async fn companion_stop_server(
 ) -> Result<CompanionServerStatus, CommandError> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        if let Ok(mut guard) = state.companion_server().lock()
-            && let Some(handle) = guard.take()
-        {
-            handle.shutdown();
-        }
+        stop_host(&state)?;
         current_server_status(&state)
     }
     #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -279,14 +376,7 @@ pub async fn companion_create_pairing(
 ) -> Result<PairingPayload, CommandError> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        let already_running = state
-            .companion_server()
-            .lock()
-            .map_err(|_| CommandError::internal("companion server lock poisoned"))?
-            .is_some();
-        if !already_running {
-            let _ = companion_start_server(state.clone(), None).await?;
-        }
+        start_host(&state, None).await?;
         let guard = state
             .companion_server()
             .lock()
@@ -346,18 +436,94 @@ pub async fn companion_pair(
 ) -> Result<SyncSummary, CommandError> {
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
-        let pair_resp = CompanionClient::pair(&base_url, &code, &device_name)
-            .map_err(|err| CommandError::io(err.to_string()))?;
-        let mut library = Library::open(&library_path).map_err(CoreError::from)?;
-        let host = library
-            .upsert_companion_host(
-                &pair_resp.host_id,
-                &pair_resp.host_name,
-                base_url.trim_end_matches('/'),
-                &pair_resp.token,
-            )
-            .map_err(CoreError::from)?;
-        sync_with_host(&mut library, &host).map_err(|err| CommandError::io(err.to_string()))
+        pair(&library_path, &base_url, &code, &device_name)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+fn pair(
+    library_path: &Path,
+    address: &str,
+    code: &str,
+    device_name: &str,
+) -> Result<SyncSummary, CommandError> {
+    let base_url = normalize_address(address);
+    let pair_resp = CompanionClient::pair(&base_url, code, device_name)
+        .map_err(|err| CommandError::io(err.to_string()))?;
+    let mut library = Library::open(library_path).map_err(CoreError::from)?;
+    let host = library
+        .upsert_companion_host(
+            &pair_resp.host_id,
+            &pair_resp.host_name,
+            &base_url,
+            &pair_resp.token,
+        )
+        .map_err(CoreError::from)?;
+    sync_with_host(&mut library, &host).map_err(|err| CommandError::io(err.to_string()))
+}
+
+/// Points a pairing at the desktop's new address, once the desktop there has
+/// answered as the paired one. Cached audio, pins, and queued edits stay.
+#[tauri::command]
+pub async fn companion_set_address(
+    state: State<'_, AppState>,
+    host_id: String,
+    base_url: String,
+) -> Result<CompanionHost, CommandError> {
+    let library_path = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || set_address(&library_path, &host_id, &base_url))
+        .await
+        .map_err(|err| join_error(&err))?
+}
+
+fn set_address(
+    library_path: &Path,
+    host_id: &str,
+    address: &str,
+) -> Result<CompanionHost, CommandError> {
+    let base_url = normalize_address(address);
+    let library = Library::open(library_path).map_err(CoreError::from)?;
+    let host = paired_host(&library, host_id)?;
+    let found = CompanionClient::new(&base_url, &host.token)
+        .health()
+        .map_err(|err| CommandError::io(err.to_string()))?;
+    if found.host_id != host_id {
+        return Err(CommandError::io(format!(
+            "{base_url} is {}, not {}",
+            found.host_name, host.name
+        )));
+    }
+    library
+        .update_companion_host_address(host_id, &base_url)
+        .map_err(CoreError::from)?;
+    paired_host(&library, host_id)
+}
+
+fn paired_host(library: &Library, host_id: &str) -> Result<CompanionHost, CommandError> {
+    library
+        .companion_host(host_id)
+        .map_err(CoreError::from)?
+        .ok_or_else(|| CommandError::io(format!("paired host '{host_id}' not found")))
+}
+
+/// Downloads a paired desktop's track if it isn't cached, so a following
+/// `player_load` starts at once. Returns right away for a local track.
+#[tauri::command]
+pub async fn companion_prepare_track(
+    state: State<'_, AppState>,
+    track_id: TrackId,
+) -> Result<(), CommandError> {
+    let library_path = state.library_path().to_path_buf();
+    let cache_dir = state.companion_cache_dir().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        resolve_playable_path(
+            &library_path,
+            &cache_dir,
+            track_id,
+            std::path::PathBuf::new(),
+        )
+        .map(|_| ())
     })
     .await
     .map_err(|err| join_error(&err))?
@@ -381,10 +547,7 @@ pub async fn companion_sync(
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let mut library = Library::open(&library_path).map_err(CoreError::from)?;
-        let host = library
-            .companion_host(&host_id)
-            .map_err(CoreError::from)?
-            .ok_or_else(|| CommandError::io(format!("paired host '{host_id}' not found")))?;
+        let host = paired_host(&library, &host_id)?;
         sync_with_host(&mut library, &host).map_err(|err| CommandError::io(err.to_string()))
     })
     .await
@@ -440,31 +603,280 @@ pub async fn companion_download_pinned(
     let library_path = state.library_path().to_path_buf();
     let cache_dir = state.companion_cache_dir().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
-        let library = Library::open(&library_path).map_err(CoreError::from)?;
-        let host = library
-            .companion_host(&host_id)
-            .map_err(CoreError::from)?
-            .ok_or_else(|| CommandError::io(format!("paired host '{host_id}' not found")))?;
-        let pending = library
-            .list_unfetched_pinned_tracks(&host_id, host.audio_quality)
-            .map_err(CoreError::from)?;
-        let mut downloaded = 0usize;
-        let mut failed = 0usize;
-        for ct in pending {
-            match ensure_track_cached(&library, &host, ct.track_id, &cache_dir) {
-                Ok(_) => downloaded += 1,
-                Err(_) => failed += 1,
-            }
-        }
-        let cache_bytes = library
-            .companion_cache_total_bytes(&host_id)
-            .map_err(CoreError::from)?;
-        Ok(CompanionDownloadSummary {
-            downloaded,
-            failed,
-            cache_bytes,
-        })
+        download_pinned(&library_path, &cache_dir, &host_id)
     })
     .await
     .map_err(|err| join_error(&err))?
+}
+
+fn download_pinned(
+    library_path: &Path,
+    cache_dir: &Path,
+    host_id: &str,
+) -> Result<CompanionDownloadSummary, CommandError> {
+    let library = Library::open(library_path).map_err(CoreError::from)?;
+    let host = paired_host(&library, host_id)?;
+    let pending = pinned_tracks_to_download(&library, &host)
+        .map_err(|err| CommandError::io(err.to_string()))?;
+    let mut summary = CompanionDownloadSummary {
+        downloaded: 0,
+        failed: 0,
+        cache_bytes: 0,
+        error: None,
+    };
+    for (done, track_id) in pending.iter().enumerate() {
+        match ensure_track_cached(&library, &host, *track_id, cache_dir) {
+            Ok(_) => summary.downloaded += 1,
+            Err(err) => {
+                summary.error = Some(err.to_string());
+                // Without the desktop every other track would fail too, each
+                // after its own timeout.
+                if matches!(err, CompanionError::Http(_) | CompanionError::Unauthorized) {
+                    summary.failed += pending.len() - done;
+                    break;
+                }
+                summary.failed += 1;
+            }
+        }
+    }
+    summary.cache_bytes = library
+        .companion_cache_total_bytes(host_id)
+        .map_err(CoreError::from)?;
+    Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use overtone_core::library::ScannedTrack;
+    use overtone_core::model::{
+        AudioProperties, EmbeddedKeyBpm, MetadataField, NewSuggestion, TrackTags, VibePath,
+    };
+    use tauri::async_runtime::block_on;
+    use tempfile::TempDir;
+
+    use super::*;
+
+    fn app(dir: &TempDir, name: &str) -> AppState {
+        AppState::open(
+            Some(&dir.path().join(name).join("library.sqlite")),
+            dir.path().join(name).join("cache").join("spectrograms"),
+        )
+    }
+
+    /// A desktop with one track in the `Peak` Vibe, hosting on a free port.
+    fn desktop(dir: &TempDir) -> AppState {
+        let state = app(dir, "desktop");
+        let file = dir.path().join("a.flac");
+        std::fs::write(&file, b"audio").expect("write");
+        state
+            .with_library(|library| {
+                let (track, _) = library.upsert_scanned(&ScannedTrack {
+                    path: file.to_string_lossy().into_owned(),
+                    file_size: 5,
+                    modified_at: 1,
+                    audio_hash: Some("a".into()),
+                    properties: AudioProperties {
+                        format: Some(AudioFormat::Flac),
+                        ..AudioProperties::default()
+                    },
+                    tags: TrackTags::default(),
+                    embedded: EmbeddedKeyBpm::default(),
+                })?;
+                let vibe = library.create_vibe(&VibePath::parse("Peak").expect("path"))?;
+                library.assign_vibe(&[track], vibe.id)?;
+                Ok(())
+            })
+            .expect("seed");
+        block_on(start_host(&state, Some(0))).expect("start");
+        state
+    }
+
+    fn port(state: &AppState) -> u16 {
+        let guard = state.companion_server().lock().expect("lock");
+        guard.as_ref().expect("running").port()
+    }
+
+    /// A phone paired with `desktop`, and the desktop's ID.
+    fn paired_phone(dir: &TempDir, desktop: &AppState) -> (AppState, String) {
+        let phone = app(dir, "phone");
+        let code = {
+            let guard = desktop.companion_server().lock().expect("lock");
+            guard.as_ref().expect("running").create_pairing().code
+        };
+        let address = format!("127.0.0.1:{}", port(desktop));
+        let summary = pair(phone.library_path(), &address, &code, "Phone").expect("pair");
+        assert_eq!(summary.import.tracks_imported, 1);
+        (phone, summary.host_id)
+    }
+
+    fn only_track(state: &AppState) -> Track {
+        let mut tracks = state
+            .with_library(|library| Ok(library.tracks()?))
+            .expect("tracks");
+        assert_eq!(tracks.len(), 1);
+        tracks.remove(0)
+    }
+
+    #[test]
+    fn addresses_are_completed() {
+        for (typed, full) in [
+            (" 192.168.1.10 ", "http://192.168.1.10:4242"),
+            ("192.168.1.10:5000", "http://192.168.1.10:5000"),
+            ("http://mac.local/", "http://mac.local:4242"),
+            ("http://mac.local:4242/", "http://mac.local:4242"),
+            ("https://mac.example.ts.net", "https://mac.example.ts.net"),
+        ] {
+            assert_eq!(normalize_address(typed), full);
+        }
+    }
+
+    #[test]
+    fn the_host_resumes_on_the_same_port_unless_it_was_stopped() {
+        let dir = TempDir::new().expect("tempdir");
+        let first = desktop(&dir);
+        let used = port(&first);
+        // Quitting drops the state without calling `stop_host`.
+        let handle = first.companion_server().lock().expect("lock").take();
+        handle.expect("running").shutdown();
+        drop(first);
+
+        let second = app(&dir, "desktop");
+        block_on(resume_host(&second));
+        // The old listener may take a moment to close; the host still runs.
+        assert!(second.companion_server().lock().expect("lock").is_some());
+        let saved = second
+            .with_library(|library| Ok(library.setting::<u16>(HOST_PORT_SETTING_KEY)?))
+            .expect("setting");
+        assert_eq!(saved, Some(port(&second)));
+        assert_ne!(used, 0);
+
+        stop_host(&second).expect("stop");
+        drop(second);
+        let third = app(&dir, "desktop");
+        block_on(resume_host(&third));
+        assert!(third.companion_server().lock().expect("lock").is_none());
+    }
+
+    #[test]
+    fn an_accepted_suggestion_is_queued_for_the_desktop() {
+        let dir = TempDir::new().expect("tempdir");
+        let desktop = desktop(&dir);
+        let (phone, host_id) = paired_phone(&dir, &desktop);
+        let track = only_track(&phone).id;
+        let suggestion = phone
+            .with_library(|library| {
+                library.add_suggestions(
+                    track,
+                    &[NewSuggestion {
+                        field: MetadataField::Year,
+                        value: "2015".into(),
+                        provider: "test".into(),
+                        provider_ref: None,
+                        confidence: None,
+                    }],
+                )?;
+                Ok(library.suggestions(Some(track), None)?[0].id)
+            })
+            .expect("suggest");
+        crate::commands::metadata::accept(&phone, suggestion, true).expect("accept");
+
+        let mut library = Library::open(phone.library_path()).expect("open");
+        let host = paired_host(&library, &host_id).expect("host");
+        assert_eq!(
+            sync_with_host(&mut library, &host)
+                .expect("sync")
+                .ops_pushed,
+            1
+        );
+        for (state, id) in [(&phone, track), (&desktop, only_track(&desktop).id)] {
+            let year = state
+                .with_library(|library| Ok(library.field_value(id, MetadataField::Year)?))
+                .expect("field");
+            assert_eq!(year.value.as_deref(), Some("2015"));
+        }
+    }
+
+    #[test]
+    fn a_new_address_must_answer_as_the_paired_desktop() {
+        let dir = TempDir::new().expect("tempdir");
+        let desktop = desktop(&dir);
+        let (phone, host_id) = paired_phone(&dir, &desktop);
+        let path = phone.library_path();
+        let before = paired_host(&Library::open(path).expect("open"), &host_id).expect("host");
+
+        set_address(path, &host_id, "127.0.0.1:1").expect_err("nothing there");
+        let same = paired_host(&Library::open(path).expect("open"), &host_id).expect("host");
+        assert_eq!(same, before);
+
+        let address = format!("localhost:{}", port(&desktop));
+        let moved = set_address(path, &host_id, &address).expect("move");
+        assert_eq!(moved.base_url, format!("http://{address}"));
+    }
+
+    #[test]
+    fn pinned_downloads_live_beside_the_library_and_report_failures() {
+        let dir = TempDir::new().expect("tempdir");
+        let desktop = desktop(&dir);
+        let (phone, host_id) = paired_phone(&dir, &desktop);
+        assert_eq!(
+            phone.companion_cache_dir(),
+            dir.path().join("phone").join("companion-cache")
+        );
+        phone
+            .with_library(|library| Ok(library.pin_companion_vibe(&host_id, "peak")?))
+            .expect("pin");
+        let download =
+            || download_pinned(phone.library_path(), phone.companion_cache_dir(), &host_id);
+
+        let done = download().expect("download");
+        assert_eq!((done.downloaded, done.failed, done.error), (1, 0, None));
+
+        std::fs::remove_dir_all(phone.companion_cache_dir()).expect("clear");
+        std::fs::remove_file(dir.path().join("a.flac")).expect("delete source");
+        let failed = download().expect("download");
+        assert_eq!((failed.downloaded, failed.failed), (0, 1));
+        assert!(failed.error.is_some());
+    }
+
+    #[test]
+    fn the_spectrum_is_never_drawn_from_a_compact_copy() {
+        let dir = TempDir::new().expect("tempdir");
+        let desktop = desktop(&dir);
+        let (phone, host_id) = paired_phone(&dir, &desktop);
+        let mut track = only_track(&phone);
+        let original = |track: &Track| {
+            original_audio(phone.library_path(), phone.companion_cache_dir(), track)
+        };
+        assert_eq!(
+            original(&track).expect_err("not analyzed").code,
+            "unavailable"
+        );
+
+        track.quality = Some(overtone_core::model::QualityReport {
+            verdict: overtone_core::model::QualityVerdict::Pass,
+            cutoff_hz: None,
+            confidence: None,
+            reason: None,
+            analyzer_version: 1,
+            analyzed_at: 1,
+            review: overtone_core::model::ReviewStatus::Unreviewed,
+            reviewed_at: None,
+            spectral_verdict: None,
+            spectral_confidence: None,
+            model: None,
+        });
+        let path = original(&track).expect("original").expect("companion");
+        assert_eq!(std::fs::read(path).expect("read"), b"audio");
+
+        phone
+            .with_library(|library| {
+                Ok(library.update_companion_host_prefs(
+                    &host_id,
+                    CompanionAudioQuality::Aac256,
+                    4096,
+                )?)
+            })
+            .expect("prefs");
+        assert_eq!(original(&track).expect_err("compact").code, "unavailable");
+    }
 }

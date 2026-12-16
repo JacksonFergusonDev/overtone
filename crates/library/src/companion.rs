@@ -227,6 +227,20 @@ impl Library {
         Ok(())
     }
 
+    /// Changes where a paired desktop is reached, such as after its router
+    /// gave it a new address. Everything else about the pairing stays.
+    pub fn update_companion_host_address(
+        &self,
+        host_id: &str,
+        base_url: &str,
+    ) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "UPDATE companion_hosts SET base_url = ?2 WHERE host_id = ?1",
+            params![host_id, base_url],
+        )?;
+        Ok(())
+    }
+
     pub fn update_companion_host_prefs(
         &self,
         host_id: &str,
@@ -446,6 +460,20 @@ impl Library {
             [host_id],
             |row| row.get::<_, u64>(0),
         )?)
+    }
+
+    /// Every track from `host_id` recorded as having cached audio.
+    pub fn companion_cached_tracks(
+        &self,
+        host_id: &str,
+    ) -> Result<Vec<CompanionTrack>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT track_id, host_id, remote_track_id, remote_audio_hash, \
+                    cache_path, cache_quality, cache_bytes, last_played_at, remote_waveform_at \
+             FROM companion_tracks WHERE host_id = ?1 AND cache_path IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([host_id], decode_companion_track)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     /// Cached tracks for `host_id` that do not belong to any pinned Vibe,
@@ -852,6 +880,35 @@ mod tests {
         let before = lib.companion_server_rev().expect("rev");
         lib.set_setting("theme", &"dark").expect("setting");
         assert_eq!(lib.companion_server_rev().expect("rev"), before);
+    }
+
+    #[test]
+    fn pending_work_leaves_out_tracks_whose_files_are_on_the_desktop() {
+        let mut lib = Library::open_in_memory().expect("open");
+        lib.upsert_companion_host("h", "Mac", "http://mac", "tok")
+            .expect("host");
+        let local = insert_dummy_track(&mut lib, "/m/a.flac");
+        let remote = insert_dummy_track(&mut lib, "companion://h/1/b.flac");
+        lib.upsert_companion_track(remote, "h", 1, None)
+            .expect("map");
+        let analyzer = crate::Analyzer {
+            algorithm: "test",
+            version: 1,
+        };
+        let map = crate::MapVersion {
+            algorithm: "test",
+            version: 1,
+        };
+        for pending in [
+            lib.tracks_needing_analysis(1),
+            lib.tracks_needing_key_analysis(analyzer),
+            lib.tracks_needing_integrity_check(),
+            lib.tracks_needing_import_check(1),
+            lib.tracks_needing_music_map(map),
+            lib.tracks_needing_lookup("test"),
+        ] {
+            assert_eq!(pending.expect("query"), [local]);
+        }
     }
 
     #[test]

@@ -88,6 +88,12 @@ impl AppState {
             .parent()
             .unwrap_or(&spectrogram_dir)
             .to_path_buf();
+        // Beside the library rather than in the cache folder, which Android
+        // may empty at any time: pinned Vibes must stay playable offline.
+        let companion_cache_dir = library_path
+            .parent()
+            .unwrap_or(&cache_root)
+            .join("companion-cache");
         Self {
             library,
             library_path,
@@ -95,7 +101,7 @@ impl AppState {
             model_dir: cache_root.join("models"),
             beats_dir: cache_root.join("beats"),
             now_playing_dir: cache_root.join("now-playing"),
-            companion_cache_dir: cache_root.join("companion-cache"),
+            companion_cache_dir,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             companion_transcode_dir: cache_root.join("companion-transcode"),
             apple_cache_file: cache_root.join("apple-capabilities.json"),

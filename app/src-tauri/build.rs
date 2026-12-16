@@ -112,6 +112,8 @@ const COMMANDS: &[&str] = &[
     "companion_status",
     "companion_pair",
     "companion_unpair",
+    "companion_set_address",
+    "companion_prepare_track",
     "companion_sync",
     "companion_set_prefs",
     "companion_pin_vibe",

@@ -21,7 +21,8 @@ use thiserror::Error;
 
 pub use catalog::{SyncImportStats, apply_ops, export_catalog, import_catalog};
 pub use client::{
-    CompanionClient, SyncSummary, ensure_track_cached, evict_cache_if_needed, sync_with_host,
+    CompanionClient, SyncSummary, ensure_track_cached, evict_cache_if_needed,
+    pinned_tracks_to_download, sync_with_host,
 };
 pub use protocol::{
     CatalogFieldOverride, CatalogResponse, CatalogTrack, CatalogVibe, CompanionOp,

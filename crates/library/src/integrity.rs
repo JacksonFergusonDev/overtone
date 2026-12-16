@@ -82,6 +82,7 @@ impl Library {
             "SELECT t.id FROM tracks t LEFT JOIN integrity_checks i ON i.track_id = t.id \
              WHERE t.missing_since IS NULL \
              AND (i.track_id IS NULL OR i.file_modified_at != t.modified_at) \
+             AND NOT EXISTS (SELECT 1 FROM companion_tracks c WHERE c.track_id = t.id) \
              ORDER BY t.path",
         )?;
         let ids = stmt

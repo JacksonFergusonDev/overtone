@@ -127,6 +127,8 @@
     "allow-companion-status",
     "allow-companion-pair",
     "allow-companion-unpair",
+    "allow-companion-set-address",
+    "allow-companion-prepare-track",
     "allow-companion-sync",
     "allow-companion-set-prefs",
     "allow-companion-pin-vibe",
