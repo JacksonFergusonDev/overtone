@@ -140,6 +140,12 @@ pub struct ScanOptions {
     /// mount point behind. Off by default: on a Mac the folder disappears, and
     /// emptying a library folder there means what it says.
     pub empty_root_is_unavailable: bool,
+    /// Report a file that can't be opened (no permission, or its disk is gone)
+    /// without saving anything about it, so a later scan reads it once it can.
+    /// Off by default: the track is saved with what is known and, until the
+    /// file changes or tags are refreshed, stays that way. A person can ask
+    /// for that in the app. Nobody is there to ask on a server.
+    pub skip_unreadable: bool,
     /// Set to `true` to stop the scan. Files being read finish and are saved.
     pub cancel: Option<Arc<AtomicBool>>,
 }
@@ -234,8 +240,11 @@ pub fn scan_roots_with(
     read_and_save(
         library,
         &to_read,
-        refresh,
-        &|| options.is_cancelled(),
+        &ReadOptions {
+            refresh,
+            skip_unreadable: options.skip_unreadable,
+            is_cancelled: &|| options.is_cancelled(),
+        },
         on_progress,
         &mut report,
     )?;
@@ -336,7 +345,12 @@ pub fn import_paths(library: &mut Library, paths: &[PathBuf]) -> Result<ScanRepo
     if !found.is_empty() {
         let refs: Vec<&FoundFile> = found.iter().collect();
         let noop = |_: ScanProgress| {};
-        read_and_save(library, &refs, false, &|| false, &noop, &mut report)?;
+        let options = ReadOptions {
+            refresh: false,
+            skip_unreadable: false,
+            is_cancelled: &|| false,
+        };
+        read_and_save(library, &refs, &options, &noop, &mut report)?;
         report.import = crate::import_check::check_pending(library)?;
     }
 
@@ -419,11 +433,16 @@ fn unique_files(walks: &[RootWalk]) -> Vec<&FoundFile> {
         .collect()
 }
 
+struct ReadOptions<'a> {
+    refresh: bool,
+    skip_unreadable: bool,
+    is_cancelled: &'a (dyn Fn() -> bool + Sync),
+}
+
 fn read_and_save(
     library: &mut Library,
     files: &[&FoundFile],
-    refresh: bool,
-    is_cancelled: &(dyn Fn() -> bool + Sync),
+    options: &ReadOptions<'_>,
     on_progress: &(dyn Fn(ScanProgress) + Sync),
     report: &mut ScanReport,
 ) -> Result<(), CoreError> {
@@ -431,24 +450,30 @@ fn read_and_save(
     let read = AtomicU64::new(0);
     let mut saved = 0;
     for batch in files.chunks(SAVE_BATCH) {
-        if is_cancelled() {
+        if (options.is_cancelled)() {
             break;
         }
-        let results: Vec<(ScannedTrack, Option<ScanFailure>)> = batch
+        let results: Vec<(Option<ScannedTrack>, Option<ScanFailure>)> = batch
             .par_iter()
             .filter_map(|file| {
-                if is_cancelled() {
+                if (options.is_cancelled)() {
                     return None;
                 }
-                let result = read_file(file);
+                let (track, failure) = read_file(file);
+                // Checked after a failure, so a disk that went away while the
+                // file was being read counts too.
+                let skip = options.skip_unreadable
+                    && failure.is_some()
+                    && !is_readable(Path::new(&file.path));
                 let done = read.fetch_add(1, Ordering::Relaxed) + 1;
                 on_progress(ScanProgress::Processing { done, total });
-                Some(result)
+                Some(((!skip).then_some(track), failure))
             })
             .collect();
         let (tracks, failures): (Vec<_>, Vec<_>) = results.into_iter().unzip();
+        let tracks: Vec<ScannedTrack> = tracks.into_iter().flatten().collect();
         report.failed.extend(failures.into_iter().flatten());
-        for (_, outcome) in library.upsert_scanned_batch_with(&tracks, refresh)? {
+        for (_, outcome) in library.upsert_scanned_batch_with(&tracks, options.refresh)? {
             match outcome {
                 UpsertOutcome::Inserted => report.added += 1,
                 UpsertOutcome::Updated => report.updated += 1,
@@ -459,6 +484,12 @@ fn read_and_save(
         on_progress(ScanProgress::Saving { done: saved, total });
     }
     Ok(())
+}
+
+/// Whether the file can be opened and read from, whatever is in it.
+pub(crate) fn is_readable(path: &Path) -> bool {
+    use std::io::Read;
+    std::fs::File::open(path).is_ok_and(|mut file| file.read(&mut [0; 1]).is_ok())
 }
 
 /// Reads tags and hashes the audio of one file. Problems are reported, not
