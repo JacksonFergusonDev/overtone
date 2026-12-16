@@ -489,3 +489,8 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 - [ ] Pin a Vibe and tap **Download pinned**, then clear Overtone's cache in Android's app settings: confirm the pinned tracks still play in Airplane Mode.
 - [ ] Open a phone track from the Mac in the visualizer, **Quick Double**, and the track inspector's spectrogram: confirm beats, the double, and the spectrogram load.
 - [ ] On the Mac, click **Revoke** next to the paired phone: confirm **Sync now** on the phone fails as unauthorized, and that **Reconnect** with a new pairing code fixes it without losing downloads.
+
+## Android in-app APK updater
+
+- [ ] Configure the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` GitHub Actions secrets, push a commit to `main`, and confirm the **Android APK** workflow updates the `android-latest` prerelease with `overtone-aarch64.apk` and `latest.json` without changing the desktop `/releases/latest` target.
+- [ ] On Android, open **Settings > App updates**, tap **Check for update**, then **Download & install**: confirm the first install prompts for **Allow from this source** once, and tapping **Install update** updates Overtone in place while preserving your library database, paired Mac token, and granted storage access.

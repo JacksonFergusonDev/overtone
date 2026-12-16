@@ -30,6 +30,7 @@ pub struct AppState {
     model_dir: PathBuf,
     beats_dir: PathBuf,
     now_playing_dir: PathBuf,
+    updates_dir: PathBuf,
     companion_cache_dir: PathBuf,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     companion_transcode_dir: PathBuf,
@@ -108,6 +109,7 @@ impl AppState {
             model_dir: cache_root.join("models"),
             beats_dir: cache_root.join("beats"),
             now_playing_dir: cache_root.join("now-playing"),
+            updates_dir: cache_root.join("updates"),
             companion_cache_dir,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             companion_transcode_dir: cache_root.join("companion-transcode"),
@@ -136,6 +138,10 @@ impl AppState {
 
     pub fn spectrogram_dir(&self) -> &Path {
         &self.spectrogram_dir
+    }
+
+    pub fn updates_dir(&self) -> &Path {
+        &self.updates_dir
     }
 
     pub fn companion_cache_dir(&self) -> &Path {

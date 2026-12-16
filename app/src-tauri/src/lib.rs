@@ -17,7 +17,7 @@ use tauri::Manager;
 
 use commands::{
     apple, check, companion, double, files, library, metadata, player, quality, stage as native,
-    sync, tags, vibes,
+    sync, tags, update, vibes,
 };
 pub use error::CommandError;
 pub use state::AppState;
@@ -141,6 +141,8 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         companion::companion_set_prefs,
         companion::companion_pin_vibe,
         companion::companion_download_pinned,
+        update::android_update_check,
+        update::android_update_download,
     ])
 }
 

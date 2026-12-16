@@ -27,6 +27,7 @@ import {
 import { useLibrary } from "../store/library";
 import { notify, notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";
+import { AndroidUpdateCard } from "./AndroidUpdateSettings";
 import { AppleCard, MusicMapCard } from "./AppleSettings";
 import { CompanionCard } from "./CompanionSettings";
 import { FilesCard, LookupCard } from "./FilesSettings";
@@ -566,6 +567,7 @@ export function SettingsView() {
       </header>
       <Folders />
       <CompanionCard />
+      <AndroidUpdateCard />
       <Scan />
       <ImportCheckCard />
       <PlaybackCard />

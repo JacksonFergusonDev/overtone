@@ -6,8 +6,7 @@ on:
   pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
@@ -18,6 +17,10 @@ jobs:
     name: Android APK (aarch64 debug)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    permissions:
+      contents: read
+    outputs:
+      version_code: ${{ steps.build-meta.outputs.version_code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,7 +121,28 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm --dir app install --frozen-lockfile
 
+      - name: Prepare Android version code and signing keystore
+        id: build-meta
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          COMMIT_SHA: ${{ github.sha }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          VERSION_CODE=$((10000 + RUN_NUMBER))
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "ANDROID_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "OVERTONE_ANDROID_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "OVERTONE_GIT_SHA=${COMMIT_SHA}" >> "$GITHUB_ENV"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android.keystore"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/android.keystore" >> "$GITHUB_ENV"
+          fi
+
       - name: Build Android APK (aarch64 debug)
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           for attempt in 1 2 3; do
             if pnpm --dir app tauri android build --apk --debug --target aarch64 --ci; then
@@ -148,3 +172,68 @@ jobs:
           name: overtone-android-aarch64-debug-apk
           path: app/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
+
+  publish:
+    name: Publish rolling android-latest prerelease
+    needs: [android]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download built APK artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: overtone-android-aarch64-debug-apk
+          path: dist-apk
+
+      - name: Publish APK and latest.json to android-latest prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          VERSION_CODE: ${{ needs.android.outputs.version_code }}
+        run: |
+          apk="$(find dist-apk -name 'app-arm64-debug.apk' | head -n 1)"
+          if [ -z "$apk" ]; then
+            apk="$(find dist-apk -name '*.apk' | head -n 1)"
+          fi
+          test -f "$apk"
+          cp "$apk" overtone-aarch64.apk
+          apk_sha256="$(sha256sum overtone-aarch64.apk | awk '{print $1}')"
+          apk_size="$(stat -c%s overtone-aarch64.apk)"
+          built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          apk_url="https://github.com/${GH_REPO}/releases/download/android-latest/overtone-aarch64.apk"
+
+          jq -n \
+            --argjson version_code "$VERSION_CODE" \
+            --arg commit_sha "$COMMIT_SHA" \
+            --arg built_at "$built_at" \
+            --arg apk_url "$apk_url" \
+            --arg apk_sha256 "$apk_sha256" \
+            --argjson apk_size "$apk_size" \
+            '{
+              version_code: $version_code,
+              commit_sha: $commit_sha,
+              built_at: $built_at,
+              apk_url: $apk_url,
+              apk_sha256: $apk_sha256,
+              apk_size: $apk_size
+            }' > latest.json
+
+          notes="Rolling main build for Android (aarch64). Commit: ${COMMIT_SHA} (versionCode ${VERSION_CODE})."
+          if gh release view android-latest >/dev/null 2>&1; then
+            gh release edit android-latest \
+              --target "$COMMIT_SHA" \
+              --prerelease \
+              --title "Android (latest main)" \
+              --notes "$notes"
+            gh release upload android-latest overtone-aarch64.apk latest.json --clobber
+          else
+            gh release create android-latest overtone-aarch64.apk latest.json \
+              --prerelease \
+              --title "Android (latest main)" \
+              --target "$COMMIT_SHA" \
+              --notes "$notes"
+          fi

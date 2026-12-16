@@ -1615,6 +1615,23 @@ export function createMockBackend(): (
           cache_bytes: 734_003_200,
           error: "track 12 not found",
         };
+      case "android_update_check":
+        return {
+          current_version_code: 1000,
+          current_commit_sha: "abcdef1234567",
+          latest: {
+            version_code: 10042,
+            commit_sha: "9876543210fed",
+            built_at: new Date().toISOString(),
+            apk_url:
+              "https://github.com/JacksonFergusonDev/overtone/releases/download/android-latest/overtone-aarch64.apk",
+            apk_sha256: "a".repeat(64),
+            apk_size: 42_000_000,
+          },
+          update_available: true,
+        };
+      case "android_update_download":
+        return "/data/user/0/com.jacksonferguson.overtone/cache/updates/overtone-aarch64.apk";
       default: {
         const handler = handlers[cmd] ?? metadata.sync[cmd];
         if (!handler) fail("internal", `mock backend has no command ${cmd}`);

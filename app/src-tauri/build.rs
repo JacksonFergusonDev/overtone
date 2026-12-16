@@ -118,9 +118,13 @@ const COMMANDS: &[&str] = &[
     "companion_set_prefs",
     "companion_pin_vibe",
     "companion_download_pinned",
+    "android_update_check",
+    "android_update_download",
 ];
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=OVERTONE_ANDROID_VERSION_CODE");
+    println!("cargo:rerun-if-env-changed=OVERTONE_GIT_SHA");
     let attributes = tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
 

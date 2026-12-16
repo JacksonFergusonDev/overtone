@@ -7,6 +7,8 @@ interface OvertoneAndroidBridge {
   takePickedCheckFiles?: () => string | null;
   hasStorageAccess?: () => boolean;
   requestStorageAccess?: () => void;
+  canInstallPackages?: () => boolean;
+  installApk?: (path: string) => string;
 }
 
 declare global {
@@ -157,4 +159,28 @@ export function listenForAndroidCheckPicks(
       delete window.__overtoneCheckPicked;
     }
   };
+}
+
+export type AndroidInstallResult =
+  | { status: "launched" }
+  | { status: "needs_permission" }
+  | { status: "unavailable" }
+  | { status: "error"; message: string };
+
+/** Whether Android allows Overtone to launch APK installs. */
+export function canInstallAndroidPackages(): boolean {
+  return window.OvertoneAndroid?.canInstallPackages?.() ?? false;
+}
+
+/** Triggers Android's package installer for a downloaded APK inside cacheDir/updates. */
+export function installAndroidApk(path: string): AndroidInstallResult {
+  const fn = window.OvertoneAndroid?.installApk;
+  if (typeof fn !== "function") return { status: "unavailable" };
+  const raw = fn(path);
+  if (raw === "launched") return { status: "launched" };
+  if (raw === "needs_permission") return { status: "needs_permission" };
+  if (raw.startsWith("error:")) {
+    return { status: "error", message: raw.slice("error:".length) };
+  }
+  return { status: "error", message: raw || "unknown installer error" };
 }
