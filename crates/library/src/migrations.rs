@@ -31,6 +31,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0021_mirror.sql"),
     include_str!("../migrations/0022_mirror_vibe_ids.sql"),
     include_str!("../migrations/0023_review_fixes.sql"),
+    include_str!("../migrations/0024_clear_edit_authors.sql"),
 ];
 
 /// Schema version this build creates and understands.

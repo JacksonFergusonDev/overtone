@@ -382,4 +382,65 @@ mod tests {
         assert_ne!(first, second, "SQLite would have reused the id");
         assert!(second.0 > first.0);
     }
+
+    #[test]
+    fn local_edits_clear_remembered_device_author() {
+        let (lib, track, vibe) = lib_with_track();
+        lib.save_quality_report(track, &report()).expect("report");
+
+        let vibe_key = format!("vibe:{}", vibe.0);
+        lib.set_companion_edit_author(track, &vibe_key, "phone", 1_000)
+            .expect("author");
+        lib.assign_vibe(&[track], vibe).expect("assign");
+        assert_eq!(
+            lib.companion_edit_author(track, &vibe_key).expect("check"),
+            None
+        );
+
+        lib.set_companion_edit_author(track, &vibe_key, "phone", 2_000)
+            .expect("author");
+        lib.unassign_vibe(&[track], vibe).expect("unassign");
+        assert_eq!(
+            lib.companion_edit_author(track, &vibe_key).expect("check"),
+            None
+        );
+
+        let field = MetadataField::Title;
+        let field_key = format!("field:{}", field.as_str());
+        lib.set_companion_edit_author(track, &field_key, "phone", 3_000)
+            .expect("author");
+        lib.set_user_field(track, field, Some("First"))
+            .expect("insert override");
+        assert_eq!(
+            lib.companion_edit_author(track, &field_key).expect("check"),
+            None
+        );
+
+        lib.set_companion_edit_author(track, &field_key, "phone", 4_000)
+            .expect("author");
+        lib.set_user_field(track, field, Some("Second"))
+            .expect("update override");
+        assert_eq!(
+            lib.companion_edit_author(track, &field_key).expect("check"),
+            None
+        );
+
+        lib.set_companion_edit_author(track, &field_key, "phone", 5_000)
+            .expect("author");
+        lib.clear_field_override(track, field)
+            .expect("clear override");
+        assert_eq!(
+            lib.companion_edit_author(track, &field_key).expect("check"),
+            None
+        );
+
+        lib.set_companion_edit_author(track, "review", "phone", 6_000)
+            .expect("author");
+        lib.set_review(track, ReviewStatus::ReplaceWanted)
+            .expect("review");
+        assert_eq!(
+            lib.companion_edit_author(track, "review").expect("check"),
+            None
+        );
+    }
 }
