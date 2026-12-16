@@ -58,6 +58,28 @@ Tailscale handles the certificate and renews it. The server itself never sees an
 
 If you would rather not use HTTPS, listen on the server's Tailscale address, for example `--bind 100.101.102.103:4242`. Tailscale encrypts that traffic between your devices. Listening on `0.0.0.0` makes the server reachable on your whole network without encryption, and the server logs a warning when you do.
 
+## Mirror the server onto your Mac
+
+If you use Serato, Rekordbox, or Traktor, your DJ software needs real files at stable paths. In **Settings > Home server mirror** on your Mac:
+
+1. On the server, run `overtone-server pair`. Enter the address and code (or paste the pairing link) in Overtone, and choose a folder for the mirror. Pick a folder of its own, not your main library. If it is on an external disk, format the disk as APFS: on exFAT, names with accents can show up twice in Overtone.
+2. Choose what to mirror: the Vibes you pick, or everything on the server. Click **Check the server** to see how many tracks and how many gigabytes that is, and whether it fits.
+3. Click **Mirror now**. Each file is downloaded, checked against the server's audio, and added to your library. A track you already have is linked, not downloaded again.
+
+Overtone only adds files to the mirror folder. It never deletes, replaces, or moves one. A track the server removes stays on your Mac and is listed under **Removed from the server**. If the server's audio for a track changes, the new audio arrives as a new file and the old one is listed under **Replaced on the server**, for you to decide about.
+
+If the server moves a file to another folder, Overtone sees it as a new track with the same audio. It does not download it again: your copy stays where it is, keeps its place in your crates, and is linked to the track's new place on the server. The track loses its Vibes on the server when it moves. Your Mac's copy keeps them.
+
+If you rename a Vibe you chose, on the server or on your Mac, Overtone follows it and keeps mirroring it. If the server no longer has a Vibe you chose (it was deleted there), the card says so ("Dubs is no longer on the server, so nothing is mirrored for it.") and the pass says so too, and the tracks you already have stay. Untick the Vibe to stop choosing it. Overtone learns a Vibe's identity the next time you click **Check the server** or **Mirror now** after you choose it, so click one of them once after choosing.
+
+A pass stops early, and tells you why, when going on would not help: the server doesn't answer, it no longer accepts this Mac, or the mirror folder is gone (an unplugged disk). Files that finished stay, and the next pass picks up the rest.
+
+If the server gets a new address, or was reset, or its pairing with this Mac was revoked, click **Reconnect**. Enter the new address, and a new pairing code (or paste the pairing link) if the server asks for one. Your folder, Vibe choices, mirrored files, and edits you haven't sent all stay. You don't need **Stop mirroring** for this.
+
+While a Mac mirrors a server, it stops hosting for phones. Pair your phone with the server instead. Edits you make to a mirrored track (Vibes, metadata, reviews) go to the server on the next mirror pass. Edits made on the server after a track is first mirrored do not come to your Mac yet. The card shows how many edits wait to be sent, and lists any the server didn't take because it had a newer one. Edits you make with `overtone-cli` are not sent, and deleting a Vibe on your Mac leaves it on the server.
+
+To end it for good, click **Stop mirroring**. Your files and tracks stay. Then run `overtone-server devices revoke "Mac mirror"` on the server, so the Mac's old pairing stops working.
+
 ## What is not tested
 
 The server has been run in a Debian 13 container, but not yet on a Raspberry Pi, with a real tailnet, or with the Android app on a phone. The checks for those are in the manual verification list.

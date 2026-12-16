@@ -18,6 +18,8 @@ pub mod double;
 pub mod files;
 pub mod library;
 pub mod metadata;
+#[cfg(desktop)]
+pub mod mirror;
 pub mod player;
 pub mod quality;
 pub mod stage;

@@ -28,6 +28,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0018_companion_revision.sql"),
     include_str!("../migrations/0019_companion_pairing.sql"),
     include_str!("../migrations/0020_companion_conflicts.sql"),
+    include_str!("../migrations/0021_mirror.sql"),
+    include_str!("../migrations/0022_mirror_vibe_ids.sql"),
 ];
 
 /// Schema version this build creates and understands.
@@ -151,6 +153,28 @@ mod tests {
             one("SELECT COUNT(*) FROM field_override_tombstones"),
             Some(0)
         );
+    }
+
+    #[test]
+    fn a_mirror_set_up_before_migration_22_keeps_its_choices_and_knows_no_vibe_ids() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        apply_up_to(&mut conn, 21).expect("old schema");
+        conn.execute_batch(
+            "INSERT INTO companion_hosts (host_id, name, base_url, token, created_at)
+                 VALUES ('pi', 'Pi', 'http://pi', 't', 1);
+             INSERT INTO mirror_hosts (host_id, root, all_tracks, vibe_slugs)
+                 VALUES ('pi', '/Mirror', 0, '[\"dubs\"]');",
+        )
+        .expect("a mirror in use");
+        apply(&mut conn).expect("migrate");
+        let (slugs, ids): (String, String) = conn
+            .query_row(
+                "SELECT vibe_slugs, vibe_ids FROM mirror_hosts WHERE host_id = 'pi'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("query");
+        assert_eq!((slugs.as_str(), ids.as_str()), ("[\"dubs\"]", "{}"));
     }
 
     #[test]

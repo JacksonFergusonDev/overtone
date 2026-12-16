@@ -4565,10 +4565,28 @@ details summary {
   color: var(--muted);
 }
 
+.companion-host .mono,
+.companion-rejected li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .companion-prefs {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 10px;
+}
+
+fieldset.companion-prefs {
+  margin: 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+fieldset.companion-prefs legend {
+  padding: 0 4px;
+  color: var(--muted);
 }
 
 .companion-pins h3 {

@@ -577,6 +577,24 @@ function createBackend(): Mocked<Backend> {
         vibes_synced: 0,
       },
     })),
+    mirrorStatus: vi.fn(async () => []),
+    mirrorPair: vi.fn(async () => {
+      throw new Error("mirrorPair was not mocked");
+    }),
+    mirrorSetScope: vi.fn(async () => {
+      throw new Error("mirrorSetScope was not mocked");
+    }),
+    mirrorPreview: vi.fn(async () => {
+      throw new Error("mirrorPreview was not mocked");
+    }),
+    mirrorRun: vi.fn(async () => {
+      throw new Error("mirrorRun was not mocked");
+    }),
+    mirrorCancel: vi.fn(async () => undefined),
+    mirrorUnlink: vi.fn(async () => undefined),
+    mirrorReconnect: vi.fn(async () => {
+      throw new Error("mirrorReconnect was not mocked");
+    }),
     companionDismissRejectedOp: vi.fn(async () => true),
     companionUnpair: vi.fn(async () => true),
     companionSetAddress: vi.fn(async () => ({

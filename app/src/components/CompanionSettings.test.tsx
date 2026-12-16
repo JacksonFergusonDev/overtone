@@ -39,6 +39,53 @@ describe("CompanionCard", () => {
     useLibrary.setState({ vibes: [] });
   });
 
+  it("turns off hosting for phones while this Mac mirrors a home server", async () => {
+    vi.spyOn(platform, "isAndroid").mockReturnValue(false);
+    vi.spyOn(backend, "companionServerStatus").mockResolvedValue({
+      running: false,
+      port: null,
+      host_id: "mac-1",
+      host_name: "Mac",
+      urls: [],
+      devices: [],
+      transcode_available: true,
+    });
+    vi.spyOn(backend, "mirrorStatus").mockResolvedValue([
+      {
+        host: {
+          host_id: "pi-1",
+          name: "Home server",
+          base_url: "https://pi.example.ts.net",
+          last_rev: 1,
+          last_synced_at: null,
+          audio_quality: "original",
+          cache_limit_mb: 4096,
+          created_at: 1,
+        },
+        config: {
+          host_id: "pi-1",
+          root: "/m",
+          all_tracks: false,
+          vibe_slugs: [],
+          vibe_ids: {},
+        },
+        linked: 0,
+        superseded: [],
+        gone: [],
+        pending_ops: 0,
+        rejected_ops: [],
+      },
+    ]);
+    render(<CompanionCard />);
+    const start = await screen.findByRole("button", { name: /Start host/i });
+    await waitFor(() => expect(start).toBeDisabled());
+    // Making a pairing code starts the host too.
+    expect(screen.getByRole("button", { name: /Pair a phone/ })).toBeDisabled();
+    expect(
+      screen.getByText(/Pair your phone with the home server/),
+    ).toBeInTheDocument();
+  });
+
   it("starts the desktop host and creates a pairing code", async () => {
     vi.spyOn(platform, "isAndroid").mockReturnValue(false);
     vi.spyOn(backend, "companionServerStatus").mockResolvedValue({

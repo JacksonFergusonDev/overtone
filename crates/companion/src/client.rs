@@ -133,8 +133,9 @@ impl CompanionClient {
         Err(failure.unwrap_or_else(|| CompanionError::Http("no address to pair with".to_string())))
     }
 
-    /// The ID of the host at `base_url`. Sends nothing but the request.
-    fn host_id_at(base_url: &str) -> Result<String, CompanionError> {
+    /// The ID of the host at `base_url`. Sends nothing but the request, so it
+    /// is safe to ask an address that may belong to another host.
+    pub fn host_id_at(base_url: &str) -> Result<String, CompanionError> {
         let url = format!("{}/v1/identity", base_url.trim_end_matches('/'));
         let mut resp = agent(CONNECT_TIMEOUT)
             .get(&url)
@@ -296,6 +297,64 @@ impl CompanionClient {
         Ok(written)
     }
 
+    /// Downloads the original audio of `remote_track_id` into the file at `dest`,
+    /// writing to that exact path (no temporary file, no rename), and picks up
+    /// where an earlier attempt stopped if a partial file is there: the server
+    /// is asked for the rest with a `Range` header. Returns the file's final
+    /// size. The caller owns `dest`: nothing here deletes it, and the bytes are
+    /// not checked, so verify them before using the file.
+    pub fn download_original_resumable(
+        &self,
+        remote_track_id: i64,
+        dest: &Path,
+    ) -> Result<u64, CompanionError> {
+        let url = format!(
+            "{}/v1/tracks/{remote_track_id}/audio?quality=original",
+            self.base_url
+        );
+        let io = |source| CompanionError::Io {
+            path: dest.to_path_buf(),
+            source,
+        };
+        let have = std::fs::metadata(dest).map_or(0, |m| m.len());
+        let mut request = self
+            .audio_agent
+            .get(&url)
+            .header("Authorization", &self.auth_header());
+        if have > 0 {
+            request = request.header("Range", &format!("bytes={have}-"));
+        }
+        let mut resp = request
+            .call()
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        match resp.status().as_u16() {
+            401 => return Err(CompanionError::Unauthorized),
+            404 => return Err(CompanionError::TrackNotFound(remote_track_id)),
+            // What is on disk is already everything, or does not match the
+            // server's file: start again.
+            416 => {
+                std::fs::remove_file(dest).map_err(io)?;
+                return self.download_original_resumable(remote_track_id, dest);
+            }
+            200 | 206 => {}
+            status => {
+                let body = resp.body_mut().read_to_string().unwrap_or_default();
+                return Err(CompanionError::HttpStatus { status, body });
+            }
+        }
+        let resumed = resp.status().as_u16() == 206;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(resumed)
+            .truncate(!resumed)
+            .open(dest)
+            .map_err(io)?;
+        std::io::copy(&mut resp.body_mut().as_reader(), &mut file)
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        Ok(file.metadata().map_err(io)?.len())
+    }
+
     /// Sends queued edits. `seen` is the catalog epoch this device last synced
     /// with and the revision stored with it, if it has both (see
     /// [`OpsBatchRequest::catalog_epoch`]).
@@ -347,15 +406,25 @@ fn parse_json_response<T: serde::de::DeserializeOwned>(
     Ok(serde_json::from_str(&body)?)
 }
 
-/// Runs a full two-way sync cycle with `host`:
-/// 1. Pushes queued mobile outbox mutations to desktop and clears acknowledged ops.
-/// 2. Pulls the desktop catalog delta (if revision changed) and imports it into `lib`.
-pub fn sync_with_host(
-    lib: &mut Library,
-    host: &CompanionHost,
-) -> Result<SyncSummary, CompanionError> {
-    let client = CompanionClient::new(&host.base_url, &host.token);
+/// The catalog epoch that `host.last_rev` belongs to. The host is told both, so
+/// it can tell that its own database went back. `None` without a revision:
+/// revision 0 means "I have nothing", which proves nothing.
+fn last_epoch(lib: &Library, host: &CompanionHost) -> Result<Option<String>, CompanionError> {
+    if host.last_rev == 0 {
+        return Ok(None);
+    }
+    Ok(lib
+        .companion_host_epoch(&host.host_id)?
+        .filter(|epoch| !epoch.is_empty()))
+}
 
+/// Sends the edits queued for `host` and clears the ones it answered. Returns
+/// how many were applied and how many it turned down (kept for 30 days).
+pub fn push_outbox(
+    lib: &Library,
+    host: &CompanionHost,
+    client: &CompanionClient,
+) -> Result<(usize, usize), CompanionError> {
     let outbox = lib.list_companion_outbox(&host.host_id)?;
     let mut ops_pushed = 0usize;
     let mut ops_skipped = 0usize;
@@ -374,17 +443,8 @@ pub fn sync_with_host(
             })
         })
         .collect::<Result<Vec<_>, CompanionError>>()?;
-    // What the host is told this device last saw, so it can tell that its own
-    // database went back. Nothing without a revision: revision 0 means "I have
-    // nothing", which proves nothing, and the epoch means something only with
-    // the revision it was stored with.
-    let known_epoch = lib
-        .companion_host_epoch(&host.host_id)?
-        .filter(|epoch| !epoch.is_empty());
-    let seen = known_epoch
-        .as_deref()
-        .filter(|_| host.last_rev > 0)
-        .map(|epoch| (epoch, host.last_rev));
+    let known_epoch = last_epoch(lib, host)?;
+    let seen = known_epoch.as_deref().map(|epoch| (epoch, host.last_rev));
     for batch in envelopes.chunks(OPS_PER_REQUEST) {
         let resp = client.push_ops(batch, seen)?;
         ops_pushed += resp.applied.len();
@@ -412,12 +472,26 @@ pub fn sync_with_host(
         })?;
     }
     lib.prune_rejected_companion_ops(now_millis().saturating_sub(REJECTED_OP_RETENTION_MS))?;
+    Ok((ops_pushed, ops_skipped))
+}
+
+/// Runs a full two-way sync cycle with `host`:
+/// 1. Pushes queued mobile outbox mutations to desktop and clears acknowledged ops.
+/// 2. Pulls the desktop catalog delta (if revision changed) and imports it into `lib`.
+pub fn sync_with_host(
+    lib: &mut Library,
+    host: &CompanionHost,
+) -> Result<SyncSummary, CompanionError> {
+    let client = CompanionClient::new(&host.base_url, &host.token);
+
+    let known_epoch = last_epoch(lib, host)?;
+    let (ops_pushed, ops_skipped) = push_outbox(lib, host, &client)?;
 
     // The desktop turned an edit down, so this phone shows a value the desktop
     // doesn't have. Ask for everything, even if the revision hasn't moved.
     let since_rev = if ops_skipped > 0 { 0 } else { host.last_rev };
     let mut catalog =
-        client.fetch_catalog(since_rev, seen.filter(|_| since_rev > 0).map(|s| s.0))?;
+        client.fetch_catalog(since_rev, known_epoch.as_deref().filter(|_| since_rev > 0))?;
     // Revision numbers only compare within one epoch. If the host's database
     // was restored or replaced, an equal or lower number means nothing, so
     // take everything. A host that knows this device's epoch has answered with

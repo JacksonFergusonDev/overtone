@@ -1,6 +1,6 @@
 # Home server sync plan (Raspberry Pi / mini PC)
 
-**Status: in progress, as a stack of six pull requests on top of the [desktop-to-mobile companion sync](desktop-companion-sync.md) stack.** Each PR is safe alone. The binary and its decisions are recorded in [Home server](../decisions/home-server.md) and [Home server: pairing](../decisions/home-server-pairing.md), and [Home server: edits from several devices](../decisions/home-server-conflicts.md).
+**Status: in progress, as a stack of six pull requests on top of the [desktop-to-mobile companion sync](desktop-companion-sync.md) stack.** Each PR is safe alone. The binary and its decisions are recorded in [Home server](../decisions/home-server.md) and [Home server: pairing](../decisions/home-server-pairing.md), [Home server: edits from several devices](../decisions/home-server-conflicts.md), and [Home server: mirror mode on a Mac](../decisions/home-server-mirror.md).
 
 | PR | What | State |
 | --- | --- | --- |
@@ -8,7 +8,7 @@
 | 2 | `overtone-server` binary: scheduled scan (with settle time) and audit, serving the companion API | in the stack |
 | 3 | Pairing from the terminal with a QR code, device list and revoke, safe bind defaults, `--public-url` | in the stack |
 | 4 | Correct edits from several clients, gzip, a per-revision catalog cache, `catalog_epoch` | in the stack |
-| 5 | Mac mirror mode, with its Settings screen | planned |
+| 5 | Mac mirror mode, with its Settings screen | in the stack |
 | 6 | Linux x86_64 and aarch64 archives, a hardened systemd unit, and a user guide | planned |
 
 ## Goal
@@ -22,7 +22,7 @@ Run a headless `overtone-server` on a Raspberry Pi or mini PC that holds the mas
 - **Background work:** one job scans, then audits, on a timer (10 minutes by default) and on `SIGHUP`. The audit runs two threads by default and stops between tracks on shutdown. Waveforms, loudness, and key come from the same decode. Local Music Understanding maps do not run on the server.
 - **Transport:** loopback by default, with `tailscale serve` in front for HTTPS (PR 3). The server adds no TLS code.
 - **Same protocol for phone and Mac:** the existing `/v1` endpoints. PR 4 makes the edit rules correct when more than one client edits: the host decides by the time each edit was made, removals leave tombstones, ops name Vibes by ID, and the catalog is built once per revision, gzipped, and tagged with an epoch.
-- **Mac mirror (PR 5):** a separate mechanism from the Android placeholder tracks. Real files, permanent paths, original quality only, never deleted.
+- **Mac mirror (PR 5):** a separate mechanism from the Android placeholder tracks. Real files, permanent paths, original quality only, hash-checked, no-clobber, never deleted. You choose Vibes (or everything), see the size first, and the Mac stops hosting for phones while it mirrors.
 - **Packaging (PR 6):** prebuilt Linux archives and a systemd unit that mounts the music folder read-only. ffmpeg is a system dependency (6 or newer; Debian 13 and Raspberry Pi OS based on it qualify, Debian 12 does not).
 
 ## Deferred, with reasons
