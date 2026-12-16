@@ -130,9 +130,11 @@ jobs:
         run: |
           VERSION_CODE=$((10000 + RUN_NUMBER))
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
-          echo "ANDROID_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
-          echo "OVERTONE_ANDROID_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
-          echo "OVERTONE_GIT_SHA=${COMMIT_SHA}" >> "$GITHUB_ENV"
+          {
+            echo "ANDROID_VERSION_CODE=${VERSION_CODE}"
+            echo "OVERTONE_ANDROID_VERSION_CODE=${VERSION_CODE}"
+            echo "OVERTONE_GIT_SHA=${COMMIT_SHA}"
+          } >> "$GITHUB_ENV"
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android.keystore"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/android.keystore" >> "$GITHUB_ENV"
