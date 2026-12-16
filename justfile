@@ -109,6 +109,6 @@ alias android-preview := android-dev
 android-build: sync
     scripts/android.sh build
 
-# Copy a test music folder (default: local/music) into /sdcard/Music on the emulator or phone in use
-android-push-music dir="local/music":
+# Copy a test music folder (default: local/music, or the free test music) into /sdcard/Music on the emulator or phone in use
+android-push-music dir="":
     scripts/android.sh push-music "{{ dir }}"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sets up and launches an Android emulator or builds the Android APK locally.
 #
-# usage: scripts/android.sh <setup|emu|dev|build|push-music [dir]>
+# usage: scripts/android.sh <setup|check|emu|dev|build|push-music [dir]>
 #
 # On Apple Silicon Macs, this uses native arm64-v8a emulator images via
 # Hypervisor.framework so the emulator runs the same aarch64 ABI as modern
@@ -174,6 +174,35 @@ cmd_setup() {
     echo "Android emulator setup complete. Run 'just android-dev' to preview Overtone."
 }
 
+# Lists what `setup` still has to install, one per line, and changes nothing.
+# Fails if anything is missing.
+cmd_check() {
+    local missing=""
+    export ANDROID_HOME="$(resolve_android_home)"
+
+    [[ -n "$(resolve_java_home)" ]] || missing+="JDK 17 or 21"$'\n'
+    # Without RUSTUP_AUTO_INSTALL=0, rustup may download a missing toolchain.
+    RUSTUP_AUTO_INSTALL=0 rustup target list --installed 2>/dev/null | grep -x aarch64-linux-android >/dev/null ||
+        missing+="Rust target aarch64-linux-android"$'\n'
+    [[ -x "$ANDROID_HOME/platform-tools/adb" ]] || missing+="Android platform tools (adb)"$'\n'
+
+    # An interrupted download can leave the folder without this file.
+    local ndk_dir="${NDK_HOME:-${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/$NDK_VERSION}}"
+    [[ -f "$ndk_dir/source.properties" ]] || missing+="Android NDK ${NDK_VERSION}"$'\n'
+
+    [[ -d "$ANDROID_HOME/${SYSTEM_IMAGE//;//}" ]] || missing+="Android ${API_LEVEL} ${EMU_ABI} system image"$'\n'
+    local emulator="$ANDROID_HOME/emulator/emulator"
+    if [[ ! -x "$emulator" ]]; then
+        missing+="Android emulator"$'\n'
+    elif ! "$emulator" -list-avds 2>/dev/null | grep -x "$AVD_NAME" >/dev/null; then
+        missing+="Android virtual device '${AVD_NAME}'"$'\n'
+    fi
+
+    [[ -n "$missing" ]] || return 0
+    printf '%s' "$missing"
+    return 1
+}
+
 # Serials of the devices in one of adb's states, such as "device".
 devices_in_state() {
     adb devices | awk -v state="$1" 'NR>1 && $2==state { print $1 }'
@@ -263,7 +292,14 @@ cmd_build() {
 }
 
 cmd_push_music() {
-    local src="${1:-local/music}"
+    local src="${1:-}"
+    if [[ -z "$src" ]]; then
+        src="local/music"
+        # `just setup` downloads free tracks here when there is no other music.
+        if [[ ! -d "$src" && -d local/free-music/internet-archive ]]; then
+            src="local/free-music/internet-archive"
+        fi
+    fi
     if [[ ! -d "$src" ]]; then
         echo "error: music directory '${src}' not found." >&2
         echo "usage: just android-push-music <path-to-test-music-folder>" >&2
@@ -279,12 +315,13 @@ cmd_push_music() {
 
 case "${1:-}" in
     setup) cmd_setup ;;
+    check) cmd_check ;;
     emu) cmd_emu ;;
     dev) cmd_dev ;;
     build) cmd_build ;;
-    push-music) cmd_push_music "${2:-local/music}" ;;
+    push-music) cmd_push_music "${2:-}" ;;
     *)
-        echo "usage: scripts/android.sh <setup|emu|dev|build|push-music [dir]>" >&2
+        echo "usage: scripts/android.sh <setup|check|emu|dev|build|push-music [dir]>" >&2
         exit 2
         ;;
 esac
