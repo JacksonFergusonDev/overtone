@@ -346,6 +346,49 @@ fn an_unmounted_music_disk_marks_nothing_missing() {
     assert_eq!((report.scan.unchanged, report.scan.added), (3, 0));
 }
 
+#[cfg(unix)]
+#[test]
+fn files_the_server_may_not_read_yet_are_read_once_it_may() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = env();
+    let files = three_tracks(&env);
+    let config = config(&env);
+    let prepared = config.prepare().expect("prepare");
+    let cancel = Arc::new(AtomicBool::new(false));
+    let allow = |path: &Path, mode: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    for file in &files {
+        allow(file, 0);
+    }
+    if std::fs::File::open(&files[0]).is_ok() {
+        return; // root reads everything
+    }
+    let report = run_pass(&prepared, config.settle, 2, &cancel).expect("pass");
+    assert_eq!((report.scan.added, report.scan.failed.len()), (0, 3));
+
+    // The operator fixes the permissions, which changes no file's date. One
+    // file can still only be found, not read, when the audit gets to it.
+    for file in &files {
+        allow(file, 0o644);
+    }
+    let mut lib = library(&env);
+    overtone_core::scan::scan_library(&mut lib, &|_| {}).expect("scan");
+    allow(&files[0], 0);
+    let report = run_pass(&prepared, config.settle, 2, &cancel).expect("pass");
+    let audit = report.audit.expect("audit");
+    assert_eq!((audit.analyzed, audit.skipped), (2, 1));
+    assert!(!audit.cancelled, "nobody stopped it");
+
+    allow(&files[0], 0o644);
+    run_pass(&prepared, config.settle, 2, &cancel).expect("pass");
+    for track in lib.tracks().expect("tracks") {
+        assert!(track.audio_hash.is_some(), "{}", track.path);
+        let quality = track.quality.expect("audited");
+        assert_ne!(quality.verdict, overtone_model::QualityVerdict::Unchecked);
+    }
+}
+
 #[test]
 fn files_still_copying_in_are_left_until_they_settle() {
     let env = env();
