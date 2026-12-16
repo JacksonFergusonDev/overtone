@@ -560,14 +560,15 @@ function Audit() {
 
 export function SettingsView() {
   const status = useLibrary((s) => s.status);
+  const [mirrorChanges, setMirrorChanges] = useState(0);
   return (
     <div className="view scroll-view">
       <header className="view-header">
         <h1 className="view-title">Settings</h1>
       </header>
       <Folders />
-      <CompanionCard />
-      <MirrorCard />
+      <CompanionCard mirrorChanges={mirrorChanges} />
+      <MirrorCard onChanged={() => setMirrorChanges((n) => n + 1)} />
       <Scan />
       <ImportCheckCard />
       <PlaybackCard />

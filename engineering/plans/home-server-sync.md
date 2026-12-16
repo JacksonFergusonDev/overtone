@@ -32,7 +32,7 @@ Run a headless `overtone-server` on a Raspberry Pi or mini PC that holds the mas
 - **Inbox folder with a promotion step.** A better fit for "paths are permanent", but it needs naming, same-filesystem, and ownership decisions. The drop folder works now, and the user guide says never to reorganize it.
 - **`notify` file watching.** Network mounts may send no events, big trees can overflow inotify, and a periodic scan costs one directory walk. A watcher could later cut latency, with the timer kept as the safety net.
 - **Docker image.** The music lives on host storage, `tailscale serve` runs on the host, and nobody has asked. It would add a Dockerfile and a publish step later.
-- **Catalog deltas.** PR 4 ships gzip and a per-revision cache. Deltas need a change log with tombstones for tracks, and wait for a measurement at 20,000 tracks.
+- **Catalog deltas.** PR 4 ships gzip and a per-revision cache. Deltas need a change log with tombstones for tracks. Measured at 20,000 tracks, a full catalog is 1.8 MB compressed and builds in 0.24 seconds on an M-series Mac, so they are not needed yet (see [the decision record](../decisions/home-server-conflicts.md)).
 - **Local Music Understanding maps on the server.** Too slow on a Pi (days for a large library), and they download models on first use.
 
 ## Open for the maintainer

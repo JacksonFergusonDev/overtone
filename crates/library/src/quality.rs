@@ -67,7 +67,7 @@ impl Library {
         let reviewed_at = (review != ReviewStatus::Unreviewed).then_some(at);
         // A trigger stamps a changed review with the current time. The review
         // belongs to the time it was made, so that is written over it.
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         let updated = tx.execute(
             "UPDATE quality_reports SET review = ?2, reviewed_at = ?3 WHERE track_id = ?1",
             params![track.0, review.as_str(), reviewed_at],

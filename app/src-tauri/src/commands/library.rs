@@ -53,7 +53,7 @@ pub fn run_scan(
     let mut library = Library::open(library_path).map_err(CoreError::from)?;
     Ok(scan::scan_library_with(
         &mut library,
-        ScanOptions {
+        &ScanOptions {
             refresh,
             ..ScanOptions::default()
         },

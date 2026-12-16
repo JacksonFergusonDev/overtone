@@ -537,6 +537,8 @@ function mirrorStatus(): MirrorStatus[] {
           gone: [
             { track_id: 9, path: `${mirror.root}/Removed on server.flac` },
           ],
+          pending_ops: 3,
+          rejected_ops: companion.rejected,
         },
       ]
     : [];
@@ -1140,6 +1142,7 @@ export function createMockBackend(): (
       unchanged: args.refresh === true ? 0 : total,
       missing: state.tracks.filter((t) => t.missing_since !== null).length,
       deferred: 0,
+      cancelled: false,
       failed: [],
       unavailable_roots: [],
       import: {
@@ -1608,6 +1611,7 @@ export function createMockBackend(): (
           unchanged: 0,
           missing: 0,
           deferred: 0,
+          cancelled: false,
           failed: [],
           unavailable_roots: [],
           import: {
@@ -1664,6 +1668,7 @@ export function createMockBackend(): (
         return mirrorStatus();
       case "mirror_pair":
         mirror.paired = true;
+        companion.running = false;
         mirror.root = String(args.root);
         return mirrorStatus()[0];
       case "mirror_set_scope":
@@ -1691,7 +1696,7 @@ export function createMockBackend(): (
                 remote_track_id: 13,
                 file_name: "Twice on this Mac.flac",
                 reason:
-                  "Several tracks on this Mac have this audio, so none was picked. Remove the duplicates or link one by hand.",
+                  "Several tracks on this Mac have this audio, so none was picked. Remove the duplicates, then mirror again.",
               },
             ],
             already: 18,
@@ -1713,6 +1718,8 @@ export function createMockBackend(): (
           out_of_space: false,
           cancelled: false,
           bytes_downloaded: 38_000_000,
+          edits_sent: 3,
+          edits_rejected: 0,
         } satisfies ServerMirrorReport;
       case "mirror_cancel":
         return null;

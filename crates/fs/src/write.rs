@@ -112,24 +112,27 @@ pub fn create_new_via_temp(
             .map_err(|source| FsError::io(&*temp, source))?;
     }
     sync_file(&temp).map_err(|source| FsError::io(&*temp, source))?;
-    // `persist_noclobber` uses an exclusive rename or a hard link, so it
-    // fails rather than replacing a file that appeared meanwhile. Android's
-    // shared storage supports neither, so there the name is reserved first.
-    #[cfg(not(target_os = "android"))]
-    temp.persist_noclobber(path)
-        .map_err(|err| FsError::io(path, err.error))?;
-    #[cfg(target_os = "android")]
-    if let Err(err) = temp.persist_noclobber(path) {
-        if !matches!(
-            err.error.kind(),
-            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::Unsupported
-        ) {
-            return Err(FsError::io(path, err.error));
-        }
-        persist_reserving(err.path, path).map_err(|source| FsError::io(path, source))?;
-    }
+    place_new(temp, path, |temp, path| temp.persist_noclobber(path))
+        .map_err(|source| FsError::io(path, source))?;
     sync_dir(dir);
     Ok(())
+}
+
+/// Moves `temp` to `path` unless something is there. `exclusive` is
+/// `persist_noclobber`, which uses an exclusive rename or a hard link, so it
+/// fails rather than replacing a file that appeared meanwhile. exFAT (most USB
+/// drives) and Android's shared storage support neither, so there the name is
+/// reserved first.
+fn place_new(
+    temp: tempfile::TempPath,
+    path: &Path,
+    exclusive: impl FnOnce(tempfile::TempPath, &Path) -> Result<(), tempfile::PathPersistError>,
+) -> std::io::Result<()> {
+    match exclusive(temp, path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.error.kind() == std::io::ErrorKind::AlreadyExists => Err(err.error),
+        Err(err) => persist_reserving(err.path, path),
+    }
 }
 
 /// Copies `source` into a new timestamped folder under `backups_dir` and
@@ -211,8 +214,8 @@ fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// Moves `temp` to `path` where neither exclusive renames nor hard links
 /// work. Creating an empty file reserves the name atomically, so a file that
-/// is already there fails the move instead of being replaced.
-#[cfg(any(test, target_os = "android"))]
+/// is already there fails the move instead of being replaced. A crash between
+/// the two steps leaves the empty file.
 fn persist_reserving(temp: tempfile::TempPath, path: &Path) -> std::io::Result<()> {
     File::options().write(true).create_new(true).open(path)?;
     temp.persist(path).map_err(|err| {
@@ -482,6 +485,28 @@ mod create_new_tests {
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(std::fs::read(&path).expect("read"), b"first");
         assert_eq!(std::fs::read_dir(dir.path()).expect("list").count(), 1);
+    }
+
+    #[test]
+    fn a_disk_without_exclusive_renames_still_gets_the_file_and_never_a_replacement() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let path = dir.path().join("out.flac");
+        let place = |contents: &[u8]| {
+            let mut temp = tempfile::NamedTempFile::new_in(dir.path()).expect("temp");
+            temp.write_all(contents).expect("write");
+            // What macOS answers for a file on an exFAT drive (ENOTSUP).
+            place_new(temp.into_temp_path(), &path, |path, _| {
+                Err(tempfile::PathPersistError {
+                    error: std::io::Error::from_raw_os_error(45),
+                    path,
+                })
+            })
+        };
+        place(b"first").expect("place");
+        assert_eq!(std::fs::read(&path).expect("read"), b"first");
+        let err = place(b"second").expect_err("exists");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).expect("read"), b"first");
     }
 
     #[test]

@@ -84,4 +84,9 @@ pub enum CompanionError {
     Transcode(String),
     #[error("server error: {0}")]
     Server(String),
+    #[error("can't use the mirror folder {path}: {reason}", path = .path.display())]
+    MirrorFolder { path: PathBuf, reason: String },
+    /// A track that can't be mirrored, in words for the user.
+    #[error("{0}")]
+    Mirror(String),
 }

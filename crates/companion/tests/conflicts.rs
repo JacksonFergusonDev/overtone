@@ -86,12 +86,18 @@ impl Host {
             .id
     }
 
-    /// Delivers `op` from a device now, for an edit made `age_ms` ago.
+    /// Delivers `op` now, for an edit made `age_ms` ago, from a device that has
+    /// sent nothing else.
     fn send(&mut self, op: CompanionOp, age_ms: i64) -> OpsBatchResponse {
+        let device = format!("device-{}", self.next_op);
+        self.send_from(&device, op, age_ms)
+    }
+
+    fn send_from(&mut self, device: &str, op: CompanionOp, age_ms: i64) -> OpsBatchResponse {
         self.next_op += 1;
         apply_ops(
             &mut self.lib,
-            "device",
+            device,
             &OpsBatchRequest {
                 sent_at: NOW_ON_DEVICE,
                 ops: vec![CompanionOpEnvelope {
@@ -425,4 +431,149 @@ fn resending_an_op_does_not_apply_it_twice() {
     let second = apply_ops(&mut host.lib, "device", &batch).expect("second");
     assert_eq!(second.applied, ["same"]);
     assert!(!host.assigned(vibe), "the repeat changed nothing");
+}
+
+#[test]
+fn a_devices_own_later_edit_wins_even_if_its_earlier_one_was_slow_to_arrive() {
+    let mut host = Host::new();
+    let vibe = host.vibe("Dubs");
+    // The phone assigns and sends at once, but the request takes 5 seconds to
+    // get through, so the host takes the edit for one made just now. The phone
+    // unassigned a second after that first edit, and sends it without delay.
+    let (assign, _) = host.assign(vibe, 0);
+    assert_eq!(host.send_from("phone", assign, 0).applied.len(), 1);
+    let response = host.send_from("phone", unassign(&host, vibe), 4_000);
+    assert_eq!(response.applied.len(), 1, "{:?}", response.skipped);
+    assert!(!host.assigned(vibe));
+
+    host.send_from("phone", set_title(&host, "First"), 0);
+    host.send_from("phone", set_title(&host, "Second"), 4_000);
+    assert_eq!(host.title().as_deref(), Some("Second"));
+    host.send_from("phone", clear_title(&host), 8_000);
+    assert_eq!(host.title(), None);
+
+    host.send_from("phone", review(&host, ReviewStatus::VerifiedOk), 0);
+    host.send_from("phone", review(&host, ReviewStatus::Unreviewed), 4_000);
+    assert_eq!(host.review(), ReviewStatus::Unreviewed);
+
+    // It does not make the phone's edits newer than they are: another device's
+    // edit in between still wins, and so does one made here.
+    assert_eq!(host.send(set_title(&host, "Mac"), 0).applied.len(), 1);
+    let response = host.send_from("phone", set_title(&host, "Third"), 4_000);
+    assert_eq!(response.skipped.len(), 1);
+    host.lib
+        .set_review(host.track, ReviewStatus::ReplaceWanted)
+        .expect("review here");
+    let response = host.send_from("phone", review(&host, ReviewStatus::VerifiedOk), 4_000);
+    assert_eq!(response.skipped.len(), 1);
+}
+
+#[test]
+fn edits_arriving_at_the_same_moment_still_resolve_by_time() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("library.sqlite");
+    let mut setup = Library::open(&path).expect("library");
+    let tracks: Vec<TrackId> = (0..150)
+        .map(|n| {
+            setup
+                .upsert_scanned(&ScannedTrack {
+                    path: format!("/m/{n}.flac"),
+                    file_size: 1,
+                    modified_at: 1,
+                    audio_hash: None,
+                    properties: AudioProperties::default(),
+                    tags: TrackTags::default(),
+                    embedded: EmbeddedKeyBpm::default(),
+                })
+                .expect("track")
+                .0
+        })
+        .collect();
+    let vibe = setup
+        .create_vibe(&VibePath::parse("Dubs").expect("path"))
+        .expect("vibe")
+        .id;
+
+    let start = std::sync::Barrier::new(2);
+    let send_all = |device: &str, age_ms: i64, assign: bool| {
+        let mut lib = Library::open(&path).expect("library");
+        for track in &tracks {
+            let (remote_track_id, vibe_slug, vibe_id) = (track.0, "dubs".to_owned(), Some(vibe.0));
+            let op = if assign {
+                CompanionOp::VibeAssign {
+                    remote_track_id,
+                    vibe_slug,
+                    vibe_id,
+                }
+            } else {
+                CompanionOp::VibeUnassign {
+                    remote_track_id,
+                    vibe_slug,
+                    vibe_id,
+                }
+            };
+            start.wait();
+            apply_ops(
+                &mut lib,
+                device,
+                &OpsBatchRequest {
+                    sent_at: NOW_ON_DEVICE,
+                    ops: vec![CompanionOpEnvelope {
+                        op_id: format!("{device}-{}", track.0),
+                        created_at: NOW_ON_DEVICE - age_ms,
+                        op,
+                    }],
+                },
+            )
+            .expect("apply");
+        }
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| send_all("phone", 60_000, true));
+        scope.spawn(|| send_all("mac", 30_000, false));
+    });
+    assert_eq!(
+        setup.tracks_in_vibe(vibe).expect("members"),
+        [],
+        "the unassign was made later for every track"
+    );
+}
+
+#[test]
+fn a_removal_is_remembered_however_long_ago_it_was() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let mut host = Host::new();
+    let vibe = host.vibe("Dubs");
+    host.send(unassign(&host, vibe), 100 * DAY);
+    host.send(clear_title(&host), 100 * DAY);
+    // A phone that was in a drawer for months sends what it queued before that.
+    let (assign, age) = host.assign(vibe, 110 * DAY);
+    assert_eq!(host.send(assign, age).skipped.len(), 1);
+    let response = host.send(set_title(&host, "Old"), 110 * DAY);
+    assert_eq!(response.skipped.len(), 1);
+}
+
+#[test]
+fn an_edit_for_a_removed_track_never_lands_on_another() {
+    let mut host = Host::new();
+    let vibe = host.vibe("Dubs");
+    let old = host.track;
+    host.lib.forget_track(old).expect("forget");
+    let new = host
+        .lib
+        .upsert_scanned(&ScannedTrack {
+            path: "/m/other.flac".to_owned(),
+            file_size: 1,
+            modified_at: 1,
+            audio_hash: None,
+            properties: AudioProperties::default(),
+            tags: TrackTags::default(),
+            embedded: EmbeddedKeyBpm::default(),
+        })
+        .expect("track")
+        .0;
+    let (assign, age) = host.assign(vibe, 10);
+    assert_eq!(host.send(assign, age).skipped.len(), 1);
+    assert_ne!(old, new, "SQLite would have reused the id");
+    assert!(host.lib.track(new).expect("track").vibes.is_empty());
 }

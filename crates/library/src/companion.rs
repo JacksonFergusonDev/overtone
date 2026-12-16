@@ -288,6 +288,28 @@ impl Library {
         Ok(epoch)
     }
 
+    /// Leaves a gap in the IDs of new tracks and Vibes. After a backup is
+    /// restored, IDs handed out since the backup would be handed out again, and
+    /// a phone's queued edit could reach a different track or Vibe.
+    pub fn skip_reused_ids(&self) -> Result<(), LibraryError> {
+        const GAP: i64 = 1_000_000;
+        let tx = self.write_tx()?;
+        for table in ["track_id_high_water", "vibe_id_high_water"] {
+            tx.execute(&format!("UPDATE {table} SET high = high + ?1"), [GAP])?;
+        }
+        tx.commit()
+    }
+
+    /// The newest edit queued for `host_id`, as its place in the queue. Cheap
+    /// enough to ask between tracks of a catalog import.
+    pub fn companion_outbox_head(&self, host_id: &str) -> Result<i64, LibraryError> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM companion_outbox WHERE host_id = ?1",
+            [host_id],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Track IDs on `host_id` (the host's own IDs) that have a queued edit not
     /// yet sent. A catalog import leaves their Vibes, overrides, and review
     /// alone, so it does not undo an edit that is still on its way.

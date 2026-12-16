@@ -13,7 +13,10 @@
 //! - **Existing files are matched, not duplicated.** A local track with the
 //!   same audio hash becomes the link, with no download. If two local tracks
 //!   share the hash, or the server has none, nothing is linked automatically.
-//! - **Free space is checked before each download.**
+//! - **A pass that does not fit on the disk downloads nothing,** and free space
+//!   is checked again before each file.
+//! - **The folder must be there.** Overtone does not create it, because a folder
+//!   that is missing usually means a disk that is not connected.
 //!
 //! [`plan_mirror`] decides what to do from data alone. [`run_mirror`] does it.
 
@@ -23,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use overtone_fs::ProtectedRoots;
 use overtone_library::{Library, MirrorConfig, MirrorLink, MirrorState};
-use overtone_model::{TrackId, VibePath};
+use overtone_model::{TrackId, VibeId, VibePath};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -173,7 +176,7 @@ pub fn plan_mirror(
                 plan.link.push((*only, track.remote_track_id, hash.to_owned()));
             }
             _ => plan.unmatched.push(unmatched(
-                "Several tracks on this Mac have this audio, so none was picked. Remove the duplicates or link one by hand.",
+                "Several tracks on this Mac have this audio, so none was picked. Remove the duplicates, then mirror again.",
             )),
         }
     }
@@ -207,10 +210,15 @@ pub struct ServerMirrorReport {
     pub superseded: u64,
     pub gone: u64,
     pub failed: Vec<ServerMirrorFailure>,
-    /// The pass stopped because the disk is too full for the next file.
+    /// The disk is too full: nothing was downloaded, or, if something else
+    /// filled it meanwhile, the pass stopped before the next file.
     pub out_of_space: bool,
     pub cancelled: bool,
     pub bytes_downloaded: u64,
+    /// Edits made here that the server took.
+    pub edits_sent: u64,
+    /// Edits made here that the server turned down (listed in the status).
+    pub edits_rejected: u64,
 }
 
 /// Free bytes on the disk holding a folder, or `None` if unknown (then the
@@ -238,24 +246,104 @@ fn safe_file_name(name: &str) -> String {
     }
 }
 
-/// A name in `dir` that does not exist yet: the file's own name, or `name (2)`,
-/// `name (3)`, and so on.
-fn free_name(dir: &Path, file_name: &str) -> PathBuf {
+/// The longest file name, in bytes, that every disk takes.
+const MAX_NAME_BYTES: usize = 255;
+
+/// Names for a file in `dir`, in the order they are tried: its own name, then
+/// `name (2)`, `name (3)`, and so on.
+fn names(dir: &Path, file_name: &str) -> impl Iterator<Item = PathBuf> {
     let name = safe_file_name(file_name);
-    let first = dir.join(&name);
-    if !first.exists() {
-        return first;
-    }
     let path = Path::new(&name);
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("track");
-    let ext = path.extension().and_then(|e| e.to_str());
-    (2..10_000u32)
-        .map(|n| match ext {
-            Some(ext) => dir.join(format!("{stem} ({n}).{ext}")),
-            None => dir.join(format!("{stem} ({n})")),
-        })
-        .find(|candidate| !candidate.exists())
-        .unwrap_or(first)
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("track")
+        .to_owned();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map_or_else(String::new, |e| format!(".{e}"));
+    let dir = dir.to_path_buf();
+    (1..10_000u32).map(move |n| {
+        let number = if n == 1 {
+            String::new()
+        } else {
+            format!(" ({n})")
+        };
+        let room = MAX_NAME_BYTES.saturating_sub(number.len() + ext.len());
+        let stem = &stem[..stem.floor_char_boundary(room)];
+        dir.join(format!("{stem}{number}{ext}"))
+    })
+}
+
+/// Whether anything is at `path`, including a link that leads nowhere.
+fn taken(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
+/// The first of [`names`] that does not exist yet.
+fn free_name(dir: &Path, file_name: &str) -> Option<PathBuf> {
+    names(dir, file_name).find(|candidate| !taken(candidate))
+}
+
+fn hash_of(path: &Path) -> Option<String> {
+    overtone_audio::hash::hash_payload(path)
+        .ok()
+        .map(|payload| payload.hash)
+}
+
+/// A file in `dir` that already is the download, under one of the names it
+/// would get: an earlier pass placed it and stopped before adding it to the
+/// library. One that is the copy of another server track doesn't count.
+fn already_placed(
+    lib: &Library,
+    dir: &Path,
+    job: &PlannedDownload,
+) -> Result<Option<PathBuf>, CompanionError> {
+    for path in names(dir, &job.file_name).take_while(|path| taken(path)) {
+        let same_size = path
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() == job.file_size);
+        if !same_size || hash_of(&path).as_deref() != Some(&job.audio_hash) {
+            continue;
+        }
+        let Ok(path) = path.canonicalize() else {
+            continue;
+        };
+        let linked = match lib.track_by_path(&path.to_string_lossy())? {
+            Some(track) => lib.mirror_link_for_track(track.id)?.is_some(),
+            None => false,
+        };
+        if !linked {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
+/// The mirror folder as the system names it, if files may go there. It must
+/// exist: a missing folder usually means a disk that is not connected, and
+/// creating it would fill the Mac's own disk instead.
+pub fn check_mirror_folder(roots: &ProtectedRoots, root: &Path) -> Result<PathBuf, CompanionError> {
+    let folder = |reason: String| CompanionError::MirrorFolder {
+        path: root.to_path_buf(),
+        reason,
+    };
+    roots.check(root).map_err(|err| folder(err.to_string()))?;
+    let canonical = root.canonicalize().map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            folder("it does not exist. If it is on a disk of its own, connect the disk".to_owned())
+        } else {
+            folder(err.to_string())
+        }
+    })?;
+    roots
+        .check(&canonical)
+        .map_err(|err| folder(err.to_string()))?;
+    if !canonical.is_dir() {
+        return Err(folder("it is not a folder".to_owned()));
+    }
+    Ok(canonical)
 }
 
 /// Does what `plan` says. `ingest` adds a finished file to the library and
@@ -276,7 +364,10 @@ pub fn run_mirror(
     cancel: &AtomicBool,
 ) -> Result<ServerMirrorReport, CompanionError> {
     let mut report = ServerMirrorReport::default();
-    let root = Path::new(&config.root);
+    // The library stores the paths the system reports, and those differ from
+    // what was typed if the folder is reached through a link.
+    let root = check_mirror_folder(ProtectedRoots::global(), Path::new(&config.root))?;
+    let root = root.as_path();
     let server_vibes: HashMap<&str, &str> = catalog
         .vibes
         .iter()
@@ -318,11 +409,25 @@ pub fn run_mirror(
         .map(|(old, d)| (Some(*old), d))
         .chain(plan.download.iter().map(|d| (None, d)))
         .collect();
+    map_server_vibes(lib, &config.host_id, catalog)?;
+
     let total = jobs.len() as u64;
-    std::fs::create_dir_all(root).map_err(|source| CompanionError::Io {
-        path: root.to_path_buf(),
-        source,
-    })?;
+    let part_of = |job: &PlannedDownload| {
+        root.join(format!(".{}.part", job.audio_hash.replace([':', '/'], "_")))
+    };
+    // A partial file from an earlier attempt counts towards the space needed.
+    let needed = |job: &PlannedDownload| {
+        let have = part_of(job).symlink_metadata().map_or(0, |m| m.len());
+        job.file_size.saturating_sub(have)
+    };
+    let fits = |bytes: u64| {
+        free_space(root).is_none_or(|free| free >= bytes.saturating_add(FREE_SPACE_MARGIN_BYTES))
+    };
+    let all: u64 = jobs.iter().map(|(_, job)| needed(job)).sum();
+    if all > 0 && !fits(all) {
+        report.out_of_space = true;
+        return Ok(report);
+    }
     for (done, (old, job)) in jobs.into_iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             report.cancelled = true;
@@ -333,72 +438,153 @@ pub fn run_mirror(
             total,
             file_name: job.file_name.clone(),
         });
-        let part = root.join(format!(".{}.part", job.audio_hash.replace([':', '/'], "_")));
-        // A partial file from an earlier attempt counts towards the space needed.
-        let have = std::fs::metadata(&part).map_or(0, |m| m.len());
-        let needed = job.file_size.saturating_sub(have) + FREE_SPACE_MARGIN_BYTES;
-        if free_space(root).is_some_and(|free| free < needed) {
+        if !fits(needed(job)) {
             report.out_of_space = true;
             break;
         }
-        let fail = |reason: String| ServerMirrorFailure {
-            remote_track_id: job.remote_track_id,
-            file_name: job.file_name.clone(),
-            reason,
-        };
-        if let Err(err) = client.download_original_resumable(job.remote_track_id, &part) {
-            report.failed.push(fail(err.to_string()));
-            continue;
-        }
-        let verified =
-            overtone_audio::hash::hash_payload(&part).is_ok_and(|h| h.hash == job.audio_hash);
-        if !verified {
-            // Our own partial file, never the user's: not the audio the
-            // server promised, so it is thrown away and fetched again next time.
-            let _ = std::fs::remove_file(&part);
-            report.failed.push(fail(
-                "the download did not match the server's audio".to_owned(),
-            ));
-            continue;
-        }
-        let dest = free_name(root, &job.file_name);
-        let placed = overtone_fs::create_new_via_temp(ProtectedRoots::global(), &dest, |temp| {
-            std::fs::rename(&part, temp).map_err(|source| overtone_fs::FsError::io(&part, source))
-        });
-        if let Err(err) = placed {
-            report.failed.push(fail(err.to_string()));
-            continue;
-        }
-        let track = ingest(&dest)?;
-        match old {
-            Some(old) => {
-                lib.supersede_mirror_track(
-                    &config.host_id,
-                    old,
-                    track,
-                    job.remote_track_id,
-                    &job.audio_hash,
-                )?;
-                report.superseded += 1;
+        // One file that can't be mirrored doesn't stop the others.
+        match mirror_one(lib, client, config, root, &part_of(job), old, job, ingest) {
+            Ok((track, downloaded)) => {
+                union_vibes(lib, track, vibes_of(job.remote_track_id), &server_vibes)?;
+                report.superseded += u64::from(old.is_some());
+                if downloaded {
+                    report.downloaded += 1;
+                    report.bytes_downloaded += job.file_size;
+                } else {
+                    report.linked += 1;
+                }
             }
-            None => lib.link_mirror_track(
-                &config.host_id,
-                track,
-                job.remote_track_id,
-                Some(&job.audio_hash),
-                MirrorState::Linked,
-            )?,
+            Err(err) => report.failed.push(ServerMirrorFailure {
+                remote_track_id: job.remote_track_id,
+                file_name: job.file_name.clone(),
+                reason: err.to_string(),
+            }),
         }
-        union_vibes(lib, track, vibes_of(job.remote_track_id), &server_vibes)?;
-        report.downloaded += 1;
-        report.bytes_downloaded += job.file_size;
     }
+    map_server_vibes(lib, &config.host_id, catalog)?;
     on_progress(&MirrorProgress {
         done: total,
         total,
         file_name: String::new(),
     });
     Ok(report)
+}
+
+/// Gets one track into the folder, the library, and its link. Returns the
+/// track, and whether it had to be downloaded.
+#[allow(clippy::too_many_arguments)]
+fn mirror_one(
+    lib: &Library,
+    client: &CompanionClient,
+    config: &MirrorConfig,
+    root: &Path,
+    part: &Path,
+    old: Option<TrackId>,
+    job: &PlannedDownload,
+    ingest: &mut dyn FnMut(&Path) -> Result<TrackId, CompanionError>,
+) -> Result<(TrackId, bool), CompanionError> {
+    let audio = Path::new(&job.file_name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(overtone_model::is_audio_extension);
+    if !audio {
+        return Err(CompanionError::Mirror(
+            "its name is not that of an audio file".to_owned(),
+        ));
+    }
+    let placed = already_placed(lib, root, job)?;
+    let downloaded = placed.is_none();
+    let path = match placed {
+        Some(path) => path,
+        None => download_one(client, root, part, job)?,
+    };
+    let track = ingest(&path)?;
+    match old {
+        Some(old) => lib.supersede_mirror_track(
+            &config.host_id,
+            old,
+            track,
+            job.remote_track_id,
+            &job.audio_hash,
+        )?,
+        None => lib.link_mirror_track(
+            &config.host_id,
+            track,
+            job.remote_track_id,
+            Some(&job.audio_hash),
+            MirrorState::Linked,
+        )?,
+    }
+    Ok((track, downloaded))
+}
+
+/// Downloads a track next to its final place, checks it, and gives it a name
+/// that is free. Returns its path as the system reports it, which is not always
+/// the name it was given: HFS+ stores accented letters in its own form.
+fn download_one(
+    client: &CompanionClient,
+    root: &Path,
+    part: &Path,
+    job: &PlannedDownload,
+) -> Result<PathBuf, CompanionError> {
+    let io = |path: &Path, source| CompanionError::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    // Writing through a link would change a file somewhere else.
+    if part.symlink_metadata().is_ok_and(|m| !m.is_file()) {
+        return Err(io(
+            part,
+            std::io::Error::other("something that is not a partial download has its name"),
+        ));
+    }
+    client.download_original_resumable(job.remote_track_id, part)?;
+    if hash_of(part).as_deref() != Some(&job.audio_hash) {
+        // Our own partial file, never the user's: not the audio the server
+        // promised, so it is thrown away and fetched again next time.
+        let _ = std::fs::remove_file(part);
+        return Err(CompanionError::Mirror(
+            "the download did not match the server's audio".to_owned(),
+        ));
+    }
+    let dest = free_name(root, &job.file_name).ok_or_else(|| {
+        io(
+            root,
+            std::io::Error::other(format!("too many files are named {}", job.file_name)),
+        )
+    })?;
+    overtone_fs::create_new_via_temp(ProtectedRoots::global(), &dest, |temp| {
+        std::fs::rename(part, temp).map_err(|source| overtone_fs::FsError::io(part, source))
+    })
+    .map_err(|err| CompanionError::Mirror(err.to_string()))?;
+    dest.canonicalize().map_err(|source| io(&dest, source))
+}
+
+/// Remembers which Vibe here is which on the server, so edits name it by the
+/// server's ID and survive a rename there. A Vibe that is matched already stays
+/// matched; others are matched by name.
+fn map_server_vibes(
+    lib: &Library,
+    host_id: &str,
+    catalog: &CatalogResponse,
+) -> Result<(), CompanionError> {
+    let mut map = lib.companion_vibe_map(host_id)?;
+    map.retain(|remote, _| catalog.vibes.iter().any(|v| v.remote_vibe_id == *remote));
+    let mut used: HashSet<VibeId> = map.values().copied().collect();
+    let by_slug: HashMap<String, VibeId> = lib
+        .vibes()?
+        .into_iter()
+        .map(|v| (v.path.slug(), v.id))
+        .collect();
+    for vibe in &catalog.vibes {
+        if let Some(local) = by_slug.get(&vibe.slug)
+            && !map.contains_key(&vibe.remote_vibe_id)
+            && used.insert(*local)
+        {
+            map.insert(vibe.remote_vibe_id, *local);
+        }
+    }
+    Ok(lib.replace_companion_vibe_map(host_id, &map)?)
 }
 
 /// Adds the server's Vibes for a track to it here, creating the Vibes if
@@ -434,9 +620,23 @@ pub fn disk_free_space(path: &Path) -> Option<u64> {
     let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
     disks
         .iter()
-        .filter(|disk| canonical.starts_with(disk.mount_point()))
+        .filter(|disk| same_disk(&canonical, disk.mount_point()))
         .max_by_key(|disk| disk.mount_point().as_os_str().len())
         .map(sysinfo::Disk::available_space)
+}
+
+/// Compares devices, not paths: the list leaves out some disks, and by path a
+/// folder on one of those looks like it is on the system disk.
+#[cfg(unix)]
+fn same_disk(path: &Path, mount_point: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let device = |path: &Path| path.metadata().ok().map(|m| m.dev());
+    device(path).is_some() && device(path) == device(mount_point)
+}
+
+#[cfg(not(unix))]
+fn same_disk(path: &Path, mount_point: &Path) -> bool {
+    path.starts_with(mount_point)
 }
 
 #[cfg(test)]
@@ -546,8 +746,17 @@ mod tests {
             assert!(!safe.contains('/') && !safe.contains('\\'), "{safe}");
             assert!(!safe.starts_with('.') && !safe.is_empty(), "{safe}");
             let dir = Path::new("/mirror");
-            assert_eq!(free_name(dir, name).parent(), Some(dir));
+            assert_eq!(free_name(dir, name).expect("free").parent(), Some(dir));
         }
+    }
+
+    // Only where the app runs: a Linux container's root is not a listed disk.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn free_space_is_known_for_a_folder_on_the_system_disk() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert!(disk_free_space(dir.path()).is_some_and(|free| free > 0));
+        assert!(disk_free_space(&dir.path().join("not/there yet")).is_some());
     }
 
     #[test]
@@ -555,10 +764,53 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(dir.path().join("a.flac"), b"1").expect("write");
         std::fs::write(dir.path().join("a (2).flac"), b"2").expect("write");
-        assert_eq!(
-            free_name(dir.path(), "a.flac"),
-            dir.path().join("a (3).flac")
+        let free = |name: &str| free_name(dir.path(), name).expect("free");
+        assert_eq!(free("a.flac"), dir.path().join("a (3).flac"));
+        assert_eq!(free("b.flac"), dir.path().join("b.flac"));
+
+        // A link that leads nowhere takes a name too.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/nowhere", dir.path().join("b.flac")).expect("link");
+            assert_eq!(free("b.flac"), dir.path().join("b (2).flac"));
+        }
+
+        // A name as long as disks allow makes room for its number.
+        let long = format!("{}.flac", "é".repeat(125));
+        assert_eq!(free(&long), dir.path().join(&long));
+        std::fs::write(dir.path().join(&long), b"1").expect("write");
+        let numbered = free(&long);
+        assert!(numbered.to_string_lossy().ends_with("é (2).flac"));
+        std::fs::write(&numbered, b"2").expect("the disk takes the name");
+    }
+
+    #[test]
+    fn the_folder_must_exist_and_not_be_protected() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = dir.path().canonicalize().expect("canonical");
+        let music = base.join("Music");
+        std::fs::create_dir(&music).expect("mkdir");
+        let none = ProtectedRoots::none();
+        assert_eq!(check_mirror_folder(&none, &music).expect("fine"), music);
+
+        let missing = check_mirror_folder(&none, &base.join("Unplugged"));
+        assert!(
+            missing
+                .expect_err("missing")
+                .to_string()
+                .contains("connect")
         );
-        assert_eq!(free_name(dir.path(), "b.flac"), dir.path().join("b.flac"));
+        let file = base.join("file");
+        std::fs::write(&file, b"").expect("write");
+        check_mirror_folder(&none, &file).expect_err("a file");
+
+        let guarded = ProtectedRoots::new([music.clone()]);
+        check_mirror_folder(&guarded, &music).expect_err("protected");
+        #[cfg(unix)]
+        {
+            let link = base.join("link");
+            std::os::unix::fs::symlink(&music, &link).expect("link");
+            check_mirror_folder(&guarded, &link).expect_err("protected through a link");
+        }
     }
 }

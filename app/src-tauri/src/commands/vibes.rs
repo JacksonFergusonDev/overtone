@@ -65,7 +65,9 @@ pub fn delete(state: &AppState, id: VibeId) -> Result<(), CommandError> {
 pub fn assign(state: &AppState, tracks: &[TrackId], id: VibeId) -> Result<(), CommandError> {
     state.with_library(|library| {
         library.assign_vibe(tracks, id)?;
-        let slug = library.vibe(id)?.path.slug();
+        let path = library.vibe(id)?.path;
+        super::companion::record_vibe_unknown_to_hosts(library, tracks, id, &path);
+        let slug = path.slug();
         for &track_id in tracks {
             let vibe_slug = slug.clone();
             super::companion::record_track_vibe_op(

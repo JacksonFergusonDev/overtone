@@ -865,3 +865,45 @@ fn a_catalog_import_does_not_undo_an_edit_that_is_still_queued() {
     );
     assert_eq!(pair.phone.track(local).expect("track").vibes, [dubs]);
 }
+
+#[test]
+fn an_edit_made_while_a_catalog_is_being_imported_is_not_undone() {
+    let mut pair = Pair::new();
+    let first = pair.add_file("a.flac", b"a", Some("a"));
+    let second = pair.add_file("b.flac", b"b", Some("b"));
+    pair.sync();
+    let local = pair.phone_id(second);
+
+    // Stands in for the user, who edits the second track while the import is
+    // at the first.
+    let payload = serde_json::to_string(&CompanionOp::SetFieldOverride {
+        remote_track_id: second.0,
+        field: MetadataField::Label,
+        value: Some("Mine".to_string()),
+    })
+    .expect("json");
+    let user = rusqlite::Connection::open(pair.dir.path().join("phone.sqlite")).expect("open");
+    user.execute_batch(&format!(
+        "CREATE TRIGGER user_edits AFTER UPDATE ON companion_tracks
+         WHEN NEW.remote_track_id = {first}
+             AND NOT EXISTS (SELECT 1 FROM track_field_overrides WHERE track_id = {local})
+         BEGIN
+             INSERT INTO track_field_overrides (track_id, field, value, source, set_at)
+             VALUES ({local}, 'label', 'Mine', 'user', 1);
+             INSERT INTO companion_outbox (op_id, host_id, kind, payload, created_at)
+             VALUES ('mid-import', '{HOST}', 'set_field_override', '{payload}', 1);
+         END;",
+        first = first.0,
+        local = local.0,
+    ))
+    .expect("trigger");
+
+    let catalog = overtone_companion::export_catalog(&pair.desktop, HOST, 0).expect("catalog");
+    overtone_companion::import_catalog(&mut pair.phone, HOST, &catalog).expect("import");
+    assert_eq!(pair.pending(), 1, "the edit was made");
+    let label = pair
+        .phone
+        .field_value(local, MetadataField::Label)
+        .expect("label");
+    assert_eq!(label.value.as_deref(), Some("Mine"));
+}

@@ -22,7 +22,8 @@ Decided December 16, 2026. This records how `overtone-server` is built and run, 
 ## Consequences
 
 - Moving or renaming files in the drop folder after they are scanned makes a new track and flags the old one missing, because a track's identity is its path. The user guide says so.
-- A scan cannot be cancelled once running (it saves in batches of 500, so stopping the process is safe, just wasteful). A second SIGTERM or SIGINT exits at once.
+- `SIGTERM` stops a scan or an audit between files: what was read is saved, nothing is marked missing, and the next pass does the rest. Requests waiting for a transcode get a 503, so the server waits only for encodes that already started. Before that, stopping with six queued encodes of 3 seconds each took 14.5 seconds. A second SIGTERM or SIGINT exits at once.
+- If every file in a music folder is gone, the server treats the folder as unmounted and leaves its tracks alone (`ScanOptions::empty_root_is_unavailable`), because Linux keeps the empty mount point of an unplugged disk. The price is that emptying the folder on purpose does not flag its tracks missing. A disk mounted on a subfolder is not covered: its tracks are flagged missing until it is back. The desktop app keeps the old behavior.
 - A health field for scan and audit progress was left out: adding to `HealthResponse` changes the phone's bindings, and the log carries the same information.
 
 ## Checked in a Linux container
