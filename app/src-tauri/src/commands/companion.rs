@@ -1,7 +1,7 @@
 //! Desktop-to-mobile companion sync commands (host server lifecycle on desktop
 //! and pairing/sync/offline-pinning client on mobile).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use overtone_companion::{
@@ -12,7 +12,7 @@ use overtone_core::CoreError;
 use overtone_core::library::{
     CompanionAudioQuality, CompanionDevice, CompanionHost, CompanionRejectedOp, Library,
 };
-use overtone_core::model::{AudioFormat, Track, TrackId, VibeId};
+use overtone_core::model::{AudioFormat, Track, TrackId, VibeId, VibePath};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use ts_rs::TS;
@@ -139,6 +139,34 @@ where
     F: FnOnce(i64) -> CompanionOp,
 {
     record_track_vibe_op(library, track_id, None, build_op);
+}
+
+/// Queues the creation of `vibe` for each host of `tracks` that has not been
+/// seen to have it, for example because it was made before pairing. Without
+/// this the host would turn the assignment that follows down as "not found".
+/// Creating a Vibe that exists changes nothing.
+pub(crate) fn record_vibe_unknown_to_hosts(
+    library: &Library,
+    tracks: &[TrackId],
+    vibe: VibeId,
+    path: &VibePath,
+) {
+    let hosts: BTreeSet<String> = tracks
+        .iter()
+        .filter_map(|track| library.companion_track_by_local_id(*track).ok().flatten())
+        .map(|track| track.host_id)
+        .collect();
+    let known = remote_vibe_ids(library, vibe);
+    let op = CompanionOp::VibeCreate {
+        path: path.to_string(),
+    };
+    let Ok(payload) = serde_json::to_string(&op) else {
+        return;
+    };
+    for host_id in hosts.iter().filter(|host| !known.contains_key(*host)) {
+        let op_id = Uuid::new_v4().to_string();
+        let _ = library.enqueue_companion_op(&op_id, host_id, op.kind_str(), &payload);
+    }
 }
 
 /// [`record_track_op`] for an op that names the Vibe `vibe`, which the host is
@@ -736,7 +764,7 @@ fn download_pinned(
 mod tests {
     use overtone_core::library::ScannedTrack;
     use overtone_core::model::{
-        AudioProperties, EmbeddedKeyBpm, MetadataField, NewSuggestion, TrackTags, VibePath,
+        AudioProperties, EmbeddedKeyBpm, MetadataField, NewSuggestion, TrackTags,
     };
     use tauri::async_runtime::block_on;
     use tempfile::TempDir;
@@ -893,6 +921,33 @@ mod tests {
                 .expect("field");
             assert_eq!(year.value.as_deref(), Some("2015"));
         }
+    }
+
+    #[test]
+    fn a_vibe_the_desktop_does_not_have_is_created_there_when_it_is_used() {
+        let dir = TempDir::new().expect("tempdir");
+        let desktop = desktop(&dir);
+        // The phone had a Vibe of its own before it was paired.
+        let vibe = crate::commands::vibes::create(&app(&dir, "phone"), "Warmup/Deep")
+            .expect("vibe")
+            .id;
+        let (phone, host_id) = paired_phone(&dir, &desktop);
+        let track = only_track(&phone).id;
+        crate::commands::vibes::assign(&phone, &[track], vibe).expect("assign");
+
+        let mut library = Library::open(phone.library_path()).expect("open");
+        let host = paired_host(&library, &host_id).expect("host");
+        let summary = sync_with_host(&mut library, &host).expect("sync");
+        assert_eq!((summary.ops_pushed, summary.ops_skipped), (2, 0));
+        let on_desktop = only_track(&desktop);
+        let made = desktop
+            .with_library(|library| {
+                let path = VibePath::parse("Warmup/Deep").expect("path");
+                Ok(library.vibe_by_path(&path)?.expect("created").id)
+            })
+            .expect("vibe");
+        assert!(on_desktop.vibes.contains(&made));
+        assert!(only_track(&phone).vibes.contains(&vibe));
     }
 
     #[test]
