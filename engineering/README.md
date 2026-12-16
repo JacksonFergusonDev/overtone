@@ -42,3 +42,6 @@
 - [Quick Double plan](plans/quick-double.md)
 - [Visualizer audit](plans/visualizer-audit.md)
 - [Android APK port plan](plans/android-port.md)
+- [Desktop-to-mobile companion sync plan](plans/desktop-companion-sync.md)
+- [Home server sync plan (deferred)](plans/home-server-sync.md)
+- [Serverless file sync + oplog plan (deferred)](plans/syncthing-oplog-sync.md)

@@ -334,15 +334,16 @@ install_android() {
   [ "$WITH_ANDROID" -eq 1 ] || return 0
   heading "Android tooling"
   local helper="$REPO_ROOT/scripts/android.sh"
-  if [ ! -x "$helper" ]; then
-    warn "scripts/android.sh is not in this checkout (the Android port has not landed here), so Android setup was skipped"
-    return 0
-  fi
   if [ "$CHECK_ONLY" -eq 1 ]; then
-    if [ -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}/ndk" ]; then
-      ok "Android NDK found"
+    local missing item
+    if missing=$("$helper" check); then
+      ok "Android tooling"
+    elif [ -n "$missing" ]; then
+      while IFS= read -r item; do
+        fail "Missing: $item; run: just setup --android"
+      done <<<"$missing"
     else
-      fail "The Android SDK and NDK are not installed; run: just setup --android"
+      fail "Could not check the Android tooling. Try: scripts/android.sh check"
     fi
     return 0
   fi
@@ -375,9 +376,9 @@ summary() {
   printf '\n%sYou are set up.%s\n' "$GREEN" "$RESET"
   say "  just dev      run the desktop app with hot reload"
   say "  just          list every recipe"
-  if [ "$WITH_ANDROID" -eq 1 ] && [ -x "$REPO_ROOT/scripts/android.sh" ]; then
+  if [ "$WITH_ANDROID" -eq 1 ]; then
     say "  just android-preview   run the app in the Android emulator"
-  elif [ -x "$REPO_ROOT/scripts/android.sh" ]; then
+  else
     say "  Android: rerun with --android (just setup --android) to add the Android tooling"
   fi
   if [ "$ORIGINAL_PATH_HAS_CARGO" -eq 0 ]; then
