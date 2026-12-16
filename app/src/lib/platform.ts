@@ -1,8 +1,10 @@
 interface OvertoneAndroidBridge {
   pickFolder?: () => void;
   takePickedFolder?: () => string | null;
-  pickFiles?: () => void;
-  takePickedFiles?: () => string | null;
+  pickCheckFolder?: () => void;
+  takePickedCheckFolder?: () => string | null;
+  pickCheckFiles?: () => void;
+  takePickedCheckFiles?: () => string | null;
   hasStorageAccess?: () => boolean;
   requestStorageAccess?: () => void;
 }
@@ -11,7 +13,7 @@ declare global {
   interface Window {
     OvertoneAndroid?: OvertoneAndroidBridge;
     __overtoneFolderPicked?: () => void;
-    __overtoneFilesPicked?: () => void;
+    __overtoneCheckPicked?: () => void;
   }
 }
 
@@ -34,16 +36,6 @@ export function hasAndroidFolderPicker(): boolean {
   );
 }
 
-/**
- * Returns true when the native Android multi-file picker bridge is available.
- */
-export function hasAndroidFilePicker(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.OvertoneAndroid?.pickFiles === "function"
-  );
-}
-
 /** Whether Android lets Overtone read and write music files. */
 export function hasStorageAccess(): boolean {
   return window.OvertoneAndroid?.hasStorageAccess?.() ?? true;
@@ -60,7 +52,10 @@ export function requestStorageAccess(): void {
  * picker. Throws when the picked folder has no file system path.
  */
 export function takeAndroidFolder(): string | null {
-  const json = window.OvertoneAndroid?.takePickedFolder?.();
+  return parseAndroidFolder(window.OvertoneAndroid?.takePickedFolder?.());
+}
+
+function parseAndroidFolder(json: string | null | undefined): string | null {
   if (!json) return null;
   const { path, error } = JSON.parse(json) as { path?: string; error?: string };
   if (error === "unsupported") {
@@ -94,41 +89,70 @@ export function pickAndroidFolder(): Promise<string | null> {
   });
 }
 
-/**
- * Takes the Android file picker's result, or `null` if cancelled or absent.
- */
-export function takeAndroidFiles(): string[] | null {
-  const json = window.OvertoneAndroid?.takePickedFiles?.();
-  if (!json) return null;
-  const { paths, error } = JSON.parse(json) as {
-    paths?: string[];
-    error?: string;
-  };
-  if (error === "unreadable") {
-    throw new Error("Couldn't read the selected files.");
-  }
-  if (error) throw new Error("This device has no file picker.");
-  return paths && paths.length > 0 ? paths : null;
+/** Files or a folder picked for **Check** on Android. */
+export interface AndroidCheckPick {
+  paths: string[];
+  /** Names of picked files that couldn't be read. */
+  failed: string[];
 }
 
 /**
- * Opens Android's native multi-file picker and resolves with POSIX paths
- * (resolved directly from storage or staged into app cache), or `null` if
- * cancelled, unavailable, or already open.
+ * Opens Android's file or folder picker for **Check**. Returns whether the
+ * picker exists. Its result goes to {@link listenForAndroidCheckPicks}.
  */
-export function pickAndroidFiles(): Promise<string[] | null> {
-  if (!hasAndroidFilePicker() || window.__overtoneFilesPicked) {
-    return Promise.resolve(null);
+export function openAndroidCheckPicker(kind: "files" | "folder"): boolean {
+  const bridge = window.OvertoneAndroid;
+  if (kind === "files") {
+    if (!bridge?.pickCheckFiles) return false;
+    bridge.pickCheckFiles();
+  } else {
+    if (!bridge?.pickCheckFolder) return false;
+    bridge.pickCheckFolder();
   }
-  return new Promise((resolve, reject) => {
-    window.__overtoneFilesPicked = () => {
-      delete window.__overtoneFilesPicked;
-      try {
-        resolve(takeAndroidFiles());
-      } catch (error) {
-        reject(error as Error);
-      }
-    };
-    window.OvertoneAndroid?.pickFiles?.();
-  });
+  return true;
+}
+
+/** Takes the waiting **Check** picks, or `null` if there are none. */
+function takeAndroidCheckPick(): AndroidCheckPick | null {
+  const bridge = window.OvertoneAndroid;
+  const folder = parseAndroidFolder(bridge?.takePickedCheckFolder?.());
+  if (folder) return { paths: [folder], failed: [] };
+  const json = bridge?.takePickedCheckFiles?.();
+  if (!json) return null;
+  const {
+    paths = [],
+    failed = [],
+    error,
+  } = JSON.parse(json) as Partial<AndroidCheckPick> & { error?: string };
+  if (error) throw new Error("This device has no file picker.");
+  return paths.length + failed.length > 0 ? { paths, failed } : null;
+}
+
+/**
+ * Calls `onPick` whenever a **Check** picker closes, with `null` if it was
+ * cancelled, and right away if a result is already waiting. A result can come
+ * long after the picker closed, while files are copied, or after Android
+ * recreated the app behind it. Returns a function that stops listening.
+ */
+export function listenForAndroidCheckPicks(
+  onPick: (pick: AndroidCheckPick | null) => void,
+  onError: (error: unknown) => void,
+): () => void {
+  const deliver = (): void => {
+    let pick: AndroidCheckPick | null;
+    try {
+      pick = takeAndroidCheckPick();
+    } catch (error) {
+      onError(error);
+      return;
+    }
+    onPick(pick);
+  };
+  window.__overtoneCheckPicked = deliver;
+  deliver();
+  return () => {
+    if (window.__overtoneCheckPicked === deliver) {
+      delete window.__overtoneCheckPicked;
+    }
+  };
 }

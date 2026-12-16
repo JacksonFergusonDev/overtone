@@ -1,5 +1,11 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backend, resetBackend } from "../test/backendMock";
 
 vi.mock("../lib/backend", () => import("../test/backendMock"));
@@ -158,64 +164,111 @@ describe("CheckView", () => {
     expect(useCheck.getState().inspectedId).toBeNull();
   });
 
-  it("uses Android native file and folder pickers on Android", async () => {
-    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(
-      "Mozilla/5.0 (Linux; Android 15; Pixel 9)",
-    );
-    const pickFiles = vi.fn(() => {
-      window.__overtoneFilesPicked?.();
-    });
-    const pickFolder = vi.fn(() => {
-      window.__overtoneFolderPicked?.();
-    });
-    window.OvertoneAndroid = {
-      pickFiles,
-      takePickedFiles: vi
-        .fn()
-        .mockReturnValueOnce(null)
-        .mockReturnValueOnce(
-          JSON.stringify({ paths: ["/storage/emulated/0/Download/pack.7z"] }),
-        ),
-      pickFolder,
-      takePickedFolder: vi
-        .fn()
-        .mockReturnValueOnce(
-          JSON.stringify({ path: "/storage/emulated/0/Music/Promo" }),
-        ),
-    };
-    backend.checkPaths.mockResolvedValue(sampleReport());
+  describe("on Android", () => {
+    let files: string | null;
+    let folder: string | null;
 
-    render(<CheckView />);
-    expect(
-      screen.getByText(/Choose files, folders, or archives to check/i),
-    ).toBeInTheDocument();
+    beforeEach(() => {
+      files = null;
+      folder = null;
+      vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(
+        "Mozilla/5.0 (Linux; Android 15; Pixel 9)",
+      );
+      window.OvertoneAndroid = {
+        pickCheckFiles: vi.fn(),
+        takePickedCheckFiles: () => {
+          const taken = files;
+          files = null;
+          return taken;
+        },
+        pickCheckFolder: vi.fn(),
+        takePickedCheckFolder: () => {
+          const taken = folder;
+          folder = null;
+          return taken;
+        },
+      };
+      backend.checkPaths.mockResolvedValue(sampleReport());
+    });
 
-    fireEvent.click(
-      screen.getByRole("button", { name: /Check files \/ archives/i }),
-    );
-    await waitFor(() => {
-      expect(pickFiles).toHaveBeenCalledOnce();
-      expect(backend.checkPaths).toHaveBeenCalledWith(
-        ["/storage/emulated/0/Download/pack.7z"],
-        expect.any(Function),
+    afterEach(() => {
+      delete window.OvertoneAndroid;
+      vi.restoreAllMocks();
+    });
+
+    const filesButton = () =>
+      screen.getByRole("button", { name: /Check files \/ archives/i });
+    const folderButton = () =>
+      screen.getByRole("button", { name: /Check folder/i });
+
+    it("checks files and folders from the native pickers", async () => {
+      render(<CheckView />);
+      expect(
+        screen.getByText(/Choose files, folders, or archives to check/i),
+      ).toBeInTheDocument();
+
+      fireEvent.click(filesButton());
+      expect(window.OvertoneAndroid?.pickCheckFiles).toHaveBeenCalledOnce();
+      // Files may still be copying after the picker closes.
+      expect(folderButton()).toBeDisabled();
+      files = JSON.stringify({
+        paths: ["/storage/emulated/0/Download/pack.7z"],
+        failed: [],
+      });
+      act(() => window.__overtoneCheckPicked?.());
+      await waitFor(() =>
+        expect(backend.checkPaths).toHaveBeenCalledWith(
+          ["/storage/emulated/0/Download/pack.7z"],
+          expect.any(Function),
+        ),
+      );
+      await waitFor(() => expect(folderButton()).toBeEnabled());
+      expect(
+        screen.queryByRole("button", { name: /Reveal/i }),
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(folderButton());
+      expect(window.OvertoneAndroid?.pickCheckFolder).toHaveBeenCalledOnce();
+      folder = JSON.stringify({ path: "/storage/emulated/0/Music/Promo" });
+      act(() => window.__overtoneCheckPicked?.());
+      await waitFor(() =>
+        expect(backend.checkPaths).toHaveBeenCalledWith(
+          ["/storage/emulated/0/Music/Promo"],
+          expect.any(Function),
+        ),
       );
     });
 
-    // Reveal buttons are hidden on Android.
-    expect(
-      screen.queryByRole("button", { name: /Reveal/i }),
-    ).not.toBeInTheDocument();
+    it("lists picked files that couldn't be read", async () => {
+      render(<CheckView />);
+      files = JSON.stringify({ paths: ["/cache/a.wav"], failed: ["b.wav"] });
+      act(() => window.__overtoneCheckPicked?.());
+      expect(
+        await screen.findByText(/b\.wav \(Couldn't read this file\.\)/),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(useCheck.getState().running).toBe(false));
+      expect(useCheck.getState().failures).toHaveLength(1);
+    });
 
-    fireEvent.click(screen.getByRole("button", { name: /Check folder/i }));
-    await waitFor(() => {
-      expect(pickFolder).toHaveBeenCalledOnce();
-      expect(backend.checkPaths).toHaveBeenCalledWith(
-        ["/storage/emulated/0/Music/Promo"],
-        expect.any(Function),
+    it("takes a result that was waiting before it opened", async () => {
+      folder = JSON.stringify({ path: "/storage/emulated/0/Music/Promo" });
+      render(<CheckView />);
+      await waitFor(() =>
+        expect(backend.checkPaths).toHaveBeenCalledWith(
+          ["/storage/emulated/0/Music/Promo"],
+          expect.any(Function),
+        ),
       );
     });
 
-    delete window.OvertoneAndroid;
-    vi.restoreAllMocks();
+    it("lets you pick again after cancelling", () => {
+      render(<CheckView />);
+      fireEvent.click(filesButton());
+      expect(filesButton()).toBeDisabled();
+      files = "{}";
+      act(() => window.__overtoneCheckPicked?.());
+      expect(filesButton()).toBeEnabled();
+      expect(backend.checkPaths).not.toHaveBeenCalled();
+    });
   });
 });

@@ -22,9 +22,8 @@ import { formatDuration, formatHz, formatPercent } from "../lib/format";
 import { frequencyFraction, nyquist } from "../lib/frequency";
 import {
   isAndroid,
-  pickAndroidFiles,
-  pickAndroidFolder,
-  takeAndroidFiles,
+  listenForAndroidCheckPicks,
+  openAndroidCheckPicker,
 } from "../lib/platform";
 import { errorMessage } from "../lib/backend";
 import { notifyError } from "../store/toasts";
@@ -610,16 +609,33 @@ export function CheckView() {
     [items, filter],
   );
 
-  // If Android recreated the activity while the file picker was open, pick up
-  // the waiting result on mount.
+  // True while an Android picker is open or its files are being copied.
+  const [picking, setPicking] = useState(false);
+  const busy = running || picking;
+
   useEffect(() => {
     if (!android) return;
-    try {
-      const pending = takeAndroidFiles();
-      if (pending && pending.length > 0) void runCheck(pending);
-    } catch (err) {
-      notifyError(errorMessage(err));
-    }
+    return listenForAndroidCheckPicks(
+      (pick) => {
+        setPicking(false);
+        if (!pick) return;
+        if (pick.paths.length === 0) {
+          notifyError("Couldn't read the selected files.");
+          return;
+        }
+        void runCheck(
+          pick.paths,
+          pick.failed.map((path) => ({
+            path,
+            reason: "Couldn't read this file.",
+          })),
+        );
+      },
+      (err) => {
+        setPicking(false);
+        notifyError(errorMessage(err));
+      },
+    );
   }, [android]);
 
   if (inspectedItem) {
@@ -634,12 +650,7 @@ export function CheckView() {
 
   const pickFilesOrArchives = async () => {
     if (android) {
-      try {
-        const picked = await pickAndroidFiles();
-        if (picked && picked.length > 0) void runCheck(picked);
-      } catch (err) {
-        notifyError(errorMessage(err));
-      }
+      setPicking(openAndroidCheckPicker("files"));
       return;
     }
     const picked = await open({
@@ -660,12 +671,7 @@ export function CheckView() {
 
   const pickFolders = async () => {
     if (android) {
-      try {
-        const picked = await pickAndroidFolder();
-        if (picked) void runCheck([picked]);
-      } catch (err) {
-        notifyError(errorMessage(err));
-      }
+      setPicking(openAndroidCheckPicker("folder"));
       return;
     }
     const picked = await open({
@@ -713,7 +719,7 @@ export function CheckView() {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={running}
+            disabled={busy}
             onClick={() => void pickFilesOrArchives()}
           >
             <FileAudio size={15} aria-hidden="true" />
@@ -722,7 +728,7 @@ export function CheckView() {
           <button
             type="button"
             className="btn"
-            disabled={running}
+            disabled={busy}
             onClick={() => void pickFolders()}
           >
             <FolderSearch size={15} aria-hidden="true" />
@@ -805,6 +811,7 @@ export function CheckView() {
             <button
               type="button"
               className="btn btn-primary"
+              disabled={busy}
               onClick={() => void pickFilesOrArchives()}
             >
               <FileAudio size={15} aria-hidden="true" />
@@ -813,6 +820,7 @@ export function CheckView() {
             <button
               type="button"
               className="btn"
+              disabled={busy}
               onClick={() => void pickFolders()}
             >
               <FolderSearch size={15} aria-hidden="true" />

@@ -763,6 +763,129 @@ mod tests {
         assert!(outcome.session_items[0].readable_path.exists());
     }
 
+    /// Writes a `.7z` with one compression block per `(name, data, attributes)`.
+    fn write_sevenz(
+        path: &Path,
+        methods: Vec<sevenz_rust2::EncoderConfiguration>,
+        entries: &[(&str, &[u8], Option<u32>)],
+    ) {
+        let mut writer = sevenz_rust2::ArchiveWriter::create(path).unwrap();
+        writer.set_content_methods(methods);
+        for (name, data, attributes) in entries {
+            let mut entry = sevenz_rust2::ArchiveEntry::new_file(name);
+            if let Some(attributes) = attributes {
+                entry.has_windows_attributes = true;
+                entry.windows_attributes = *attributes;
+            }
+            writer.push_archive_entry(entry, Some(*data)).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
+    fn check_one(path: &PathBuf) -> CheckReport {
+        check_paths_with(
+            std::slice::from_ref(path),
+            &CheckOptions::default(),
+            &|_| {},
+        )
+        .unwrap()
+        .report
+    }
+
+    #[test]
+    fn reads_every_common_sevenz_compression_method() {
+        use sevenz_rust2::EncoderMethod;
+        let dir = TempDir::new().unwrap();
+        let wav_path = dir.path().join("source.wav");
+        write_test_wav(&wav_path);
+        let wav = std::fs::read(&wav_path).unwrap();
+
+        for method in [
+            EncoderMethod::COPY,
+            EncoderMethod::LZMA,
+            EncoderMethod::LZMA2,
+            EncoderMethod::BZIP2,
+            EncoderMethod::DEFLATE,
+            EncoderMethod::PPMD,
+        ] {
+            let path = dir.path().join("promo.7z");
+            write_sevenz(&path, vec![method.into()], &[("01.wav", &wav, None)]);
+            let report = check_one(&path);
+            assert!(
+                report.failures.is_empty(),
+                "{}: {:?}",
+                method.name(),
+                report.failures
+            );
+            assert_eq!(report.analyzed, 1, "{}", method.name());
+        }
+    }
+
+    #[test]
+    fn names_the_corrupt_sevenz_entry_and_stops() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("promo.7z");
+        write_sevenz(
+            &path,
+            vec![sevenz_rust2::EncoderMethod::COPY.into()],
+            &[
+                ("01.wav", &[1; 4096], None),
+                ("02.wav", &[2; 4096], None),
+                ("03.wav", &[3; 4096], None),
+            ],
+        );
+        // The first entry's data follows the 32-byte signature header.
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[32 + 100] ^= 0xff;
+        std::fs::write(&path, bytes).unwrap();
+
+        let report = check_one(&path);
+        assert_eq!(report.analyzed, 0);
+        assert_eq!(report.failures.len(), 1);
+        let reason = &report.failures[0].reason;
+        assert!(reason.contains("Couldn't extract 01.wav"), "{reason}");
+    }
+
+    #[test]
+    fn explains_password_protected_sevenz_archives() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("promo.7z");
+        write_sevenz(
+            &path,
+            vec![
+                sevenz_rust2::encoder_options::AesEncoderOptions::new("secret".into()).into(),
+                sevenz_rust2::EncoderMethod::LZMA2.into(),
+            ],
+            &[("01.wav", &[1; 4096], None)],
+        );
+
+        let report = check_one(&path);
+        assert_eq!(report.failures.len(), 1);
+        assert_eq!(report.failures[0].reason, "Archive is password-protected.");
+    }
+
+    #[test]
+    fn skips_symlinks_in_sevenz_archives() {
+        let dir = TempDir::new().unwrap();
+        let wav_path = dir.path().join("source.wav");
+        write_test_wav(&wav_path);
+        let wav = std::fs::read(&wav_path).unwrap();
+        let path = dir.path().join("promo.7z");
+        write_sevenz(
+            &path,
+            vec![sevenz_rust2::EncoderMethod::LZMA2.into()],
+            &[
+                ("01.wav", &wav, Some((0o100_644 << 16) | 0x8000)),
+                ("link.wav", b"01.wav", Some((0o120_777 << 16) | 0x8000)),
+            ],
+        );
+
+        let report = check_one(&path);
+        assert!(report.failures.is_empty());
+        assert_eq!(report.items.len(), 1);
+        assert_eq!(report.items[0].archive_entry.as_deref(), Some("01.wav"));
+    }
+
     #[test]
     fn reports_clear_error_for_rar_archives() {
         let dir = TempDir::new().unwrap();

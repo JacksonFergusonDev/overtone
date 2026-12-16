@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use overtone_model::is_audio_extension;
-use sevenz_rust2::{ArchiveReader, Password};
+use sevenz_rust2::{ArchiveEntry, ArchiveReader, EntryDecision, Password};
 
 /// Maximum number of archive entries inspected before refusing the archive.
 const MAX_ENTRIES: usize = 10_000;
@@ -183,12 +183,12 @@ fn extract_sevenz(source: BufReader<File>, staging: &mut Staging<'_>) -> io::Res
     check_entry_count(archive.archive().files.len())?;
 
     let mut stage_error: Option<io::Error> = None;
-    let res = archive.for_each_entries(|entry, reader| {
+    let res = archive.for_each_entries_with_decision(|entry, reader| {
         if is_cancelled(staging.cancel) {
-            return Ok(false);
+            return Ok(EntryDecision::Stop);
         }
-        if entry.is_directory() || !entry.has_stream() {
-            return Ok(true);
+        if !is_regular_sevenz_file(entry) {
+            return Ok(EntryDecision::Continue);
         }
         if let Some((normalized, base)) = audio_entry_name(entry.name()) {
             let declared_size = entry.size();
@@ -203,10 +203,10 @@ fn extract_sevenz(source: BufReader<File>, staging: &mut Staging<'_>) -> io::Res
             });
             if let Err(err) = result {
                 stage_error = Some(err);
-                return Ok(false);
+                return Ok(EntryDecision::Stop);
             }
         }
-        Ok(true)
+        Ok(EntryDecision::Continue)
     });
 
     if let Some(err) = stage_error {
@@ -214,6 +214,19 @@ fn extract_sevenz(source: BufReader<File>, staging: &mut Staging<'_>) -> io::Res
     }
     res.map_err(map_sevenz_error)?;
     Ok(())
+}
+
+/// Whether `entry` is a regular file with data, not a directory or a symlink.
+fn is_regular_sevenz_file(entry: &ArchiveEntry) -> bool {
+    /// Marks attributes whose high 16 bits hold a Unix mode.
+    const UNIX_EXTENSION: u32 = 0x8000;
+    let attributes = entry.windows_attributes();
+    let file_type = if entry.has_windows_attributes && attributes & UNIX_EXTENSION != 0 {
+        (attributes >> 16) & 0o170_000
+    } else {
+        0
+    };
+    entry.has_stream() && !entry.is_directory() && matches!(file_type, 0 | 0o100_000)
 }
 
 fn map_sevenz_error(err: sevenz_rust2::Error) -> io::Error {
