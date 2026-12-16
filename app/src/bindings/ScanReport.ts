@@ -42,4 +42,9 @@ unavailable_roots: Array<string>,
  * The structural import check of new, changed, and not yet checked
  * files, run after they are saved.
  */
-import: ImportCheckReport, elapsed_ms: number, };
+import: ImportCheckReport, 
+/**
+ * Whether the scan was stopped before it finished. What it had read is
+ * saved, nothing was marked missing, and the next scan does the rest.
+ */
+cancelled: boolean, elapsed_ms: number, };
