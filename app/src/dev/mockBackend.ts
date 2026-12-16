@@ -1103,6 +1103,7 @@ export function createMockBackend(): (
       unchanged: args.refresh === true ? 0 : total,
       missing: state.tracks.filter((t) => t.missing_since !== null).length,
       deferred: 0,
+      cancelled: false,
       failed: [],
       unavailable_roots: [],
       import: {
@@ -1571,6 +1572,7 @@ export function createMockBackend(): (
           unchanged: 0,
           missing: 0,
           deferred: 0,
+          cancelled: false,
           failed: [],
           unavailable_roots: [],
           import: {

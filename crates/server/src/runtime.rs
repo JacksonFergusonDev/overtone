@@ -95,9 +95,8 @@ impl RunningServer {
         self.scan_now.notify_one();
     }
 
-    /// Stops the audit between tracks, stops the API, and waits for the
-    /// scheduler to finish. A scan in progress is not interrupted: it saves in
-    /// batches, so stopping the process mid-scan is safe too, just wasteful.
+    /// Stops the scan or audit between files, stops the API, and waits for the
+    /// scheduler to finish. What was read so far is saved.
     pub async fn shutdown(self) {
         self.cancel.store(true, Ordering::Relaxed);
         self.stop.notify_one();

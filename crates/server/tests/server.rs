@@ -320,6 +320,30 @@ fn a_file_that_disappears_is_flagged_missing_and_nothing_else_is_deleted() {
 }
 
 #[test]
+fn an_unmounted_music_disk_marks_nothing_missing() {
+    let env = env();
+    three_tracks(&env);
+    let config = config(&env);
+    let prepared = config.prepare().expect("prepare");
+    let cancel = Arc::new(AtomicBool::new(false));
+    run_pass(&prepared, config.settle, 2, &cancel).expect("first pass");
+
+    // Unmounting leaves the empty mount point, so the folder still exists.
+    let unplugged = env.scratch.join("the disk");
+    std::fs::rename(&env.music, &unplugged).expect("unmount");
+    std::fs::create_dir(&env.music).expect("mount point");
+    let report = run_pass(&prepared, config.settle, 2, &cancel).expect("pass without the disk");
+    assert_eq!(report.scan.missing, 0);
+    assert_eq!(report.scan.unavailable_roots.len(), 1);
+    assert_eq!(library(&env).summary().expect("summary").missing_count, 0);
+
+    std::fs::remove_dir(&env.music).expect("remove mount point");
+    std::fs::rename(&unplugged, &env.music).expect("mount");
+    let report = run_pass(&prepared, config.settle, 2, &cancel).expect("pass with the disk");
+    assert_eq!((report.scan.unchanged, report.scan.added), (3, 0));
+}
+
+#[test]
 fn files_still_copying_in_are_left_until_they_settle() {
     let env = env();
     three_tracks(&env);
@@ -402,22 +426,25 @@ fn stopping_mid_audit_leaves_a_consistent_library_that_the_next_pass_finishes() 
     let config = config(&env);
     let prepared = config.prepare().expect("prepare");
 
-    // Stopped before the audit: the scan still ran and saved.
+    // Stopped before it began: nothing is read, and nothing is lost.
     let stopped = Arc::new(AtomicBool::new(true));
     let report = run_pass(&prepared, config.settle, 1, &stopped).expect("pass");
-    assert_eq!(report.scan.added, 12);
-    assert!(report.audit.is_none());
+    assert!(report.scan.cancelled && report.audit.is_none());
 
-    // Stopped while the audit runs.
+    // Stopped while the audit runs: wait for its first result, then stop it.
     let cancel = Arc::new(AtomicBool::new(false));
     let worker = {
         let (prepared, cancel) = (prepared.clone(), Arc::clone(&cancel));
         std::thread::spawn(move || run_pass(&prepared, Duration::from_secs(30), 1, &cancel))
     };
-    std::thread::sleep(Duration::from_millis(50));
+    wait_for("the first audited track", || {
+        let tracks = library(&env).tracks().expect("tracks");
+        tracks.iter().any(|t| t.quality.is_some())
+    });
     cancel.store(true, Ordering::Relaxed);
     let interrupted = worker.join().expect("thread").expect("pass");
     let audit = interrupted.audit.expect("audit started");
+    assert!(audit.analyzed >= 1);
     assert_eq!(audit.analyzed + audit.skipped, 12);
 
     let check: String = rusqlite::Connection::open(env.state.join("library.sqlite"))
