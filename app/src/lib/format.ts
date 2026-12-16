@@ -213,3 +213,9 @@ export function gridSourceTitle(modelUsed: string): string {
     ? "Beat This! analysis"
     : "DSP beat analysis";
 }
+
+/** A size in bytes as megabytes or gigabytes, such as `38.0 MB` or `1.2 GB`. */
+export function formatBytes(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`;
+}

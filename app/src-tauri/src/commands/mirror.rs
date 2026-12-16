@@ -1,0 +1,324 @@
+//! Mirror mode: this Mac keeps real copies of a home server's tracks in a
+//! folder, so DJ software can point at them. See
+//! `engineering/decisions/home-server-mirror.md`.
+//!
+//! Nothing here deletes, replaces, or moves an audio file. The mirror folder
+//! only gains files.
+
+use std::path::{Path, PathBuf};
+
+use overtone_companion::mirror::{
+    MirrorPlan, MirrorProgress, ServerMirrorReport, disk_free_space, plan_mirror, run_mirror,
+};
+use overtone_companion::{CompanionClient, PairRequest, push_outbox};
+use overtone_core::CoreError;
+use overtone_core::library::{CompanionHost, Library, MirrorConfig, MirrorLink, MirrorState};
+use overtone_core::model::TrackId;
+use serde::{Deserialize, Serialize};
+use tauri::State;
+use tauri::ipc::Channel;
+use ts_rs::TS;
+
+use super::companion::normalize_address;
+use super::join_error;
+use crate::error::CommandError;
+use crate::state::AppState;
+
+/// A mirrored track the user should know about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MirrorTrackRef {
+    pub track_id: TrackId,
+    pub path: String,
+}
+
+/// One server this Mac mirrors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MirrorStatus {
+    pub host: CompanionHost,
+    pub config: MirrorConfig,
+    /// Tracks whose file is the server's current track.
+    pub linked: u64,
+    /// Files whose audio the server has since replaced. They stay here.
+    pub superseded: Vec<MirrorTrackRef>,
+    /// Files the server no longer has. They stay here.
+    pub gone: Vec<MirrorTrackRef>,
+}
+
+/// A Vibe on the server, to choose from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MirrorVibe {
+    pub slug: String,
+    pub path: String,
+}
+
+/// What a pass would do, and whether it fits on the disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MirrorPreview {
+    pub plan: MirrorPlan,
+    pub download_bytes: u64,
+    /// Free bytes where the files go, if the system said.
+    pub free_bytes: Option<u64>,
+    /// The server's Vibes, for choosing what to mirror.
+    pub server_vibes: Vec<MirrorVibe>,
+}
+
+fn open(state: &AppState) -> Result<Library, CommandError> {
+    Ok(Library::open(state.library_path()).map_err(CoreError::from)?)
+}
+
+fn host_and_config(
+    library: &Library,
+    host_id: &str,
+) -> Result<(CompanionHost, MirrorConfig), CommandError> {
+    let host = library
+        .companion_host(host_id)
+        .map_err(CoreError::from)?
+        .ok_or_else(|| CommandError::io(format!("server '{host_id}' is not paired")))?;
+    let config = library
+        .mirror_config(host_id)
+        .map_err(CoreError::from)?
+        .ok_or_else(|| CommandError::io(format!("'{host_id}' is not set up for mirroring")))?;
+    Ok((host, config))
+}
+
+fn status_for(library: &Library, config: MirrorConfig) -> Result<MirrorStatus, CommandError> {
+    let host = library
+        .companion_host(&config.host_id)
+        .map_err(CoreError::from)?
+        .ok_or_else(|| CommandError::io("the server is no longer paired"))?;
+    let links = library
+        .mirror_links(&config.host_id)
+        .map_err(CoreError::from)?;
+    let refs = |state: MirrorState| -> Result<Vec<MirrorTrackRef>, CommandError> {
+        links
+            .iter()
+            .filter(|link: &&MirrorLink| link.state == state)
+            .map(|link| {
+                Ok(MirrorTrackRef {
+                    track_id: link.track_id,
+                    path: library.track(link.track_id).map_err(CoreError::from)?.path,
+                })
+            })
+            .collect()
+    };
+    let linked = links
+        .iter()
+        .filter(|l| l.state == MirrorState::Linked)
+        .count() as u64;
+    Ok(MirrorStatus {
+        host,
+        linked,
+        superseded: refs(MirrorState::Superseded)?,
+        gone: refs(MirrorState::Gone)?,
+        config,
+    })
+}
+
+/// Every server this Mac mirrors.
+#[tauri::command(async)]
+pub fn mirror_status(state: State<'_, AppState>) -> Result<Vec<MirrorStatus>, CommandError> {
+    let library = open(&state)?;
+    library
+        .mirror_configs()
+        .map_err(CoreError::from)?
+        .into_iter()
+        .map(|config| status_for(&library, config))
+        .collect()
+}
+
+/// Pairs with a home server for mirroring. Unlike a phone, the Mac does not
+/// import the server's tracks as placeholders: they come later as real files.
+#[tauri::command]
+pub async fn mirror_pair(
+    state: State<'_, AppState>,
+    base_urls: Vec<String>,
+    code: String,
+    device_name: String,
+    root: String,
+) -> Result<MirrorStatus, CommandError> {
+    let library_path = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = Library::open(&library_path).map_err(CoreError::from)?;
+        let addresses: Vec<String> = base_urls.iter().map(|a| normalize_address(a)).collect();
+        let (base_url, paired) = CompanionClient::pair_at_any(
+            &addresses,
+            &PairRequest {
+                code: code.trim().to_owned(),
+                device_name,
+                host_id: None,
+                previous_token: None,
+            },
+        )
+        .map_err(|err| CommandError::io(err.to_string()))?;
+        library
+            .upsert_companion_host(&paired.host_id, &paired.host_name, &base_url, &paired.token)
+            .map_err(CoreError::from)?;
+        let config = MirrorConfig {
+            host_id: paired.host_id,
+            root,
+            all_tracks: false,
+            vibe_slugs: Vec::new(),
+        };
+        library
+            .set_mirror_config(&config)
+            .map_err(CoreError::from)?;
+        status_for(&library, config)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+/// Chooses what to mirror and where it goes.
+#[tauri::command(async)]
+pub fn mirror_set_scope(
+    state: State<'_, AppState>,
+    host_id: String,
+    root: String,
+    all_tracks: bool,
+    vibe_slugs: Vec<String>,
+) -> Result<MirrorStatus, CommandError> {
+    let library = open(&state)?;
+    host_and_config(&library, &host_id)?;
+    let config = MirrorConfig {
+        host_id,
+        root,
+        all_tracks,
+        vibe_slugs,
+    };
+    library
+        .set_mirror_config(&config)
+        .map_err(CoreError::from)?;
+    status_for(&library, config)
+}
+
+fn client_for(host: &CompanionHost) -> CompanionClient {
+    CompanionClient::new(&host.base_url, &host.token)
+}
+
+fn make_plan(
+    library: &Library,
+    client: &CompanionClient,
+    config: &MirrorConfig,
+) -> Result<(overtone_companion::CatalogResponse, MirrorPlan), CommandError> {
+    let catalog = client
+        .fetch_catalog(0)
+        .map_err(|err| CommandError::io(err.to_string()))?;
+    let links = library
+        .mirror_links(&config.host_id)
+        .map_err(CoreError::from)?;
+    let plan = plan_mirror(&catalog, &links, config, &|hash| {
+        library
+            .mirror_candidates_with_hash(hash)
+            .unwrap_or_default()
+    });
+    Ok((catalog, plan))
+}
+
+/// What a pass would do, without downloading anything.
+#[tauri::command]
+pub async fn mirror_preview(
+    state: State<'_, AppState>,
+    host_id: String,
+) -> Result<MirrorPreview, CommandError> {
+    let library_path = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = Library::open(&library_path).map_err(CoreError::from)?;
+        let (host, config) = host_and_config(&library, &host_id)?;
+        let (catalog, plan) = make_plan(&library, &client_for(&host), &config)?;
+        Ok(MirrorPreview {
+            server_vibes: catalog
+                .vibes
+                .iter()
+                .map(|v| MirrorVibe {
+                    slug: v.slug.clone(),
+                    path: v.path.clone(),
+                })
+                .collect(),
+            download_bytes: plan.download_bytes(),
+            free_bytes: disk_free_space(Path::new(&config.root)),
+            plan,
+        })
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+/// Sends the edits made here to the server, then downloads and links what the
+/// plan says. Reports progress per file.
+#[tauri::command]
+pub async fn mirror_run(
+    state: State<'_, AppState>,
+    host_id: String,
+    on_progress: Channel<MirrorProgress>,
+) -> Result<ServerMirrorReport, CommandError> {
+    let guard = state
+        .begin_mirror()
+        .ok_or_else(|| CommandError::busy("A mirror pass is already running."))?;
+    let library_path = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = guard;
+        let library = Library::open(&library_path).map_err(CoreError::from)?;
+        let (host, config) = host_and_config(&library, &host_id)?;
+        let client = client_for(&host);
+        // Edits made here go first, so the server's catalog already has them.
+        push_outbox(&library, &host, &client).map_err(|err| CommandError::io(err.to_string()))?;
+        let (catalog, plan) = make_plan(&library, &client, &config)?;
+        let ingest_path: PathBuf = library_path.clone();
+        let mut ingest = move |file: &Path| -> Result<TrackId, overtone_companion::CompanionError> {
+            let mut lib = Library::open(&ingest_path)?;
+            overtone_core::scan::import_paths(&mut lib, &[file.to_path_buf()]).map_err(|err| {
+                overtone_companion::CompanionError::Server(format!(
+                    "scanning {}: {err}",
+                    file.display()
+                ))
+            })?;
+            lib.track_by_path(&file.to_string_lossy())?
+                .map(|track| track.id)
+                .ok_or_else(|| {
+                    overtone_companion::CompanionError::Server(format!(
+                        "{} was not added to the library",
+                        file.display()
+                    ))
+                })
+        };
+        run_mirror(
+            &library,
+            &client,
+            &catalog,
+            &config,
+            &plan,
+            &disk_free_space,
+            &mut ingest,
+            &|progress| {
+                let _ = on_progress.send(progress.clone());
+            },
+            guard.cancel_flag(),
+        )
+        .map_err(|err| CommandError::io(err.to_string()))
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+/// Stops the running pass after the file it is on.
+#[tauri::command(async)]
+pub fn mirror_cancel(state: State<'_, AppState>) {
+    state.cancel_mirror();
+}
+
+/// Stops mirroring and forgets the server. Every file and every track stays.
+#[tauri::command(async)]
+pub fn mirror_unlink(state: State<'_, AppState>, host_id: String) -> Result<(), CommandError> {
+    let library = open(&state)?;
+    library
+        .remove_mirror_config(&host_id)
+        .map_err(CoreError::from)?;
+    library
+        .delete_companion_host(&host_id)
+        .map_err(CoreError::from)?;
+    Ok(())
+}

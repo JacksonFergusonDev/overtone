@@ -28,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0018_companion_revision.sql"),
     include_str!("../migrations/0019_companion_pairing.sql"),
     include_str!("../migrations/0020_companion_conflicts.sql"),
+    include_str!("../migrations/0021_mirror.sql"),
 ];
 
 /// Schema version this build creates and understands.

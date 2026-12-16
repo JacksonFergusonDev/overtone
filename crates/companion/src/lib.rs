@@ -12,6 +12,8 @@ pub mod token;
 
 #[cfg(feature = "server")]
 pub mod epoch;
+#[cfg(feature = "mirror")]
+pub mod mirror;
 #[cfg(feature = "server")]
 pub mod server;
 #[cfg(feature = "server")]
@@ -42,7 +44,7 @@ pub fn ensure_host_id(library: &Library) -> Result<String, LibraryError> {
 pub use catalog::{SyncImportStats, apply_ops, export_catalog, import_catalog};
 pub use client::{
     CompanionClient, SyncSummary, ensure_track_cached, evict_cache_if_needed,
-    pinned_tracks_to_download, sync_with_host,
+    pinned_tracks_to_download, push_outbox, sync_with_host,
 };
 pub use protocol::{
     CatalogFieldOverride, CatalogResponse, CatalogTrack, CatalogVibe, CompanionOp,

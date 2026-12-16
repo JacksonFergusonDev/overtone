@@ -55,8 +55,29 @@ pub struct AppState {
     check_session: Mutex<CheckSession>,
     check_busy: Arc<AtomicBool>,
     check_cancel: Arc<AtomicBool>,
+    mirror_busy: Arc<AtomicBool>,
+    mirror_cancel: Arc<AtomicBool>,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     companion_server: Mutex<Option<overtone_companion::CompanionServerHandle>>,
+}
+
+/// Held while a server mirror pass runs.
+pub struct MirrorGuard {
+    busy: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl MirrorGuard {
+    /// Whether the user asked to stop.
+    pub fn cancel_flag(&self) -> &AtomicBool {
+        &self.cancel
+    }
+}
+
+impl Drop for MirrorGuard {
+    fn drop(&mut self) {
+        self.busy.store(false, Ordering::Release);
+    }
 }
 
 /// Active standalone quality-check session (kept in memory for inspection and
@@ -125,9 +146,29 @@ impl AppState {
             check_session: Mutex::default(),
             check_busy: Arc::default(),
             check_cancel: Arc::default(),
+            mirror_busy: Arc::default(),
+            mirror_cancel: Arc::default(),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             companion_server: Mutex::default(),
         }
+    }
+
+    /// Claims the right to run a server mirror pass. `None` if one is running.
+    /// The pass ends, and another may start, when the guard is dropped.
+    pub fn begin_mirror(&self) -> Option<MirrorGuard> {
+        self.mirror_busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()?;
+        self.mirror_cancel.store(false, Ordering::Release);
+        Some(MirrorGuard {
+            busy: Arc::clone(&self.mirror_busy),
+            cancel: Arc::clone(&self.mirror_cancel),
+        })
+    }
+
+    /// Asks the running mirror pass to stop after the file it is on.
+    pub fn cancel_mirror(&self) {
+        self.mirror_cancel.store(true, Ordering::Release);
     }
 
     pub fn library_path(&self) -> &Path {

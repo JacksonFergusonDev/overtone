@@ -151,20 +151,26 @@ pub(crate) fn record_track_vibe_op<F>(
 ) where
     F: FnOnce(i64) -> CompanionOp,
 {
-    let Ok(Some(ct)) = library.companion_track_by_local_id(track_id) else {
-        return;
+    // A track on a paired desktop (a phone's placeholder), or a track here that
+    // is a mirrored copy of a home server's.
+    let (host_id, remote_track_id) = match library.companion_track_by_local_id(track_id) {
+        Ok(Some(ct)) => (ct.host_id, ct.remote_track_id),
+        _ => match library.mirror_link_for_track(track_id) {
+            Ok(Some((host_id, link))) => (host_id, link.remote_track_id),
+            _ => return,
+        },
     };
     let remote_vibe = vibe.and_then(|vibe| {
         library
-            .companion_vibe_map(&ct.host_id)
+            .companion_vibe_map(&host_id)
             .ok()?
             .into_iter()
             .find_map(|(remote, local)| (local == vibe).then_some(remote))
     });
-    let op = build_op(ct.remote_track_id).with_vibe_id(remote_vibe);
+    let op = build_op(remote_track_id).with_vibe_id(remote_vibe);
     if let Ok(payload) = serde_json::to_string(&op) {
         let op_id = Uuid::new_v4().to_string();
-        let _ = library.enqueue_companion_op(&op_id, &ct.host_id, op.kind_str(), &payload);
+        let _ = library.enqueue_companion_op(&op_id, &host_id, op.kind_str(), &payload);
     }
 }
 
@@ -234,7 +240,7 @@ pub(crate) fn original_audio(
 
 /// Cleans up a typed desktop address: `192.168.1.10` becomes
 /// `http://192.168.1.10:4242`. An `https` address keeps its own default port.
-fn normalize_address(input: &str) -> String {
+pub(crate) fn normalize_address(input: &str) -> String {
     let trimmed = input.trim().trim_end_matches('/');
     let (scheme, rest) = trimmed.split_once("://").unwrap_or(("http", trimmed));
     if scheme.eq_ignore_ascii_case("http") && !rest.contains(':') && !rest.contains('/') {
@@ -977,5 +983,45 @@ mod tests {
             })
             .expect("prefs");
         assert_eq!(original(&track).expect_err("compact").code, "unavailable");
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn an_edit_to_a_mirrored_track_is_queued_for_its_server() {
+        use overtone_core::library::MirrorState;
+        let library = Library::open_in_memory().expect("library");
+        library
+            .upsert_companion_host("pi", "Pi", "http://pi:4242", "token")
+            .expect("host");
+        let scanned = |path: &str, hash: &str| ScannedTrack {
+            path: path.to_owned(),
+            file_size: 1,
+            modified_at: 1,
+            audio_hash: Some(hash.to_owned()),
+            properties: AudioProperties::default(),
+            tags: TrackTags::default(),
+            embedded: EmbeddedKeyBpm::default(),
+        };
+        let mut library = library;
+        let (mirrored, _) = library
+            .upsert_scanned(&scanned("/m/a.flac", "a"))
+            .expect("a");
+        let (other, _) = library
+            .upsert_scanned(&scanned("/m/b.flac", "b"))
+            .expect("b");
+        library
+            .link_mirror_track("pi", mirrored, 42, Some("a"), MirrorState::Linked)
+            .expect("link");
+        let review = |remote_track_id| CompanionOp::SetReview {
+            remote_track_id,
+            review: overtone_core::model::ReviewStatus::VerifiedOk,
+        };
+
+        record_track_op(&library, mirrored, review);
+        record_track_op(&library, other, review);
+
+        let queued = library.list_companion_outbox("pi").expect("outbox");
+        assert_eq!(queued.len(), 1, "only the mirrored track's edit is sent");
+        assert!(queued[0].payload.contains("\"remote_track_id\":42"));
     }
 }

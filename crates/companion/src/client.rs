@@ -254,6 +254,64 @@ impl CompanionClient {
         Ok(written)
     }
 
+    /// Downloads the original audio of `remote_track_id` into the file at `dest`,
+    /// writing to that exact path (no temporary file, no rename), and picks up
+    /// where an earlier attempt stopped if a partial file is there: the server
+    /// is asked for the rest with a `Range` header. Returns the file's final
+    /// size. The caller owns `dest`: nothing here deletes it, and the bytes are
+    /// not checked, so verify them before using the file.
+    pub fn download_original_resumable(
+        &self,
+        remote_track_id: i64,
+        dest: &Path,
+    ) -> Result<u64, CompanionError> {
+        let url = format!(
+            "{}/v1/tracks/{remote_track_id}/audio?quality=original",
+            self.base_url
+        );
+        let io = |source| CompanionError::Io {
+            path: dest.to_path_buf(),
+            source,
+        };
+        let have = std::fs::metadata(dest).map_or(0, |m| m.len());
+        let mut request = self
+            .audio_agent
+            .get(&url)
+            .header("Authorization", &self.auth_header());
+        if have > 0 {
+            request = request.header("Range", &format!("bytes={have}-"));
+        }
+        let mut resp = request
+            .call()
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        match resp.status().as_u16() {
+            401 => return Err(CompanionError::Unauthorized),
+            404 => return Err(CompanionError::TrackNotFound(remote_track_id)),
+            // What is on disk is already everything, or does not match the
+            // server's file: start again.
+            416 => {
+                std::fs::remove_file(dest).map_err(io)?;
+                return self.download_original_resumable(remote_track_id, dest);
+            }
+            200 | 206 => {}
+            status => {
+                let body = resp.body_mut().read_to_string().unwrap_or_default();
+                return Err(CompanionError::HttpStatus { status, body });
+            }
+        }
+        let resumed = resp.status().as_u16() == 206;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(resumed)
+            .truncate(!resumed)
+            .open(dest)
+            .map_err(io)?;
+        std::io::copy(&mut resp.body_mut().as_reader(), &mut file)
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        Ok(file.metadata().map_err(io)?.len())
+    }
+
     pub fn push_ops(
         &self,
         ops: &[CompanionOpEnvelope],
@@ -292,15 +350,13 @@ fn parse_json_response<T: serde::de::DeserializeOwned>(
     Ok(serde_json::from_str(&body)?)
 }
 
-/// Runs a full two-way sync cycle with `host`:
-/// 1. Pushes queued mobile outbox mutations to desktop and clears acknowledged ops.
-/// 2. Pulls the desktop catalog delta (if revision changed) and imports it into `lib`.
-pub fn sync_with_host(
-    lib: &mut Library,
+/// Sends the edits queued for `host` and clears the ones it answered. Returns
+/// how many were applied and how many it turned down (kept for 30 days).
+pub fn push_outbox(
+    lib: &Library,
     host: &CompanionHost,
-) -> Result<SyncSummary, CompanionError> {
-    let client = CompanionClient::new(&host.base_url, &host.token);
-
+    client: &CompanionClient,
+) -> Result<(usize, usize), CompanionError> {
     let outbox = lib.list_companion_outbox(&host.host_id)?;
     let mut ops_pushed = 0usize;
     let mut ops_skipped = 0usize;
@@ -336,6 +392,19 @@ pub fn sync_with_host(
         lib.delete_companion_outbox_ops(&settled)?;
     }
     lib.prune_rejected_companion_ops(now_millis().saturating_sub(REJECTED_OP_RETENTION_MS))?;
+    Ok((ops_pushed, ops_skipped))
+}
+
+/// Runs a full two-way sync cycle with `host`:
+/// 1. Pushes queued mobile outbox mutations to desktop and clears acknowledged ops.
+/// 2. Pulls the desktop catalog delta (if revision changed) and imports it into `lib`.
+pub fn sync_with_host(
+    lib: &mut Library,
+    host: &CompanionHost,
+) -> Result<SyncSummary, CompanionError> {
+    let client = CompanionClient::new(&host.base_url, &host.token);
+
+    let (ops_pushed, ops_skipped) = push_outbox(lib, host, &client)?;
 
     // The desktop turned an edit down, so this phone shows a value the desktop
     // doesn't have. Ask for everything, even if the revision hasn't moved.

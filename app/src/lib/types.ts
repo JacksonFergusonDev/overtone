@@ -118,6 +118,10 @@ export type { CompanionDownloadSummary } from "../bindings/CompanionDownloadSumm
 export type { CompanionHost } from "../bindings/CompanionHost";
 export type { CompanionHostSummary } from "../bindings/CompanionHostSummary";
 export type { CompanionRejectedOp } from "../bindings/CompanionRejectedOp";
+export type { MirrorPreview } from "../bindings/MirrorPreview";
+export type { MirrorProgress } from "../bindings/MirrorProgress";
+export type { MirrorStatus } from "../bindings/MirrorStatus";
+export type { ServerMirrorReport } from "../bindings/ServerMirrorReport";
 export type { CompanionServerStatus } from "../bindings/CompanionServerStatus";
 export type { PairingPayload } from "../bindings/PairingPayload";
 export type { SyncImportStats } from "../bindings/SyncImportStats";

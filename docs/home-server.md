@@ -58,6 +58,18 @@ Tailscale handles the certificate and renews it. The server itself never sees an
 
 If you would rather not use HTTPS, listen on the server's Tailscale address, for example `--bind 100.101.102.103:4242`. Tailscale encrypts that traffic between your devices. Listening on `0.0.0.0` makes the server reachable on your whole network without encryption, and the server logs a warning when you do.
 
+## Mirror the server onto your Mac
+
+If you use Serato, Rekordbox, or Traktor, your DJ software needs real files at stable paths. In **Settings > Home server mirror** on your Mac:
+
+1. On the server, run `overtone-server pair`. Enter the address and code (or paste the pairing link) in Overtone, and choose a folder for the mirror. Pick a folder of its own, not your main library.
+2. Choose what to mirror: the Vibes you pick, or everything on the server. Click **Check the server** to see how many tracks and how many gigabytes that is, and whether it fits.
+3. Click **Mirror now**. Each file is downloaded, checked against the server's audio, and added to your library. A track you already have is linked, not downloaded again.
+
+Overtone only adds files to the mirror folder. It never deletes, replaces, or moves one. A track the server removes stays on your Mac and is listed under **Removed from the server**. If the server's audio for a track changes, the new audio arrives as a new file and the old one is listed under **Replaced on the server**, for you to decide about.
+
+While a Mac mirrors a server, it stops hosting for phones. Pair your phone with the server instead. Edits you make to a mirrored track (Vibes, metadata, reviews) go to the server on the next mirror pass. Edits made on the server after a track is first mirrored do not come to your Mac yet.
+
 ## What is not tested
 
 The server has been run in a Debian 13 container, but not yet on a Raspberry Pi, with a real tailnet, or with the Android app on a phone. The checks for those are in the manual verification list.

@@ -14,6 +14,10 @@ import type { CompanionClientStatus } from "./bindings/CompanionClientStatus";
 import type { CompanionDownloadSummary } from "./bindings/CompanionDownloadSummary";
 import type { CompanionHost } from "./bindings/CompanionHost";
 import type { CompanionServerStatus } from "./bindings/CompanionServerStatus";
+import type { MirrorPreview } from "./bindings/MirrorPreview";
+import type { MirrorProgress } from "./bindings/MirrorProgress";
+import type { MirrorStatus } from "./bindings/MirrorStatus";
+import type { ServerMirrorReport } from "./bindings/ServerMirrorReport";
 import type { ConvertProgress } from "./bindings/ConvertProgress";
 import type { PairingPayload } from "./bindings/PairingPayload";
 import type { SyncSummary } from "./bindings/SyncSummary";
@@ -675,6 +679,48 @@ export const commands = {
       deviceName,
       hostId,
     }),
+  /** The home servers this Mac mirrors. */
+  mirrorStatus: () => invoke<MirrorStatus[]>("mirror_status"),
+  /** Pairs with a home server for mirroring into the folder `root`. */
+  mirrorPair: (
+    baseUrls: string[],
+    code: string,
+    deviceName: string,
+    root: string,
+  ) =>
+    invoke<MirrorStatus>("mirror_pair", {
+      baseUrls,
+      code,
+      deviceName,
+      root,
+    }),
+  mirrorSetScope: (
+    hostId: string,
+    root: string,
+    allTracks: boolean,
+    vibeSlugs: string[],
+  ) =>
+    invoke<MirrorStatus>("mirror_set_scope", {
+      hostId,
+      root,
+      allTracks,
+      vibeSlugs,
+    }),
+  /** What a pass would do, without downloading anything. */
+  mirrorPreview: (hostId: string) =>
+    invoke<MirrorPreview>("mirror_preview", { hostId }),
+  /** Downloads and links what is missing. Rejects with `busy` if one runs. */
+  mirrorRun: (
+    hostId: string,
+    onProgress?: (progress: MirrorProgress) => void,
+  ) =>
+    invoke<ServerMirrorReport>("mirror_run", {
+      hostId,
+      onProgress: channel(onProgress),
+    }),
+  mirrorCancel: () => invoke<void>("mirror_cancel"),
+  /** Stops mirroring. Every file and track stays. */
+  mirrorUnlink: (hostId: string) => invoke<void>("mirror_unlink", { hostId }),
   companionDismissRejectedOp: (id: number) =>
     invoke<boolean>("companion_dismiss_rejected_op", { id }),
   companionUnpair: (hostId: string) =>

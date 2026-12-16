@@ -15,6 +15,8 @@ mod state;
 
 use tauri::Manager;
 
+#[cfg(desktop)]
+use commands::mirror;
 use commands::{
     apple, check, companion, double, files, library, metadata, player, quality, stage as native,
     sync, tags, vibes,
@@ -142,6 +144,20 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         companion::companion_set_prefs,
         companion::companion_pin_vibe,
         companion::companion_download_pinned,
+        #[cfg(desktop)]
+        mirror::mirror_status,
+        #[cfg(desktop)]
+        mirror::mirror_pair,
+        #[cfg(desktop)]
+        mirror::mirror_set_scope,
+        #[cfg(desktop)]
+        mirror::mirror_preview,
+        #[cfg(desktop)]
+        mirror::mirror_run,
+        #[cfg(desktop)]
+        mirror::mirror_cancel,
+        #[cfg(desktop)]
+        mirror::mirror_unlink,
     ])
 }
 

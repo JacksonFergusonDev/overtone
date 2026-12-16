@@ -83,6 +83,9 @@ function DesktopCompanionCard() {
   const [status, setStatus] = useState<CompanionServerStatus | null>(null);
   const [pairing, setPairing] = useState<PairingPayload | null>(null);
   const [busy, setBusy] = useState(false);
+  // A Mac that mirrors a home server does not also host for phones: the phone
+  // should pair with the server, which stays on when the Mac sleeps.
+  const [mirroring, setMirroring] = useState(false);
 
   const refresh = useCallback(() => {
     backend
@@ -90,6 +93,11 @@ function DesktopCompanionCard() {
       .then(setStatus, (error: unknown) =>
         notifyError(`Couldn't load companion status: ${errorMessage(error)}`),
       );
+    backend.mirrorStatus().then(
+      (mirrors) => setMirroring(mirrors.length > 0),
+      // No mirror information is not a reason to block hosting.
+      () => undefined,
+    );
   }, []);
 
   useEffect(() => {
@@ -184,7 +192,7 @@ function DesktopCompanionCard() {
           <button
             type="button"
             className="btn"
-            disabled={busy || !status}
+            disabled={busy || !status || (mirroring && !status.running)}
             onClick={() => void toggleServer()}
           >
             <Wifi size={14} aria-hidden="true" />
@@ -208,6 +216,14 @@ function DesktopCompanionCard() {
         Tailscale. Once started, the host starts with Overtone until you stop
         it.
       </p>
+
+      {mirroring && !status?.running && (
+        <p className="hint">
+          This Mac mirrors a home server, so it doesn&apos;t host for phones
+          too. Pair your phone with the home server instead: it stays on when
+          this Mac sleeps.
+        </p>
+      )}
 
       {status && (
         <dl className="facts">
