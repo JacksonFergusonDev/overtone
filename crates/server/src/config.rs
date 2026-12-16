@@ -155,6 +155,22 @@ pub enum ServerError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("no server data in {0}: start the server with `run` first, or check --state-dir")]
+    NoServerData(PathBuf),
+    #[error(
+        "the server listens on loopback only, which a phone cannot reach. Pass --public-url with \
+         the address the phone will use (for example the https address `tailscale serve` shows), \
+         or listen on a network address with --bind"
+    )]
+    NeedsPublicUrl,
+    #[error("{0} is not an address a phone can use: start it with http:// or https://")]
+    BadPublicUrl(String),
+    #[error("no active paired phone matches {0}. Run `devices list`")]
+    NoSuchDevice(String),
+    #[error("several active phones are named {name}: revoke one by its ID ({})", ids.join(", "))]
+    AmbiguousDevice { name: String, ids: Vec<String> },
+    #[error("could not draw the QR code: {0}")]
+    Qr(String),
     #[error(transparent)]
     Library(#[from] overtone_library::LibraryError),
     #[error(transparent)]

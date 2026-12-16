@@ -125,7 +125,7 @@ fn library(env: &Env) -> Library {
 
 /// Pairs a fresh phone library with `server` and returns it with the host id.
 fn pair_phone(env: &Env, server: &RunningServer, name: &str) -> (Library, String) {
-    let payload = server.create_pairing();
+    let payload = server.create_pairing().expect("pairing");
     let url = format!("http://{}", server.addr());
     let paired = CompanionClient::pair(&url, &payload.code, "Test Phone").expect("pair");
     assert_eq!(paired.host_id, payload.host_id);

@@ -19,6 +19,8 @@ mod config;
 mod maintenance;
 mod runtime;
 
+pub mod pairing;
+
 pub mod logging;
 
 pub use config::{Prepared, ServerConfig, ServerError};

@@ -48,7 +48,9 @@ pub use protocol::{
     PairRequest, PairResponse, PairingPayload, SkippedOp,
 };
 #[cfg(feature = "server")]
-pub use server::{CompanionServerConfig, CompanionServerHandle, start_server};
+pub use server::{
+    CompanionServerConfig, CompanionServerHandle, reachable_urls, start_pairing, start_server,
+};
 
 #[derive(Debug, Error)]
 pub enum CompanionError {

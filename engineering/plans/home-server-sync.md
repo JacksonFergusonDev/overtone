@@ -1,12 +1,12 @@
 # Home server sync plan (Raspberry Pi / mini PC)
 
-**Status: in progress, as a stack of six pull requests on top of the [desktop-to-mobile companion sync](desktop-companion-sync.md) stack.** Each PR is safe alone. The binary and its decisions are recorded in [Home server](../decisions/home-server.md).
+**Status: in progress, as a stack of six pull requests on top of the [desktop-to-mobile companion sync](desktop-companion-sync.md) stack.** Each PR is safe alone. The binary and its decisions are recorded in [Home server](../decisions/home-server.md) and [Home server: pairing](../decisions/home-server-pairing.md).
 
 | PR | What | State |
 | --- | --- | --- |
 | 1 | `playback` feature in `overtone-audio`, so a headless build needs no ALSA | in the stack |
 | 2 | `overtone-server` binary: scheduled scan (with settle time) and audit, serving the companion API | in the stack |
-| 3 | Pairing from the terminal with a QR code, device list and revoke, safe bind defaults, `--public-url` | planned |
+| 3 | Pairing from the terminal with a QR code, device list and revoke, safe bind defaults, `--public-url` | in the stack |
 | 4 | Correct edits from several clients, gzip, a per-revision catalog cache, `catalog_epoch` | planned |
 | 5 | Mac mirror mode, with its Settings screen | planned |
 | 6 | Linux x86_64 and aarch64 archives, a hardened systemd unit, and a user guide | planned |

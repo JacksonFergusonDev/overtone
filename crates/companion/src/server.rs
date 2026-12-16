@@ -25,7 +25,10 @@ use crate::protocol::{
     AudioQuery, HealthResponse, OpsBatchRequest, PROTOCOL_VERSION, PairRequest, PairResponse,
     PairingPayload,
 };
-use crate::token::{ActivePairing, generate_token, hash_token};
+use crate::token::{
+    MAX_PAIRING_ATTEMPTS, generate_pairing_code, generate_token, hash_token, now_millis,
+    pairing_expires_at,
+};
 use crate::transcode::{AudioSource, TranscodeCache, needs_transcode, resolve_audio_file};
 
 /// Configuration for starting the desktop companion HTTP server.
@@ -48,7 +51,6 @@ pub struct CompanionServerConfig {
 #[derive(Clone)]
 struct ServerState {
     config: Arc<CompanionServerConfig>,
-    pairing: Arc<Mutex<Option<ActivePairing>>>,
     transcode_permits: Arc<Semaphore>,
 }
 
@@ -58,7 +60,7 @@ pub struct CompanionServerHandle {
     addr: SocketAddr,
     host_id: String,
     host_name: String,
-    pairing: Arc<Mutex<Option<ActivePairing>>>,
+    library_path: PathBuf,
     shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -73,21 +75,17 @@ impl CompanionServerHandle {
 
     /// Generates a fresh 6-digit single-use pairing code valid for 5 minutes
     /// and returns the full [`PairingPayload`] for QR display and manual entry.
-    pub fn create_pairing(&self) -> PairingPayload {
-        let session = ActivePairing::new();
-        let code = session.code.clone();
-        let expires_at = session.expires_at;
-        if let Ok(mut guard) = self.pairing.lock() {
-            *guard = Some(session);
-        }
-        PairingPayload {
-            protocol_version: PROTOCOL_VERSION,
-            host_id: self.host_id.clone(),
-            host_name: self.host_name.clone(),
-            urls: reachable_urls(self.addr.port()),
-            code,
-            expires_at,
-        }
+    /// The session is stored in the library database, so it also works when
+    /// another process, such as `overtone-server pair`, starts it instead (see
+    /// [`start_pairing`]).
+    pub fn create_pairing(&self) -> Result<PairingPayload, CompanionError> {
+        let lib = Library::open(&self.library_path)?;
+        start_pairing(
+            &lib,
+            &self.host_id,
+            &self.host_name,
+            reachable_urls(self.addr.port()),
+        )
     }
 
     /// Signals the background server task to shut down gracefully.
@@ -98,6 +96,29 @@ impl CompanionServerHandle {
             let _ = tx.send(());
         }
     }
+}
+
+/// Starts a pairing session in `lib` and returns what a phone needs to use it:
+/// a fresh 6-digit code that lives 5 minutes, works once, and is withdrawn
+/// after 5 wrong guesses. `urls` are the addresses the phone should try, in
+/// order. The running server reads the session from the same database.
+pub fn start_pairing(
+    lib: &Library,
+    host_id: &str,
+    host_name: &str,
+    urls: Vec<String>,
+) -> Result<PairingPayload, CompanionError> {
+    let code = generate_pairing_code();
+    let expires_at = pairing_expires_at();
+    lib.start_companion_pairing(&code, expires_at)?;
+    Ok(PairingPayload {
+        protocol_version: PROTOCOL_VERSION,
+        host_id: host_id.to_owned(),
+        host_name: host_name.to_owned(),
+        urls,
+        code,
+        expires_at,
+    })
 }
 
 /// Starts the companion HTTP server on the current Tokio runtime.
@@ -111,13 +132,12 @@ pub async fn start_server(
         .local_addr()
         .map_err(|err| CompanionError::Server(format!("local_addr: {err}")))?;
 
-    let pairing = Arc::new(Mutex::new(None));
+    let library_path = config.library_path.clone();
     let host_id = config.host_id.clone();
     let host_name = config.host_name.clone();
     let permits = config.max_concurrent_transcodes.max(1);
     let state = ServerState {
         config: Arc::new(config),
-        pairing: Arc::clone(&pairing),
         transcode_permits: Arc::new(Semaphore::new(permits)),
     };
 
@@ -144,7 +164,7 @@ pub async fn start_server(
         addr,
         host_id,
         host_name,
-        pairing,
+        library_path,
         shutdown_tx: Mutex::new(Some(shutdown_tx)),
     })
 }
@@ -221,6 +241,7 @@ async fn handle_pair(
     State(state): State<ServerState>,
     Json(req): Json<PairRequest>,
 ) -> Result<Json<PairResponse>, (StatusCode, String)> {
+    let req_code = req.code.clone();
     if req
         .host_id
         .as_ref()
@@ -234,15 +255,15 @@ async fn handle_pair(
             ),
         ));
     }
-    let matched = {
-        let mut guard = state.pairing.lock().map_err(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "lock poisoned".to_string(),
-            )
-        })?;
-        ActivePairing::redeem(&mut guard, &req.code)
-    };
+    let redeem_path = state.config.library_path.clone();
+    let matched = tokio::task::spawn_blocking(move || -> Result<bool, String> {
+        let lib = Library::open(&redeem_path).map_err(|e| e.to_string())?;
+        lib.redeem_companion_pairing(&req_code, now_millis(), MAX_PAIRING_ATTEMPTS)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
     if !matched {
         return Err((

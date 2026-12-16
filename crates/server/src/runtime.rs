@@ -85,8 +85,7 @@ impl RunningServer {
     }
 
     /// Starts a 5 minute pairing session in this process.
-    #[must_use]
-    pub fn create_pairing(&self) -> PairingPayload {
+    pub fn create_pairing(&self) -> Result<PairingPayload, overtone_companion::CompanionError> {
         self.api.create_pairing()
     }
 

@@ -92,6 +92,8 @@ log = "0.4.29"
 png = "0.18.1"
 pollster = "1.0.3"
 quick-xml = "0.42"
+# Draws the pairing QR code in a terminal. No image support: a headless server only needs text. Surveyed in engineering/decisions/home-server-pairing.md.
+qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
 realfft = "3.5.1"
 regex = "1.12"
 reflink-copy = "0.1.33"
