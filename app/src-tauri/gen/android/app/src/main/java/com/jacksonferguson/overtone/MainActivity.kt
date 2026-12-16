@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.view.Surface
@@ -20,6 +21,8 @@ import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,6 +37,8 @@ class MainActivity : TauriActivity() {
   private var underlayView: SurfaceView? = null
   private lateinit var folderPickerLauncher: ActivityResultLauncher<Uri?>
 
+  private var lastBackPress = 0L
+
   external fun nativeOnSurfaceCreated(surface: Surface)
   external fun nativeOnSurfaceChanged(width: Int, height: Int)
   external fun nativeOnSurfaceDestroyed()
@@ -47,11 +52,41 @@ class MainActivity : TauriActivity() {
       deliverPick(uri)
     }
     super.onCreate(savedInstanceState)
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        handleBack()
+      }
+    })
     // Settings keeps offering this, so ask at launch only once.
     val prefs = getPreferences(MODE_PRIVATE)
     if (!hasStorageAccess() && !prefs.getBoolean(PREF_STORAGE_ASKED, false)) {
       requestStorageAccess()
     }
+  }
+
+  /**
+   * Lets the page close whatever is open first. At the root, the first back
+   * shows a hint and a second within two seconds exits.
+   */
+  private fun handleBack() {
+    val page = webView
+    if (page == null) {
+      confirmExit()
+      return
+    }
+    page.evaluateJavascript("window.__overtoneBack ? window.__overtoneBack() : false") { result ->
+      if (result != "true") confirmExit()
+    }
+  }
+
+  private fun confirmExit() {
+    val now = SystemClock.elapsedRealtime()
+    if (now - lastBackPress <= BACK_EXIT_WINDOW_MS) {
+      finish()
+      return
+    }
+    lastBackPress = now
+    Toast.makeText(this, "Swipe back again to exit", Toast.LENGTH_SHORT).show()
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -288,6 +323,7 @@ class MainActivity : TauriActivity() {
     private const val REQUEST_STORAGE = 1001
     private const val APP_BG_COLOR = 0xFF0B1120.toInt()
     private const val PREF_STORAGE_ASKED = "storage_asked"
+    private const val BACK_EXIT_WINDOW_MS = 2000L
 
     /** Outlives the activity, which Android may recreate behind the picker. */
     private val pickedFolder = AtomicReference<String?>(null)

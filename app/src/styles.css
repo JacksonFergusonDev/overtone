@@ -4275,13 +4275,31 @@ details summary {
   .sidebar .nav-item {
     flex: 1 1 0;
     flex-direction: column;
+    align-items: center;
     justify-content: center;
     gap: 3px;
+    width: auto;
     min-width: 0;
     min-height: 48px;
     padding: 4px 2px;
     font-size: 11px;
+    line-height: 1.2;
     text-align: center;
+  }
+
+  /* The desktop label grows to fill the row, which off-centers it in a column. */
+  .sidebar .nav-item .nav-label {
+    flex: none;
+    margin: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sidebar .nav-item svg {
+    flex: none;
+    margin: 0;
   }
 
   .sidebar .nav-item .nav-count {
@@ -4334,13 +4352,12 @@ details summary {
     max-width: none;
   }
 
+  /* Covers the page, not the player or the navigation bar. */
   .inspector {
-    position: fixed;
-    inset: 0;
-    padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+    grid-area: main;
+    z-index: 5;
     width: 100%;
     max-width: 100%;
-    z-index: 30;
     border-left: none;
   }
 
