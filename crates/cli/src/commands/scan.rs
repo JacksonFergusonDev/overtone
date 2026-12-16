@@ -60,6 +60,7 @@ pub fn run(library: &mut Library, args: &ScanArgs, out: &Output) -> Result<(), C
 
     let options = ScanOptions {
         refresh: args.refresh,
+        ..ScanOptions::default()
     };
     let report = if roots.is_empty() {
         scan::scan_library_with(library, options, &on_progress)?
