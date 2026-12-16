@@ -3,7 +3,7 @@
 //! Each migration is an append-only SQL file applied in its own
 //! transaction. Never edit a migration that has shipped; add a new one.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 use crate::LibraryError;
 
@@ -40,6 +40,10 @@ pub(crate) fn current_version(conn: &Connection) -> Result<i64, LibraryError> {
 }
 
 pub(crate) fn apply(conn: &mut Connection) -> Result<(), LibraryError> {
+    apply_up_to(conn, MIGRATIONS.len())
+}
+
+fn apply_up_to(conn: &mut Connection, count: usize) -> Result<(), LibraryError> {
     let found = current_version(conn)?;
     if found > SCHEMA_VERSION {
         return Err(LibraryError::SchemaTooNew {
@@ -50,10 +54,16 @@ pub(crate) fn apply(conn: &mut Connection) -> Result<(), LibraryError> {
     for (index, sql) in MIGRATIONS
         .iter()
         .enumerate()
+        .take(count)
         .skip(usize::try_from(found).unwrap_or(0))
     {
         let version = i64::try_from(index + 1).unwrap_or(i64::MAX);
-        let tx = conn.transaction()?;
+        // The write lock comes first, then the version is read again: another
+        // process may have migrated the database while this one waited.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if current_version(&tx)? >= version {
+            continue;
+        }
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", version)?;
         tx.commit()?;
@@ -72,6 +82,76 @@ mod tests {
         assert_eq!(current_version(&conn).expect("version"), SCHEMA_VERSION);
         apply(&mut conn).expect("second apply is a no-op");
         assert_eq!(current_version(&conn).expect("version"), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn several_processes_can_open_an_old_database_at_once() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        for round in 0..10 {
+            let path = dir.path().join(format!("{round}.sqlite"));
+            let open = || {
+                let conn = Connection::open(&path).expect("open");
+                conn.busy_timeout(std::time::Duration::from_secs(5))
+                    .expect("timeout");
+                conn
+            };
+            open()
+                .pragma_update(None, "journal_mode", "WAL")
+                .expect("wal");
+            let start = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        let mut conn = open();
+                        start.wait();
+                        apply(&mut conn).expect("migrate");
+                        assert_eq!(current_version(&conn).expect("version"), SCHEMA_VERSION);
+                    });
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn a_library_in_use_before_migration_20_keeps_its_review_times_and_ids() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        apply_up_to(&mut conn, 18).expect("old schema");
+        conn.execute_batch(
+            "INSERT INTO tracks (id, path, file_size, modified_at, added_at, updated_at) VALUES
+                 (3, '/m/a.flac', 1, 1, 1, 1), (7, '/m/b.flac', 1, 1, 1, 1);
+             INSERT INTO vibes (id, path, slug, created_at) VALUES (5, 'Dubs', 'dubs', 1);
+             INSERT INTO track_vibes (track_id, vibe_id, added_at) VALUES (3, 5, 111);
+             INSERT INTO track_field_overrides (track_id, field, value, source, set_at)
+                 VALUES (3, 'title', 'Mine', 'user', 222);
+             INSERT INTO quality_reports
+                 (track_id, verdict, analyzer_version, analyzed_at, review, reviewed_at) VALUES
+                 (3, 'warning', 1, 1, 'verified_ok', 333),
+                 (7, 'warning', 1, 1, 'unreviewed', NULL);",
+        )
+        .expect("a library in use");
+        apply(&mut conn).expect("migrate");
+
+        let one = |sql: &str| -> Option<i64> {
+            conn.query_row(sql, [], |row| row.get(0)).expect("query")
+        };
+        assert_eq!(
+            one("SELECT review_changed_at FROM quality_reports WHERE track_id = 3"),
+            Some(333)
+        );
+        assert_eq!(
+            one("SELECT review_changed_at FROM quality_reports WHERE track_id = 7"),
+            None
+        );
+        assert_eq!(one("SELECT added_at FROM track_vibes"), Some(111));
+        assert_eq!(one("SELECT set_at FROM track_field_overrides"), Some(222));
+        assert_eq!(one("SELECT high FROM track_id_high_water"), Some(7));
+        assert_eq!(one("SELECT high FROM vibe_id_high_water"), Some(5));
+        // Nothing was removed, so there is nothing to remember.
+        assert_eq!(one("SELECT COUNT(*) FROM track_vibe_tombstones"), Some(0));
+        assert_eq!(
+            one("SELECT COUNT(*) FROM field_override_tombstones"),
+            Some(0)
+        );
     }
 
     #[test]

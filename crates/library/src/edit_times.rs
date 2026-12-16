@@ -43,8 +43,8 @@ impl Library {
         vibe: VibeId,
         at: UnixMillis,
     ) -> Result<(), LibraryError> {
+        let tx = self.write_tx()?;
         self.assign_vibe(tracks, vibe)?;
-        let tx = self.conn.unchecked_transaction()?;
         for track in tracks {
             tx.execute(
                 "UPDATE track_vibes SET added_at = ?3 WHERE track_id = ?1 AND vibe_id = ?2",
@@ -64,8 +64,8 @@ impl Library {
         vibe: VibeId,
         at: UnixMillis,
     ) -> Result<(), LibraryError> {
+        let tx = self.write_tx()?;
         self.unassign_vibe(tracks, vibe)?;
-        let tx = self.conn.unchecked_transaction()?;
         for track in tracks {
             tx.execute(
                 "INSERT INTO track_vibe_tombstones (track_id, vibe_id, removed_at) \
@@ -106,13 +106,15 @@ impl Library {
         field: MetadataField,
         at: UnixMillis,
     ) -> Result<bool, LibraryError> {
+        let tx = self.write_tx()?;
         let had = self.clear_field_override(track, field)?;
-        self.conn.execute(
+        tx.execute(
             "INSERT INTO field_override_tombstones (track_id, field, cleared_at) \
              SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM tracks WHERE id = ?1) \
              ON CONFLICT (track_id, field) DO UPDATE SET cleared_at = excluded.cleared_at",
             params![track.0, field.as_str(), at],
         )?;
+        tx.commit()?;
         Ok(had)
     }
 
@@ -130,19 +132,41 @@ impl Library {
         Ok(times.and_then(|(changed, reviewed)| changed.max(reviewed)))
     }
 
-    /// Deletes tombstones older than `before`. A device that was offline longer
-    /// than that does a full resync, and its edits are older than any
-    /// surviving state anyway. Returns how many were deleted.
-    pub fn prune_edit_tombstones(&self, before: UnixMillis) -> Result<usize, LibraryError> {
-        let vibes = self.conn.execute(
-            "DELETE FROM track_vibe_tombstones WHERE removed_at < ?1",
-            [before],
+    /// Which device made the last edit to `what` on `track` that came from a
+    /// device, and the time it was stored with. If that is not the time the
+    /// thing last changed, someone else has changed it since.
+    pub fn companion_edit_author(
+        &self,
+        track: TrackId,
+        what: &str,
+    ) -> Result<Option<(String, UnixMillis)>, LibraryError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT device_id, edited_at FROM companion_edit_authors \
+                 WHERE track_id = ?1 AND what = ?2",
+                params![track.0, what],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// Remembers that `device` edited `what` on `track`, stored as made at `at`.
+    pub fn set_companion_edit_author(
+        &self,
+        track: TrackId,
+        what: &str,
+        device: &str,
+        at: UnixMillis,
+    ) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "INSERT INTO companion_edit_authors (track_id, what, device_id, edited_at) \
+             SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM tracks WHERE id = ?1) \
+             ON CONFLICT (track_id, what) DO UPDATE SET \
+                 device_id = excluded.device_id, edited_at = excluded.edited_at",
+            params![track.0, what, device, at],
         )?;
-        let fields = self.conn.execute(
-            "DELETE FROM field_override_tombstones WHERE cleared_at < ?1",
-            [before],
-        )?;
-        Ok(vibes + fields)
+        Ok(())
     }
 }
 
@@ -357,21 +381,5 @@ mod tests {
             .id;
         assert_ne!(first, second, "SQLite would have reused the id");
         assert!(second.0 > first.0);
-    }
-
-    #[test]
-    fn old_tombstones_are_pruned() {
-        let (lib, track, vibe) = lib_with_track();
-        lib.unassign_vibe_at(&[track], vibe, 1_000)
-            .expect("unassign");
-        lib.clear_field_override_at(track, MetadataField::Title, 9_000)
-            .expect("clear");
-        assert_eq!(lib.prune_edit_tombstones(5_000).expect("prune"), 1);
-        assert_eq!(lib.vibe_pair_changed_at(track, vibe).expect("t"), None);
-        assert_eq!(
-            lib.field_override_changed_at(track, MetadataField::Title)
-                .expect("t"),
-            Some(9_000)
-        );
     }
 }

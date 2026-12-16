@@ -25,10 +25,24 @@ CREATE TABLE field_override_tombstones (
     PRIMARY KEY (track_id, field)
 ) STRICT, WITHOUT ROWID;
 
--- A removal leaves a tombstone. When the track or Vibe is itself deleted, the
--- rows go by cascade and fire this trigger too, but they need no tombstone,
--- because an edit for a deleted track or Vibe is refused anyway. The parent's
--- delete trigger (`vibes_drop_tombstones`, `tracks_drop_tombstones`) removes
+-- Which device last edited a thing, and the time that was stored for it. A
+-- device's edits are placed on this clock by when they arrive, so a slow
+-- request can make one look later than the next edit from the same device.
+-- The device's own order is right, and this is how the host knows it.
+-- `what` is 'vibe:<id>', 'field:<name>', or 'review'.
+CREATE TABLE companion_edit_authors (
+    track_id  INTEGER NOT NULL,
+    what      TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    edited_at INTEGER NOT NULL,
+    PRIMARY KEY (track_id, what)
+) STRICT, WITHOUT ROWID;
+
+-- A removal leaves a tombstone, kept for as long as the track and the Vibe are:
+-- a phone can come back after any time with an older edit. When the track or
+-- Vibe is itself deleted, the rows go by cascade and fire this trigger too,
+-- but they need no tombstone, because an edit for a deleted track or Vibe is
+-- refused anyway. The parent's delete trigger (`vibes_drop_tombstones`, `tracks_drop_tombstones`) removes
 -- them. Checking in this trigger that the parent still exists does not work:
 -- it still does while the cascade runs.
 CREATE TRIGGER track_vibes_tombstone AFTER DELETE ON track_vibes
@@ -46,6 +60,7 @@ END;
 CREATE TRIGGER vibes_drop_tombstones AFTER DELETE ON vibes
 BEGIN
     DELETE FROM track_vibe_tombstones WHERE vibe_id = OLD.id;
+    DELETE FROM companion_edit_authors WHERE what = 'vibe:' || OLD.id;
 END;
 
 CREATE TRIGGER field_override_tombstone AFTER DELETE ON track_field_overrides
@@ -64,6 +79,7 @@ CREATE TRIGGER tracks_drop_tombstones AFTER DELETE ON tracks
 BEGIN
     DELETE FROM track_vibe_tombstones WHERE track_id = OLD.id;
     DELETE FROM field_override_tombstones WHERE track_id = OLD.id;
+    DELETE FROM companion_edit_authors WHERE track_id = OLD.id;
 END;
 
 -- When the review last changed. `reviewed_at` is NULL for Unreviewed, so a
@@ -92,6 +108,19 @@ INSERT INTO vibe_id_high_water (id, high) SELECT 1, COALESCE(MAX(id), 0) FROM vi
 CREATE TRIGGER vibes_high_water AFTER INSERT ON vibes
 BEGIN
     UPDATE vibe_id_high_water SET high = max(high, NEW.id) WHERE id = 1;
+END;
+
+-- Nor are track ids, for the same reason.
+CREATE TABLE track_id_high_water (
+    id   INTEGER PRIMARY KEY CHECK (id = 1),
+    high INTEGER NOT NULL
+) STRICT;
+
+INSERT INTO track_id_high_water (id, high) SELECT 1, COALESCE(MAX(id), 0) FROM tracks;
+
+CREATE TRIGGER tracks_high_water AFTER INSERT ON tracks
+BEGIN
+    UPDATE track_id_high_water SET high = max(high, NEW.id) WHERE id = 1;
 END;
 
 -- The catalog epoch the host last synced with. A new epoch (a restored backup

@@ -10,15 +10,6 @@ use overtone_library::Library;
 
 use crate::config::{Prepared, ServerError};
 
-/// How long a removal is remembered (90 days).
-const TOMBSTONE_RETENTION_MS: i64 = 90 * 24 * 60 * 60 * 1000;
-
-fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-}
-
 /// What one pass did.
 #[derive(Debug)]
 pub struct PassReport {
@@ -29,8 +20,8 @@ pub struct PassReport {
 
 /// Scans every music folder, then audits the tracks that have no current
 /// report. The two never overlap, so the audit's writes do not hold up the
-/// scan's. `cancel` stops the audit between tracks; tracks already being
-/// analyzed finish and are saved, and the next pass picks up the rest.
+/// scan's. `cancel` stops the scan and the audit between files; files already
+/// being read finish and are saved, and the next pass picks up the rest.
 ///
 /// Opens its own database connection, so it can run beside the HTTP server.
 /// Audio files are only read.
@@ -43,33 +34,38 @@ pub fn run_pass(
     let mut library = Library::open(&prepared.library_path)?;
     let scan = scan_library_with(
         &mut library,
-        ScanOptions {
+        &ScanOptions {
             min_age: settle,
+            empty_root_is_unavailable: true,
+            cancel: Some(Arc::clone(cancel)),
             ..ScanOptions::default()
         },
         &|_| {},
     )?;
     log::info!(
-        "scan: {} added, {} updated, {} unchanged, {} missing, {} waiting to settle, {} problems in {} ms",
+        "scan: {} added, {} updated, {} unchanged, {} missing, {} waiting to settle, {} problems in {} ms{}",
         scan.added,
         scan.updated,
         scan.unchanged,
         scan.missing,
         scan.deferred,
         scan.failed.len(),
-        scan.elapsed_ms
+        scan.elapsed_ms,
+        if scan.cancelled {
+            " (stopped early)"
+        } else {
+            ""
+        }
     );
     for failure in &scan.failed {
         log::warn!("scan: {}: {}", failure.path, failure.reason);
     }
     for root in &scan.unavailable_roots {
-        log::warn!("scan: music folder {root} is not reachable; its tracks were left alone");
+        log::warn!(
+            "scan: music folder {root} is not reachable or is empty (is its disk mounted?); \
+             its tracks were left alone"
+        );
     }
-
-    // Tombstones only matter to a phone that was offline for less than this.
-    // One that was away longer does a full sync, and its edits are older than
-    // anything that survives.
-    library.prune_edit_tombstones(now_millis().saturating_sub(TOMBSTONE_RETENTION_MS))?;
 
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(PassReport { scan, audit: None });

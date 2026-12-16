@@ -320,6 +320,30 @@ fn a_file_that_disappears_is_flagged_missing_and_nothing_else_is_deleted() {
 }
 
 #[test]
+fn an_unmounted_music_disk_marks_nothing_missing() {
+    let env = env();
+    three_tracks(&env);
+    let config = config(&env);
+    let prepared = config.prepare().expect("prepare");
+    let cancel = Arc::new(AtomicBool::new(false));
+    run_pass(&prepared, config.settle, 2, &cancel).expect("first pass");
+
+    // Unmounting leaves the empty mount point, so the folder still exists.
+    let unplugged = env.scratch.join("the disk");
+    std::fs::rename(&env.music, &unplugged).expect("unmount");
+    std::fs::create_dir(&env.music).expect("mount point");
+    let report = run_pass(&prepared, config.settle, 2, &cancel).expect("pass without the disk");
+    assert_eq!(report.scan.missing, 0);
+    assert_eq!(report.scan.unavailable_roots.len(), 1);
+    assert_eq!(library(&env).summary().expect("summary").missing_count, 0);
+
+    std::fs::remove_dir(&env.music).expect("remove mount point");
+    std::fs::rename(&unplugged, &env.music).expect("mount");
+    let report = run_pass(&prepared, config.settle, 2, &cancel).expect("pass with the disk");
+    assert_eq!((report.scan.unchanged, report.scan.added), (3, 0));
+}
+
+#[test]
 fn files_still_copying_in_are_left_until_they_settle() {
     let env = env();
     three_tracks(&env);
@@ -402,22 +426,25 @@ fn stopping_mid_audit_leaves_a_consistent_library_that_the_next_pass_finishes() 
     let config = config(&env);
     let prepared = config.prepare().expect("prepare");
 
-    // Stopped before the audit: the scan still ran and saved.
+    // Stopped before it began: nothing is read, and nothing is lost.
     let stopped = Arc::new(AtomicBool::new(true));
     let report = run_pass(&prepared, config.settle, 1, &stopped).expect("pass");
-    assert_eq!(report.scan.added, 12);
-    assert!(report.audit.is_none());
+    assert!(report.scan.cancelled && report.audit.is_none());
 
-    // Stopped while the audit runs.
+    // Stopped while the audit runs: wait for its first result, then stop it.
     let cancel = Arc::new(AtomicBool::new(false));
     let worker = {
         let (prepared, cancel) = (prepared.clone(), Arc::clone(&cancel));
         std::thread::spawn(move || run_pass(&prepared, Duration::from_secs(30), 1, &cancel))
     };
-    std::thread::sleep(Duration::from_millis(50));
+    wait_for("the first audited track", || {
+        let tracks = library(&env).tracks().expect("tracks");
+        tracks.iter().any(|t| t.quality.is_some())
+    });
     cancel.store(true, Ordering::Relaxed);
     let interrupted = worker.join().expect("thread").expect("pass");
     let audit = interrupted.audit.expect("audit started");
+    assert!(audit.analyzed >= 1);
     assert_eq!(audit.analyzed + audit.skipped, 12);
 
     let check: String = rusqlite::Connection::open(env.state.join("library.sqlite"))
@@ -515,9 +542,15 @@ fn restoring_an_older_backup_of_the_same_library_starts_a_new_catalog_epoch() {
 
     // The library moves on, and phones are told the new revisions.
     let lib = library(&env);
+    let mut last_made = None;
     for name in ["Dubs", "Rollers", "Deep"] {
-        lib.create_vibe(&name.parse().expect("path")).expect("vibe");
+        last_made = Some(
+            lib.create_vibe(&name.parse().expect("path"))
+                .expect("vibe")
+                .id,
+        );
     }
+    let last_made = last_made.expect("made");
     drop(lib);
     let epoch = config
         .prepare()
@@ -537,49 +570,16 @@ fn restoring_an_older_backup_of_the_same_library_starts_a_new_catalog_epoch() {
     );
 
     config.prepare().expect("start after the restore");
+    let restored = library(&env);
     assert_ne!(
-        library(&env).companion_catalog_epoch().expect("epoch"),
+        restored.companion_catalog_epoch().expect("epoch"),
         epoch,
         "revision numbers may repeat now, so clients must start over"
     );
-}
-
-#[test]
-fn a_pass_forgets_removals_older_than_ninety_days_and_keeps_newer_ones() {
-    let env = env();
-    let files = three_tracks(&env);
-    let config = config(&env);
-    let prepared = config.prepare().expect("prepare");
-    let cancel = Arc::new(AtomicBool::new(false));
-    run_pass(&prepared, config.settle, 1, &cancel).expect("first pass");
-
-    let lib = library(&env);
-    let track = lib
-        .track_by_path(files[0].to_str().expect("utf-8"))
-        .expect("q")
-        .expect("track")
-        .id;
-    let vibe = lib
-        .create_vibe(&"Dubs".parse().expect("path"))
-        .expect("vibe")
-        .id;
-    let now = i64::try_from(
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .expect("clock")
-            .as_millis(),
-    )
-    .expect("fits");
-    let day = 24 * 60 * 60 * 1000;
-    lib.unassign_vibe_at(&[track], vibe, now - 100 * day)
-        .expect("old");
-    lib.clear_field_override_at(track, overtone_model::MetadataField::Title, now - 10 * day)
-        .expect("recent");
-    run_pass(&prepared, config.settle, 1, &cancel).expect("second pass");
-    assert_eq!(lib.vibe_pair_changed_at(track, vibe).expect("t"), None);
-    assert!(
-        lib.field_override_changed_at(track, overtone_model::MetadataField::Title)
-            .expect("t")
-            .is_some()
-    );
+    // Nor may IDs: a phone can still hold an edit for a Vibe made after the
+    // backup, and it must not land in another one.
+    let new = restored
+        .create_vibe(&"Garage".parse().expect("path"))
+        .expect("vibe");
+    assert!(new.id > last_made, "{:?} was handed out before", new.id);
 }

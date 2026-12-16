@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -68,18 +68,20 @@ struct ServerState {
 struct CachedCatalog {
     rev: u64,
     epoch: String,
-    json: Vec<u8>,
-    gzip: OnceLock<Vec<u8>>,
+    json: Bytes,
+    gzip: OnceLock<Bytes>,
 }
 
 impl CachedCatalog {
-    fn gzipped(&self) -> &[u8] {
-        self.gzip.get_or_init(|| {
+    /// Shares the cached bytes: a response costs no copy of the catalog.
+    fn gzipped(&self) -> Bytes {
+        let gzip = self.gzip.get_or_init(|| {
             let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
             // Writing to a Vec cannot fail.
             let _ = encoder.write_all(&self.json);
-            encoder.finish().unwrap_or_default()
-        })
+            encoder.finish().unwrap_or_default().into()
+        });
+        gzip.clone()
     }
 }
 
@@ -91,6 +93,7 @@ pub struct CompanionServerHandle {
     host_name: String,
     library_path: PathBuf,
     catalog_builds: Arc<AtomicU64>,
+    transcode_permits: Arc<Semaphore>,
     shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -126,8 +129,11 @@ impl CompanionServerHandle {
         self.catalog_builds.load(Ordering::Relaxed)
     }
 
-    /// Signals the background server task to shut down gracefully.
+    /// Signals the background server task to shut down gracefully. Requests
+    /// waiting for their turn to transcode are turned away, so only encodes
+    /// that already started hold up the process's exit.
     pub fn shutdown(&self) {
+        self.transcode_permits.close();
         if let Ok(mut guard) = self.shutdown_tx.lock()
             && let Some(tx) = guard.take()
         {
@@ -174,12 +180,12 @@ pub async fn start_server(
     let catalog_builds = Arc::new(AtomicU64::new(0));
     let host_id = config.host_id.clone();
     let host_name = config.host_name.clone();
-    let permits = config.max_concurrent_transcodes.max(1);
+    let transcode_permits = Arc::new(Semaphore::new(config.max_concurrent_transcodes.max(1)));
     let state = ServerState {
         config: Arc::new(config),
-        transcode_permits: Arc::new(Semaphore::new(permits)),
         catalog_cache: Arc::new(Mutex::new(None)),
         catalog_builds: Arc::clone(&catalog_builds),
+        transcode_permits: Arc::clone(&transcode_permits),
     };
 
     let app = Router::new()
@@ -207,6 +213,7 @@ pub async fn start_server(
         host_name,
         library_path,
         catalog_builds,
+        transcode_permits,
         shutdown_tx: Mutex::new(Some(shutdown_tx)),
     })
 }
@@ -416,20 +423,22 @@ async fn handle_catalog(
         let lib = Library::open(&lib_path).map_err(|e| internal(&e))?;
         let _device_id = authenticate_request(&lib, &headers)?;
         let rev = lib.companion_server_rev().map_err(|e| internal(&e))?;
-        if let Some(marker) = &marker {
-            let epoch = lib.companion_catalog_epoch().map_err(|e| internal(&e))?;
-            crate::epoch::record_served(marker, &epoch, rev);
-        }
+        let epoch = lib.companion_catalog_epoch().map_err(|e| internal(&e))?;
+        let record_served = |rev: u64| {
+            if let Some(marker) = &marker {
+                crate::epoch::record_served(marker, &epoch, rev);
+            }
+        };
 
         // Nothing new: a small answer, not worth caching.
         if query.since_rev > 0 && query.since_rev == rev {
             let unchanged =
                 export_catalog(&lib, &host_id, query.since_rev).map_err(|e| internal(&e))?;
+            record_served(unchanged.server_rev);
             let json = serde_json::to_vec(&unchanged).map_err(|e| internal(&e))?;
-            return Ok(json_response(json, false));
+            return Ok(json_response(json.into(), false));
         }
 
-        let epoch = lib.companion_catalog_epoch().map_err(|e| internal(&e))?;
         let cached = {
             // Held while building, so requests that arrive together share one
             // build instead of each reading the whole library.
@@ -444,15 +453,19 @@ async fn handle_catalog(
                 let built = Arc::new(CachedCatalog {
                     rev: catalog.server_rev,
                     epoch: catalog.catalog_epoch.clone(),
-                    json: serde_json::to_vec(&catalog).map_err(|e| internal(&e))?,
+                    json: serde_json::to_vec(&catalog)
+                        .map_err(|e| internal(&e))?
+                        .into(),
                     gzip: OnceLock::new(),
                 });
                 *slot = Some(Arc::clone(&built));
                 built
             }
         };
+        // The catalog can be newer than `rev`: a write may have landed since.
+        record_served(cached.rev);
         Ok(if wants_gzip {
-            json_response(cached.gzipped().to_vec(), true)
+            json_response(cached.gzipped(), true)
         } else {
             json_response(cached.json.clone(), false)
         })
@@ -461,7 +474,7 @@ async fn handle_catalog(
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
 }
 
-fn json_response(body: Vec<u8>, gzip: bool) -> Response {
+fn json_response(body: Bytes, gzip: bool) -> Response {
     let mut response = Response::new(Body::from(body));
     let headers = response.headers_mut();
     headers.insert(
@@ -551,7 +564,13 @@ async fn handle_audio(
         // `resolve_audio_file` checks the cache again, so a request that waited
         // behind an encode of the same track reuses it.
         let _permit = if needs_transcode(&audio, query.quality, &cache) {
-            runtime.block_on(permits.acquire()).ok()
+            // Closed means the server is stopping: don't start an encode then.
+            Some(runtime.block_on(permits.acquire()).map_err(|_| {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the server is stopping".to_owned(),
+                )
+            })?)
         } else {
             None
         };

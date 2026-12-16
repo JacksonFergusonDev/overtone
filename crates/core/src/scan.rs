@@ -17,7 +17,8 @@ mod walk;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use overtone_audio::AudioError;
@@ -64,6 +65,10 @@ pub struct ScanReport {
     /// The structural import check of new, changed, and not yet checked
     /// files, run after they are saved.
     pub import: crate::import_check::ImportCheckReport,
+    /// Whether the scan was stopped before it finished. What it had read is
+    /// saved, nothing was marked missing, and the next scan does the rest.
+    #[serde(default)]
+    pub cancelled: bool,
     pub elapsed_ms: u64,
 }
 
@@ -115,7 +120,7 @@ pub fn add_root(library: &Library, path: &Path) -> Result<LibraryRoot, CoreError
 const READER_VERSION_SETTING: &str = "scan.reader_version";
 
 /// Options for a scan.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct ScanOptions {
     /// Reread every file, even unchanged ones. Happens automatically when
     /// the metadata reader is newer than the one that filled the library.
@@ -129,6 +134,22 @@ pub struct ScanOptions {
     /// A modification time more than an hour in the future is treated as
     /// settled, so a file with a wrong date can't wait forever.
     pub min_age: Duration,
+    /// Treat a folder that holds no audio file at all as unreachable when the
+    /// library has tracks in it, instead of marking every one missing. On
+    /// Linux an unplugged drive or a dropped network mount leaves its empty
+    /// mount point behind. Off by default: on a Mac the folder disappears, and
+    /// emptying a library folder there means what it says.
+    pub empty_root_is_unavailable: bool,
+    /// Set to `true` to stop the scan. Files being read finish and are saved.
+    pub cancel: Option<Arc<AtomicBool>>,
+}
+
+impl ScanOptions {
+    fn is_cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    }
 }
 
 /// Scans every folder in the library.
@@ -136,13 +157,13 @@ pub fn scan_library(
     library: &mut Library,
     on_progress: &(dyn Fn(ScanProgress) + Sync),
 ) -> Result<ScanReport, CoreError> {
-    scan_library_with(library, ScanOptions::default(), on_progress)
+    scan_library_with(library, &ScanOptions::default(), on_progress)
 }
 
 /// [`scan_library`] with options.
 pub fn scan_library_with(
     library: &mut Library,
-    options: ScanOptions,
+    options: &ScanOptions,
     on_progress: &(dyn Fn(ScanProgress) + Sync),
 ) -> Result<ScanReport, CoreError> {
     let roots: Vec<PathBuf> = library
@@ -161,14 +182,14 @@ pub fn scan_roots(
     roots: &[PathBuf],
     on_progress: &(dyn Fn(ScanProgress) + Sync),
 ) -> Result<ScanReport, CoreError> {
-    scan_roots_with(library, roots, ScanOptions::default(), on_progress)
+    scan_roots_with(library, roots, &ScanOptions::default(), on_progress)
 }
 
 /// [`scan_roots`] with options.
 pub fn scan_roots_with(
     library: &mut Library,
     roots: &[PathBuf],
-    options: ScanOptions,
+    options: &ScanOptions,
     on_progress: &(dyn Fn(ScanProgress) + Sync),
 ) -> Result<ScanReport, CoreError> {
     let reader_version = overtone_audio::tags::READER_VERSION;
@@ -177,7 +198,10 @@ pub fn scan_roots_with(
     let started = Instant::now();
     let mut report = ScanReport::default();
 
-    let walks = walk_all(roots, on_progress, &mut report);
+    let mut walks = walk_all(roots, on_progress, &mut report);
+    if options.empty_root_is_unavailable {
+        drop_emptied_roots(library, &mut walks, &mut report)?;
+    }
     let stored = stored_states(library, &walks)?;
     // FLACs from conversions waiting for relocation aren't tracks yet.
     let waiting = library.pending_conversion_outputs()?;
@@ -207,7 +231,19 @@ pub fn scan_roots_with(
     }
     library.set_missing(&reappeared, None)?;
 
-    read_and_save(library, &to_read, refresh, on_progress, &mut report)?;
+    read_and_save(
+        library,
+        &to_read,
+        refresh,
+        &|| options.is_cancelled(),
+        on_progress,
+        &mut report,
+    )?;
+    if options.is_cancelled() {
+        report.cancelled = true;
+        report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        return Ok(report);
+    }
     mark_missing(library, &walks, &found, &stored, &mut report)?;
     report.import = crate::import_check::check_pending(library)?;
     if stored_version < reader_version {
@@ -300,7 +336,7 @@ pub fn import_paths(library: &mut Library, paths: &[PathBuf]) -> Result<ScanRepo
     if !found.is_empty() {
         let refs: Vec<&FoundFile> = found.iter().collect();
         let noop = |_: ScanProgress| {};
-        read_and_save(library, &refs, false, &noop, &mut report)?;
+        read_and_save(library, &refs, false, &|| false, &noop, &mut report)?;
         report.import = crate::import_check::check_pending(library)?;
     }
 
@@ -335,6 +371,30 @@ fn walk_all(
     walks
 }
 
+/// Moves every root without a single audio file, but with tracks the library
+/// last saw there, from `walks` to the unavailable ones.
+fn drop_emptied_roots(
+    library: &Library,
+    walks: &mut Vec<RootWalk>,
+    report: &mut ScanReport,
+) -> Result<(), CoreError> {
+    let mut kept = Vec::with_capacity(walks.len());
+    for walk in walks.drain(..) {
+        if walk.files.is_empty()
+            && library
+                .file_states_under(&walk.root)?
+                .iter()
+                .any(|state| state.missing_since.is_none())
+        {
+            report.unavailable_roots.push(walk.root);
+        } else {
+            kept.push(walk);
+        }
+    }
+    *walks = kept;
+    Ok(())
+}
+
 /// Stored records under every walked root, by path.
 fn stored_states(
     library: &Library,
@@ -363,6 +423,7 @@ fn read_and_save(
     library: &mut Library,
     files: &[&FoundFile],
     refresh: bool,
+    is_cancelled: &(dyn Fn() -> bool + Sync),
     on_progress: &(dyn Fn(ScanProgress) + Sync),
     report: &mut ScanReport,
 ) -> Result<(), CoreError> {
@@ -370,13 +431,19 @@ fn read_and_save(
     let read = AtomicU64::new(0);
     let mut saved = 0;
     for batch in files.chunks(SAVE_BATCH) {
+        if is_cancelled() {
+            break;
+        }
         let results: Vec<(ScannedTrack, Option<ScanFailure>)> = batch
             .par_iter()
-            .map(|file| {
+            .filter_map(|file| {
+                if is_cancelled() {
+                    return None;
+                }
                 let result = read_file(file);
                 let done = read.fetch_add(1, Ordering::Relaxed) + 1;
                 on_progress(ScanProgress::Processing { done, total });
-                result
+                Some(result)
             })
             .collect();
         let (tracks, failures): (Vec<_>, Vec<_>) = results.into_iter().unzip();
