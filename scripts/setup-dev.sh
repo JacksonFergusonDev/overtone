@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Set up a fresh checkout for development on macOS with Homebrew.
+# On Linux, such as an agent container, use scripts/setup-linux.sh instead.
 #
 #   just setup                     # the usual way
 #   scripts/setup-dev.sh [options] # works before `just` is installed
@@ -101,7 +102,7 @@ parse_args() {
 preflight() {
   heading "Checking your Mac"
   [ "$(uname -s)" = "Darwin" ] || die "This script supports macOS only (found $(uname -s))." \
-    "On other systems, install Rust, Node, pnpm, uv, just, and prek yourself; see README.md#development."
+    "On Linux, run scripts/setup-linux.sh (just setup-linux) instead; see engineering/platform-boundary.md."
   if [ "$(uname -m)" != "arm64" ]; then
     warn "This is an Intel Mac. Overtone targets Apple Silicon, so builds and performance may differ."
   fi

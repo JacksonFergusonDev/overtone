@@ -40,6 +40,16 @@ In order, it installs any missing Homebrew packages (rustup, just, pnpm, uv, pre
 - **PATH.** It puts Homebrew's `bin` and keg-only rustup ahead of your PATH for its own run, and warns if your shell would pick a different pnpm (a Volta or npm copy that can't switch to the pinned version). It prints the line to add to `~/.zshrc` and never edits your shell configuration.
 - **What a new dependency needs.** When you add a tool contributors must have, add it to `REQUIRED_FORMULAE` in the script, and mention it in the README's manual list.
 
+## Linux setup
+
+`setup-linux.sh` is the Linux counterpart of `setup-dev.sh`, for agents in Linux containers and contributors on Debian or Ubuntu: `just setup-linux`, or `scripts/setup-linux.sh` before `just` is installed. It uses root or passwordless sudo for apt only. What a Linux machine can and can't verify is in [platform boundary](platform-boundary.md).
+
+- **What it installs.** The apt libraries in `APT_PACKAGES` (ALSA, libclang, WebKitGTK, a software Vulkan driver, xvfb), `just` and `prek` through `uv tool install`, Go 1.27.5 from dl.google.com when the installed Go is older (prek builds the gitleaks and actionlint hooks from source, and otherwise downloads Go from go.dev, which sandboxes often block), a static ffmpeg from the `imageio-ffmpeg` wheel, the pinned Rust toolchain, the locked frontend dependencies, and the Git hooks. It checks for uv, node, pnpm, and rustup but doesn't install node, pnpm, or rustup.
+- **ffmpeg.** Ubuntu 24.04 ships ffmpeg 6.1, which fails two integrity-check tests, so the script links a static ffmpeg 9 at `~/.local/bin/ffmpeg`. Put `~/.local/bin` first in PATH, or set `OVERTONE_FFMPEG`.
+- **Options.** `--check` reports what is missing and changes nothing. `--android` also runs `scripts/android.sh setup --build-only`, which downloads Google's command-line tools (pinned by SHA-1), platform tools, and the NDK, adds the Rust target, and skips the emulator, system image, and AVD, because a container has no KVM. `--music` also downloads the free test music, which needs archive.org.
+- **Go version.** `GO_VERSION` in the script is the newest `go` line in the `go.mod` files of the Go hooks (gitleaks and actionlint) at the revs in `.pre-commit-config.yaml`. When Renovate moves a rev past it, raise `GO_VERSION` and the two checksums (from `https://dl.google.com/go/<file>.sha256`).
+- **What a new dependency needs.** Add a system library the build needs to `APT_PACKAGES`, and to the Install Linux system libraries step in `.github/workflows/native.yml`.
+
 ## Free test music
 
 `fetch_free_music.py` downloads a small set of openly licensed tracks from the Internet Archive, for contributors and machines that have no music collection of their own. Run it from the repository root:
@@ -64,5 +74,5 @@ The default set works as a test corpus. Scanned and audited on December 15, 2026
 
 - `compute_unit_power.py` is Python because it parses `powermetrics` output and averages samples, which the old awk one-liner made hard to test. `tests/` runs it against a captured sample. The `sudo powermetrics` run itself is manual (see [manual verification](manual-verification.md)).
 - `build-apple-helper.sh` and `build-readme-logos.sh` stay bash: they are short sequences of `swift`, `xcrun`, `lipo`, and `inkscape` commands with almost no logic of their own.
-- `setup-dev.sh` and `android.sh` are bash because they install or launch other tools, and `setup-dev.sh` runs before uv exists. See [contributor setup](#contributor-setup) and the [Android emulator preview](plans/android-port.md#local-emulator-preview-on-apple-silicon).
+- `setup-dev.sh`, `setup-linux.sh`, and `android.sh` are bash because they install or launch other tools, and `setup-dev.sh` runs before uv exists. See [contributor setup](#contributor-setup) and the [Android emulator preview](plans/android-port.md#local-emulator-preview-on-apple-silicon).
 - `ane-watch.c` stays C: it polls IOKit registry properties every 20 ms.
