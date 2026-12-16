@@ -44,6 +44,7 @@ impl Pair {
                 transcode_cache_limit_bytes: 1 << 30,
                 bind_addr: "127.0.0.1:0".parse().expect("address"),
                 max_concurrent_transcodes: 2,
+                epoch_marker: None,
             }))
             .expect("server");
         let url = format!("http://127.0.0.1:{}", server.port());

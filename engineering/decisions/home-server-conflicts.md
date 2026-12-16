@@ -28,13 +28,22 @@ With one phone, last write wins was good enough. With two clients it was wrong i
 ## Catalog changes in the same PR
 
 - **gzip, and a build per revision.** The catalog is read in one SQLite snapshot, serialized once per revision, and kept (JSON, and gzip once someone asks). Phones that ask at the same revision share one build (a counter on the server handle shows it). The phone's HTTP client already sends `Accept-Encoding: gzip`. gzip uses `flate2`, already compiled for `ureq`, instead of `tower-http`'s compression layer, which would add `async-compression`. Nothing was measured at 20,000 tracks: the 1.2 KB a track and the cost of building are still estimates, so deltas stay deferred.
-- **`catalog_epoch`.** A random value in a library setting, sent with the catalog. A phone that sees a different one than it last synced with takes a full catalog, because revision numbers only compare within one database history. `overtone-server` also keeps the epoch in a file beside the database, and starts a new epoch if the database says something else, which is what happens when an older backup is restored over it. A restore into a state folder that has no such file is not detected.
+- **`catalog_epoch`.** A random value in a library setting, sent with the catalog. A phone that sees a different one than it last synced with takes a full catalog, because revision numbers only compare within one database history. A restored backup is the case that matters: it keeps its old epoch, and its revisions later reach numbers that phones already saw attached to other data. So `overtone-server` also keeps a file beside the database (`catalog-epoch`) with the epoch and the highest revision a phone was ever told, updated whenever it serves one. At start, a database whose epoch differs, or whose revision is lower than that, starts a new epoch. A first version compared only the epoch and did not notice a restore of the server's own backup, which a container test showed; the current check does, and a test restores a backup to see it. Not detected: a restore into a state folder that has no marker file, a backup newer than anything a phone was told, and a restore while the server runs.
 
 ## Consequences
 
 - A phone from before this change works with a host after it (ops without `vibe_id` use the slug), and a host from before it ignores `vibe_id`. A phone that sends an old op after a rename still fails by slug, as before.
 - An edit made on a phone at 10:00, synced at 10:30, loses to an edit made on the Mac at 10:10 even though it was synced later. That is the intent. The phone shows it in the list of edits the Mac didn't take.
 - The tombstone and time rules were tested in two ways: ops with controlled ages against the host (`crates/companion/tests/conflicts.rs`), and the triggers and cascades on the library (`crates/library/src/edit_times.rs`). Each of the rules was checked to fail when its change is taken out.
+
+## Checked in a Linux container
+
+On Debian 13 (arm64) with the 40 FLAC files of `local/free-music`, with two devices posting to `/v1/ops` at set ages:
+
+- Assign made 5 s ago, then unassign made 2 s ago (from another device): both applied, the track ends unassigned. The first device's offline assign made 4 s ago: refused ("a newer edit to this was already applied"). The same sequence for a title override (set, clear, stale set) and for a review (verify, reset to Unreviewed, stale replace-wanted) ended as the later edit wanted.
+- After a rename, an assign naming the old slug and the Vibe's id applied. After the Vibe was deleted, an assign was refused as deleted.
+- The catalog for 40 analyzed tracks was 58,891 bytes, or 1.47 KB a track, and 8,608 bytes with `Accept-Encoding: gzip` (`Content-Encoding: gzip`). The estimate in the plan was 1.2 KB a track. At 20,000 tracks that would be about 29 MB, and about 4.3 MB compressed if these 40 tracks are typical, which is an extrapolation, not a measurement.
+- The server's backup restore: the epoch stayed the same while a phone was told revisions up to 180, the database was replaced by a backup at revision 177, and the next start logged "starting a new catalog epoch" and served a different epoch.
 
 ## Not done
 

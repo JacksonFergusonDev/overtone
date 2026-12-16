@@ -332,6 +332,7 @@ pub(crate) async fn start_host(state: &AppState, port: Option<u16>) -> Result<()
         transcode_cache_limit_bytes: overtone_companion::transcode::DEFAULT_CACHE_LIMIT_BYTES,
         bind_addr: std::net::SocketAddr::from(([0, 0, 0, 0], bind_port)),
         max_concurrent_transcodes: 2,
+        epoch_marker: None,
     };
 
     let handle = match overtone_companion::start_server(config(desired_port)).await {

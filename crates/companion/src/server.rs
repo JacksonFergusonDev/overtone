@@ -50,6 +50,9 @@ pub struct CompanionServerConfig {
     /// for compact audio wait their turn; requests for original files or for
     /// transcodes already cached never wait. At least 1.
     pub max_concurrent_transcodes: usize,
+    /// A file that remembers the highest catalog revision clients were told,
+    /// kept beside the database (see [`crate::epoch`]). `None` skips it.
+    pub epoch_marker: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -401,6 +404,7 @@ async fn handle_catalog(
     let host_id = state.config.host_id.clone();
     let cache = Arc::clone(&state.catalog_cache);
     let builds = Arc::clone(&state.catalog_builds);
+    let marker = state.config.epoch_marker.clone();
     let wants_gzip = headers
         .get(header::ACCEPT_ENCODING)
         .and_then(|v| v.to_str().ok())
@@ -412,6 +416,10 @@ async fn handle_catalog(
         let lib = Library::open(&lib_path).map_err(|e| internal(&e))?;
         let _device_id = authenticate_request(&lib, &headers)?;
         let rev = lib.companion_server_rev().map_err(|e| internal(&e))?;
+        if let Some(marker) = &marker {
+            let epoch = lib.companion_catalog_epoch().map_err(|e| internal(&e))?;
+            crate::epoch::record_served(marker, &epoch, rev);
+        }
 
         // Nothing new: a small answer, not worth caching.
         if query.since_rev > 0 && query.since_rev == rev {

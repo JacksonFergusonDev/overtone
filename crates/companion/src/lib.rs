@@ -11,6 +11,8 @@ pub mod protocol;
 pub mod token;
 
 #[cfg(feature = "server")]
+pub mod epoch;
+#[cfg(feature = "server")]
 pub mod server;
 #[cfg(feature = "server")]
 pub mod transcode;

@@ -503,6 +503,46 @@ fn a_restored_database_starts_a_new_catalog_epoch_and_an_untouched_one_keeps_it(
 }
 
 #[test]
+fn restoring_an_older_backup_of_the_same_library_starts_a_new_catalog_epoch() {
+    let env = env();
+    three_tracks(&env);
+    let config = config(&env);
+    config.prepare().expect("first start");
+    let backup = env.scratch.join("backup.sqlite");
+    library(&env).backup_to(&backup).expect("backup");
+
+    // The library moves on, and phones are told the new revisions.
+    let lib = library(&env);
+    for name in ["Dubs", "Rollers", "Deep"] {
+        lib.create_vibe(&name.parse().expect("path")).expect("vibe");
+    }
+    drop(lib);
+    let epoch = config
+        .prepare()
+        .map(|_| library(&env).companion_catalog_epoch());
+    let epoch = epoch.expect("restart").expect("epoch");
+    let told = library(&env).companion_server_rev().expect("rev");
+
+    // Restore the backup over it: same epoch, but the revision went back.
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(env.state.join(format!("library.sqlite{suffix}")));
+    }
+    std::fs::copy(&backup, env.state.join("library.sqlite")).expect("restore");
+    assert!(library(&env).companion_server_rev().expect("rev") < told);
+    assert_eq!(
+        library(&env).companion_catalog_epoch().expect("epoch"),
+        epoch
+    );
+
+    config.prepare().expect("start after the restore");
+    assert_ne!(
+        library(&env).companion_catalog_epoch().expect("epoch"),
+        epoch,
+        "revision numbers may repeat now, so clients must start over"
+    );
+}
+
+#[test]
 fn a_pass_forgets_removals_older_than_ninety_days_and_keeps_newer_ones() {
     let env = env();
     let files = three_tracks(&env);
