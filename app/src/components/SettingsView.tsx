@@ -30,6 +30,7 @@ import { useUi } from "../store/ui";
 import { AndroidUpdateCard } from "./AndroidUpdateSettings";
 import { AppleCard, MusicMapCard } from "./AppleSettings";
 import { CompanionCard } from "./CompanionSettings";
+import { MirrorCard } from "./MirrorSettings";
 import { FilesCard, LookupCard } from "./FilesSettings";
 import { VisualizerCreditLink } from "./VisualizerCreditLink";
 
@@ -560,13 +561,15 @@ function Audit() {
 
 export function SettingsView() {
   const status = useLibrary((s) => s.status);
+  const [mirrorChanges, setMirrorChanges] = useState(0);
   return (
     <div className="view scroll-view">
       <header className="view-header">
         <h1 className="view-title">Settings</h1>
       </header>
       <Folders />
-      <CompanionCard />
+      <CompanionCard mirrorChanges={mirrorChanges} />
+      <MirrorCard onChanged={() => setMirrorChanges((n) => n + 1)} />
       <AndroidUpdateCard />
       <Scan />
       <ImportCheckCard />

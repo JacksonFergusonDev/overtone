@@ -8,7 +8,9 @@ license.workspace = true
 
 [features]
 default = ["server"]
-server = ["dep:axum", "dep:overtone-ffmpeg", "dep:tokio", "dep:tokio-util"]
+# Mirror mode (desktop only): keeps real copies of a server's tracks in a folder.
+mirror = ["dep:overtone-audio", "dep:overtone-fs", "dep:sysinfo"]
+server = ["dep:axum", "dep:flate2", "dep:overtone-ffmpeg", "dep:tokio", "dep:tokio-util"]
 
 [dependencies]
 overtone-library.workspace = true
@@ -22,12 +24,20 @@ ureq.workspace = true
 uuid.workspace = true
 
 axum = { workspace = true, optional = true }
+# Already compiled for ureq's gzip support; compresses the catalog.
+flate2 = { version = "1.1", optional = true }
+overtone-audio = { workspace = true, optional = true }
 overtone-ffmpeg = { workspace = true, optional = true }
+overtone-fs = { workspace = true, optional = true }
+sysinfo = { workspace = true, features = ["disk"], optional = true }
 tokio = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
 
 [dev-dependencies]
+flate2 = "1.1"
 overtone-ffmpeg.workspace = true
+overtone-core = { workspace = true, default-features = false }
+overtone-testkit.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true
 

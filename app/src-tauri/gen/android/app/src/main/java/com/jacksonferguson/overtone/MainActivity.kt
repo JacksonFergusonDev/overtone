@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.DocumentsContract
@@ -78,6 +80,15 @@ class MainActivity : TauriActivity() {
       checkFilesDir().deleteRecursively()
     }
     super.onCreate(savedInstanceState)
+    if (audioFocus == null) {
+      // Outlives the activity, as playback does.
+      audioFocus = AudioFocus(applicationContext) { command ->
+        runOnMain {
+          currentWebView?.get()
+            ?.evaluateJavascript("window.__overtoneAudioFocus?.('$command')", null)
+        }
+      }
+    }
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
         handleBack()
@@ -473,6 +484,12 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun hasStorageAccess(): Boolean = this@MainActivity.hasStorageAccess()
 
+    /** Takes audio focus while playing, so other apps pause, and gives it up after. */
+    @JavascriptInterface
+    fun setPlaying(playing: Boolean) {
+      audioFocus?.setPlaying(playing)
+    }
+
     @JavascriptInterface
     fun requestStorageAccess() {
       runOnUiThread { this@MainActivity.requestStorageAccess() }
@@ -540,6 +557,12 @@ class MainActivity : TauriActivity() {
     private val pickedCheckFolder = AtomicReference<String?>(null)
     private val pickedCheckFiles = AtomicReference<String?>(null)
     private var checkFilesCleaned = false
+    private var audioFocus: AudioFocus? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private fun runOnMain(block: () -> Unit) {
+      mainHandler.post(block)
+    }
 
     /** The page on screen, which may belong to a newer activity. */
     @Volatile

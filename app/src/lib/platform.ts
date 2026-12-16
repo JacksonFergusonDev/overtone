@@ -9,6 +9,8 @@ interface OvertoneAndroidBridge {
   requestStorageAccess?: () => void;
   canInstallPackages?: () => boolean;
   installApk?: (path: string) => string;
+  /** Holds Android's audio focus while playing, so other apps pause. */
+  setPlaying?: (playing: boolean) => void;
 }
 
 declare global {
@@ -18,6 +20,8 @@ declare global {
     /** Called by the Android shell on back; true if the page handled it. */
     __overtoneBack?: () => boolean;
     __overtoneCheckPicked?: () => void;
+    /** Called by the Android shell when another app takes or returns audio focus. */
+    __overtoneAudioFocus?: (command: "play" | "pause") => void;
   }
 }
 

@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use overtone_library::CompanionAudioQuality;
 use overtone_model::{AudioFormat, UnixMillis};
@@ -53,6 +54,13 @@ impl AudioSource<'_> {
     }
 }
 
+/// Start of the name of a transcode that is still being written.
+const TEMP_PREFIX: &str = ".tmp-";
+
+/// An unfinished transcode untouched for this long was left by a process that
+/// was killed, not one still being written (a day).
+const ABANDONED_AFTER: Duration = Duration::from_hours(24);
+
 /// Where transcodes are kept, and how much space they may use.
 #[derive(Debug, Clone)]
 pub struct TranscodeCache {
@@ -63,13 +71,25 @@ pub struct TranscodeCache {
 impl TranscodeCache {
     /// Deletes the least recently served transcodes until the cache fits its
     /// limit. `keep` is never deleted, and neither is a transcode that is
-    /// still being written.
+    /// still being written. One that was abandoned half written is deleted.
     fn trim(&self, keep: &Path) -> std::io::Result<()> {
         let mut files = Vec::new();
         for entry in std::fs::read_dir(&self.dir)? {
             let entry = entry?;
             let meta = entry.metadata()?;
-            if meta.is_file() && !entry.file_name().to_string_lossy().starts_with('.') {
+            if !meta.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(TEMP_PREFIX) {
+                if meta
+                    .modified()?
+                    .elapsed()
+                    .is_ok_and(|age| age > ABANDONED_AFTER)
+                {
+                    std::fs::remove_file(entry.path())?;
+                }
+            } else if !name.starts_with('.') {
                 files.push((meta.modified()?, meta.len(), entry.path()));
             }
         }
@@ -98,6 +118,36 @@ const fn output_sample_rate(source_hz: Option<u32>) -> Option<u32> {
     }
 }
 
+impl TranscodeCache {
+    fn path_for(&self, source: &AudioSource<'_>, bitrate_kbps: u32) -> PathBuf {
+        self.dir
+            .join(format!("{}-{bitrate_kbps}k.m4a", source.cache_key()))
+    }
+}
+
+const fn bitrate_for(quality: CompanionAudioQuality) -> Option<u32> {
+    match quality {
+        CompanionAudioQuality::Original => None,
+        CompanionAudioQuality::Aac256 => Some(256),
+        CompanionAudioQuality::Aac192 => Some(192),
+    }
+}
+
+/// Whether serving `source` at `quality` would start an ffmpeg encode: the
+/// source is lossless, a compact quality was asked for, and no transcode of
+/// it is cached yet. Callers use it to limit how many encodes run at once.
+#[must_use]
+pub fn needs_transcode(
+    source: &AudioSource<'_>,
+    quality: CompanionAudioQuality,
+    cache: &TranscodeCache,
+) -> bool {
+    bitrate_for(quality).is_some_and(|kbps| {
+        source.format.is_some_and(AudioFormat::is_lossless)
+            && !cache.path_for(source, kbps).exists()
+    })
+}
+
 /// Resolves the file path and MIME type to serve for a track at `quality`.
 ///
 /// Lossy files (`Mp3`, `Aac`) and `Original` requests always return the
@@ -115,17 +165,15 @@ pub fn resolve_audio_file(
             content_type_for_format(source.format),
         )
     };
-    let bitrate_kbps = match quality {
-        CompanionAudioQuality::Original => return Ok(original()),
-        CompanionAudioQuality::Aac256 => 256u32,
-        CompanionAudioQuality::Aac192 => 192u32,
+    let Some(bitrate_kbps) = bitrate_for(quality) else {
+        return Ok(original());
     };
     if !source.format.is_some_and(AudioFormat::is_lossless) {
         return Ok(original());
     }
 
     let key = source.cache_key();
-    let cached_path = cache.dir.join(format!("{key}-{bitrate_kbps}k.m4a"));
+    let cached_path = cache.path_for(source, bitrate_kbps);
     if let Ok(file) = std::fs::File::open(&cached_path) {
         // The modification time records the last use, for `trim`.
         let _ = file.set_modified(std::time::SystemTime::now());
@@ -141,7 +189,7 @@ pub fn resolve_audio_file(
         .map_err(|err| CompanionError::Transcode(err.to_string()))?;
 
     let tmp_path = cache.dir.join(format!(
-        ".tmp-{key}-{bitrate_kbps}k-{}.m4a",
+        "{TEMP_PREFIX}{key}-{bitrate_kbps}k-{}.m4a",
         uuid::Uuid::new_v4().simple()
     ));
 
@@ -193,7 +241,7 @@ pub fn resolve_audio_file(
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, SystemTime};
+    use std::time::SystemTime;
 
     use super::*;
 
@@ -225,6 +273,67 @@ mod tests {
         assert_ne!(before.cache_key(), after.cache_key());
     }
 
+    fn flac_source(path: &Path) -> AudioSource<'_> {
+        AudioSource {
+            path,
+            format: Some(AudioFormat::Flac),
+            sample_rate_hz: Some(44_100),
+            audio_hash: Some("blake3-payload-v1:abc"),
+            track_id: 1,
+            file_size: 10,
+            modified_at: 1,
+        }
+    }
+
+    #[test]
+    fn only_a_first_compact_request_for_lossless_audio_needs_an_encode() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cache = TranscodeCache {
+            dir: dir.path().to_path_buf(),
+            limit_bytes: 1 << 20,
+        };
+        let path = Path::new("/m/a.flac");
+        let source = flac_source(path);
+        assert!(needs_transcode(
+            &source,
+            CompanionAudioQuality::Aac256,
+            &cache
+        ));
+        assert!(needs_transcode(
+            &source,
+            CompanionAudioQuality::Aac192,
+            &cache
+        ));
+        assert!(!needs_transcode(
+            &source,
+            CompanionAudioQuality::Original,
+            &cache
+        ));
+        let mp3 = AudioSource {
+            format: Some(AudioFormat::Mp3),
+            ..source
+        };
+        assert!(!needs_transcode(
+            &mp3,
+            CompanionAudioQuality::Aac256,
+            &cache
+        ));
+
+        // Once the 256 transcode exists, asking again needs no encode (but the
+        // 192 one still does).
+        std::fs::write(cache.path_for(&source, 256), b"m4a").expect("cached");
+        assert!(!needs_transcode(
+            &source,
+            CompanionAudioQuality::Aac256,
+            &cache
+        ));
+        assert!(needs_transcode(
+            &source,
+            CompanionAudioQuality::Aac192,
+            &cache
+        ));
+    }
+
     #[test]
     fn trims_the_least_recently_served_transcodes() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -238,6 +347,13 @@ mod tests {
                 .expect("age");
         }
         std::fs::write(dir.path().join(".tmp-x.m4a"), [0u8; 500]).expect("in flight");
+        // Left by a server that was killed while it was encoding.
+        let abandoned = dir.path().join(".tmp-killed.m4a");
+        std::fs::write(&abandoned, [0u8; 500]).expect("abandoned");
+        std::fs::File::open(&abandoned)
+            .expect("open")
+            .set_modified(now - Duration::from_hours(25))
+            .expect("age");
         let cache = TranscodeCache {
             dir: dir.path().to_path_buf(),
             limit_bytes: 250,
@@ -247,5 +363,6 @@ mod tests {
         assert!(!dir.path().join("mid.m4a").exists());
         assert!(dir.path().join("new.m4a").exists());
         assert!(dir.path().join(".tmp-x.m4a").exists());
+        assert!(!abandoned.exists());
     }
 }

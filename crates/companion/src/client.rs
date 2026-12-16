@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use overtone_library::{CompanionAudioQuality, CompanionHost, Library};
+use overtone_library::{CompanionAudioQuality, CompanionHost, CompanionOutboxEntry, Library};
 use overtone_model::TrackId;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -15,8 +15,8 @@ use ts_rs::TS;
 use crate::CompanionError;
 use crate::catalog::{SyncImportStats, drop_cached_audio, import_catalog};
 use crate::protocol::{
-    CatalogResponse, CompanionOp, CompanionOpEnvelope, HealthResponse, OpsBatchRequest,
-    OpsBatchResponse, PairRequest, PairResponse,
+    CatalogResponse, CompanionOp, CompanionOpEnvelope, HealthResponse, IdentityResponse,
+    OpsBatchRequest, OpsBatchResponse, PairRequest, PairResponse,
 };
 use crate::token::now_millis;
 
@@ -34,6 +34,9 @@ const AUDIO_READ_TIMEOUT: Duration = Duration::from_mins(5);
 /// Largest JSON response accepted. A catalog takes about 1.2 KB per track, so
 /// this leaves room for several hundred thousand tracks.
 const MAX_JSON_BYTES: u64 = 512 * 1024 * 1024;
+
+/// How long an edit the host turned down stays in the list (30 days).
+const REJECTED_OP_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 /// Ops sent per request, well under the server's 2 MB request limit.
 const OPS_PER_REQUEST: usize = 500;
@@ -83,14 +86,75 @@ impl CompanionClient {
         code: &str,
         device_name: &str,
     ) -> Result<PairResponse, CompanionError> {
+        Self::pair_with(
+            base_url,
+            &PairRequest {
+                code: code.trim().to_string(),
+                device_name: device_name.to_string(),
+                host_id: None,
+                previous_token: None,
+            },
+        )
+    }
+
+    /// Tries each of a desktop's addresses in turn and returns the first that
+    /// pairs.
+    ///
+    /// With a `host_id`, each address is first asked which host it is. Away
+    /// from home, the desktop's Wi-Fi address can belong to any device, and only
+    /// the desktop meant gets the code and the phone's earlier token. Its answer
+    /// is final: another address is the same desktop, where a wrong code would
+    /// only use up one more guess.
+    pub fn pair_at_any(
+        base_urls: &[String],
+        request: &PairRequest,
+    ) -> Result<(String, PairResponse), CompanionError> {
+        let mut failure = None;
+        for base_url in base_urls {
+            let error = match &request.host_id {
+                Some(expected) => match Self::host_id_at(base_url) {
+                    Ok(found) if found == *expected => {
+                        let response = Self::pair_with(base_url, request)?;
+                        return Ok((base_url.clone(), response));
+                    }
+                    Ok(_) => CompanionError::OtherDesktop(base_url.clone()),
+                    Err(error) => error,
+                },
+                None => match Self::pair_with(base_url, request) {
+                    Ok(response) => return Ok((base_url.clone(), response)),
+                    Err(error) => error,
+                },
+            };
+            // Another Overtone says more than an address without one.
+            if failure.is_none() || matches!(error, CompanionError::OtherDesktop(_)) {
+                failure = Some(error);
+            }
+        }
+        Err(failure.unwrap_or_else(|| CompanionError::Http("no address to pair with".to_string())))
+    }
+
+    /// The ID of the host at `base_url`. Sends nothing but the request, so it
+    /// is safe to ask an address that may belong to another host.
+    pub fn host_id_at(base_url: &str) -> Result<String, CompanionError> {
+        let url = format!("{}/v1/identity", base_url.trim_end_matches('/'));
+        let mut resp = agent(CONNECT_TIMEOUT)
+            .get(&url)
+            .call()
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        parse_json_response::<IdentityResponse>(&mut resp)
+            .map(|identity| identity.host_id)
+            .map_err(|_| CompanionError::Http(format!("no Overtone host at {base_url}")))
+    }
+
+    /// Sends one pairing request to `base_url`.
+    pub fn pair_with(
+        base_url: &str,
+        request: &PairRequest,
+    ) -> Result<PairResponse, CompanionError> {
         let url = format!("{}/v1/pair", base_url.trim_end_matches('/'));
-        let req = PairRequest {
-            code: code.trim().to_string(),
-            device_name: device_name.to_string(),
-        };
         let mut resp = agent(READ_TIMEOUT)
             .post(&url)
-            .send_json(&req)
+            .send_json(request)
             .map_err(|e| CompanionError::Http(e.to_string()))?;
         let status = resp.status().as_u16();
         let body = resp
@@ -121,8 +185,22 @@ impl CompanionClient {
         parse_json_response(&mut resp)
     }
 
-    pub fn fetch_catalog(&self, since_rev: u64) -> Result<CatalogResponse, CompanionError> {
-        let url = format!("{}/v1/catalog?since_rev={since_rev}", self.base_url);
+    /// Fetches the catalog. `epoch` is the catalog epoch `since_rev` belongs
+    /// to, for a client that has one: the host takes a different epoch to mean
+    /// the revision is no use, and a higher revision than its own in its
+    /// current epoch to mean its database went back.
+    pub fn fetch_catalog(
+        &self,
+        since_rev: u64,
+        epoch: Option<&str>,
+    ) -> Result<CatalogResponse, CompanionError> {
+        let mut url = format!("{}/v1/catalog?since_rev={since_rev}", self.base_url);
+        // Hosts name epochs with hex digits. Anything else is not sent, rather
+        // than put into the address as it is.
+        if let Some(epoch) = epoch.filter(|e| is_plain_epoch(e)) {
+            url.push_str("&epoch=");
+            url.push_str(epoch);
+        }
         let mut resp = self
             .agent
             .get(&url)
@@ -219,14 +297,78 @@ impl CompanionClient {
         Ok(written)
     }
 
+    /// Downloads the original audio of `remote_track_id` into the file at `dest`,
+    /// writing to that exact path (no temporary file, no rename), and picks up
+    /// where an earlier attempt stopped if a partial file is there: the server
+    /// is asked for the rest with a `Range` header. Returns the file's final
+    /// size. The caller owns `dest`: nothing here deletes it, and the bytes are
+    /// not checked, so verify them before using the file.
+    pub fn download_original_resumable(
+        &self,
+        remote_track_id: i64,
+        dest: &Path,
+    ) -> Result<u64, CompanionError> {
+        let url = format!(
+            "{}/v1/tracks/{remote_track_id}/audio?quality=original",
+            self.base_url
+        );
+        let io = |source| CompanionError::Io {
+            path: dest.to_path_buf(),
+            source,
+        };
+        let have = std::fs::metadata(dest).map_or(0, |m| m.len());
+        let mut request = self
+            .audio_agent
+            .get(&url)
+            .header("Authorization", &self.auth_header());
+        if have > 0 {
+            request = request.header("Range", &format!("bytes={have}-"));
+        }
+        let mut resp = request
+            .call()
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        match resp.status().as_u16() {
+            401 => return Err(CompanionError::Unauthorized),
+            404 => return Err(CompanionError::TrackNotFound(remote_track_id)),
+            // What is on disk is already everything, or does not match the
+            // server's file: start again.
+            416 => {
+                std::fs::remove_file(dest).map_err(io)?;
+                return self.download_original_resumable(remote_track_id, dest);
+            }
+            200 | 206 => {}
+            status => {
+                let body = resp.body_mut().read_to_string().unwrap_or_default();
+                return Err(CompanionError::HttpStatus { status, body });
+            }
+        }
+        let resumed = resp.status().as_u16() == 206;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(resumed)
+            .truncate(!resumed)
+            .open(dest)
+            .map_err(io)?;
+        std::io::copy(&mut resp.body_mut().as_reader(), &mut file)
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        Ok(file.metadata().map_err(io)?.len())
+    }
+
+    /// Sends queued edits. `seen` is the catalog epoch this device last synced
+    /// with and the revision stored with it, if it has both (see
+    /// [`OpsBatchRequest::catalog_epoch`]).
     pub fn push_ops(
         &self,
         ops: &[CompanionOpEnvelope],
+        seen: Option<(&str, u64)>,
     ) -> Result<OpsBatchResponse, CompanionError> {
         let url = format!("{}/v1/ops", self.base_url);
         let req = OpsBatchRequest {
             sent_at: now_millis(),
             ops: ops.to_vec(),
+            catalog_epoch: seen.map(|(epoch, _)| epoch.to_owned()),
+            last_rev: seen.map(|(_, rev)| rev),
         };
         let mut resp = self
             .agent
@@ -236,6 +378,13 @@ impl CompanionClient {
             .map_err(|e| CompanionError::Http(e.to_string()))?;
         parse_json_response(&mut resp)
     }
+}
+
+fn is_plain_epoch(epoch: &str) -> bool {
+    !epoch.is_empty()
+        && epoch
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 fn parse_json_response<T: serde::de::DeserializeOwned>(
@@ -257,19 +406,33 @@ fn parse_json_response<T: serde::de::DeserializeOwned>(
     Ok(serde_json::from_str(&body)?)
 }
 
-/// Runs a full two-way sync cycle with `host`:
-/// 1. Pushes queued mobile outbox mutations to desktop and clears acknowledged ops.
-/// 2. Pulls the desktop catalog delta (if revision changed) and imports it into `lib`.
-pub fn sync_with_host(
-    lib: &mut Library,
-    host: &CompanionHost,
-) -> Result<SyncSummary, CompanionError> {
-    let client = CompanionClient::new(&host.base_url, &host.token);
+/// The catalog epoch that `host.last_rev` belongs to. The host is told both, so
+/// it can tell that its own database went back. `None` without a revision:
+/// revision 0 means "I have nothing", which proves nothing.
+fn last_epoch(lib: &Library, host: &CompanionHost) -> Result<Option<String>, CompanionError> {
+    if host.last_rev == 0 {
+        return Ok(None);
+    }
+    Ok(lib
+        .companion_host_epoch(&host.host_id)?
+        .filter(|epoch| !epoch.is_empty()))
+}
 
+/// Sends the edits queued for `host` and clears the ones it answered. Returns
+/// how many were applied and how many it turned down (kept for 30 days).
+pub fn push_outbox(
+    lib: &Library,
+    host: &CompanionHost,
+    client: &CompanionClient,
+) -> Result<(usize, usize), CompanionError> {
     let outbox = lib.list_companion_outbox(&host.host_id)?;
     let mut ops_pushed = 0usize;
     let mut ops_skipped = 0usize;
 
+    let queued: HashMap<String, CompanionOutboxEntry> = outbox
+        .iter()
+        .map(|entry| (entry.op_id.clone(), entry.clone()))
+        .collect();
     let envelopes = outbox
         .into_iter()
         .map(|entry| {
@@ -280,20 +443,67 @@ pub fn sync_with_host(
             })
         })
         .collect::<Result<Vec<_>, CompanionError>>()?;
+    let known_epoch = last_epoch(lib, host)?;
+    let seen = known_epoch.as_deref().map(|epoch| (epoch, host.last_rev));
     for batch in envelopes.chunks(OPS_PER_REQUEST) {
-        let resp = client.push_ops(batch)?;
+        let resp = client.push_ops(batch, seen)?;
         ops_pushed += resp.applied.len();
         ops_skipped += resp.skipped.len();
 
-        let mut settled = resp.applied;
-        settled.extend(resp.skipped.into_iter().map(|s| s.op_id));
-        lib.delete_companion_outbox_ops(&settled)?;
+        // An edit the host turns down is dropped from the queue, but kept for
+        // 30 days with the reason, so a lost edit leaves a trace. The same
+        // step stores that this phone must take the full catalog next: it
+        // shows a value the host refused, and the host's revision may not move
+        // to say so. In memory alone that would not survive a failed fetch or
+        // import after this point, and the next sync would hear "unchanged".
+        lib.transaction(|lib| {
+            for skipped in &resp.skipped {
+                if let Some(entry) = queued.get(&skipped.op_id) {
+                    lib.record_rejected_companion_op(&host.host_id, entry, &skipped.reason)?;
+                }
+            }
+            if !resp.skipped.is_empty() {
+                lib.forget_companion_host_rev(&host.host_id)?;
+            }
+            let mut settled = resp.applied.clone();
+            settled.extend(resp.skipped.iter().map(|s| s.op_id.clone()));
+            lib.delete_companion_outbox_ops(&settled)?;
+            Ok::<_, CompanionError>(())
+        })?;
     }
+    lib.prune_rejected_companion_ops(now_millis().saturating_sub(REJECTED_OP_RETENTION_MS))?;
+    Ok((ops_pushed, ops_skipped))
+}
+
+/// Runs a full two-way sync cycle with `host`:
+/// 1. Pushes queued mobile outbox mutations to desktop and clears acknowledged ops.
+/// 2. Pulls the desktop catalog delta (if revision changed) and imports it into `lib`.
+pub fn sync_with_host(
+    lib: &mut Library,
+    host: &CompanionHost,
+) -> Result<SyncSummary, CompanionError> {
+    let client = CompanionClient::new(&host.base_url, &host.token);
+
+    let known_epoch = last_epoch(lib, host)?;
+    let (ops_pushed, ops_skipped) = push_outbox(lib, host, &client)?;
 
     // The desktop turned an edit down, so this phone shows a value the desktop
     // doesn't have. Ask for everything, even if the revision hasn't moved.
     let since_rev = if ops_skipped > 0 { 0 } else { host.last_rev };
-    let catalog = client.fetch_catalog(since_rev)?;
+    let mut catalog =
+        client.fetch_catalog(since_rev, known_epoch.as_deref().filter(|_| since_rev > 0))?;
+    // Revision numbers only compare within one epoch. If the host's database
+    // was restored or replaced, an equal or lower number means nothing, so
+    // take everything. A host that knows this device's epoch has answered with
+    // everything already, unless it is one from before that.
+    if since_rev > 0
+        && catalog.unchanged
+        && known_epoch.is_some_and(|known| {
+            !catalog.catalog_epoch.is_empty() && known != catalog.catalog_epoch
+        })
+    {
+        catalog = client.fetch_catalog(0, None)?;
+    }
     let import = import_catalog(lib, &host.host_id, &catalog)?;
 
     Ok(SyncSummary {
@@ -502,12 +712,14 @@ mod integration_tests {
             transcode_cache_dir: tmp.path().join("transcode-cache"),
             transcode_cache_limit_bytes: crate::transcode::DEFAULT_CACHE_LIMIT_BYTES,
             bind_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            max_concurrent_transcodes: 2,
+            epoch_marker: None,
         })
         .await
         .expect("start server");
 
         let base_url = format!("http://127.0.0.1:{}", handle.port());
-        let pairing = handle.create_pairing();
+        let pairing = handle.create_pairing().expect("pairing");
 
         // 3. Pair mobile client using the 6-digit code.
         let pair_resp = tokio::task::spawn_blocking({
@@ -587,6 +799,7 @@ mod integration_tests {
                     CompanionOp::VibeAssign {
                         remote_track_id: ct.remote_track_id,
                         vibe_slug: "peak-time".to_string(),
+                        vibe_id: None,
                     },
                     CompanionOp::SetReview {
                         remote_track_id: ct.remote_track_id,

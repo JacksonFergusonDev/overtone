@@ -1,5 +1,5 @@
 use overtone_model::{TrackId, Vibe, VibeId, VibePath};
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Library, LibraryError, now_millis};
 
@@ -7,7 +7,7 @@ impl Library {
     /// Creates a vibe and any enclosing vibes that don't exist yet. Returns
     /// the existing vibe unchanged if one with the same slug exists.
     pub fn create_vibe(&self, path: &VibePath) -> Result<Vibe, LibraryError> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         let id = ensure_vibe(&tx, path, now_millis())?;
         tx.commit()?;
         self.vibe(id)
@@ -64,7 +64,7 @@ impl Library {
                 "{new_path} (can't move a vibe inside itself)"
             )));
         }
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         let clash: Option<i64> = tx
             .query_row(
                 "SELECT id FROM vibes WHERE slug = ?1 AND id != ?2",
@@ -120,7 +120,7 @@ impl Library {
     /// Deletes a vibe and every vibe nested inside it. Tracks are untouched.
     pub fn delete_vibe(&self, id: VibeId) -> Result<(), LibraryError> {
         let vibe = self.vibe(id)?;
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         for (child, _) in descendants_in(&tx, &vibe.path)? {
             tx.execute("DELETE FROM vibes WHERE id = ?1", [child.0])?;
         }
@@ -132,7 +132,7 @@ impl Library {
     /// Adds tracks to a vibe. Tracks already in it are left as they are.
     pub fn assign_vibe(&self, tracks: &[TrackId], vibe: VibeId) -> Result<(), LibraryError> {
         self.vibe(vibe)?;
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         {
             let mut stmt = tx.prepare(
                 "INSERT OR IGNORE INTO track_vibes (track_id, vibe_id, added_at) VALUES (?1, ?2, ?3)",
@@ -157,7 +157,7 @@ impl Library {
 
     /// Removes tracks from a vibe.
     pub fn unassign_vibe(&self, tracks: &[TrackId], vibe: VibeId) -> Result<(), LibraryError> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         {
             let mut stmt =
                 tx.prepare("DELETE FROM track_vibes WHERE track_id = ?1 AND vibe_id = ?2")?;
@@ -212,18 +212,14 @@ impl Library {
     }
 }
 
-fn ensure_vibe(tx: &Transaction<'_>, path: &VibePath, now: i64) -> Result<VibeId, LibraryError> {
+fn ensure_vibe(tx: &Connection, path: &VibePath, now: i64) -> Result<VibeId, LibraryError> {
     for ancestor in path.ancestors() {
         insert_if_missing(tx, &ancestor, now)?;
     }
     insert_if_missing(tx, path, now)
 }
 
-fn insert_if_missing(
-    tx: &Transaction<'_>,
-    path: &VibePath,
-    now: i64,
-) -> Result<VibeId, LibraryError> {
+fn insert_if_missing(tx: &Connection, path: &VibePath, now: i64) -> Result<VibeId, LibraryError> {
     let slug = path.slug();
     if let Some(id) = tx
         .query_row("SELECT id FROM vibes WHERE slug = ?1", [&slug], |row| {
@@ -233,15 +229,18 @@ fn insert_if_missing(
     {
         return Ok(VibeId(id));
     }
+    // The id is one past the highest ever used, not one past the highest now,
+    // so a deleted Vibe's id never comes back (see migration 0020).
     tx.execute(
-        "INSERT INTO vibes (path, slug, created_at) VALUES (?1, ?2, ?3)",
+        "INSERT INTO vibes (id, path, slug, created_at) VALUES \
+         ((SELECT high + 1 FROM vibe_id_high_water WHERE id = 1), ?1, ?2, ?3)",
         params![path.to_string(), slug, now],
     )?;
     Ok(VibeId(tx.last_insert_rowid()))
 }
 
 fn descendants_in(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     parent: &VibePath,
 ) -> Result<Vec<(VibeId, VibePath)>, LibraryError> {
     let prefix = format!("{}/", parent.slug());

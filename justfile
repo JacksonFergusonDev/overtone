@@ -17,9 +17,13 @@ nc := '\033[0m'
 default:
     just --list
 
-# Set up a fresh checkout: Homebrew tools, Rust, frontend deps, Git hooks, test music (--check, --android, --help)
+# Set up a fresh checkout on an Apple Silicon Mac: Homebrew tools, Rust, frontend deps, Git hooks, test music (--check, --android, --help)
 setup *args:
     scripts/setup-dev.sh {{ args }}
+
+# Set up a fresh checkout on Linux, such as an agent container: apt libraries, tools, ffmpeg 9, Git hooks (--check, --android, --music, --help)
+setup-linux *args:
+    scripts/setup-linux.sh {{ args }}
 
 # Install locked frontend dependencies
 sync:
@@ -91,9 +95,9 @@ dev-optimized: sync apple-helper
 build: sync apple-helper
     pnpm --dir app tauri build --bundles app --config src-tauri/tauri.sidecars.conf.json
 
-# One-time setup: install Android SDK/NDK and create an arm64 Pixel emulator AVD
-android-setup:
-    scripts/android.sh setup
+# One-time setup: install Android SDK/NDK and create an arm64 Pixel emulator AVD (--build-only skips the emulator, for Linux containers)
+android-setup *args:
+    scripts/android.sh setup {{ args }}
 
 # Boot the local Android emulator (reuses an already-running device or emulator)
 android-emu:
@@ -104,6 +108,10 @@ android-dev: sync
     scripts/android.sh dev
 
 alias android-preview := android-dev
+
+# Lint the Android Rust crates with clippy (-D warnings)
+android-lint:
+    scripts/android.sh lint
 
 # Build a local aarch64 debug APK
 android-build: sync

@@ -1,4 +1,5 @@
-//! Pairing code generation and bearer token hashing.
+//! Pairing code generation and bearer token hashing. The pairing session
+//! itself lives in the library database (`companion_pairing`).
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -46,50 +47,10 @@ pub fn now_millis() -> UnixMillis {
     i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX)
 }
 
-/// Active single-use pairing code held in memory by the desktop server.
-#[derive(Debug, Clone)]
-pub struct ActivePairing {
-    pub code: String,
-    pub expires_at: UnixMillis,
-    failed_attempts: u32,
-}
-
-impl ActivePairing {
-    pub fn new() -> Self {
-        let ttl_ms = i64::try_from(PAIRING_CODE_TTL.as_millis()).unwrap_or(300_000);
-        Self {
-            code: generate_pairing_code(),
-            expires_at: now_millis().saturating_add(ttl_ms),
-            failed_attempts: 0,
-        }
-    }
-
-    pub fn matches(&self, candidate: &str) -> bool {
-        now_millis() <= self.expires_at && self.code == candidate.trim()
-    }
-
-    /// Checks `candidate` against the code in `slot`. The code is used up by a
-    /// match, and withdrawn after [`MAX_PAIRING_ATTEMPTS`] wrong guesses.
-    pub fn redeem(slot: &mut Option<Self>, candidate: &str) -> bool {
-        let Some(session) = slot.as_mut() else {
-            return false;
-        };
-        if session.matches(candidate) {
-            *slot = None;
-            return true;
-        }
-        session.failed_attempts += 1;
-        if session.failed_attempts >= MAX_PAIRING_ATTEMPTS {
-            *slot = None;
-        }
-        false
-    }
-}
-
-impl Default for ActivePairing {
-    fn default() -> Self {
-        Self::new()
-    }
+/// Expiry time, in Unix milliseconds, for a pairing session started now.
+pub fn pairing_expires_at() -> UnixMillis {
+    let ttl_ms = i64::try_from(PAIRING_CODE_TTL.as_millis()).unwrap_or(300_000);
+    now_millis().saturating_add(ttl_ms)
 }
 
 #[cfg(test)]
@@ -108,31 +69,16 @@ mod tests {
     }
 
     #[test]
-    fn pairing_code_is_six_digits_and_validates() {
-        let session = ActivePairing::new();
-        assert_eq!(session.code.len(), 6);
-        assert!(session.code.chars().all(|c| c.is_ascii_digit()));
-        assert!(session.matches(&session.code));
-        assert!(!session.matches("000000x"));
+    fn pairing_code_is_six_digits() {
+        let code = generate_pairing_code();
+        assert_eq!(code.len(), 6);
+        assert!(code.chars().all(|c| c.is_ascii_digit()));
     }
 
     #[test]
-    fn a_code_works_once_and_not_after_too_many_wrong_guesses() {
-        let session = ActivePairing::new();
-        let code = session.code.clone();
-        let mut slot = Some(session);
-        for _ in 1..MAX_PAIRING_ATTEMPTS {
-            assert!(!ActivePairing::redeem(&mut slot, "wrong"));
-        }
-        assert!(ActivePairing::redeem(&mut slot, &code));
-        assert!(!ActivePairing::redeem(&mut slot, &code), "single use");
-
-        let session = ActivePairing::new();
-        let code = session.code.clone();
-        let mut slot = Some(session);
-        for _ in 0..MAX_PAIRING_ATTEMPTS {
-            assert!(!ActivePairing::redeem(&mut slot, "wrong"));
-        }
-        assert!(!ActivePairing::redeem(&mut slot, &code), "locked out");
+    fn a_session_expires_in_five_minutes() {
+        let before = now_millis();
+        let expires = pairing_expires_at();
+        assert!(expires >= before + 300_000 && expires <= now_millis() + 300_000);
     }
 }

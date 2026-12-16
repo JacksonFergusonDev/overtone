@@ -1,6 +1,7 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { handleAndroidBack } from "../lib/androidBack";
 import { backend } from "../lib/backend";
 import * as platform from "../lib/platform";
 import { useLibrary } from "../store/library";
@@ -9,11 +10,80 @@ import { useToasts } from "../store/toasts";
 import { useUi } from "../store/ui";
 import { CompanionCard } from "./CompanionSettings";
 
+// Stands in for the camera: a test calls `scan` with a code's text.
+let scan: (text: string) => string | null = () => null;
+vi.mock("./QrScanner", () => ({
+  QrScanner: ({ onScan }: { onScan: typeof scan }) => {
+    scan = onScan;
+    return <p>Camera</p>;
+  },
+}));
+
+const SYNCED = {
+  host_id: "mac-1",
+  ops_pushed: 0,
+  ops_skipped: 0,
+  import: {
+    server_rev: 3,
+    unchanged: false,
+    tracks_imported: 12,
+    tracks_removed: 0,
+    vibes_synced: 2,
+  },
+};
+
 describe("CompanionCard", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    useUi.setState({ view: "settings" });
+    useUi.setState({ view: "settings", modal: null });
     useLibrary.setState({ vibes: [] });
+  });
+
+  it("turns off hosting for phones while this Mac mirrors a home server", async () => {
+    vi.spyOn(platform, "isAndroid").mockReturnValue(false);
+    vi.spyOn(backend, "companionServerStatus").mockResolvedValue({
+      running: false,
+      port: null,
+      host_id: "mac-1",
+      host_name: "Mac",
+      urls: [],
+      devices: [],
+      transcode_available: true,
+    });
+    vi.spyOn(backend, "mirrorStatus").mockResolvedValue([
+      {
+        host: {
+          host_id: "pi-1",
+          name: "Home server",
+          base_url: "https://pi.example.ts.net",
+          last_rev: 1,
+          last_synced_at: null,
+          audio_quality: "original",
+          cache_limit_mb: 4096,
+          created_at: 1,
+        },
+        config: {
+          host_id: "pi-1",
+          root: "/m",
+          all_tracks: false,
+          vibe_slugs: [],
+          vibe_ids: {},
+        },
+        linked: 0,
+        superseded: [],
+        gone: [],
+        pending_ops: 0,
+        rejected_ops: [],
+      },
+    ]);
+    render(<CompanionCard />);
+    const start = await screen.findByRole("button", { name: /Start host/i });
+    await waitFor(() => expect(start).toBeDisabled());
+    // Making a pairing code starts the host too.
+    expect(screen.getByRole("button", { name: /Pair a phone/ })).toBeDisabled();
+    expect(
+      screen.getByText(/Pair your phone with the home server/),
+    ).toBeInTheDocument();
   });
 
   it("starts the desktop host and creates a pairing code", async () => {
@@ -61,6 +131,103 @@ describe("CompanionCard", () => {
     await waitFor(() => expect(screen.getByText("654321")).toBeInTheDocument());
   });
 
+  it("ends the pairing on screen once a phone has used the code", async () => {
+    vi.spyOn(platform, "isAndroid").mockReturnValue(false);
+    useToasts.setState({ toasts: [] });
+    const server = {
+      running: true,
+      port: 4242,
+      host_id: "mac-1",
+      host_name: "Studio Mac",
+      urls: ["http://192.168.1.42:4242"],
+      devices: [],
+      transcode_available: true,
+    };
+    const status = vi
+      .spyOn(backend, "companionServerStatus")
+      .mockResolvedValue(server);
+    vi.spyOn(backend, "companionCreatePairing").mockResolvedValue({
+      protocol_version: 1,
+      host_id: "mac-1",
+      host_name: "Studio Mac",
+      urls: server.urls,
+      code: "654321",
+      expires_at: Date.now() + 300_000,
+    });
+    const user = userEvent.setup();
+    render(<CompanionCard />);
+    await user.click(screen.getByRole("button", { name: /Pair a phone/i }));
+    expect(
+      await screen.findByRole("img", { name: "Pairing QR code" }),
+    ).toBeInTheDocument();
+
+    status.mockResolvedValue({
+      ...server,
+      devices: [
+        {
+          device_id: "phone-1",
+          name: "Pixel",
+          created_at: 1,
+          last_seen_at: null,
+          revoked_at: null,
+        },
+      ],
+    });
+    await waitFor(() => expect(screen.queryByText("654321")).toBeNull(), {
+      timeout: 4000,
+    });
+    expect(screen.getByText("Pixel")).toBeInTheDocument();
+    expect(useToasts.getState().toasts.map((t) => t.message)).toContain(
+      "Paired with Pixel.",
+    );
+  });
+
+  it("pairs by scanning the Mac's QR code", async () => {
+    vi.spyOn(platform, "isAndroid").mockReturnValue(true);
+    vi.spyOn(backend, "companionStatus").mockResolvedValue({ hosts: [] });
+    const pair = vi.spyOn(backend, "companionPair").mockResolvedValue(SYNCED);
+    const user = userEvent.setup();
+    render(<CompanionCard />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Scan QR code" }),
+    );
+    act(() => {
+      expect(scan("https://example.com")).toMatch(/isn't an Overtone/);
+    });
+    act(() => {
+      scan(
+        "overtone://pair?host=mac-1&code=654321&url=10.0.0.5:4242&url=100.64.0.9:4242",
+      );
+    });
+
+    await waitFor(() =>
+      expect(pair).toHaveBeenCalledWith(
+        ["10.0.0.5:4242", "100.64.0.9:4242"],
+        "654321",
+        "Android Phone",
+        "mac-1",
+      ),
+    );
+    expect(screen.queryByText("Camera")).toBeNull();
+  });
+
+  it("closes the scanner with Android's back gesture", async () => {
+    vi.spyOn(platform, "isAndroid").mockReturnValue(true);
+    vi.spyOn(backend, "companionStatus").mockResolvedValue({ hosts: [] });
+    const user = userEvent.setup();
+    render(<CompanionCard />);
+    await user.click(
+      await screen.findByRole("button", { name: "Scan QR code" }),
+    );
+    expect(screen.getByText("Camera")).toBeInTheDocument();
+    act(() => {
+      expect(handleAndroidBack()).toBe(true);
+    });
+    expect(screen.queryByText("Camera")).toBeNull();
+    expect(useUi.getState().view).toBe("settings");
+  });
+
   it("pairs an Android phone with a desktop host", async () => {
     vi.spyOn(platform, "isAndroid").mockReturnValue(true);
     const statusSpy = vi
@@ -82,6 +249,7 @@ describe("CompanionCard", () => {
             pending_ops: 0,
             cache_bytes: 0,
             pinned_vibes: [],
+            rejected_ops: [],
           },
         ],
       });
@@ -127,9 +295,10 @@ describe("CompanionCard", () => {
 
     await waitFor(() =>
       expect(pairSpy).toHaveBeenCalledWith(
-        "http://192.168.1.42:4242",
+        ["http://192.168.1.42:4242"],
         "654321",
         "Android Phone",
+        null,
       ),
     );
     await waitFor(() =>
@@ -156,9 +325,50 @@ describe("CompanionCard", () => {
       useToasts.setState({ toasts: [] });
       vi.spyOn(backend, "companionStatus").mockResolvedValue({
         hosts: [
-          { host, pending_ops: 2, cache_bytes: 0, pinned_vibes: ["peak"] },
+          {
+            host,
+            pending_ops: 2,
+            cache_bytes: 0,
+            pinned_vibes: ["peak"],
+            rejected_ops: [],
+          },
         ],
       });
+    });
+
+    it("lists the edits the Mac didn't take, and dismisses one", async () => {
+      const rejected = {
+        id: 5,
+        host_id: "mac-1",
+        kind: "vibe_assign",
+        payload: JSON.stringify({ kind: "vibe_assign", vibe_slug: "dubs" }),
+        reason: "a newer edit to this was already applied",
+        created_at: 1_700_000_000_000,
+        rejected_at: 1_700_000_100_000,
+      };
+      vi.spyOn(backend, "companionStatus").mockResolvedValue({
+        hosts: [
+          {
+            host,
+            pending_ops: 0,
+            cache_bytes: 0,
+            pinned_vibes: [],
+            rejected_ops: [rejected],
+          },
+        ],
+      });
+      const dismiss = vi
+        .spyOn(backend, "companionDismissRejectedOp")
+        .mockResolvedValue(true);
+      const user = userEvent.setup();
+      render(<CompanionCard />);
+
+      const list = await screen.findByRole("region", {
+        name: "Edits your Mac didn't take",
+      });
+      expect(list).toHaveTextContent("Add a track to dubs");
+      await user.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(dismiss).toHaveBeenCalledWith(5);
     });
 
     it("changes the address without unpairing", async () => {
@@ -182,6 +392,34 @@ describe("CompanionCard", () => {
       expect(unpair).not.toHaveBeenCalled();
       await waitFor(() =>
         expect(screen.queryByLabelText("Mac's address")).toBeNull(),
+      );
+    });
+
+    it("reconnects only with the same Mac's QR code", async () => {
+      const pair = vi.spyOn(backend, "companionPair").mockResolvedValue(SYNCED);
+      const user = userEvent.setup();
+      render(<CompanionCard />);
+
+      await user.click(
+        await screen.findByRole("button", { name: "Reconnect" }),
+      );
+      await user.click(screen.getByRole("button", { name: "Scan QR code" }));
+      act(() => {
+        expect(
+          scan("overtone://pair?host=mac-2&code=111111&url=10.0.0.6:4242"),
+        ).toBe("That code is from another Mac, not Studio Mac.");
+      });
+      expect(pair).not.toHaveBeenCalled();
+      act(() => {
+        scan("overtone://pair?host=mac-1&code=222222&url=10.0.0.7:4242");
+      });
+      await waitFor(() =>
+        expect(pair).toHaveBeenCalledWith(
+          ["10.0.0.7:4242"],
+          "222222",
+          "Android Phone",
+          "mac-1",
+        ),
       );
     });
 

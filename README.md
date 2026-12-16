@@ -23,7 +23,7 @@ Overtone is a local-first library hub built with Rust and Tauri. It automates th
 - **Cross-platform DJ sync:** exports your groupings to Serato `.crate` subcrates, Rekordbox (`rekordbox.xml` and guarded `master.db`), and Traktor Pro 3/4 (`collection.nml`) with automatic backups before every write.
 - **Listening and triage workflow:** audition tracks in a keyboard-fast desktop app with clickable waveforms, an inspectable spectrogram view for flagged tracks, and one-keystroke vibe tagging.
 
-To learn the app, see [Using the desktop app](docs/desktop-app.md). [DJ software support](docs/dj-software-support.md) lists what syncs to each DJ app today, [Your metadata and where it came from](docs/metadata.md) explains how Overtone keeps your own values apart from fetched ones, [Export copies](docs/export.md) covers CDJ-safe and phone copies, [Convert to FLAC](docs/convert.md) explains lossless conversion, [Find files DJ apps may refuse](docs/import-check.md) covers the import check and repairs, and [Key and BPM](docs/key-bpm.md) explains where the library's key and BPM come from.
+To learn the app, see [Using the desktop app](docs/desktop-app.md). [DJ software support](docs/dj-software-support.md) lists what syncs to each DJ app today, [Your metadata and where it came from](docs/metadata.md) explains how Overtone keeps your own values apart from fetched ones, [Export copies](docs/export.md) covers CDJ-safe and phone copies, [Convert to FLAC](docs/convert.md) explains lossless conversion, [Find files DJ apps may refuse](docs/import-check.md) covers the import check and repairs, [Key and BPM](docs/key-bpm.md) explains where the library's key and BPM come from, and [Run Overtone on a home server](docs/home-server.md) covers a Raspberry Pi or mini PC that keeps your library for your phone and your Mac.
 
 Licensed under [GPL-3.0-only](LICENSE).
 
@@ -36,6 +36,8 @@ scripts/setup-dev.sh
 ```
 
 It installs what is missing through Homebrew (rustup, pnpm, just, uv, prek, ffmpeg, and Spek), installs the pinned Rust toolchain and the locked frontend dependencies, enables the Git hooks, and downloads about 40 free tracks into `local/` if it has no music. It never uses sudo and only adds things, so it is safe to rerun. Once `just` is installed, `just setup` does the same. `--check` reports what is missing without changing anything, and `--android` adds the Android tooling. See [scripts](engineering/scripts.md#contributor-setup).
+
+On Linux (Debian or Ubuntu, including agent containers), run `scripts/setup-linux.sh` instead, or `just setup-linux` once `just` is installed. It installs the apt libraries the workspace links against, `just`, `prek`, a current static ffmpeg, the pinned Rust toolchain, the frontend dependencies, and the Git hooks. `--android` adds what building the Android APK needs, without an emulator. A Linux machine can build and test most of the workspace, but it can't check Apple's frameworks, Metal, WKWebView, or the DJ apps. [Platform boundary](engineering/platform-boundary.md) lists what each kind of machine can verify.
 
 To set up by hand instead, you need Rust (stable, pinned via `rust-toolchain.toml`), Node and pnpm, [uv](https://docs.astral.sh/uv/) for the Python scripts, [just](https://github.com/casey/just), and [prek](https://github.com/j178/prek). Run `just sync` to install locked frontend dependencies and `prek install` to enable the Git hooks. Commits run formatting and quick checks on changed files. Pushes run the slower builds, linters, type checks, and tests.
 

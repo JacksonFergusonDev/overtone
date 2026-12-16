@@ -65,10 +65,18 @@ impl Library {
         at: UnixMillis,
     ) -> Result<(), LibraryError> {
         let reviewed_at = (review != ReviewStatus::Unreviewed).then_some(at);
-        let updated = self.conn.execute(
+        // A trigger stamps a changed review with the current time. The review
+        // belongs to the time it was made, so that is written over it.
+        let tx = self.write_tx()?;
+        let updated = tx.execute(
             "UPDATE quality_reports SET review = ?2, reviewed_at = ?3 WHERE track_id = ?1",
             params![track.0, review.as_str(), reviewed_at],
         )?;
+        tx.execute(
+            "UPDATE quality_reports SET review_changed_at = ?2 WHERE track_id = ?1",
+            params![track.0, at],
+        )?;
+        tx.commit()?;
         if updated == 0 {
             return Err(LibraryError::NotFound {
                 kind: "quality report for track",

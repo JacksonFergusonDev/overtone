@@ -116,107 +116,110 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
           }}
         />
       </label>
-      {tableKey === "library" && (
-        <div className="chips" role="group" aria-label="Filter by verdict">
-          {VERDICTS.map((verdict) => (
-            <button
-              key={verdict}
-              type="button"
-              className={`chip verdict-chip verdict-${verdict}`}
-              aria-pressed={table.verdicts.includes(verdict)}
-              onClick={() => toggleVerdict(verdict)}
-            >
-              {VERDICT_LABEL[verdict]}
-            </button>
-          ))}
-        </div>
-      )}
-      <button
-        type="button"
-        className="chip"
-        aria-pressed={table.missing === "missing"}
-        onClick={() =>
-          updateTable(tableKey, {
-            missing: (table.missing === "missing"
-              ? "any"
-              : "missing") as MissingFilter,
-          })
-        }
-      >
-        Missing
-      </button>
-      {(damagedCount > 0 || table.damaged) && (
+      {/* One sideways-scrolling row on a phone; part of the bar on desktop. */}
+      <div className="filter-chips">
+        {tableKey === "library" && (
+          <div className="chips" role="group" aria-label="Filter by verdict">
+            {VERDICTS.map((verdict) => (
+              <button
+                key={verdict}
+                type="button"
+                className={`chip verdict-chip verdict-${verdict}`}
+                aria-pressed={table.verdicts.includes(verdict)}
+                onClick={() => toggleVerdict(verdict)}
+              >
+                {VERDICT_LABEL[verdict]}
+              </button>
+            ))}
+          </div>
+        )}
         <button
           type="button"
           className="chip"
-          aria-pressed={table.damaged}
-          title="Tracks whose integrity check found decode errors in the music"
-          onClick={() => updateTable(tableKey, { damaged: !table.damaged })}
-        >
-          Damaged <span className="chip-count">{damagedCount}</span>
-        </button>
-      )}
-      {(importCount > 0 || table.importProblems) && (
-        <button
-          type="button"
-          className="chip"
-          aria-pressed={table.importProblems}
-          title="Tracks DJ apps are likely to refuse to import: wrong extension, truncation, or broken tags"
+          aria-pressed={table.missing === "missing"}
           onClick={() =>
-            updateTable(tableKey, { importProblems: !table.importProblems })
+            updateTable(tableKey, {
+              missing: (table.missing === "missing"
+                ? "any"
+                : "missing") as MissingFilter,
+            })
           }
         >
-          May not import <span className="chip-count">{importCount}</span>
+          Missing
         </button>
-      )}
-      {(gridCount > 0 || table.gridReview) && (
-        <button
-          type="button"
-          className="chip"
-          aria-pressed={table.gridReview}
-          title="Tracks where the two beat analyses disagree: check the grid by ear in the Visualizer"
-          onClick={() =>
-            updateTable(tableKey, { gridReview: !table.gridReview })
-          }
-        >
-          Check grid <span className="chip-count">{gridCount}</span>
-        </button>
-      )}
-      {(hasMusic || table.music !== "any") && (
-        <div className="chips" role="group" aria-label="Filter by track map">
-          {MUSIC_CHIPS.map(({ filter, label, title }) => (
-            <button
-              key={filter}
-              type="button"
-              className="chip"
-              aria-pressed={table.music === filter}
-              title={title}
-              onClick={() =>
-                updateTable(tableKey, {
-                  music: table.music === filter ? "any" : filter,
-                })
-              }
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-      {vibe && (
-        <span className="chip chip-vibe">
-          <span className="truncate" title={vibe.path}>
-            Vibe: {vibe.path}
-          </span>
+        {(damagedCount > 0 || table.damaged) && (
           <button
             type="button"
-            className="chip-clear"
-            aria-label={`Stop filtering by ${vibe.path}`}
-            onClick={() => showVibe(null)}
+            className="chip"
+            aria-pressed={table.damaged}
+            title="Tracks whose integrity check found decode errors in the music"
+            onClick={() => updateTable(tableKey, { damaged: !table.damaged })}
           >
-            <X size={12} aria-hidden="true" />
+            Damaged <span className="chip-count">{damagedCount}</span>
           </button>
-        </span>
-      )}
+        )}
+        {(importCount > 0 || table.importProblems) && (
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={table.importProblems}
+            title="Tracks DJ apps are likely to refuse to import: wrong extension, truncation, or broken tags"
+            onClick={() =>
+              updateTable(tableKey, { importProblems: !table.importProblems })
+            }
+          >
+            May not import <span className="chip-count">{importCount}</span>
+          </button>
+        )}
+        {(gridCount > 0 || table.gridReview) && (
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={table.gridReview}
+            title="Tracks where the two beat analyses disagree: check the grid by ear in the Visualizer"
+            onClick={() =>
+              updateTable(tableKey, { gridReview: !table.gridReview })
+            }
+          >
+            Check grid <span className="chip-count">{gridCount}</span>
+          </button>
+        )}
+        {(hasMusic || table.music !== "any") && (
+          <div className="chips" role="group" aria-label="Filter by track map">
+            {MUSIC_CHIPS.map(({ filter, label, title }) => (
+              <button
+                key={filter}
+                type="button"
+                className="chip"
+                aria-pressed={table.music === filter}
+                title={title}
+                onClick={() =>
+                  updateTable(tableKey, {
+                    music: table.music === filter ? "any" : filter,
+                  })
+                }
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        {vibe && (
+          <span className="chip chip-vibe">
+            <span className="truncate" title={vibe.path}>
+              Vibe: {vibe.path}
+            </span>
+            <button
+              type="button"
+              className="chip-clear"
+              aria-label={`Stop filtering by ${vibe.path}`}
+              onClick={() => showVibe(null)}
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
+          </span>
+        )}
+      </div>
     </div>
   );
 }
@@ -283,20 +286,22 @@ export function LibraryView({ tableKey }: { tableKey: TableKey }) {
             <button
               type="button"
               className="btn btn-small view-header-action"
+              aria-label="Double"
               title="Audition in Quick Double (D)"
               onClick={() => auditionQuickDouble()}
             >
               <Layers size={13} aria-hidden="true" />
-              Double
+              <span className="btn-label">Double</span>
             </button>
             <button
               type="button"
               className="btn btn-small"
+              aria-label="Inspect"
               title="Open full track inspector (Shift+I)"
               onClick={() => openTrackInspect(cursor, tableKey)}
             >
               <Maximize2 size={13} aria-hidden="true" />
-              Inspect
+              <span className="btn-label">Inspect</span>
             </button>
           </>
         )}

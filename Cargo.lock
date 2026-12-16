@@ -4690,13 +4690,19 @@ name = "overtone-companion"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "flate2",
+ "overtone-audio",
+ "overtone-core",
  "overtone-ffmpeg",
+ "overtone-fs",
  "overtone-library",
  "overtone-model",
+ "overtone-testkit",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -4774,6 +4780,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "ts-rs",
+ "uuid",
 ]
 
 [[package]]
@@ -4798,6 +4805,26 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "ts-rs",
+]
+
+[[package]]
+name = "overtone-server"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "log",
+ "overtone-companion",
+ "overtone-core",
+ "overtone-fs",
+ "overtone-library",
+ "overtone-model",
+ "overtone-testkit",
+ "qrcode",
+ "rusqlite",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -5270,6 +5297,12 @@ name = "pxfm"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
+
+[[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
 
 [[package]]
 name = "quick-error"

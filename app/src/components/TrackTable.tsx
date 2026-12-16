@@ -21,7 +21,11 @@ import {
   keyBpmTitle,
   trackTitle,
 } from "../lib/format";
-import { TOUCH_ROWS, useMediaQuery } from "../hooks/useMediaQuery";
+import {
+  PHONE_LAYOUT,
+  TOUCH_ROWS,
+  useMediaQuery,
+} from "../hooks/useMediaQuery";
 import { isAndroid } from "../lib/platform";
 import { nextSort, type SortKey } from "../lib/sort";
 import type { MusicSummary, Track, TrackId, Vibe, VibeId } from "../lib/types";
@@ -44,6 +48,8 @@ import { VerdictBadge, VibePills } from "./Badges";
 const ROW_HEIGHT = 30;
 /** Tall enough to tap. */
 const TOUCH_ROW_HEIGHT = 44;
+/** Title over artist, as music apps on phones lay out their lists. */
+const PHONE_ROW_HEIGHT = 56;
 
 /**
  * Lets tests give the virtualizer a fixed viewport, since jsdom has no
@@ -126,6 +132,8 @@ interface RowProps {
   vibes: ReadonlyMap<VibeId, Vibe>;
   /** Undefined when the library shows no music columns. */
   music?: MusicSummary | null;
+  /** Shows the artist under the title, where the Artist column is hidden. */
+  subtitle: boolean;
 }
 
 const TrackRow = memo(function TrackRow({
@@ -138,6 +146,7 @@ const TrackRow = memo(function TrackRow({
   playing,
   vibes,
   music,
+  subtitle,
 }: RowProps) {
   const title = trackTitle(track);
   const artist = track.tags.artist ?? "";
@@ -177,7 +186,17 @@ const TrackRow = memo(function TrackRow({
         ) : null}
       </span>
       <span role="gridcell" className="cell col-title" title={title}>
-        {title}
+        {subtitle ? (
+          <>
+            <span className="row-title">{title}</span>
+            {/* The Artist column is hidden; screen readers have it there. */}
+            <span className="row-subtitle" aria-hidden="true">
+              {artist}
+            </span>
+          </>
+        ) : (
+          title
+        )}
       </span>
       <span role="gridcell" className="cell col-artist" title={artist}>
         {artist}
@@ -259,7 +278,13 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
   const currentId = usePlayer((s) => s.currentId);
   const fixedRect = useContext(TableRectContext);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const rowHeight = useMediaQuery(TOUCH_ROWS) ? TOUCH_ROW_HEIGHT : ROW_HEIGHT;
+  const phone = useMediaQuery(PHONE_LAYOUT);
+  const touch = useMediaQuery(TOUCH_ROWS);
+  const rowHeight = phone
+    ? PHONE_ROW_HEIGHT
+    : touch
+      ? TOUCH_ROW_HEIGHT
+      : ROW_HEIGHT;
 
   // The app doesn't use React Compiler; rows memoize themselves.
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -591,6 +616,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
                 playing={currentId === id}
                 vibes={vibes}
                 music={showMusic ? (music.get(id) ?? null) : undefined}
+                subtitle={phone}
               />
             );
           })}
