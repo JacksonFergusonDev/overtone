@@ -1584,7 +1584,7 @@ export function createMockBackend(): (
         };
       case "companion_pair":
         companion.paired = true;
-        companion.host.base_url = String(args.baseUrl);
+        companion.host.base_url = (args.baseUrls as string[])[0];
         return companionSync(state.tracks.length, state.vibes.length);
       case "companion_sync":
         companion.host.last_synced_at = Date.now();

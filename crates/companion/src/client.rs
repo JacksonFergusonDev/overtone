@@ -83,14 +83,46 @@ impl CompanionClient {
         code: &str,
         device_name: &str,
     ) -> Result<PairResponse, CompanionError> {
+        Self::request_pairing(
+            base_url,
+            &PairRequest {
+                code: code.trim().to_string(),
+                device_name: device_name.to_string(),
+                host_id: None,
+                previous_token: None,
+            },
+        )
+    }
+
+    /// Tries each of a desktop's addresses in turn and returns the first that
+    /// pairs. If none does, an answer from a desktop says more than an address
+    /// that couldn't be reached, so that error is the one returned.
+    pub fn pair_at_any(
+        base_urls: &[String],
+        request: &PairRequest,
+    ) -> Result<(String, PairResponse), CompanionError> {
+        let mut failure = None;
+        for base_url in base_urls {
+            match Self::request_pairing(base_url, request) {
+                Ok(response) => return Ok((base_url.clone(), response)),
+                Err(error) => {
+                    if matches!(failure, None | Some(CompanionError::Http(_))) {
+                        failure = Some(error);
+                    }
+                }
+            }
+        }
+        Err(failure.unwrap_or_else(|| CompanionError::Http("no address to pair with".to_string())))
+    }
+
+    fn request_pairing(
+        base_url: &str,
+        request: &PairRequest,
+    ) -> Result<PairResponse, CompanionError> {
         let url = format!("{}/v1/pair", base_url.trim_end_matches('/'));
-        let req = PairRequest {
-            code: code.trim().to_string(),
-            device_name: device_name.to_string(),
-        };
         let mut resp = agent(READ_TIMEOUT)
             .post(&url)
-            .send_json(&req)
+            .send_json(request)
             .map_err(|e| CompanionError::Http(e.to_string()))?;
         let status = resp.status().as_u16();
         let body = resp

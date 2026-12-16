@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use overtone_companion::{
-    CompanionClient, CompanionError, CompanionOp, PairingPayload, SyncSummary, ensure_track_cached,
-    evict_cache_if_needed, pinned_tracks_to_download, sync_with_host,
+    CompanionClient, CompanionError, CompanionOp, PairRequest, PairingPayload, SyncSummary,
+    ensure_track_cached, evict_cache_if_needed, pinned_tracks_to_download, sync_with_host,
 };
 use overtone_core::CoreError;
 use overtone_core::library::{CompanionAudioQuality, CompanionDevice, CompanionHost, Library};
@@ -430,28 +430,50 @@ pub fn companion_status(state: State<'_, AppState>) -> Result<CompanionClientSta
 #[tauri::command]
 pub async fn companion_pair(
     state: State<'_, AppState>,
-    base_url: String,
+    base_urls: Vec<String>,
     code: String,
     device_name: String,
+    host_id: Option<String>,
 ) -> Result<SyncSummary, CommandError> {
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
-        pair(&library_path, &base_url, &code, &device_name)
+        pair(
+            &library_path,
+            &base_urls,
+            &code,
+            &device_name,
+            host_id.as_deref(),
+        )
     })
     .await
     .map_err(|err| join_error(&err))?
 }
 
+/// Pairs at the first address that works. With `host_id`, only that desktop
+/// will do, and the phone's earlier pairing with it is replaced.
 fn pair(
     library_path: &Path,
-    address: &str,
+    addresses: &[String],
     code: &str,
     device_name: &str,
+    host_id: Option<&str>,
 ) -> Result<SyncSummary, CommandError> {
-    let base_url = normalize_address(address);
-    let pair_resp = CompanionClient::pair(&base_url, code, device_name)
-        .map_err(|err| CommandError::io(err.to_string()))?;
     let mut library = Library::open(library_path).map_err(CoreError::from)?;
+    let previous = match host_id {
+        Some(id) => library.companion_host(id).map_err(CoreError::from)?,
+        None => None,
+    };
+    let base_urls: Vec<String> = addresses.iter().map(|a| normalize_address(a)).collect();
+    let (base_url, pair_resp) = CompanionClient::pair_at_any(
+        &base_urls,
+        &PairRequest {
+            code: code.trim().to_string(),
+            device_name: device_name.to_string(),
+            host_id: host_id.map(str::to_string),
+            previous_token: previous.map(|host| host.token),
+        },
+    )
+    .map_err(|err| CommandError::io(err.to_string()))?;
     let host = library
         .upsert_companion_host(
             &pair_resp.host_id,
@@ -704,7 +726,14 @@ mod tests {
             guard.as_ref().expect("running").create_pairing().code
         };
         let address = format!("127.0.0.1:{}", port(desktop));
-        let summary = pair(phone.library_path(), &address, &code, "Phone").expect("pair");
+        let summary = pair(
+            phone.library_path(),
+            std::slice::from_ref(&address),
+            &code,
+            "Phone",
+            None,
+        )
+        .expect("pair");
         assert_eq!(summary.import.tracks_imported, 1);
         (phone, summary.host_id)
     }

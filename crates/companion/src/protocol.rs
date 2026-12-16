@@ -44,6 +44,14 @@ pub struct PairingPayload {
 pub struct PairRequest {
     pub code: String,
     pub device_name: String,
+    /// The desktop the phone means to pair with, when it knows. Any other
+    /// desktop refuses without using up its code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
+    /// The phone's token from an earlier pairing with this desktop, which the
+    /// new one replaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_token: Option<String>,
 }
 
 /// Response body from `POST /v1/pair`.

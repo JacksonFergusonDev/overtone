@@ -1,19 +1,26 @@
 import {
   Download,
   Pin,
+  QrCode as QrIcon,
   RefreshCw,
   Smartphone,
   Unlink,
   Wifi,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
+import {
+  pairingLink,
+  parsePairingLink,
+  type PairingLink,
+} from "../lib/companion";
 import { formatDateTime } from "../lib/format";
 import { isAndroid } from "../lib/platform";
 import { vibeSlug } from "../lib/vibes";
 import type {
   CompanionAudioQuality,
   CompanionClientStatus,
+  CompanionHost,
   CompanionHostSummary,
   CompanionServerStatus,
   PairingPayload,
@@ -23,6 +30,8 @@ import { confirmAction } from "../store/confirm";
 import { reloadTracks, useLibrary } from "../store/library";
 import { notify, notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";
+import { QrCode } from "./QrCode";
+import { QrScanner } from "./QrScanner";
 
 const QUALITY_OPTIONS: { value: CompanionAudioQuality; label: string }[] = [
   { value: "original", label: "Original (lossless / source)" },
@@ -33,6 +42,9 @@ const QUALITY_OPTIONS: { value: CompanionAudioQuality; label: string }[] = [
 const CACHE_LIMIT_OPTIONS = [1024, 2048, 4096, 8192];
 
 const DEFAULT_PHONE_NAME = "Android Phone";
+
+/** How often the Mac checks whether a phone has used the pairing code. */
+const PAIRING_POLL_MS = 2000;
 
 function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -83,6 +95,34 @@ function DesktopCompanionCard() {
     if (visible) refresh();
   }, [visible, refresh]);
 
+  // Ends the pairing on screen once a phone has used its code or it expires.
+  const knownDevices = useRef(new Set<string>());
+  useEffect(() => {
+    if (!pairing || !visible) return;
+    const timer = window.setInterval(() => {
+      if (Date.now() >= pairing.expires_at) {
+        setPairing(null);
+        notify("The pairing code expired. Use Pair a phone for a new one.");
+        return;
+      }
+      backend.companionServerStatus().then(
+        (next) => {
+          setStatus(next);
+          const added = next.devices.find(
+            (d) => !knownDevices.current.has(d.device_id),
+          );
+          if (!added) return;
+          knownDevices.current.add(added.device_id);
+          setPairing(null);
+          notify(`Paired with ${added.name}.`);
+        },
+        // The next check tries again.
+        () => undefined,
+      );
+    }, PAIRING_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [pairing, visible]);
+
   const toggleServer = async () => {
     if (!status) return;
     setBusy(true);
@@ -108,8 +148,10 @@ function DesktopCompanionCard() {
     setBusy(true);
     try {
       const payload = await backend.companionCreatePairing();
+      const next = await backend.companionServerStatus();
+      knownDevices.current = new Set(next.devices.map((d) => d.device_id));
+      setStatus(next);
       setPairing(payload);
-      refresh();
     } catch (error) {
       notifyError(`Couldn't create pairing code: ${errorMessage(error)}`);
     } finally {
@@ -190,20 +232,27 @@ function DesktopCompanionCard() {
       )}
 
       {pairing && (
-        <div className="companion-pairing" role="status">
-          <p className="dim">
-            Enter this address and 6-digit code in Overtone on Android. The code
-            works once, for 5 minutes, and stops after 5 wrong guesses.
-            {pairing.urls.length > 1 &&
-              " Use the second address (Tailscale) when the phone is away from your Wi-Fi."}
-          </p>
-          <div className="companion-code-row">
-            <span className="companion-code mono">{pairing.code}</span>
-            <span className="companion-addresses mono">
-              {pairing.urls.map((url) => (
-                <span key={url}>{url}</span>
-              ))}
-            </span>
+        <div className="companion-pairing companion-pairing-body" role="status">
+          <QrCode text={pairingLink(pairing)} label="Pairing QR code" />
+          <div>
+            <p className="dim">
+              In Overtone on Android, open Settings and tap Scan QR code. Or
+              enter this address and 6-digit code there.
+            </p>
+            <div className="companion-code-row">
+              <span className="companion-code mono">{pairing.code}</span>
+              <span className="companion-addresses mono">
+                {pairing.urls.map((url) => (
+                  <span key={url}>{url}</span>
+                ))}
+              </span>
+            </div>
+            <p className="dim">
+              The code works once, for 5 minutes, and stops after 5 wrong
+              guesses.
+              {pairing.urls.length > 1 &&
+                " Use the second address (Tailscale) when the phone is away from your Wi-Fi. The QR code holds both."}
+            </p>
           </div>
         </div>
       )}
@@ -308,19 +357,20 @@ function MobileHostPanel({
     }
   };
 
-  const reconnect = async (address: string, code: string) => {
+  const reconnect = async (addresses: string[], code: string) => {
     setBusy(true);
     try {
       if (code) {
         const result = await backend.companionPair(
-          address,
+          addresses,
           code,
           DEFAULT_PHONE_NAME,
+          host.host_id,
         );
         await reloadAfterSync();
         notify(syncMessage(result));
       } else {
-        await backend.companionSetAddress(host.host_id, address);
+        await backend.companionSetAddress(host.host_id, addresses[0]);
         notify(`Reconnected to ${host.name}.`);
       }
       setReconnecting(false);
@@ -430,9 +480,9 @@ function MobileHostPanel({
 
       {reconnecting && (
         <ReconnectForm
-          address={host.base_url}
+          host={host}
           busy={busy}
-          onSubmit={(address, code) => void reconnect(address, code)}
+          onSubmit={(addresses, code) => void reconnect(addresses, code)}
         />
       )}
 
@@ -502,30 +552,81 @@ function MobileHostPanel({
   );
 }
 
+/**
+ * Scans the pairing QR code on a Mac's screen. With `host`, only that Mac's
+ * code is accepted.
+ */
+function ScanButton({
+  host,
+  busy,
+  onLink,
+}: {
+  host?: CompanionHost;
+  busy: boolean;
+  onLink: (link: PairingLink) => void;
+}) {
+  const [scanning, setScanning] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="btn btn-primary"
+        disabled={busy}
+        onClick={() => setScanning(true)}
+      >
+        <QrIcon size={14} aria-hidden="true" />
+        Scan QR code
+      </button>
+      {scanning && (
+        <QrScanner
+          title="Scan your Mac's QR code"
+          hint="On your Mac, open Settings and click Pair a phone. Then point the camera at the code."
+          onClose={() => setScanning(false)}
+          onScan={(text) => {
+            const link = parsePairingLink(text);
+            if (!link) return "That isn't an Overtone pairing code.";
+            if (host && link.hostId !== host.host_id) {
+              return `That code is from another Mac, not ${host.name}.`;
+            }
+            setScanning(false);
+            onLink(link);
+            return null;
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 /** Changes a paired Mac's address, or pairs with it again after a revoke. */
 function ReconnectForm({
-  address: current,
+  host,
   busy,
   onSubmit,
 }: {
-  address: string;
+  host: CompanionHost;
   busy: boolean;
-  onSubmit: (address: string, code: string) => void;
+  onSubmit: (addresses: string[], code: string) => void;
 }) {
-  const [address, setAddress] = useState(current);
+  const [address, setAddress] = useState(host.base_url);
   const [code, setCode] = useState("");
   return (
     <form
       className="companion-pair-form"
       onSubmit={(event) => {
         event.preventDefault();
-        onSubmit(address.trim(), code.trim());
+        onSubmit([address.trim()], code.trim());
       }}
     >
       <p className="dim">
         Use this when your Mac has a new address. Your downloads, pins, and
         unsynced edits stay.
       </p>
+      <ScanButton
+        host={host}
+        busy={busy}
+        onLink={(link) => onSubmit(link.urls, link.code)}
+      />
       <label className="field">
         <span>Mac's address</span>
         <input
@@ -578,17 +679,18 @@ function MobileCompanionCard() {
     if (visible) refresh();
   }, [visible, refresh]);
 
-  const pair = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const url = baseUrl.trim();
-    const trimmedCode = code.trim();
-    if (!url || !trimmedCode) return;
+  const pair = async (
+    addresses: string[],
+    pairingCode: string,
+    hostId: string | null,
+  ) => {
     setBusy(true);
     try {
       const result = await backend.companionPair(
-        url,
-        trimmedCode,
+        addresses,
+        pairingCode,
         deviceName.trim() || DEFAULT_PHONE_NAME,
+        hostId,
       );
       await reloadAfterSync();
       setCode("");
@@ -620,7 +722,22 @@ function MobileCompanionCard() {
       ))}
 
       {hosts.length === 0 && (
-        <form className="companion-pair-form" onSubmit={(e) => void pair(e)}>
+        <form
+          className="companion-pair-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void pair([baseUrl.trim()], code.trim(), null);
+          }}
+        >
+          <ScanButton
+            busy={busy}
+            onLink={(link) => void pair(link.urls, link.code, link.hostId)}
+          />
+          <p className="dim" role="status">
+            {busy
+              ? "Pairing and loading your library…"
+              : "Or enter what your Mac shows under Pair a phone:"}
+          </p>
           <label className="field">
             <span>Mac's address</span>
             <input
@@ -655,7 +772,7 @@ function MobileCompanionCard() {
           </label>
           <button
             type="submit"
-            className="btn btn-primary"
+            className="btn"
             disabled={busy || !baseUrl.trim() || !code.trim()}
           >
             <Smartphone size={14} aria-hidden="true" />

@@ -472,7 +472,10 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 
 ## Desktop-to-mobile companion sync
 
-- [ ] On your Mac, open **Settings > Mobile companion**, click **Start host**, then **Pair a phone**: confirm the LAN address and a 6-digit code appear.
+- [ ] On your Mac, open **Settings > Mobile companion**, click **Start host**, then **Pair a phone**: confirm a QR code, the LAN address, and a 6-digit code appear.
+- [ ] On your Android phone, open **Settings > Desktop companion** and tap **Scan QR code**: confirm Android asks for the camera once, the code on the Mac's screen is read at arm's length and at an angle, pairing starts by itself, and the camera indicator goes away. Confirm the Mac then says which phone paired and hides the code.
+- [ ] Scan the Mac's code with the phone's Wi-Fi off and Tailscale connected: confirm pairing works after about 10 seconds, once the Wi-Fi address has timed out.
+- [ ] Tap **Don't allow** for the camera: confirm the scanner says how to allow it and that entering the address and code still works.
 - [ ] On your Android phone on the same Wi-Fi (or Tailscale), open **Settings > Desktop companion**, enter the Mac address and 6-digit code, and tap **Pair and sync**: confirm your Mac's tracks, Vibes, and waveforms appear in the mobile Library without manually copying files.
 - [ ] Tap an uncached track in the mobile Library: confirm it downloads on demand into the phone cache and starts playing with scrubbing and visualizers working.
 - [ ] Switch **Audio quality** to **Compact AAC 256 kbps**, pin a Vibe with lossless FLAC tracks, and tap **Download pinned**: confirm the tracks transcode on the Mac via `ffmpeg` (`aac_at`) and play on the phone even in Airplane Mode.
@@ -484,4 +487,4 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 - [ ] Tap a large uncached track, then tap a cached one before it finishes: confirm the second starts at once and the first doesn't take over when its download ends.
 - [ ] Pin a Vibe and tap **Download pinned**, then clear Overtone's cache in Android's app settings: confirm the pinned tracks still play in Airplane Mode.
 - [ ] Open a phone track from the Mac in the visualizer, **Quick Double**, and the track inspector's spectrogram: confirm beats, the double, and the spectrogram load.
-- [ ] On the Mac, click **Revoke** next to the paired phone: confirm **Sync now** on the phone fails as unauthorized, and that **Reconnect** with a new pairing code fixes it without losing downloads.
+- [ ] On the Mac, click **Revoke** next to the paired phone: confirm **Sync now** on the phone fails as unauthorized, and that **Reconnect** with a newly scanned QR code fixes it without losing downloads.
