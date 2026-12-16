@@ -1,12 +1,15 @@
 //! Server settings, and checking them before anything starts.
 
-use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use overtone_core::scan::add_root;
 use overtone_fs::ProtectedRoots;
 use overtone_library::Library;
+
+/// Where `run` listens unless told otherwise: loopback, for `tailscale serve`.
+pub const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 4242);
 
 /// Everything `overtone-server run` is configured with.
 #[derive(Debug, Clone)]
@@ -109,25 +112,27 @@ impl ServerConfig {
     }
 }
 
-/// The absolute form of `path` with symlinks resolved in the part that exists,
-/// which is how it will resolve once created.
+/// The absolute form of `path` as it will resolve once created: symlinks are
+/// resolved in the part that exists, and each `..` goes up from there, also
+/// after a folder that does not exist yet.
 fn resolve_planned(path: &Path) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut existing = absolute.as_path();
-    let mut rest = Vec::new();
-    loop {
-        if let Ok(mut resolved) = std::fs::canonicalize(existing) {
-            resolved.extend(rest.iter().rev());
-            return resolved;
-        }
-        match (existing.parent(), existing.file_name()) {
-            (Some(parent), Some(name)) => {
-                rest.push(name);
-                existing = parent;
+    let mut resolved = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                resolved.pop();
             }
-            _ => return absolute,
+            _ => {
+                resolved.push(component);
+                if let Ok(existing) = std::fs::canonicalize(&resolved) {
+                    resolved = existing;
+                }
+            }
         }
     }
+    resolved
 }
 
 /// Whether one folder is the other or lies inside it.
@@ -169,11 +174,11 @@ pub enum ServerError {
     #[error("no server data in {0}: start the server with `run` first, or check --state-dir")]
     NoServerData(PathBuf),
     #[error(
-        "the server listens on loopback only, which a phone cannot reach. Pass --public-url with \
-         the address the phone will use (for example the https address `tailscale serve` shows), \
-         or listen on a network address with --bind"
+        "the server listens on {0}, which only this machine can reach. Pass --public-url with \
+         the address the phone should use (for example the https:// address that `tailscale serve` \
+         prints), or start the server on a network address with --bind"
     )]
-    NeedsPublicUrl,
+    NeedsPublicUrl(SocketAddr),
     #[error("{0} is not an address a phone can use: start it with http:// or https://")]
     BadPublicUrl(String),
     #[error("no active paired phone matches {0}. Run `devices list`")]

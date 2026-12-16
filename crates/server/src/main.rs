@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
 use overtone_server::pairing::{begin_pairing, list_devices, render_qr, revoke_device};
-use overtone_server::{RunningServer, ServerConfig, ServerError, logging, run_pass};
+use overtone_server::{DEFAULT_BIND, RunningServer, ServerConfig, ServerError, logging, run_pass};
 
 #[derive(Parser)]
 #[command(
@@ -91,10 +91,11 @@ struct MusicArgs {
 
 #[derive(Args)]
 struct NetworkArgs {
-    /// Address to listen on. The default is loopback, meant to sit behind
-    /// `tailscale serve`.
-    #[arg(long, env = "OVERTONE_SERVER_BIND", default_value = "127.0.0.1:4242")]
-    bind: SocketAddr,
+    /// Address the server listens on. `run` defaults to 127.0.0.1:4242, meant
+    /// to sit behind `tailscale serve`. `pair` defaults to the address the
+    /// server last started on.
+    #[arg(long, env = "OVERTONE_SERVER_BIND")]
+    bind: Option<SocketAddr>,
     /// Name phones show for this server. Defaults to the machine's host name.
     #[arg(long, env = "OVERTONE_SERVER_NAME")]
     name: Option<String>,
@@ -152,7 +153,7 @@ fn config(state: &StateArgs, music: &MusicArgs, run: Option<&RunArgs>) -> Server
         music_roots: music.music.clone(),
         bind: run.map_or_else(
             || SocketAddr::from(([127, 0, 0, 1], 0)),
-            |run| run.network.bind,
+            |run| run.network.bind.unwrap_or(DEFAULT_BIND),
         ),
         host_name: run
             .and_then(|run| run.network.name.clone())

@@ -12,7 +12,7 @@ Decided December 15, 2026. This records how the Mac's pairing code becomes a QR 
 
 `overtone://pair?host=<host_id>&code=<6 digits>&url=<address>&url=<address>`. The phone tries the addresses in order, so one code works on Wi-Fi and over Tailscale. Addresses leave out `http://` to keep the code small (45 modules a side). The scheme isn't registered with Android, so the phone's own camera app can't open it.
 
-`host` lets a desktop refuse a request meant for another one before its code is used up. A phone that pairs again sends its old token, and the desktop revokes that entry, so the phone appears once in the list.
+`host` lets the phone check which host is at an address before it sends anything secret: away from home, the Mac's Wi-Fi address can belong to any device. It asks `GET /v1/identity`, which needs no token and returns only the host's random ID, and sends the code and its old token to the host with that ID alone. The first matching host's answer is final, so a wrong code costs one guess and not one per address. A desktop also refuses a request meant for another one before its code is used up. A phone that pairs again sends its old token, and the desktop revokes that entry, so the phone appears once in the list.
 
 ## Decoders compared
 

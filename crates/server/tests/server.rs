@@ -443,6 +443,159 @@ fn refuses_a_state_folder_that_overlaps_the_music() {
 }
 
 #[test]
+fn refuses_a_state_folder_that_reaches_the_music_through_parent_folders() {
+    let env = env();
+    let mut config = config(&env);
+    // `nope` does not exist, so the path can't be resolved as it is written.
+    config.state_dir = env.scratch.join("nope/../../music/data");
+    let refused = config.prepare().expect_err("inside the music");
+    assert!(
+        matches!(refused, ServerError::StateInsideMusic { .. }),
+        "{refused}"
+    );
+    assert!(!env.music.join("data").exists(), "nothing was created");
+    assert!(!env.scratch.join("nope").exists(), "nothing was created");
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Runtime::new().expect("runtime")
+}
+
+/// `(path, missing)` of every track, by path.
+fn tracks(env: &Env) -> Vec<(String, bool)> {
+    let mut tracks: Vec<_> = library(env)
+        .tracks()
+        .expect("tracks")
+        .into_iter()
+        .map(|track| (track.path, track.missing_since.is_some()))
+        .collect();
+    tracks.sort();
+    tracks
+}
+
+#[test]
+fn a_music_folder_taken_out_of_the_settings_is_no_longer_served() {
+    let env = env();
+    let mut config = config(&env);
+    let old = SystemTime::now() - Duration::from_hours(1);
+    let other = env.scratch.join("other");
+    for (path, seed) in [(env.music.join("a.flac"), 1), (other.join("b.flac"), 2)] {
+        write_track(&path, seed, Fixture::Flac { bits: 16 });
+        set_mtime(&path, old);
+    }
+    config.music_roots.push(other.clone());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let prepared = config.prepare().expect("prepare");
+    run_pass(&prepared, config.settle, 2, &cancel).expect("both folders");
+    let b = other.join("b.flac").to_str().expect("utf-8").to_owned();
+    let vibe = {
+        let lib = library(&env);
+        let vibe = lib
+            .create_vibe(&"Dubs".parse().expect("path"))
+            .expect("vibe");
+        let id = lib.track_by_path(&b).expect("query").expect("track").id;
+        lib.assign_vibe(&[id], vibe.id).expect("assign");
+        vibe.id
+    };
+
+    // One `scan` of one folder leaves the other alone.
+    config.music_roots.pop();
+    let prepared = config.prepare().expect("prepare");
+    run_pass(&prepared, config.settle, 2, &cancel).expect("one folder");
+    assert!(tracks(&env).iter().all(|(_, missing)| !missing));
+
+    // The server starting without it drops it, and does not read it again.
+    let late = other.join("late.flac");
+    write_track(&late, 3, Fixture::Flac { bits: 16 });
+    set_mtime(&late, old);
+    let runtime = runtime();
+    let server = runtime
+        .block_on(RunningServer::start(config.clone()))
+        .expect("start");
+    runtime.block_on(server.shutdown());
+    run_pass(&prepared, config.settle, 2, &cancel).expect("pass");
+    let a = env.music.join("a.flac").to_str().expect("utf-8").to_owned();
+    let mut expected = vec![(a, false), (b.clone(), true)];
+    expected.sort();
+    assert_eq!(tracks(&env), expected);
+    assert!(other.join("b.flac").is_file(), "the file is untouched");
+
+    // Adding it back restores the track with its Vibe.
+    config.music_roots.push(other);
+    let prepared = config.prepare().expect("prepare");
+    run_pass(&prepared, config.settle, 2, &cancel).expect("pass");
+    assert!(tracks(&env).iter().all(|(_, missing)| !missing));
+    let back = library(&env).track_by_path(&b).expect("query").expect("b");
+    assert_eq!(back.vibes, [vibe]);
+}
+
+#[test]
+fn replacing_a_music_folder_with_its_parent_keeps_its_tracks() {
+    let env = env();
+    three_tracks(&env);
+    let mut config = config(&env);
+    config.music_roots = vec![env.music.join("sub")];
+    let cancel = Arc::new(AtomicBool::new(false));
+    let prepared = config.prepare().expect("prepare");
+    run_pass(&prepared, config.settle, 2, &cancel).expect("pass");
+    assert_eq!(tracks(&env).len(), 2);
+
+    config.music_roots = vec![env.music.clone()];
+    let runtime = runtime();
+    let server = runtime
+        .block_on(RunningServer::start(config))
+        .expect("start");
+    assert!(
+        tracks(&env).iter().all(|(_, missing)| !missing),
+        "not even for a moment"
+    );
+    runtime.block_on(server.shutdown());
+}
+
+#[test]
+fn a_scan_asked_for_during_an_audit_does_not_wait_for_it() {
+    let env = env();
+    let old = SystemTime::now() - Duration::from_hours(1);
+    // Long enough that one thread needs seconds for all of them. Generating
+    // the audio takes longer than that, so it is made once and copied.
+    let signal = Signal {
+        seconds: 30.0,
+        ..Signal::cd(18_000.0)
+    };
+    let first = env.music.join("00.flac");
+    write_fixture(&first, &signal, Fixture::Flac { bits: 16 }).expect("fixture");
+    set_mtime(&first, old);
+    for copy in 1..12 {
+        let path = env.music.join(format!("{copy:02}.flac"));
+        std::fs::copy(&first, &path).expect("copy");
+        set_mtime(&path, old);
+    }
+    let mut config = config(&env);
+    config.audit_threads = 1;
+    let runtime = runtime();
+    let server = runtime
+        .block_on(RunningServer::start(config))
+        .expect("start");
+    let audited = || {
+        library(&env)
+            .tracks()
+            .expect("tracks")
+            .iter()
+            .filter(|track| track.quality.is_some())
+            .count()
+    };
+    wait_for("the first scan", || tracks(&env).len() == 12);
+    let late = env.music.join("late.flac");
+    write_track(&late, 99, Fixture::Flac { bits: 16 });
+    set_mtime(&late, old);
+    server.scan_now();
+    wait_for("the new file", || tracks(&env).len() == 13);
+    assert!(audited() < 12, "the audit was still going");
+    wait_for("the audit to go on and finish", || audited() == 13);
+    runtime.block_on(server.shutdown());
+}
+
+#[test]
 fn refuses_a_missing_or_absent_music_folder() {
     let env = env();
     let none = ServerConfig {

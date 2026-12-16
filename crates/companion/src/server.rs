@@ -26,8 +26,8 @@ use uuid::Uuid;
 use crate::CompanionError;
 use crate::catalog::{apply_ops, export_catalog};
 use crate::protocol::{
-    AudioQuery, HealthResponse, OpsBatchRequest, PROTOCOL_VERSION, PairRequest, PairResponse,
-    PairingPayload,
+    AudioQuery, HealthResponse, IdentityResponse, OpsBatchRequest, PROTOCOL_VERSION, PairRequest,
+    PairResponse, PairingPayload,
 };
 use crate::token::{
     MAX_PAIRING_ATTEMPTS, generate_pairing_code, generate_token, hash_token, now_millis,
@@ -178,6 +178,12 @@ pub async fn start_server(
 
     let library_path = config.library_path.clone();
     let catalog_builds = Arc::new(AtomicU64::new(0));
+    // A code shown before the host stopped must not work once it is back. Only
+    // after binding: a second host that can't start leaves the first one's code.
+    let pairing_library = library_path.clone();
+    tokio::task::spawn_blocking(move || Library::open(&pairing_library)?.end_companion_pairing())
+        .await
+        .map_err(|err| CompanionError::Server(err.to_string()))??;
     let host_id = config.host_id.clone();
     let host_name = config.host_name.clone();
     let transcode_permits = Arc::new(Semaphore::new(config.max_concurrent_transcodes.max(1)));
@@ -189,6 +195,7 @@ pub async fn start_server(
     };
 
     let app = Router::new()
+        .route("/v1/identity", get(handle_identity))
         .route("/v1/health", get(handle_health))
         .route("/v1/pair", post(handle_pair))
         .route("/v1/catalog", get(handle_catalog))
@@ -362,6 +369,12 @@ async fn handle_pair(
         device_id,
         token,
     }))
+}
+
+async fn handle_identity(State(state): State<ServerState>) -> Json<IdentityResponse> {
+    Json(IdentityResponse {
+        host_id: state.config.host_id.clone(),
+    })
 }
 
 async fn handle_health(
