@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mirror-unlink"
+description = "Enables the mirror_unlink command without any pre-configured scope."
+commands.allow = ["mirror_unlink"]
+
+[[permission]]
+identifier = "deny-mirror-unlink"
+description = "Denies the mirror_unlink command without any pre-configured scope."
+commands.deny = ["mirror_unlink"]

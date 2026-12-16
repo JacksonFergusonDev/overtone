@@ -21,7 +21,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 image.workspace = true
 log.workspace = true
-overtone-audio.workspace = true
+overtone-audio = { workspace = true, features = ["playback"] }
 overtone-companion = { workspace = true, default-features = false }
 overtone-core = { workspace = true, default-features = false }
 overtone-visualizer = { workspace = true, default-features = false }
@@ -37,7 +37,7 @@ ts-rs.workspace = true
 uuid.workspace = true
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-overtone-companion = { workspace = true, features = ["server"] }
+overtone-companion = { workspace = true, features = ["server", "mirror"] }
 overtone-core = { workspace = true, features = ["dj-sync"] }
 overtone-sync-rekordbox.workspace = true
 overtone-sync-serato.workspace = true

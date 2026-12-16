@@ -1,21 +1,42 @@
 # Home server sync plan (Raspberry Pi / mini PC)
 
-**Status: Deferred.** Implement and ship the [desktop-to-mobile companion sync plan](desktop-companion-sync.md) first. This plan reuses the same `overtone-companion` HTTP protocol and mutation outbox so a dedicated always-on host can replace or sit between your Mac and phone without redesigning the mobile client.
+**Status: built, in six pull requests (111 to 116) on top of [desktop-to-mobile companion sync](desktop-companion-sync.md). Not yet run on a Raspberry Pi.** The binary and its decisions are recorded in [Home server](../decisions/home-server.md) and [Home server: pairing](../decisions/home-server-pairing.md), [Home server: edits from several devices](../decisions/home-server-conflicts.md), and [Home server: mirror mode on a Mac](../decisions/home-server-mirror.md), and [Home server: packaging](../decisions/home-server-packaging.md).
+
+| PR | What | State |
+| --- | --- | --- |
+| 1 | `playback` feature in `overtone-audio`, so a headless build needs no ALSA | done |
+| 2 | `overtone-server` binary: scheduled scan (with settle time) and audit, serving the companion API | done |
+| 3 | Pairing from the terminal with a QR code, device list and revoke, safe bind defaults, `--public-url` | done |
+| 4 | Correct edits from several clients, gzip, a per-revision catalog cache, `catalog_epoch` | done |
+| 5 | Mac mirror mode, with its Settings screen | done |
+| 6 | Linux x86_64 and aarch64 archives, a hardened systemd unit, and a user guide | done |
 
 ## Goal
 
-Run a headless `overtone-server` binary on a Raspberry Pi or mini PC holding the master music library, reachable from both your Mac and Android phone over a private Tailscale tunnel. Your phone streams tracks and pins Vibes offline from anywhere (even when your laptop is asleep), while your Mac can either stream or maintain a synchronized local mirror for DJ software sync (Serato, Rekordbox, Traktor).
+Run a headless `overtone-server` on a Raspberry Pi or mini PC that holds the master music library, reachable from a Mac and an Android phone over a private Tailscale tunnel. The phone streams tracks and pins Vibes for offline listening from anywhere, even with the laptop asleep. The Mac either streams or keeps a mirror of the library in real folders, so Serato, Rekordbox, and Traktor sync keeps working.
 
-## Rough architecture
+## Decided design
 
-- **Headless server binary (`crates/server` or `overtone serve` CLI subcommand)**: Wraps the `axum` server from `overtone-companion` against a local SQLite database and music root on Linux `aarch64` (Raspberry Pi 4/5) or `x86_64` (mini PC). Runs under `systemd` and binds to the Tailscale interface (`100.x.y.z`) or loopback behind `tailscale serve` (which also provides automatic HTTPS certificates on the tailnet).
-- **Same client protocol for phone and Mac**: Android pairs with the home server using the exact same `POST /v1/pair`, `/v1/catalog`, `/v1/tracks/{id}/audio`, and `/v1/ops` endpoints built in `desktop-companion-sync.md`.
-- **Mac local mirror mode (for DJ software)**: Unlike Android, the Mac needs stable local file paths for Serato `.crate`, Rekordbox `master.db`, and Traktor `collection.nml`. Add a desktop mirror mode that pulls new tracks from the home server into a local immutable library folder, runs local-only analysis (Core ML Music Understanding), pushes analysis summaries back, and runs DJ software sync locally.
-- **Server-side background jobs**: File watcher / scheduled scan, spectral quality audit (`lossprint` + `overtone-audio`), waveform generation, and AAC transcode caching run unattended on the Pi/mini PC whenever new tracks are dropped into the library folder.
-- **Multi-client conflict resolution**: Extend `companion_outbox` / `POST /v1/ops` so both Mac and Android act as peers against the central server revision counter, with per-field last-write-wins timestamps.
+- **Binary:** a new crate `crates/server` producing `overtone-server`, not an `overtone-cli serve` subcommand. It needs no DJ sync code and no terminal UI crates, it must write logs rather than keep the CLI's `--json` stdout contract, and it needs explicit paths instead of the desktop app's default library. The crate holds only configuration, the scheduler, signal handling, and logging. Scan, audit, and API logic stay in `overtone-core` and `overtone-companion`.
+- **Ingest:** a drop folder, filled over SMB, SFTP, or rsync. The server reads that folder and never writes to it. New files wait until they have been unmodified for a settle time (30 seconds by default) before they are read, so a copy in progress is not stored half written.
+- **Background work:** one job scans, then audits, on a timer (10 minutes by default) and on `SIGHUP`. The audit runs two threads by default, pauses between tracks when a scan is due, and stops there on shutdown. Waveforms, loudness, and key come from the same decode. Local Music Understanding maps do not run on the server.
+- **Transport:** loopback by default, with `tailscale serve` in front for HTTPS (PR 3). The server adds no TLS code.
+- **Same protocol for phone and Mac:** the existing `/v1` endpoints. PR 4 makes the edit rules correct when more than one client edits: the host decides by the time each edit was made, removals leave tombstones, ops name Vibes by ID, and the catalog is built once per revision, gzipped, and tagged with an epoch.
+- **Mac mirror (PR 5):** a separate mechanism from the Android placeholder tracks. Real files, permanent paths, original quality only, hash-checked, no-clobber, never deleted. You choose Vibes (or everything), see the size first, and the Mac stops hosting for phones while it mirrors.
+- **Packaging (PR 6):** prebuilt Linux archives (built natively on `ubuntu-24.04` and `ubuntu-24.04-arm` by the release workflow) and a hardened systemd unit under which the server can write only its own data folder. ffmpeg is a system dependency (6 or newer; Debian 13 and Raspberry Pi OS based on it qualify, Debian 12 does not).
 
-## Open questions to resolve when un-deferring
+## Deferred, with reasons
 
-- **Upload / ingest path**: Whether new music is dropped onto the server via SMB/SFTP/rsync or uploaded through an `overtone` CLI/UI ingest endpoint.
-- **macOS Core ML analysis sharing**: Whether Music Understanding results computed on the Mac are pushed back to the server so Android can display sections and beat grids without running Core ML.
-- **Packaging**: Prebuilt Linux `aarch64` / `x86_64` release binaries + `systemd` unit vs Docker container image.
+- **Sharing Core ML (Music Understanding) results with the server.** Nothing on the phone shows sections or beat grids yet, and the server cannot compute Apple maps. A shared design also needs a fix first: the Apple and cross-platform producers each treat the other's `music_maps` row as stale, so they would overwrite each other in a loop. Build it when a phone screen needs it, as `PUT /v1/tracks/{id}/music-map` (derived data keyed by audio hash, not an edit).
+- **Upload endpoint.** It needs a streaming multipart write, size limits, a second authorization surface, and a client screen, and rsync does the job better.
+- **Inbox folder with a promotion step.** A better fit for "paths are permanent", but it needs naming, same-filesystem, and ownership decisions. The drop folder works now, and the user guide says never to reorganize it.
+- **`notify` file watching.** Network mounts may send no events, big trees can overflow inotify, and a periodic scan costs one directory walk. A watcher could later cut latency, with the timer kept as the safety net.
+- **Docker image.** The music lives on host storage, `tailscale serve` runs on the host, and nobody has asked. It would add a Dockerfile and a publish step later.
+- **Catalog deltas.** PR 4 ships gzip and a per-revision cache. Deltas need a change log with tombstones for tracks. Measured at 20,000 tracks, a full catalog is 1.8 MB compressed and builds in 0.24 seconds on an M-series Mac, so they are not needed yet (see [the decision record](../decisions/home-server-conflicts.md)).
+- **Local Music Understanding maps on the server.** Too slow on a Pi (days for a large library), and they download models on first use.
+
+## Open for the maintainer
+
+- How large the library is in gigabytes. It sets first-scan time and the Mac mirror's disk needs.
+- Whether the machine name in `https://<machine>.<tailnet>.ts.net` may appear in public certificate transparency logs, which `tailscale serve` HTTPS causes.
+- Whether to support Debian 12 (it would need a static ffmpeg).
