@@ -73,9 +73,15 @@ export function checkSpectrogramKey(itemId: number, log: boolean): string {
 
 export function isArchivePath(path: string): boolean {
   const lower = path.toLowerCase();
-  return (
-    lower.endsWith(".zip") || lower.endsWith(".7z") || lower.endsWith(".rar")
-  );
+  return lower.endsWith(".zip") || lower.endsWith(".7z");
+}
+
+/**
+ * Whether dropping `path` anywhere opens **Check**. That includes `.rar`, which
+ * Overtone can't open, because **Check** explains what to do with it.
+ */
+export function isCheckDropPath(path: string): boolean {
+  return isArchivePath(path) || path.toLowerCase().endsWith(".rar");
 }
 
 export function isFlaggedVerdict(verdict: QualityVerdict): boolean {
@@ -115,7 +121,11 @@ export function stepCheckInspect(delta: -1 | 1): void {
   if (next) useCheck.setState({ inspectedId: next.id });
 }
 
-export async function runCheck(paths: string[]): Promise<void> {
+/** Checks `paths`. `unread` lists picked files that are already known to fail. */
+export async function runCheck(
+  paths: string[],
+  unread: CheckFailure[] = [],
+): Promise<void> {
   if (paths.length === 0) return;
   if (useCheck.getState().running) {
     notify("A quality check is already running.");
@@ -129,7 +139,7 @@ export async function runCheck(paths: string[]): Promise<void> {
     total: 0,
     current: null,
     items: [],
-    failures: [],
+    failures: unread,
     report: null,
     filter: "all",
     inspectedId: null,
@@ -166,7 +176,7 @@ export async function runCheck(paths: string[]): Promise<void> {
       total: report.analyzed + report.skipped,
       current: null,
       items: report.items,
-      failures: report.failures,
+      failures: [...unread, ...report.failures],
       report,
     });
 
@@ -180,10 +190,12 @@ export async function runCheck(paths: string[]): Promise<void> {
       notify("No supported audio files found.");
     } else {
       const flagged = report.verdicts.warning + report.verdicts.suspect;
+      const unreadNote =
+        unread.length > 0 ? `, ${unread.length} couldn't be read` : "";
       notify(
         flagged > 0
-          ? `Checked ${report.analyzed} file(s) — ${flagged} flagged`
-          : `Checked ${report.analyzed} file(s) — all clear`,
+          ? `Checked ${report.analyzed} file(s) — ${flagged} flagged${unreadNote}`
+          : `Checked ${report.analyzed} file(s) — all clear${unreadNote}`,
       );
     }
   } catch (err) {

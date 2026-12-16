@@ -364,16 +364,13 @@ export function Sidebar() {
         count={reviewCount}
         highlight
       />
-      {/* It takes file paths, which Android's file picker doesn't give. */}
-      {!isAndroid() && (
-        <NavItem
-          view="check"
-          icon={<ShieldCheck size={16} aria-hidden="true" />}
-          label="Check"
-          count={checkFlagged > 0 ? checkFlagged : undefined}
-          highlight
-        />
-      )}
+      <NavItem
+        view="check"
+        icon={<ShieldCheck size={16} aria-hidden="true" />}
+        label="Check"
+        count={checkFlagged > 0 ? checkFlagged : undefined}
+        highlight
+      />
       <QuickDoubleNavItem />
       <NavItem
         view="duplicates"

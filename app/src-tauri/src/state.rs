@@ -26,6 +26,7 @@ pub struct AppState {
     library: Result<Mutex<Library>, CommandError>,
     library_path: PathBuf,
     spectrogram_dir: PathBuf,
+    check_files_dir: PathBuf,
     model_dir: PathBuf,
     beats_dir: PathBuf,
     now_playing_dir: PathBuf,
@@ -65,6 +66,8 @@ pub struct AppState {
 pub struct CheckSession {
     pub generation: u64,
     pub extract_dir: Option<tempfile::TempDir>,
+    /// Copies that Android's file picker staged for this session.
+    pub picked_dirs: Vec<PathBuf>,
     pub items: HashMap<u32, CheckedSessionItem>,
 }
 
@@ -73,6 +76,9 @@ impl CheckSession {
         self.generation += 1;
         self.items.clear();
         self.extract_dir = None;
+        for dir in self.picked_dirs.drain(..) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }
 
@@ -98,6 +104,7 @@ impl AppState {
             library,
             library_path,
             spectrogram_dir,
+            check_files_dir: cache_root.join("check-files"),
             model_dir: cache_root.join("models"),
             beats_dir: cache_root.join("beats"),
             now_playing_dir: cache_root.join("now-playing"),
@@ -143,6 +150,12 @@ impl AppState {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn companion_server(&self) -> &Mutex<Option<overtone_companion::CompanionServerHandle>> {
         &self.companion_server
+    }
+
+    /// Where Android keeps picked copies and extracted archives for **Check**.
+    /// `MainActivity.kt` uses the same folder and empties it at launch.
+    pub fn check_files_dir(&self) -> &Path {
+        &self.check_files_dir
     }
 
     /// Beat This! models and cached results.

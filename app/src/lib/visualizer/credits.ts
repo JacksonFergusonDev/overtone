@@ -14,10 +14,10 @@ export interface VisualizerCredit {
 export const VISUALIZER_CREDITS: Partial<
   Record<VisualizerScene, VisualizerCredit>
 > = {
-  cathedral: {
-    label: "Cathedral",
-    author: "Martin",
-    work: "Ported from the MilkDrop preset Underwater Cathedral",
-    url: "https://github.com/projectM-visualizer/presets-cream-of-the-crop/blob/master/Geometric/Cathedral/Martin%20-%20underwater%20cathedral.milk",
+  fractal: {
+    label: "Fractal",
+    author: "Kishimisu",
+    work: "Inspired by the shader art",
+    url: "https://www.shadertoy.com/user/kishimisu",
   },
 };
