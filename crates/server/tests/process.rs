@@ -97,6 +97,8 @@ fn stopping_does_not_wait_for_every_queued_transcode() {
         .arg(&music)
         .args(["--bind", &format!("127.0.0.1:{port}")])
         .env("OVERTONE_FFMPEG", slow_ffmpeg(&base))
+        // Whatever the stand-in writes stays out of the source tree.
+        .current_dir(&base)
         .stderr(Stdio::null())
         .spawn()
         .expect("start");

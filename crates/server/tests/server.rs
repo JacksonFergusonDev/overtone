@@ -7,7 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
-use overtone_companion::{CompanionClient, ensure_track_cached, sync_with_host};
+use overtone_companion::{
+    CompanionClient, CompanionOp, CompanionOpEnvelope, OpsBatchRequest, ensure_track_cached,
+    sync_with_host,
+};
 use overtone_library::Library;
 use overtone_server::{RunningServer, ServerConfig, ServerError, run_pass};
 use overtone_testkit::{Fixture, Signal, write_fixture};
@@ -620,4 +623,51 @@ fn an_upgrade_keeps_one_copy_of_the_old_database_first() {
         Library::schema_version_on_disk(&backup).expect("version"),
         Some(current - 1)
     );
+}
+
+#[test]
+fn a_removal_is_still_remembered_after_months_of_scheduled_passes() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let env = env();
+    let files = three_tracks(&env);
+    let config = config(&env);
+    let prepared = config.prepare().expect("prepare");
+    let cancel = Arc::new(AtomicBool::new(false));
+    run_pass(&prepared, config.settle, 1, &cancel).expect("first pass");
+
+    let mut lib = library(&env);
+    let track = lib
+        .track_by_path(files[0].to_str().expect("utf-8"))
+        .expect("query")
+        .expect("track")
+        .id;
+    let vibe = lib
+        .create_vibe(&"Dubs".parse().expect("path"))
+        .expect("vibe")
+        .id;
+    let now = overtone_companion::token::now_millis();
+    lib.unassign_vibe_at(&[track], vibe, now - 100 * DAY)
+        .expect("removed 100 days ago");
+    run_pass(&prepared, config.settle, 1, &cancel).expect("a later pass");
+
+    // A phone that was offline since before the removal sends its queue.
+    let response = overtone_companion::apply_ops(
+        &mut lib,
+        "phone",
+        &OpsBatchRequest {
+            sent_at: now,
+            ops: vec![CompanionOpEnvelope {
+                op_id: "old-assign".to_owned(),
+                created_at: now - 110 * DAY,
+                op: CompanionOp::VibeAssign {
+                    remote_track_id: track.0,
+                    vibe_slug: "dubs".to_owned(),
+                    vibe_id: Some(vibe.0),
+                },
+            }],
+        },
+    )
+    .expect("ops");
+    assert_eq!(response.skipped.len(), 1, "{response:?}");
+    assert!(lib.track(track).expect("track").vibes.is_empty());
 }
