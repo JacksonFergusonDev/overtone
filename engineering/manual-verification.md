@@ -466,3 +466,4 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 - [ ] Switch directly between **Particles**, **Ink**, and **Flame** on Android: confirm each stays as sharp after the switch as on its first show.
 - [ ] Right after installing, open a native visualizer and press Home at once, before it appears: confirm the app leaves without freezing, and the visualizer draws when you return.
 - [ ] With a native visualizer showing, change the font size or display size in Android's settings and return: confirm the visualizer works when you open it again.
+- [ ] In **Settings > Library folders**, add a folder and check the prompt: **Scan folder only** just indexes, **Scan, audit & map** runs scan, then audit, then maps without a busy-job error, and **Not now** does nothing. On a phone, confirm the three buttons are stacked, full width, and easy to tap.

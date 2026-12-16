@@ -1637,6 +1637,18 @@ details summary {
   gap: 8px;
 }
 
+@media (max-width: 720px) {
+  .dialog-choices {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .dialog-choices .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+}
+
 .shortcuts {
   width: min(760px, 100%);
 }
