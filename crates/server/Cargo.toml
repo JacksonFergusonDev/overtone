@@ -1,0 +1,37 @@
+[package]
+name = "overtone-server"
+description = "Headless Overtone server: owns a music library on an always-on Linux machine, keeps it scanned and audited, and serves the companion API to phones"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "overtone_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "overtone-server"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true, features = ["env"] }
+log.workspace = true
+overtone-companion.workspace = true
+# No DJ software sync: a server has no Serato, Rekordbox or Traktor.
+overtone-core = { workspace = true, default-features = false }
+overtone-fs.workspace = true
+overtone-library.workspace = true
+qrcode.workspace = true
+sysinfo.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["signal", "time", "macros"] }
+
+[dev-dependencies]
+overtone-model.workspace = true
+overtone-testkit.workspace = true
+rusqlite.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -17,8 +17,9 @@ mod walk;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Instant, SystemTime};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
 use overtone_audio::AudioError;
 use overtone_audio::hash::hash_payload;
@@ -51,6 +52,10 @@ pub struct ScanReport {
     /// Tracks under a scanned folder whose file wasn't found. Their records,
     /// vibes, and reports are kept and flagged as missing.
     pub missing: u64,
+    /// New or changed files left for a later scan because they were modified
+    /// less than [`ScanOptions::min_age`] ago, so they may still be copying.
+    #[serde(default)]
+    pub deferred: u64,
     /// Files that couldn't be fully read. Tracks are still stored when the
     /// file exists; a failed hash just leaves `audio_hash` empty.
     pub failed: Vec<ScanFailure>,
@@ -60,6 +65,10 @@ pub struct ScanReport {
     /// The structural import check of new, changed, and not yet checked
     /// files, run after they are saved.
     pub import: crate::import_check::ImportCheckReport,
+    /// Whether the scan was stopped before it finished. What it had read is
+    /// saved, nothing was marked missing, and the next scan does the rest.
+    #[serde(default)]
+    pub cancelled: bool,
     pub elapsed_ms: u64,
 }
 
@@ -111,11 +120,42 @@ pub fn add_root(library: &Library, path: &Path) -> Result<LibraryRoot, CoreError
 const READER_VERSION_SETTING: &str = "scan.reader_version";
 
 /// Options for a scan.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct ScanOptions {
     /// Reread every file, even unchanged ones. Happens automatically when
     /// the metadata reader is newer than the one that filled the library.
     pub refresh: bool,
+    /// Leave alone any new or changed file modified less than this long ago,
+    /// so a file still being copied in is not read, hashed, and stored half
+    /// written. Such files are counted as `deferred`, are never marked
+    /// missing, and are picked up by the first scan after they settle. Zero
+    /// (the default) reads everything, which is what the desktop app does.
+    ///
+    /// A modification time more than an hour in the future is treated as
+    /// settled, so a file with a wrong date can't wait forever.
+    pub min_age: Duration,
+    /// Treat a folder that holds no audio file at all as unreachable when the
+    /// library has tracks in it, instead of marking every one missing. On
+    /// Linux an unplugged drive or a dropped network mount leaves its empty
+    /// mount point behind. Off by default: on a Mac the folder disappears, and
+    /// emptying a library folder there means what it says.
+    pub empty_root_is_unavailable: bool,
+    /// Report a file that can't be opened (no permission, or its disk is gone)
+    /// without saving anything about it, so a later scan reads it once it can.
+    /// Off by default: the track is saved with what is known and, until the
+    /// file changes or tags are refreshed, stays that way. A person can ask
+    /// for that in the app. Nobody is there to ask on a server.
+    pub skip_unreadable: bool,
+    /// Set to `true` to stop the scan. Files being read finish and are saved.
+    pub cancel: Option<Arc<AtomicBool>>,
+}
+
+impl ScanOptions {
+    fn is_cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    }
 }
 
 /// Scans every folder in the library.
@@ -123,13 +163,13 @@ pub fn scan_library(
     library: &mut Library,
     on_progress: &(dyn Fn(ScanProgress) + Sync),
 ) -> Result<ScanReport, CoreError> {
-    scan_library_with(library, ScanOptions::default(), on_progress)
+    scan_library_with(library, &ScanOptions::default(), on_progress)
 }
 
 /// [`scan_library`] with options.
 pub fn scan_library_with(
     library: &mut Library,
-    options: ScanOptions,
+    options: &ScanOptions,
     on_progress: &(dyn Fn(ScanProgress) + Sync),
 ) -> Result<ScanReport, CoreError> {
     let roots: Vec<PathBuf> = library
@@ -148,14 +188,14 @@ pub fn scan_roots(
     roots: &[PathBuf],
     on_progress: &(dyn Fn(ScanProgress) + Sync),
 ) -> Result<ScanReport, CoreError> {
-    scan_roots_with(library, roots, ScanOptions::default(), on_progress)
+    scan_roots_with(library, roots, &ScanOptions::default(), on_progress)
 }
 
 /// [`scan_roots`] with options.
 pub fn scan_roots_with(
     library: &mut Library,
     roots: &[PathBuf],
-    options: ScanOptions,
+    options: &ScanOptions,
     on_progress: &(dyn Fn(ScanProgress) + Sync),
 ) -> Result<ScanReport, CoreError> {
     let reader_version = overtone_audio::tags::READER_VERSION;
@@ -164,7 +204,10 @@ pub fn scan_roots_with(
     let started = Instant::now();
     let mut report = ScanReport::default();
 
-    let walks = walk_all(roots, on_progress, &mut report);
+    let mut walks = walk_all(roots, on_progress, &mut report);
+    if options.empty_root_is_unavailable {
+        drop_emptied_roots(library, &mut walks, &mut report)?;
+    }
     let stored = stored_states(library, &walks)?;
     // FLACs from conversions waiting for relocation aren't tracks yet.
     let waiting = library.pending_conversion_outputs()?;
@@ -173,6 +216,7 @@ pub fn scan_roots_with(
         .filter(|file| !waiting.contains(&file.path))
         .collect();
 
+    let now = unix_millis(SystemTime::now());
     let mut reappeared = Vec::new();
     let mut to_read = Vec::new();
     for file in &found {
@@ -187,12 +231,28 @@ pub fn scan_roots_with(
                     reappeared.push(state.id);
                 }
             }
+            _ if is_unsettled(file, now, options.min_age) => report.deferred += 1,
             _ => to_read.push(*file),
         }
     }
     library.set_missing(&reappeared, None)?;
 
-    read_and_save(library, &to_read, refresh, on_progress, &mut report)?;
+    read_and_save(
+        library,
+        &to_read,
+        &ReadOptions {
+            refresh,
+            skip_unreadable: options.skip_unreadable,
+            is_cancelled: &|| options.is_cancelled(),
+        },
+        on_progress,
+        &mut report,
+    )?;
+    if options.is_cancelled() {
+        report.cancelled = true;
+        report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        return Ok(report);
+    }
     mark_missing(library, &walks, &found, &stored, &mut report)?;
     report.import = crate::import_check::check_pending(library)?;
     if stored_version < reader_version {
@@ -201,6 +261,20 @@ pub fn scan_roots_with(
 
     report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(report)
+}
+
+/// How far ahead of the clock a modification time can be before it stops
+/// counting as "being written right now".
+const MAX_FUTURE_SKEW_MS: i64 = 3_600_000;
+
+/// Whether `file` was modified within `min_age` of `now` (Unix milliseconds).
+fn is_unsettled(file: &FoundFile, now: i64, min_age: Duration) -> bool {
+    if min_age.is_zero() {
+        return false;
+    }
+    let min_age_ms = i64::try_from(min_age.as_millis()).unwrap_or(i64::MAX);
+    file.modified_at > now.saturating_sub(min_age_ms)
+        && file.modified_at <= now.saturating_add(MAX_FUTURE_SKEW_MS)
 }
 
 /// Imports arbitrary audio files and/or folders dropped into the app.
@@ -271,7 +345,12 @@ pub fn import_paths(library: &mut Library, paths: &[PathBuf]) -> Result<ScanRepo
     if !found.is_empty() {
         let refs: Vec<&FoundFile> = found.iter().collect();
         let noop = |_: ScanProgress| {};
-        read_and_save(library, &refs, false, &noop, &mut report)?;
+        let options = ReadOptions {
+            refresh: false,
+            skip_unreadable: false,
+            is_cancelled: &|| false,
+        };
+        read_and_save(library, &refs, &options, &noop, &mut report)?;
         report.import = crate::import_check::check_pending(library)?;
     }
 
@@ -306,6 +385,30 @@ fn walk_all(
     walks
 }
 
+/// Moves every root without a single audio file, but with tracks the library
+/// last saw there, from `walks` to the unavailable ones.
+fn drop_emptied_roots(
+    library: &Library,
+    walks: &mut Vec<RootWalk>,
+    report: &mut ScanReport,
+) -> Result<(), CoreError> {
+    let mut kept = Vec::with_capacity(walks.len());
+    for walk in walks.drain(..) {
+        if walk.files.is_empty()
+            && library
+                .file_states_under(&walk.root)?
+                .iter()
+                .any(|state| state.missing_since.is_none())
+        {
+            report.unavailable_roots.push(walk.root);
+        } else {
+            kept.push(walk);
+        }
+    }
+    *walks = kept;
+    Ok(())
+}
+
 /// Stored records under every walked root, by path.
 fn stored_states(
     library: &Library,
@@ -330,10 +433,16 @@ fn unique_files(walks: &[RootWalk]) -> Vec<&FoundFile> {
         .collect()
 }
 
+struct ReadOptions<'a> {
+    refresh: bool,
+    skip_unreadable: bool,
+    is_cancelled: &'a (dyn Fn() -> bool + Sync),
+}
+
 fn read_and_save(
     library: &mut Library,
     files: &[&FoundFile],
-    refresh: bool,
+    options: &ReadOptions<'_>,
     on_progress: &(dyn Fn(ScanProgress) + Sync),
     report: &mut ScanReport,
 ) -> Result<(), CoreError> {
@@ -341,18 +450,30 @@ fn read_and_save(
     let read = AtomicU64::new(0);
     let mut saved = 0;
     for batch in files.chunks(SAVE_BATCH) {
-        let results: Vec<(ScannedTrack, Option<ScanFailure>)> = batch
+        if (options.is_cancelled)() {
+            break;
+        }
+        let results: Vec<(Option<ScannedTrack>, Option<ScanFailure>)> = batch
             .par_iter()
-            .map(|file| {
-                let result = read_file(file);
+            .filter_map(|file| {
+                if (options.is_cancelled)() {
+                    return None;
+                }
+                let (track, failure) = read_file(file);
+                // Checked after a failure, so a disk that went away while the
+                // file was being read counts too.
+                let skip = options.skip_unreadable
+                    && failure.is_some()
+                    && !is_readable(Path::new(&file.path));
                 let done = read.fetch_add(1, Ordering::Relaxed) + 1;
                 on_progress(ScanProgress::Processing { done, total });
-                result
+                Some(((!skip).then_some(track), failure))
             })
             .collect();
         let (tracks, failures): (Vec<_>, Vec<_>) = results.into_iter().unzip();
+        let tracks: Vec<ScannedTrack> = tracks.into_iter().flatten().collect();
         report.failed.extend(failures.into_iter().flatten());
-        for (_, outcome) in library.upsert_scanned_batch_with(&tracks, refresh)? {
+        for (_, outcome) in library.upsert_scanned_batch_with(&tracks, options.refresh)? {
             match outcome {
                 UpsertOutcome::Inserted => report.added += 1,
                 UpsertOutcome::Updated => report.updated += 1,
@@ -363,6 +484,12 @@ fn read_and_save(
         on_progress(ScanProgress::Saving { done: saved, total });
     }
     Ok(())
+}
+
+/// Whether the file can be opened and read from, whatever is in it.
+pub(crate) fn is_readable(path: &Path) -> bool {
+    use std::io::Read;
+    std::fs::File::open(path).is_ok_and(|mut file| file.read(&mut [0; 1]).is_ok())
 }
 
 /// Reads tags and hashes the audio of one file. Problems are reported, not

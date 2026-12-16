@@ -11,18 +11,40 @@ pub mod protocol;
 pub mod token;
 
 #[cfg(feature = "server")]
+pub mod epoch;
+#[cfg(feature = "mirror")]
+pub mod mirror;
+#[cfg(feature = "server")]
 pub mod server;
 #[cfg(feature = "server")]
 pub mod transcode;
 
 use std::path::PathBuf;
 
+use overtone_library::{Library, LibraryError};
 use thiserror::Error;
+use uuid::Uuid;
+
+/// Library setting holding this machine's persistent companion host ID.
+pub const HOST_ID_SETTING_KEY: &str = "companion_host_id";
+
+/// The persistent random ID that tells phones which host they paired with,
+/// created on first use. The desktop app and `overtone-server` share this.
+pub fn ensure_host_id(library: &Library) -> Result<String, LibraryError> {
+    if let Some(existing) = library.setting::<String>(HOST_ID_SETTING_KEY)?
+        && !existing.is_empty()
+    {
+        return Ok(existing);
+    }
+    let id = Uuid::new_v4().to_string();
+    library.set_setting(HOST_ID_SETTING_KEY, &id)?;
+    Ok(id)
+}
 
 pub use catalog::{SyncImportStats, apply_ops, export_catalog, import_catalog};
 pub use client::{
     CompanionClient, SyncSummary, ensure_track_cached, evict_cache_if_needed,
-    pinned_tracks_to_download, sync_with_host,
+    pinned_tracks_to_download, push_outbox, sync_with_host,
 };
 pub use protocol::{
     CatalogFieldOverride, CatalogResponse, CatalogTrack, CatalogVibe, CompanionOp,
@@ -30,7 +52,9 @@ pub use protocol::{
     PairRequest, PairResponse, PairingPayload, SkippedOp,
 };
 #[cfg(feature = "server")]
-pub use server::{CompanionServerConfig, CompanionServerHandle, start_server};
+pub use server::{
+    CompanionServerConfig, CompanionServerHandle, reachable_urls, start_pairing, start_server,
+};
 
 #[derive(Debug, Error)]
 pub enum CompanionError {
@@ -50,6 +74,8 @@ pub enum CompanionError {
     },
     #[error("invalid pairing code or expired pairing session")]
     InvalidPairingCode,
+    #[error("{0} is another desktop, not the one this pairing is for")]
+    OtherDesktop(String),
     #[error("unauthorized companion token")]
     Unauthorized,
     #[error("track {0} not found")]
@@ -60,4 +86,9 @@ pub enum CompanionError {
     Transcode(String),
     #[error("server error: {0}")]
     Server(String),
+    #[error("can't use the mirror folder {path}: {reason}", path = .path.display())]
+    MirrorFolder { path: PathBuf, reason: String },
+    /// A track that can't be mirrored, in words for the user.
+    #[error("{0}")]
+    Mirror(String),
 }

@@ -1,15 +1,18 @@
 //! Desktop-to-mobile companion sync commands (host server lifecycle on desktop
 //! and pairing/sync/offline-pinning client on mobile).
 
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use overtone_companion::{
-    CompanionClient, CompanionError, CompanionOp, PairingPayload, SyncSummary, ensure_track_cached,
-    evict_cache_if_needed, pinned_tracks_to_download, sync_with_host,
+    CompanionClient, CompanionError, CompanionOp, PairRequest, PairingPayload, SyncSummary,
+    ensure_track_cached, evict_cache_if_needed, pinned_tracks_to_download, sync_with_host,
 };
 use overtone_core::CoreError;
-use overtone_core::library::{CompanionAudioQuality, CompanionDevice, CompanionHost, Library};
-use overtone_core::model::{AudioFormat, Track, TrackId};
+use overtone_core::library::{
+    CompanionAudioQuality, CompanionDevice, CompanionHost, CompanionRejectedOp, Library,
+};
+use overtone_core::model::{AudioFormat, Track, TrackId, VibeId, VibePath};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use ts_rs::TS;
@@ -19,8 +22,6 @@ use super::join_error;
 use crate::error::CommandError;
 use crate::state::AppState;
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-const HOST_ID_SETTING_KEY: &str = "companion_host_id";
 /// Whether the host was running when the app last quit, so it starts again.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 const HOST_ENABLED_SETTING_KEY: &str = "companion_host_enabled";
@@ -50,6 +51,8 @@ pub struct CompanionHostSummary {
     pub pending_ops: u64,
     pub cache_bytes: u64,
     pub pinned_vibes: Vec<String>,
+    /// Edits the desktop turned down in the last 30 days, newest first.
+    pub rejected_ops: Vec<CompanionRejectedOp>,
 }
 
 /// Status of paired desktop hosts on mobile.
@@ -72,14 +75,7 @@ pub struct CompanionDownloadSummary {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn ensure_host_id(library: &Library) -> Result<String, CoreError> {
-    if let Some(existing) = library.setting::<String>(HOST_ID_SETTING_KEY)?
-        && !existing.is_empty()
-    {
-        return Ok(existing);
-    }
-    let id = Uuid::new_v4().to_string();
-    library.set_setting(HOST_ID_SETTING_KEY, &id)?;
-    Ok(id)
+    Ok(overtone_companion::ensure_host_id(library)?)
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -93,16 +89,59 @@ fn default_host_name() -> String {
 /// Records a global Vibe mutation (`VibeCreate`, `VibeRename`, `VibeDelete`)
 /// into the outbox for every paired desktop host.
 pub(crate) fn record_global_op(library: &Library, op: &CompanionOp) {
+    record_global_vibe_op(library, op, &HashMap::new());
+}
+
+/// Each paired host's ID for the Vibe `vibe`, for the hosts that know it. Read
+/// before the Vibe is deleted, because its mapping goes with it.
+pub(crate) fn remote_vibe_ids(library: &Library, vibe: VibeId) -> HashMap<String, i64> {
+    let Ok(hosts) = library.list_companion_hosts() else {
+        return HashMap::new();
+    };
+    hosts
+        .into_iter()
+        .filter_map(|host| {
+            let remote = library
+                .companion_vibe_map(&host.host_id)
+                .ok()?
+                .into_iter()
+                .find_map(|(remote, local)| (local == vibe).then_some(remote))?;
+            Some((host.host_id, remote))
+        })
+        .collect()
+}
+
+/// [`record_global_op`] for an op that names a Vibe, with each host's ID for
+/// it (see [`remote_vibe_ids`]). A host without an ID gets the slug alone.
+pub(crate) fn record_global_vibe_op(
+    library: &Library,
+    op: &CompanionOp,
+    remote_ids: &HashMap<String, i64>,
+) {
     let Ok(hosts) = library.list_companion_hosts() else {
         return;
     };
-    if hosts.is_empty() {
-        return;
-    }
-    let Ok(payload) = serde_json::to_string(op) else {
-        return;
+    // A mirror holds part of the server's library, so deleting a Vibe here says
+    // nothing about the tracks in it that were never mirrored.
+    let mirrored: BTreeSet<String> = match op {
+        CompanionOp::VibeDelete { .. } => library
+            .mirror_configs()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|config| config.host_id)
+            .collect(),
+        _ => BTreeSet::new(),
     };
     for host in hosts {
+        if mirrored.contains(&host.host_id) {
+            continue;
+        }
+        let op = op
+            .clone()
+            .with_vibe_id(remote_ids.get(&host.host_id).copied());
+        let Ok(payload) = serde_json::to_string(&op) else {
+            continue;
+        };
         let op_id = Uuid::new_v4().to_string();
         let _ = library.enqueue_companion_op(&op_id, &host.host_id, op.kind_str(), &payload);
     }
@@ -114,13 +153,72 @@ pub(crate) fn record_track_op<F>(library: &Library, track_id: TrackId, build_op:
 where
     F: FnOnce(i64) -> CompanionOp,
 {
-    let Ok(Some(ct)) = library.companion_track_by_local_id(track_id) else {
+    record_track_vibe_op(library, track_id, None, build_op);
+}
+
+/// The host a track belongs to and its ID there: a track on a paired desktop (a
+/// phone's placeholder), or a track here that is a mirrored copy of a home
+/// server's.
+fn track_on_host(library: &Library, track: TrackId) -> Option<(String, i64)> {
+    if let Ok(Some(ct)) = library.companion_track_by_local_id(track) {
+        return Some((ct.host_id, ct.remote_track_id));
+    }
+    let (host_id, link) = library.mirror_link_for_track(track).ok()??;
+    Some((host_id, link.remote_track_id))
+}
+
+/// Queues the creation of `vibe` for each host of `tracks` that has not been
+/// seen to have it, for example because it was made before pairing. Without
+/// this the host would turn the assignment that follows down as "not found".
+/// Creating a Vibe that exists changes nothing.
+pub(crate) fn record_vibe_unknown_to_hosts(
+    library: &Library,
+    tracks: &[TrackId],
+    vibe: VibeId,
+    path: &VibePath,
+) {
+    let hosts: BTreeSet<String> = tracks
+        .iter()
+        .filter_map(|track| track_on_host(library, *track))
+        .map(|(host_id, _)| host_id)
+        .collect();
+    let known = remote_vibe_ids(library, vibe);
+    let op = CompanionOp::VibeCreate {
+        path: path.to_string(),
+    };
+    let Ok(payload) = serde_json::to_string(&op) else {
         return;
     };
-    let op = build_op(ct.remote_track_id);
+    for host_id in hosts.iter().filter(|host| !known.contains_key(*host)) {
+        let op_id = Uuid::new_v4().to_string();
+        let _ = library.enqueue_companion_op(&op_id, host_id, op.kind_str(), &payload);
+    }
+}
+
+/// [`record_track_op`] for an op that names the Vibe `vibe`, which the host is
+/// told by its own ID when it has one.
+pub(crate) fn record_track_vibe_op<F>(
+    library: &Library,
+    track_id: TrackId,
+    vibe: Option<VibeId>,
+    build_op: F,
+) where
+    F: FnOnce(i64) -> CompanionOp,
+{
+    let Some((host_id, remote_track_id)) = track_on_host(library, track_id) else {
+        return;
+    };
+    let remote_vibe = vibe.and_then(|vibe| {
+        library
+            .companion_vibe_map(&host_id)
+            .ok()?
+            .into_iter()
+            .find_map(|(remote, local)| (local == vibe).then_some(remote))
+    });
+    let op = build_op(remote_track_id).with_vibe_id(remote_vibe);
     if let Ok(payload) = serde_json::to_string(&op) {
         let op_id = Uuid::new_v4().to_string();
-        let _ = library.enqueue_companion_op(&op_id, &ct.host_id, op.kind_str(), &payload);
+        let _ = library.enqueue_companion_op(&op_id, &host_id, op.kind_str(), &payload);
     }
 }
 
@@ -190,7 +288,7 @@ pub(crate) fn original_audio(
 
 /// Cleans up a typed desktop address: `192.168.1.10` becomes
 /// `http://192.168.1.10:4242`. An `https` address keeps its own default port.
-fn normalize_address(input: &str) -> String {
+pub(crate) fn normalize_address(input: &str) -> String {
     let trimmed = input.trim().trim_end_matches('/');
     let (scheme, rest) = trimmed.split_once("://").unwrap_or(("http", trimmed));
     if scheme.eq_ignore_ascii_case("http") && !rest.contains(':') && !rest.contains('/') {
@@ -258,6 +356,18 @@ pub async fn companion_server_status(
     }
 }
 
+/// The file beside the library that remembers the highest catalog revision
+/// phones were told (see `overtone_companion::epoch`). Named after the library
+/// file, so libraries in one folder don't share it.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn epoch_marker_path(library_path: &Path) -> std::path::PathBuf {
+    let mut name = library_path
+        .file_name()
+        .map_or_else(|| "library".into(), std::ffi::OsStr::to_os_string);
+    name.push(".catalog-epoch");
+    library_path.with_file_name(name)
+}
+
 /// Starts the companion host unless it is running, and remembers to start it
 /// with the app from now on.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -272,6 +382,14 @@ pub(crate) async fn start_host(state: &AppState, port: Option<u16>) -> Result<()
         return Ok(());
     }
 
+    // A phone paired with both would see every track twice, and its edits here
+    // would not reach the server.
+    if state.with_library(|library| Ok(!library.mirror_configs()?.is_empty()))? {
+        return Err(CommandError::unavailable(
+            "This Mac mirrors a home server, so it can't host for phones too. Pair your phone with the home server instead.",
+        ));
+    }
+
     let (host_id, saved_port) = state.with_library(|library| {
         Ok((
             ensure_host_id(library)?,
@@ -280,6 +398,29 @@ pub(crate) async fn start_host(state: &AppState, port: Option<u16>) -> Result<()
     })?;
     let host_name = default_host_name();
     let desired_port = port.or(saved_port).unwrap_or(DEFAULT_COMPANION_PORT);
+
+    // A library restored from a backup would hand out IDs again that phones
+    // still hold. The marker remembers what phones were told, so this notices
+    // a restore that left the marker behind. One that brought it back is
+    // caught later, by a phone that saw more than the library has.
+    let library_path = state.library_path().to_path_buf();
+    let epoch_marker = epoch_marker_path(&library_path);
+    let marker = epoch_marker.clone();
+    let new_epoch = tauri::async_runtime::spawn_blocking(move || -> Result<bool, CommandError> {
+        let library = Library::open(&library_path).map_err(CoreError::from)?;
+        let (_, new_epoch) = overtone_companion::epoch::check_on_start(&library, &marker)
+            .map_err(|err| CommandError::io(err.to_string()))?;
+        Ok(new_epoch)
+    })
+    .await
+    .map_err(|err| join_error(&err))??;
+    if new_epoch {
+        log::warn!(
+            "the library is older than, or not the one, the companion host last ran with (a restored backup?): \
+             starting a new catalog epoch, so phones download the full catalog once"
+        );
+    }
+
     let config = |bind_port: u16| overtone_companion::CompanionServerConfig {
         library_path: state.library_path().to_path_buf(),
         host_id: host_id.clone(),
@@ -287,6 +428,8 @@ pub(crate) async fn start_host(state: &AppState, port: Option<u16>) -> Result<()
         transcode_cache_dir: state.companion_transcode_dir().to_path_buf(),
         transcode_cache_limit_bytes: overtone_companion::transcode::DEFAULT_CACHE_LIMIT_BYTES,
         bind_addr: std::net::SocketAddr::from(([0, 0, 0, 0], bind_port)),
+        max_concurrent_transcodes: 2,
+        epoch_marker: Some(epoch_marker.clone()),
     };
 
     let handle = match overtone_companion::start_server(config(desired_port)).await {
@@ -386,7 +529,9 @@ pub async fn companion_create_pairing(
         let handle = guard
             .as_ref()
             .ok_or_else(|| CommandError::internal("companion server not running"))?;
-        Ok(handle.create_pairing())
+        handle
+            .create_pairing()
+            .map_err(|err| CommandError::internal(err.to_string()))
     }
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
@@ -418,42 +563,79 @@ pub fn companion_status(state: State<'_, AppState>) -> Result<CompanionClientSta
                 .into_iter()
                 .map(|p| p.vibe_slug)
                 .collect();
+            let rejected_ops = library
+                .list_rejected_companion_ops()?
+                .into_iter()
+                .filter(|op| op.host_id == host.host_id)
+                .collect();
             summaries.push(CompanionHostSummary {
                 host,
                 pending_ops,
                 cache_bytes,
                 pinned_vibes,
+                rejected_ops,
             });
         }
         Ok(CompanionClientStatus { hosts: summaries })
     })
 }
 
+/// Removes one turned-down edit from the list.
+#[tauri::command(async)]
+pub fn companion_dismiss_rejected_op(
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<bool, CommandError> {
+    state.with_library(|library| Ok(library.delete_rejected_companion_op(id)?))
+}
+
 #[tauri::command]
 pub async fn companion_pair(
     state: State<'_, AppState>,
-    base_url: String,
+    base_urls: Vec<String>,
     code: String,
     device_name: String,
+    host_id: Option<String>,
 ) -> Result<SyncSummary, CommandError> {
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
-        pair(&library_path, &base_url, &code, &device_name)
+        pair(
+            &library_path,
+            &base_urls,
+            &code,
+            &device_name,
+            host_id.as_deref(),
+        )
     })
     .await
     .map_err(|err| join_error(&err))?
 }
 
+/// Pairs at the first address that works. With `host_id`, only that desktop
+/// will do, and the phone's earlier pairing with it is replaced.
 fn pair(
     library_path: &Path,
-    address: &str,
+    addresses: &[String],
     code: &str,
     device_name: &str,
+    host_id: Option<&str>,
 ) -> Result<SyncSummary, CommandError> {
-    let base_url = normalize_address(address);
-    let pair_resp = CompanionClient::pair(&base_url, code, device_name)
-        .map_err(|err| CommandError::io(err.to_string()))?;
     let mut library = Library::open(library_path).map_err(CoreError::from)?;
+    let previous = match host_id {
+        Some(id) => library.companion_host(id).map_err(CoreError::from)?,
+        None => None,
+    };
+    let base_urls: Vec<String> = addresses.iter().map(|a| normalize_address(a)).collect();
+    let (base_url, pair_resp) = CompanionClient::pair_at_any(
+        &base_urls,
+        &PairRequest {
+            code: code.trim().to_string(),
+            device_name: device_name.to_string(),
+            host_id: host_id.map(str::to_string),
+            previous_token: previous.map(|host| host.token),
+        },
+    )
+    .map_err(|err| CommandError::io(err.to_string()))?;
     let host = library
         .upsert_companion_host(
             &pair_resp.host_id,
@@ -651,7 +833,7 @@ fn download_pinned(
 mod tests {
     use overtone_core::library::ScannedTrack;
     use overtone_core::model::{
-        AudioProperties, EmbeddedKeyBpm, MetadataField, NewSuggestion, TrackTags, VibePath,
+        AudioProperties, EmbeddedKeyBpm, MetadataField, NewSuggestion, TrackTags,
     };
     use tauri::async_runtime::block_on;
     use tempfile::TempDir;
@@ -703,10 +885,22 @@ mod tests {
         let phone = app(dir, "phone");
         let code = {
             let guard = desktop.companion_server().lock().expect("lock");
-            guard.as_ref().expect("running").create_pairing().code
+            guard
+                .as_ref()
+                .expect("running")
+                .create_pairing()
+                .expect("pairing")
+                .code
         };
         let address = format!("127.0.0.1:{}", port(desktop));
-        let summary = pair(phone.library_path(), &address, &code, "Phone").expect("pair");
+        let summary = pair(
+            phone.library_path(),
+            std::slice::from_ref(&address),
+            &code,
+            "Phone",
+            None,
+        )
+        .expect("pair");
         assert_eq!(summary.import.tracks_imported, 1);
         (phone, summary.host_id)
     }
@@ -759,6 +953,64 @@ mod tests {
         assert!(third.companion_server().lock().expect("lock").is_none());
     }
 
+    fn catalog_epoch(state: &AppState) -> String {
+        state
+            .with_library(|library| Ok(library.companion_catalog_epoch()?))
+            .expect("epoch")
+    }
+
+    /// Quits the app the way the test above does, leaving the host's files.
+    fn quit(state: AppState) {
+        let handle = state.companion_server().lock().expect("lock").take();
+        handle.expect("running").shutdown();
+    }
+
+    #[test]
+    fn a_restored_library_starts_a_new_catalog_epoch() {
+        let dir = TempDir::new().expect("tempdir");
+        let first = desktop(&dir);
+        let library_file = first.library_path().to_path_buf();
+        let backup = dir.path().join("backup.sqlite");
+        first
+            .with_library(|library| Ok(library.backup_to(&backup)?))
+            .expect("backup");
+
+        // The library moves on and a phone is told about it.
+        first
+            .with_library(|library| {
+                library.create_vibe(&VibePath::parse("Dubs").expect("path"))?;
+                library.create_vibe(&VibePath::parse("Rollers").expect("path"))?;
+                Ok(())
+            })
+            .expect("vibes");
+        let (_phone, _) = paired_phone(&dir, &first);
+        let marker = library_file.with_file_name("library.sqlite.catalog-epoch");
+        assert!(marker.is_file(), "the marker is beside the library");
+        let epoch = catalog_epoch(&first);
+        quit(first);
+
+        // An ordinary restart keeps the epoch.
+        let second = app(&dir, "desktop");
+        block_on(start_host(&second, Some(0))).expect("restart");
+        assert_eq!(catalog_epoch(&second), epoch);
+        quit(second);
+
+        // Someone puts the older library back, and the app starts. The backup
+        // is of the same library, so it has the same epoch, and a revision
+        // from before the one the phone was told.
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(
+                library_file.with_file_name(format!("library.sqlite{suffix}")),
+            );
+        }
+        std::fs::copy(&backup, &library_file).expect("restore");
+        let third = app(&dir, "desktop");
+        assert_eq!(catalog_epoch(&third), epoch);
+        block_on(start_host(&third, Some(0))).expect("start after the restore");
+        assert_ne!(catalog_epoch(&third), epoch, "a new epoch");
+        quit(third);
+    }
+
     #[test]
     fn an_accepted_suggestion_is_queued_for_the_desktop() {
         let dir = TempDir::new().expect("tempdir");
@@ -796,6 +1048,33 @@ mod tests {
                 .expect("field");
             assert_eq!(year.value.as_deref(), Some("2015"));
         }
+    }
+
+    #[test]
+    fn a_vibe_the_desktop_does_not_have_is_created_there_when_it_is_used() {
+        let dir = TempDir::new().expect("tempdir");
+        let desktop = desktop(&dir);
+        // The phone had a Vibe of its own before it was paired.
+        let vibe = crate::commands::vibes::create(&app(&dir, "phone"), "Warmup/Deep")
+            .expect("vibe")
+            .id;
+        let (phone, host_id) = paired_phone(&dir, &desktop);
+        let track = only_track(&phone).id;
+        crate::commands::vibes::assign(&phone, &[track], vibe).expect("assign");
+
+        let mut library = Library::open(phone.library_path()).expect("open");
+        let host = paired_host(&library, &host_id).expect("host");
+        let summary = sync_with_host(&mut library, &host).expect("sync");
+        assert_eq!((summary.ops_pushed, summary.ops_skipped), (2, 0));
+        let on_desktop = only_track(&desktop);
+        let made = desktop
+            .with_library(|library| {
+                let path = VibePath::parse("Warmup/Deep").expect("path");
+                Ok(library.vibe_by_path(&path)?.expect("created").id)
+            })
+            .expect("vibe");
+        assert!(on_desktop.vibes.contains(&made));
+        assert!(only_track(&phone).vibes.contains(&vibe));
     }
 
     #[test]
@@ -880,5 +1159,371 @@ mod tests {
             })
             .expect("prefs");
         assert_eq!(original(&track).expect_err("compact").code, "unavailable");
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_mac_that_mirrors_a_server_does_not_host_for_phones() {
+        use crate::commands::mirror;
+        let dir = TempDir::new().expect("tempdir");
+        let server = desktop(&dir);
+        let code = || {
+            let guard = server.companion_server().lock().expect("lock");
+            let running = guard.as_ref().expect("running");
+            running.create_pairing().expect("pairing").code
+        };
+        let mac = app(&dir, "mac");
+        block_on(start_host(&mac, Some(0))).expect("hosting");
+        let root = dir.path().join("Mirror");
+        let pair = |code: String| {
+            block_on(mirror::pair(
+                &mac,
+                vec![format!("127.0.0.1:{}", port(&server))],
+                code,
+                "Mac mirror".to_owned(),
+                root.to_string_lossy().into_owned(),
+            ))
+        };
+
+        // A folder that can't be used is refused before the code is spent.
+        let code = code();
+        pair(code.clone()).expect_err("no such folder");
+        assert!(mac.companion_server().lock().expect("lock").is_some());
+        std::fs::create_dir(&root).expect("mkdir");
+        let host_id = pair(code).expect("pair").host.host_id;
+
+        assert!(mac.companion_server().lock().expect("lock").is_none());
+        let refused = block_on(start_host(&mac, Some(0))).expect_err("one role at a time");
+        assert_eq!(refused.code, "unavailable");
+        block_on(resume_host(&mac));
+        assert!(mac.companion_server().lock().expect("lock").is_none());
+
+        mirror::unlink(&mac, &host_id).expect("unlink");
+        block_on(start_host(&mac, Some(0))).expect("hosting again");
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_vibe_edit_on_a_mirror_reaches_the_server_but_deleting_one_does_not() {
+        use crate::commands::vibes;
+        use overtone_core::library::{MirrorConfig, MirrorState};
+        let dir = TempDir::new().expect("tempdir");
+        let mac = app(&dir, "mac");
+        let track = mac
+            .with_library(|library| {
+                library.upsert_companion_host("pi", "Pi", "http://pi:4242", "token")?;
+                library.set_mirror_config(&MirrorConfig {
+                    host_id: "pi".to_owned(),
+                    root: "/m".to_owned(),
+                    all_tracks: true,
+                    vibe_slugs: Vec::new(),
+                    vibe_ids: std::collections::BTreeMap::new(),
+                })?;
+                let (track, _) = library.upsert_scanned(&ScannedTrack {
+                    path: "/m/a.flac".to_owned(),
+                    file_size: 1,
+                    modified_at: 1,
+                    audio_hash: Some("a".to_owned()),
+                    properties: AudioProperties::default(),
+                    tags: TrackTags::default(),
+                    embedded: EmbeddedKeyBpm::default(),
+                })?;
+                library.link_mirror_track("pi", track, 42, Some("a"), MirrorState::Linked)?;
+                library.create_vibe(&VibePath::parse("Mine").expect("path"))?;
+                Ok(track)
+            })
+            .expect("seed");
+        let vibe = vibes::vibes(&mac).expect("vibes")[0].id;
+        vibes::assign(&mac, &[track], vibe).expect("assign");
+        vibes::delete(&mac, vibe).expect("delete");
+        let queued: Vec<String> = mac
+            .with_library(|library| Ok(library.list_companion_outbox("pi")?))
+            .expect("outbox")
+            .into_iter()
+            .map(|entry| entry.kind)
+            .collect();
+        assert_eq!(queued, ["vibe_create", "vibe_assign"]);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn an_edit_to_a_mirrored_track_is_queued_for_its_server() {
+        use overtone_core::library::MirrorState;
+        let library = Library::open_in_memory().expect("library");
+        library
+            .upsert_companion_host("pi", "Pi", "http://pi:4242", "token")
+            .expect("host");
+        let scanned = |path: &str, hash: &str| ScannedTrack {
+            path: path.to_owned(),
+            file_size: 1,
+            modified_at: 1,
+            audio_hash: Some(hash.to_owned()),
+            properties: AudioProperties::default(),
+            tags: TrackTags::default(),
+            embedded: EmbeddedKeyBpm::default(),
+        };
+        let mut library = library;
+        let (mirrored, _) = library
+            .upsert_scanned(&scanned("/m/a.flac", "a"))
+            .expect("a");
+        let (other, _) = library
+            .upsert_scanned(&scanned("/m/b.flac", "b"))
+            .expect("b");
+        library
+            .link_mirror_track("pi", mirrored, 42, Some("a"), MirrorState::Linked)
+            .expect("link");
+        let review = |remote_track_id| CompanionOp::SetReview {
+            remote_track_id,
+            review: overtone_core::model::ReviewStatus::VerifiedOk,
+        };
+
+        record_track_op(&library, mirrored, review);
+        record_track_op(&library, other, review);
+
+        let queued = library.list_companion_outbox("pi").expect("outbox");
+        assert_eq!(queued.len(), 1, "only the mirrored track's edit is sent");
+        assert!(queued[0].payload.contains("\"remote_track_id\":42"));
+    }
+
+    /// What a reconnect must leave alone: the mirror's configuration, its
+    /// links, the edits waiting to be sent, and the tracks in the library.
+    #[cfg(desktop)]
+    type Kept = (
+        overtone_core::library::MirrorConfig,
+        Vec<overtone_core::library::MirrorLink>,
+        Vec<String>,
+        usize,
+    );
+
+    #[cfg(desktop)]
+    fn kept(mac: &AppState, host_id: &str) -> Kept {
+        mac.with_library(|library| {
+            Ok((
+                library.mirror_config(host_id)?.expect("config"),
+                library.mirror_links(host_id)?,
+                library
+                    .list_companion_outbox(host_id)?
+                    .into_iter()
+                    .map(|entry| entry.op_id)
+                    .collect(),
+                library.tracks()?.len(),
+            ))
+        })
+        .expect("kept")
+    }
+
+    /// A Mac that mirrors `server`, with a Vibe chosen, a track linked, and an
+    /// edit waiting to be sent.
+    #[cfg(desktop)]
+    fn mirroring(dir: &TempDir, server: &AppState) -> (AppState, String) {
+        use crate::commands::mirror;
+        use overtone_core::library::MirrorState;
+        let mac = app(dir, "mac");
+        let root = dir.path().join("Mirror");
+        std::fs::create_dir(&root).expect("mkdir");
+        let code = {
+            let guard = server.companion_server().lock().expect("lock");
+            guard
+                .as_ref()
+                .expect("running")
+                .create_pairing()
+                .expect("pairing")
+                .code
+        };
+        let host_id = block_on(mirror::pair(
+            &mac,
+            vec![format!("127.0.0.1:{}", port(server))],
+            code,
+            "Mac mirror".to_owned(),
+            root.to_string_lossy().into_owned(),
+        ))
+        .expect("pair")
+        .host
+        .host_id;
+        mac.with_library(|library| {
+            library.set_mirror_vibes(
+                &host_id,
+                &["peak".to_owned()],
+                &[("peak".to_owned(), 3)].into_iter().collect(),
+            )?;
+            let (track, _) = library.upsert_scanned(&ScannedTrack {
+                path: root.join("a.flac").to_string_lossy().into_owned(),
+                file_size: 1,
+                modified_at: 1,
+                audio_hash: Some("a".to_owned()),
+                properties: AudioProperties::default(),
+                tags: TrackTags::default(),
+                embedded: EmbeddedKeyBpm::default(),
+            })?;
+            library.link_mirror_track(&host_id, track, 42, Some("a"), MirrorState::Linked)?;
+            library.enqueue_companion_op("op-1", &host_id, "set_review", "{}")?;
+            Ok(())
+        })
+        .expect("seed");
+        (mac, host_id)
+    }
+
+    #[cfg(desktop)]
+    fn reconnect_mirror(
+        mac: &AppState,
+        host_id: &str,
+        address: &str,
+        code: Option<&str>,
+    ) -> Result<overtone_core::library::CompanionHost, CommandError> {
+        block_on(crate::commands::mirror::reconnect(
+            mac,
+            host_id.to_owned(),
+            vec![address.to_owned()],
+            code.map(str::to_owned),
+        ))
+        .map(|status| status.host)
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_mirror_follows_its_server_to_a_new_address_and_keeps_everything() {
+        let dir = TempDir::new().expect("tempdir");
+        let server = desktop(&dir);
+        let (mac, host_id) = mirroring(&dir, &server);
+        let before = kept(&mac, &host_id);
+        let token = |mac: &AppState| {
+            mac.with_library(|library| Ok(library.companion_host(&host_id)?.expect("host")))
+                .expect("host")
+        };
+        let old = token(&mac);
+
+        // Nothing answers there: the address stays as it was.
+        reconnect_mirror(&mac, &host_id, "127.0.0.1:1", None).expect_err("nothing there");
+        assert_eq!(token(&mac), old);
+
+        let address = format!("localhost:{}", port(&server));
+        let moved = reconnect_mirror(&mac, &host_id, &address, None).expect("reconnect");
+        assert_eq!(moved.base_url, format!("http://{address}"));
+        assert_eq!(moved.token, old.token, "no new pairing without a code");
+        assert_eq!(kept(&mac, &host_id), before);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_mirror_whose_pairing_was_revoked_pairs_again_with_a_new_code() {
+        let dir = TempDir::new().expect("tempdir");
+        let server = desktop(&dir);
+        let (mac, host_id) = mirroring(&dir, &server);
+        let before = kept(&mac, &host_id);
+        let old = mac
+            .with_library(|library| Ok(library.companion_host(&host_id)?.expect("host")))
+            .expect("host");
+        // The server's operator revokes this Mac.
+        server
+            .with_library(|library| {
+                for device in library.list_companion_devices()? {
+                    library.revoke_companion_device(&device.device_id)?;
+                }
+                Ok(())
+            })
+            .expect("revoke");
+        assert!(matches!(
+            CompanionClient::new(&old.base_url, &old.token).health(),
+            Err(CompanionError::Unauthorized)
+        ));
+
+        let code = {
+            let guard = server.companion_server().lock().expect("lock");
+            guard
+                .as_ref()
+                .expect("running")
+                .create_pairing()
+                .expect("pairing")
+                .code
+        };
+        let address = format!("127.0.0.1:{}", port(&server));
+        let host = reconnect_mirror(&mac, &host_id, &address, Some(&code)).expect("pair again");
+        assert_ne!(host.token, old.token);
+        CompanionClient::new(&host.base_url, &host.token)
+            .health()
+            .expect("the new token works");
+        // Nothing was imported, and the setup is as it was.
+        assert_eq!(kept(&mac, &host_id), before);
+        let placeholders = mac
+            .with_library(|library| Ok(library.companion_track_by_remote_id(&host_id, 1)?))
+            .expect("query");
+        assert!(placeholders.is_none(), "no placeholder track was made");
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_mirror_will_not_reconnect_to_another_server_or_during_a_pass() {
+        let dir = TempDir::new().expect("tempdir");
+        let server = desktop(&dir);
+        let (mac, host_id) = mirroring(&dir, &server);
+        let before = kept(&mac, &host_id);
+        let host_before = mac
+            .with_library(|library| Ok(library.companion_host(&host_id)?.expect("host")))
+            .expect("host");
+
+        // Another server, with its own code, that must not receive this one's.
+        let other_dir = TempDir::new().expect("tempdir");
+        let other = desktop(&other_dir);
+        let other_address = format!("127.0.0.1:{}", port(&other));
+        let other_code = {
+            let guard = other.companion_server().lock().expect("lock");
+            guard
+                .as_ref()
+                .expect("running")
+                .create_pairing()
+                .expect("pairing")
+                .code
+        };
+        for code in [None, Some(other_code.as_str())] {
+            let refused =
+                reconnect_mirror(&mac, &host_id, &other_address, code).expect_err("another server");
+            assert!(refused.message.contains("another"), "{}", refused.message);
+        }
+        let unchanged = mac
+            .with_library(|library| Ok(library.companion_host(&host_id)?.expect("host")))
+            .expect("host");
+        assert_eq!(unchanged, host_before);
+        assert_eq!(kept(&mac, &host_id), before);
+        // Its code was never sent, so it still works.
+        let paired =
+            CompanionClient::pair(&format!("http://{other_address}"), &other_code, "Check")
+                .expect("unspent");
+        assert!(!paired.token.is_empty());
+
+        // While a pass runs, the server must not change under it.
+        let address = format!("localhost:{}", port(&server));
+        let pass = mac.begin_mirror().expect("a pass");
+        let busy = reconnect_mirror(&mac, &host_id, &address, None).expect_err("busy");
+        assert_eq!(busy.code, "busy");
+        drop(pass);
+        reconnect_mirror(&mac, &host_id, &address, None).expect("after the pass");
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn choosing_a_vibe_for_a_mirror_keeps_the_server_ids_of_the_others_and_unchoosing_drops_its_own()
+     {
+        let dir = TempDir::new().expect("tempdir");
+        let server = desktop(&dir);
+        let (mac, host_id) = mirroring(&dir, &server);
+        let root = kept(&mac, &host_id).0.root;
+        let set = |slugs: &[&str]| {
+            crate::commands::mirror::set_scope(
+                &mac,
+                host_id.clone(),
+                root.clone(),
+                false,
+                slugs.iter().map(ToString::to_string).collect(),
+            )
+            .expect("scope")
+            .config
+        };
+        // `peak` is chosen, and its server ID (3) is known.
+        let more = set(&["peak", "rollers"]);
+        assert_eq!(more.vibe_ids.get("peak"), Some(&3));
+        assert_eq!(more.vibe_ids.get("rollers"), None, "not known yet");
+        let fewer = set(&["rollers"]);
+        assert!(fewer.vibe_ids.is_empty(), "its ID went with it");
+        assert_eq!(kept(&mac, &host_id).0, fewer, "saved");
     }
 }

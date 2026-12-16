@@ -6,11 +6,21 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# Native audio output (cpal, which links ALSA on Linux) and the visualizer tap.
+# Headless builds such as overtone-server turn it off and need no libasound.
+default = ["playback"]
+playback = ["dep:cpal", "dep:rtrb"]
+
+[[example]]
+name = "quick_double"
+required-features = ["playback"]
+
 [dependencies]
 anyhow.workspace = true
 beat-this.workspace = true
 blake3.workspace = true
-cpal.workspace = true
+cpal = { workspace = true, optional = true }
 lofty.workspace = true
 log.workspace = true
 ebur128.workspace = true
@@ -20,7 +30,7 @@ overtone-fs.workspace = true
 overtone-model.workspace = true
 png.workspace = true
 rayon.workspace = true
-rtrb.workspace = true
+rtrb = { workspace = true, optional = true }
 rubato.workspace = true
 rustfft.workspace = true
 rusty-chromaprint.workspace = true

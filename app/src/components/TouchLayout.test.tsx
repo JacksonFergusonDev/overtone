@@ -33,12 +33,31 @@ const rows = () =>
     .filter((row) => row.dataset.id);
 
 describe("Touch layout", () => {
+  it("shows the artist under the title", async () => {
+    await renderApp();
+    const [first] = rows();
+    const title = within(first).getAllByRole("gridcell")[1];
+    expect(title.querySelector(".row-subtitle")?.textContent).toBeTruthy();
+  });
+
+  it("opens the long-press menu as a sheet that a tap outside closes", async () => {
+    const { user } = await renderApp();
+    const [first] = rows();
+    fireEvent.contextMenu(first);
+    const menu = screen.getByRole("menu", { name: "Context actions" });
+    expect(menu).toHaveClass("sheet");
+    const backdrop = document.querySelector<HTMLElement>(".sheet-backdrop");
+    await user.click(backdrop!);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(usePlayer.getState().currentId).toBeNull();
+  });
+
   it("spaces rows as far apart as they are tall", async () => {
     await renderApp();
     const [first, second] = rows();
     expect(first.style.transform).toBe("translateY(0px)");
-    expect(second.style.transform).toBe("translateY(44px)");
-    expect(first.parentElement?.style.getPropertyValue("--row-h")).toBe("44px");
+    expect(second.style.transform).toBe("translateY(56px)");
+    expect(first.parentElement?.style.getPropertyValue("--row-h")).toBe("56px");
   });
 
   it("plays a tapped track once and doesn't restart it", async () => {

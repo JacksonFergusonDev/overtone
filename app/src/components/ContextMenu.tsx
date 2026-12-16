@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
 import { closeContextMenu, useContextMenu } from "../store/contextMenu";
 
 const VIEWPORT_MARGIN = 8;
@@ -10,6 +11,8 @@ export function ContextMenu() {
   const items = useContextMenu((s) => s.items);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState({ left: x, top: y });
+  // A phone gets a sheet from the bottom edge, in reach of the thumb.
+  const sheet = useMediaQuery(PHONE_LAYOUT);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -37,6 +40,11 @@ export function ContextMenu() {
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
       if (menuRef.current?.contains(event.target as Node)) return;
+      // The backdrop closes the sheet on click, so the tap doesn't land on
+      // whatever is under it once the sheet is gone.
+      if ((event.target as Element | null)?.closest?.(".sheet-backdrop")) {
+        return;
+      }
       closeContextMenu();
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -46,7 +54,11 @@ export function ContextMenu() {
       }
     };
     const onBlur = () => closeContextMenu();
-    const onScroll = () => closeContextMenu();
+    const onScroll = (event: Event) => {
+      // A long menu scrolls on its own.
+      if (menuRef.current?.contains(event.target as Node)) return;
+      closeContextMenu();
+    };
 
     window.addEventListener("mousedown", onPointerDown, true);
     window.addEventListener("keydown", onKeyDown, true);
@@ -62,15 +74,16 @@ export function ContextMenu() {
 
   if (!open) return null;
 
-  return (
+  const menu = (
     <div
       ref={menuRef}
       role="menu"
       aria-label="Context actions"
-      className="context-menu"
-      style={{ left: pos.left, top: pos.top }}
+      className={`context-menu${sheet ? " sheet" : ""}`}
+      style={sheet ? undefined : { left: pos.left, top: pos.top }}
       onContextMenu={(event) => event.preventDefault()}
     >
+      {sheet && <div className="sheet-handle" aria-hidden="true" />}
       {items.map((item, idx) => {
         if (item.type === "separator") {
           return (
@@ -101,5 +114,18 @@ export function ContextMenu() {
         );
       })}
     </div>
+  );
+
+  if (!sheet) return menu;
+  return (
+    <>
+      <div
+        className="sheet-backdrop"
+        aria-hidden="true"
+        onClick={closeContextMenu}
+        onContextMenu={(event) => event.preventDefault()}
+      />
+      {menu}
+    </>
   );
 }

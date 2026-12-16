@@ -1,0 +1,47 @@
+// Gradle init script: resolve Maven Central through Google's GCS mirror.
+// Maven Central rate-limits shared CI and sandbox IPs with HTTP 429, and the
+// mirror avoids those failures for :buildSrc and :app. The Android workflow
+// copies this to ~/.gradle/init.d/, and scripts/android.sh does on Linux.
+def gcsMirror = "https://maven-central.storage-download.googleapis.com/maven2/"
+
+settingsEvaluated { settings ->
+    def repos = settings.pluginManagement.repositories
+    if (repos.isEmpty()) {
+        repos.gradlePluginPortal()
+    }
+    def mirror = repos.maven {
+        name = "GoogleMavenCentralMirror"
+        url = uri(gcsMirror)
+    }
+    repos.remove(mirror)
+    repos.addFirst(mirror)
+}
+
+allprojects {
+    buildscript {
+        repositories {
+            all { ArtifactRepository repo ->
+                if (repo instanceof MavenArtifactRepository &&
+                    repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
+                    repo.url = uri(gcsMirror)
+                }
+            }
+            maven {
+                name = "GoogleMavenCentralMirror"
+                url = uri(gcsMirror)
+            }
+        }
+    }
+    repositories {
+        all { ArtifactRepository repo ->
+            if (repo instanceof MavenArtifactRepository &&
+                repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
+                repo.url = uri(gcsMirror)
+            }
+        }
+        maven {
+            name = "GoogleMavenCentralMirror"
+            url = uri(gcsMirror)
+        }
+    }
+}

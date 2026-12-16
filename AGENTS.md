@@ -22,6 +22,11 @@
 - In a new checkout, or when a tool is missing, run `just setup` (or `scripts/setup-dev.sh` before `just` is installed). It installs the Homebrew tools, the pinned Rust toolchain, the frontend dependencies, and the Git hooks, and it is safe to rerun. `just setup --check` reports what is missing without changing anything. Do not install these by hand first.
 - If `local/` has no audio files, run `just setup` (or only the download: `uv run --directory scripts --locked python fetch_free_music.py`) to fetch free, openly licensed test tracks into `local/free-music/`. The download only adds files and skips anything that already exists, so it is safe when `local/` holds a user's own clones. Use `local/music/` clones of the real library instead when they exist, and never commit downloaded audio.
 
+### Which setup to run
+
+- On an Apple Silicon Mac, run `just setup` (see above).
+- In a Linux container, or on any Linux x86_64 or arm64 machine, run `scripts/setup-linux.sh` (`just setup-linux` once `just` is installed), then `export PATH="$HOME/.local/bin:$PATH"` so `just`, `prek`, and the newer ffmpeg are found. Add `--android` to build the Android APK, which needs `dl.google.com`. Read [platform boundary](engineering/platform-boundary.md) before claiming something is verified: Linux can't run Apple's frameworks, Metal, WKWebView, the DJ apps, or an Android emulator, so say what you could not check and add it to [engineering/manual-verification.md](engineering/manual-verification.md).
+
 ## Verification
 
 - Run `prek install` in a new checkout or when hooks are missing. See [development setup](README.md#development) for dependencies. Run `just sync` after dependency changes so the pnpm lockfile hook can check them offline.

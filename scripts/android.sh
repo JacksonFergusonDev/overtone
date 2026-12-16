@@ -2,6 +2,13 @@
 # Sets up and launches an Android emulator or builds the Android APK locally.
 #
 # usage: scripts/android.sh <setup|check|emu|dev|lint|build|push-music [dir]>
+#        scripts/android.sh <setup|check> --build-only
+#
+# --build-only installs and checks only what building the APK needs (JDK, Rust
+# target, platform tools, NDK) and skips the emulator, system image, and AVD.
+# It is the setup for Linux machines without KVM, such as agent containers,
+# which can build the APK but can't run it. On Linux, `setup` also downloads
+# Google's command-line tools itself, because no package manager has them.
 #
 # On Apple Silicon Macs, this uses native arm64-v8a emulator images via
 # Hypervisor.framework so the emulator runs the same aarch64 ABI as modern
@@ -20,6 +27,11 @@ API_LEVEL="35"
 # 5554, which another emulator may use.
 EMU_PORT="5584"
 NDK_VERSION="27.2.12479018"
+# Google's command-line tools for Linux, from dl.google.com. Pinned with the
+# SHA-1 that Google's repository2-3.xml lists for this file.
+CMDLINE_TOOLS_ZIP="commandlinetools-linux-17093898_latest.zip"
+CMDLINE_TOOLS_SHA1="004febf4fc1c08a429c3a8bb9811ce5b48c69652"
+BUILD_ONLY=0
 
 if [[ "$(uname -m)" == "arm64" || "$(uname -m)" == "aarch64" ]]; then
     EMU_ABI="arm64-v8a"
@@ -114,6 +126,34 @@ export_env() {
     export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 }
 
+# Linux only: downloads Google's command-line tools into
+# $ANDROID_HOME/cmdline-tools/latest when sdkmanager isn't there yet.
+install_cmdline_tools_linux() {
+    local dest="$ANDROID_HOME/cmdline-tools/latest"
+    [[ -x "$dest/bin/sdkmanager" ]] && return 0
+    local tool
+    for tool in curl unzip sha1sum; do
+        command -v "$tool" >/dev/null 2>&1 || {
+            echo "error: '${tool}' is required to download the Android command-line tools." >&2
+            exit 1
+        }
+    done
+    local tmp
+    tmp="$(mktemp -d)"
+    echo "Downloading the Android command-line tools (${CMDLINE_TOOLS_ZIP})..."
+    curl -fsSL --retry 3 -o "$tmp/tools.zip" "https://dl.google.com/android/repository/${CMDLINE_TOOLS_ZIP}"
+    if [[ "$(sha1sum "$tmp/tools.zip" | cut -d' ' -f1)" != "$CMDLINE_TOOLS_SHA1" ]]; then
+        echo "error: ${CMDLINE_TOOLS_ZIP} does not match its pinned SHA-1; not installing it." >&2
+        rm -rf "$tmp"
+        exit 1
+    fi
+    unzip -q "$tmp/tools.zip" -d "$tmp/unpacked"
+    mkdir -p "$ANDROID_HOME/cmdline-tools"
+    rm -rf "$dest"
+    mv "$tmp/unpacked/cmdline-tools" "$dest"
+    rm -rf "$tmp"
+}
+
 cmd_setup() {
     if [[ "$(uname -s)" == "Darwin" ]]; then
         if ! command -v brew >/dev/null 2>&1; then
@@ -133,6 +173,9 @@ cmd_setup() {
 
     export_env
     mkdir -p "$ANDROID_HOME"
+    if [[ "$(uname -s)" == "Linux" ]]; then
+        install_cmdline_tools_linux
+    fi
 
     local sdkmanager
     sdkmanager="$(find_cmdline_tool sdkmanager)" || {
@@ -146,13 +189,19 @@ cmd_setup() {
     echo "Accepting Android SDK licenses..."
     yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
 
-    echo "Installing Android NDK ${NDK_VERSION}, emulator, and ${EMU_ABI} system image..."
-    "$sdkmanager" --sdk_root="$ANDROID_HOME" \
-        "cmdline-tools;latest" \
-        "platform-tools" \
-        "emulator" \
-        "ndk;${NDK_VERSION}" \
-        "$SYSTEM_IMAGE"
+    local packages=("cmdline-tools;latest" "platform-tools" "ndk;${NDK_VERSION}")
+    if [[ "$BUILD_ONLY" -eq 1 ]]; then
+        echo "Installing Android platform tools and NDK ${NDK_VERSION} (--build-only: no emulator)..."
+    else
+        echo "Installing Android NDK ${NDK_VERSION}, emulator, and ${EMU_ABI} system image..."
+        packages+=("emulator" "$SYSTEM_IMAGE")
+    fi
+    "$sdkmanager" --sdk_root="$ANDROID_HOME" "${packages[@]}"
+
+    if [[ "$BUILD_ONLY" -eq 1 ]]; then
+        echo "Android build tooling installed. Run 'just android-build' to build the debug APK."
+        return 0
+    fi
 
     # avdmanager looks for system images in the SDK it was installed in, so
     # name this one, in case it is Homebrew's copy.
@@ -190,12 +239,14 @@ cmd_check() {
     local ndk_dir="${NDK_HOME:-${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/$NDK_VERSION}}"
     [[ -f "$ndk_dir/source.properties" ]] || missing+="Android NDK ${NDK_VERSION}"$'\n'
 
-    [[ -d "$ANDROID_HOME/${SYSTEM_IMAGE//;//}" ]] || missing+="Android ${API_LEVEL} ${EMU_ABI} system image"$'\n'
-    local emulator="$ANDROID_HOME/emulator/emulator"
-    if [[ ! -x "$emulator" ]]; then
-        missing+="Android emulator"$'\n'
-    elif ! "$emulator" -list-avds 2>/dev/null | grep -x "$AVD_NAME" >/dev/null; then
-        missing+="Android virtual device '${AVD_NAME}'"$'\n'
+    if [[ "$BUILD_ONLY" -eq 0 ]]; then
+        [[ -d "$ANDROID_HOME/${SYSTEM_IMAGE//;//}" ]] || missing+="Android ${API_LEVEL} ${EMU_ABI} system image"$'\n'
+        local emulator="$ANDROID_HOME/emulator/emulator"
+        if [[ ! -x "$emulator" ]]; then
+            missing+="Android emulator"$'\n'
+        elif ! "$emulator" -list-avds 2>/dev/null | grep -x "$AVD_NAME" >/dev/null; then
+            missing+="Android virtual device '${AVD_NAME}'"$'\n'
+        fi
     fi
 
     [[ -n "$missing" ]] || return 0
@@ -271,12 +322,22 @@ cmd_emu() {
     echo "Android emulator '${AVD_NAME}' is ready."
 }
 
+# Linux only: Maven Central answers shared and sandbox IPs with HTTP 429, so
+# resolve it through Google's mirror, as the Android workflow does.
+use_gradle_mirror() {
+    [[ "$(uname -s)" == "Linux" ]] || return 0
+    local dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+    mkdir -p "$dir"
+    cp scripts/gradle/maven-mirror.init.gradle "$dir/overtone-maven-mirror.gradle"
+}
+
 cmd_dev() {
     cmd_emu
     if [[ -z "${NDK_HOME:-}" ]]; then
         echo "error: Android NDK not found. Run 'just android-setup' first." >&2
         exit 1
     fi
+    use_gradle_mirror
     pnpm --dir app tauri android dev
 }
 
@@ -311,6 +372,7 @@ cmd_build() {
         echo "error: Android NDK not found. Run 'just android-setup' first." >&2
         exit 1
     fi
+    use_gradle_mirror
     pnpm --dir app tauri android build --apk --debug --target aarch64
     echo "Built debug APK(s):"
     find app/src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -print
@@ -338,6 +400,13 @@ cmd_push_music() {
     echo "Done. In Overtone Settings > Library folders, add /storage/emulated/0/Music and scan."
 }
 
+if [[ "${2:-}" == "--build-only" ]]; then
+    case "${1:-}" in
+        setup | check) BUILD_ONLY=1 ;;
+        *) echo "error: --build-only only applies to setup and check." >&2; exit 2 ;;
+    esac
+fi
+
 case "${1:-}" in
     setup) cmd_setup ;;
     check) cmd_check ;;
@@ -347,7 +416,7 @@ case "${1:-}" in
     build) cmd_build ;;
     push-music) cmd_push_music "${2:-}" ;;
     *)
-        echo "usage: scripts/android.sh <setup|check|emu|dev|lint|build|push-music [dir]>" >&2
+        echo "usage: scripts/android.sh <setup|check [--build-only]|emu|dev|lint|build|push-music [dir]>" >&2
         exit 2
         ;;
 esac
