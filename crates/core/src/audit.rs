@@ -12,7 +12,7 @@
 //! [`key`]: overtone_audio::analysis::key
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
@@ -45,6 +45,10 @@ pub struct AuditOptions {
     /// Set to `true` to stop the audit. Tracks already being analyzed
     /// finish and are saved; the rest are skipped.
     pub cancel: Option<Arc<AtomicBool>>,
+    /// Save nothing about a file that can't be opened and count it as skipped,
+    /// so a later audit tries again. Off by default: it is saved as Unchecked,
+    /// with the reason, and stays so until someone audits it again.
+    pub skip_unreadable: bool,
 }
 
 impl Default for AuditOptions {
@@ -52,6 +56,7 @@ impl Default for AuditOptions {
         Self {
             threads: DEFAULT_AUDIT_THREADS,
             cancel: None,
+            skip_unreadable: false,
         }
     }
 }
@@ -200,6 +205,9 @@ pub fn audit_tracks_with(
         ..AnalysisOptions::default()
     };
     report.ffmpeg_available = analysis_options.fallback.is_some();
+    let skip_unreadable = options.skip_unreadable;
+    let unreadable = AtomicU32::new(0);
+    let unreadable_ref = &unreadable;
     let cancel = options.cancel;
     let is_cancelled = move || {
         cancel
@@ -226,6 +234,10 @@ pub fn audit_tracks_with(
                             by_ffmpeg: analysis.decoded_by_ffmpeg,
                             key: analysis.key.flatten(),
                         },
+                        Err(_) if skip_unreadable && !crate::scan::is_readable(path) => {
+                            unreadable_ref.fetch_add(1, Ordering::Relaxed);
+                            return;
+                        }
                         Err(err) => Finished {
                             record: AnalysisRecord {
                                 track: *id,
@@ -281,7 +293,7 @@ pub fn audit_tracks_with(
         Ok(())
     })?;
     report.skipped = total.saturating_sub(report.analyzed);
-    report.cancelled = report.skipped > 0;
+    report.cancelled = report.skipped > unreadable.into_inner();
     report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(report)
 }
@@ -502,6 +514,7 @@ mod tests {
         let options = AuditOptions {
             threads: 2,
             cancel: Some(Arc::clone(&cancel)),
+            ..AuditOptions::default()
         };
         let report = audit_tracks_with(&mut temp.library, &ids, options, &|_| {}).expect("audit");
         assert!(report.cancelled);
@@ -513,6 +526,7 @@ mod tests {
         let options = AuditOptions {
             threads: 2,
             cancel: Some(cancel),
+            ..AuditOptions::default()
         };
         let report = audit_tracks_with(&mut temp.library, &ids, options, &|_| {}).expect("audit");
         assert!(!report.cancelled);
