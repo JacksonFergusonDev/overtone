@@ -82,10 +82,8 @@ fn default_host_name() -> String {
 }
 
 /// Records a global Vibe mutation (`VibeCreate`, `VibeRename`, `VibeDelete`)
-/// into the outbox for every paired desktop host, and bumps the desktop
-/// companion revision counter so mobile clients see local edits.
+/// into the outbox for every paired desktop host.
 pub(crate) fn record_global_op(library: &Library, op: &CompanionOp) {
-    let _ = library.bump_companion_server_rev();
     let Ok(hosts) = library.list_companion_hosts() else {
         return;
     };
@@ -102,12 +100,11 @@ pub(crate) fn record_global_op(library: &Library, op: &CompanionOp) {
 }
 
 /// Records a track-scoped mutation into the companion outbox if `track_id`
-/// belongs to a paired desktop host, and bumps the desktop revision counter.
+/// belongs to a paired desktop host.
 pub(crate) fn record_track_op<F>(library: &Library, track_id: TrackId, build_op: F)
 where
     F: FnOnce(i64) -> CompanionOp,
 {
-    let _ = library.bump_companion_server_rev();
     let Ok(Some(ct)) = library.companion_track_by_local_id(track_id) else {
         return;
     };
@@ -227,6 +224,7 @@ pub async fn companion_start_server(
             host_id: host_id.clone(),
             host_name: host_name.clone(),
             transcode_cache_dir: state.companion_transcode_dir().to_path_buf(),
+            transcode_cache_limit_bytes: overtone_companion::transcode::DEFAULT_CACHE_LIMIT_BYTES,
             bind_addr: std::net::SocketAddr::from(([0, 0, 0, 0], bind_port)),
         };
 
@@ -408,7 +406,7 @@ pub fn companion_set_prefs(
                 name: host_id.clone(),
             })
         })?;
-        let _ = evict_cache_if_needed(library, &host);
+        let _ = evict_cache_if_needed(library, &host, None);
         Ok(host)
     })
 }

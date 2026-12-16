@@ -8,7 +8,7 @@ license.workspace = true
 
 [features]
 default = ["server"]
-server = ["dep:axum", "dep:overtone-ffmpeg", "dep:tokio"]
+server = ["dep:axum", "dep:overtone-ffmpeg", "dep:tokio", "dep:tokio-util"]
 
 [dependencies]
 overtone-library.workspace = true
@@ -24,8 +24,11 @@ uuid.workspace = true
 axum = { workspace = true, optional = true }
 overtone-ffmpeg = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
 
 [dev-dependencies]
+overtone-ffmpeg.workspace = true
+rusqlite.workspace = true
 tempfile.workspace = true
 
 [lints]
