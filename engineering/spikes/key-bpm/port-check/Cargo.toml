@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 overtone-audio = { path = "../../../../crates/audio" }
 overtone-model = { path = "../../../../crates/model" }
-walkdir = "2"
+walkdir = "3"
 rayon = "1"
 
 [build-dependencies]
