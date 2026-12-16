@@ -18,6 +18,7 @@
 - [Lossless conversion to FLAC](decisions/lossless-conversion.md)
 - [Player compatibility for USB exports](decisions/player-compatibility.md)
 - [DJ software sync: Serato, Rekordbox, and Traktor Rust ecosystems](decisions/dj-software-sync.md)
+- [QR codes for pairing a phone](decisions/pairing-qr-codes.md)
 - [Vibe tags in audio files and DJ software](decisions/vibe-tags.md)
 - [Writing Comment tags safely](decisions/tag-writing.md)
 - [Key and BPM from tags and DJ app libraries](decisions/key-and-bpm.md)

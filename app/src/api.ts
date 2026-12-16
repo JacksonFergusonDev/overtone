@@ -659,8 +659,22 @@ export const commands = {
   companionRevokeDevice: (deviceId: string) =>
     invoke<boolean>("companion_revoke_device", { deviceId }),
   companionStatus: () => invoke<CompanionClientStatus>("companion_status"),
-  companionPair: (baseUrl: string, code: string, deviceName: string) =>
-    invoke<SyncSummary>("companion_pair", { baseUrl, code, deviceName }),
+  /**
+   * Pairs at the first of `baseUrls` that works. With `hostId`, only that
+   * desktop will do, and this phone's earlier pairing with it is replaced.
+   */
+  companionPair: (
+    baseUrls: string[],
+    code: string,
+    deviceName: string,
+    hostId: string | null,
+  ) =>
+    invoke<SyncSummary>("companion_pair", {
+      baseUrls,
+      code,
+      deviceName,
+      hostId,
+    }),
   companionUnpair: (hostId: string) =>
     invoke<boolean>("companion_unpair", { hostId }),
   companionSetAddress: (hostId: string, baseUrl: string) =>

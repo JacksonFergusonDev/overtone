@@ -15,8 +15,8 @@ use ts_rs::TS;
 use crate::CompanionError;
 use crate::catalog::{SyncImportStats, drop_cached_audio, import_catalog};
 use crate::protocol::{
-    CatalogResponse, CompanionOp, CompanionOpEnvelope, HealthResponse, OpsBatchRequest,
-    OpsBatchResponse, PairRequest, PairResponse,
+    CatalogResponse, CompanionOp, CompanionOpEnvelope, HealthResponse, IdentityResponse,
+    OpsBatchRequest, OpsBatchResponse, PairRequest, PairResponse,
 };
 use crate::token::now_millis;
 
@@ -83,14 +83,74 @@ impl CompanionClient {
         code: &str,
         device_name: &str,
     ) -> Result<PairResponse, CompanionError> {
+        Self::pair_with(
+            base_url,
+            &PairRequest {
+                code: code.trim().to_string(),
+                device_name: device_name.to_string(),
+                host_id: None,
+                previous_token: None,
+            },
+        )
+    }
+
+    /// Tries each of a desktop's addresses in turn and returns the first that
+    /// pairs.
+    ///
+    /// With a `host_id`, each address is first asked which host it is. Away
+    /// from home, the desktop's Wi-Fi address can belong to any device, and only
+    /// the desktop meant gets the code and the phone's earlier token. Its answer
+    /// is final: another address is the same desktop, where a wrong code would
+    /// only use up one more guess.
+    pub fn pair_at_any(
+        base_urls: &[String],
+        request: &PairRequest,
+    ) -> Result<(String, PairResponse), CompanionError> {
+        let mut failure = None;
+        for base_url in base_urls {
+            let error = match &request.host_id {
+                Some(expected) => match Self::host_id_at(base_url) {
+                    Ok(found) if found == *expected => {
+                        let response = Self::pair_with(base_url, request)?;
+                        return Ok((base_url.clone(), response));
+                    }
+                    Ok(_) => CompanionError::OtherDesktop(base_url.clone()),
+                    Err(error) => error,
+                },
+                None => match Self::pair_with(base_url, request) {
+                    Ok(response) => return Ok((base_url.clone(), response)),
+                    Err(error) => error,
+                },
+            };
+            // Another Overtone says more than an address without one.
+            if failure.is_none() || matches!(error, CompanionError::OtherDesktop(_)) {
+                failure = Some(error);
+            }
+        }
+        Err(failure.unwrap_or_else(|| CompanionError::Http("no address to pair with".to_string())))
+    }
+
+    /// The ID of the host at `base_url`. Sends nothing but the request.
+    fn host_id_at(base_url: &str) -> Result<String, CompanionError> {
+        let url = format!("{}/v1/identity", base_url.trim_end_matches('/'));
+        let mut resp = agent(CONNECT_TIMEOUT)
+            .get(&url)
+            .call()
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        parse_json_response::<IdentityResponse>(&mut resp)
+            .map(|identity| identity.host_id)
+            .map_err(|_| CompanionError::Http(format!("no Overtone host at {base_url}")))
+    }
+
+    /// Sends one pairing request to `base_url`.
+    pub fn pair_with(
+        base_url: &str,
+        request: &PairRequest,
+    ) -> Result<PairResponse, CompanionError> {
         let url = format!("{}/v1/pair", base_url.trim_end_matches('/'));
-        let req = PairRequest {
-            code: code.trim().to_string(),
-            device_name: device_name.to_string(),
-        };
         let mut resp = agent(READ_TIMEOUT)
             .post(&url)
-            .send_json(&req)
+            .send_json(request)
             .map_err(|e| CompanionError::Http(e.to_string()))?;
         let status = resp.status().as_u16();
         let body = resp

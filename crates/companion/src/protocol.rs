@@ -11,6 +11,14 @@ use ts_rs::TS;
 /// Companion HTTP protocol version.
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// Response from `GET /v1/identity`, the one request that needs no token. A
+/// phone asks it which host is at an address before it sends a pairing code
+/// there. The ID is random and says nothing about the host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdentityResponse {
+    pub host_id: String,
+}
+
 /// Response from `GET /v1/health`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -44,6 +52,14 @@ pub struct PairingPayload {
 pub struct PairRequest {
     pub code: String,
     pub device_name: String,
+    /// The desktop the phone means to pair with, when it knows. Any other
+    /// desktop refuses without using up its code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
+    /// The phone's token from an earlier pairing with this desktop, which the
+    /// new one replaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_token: Option<String>,
 }
 
 /// Response body from `POST /v1/pair`.

@@ -22,8 +22,8 @@ use uuid::Uuid;
 use crate::CompanionError;
 use crate::catalog::{apply_ops, export_catalog};
 use crate::protocol::{
-    AudioQuery, HealthResponse, OpsBatchRequest, PROTOCOL_VERSION, PairRequest, PairResponse,
-    PairingPayload,
+    AudioQuery, HealthResponse, IdentityResponse, OpsBatchRequest, PROTOCOL_VERSION, PairRequest,
+    PairResponse, PairingPayload,
 };
 use crate::token::{ActivePairing, generate_token, hash_token};
 use crate::transcode::{AudioSource, TranscodeCache, resolve_audio_file};
@@ -115,6 +115,7 @@ pub async fn start_server(
     };
 
     let app = Router::new()
+        .route("/v1/identity", get(handle_identity))
         .route("/v1/health", get(handle_health))
         .route("/v1/pair", post(handle_pair))
         .route("/v1/catalog", get(handle_catalog))
@@ -214,6 +215,19 @@ async fn handle_pair(
     State(state): State<ServerState>,
     Json(req): Json<PairRequest>,
 ) -> Result<Json<PairResponse>, (StatusCode, String)> {
+    if req
+        .host_id
+        .as_ref()
+        .is_some_and(|id| *id != state.config.host_id)
+    {
+        return Err((
+            StatusCode::CONFLICT,
+            format!(
+                "this is {}, not the desktop asked for",
+                state.config.host_name
+            ),
+        ));
+    }
     let matched = {
         let mut guard = state.pairing.lock().map_err(|_| {
             (
@@ -242,11 +256,24 @@ async fn handle_pair(
     let token_hash = hash_token(&token);
     let lib_path = state.config.library_path.clone();
 
+    let previous_hash = req.previous_token.as_deref().map(hash_token);
     let device_id_clone = device_id.clone();
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         let lib = Library::open(&lib_path).map_err(|e| e.to_string())?;
-        lib.insert_companion_device(&device_id_clone, &device_name, &token_hash)
+        let old = match previous_hash {
+            Some(hash) => lib
+                .find_active_companion_device_by_token_hash(&hash)
+                .map_err(|e| e.to_string())?,
+            None => None,
+        };
+        // A phone that pairs again keeps the name it was given first.
+        let name = old.as_ref().map_or(&device_name, |device| &device.name);
+        lib.insert_companion_device(&device_id_clone, name, &token_hash)
             .map_err(|e| e.to_string())?;
+        if let Some(old) = old {
+            lib.revoke_companion_device(&old.device_id)
+                .map_err(|e| e.to_string())?;
+        }
         Ok(())
     })
     .await
@@ -259,6 +286,12 @@ async fn handle_pair(
         device_id,
         token,
     }))
+}
+
+async fn handle_identity(State(state): State<ServerState>) -> Json<IdentityResponse> {
+    Json(IdentityResponse {
+        host_id: state.config.host_id.clone(),
+    })
 }
 
 async fn handle_health(

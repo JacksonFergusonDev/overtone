@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use overtone_companion::server::{CompanionServerHandle, start_server};
 use overtone_companion::token::{MAX_PAIRING_ATTEMPTS, now_millis};
 use overtone_companion::{
-    CompanionClient, CompanionError, CompanionOp, CompanionServerConfig, SyncSummary,
+    CompanionClient, CompanionError, CompanionOp, CompanionServerConfig, PairRequest, SyncSummary,
     ensure_track_cached, pinned_tracks_to_download, sync_with_host,
 };
 use overtone_library::{CompanionAudioQuality, CompanionHost, Library, ScannedTrack};
@@ -173,6 +173,137 @@ fn guessing_pairing_codes_withdraws_the_code() {
     }
     let late = CompanionClient::pair(&pair.url(), &code, "Stranger");
     assert!(matches!(late, Err(CompanionError::InvalidPairingCode)));
+}
+
+fn pair_request(code: &str, host_id: &str) -> PairRequest {
+    PairRequest {
+        code: code.to_string(),
+        device_name: "Phone".to_string(),
+        host_id: Some(host_id.to_string()),
+        previous_token: None,
+    }
+}
+
+#[test]
+fn pairing_moves_on_from_an_address_that_does_not_answer() {
+    let pair = Pair::new();
+    let code = pair.server.create_pairing().code;
+    // Port 9 refuses the connection, like a LAN address away from home.
+    let urls = ["http://127.0.0.1:9".to_string(), pair.url()];
+    let (url, response) =
+        CompanionClient::pair_at_any(&urls, &pair_request(&code, HOST)).expect("pair");
+    assert_eq!(url, pair.url());
+    assert_eq!(response.host_id, HOST);
+
+    let wrong = CompanionClient::pair_at_any(&urls, &pair_request("not-it", HOST));
+    assert!(matches!(wrong, Err(CompanionError::InvalidPairingCode)));
+}
+
+#[test]
+fn another_desktop_refuses_without_using_up_its_code() {
+    let pair = Pair::new();
+    let code = pair.server.create_pairing().code;
+    let urls = [pair.url()];
+    let refused = CompanionClient::pair_at_any(&urls, &pair_request(&code, "another-mac"));
+    assert!(matches!(refused, Err(CompanionError::OtherDesktop(_))));
+    // The desktop refuses too, for a client that doesn't ask first.
+    let refused = CompanionClient::pair_with(&urls[0], &pair_request(&code, "another-mac"));
+    assert!(matches!(
+        refused,
+        Err(CompanionError::HttpStatus { status: 409, .. })
+    ));
+    CompanionClient::pair_at_any(&urls, &pair_request(&code, HOST)).expect("code still works");
+}
+
+/// A web server that answers every request with a 404, like a router at the
+/// Mac's home address on another network. Returns everything it is sent.
+fn stranger() -> (String, std::sync::mpsc::Receiver<String>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    let (sender, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(300)));
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            while let Ok(count @ 1..) = stream.read(&mut buffer) {
+                request.extend_from_slice(&buffer[..count]);
+            }
+            let _ = stream.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            if sender
+                .send(String::from_utf8_lossy(&request).into_owned())
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
+    (url, received)
+}
+
+#[test]
+fn a_stranger_at_the_first_address_gets_no_secrets_and_does_not_hide_the_answer() {
+    let pair = Pair::new();
+    let code = pair.server.create_pairing().code;
+    let (url, received) = stranger();
+    let urls = [url, pair.url()];
+    let mut request = pair_request("not-it", HOST);
+    request.previous_token = Some("earlier-token".to_string());
+
+    let wrong = CompanionClient::pair_at_any(&urls, &request);
+    assert!(
+        matches!(wrong, Err(CompanionError::InvalidPairingCode)),
+        "the Mac's answer, not the stranger's 404: {wrong:?}"
+    );
+    request.code = code;
+    CompanionClient::pair_at_any(&urls, &request).expect("pair at the second address");
+
+    let seen: Vec<String> = received.try_iter().collect();
+    assert_eq!(seen.len(), 2, "asked once per attempt: {seen:?}");
+    for request in seen {
+        assert!(request.starts_with("GET /v1/identity "), "{request}");
+        assert!(!request.contains("earlier-token"), "{request}");
+    }
+}
+
+#[test]
+fn a_wrong_code_costs_one_guess_however_many_addresses_there_are() {
+    let pair = Pair::new();
+    let code = pair.server.create_pairing().code;
+    let urls = [pair.url(), pair.url()];
+    for _ in 1..MAX_PAIRING_ATTEMPTS {
+        let wrong = CompanionClient::pair_at_any(&urls, &pair_request("not-it", HOST));
+        assert!(matches!(wrong, Err(CompanionError::InvalidPairingCode)));
+    }
+    CompanionClient::pair_at_any(&urls, &pair_request(&code, HOST)).expect("one guess is left");
+}
+
+#[test]
+fn pairing_again_replaces_the_phone_on_the_desktop() {
+    let pair = Pair::new();
+    let previous = pair
+        .phone
+        .companion_host(HOST)
+        .expect("host")
+        .expect("paired");
+    let code = pair.server.create_pairing().code;
+    let mut request = pair_request(&code, HOST);
+    request.device_name = "Renamed".to_string();
+    request.previous_token = Some(previous.token);
+    CompanionClient::pair_at_any(&[pair.url()], &request).expect("pair");
+    let active: Vec<String> = pair
+        .desktop
+        .list_companion_devices()
+        .expect("devices")
+        .into_iter()
+        .filter(|device| device.revoked_at.is_none())
+        .map(|device| device.name)
+        .collect();
+    assert_eq!(active, ["Phone"], "under the name it had before");
 }
 
 #[test]
