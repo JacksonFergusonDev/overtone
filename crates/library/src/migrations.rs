@@ -24,6 +24,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0014_model_opinion.sql"),
     include_str!("../migrations/0015_grid_review.sql"),
     include_str!("../migrations/0016_grid_check.sql"),
+    include_str!("../migrations/0017_companion_sync.sql"),
 ];
 
 /// Schema version this build creates and understands.

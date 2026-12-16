@@ -1,0 +1,62 @@
+//! Desktop-to-mobile companion sync protocol, client, and embedded HTTP server.
+//!
+//! Desktop builds enable the default `server` feature to host the local HTTP
+//! API via `axum` and optionally transcode lossless audio to AAC M4A via
+//! `overtone-ffmpeg`. Mobile builds disable default features so only the
+//! `ureq`-based sync client and shared protocol types compile.
+
+pub mod catalog;
+pub mod client;
+pub mod protocol;
+pub mod token;
+
+#[cfg(feature = "server")]
+pub mod server;
+#[cfg(feature = "server")]
+pub mod transcode;
+
+use std::path::PathBuf;
+
+use thiserror::Error;
+
+pub use catalog::{SyncImportStats, apply_ops, export_catalog, import_catalog};
+pub use client::{
+    CompanionClient, SyncSummary, ensure_track_cached, evict_cache_if_needed, sync_with_host,
+};
+pub use protocol::{
+    CatalogFieldOverride, CatalogResponse, CatalogTrack, CatalogVibe, CompanionOp,
+    CompanionOpEnvelope, HealthResponse, OpsBatchRequest, OpsBatchResponse, PROTOCOL_VERSION,
+    PairRequest, PairResponse, PairingPayload, SkippedOp,
+};
+#[cfg(feature = "server")]
+pub use server::{CompanionServerConfig, CompanionServerHandle, start_server};
+
+#[derive(Debug, Error)]
+pub enum CompanionError {
+    #[error("library error: {0}")]
+    Library(#[from] overtone_library::LibraryError),
+    #[error("HTTP request failed: {0}")]
+    Http(String),
+    #[error("server returned HTTP {status}: {body}")]
+    HttpStatus { status: u16, body: String },
+    #[error("invalid JSON payload: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("I/O error at {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("invalid pairing code or expired pairing session")]
+    InvalidPairingCode,
+    #[error("unauthorized companion token")]
+    Unauthorized,
+    #[error("track {0} not found")]
+    TrackNotFound(i64),
+    #[error("host {0} not found")]
+    HostNotFound(String),
+    #[error("transcode failed: {0}")]
+    Transcode(String),
+    #[error("server error: {0}")]
+    Server(String),
+}

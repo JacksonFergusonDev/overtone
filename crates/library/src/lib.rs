@@ -4,6 +4,7 @@
 //! sync history live here as the single source of truth shared by the
 //! desktop app and CLI.
 
+mod companion;
 mod conversions;
 mod error;
 mod import_checks;
@@ -27,6 +28,10 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub use companion::{
+    CompanionAudioQuality, CompanionDevice, CompanionHost, CompanionOutboxEntry,
+    CompanionPinnedVibe, CompanionTrack,
+};
 pub use error::LibraryError;
 pub use key_bpm::{Analyzed, Analyzer, DjKeyBpm};
 pub use migrations::SCHEMA_VERSION;
