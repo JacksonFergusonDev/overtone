@@ -63,9 +63,9 @@ pub fn run(library: &mut Library, args: &ScanArgs, out: &Output) -> Result<(), C
         ..ScanOptions::default()
     };
     let report = if roots.is_empty() {
-        scan::scan_library_with(library, options, &on_progress)?
+        scan::scan_library_with(library, &options, &on_progress)?
     } else {
-        scan::scan_roots_with(library, &roots, options, &on_progress)?
+        scan::scan_roots_with(library, &roots, &options, &on_progress)?
     };
     if let Ok(bar) = bar.lock() {
         bar.finish_and_clear();

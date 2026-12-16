@@ -34,7 +34,7 @@ pub fn run_pass(
     let mut library = Library::open(&prepared.library_path)?;
     let scan = scan_library_with(
         &mut library,
-        ScanOptions {
+        &ScanOptions {
             min_age: settle,
             empty_root_is_unavailable: true,
             cancel: Some(Arc::clone(cancel)),

@@ -297,7 +297,7 @@ fn scan_settled(setup: &mut Setup, min_age: Duration) -> ScanReport {
         min_age,
         ..ScanOptions::default()
     };
-    scan_roots_with(&mut setup.library, &roots, options, &|_| {}).expect("scan")
+    scan_roots_with(&mut setup.library, &roots, &options, &|_| {}).expect("scan")
 }
 
 #[test]
@@ -380,8 +380,7 @@ fn an_emptied_folder_is_unavailable_only_when_asked() {
         empty_root_is_unavailable: true,
         ..ScanOptions::default()
     };
-    let report =
-        scan_roots_with(&mut setup.library, &roots, guarded.clone(), &|_| {}).expect("scan");
+    let report = scan_roots_with(&mut setup.library, &roots, &guarded, &|_| {}).expect("scan");
     assert_eq!(report.missing, 0);
     assert_eq!(
         report.unavailable_roots,
@@ -392,7 +391,7 @@ fn an_emptied_folder_is_unavailable_only_when_asked() {
     // The desktop app's default is as before: the files are gone.
     assert_eq!(scan(&mut setup).missing, 3);
     // Tracks already flagged missing do not make the folder unavailable.
-    let report = scan_roots_with(&mut setup.library, &roots, guarded, &|_| {}).expect("scan");
+    let report = scan_roots_with(&mut setup.library, &roots, &guarded, &|_| {}).expect("scan");
     assert!(report.unavailable_roots.is_empty());
 }
 
@@ -415,7 +414,7 @@ fn a_cancelled_scan_saves_what_it_read_and_marks_nothing_missing() {
     };
     let roots = [setup.music.clone()];
     // Stops as soon as one file has been read.
-    let report = scan_roots_with(&mut setup.library, &roots, options, &|progress| {
+    let report = scan_roots_with(&mut setup.library, &roots, &options, &|progress| {
         if matches!(progress, ScanProgress::Processing { .. }) {
             cancel.store(true, Ordering::Relaxed);
         }
