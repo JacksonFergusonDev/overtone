@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use overtone_model::{ModelOpinion, QualityReport, QualityVerdict, ReviewStatus, TrackId};
+use overtone_model::{
+    ModelOpinion, QualityReport, QualityVerdict, ReviewStatus, TrackId, UnixMillis,
+};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{Library, LibraryError, now_millis};
@@ -51,7 +53,18 @@ impl Library {
 
     /// Records the DJ's review of a track's quality report.
     pub fn set_review(&self, track: TrackId, review: ReviewStatus) -> Result<(), LibraryError> {
-        let reviewed_at = (review != ReviewStatus::Unreviewed).then(now_millis);
+        self.set_review_at(track, review, now_millis())
+    }
+
+    /// [`Self::set_review`] for a review made at `at`, such as one made on a
+    /// paired phone before it synced.
+    pub fn set_review_at(
+        &self,
+        track: TrackId,
+        review: ReviewStatus,
+        at: UnixMillis,
+    ) -> Result<(), LibraryError> {
+        let reviewed_at = (review != ReviewStatus::Unreviewed).then_some(at);
         let updated = self.conn.execute(
             "UPDATE quality_reports SET review = ?2, reviewed_at = ?3 WHERE track_id = ?1",
             params![track.0, review.as_str(), reviewed_at],
@@ -79,10 +92,13 @@ impl Library {
     }
 
     /// Tracks with no report, or a report from an analyzer older than `version`.
+    /// Tracks from a paired desktop are left to that desktop, here and in the
+    /// other `tracks_needing_*` queries: their files aren't on this device.
     pub fn tracks_needing_analysis(&self, version: u32) -> Result<Vec<TrackId>, LibraryError> {
         let mut stmt = self.conn.prepare(
             "SELECT t.id FROM tracks t LEFT JOIN quality_reports q ON q.track_id = t.id \
              WHERE t.missing_since IS NULL AND (q.track_id IS NULL OR q.analyzer_version < ?1) \
+             AND NOT EXISTS (SELECT 1 FROM companion_tracks c WHERE c.track_id = t.id) \
              ORDER BY t.path",
         )?;
         let ids = stmt

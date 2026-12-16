@@ -37,7 +37,6 @@ impl CommandError {
         }
     }
 
-    #[cfg(mobile)]
     pub fn unavailable(message: impl Into<String>) -> Self {
         Self {
             code: "unavailable".into(),

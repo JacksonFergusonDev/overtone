@@ -1,6 +1,6 @@
 //! Quality audit, reviews, waveforms, and spectrogram images.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -150,13 +150,18 @@ fn remove_stale_images(cache_dir: &Path, track_id: TrackId, modified: i64) {
 pub fn spectrogram(
     library_path: &Path,
     cache_dir: &Path,
+    companion_cache_dir: &Path,
     track_id: TrackId,
     log: bool,
 ) -> Result<SpectrogramImage, CommandError> {
     let mut library = Library::open(library_path).map_err(CoreError::from)?;
     let track = library.track(track_id).map_err(CoreError::from)?;
-    let metadata = std::fs::metadata(&track.path)
-        .map_err(|err| CommandError::io(format!("couldn't read {}: {err}", track.path)))?;
+    let from_desktop = super::companion::original_audio(library_path, companion_cache_dir, &track)?;
+    let audio = from_desktop
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(&track.path));
+    let metadata = std::fs::metadata(&audio)
+        .map_err(|err| CommandError::io(format!("couldn't read {}: {err}", audio.display())))?;
     let modified = tags::modified_millis(&metadata);
     std::fs::create_dir_all(cache_dir)
         .map_err(|err| CommandError::io(format!("couldn't create the image cache: {err}")))?;
@@ -175,12 +180,13 @@ pub fn spectrogram(
         options.log_frequency = log;
         let report = match track.quality {
             Some(report)
-                if report.verdict != QualityVerdict::Unchecked
-                    && report.analyzer_version == ANALYZER_VERSION =>
+                if from_desktop.is_some()
+                    || (report.verdict != QualityVerdict::Unchecked
+                        && report.analyzer_version == ANALYZER_VERSION) =>
             {
                 // Track already has a current verdict: render the spectrogram
                 // directly in parallel without re-running forensics, loudness, or ML.
-                audit::render_spectrogram(Path::new(&track.path), &options)?;
+                audit::render_spectrogram(&audio, &options)?;
                 report
             }
             _ => audit::analyze_one(&mut library, track_id, Some(options))?,
@@ -246,8 +252,15 @@ pub async fn render_spectrogram(
 ) -> Result<SpectrogramImage, CommandError> {
     let library_path = state.library_path().to_path_buf();
     let cache_dir = state.spectrogram_dir().to_path_buf();
+    let companion_cache_dir = state.companion_cache_dir().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
-        spectrogram(&library_path, &cache_dir, track_id, log)
+        spectrogram(
+            &library_path,
+            &cache_dir,
+            &companion_cache_dir,
+            track_id,
+            log,
+        )
     })
     .await
     .map_err(|err| join_error(&err))?
@@ -258,6 +271,7 @@ pub async fn render_spectrogram(
 /// model scores) for the track inspector.
 pub fn forensics_for_track(
     library_path: &Path,
+    companion_cache_dir: &Path,
     track_id: TrackId,
 ) -> Result<TrackForensics, CommandError> {
     let library = Library::open(library_path).map_err(CoreError::from)?;
@@ -266,10 +280,9 @@ pub fn forensics_for_track(
         .quality
         .as_ref()
         .is_some_and(|q| q.model.is_some() || q.verdict.needs_review());
-    Ok(audit::track_forensics(
-        Path::new(&track.path),
-        include_model,
-    )?)
+    let audio = super::companion::original_audio(library_path, companion_cache_dir, &track)?
+        .unwrap_or_else(|| PathBuf::from(&track.path));
+    Ok(audit::track_forensics(&audio, include_model)?)
 }
 
 #[tauri::command]
@@ -278,9 +291,12 @@ pub async fn track_forensics(
     track_id: TrackId,
 ) -> Result<TrackForensics, CommandError> {
     let library_path = state.library_path().to_path_buf();
-    tauri::async_runtime::spawn_blocking(move || forensics_for_track(&library_path, track_id))
-        .await
-        .map_err(|err| join_error(&err))?
+    let companion_cache_dir = state.companion_cache_dir().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        forensics_for_track(&library_path, &companion_cache_dir, track_id)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
 }
 
 #[cfg(test)]
@@ -391,7 +407,7 @@ mod tests {
         let id = tracks(&state).expect("tracks")[0].id;
         let (lib, cache) = (state.library_path(), state.spectrogram_dir());
 
-        let first = spectrogram(lib, cache, id, false).expect("render");
+        let first = spectrogram(lib, cache, cache, id, false).expect("render");
         assert!(Path::new(&first.path).exists());
         let name = Path::new(&first.path).file_name().expect("file name");
         assert!(
@@ -410,7 +426,7 @@ mod tests {
             .and_then(|m| m.modified())
             .expect("mtime");
         std::thread::sleep(std::time::Duration::from_millis(20));
-        let again = spectrogram(lib, cache, id, false).expect("cached");
+        let again = spectrogram(lib, cache, cache, id, false).expect("cached");
         assert_eq!(again.path, first.path);
         let after = std::fs::metadata(&again.path)
             .and_then(|m| m.modified())
@@ -420,7 +436,7 @@ mod tests {
 
         // The other axis is a separate image, uses the fast path without
         // re-analyzing the track, and keeps both cached files.
-        let log = spectrogram(lib, cache, id, true).expect("log");
+        let log = spectrogram(lib, cache, cache, id, true).expect("log");
         assert_ne!(log.path, first.path);
         assert_eq!(log.report.analyzed_at, first.report.analyzed_at);
         assert!(Path::new(&first.path).exists() && Path::new(&log.path).exists());
@@ -431,7 +447,7 @@ mod tests {
         let other = cache.join(format!("{}-lin-1-1.png", id.0 + 100));
         std::fs::write(&stale, b"old").expect("stale");
         std::fs::write(&other, b"other").expect("other");
-        spectrogram(lib, cache, id, false).expect("cached");
+        spectrogram(lib, cache, cache, id, false).expect("cached");
         assert!(!stale.exists());
         assert!(other.exists());
     }
@@ -445,7 +461,7 @@ mod tests {
 
         // First render creates a current quality report; overwrite it with a stale version
         // and remove the cached PNG so the next call misses the cache.
-        let first = spectrogram(lib, cache, id, false).expect("render");
+        let first = spectrogram(lib, cache, cache, id, false).expect("render");
         std::fs::remove_file(&first.path).expect("remove png");
         let mut stale_report = first.report;
         stale_report.analyzer_version = ANALYZER_VERSION.saturating_sub(1);
@@ -455,7 +471,7 @@ mod tests {
             .expect("save stale report");
         drop(library);
 
-        let refreshed = spectrogram(lib, cache, id, false).expect("refresh");
+        let refreshed = spectrogram(lib, cache, cache, id, false).expect("refresh");
         assert_eq!(refreshed.report.analyzer_version, ANALYZER_VERSION);
         let stored = tracks(&state).expect("tracks")[0]
             .quality
@@ -473,6 +489,7 @@ mod tests {
         let err = spectrogram(
             state.library_path(),
             state.spectrogram_dir(),
+            state.companion_cache_dir(),
             track.id,
             false,
         )
@@ -485,7 +502,8 @@ mod tests {
         let dir = TempDir::new().expect("tempdir");
         let state = scanned_state(&dir, 1);
         let id = tracks(&state).expect("tracks")[0].id;
-        let forensics = forensics_for_track(state.library_path(), id).expect("forensics");
+        let forensics = forensics_for_track(state.library_path(), state.companion_cache_dir(), id)
+            .expect("forensics");
         assert_eq!(forensics.mean_db.len(), 256);
         assert_eq!(forensics.hold_db.len(), 256);
         assert!(forensics.nyquist_hz > 0.0);

@@ -196,9 +196,17 @@ pub async fn analyze_track_beats<R: Runtime>(
     })?;
 
     let dirs = state.beat_dirs();
+    let library_path = state.library_path().to_path_buf();
+    let companion_cache_dir = state.companion_cache_dir().to_path_buf();
 
     let beat_hash = audio_hash.clone();
     let beats = tauri::async_runtime::spawn_blocking(move || {
+        let path = super::companion::resolve_playable_path(
+            &library_path,
+            &companion_cache_dir,
+            track_id,
+            path,
+        )?;
         beat_cache::beats(&dirs, &path, beat_hash.as_deref()).map_err(CommandError::internal)
     })
     .await

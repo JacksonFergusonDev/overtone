@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use overtone_library::CompanionAudioQuality;
-use overtone_model::AudioFormat;
+use overtone_model::{AudioFormat, UnixMillis};
 
 use crate::CompanionError;
 
@@ -21,47 +21,126 @@ pub const fn content_type_for_format(format: Option<AudioFormat>) -> &'static st
     }
 }
 
+/// Default size the transcode cache is trimmed to (4 GiB, about 37 hours at
+/// 256 kbps).
+pub const DEFAULT_CACHE_LIMIT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// The desktop track to serve.
+#[derive(Debug, Clone, Copy)]
+pub struct AudioSource<'a> {
+    pub path: &'a Path,
+    pub format: Option<AudioFormat>,
+    pub sample_rate_hz: Option<u32>,
+    pub audio_hash: Option<&'a str>,
+    pub track_id: i64,
+    pub file_size: u64,
+    pub modified_at: UnixMillis,
+}
+
+impl AudioSource<'_> {
+    /// Names the audio in the cache, so a replaced file gets a new transcode.
+    /// Without a hash, the file's size and modification time stand in.
+    fn cache_key(&self) -> String {
+        self.audio_hash.map_or_else(
+            || {
+                format!(
+                    "track-{}-{}-{}",
+                    self.track_id, self.file_size, self.modified_at
+                )
+            },
+            |hash| hash.replace([':', '/'], "_"),
+        )
+    }
+}
+
+/// Where transcodes are kept, and how much space they may use.
+#[derive(Debug, Clone)]
+pub struct TranscodeCache {
+    pub dir: PathBuf,
+    pub limit_bytes: u64,
+}
+
+impl TranscodeCache {
+    /// Deletes the least recently served transcodes until the cache fits its
+    /// limit. `keep` is never deleted, and neither is a transcode that is
+    /// still being written.
+    fn trim(&self, keep: &Path) -> std::io::Result<()> {
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(&self.dir)? {
+            let entry = entry?;
+            let meta = entry.metadata()?;
+            if meta.is_file() && !entry.file_name().to_string_lossy().starts_with('.') {
+                files.push((meta.modified()?, meta.len(), entry.path()));
+            }
+        }
+        let mut total: u64 = files.iter().map(|(_, len, _)| len).sum();
+        files.sort();
+        for (_, len, path) in files {
+            if total <= self.limit_bytes {
+                break;
+            }
+            if path != keep {
+                std::fs::remove_file(&path)?;
+                total = total.saturating_sub(len);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Apple's AAC encoder refuses sample rates above 48 kHz, so hi-res sources
+/// are brought down to the rate in their own family (88.2 to 44.1, 96 to 48).
+const fn output_sample_rate(source_hz: Option<u32>) -> Option<u32> {
+    match source_hz {
+        Some(hz) if hz <= 48_000 => None,
+        Some(hz) if hz % 44_100 == 0 => Some(44_100),
+        _ => Some(48_000),
+    }
+}
+
 /// Resolves the file path and MIME type to serve for a track at `quality`.
 ///
 /// Lossy files (`Mp3`, `Aac`) and `Original` requests always return the
 /// original file directly. Lossless tracks requested at `Aac256` or `Aac192`
-/// are transcoded once into `transcode_cache_dir` using `overtone-ffmpeg`
-/// (`aac_at` on macOS, `aac` elsewhere) and cached for subsequent requests.
+/// are transcoded once into `cache` using `overtone-ffmpeg` (`aac_at` on
+/// macOS, `aac` elsewhere) and reused for subsequent requests.
 pub fn resolve_audio_file(
-    source_path: &Path,
-    format: Option<AudioFormat>,
-    audio_hash: Option<&str>,
-    track_id: i64,
+    source: &AudioSource<'_>,
     quality: CompanionAudioQuality,
-    transcode_cache_dir: &Path,
+    cache: &TranscodeCache,
 ) -> Result<(PathBuf, &'static str), CompanionError> {
+    let original = || {
+        (
+            source.path.to_path_buf(),
+            content_type_for_format(source.format),
+        )
+    };
     let bitrate_kbps = match quality {
-        CompanionAudioQuality::Original => {
-            return Ok((source_path.to_path_buf(), content_type_for_format(format)));
-        }
+        CompanionAudioQuality::Original => return Ok(original()),
         CompanionAudioQuality::Aac256 => 256u32,
         CompanionAudioQuality::Aac192 => 192u32,
     };
-
-    if !format.is_some_and(AudioFormat::is_lossless) {
-        return Ok((source_path.to_path_buf(), content_type_for_format(format)));
+    if !source.format.is_some_and(AudioFormat::is_lossless) {
+        return Ok(original());
     }
 
-    let key = audio_hash.map_or_else(|| format!("track-{track_id}"), |h| h.replace(':', "_"));
-    let cached_path = transcode_cache_dir.join(format!("{key}-{bitrate_kbps}k.m4a"));
-    if cached_path.is_file() {
+    let key = source.cache_key();
+    let cached_path = cache.dir.join(format!("{key}-{bitrate_kbps}k.m4a"));
+    if let Ok(file) = std::fs::File::open(&cached_path) {
+        // The modification time records the last use, for `trim`.
+        let _ = file.set_modified(std::time::SystemTime::now());
         return Ok((cached_path, "audio/mp4"));
     }
 
-    std::fs::create_dir_all(transcode_cache_dir).map_err(|source| CompanionError::Io {
-        path: transcode_cache_dir.to_path_buf(),
-        source,
+    std::fs::create_dir_all(&cache.dir).map_err(|err| CompanionError::Io {
+        path: cache.dir.clone(),
+        source: err,
     })?;
 
     let ffmpeg = overtone_ffmpeg::Ffmpeg::locate()
         .map_err(|err| CompanionError::Transcode(err.to_string()))?;
 
-    let tmp_path = transcode_cache_dir.join(format!(
+    let tmp_path = cache.dir.join(format!(
         ".tmp-{key}-{bitrate_kbps}k-{}.m4a",
         uuid::Uuid::new_v4().simple()
     ));
@@ -72,23 +151,21 @@ pub fn resolve_audio_file(
         "aac"
     };
 
-    let output = Command::new(ffmpeg.path())
-        .args(["-y", "-v", "error", "-i"])
-        .arg(source_path)
-        .args([
-            "-vn",
-            "-c:a",
-            codec,
-            "-b:a",
-            &format!("{bitrate_kbps}k"),
-            "-movflags",
-            "+faststart",
-        ])
+    let mut command = Command::new(ffmpeg.path());
+    command
+        .args(["-nostdin", "-y", "-v", "error", "-i"])
+        .arg(source.path)
+        .args(["-vn", "-c:a", codec, "-b:a", &format!("{bitrate_kbps}k")]);
+    if let Some(rate) = output_sample_rate(source.sample_rate_hz) {
+        command.args(["-ar", &rate.to_string()]);
+    }
+    let output = command
+        .args(["-movflags", "+faststart"])
         .arg(&tmp_path)
         .output()
-        .map_err(|source| CompanionError::Io {
+        .map_err(|err| CompanionError::Io {
             path: ffmpeg.path().to_path_buf(),
-            source,
+            source: err,
         })?;
 
     if !output.status.success() {
@@ -108,6 +185,67 @@ pub fn resolve_audio_file(
             source: err,
         });
     }
+    // The transcode is ready either way; a failed trim is retried next time.
+    let _ = cache.trim(&cached_path);
 
     Ok((cached_path, "audio/mp4"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime};
+
+    use super::*;
+
+    #[test]
+    fn hi_res_sources_are_resampled_within_their_family() {
+        assert_eq!(output_sample_rate(Some(44_100)), None);
+        assert_eq!(output_sample_rate(Some(48_000)), None);
+        assert_eq!(output_sample_rate(Some(88_200)), Some(44_100));
+        assert_eq!(output_sample_rate(Some(96_000)), Some(48_000));
+        assert_eq!(output_sample_rate(Some(176_400)), Some(44_100));
+        assert_eq!(output_sample_rate(None), Some(48_000));
+    }
+
+    #[test]
+    fn a_replaced_file_without_a_hash_gets_a_new_cache_key() {
+        let before = AudioSource {
+            path: Path::new("/m/a.flac"),
+            format: Some(AudioFormat::Flac),
+            sample_rate_hz: Some(44_100),
+            audio_hash: None,
+            track_id: 7,
+            file_size: 10,
+            modified_at: 1,
+        };
+        let after = AudioSource {
+            modified_at: 2,
+            ..before
+        };
+        assert_ne!(before.cache_key(), after.cache_key());
+    }
+
+    #[test]
+    fn trims_the_least_recently_served_transcodes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let now = SystemTime::now();
+        for (name, age_s) in [("old.m4a", 30), ("mid.m4a", 20), ("new.m4a", 10)] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, [0u8; 100]).expect("write");
+            std::fs::File::open(&path)
+                .expect("open")
+                .set_modified(now - Duration::from_secs(age_s))
+                .expect("age");
+        }
+        std::fs::write(dir.path().join(".tmp-x.m4a"), [0u8; 500]).expect("in flight");
+        let cache = TranscodeCache {
+            dir: dir.path().to_path_buf(),
+            limit_bytes: 250,
+        };
+        cache.trim(&dir.path().join("old.m4a")).expect("trim");
+        assert!(dir.path().join("old.m4a").exists(), "kept on request");
+        assert!(!dir.path().join("mid.m4a").exists());
+        assert!(dir.path().join("new.m4a").exists());
+        assert!(dir.path().join(".tmp-x.m4a").exists());
+    }
 }

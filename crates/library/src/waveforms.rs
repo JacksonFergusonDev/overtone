@@ -1,5 +1,7 @@
 //! Cached waveform peaks, and batched saving of analysis results.
 
+use std::collections::HashMap;
+
 use overtone_model::{LoudnessReport, QualityReport, TrackId, UnixMillis};
 use rusqlite::{OptionalExtension, params};
 
@@ -74,18 +76,38 @@ impl Library {
                 "SELECT integrated_lufs, loudness_range_lu, true_peak_dbtp, sample_peak_dbfs, \
                  clipped_runs, leading_silence_ms FROM loudness_reports WHERE track_id = ?1",
                 [track.0],
-                |row| {
-                    Ok(LoudnessReport {
-                        integrated_lufs: row.get(0)?,
-                        loudness_range_lu: row.get(1)?,
-                        true_peak_dbtp: row.get(2)?,
-                        sample_peak_dbfs: row.get(3)?,
-                        clipped_runs: u64::try_from(row.get::<_, i64>(4)?).unwrap_or(0),
-                        leading_silence_ms: u64::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
-                    })
-                },
+                loudness_from_row,
             )
             .optional()?)
+    }
+
+    /// Every track's loudness measurements.
+    pub fn all_loudness(&self) -> Result<HashMap<TrackId, LoudnessReport>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT integrated_lufs, loudness_range_lu, true_peak_dbtp, sample_peak_dbfs, \
+             clipped_runs, leading_silence_ms, track_id FROM loudness_reports",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((TrackId(row.get(6)?), loudness_from_row(row)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// When each stored waveform was computed, without loading the peaks.
+    pub fn waveform_times(&self) -> Result<HashMap<TrackId, UnixMillis>, LibraryError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT track_id, created_at FROM waveforms")?;
+        let rows = stmt.query_map([], |row| Ok((TrackId(row.get(0)?), row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Drops the stored waveform peaks for `track`, so they are computed or
+    /// fetched again.
+    pub fn delete_waveform(&self, track: TrackId) -> Result<(), LibraryError> {
+        self.conn
+            .execute("DELETE FROM waveforms WHERE track_id = ?1", [track.0])?;
+        Ok(())
     }
 
     /// The stored waveform peaks for `track`, if any.
@@ -123,6 +145,17 @@ impl Library {
         tx.commit()?;
         Ok(())
     }
+}
+
+fn loudness_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LoudnessReport> {
+    Ok(LoudnessReport {
+        integrated_lufs: row.get(0)?,
+        loudness_range_lu: row.get(1)?,
+        true_peak_dbtp: row.get(2)?,
+        sample_peak_dbfs: row.get(3)?,
+        clipped_runs: u64::try_from(row.get::<_, i64>(4)?).unwrap_or(0),
+        leading_silence_ms: u64::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
+    })
 }
 
 #[cfg(test)]

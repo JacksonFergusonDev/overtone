@@ -250,7 +250,27 @@ pub fn accept_suggestion(
     suggestion_id: SuggestionId,
     replace: bool,
 ) -> Result<FieldValue, CommandError> {
-    state.with_library(|library| Ok(library.accept_suggestion(suggestion_id, replace)?))
+    accept(&state, suggestion_id, replace)
+}
+
+pub fn accept(
+    state: &AppState,
+    suggestion_id: SuggestionId,
+    replace: bool,
+) -> Result<FieldValue, CommandError> {
+    state.with_library(|library| {
+        let suggestion = library.suggestion(suggestion_id)?;
+        let updated = library.accept_suggestion(suggestion_id, replace)?;
+        // The desktop doesn't have this suggestion, so it gets the value.
+        super::companion::record_track_op(library, suggestion.track_id, |remote_track_id| {
+            overtone_companion::CompanionOp::SetFieldOverride {
+                remote_track_id,
+                field: suggestion.field,
+                value: updated.value.clone(),
+            }
+        });
+        Ok(updated)
+    })
 }
 
 #[tauri::command(async)]

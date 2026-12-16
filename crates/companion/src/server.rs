@@ -16,6 +16,7 @@ use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
 use crate::CompanionError;
@@ -25,7 +26,7 @@ use crate::protocol::{
     PairingPayload,
 };
 use crate::token::{ActivePairing, generate_token, hash_token};
-use crate::transcode::resolve_audio_file;
+use crate::transcode::{AudioSource, TranscodeCache, resolve_audio_file};
 
 /// Configuration for starting the desktop companion HTTP server.
 #[derive(Debug, Clone)]
@@ -34,6 +35,9 @@ pub struct CompanionServerConfig {
     pub host_id: String,
     pub host_name: String,
     pub transcode_cache_dir: PathBuf,
+    /// Size the transcode cache is trimmed to, such as
+    /// [`crate::transcode::DEFAULT_CACHE_LIMIT_BYTES`].
+    pub transcode_cache_limit_bytes: u64,
     pub bind_addr: SocketAddr,
 }
 
@@ -138,24 +142,45 @@ pub async fn start_server(
     })
 }
 
-/// Detects reachable LAN IPv4 addresses for pairing URLs.
+/// Detects the IPv4 addresses a phone can reach this computer at: the LAN
+/// address first, then the Tailscale address when Tailscale is connected.
 #[must_use]
 pub fn reachable_urls(port: u16) -> Vec<String> {
-    let mut urls = Vec::new();
-    // UDP connect trick: asks the OS routing table for our primary outbound LAN
-    // IPv4 without sending any packets.
-    if let Ok(sock) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
-        && sock.connect((Ipv4Addr::new(1, 1, 1, 1), 80)).is_ok()
-        && let Ok(local) = sock.local_addr()
-        && let IpAddr::V4(v4) = local.ip()
-        && !v4.is_loopback()
-    {
-        urls.push(format!("http://{v4}:{port}"));
+    let lan = local_ipv4_toward(Ipv4Addr::new(1, 1, 1, 1));
+    let tailscale = local_ipv4_toward(TAILSCALE_SERVICE_IP).filter(|ip| is_tailscale_address(*ip));
+    let mut addresses: Vec<Ipv4Addr> = Vec::new();
+    for ip in [lan, tailscale].into_iter().flatten() {
+        if !addresses.contains(&ip) {
+            addresses.push(ip);
+        }
     }
-    if urls.is_empty() {
-        urls.push(format!("http://127.0.0.1:{port}"));
+    if addresses.is_empty() {
+        addresses.push(Ipv4Addr::LOCALHOST);
     }
-    urls
+    addresses
+        .into_iter()
+        .map(|ip| format!("http://{ip}:{port}"))
+        .collect()
+}
+
+/// Tailscale's own resolver address, routed only while Tailscale is connected.
+const TAILSCALE_SERVICE_IP: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 100);
+
+/// Whether `ip` is in `100.64.0.0/10`, the range Tailscale assigns from.
+const fn is_tailscale_address(ip: Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    a == 100 && b & 0b1100_0000 == 64
+}
+
+/// The local address the OS would use to reach `target`. Connecting a UDP
+/// socket only consults the routing table; no packet is sent.
+fn local_ipv4_toward(target: Ipv4Addr) -> Option<Ipv4Addr> {
+    let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    sock.connect((target, 80)).ok()?;
+    match sock.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if !ip.is_loopback() => Some(ip),
+        _ => None,
+    }
 }
 
 fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
@@ -196,12 +221,7 @@ async fn handle_pair(
                 "lock poisoned".to_string(),
             )
         })?;
-        if guard.as_ref().is_some_and(|p| p.matches(&req.code)) {
-            *guard = None;
-            true
-        } else {
-            false
-        }
+        ActivePairing::redeem(&mut guard, &req.code)
     };
 
     if !matched {
@@ -336,7 +356,10 @@ async fn handle_audio(
     Query(query): Query<AudioQuery>,
 ) -> Result<Response, (StatusCode, String)> {
     let lib_path = state.config.library_path.clone();
-    let cache_dir = state.config.transcode_cache_dir.clone();
+    let cache = TranscodeCache {
+        dir: state.config.transcode_cache_dir.clone(),
+        limit_bytes: state.config.transcode_cache_limit_bytes,
+    };
     let range_header = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
@@ -357,12 +380,17 @@ async fn handle_audio(
             ));
         }
         resolve_audio_file(
-            &source,
-            track.properties.format,
-            track.audio_hash.as_deref(),
-            id,
+            &AudioSource {
+                path: &source,
+                format: track.properties.format,
+                sample_rate_hz: track.properties.sample_rate_hz,
+                audio_hash: track.audio_hash.as_deref(),
+                track_id: id,
+                file_size: track.file_size,
+                modified_at: track.modified_at,
+            },
             query.quality,
-            &cache_dir,
+            &cache,
         )
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
     })
@@ -385,12 +413,8 @@ async fn handle_audio(
         file.seek(std::io::SeekFrom::Start(start))
             .await
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        let mut buf = vec![0u8; usize::try_from(chunk_len).unwrap_or(0)];
-        file.read_exact(&mut buf)
-            .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
-        let mut resp = Response::new(Body::from(buf));
+        let mut resp = Response::new(stream_body(file, chunk_len));
         *resp.status_mut() = StatusCode::PARTIAL_CONTENT;
         let h = resp.headers_mut();
         h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
@@ -404,10 +428,7 @@ async fn handle_audio(
         return Ok(resp);
     }
 
-    let bytes = tokio::fs::read(&file_path)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let mut resp = Response::new(Body::from(bytes));
+    let mut resp = Response::new(stream_body(file, total_len));
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
@@ -415,6 +436,12 @@ async fn handle_audio(
         h.insert(header::CONTENT_LENGTH, val);
     }
     Ok(resp)
+}
+
+/// Streams `len` bytes from the file's current position, so a long WAV is never
+/// held in memory whole.
+fn stream_body(file: tokio::fs::File, len: u64) -> Body {
+    Body::from_stream(ReaderStream::with_capacity(file.take(len), 64 * 1024))
 }
 
 fn parse_byte_range(raw: &str, total_len: u64) -> Option<(u64, u64)> {
@@ -449,10 +476,41 @@ async fn handle_ops(
         let mut lib = Library::open(&lib_path)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         let device_id = authenticate_request(&lib, &headers)?;
-        let resp = apply_ops(&mut lib, &device_id, &req.ops)
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        // A busy database fails the whole batch. The phone keeps its queue and
+        // sends it again; ops that did land are recognized by their ID.
+        let resp = apply_ops(&mut lib, &device_id, &req).map_err(|e| {
+            let status = match &e {
+                CompanionError::Library(err) if err.is_transient() => {
+                    StatusCode::SERVICE_UNAVAILABLE
+                }
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            (status, e.to_string())
+        })?;
         Ok(Json(resp))
     })
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_tailscale_addresses() {
+        assert!(is_tailscale_address(Ipv4Addr::new(100, 64, 0, 1)));
+        assert!(is_tailscale_address(Ipv4Addr::new(100, 127, 255, 254)));
+        assert!(!is_tailscale_address(Ipv4Addr::new(100, 128, 0, 1)));
+        assert!(!is_tailscale_address(Ipv4Addr::new(192, 168, 1, 10)));
+    }
+
+    #[test]
+    fn parses_byte_ranges() {
+        assert_eq!(parse_byte_range("bytes=0-", 10), Some((0, 9)));
+        assert_eq!(parse_byte_range("bytes=2-4", 10), Some((2, 4)));
+        assert_eq!(parse_byte_range("bytes=2-99", 10), Some((2, 9)));
+        assert_eq!(parse_byte_range("bytes=10-", 10), None);
+        assert_eq!(parse_byte_range("bytes=0-", 0), None);
+    }
 }

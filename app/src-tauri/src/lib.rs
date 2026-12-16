@@ -135,6 +135,8 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         companion::companion_status,
         companion::companion_pair,
         companion::companion_unpair,
+        companion::companion_set_address,
+        companion::companion_prepare_track,
         companion::companion_sync,
         companion::companion_set_prefs,
         companion::companion_pin_vibe,
@@ -233,6 +235,13 @@ pub fn run() {
                 let _ = handle.run_on_main_thread(f);
             }));
             app.manage(state);
+            #[cfg(desktop)]
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    companion::resume_host(&handle.state::<AppState>()).await;
+                });
+            }
             Ok(())
         })
         .run(context())

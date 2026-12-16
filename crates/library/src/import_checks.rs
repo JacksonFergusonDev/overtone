@@ -84,6 +84,7 @@ impl Library {
              WHERE t.missing_since IS NULL \
              AND (i.track_id IS NULL OR i.file_modified_at != t.modified_at \
                   OR i.checker_version < ?1) \
+             AND NOT EXISTS (SELECT 1 FROM companion_tracks c WHERE c.track_id = t.id) \
              ORDER BY t.path",
         )?;
         let ids = stmt
