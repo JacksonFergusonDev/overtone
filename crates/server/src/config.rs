@@ -1,12 +1,15 @@
 //! Server settings, and checking them before anything starts.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use overtone_core::scan::add_root;
 use overtone_fs::ProtectedRoots;
 use overtone_library::Library;
+
+/// Where `run` listens unless told otherwise: loopback, for `tailscale serve`.
+pub const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 4242);
 
 /// Everything `overtone-server run` is configured with.
 #[derive(Debug, Clone)]
@@ -157,6 +160,22 @@ pub enum ServerError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("no server data in {0}: start the server with `run` first, or check --state-dir")]
+    NoServerData(PathBuf),
+    #[error(
+        "the server listens on {0}, which only this machine can reach. Pass --public-url with \
+         the address the phone should use (for example the https:// address that `tailscale serve` \
+         prints), or start the server on a network address with --bind"
+    )]
+    NeedsPublicUrl(SocketAddr),
+    #[error("{0} is not an address a phone can use: start it with http:// or https://")]
+    BadPublicUrl(String),
+    #[error("no active paired phone matches {0}. Run `devices list`")]
+    NoSuchDevice(String),
+    #[error("several active phones are named {name}: revoke one by its ID ({})", ids.join(", "))]
+    AmbiguousDevice { name: String, ids: Vec<String> },
+    #[error("could not draw the QR code: {0}")]
+    Qr(String),
     #[error("the scan stopped unexpectedly: {0}")]
     ScanStopped(String),
     #[error(transparent)]

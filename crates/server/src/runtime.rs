@@ -40,6 +40,7 @@ impl RunningServer {
             max_concurrent_transcodes: config.max_concurrent_transcodes,
         })
         .await?;
+        crate::pairing::record_bind(&prepared.library_path, api.addr())?;
         log::info!(
             "serving the companion API for \"{}\" on http://{}",
             config.host_name,
@@ -87,8 +88,7 @@ impl RunningServer {
     }
 
     /// Starts a 5 minute pairing session in this process.
-    #[must_use]
-    pub fn create_pairing(&self) -> PairingPayload {
+    pub fn create_pairing(&self) -> Result<PairingPayload, overtone_companion::CompanionError> {
         self.api.create_pairing()
     }
 

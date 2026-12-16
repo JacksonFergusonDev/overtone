@@ -377,7 +377,9 @@ pub async fn companion_create_pairing(
         let handle = guard
             .as_ref()
             .ok_or_else(|| CommandError::internal("companion server not running"))?;
-        Ok(handle.create_pairing())
+        handle
+            .create_pairing()
+            .map_err(|err| CommandError::internal(err.to_string()))
     }
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
@@ -716,7 +718,12 @@ mod tests {
         let phone = app(dir, "phone");
         let code = {
             let guard = desktop.companion_server().lock().expect("lock");
-            guard.as_ref().expect("running").create_pairing().code
+            guard
+                .as_ref()
+                .expect("running")
+                .create_pairing()
+                .expect("pairing")
+                .code
         };
         let address = format!("127.0.0.1:{}", port(desktop));
         let summary = pair(

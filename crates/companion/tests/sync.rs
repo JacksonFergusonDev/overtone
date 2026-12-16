@@ -45,7 +45,7 @@ impl Pair {
             }))
             .expect("server");
         let url = format!("http://127.0.0.1:{}", server.port());
-        let code = server.create_pairing().code;
+        let code = server.create_pairing().expect("pairing").code;
         let token = CompanionClient::pair(&url, &code, "Phone")
             .expect("pair")
             .token;
@@ -167,7 +167,7 @@ fn pins(library: &Library) -> Vec<String> {
 #[test]
 fn guessing_pairing_codes_withdraws_the_code() {
     let pair = Pair::new();
-    let code = pair.server.create_pairing().code;
+    let code = pair.server.create_pairing().expect("pairing").code;
     for _ in 0..MAX_PAIRING_ATTEMPTS {
         let guess = CompanionClient::pair(&pair.url(), "not-it", "Stranger");
         assert!(matches!(guess, Err(CompanionError::InvalidPairingCode)));
@@ -188,7 +188,7 @@ fn pair_request(code: &str, host_id: &str) -> PairRequest {
 #[test]
 fn pairing_moves_on_from_an_address_that_does_not_answer() {
     let pair = Pair::new();
-    let code = pair.server.create_pairing().code;
+    let code = pair.server.create_pairing().expect("pairing").code;
     // Port 9 refuses the connection, like a LAN address away from home.
     let urls = ["http://127.0.0.1:9".to_string(), pair.url()];
     let (url, response) =
@@ -203,7 +203,7 @@ fn pairing_moves_on_from_an_address_that_does_not_answer() {
 #[test]
 fn another_desktop_refuses_without_using_up_its_code() {
     let pair = Pair::new();
-    let code = pair.server.create_pairing().code;
+    let code = pair.server.create_pairing().expect("pairing").code;
     let urls = [pair.url()];
     let refused = CompanionClient::pair_at_any(&urls, &pair_request(&code, "another-mac"));
     assert!(matches!(refused, Err(CompanionError::OtherDesktop(_))));
@@ -249,7 +249,7 @@ fn stranger() -> (String, std::sync::mpsc::Receiver<String>) {
 #[test]
 fn a_stranger_at_the_first_address_gets_no_secrets_and_does_not_hide_the_answer() {
     let pair = Pair::new();
-    let code = pair.server.create_pairing().code;
+    let code = pair.server.create_pairing().expect("pairing").code;
     let (url, received) = stranger();
     let urls = [url, pair.url()];
     let mut request = pair_request("not-it", HOST);
@@ -274,7 +274,7 @@ fn a_stranger_at_the_first_address_gets_no_secrets_and_does_not_hide_the_answer(
 #[test]
 fn a_wrong_code_costs_one_guess_however_many_addresses_there_are() {
     let pair = Pair::new();
-    let code = pair.server.create_pairing().code;
+    let code = pair.server.create_pairing().expect("pairing").code;
     let urls = [pair.url(), pair.url()];
     for _ in 1..MAX_PAIRING_ATTEMPTS {
         let wrong = CompanionClient::pair_at_any(&urls, &pair_request("not-it", HOST));
@@ -291,7 +291,7 @@ fn pairing_again_replaces_the_phone_on_the_desktop() {
         .companion_host(HOST)
         .expect("host")
         .expect("paired");
-    let code = pair.server.create_pairing().code;
+    let code = pair.server.create_pairing().expect("pairing").code;
     let mut request = pair_request(&code, HOST);
     request.device_name = "Renamed".to_string();
     request.previous_token = Some(previous.token);

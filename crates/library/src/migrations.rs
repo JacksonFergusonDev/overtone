@@ -3,7 +3,7 @@
 //! Each migration is an append-only SQL file applied in its own
 //! transaction. Never edit a migration that has shipped; add a new one.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 use crate::LibraryError;
 
@@ -26,6 +26,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0016_grid_check.sql"),
     include_str!("../migrations/0017_companion_sync.sql"),
     include_str!("../migrations/0018_companion_revision.sql"),
+    include_str!("../migrations/0019_companion_pairing.sql"),
 ];
 
 /// Schema version this build creates and understands.
@@ -50,7 +51,12 @@ pub(crate) fn apply(conn: &mut Connection) -> Result<(), LibraryError> {
         .skip(usize::try_from(found).unwrap_or(0))
     {
         let version = i64::try_from(index + 1).unwrap_or(i64::MAX);
-        let tx = conn.transaction()?;
+        // The write lock comes first, then the version is read again: another
+        // process may have migrated the database while this one waited.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if current_version(&tx)? >= version {
+            continue;
+        }
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", version)?;
         tx.commit()?;
@@ -69,6 +75,34 @@ mod tests {
         assert_eq!(current_version(&conn).expect("version"), SCHEMA_VERSION);
         apply(&mut conn).expect("second apply is a no-op");
         assert_eq!(current_version(&conn).expect("version"), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn several_processes_can_open_an_old_database_at_once() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        for round in 0..10 {
+            let path = dir.path().join(format!("{round}.sqlite"));
+            let open = || {
+                let conn = Connection::open(&path).expect("open");
+                conn.busy_timeout(std::time::Duration::from_secs(5))
+                    .expect("timeout");
+                conn
+            };
+            open()
+                .pragma_update(None, "journal_mode", "WAL")
+                .expect("wal");
+            let start = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        let mut conn = open();
+                        start.wait();
+                        apply(&mut conn).expect("migrate");
+                        assert_eq!(current_version(&conn).expect("version"), SCHEMA_VERSION);
+                    });
+                }
+            });
+        }
     }
 
     #[test]

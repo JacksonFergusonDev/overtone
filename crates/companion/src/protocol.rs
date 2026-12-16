@@ -47,6 +47,46 @@ pub struct PairingPayload {
     pub expires_at: UnixMillis,
 }
 
+/// What a phone's scanner expects at the start of a pairing QR code.
+pub const PAIRING_LINK_PREFIX: &str = "overtone://pair?";
+
+impl PairingPayload {
+    /// The text of the pairing QR code:
+    /// `overtone://pair?host=<id>&code=<6 digits>&url=<address>&url=<address>`.
+    /// `http://` is left off the addresses to keep the code small (an `https`
+    /// address keeps its scheme). The phone reads it with `parsePairingLink`
+    /// in `app/src/lib/companion.ts`, and both sides test against the same
+    /// example. Only characters outside letters, digits, and `-._~:/` are
+    /// percent-encoded, which the phone's `URLSearchParams` decodes.
+    #[must_use]
+    pub fn to_link(&self) -> String {
+        let mut link = format!(
+            "{PAIRING_LINK_PREFIX}host={}&code={}",
+            encode_query_value(&self.host_id),
+            encode_query_value(&self.code)
+        );
+        for url in &self.urls {
+            link.push_str("&url=");
+            link.push_str(&encode_query_value(
+                url.strip_prefix("http://").unwrap_or(url),
+            ));
+        }
+        link
+    }
+}
+
+fn encode_query_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~:/".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 /// Request body for `POST /v1/pair`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairRequest {
@@ -217,4 +257,36 @@ pub struct AudioQuery {
 
 const fn default_quality() -> CompanionAudioQuality {
     CompanionAudioQuality::Original
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The same text `parsePairingLink` is tested with in
+    /// `app/src/lib/companion.test.ts`.
+    pub(crate) const GOLDEN_LINK: &str = "overtone://pair?host=3f9c2a1e-7b44-4d0e-9a51-0c2e6d7a8b19&code=654321&url=10.0.0.5:4242&url=https://pi.tail1234.ts.net";
+
+    fn payload(urls: &[&str]) -> PairingPayload {
+        PairingPayload {
+            protocol_version: PROTOCOL_VERSION,
+            host_id: "3f9c2a1e-7b44-4d0e-9a51-0c2e6d7a8b19".to_owned(),
+            host_name: "Pi".to_owned(),
+            urls: urls.iter().map(ToString::to_string).collect(),
+            code: "654321".to_owned(),
+            expires_at: 0,
+        }
+    }
+
+    #[test]
+    fn the_pairing_link_matches_what_the_phone_parses() {
+        let link = payload(&["http://10.0.0.5:4242", "https://pi.tail1234.ts.net"]).to_link();
+        assert_eq!(link, GOLDEN_LINK);
+    }
+
+    #[test]
+    fn odd_characters_in_a_link_are_percent_encoded() {
+        let link = payload(&["http://a b&c:1"]).to_link();
+        assert!(link.ends_with("&url=a%20b%26c:1"), "{link}");
+    }
 }

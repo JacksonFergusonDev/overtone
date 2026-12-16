@@ -568,7 +568,7 @@ mod integration_tests {
         .expect("start server");
 
         let base_url = format!("http://127.0.0.1:{}", handle.port());
-        let pairing = handle.create_pairing();
+        let pairing = handle.create_pairing().expect("pairing");
 
         // 3. Pair mobile client using the 6-digit code.
         let pair_resp = tokio::task::spawn_blocking({

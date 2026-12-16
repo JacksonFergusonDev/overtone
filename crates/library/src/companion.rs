@@ -331,6 +331,67 @@ impl Library {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Starts a pairing session, replacing any earlier one. `code` is valid
+    /// until `expires_at`.
+    pub fn start_companion_pairing(
+        &self,
+        code: &str,
+        expires_at: UnixMillis,
+    ) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "INSERT INTO companion_pairing (id, code, expires_at, failed_attempts) \
+             VALUES (1, ?1, ?2, 0) \
+             ON CONFLICT (id) DO UPDATE SET \
+                 code = excluded.code, expires_at = excluded.expires_at, failed_attempts = 0",
+            params![code, expires_at],
+        )?;
+        Ok(())
+    }
+
+    /// Ends the pairing session, if any.
+    pub fn end_companion_pairing(&self) -> Result<(), LibraryError> {
+        self.conn.execute("DELETE FROM companion_pairing", [])?;
+        Ok(())
+    }
+
+    /// Tries `candidate` against the pairing session. A match uses the code
+    /// up. A wrong guess is counted, and the session ends after
+    /// `max_attempts` of them, so a 6-digit code cannot be brute-forced. An
+    /// expired session is removed. Two processes sharing the database share
+    /// the count: the check and the update happen in one write transaction.
+    pub fn redeem_companion_pairing(
+        &self,
+        candidate: &str,
+        now: UnixMillis,
+        max_attempts: u32,
+    ) -> Result<bool, LibraryError> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let session: Option<(String, UnixMillis, u32)> = tx
+            .query_row(
+                "SELECT code, expires_at, failed_attempts FROM companion_pairing WHERE id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((code, expires_at, failed)) = session else {
+            return Ok(false);
+        };
+        let matched = now <= expires_at && code == candidate.trim();
+        if matched || now > expires_at || failed + 1 >= max_attempts {
+            tx.execute("DELETE FROM companion_pairing", [])?;
+        } else {
+            tx.execute(
+                "UPDATE companion_pairing SET failed_attempts = failed_attempts + 1",
+                [],
+            )?;
+        }
+        tx.commit()?;
+        Ok(matched)
+    }
+
     pub fn touch_companion_device(&self, device_id: &str) -> Result<(), LibraryError> {
         self.conn.execute(
             "UPDATE companion_devices SET last_seen_at = ?2 WHERE device_id = ?1",
@@ -935,5 +996,125 @@ mod tests {
 
         lib.delete_vibe(dubs.id).expect("delete");
         assert!(pins(&lib).is_empty());
+    }
+
+    const NOW: UnixMillis = 1_000_000;
+
+    #[test]
+    fn a_pairing_code_works_once() {
+        let lib = Library::open_in_memory().expect("open");
+        assert!(
+            !lib.redeem_companion_pairing("123456", NOW, 5)
+                .expect("none")
+        );
+        lib.start_companion_pairing("123456", NOW + 1000)
+            .expect("start");
+        assert!(
+            lib.redeem_companion_pairing(" 123456 ", NOW, 5)
+                .expect("ok")
+        );
+        assert!(
+            !lib.redeem_companion_pairing("123456", NOW, 5)
+                .expect("used")
+        );
+    }
+
+    #[test]
+    fn five_wrong_guesses_withdraw_the_code() {
+        let lib = Library::open_in_memory().expect("open");
+        lib.start_companion_pairing("123456", NOW + 1000)
+            .expect("start");
+        for _ in 0..4 {
+            assert!(
+                !lib.redeem_companion_pairing("000000", NOW, 5)
+                    .expect("wrong")
+            );
+        }
+        assert!(
+            lib.redeem_companion_pairing("123456", NOW, 5)
+                .expect("4 wrong, then right")
+        );
+
+        lib.start_companion_pairing("123456", NOW + 1000)
+            .expect("start");
+        for _ in 0..5 {
+            assert!(
+                !lib.redeem_companion_pairing("000000", NOW, 5)
+                    .expect("wrong")
+            );
+        }
+        assert!(
+            !lib.redeem_companion_pairing("123456", NOW, 5)
+                .expect("locked out"),
+            "the right code no longer works after five wrong guesses"
+        );
+    }
+
+    #[test]
+    fn an_expired_code_fails_and_a_new_session_starts_fresh() {
+        let lib = Library::open_in_memory().expect("open");
+        lib.start_companion_pairing("123456", NOW).expect("start");
+        assert!(
+            !lib.redeem_companion_pairing("123456", NOW + 1, 5)
+                .expect("expired")
+        );
+        assert!(
+            !lib.redeem_companion_pairing("123456", NOW, 5)
+                .expect("removed")
+        );
+
+        lib.start_companion_pairing("111111", NOW + 1000)
+            .expect("start");
+        for _ in 0..3 {
+            lib.redeem_companion_pairing("000000", NOW, 5)
+                .expect("wrong");
+        }
+        // Starting again replaces the code and resets the count.
+        lib.start_companion_pairing("222222", NOW + 1000)
+            .expect("restart");
+        assert!(
+            !lib.redeem_companion_pairing("111111", NOW, 5)
+                .expect("old code")
+        );
+        assert!(
+            lib.redeem_companion_pairing("222222", NOW, 5)
+                .expect("new code")
+        );
+    }
+
+    #[test]
+    fn two_connections_share_one_pairing_session_and_one_guess_count() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let path = dir.path().join("library.sqlite");
+        let cli = Library::open(&path).expect("cli");
+        let server = Library::open(&path).expect("server");
+        cli.start_companion_pairing("123456", NOW + 1000)
+            .expect("start");
+
+        // Guesses made through either connection count against the same five.
+        for attempt in 0..5 {
+            let lib = if attempt % 2 == 0 { &server } else { &cli };
+            assert!(
+                !lib.redeem_companion_pairing("000000", NOW, 5)
+                    .expect("wrong")
+            );
+        }
+        assert!(
+            !server
+                .redeem_companion_pairing("123456", NOW, 5)
+                .expect("locked")
+        );
+
+        cli.start_companion_pairing("654321", NOW + 1000)
+            .expect("start");
+        assert!(
+            server
+                .redeem_companion_pairing("654321", NOW, 5)
+                .expect("seen by the server")
+        );
+        assert!(
+            !cli.redeem_companion_pairing("654321", NOW, 5)
+                .expect("single use")
+        );
     }
 }
