@@ -5,7 +5,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use overtone_library::{CompanionTrack, Library, LibraryError, ScannedTrack, UpsertOutcome};
-use overtone_model::{EmbeddedKeyBpm, FieldSource, TrackId, UnixMillis, VibeId, VibePath};
+use overtone_model::{
+    EmbeddedKeyBpm, FieldSource, MetadataField, TrackId, UnixMillis, VibeId, VibePath,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -231,65 +233,31 @@ pub fn import_catalog(
         lib.replace_track_key_bpm(local_id, &ct.key_bpm)?;
         lib.save_grid_review(local_id, ct.grid_review)?;
 
-        // A large catalog takes a while, and the user can go on editing.
-        let head = lib.companion_outbox_head(host_id)?;
-        if head != outbox_head {
-            outbox_head = head;
-            pending = lib.companion_pending_track_ids(host_id)?;
-        }
-        let edits_pending = pending.contains(&ct.remote_track_id);
-        skipped_any |= edits_pending;
-
-        // Reconcile quality report (preserving reviewed state from desktop).
-        if let Some(report) = &ct.quality {
-            lib.save_quality_report(local_id, report)?;
-            if !edits_pending {
-                lib.set_review(local_id, report.review)?;
-            }
-        }
-
-        // Reconcile loudness report.
         if let Some(loudness) = &ct.loudness {
             lib.save_loudness(local_id, loudness)?;
         }
 
-        if edits_pending {
-            tracks_imported += 1;
-            continue;
-        }
-
-        // Reconcile vibe assignments for this companion track.
-        let desired_vibes: HashSet<VibeId> = ct
-            .vibe_slugs
-            .iter()
-            .filter_map(|slug| vibe_id_by_slug.get(slug).copied())
-            .collect();
-        let current_track = lib.track(local_id)?;
-        let current_vibes: HashSet<VibeId> = current_track.vibes.into_iter().collect();
-
-        for &vibe_id in desired_vibes.difference(&current_vibes) {
-            lib.assign_vibe(&[local_id], vibe_id)?;
-        }
-        for &vibe_id in current_vibes.difference(&desired_vibes) {
-            lib.unassign_vibe(&[local_id], vibe_id)?;
-        }
-
-        // Reconcile field overrides: apply desktop overrides and clear stale ones.
-        let desired_override_fields: HashSet<_> =
-            ct.field_overrides.iter().map(|o| o.field).collect();
-        for existing_fv in lib.field_values(local_id)? {
-            if !matches!(existing_fv.source, FieldSource::File)
-                && !desired_override_fields.contains(&existing_fv.field)
-            {
-                let _ = lib.clear_field_override(local_id, existing_fv.field);
+        // A large catalog takes a while, and the user can go on editing. An
+        // edit and its place in the queue are written as one step, and so is
+        // this, so an edit lands either before it, and is seen in the queue, or
+        // after it, and stays.
+        lib.transaction(|lib| {
+            let head = lib.companion_outbox_head(host_id)?;
+            if head != outbox_head {
+                outbox_head = head;
+                pending = lib.companion_pending_track_ids(host_id)?;
             }
-        }
-        for ov in &ct.field_overrides {
-            if ov.field != overtone_model::MetadataField::Comment {
-                let _ = lib.set_user_field(local_id, ov.field, ov.value.as_deref());
+            let edits_pending = pending.contains(&ct.remote_track_id);
+            skipped_any |= edits_pending;
+            if let Some(report) = &ct.quality {
+                lib.save_quality_report(local_id, report)?;
             }
-        }
-
+            if edits_pending {
+                Ok(())
+            } else {
+                take_host_edits(lib, local_id, ct, &vibe_id_by_slug)
+            }
+        })?;
         tracks_imported += 1;
     }
 
@@ -336,10 +304,56 @@ pub fn import_catalog(
     })
 }
 
+/// Makes what a user can edit on a track (its review, Vibes, and field
+/// overrides) match the host's.
+fn take_host_edits(
+    lib: &Library,
+    local_id: TrackId,
+    ct: &CatalogTrack,
+    vibe_id_by_slug: &HashMap<String, VibeId>,
+) -> Result<(), CompanionError> {
+    if let Some(report) = &ct.quality {
+        lib.set_review(local_id, report.review)?;
+    }
+
+    let desired_vibes: HashSet<VibeId> = ct
+        .vibe_slugs
+        .iter()
+        .filter_map(|slug| vibe_id_by_slug.get(slug).copied())
+        .collect();
+    let current_vibes: HashSet<VibeId> = lib.track(local_id)?.vibes.into_iter().collect();
+    for &vibe_id in desired_vibes.difference(&current_vibes) {
+        lib.assign_vibe(&[local_id], vibe_id)?;
+    }
+    for &vibe_id in current_vibes.difference(&desired_vibes) {
+        lib.unassign_vibe(&[local_id], vibe_id)?;
+    }
+
+    // Apply the host's overrides and clear the ones it doesn't have.
+    let desired_override_fields: HashSet<_> = ct.field_overrides.iter().map(|o| o.field).collect();
+    for existing_fv in lib.field_values(local_id)? {
+        if !matches!(existing_fv.source, FieldSource::File)
+            && !desired_override_fields.contains(&existing_fv.field)
+        {
+            let _ = lib.clear_field_override(local_id, existing_fv.field);
+        }
+    }
+    for ov in &ct.field_overrides {
+        if ov.field != MetadataField::Comment {
+            let _ = lib.set_user_field(local_id, ov.field, ov.value.as_deref());
+        }
+    }
+    Ok(())
+}
+
 /// Makes the local Vibes match the desktop's and returns each desktop Vibe's
 /// slug with its local ID. Vibes renamed on the desktop are renamed in place,
 /// so their offline pins stay. Vibes deleted there are deleted here unless a
 /// track from somewhere else, such as a folder on the phone, still uses them.
+///
+/// A Vibe that is also another paired host's is neither renamed nor deleted for
+/// this one, or the two would undo each other at every sync. This host gets a
+/// Vibe of its own instead.
 fn reconcile_vibes(
     lib: &Library,
     host_id: &str,
@@ -357,7 +371,7 @@ fn reconcile_vibes(
     let mut name_taken = Vec::new();
     for (remote_id, path) in &remote {
         if let Some(&id) = known.get(remote_id)
-            && !rename_if_free(lib, id, path)?
+            && !rename_for_host(lib, id, path, host_id)?
         {
             name_taken.push((id, path));
         }
@@ -371,15 +385,13 @@ fn reconcile_vibes(
         let Some(vibe) = find_vibe(lib, id)? else {
             continue; // Went with its parent.
         };
-        if !remote_slugs.contains(&vibe.path.slug())
-            && !lib.vibe_has_tracks_outside_host(id, host_id)?
-        {
+        if !remote_slugs.contains(&vibe.path.slug()) && only_this_hosts(lib, id, host_id)? {
             lib.delete_vibe(id)?;
         }
     }
 
     for (id, path) in name_taken {
-        if rename_if_free(lib, id, path)? {
+        if rename_for_host(lib, id, path, host_id)? {
             continue;
         }
         // The name belongs to a Vibe that stays. Track assignments follow the
@@ -395,8 +407,12 @@ fn reconcile_vibes(
         if pinned {
             lib.pin_companion_vibe(host_id, &path.slug())?;
         }
-        if !remote_slugs.contains(&old_slug) && !lib.vibe_has_tracks_outside_host(id, host_id)? {
-            lib.delete_vibe(id)?;
+        if !remote_slugs.contains(&old_slug) {
+            if only_this_hosts(lib, id, host_id)? {
+                lib.delete_vibe(id)?;
+            } else if pinned {
+                lib.unpin_companion_vibe(host_id, &old_slug)?;
+            }
         }
     }
 
@@ -417,6 +433,28 @@ fn find_vibe(lib: &Library, id: VibeId) -> Result<Option<overtone_model::Vibe>, 
         Err(LibraryError::NotFound { .. }) => Ok(None),
         Err(err) => Err(err),
     }
+}
+
+/// Whether nothing but `host_id` uses the Vibe, so it can go when that host no
+/// longer has it.
+fn only_this_hosts(lib: &Library, id: VibeId, host_id: &str) -> Result<bool, LibraryError> {
+    Ok(!lib.vibe_is_on_another_host(id, host_id)?
+        && !lib.vibe_has_tracks_outside_host(id, host_id)?)
+}
+
+/// [`rename_if_free`], but a Vibe that is another host's too keeps its name.
+fn rename_for_host(
+    lib: &Library,
+    id: VibeId,
+    path: &VibePath,
+    host_id: &str,
+) -> Result<bool, LibraryError> {
+    let shared = lib.vibe_is_on_another_host(id, host_id)?
+        && find_vibe(lib, id)?.is_some_and(|vibe| vibe.path.slug() != path.slug());
+    if shared {
+        return Ok(false);
+    }
+    rename_if_free(lib, id, path)
 }
 
 /// Renames the Vibe to `path` if it isn't already. Returns `false` when another
@@ -576,18 +614,26 @@ fn require_vibe(lib: &Library, vibe_id: Option<i64>, slug: &str) -> Result<VibeI
 /// A device's own edits count in the order it made them. Its earlier edit can
 /// carry a later time if the request was slow to arrive, because the host
 /// places an edit by its age on arrival.
+///
+/// An older edit that asks for what is there already is taken as done, with the
+/// newer time left in place. Turning it down would tell the user that an edit
+/// they can see was lost.
 fn apply_if_last(
     lib: &Library,
     device_id: &str,
     (track, what): (TrackId, &str),
     edited_at: UnixMillis,
     latest: Option<UnixMillis>,
+    is_so_already: impl FnOnce() -> Result<bool, LibraryError>,
     apply: impl FnOnce(UnixMillis) -> Result<(), LibraryError>,
 ) -> Result<(), OpError> {
     let at = match latest {
         Some(latest) if latest > edited_at => {
             let author = lib.companion_edit_author(track, what)?;
             if author != Some((device_id.to_owned(), latest)) {
+                if is_so_already()? {
+                    return Ok(());
+                }
                 return Err(OpError::Rejected(
                     "a newer edit to this was already applied".to_string(),
                 ));
@@ -612,9 +658,28 @@ fn apply_single_op(
     // ID.
     let trusted_id = |sent: &Option<i64>| sent.filter(|_| trust_ids);
     let apply_if_last =
-        |track, what: &str, latest, apply: &dyn Fn(UnixMillis) -> Result<(), LibraryError>| {
-            apply_if_last(lib, device_id, (track, what), edited_at, latest, apply)
+        |track,
+         what: &str,
+         latest,
+         is_so_already: &dyn Fn() -> Result<bool, LibraryError>,
+         apply: &dyn Fn(UnixMillis) -> Result<(), LibraryError>| {
+            let target = (track, what);
+            apply_if_last(
+                lib,
+                device_id,
+                target,
+                edited_at,
+                latest,
+                is_so_already,
+                apply,
+            )
         };
+    let in_vibe = |track: TrackId, vibe: VibeId| Ok(lib.track(track)?.vibes.contains(&vibe));
+    // `None` without an override, `Some(None)` for one that empties the field.
+    let override_of = |track: TrackId, field: MetadataField| {
+        let value = lib.field_value(track, field)?;
+        Ok::<_, LibraryError>((value.source != FieldSource::File).then_some(value.value))
+    };
     match op {
         CompanionOp::VibeCreate { path } => {
             lib.create_vibe(&VibePath::parse(path)?)?;
@@ -624,8 +689,14 @@ fn apply_single_op(
             new_path,
             vibe_id,
         } => {
-            let id = require_vibe(lib, trusted_id(vibe_id), old_slug)?;
-            lib.rename_vibe(id, &VibePath::parse(new_path)?)?;
+            let path = VibePath::parse(new_path)?;
+            // Without an ID the sender has not seen this host have the Vibe, so
+            // one that isn't here is the sender's own, from before pairing.
+            // There is nothing to rename, and nothing the user should be told.
+            if vibe_id.is_some() || find_vibe_by_slug(lib, old_slug)?.is_some() {
+                let id = require_vibe(lib, trusted_id(vibe_id), old_slug)?;
+                lib.rename_vibe(id, &path)?;
+            }
         }
         CompanionOp::VibeDelete { slug, vibe_id } => {
             // A delete beats edits to the Vibe's assignments, whenever they
@@ -650,9 +721,13 @@ fn apply_single_op(
             let vibe = require_vibe(lib, trusted_id(vibe_id), vibe_slug)?;
             let track = TrackId(*remote_track_id);
             let latest = lib.vibe_pair_changed_at(track, vibe)?;
-            apply_if_last(track, &format!("vibe:{}", vibe.0), latest, &|at| {
-                lib.assign_vibe_at(&[track], vibe, at)
-            })?;
+            apply_if_last(
+                track,
+                &format!("vibe:{}", vibe.0),
+                latest,
+                &|| in_vibe(track, vibe),
+                &|at| lib.assign_vibe_at(&[track], vibe, at),
+            )?;
         }
         CompanionOp::VibeUnassign {
             remote_track_id,
@@ -663,9 +738,13 @@ fn apply_single_op(
             if let Some(vibe) = find_vibe_for_op(lib, trusted_id(vibe_id), vibe_slug)? {
                 let track = TrackId(*remote_track_id);
                 let latest = lib.vibe_pair_changed_at(track, vibe)?;
-                apply_if_last(track, &format!("vibe:{}", vibe.0), latest, &|at| {
-                    lib.unassign_vibe_at(&[track], vibe, at)
-                })?;
+                apply_if_last(
+                    track,
+                    &format!("vibe:{}", vibe.0),
+                    latest,
+                    &|| in_vibe(track, vibe).map(|is| !is),
+                    &|at| lib.unassign_vibe_at(&[track], vibe, at),
+                )?;
             }
         }
         CompanionOp::SetReview {
@@ -674,9 +753,18 @@ fn apply_single_op(
         } => {
             let track = TrackId(*remote_track_id);
             let latest = lib.review_changed_at(track)?;
-            apply_if_last(track, "review", latest, &|at| {
-                lib.set_review_at(track, *review, at)
-            })?;
+            apply_if_last(
+                track,
+                "review",
+                latest,
+                &|| {
+                    Ok(lib
+                        .track(track)?
+                        .quality
+                        .is_some_and(|q| q.review == *review))
+                },
+                &|at| lib.set_review_at(track, *review, at),
+            )?;
         }
         CompanionOp::SetFieldOverride {
             remote_track_id,
@@ -685,10 +773,20 @@ fn apply_single_op(
         } => {
             let track = TrackId(*remote_track_id);
             let latest = lib.field_override_changed_at(track, *field)?;
-            apply_if_last(track, &format!("field:{}", field.as_str()), latest, &|at| {
-                lib.set_user_field_at(track, *field, value.as_deref(), at)
-                    .map(drop)
-            })?;
+            apply_if_last(
+                track,
+                &format!("field:{}", field.as_str()),
+                latest,
+                &|| {
+                    // As it would be stored.
+                    let wanted = value.as_deref().map(str::trim).filter(|v| !v.is_empty());
+                    Ok(override_of(track, *field)?.is_some_and(|now| now.as_deref() == wanted))
+                },
+                &|at| {
+                    lib.set_user_field_at(track, *field, value.as_deref(), at)
+                        .map(drop)
+                },
+            )?;
         }
         CompanionOp::ClearFieldOverride {
             remote_track_id,
@@ -696,9 +794,13 @@ fn apply_single_op(
         } => {
             let track = TrackId(*remote_track_id);
             let latest = lib.field_override_changed_at(track, *field)?;
-            apply_if_last(track, &format!("field:{}", field.as_str()), latest, &|at| {
-                lib.clear_field_override_at(track, *field, at).map(drop)
-            })?;
+            apply_if_last(
+                track,
+                &format!("field:{}", field.as_str()),
+                latest,
+                &|| Ok(override_of(track, *field)?.is_none()),
+                &|at| lib.clear_field_override_at(track, *field, at).map(drop),
+            )?;
         }
     }
     Ok(())

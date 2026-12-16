@@ -10,7 +10,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Library, LibraryError, now_millis};
+use crate::{Library, LibraryError, SteadyTime, now_millis};
 
 /// Preferred audio transfer quality for companion downloads and streaming.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -106,6 +106,9 @@ pub struct CompanionOutboxEntry {
     pub kind: String,
     pub payload: String,
     pub created_at: UnixMillis,
+    /// The same moment on the steady clock, if the device has one.
+    #[serde(skip)]
+    pub queued_at: Option<SteadyTime>,
 }
 
 /// An edit this device made that a host turned down, kept for 30 days.
@@ -759,6 +762,19 @@ impl Library {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Whether `vibe` is also a Vibe of a paired host other than `host_id`.
+    pub fn vibe_is_on_another_host(
+        &self,
+        vibe: VibeId,
+        host_id: &str,
+    ) -> Result<bool, LibraryError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM companion_vibes WHERE vibe_id = ?1 AND host_id <> ?2)",
+            params![vibe.0, host_id],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Replaces the desktop-to-local Vibe mapping of `host_id`.
     pub fn replace_companion_vibe_map(
         &self,
@@ -878,10 +894,20 @@ impl Library {
         kind: &str,
         payload: &str,
     ) -> Result<i64, LibraryError> {
+        let steady = SteadyTime::now();
         self.conn.execute(
-            "INSERT INTO companion_outbox (op_id, host_id, kind, payload, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![op_id, host_id, kind, payload, now_millis()],
+            "INSERT INTO companion_outbox \
+             (op_id, host_id, kind, payload, created_at, boot_id, since_boot_ms) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                op_id,
+                host_id,
+                kind,
+                payload,
+                now_millis(),
+                steady.as_ref().map(|time| &time.boot_id),
+                steady.as_ref().map(|time| time.since_boot_ms),
+            ],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -891,7 +917,7 @@ impl Library {
         host_id: &str,
     ) -> Result<Vec<CompanionOutboxEntry>, LibraryError> {
         let mut stmt = self.conn.prepare(
-            "SELECT seq, op_id, host_id, kind, payload, created_at \
+            "SELECT seq, op_id, host_id, kind, payload, created_at, boot_id, since_boot_ms \
              FROM companion_outbox WHERE host_id = ?1 ORDER BY seq ASC",
         )?;
         let rows = stmt.query_map([host_id], |row| {
@@ -902,6 +928,12 @@ impl Library {
                 kind: row.get(3)?,
                 payload: row.get(4)?,
                 created_at: row.get(5)?,
+                queued_at: row.get::<_, Option<String>>(6)?.zip(row.get(7)?).map(
+                    |(boot_id, since_boot_ms)| SteadyTime {
+                        boot_id,
+                        since_boot_ms,
+                    },
+                ),
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)

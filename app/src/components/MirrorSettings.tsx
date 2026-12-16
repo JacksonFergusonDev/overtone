@@ -66,6 +66,13 @@ function reportMessage(report: ServerMirrorReport): string {
   return text;
 }
 
+function progressText(progress: MirrorProgress | null): string {
+  if (!progress || progress.total === 0) return "Starting";
+  // The last report comes after the last file.
+  if (progress.done >= progress.total) return "Finishing";
+  return `Downloading ${progress.done + 1} of ${progress.total}: ${progress.file_name}`;
+}
+
 async function chooseFolder(): Promise<string | null> {
   try {
     const picked = await open({
@@ -442,8 +449,8 @@ function Mirror({
 
   const plan = preview?.plan;
   const toDownload = plan ? plan.download.length + plan.superseded.length : 0;
-  const tooBig =
-    preview?.free_bytes != null && preview.download_bytes > preview.free_bytes;
+  const toLink = plan ? plan.link.length + plan.replaced.length : 0;
+  const tooBig = preview != null && !preview.fits;
   const slugs = new Set([...choice.slugs, ...serverVibes.map((v) => v.slug)]);
   const vibeName = (slug: string) =>
     serverVibes.find((v) => v.slug === slug)?.path ?? slug;
@@ -575,27 +582,22 @@ function Mirror({
         />
       )}
 
-      {running && (
-        <p role="status">
-          {progress && progress.total > 0
-            ? `Downloading ${progress.done + 1} of ${progress.total}: ${progress.file_name}`
-            : "Starting"}
-        </p>
-      )}
+      {running && <p role="status">{progressText(progress)}</p>}
 
       {plan && (
         <p role="status">
           {toDownload === 0
             ? "Nothing to download."
             : `${plural(toDownload, "track")} to download (${formatBytes(preview.download_bytes)}).`}{" "}
-          {plan.link.length > 0 &&
-            `${plural(plan.link.length, "track")} you already have will be linked. `}
+          {toLink > 0 &&
+            `${plural(toLink, "track")} you already have will be linked. `}
           {plan.moved.length > 0 &&
             `${plural(plan.moved.length, "track")} moved on the server will keep ${plan.moved.length === 1 ? "its" : "their"} file. `}
           {`${plan.already} already mirrored.`}
           {preview.free_bytes != null &&
             ` ${formatBytes(preview.free_bytes)} free.`}
-          {tooBig && " That does not fit. Choose fewer Vibes or free up space."}
+          {tooBig &&
+            " That does not fit with the space a pass leaves free. Choose fewer Vibes or free up space."}
         </p>
       )}
       {missing.length > 0 && (
@@ -644,8 +646,8 @@ function Mirror({
         >
           <h4>Replaced on the server</h4>
           <p className="dim">
-            The server has different audio for these now. The new audio came as
-            a new file, and these stay for you to decide about.
+            The server has different audio for these now. The new audio has a
+            file of its own, and these stay for you to decide about.
           </p>
           <ul className="mono">
             {status.superseded.map((t) => (

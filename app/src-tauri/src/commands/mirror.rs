@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use overtone_companion::mirror::{
     MirrorPlan, MirrorProgress, ServerMirrorReport, check_mirror_folder, disk_free_space,
-    fetch_and_plan, prepare_pass, run_mirror,
+    fetch_and_plan, plan_fits, prepare_pass, run_mirror,
 };
 use overtone_companion::{CompanionClient, CompanionError, PairRequest};
 use overtone_core::CoreError;
@@ -85,6 +85,8 @@ pub struct MirrorPreview {
     pub download_bytes: u64,
     /// Free bytes where the files go, if the system said.
     pub free_bytes: Option<u64>,
+    /// Whether the downloads fit, with the space a pass leaves free.
+    pub fits: bool,
     /// The server's Vibes, for choosing what to mirror.
     pub server_vibes: Vec<MirrorVibe>,
 }
@@ -286,7 +288,10 @@ pub async fn mirror_preview(
         let (host, config) = host_and_config(&library, &host_id)?;
         let (catalog, config, plan) = fetch_and_plan(&library, &client_for(&host), &config)
             .map_err(|err| server_error(&err))?;
+        let root = Path::new(&config.root);
+        let free_bytes = disk_free_space(root);
         Ok(MirrorPreview {
+            fits: plan_fits(&plan, root, free_bytes),
             server_vibes: catalog
                 .vibes
                 .iter()
@@ -296,7 +301,7 @@ pub async fn mirror_preview(
                 })
                 .collect(),
             download_bytes: plan.download_bytes(),
-            free_bytes: disk_free_space(Path::new(&config.root)),
+            free_bytes,
             plan,
         })
     })

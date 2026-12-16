@@ -103,7 +103,7 @@ If you use Serato, Rekordbox, or Traktor, your DJ software needs real files at s
 2. Choose what to mirror: the Vibes you pick, or everything on the server. Click **Check the server** to see how many tracks and how many gigabytes that is, and whether it fits.
 3. Click **Mirror now**. Each file is downloaded, checked against the server's audio, and added to your library. A track you already have is linked, not downloaded again.
 
-Overtone only adds files to the mirror folder. It never deletes, replaces, or moves one. A track the server removes stays on your Mac and is listed under **Removed from the server**. If the server's audio for a track changes, the new audio arrives as a new file and the old one is listed under **Replaced on the server**, for you to decide about.
+Overtone only adds files to the mirror folder. It never deletes, replaces, or moves one. A track the server removes stays on your Mac and is listed under **Removed from the server**. If the server's audio for a track changes, the new audio arrives as a new file (or is linked, if your Mac already has it) and the old one is listed under **Replaced on the server**, for you to decide about.
 
 If the server moves a file to another folder, Overtone sees it as a new track with the same audio. It does not download it again: your copy stays where it is, keeps its place in your crates, and is linked to the track's new place on the server. The track loses its Vibes on the server when it moves. Your Mac's copy keeps them.
 

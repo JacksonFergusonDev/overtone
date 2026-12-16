@@ -7,7 +7,8 @@
 //! that long before its own clock.
 
 use overtone_companion::{
-    CompanionOp, CompanionOpEnvelope, OpsBatchRequest, OpsBatchResponse, apply_ops,
+    CompanionOp, CompanionOpEnvelope, OpsBatchRequest, OpsBatchResponse, apply_ops, export_catalog,
+    import_catalog,
 };
 use overtone_library::{Library, ScannedTrack};
 use overtone_model::{
@@ -632,4 +633,132 @@ fn a_delete_from_the_current_epoch_removes_the_vibe() {
     let response = apply_ops(&mut host.lib, "phone", &batch).expect("apply");
     assert_eq!(response.applied, ["current"]);
     assert!(host.lib.vibes().expect("vibes").is_empty());
+}
+
+#[test]
+fn an_older_edit_that_asks_for_what_is_there_is_not_turned_down() {
+    let mut host = Host::new();
+    let dubs = host.vibe("Dubs");
+    let rollers = host.vibe("Rollers");
+    let (assign, _) = host.assign(dubs, 0);
+    // Each edit is made later by one device, then arrives from another that
+    // made it first.
+    let edits = [
+        set_title(&host, "Same"),
+        assign,
+        unassign(&host, rollers),
+        review(&host, ReviewStatus::VerifiedOk),
+        clear_title(&host),
+    ];
+    for op in edits {
+        assert_eq!(host.send(op.clone(), MADE_LATER).applied.len(), 1);
+        let padded = match &op {
+            CompanionOp::SetFieldOverride { .. } => set_title(&host, " Same "),
+            _ => op.clone(),
+        };
+        let response = host.send(padded, MADE_FIRST);
+        assert_eq!(response.applied.len(), 1, "{op:?}: {:?}", response.skipped);
+    }
+    // The newer time stays: an edit made in between is still too old.
+    let between = i64::midpoint(MADE_FIRST, MADE_LATER);
+    assert_eq!(
+        host.send(set_title(&host, "Between"), between)
+            .skipped
+            .len(),
+        1
+    );
+    assert_eq!(host.title(), None);
+    assert_eq!(host.review(), ReviewStatus::VerifiedOk);
+    assert!(host.assigned(dubs) && !host.assigned(rollers));
+}
+
+#[test]
+fn renaming_a_vibe_the_host_never_had_is_not_an_error() {
+    let mut host = Host::new();
+    let rename = |vibe_id| CompanionOp::VibeRename {
+        old_slug: "mine".to_owned(),
+        new_path: "Still Mine".to_owned(),
+        vibe_id,
+    };
+    let response = host.send(rename(None), 0);
+    assert_eq!(response.applied.len(), 1, "{:?}", response.skipped);
+    assert!(host.lib.vibes().expect("vibes").is_empty());
+    // One the host did have, and that is gone, is worth telling the user.
+    assert_eq!(host.send(rename(Some(99)), 0).skipped.len(), 1);
+    // And a rename by name still works, for a Vibe created just before.
+    host.vibe("Mine");
+    assert_eq!(host.send(rename(None), 0).applied.len(), 1);
+    assert_eq!(
+        host.lib.vibes().expect("vibes")[0].path.to_string(),
+        "Still Mine"
+    );
+}
+
+/// The Vibe names of the one track a phone has from `host`.
+fn vibes_of_track_from(phone: &Library, host: &str) -> Vec<String> {
+    let track = phone
+        .companion_track_by_remote_id(host, 1)
+        .expect("query")
+        .expect("track")
+        .track_id;
+    phone
+        .track(track)
+        .expect("track")
+        .vibes
+        .into_iter()
+        .map(|id| phone.vibe(id).expect("vibe").path.to_string())
+        .collect()
+}
+
+#[test]
+fn two_hosts_with_a_vibe_of_the_same_name_do_not_take_it_from_each_other() {
+    let (mac, pi) = (Host::new(), Host::new());
+    let mut phone = Library::open_in_memory().expect("phone");
+    let sync = |phone: &mut Library, name: &str, host: &Host| {
+        let catalog = export_catalog(&host.lib, name, 0).expect("catalog");
+        import_catalog(phone, name, &catalog).expect("import");
+    };
+    for (name, host) in [("mac", &mac), ("pi", &pi)] {
+        host.vibe("Padding");
+        let dubs = host.vibe("Dubs");
+        host.lib.assign_vibe(&[host.track], dubs).expect("assign");
+        phone
+            .upsert_companion_host(name, name, "http://host", "token")
+            .expect("host");
+        sync(&mut phone, name, host);
+    }
+    phone.pin_companion_vibe("mac", "dubs").expect("pin");
+    phone.pin_companion_vibe("pi", "dubs").expect("pin");
+    let map = |phone: &Library, host: &str| phone.companion_vibe_map(host).expect("map");
+    assert_eq!(map(&phone, "mac"), map(&phone, "pi"), "one Vibe, two hosts");
+    assert_eq!(map(&phone, "mac").len(), 2);
+
+    // Renamed on one host, it is another Vibe from then on.
+    let dubs = mac.vibe("Dubs");
+    mac.lib
+        .rename_vibe(dubs, &VibePath::parse("Steppers").expect("path"))
+        .expect("rename");
+    for _ in 0..2 {
+        sync(&mut phone, "mac", &mac);
+        sync(&mut phone, "pi", &pi);
+        assert_eq!(vibes_of_track_from(&phone, "mac"), ["Steppers"]);
+        assert_eq!(vibes_of_track_from(&phone, "pi"), ["Dubs"]);
+    }
+    let pins = |host: &str| -> Vec<String> {
+        let pins = phone.list_pinned_companion_vibes(host).expect("pins");
+        pins.into_iter().map(|pin| pin.vibe_slug).collect()
+    };
+    assert_eq!(
+        (pins("mac"), pins("pi")),
+        (vec!["steppers".into()], vec!["dubs".into()])
+    );
+
+    // Deleted on one host, the other's stays, even without a track in it.
+    for host in [&mac, &pi] {
+        assert_eq!(host.lib.vibes().expect("vibes").len(), 2);
+    }
+    let padding = mac.vibe("Padding");
+    mac.lib.delete_vibe(padding).expect("delete");
+    sync(&mut phone, "mac", &mac);
+    assert_eq!(map(&phone, "pi").len(), 2, "the Pi still has Padding");
 }

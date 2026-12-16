@@ -432,3 +432,119 @@ fn a_cancelled_scan_saves_what_it_read_and_marks_nothing_missing() {
     assert!(!report.cancelled);
     assert_eq!((report.added, report.missing), (64 - added, 1));
 }
+
+/// Pretends an older metadata reader read every file, leaving a wrong title.
+fn read_by_an_older_reader(setup: &mut Setup) {
+    let old: Vec<_> = setup
+        .library
+        .tracks()
+        .expect("tracks")
+        .into_iter()
+        .map(|track| overtone_library::ScannedTrack {
+            path: track.path,
+            file_size: track.file_size,
+            modified_at: track.modified_at,
+            audio_hash: None,
+            properties: track.properties,
+            tags: track.tags,
+            embedded: overtone_model::EmbeddedKeyBpm::default(),
+        })
+        .collect();
+    setup
+        .library
+        .upsert_read_batch(&old, true, overtone_audio::tags::READER_VERSION - 1)
+        .expect("old read");
+}
+
+#[test]
+fn files_an_upgrade_could_not_reread_are_reread_once_they_can_be() {
+    let mut setup = setup();
+    for name in ["sub/b.wav", "sub/deeper/c.aiff"] {
+        set_mtime(
+            &setup.music.join(name),
+            SystemTime::now() - Duration::from_hours(1),
+        );
+    }
+    scan(&mut setup);
+    read_by_an_older_reader(&mut setup);
+    let a = setup.music.join("a.flac");
+    let hash = |setup: &Setup, name: &str| {
+        track(&setup.library, &setup.music.join(name))
+            .audio_hash
+            .is_some()
+    };
+
+    // The disk is not mounted when the new version first runs.
+    let away = setup.music.with_file_name("away");
+    std::fs::rename(&setup.music, &away).expect("unmount");
+    assert_eq!(scan(&mut setup).unavailable_roots.len(), 1);
+    std::fs::rename(&away, &setup.music).expect("mount");
+
+    // Then one file is still being written while the others are read.
+    set_mtime(&a, SystemTime::now());
+    let report = scan_settled(&mut setup, Duration::from_secs(30));
+    assert_eq!(
+        (report.updated, report.deferred),
+        (2, 1),
+        "b and c: {report:?}"
+    );
+    assert!(hash(&setup, "sub/b.wav") && !hash(&setup, "a.flac"));
+
+    let report = scan(&mut setup);
+    assert_eq!((report.updated, report.unchanged), (1, 2), "only a");
+    assert!(hash(&setup, "a.flac"));
+    assert_eq!(scan(&mut setup).unchanged, 3, "and only once");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_an_upgrade_could_not_open_is_reread_later() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut setup = setup();
+    scan(&mut setup);
+    read_by_an_older_reader(&mut setup);
+    let a = setup.music.join("a.flac");
+    let mode = |mode| {
+        std::fs::set_permissions(&a, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    mode(0o000);
+    if std::fs::File::open(&a).is_ok() {
+        return; // Root reads everything, such as in a container.
+    }
+    let options = ScanOptions {
+        skip_unreadable: true,
+        ..ScanOptions::default()
+    };
+    let roots = [setup.music.clone()];
+    let report = scan_roots_with(&mut setup.library, &roots, &options, &|_| {}).expect("scan");
+    assert_eq!((report.updated, report.failed.len()), (2, 1), "{report:?}");
+    mode(0o644);
+    let report = scan_roots_with(&mut setup.library, &roots, &options, &|_| {}).expect("scan");
+    assert_eq!((report.updated, report.unchanged), (1, 2), "{report:?}");
+    assert!(track(&setup.library, &a).audio_hash.is_some());
+}
+
+#[test]
+fn a_track_added_while_the_folders_are_walked_is_not_missing() {
+    let mut setup = setup();
+    scan(&mut setup);
+    let late = setup.music.join("late.flac");
+    let database = setup.music.with_file_name("library.sqlite");
+    let added = AtomicBool::new(false);
+    let roots = [setup.music.clone()];
+    let report = scan_roots(&mut setup.library, &roots, &|progress| {
+        // The walk is over, and what was stored has not been read yet.
+        if matches!(progress, ScanProgress::Walking { .. }) && !added.swap(true, Ordering::Relaxed)
+        {
+            write(&late, 50, Fixture::Flac { bits: 16 });
+            let mut other = Library::open(&database).expect("second connection");
+            super::import_paths(&mut other, std::slice::from_ref(&late)).expect("import");
+        }
+    })
+    .expect("scan");
+    assert_eq!(report.missing, 0, "{report:?}");
+    assert_eq!(track(&setup.library, &late).missing_since, None);
+    // A file that is really gone is still noticed.
+    std::fs::remove_file(&late).expect("remove");
+    assert_eq!(scan(&mut setup).missing, 1);
+}

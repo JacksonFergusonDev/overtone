@@ -376,7 +376,7 @@ impl Library {
     /// rejected. When the field already holds a different non-empty value
     /// (the DJ's or the file's), `replace` must be true.
     pub fn accept_suggestion(
-        &mut self,
+        &self,
         id: SuggestionId,
         replace: bool,
     ) -> Result<FieldValue, LibraryError> {
@@ -394,7 +394,7 @@ impl Library {
             });
         }
         let now = now_millis();
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         tx.execute(
             "INSERT INTO track_field_overrides \
              (track_id, field, value, source, provider, provider_ref, suggestion_id, set_at) \

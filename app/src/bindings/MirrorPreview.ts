@@ -11,6 +11,10 @@ export type MirrorPreview = { plan: MirrorPlan, download_bytes: number,
  */
 free_bytes: number | null, 
 /**
+ * Whether the downloads fit, with the space a pass leaves free.
+ */
+fits: boolean, 
+/**
  * The server's Vibes, for choosing what to mirror.
  */
 server_vibes: Array<MirrorVibe>, };

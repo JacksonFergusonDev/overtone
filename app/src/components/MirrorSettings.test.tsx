@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../lib/backend";
 import * as platform from "../lib/platform";
 import type {
   MirrorPreview,
+  MirrorProgress,
   MirrorStatus,
   ServerMirrorReport,
 } from "../lib/types";
@@ -58,6 +59,7 @@ const PREVIEW: MirrorPreview = {
       },
     ],
     superseded: [],
+    replaced: [],
     gone: [],
     back: [],
     unmatched: [],
@@ -66,6 +68,7 @@ const PREVIEW: MirrorPreview = {
   },
   download_bytes: 50 * 1024 * 1024,
   free_bytes: 10 * 1024 * 1024 * 1024,
+  fits: true,
   server_vibes: [
     { slug: "dubs", path: "Dubs" },
     { slug: "rollers", path: "Rollers" },
@@ -179,7 +182,9 @@ describe("MirrorCard", () => {
     vi.spyOn(backend, "mirrorStatus").mockResolvedValue([STATUS]);
     vi.spyOn(backend, "mirrorPreview").mockResolvedValue({
       ...PREVIEW,
-      free_bytes: 1024,
+      // More than the download, but not with the space a pass leaves free.
+      free_bytes: 60 * 1024 * 1024,
+      fits: false,
     });
     const user = userEvent.setup();
     render(<MirrorCard />);
@@ -188,6 +193,28 @@ describe("MirrorCard", () => {
     );
     expect(await screen.findByRole("status")).toHaveTextContent("does not fit");
     expect(screen.getByRole("button", { name: /Mirror now/ })).toBeDisabled();
+  });
+
+  it("never counts past the last file", async () => {
+    vi.spyOn(backend, "mirrorStatus").mockResolvedValue([STATUS]);
+    let finish = (_: ServerMirrorReport) => {};
+    let report: ((progress: MirrorProgress) => void) | undefined;
+    vi.spyOn(backend, "mirrorRun").mockImplementation((_, onProgress) => {
+      report = onProgress;
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    const user = userEvent.setup();
+    render(<MirrorCard />);
+    await user.click(await screen.findByRole("button", { name: /Mirror now/ }));
+    act(() => report?.({ done: 1, total: 2, file_name: "B.flac" }));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Downloading 2 of 2: B.flac",
+    );
+    act(() => report?.({ done: 2, total: 2, file_name: "" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Finishing");
+    await act(async () => finish(REPORT));
   });
 
   it("asks before mirroring everything, and chooses Vibes without asking", async () => {
