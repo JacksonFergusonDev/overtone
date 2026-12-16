@@ -13,7 +13,6 @@ export type VisualizerScene =
   | "flame"
   | "tunnel"
   | "fractal"
-  | "cathedral"
   | "oscilloscope"
   | "subwoofer";
 
