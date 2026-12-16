@@ -137,6 +137,12 @@ pub async fn start_server(
         .map_err(|err| CompanionError::Server(format!("local_addr: {err}")))?;
 
     let library_path = config.library_path.clone();
+    // A code shown before the host stopped must not work once it is back. Only
+    // after binding: a second host that can't start leaves the first one's code.
+    let pairing_library = library_path.clone();
+    tokio::task::spawn_blocking(move || Library::open(&pairing_library)?.end_companion_pairing())
+        .await
+        .map_err(|err| CompanionError::Server(err.to_string()))??;
     let host_id = config.host_id.clone();
     let host_name = config.host_name.clone();
     let transcode_permits = Arc::new(Semaphore::new(config.max_concurrent_transcodes.max(1)));

@@ -12,7 +12,16 @@ use overtone_library::Library;
 use qrcode::render::unicode::Dense1x2;
 use qrcode::{EcLevel, QrCode};
 
-use crate::config::ServerError;
+use crate::config::{DEFAULT_BIND, ServerError};
+
+/// Library setting with the address the server last started on. `pair` runs as
+/// its own process and has no other way to know it.
+const BIND_SETTING: &str = "server_bind_address";
+
+/// Records the address a starting server listens on, for [`begin_pairing`].
+pub(crate) fn record_bind(library_path: &Path, bind: SocketAddr) -> Result<(), ServerError> {
+    Ok(Library::open(library_path)?.set_setting(BIND_SETTING, &bind)?)
+}
 
 /// Opens the library of an existing server. A mistyped state folder is an
 /// error, not a new empty library that would pair against the wrong identity.
@@ -46,23 +55,27 @@ pub fn phone_urls(bind: SocketAddr, public_urls: &[String]) -> Result<Vec<String
     }
     match bind.ip() {
         ip if ip.is_unspecified() => Ok(reachable_urls(bind.port())),
-        ip if ip.is_loopback() => Err(ServerError::NeedsPublicUrl),
+        ip if ip.is_loopback() => Err(ServerError::NeedsPublicUrl(bind)),
         IpAddr::V4(ip) => Ok(vec![format!("http://{ip}:{}", bind.port())]),
         IpAddr::V6(ip) => Ok(vec![format!("http://[{ip}]:{}", bind.port())]),
     }
 }
 
 /// Starts a 5 minute pairing session on the server whose data is in
-/// `state_dir`. `bind` is the address the server listens on, and
-/// `public_urls` override what phones are told to use.
+/// `state_dir`. `bind` is the address the server listens on, by default the one
+/// it last started on, and `public_urls` override what phones are told to use.
 pub fn begin_pairing(
     state_dir: &Path,
     host_name: &str,
-    bind: SocketAddr,
+    bind: Option<SocketAddr>,
     public_urls: &[String],
 ) -> Result<PairingPayload, ServerError> {
-    let urls = phone_urls(bind, public_urls)?;
     let library = open_existing(state_dir)?;
+    let bind = match bind {
+        Some(bind) => bind,
+        None => library.setting(BIND_SETTING)?.unwrap_or(DEFAULT_BIND),
+    };
+    let urls = phone_urls(bind, public_urls)?;
     let host_id = overtone_companion::ensure_host_id(&library)?;
     Ok(start_pairing(&library, &host_id, host_name, urls)?)
 }

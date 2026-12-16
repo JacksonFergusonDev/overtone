@@ -23,7 +23,7 @@ pub mod pairing;
 
 pub mod logging;
 
-pub use config::{Prepared, ServerConfig, ServerError};
+pub use config::{DEFAULT_BIND, Prepared, ServerConfig, ServerError};
 pub use maintenance::{PassReport, run_pass};
 pub use overtone_companion::PairingPayload;
 pub use runtime::RunningServer;

@@ -40,6 +40,7 @@ impl RunningServer {
             max_concurrent_transcodes: config.max_concurrent_transcodes,
         })
         .await?;
+        crate::pairing::record_bind(&prepared.library_path, api.addr())?;
         log::info!(
             "serving the companion API for \"{}\" on http://{}",
             config.host_name,

@@ -249,7 +249,7 @@ fn stranger() -> (String, std::sync::mpsc::Receiver<String>) {
 #[test]
 fn a_stranger_at_the_first_address_gets_no_secrets_and_does_not_hide_the_answer() {
     let pair = Pair::new();
-    let code = pair.server.create_pairing().code;
+    let code = pair.server.create_pairing().expect("pairing").code;
     let (url, received) = stranger();
     let urls = [url, pair.url()];
     let mut request = pair_request("not-it", HOST);
@@ -274,7 +274,7 @@ fn a_stranger_at_the_first_address_gets_no_secrets_and_does_not_hide_the_answer(
 #[test]
 fn a_wrong_code_costs_one_guess_however_many_addresses_there_are() {
     let pair = Pair::new();
-    let code = pair.server.create_pairing().code;
+    let code = pair.server.create_pairing().expect("pairing").code;
     let urls = [pair.url(), pair.url()];
     for _ in 1..MAX_PAIRING_ATTEMPTS {
         let wrong = CompanionClient::pair_at_any(&urls, &pair_request("not-it", HOST));
