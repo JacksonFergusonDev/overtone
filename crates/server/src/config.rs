@@ -1,7 +1,7 @@
 //! Server settings, and checking them before anything starts.
 
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use overtone_core::scan::add_root;
@@ -100,25 +100,27 @@ impl ServerConfig {
     }
 }
 
-/// The absolute form of `path` with symlinks resolved in the part that exists,
-/// which is how it will resolve once created.
+/// The absolute form of `path` as it will resolve once created: symlinks are
+/// resolved in the part that exists, and each `..` goes up from there, also
+/// after a folder that does not exist yet.
 fn resolve_planned(path: &Path) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut existing = absolute.as_path();
-    let mut rest = Vec::new();
-    loop {
-        if let Ok(mut resolved) = std::fs::canonicalize(existing) {
-            resolved.extend(rest.iter().rev());
-            return resolved;
-        }
-        match (existing.parent(), existing.file_name()) {
-            (Some(parent), Some(name)) => {
-                rest.push(name);
-                existing = parent;
+    let mut resolved = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                resolved.pop();
             }
-            _ => return absolute,
+            _ => {
+                resolved.push(component);
+                if let Ok(existing) = std::fs::canonicalize(&resolved) {
+                    resolved = existing;
+                }
+            }
         }
     }
+    resolved
 }
 
 /// Whether one folder is the other or lies inside it.

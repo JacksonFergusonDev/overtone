@@ -70,6 +70,8 @@ pub enum CompanionError {
     },
     #[error("invalid pairing code or expired pairing session")]
     InvalidPairingCode,
+    #[error("{0} is another desktop, not the one this pairing is for")]
+    OtherDesktop(String),
     #[error("unauthorized companion token")]
     Unauthorized,
     #[error("track {0} not found")]
