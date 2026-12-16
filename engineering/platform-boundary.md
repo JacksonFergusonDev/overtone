@@ -7,7 +7,7 @@ Pick your setup:
 - **Apple Silicon Mac:** `just setup` ([scripts/setup-dev.sh](../scripts/setup-dev.sh)). Everything below is available.
 - **Linux (Debian or Ubuntu), including agent containers:** `scripts/setup-linux.sh`, or `just setup-linux` once `just` is installed. Then `export PATH="$HOME/.local/bin:$PATH"`. Add `--android` to build the Android APK. See [scripts](scripts.md#linux-setup).
 
-The Linux column was measured on December 16, 2026 in a Linux x86_64 container (Ubuntu 24.04, 4 cores, no GPU, no `/dev/kvm`) after running `scripts/setup-linux.sh --android`. The Apple Silicon column comes from the existing documentation and has not been re-measured for this page; see [the handoff](#handoff-checks-for-the-apple-silicon-agent).
+The Linux column was measured in December 2026 in a Linux x86_64 container (Ubuntu 24.04, 4 cores, no GPU, no `/dev/kvm`) after running `scripts/setup-linux.sh --android`. For what was confirmed from a Mac, see [checked on Apple Silicon](#checked-on-apple-silicon).
 
 ## The rule
 
@@ -61,13 +61,13 @@ These need a person, whatever machine the agent runs on. They are listed in [man
 - **The gitleaks and actionlint hooks need Go 1.27.5.** `prek` builds them from source and downloads Go from `go.dev` when the installed one is older. Ubuntu 24.04 ships 1.22, so `setup-linux.sh` installs Go from `dl.google.com`, with a pinned checksum.
 - **Network.** A sandbox needs `dl.google.com` for the Android SDK, the NDK, and Go. It needs `archive.org` for `--music`, which most sandboxes block, and the Rust and frontend tests don't use it.
 
-## Handoff checks for the Apple Silicon agent
+## Checked on Apple Silicon
 
-The Linux path was written and measured from a Linux container. These checks confirm that it agrees from a Mac, and that the Apple Silicon path is still good after the edits to shared files (`scripts/android.sh`, the `justfile`, `scripts/setup-dev.sh`):
+Run on an M3 MacBook Air on December 15, 2026, with these scripts on top of `main`:
 
-1. `just setup --check` passes, and `scripts/setup-linux.sh` stops on macOS with a pointer to `just setup`.
-2. `cargo test --locked --workspace` passes, and its counts are close to Linux's (965 passed). Note any test that passes only on one side.
-3. `scripts/android.sh check` and `just android-setup` still work without `--build-only` (the SDK package list is now built in an array, so confirm it runs under macOS's bash 3.2), and `just android-build` still builds the APK.
-4. `just android-dev` boots the emulator and runs the app.
-5. Every row above is right: nothing under "Linux can verify" fails on the Mac, and nothing under "needs Apple Silicon" turns out to work on Linux.
-6. The two ffmpeg-dependent tests pass with Homebrew's ffmpeg, and `ffmpeg 6` is understood to be a risk for the integrity check.
+- `just setup --check` passes, and `scripts/setup-linux.sh` stops on macOS with a pointer to `just setup`.
+- `cargo test --locked --workspace`: 993 passed, 0 failed, 7 ignored, with Homebrew's ffmpeg 9.1. That includes both ffmpeg-dependent integrity tests. The Linux count above was taken on an older `main`, so the two totals don't compare directly.
+- 264 vitest tests and 45 Python tests pass.
+- `scripts/android.sh check`, `just android-setup`, `just android-build`, and `just android-dev` work under macOS's bash 3.2. `android-dev` booted the emulator and showed the app's library screen.
+
+The Apple Silicon table lists what Linux lacks the hardware or frameworks for. Nobody has tried each of those rows on Linux to confirm that it fails.

@@ -476,11 +476,6 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 
 ## Linux setup and platform boundary
 
-Written and measured in a Linux x86_64 container; an Apple Silicon agent confirms it from a Mac (see [platform boundary](platform-boundary.md#handoff-checks-for-the-apple-silicon-agent)).
+The Mac side is checked (see [platform boundary](platform-boundary.md#checked-on-apple-silicon)). One decision is left.
 
-- [ ] `just setup --check` passes on the Mac, and `scripts/setup-linux.sh` stops with a pointer to `just setup`.
-- [ ] `cargo test --locked --workspace` passes on the Mac. Linux gave 965 passed, 0 failed, 7 ignored. Note any test that passes on only one side.
-- [ ] `scripts/android.sh check` and `just android-setup` still work without `--build-only`, including under macOS's bash 3.2 (the SDK package list is now an array), and `just android-build` still builds the APK.
-- [ ] `just android-dev` boots the emulator and runs the app after the `android.sh` changes.
-- [ ] Every row in the platform boundary tables is right: nothing listed as Linux-verifiable fails on the Mac, and nothing listed as Apple Silicon-only works on Linux.
-- [ ] `clean_file_passes_and_corrupt_file_reports_errors` passes with Homebrew's ffmpeg. On Linux it fails with ffmpeg 6.1 and passes with 9.0.2, so decide whether Overtone's minimum ffmpeg version (6) is right for the integrity check.
+- [ ] Decide whether Overtone's minimum ffmpeg version (6) is right for the integrity check. In a Linux container, ffmpeg 6.1 missed the corrupted FLAC that two tests use, and 9.0.2 caught it.
