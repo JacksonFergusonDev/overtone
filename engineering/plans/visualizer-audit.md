@@ -15,8 +15,8 @@ How Overtone's 15 visualizers measure up to the [visualizer guidelines](../visua
 | Speaker | Keep | An honest instrument. Each driver follows its own band. |
 | Ink | Rework (in progress) | A handful of separate blurry smears. Being rebuilt on the fluid simulation. |
 | Tunnel | Rework | Strong depth and a clear kick reaction, drawn in flat neon outlines. |
-| Cathedral | Rework | The strongest structure of the older ones, but bright stone fills the frame. |
-| Fractal | Reworked | Rebuilt as an original centered 3D ray-marched fractal monolith on `HdrStage` with five morphing architectures and full `MusicEvents` reactivity. |
+| Cathedral | Removed | Bright stone fills the frame. Planned as a rework at first, then removed on December 15, 2026 ([issue 93](https://github.com/JacksonFergusonDev/overtone/issues/93)). |
+| Fractal | Keep | Intricate and smooth. A 3D rework replaced it on December 13, 2026, and the maintainer chose to go back to the 2D shader ([issue 93](https://github.com/JacksonFergusonDev/overtone/issues/93)). |
 | Core | Removed | A sphere with a ring, which Pulsar now does far better. |
 | Afterimage | Removed | Jagged lines cover the frame, with no subject to look at. |
 | Lattice | Removed | A cloud of identical cubes. Particles' hypercube covers the idea. |
@@ -24,13 +24,11 @@ How Overtone's 15 visualizers measure up to the [visualizer guidelines](../visua
 | 8-Bit | Removed | Deliberately retro, so it contradicts the modern look. |
 | Synthwave | Removed | Also retro, though well composed. |
 
-That leaves nine visualizers instead of fifteen. Only Pulsar, Black Hole, and Particles separate kicks, claps, hats, downbeats, builds, and drops into events. Every other one reads shared levels, so a rework starts by moving it to `MusicEvents`.
+That leaves eight of the fifteen. Only Pulsar, Black Hole, and Particles separate kicks, claps, hats, downbeats, builds, and drops into events. Every other one reads shared levels, so a rework starts by moving it to `MusicEvents`.
 
 ## Reworks, in order
 
 1. **Tunnel.** Keep the kick-driven flight. Rebuild the walls from real material on `HdrStage`: lit panels, haze, and light sources that pass by. Builds narrow it and drops open it into a large space.
-2. **Cathedral.** Keep Martin's arches and the credit. Turn the light down so it enters through the windows as beams, and let claps, hats, and drops light different parts of the nave.
-3. **Fractal (done).** Rebuilt from scratch as a centered 3D ray-marched fractal world on `HdrStage` with a hollow inner sanctum, five morphing 3D architectures, and per-voice `MusicEvents` reactivity, replacing Kishimisu's 2D shader.
 
 ## Small fixes
 
@@ -39,5 +37,4 @@ That leaves nine visualizers instead of fifteen. Only Pulsar, Black Hole, and Pa
 
 ## Credits to settle before a public release
 
-- **Fractal (resolved):** Kishimisu's 2D folding-rings shader and its credit entry were removed during the 3D rework; Fractal is now an original Overtone implementation with no external Shadertoy code.
-- **Cathedral:** the app, the source file, and the changelog credit Martin. The [collection it comes from](https://github.com/projectM-visualizer/presets-cream-of-the-crop/blob/master/LICENSE.md) says most presets never had a license and treats them as public domain, which is an assumption rather than permission.
+- **Fractal:** its first look uses Kishimisu's well-known folding-rings technique, and the app and the source credit them. Credit isn't permission, though: Shadertoy shaders are non-commercial, share-alike (CC BY-NC-SA 3.0) unless their author says otherwise, and that isn't compatible with Overtone's GPL-3.0. Find out which version it was based on, then ask for permission, or rewrite that look.

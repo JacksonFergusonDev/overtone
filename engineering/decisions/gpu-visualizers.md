@@ -142,7 +142,7 @@ wgpu's advantage over WebGL 2 is compute shaders: the GPU can keep a large state
 It gains little when every pixel can be worked out on its own from the time and the music, as in a ray-marched scene, a tunnel, or a waveform on a screen. The same shader on the same GPU costs and looks about the same. For the current ones:
 
 - **Pulsar and Black Hole:** not yet. They already draw HDR light in about 6 ms per frame at 1280×860 at 2x. Most of Black Hole's work is tracing light for each pixel, which compute shaders don't make cheaper by themselves. Their dust and gas are the parts that could gain, so revisit them once Particles runs inside the app.
-- **Visualizers drawn by a single fragment shader** (Oscilloscope, Subwoofer, Cathedral, and the retro ones): no. The same shader would run on the same GPU and look the same.
+- **Visualizers drawn by a single fragment shader** (Oscilloscope, Subwoofer, Fractal, and the retro ones): no. The same shader would run on the same GPU and look the same.
 - **New visualizers** built on fluids, flocks, cloth, or millions of particles: start them in `crates/visualizer`.
 
 The fluid, lighting, bloom, film look, and music events in this crate can be shared, so each one costs less than the last. Ink reused the bloom, the passes (`gpu.rs`), the hits (`hits.rs`), the changes of look (`change.rs`), and the music events, and needed its own 2D fluid.

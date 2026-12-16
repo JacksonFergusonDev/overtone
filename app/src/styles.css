@@ -4379,4 +4379,44 @@ details summary {
     flex: none;
     height: 40px;
   }
+
+  .check-view {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .check-view .view-header {
+    padding: 0;
+  }
+
+  .check-table th:nth-child(3),
+  .check-table td:nth-child(3),
+  .check-table th:nth-child(4),
+  .check-table td:nth-child(4),
+  .check-table th:nth-child(5),
+  .check-table td:nth-child(5) {
+    display: none;
+  }
+
+  .check-table th:nth-child(1) {
+    width: 96px;
+  }
+
+  .check-table th:nth-child(2) {
+    width: auto;
+  }
+
+  .check-table th:nth-child(6) {
+    width: 76px;
+  }
+
+  .check-table td {
+    min-height: 44px;
+    padding: 8px;
+  }
+
+  .check-actions-cell .icon-button {
+    width: 34px;
+    height: 34px;
+  }
 }

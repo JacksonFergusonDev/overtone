@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { droppedTrackId } from "../lib/drop";
 import { goTo } from "../store/actions";
-import { isArchivePath, runCheck } from "../store/check";
+import { isCheckDropPath, runCheck } from "../store/check";
 import { reloadTracks, useLibrary } from "../store/library";
 import { playTrack } from "../store/player";
 import { dropTrackDrag, trackDragOver, useTrackDrag } from "../store/trackDrag";
@@ -41,7 +41,7 @@ export function FileDropZone() {
           if (files) {
             const shouldCheck =
               useUi.getState().view === "check" ||
-              payload.paths.some(isArchivePath);
+              payload.paths.some(isCheckDropPath);
             setHoverMode(shouldCheck ? "check" : "import");
           } else {
             setHoverMode(null);
@@ -65,7 +65,10 @@ export function FileDropZone() {
           }
           const paths = payload.paths;
           if (!paths || paths.length === 0) return;
-          if (useUi.getState().view === "check" || paths.some(isArchivePath)) {
+          if (
+            useUi.getState().view === "check" ||
+            paths.some(isCheckDropPath)
+          ) {
             goTo("check");
             void runCheck(paths);
             return;

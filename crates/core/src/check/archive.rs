@@ -1,9 +1,8 @@
-//! Safe extraction of audio files from ZIP, RAR, and 7z archives.
+//! Safe, pure-Rust extraction of audio files from ZIP and 7z archives.
 //!
-//! ZIP is read in pure Rust through `zip`. RAR (RAR4/RAR5) and 7z are read
-//! through `compress-tools` (macOS's system `libarchive` on Darwin, system
-//! `libarchive` via `pkg-config` on Linux). Android has no `libarchive` to link,
-//! so it reads only ZIP.
+//! ZIP is read through `zip` and 7z through `sevenz-rust2` (single-threaded),
+//! with no system C libraries so macOS, Linux, Windows, and Android behave
+//! identically.
 //!
 //! Archive paths are never trusted as filesystem paths: each matched audio
 //! entry is written under a private numbered subdirectory using only its
@@ -11,14 +10,11 @@
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
-#[cfg(not(target_os = "android"))]
-use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[cfg(not(target_os = "android"))]
-use compress_tools::{ArchiveContents, ArchiveIterator, ArchiveIteratorBuilder};
 use overtone_model::is_audio_extension;
+use sevenz_rust2::{ArchiveEntry, ArchiveReader, EntryDecision, Password};
 
 /// Maximum number of archive entries inspected before refusing the archive.
 const MAX_ENTRIES: usize = 10_000;
@@ -31,33 +27,36 @@ const MAX_ARCHIVE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveFormat {
     Zip,
-    Rar,
     SevenZip,
+    Rar,
 }
 
 impl ArchiveFormat {
     pub fn from_header(head: &[u8]) -> Option<Self> {
         if head.starts_with(b"PK\x03\x04") || head.starts_with(b"PK\x05\x06") {
             Some(Self::Zip)
-        } else if head.starts_with(b"Rar!\x1a\x07") {
-            Some(Self::Rar)
         } else if head.starts_with(b"7z\xbc\xaf\x27\x1c") {
             Some(Self::SevenZip)
+        } else if head.starts_with(b"Rar!\x1a\x07") {
+            Some(Self::Rar)
         } else {
             None
         }
     }
 }
 
-/// Returns `true` when `path` has a `.zip`, `.rar`, or `.7z` extension.
+/// Returns `true` when `path` has a supported archive extension (`.zip` or `.7z`).
 pub fn is_archive_path(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            ext.eq_ignore_ascii_case("zip")
-                || ext.eq_ignore_ascii_case("rar")
-                || ext.eq_ignore_ascii_case("7z")
-        })
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip") || ext.eq_ignore_ascii_case("7z"))
+}
+
+/// Returns `true` when `path` has a `.rar` extension.
+pub fn is_rar_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("rar"))
 }
 
 /// One audio file extracted from an archive into a temporary directory.
@@ -80,14 +79,20 @@ pub fn extract_audio_entries(
     on_entry: &mut dyn FnMut(&str),
 ) -> io::Result<Vec<ExtractedEntry>> {
     if !fs::metadata(archive_path)?.is_file() {
-        return Err(io::Error::other("Choose a ZIP, RAR, or 7z file."));
+        return Err(io::Error::other("Choose a ZIP or 7z archive."));
     }
     let mut source = BufReader::new(File::open(archive_path)?);
     let Some(format) = ArchiveFormat::from_header(source.fill_buf()?) else {
         return Err(io::Error::other(
-            "This file isn't a valid ZIP, RAR, or 7z archive.",
+            "This file isn't a valid ZIP or 7z archive.",
         ));
     };
+
+    if format == ArchiveFormat::Rar {
+        return Err(io::Error::other(
+            "RAR archives aren't supported directly. Extract the archive first and check the folder.",
+        ));
+    }
 
     fs::create_dir_all(dest_dir)?;
     let mut staging = Staging {
@@ -99,16 +104,8 @@ pub fn extract_audio_entries(
     };
     match format {
         ArchiveFormat::Zip => extract_zip(source, &mut staging)?,
-        #[cfg(target_os = "android")]
-        ArchiveFormat::Rar | ArchiveFormat::SevenZip => {
-            return Err(io::Error::other(
-                "Overtone can't open RAR and 7z archives on Android. Use a ZIP file.",
-            ));
-        }
-        #[cfg(not(target_os = "android"))]
-        ArchiveFormat::Rar | ArchiveFormat::SevenZip => {
-            extract_native(NativeSource { source, format }, &mut staging)?;
-        }
+        ArchiveFormat::SevenZip => extract_sevenz(source, &mut staging)?,
+        ArchiveFormat::Rar => unreachable!("handled above"),
     }
     Ok(staging.entries)
 }
@@ -181,88 +178,63 @@ fn extract_zip(source: BufReader<File>, staging: &mut Staging<'_>) -> io::Result
     Ok(())
 }
 
-#[cfg(not(target_os = "android"))]
-fn extract_native(source: NativeSource, staging: &mut Staging<'_>) -> io::Result<()> {
-    let mut entries = ArchiveIteratorBuilder::new(source)
-        .mtree_format(false)
-        .build()
-        .map_err(io::Error::other)?;
-    let mut count = 0;
-    while let Some(header) = entries.next_header() {
+fn extract_sevenz(source: BufReader<File>, staging: &mut Staging<'_>) -> io::Result<()> {
+    let mut archive = ArchiveReader::new(source, Password::empty()).map_err(map_sevenz_error)?;
+    check_entry_count(archive.archive().files.len())?;
+
+    let mut stage_error: Option<io::Error> = None;
+    let res = archive.for_each_entries_with_decision(|entry, reader| {
         if is_cancelled(staging.cancel) {
-            break;
+            return Ok(EntryDecision::Stop);
         }
-        count += 1;
-        check_entry_count(count)?;
-        let (name, stat) = match header {
-            ArchiveContents::StartOfEntry(name, stat) => (name, stat),
-            ArchiveContents::Err(error) => return Err(io::Error::other(error)),
-            _ => unreachable!("next_header only yields headers and errors"),
-        };
-        // Advance by header to skip unrelated entries without reading their
-        // data into Rust, including directories, symlinks, and nested archives.
-        if u64::from(stat.st_mode) & 0o170_000 != 0o100_000 {
-            continue;
+        if !is_regular_sevenz_file(entry) {
+            return Ok(EntryDecision::Continue);
         }
-        if let Some((normalized, base)) = audio_entry_name(&name) {
-            staging.write_entry(
-                &normalized,
-                &base,
-                u64::try_from(stat.st_size).unwrap_or_default(),
-                |out, limit| copy_native_entry(&mut entries, out, limit),
-            )?;
+        if let Some((normalized, base)) = audio_entry_name(entry.name()) {
+            let declared_size = entry.size();
+            let result = staging.write_entry(&normalized, &base, declared_size, |out, limit| {
+                let bytes = io::copy(&mut (&mut *reader).take(limit), out)?;
+                let extra = if bytes == limit {
+                    reader.read(&mut [0])? as u64
+                } else {
+                    0
+                };
+                Ok(bytes + extra)
+            });
+            if let Err(err) = result {
+                stage_error = Some(err);
+                return Ok(EntryDecision::Stop);
+            }
         }
+        Ok(EntryDecision::Continue)
+    });
+
+    if let Some(err) = stage_error {
+        return Err(err);
     }
-    let _ = entries.close();
+    res.map_err(map_sevenz_error)?;
     Ok(())
 }
 
-#[cfg(not(target_os = "android"))]
-fn copy_native_entry(
-    entries: &mut ArchiveIterator<NativeSource>,
-    out: &mut File,
-    limit: u64,
-) -> io::Result<u64> {
-    let mut bytes = 0;
-    for item in entries {
-        match item {
-            ArchiveContents::DataChunk(chunk) => {
-                bytes += chunk.len() as u64;
-                if bytes > limit {
-                    return Ok(bytes);
-                }
-                out.write_all(&chunk)?;
-            }
-            ArchiveContents::EndOfEntry => return Ok(bytes),
-            ArchiveContents::Err(error) => return Err(io::Error::other(error)),
-            ArchiveContents::StartOfEntry(..) => break,
+/// Whether `entry` is a regular file with data, not a directory or a symlink.
+fn is_regular_sevenz_file(entry: &ArchiveEntry) -> bool {
+    /// Marks attributes whose high 16 bits hold a Unix mode.
+    const UNIX_EXTENSION: u32 = 0x8000;
+    let attributes = entry.windows_attributes();
+    let file_type = if entry.has_windows_attributes && attributes & UNIX_EXTENSION != 0 {
+        (attributes >> 16) & 0o170_000
+    } else {
+        0
+    };
+    entry.has_stream() && !entry.is_directory() && matches!(file_type, 0 | 0o100_000)
+}
+
+fn map_sevenz_error(err: sevenz_rust2::Error) -> io::Error {
+    match err {
+        sevenz_rust2::Error::PasswordRequired | sevenz_rust2::Error::MaybeBadPassword(_) => {
+            io::Error::other("Archive is password-protected.")
         }
-    }
-    Err(io::Error::other("Incomplete archive entry."))
-}
-
-#[cfg(not(target_os = "android"))]
-struct NativeSource {
-    source: BufReader<File>,
-    format: ArchiveFormat,
-}
-
-#[cfg(not(target_os = "android"))]
-impl Read for NativeSource {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        self.source.read(buffer)
-    }
-}
-
-#[cfg(not(target_os = "android"))]
-impl Seek for NativeSource {
-    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
-        // RAR streams forward. A tail probe would let libarchive mistake an
-        // uncompressed nested archive near the end for the outer archive.
-        if self.format == ArchiveFormat::Rar && matches!(position, SeekFrom::End(_)) {
-            return Err(io::ErrorKind::Unsupported.into());
-        }
-        self.source.seek(position)
+        other => io::Error::other(other),
     }
 }
 

@@ -13,7 +13,7 @@ use crate::output::{Output, table};
 
 #[derive(Debug, Args)]
 pub struct CheckArgs {
-    /// Files, folders, or archives (.zip, .7z, .rar) to check without
+    /// Files, folders, or archives (.zip, .7z) to check without
     /// importing into your library.
     #[arg(required = true)]
     paths: Vec<PathBuf>,
