@@ -89,6 +89,7 @@ impl ServerConfig {
             source,
         })?;
 
+        backup_before_migration(&state)?;
         let library = Library::open(&state.join("library.sqlite"))?;
         let host_id = overtone_companion::ensure_host_id(&library)?;
         let epoch_marker = state.join("catalog-epoch");
@@ -110,6 +111,47 @@ impl ServerConfig {
             music_roots: roots,
         })
     }
+}
+
+/// A database written by an older version is migrated when it is opened, and
+/// a binary cannot be downgraded afterwards. Before that, one copy of it is
+/// kept in `backups/`, named for the version it was at. It gets that name only
+/// once it is complete: the service is restarted after a failure, and half a
+/// copy (a full disk) must not pass for one then.
+fn backup_before_migration(state: &Path) -> Result<(), ServerError> {
+    let path = state.join("library.sqlite");
+    let Some(found) = Library::schema_version_on_disk(&path)? else {
+        return Ok(());
+    };
+    if found >= overtone_library::SCHEMA_VERSION {
+        return Ok(());
+    }
+    let dir = state.join("backups");
+    std::fs::create_dir_all(&dir).map_err(|source| ServerError::Io {
+        path: dir.clone(),
+        source,
+    })?;
+    let dest = dir.join(format!("library-before-schema-{}.sqlite", found + 1));
+    let partial = dest.with_extension("partial");
+    let remove_partial = || match std::fs::remove_file(&partial) {
+        Err(source) if source.kind() != std::io::ErrorKind::NotFound => Err(ServerError::Io {
+            path: partial.clone(),
+            source,
+        }),
+        _ => Ok(()),
+    };
+    remove_partial()?;
+    log::info!(
+        "the library is at schema version {found} and will be upgraded: keeping a copy at {}",
+        dest.display()
+    );
+    if let Err(err) = Library::backup_file(&path, &partial) {
+        let _ = remove_partial();
+        return Err(err.into());
+    }
+    // Replaces a copy from an earlier upgrade from the same version: this
+    // library is the one in use.
+    std::fs::rename(&partial, &dest).map_err(|source| ServerError::Io { path: dest, source })
 }
 
 /// The absolute form of `path` as it will resolve once created: symlinks are
@@ -171,6 +213,12 @@ pub enum ServerError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error(
+        "the library in {0} is from an older version of overtone-server. Start the server (or \
+         restart it, if it still runs the old version): it keeps a copy of the library and \
+         upgrades it. Then try again"
+    )]
+    NeedsUpgrade(PathBuf),
     #[error("no server data in {0}: start the server with `run` first, or check --state-dir")]
     NoServerData(PathBuf),
     #[error(

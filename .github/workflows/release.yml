@@ -1,11 +1,13 @@
 # Releases Overtone when a version tag is pushed (`just release 0.1.0` pushes
 # `main` and the tag together). It reruns CI on the tagged commit, builds a
-# universal Mac app and the CLI for each Mac architecture, publishes them as a
-# GitHub release with CHANGELOG.md's notes, and updates the Homebrew formula.
+# universal Mac app and the CLI for each Mac architecture, and the home server
+# for Linux x86_64 and aarch64, publishes them as a GitHub release with
+# CHANGELOG.md's notes, and updates the Homebrew formula.
 #
 # Run it by hand (Actions > Release > Run workflow, or `gh workflow run
 # release.yml --ref BRANCH`) for a dry run: it checks the manifests
-# agree, reruns CI, builds and signs the app and both CLIs, writes latest.json
+# agree, reruns CI, builds and signs the app, both CLIs and both server
+# archives, writes latest.json
 # and the Homebrew formula, and uploads them all as workflow artifacts, but
 # creates no release and pushes nothing to the tap. It builds the version the
 # manifests say, with the changelog's Unreleased notes.
@@ -210,12 +212,55 @@ jobs:
           extra-files: LICENSE
           artifact-name: "cli-{target}"
 
+  # The home server for Linux, built on the oldest runner image that still
+  # supports the platforms we name (Debian 13, Raspberry Pi OS based on it, and
+  # Ubuntu 24.04 or newer), so its glibc is old enough for all of them. The
+  # server needs no sound libraries; its build needs clang for the bindings of
+  # the time stretcher (engineering/decisions/home-server.md).
+  server:
+    name: Build the home server / ${{ matrix.target }}
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the build tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libclang-dev cmake pkg-config
+
+      - name: Build and package the server
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/build-rust-binary@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
+        with:
+          target: ${{ matrix.target }}
+          toolchain: 1.100.1
+          package: overtone-server
+          binary: overtone-server
+          version: ${{ needs.verify.outputs.version }}
+          archive-template: "{binary}-{version}-{target}"
+          extra-files: |
+            LICENSE
+            packaging/overtone-server.service
+            packaging/overtone-server.env.example
+          artifact-name: "server-{target}"
+
   # In a dry run this writes latest.json and checks every file is there, then
   # uploads it as an artifact instead of publishing. A real release is a draft
   # until every file is up, so nobody sees a release half there.
   publish:
     name: Publish the GitHub release
-    needs: [ verify, ci, app, cli ]
+    needs: [ verify, ci, app, cli, server ]
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     permissions:
@@ -277,6 +322,8 @@ jobs:
             Overtone_${{ env.VERSION }}_universal.app.tar.gz.sig
             overtone-cli-${{ env.VERSION }}-*.tar.gz
             overtone-cli-${{ env.VERSION }}-*.tar.gz.sha256
+            overtone-server-${{ env.VERSION }}-*.tar.gz
+            overtone-server-${{ env.VERSION }}-*.tar.gz.sha256
             latest.json
 
       # A prerelease never becomes "latest", so the updater keeps offering the

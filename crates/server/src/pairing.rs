@@ -30,6 +30,13 @@ fn open_existing(state_dir: &Path) -> Result<Library, ServerError> {
     if !path.is_file() {
         return Err(ServerError::NoServerData(state_dir.to_path_buf()));
     }
+    // Opening it would upgrade it here, without the copy the server keeps, and
+    // possibly under a server that still runs the old version.
+    if Library::schema_version_on_disk(&path)?
+        .is_some_and(|found| found < overtone_library::SCHEMA_VERSION)
+    {
+        return Err(ServerError::NeedsUpgrade(state_dir.to_path_buf()));
+    }
     Ok(Library::open(&path)?)
 }
 
