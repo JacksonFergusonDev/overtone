@@ -4,6 +4,9 @@ on:
   push:
     branches: [ "main" ]
   pull_request:
+  # Run every check on a branch, including the Intel Mac build that pull
+  # requests skip: gh workflow run ci.yml --ref <branch>
+  workflow_dispatch:
   # The release workflow runs every check again on the tagged commit.
   workflow_call:
 
@@ -107,11 +110,15 @@ jobs:
     name: macOS
     uses: ./.github/workflows/native.yml # zizmor: ignore[self-repository] actionlint resolves the local workflow with this syntax.
     with:
+      # Intel runners take 25 to 60 minutes, so pull requests skip them. Pushes
+      # to main, releases and manual runs build for both architectures.
       targets: >-
-        [
+        ${{ github.event_name == 'pull_request' && '[
+          {"platform": "macOS arm64", "os": "xcode-27", "target": "aarch64-apple-darwin"}
+        ]' || '[
           {"platform": "macOS arm64", "os": "xcode-27", "target": "aarch64-apple-darwin"},
           {"platform": "macOS x64", "os": "macos-26-intel", "target": "x86_64-apple-darwin"}
-        ]
+        ]' }}
 
   # The Intel job runs on macOS 26 (whose SDK lacks Music Understanding), so
   # it checks that the Apple helper builds without it. This job compiles the
