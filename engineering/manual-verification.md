@@ -466,9 +466,13 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 - [ ] Open the **Visualizer** view and switch between **Particles**, **Ink**, **Flame** (native Vulkan `wgpu` underlay) and **Pulsar** (WebGL 2): confirm each native scene aligns cleanly behind the HUD with no black/white flash, touch controls stay responsive on top, and switching to **Library** or **Settings** hides the native surface cleanly.
 - [ ] While a native Vulkan visualizer is active on Android, press Home to background the app, lock and unlock the screen, and return to Overtone: confirm no crash on `surfaceDestroyed` and rendering resumes cleanly on `surfaceCreated`.
 - [ ] Rotate the phone between portrait and landscape while a native Vulkan visualizer is active: confirm the `SurfaceView` resizes and realigns cleanly with the visualizer stage.
+- [ ] On a phone (360 to 430 px wide), open **Needs review**, tap a track so the **Inspector** opens: confirm the bottom navigation bar and player stay visible and tappable, the close button works, and tapping another tab switches to it.
+- [ ] Swipe back (or press Back) with, in turn, a dialog open, the fullscreen Visualizer, the Inspector, and a non-Library tab showing: confirm each step closes only that one thing, ending on **Library**. At **Library**, confirm the first back shows "Swipe back again to exit", a second within two seconds exits, and waiting longer shows the hint again.
+- [ ] On a phone, confirm the active bottom navigation pill wraps its icon and label symmetrically for every tab, and that Library rows beyond the first are the same height and vertically centered between their borders.
 - [ ] Switch directly between **Particles**, **Ink**, and **Flame** on Android: confirm each stays as sharp after the switch as on its first show.
 - [ ] Right after installing, open a native visualizer and press Home at once, before it appears: confirm the app leaves without freezing, and the visualizer draws when you return.
 - [ ] With a native visualizer showing, change the font size or display size in Android's settings and return: confirm the visualizer works when you open it again.
+- [ ] In **Settings > Library folders**, add a folder and check the prompt: **Scan folder only** just indexes, **Scan, audit & map** runs scan, then audit, then maps without a busy-job error, and **Not now** does nothing. On a phone, confirm the three buttons are stacked, full width, and easy to tap.
 
 ## Desktop-to-mobile companion sync
 

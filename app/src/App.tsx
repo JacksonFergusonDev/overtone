@@ -5,6 +5,7 @@ import { ContextMenu } from "./components/ContextMenu";
 import { DuplicatesView } from "./components/DuplicatesView";
 import { FileDropZone } from "./components/FileDropZone";
 import { Inspector } from "./components/Inspector";
+import { handleAndroidBack } from "./lib/androidBack";
 import { LibraryView } from "./components/LibraryView";
 import {
   ConfirmDialog,
@@ -46,6 +47,12 @@ const VIEWS: { view: View; render: () => React.ReactNode }[] = [
 
 function Shell() {
   useModalScopes();
+  useEffect(() => {
+    window.__overtoneBack = handleAndroidBack;
+    return () => {
+      delete window.__overtoneBack;
+    };
+  }, []);
   useGlobalHotkeys();
   const view = useUi((s) => s.view);
   const visited = useUi((s) => s.visited);
