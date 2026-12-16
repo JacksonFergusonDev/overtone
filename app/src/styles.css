@@ -4437,3 +4437,90 @@ details summary {
     height: 34px;
   }
 }
+
+.companion-pairing {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+}
+
+.companion-code-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.companion-code {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--accent);
+}
+
+/* One address per line, so each can be read and copied on its own. */
+.companion-addresses {
+  display: flex;
+  flex-direction: column;
+  user-select: text;
+}
+
+.companion-pair-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  max-width: 420px;
+}
+
+.companion-pair-form .field,
+.companion-prefs .field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.companion-pair-form input,
+.companion-prefs select {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--text);
+}
+
+.companion-host {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.companion-host .facts dd {
+  overflow-wrap: anywhere;
+}
+
+.companion-host .details-actions {
+  margin-bottom: 0;
+}
+
+.companion-prefs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.companion-pins h3 {
+  font-size: 13px;
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+
+.vibe-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

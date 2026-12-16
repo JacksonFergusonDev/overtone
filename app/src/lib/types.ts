@@ -111,3 +111,13 @@ export type { DoubleTransitionPreset } from "../bindings/DoubleTransitionPreset"
 export type { EchoDivision } from "../bindings/EchoDivision";
 export type { TransitionAnchor } from "../bindings/TransitionAnchor";
 export type { TransitionCurve } from "../bindings/TransitionCurve";
+export type { CompanionAudioQuality } from "../bindings/CompanionAudioQuality";
+export type { CompanionClientStatus } from "../bindings/CompanionClientStatus";
+export type { CompanionDevice } from "../bindings/CompanionDevice";
+export type { CompanionDownloadSummary } from "../bindings/CompanionDownloadSummary";
+export type { CompanionHost } from "../bindings/CompanionHost";
+export type { CompanionHostSummary } from "../bindings/CompanionHostSummary";
+export type { CompanionServerStatus } from "../bindings/CompanionServerStatus";
+export type { PairingPayload } from "../bindings/PairingPayload";
+export type { SyncImportStats } from "../bindings/SyncImportStats";
+export type { SyncSummary } from "../bindings/SyncSummary";

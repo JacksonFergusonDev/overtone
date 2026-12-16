@@ -3,7 +3,8 @@ import { backend, errorMessage } from "../lib/backend";
 import { boundaries, nextBoundary, type Boundary } from "../lib/arrangement";
 import { trackTitle } from "../lib/format";
 import type { MediaCommand } from "../bindings/MediaCommand";
-import type { CheckedFile, PlaybackState, TrackId } from "../lib/types";
+import { isDesktopTrack } from "../lib/companion";
+import type { CheckedFile, PlaybackState, Track, TrackId } from "../lib/types";
 import { clampTime } from "../lib/waveform";
 import { useCheck } from "./check";
 import { useLibrary } from "./library";
@@ -23,6 +24,8 @@ export interface PlayerState {
   position: number;
   duration: number;
   volume: number;
+  /** Whether the current track is downloading from a paired desktop. */
+  downloading: boolean;
   /** Why the current track can't play, if it can't. */
   error: string | null;
 }
@@ -66,6 +69,7 @@ const initialState: PlayerState = {
   position: 0,
   duration: 0,
   volume: savedVolume(VOLUME_KEY, DEFAULT_VOLUME),
+  downloading: false,
   error: null,
 };
 
@@ -84,9 +88,13 @@ let pollTimer: ReturnType<typeof setInterval> | null = null;
 let transport = Promise.resolve();
 let transportRevision = 0;
 let transportPending = false;
+/** Counts track changes, so a download knows if its track is still wanted. */
+let loadRevision = 0;
 
 export function playbackReadRevision(): number | null {
-  return transportPending ? null : transportRevision;
+  // While a track downloads, the engine still holds the previous one.
+  const stale = transportPending || usePlayer.getState().downloading;
+  return stale ? null : transportRevision;
 }
 
 export function isCurrentPlaybackRead(revision: number | null): boolean {
@@ -139,9 +147,9 @@ export function syncClockFromFrame(
 
 /** Current interpolated playback position and duration (for `rAF` loops). */
 export function playbackClock(): { position: number; duration: number } {
-  const { position, duration, playing } = usePlayer.getState();
+  const { position, duration, playing, downloading } = usePlayer.getState();
   const dur = anchorDuration > 0 ? anchorDuration : duration;
-  if (!playing && !anchorPlaying) {
+  if ((!playing && !anchorPlaying) || downloading) {
     return { position, duration: dur };
   }
   const elapsed = Math.max(0, (nowMs() - anchorTimeMs) / 1000);
@@ -191,6 +199,60 @@ function queueTransport(command: () => Promise<PlaybackState | null>): void {
   });
 }
 
+/** Forgets a download in progress, so it won't start playing when it lands. */
+function abandonDownload(): void {
+  loadRevision += 1;
+  if (usePlayer.getState().downloading) {
+    usePlayer.setState({ downloading: false });
+  }
+}
+
+/**
+ * Loads the current track into the engine and plays it from its position. A
+ * track from a paired desktop is downloaded first, outside the transport
+ * queue, so pausing, seeking, or picking another track doesn't wait for it.
+ */
+function loadCurrentTrack(track: Track): void {
+  abandonDownload();
+  const load = () => {
+    const { playing, position } = usePlayer.getState();
+    queueTransport(async () => {
+      const loaded = await backend.playerLoad(track.id, playing);
+      return position > 0 ? backend.playerSeek(position) : loaded;
+    });
+  };
+  if (!isDesktopTrack(track)) {
+    load();
+    return;
+  }
+
+  const revision = loadRevision;
+  usePlayer.setState({ downloading: true });
+  queueTransport(async () => {
+    await backend.playerPause();
+    return null; // This is the previous track's state.
+  });
+  backend.companionPrepareTrack(track.id).then(
+    () => {
+      if (revision !== loadRevision) return;
+      usePlayer.setState({ downloading: false });
+      const { playing, position, duration } = usePlayer.getState();
+      setClockAnchor(position, duration, playing);
+      load();
+    },
+    (error: unknown) => {
+      if (revision !== loadRevision) return;
+      const { position, duration } = usePlayer.getState();
+      setClockAnchor(position, duration, false);
+      usePlayer.setState({
+        downloading: false,
+        playing: false,
+        error: errorMessage(error),
+      });
+    },
+  );
+}
+
 function startPolling(): void {
   if (pollTimer !== null) return;
   pollTimer = setInterval(() => {
@@ -219,6 +281,7 @@ function stopPolling(): void {
 }
 
 export function resetPlayer(): void {
+  loadRevision += 1;
   transportRevision += 1;
   transportPending = false;
   stopPolling();
@@ -231,6 +294,7 @@ export function resetPlayer(): void {
 
 /** Pauses single-track UI state when Quick Double takes over the shared audio engine. */
 export function pauseForQuickDouble(): void {
+  abandonDownload();
   const { playing, duration } = usePlayer.getState();
   const pos = playbackClock().position;
   transportRevision += 1;
@@ -272,10 +336,11 @@ export function playTrack(trackId: TrackId): void {
     duration,
     error: null,
   });
-  queueTransport(() => backend.playerLoad(trackId, true));
+  loadCurrentTrack(track);
 }
 
 export function playCheckedItem(item: CheckedFile): void {
+  abandonDownload();
   const duration = (item.duration_ms ?? 0) / 1000;
   setClockAnchor(0, duration, true);
   usePlayer.setState({
@@ -298,6 +363,7 @@ export function playCheckedItemAt(item: CheckedFile, seconds: number): void {
     seek(seconds);
     return;
   }
+  abandonDownload();
   const duration = (item.duration_ms ?? 0) / 1000;
   const target =
     duration > 0 ? clampTime(seconds, duration) : Math.max(0, seconds);
@@ -353,18 +419,23 @@ export function playTrackAt(trackId: TrackId, seconds: number): void {
     duration,
     error: null,
   });
-  queueTransport(async () => {
-    const loaded = await backend.playerLoad(trackId, true);
-    if (target > 0) {
-      return backend.playerSeek(target);
-    }
-    return loaded;
-  });
+  loadCurrentTrack(track);
 }
 
 export function togglePlay(): void {
-  const { currentId, currentCheckId, playing, position, duration } =
-    usePlayer.getState();
+  const {
+    currentId,
+    currentCheckId,
+    playing,
+    position,
+    duration,
+    downloading,
+  } = usePlayer.getState();
+  if (downloading) {
+    // Decides whether the track starts once it has arrived.
+    usePlayer.setState({ playing: !playing });
+    return;
+  }
   if (currentId === null && currentCheckId === null) {
     // Nothing loaded yet: play the inspected track, or the focused row, or the first one.
     const ui = useUi.getState();
@@ -400,11 +471,12 @@ export function togglePlay(): void {
 }
 
 export function seek(seconds: number): void {
-  const { duration, playing } = usePlayer.getState();
+  const { duration, playing, downloading } = usePlayer.getState();
   const length = anchorDuration > 0 ? anchorDuration : duration;
   const target = clampTime(seconds, length);
   setClockAnchor(target, length, playing);
   usePlayer.setState({ position: target });
+  if (downloading) return; // It starts from there once it has arrived.
   queueTransport(() => backend.playerSeek(target));
 }
 

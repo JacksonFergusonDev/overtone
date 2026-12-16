@@ -473,3 +473,19 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 - [ ] Right after installing, open a native visualizer and press Home at once, before it appears: confirm the app leaves without freezing, and the visualizer draws when you return.
 - [ ] With a native visualizer showing, change the font size or display size in Android's settings and return: confirm the visualizer works when you open it again.
 - [ ] In **Settings > Library folders**, add a folder and check the prompt: **Scan folder only** just indexes, **Scan, audit & map** runs scan, then audit, then maps without a busy-job error, and **Not now** does nothing. On a phone, confirm the three buttons are stacked, full width, and easy to tap.
+
+## Desktop-to-mobile companion sync
+
+- [ ] On your Mac, open **Settings > Mobile companion**, click **Start host**, then **Pair a phone**: confirm the LAN address and a 6-digit code appear.
+- [ ] On your Android phone on the same Wi-Fi (or Tailscale), open **Settings > Desktop companion**, enter the Mac address and 6-digit code, and tap **Pair and sync**: confirm your Mac's tracks, Vibes, and waveforms appear in the mobile Library without manually copying files.
+- [ ] Tap an uncached track in the mobile Library: confirm it downloads on demand into the phone cache and starts playing with scrubbing and visualizers working.
+- [ ] Switch **Audio quality** to **Compact AAC 256 kbps**, pin a Vibe with lossless FLAC tracks, and tap **Download pinned**: confirm the tracks transcode on the Mac via `ffmpeg` (`aac_at`) and play on the phone even in Airplane Mode.
+- [ ] On the phone, assign a Vibe, mark a flagged track as **Verified OK**, and edit a metadata field, then tap **Sync now**: confirm all three edits appear in your Mac's desktop Library.
+- [ ] Set **Audio quality** to **Compact AAC 256 kbps** and play a 96 kHz or 88.2 kHz FLAC on the phone: confirm it plays, and compare it by ear with the original.
+- [ ] With Tailscale connected on both devices, click **Pair a phone** on the Mac: confirm a second `100.x.y.z` address appears, and that pairing through it works with the phone's Wi-Fi off.
+- [ ] Quit and reopen Overtone on the Mac with the host running: confirm **Status** shows **Listening** on the same port and **Sync now** works on the phone without pairing again.
+- [ ] Give the Mac a new address (or switch to its Tailscale one), then use **Reconnect** on the phone: confirm downloads, pins, and pending edits are still there and **Sync now** works.
+- [ ] Tap a large uncached track, then tap a cached one before it finishes: confirm the second starts at once and the first doesn't take over when its download ends.
+- [ ] Pin a Vibe and tap **Download pinned**, then clear Overtone's cache in Android's app settings: confirm the pinned tracks still play in Airplane Mode.
+- [ ] Open a phone track from the Mac in the visualizer, **Quick Double**, and the track inspector's spectrogram: confirm beats, the double, and the spectrogram load.
+- [ ] On the Mac, click **Revoke** next to the paired phone: confirm **Sync now** on the phone fails as unauthorized, and that **Reconnect** with a new pairing code fixes it without losing downloads.
