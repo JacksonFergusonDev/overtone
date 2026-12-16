@@ -16,6 +16,7 @@ import {
   resetPlayer,
   seek,
   setVolume,
+  shareAudioFocus,
   syncClockFromFrame,
   toggleMute,
   togglePlay,
@@ -374,5 +375,83 @@ describe("auto-advance on track end", () => {
     expect(usePlayer.getState().currentId).toBe(last);
     expect(usePlayer.getState().playing).toBe(false);
     expect(backend.playerLoad).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Android audio focus", () => {
+  afterEach(() => {
+    delete window.OvertoneAndroid;
+  });
+
+  function setup() {
+    vi.useFakeTimers();
+    const setPlaying = vi.fn();
+    window.OvertoneAndroid = { setPlaying };
+    const stop = shareAudioFocus();
+    const track = TRACKS[0];
+    useLibrary.setState({ tracks: new Map([[track.id, track]]) });
+    return { setPlaying, stop, track };
+  }
+
+  it("reports playback to the shell and follows its focus commands", async () => {
+    const { setPlaying, stop, track } = setup();
+    backend.playerLoad.mockResolvedValueOnce(playing);
+
+    playTrack(track.id);
+    expect(setPlaying).toHaveBeenLastCalledWith(true);
+    await vi.advanceTimersByTimeAsync(0);
+
+    backend.playerPause.mockResolvedValueOnce({ ...playing, playing: false });
+    window.__overtoneAudioFocus?.("pause");
+    expect(usePlayer.getState().playing).toBe(false);
+    expect(setPlaying).toHaveBeenLastCalledWith(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(backend.playerPause).toHaveBeenCalledOnce();
+
+    backend.playerPlay.mockResolvedValueOnce(playing);
+    window.__overtoneAudioFocus?.("play");
+    expect(usePlayer.getState().playing).toBe(true);
+    expect(setPlaying).toHaveBeenLastCalledWith(true);
+    await vi.advanceTimersByTimeAsync(0);
+
+    stop();
+    expect(window.__overtoneAudioFocus).toBeUndefined();
+  });
+
+  it("acknowledges a pause even when nothing is playing", () => {
+    const { setPlaying, stop } = setup();
+    window.__overtoneAudioFocus?.("pause");
+    expect(setPlaying).toHaveBeenCalledWith(false);
+    stop();
+  });
+
+  it("doesn't start a track nobody chose when focus comes back", () => {
+    const { stop } = setup();
+    window.__overtoneAudioFocus?.("play");
+    expect(usePlayer.getState().currentId).toBeNull();
+    expect(backend.playerLoad).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("keeps focus while one track gives way to the next", async () => {
+    const { setPlaying, stop } = setup();
+    usePlayer.setState({ playing: true });
+    setPlaying.mockClear();
+
+    usePlayer.setState({ playing: false });
+    usePlayer.setState({ playing: true });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(setPlaying).not.toHaveBeenCalledWith(false);
+
+    usePlayer.setState({ playing: false });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(setPlaying).toHaveBeenLastCalledWith(false);
+    stop();
+  });
+
+  it("does nothing outside Android", () => {
+    const stop = shareAudioFocus();
+    expect(window.__overtoneAudioFocus).toBeUndefined();
+    stop();
   });
 });

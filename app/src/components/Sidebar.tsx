@@ -52,27 +52,33 @@ function NavItem({
   view,
   icon,
   label,
+  shortLabel,
   count,
   highlight,
 }: {
   view: View;
   icon: ReactNode;
   label: string;
+  /** What the phone's navigation bar shows, where there's little room. */
+  shortLabel?: string;
   count?: number;
   highlight?: boolean;
 }) {
   const current = useUi(
     (s) => s.view === view && (view !== "library" || s.vibeFilter === null),
   );
+  const phone = useMediaQuery(PHONE_LAYOUT);
+  const short = phone && shortLabel !== undefined;
   return (
     <button
       type="button"
       className="nav-item"
       aria-current={current ? "page" : undefined}
+      aria-label={short ? label : undefined}
       onClick={() => goTo(view)}
     >
       {icon}
-      <span className="nav-label">{label}</span>
+      <span className="nav-label">{short ? shortLabel : label}</span>
       {count !== undefined && (
         <span
           className={`nav-count num${highlight && count > 0 ? " attention" : ""}`}
@@ -250,6 +256,7 @@ function QuickDoubleNavItem() {
   const [htmlOver, setHtmlOver] = useState<"accept" | "reject" | null>(null);
 
   const dropState = htmlOver ?? nativeOver;
+  const phone = useMediaQuery(PHONE_LAYOUT);
   const draggedCount = draggedIds?.length ?? 0;
 
   const parseDraggedIds = (event: DragEvent): number[] | null => {
@@ -277,6 +284,7 @@ function QuickDoubleNavItem() {
       }`}
       data-drop-target="quick-double"
       aria-current={current ? "page" : undefined}
+      aria-label={phone ? "Quick Double" : undefined}
       onClick={() => goTo("double")}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes(TRACK_DRAG_TYPE)) return;
@@ -305,7 +313,7 @@ function QuickDoubleNavItem() {
       }}
     >
       <Layers size={16} aria-hidden="true" />
-      <span className="nav-label">Quick Double</span>
+      <span className="nav-label">{phone ? "Double" : "Quick Double"}</span>
       {dropState === "accept" && (
         <span className="nav-drop-pill">
           {draggedCount === 2 ? "Load A + B" : "Load A"}
@@ -361,6 +369,7 @@ export function Sidebar() {
         view="review"
         icon={<Flag size={16} aria-hidden="true" />}
         label="Needs review"
+        shortLabel="Review"
         count={reviewCount}
         highlight
       />
@@ -376,6 +385,7 @@ export function Sidebar() {
         view="duplicates"
         icon={<Copy size={16} aria-hidden="true" />}
         label="Duplicates"
+        shortLabel="Dupes"
       />
       {/* The player has a button for it, and a phone's bar is short. */}
       {!phone && (
@@ -397,10 +407,18 @@ export function Sidebar() {
           <span className="nav-label">Vibes</span>
         </button>
       )}
+      {phone && vibesOpen && (
+        <div
+          className="sheet-backdrop"
+          aria-hidden="true"
+          onClick={() => setVibesOpen(false)}
+        />
+      )}
       <div
         id="sidebar-vibes"
         className={`sidebar-vibes${vibesOpen ? " open" : ""}`}
       >
+        {phone && <div className="sheet-handle" aria-hidden="true" />}
         <div className="sidebar-section">
           <h2 className="sidebar-heading">Vibes</h2>
           <button

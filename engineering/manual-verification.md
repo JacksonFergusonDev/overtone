@@ -473,6 +473,11 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 - [ ] Right after installing, open a native visualizer and press Home at once, before it appears: confirm the app leaves without freezing, and the visualizer draws when you return.
 - [ ] With a native visualizer showing, change the font size or display size in Android's settings and return: confirm the visualizer works when you open it again.
 - [ ] In **Settings > Library folders**, add a folder and check the prompt: **Scan folder only** just indexes, **Scan, audit & map** runs scan, then audit, then maps without a busy-job error, and **Not now** does nothing. On a phone, confirm the three buttons are stacked, full width, and easy to tap.
+- [ ] Play something in SoundCloud or Spotify, then play a track in Overtone: confirm the other app pauses. Start the other app again: confirm Overtone pauses and its play button shows paused.
+- [ ] While Overtone plays, take a phone call (or play a voice message in a messaging app), then end it: confirm Overtone pauses for it and resumes on its own afterwards. Start a navigation prompt in Google Maps: confirm Overtone gets quieter instead of pausing. Press play in Overtone during a call: confirm it stays silent and starts once the call ends. Let a track end during an album run with SoundCloud paused: confirm SoundCloud doesn't resume between tracks.
+- [ ] While Overtone plays through wired or Bluetooth headphones, unplug or disconnect them: confirm playback pauses instead of switching to the speaker.
+- [ ] Tap buttons, chips, rows, bottom navigation tabs, and drag the scrubber: confirm no blue highlight flashes over them. Hold a finger on a row, a heading, and the player's track title: confirm no text gets selected. Hold in the search field: confirm you can still select and paste text.
+- [ ] On a phone, check the polished layout by feel: Library rows show title over artist, the filter chips scroll sideways in one row, the **Vibes** drawer and the long-press menu slide up as sheets and close with a tap on the dimmed area (without tapping the row under it), and buttons scale slightly while pressed.
 
 ## Desktop-to-mobile companion sync
 
