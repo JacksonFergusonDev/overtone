@@ -157,13 +157,13 @@ pub fn scan_library(
     library: &mut Library,
     on_progress: &(dyn Fn(ScanProgress) + Sync),
 ) -> Result<ScanReport, CoreError> {
-    scan_library_with(library, ScanOptions::default(), on_progress)
+    scan_library_with(library, &ScanOptions::default(), on_progress)
 }
 
 /// [`scan_library`] with options.
 pub fn scan_library_with(
     library: &mut Library,
-    options: ScanOptions,
+    options: &ScanOptions,
     on_progress: &(dyn Fn(ScanProgress) + Sync),
 ) -> Result<ScanReport, CoreError> {
     let roots: Vec<PathBuf> = library
@@ -182,14 +182,14 @@ pub fn scan_roots(
     roots: &[PathBuf],
     on_progress: &(dyn Fn(ScanProgress) + Sync),
 ) -> Result<ScanReport, CoreError> {
-    scan_roots_with(library, roots, ScanOptions::default(), on_progress)
+    scan_roots_with(library, roots, &ScanOptions::default(), on_progress)
 }
 
 /// [`scan_roots`] with options.
 pub fn scan_roots_with(
     library: &mut Library,
     roots: &[PathBuf],
-    options: ScanOptions,
+    options: &ScanOptions,
     on_progress: &(dyn Fn(ScanProgress) + Sync),
 ) -> Result<ScanReport, CoreError> {
     let reader_version = overtone_audio::tags::READER_VERSION;
