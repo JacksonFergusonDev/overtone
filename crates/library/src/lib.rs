@@ -26,7 +26,7 @@ mod waveforms;
 
 use std::path::Path;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -91,6 +91,11 @@ impl Library {
     fn init(mut conn: Connection) -> Result<Self, LibraryError> {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        // Every transaction here writes, so it takes the write lock at the
+        // start, waiting its turn. One that reads first and then writes fails
+        // at once with "database is locked", without waiting, if another
+        // connection wrote in between.
+        conn.set_transaction_behavior(TransactionBehavior::Immediate);
         migrations::apply(&mut conn)?;
         Ok(Self { conn })
     }
