@@ -13,6 +13,15 @@
 //! - **Existing files are matched, not duplicated.** A local track with the
 //!   same audio hash becomes the link, with no download. If two local tracks
 //!   share the hash, or the server has none, nothing is linked automatically.
+//! - **A track the server moved is the same track.** The server keys tracks by
+//!   path, so a move there is a new server track with the same audio and the old
+//!   one goes missing. A link whose server track is gone is pointed at the new
+//!   one instead of downloading a second copy, so its file and its local track
+//!   (which DJ software knows) stay.
+//! - **A chosen Vibe follows a rename.** The choice is kept by slug and by the
+//!   server's Vibe ID, which a rename does not change.
+//! - **A pass ends when going on is pointless:** the token was revoked, the
+//!   server stopped answering, or the folder is gone.
 //! - **A pass that does not fit on the disk downloads nothing,** and free space
 //!   is checked again before each file.
 //! - **The folder must be there.** Overtone does not create it, because a folder
@@ -20,19 +29,19 @@
 //!
 //! [`plan_mirror`] decides what to do from data alone. [`run_mirror`] does it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use overtone_fs::ProtectedRoots;
-use overtone_library::{Library, MirrorConfig, MirrorLink, MirrorState};
+use overtone_library::{CompanionHost, Library, MirrorConfig, MirrorLink, MirrorState};
 use overtone_model::{TrackId, VibeId, VibePath};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CompanionError;
 use crate::client::CompanionClient;
-use crate::protocol::{CatalogResponse, CatalogTrack};
+use crate::protocol::{CatalogResponse, CatalogTrack, CatalogVibe};
 
 /// Free space to leave on the disk beyond the files being downloaded.
 pub const FREE_SPACE_MARGIN_BYTES: u64 = 256 * 1024 * 1024;
@@ -63,6 +72,11 @@ pub struct Unmatched {
 pub struct MirrorPlan {
     /// Local tracks that already are the server's track: `(local track, server track, audio hash)`.
     pub link: Vec<(TrackId, i64, String)>,
+    /// Linked tracks whose server track went away and came back under a new ID
+    /// with the same audio, which is what moving a file on the server does:
+    /// `(local track, new server track, audio hash)`. The link is pointed at
+    /// the new ID. No download, and the file and the local track stay.
+    pub moved: Vec<(TrackId, i64, String)>,
     /// Server tracks not on this Mac yet.
     pub download: Vec<PlannedDownload>,
     /// Server tracks whose audio changed: download the new audio as a new file,
@@ -76,6 +90,9 @@ pub struct MirrorPlan {
     pub unmatched: Vec<Unmatched>,
     /// Server tracks that are mirrored already.
     pub already: u64,
+    /// Chosen Vibes (by slug) that the server does not have, so nothing is
+    /// mirrored for them.
+    pub missing_vibes: Vec<String>,
 }
 
 impl MirrorPlan {
@@ -99,8 +116,9 @@ fn selected(track: &CatalogTrack, config: &MirrorConfig) -> bool {
 }
 
 /// Decides what mirroring needs, from the server's catalog, the links so far,
-/// and a lookup of local tracks by audio hash. Pure: it reads nothing and
-/// changes nothing.
+/// and a lookup of local tracks by audio hash (which also returns the tracks
+/// that are linked already, see `Library::mirror_candidates_with_hash`). Pure:
+/// it reads nothing and changes nothing.
 #[must_use]
 pub fn plan_mirror(
     catalog: &CatalogResponse,
@@ -134,9 +152,45 @@ pub fn plan_mirror(
         }
     }
 
+    // A candidate with a link is the server's track moved if its server track
+    // is gone, and is somebody else's if the server still has it.
+    let link_of: HashMap<TrackId, &MirrorLink> = links
+        .iter()
+        .filter(|link| link.state != MirrorState::Superseded)
+        .map(|link| (link.track_id, link))
+        .collect();
+    let replaced: HashSet<TrackId> = links
+        .iter()
+        .filter(|link| link.state == MirrorState::Superseded)
+        .map(|link| link.track_id)
+        .collect();
+
     let mut claimed: HashSet<TrackId> = HashSet::new();
-    for track in &catalog.tracks {
-        if track.missing_since.is_some() || !selected(track, config) {
+    let mut re_pointed: HashSet<TrackId> = HashSet::new();
+    // A file moved on the server is a new track there, without the Vibes of the
+    // old one, so it is usually outside the choice. Its copy here is still its
+    // copy: those are only looked at for moved links, after the chosen tracks.
+    let (chosen, others): (Vec<&CatalogTrack>, Vec<&CatalogTrack>) = catalog
+        .tracks
+        .iter()
+        .filter(|track| track.missing_since.is_none())
+        .partition(|track| selected(track, config));
+    let in_scope = chosen.len();
+    let left_behind: HashSet<&str> = link_of
+        .values()
+        .filter(|link| !on_server.contains_key(&link.remote_track_id))
+        .filter_map(|link| link.remote_audio_hash.as_deref())
+        .collect();
+    for (index, track) in chosen.into_iter().chain(others).enumerate() {
+        let only_moved = index >= in_scope;
+        // Most tracks outside the choice are not worth a lookup.
+        if only_moved
+            && (current.contains_key(&track.remote_track_id)
+                || track
+                    .audio_hash
+                    .as_deref()
+                    .is_none_or(|hash| !left_behind.contains(hash)))
+        {
             continue;
         }
         let name = track.file_name.clone();
@@ -165,11 +219,34 @@ pub fn plan_mirror(
             }
             continue;
         }
-        let candidates: Vec<TrackId> = local_by_hash(hash)
-            .into_iter()
-            .filter(|id| !claimed.contains(id))
-            .collect();
-        match candidates.as_slice() {
+        let mut moved: Vec<TrackId> = Vec::new();
+        let mut unlinked: Vec<TrackId> = Vec::new();
+        for id in local_by_hash(hash) {
+            if claimed.contains(&id) || replaced.contains(&id) {
+                continue;
+            }
+            match link_of.get(&id) {
+                None => unlinked.push(id),
+                // Still the server's track under its own ID.
+                Some(link) if on_server.contains_key(&link.remote_track_id) => {}
+                Some(_) => moved.push(id),
+            }
+        }
+        // Moved links are interchangeable, because they have this audio. The
+        // lowest goes first, so the same catalog always gives the same plan.
+        moved.sort_unstable();
+        // A track DJ software already knows beats one it doesn't.
+        if let Some(&first) = moved.first() {
+            claimed.insert(first);
+            re_pointed.insert(first);
+            plan.moved
+                .push((first, track.remote_track_id, hash.to_owned()));
+            continue;
+        }
+        if only_moved {
+            continue;
+        }
+        match unlinked.as_slice() {
             [] => plan.download.push(download),
             [only] => {
                 claimed.insert(*only);
@@ -180,7 +257,126 @@ pub fn plan_mirror(
             )),
         }
     }
+    // A moved track is not gone.
+    plan.gone.retain(|track| !re_pointed.contains(track));
+    if !config.all_tracks {
+        plan.missing_vibes = config
+            .vibe_slugs
+            .iter()
+            .filter(|slug| !catalog.vibes.iter().any(|v| v.slug == **slug))
+            .cloned()
+            .collect();
+    }
     plan
+}
+
+/// The chosen Vibes after the server's current names are taken into account.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VibeChoice {
+    pub slugs: Vec<String>,
+    pub ids: BTreeMap<String, i64>,
+}
+
+/// Brings the chosen Vibes up to date with the server's catalog. The choice is
+/// kept by slug, which changes when the Vibe is renamed there, and by the
+/// server's ID, which doesn't:
+///
+/// - A slug with a known ID that the catalog has follows the ID to the Vibe's
+///   current slug.
+/// - Otherwise a slug the catalog has keeps its name, and its ID is remembered.
+/// - Otherwise the server no longer has the Vibe. The slug stays chosen (and
+///   [`MirrorPlan::missing_vibes`] says so) until the user takes it out.
+///
+/// Pure. Two chosen slugs that end up as one are chosen once.
+#[must_use]
+pub fn resolve_vibe_choice(
+    slugs: &[String],
+    ids: &BTreeMap<String, i64>,
+    vibes: &[CatalogVibe],
+) -> VibeChoice {
+    let mut choice = VibeChoice::default();
+    for slug in slugs {
+        let known = ids.get(slug).copied();
+        let followed = known.and_then(|id| vibes.iter().find(|v| v.remote_vibe_id == id));
+        let by_name = || vibes.iter().find(|v| v.slug == *slug);
+        let (slug, id) = match followed.or_else(by_name) {
+            Some(vibe) => (vibe.slug.clone(), Some(vibe.remote_vibe_id)),
+            None => (slug.clone(), known),
+        };
+        if choice.slugs.contains(&slug) {
+            continue;
+        }
+        if let Some(id) = id {
+            choice.ids.insert(slug.clone(), id);
+        }
+        choice.slugs.push(slug);
+    }
+    choice
+}
+
+/// What a pass starts from: the edits sent, and the plan.
+#[derive(Debug)]
+pub struct PreparedPass {
+    pub edits_sent: u64,
+    pub edits_rejected: u64,
+    pub catalog: CatalogResponse,
+    /// The choice as it is after the catalog is taken into account.
+    pub config: MirrorConfig,
+    pub plan: MirrorPlan,
+}
+
+/// Sends the edits made here, then fetches the catalog and plans from it. The
+/// edits go first so that the catalog already has them: a Vibe renamed here is
+/// renamed in the catalog the choice is then matched against.
+pub fn prepare_pass(
+    lib: &Library,
+    host: &CompanionHost,
+    client: &CompanionClient,
+    config: &MirrorConfig,
+) -> Result<PreparedPass, CompanionError> {
+    let (sent, rejected) = crate::client::push_outbox(lib, host, client)?;
+    let (catalog, config, plan) = fetch_and_plan(lib, client, config)?;
+    Ok(PreparedPass {
+        edits_sent: sent as u64,
+        edits_rejected: rejected as u64,
+        catalog,
+        config,
+        plan,
+    })
+}
+
+/// Fetches the server's catalog, brings the chosen Vibes up to date with it
+/// (saving them if a rename changed them), and plans a pass from it. Returns
+/// the catalog, the choice as it is now, and the plan. Changes nothing else.
+pub fn fetch_and_plan(
+    lib: &Library,
+    client: &CompanionClient,
+    config: &MirrorConfig,
+) -> Result<(CatalogResponse, MirrorConfig, MirrorPlan), CompanionError> {
+    let catalog = client.fetch_catalog(0, None)?;
+    let mut config = config.clone();
+    // Also while everything is mirrored: the choice is there for when the user
+    // goes back to it.
+    let choice = resolve_vibe_choice(&config.vibe_slugs, &config.vibe_ids, &catalog.vibes);
+    if choice.slugs != config.vibe_slugs || choice.ids != config.vibe_ids {
+        lib.set_mirror_vibes(&config.host_id, &choice.slugs, &choice.ids)?;
+        config.vibe_slugs = choice.slugs;
+        config.vibe_ids = choice.ids;
+    }
+    let links = lib.mirror_links(&config.host_id)?;
+    // Taking an error for "not here" would download tracks this Mac has.
+    let failed = std::cell::RefCell::new(None);
+    let plan = plan_mirror(&catalog, &links, &config, &|hash| {
+        lib.mirror_candidates_with_hash(&config.host_id, hash)
+            .unwrap_or_else(|err| {
+                failed.replace(Some(err));
+                Vec::new()
+            })
+    });
+    match failed.into_inner() {
+        Some(err) => Err(err.into()),
+        None => Ok((catalog, config, plan)),
+    }
 }
 
 /// Where a pass is.
@@ -206,6 +402,9 @@ pub struct ServerMirrorFailure {
 #[ts(export)]
 pub struct ServerMirrorReport {
     pub linked: u64,
+    /// Tracks the server moved, which kept their files and were linked to the
+    /// server's new track.
+    pub moved: u64,
     pub downloaded: u64,
     pub superseded: u64,
     pub gone: u64,
@@ -214,6 +413,12 @@ pub struct ServerMirrorReport {
     /// filled it meanwhile, the pass stopped before the next file.
     pub out_of_space: bool,
     pub cancelled: bool,
+    /// Why the pass ended before it was done, when going on was pointless: the
+    /// server turned this Mac away or stopped answering, or the folder is gone.
+    /// What finished before stays.
+    pub stopped: Option<String>,
+    /// Chosen Vibes the server does not have, so nothing was mirrored for them.
+    pub missing_vibes: Vec<String>,
     pub bytes_downloaded: u64,
     /// Edits made here that the server took.
     pub edits_sent: u64,
@@ -363,7 +568,10 @@ pub fn run_mirror(
     on_progress: &dyn Fn(&MirrorProgress),
     cancel: &AtomicBool,
 ) -> Result<ServerMirrorReport, CompanionError> {
-    let mut report = ServerMirrorReport::default();
+    let mut report = ServerMirrorReport {
+        missing_vibes: plan.missing_vibes.clone(),
+        ..ServerMirrorReport::default()
+    };
     // The library stores the paths the system reports, and those differ from
     // what was typed if the folder is reached through a link.
     let root = check_mirror_folder(ProtectedRoots::global(), Path::new(&config.root))?;
@@ -395,6 +603,18 @@ pub fn run_mirror(
         union_vibes(lib, *track, vibes_of(*remote), &server_vibes)?;
         report.linked += 1;
     }
+    // The link goes to the new server track and keeps its file and track.
+    for (track, remote, hash) in &plan.moved {
+        lib.link_mirror_track(
+            &config.host_id,
+            *track,
+            *remote,
+            Some(hash),
+            MirrorState::Linked,
+        )?;
+        union_vibes(lib, *track, vibes_of(*remote), &server_vibes)?;
+        report.moved += 1;
+    }
     for track in &plan.gone {
         lib.set_mirror_state(*track, MirrorState::Gone)?;
         report.gone += 1;
@@ -403,6 +623,7 @@ pub fn run_mirror(
         lib.set_mirror_state(*track, MirrorState::Linked)?;
     }
 
+    let check_folder = || check_mirror_folder(ProtectedRoots::global(), Path::new(&config.root));
     let jobs: Vec<(Option<TrackId>, &PlannedDownload)> = plan
         .superseded
         .iter()
@@ -454,20 +675,70 @@ pub fn run_mirror(
                     report.linked += 1;
                 }
             }
-            Err(err) => report.failed.push(ServerMirrorFailure {
-                remote_track_id: job.remote_track_id,
-                file_name: job.file_name.clone(),
-                reason: err.to_string(),
-            }),
+            Err(err) => {
+                report.failed.push(ServerMirrorFailure {
+                    remote_track_id: job.remote_track_id,
+                    file_name: job.file_name.clone(),
+                    reason: err.to_string(),
+                });
+                // A server that is gone would fail every file that is left,
+                // each after its own timeout, so the pass ends.
+                if let Some(reason) = stop_reason(&err, &check_folder, &|| client.health()) {
+                    report.stopped = Some(reason);
+                    break;
+                }
+            }
         }
     }
     map_server_vibes(lib, &config.host_id, catalog)?;
+    // Tell the server which catalog this Mac has seen, so that it can notice a
+    // restored backup when the edits are sent next time. Not after a pass that
+    // stopped early: it has seen the catalog, but did not act on all of it.
+    if !report.cancelled && report.stopped.is_none() && !report.out_of_space {
+        // The revision goes first, then its epoch, as `import_catalog` does:
+        // a failure in between leaves a revision with the epoch before it.
+        lib.update_companion_host_sync(&config.host_id, catalog.server_rev)?;
+        if !catalog.catalog_epoch.is_empty() {
+            lib.set_companion_host_epoch(&config.host_id, &catalog.catalog_epoch)?;
+        }
+    }
     on_progress(&MirrorProgress {
         done: total,
         total,
         file_name: String::new(),
     });
     Ok(report)
+}
+
+/// Whether a pass should end after `error` on one file, and why, in words for
+/// the user. `folder` checks the mirror folder and `health` asks the server if
+/// it is there, and each is called only when the error needs it.
+///
+/// One file that fails does not end a pass. These do: the folder is gone (an
+/// unplugged disk is noticed after any failure), the server does not know this
+/// Mac any more, and a network failure with a server that then does not answer
+/// either. A network failure with a server that does answer is that file's.
+fn stop_reason(
+    error: &CompanionError,
+    folder: &dyn Fn() -> Result<PathBuf, CompanionError>,
+    health: &dyn Fn() -> Result<crate::protocol::HealthResponse, CompanionError>,
+) -> Option<String> {
+    const REVOKED: &str = "The server no longer accepts this Mac, so its pairing was probably revoked. Use Reconnect with a new pairing code.";
+    if let Err(gone) = folder() {
+        return Some(format!("{gone}."));
+    }
+    match error {
+        CompanionError::Unauthorized => Some(REVOKED.to_owned()),
+        CompanionError::Http(_) => match health() {
+            Ok(_) => None,
+            Err(CompanionError::Unauthorized) => Some(REVOKED.to_owned()),
+            Err(_) => Some(
+                "The server isn't answering. Check that it is on and reachable, then mirror again."
+                    .to_owned(),
+            ),
+        },
+        _ => None,
+    }
 }
 
 /// Gets one track into the folder, the library, and its link. Returns the
@@ -694,7 +965,21 @@ mod tests {
             root: "/m".to_owned(),
             all_tracks: true,
             vibe_slugs: Vec::new(),
+            vibe_ids: BTreeMap::new(),
         }
+    }
+
+    fn vibe(id: i64, slug: &str) -> CatalogVibe {
+        CatalogVibe {
+            remote_vibe_id: id,
+            path: slug.to_owned(),
+            slug: slug.to_owned(),
+            created_at: 0,
+        }
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(ToString::to_string).collect()
     }
 
     #[test]
@@ -731,6 +1016,440 @@ mod tests {
         let plan = plan_mirror(&catalog, &[], &all(), &|_| vec![TrackId(7)]);
         assert_eq!(plan.link.len(), 1);
         assert_eq!(plan.download.len(), 1, "the second has no local track left");
+    }
+
+    /// One scenario of the moved-file rules: the links, the server's tracks as
+    /// `(remote id, audio hash, flagged missing)`, and the local tracks the
+    /// lookup finds per hash.
+    struct Moves {
+        name: &'static str,
+        /// Only the Vibe `dubs` is mirrored, and the server's tracks are not in it.
+        outside_scope: bool,
+        links: Vec<MirrorLink>,
+        server: Vec<(i64, &'static str, bool)>,
+        local: Vec<(&'static str, Vec<i64>)>,
+        /// `(local track, new server track)`.
+        moved: Vec<(i64, i64)>,
+        gone: Vec<i64>,
+        /// Server tracks to download.
+        download: Vec<i64>,
+        /// `(local track, server track)` linked without moving.
+        link: Vec<(i64, i64)>,
+        unmatched: usize,
+        already: u64,
+    }
+
+    #[test]
+    fn a_track_the_server_moved_is_linked_to_its_new_id_without_a_download() {
+        let cases = vec![
+            Moves {
+                outside_scope: false,
+                name: "a linked track whose server track vanished and came back under a new ID",
+                links: vec![link(10, 1, "h1", MirrorState::Linked)],
+                server: vec![(2, "h1", false)],
+                local: vec![("h1", vec![10])],
+                moved: vec![(10, 2)],
+                gone: vec![],
+                download: vec![],
+                link: vec![],
+                unmatched: 0,
+                already: 0,
+            },
+            Moves {
+                outside_scope: false,
+                name: "a link that was gone from an earlier pass",
+                links: vec![link(10, 1, "h1", MirrorState::Gone)],
+                server: vec![(2, "h1", false)],
+                local: vec![("h1", vec![10])],
+                moved: vec![(10, 2)],
+                gone: vec![],
+                download: vec![],
+                link: vec![],
+                unmatched: 0,
+                already: 0,
+            },
+            Moves {
+                outside_scope: false,
+                name: "the server only flags the old track missing",
+                links: vec![link(10, 1, "h1", MirrorState::Linked)],
+                server: vec![(1, "h1", true), (2, "h1", false)],
+                local: vec![("h1", vec![10])],
+                moved: vec![(10, 2)],
+                gone: vec![],
+                download: vec![],
+                link: vec![],
+                unmatched: 0,
+                already: 0,
+            },
+            Moves {
+                outside_scope: false,
+                name: "a copy on the server while the original is still there is a new track",
+                links: vec![link(10, 1, "h1", MirrorState::Linked)],
+                server: vec![(1, "h1", false), (2, "h1", false)],
+                local: vec![("h1", vec![10])],
+                moved: vec![],
+                gone: vec![],
+                download: vec![2],
+                link: vec![],
+                unmatched: 0,
+                already: 1,
+            },
+            Moves {
+                outside_scope: false,
+                name: "a moved link beats an unlinked track with the same audio",
+                links: vec![link(10, 1, "h1", MirrorState::Linked)],
+                server: vec![(2, "h1", false)],
+                local: vec![("h1", vec![9, 10])],
+                moved: vec![(10, 2)],
+                gone: vec![],
+                download: vec![],
+                link: vec![],
+                unmatched: 0,
+                already: 0,
+            },
+            Moves {
+                outside_scope: false,
+                name: "moved links with one audio go in a fixed order and are used once",
+                links: vec![
+                    link(10, 1, "h1", MirrorState::Gone),
+                    link(11, 3, "h1", MirrorState::Linked),
+                ],
+                server: vec![(4, "h1", false), (2, "h1", false)],
+                // The lookup's order must not matter.
+                local: vec![("h1", vec![11, 10])],
+                moved: vec![(10, 4), (11, 2)],
+                gone: vec![],
+                download: vec![],
+                link: vec![],
+                unmatched: 0,
+                already: 0,
+            },
+            Moves {
+                outside_scope: false,
+                name: "more server tracks than moved links: the rest download",
+                links: vec![link(10, 1, "h1", MirrorState::Gone)],
+                server: vec![(2, "h1", false), (3, "h1", false)],
+                local: vec![("h1", vec![10])],
+                moved: vec![(10, 2)],
+                gone: vec![],
+                download: vec![3],
+                link: vec![],
+                unmatched: 0,
+                already: 0,
+            },
+            Moves {
+                outside_scope: false,
+                name: "tracks that were never linked are still left for the user",
+                links: vec![],
+                server: vec![(2, "h1", false)],
+                local: vec![("h1", vec![8, 9])],
+                moved: vec![],
+                gone: vec![],
+                download: vec![],
+                link: vec![],
+                unmatched: 1,
+                already: 0,
+            },
+            Moves {
+                outside_scope: false,
+                name: "a replaced (superseded) file is never matched",
+                links: vec![link(10, 1, "h1", MirrorState::Superseded)],
+                server: vec![(2, "h1", false)],
+                local: vec![("h1", vec![10])],
+                moved: vec![],
+                gone: vec![],
+                download: vec![2],
+                link: vec![],
+                unmatched: 0,
+                already: 0,
+            },
+            Moves {
+                outside_scope: false,
+                name: "a track that came back under its own ID is not moved",
+                links: vec![link(10, 1, "h1", MirrorState::Gone)],
+                server: vec![(1, "h1", false)],
+                local: vec![("h1", vec![10])],
+                moved: vec![],
+                gone: vec![],
+                download: vec![],
+                link: vec![],
+                unmatched: 0,
+                already: 1,
+            },
+            Moves {
+                outside_scope: true,
+                name: "a moved file has lost its Vibes on the server, and is followed anyway",
+                links: vec![link(10, 1, "h1", MirrorState::Linked)],
+                server: vec![(2, "h1", false)],
+                local: vec![("h1", vec![10])],
+                moved: vec![(10, 2)],
+                gone: vec![],
+                download: vec![],
+                link: vec![],
+                unmatched: 0,
+                already: 0,
+            },
+            Moves {
+                outside_scope: true,
+                name: "outside the choice nothing is downloaded, linked, or left for the user",
+                links: vec![link(10, 1, "h1", MirrorState::Linked)],
+                server: vec![(2, "h2", false), (3, "h3", false), (4, "h4", false)],
+                local: vec![("h2", vec![7]), ("h3", vec![8, 9])],
+                moved: vec![],
+                gone: vec![10],
+                download: vec![],
+                link: vec![],
+                unmatched: 0,
+                already: 0,
+            },
+            Moves {
+                outside_scope: false,
+                name: "an unlinked track with the audio is linked as before",
+                links: vec![link(10, 1, "h9", MirrorState::Linked)],
+                server: vec![(1, "h9", false), (2, "h1", false)],
+                local: vec![("h1", vec![8])],
+                moved: vec![],
+                gone: vec![],
+                download: vec![],
+                link: vec![(8, 2)],
+                unmatched: 0,
+                already: 1,
+            },
+        ];
+        for case in cases {
+            let server: Vec<CatalogTrack> = case
+                .server
+                .iter()
+                .map(|(id, hash, missing)| remote(*id, Some(hash), *missing, &["other"]))
+                .collect();
+            let config = if case.outside_scope {
+                MirrorConfig {
+                    all_tracks: false,
+                    vibe_slugs: strings(&["dubs"]),
+                    ..all()
+                }
+            } else {
+                all()
+            };
+            let plan = plan_mirror(&catalog(server), &case.links, &config, &|hash| {
+                case.local
+                    .iter()
+                    .find(|(h, _)| *h == hash)
+                    .map_or_default(|(_, ids)| ids.iter().map(|id| TrackId(*id)).collect())
+            });
+            let name = case.name;
+            let ids = |plan: &[(TrackId, i64, String)]| -> Vec<(i64, i64)> {
+                plan.iter().map(|(t, r, _)| (t.0, *r)).collect()
+            };
+            assert_eq!(ids(&plan.moved), case.moved, "{name}: moved");
+            assert_eq!(ids(&plan.link), case.link, "{name}: link");
+            assert_eq!(
+                plan.gone.iter().map(|t| t.0).collect::<Vec<_>>(),
+                case.gone,
+                "{name}: gone"
+            );
+            assert_eq!(
+                plan.download
+                    .iter()
+                    .map(|d| d.remote_track_id)
+                    .collect::<Vec<_>>(),
+                case.download,
+                "{name}: download"
+            );
+            assert_eq!(plan.unmatched.len(), case.unmatched, "{name}: unmatched");
+            assert_eq!(plan.already, case.already, "{name}: already");
+        }
+    }
+
+    #[test]
+    fn a_chosen_track_gets_a_moved_link_before_one_outside_the_choice() {
+        let config = MirrorConfig {
+            all_tracks: false,
+            vibe_slugs: strings(&["dubs"]),
+            ..all()
+        };
+        let server = catalog(vec![
+            remote(2, Some("h1"), false, &[]),
+            remote(3, Some("h1"), false, &["dubs"]),
+        ]);
+        let links = [link(10, 1, "h1", MirrorState::Linked)];
+        let plan = plan_mirror(&server, &links, &config, &|_| vec![TrackId(10)]);
+        assert_eq!(plan.moved, [(TrackId(10), 3, "h1".to_owned())]);
+        assert!(plan.download.is_empty(), "{:?}", plan.download);
+    }
+
+    #[test]
+    fn a_chosen_vibe_the_server_does_not_have_is_in_the_plan() {
+        let mut server = catalog(vec![]);
+        server.vibes = vec![vibe(1, "rollers")];
+        let config = MirrorConfig {
+            all_tracks: false,
+            vibe_slugs: strings(&["dubs", "rollers"]),
+            ..all()
+        };
+        let plan = plan_mirror(&server, &[], &config, &|_| Vec::new());
+        assert_eq!(plan.missing_vibes, ["dubs"]);
+        let everything = plan_mirror(&server, &[], &all(), &|_| Vec::new());
+        assert!(everything.missing_vibes.is_empty());
+    }
+
+    #[test]
+    fn a_chosen_vibe_follows_the_server_through_renames_and_deletes() {
+        // (name, chosen, known IDs, the server's Vibes, chosen after, IDs after)
+        type Case = (
+            &'static str,
+            Vec<&'static str>,
+            Vec<(&'static str, i64)>,
+            Vec<(i64, &'static str)>,
+            Vec<&'static str>,
+            Vec<(&'static str, i64)>,
+        );
+        let ids = |pairs: &[(&str, i64)]| -> BTreeMap<String, i64> {
+            pairs.iter().map(|(s, i)| ((*s).to_owned(), *i)).collect()
+        };
+        let cases: Vec<Case> = vec![
+            (
+                "nothing changed",
+                vec!["dubs"],
+                vec![("dubs", 1)],
+                vec![(1, "dubs")],
+                vec!["dubs"],
+                vec![("dubs", 1)],
+            ),
+            (
+                "a rename on the server",
+                vec!["dubs", "deep"],
+                vec![("dubs", 1), ("deep", 2)],
+                vec![(1, "rollers"), (2, "deep")],
+                vec!["rollers", "deep"],
+                vec![("rollers", 1), ("deep", 2)],
+            ),
+            (
+                "two Vibes that swapped names",
+                vec!["dubs", "rollers"],
+                vec![("dubs", 1), ("rollers", 2)],
+                vec![(1, "rollers"), (2, "dubs")],
+                vec!["rollers", "dubs"],
+                vec![("rollers", 1), ("dubs", 2)],
+            ),
+            (
+                "a Vibe that was deleted stays chosen, and keeps its ID",
+                vec!["dubs", "deep"],
+                vec![("dubs", 1), ("deep", 2)],
+                vec![(2, "deep")],
+                vec!["dubs", "deep"],
+                vec![("dubs", 1), ("deep", 2)],
+            ),
+            (
+                "a choice whose ID is not known yet gets it",
+                vec!["dubs"],
+                vec![],
+                vec![(1, "dubs"), (2, "deep")],
+                vec!["dubs"],
+                vec![("dubs", 1)],
+            ),
+            (
+                "a choice with no ID that the server doesn't have",
+                vec!["dubs"],
+                vec![],
+                vec![(2, "deep")],
+                vec!["dubs"],
+                vec![],
+            ),
+            (
+                "a deleted Vibe made again under the same name is the same choice",
+                vec!["dubs"],
+                vec![("dubs", 1)],
+                vec![(5, "dubs")],
+                vec!["dubs"],
+                vec![("dubs", 5)],
+            ),
+            (
+                "two choices that become one are chosen once",
+                vec!["dubs", "rollers"],
+                vec![("dubs", 1)],
+                vec![(1, "rollers")],
+                vec!["rollers"],
+                vec![("rollers", 1)],
+            ),
+        ];
+        for (name, chosen, known, server, after, ids_after) in cases {
+            let vibes: Vec<CatalogVibe> = server.iter().map(|(id, slug)| vibe(*id, slug)).collect();
+            let choice = resolve_vibe_choice(&strings(&chosen), &ids(&known), &vibes);
+            assert_eq!(choice.slugs, strings(&after), "{name}: slugs");
+            assert_eq!(choice.ids, ids(&ids_after), "{name}: IDs");
+        }
+    }
+
+    #[test]
+    fn what_ends_a_pass_and_what_is_one_files_trouble() {
+        let folder_ok = || Ok(PathBuf::from("/m"));
+        let folder_gone = || {
+            Err(CompanionError::MirrorFolder {
+                path: PathBuf::from("/m"),
+                reason: "it does not exist. If it is on a disk of its own, connect the disk"
+                    .to_owned(),
+            })
+        };
+        let health_ok = || {
+            Ok(crate::protocol::HealthResponse {
+                protocol_version: 1,
+                host_id: "h".to_owned(),
+                host_name: "Pi".to_owned(),
+                server_rev: 1,
+                track_count: 0,
+                transcode_available: false,
+            })
+        };
+        let health_down = || Err(CompanionError::Http("connection refused".to_owned()));
+        let health_revoked = || Err(CompanionError::Unauthorized);
+        let http = || CompanionError::Http("reset".to_owned());
+        let broken_file = || CompanionError::Mirror("the download did not match".to_owned());
+
+        let stop = |error: &CompanionError,
+                    folder: &dyn Fn() -> Result<PathBuf, CompanionError>,
+                    health: &dyn Fn()
+            -> Result<crate::protocol::HealthResponse, CompanionError>| {
+            stop_reason(error, folder, health)
+        };
+        assert!(
+            stop(&CompanionError::Unauthorized, &folder_ok, &health_ok)
+                .expect("revoked")
+                .contains("Reconnect")
+        );
+        assert!(
+            stop(&http(), &folder_ok, &health_down)
+                .expect("down")
+                .contains("isn't answering")
+        );
+        assert!(
+            stop(&http(), &folder_ok, &health_revoked)
+                .expect("revoked")
+                .contains("Reconnect")
+        );
+        assert!(
+            stop(&broken_file(), &folder_gone, &health_ok)
+                .expect("folder")
+                .contains("connect the disk")
+        );
+        // One file's trouble: the server answers, or the error is not about the network.
+        assert_eq!(stop(&http(), &folder_ok, &health_ok), None);
+        assert_eq!(stop(&broken_file(), &folder_ok, &health_down), None);
+        assert_eq!(
+            stop(&CompanionError::TrackNotFound(1), &folder_ok, &health_down),
+            None
+        );
+        assert_eq!(
+            stop(
+                &CompanionError::HttpStatus {
+                    status: 500,
+                    body: String::new()
+                },
+                &folder_ok,
+                &health_down
+            ),
+            None
+        );
     }
 
     #[test]

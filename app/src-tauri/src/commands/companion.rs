@@ -1216,6 +1216,7 @@ mod tests {
                     root: "/m".to_owned(),
                     all_tracks: true,
                     vibe_slugs: Vec::new(),
+                    vibe_ids: std::collections::BTreeMap::new(),
                 })?;
                 let (track, _) = library.upsert_scanned(&ScannedTrack {
                     path: "/m/a.flac".to_owned(),
@@ -1281,5 +1282,247 @@ mod tests {
         let queued = library.list_companion_outbox("pi").expect("outbox");
         assert_eq!(queued.len(), 1, "only the mirrored track's edit is sent");
         assert!(queued[0].payload.contains("\"remote_track_id\":42"));
+    }
+
+    /// What a reconnect must leave alone: the mirror's configuration, its
+    /// links, the edits waiting to be sent, and the tracks in the library.
+    #[cfg(desktop)]
+    type Kept = (
+        overtone_core::library::MirrorConfig,
+        Vec<overtone_core::library::MirrorLink>,
+        Vec<String>,
+        usize,
+    );
+
+    #[cfg(desktop)]
+    fn kept(mac: &AppState, host_id: &str) -> Kept {
+        mac.with_library(|library| {
+            Ok((
+                library.mirror_config(host_id)?.expect("config"),
+                library.mirror_links(host_id)?,
+                library
+                    .list_companion_outbox(host_id)?
+                    .into_iter()
+                    .map(|entry| entry.op_id)
+                    .collect(),
+                library.tracks()?.len(),
+            ))
+        })
+        .expect("kept")
+    }
+
+    /// A Mac that mirrors `server`, with a Vibe chosen, a track linked, and an
+    /// edit waiting to be sent.
+    #[cfg(desktop)]
+    fn mirroring(dir: &TempDir, server: &AppState) -> (AppState, String) {
+        use crate::commands::mirror;
+        use overtone_core::library::MirrorState;
+        let mac = app(dir, "mac");
+        let root = dir.path().join("Mirror");
+        std::fs::create_dir(&root).expect("mkdir");
+        let code = {
+            let guard = server.companion_server().lock().expect("lock");
+            guard
+                .as_ref()
+                .expect("running")
+                .create_pairing()
+                .expect("pairing")
+                .code
+        };
+        let host_id = block_on(mirror::pair(
+            &mac,
+            vec![format!("127.0.0.1:{}", port(server))],
+            code,
+            "Mac mirror".to_owned(),
+            root.to_string_lossy().into_owned(),
+        ))
+        .expect("pair")
+        .host
+        .host_id;
+        mac.with_library(|library| {
+            library.set_mirror_vibes(
+                &host_id,
+                &["peak".to_owned()],
+                &[("peak".to_owned(), 3)].into_iter().collect(),
+            )?;
+            let (track, _) = library.upsert_scanned(&ScannedTrack {
+                path: root.join("a.flac").to_string_lossy().into_owned(),
+                file_size: 1,
+                modified_at: 1,
+                audio_hash: Some("a".to_owned()),
+                properties: AudioProperties::default(),
+                tags: TrackTags::default(),
+                embedded: EmbeddedKeyBpm::default(),
+            })?;
+            library.link_mirror_track(&host_id, track, 42, Some("a"), MirrorState::Linked)?;
+            library.enqueue_companion_op("op-1", &host_id, "set_review", "{}")?;
+            Ok(())
+        })
+        .expect("seed");
+        (mac, host_id)
+    }
+
+    #[cfg(desktop)]
+    fn reconnect_mirror(
+        mac: &AppState,
+        host_id: &str,
+        address: &str,
+        code: Option<&str>,
+    ) -> Result<overtone_core::library::CompanionHost, CommandError> {
+        block_on(crate::commands::mirror::reconnect(
+            mac,
+            host_id.to_owned(),
+            vec![address.to_owned()],
+            code.map(str::to_owned),
+        ))
+        .map(|status| status.host)
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_mirror_follows_its_server_to_a_new_address_and_keeps_everything() {
+        let dir = TempDir::new().expect("tempdir");
+        let server = desktop(&dir);
+        let (mac, host_id) = mirroring(&dir, &server);
+        let before = kept(&mac, &host_id);
+        let token = |mac: &AppState| {
+            mac.with_library(|library| Ok(library.companion_host(&host_id)?.expect("host")))
+                .expect("host")
+        };
+        let old = token(&mac);
+
+        // Nothing answers there: the address stays as it was.
+        reconnect_mirror(&mac, &host_id, "127.0.0.1:1", None).expect_err("nothing there");
+        assert_eq!(token(&mac), old);
+
+        let address = format!("localhost:{}", port(&server));
+        let moved = reconnect_mirror(&mac, &host_id, &address, None).expect("reconnect");
+        assert_eq!(moved.base_url, format!("http://{address}"));
+        assert_eq!(moved.token, old.token, "no new pairing without a code");
+        assert_eq!(kept(&mac, &host_id), before);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_mirror_whose_pairing_was_revoked_pairs_again_with_a_new_code() {
+        let dir = TempDir::new().expect("tempdir");
+        let server = desktop(&dir);
+        let (mac, host_id) = mirroring(&dir, &server);
+        let before = kept(&mac, &host_id);
+        let old = mac
+            .with_library(|library| Ok(library.companion_host(&host_id)?.expect("host")))
+            .expect("host");
+        // The server's operator revokes this Mac.
+        server
+            .with_library(|library| {
+                for device in library.list_companion_devices()? {
+                    library.revoke_companion_device(&device.device_id)?;
+                }
+                Ok(())
+            })
+            .expect("revoke");
+        assert!(matches!(
+            CompanionClient::new(&old.base_url, &old.token).health(),
+            Err(CompanionError::Unauthorized)
+        ));
+
+        let code = {
+            let guard = server.companion_server().lock().expect("lock");
+            guard
+                .as_ref()
+                .expect("running")
+                .create_pairing()
+                .expect("pairing")
+                .code
+        };
+        let address = format!("127.0.0.1:{}", port(&server));
+        let host = reconnect_mirror(&mac, &host_id, &address, Some(&code)).expect("pair again");
+        assert_ne!(host.token, old.token);
+        CompanionClient::new(&host.base_url, &host.token)
+            .health()
+            .expect("the new token works");
+        // Nothing was imported, and the setup is as it was.
+        assert_eq!(kept(&mac, &host_id), before);
+        let placeholders = mac
+            .with_library(|library| Ok(library.companion_track_by_remote_id(&host_id, 1)?))
+            .expect("query");
+        assert!(placeholders.is_none(), "no placeholder track was made");
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_mirror_will_not_reconnect_to_another_server_or_during_a_pass() {
+        let dir = TempDir::new().expect("tempdir");
+        let server = desktop(&dir);
+        let (mac, host_id) = mirroring(&dir, &server);
+        let before = kept(&mac, &host_id);
+        let host_before = mac
+            .with_library(|library| Ok(library.companion_host(&host_id)?.expect("host")))
+            .expect("host");
+
+        // Another server, with its own code, that must not receive this one's.
+        let other_dir = TempDir::new().expect("tempdir");
+        let other = desktop(&other_dir);
+        let other_address = format!("127.0.0.1:{}", port(&other));
+        let other_code = {
+            let guard = other.companion_server().lock().expect("lock");
+            guard
+                .as_ref()
+                .expect("running")
+                .create_pairing()
+                .expect("pairing")
+                .code
+        };
+        for code in [None, Some(other_code.as_str())] {
+            let refused =
+                reconnect_mirror(&mac, &host_id, &other_address, code).expect_err("another server");
+            assert!(refused.message.contains("another"), "{}", refused.message);
+        }
+        let unchanged = mac
+            .with_library(|library| Ok(library.companion_host(&host_id)?.expect("host")))
+            .expect("host");
+        assert_eq!(unchanged, host_before);
+        assert_eq!(kept(&mac, &host_id), before);
+        // Its code was never sent, so it still works.
+        let paired =
+            CompanionClient::pair(&format!("http://{other_address}"), &other_code, "Check")
+                .expect("unspent");
+        assert!(!paired.token.is_empty());
+
+        // While a pass runs, the server must not change under it.
+        let address = format!("localhost:{}", port(&server));
+        let pass = mac.begin_mirror().expect("a pass");
+        let busy = reconnect_mirror(&mac, &host_id, &address, None).expect_err("busy");
+        assert_eq!(busy.code, "busy");
+        drop(pass);
+        reconnect_mirror(&mac, &host_id, &address, None).expect("after the pass");
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn choosing_a_vibe_for_a_mirror_keeps_the_server_ids_of_the_others_and_unchoosing_drops_its_own()
+     {
+        let dir = TempDir::new().expect("tempdir");
+        let server = desktop(&dir);
+        let (mac, host_id) = mirroring(&dir, &server);
+        let root = kept(&mac, &host_id).0.root;
+        let set = |slugs: &[&str]| {
+            crate::commands::mirror::set_scope(
+                &mac,
+                host_id.clone(),
+                root.clone(),
+                false,
+                slugs.iter().map(ToString::to_string).collect(),
+            )
+            .expect("scope")
+            .config
+        };
+        // `peak` is chosen, and its server ID (3) is known.
+        let more = set(&["peak", "rollers"]);
+        assert_eq!(more.vibe_ids.get("peak"), Some(&3));
+        assert_eq!(more.vibe_ids.get("rollers"), None, "not known yet");
+        let fewer = set(&["rollers"]);
+        assert!(fewer.vibe_ids.is_empty(), "its ID went with it");
+        assert_eq!(kept(&mac, &host_id).0, fewer, "saved");
     }
 }

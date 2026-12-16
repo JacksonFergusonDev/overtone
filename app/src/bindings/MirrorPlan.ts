@@ -12,6 +12,13 @@ export type MirrorPlan = {
  */
 link: Array<[TrackId, number, string]>, 
 /**
+ * Linked tracks whose server track went away and came back under a new ID
+ * with the same audio, which is what moving a file on the server does:
+ * `(local track, new server track, audio hash)`. The link is pointed at
+ * the new ID. No download, and the file and the local track stay.
+ */
+moved: Array<[TrackId, number, string]>, 
+/**
  * Server tracks not on this Mac yet.
  */
 download: Array<PlannedDownload>, 
@@ -35,4 +42,9 @@ unmatched: Array<Unmatched>,
 /**
  * Server tracks that are mirrored already.
  */
-already: number, };
+already: number, 
+/**
+ * Chosen Vibes (by slug) that the server does not have, so nothing is
+ * mirrored for them.
+ */
+missing_vibes: Array<string>, };

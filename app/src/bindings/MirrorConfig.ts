@@ -15,4 +15,10 @@ all_tracks: boolean,
 /**
  * Slugs of the Vibes to mirror when `all_tracks` is off.
  */
-vibe_slugs: Array<string>, };
+vibe_slugs: Array<string>, 
+/**
+ * The server's ID for each chosen slug that is known. A slug changes when
+ * the Vibe is renamed on the server and the ID does not, so this is what
+ * lets the choice follow a rename.
+ */
+vibe_ids: { [key in string]: number }, };

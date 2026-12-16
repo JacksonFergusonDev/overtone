@@ -526,6 +526,7 @@ function mirrorStatus(): MirrorStatus[] {
             root: mirror.root,
             all_tracks: mirror.all,
             vibe_slugs: mirror.vibes,
+            vibe_ids: {},
           },
           linked: 18,
           superseded: [
@@ -1680,6 +1681,7 @@ export function createMockBackend(): (
         return {
           plan: {
             link: [[1, 11, "h"]],
+            moved: [[2, 14, "h3"]],
             download: [
               {
                 remote_track_id: 12,
@@ -1700,6 +1702,9 @@ export function createMockBackend(): (
               },
             ],
             already: 18,
+            missing_vibes: mirror.vibes.filter(
+              (slug) => !["dubs", "rollers"].includes(slug),
+            ),
           },
           download_bytes: 38_000_000,
           free_bytes: 120_000_000_000,
@@ -1711,12 +1716,17 @@ export function createMockBackend(): (
       case "mirror_run":
         return {
           linked: 1,
+          moved: 1,
           downloaded: 1,
           superseded: 0,
           gone: 0,
           failed: [],
           out_of_space: false,
           cancelled: false,
+          stopped: null,
+          missing_vibes: mirror.vibes.filter(
+            (slug) => !["dubs", "rollers"].includes(slug),
+          ),
           bytes_downloaded: 38_000_000,
           edits_sent: 3,
           edits_rejected: 0,
@@ -1726,6 +1736,9 @@ export function createMockBackend(): (
       case "mirror_unlink":
         mirror.paired = false;
         return null;
+      case "mirror_reconnect":
+        companion.host.base_url = (args.baseUrls as string[])[0];
+        return mirrorStatus()[0];
       case "companion_dismiss_rejected_op":
         companion.rejected = companion.rejected.filter(
           (op) => op.id !== args.id,

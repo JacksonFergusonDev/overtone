@@ -133,8 +133,9 @@ impl CompanionClient {
         Err(failure.unwrap_or_else(|| CompanionError::Http("no address to pair with".to_string())))
     }
 
-    /// The ID of the host at `base_url`. Sends nothing but the request.
-    fn host_id_at(base_url: &str) -> Result<String, CompanionError> {
+    /// The ID of the host at `base_url`. Sends nothing but the request, so it
+    /// is safe to ask an address that may belong to another host.
+    pub fn host_id_at(base_url: &str) -> Result<String, CompanionError> {
         let url = format!("{}/v1/identity", base_url.trim_end_matches('/'));
         let mut resp = agent(CONNECT_TIMEOUT)
             .get(&url)

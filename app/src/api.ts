@@ -721,6 +721,13 @@ export const commands = {
   mirrorCancel: () => invoke<void>("mirror_cancel"),
   /** Stops mirroring. Every file and track stays. */
   mirrorUnlink: (hostId: string) => invoke<void>("mirror_unlink", { hostId }),
+  /**
+   * Points a mirror at its server's new address (without a `code`), or pairs
+   * again with a new code. The folder, choices, links and queued edits stay.
+   * Rejects with `busy` while a pass runs.
+   */
+  mirrorReconnect: (hostId: string, baseUrls: string[], code: string | null) =>
+    invoke<MirrorStatus>("mirror_reconnect", { hostId, baseUrls, code }),
   companionDismissRejectedOp: (id: number) =>
     invoke<boolean>("companion_dismiss_rejected_op", { id }),
   companionUnpair: (hostId: string) =>

@@ -592,6 +592,9 @@ function createBackend(): Mocked<Backend> {
     }),
     mirrorCancel: vi.fn(async () => undefined),
     mirrorUnlink: vi.fn(async () => undefined),
+    mirrorReconnect: vi.fn(async () => {
+      throw new Error("mirrorReconnect was not mocked");
+    }),
     companionDismissRejectedOp: vi.fn(async () => true),
     companionUnpair: vi.fn(async () => true),
     companionSetAddress: vi.fn(async () => ({

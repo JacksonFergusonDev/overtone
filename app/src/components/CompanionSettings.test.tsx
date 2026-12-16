@@ -67,6 +67,7 @@ describe("CompanionCard", () => {
           root: "/m",
           all_tracks: false,
           vibe_slugs: [],
+          vibe_ids: {},
         },
         linked: 0,
         superseded: [],
