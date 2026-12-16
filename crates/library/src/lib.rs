@@ -20,6 +20,7 @@ mod settings;
 mod snapshots;
 mod sync_runs;
 mod tracks;
+mod transaction;
 mod vibes;
 mod waveforms;
 
@@ -35,6 +36,7 @@ pub use companion::{
 };
 pub use error::LibraryError;
 pub use key_bpm::{Analyzed, Analyzer, DjKeyBpm};
+pub use metadata::FieldOverrides;
 pub use migrations::SCHEMA_VERSION;
 pub use music_maps::{MapVersion, StoredMusicMap};
 pub use overtone_model as model;

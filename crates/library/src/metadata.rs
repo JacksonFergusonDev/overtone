@@ -11,6 +11,8 @@
 //! - Accepting one suggestion rejects the field's other pending ones; a
 //!   rejected value is never suggested again by the same provider.
 
+use std::collections::HashMap;
+
 use overtone_model::{
     FieldSource, FieldValue, MetadataField, MetadataSuggestion, NewSuggestion, SuggestionId,
     SuggestionStatus, TrackId, TrackTags, UnixMillis,
@@ -18,6 +20,9 @@ use overtone_model::{
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Library, LibraryError, now_millis};
+
+/// A track's overridden fields and their values. `None` hides the file's value.
+pub type FieldOverrides = Vec<(MetadataField, Option<String>)>;
 
 struct Override {
     value: Option<String>,
@@ -117,6 +122,33 @@ impl Library {
             .into_iter()
             .map(|field| Ok(resolve(field, &tags, self.field_override(track, field)?)))
             .collect()
+    }
+
+    /// Every track's overrides, each track's in [`MetadataField::ALL`] order.
+    /// For reading a whole library, where [`Self::field_values`] would cost
+    /// dozens of queries per track.
+    pub fn all_field_overrides(&self) -> Result<HashMap<TrackId, FieldOverrides>, LibraryError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT track_id, field, value FROM track_field_overrides")?;
+        let mut all: HashMap<TrackId, FieldOverrides> = HashMap::new();
+        for row in stmt.query_map([], |row| {
+            Ok((
+                TrackId(row.get(0)?),
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })? {
+            let (track, field, value) = row?;
+            all.entry(track)
+                .or_default()
+                .push((parse_field(field)?, value));
+        }
+        let order = |field: MetadataField| MetadataField::ALL.iter().position(|f| *f == field);
+        for overrides in all.values_mut() {
+            overrides.sort_by_key(|(field, _)| order(*field));
+        }
+        Ok(all)
     }
 
     /// Sets a field to a value the DJ entered (`None` or blank clears it).

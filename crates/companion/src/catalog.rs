@@ -85,6 +85,7 @@ fn export_catalog_snapshot(
         .collect();
 
     let tracks = lib.tracks()?;
+    let mut overrides = lib.all_field_overrides()?;
     let mut loudness = lib.all_loudness()?;
     let waveform_times = lib.waveform_times()?;
     let mut catalog_tracks = Vec::with_capacity(tracks.len());
@@ -101,14 +102,11 @@ fn export_catalog_snapshot(
             .filter_map(|id| vibe_slug_by_id.get(id).cloned())
             .collect();
 
-        let field_overrides = lib
-            .field_values(track.id)?
+        let field_overrides = overrides
+            .remove(&track.id)
+            .unwrap_or_default()
             .into_iter()
-            .filter(|fv| !matches!(fv.source, FieldSource::File))
-            .map(|fv| CatalogFieldOverride {
-                field: fv.field,
-                value: fv.value,
-            })
+            .map(|(field, value)| CatalogFieldOverride { field, value })
             .collect();
 
         catalog_tracks.push(CatalogTrack {
@@ -174,7 +172,8 @@ pub fn import_catalog(
     // as the user left them. The edit is on its way, and the sync after it
     // settles brings this device in line either way. Reverting it here would
     // flip the screen back and forth.
-    let pending = lib.companion_pending_track_ids(host_id)?;
+    let mut outbox_head = lib.companion_outbox_head(host_id)?;
+    let mut pending = lib.companion_pending_track_ids(host_id)?;
 
     // 2. Upsert each desktop track and reconcile its metadata/vibes/reports.
     let mut seen_remote_ids: HashSet<i64> = HashSet::with_capacity(catalog.tracks.len());
@@ -227,6 +226,12 @@ pub fn import_catalog(
         lib.replace_track_key_bpm(local_id, &ct.key_bpm)?;
         lib.save_grid_review(local_id, ct.grid_review)?;
 
+        // A large catalog takes a while, and the user can go on editing.
+        let head = lib.companion_outbox_head(host_id)?;
+        if head != outbox_head {
+            outbox_head = head;
+            pending = lib.companion_pending_track_ids(host_id)?;
+        }
         let edits_pending = pending.contains(&ct.remote_track_id);
 
         // Reconcile quality report (preserving reviewed state from desktop).
@@ -450,19 +455,21 @@ pub fn apply_ops(
     let mut skipped = Vec::new();
 
     for env in &batch.ops {
-        if lib.has_applied_companion_op(&env.op_id)? {
-            applied.push(env.op_id.clone());
-            continue;
-        }
         // The edit's age by the phone's clock, placed on the desktop's.
         let age = batch.sent_at.saturating_sub(env.created_at).max(0);
         let edited_at = received_at.saturating_sub(age);
 
-        match apply_single_op(lib, &env.op, edited_at) {
-            Ok(()) => {
+        // One step per op: another device's edit, or this one sent twice,
+        // can't get in between the check and the change.
+        let outcome = lib.transaction(|lib| {
+            if !lib.has_applied_companion_op(&env.op_id)? {
+                apply_single_op(lib, device_id, &env.op, edited_at)?;
                 lib.record_applied_companion_op(&env.op_id, device_id)?;
-                applied.push(env.op_id.clone());
             }
+            Ok(())
+        });
+        match outcome {
+            Ok(()) => applied.push(env.op_id.clone()),
             Err(OpError::Rejected(reason)) => skipped.push(SkippedOp {
                 op_id: env.op_id.clone(),
                 reason,
@@ -534,19 +541,49 @@ fn require_vibe(lib: &Library, vibe_id: Option<i64>, slug: &str) -> Result<VibeI
     })
 }
 
-/// Last write wins: rejects an edit made before the latest change to the same
-/// thing. `latest` is when that thing last changed here, as a time on this
-/// machine's clock, and includes removals (see `edit_times` in the library).
-fn require_newer(edited_at: UnixMillis, latest: Option<UnixMillis>) -> Result<(), OpError> {
-    if latest.is_some_and(|at| at > edited_at) {
-        return Err(OpError::Rejected(
-            "a newer edit to this was already applied".to_string(),
-        ));
-    }
+/// Applies an edit to `what` on `track` if it is the last one: refuses one made
+/// before the latest change to the same thing. `latest` is when that thing
+/// last changed here, as a time on this machine's clock, and includes removals
+/// (see `edit_times` in the library). `apply` gets the time to store.
+///
+/// A device's own edits count in the order it made them. Its earlier edit can
+/// carry a later time if the request was slow to arrive, because the host
+/// places an edit by its age on arrival.
+fn apply_if_last(
+    lib: &Library,
+    device_id: &str,
+    (track, what): (TrackId, &str),
+    edited_at: UnixMillis,
+    latest: Option<UnixMillis>,
+    apply: impl FnOnce(UnixMillis) -> Result<(), LibraryError>,
+) -> Result<(), OpError> {
+    let at = match latest {
+        Some(latest) if latest > edited_at => {
+            let author = lib.companion_edit_author(track, what)?;
+            if author != Some((device_id.to_owned(), latest)) {
+                return Err(OpError::Rejected(
+                    "a newer edit to this was already applied".to_string(),
+                ));
+            }
+            latest
+        }
+        _ => edited_at,
+    };
+    apply(at)?;
+    lib.set_companion_edit_author(track, what, device_id, at)?;
     Ok(())
 }
 
-fn apply_single_op(lib: &Library, op: &CompanionOp, edited_at: UnixMillis) -> Result<(), OpError> {
+fn apply_single_op(
+    lib: &Library,
+    device_id: &str,
+    op: &CompanionOp,
+    edited_at: UnixMillis,
+) -> Result<(), OpError> {
+    let apply_if_last =
+        |track, what: &str, latest, apply: &dyn Fn(UnixMillis) -> Result<(), LibraryError>| {
+            apply_if_last(lib, device_id, (track, what), edited_at, latest, apply)
+        };
     match op {
         CompanionOp::VibeCreate { path } => {
             lib.create_vibe(&VibePath::parse(path)?)?;
@@ -573,8 +610,10 @@ fn apply_single_op(lib: &Library, op: &CompanionOp, edited_at: UnixMillis) -> Re
         } => {
             let vibe = require_vibe(lib, *vibe_id, vibe_slug)?;
             let track = TrackId(*remote_track_id);
-            require_newer(edited_at, lib.vibe_pair_changed_at(track, vibe)?)?;
-            lib.assign_vibe_at(&[track], vibe, edited_at)?;
+            let latest = lib.vibe_pair_changed_at(track, vibe)?;
+            apply_if_last(track, &format!("vibe:{}", vibe.0), latest, &|at| {
+                lib.assign_vibe_at(&[track], vibe, at)
+            })?;
         }
         CompanionOp::VibeUnassign {
             remote_track_id,
@@ -584,8 +623,10 @@ fn apply_single_op(lib: &Library, op: &CompanionOp, edited_at: UnixMillis) -> Re
             // Nothing to remove from a Vibe that is gone.
             if let Some(vibe) = find_vibe_for_op(lib, *vibe_id, vibe_slug)? {
                 let track = TrackId(*remote_track_id);
-                require_newer(edited_at, lib.vibe_pair_changed_at(track, vibe)?)?;
-                lib.unassign_vibe_at(&[track], vibe, edited_at)?;
+                let latest = lib.vibe_pair_changed_at(track, vibe)?;
+                apply_if_last(track, &format!("vibe:{}", vibe.0), latest, &|at| {
+                    lib.unassign_vibe_at(&[track], vibe, at)
+                })?;
             }
         }
         CompanionOp::SetReview {
@@ -593,8 +634,10 @@ fn apply_single_op(lib: &Library, op: &CompanionOp, edited_at: UnixMillis) -> Re
             review,
         } => {
             let track = TrackId(*remote_track_id);
-            require_newer(edited_at, lib.review_changed_at(track)?)?;
-            lib.set_review_at(track, *review, edited_at)?;
+            let latest = lib.review_changed_at(track)?;
+            apply_if_last(track, "review", latest, &|at| {
+                lib.set_review_at(track, *review, at)
+            })?;
         }
         CompanionOp::SetFieldOverride {
             remote_track_id,
@@ -602,16 +645,21 @@ fn apply_single_op(lib: &Library, op: &CompanionOp, edited_at: UnixMillis) -> Re
             value,
         } => {
             let track = TrackId(*remote_track_id);
-            require_newer(edited_at, lib.field_override_changed_at(track, *field)?)?;
-            lib.set_user_field_at(track, *field, value.as_deref(), edited_at)?;
+            let latest = lib.field_override_changed_at(track, *field)?;
+            apply_if_last(track, &format!("field:{}", field.as_str()), latest, &|at| {
+                lib.set_user_field_at(track, *field, value.as_deref(), at)
+                    .map(drop)
+            })?;
         }
         CompanionOp::ClearFieldOverride {
             remote_track_id,
             field,
         } => {
             let track = TrackId(*remote_track_id);
-            require_newer(edited_at, lib.field_override_changed_at(track, *field)?)?;
-            lib.clear_field_override_at(track, *field, edited_at)?;
+            let latest = lib.field_override_changed_at(track, *field)?;
+            apply_if_last(track, &format!("field:{}", field.as_str()), latest, &|at| {
+                lib.clear_field_override_at(track, *field, at).map(drop)
+            })?;
         }
     }
     Ok(())

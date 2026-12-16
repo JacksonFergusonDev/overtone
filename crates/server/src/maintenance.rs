@@ -10,15 +10,6 @@ use overtone_library::Library;
 
 use crate::config::{Prepared, ServerError};
 
-/// How long a removal is remembered (90 days).
-const TOMBSTONE_RETENTION_MS: i64 = 90 * 24 * 60 * 60 * 1000;
-
-fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-}
-
 /// What one pass did.
 #[derive(Debug)]
 pub struct PassReport {
@@ -75,11 +66,6 @@ pub fn run_pass(
              its tracks were left alone"
         );
     }
-
-    // Tombstones only matter to a phone that was offline for less than this.
-    // One that was away longer does a full sync, and its edits are older than
-    // anything that survives.
-    library.prune_edit_tombstones(now_millis().saturating_sub(TOMBSTONE_RETENTION_MS))?;
 
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(PassReport { scan, audit: None });

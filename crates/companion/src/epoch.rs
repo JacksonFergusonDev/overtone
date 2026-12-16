@@ -9,9 +9,12 @@
 //! A file beside the database remembers the epoch and the highest revision a
 //! client was ever told. At start, a database whose epoch differs, or whose
 //! revision is lower than that, is not the one the clients know: the host
-//! starts a new epoch, and every client takes a full catalog once.
+//! starts a new epoch, and every client takes a full catalog once. It also
+//! skips ahead in track and Vibe IDs, because the ones handed out since the
+//! backup may still be in a client's queued edits.
 
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use overtone_library::Library;
 
@@ -33,11 +36,15 @@ fn read(path: &Path) -> Option<Marker> {
     })
 }
 
+/// Replaces the marker in one step, so a crash never leaves half of one.
 fn write(path: &Path, epoch: &str, highest_rev: u64) -> Result<(), CompanionError> {
-    std::fs::write(path, format!("{epoch}\n{highest_rev}\n")).map_err(|source| CompanionError::Io {
-        path: path.to_path_buf(),
-        source,
-    })
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, format!("{epoch}\n{highest_rev}\n"))
+        .and_then(|()| std::fs::rename(&temp, path))
+        .map_err(|source| CompanionError::Io {
+            path: path.to_path_buf(),
+            source,
+        })
 }
 
 /// Checks the database against the marker at `path` when the host starts, and
@@ -48,6 +55,7 @@ pub fn check_on_start(lib: &Library, path: &Path) -> Result<(String, bool), Comp
     let rev = lib.companion_server_rev()?;
     let went_back = read(path).is_some_and(|m| m.epoch != epoch || rev < m.highest_rev);
     let epoch = if went_back {
+        lib.skip_reused_ids()?;
         lib.rotate_companion_catalog_epoch()?
     } else {
         epoch
@@ -62,6 +70,10 @@ pub fn check_on_start(lib: &Library, path: &Path) -> Result<(String, bool), Comp
 /// Records that a client was told revision `rev`. Best effort: a failure to
 /// write only weakens the check at the next start.
 pub fn record_served(path: &Path, epoch: &str, rev: u64) {
+    // Requests run side by side: without this, one could write its lower
+    // revision over another's higher one.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     if read(path).is_none_or(|m| m.epoch != epoch || m.highest_rev < rev) {
         let _ = write(path, epoch, rev);
     }
