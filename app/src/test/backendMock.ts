@@ -630,10 +630,18 @@ function createBackend(): Mocked<Backend> {
       },
       update_available: true,
     })),
-    androidUpdateDownload: vi.fn(
-      async () =>
-        "/data/user/0/com.jacksonferguson.overtone/cache/updates/overtone-aarch64.apk",
-    ),
+    androidUpdateDownload: vi.fn(async () => ({
+      path: "/data/user/0/com.jacksonferguson.overtone/cache/updates/overtone-aarch64.apk",
+      manifest: {
+        version_code: 10042,
+        commit_sha: "9876543210fed",
+        built_at: "2026-12-16T18:00:00Z",
+        apk_url:
+          "https://github.com/JacksonFergusonDev/overtone/releases/download/android-latest/overtone-aarch64.apk",
+        apk_sha256: "a".repeat(64),
+        apk_size: 42_000_000,
+      },
+    })),
   } as unknown as Mocked<Backend>;
 }
 

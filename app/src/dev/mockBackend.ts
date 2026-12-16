@@ -1631,7 +1631,18 @@ export function createMockBackend(): (
           update_available: true,
         };
       case "android_update_download":
-        return "/data/user/0/com.jacksonferguson.overtone/cache/updates/overtone-aarch64.apk";
+        return {
+          path: "/data/user/0/com.jacksonferguson.overtone/cache/updates/overtone-aarch64.apk",
+          manifest: {
+            version_code: 10042,
+            commit_sha: "9876543210fed",
+            built_at: new Date().toISOString(),
+            apk_url:
+              "https://github.com/JacksonFergusonDev/overtone/releases/download/android-latest/overtone-aarch64.apk",
+            apk_sha256: "a".repeat(64),
+            apk_size: 42_000_000,
+          },
+        };
       default: {
         const handler = handlers[cmd] ?? metadata.sync[cmd];
         if (!handler) fail("internal", `mock backend has no command ${cmd}`);

@@ -3,7 +3,30 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../lib/backend";
 import * as platform from "../lib/platform";
+import type { AndroidUpdateManifest } from "../lib/types";
 import { AndroidUpdateCard } from "./AndroidUpdateSettings";
+
+function manifest(version_code: number, sha: string): AndroidUpdateManifest {
+  return {
+    version_code,
+    commit_sha: sha,
+    built_at: "2026-12-16T18:00:00Z",
+    apk_url: `https://github.com/JacksonFergusonDev/overtone/releases/download/android-latest/overtone-aarch64-${version_code}.apk`,
+    apk_sha256: sha.padEnd(64, "0"),
+    apk_size: 40 * 1024 * 1024,
+  };
+}
+
+function status(latest: AndroidUpdateManifest) {
+  return {
+    current_version_code: 1000,
+    current_commit_sha: null,
+    latest,
+    update_available: true,
+  };
+}
+
+const APK_PATH = "/data/cache/updates/overtone-aarch64.apk";
 
 describe("AndroidUpdateCard", () => {
   beforeEach(() => {
@@ -32,9 +55,10 @@ describe("AndroidUpdateCard", () => {
       },
       update_available: true,
     });
-    vi.spyOn(backend, "androidUpdateDownload").mockResolvedValue(
-      "/data/cache/updates/overtone-aarch64.apk",
-    );
+    vi.spyOn(backend, "androidUpdateDownload").mockResolvedValue({
+      path: APK_PATH,
+      manifest: manifest(10042, "abcdef1234567"),
+    });
     const installSpy = vi
       .spyOn(platform, "installAndroidApk")
       .mockReturnValue({ status: "launched" });
@@ -50,11 +74,7 @@ describe("AndroidUpdateCard", () => {
     await user.click(
       screen.getByRole("button", { name: /Download & install/i }),
     );
-    await waitFor(() =>
-      expect(installSpy).toHaveBeenCalledWith(
-        "/data/cache/updates/overtone-aarch64.apk",
-      ),
-    );
+    await waitFor(() => expect(installSpy).toHaveBeenCalledWith(APK_PATH));
   });
 
   it("prompts for install permission without re-downloading on retry", async () => {
@@ -75,7 +95,10 @@ describe("AndroidUpdateCard", () => {
     });
     const downloadSpy = vi
       .spyOn(backend, "androidUpdateDownload")
-      .mockResolvedValue("/data/cache/updates/overtone-aarch64.apk");
+      .mockResolvedValue({
+        path: APK_PATH,
+        manifest: manifest(10042, "abcdef1234567"),
+      });
     const installSpy = vi
       .spyOn(platform, "installAndroidApk")
       .mockReturnValueOnce({ status: "needs_permission" })
@@ -95,5 +118,40 @@ describe("AndroidUpdateCard", () => {
     await user.click(screen.getByRole("button", { name: /Install update/i }));
     expect(downloadSpy).toHaveBeenCalledTimes(1);
     expect(installSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("downloads again when a newer build appears after a download", async () => {
+    vi.spyOn(platform, "isAndroid").mockReturnValue(true);
+    vi.spyOn(backend, "androidUpdateCheck")
+      .mockResolvedValueOnce(status(manifest(10042, "aaaa")))
+      .mockResolvedValueOnce(status(manifest(10043, "bbbb")));
+    const downloadSpy = vi
+      .spyOn(backend, "androidUpdateDownload")
+      .mockResolvedValueOnce({
+        path: APK_PATH,
+        manifest: manifest(10042, "aaaa"),
+      })
+      .mockResolvedValueOnce({
+        path: APK_PATH,
+        manifest: manifest(10043, "bbbb"),
+      });
+    vi.spyOn(platform, "installAndroidApk").mockReturnValue({
+      status: "needs_permission",
+    });
+
+    const user = userEvent.setup();
+    render(<AndroidUpdateCard />);
+
+    await user.click(screen.getByRole("button", { name: /Check for update/i }));
+    await user.click(
+      await screen.findByRole("button", { name: /Download & install/i }),
+    );
+    await screen.findByRole("button", { name: /Install update/i });
+
+    await user.click(screen.getByRole("button", { name: /Check for update/i }));
+    await user.click(
+      await screen.findByRole("button", { name: /Download & install/i }),
+    );
+    await waitFor(() => expect(downloadSpy).toHaveBeenCalledTimes(2));
   });
 });

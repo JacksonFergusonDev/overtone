@@ -1,6 +1,7 @@
 import type { DuplicateProgress } from "./bindings/DuplicateProgress";
 import type { DuplicateReport } from "./bindings/DuplicateReport";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
+import type { AndroidUpdateDownload } from "./bindings/AndroidUpdateDownload";
 import type { AndroidUpdateProgress } from "./bindings/AndroidUpdateProgress";
 import type { AndroidUpdateStatus } from "./bindings/AndroidUpdateStatus";
 import type { AppStatus } from "./bindings/AppStatus";
@@ -689,7 +690,7 @@ export const commands = {
   androidUpdateDownload: (
     onProgress?: (progress: AndroidUpdateProgress) => void,
   ) =>
-    invoke<string>("android_update_download", {
+    invoke<AndroidUpdateDownload>("android_update_download", {
       onProgress: channel(onProgress),
     }),
 };

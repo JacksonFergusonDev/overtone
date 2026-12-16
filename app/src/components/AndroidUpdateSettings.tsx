@@ -6,13 +6,25 @@ import {
   installAndroidApk,
   isAndroid,
 } from "../lib/platform";
-import type { AndroidUpdateProgress, AndroidUpdateStatus } from "../lib/types";
+import type {
+  AndroidUpdateDownload,
+  AndroidUpdateManifest,
+  AndroidUpdateProgress,
+  AndroidUpdateStatus,
+} from "../lib/types";
 import { notify, notifyError } from "../store/toasts";
 import { ProgressBar } from "./SettingsView";
 
 function shortSha(sha: string | null | undefined): string {
   if (!sha) return "local";
   return sha.slice(0, 7);
+}
+
+function sameBuild(
+  a: AndroidUpdateManifest,
+  b: AndroidUpdateManifest,
+): boolean {
+  return a.version_code === b.version_code && a.apk_sha256 === b.apk_sha256;
 }
 
 function formatMb(bytes: number): string {
@@ -25,7 +37,9 @@ export function AndroidUpdateCard() {
   const [checking, setChecking] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState<AndroidUpdateProgress | null>(null);
-  const [downloadedPath, setDownloadedPath] = useState<string | null>(null);
+  const [downloaded, setDownloaded] = useState<AndroidUpdateDownload | null>(
+    null,
+  );
   const [awaitingPermission, setAwaitingPermission] = useState(false);
 
   useEffect(() => {
@@ -50,6 +64,11 @@ export function AndroidUpdateCard() {
     try {
       const result = await backend.androidUpdateCheck();
       setStatus(result);
+      // A newer build replaces the one already downloaded.
+      if (downloaded && !sameBuild(downloaded.manifest, result.latest)) {
+        setDownloaded(null);
+        setAwaitingPermission(false);
+      }
       if (!result.update_available) {
         notify("You're already on the latest Android build.");
       }
@@ -78,18 +97,21 @@ export function AndroidUpdateCard() {
   };
 
   const downloadAndInstall = async () => {
-    if (downloadedPath) {
-      launchInstaller(downloadedPath);
+    if (downloaded) {
+      launchInstaller(downloaded.path);
       return;
     }
     setDownloading(true);
     setProgress(null);
     try {
-      const apkPath = await backend.androidUpdateDownload((next) => {
+      const result = await backend.androidUpdateDownload((next) => {
         setProgress(next);
       });
-      setDownloadedPath(apkPath);
-      launchInstaller(apkPath);
+      setDownloaded(result);
+      // The backend re-reads latest.json, which may name a newer build than
+      // the last check showed.
+      setStatus((prev) => (prev ? { ...prev, latest: result.manifest } : prev));
+      launchInstaller(result.path);
     } catch (error) {
       notifyError(`Couldn't download update: ${errorMessage(error)}`);
     } finally {
@@ -122,7 +144,7 @@ export function AndroidUpdateCard() {
             <RefreshCw size={14} aria-hidden="true" />
             {checking ? "Checking..." : "Check for update"}
           </button>
-          {(status?.update_available || downloadedPath) && (
+          {(status?.update_available || downloaded) && (
             <button
               type="button"
               className="btn btn-primary"
@@ -132,7 +154,7 @@ export function AndroidUpdateCard() {
               <Download size={14} aria-hidden="true" />
               {downloading
                 ? "Downloading..."
-                : downloadedPath
+                : downloaded
                   ? "Install update"
                   : "Download & install"}
             </button>
@@ -176,7 +198,7 @@ export function AndroidUpdateCard() {
         <ProgressBar value={progressFraction} label={progressLabel} />
       )}
 
-      {awaitingPermission && downloadedPath && (
+      {awaitingPermission && downloaded && (
         <div className="banner banner-warn" role="status">
           <span>
             Enable "Allow from this source" in Android settings, then tap

@@ -122,9 +122,39 @@ const COMMANDS: &[&str] = &[
     "android_update_download",
 ];
 
+/// Resolves the Android `versionCode` the same way `gen/android/app/build.gradle.kts`
+/// does, so the in-app updater compares against the code the APK was really
+/// built with: `ANDROID_VERSION_CODE`, then the `tauri.properties` the Tauri CLI
+/// writes before Gradle runs, then 1.
+fn android_version_code() -> u32 {
+    for var in ["OVERTONE_ANDROID_VERSION_CODE", "ANDROID_VERSION_CODE"] {
+        println!("cargo:rerun-if-env-changed={var}");
+        if let Some(code) = std::env::var(var).ok().and_then(|v| v.trim().parse().ok()) {
+            return code;
+        }
+    }
+    let properties = std::path::Path::new("gen/android/app/tauri.properties");
+    if properties.exists() {
+        println!("cargo:rerun-if-changed={}", properties.display());
+    }
+    std::fs::read_to_string(properties)
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                line.trim()
+                    .strip_prefix("tauri.android.versionCode=")
+                    .and_then(|v| v.trim().parse().ok())
+            })
+        })
+        .unwrap_or(1)
+}
+
 fn main() {
-    println!("cargo:rerun-if-env-changed=OVERTONE_ANDROID_VERSION_CODE");
     println!("cargo:rerun-if-env-changed=OVERTONE_GIT_SHA");
+    println!(
+        "cargo:rustc-env=OVERTONE_RESOLVED_ANDROID_VERSION_CODE={}",
+        android_version_code()
+    );
     let attributes = tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
 

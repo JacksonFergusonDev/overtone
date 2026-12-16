@@ -21,9 +21,11 @@ const RELEASE_BASE_URL: &str =
 const LATEST_MANIFEST_URL: &str =
     "https://github.com/JacksonFergusonDev/overtone/releases/download/android-latest/latest.json";
 const APK_FILENAME: &str = "overtone-aarch64.apk";
-const DEFAULT_LOCAL_VERSION_CODE: u32 = 1000;
+/// How long the APK download may go without receiving any bytes before it
+/// gives up. There is no total limit, so slow connections still finish.
+const DOWNLOAD_STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Metadata published alongside `overtone-aarch64.apk` in the `android-latest` prerelease.
+/// Metadata published alongside the APK in the `android-latest` prerelease.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct AndroidUpdateManifest {
@@ -53,10 +55,19 @@ pub struct AndroidUpdateProgress {
     pub total_bytes: u64,
 }
 
+/// A downloaded, SHA-256-verified APK and the manifest it was checked against.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AndroidUpdateDownload {
+    pub path: String,
+    pub manifest: AndroidUpdateManifest,
+}
+
 fn current_version_code() -> u32 {
-    option_env!("OVERTONE_ANDROID_VERSION_CODE")
-        .and_then(|raw| raw.parse::<u32>().ok())
-        .unwrap_or(DEFAULT_LOCAL_VERSION_CODE)
+    // Set by build.rs from the same sources Gradle uses for the APK's versionCode.
+    env!("OVERTONE_RESOLVED_ANDROID_VERSION_CODE")
+        .parse::<u32>()
+        .unwrap_or(1)
 }
 
 fn current_commit_sha() -> Option<String> {
@@ -85,7 +96,14 @@ fn is_update_available(
 }
 
 fn validate_manifest(manifest: &AndroidUpdateManifest) -> Result<(), CommandError> {
-    if !manifest.apk_url.starts_with(RELEASE_BASE_URL) {
+    let apk_name = manifest.apk_url.strip_prefix(RELEASE_BASE_URL);
+    if !apk_name.is_some_and(|name| {
+        name.ends_with(".apk")
+            && name.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b'.'
+            })
+            && !name.contains("..")
+    }) {
         return Err(CommandError::io(
             "update manifest APK URL does not point to the Overtone android-latest release",
         ));
@@ -101,16 +119,29 @@ fn validate_manifest(manifest: &AndroidUpdateManifest) -> Result<(), CommandErro
     Ok(())
 }
 
-fn http_agent(timeout: Duration) -> ureq::Agent {
+/// Agent for the small manifest request, bounded end to end.
+fn manifest_agent() -> ureq::Agent {
     ureq::Agent::config_builder()
-        .timeout_global(Some(timeout))
+        .timeout_global(Some(Duration::from_secs(20)))
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
+/// Agent for the APK download. It fails when the connection stalls rather
+/// than after a fixed total time, so a slow mobile link can still finish.
+fn download_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .timeout_per_read(Some(DOWNLOAD_STALL_TIMEOUT))
         .http_status_as_error(false)
         .build()
         .into()
 }
 
 fn fetch_manifest() -> Result<AndroidUpdateManifest, CommandError> {
-    let agent = http_agent(Duration::from_secs(20));
+    let agent = manifest_agent();
     let mut response = agent
         .get(LATEST_MANIFEST_URL)
         .header("Accept", "application/json")
@@ -123,7 +154,7 @@ fn fetch_manifest() -> Result<AndroidUpdateManifest, CommandError> {
         .map_err(|err| CommandError::io(format!("couldn't read update manifest: {err}")))?;
     if status == 404 {
         return Err(CommandError::io(
-            "no android-latest release has been published yet",
+            "no update manifest is available right now; if a build was just published, try again in a minute",
         ));
     }
     if status != 200 {
@@ -157,7 +188,7 @@ fn download_verified_apk(
     let final_path = updates_dir.join(APK_FILENAME);
     let tmp_path = updates_dir.join(format!("{APK_FILENAME}.tmp"));
 
-    let agent = http_agent(Duration::from_mins(5));
+    let agent = download_agent();
     let mut response = agent
         .get(&manifest.apk_url)
         .call()
@@ -254,14 +285,17 @@ pub async fn android_update_check() -> Result<AndroidUpdateStatus, CommandError>
 pub async fn android_update_download(
     state: State<'_, AppState>,
     on_progress: Channel<AndroidUpdateProgress>,
-) -> Result<String, CommandError> {
+) -> Result<AndroidUpdateDownload, CommandError> {
     let updates_dir = state.updates_dir().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let manifest = fetch_manifest()?;
         let path = download_verified_apk(&updates_dir, &manifest, |progress| {
             let _ = on_progress.send(progress);
         })?;
-        Ok(path.to_string_lossy().into_owned())
+        Ok(AndroidUpdateDownload {
+            path: path.to_string_lossy().into_owned(),
+            manifest,
+        })
     })
     .await
     .map_err(|err| join_error(&err))?
@@ -296,6 +330,14 @@ mod tests {
         let mut bad_url = sample_manifest(10042, "bbbb");
         bad_url.apk_url = "https://evil.example/overtone.apk".to_string();
         assert!(validate_manifest(&bad_url).is_err());
+
+        let mut traversal = sample_manifest(10042, "bbbb");
+        traversal.apk_url = format!("{RELEASE_BASE_URL}../v1.0.0/other.apk");
+        assert!(validate_manifest(&traversal).is_err());
+
+        let mut versioned = sample_manifest(10042, "bbbb");
+        versioned.apk_url = format!("{RELEASE_BASE_URL}overtone-aarch64-10042.apk");
+        assert!(validate_manifest(&versioned).is_ok());
 
         let mut bad_sha = sample_manifest(10042, "bbbb");
         bad_sha.apk_sha256 = "not-a-sha".to_string();
