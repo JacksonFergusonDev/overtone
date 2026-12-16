@@ -109,8 +109,10 @@ fn snapshot(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime)> {
     out
 }
 
+/// Waits up to five minutes. The audit runs a trained model on each track, which
+/// is slow on a busy CI machine (a one minute limit failed there).
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-    for _ in 0..600 {
+    for _ in 0..3000 {
         if done() {
             return;
         }
@@ -447,9 +449,9 @@ fn a_restart_keeps_the_host_identity_and_paired_phones() {
     let host_id = first.prepared().host_id.clone();
     let (mut phone, paired_host) = pair_phone(&env, &first, "phone");
     assert_eq!(paired_host, host_id);
-    wait_for("the audit", || {
-        let tracks = library(&env).tracks().expect("tracks");
-        tracks.len() == 3 && tracks.iter().all(|t| t.quality.is_some())
+    // The audit is not needed here. Stopping the server mid-audit is part of it.
+    wait_for("the first scan", || {
+        library(&env).tracks().expect("tracks").len() == 3
     });
     runtime.block_on(first.shutdown());
 
