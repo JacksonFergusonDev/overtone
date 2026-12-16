@@ -1,7 +1,8 @@
-//! Standalone quality check commands (files, folders, and `.zip`/`.7z`/`.rar`
+//! Standalone quality check commands (files, folders, and `.zip`/`.7z`
 //! archives) without importing into Overtone's library.
 
-use std::path::{Path, PathBuf};
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use overtone_audio::analysis::SpectrogramOptions;
@@ -28,6 +29,37 @@ fn remove_check_spectrograms(dir: &Path) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Creates the folder that archives are extracted into.
+fn create_extract_dir(files_dir: &Path) -> std::io::Result<tempfile::TempDir> {
+    // Before Android 13, apps have no `TMPDIR`, and the default temp folder
+    // isn't writable.
+    if cfg!(target_os = "android") {
+        std::fs::create_dir_all(files_dir)?;
+        tempfile::tempdir_in(files_dir)
+    } else {
+        tempfile::tempdir()
+    }
+}
+
+/// The folders directly inside `files_dir` that hold any of `inputs`, which are
+/// copies staged by Android's file picker. Other inputs are the user's files.
+fn picked_dirs(files_dir: &Path, inputs: &[PathBuf]) -> Vec<PathBuf> {
+    let dirs: BTreeSet<PathBuf> = inputs
+        .iter()
+        .filter_map(|input| {
+            let mut parts = input.strip_prefix(files_dir).ok()?.components();
+            let Some(Component::Normal(pick)) = parts.next() else {
+                return None;
+            };
+            let mut rest = parts.peekable();
+            rest.peek()?;
+            rest.all(|part| matches!(part, Component::Normal(_)))
+                .then(|| files_dir.join(pick))
+        })
+        .collect();
+    dirs.into_iter().collect()
+}
+
 fn session_item(state: &AppState, item_id: u32) -> Result<(u64, CheckedSessionItem), CommandError> {
     let session = state
         .check_session()
@@ -49,16 +81,21 @@ pub async fn check_paths(
     let slot = state.start_check()?;
     let spec_dir = check_spectrogram_dir(&state);
 
-    // Clear any previous session's extracted files and cached spectrograms.
+    let input_paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+
+    // Clear any previous session's files and cached spectrograms.
     if let Ok(mut session) = state.check_session().lock() {
+        let picked = picked_dirs(state.check_files_dir(), &input_paths);
+        // Checking the same copies again must not delete them.
+        session.picked_dirs.retain(|dir| !picked.contains(dir));
         session.clear();
+        session.picked_dirs = picked;
     }
     remove_check_spectrograms(&spec_dir);
 
-    let temp_dir = tempfile::tempdir()
+    let temp_dir = create_extract_dir(state.check_files_dir())
         .map_err(|err| CommandError::io(format!("couldn't create temp folder: {err}")))?;
     let extract_path = temp_dir.path().to_path_buf();
-    let input_paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
 
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         let cancel = slot.cancel_flag();
@@ -199,4 +236,50 @@ pub fn check_reveal_file(state: State<'_, AppState>, item_id: u32) -> Result<(),
     let (_, item) = session_item(&state, item_id)?;
     tauri_plugin_opener::reveal_item_in_dir(&item.source_path)
         .map_err(|err| CommandError::io(format!("couldn't reveal {}: {err}", item.source_path)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::CheckSession;
+    use tempfile::TempDir;
+
+    #[test]
+    fn finds_only_picked_copies() {
+        let root = Path::new("/cache/check-files");
+        let inputs = [
+            "/cache/check-files/pick-1/0000/a.wav",
+            "/cache/check-files/pick-1/0001/b.wav",
+            "/cache/check-files/pick-2/0000/c.7z",
+            "/cache/check-files",
+            "/cache/check-files/loose.wav",
+            "/cache/check-files/../library.sqlite",
+            "/cache/check-files/pick-3/../../library.sqlite",
+            "/storage/emulated/0/Music/d.wav",
+        ]
+        .map(PathBuf::from);
+        assert_eq!(
+            picked_dirs(root, &inputs),
+            [root.join("pick-1"), root.join("pick-2")]
+        );
+    }
+
+    #[test]
+    fn clearing_a_session_deletes_its_picked_copies() {
+        let cache = TempDir::new().unwrap();
+        let pick = cache.path().join("pick-1");
+        let other = cache.path().join("pick-2");
+        std::fs::create_dir_all(pick.join("0000")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(pick.join("0000/a.wav"), b"audio").unwrap();
+
+        let mut session = CheckSession {
+            picked_dirs: vec![pick.clone()],
+            ..CheckSession::default()
+        };
+        session.clear();
+        assert!(!pick.exists());
+        assert!(other.exists());
+        assert!(session.picked_dirs.is_empty());
+    }
 }

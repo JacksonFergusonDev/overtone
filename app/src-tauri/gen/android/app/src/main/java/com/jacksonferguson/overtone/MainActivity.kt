@@ -12,6 +12,7 @@ import android.os.Environment
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -28,7 +29,11 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.lang.ref.WeakReference
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
@@ -36,6 +41,8 @@ class MainActivity : TauriActivity() {
   private var webView: WebView? = null
   private var underlayView: SurfaceView? = null
   private lateinit var folderPickerLauncher: ActivityResultLauncher<Uri?>
+  private lateinit var checkFolderPickerLauncher: ActivityResultLauncher<Uri?>
+  private lateinit var checkFilesPickerLauncher: ActivityResultLauncher<Array<String>>
 
   private var lastBackPress = 0L
 
@@ -49,7 +56,25 @@ class MainActivity : TauriActivity() {
     folderPickerLauncher = registerForActivityResult(
       ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
-      deliverPick(uri)
+      pickedFolder.set(folderResult(uri).toString())
+      notifyPage("__overtoneFolderPicked")
+    }
+    // Separate from the library's picker, so Android returns each result to
+    // the screen that asked even after it recreated the activity.
+    checkFolderPickerLauncher = registerForActivityResult(
+      ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+      deliverCheckFolder(folderResult(uri))
+    }
+    checkFilesPickerLauncher = registerForActivityResult(
+      ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+      deliverCheckFiles(uris)
+    }
+    if (!checkFilesCleaned) {
+      // Left behind when Android ended the app during or after a check.
+      checkFilesCleaned = true
+      checkFilesDir().deleteRecursively()
     }
     super.onCreate(savedInstanceState)
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -92,6 +117,7 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     this.webView = webView
+    currentWebView = WeakReference(webView)
     webView.addJavascriptInterface(AndroidBridge(), "OvertoneAndroid")
   }
 
@@ -194,21 +220,123 @@ class MainActivity : TauriActivity() {
     return false
   }
 
-  /** Keeps the result of the folder picker for the page and tells it to look. */
-  private fun deliverPick(uri: Uri?) {
+  private fun folderResult(uri: Uri?): JSONObject {
     val result = JSONObject()
     if (uri != null) {
       val path = resolveTreeUri(uri)
       if (path != null) result.put("path", path) else result.put("error", "unsupported")
     }
-    deliverResult(result)
+    return result
   }
 
-  private fun deliverResult(result: JSONObject) {
-    // Held here rather than passed to the page, which may be reloading
-    // because Android recreated the activity behind the picker.
-    pickedFolder.set(result.toString())
-    webView?.evaluateJavascript("window.__overtoneFolderPicked?.()", null)
+  /**
+   * Tells the page to take a picker result. Results are held in the companion
+   * object rather than passed here, because the page may be reloading after
+   * Android recreated the activity behind the picker.
+   */
+  private fun notifyPage(callback: String) {
+    runOnUiThread {
+      // A copy can outlast the activity that started it.
+      currentWebView?.get()?.evaluateJavascript("window.$callback?.()", null)
+    }
+  }
+
+  private fun deliverCheckFolder(result: JSONObject) {
+    pickedCheckFolder.set(result.toString())
+    notifyPage("__overtoneCheckPicked")
+  }
+
+  private fun deliverCheckFilesResult(result: JSONObject) {
+    pickedCheckFiles.set(result.toString())
+    notifyPage("__overtoneCheckPicked")
+  }
+
+  /** Picked copies and extracted archives. `state.rs` uses the same folder. */
+  private fun checkFilesDir() = File(cacheDir, "check-files")
+
+  /**
+   * Resolves picked files off the UI thread, copying those without a file
+   * system path into a folder that the check session deletes when it ends.
+   */
+  private fun deliverCheckFiles(uris: List<Uri>) {
+    if (uris.isEmpty()) {
+      deliverCheckFilesResult(JSONObject())
+      return
+    }
+    Thread {
+      val paths = JSONArray()
+      val failed = JSONArray()
+      val stageRoot = File(checkFilesDir(), "pick-${UUID.randomUUID()}")
+      for ((index, uri) in uris.withIndex()) {
+        val direct = resolveDocumentUri(uri)
+        if (direct != null && File(direct).let { it.isFile && it.canRead() }) {
+          paths.put(direct)
+          continue
+        }
+        val name = safeFileName(queryDisplayName(uri), index)
+        val staged = stageContentUri(uri, File(stageRoot, "$index"), name)
+        if (staged != null) paths.put(staged) else failed.put(name)
+      }
+      if (paths.length() == 0) stageRoot.deleteRecursively()
+      deliverCheckFilesResult(JSONObject().put("paths", paths).put("failed", failed))
+    }.start()
+  }
+
+  private fun resolveDocumentUri(uri: Uri): String? {
+    val docId = try {
+      DocumentsContract.getDocumentId(uri)
+    } catch (_: Exception) {
+      return null
+    }
+    val shared = Environment.getExternalStorageDirectory().absolutePath
+    return when (uri.authority) {
+      "com.android.externalstorage.documents" -> {
+        val volume = docId.substringBefore(':')
+        val relative = docId.substringAfter(':', "").trim('/')
+        val base = when {
+          volume.equals("primary", ignoreCase = true) -> shared
+          volume.equals("home", ignoreCase = true) -> "$shared/Documents"
+          volume.isNotEmpty() -> "/storage/$volume"
+          else -> return null
+        }
+        if (relative.isEmpty()) base else "$base/$relative"
+      }
+      "com.android.providers.downloads.documents" ->
+        if (docId.startsWith("raw:/")) docId.removePrefix("raw:") else null
+      else -> null
+    }
+  }
+
+  /** A file name that fits the file system's 255-byte limit and keeps its extension. */
+  private fun safeFileName(displayName: String?, index: Int): String {
+    val name = displayName.orEmpty()
+      .substringAfterLast('/').substringAfterLast('\\')
+      .filter { it >= ' ' && it != ':' }
+    if (name.isEmpty() || name == "." || name == "..") return "file-$index"
+    if (name.toByteArray().size <= 255) return name
+    return "${name.take(60)}.${name.substringAfterLast('.', "").take(10)}"
+  }
+
+  private fun stageContentUri(uri: Uri, slot: File, name: String): String? {
+    val dest = File(slot, name)
+    return try {
+      slot.mkdirs()
+      val input = contentResolver.openInputStream(uri) ?: return null
+      input.use { source -> dest.outputStream().use { source.copyTo(it) } }
+      dest.absolutePath
+    } catch (_: Exception) {
+      dest.delete()
+      null
+    }
+  }
+
+  private fun queryDisplayName(uri: Uri): String? = try {
+    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+      val col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+      if (col >= 0 && cursor.moveToFirst()) cursor.getString(col) else null
+    }
+  } catch (_: Exception) {
+    null
   }
 
   /** The file system path of a picked folder, or null where it has none. */
@@ -301,14 +429,45 @@ class MainActivity : TauriActivity() {
         try {
           folderPickerLauncher.launch(null)
         } catch (_: Exception) {
-          deliverResult(JSONObject().put("error", "unavailable"))
+          pickedFolder.set(JSONObject().put("error", "unavailable").toString())
+          notifyPage("__overtoneFolderPicked")
         }
       }
     }
 
-    /** The folder picker's result as JSON, once, or null if there is none. */
+    /** The library folder picker's result as JSON, once, or null if there is none. */
     @JavascriptInterface
     fun takePickedFolder(): String? = pickedFolder.getAndSet(null)
+
+    @JavascriptInterface
+    fun pickCheckFolder() {
+      runOnUiThread {
+        try {
+          checkFolderPickerLauncher.launch(null)
+        } catch (_: Exception) {
+          deliverCheckFolder(JSONObject().put("error", "unavailable"))
+        }
+      }
+    }
+
+    /** The folder picked for a check as JSON, once, or null if there is none. */
+    @JavascriptInterface
+    fun takePickedCheckFolder(): String? = pickedCheckFolder.getAndSet(null)
+
+    @JavascriptInterface
+    fun pickCheckFiles() {
+      runOnUiThread {
+        try {
+          checkFilesPickerLauncher.launch(arrayOf("*/*"))
+        } catch (_: Exception) {
+          deliverCheckFilesResult(JSONObject().put("error", "unavailable"))
+        }
+      }
+    }
+
+    /** The files picked for a check as JSON, once, or null if there are none. */
+    @JavascriptInterface
+    fun takePickedCheckFiles(): String? = pickedCheckFiles.getAndSet(null)
 
     @JavascriptInterface
     fun hasStorageAccess(): Boolean = this@MainActivity.hasStorageAccess()
@@ -327,5 +486,12 @@ class MainActivity : TauriActivity() {
 
     /** Outlives the activity, which Android may recreate behind the picker. */
     private val pickedFolder = AtomicReference<String?>(null)
+    private val pickedCheckFolder = AtomicReference<String?>(null)
+    private val pickedCheckFiles = AtomicReference<String?>(null)
+    private var checkFilesCleaned = false
+
+    /** The page on screen, which may belong to a newer activity. */
+    @Volatile
+    private var currentWebView: WeakReference<WebView>? = null
   }
 }

@@ -49,7 +49,7 @@ enum Command {
     /// Check audio quality: flags likely fake lossless, upscaled, and fake
     /// hi-res files for you to review. Never deletes or moves anything.
     Audit(audit::AuditArgs),
-    /// Check audio quality of files, folders, or archives (.zip, .7z, .rar)
+    /// Check audio quality of files, folders, or archives (.zip, .7z)
     /// without importing them into your library.
     Check(check::CheckArgs),
     /// Record your verdict on a flagged track after listening.

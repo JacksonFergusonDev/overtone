@@ -4,14 +4,15 @@ import type {
   VisualizerSelection,
 } from "../../store/visualizer";
 import { BlackHoleScene } from "./blackHoleScene";
-import { CathedralScene } from "./cathedral";
 import { screenVertex, tunnelFragment } from "./cinematicShaders";
 import { FeedbackScene } from "./feedbackScene";
 import { HdrStage } from "./hdrStage";
 import { AudioLevelTracker, type LoudnessReference } from "./loudness";
 import { createParticleScene } from "./particleScene";
-import { FRACTAL_LOOKS } from "./fractalMotion";
-import { FractalScene } from "./fractalScene";
+import {
+  createKishimisuFractalScene,
+  KISHIMISU_LOOKS,
+} from "./kishimisuFractal";
 import {
   SECTION_PALETTES,
   SPECTRUM_BINS,
@@ -84,11 +85,9 @@ function fullPixelRatio(): number {
 export class VisualizerEngine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly feedback: FeedbackScene;
-  private readonly cathedral: CathedralScene;
   private readonly stage: HdrStage;
   private readonly pulsar: PulsarScene;
   private readonly blackHole: BlackHoleScene;
-  private readonly fractal: FractalScene;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 160);
   private readonly spectrumBytes = new Uint8Array(SPECTRUM_BINS);
@@ -160,10 +159,11 @@ export class VisualizerEngine {
     variants: this.uniforms.uVariants.value,
   };
 
+  private readonly fractal = createKishimisuFractalScene(this.sceneCtx);
   private readonly particles: ReturnType<typeof createParticleScene>;
   private readonly scenes: Record<VisualizerScene, THREE.Object3D> = {
     tunnel: screen(tunnelFragment, this.uniforms),
-    fractal: new THREE.Group(),
+    fractal: this.fractal.group,
     blackHole: new THREE.Group(),
     pulsar: new THREE.Group(),
     ink: new THREE.Group(),
@@ -171,20 +171,18 @@ export class VisualizerEngine {
     particles: new THREE.Group(),
     oscilloscope: screen(oscilloscopeFragment, this.oscilloscopeUniforms),
     subwoofer: screen(subwooferFragment, this.uniforms),
-    cathedral: new THREE.Group(),
   };
 
   private readonly variations = {
     tunnel: new SceneVariations(),
     pulsar: new SceneVariations(),
     blackHole: new SceneVariations(),
-    fractal: new SceneVariations(FRACTAL_LOOKS),
+    fractal: new SceneVariations(KISHIMISU_LOOKS),
     ink: new SceneVariations(),
     flame: new SceneVariations(),
     particles: new SceneVariations(),
     oscilloscope: new SceneVariations(),
     subwoofer: new SceneVariations(),
-    cathedral: new SceneVariations(),
   };
   private readonly kickImpact = new BassImpact();
 
@@ -222,8 +220,6 @@ export class VisualizerEngine {
     this.scene.background = new THREE.Color(0x06080f);
     this.feedback = new FeedbackScene(this.renderer, this.uniforms);
     this.scenes.ink.add(this.feedback.mesh);
-    this.cathedral = new CathedralScene(this.renderer, this.uniforms);
-    this.scenes.cathedral.add(this.cathedral.mesh);
     this.stage = new HdrStage(this.renderer);
     this.pulsar = new PulsarScene(this.renderer, this.stage, this.uniforms);
     this.scenes.pulsar.add(this.pulsar.mesh);
@@ -233,8 +229,6 @@ export class VisualizerEngine {
       this.uniforms,
     );
     this.scenes.blackHole.add(this.blackHole.mesh);
-    this.fractal = new FractalScene(this.stage, this.uniforms);
-    this.scenes.fractal.add(this.fractal.mesh);
     this.particles = createParticleScene(this.renderer, this.sceneCtx);
     this.scenes.particles.add(this.particles.group);
     this.oscilloscopeTrace.reset();
@@ -259,10 +253,8 @@ export class VisualizerEngine {
       // Scenes still compile lazily on first render if this fails.
     });
     this.feedback.precompile(this.camera);
-    this.cathedral.precompile(this.camera);
     this.pulsar.precompile();
     this.blackHole.precompile();
-    this.fractal.precompile();
   }
 
   /** The scene on screen, which Shuffle picks for itself. */
@@ -307,17 +299,11 @@ export class VisualizerEngine {
     if (scene === "ink" && this.activeScene !== scene) {
       this.feedback.reset();
     }
-    if (scene === "cathedral" && this.activeScene !== scene) {
-      this.cathedral.reset();
-    }
     if (scene === "pulsar" && this.activeScene !== scene) {
       this.pulsar.reset();
     }
     if (scene === "blackHole" && this.activeScene !== scene) {
       this.blackHole.reset();
-    }
-    if (scene === "fractal" && this.activeScene !== scene) {
-      this.fractal.reset();
     }
     if (scene === "oscilloscope" && this.activeScene !== scene) {
       this.oscilloscopeTrace.reset();
@@ -358,11 +344,11 @@ export class VisualizerEngine {
     const resolution = this.renderer.getDrawingBufferSize(
       this.uniforms.uResolution.value,
     );
-    // These carry their picture from frame to frame, and lose it when they
-    // change size. They are small, so they stay at the size for full quality.
+    this.fractal.resize?.(resolution.x, resolution.y);
+    // Ink carries its picture from frame to frame, and loses it when it
+    // changes size. It is small, so it stays at the size for full quality.
     const full = fullPixelRatio();
     this.feedback.resize(width * full, height * full);
-    this.cathedral.resize(width * full, height * full);
     this.stage.resize(resolution.x, resolution.y);
     this.pulsar.resize(resolution.x, resolution.y);
     this.blackHole.resize(resolution.x, resolution.y);
@@ -464,7 +450,13 @@ export class VisualizerEngine {
       const variations =
         this.variations[activeScene as keyof typeof this.variations];
       variations.update(dt, advance && this.selection !== "shuffle");
-      if (activeScene !== "fractal") {
+      if (activeScene === "fractal") {
+        this.fractal.setVariation(
+          variations.current,
+          variations.next,
+          variations.blend,
+        );
+      } else {
         uniforms.uVariants.value.setScalar(0);
         uniforms.uVariants.value.setComponent(
           variations.current,
@@ -482,9 +474,6 @@ export class VisualizerEngine {
     switch (activeScene) {
       case "ink":
         this.feedback.update(dt, frame);
-        break;
-      case "cathedral":
-        this.cathedral.update(dt, frame, beat, this.levels);
         break;
       case "tunnel":
         uniforms.uTravel.value +=
@@ -529,22 +518,16 @@ export class VisualizerEngine {
           this.oscilloscopeTrace.deconSpread;
         this.oscilloscopeTexture.needsUpdate = true;
         break;
-      case "fractal": {
-        if (advance) this.fractal.motion.reseed();
-        const fv = this.variations.fractal;
+      case "fractal":
         this.fractal.update(
           dt,
-          this.events,
-          beat,
-          this.levels,
+          this.elapsed,
+          this.intensity,
           frame,
-          frame.playing ? music : null,
-          fv.current,
-          fv.next,
-          fv.blend,
+          beat,
+          this.sceneCtx,
         );
         break;
-      }
       case "particles":
         this.particles.update(
           dt,
@@ -582,12 +565,12 @@ export class VisualizerEngine {
     this.disposed = true;
     this.fractal.dispose();
     this.feedback.dispose();
-    this.cathedral.dispose();
     this.pulsar.dispose();
     this.blackHole.dispose();
     this.stage.dispose();
     this.particles.dispose();
     this.particles.group.removeFromParent();
+    this.fractal.group.removeFromParent();
     this.spectrumTexture.dispose();
     this.oscilloscopeTexture.dispose();
     this.scene.traverse((object) => {

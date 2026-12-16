@@ -21,6 +21,13 @@ import { useHotkeys } from "react-hotkeys-hook";
 import { formatDuration, formatHz, formatPercent } from "../lib/format";
 import { frequencyFraction, nyquist } from "../lib/frequency";
 import {
+  isAndroid,
+  listenForAndroidCheckPicks,
+  openAndroidCheckPicker,
+} from "../lib/platform";
+import { errorMessage } from "../lib/backend";
+import { notifyError } from "../store/toasts";
+import {
   convertFreqScale,
   freqZoomFactor,
   FULL_VIEWPORT,
@@ -78,7 +85,6 @@ const AUDIO_AND_ARCHIVE_EXTENSIONS = [
   "wma",
   "zip",
   "7z",
-  "rar",
 ];
 
 function formatCheckedAudio(item: CheckedFile): string {
@@ -284,6 +290,8 @@ function CheckInspectBody({
     else playCheckedItem(item);
   };
 
+  const android = isAndroid();
+
   return (
     <div className="view inspect-view">
       <header className="inspect-header">
@@ -326,19 +334,21 @@ function CheckInspectBody({
           </div>
         </div>
         <div className="inspect-header-right">
-          <button
-            type="button"
-            className="btn btn-small"
-            onClick={() => void revealCheckFile(item.id)}
-            title={
-              item.archive_entry
-                ? "Reveal archive in Finder"
-                : "Reveal file in Finder"
-            }
-          >
-            <FolderOpen size={14} aria-hidden="true" />
-            {item.archive_entry ? "Reveal archive" : "Reveal"}
-          </button>
+          {!android && (
+            <button
+              type="button"
+              className="btn btn-small"
+              onClick={() => void revealCheckFile(item.id)}
+              title={
+                item.archive_entry
+                  ? "Reveal archive in Finder"
+                  : "Reveal file in Finder"
+              }
+            >
+              <FolderOpen size={14} aria-hidden="true" />
+              {item.archive_entry ? "Reveal archive" : "Reveal"}
+            </button>
+          )}
           {visible.length > 1 && (
             <div className="inspect-step-group">
               <button
@@ -553,6 +563,7 @@ function CheckInspectBody({
 }
 
 export function CheckView() {
+  const android = isAndroid();
   const isActive = useUi((s) => s.view === "check");
   const running = useCheck((s) => s.running);
   const phase = useCheck((s) => s.phase);
@@ -598,6 +609,35 @@ export function CheckView() {
     [items, filter],
   );
 
+  // True while an Android picker is open or its files are being copied.
+  const [picking, setPicking] = useState(false);
+  const busy = running || picking;
+
+  useEffect(() => {
+    if (!android) return;
+    return listenForAndroidCheckPicks(
+      (pick) => {
+        setPicking(false);
+        if (!pick) return;
+        if (pick.paths.length === 0) {
+          notifyError("Couldn't read the selected files.");
+          return;
+        }
+        void runCheck(
+          pick.paths,
+          pick.failed.map((path) => ({
+            path,
+            reason: "Couldn't read this file.",
+          })),
+        );
+      },
+      (err) => {
+        setPicking(false);
+        notifyError(errorMessage(err));
+      },
+    );
+  }, [android]);
+
   if (inspectedItem) {
     return (
       <CheckInspectBody
@@ -609,6 +649,10 @@ export function CheckView() {
   }
 
   const pickFilesOrArchives = async () => {
+    if (android) {
+      setPicking(openAndroidCheckPicker("files"));
+      return;
+    }
     const picked = await open({
       multiple: true,
       directory: false,
@@ -626,6 +670,10 @@ export function CheckView() {
   };
 
   const pickFolders = async () => {
+    if (android) {
+      setPicking(openAndroidCheckPicker("folder"));
+      return;
+    }
     const picked = await open({
       multiple: true,
       directory: true,
@@ -663,7 +711,7 @@ export function CheckView() {
         <div>
           <h1>Check</h1>
           <p className="dim small">
-            Check audio quality of files, folders, or archives (.zip, .7z, .rar)
+            Check audio quality of files, folders, or archives (.zip, .7z)
             without importing into your library.
           </p>
         </div>
@@ -671,7 +719,7 @@ export function CheckView() {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={running}
+            disabled={busy}
             onClick={() => void pickFilesOrArchives()}
           >
             <FileAudio size={15} aria-hidden="true" />
@@ -680,7 +728,7 @@ export function CheckView() {
           <button
             type="button"
             className="btn"
-            disabled={running}
+            disabled={busy}
             onClick={() => void pickFolders()}
           >
             <FolderSearch size={15} aria-hidden="true" />
@@ -750,15 +798,20 @@ export function CheckView() {
       {!running && !hasResults && (
         <div className="check-empty">
           <ShieldCheck size={36} className="dim" aria-hidden="true" />
-          <h2>Drop files, folders, or archives here</h2>
+          <h2>
+            {android
+              ? "Choose files, folders, or archives to check"
+              : "Drop files, folders, or archives here"}
+          </h2>
           <p className="dim small">
-            Supports FLAC, WAV, AIFF, ALAC, MP3, AAC, and .zip / .7z / .rar
-            archives. Nothing is imported, moved, or modified.
+            Supports FLAC, WAV, AIFF, ALAC, MP3, AAC, and .zip / .7z archives.
+            Nothing is imported, moved, or modified.
           </p>
           <div className="check-empty-actions">
             <button
               type="button"
               className="btn btn-primary"
+              disabled={busy}
               onClick={() => void pickFilesOrArchives()}
             >
               <FileAudio size={15} aria-hidden="true" />
@@ -767,6 +820,7 @@ export function CheckView() {
             <button
               type="button"
               className="btn"
+              disabled={busy}
               onClick={() => void pickFolders()}
             >
               <FolderSearch size={15} aria-hidden="true" />
@@ -901,23 +955,25 @@ export function CheckView() {
                         >
                           <ScanSearch size={14} aria-hidden="true" />
                         </button>
-                        <button
-                          type="button"
-                          className="icon-button small"
-                          aria-label={
-                            item.archive_entry
-                              ? `Reveal archive for ${item.display_path}`
-                              : `Reveal ${item.display_path} in Finder`
-                          }
-                          title={
-                            item.archive_entry
-                              ? "Reveal archive in Finder"
-                              : "Reveal in Finder"
-                          }
-                          onClick={() => void revealCheckFile(item.id)}
-                        >
-                          <FolderOpen size={14} aria-hidden="true" />
-                        </button>
+                        {!android && (
+                          <button
+                            type="button"
+                            className="icon-button small"
+                            aria-label={
+                              item.archive_entry
+                                ? `Reveal archive for ${item.display_path}`
+                                : `Reveal ${item.display_path} in Finder`
+                            }
+                            title={
+                              item.archive_entry
+                                ? "Reveal archive in Finder"
+                                : "Reveal in Finder"
+                            }
+                            onClick={() => void revealCheckFile(item.id)}
+                          >
+                            <FolderOpen size={14} aria-hidden="true" />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
