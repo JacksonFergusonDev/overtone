@@ -118,6 +118,20 @@
     "allow-move-native-visualizer",
     "allow-hide-native-visualizer",
     "allow-next-native-look",
-    "allow-set-native-beats"
+    "allow-set-native-beats",
+    "allow-companion-server-status",
+    "allow-companion-start-server",
+    "allow-companion-stop-server",
+    "allow-companion-create-pairing",
+    "allow-companion-revoke-device",
+    "allow-companion-status",
+    "allow-companion-pair",
+    "allow-companion-unpair",
+    "allow-companion-set-address",
+    "allow-companion-prepare-track",
+    "allow-companion-sync",
+    "allow-companion-set-prefs",
+    "allow-companion-pin-vibe",
+    "allow-companion-download-pinned"
   ]
 }

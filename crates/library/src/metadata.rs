@@ -431,7 +431,9 @@ impl Library {
         let mut stmt = self.conn.prepare(
             "SELECT t.id FROM tracks t \
              LEFT JOIN lookup_runs l ON l.track_id = t.id AND l.provider = ?1 \
-             WHERE t.missing_since IS NULL AND l.track_id IS NULL ORDER BY t.path",
+             WHERE t.missing_since IS NULL AND l.track_id IS NULL \
+             AND NOT EXISTS (SELECT 1 FROM companion_tracks c WHERE c.track_id = t.id) \
+             ORDER BY t.path",
         )?;
         let ids = stmt
             .query_map([provider], |row| row.get::<_, i64>(0))?

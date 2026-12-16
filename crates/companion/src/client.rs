@@ -1,8 +1,10 @@
 //! `ureq`-based HTTP client for the mobile companion, plus high-level sync,
 //! audio cache download, and LRU eviction helpers.
 
+use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use overtone_library::{CompanionAudioQuality, CompanionHost, Library};
@@ -304,12 +306,17 @@ pub fn sync_with_host(
 
 /// Ensures a companion track's audio file is cached locally at `host.audio_quality`,
 /// downloading it on demand if missing, and enforces the host's LRU cache limit.
+///
+/// Callers asking for the same track at once, such as the player and the beat
+/// analysis, share one download.
 pub fn ensure_track_cached(
     lib: &Library,
     host: &CompanionHost,
     track_id: TrackId,
     cache_dir: &Path,
 ) -> Result<PathBuf, CompanionError> {
+    let lock = download_lock(cache_dir, track_id);
+    let _downloading = lock.lock().unwrap_or_else(PoisonError::into_inner);
     let ct = lib
         .companion_track_by_local_id(track_id)?
         .ok_or(CompanionError::TrackNotFound(track_id.0))?;
@@ -354,6 +361,39 @@ pub fn ensure_track_cached(
     let _ = evict_cache_if_needed(lib, host, Some(track_id));
 
     Ok(dest_path)
+}
+
+/// The lock held while one track downloads into `cache_dir`.
+fn download_lock(cache_dir: &Path, track_id: TrackId) -> Arc<Mutex<()>> {
+    type Locks = HashMap<(PathBuf, i64), Weak<Mutex<()>>>;
+    static LOCKS: LazyLock<Mutex<Locks>> = LazyLock::new(Mutex::default);
+    let mut locks = LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    let key = (cache_dir.to_path_buf(), track_id.0);
+    if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::default();
+    locks.insert(key, Arc::downgrade(&lock));
+    lock
+}
+
+/// Tracks in pinned Vibes that still need downloading at the host's quality.
+/// Cached files that are gone from disk are forgotten first, so they count.
+pub fn pinned_tracks_to_download(
+    lib: &Library,
+    host: &CompanionHost,
+) -> Result<Vec<TrackId>, CompanionError> {
+    for track in lib.companion_cached_tracks(&host.host_id)? {
+        if !track.cache_path.as_deref().is_some_and(Path::is_file) {
+            drop_cached_audio(lib, &track)?;
+        }
+    }
+    Ok(lib
+        .list_unfetched_pinned_tracks(&host.host_id, host.audio_quality)?
+        .into_iter()
+        .map(|track| track.track_id)
+        .collect())
 }
 
 /// Evicts least-recently-played unpinned cached tracks when total cache bytes

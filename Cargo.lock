@@ -4592,6 +4592,7 @@ dependencies = [
  "keepawake",
  "log",
  "overtone-audio",
+ "overtone-companion",
  "overtone-core",
  "overtone-sync-rekordbox",
  "overtone-sync-serato",
@@ -4612,6 +4613,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "ts-rs",
+ "uuid",
  "wgpu",
 ]
 

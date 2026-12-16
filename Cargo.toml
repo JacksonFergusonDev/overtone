@@ -124,6 +124,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "fs", "io-util"] }
 tokio-util = { version = "0.7", default-features = false, features = ["io"] }
 overtone-audio = { path = "crates/audio" }
+overtone-companion = { path = "crates/companion" }
 overtone-library = { path = "crates/library" }
 overtone-sync-serato = { path = "crates/sync-serato" }
 overtone-sync-rekordbox = { path = "crates/sync-rekordbox" }

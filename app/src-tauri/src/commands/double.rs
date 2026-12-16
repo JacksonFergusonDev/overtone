@@ -52,6 +52,13 @@ fn resolve_deck_input(state: &AppState, track_id: TrackId) -> Result<DeckInput, 
             ))
         })?;
 
+    let path = super::companion::resolve_playable_path(
+        state.library_path(),
+        state.companion_cache_dir(),
+        track_id,
+        path,
+    )?;
+
     // Reuse cached deck input if the same track and file path were already analyzed in this session,
     // unless a newly generated MusicMap appeared (which needs beat_fusion + anchor re-resolution).
     if let Ok(cache) = state.double_cache().lock() {

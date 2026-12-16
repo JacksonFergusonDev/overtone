@@ -16,8 +16,8 @@ mod state;
 use tauri::Manager;
 
 use commands::{
-    apple, check, double, files, library, metadata, player, quality, stage as native, sync, tags,
-    vibes,
+    apple, check, companion, double, files, library, metadata, player, quality, stage as native,
+    sync, tags, vibes,
 };
 pub use error::CommandError;
 pub use state::AppState;
@@ -127,6 +127,20 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         native::hide_native_visualizer,
         native::next_native_look,
         native::set_native_beats,
+        companion::companion_server_status,
+        companion::companion_start_server,
+        companion::companion_stop_server,
+        companion::companion_create_pairing,
+        companion::companion_revoke_device,
+        companion::companion_status,
+        companion::companion_pair,
+        companion::companion_unpair,
+        companion::companion_set_address,
+        companion::companion_prepare_track,
+        companion::companion_sync,
+        companion::companion_set_prefs,
+        companion::companion_pin_vibe,
+        companion::companion_download_pinned,
     ])
 }
 
@@ -221,6 +235,13 @@ pub fn run() {
                 let _ = handle.run_on_main_thread(f);
             }));
             app.manage(state);
+            #[cfg(desktop)]
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    companion::resume_host(&handle.state::<AppState>()).await;
+                });
+            }
             Ok(())
         })
         .run(context())

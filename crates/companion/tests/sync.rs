@@ -8,7 +8,7 @@ use overtone_companion::server::{CompanionServerHandle, start_server};
 use overtone_companion::token::{MAX_PAIRING_ATTEMPTS, now_millis};
 use overtone_companion::{
     CompanionClient, CompanionError, CompanionOp, CompanionServerConfig, SyncSummary,
-    ensure_track_cached, sync_with_host,
+    ensure_track_cached, pinned_tracks_to_download, sync_with_host,
 };
 use overtone_library::{CompanionAudioQuality, CompanionHost, Library, ScannedTrack};
 use overtone_model::{
@@ -330,6 +330,25 @@ fn a_new_download_survives_pins_that_fill_the_cache() {
     assert!(third.is_file());
     assert!(!other.is_file(), "older unpinned tracks still make room");
     assert!(pinned.is_file());
+}
+
+#[test]
+fn pinned_audio_deleted_from_disk_is_downloaded_again() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", Some("a"));
+    let vibe = pair.desktop.create_vibe(&path("Peak")).expect("vibe");
+    pair.desktop.assign_vibe(&[track], vibe.id).expect("assign");
+    pair.sync();
+    pair.phone.pin_companion_vibe(HOST, "peak").expect("pin");
+    let local = pair.phone_id(track);
+    let to_download =
+        |pair: &Pair| pinned_tracks_to_download(&pair.phone, &pair.host()).expect("pending");
+
+    assert_eq!(to_download(&pair), [local]);
+    let cached = pair.download(local);
+    assert_eq!(to_download(&pair), []);
+    std::fs::remove_file(cached).expect("delete");
+    assert_eq!(to_download(&pair), [local]);
 }
 
 #[test]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-companion-sync"
+description = "Enables the companion_sync command without any pre-configured scope."
+commands.allow = ["companion_sync"]
+
+[[permission]]
+identifier = "deny-companion-sync"
+description = "Denies the companion_sync command without any pre-configured scope."
+commands.deny = ["companion_sync"]
