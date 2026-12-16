@@ -1,6 +1,8 @@
 //! Persistence for mirror mode: which server a Mac mirrors, where the files
 //! go, and which local track is which server track.
 
+use std::collections::BTreeMap;
+
 use overtone_model::{TrackId, UnixMillis};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -19,6 +21,10 @@ pub struct MirrorConfig {
     pub all_tracks: bool,
     /// Slugs of the Vibes to mirror when `all_tracks` is off.
     pub vibe_slugs: Vec<String>,
+    /// The server's ID for each chosen slug that is known. A slug changes when
+    /// the Vibe is renamed on the server and the ID does not, so this is what
+    /// lets the choice follow a rename.
+    pub vibe_ids: BTreeMap<String, i64>,
 }
 
 /// How a local track relates to a server track.
@@ -66,15 +72,36 @@ impl Library {
     /// paired host.
     pub fn set_mirror_config(&self, config: &MirrorConfig) -> Result<(), LibraryError> {
         self.conn.execute(
-            "INSERT INTO mirror_hosts (host_id, root, all_tracks, vibe_slugs) \
-             VALUES (?1, ?2, ?3, ?4) \
+            "INSERT INTO mirror_hosts (host_id, root, all_tracks, vibe_slugs, vibe_ids) \
+             VALUES (?1, ?2, ?3, ?4, ?5) \
              ON CONFLICT (host_id) DO UPDATE SET root = excluded.root, \
-             all_tracks = excluded.all_tracks, vibe_slugs = excluded.vibe_slugs",
+             all_tracks = excluded.all_tracks, vibe_slugs = excluded.vibe_slugs, \
+             vibe_ids = excluded.vibe_ids",
             params![
                 config.host_id,
                 config.root,
                 config.all_tracks,
                 serde_json::to_string(&config.vibe_slugs).unwrap_or_else(|_| "[]".to_owned()),
+                serde_json::to_string(&config.vibe_ids).unwrap_or_else(|_| "{}".to_owned()),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Changes only the chosen Vibes of a mirror, which a pass does when the
+    /// server renamed one. The folder and the scope stay as they are.
+    pub fn set_mirror_vibes(
+        &self,
+        host_id: &str,
+        vibe_slugs: &[String],
+        vibe_ids: &BTreeMap<String, i64>,
+    ) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "UPDATE mirror_hosts SET vibe_slugs = ?2, vibe_ids = ?3 WHERE host_id = ?1",
+            params![
+                host_id,
+                serde_json::to_string(vibe_slugs).unwrap_or_else(|_| "[]".to_owned()),
+                serde_json::to_string(vibe_ids).unwrap_or_else(|_| "{}".to_owned()),
             ],
         )?;
         Ok(())
@@ -84,7 +111,8 @@ impl Library {
         Ok(self
             .conn
             .query_row(
-                "SELECT host_id, root, all_tracks, vibe_slugs FROM mirror_hosts WHERE host_id = ?1",
+                "SELECT host_id, root, all_tracks, vibe_slugs, vibe_ids \
+                 FROM mirror_hosts WHERE host_id = ?1",
                 [host_id],
                 decode_config,
             )
@@ -95,7 +123,7 @@ impl Library {
     pub fn mirror_configs(&self) -> Result<Vec<MirrorConfig>, LibraryError> {
         let mut stmt = self
             .conn
-            .prepare("SELECT host_id, root, all_tracks, vibe_slugs FROM mirror_hosts")?;
+            .prepare("SELECT host_id, root, all_tracks, vibe_slugs, vibe_ids FROM mirror_hosts")?;
         let rows = stmt.query_map([], decode_config)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
@@ -228,27 +256,38 @@ impl Library {
     }
 
     /// Tracks in the library with this audio hash that could be matched to a
-    /// server track: files on this computer that are present, and not already
-    /// a mirror link or a phone-style placeholder.
-    pub fn mirror_candidates_with_hash(&self, hash: &str) -> Result<Vec<TrackId>, LibraryError> {
+    /// track of the server `host_id`: files on this computer that are present,
+    /// and not a phone-style placeholder, not a replaced (superseded) file, and
+    /// not linked to another server. One that has no link is a plain match. One
+    /// that is linked to this server is here too, because the server may have
+    /// moved its track: the plan decides, from the catalog, whether the link
+    /// still is live.
+    pub fn mirror_candidates_with_hash(
+        &self,
+        host_id: &str,
+        hash: &str,
+    ) -> Result<Vec<TrackId>, LibraryError> {
         let mut stmt = self.conn.prepare(
-            "SELECT t.id FROM tracks t WHERE t.audio_hash = ?1 AND t.missing_since IS NULL \
+            "SELECT t.id FROM tracks t LEFT JOIN mirror_tracks m ON m.track_id = t.id \
+             WHERE t.audio_hash = ?2 AND t.missing_since IS NULL \
              AND NOT EXISTS (SELECT 1 FROM companion_tracks c WHERE c.track_id = t.id) \
-             AND NOT EXISTS (SELECT 1 FROM mirror_tracks m WHERE m.track_id = t.id) \
+             AND (m.track_id IS NULL OR (m.host_id = ?1 AND m.state IN ('linked', 'gone'))) \
              ORDER BY t.id",
         )?;
-        let rows = stmt.query_map([hash], |row| Ok(TrackId(row.get(0)?)))?;
+        let rows = stmt.query_map(params![host_id, hash], |row| Ok(TrackId(row.get(0)?)))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 }
 
 fn decode_config(row: &rusqlite::Row<'_>) -> rusqlite::Result<MirrorConfig> {
     let slugs: String = row.get(3)?;
+    let ids: String = row.get(4)?;
     Ok(MirrorConfig {
         host_id: row.get(0)?,
         root: row.get(1)?,
         all_tracks: row.get(2)?,
         vibe_slugs: serde_json::from_str(&slugs).unwrap_or_default(),
+        vibe_ids: serde_json::from_str(&ids).unwrap_or_default(),
     })
 }
 
@@ -278,6 +317,7 @@ mod tests {
             root: "/Mirror".into(),
             all_tracks: false,
             vibe_slugs: vec!["dubs".into(), "deep".into()],
+            vibe_ids: BTreeMap::from([("dubs".to_owned(), 7)]),
         };
         lib.set_mirror_config(&config).expect("config");
         assert_eq!(lib.mirror_config("pi").expect("get"), Some(config.clone()));
@@ -291,13 +331,65 @@ mod tests {
         );
         assert!(lib.mirror_link_for_track(b).expect("none").is_none());
 
-        // Only a track that is not already linked can be matched.
-        assert_eq!(lib.mirror_candidates_with_hash("same").expect("c"), [b]);
+        // A linked track is a candidate too: the plan checks if its link is live.
+        assert_eq!(
+            lib.mirror_candidates_with_hash("pi", "same").expect("c"),
+            [a, b]
+        );
+
+        // Changing only the chosen Vibes leaves the rest of the choice alone.
+        let ids = BTreeMap::from([("deep".to_owned(), 9)]);
+        lib.set_mirror_vibes("pi", &["deep".to_owned()], &ids)
+            .expect("vibes");
+        let changed = lib.mirror_config("pi").expect("get").expect("config");
+        assert_eq!(
+            (changed.vibe_slugs, changed.vibe_ids),
+            (vec!["deep".to_owned()], ids)
+        );
+        assert_eq!(
+            (changed.root.as_str(), changed.all_tracks),
+            ("/Mirror", false)
+        );
 
         lib.remove_mirror_config("pi").expect("unlink");
         assert!(lib.mirror_config("pi").expect("get").is_none());
         assert!(lib.mirror_links("pi").expect("links").is_empty());
         assert!(lib.track(a).is_ok() && lib.track(b).is_ok(), "tracks stay");
+    }
+
+    #[test]
+    fn only_tracks_this_server_could_have_moved_are_candidates() {
+        let (mut lib, a, b) = library();
+        lib.upsert_companion_host("other", "Other", "http://other", "t")
+            .expect("host");
+        let mut scan = |path: &str| {
+            let mut track = scanned(path);
+            track.audio_hash = Some("same".into());
+            lib.upsert_scanned(&track).expect("track").0
+        };
+        let (placeholder, replaced, elsewhere, gone, missing) = (
+            scan("/m/placeholder.flac"),
+            scan("/m/replaced.flac"),
+            scan("/m/elsewhere.flac"),
+            scan("/m/gone.flac"),
+            scan("/m/missing.flac"),
+        );
+        lib.upsert_companion_track(placeholder, "pi", 1, Some("same"))
+            .expect("placeholder");
+        lib.link_mirror_track("pi", a, 10, Some("same"), MirrorState::Linked)
+            .expect("link");
+        lib.link_mirror_track("pi", replaced, 11, Some("same"), MirrorState::Superseded)
+            .expect("link");
+        lib.link_mirror_track("other", elsewhere, 12, Some("same"), MirrorState::Linked)
+            .expect("link");
+        lib.link_mirror_track("pi", gone, 13, Some("same"), MirrorState::Gone)
+            .expect("link");
+        lib.set_missing(&[missing], Some(1)).expect("missing");
+        assert_eq!(
+            lib.mirror_candidates_with_hash("pi", "same").expect("c"),
+            [a, b, gone],
+            "linked, unlinked and gone; not a placeholder, a replaced file, another server's, or a missing file"
+        );
     }
 
     #[test]

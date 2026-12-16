@@ -5,14 +5,14 @@
 //! Nothing here deletes, replaces, or moves an audio file. The mirror folder
 //! only gains files.
 
-use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use overtone_companion::mirror::{
     MirrorPlan, MirrorProgress, ServerMirrorReport, check_mirror_folder, disk_free_space,
-    plan_mirror, run_mirror,
+    fetch_and_plan, prepare_pass, run_mirror,
 };
-use overtone_companion::{CompanionClient, PairRequest, push_outbox};
+use overtone_companion::{CompanionClient, CompanionError, PairRequest};
 use overtone_core::CoreError;
 use overtone_core::fs::ProtectedRoots;
 use overtone_core::library::{
@@ -28,6 +28,20 @@ use super::companion::normalize_address;
 use super::join_error;
 use crate::error::CommandError;
 use crate::state::AppState;
+
+/// The name the server lists this Mac under, as the setup form gives it.
+const DEVICE_NAME: &str = "Mac mirror";
+
+/// What a failed request to the server means for the user. A token the server
+/// has revoked is the one failure with a way out.
+fn server_error(err: &CompanionError) -> CommandError {
+    match err {
+        CompanionError::Unauthorized => CommandError::io(
+            "The server no longer accepts this Mac, so its pairing was probably revoked. Use Reconnect with a new pairing code.",
+        ),
+        other => CommandError::io(other.to_string()),
+    }
+}
 
 /// A mirrored track the user should know about.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -192,6 +206,7 @@ pub(crate) async fn pair(
             root,
             all_tracks: false,
             vibe_slugs: Vec::new(),
+            vibe_ids: BTreeMap::new(),
         };
         library
             .set_mirror_config(&config)
@@ -220,16 +235,34 @@ pub fn mirror_set_scope(
     all_tracks: bool,
     vibe_slugs: Vec<String>,
 ) -> Result<MirrorStatus, CommandError> {
-    let library = open(&state)?;
+    set_scope(&state, host_id, root, all_tracks, vibe_slugs)
+}
+
+pub(crate) fn set_scope(
+    state: &AppState,
+    host_id: String,
+    root: String,
+    all_tracks: bool,
+    vibe_slugs: Vec<String>,
+) -> Result<MirrorStatus, CommandError> {
+    let library = open(state)?;
     let (_, before) = host_and_config(&library, &host_id)?;
     if before.root != root {
         check_folder(&root)?;
     }
+    // The server's IDs for Vibes that stay chosen are kept, so a rename on the
+    // server is still followed. Taking one out takes its ID out too.
+    let vibe_ids = before
+        .vibe_ids
+        .into_iter()
+        .filter(|(slug, _)| vibe_slugs.contains(slug))
+        .collect();
     let config = MirrorConfig {
         host_id,
         root,
         all_tracks,
         vibe_slugs,
+        vibe_ids,
     };
     library
         .set_mirror_config(&config)
@@ -239,33 +272,6 @@ pub fn mirror_set_scope(
 
 fn client_for(host: &CompanionHost) -> CompanionClient {
     CompanionClient::new(&host.base_url, &host.token)
-}
-
-fn make_plan(
-    library: &Library,
-    client: &CompanionClient,
-    config: &MirrorConfig,
-) -> Result<(overtone_companion::CatalogResponse, MirrorPlan), CommandError> {
-    let catalog = client
-        .fetch_catalog(0)
-        .map_err(|err| CommandError::io(err.to_string()))?;
-    let links = library
-        .mirror_links(&config.host_id)
-        .map_err(CoreError::from)?;
-    // Taking an error for "not here" would download tracks this Mac has.
-    let failed = RefCell::new(None);
-    let plan = plan_mirror(&catalog, &links, config, &|hash| {
-        library
-            .mirror_candidates_with_hash(hash)
-            .unwrap_or_else(|err| {
-                failed.replace(Some(err));
-                Vec::new()
-            })
-    });
-    match failed.into_inner() {
-        Some(err) => Err(CoreError::from(err).into()),
-        None => Ok((catalog, plan)),
-    }
 }
 
 /// What a pass would do, without downloading anything.
@@ -278,7 +284,8 @@ pub async fn mirror_preview(
     tauri::async_runtime::spawn_blocking(move || {
         let library = Library::open(&library_path).map_err(CoreError::from)?;
         let (host, config) = host_and_config(&library, &host_id)?;
-        let (catalog, plan) = make_plan(&library, &client_for(&host), &config)?;
+        let (catalog, config, plan) = fetch_and_plan(&library, &client_for(&host), &config)
+            .map_err(|err| server_error(&err))?;
         Ok(MirrorPreview {
             server_vibes: catalog
                 .vibes
@@ -314,10 +321,11 @@ pub async fn mirror_run(
         let library = Library::open(&library_path).map_err(CoreError::from)?;
         let (host, config) = host_and_config(&library, &host_id)?;
         let client = client_for(&host);
-        // Edits made here go first, so the server's catalog already has them.
-        let (sent, rejected) = push_outbox(&library, &host, &client)
-            .map_err(|err| CommandError::io(err.to_string()))?;
-        let (catalog, plan) = make_plan(&library, &client, &config)?;
+        // Edits made here go first, so the server's catalog already has them,
+        // and a Vibe renamed here is followed.
+        let pass =
+            prepare_pass(&library, &host, &client, &config).map_err(|err| server_error(&err))?;
+        let (catalog, config, plan) = (pass.catalog, pass.config, pass.plan);
         let ingest_path: PathBuf = library_path.clone();
         let mut ingest = move |file: &Path| -> Result<TrackId, overtone_companion::CompanionError> {
             let mut lib = Library::open(&ingest_path)?;
@@ -349,15 +357,115 @@ pub async fn mirror_run(
             },
             guard.cancel_flag(),
         )
-        .map_err(|err| CommandError::io(err.to_string()))?;
+        .map_err(|err| server_error(&err))?;
         Ok(ServerMirrorReport {
-            edits_sent: sent as u64,
-            edits_rejected: rejected as u64,
+            edits_sent: pass.edits_sent,
+            edits_rejected: pass.edits_rejected,
             ..report
         })
     })
     .await
     .map_err(|err| join_error(&err))?
+}
+
+/// Points a mirror at its server again, with everything else kept: the folder,
+/// the choice of Vibes, the links, and the edits that wait to be sent. Without a
+/// `code` it is the server's new address, and the server at it must be this one.
+/// With one it is also a new pairing, for a server that was reset or a Mac whose
+/// pairing was revoked. Unlike setting up, it imports nothing.
+#[tauri::command]
+pub async fn mirror_reconnect(
+    state: State<'_, AppState>,
+    host_id: String,
+    base_urls: Vec<String>,
+    code: Option<String>,
+) -> Result<MirrorStatus, CommandError> {
+    reconnect(&state, host_id, base_urls, code).await
+}
+
+pub(crate) async fn reconnect(
+    state: &AppState,
+    host_id: String,
+    base_urls: Vec<String>,
+    code: Option<String>,
+) -> Result<MirrorStatus, CommandError> {
+    // A pass in the middle of a download must not find its server changed.
+    let guard = state.begin_mirror().ok_or_else(|| {
+        CommandError::busy(
+            "A mirror pass is running. Wait for it to finish or stop it, then reconnect.",
+        )
+    })?;
+    let library_path = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        reconnect_to(&library_path, &host_id, &base_urls, code.as_deref())
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+fn reconnect_to(
+    library_path: &Path,
+    host_id: &str,
+    base_urls: &[String],
+    code: Option<&str>,
+) -> Result<MirrorStatus, CommandError> {
+    let library = Library::open(library_path).map_err(CoreError::from)?;
+    let (host, config) = host_and_config(&library, host_id)?;
+    let addresses: Vec<String> = base_urls
+        .iter()
+        .map(|a| a.trim())
+        .filter(|a| !a.is_empty())
+        .map(normalize_address)
+        .collect();
+    if addresses.is_empty() {
+        return Err(CommandError::io("Enter the server's address."));
+    }
+    match code.map(str::trim).filter(|code| !code.is_empty()) {
+        None => {
+            let address = address_of_server(&addresses, &host)?;
+            library
+                .update_companion_host_address(host_id, &address)
+                .map_err(CoreError::from)?;
+        }
+        Some(code) => {
+            // Only the server meant gets the code and the old token.
+            let (base_url, paired) = CompanionClient::pair_at_any(
+                &addresses,
+                &PairRequest {
+                    code: code.to_owned(),
+                    device_name: DEVICE_NAME.to_owned(),
+                    host_id: Some(host_id.to_owned()),
+                    previous_token: Some(host.token.clone()),
+                },
+            )
+            .map_err(|err| CommandError::io(err.to_string()))?;
+            library
+                .upsert_companion_host(&paired.host_id, &paired.host_name, &base_url, &paired.token)
+                .map_err(CoreError::from)?;
+        }
+    }
+    status_for(&library, config)
+}
+
+/// The first of `addresses` where this server answers. Each is asked who it is
+/// before anything else is sent, because an address can have been given to
+/// another device.
+fn address_of_server(addresses: &[String], host: &CompanionHost) -> Result<String, CommandError> {
+    let mut failure = None;
+    for address in addresses {
+        match CompanionClient::host_id_at(address) {
+            Ok(found) if found == host.host_id => return Ok(address.clone()),
+            // Another server says more than an address that does not answer.
+            Ok(_) => {
+                failure = Some(format!("{address} is another server, not {}.", host.name));
+            }
+            Err(err) => {
+                failure.get_or_insert_with(|| format!("Couldn't reach {address}: {err}"));
+            }
+        }
+    }
+    Err(CommandError::io(failure.unwrap_or_default()))
 }
 
 /// Stops the running pass after the file it is on.

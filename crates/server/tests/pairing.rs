@@ -3,10 +3,11 @@
 //! library connections, which is what they share.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use overtone_companion::{CompanionClient, CompanionError, PairRequest};
+use overtone_library::Library;
 use overtone_server::pairing::{begin_pairing, list_devices, phone_urls, render_qr, revoke_device};
 use overtone_server::{RunningServer, ServerConfig, ServerError};
 use tempfile::TempDir;
@@ -14,9 +15,24 @@ use tempfile::TempDir;
 struct Env {
     _dir: TempDir,
     state: PathBuf,
+    music: PathBuf,
     runtime: tokio::runtime::Runtime,
     server: RunningServer,
     url: String,
+}
+
+fn config(state: &Path, music: &Path) -> ServerConfig {
+    ServerConfig {
+        state_dir: state.to_path_buf(),
+        music_roots: vec![music.to_path_buf()],
+        bind: "127.0.0.1:0".parse().expect("address"),
+        host_name: "Pi".to_owned(),
+        scan_interval: Duration::ZERO,
+        settle: Duration::from_secs(30),
+        audit_threads: 1,
+        transcode_cache_limit_bytes: 1 << 20,
+        max_concurrent_transcodes: 1,
+    }
 }
 
 fn env() -> Env {
@@ -27,22 +43,13 @@ fn env() -> Env {
     let state = base.join("state");
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let server = runtime
-        .block_on(RunningServer::start(ServerConfig {
-            state_dir: state.clone(),
-            music_roots: vec![music],
-            bind: "127.0.0.1:0".parse().expect("address"),
-            host_name: "Pi".to_owned(),
-            scan_interval: Duration::ZERO,
-            settle: Duration::from_secs(30),
-            audit_threads: 1,
-            transcode_cache_limit_bytes: 1 << 20,
-            max_concurrent_transcodes: 1,
-        }))
+        .block_on(RunningServer::start(config(&state, &music)))
         .expect("start");
     let url = format!("http://{}", server.addr());
     Env {
         _dir: dir,
         state,
+        music,
         runtime,
         server,
         url,
@@ -68,7 +75,7 @@ fn terminal_pairing(env: &Env) -> overtone_server::PairingPayload {
     begin_pairing(
         &env.state,
         "Pi",
-        env.server.addr(),
+        Some(env.server.addr()),
         std::slice::from_ref(&env.url),
     )
     .expect("pairing")
@@ -120,8 +127,7 @@ fn a_code_for_another_server_is_refused_without_using_it_up() {
     let payload = terminal_pairing(&env);
     let mut wrong_host = pair_request(&payload.code, "Pixel");
     wrong_host.host_id = Some("some-other-host".to_owned());
-    let err = CompanionClient::pair_at_any(std::slice::from_ref(&env.url), &wrong_host)
-        .expect_err("refused");
+    let err = CompanionClient::pair_with(&env.url, &wrong_host).expect_err("refused");
     assert!(
         matches!(err, CompanionError::HttpStatus { status: 409, .. }),
         "{err}"
@@ -196,7 +202,7 @@ fn pairing_needs_an_existing_server_and_a_reachable_address() {
     let missing = dir.path().join("not-a-server");
     let bind: SocketAddr = "0.0.0.0:4242".parse().expect("address");
     assert!(matches!(
-        begin_pairing(&missing, "Pi", bind, &[]),
+        begin_pairing(&missing, "Pi", Some(bind), &[]),
         Err(ServerError::NoServerData(_))
     ));
     assert!(!missing.exists(), "nothing was created");
@@ -207,11 +213,55 @@ fn pairing_needs_an_existing_server_and_a_reachable_address() {
 }
 
 #[test]
+fn a_code_does_not_outlive_the_server_it_was_shown_for() {
+    let env = env();
+    let code = env.server.create_pairing().expect("pairing").code;
+    let again = env
+        .runtime
+        .block_on(async {
+            env.server.shutdown().await;
+            RunningServer::start(config(&env.state, &env.music)).await
+        })
+        .expect("restart");
+    let url = format!("http://{}", again.addr());
+    let late = CompanionClient::pair_at_any(&[url], &pair_request(&code, "Phone"));
+    assert!(
+        matches!(late, Err(CompanionError::InvalidPairingCode)),
+        "{late:?}"
+    );
+}
+
+#[test]
+fn pairing_uses_the_address_the_server_listens_on() {
+    let env = env();
+    let setting = |bind: &str| {
+        Library::open(&env.state.join("library.sqlite"))
+            .expect("library")
+            .set_setting("server_bind_address", &bind)
+            .expect("setting");
+    };
+    // The running server recorded its real address, with the port it got.
+    let refused = begin_pairing(&env.state, "Pi", None, &[]).expect_err("loopback");
+    assert!(
+        refused.to_string().contains(&env.server.addr().to_string()),
+        "{refused}"
+    );
+    // As if it had been started with --bind 100.101.102.103:4242.
+    setting("100.101.102.103:4242");
+    let payload = begin_pairing(&env.state, "Pi", None, &[]).expect("pair");
+    assert_eq!(payload.urls, ["http://100.101.102.103:4242"]);
+    // An address given to `pair` still wins.
+    let other = "100.64.0.9:80".parse().expect("address");
+    let payload = begin_pairing(&env.state, "Pi", Some(other), &[]).expect("pair");
+    assert_eq!(payload.urls, ["http://100.64.0.9:80"]);
+}
+
+#[test]
 fn phone_addresses_come_from_public_urls_or_a_real_bind_address() {
     let loopback: SocketAddr = "127.0.0.1:4242".parse().expect("address");
     assert!(matches!(
         phone_urls(loopback, &[]),
-        Err(ServerError::NeedsPublicUrl)
+        Err(ServerError::NeedsPublicUrl(_))
     ));
     assert_eq!(
         phone_urls(loopback, &["https://pi.tail1234.ts.net/".to_owned()]).expect("public"),

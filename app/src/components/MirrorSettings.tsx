@@ -1,6 +1,13 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, Link2Off, RefreshCw, Search, Square } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import {
+  FolderOpen,
+  Link2Off,
+  RefreshCw,
+  Search,
+  Square,
+  Wifi,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { parsePairingLink } from "../lib/companion";
 import { formatBytes } from "../lib/format";
@@ -9,6 +16,7 @@ import type {
   MirrorPreview,
   MirrorProgress,
   MirrorStatus,
+  MirrorVibe,
   ServerMirrorReport,
 } from "../lib/types";
 import { confirmAction } from "../store/confirm";
@@ -23,17 +31,28 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+function missingVibeSentence(name: string): string {
+  const sentence = name.charAt(0).toUpperCase() + name.slice(1);
+  return `${sentence} is no longer on the server, so nothing is mirrored for it.`;
+}
+
 function reportMessage(report: ServerMirrorReport): string {
   const parts = [
     `Downloaded ${plural(report.downloaded, "track")}`,
     `linked ${plural(report.linked, "track you already had")}`,
   ];
+  if (report.moved > 0)
+    parts.push(`${plural(report.moved, "track")} moved on the server`);
   if (report.superseded > 0) parts.push(`${report.superseded} replaced`);
   if (report.edits_sent > 0)
     parts.push(`sent ${plural(report.edits_sent, "edit")}`);
   let text = `${parts.join(", ")}.`;
   if (report.edits_rejected > 0)
     text += ` The server didn't take ${plural(report.edits_rejected, "edit")}: see the list in this card.`;
+  for (const slug of report.missing_vibes) {
+    text += ` ${missingVibeSentence(slug)}`;
+  }
+  if (report.stopped) return `${text} Stopped: ${report.stopped}`;
   if (report.out_of_space && report.downloaded === 0) {
     return "Nothing was downloaded: the files don't fit on the disk. Choose fewer Vibes or free up space.";
   }
@@ -151,6 +170,99 @@ function SetUp({ onDone }: { onDone: () => void }) {
   );
 }
 
+/** Asks for a server's new address, or a new code, without losing the mirror. */
+function ReconnectForm({
+  host,
+  busy,
+  onSubmit,
+}: {
+  host: MirrorStatus["host"];
+  busy: boolean;
+  onSubmit: (addresses: string[], code: string) => void;
+}) {
+  const [address, setAddress] = useState(host.base_url);
+  const [code, setCode] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+
+  // A pairing link pasted from the server's QR text fills in both fields, if
+  // it is for this server. The field holds the old address, so a link pasted
+  // into it arrives after that text.
+  const changeAddress = (text: string) => {
+    const start = text.indexOf("overtone://");
+    const link = parsePairingLink(text.slice(Math.max(start, 0)).trim());
+    if (!link) {
+      setAddress(text);
+      setProblem(null);
+    } else if (link.hostId !== host.host_id) {
+      setProblem(`That pairing link is for another server, not ${host.name}.`);
+    } else {
+      setAddress(link.urls.join(", "));
+      setCode(link.code);
+      setProblem(null);
+    }
+  };
+
+  return (
+    <form
+      className="companion-pair-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit(
+          address
+            .split(",")
+            .map((u) => u.trim())
+            .filter(Boolean),
+          code.trim(),
+        );
+      }}
+    >
+      <p className="dim">
+        Use this when the server has a new address, or was reset or stopped
+        accepting this Mac. Your folder, Vibe choices, and unsent edits stay.
+      </p>
+      <label className="field">
+        <span>Server address</span>
+        <input
+          aria-label="New server address"
+          value={address}
+          onChange={(e) => changeAddress(e.target.value)}
+          required
+        />
+      </label>
+      <label className="field">
+        <span>New 6-digit pairing code (only if the server asks for one)</span>
+        <input
+          aria-label="New pairing code"
+          inputMode="numeric"
+          maxLength={6}
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+        />
+      </label>
+      {problem && <p role="alert">{problem}</p>}
+      <div className="details-actions">
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={
+            busy ||
+            !address.trim() ||
+            (code.trim() !== "" && code.trim().length !== 6)
+          }
+        >
+          {code.trim() ? "Pair again" : "Save address"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** What is chosen to mirror, as the user sees it right now. */
+interface Choice {
+  all: boolean;
+  slugs: string[];
+}
+
 function Mirror({
   status,
   onChanged,
@@ -160,26 +272,79 @@ function Mirror({
 }) {
   const { host, config } = status;
   const [preview, setPreview] = useState<MirrorPreview | null>(null);
+  // The server's Vibes live apart from the plan: a change of choice makes the
+  // plan stale, but the list to choose from stays.
+  const [serverVibes, setServerVibes] = useState<MirrorVibe[]>([]);
+  const [missingVibes, setMissingVibes] = useState<string[]>([]);
   const [progress, setProgress] = useState<MirrorProgress | null>(null);
   const [busy, setBusy] = useState(false);
   const [running, setRunning] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
 
-  const saveScope = async (
-    allTracks: boolean,
-    vibeSlugs: string[],
-    root = config.root,
-  ) => {
-    try {
-      await backend.mirrorSetScope(host.host_id, root, allTracks, vibeSlugs);
-      setPreview(null);
-      onChanged();
-    } catch (error) {
-      notifyError(`Couldn't save the choice: ${errorMessage(error)}`);
+  // A click shows at once. Each change is built on the latest choice, not on
+  // the last one loaded, and saved in order, so quick clicks all count.
+  const [choice, setChoice] = useState<Choice>({
+    all: config.all_tracks,
+    slugs: config.vibe_slugs,
+  });
+  const latest = useRef(choice);
+  const stored = useRef(choice);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const inFlight = useRef(0);
+  const [saving, setSaving] = useState(0);
+
+  useEffect(() => {
+    latest.current = choice;
+  }, [choice]);
+  useEffect(() => {
+    stored.current = { all: config.all_tracks, slugs: config.vibe_slugs };
+  }, [config]);
+
+  // What the backend holds changes by itself too: a pass follows a Vibe the
+  // server renamed. It is taken over unless a click is still being saved.
+  const [seen, setSeen] = useState(config);
+  if (config !== seen) {
+    setSeen(config);
+    if (saving === 0) {
+      setChoice({ all: config.all_tracks, slugs: config.vibe_slugs });
     }
+  }
+
+  const change = (next: Choice) => {
+    latest.current = next;
+    setChoice(next);
+    setPreview(null);
+    inFlight.current += 1;
+    setSaving((n) => n + 1);
+    queue.current = queue.current.then(async () => {
+      try {
+        const saved = await backend.mirrorSetScope(
+          host.host_id,
+          config.root,
+          next.all,
+          next.slugs,
+        );
+        stored.current = {
+          all: saved.config.all_tracks,
+          slugs: saved.config.vibe_slugs,
+        };
+        onChanged();
+      } catch (error) {
+        notifyError(`Couldn't save the choice: ${errorMessage(error)}`);
+        // Back to what is stored, unless a later click has more to say.
+        if (inFlight.current === 1) {
+          latest.current = stored.current;
+          setChoice(stored.current);
+        }
+      } finally {
+        inFlight.current -= 1;
+        setSaving((n) => n - 1);
+      }
+    });
   };
 
-  const chooseScope = async (allTracks: boolean) => {
-    if (allTracks) {
+  const chooseScope = async (all: boolean) => {
+    if (all) {
       const ok = await confirmAction({
         title: "Mirror every track?",
         body: "A full mirror of a large lossless library can take hundreds of gigabytes. Use Check the server first to see the size.",
@@ -187,20 +352,28 @@ function Mirror({
       });
       if (!ok) return;
     }
-    await saveScope(allTracks, config.vibe_slugs);
+    change({ all, slugs: latest.current.slugs });
   };
 
   const toggleVibe = (slug: string) => {
-    const next = config.vibe_slugs.includes(slug)
-      ? config.vibe_slugs.filter((s) => s !== slug)
-      : [...config.vibe_slugs, slug];
-    void saveScope(config.all_tracks, next);
+    const { all, slugs } = latest.current;
+    change({
+      all,
+      slugs: slugs.includes(slug)
+        ? slugs.filter((s) => s !== slug)
+        : [...slugs, slug],
+    });
   };
 
   const check = async () => {
     setBusy(true);
     try {
-      setPreview(await backend.mirrorPreview(host.host_id));
+      const checked = await backend.mirrorPreview(host.host_id);
+      setPreview(checked);
+      setServerVibes(checked.server_vibes);
+      setMissingVibes(checked.plan.missing_vibes);
+      // Looking at the server may have saved a Vibe that was renamed there.
+      onChanged();
     } catch (error) {
       notifyError(`Couldn't check the server: ${errorMessage(error)}`);
     } finally {
@@ -216,6 +389,7 @@ function Mirror({
       const report = await backend.mirrorRun(host.host_id, setProgress);
       await reloadTracks();
       setPreview(null);
+      setMissingVibes(report.missing_vibes);
       onChanged();
       notify(reportMessage(report));
     } catch (error) {
@@ -227,6 +401,24 @@ function Mirror({
     }
   };
 
+  const reconnect = async (addresses: string[], code: string) => {
+    setBusy(true);
+    try {
+      await backend.mirrorReconnect(host.host_id, addresses, code || null);
+      setReconnecting(false);
+      onChanged();
+      notify(
+        code
+          ? `Paired again with ${host.name}.`
+          : `Reconnected to ${host.name}.`,
+      );
+    } catch (error) {
+      notifyError(`Couldn't reconnect: ${errorMessage(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const unlink = async () => {
     const unsent =
       status.pending_ops > 0
@@ -234,7 +426,7 @@ function Mirror({
         : "";
     const ok = await confirmAction({
       title: `Stop mirroring ${host.name}?`,
-      body: `Your mirrored files and their tracks stay exactly where they are. Overtone just stops syncing with the server.${unsent}`,
+      body: `Your mirrored files and their tracks stay exactly where they are. Overtone just stops syncing with the server.${unsent} If only its address changed, use Reconnect instead.`,
       confirmLabel: "Stop mirroring",
       danger: true,
     });
@@ -252,12 +444,16 @@ function Mirror({
   const toDownload = plan ? plan.download.length + plan.superseded.length : 0;
   const tooBig =
     preview?.free_bytes != null && preview.download_bytes > preview.free_bytes;
-  const slugs = new Set([
-    ...config.vibe_slugs,
-    ...(preview?.server_vibes.map((v) => v.slug) ?? []),
-  ]);
+  const slugs = new Set([...choice.slugs, ...serverVibes.map((v) => v.slug)]);
   const vibeName = (slug: string) =>
-    preview?.server_vibes.find((v) => v.slug === slug)?.path ?? slug;
+    serverVibes.find((v) => v.slug === slug)?.path ?? slug;
+  // Only what is chosen counts: a Vibe the user took out needs no warning.
+  const missing = choice.all
+    ? []
+    : missingVibes.filter((slug) => choice.slugs.includes(slug));
+  // The server must not be asked while a choice is still on its way to being
+  // saved: the pass would use the old one.
+  const waiting = busy || saving > 0;
 
   return (
     <div className="companion-host">
@@ -286,7 +482,7 @@ function Mirror({
           <input
             type="radio"
             name="mirror-scope"
-            checked={!config.all_tracks}
+            checked={!choice.all}
             onChange={() => void chooseScope(false)}
           />{" "}
           The Vibes I choose
@@ -295,18 +491,18 @@ function Mirror({
           <input
             type="radio"
             name="mirror-scope"
-            checked={config.all_tracks}
+            checked={choice.all}
             onChange={() => void chooseScope(true)}
           />{" "}
           Everything on the server
         </label>
-        {!config.all_tracks && (
+        {!choice.all && (
           <div className="vibe-chip-list">
             {[...slugs].map((slug) => (
               <label key={slug}>
                 <input
                   type="checkbox"
-                  checked={config.vibe_slugs.includes(slug)}
+                  checked={choice.slugs.includes(slug)}
                   onChange={() => toggleVibe(slug)}
                 />{" "}
                 {vibeName(slug)}
@@ -325,7 +521,7 @@ function Mirror({
         <button
           type="button"
           className="btn"
-          disabled={busy}
+          disabled={waiting}
           onClick={() => void check()}
         >
           <Search size={14} aria-hidden="true" />
@@ -334,7 +530,7 @@ function Mirror({
         <button
           type="button"
           className="btn btn-primary"
-          disabled={busy || tooBig}
+          disabled={waiting || tooBig}
           onClick={() => void run()}
         >
           <RefreshCw size={14} aria-hidden="true" />
@@ -353,6 +549,16 @@ function Mirror({
         <button
           type="button"
           className="btn"
+          aria-expanded={reconnecting}
+          disabled={busy}
+          onClick={() => setReconnecting(!reconnecting)}
+        >
+          <Wifi size={14} aria-hidden="true" />
+          Reconnect
+        </button>
+        <button
+          type="button"
+          className="btn"
           disabled={busy}
           onClick={() => void unlink()}
         >
@@ -360,6 +566,14 @@ function Mirror({
           Stop mirroring
         </button>
       </div>
+
+      {reconnecting && (
+        <ReconnectForm
+          host={host}
+          busy={busy}
+          onSubmit={(addresses, code) => void reconnect(addresses, code)}
+        />
+      )}
 
       {running && (
         <p role="status">
@@ -376,11 +590,29 @@ function Mirror({
             : `${plural(toDownload, "track")} to download (${formatBytes(preview.download_bytes)}).`}{" "}
           {plan.link.length > 0 &&
             `${plural(plan.link.length, "track")} you already have will be linked. `}
+          {plan.moved.length > 0 &&
+            `${plural(plan.moved.length, "track")} moved on the server will keep ${plan.moved.length === 1 ? "its" : "their"} file. `}
           {`${plan.already} already mirrored.`}
           {preview.free_bytes != null &&
             ` ${formatBytes(preview.free_bytes)} free.`}
           {tooBig && " That does not fit. Choose fewer Vibes or free up space."}
         </p>
+      )}
+      {missing.length > 0 && (
+        <section
+          className="companion-rejected"
+          aria-label="Vibes the server no longer has"
+        >
+          <h4>Vibes the server no longer has</h4>
+          <ul>
+            {missing.map((slug) => (
+              <li key={slug}>
+                <span>{missingVibeSentence(vibeName(slug))}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="dim">Untick one to stop choosing it.</p>
+        </section>
       )}
       {plan && plan.unmatched.length > 0 && (
         <section className="companion-rejected" aria-label="Tracks to sort out">
@@ -459,10 +691,18 @@ function DesktopMirrorCard({ onChanged }: { onChanged?: () => void }) {
   const visible = useUi((s) => s.view === "settings");
   const [statuses, setStatuses] = useState<MirrorStatus[] | null>(null);
 
+  // Answers can arrive out of order, and an old one must not replace a new one.
+  const asked = useRef(0);
   const refresh = useCallback(() => {
-    backend.mirrorStatus().then(setStatuses, (error: unknown) => {
-      notifyError(`Couldn't load the mirror: ${errorMessage(error)}`);
-    });
+    const mine = ++asked.current;
+    backend.mirrorStatus().then(
+      (loaded) => {
+        if (mine === asked.current) setStatuses(loaded);
+      },
+      (error: unknown) => {
+        notifyError(`Couldn't load the mirror: ${errorMessage(error)}`);
+      },
+    );
   }, []);
 
   // Edits made in other views change how many wait to be sent.

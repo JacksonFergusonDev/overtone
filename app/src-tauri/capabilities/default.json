@@ -131,6 +131,7 @@
     "allow-mirror-run",
     "allow-mirror-cancel",
     "allow-mirror-unlink",
+    "allow-mirror-reconnect",
     "allow-companion-revoke-device",
     "allow-companion-status",
     "allow-companion-pair",

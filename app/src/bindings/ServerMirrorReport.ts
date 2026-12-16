@@ -4,12 +4,27 @@ import type { ServerMirrorFailure } from "./ServerMirrorFailure";
 /**
  * What a pass did.
  */
-export type ServerMirrorReport = { linked: number, downloaded: number, superseded: number, gone: number, failed: Array<ServerMirrorFailure>, 
+export type ServerMirrorReport = { linked: number, 
+/**
+ * Tracks the server moved, which kept their files and were linked to the
+ * server's new track.
+ */
+moved: number, downloaded: number, superseded: number, gone: number, failed: Array<ServerMirrorFailure>, 
 /**
  * The disk is too full: nothing was downloaded, or, if something else
  * filled it meanwhile, the pass stopped before the next file.
  */
-out_of_space: boolean, cancelled: boolean, bytes_downloaded: number, 
+out_of_space: boolean, cancelled: boolean, 
+/**
+ * Why the pass ended before it was done, when going on was pointless: the
+ * server turned this Mac away or stopped answering, or the folder is gone.
+ * What finished before stays.
+ */
+stopped: string | null, 
+/**
+ * Chosen Vibes the server does not have, so nothing was mirrored for them.
+ */
+missing_vibes: Array<string>, bytes_downloaded: number, 
 /**
  * Edits made here that the server took.
  */

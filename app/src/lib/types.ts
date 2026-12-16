@@ -121,6 +121,7 @@ export type { CompanionRejectedOp } from "../bindings/CompanionRejectedOp";
 export type { MirrorPreview } from "../bindings/MirrorPreview";
 export type { MirrorProgress } from "../bindings/MirrorProgress";
 export type { MirrorStatus } from "../bindings/MirrorStatus";
+export type { MirrorVibe } from "../bindings/MirrorVibe";
 export type { ServerMirrorReport } from "../bindings/ServerMirrorReport";
 export type { CompanionServerStatus } from "../bindings/CompanionServerStatus";
 export type { PairingPayload } from "../bindings/PairingPayload";

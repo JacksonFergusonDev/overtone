@@ -158,6 +158,8 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         mirror::mirror_cancel,
         #[cfg(desktop)]
         mirror::mirror_unlink,
+        #[cfg(desktop)]
+        mirror::mirror_reconnect,
     ])
 }
 

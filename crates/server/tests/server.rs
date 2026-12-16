@@ -12,6 +12,7 @@ use overtone_companion::{
     sync_with_host,
 };
 use overtone_library::Library;
+use overtone_model::{TrackId, VibeId};
 use overtone_server::{RunningServer, ServerConfig, ServerError, run_pass};
 use overtone_testkit::{Fixture, Signal, write_fixture};
 use tempfile::TempDir;
@@ -443,6 +444,159 @@ fn refuses_a_state_folder_that_overlaps_the_music() {
 }
 
 #[test]
+fn refuses_a_state_folder_that_reaches_the_music_through_parent_folders() {
+    let env = env();
+    let mut config = config(&env);
+    // `nope` does not exist, so the path can't be resolved as it is written.
+    config.state_dir = env.scratch.join("nope/../../music/data");
+    let refused = config.prepare().expect_err("inside the music");
+    assert!(
+        matches!(refused, ServerError::StateInsideMusic { .. }),
+        "{refused}"
+    );
+    assert!(!env.music.join("data").exists(), "nothing was created");
+    assert!(!env.scratch.join("nope").exists(), "nothing was created");
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Runtime::new().expect("runtime")
+}
+
+/// `(path, missing)` of every track, by path.
+fn tracks(env: &Env) -> Vec<(String, bool)> {
+    let mut tracks: Vec<_> = library(env)
+        .tracks()
+        .expect("tracks")
+        .into_iter()
+        .map(|track| (track.path, track.missing_since.is_some()))
+        .collect();
+    tracks.sort();
+    tracks
+}
+
+#[test]
+fn a_music_folder_taken_out_of_the_settings_is_no_longer_served() {
+    let env = env();
+    let mut config = config(&env);
+    let old = SystemTime::now() - Duration::from_hours(1);
+    let other = env.scratch.join("other");
+    for (path, seed) in [(env.music.join("a.flac"), 1), (other.join("b.flac"), 2)] {
+        write_track(&path, seed, Fixture::Flac { bits: 16 });
+        set_mtime(&path, old);
+    }
+    config.music_roots.push(other.clone());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let prepared = config.prepare().expect("prepare");
+    run_pass(&prepared, config.settle, 2, &cancel).expect("both folders");
+    let b = other.join("b.flac").to_str().expect("utf-8").to_owned();
+    let vibe = {
+        let lib = library(&env);
+        let vibe = lib
+            .create_vibe(&"Dubs".parse().expect("path"))
+            .expect("vibe");
+        let id = lib.track_by_path(&b).expect("query").expect("track").id;
+        lib.assign_vibe(&[id], vibe.id).expect("assign");
+        vibe.id
+    };
+
+    // One `scan` of one folder leaves the other alone.
+    config.music_roots.pop();
+    let prepared = config.prepare().expect("prepare");
+    run_pass(&prepared, config.settle, 2, &cancel).expect("one folder");
+    assert!(tracks(&env).iter().all(|(_, missing)| !missing));
+
+    // The server starting without it drops it, and does not read it again.
+    let late = other.join("late.flac");
+    write_track(&late, 3, Fixture::Flac { bits: 16 });
+    set_mtime(&late, old);
+    let runtime = runtime();
+    let server = runtime
+        .block_on(RunningServer::start(config.clone()))
+        .expect("start");
+    runtime.block_on(server.shutdown());
+    run_pass(&prepared, config.settle, 2, &cancel).expect("pass");
+    let a = env.music.join("a.flac").to_str().expect("utf-8").to_owned();
+    let mut expected = vec![(a, false), (b.clone(), true)];
+    expected.sort();
+    assert_eq!(tracks(&env), expected);
+    assert!(other.join("b.flac").is_file(), "the file is untouched");
+
+    // Adding it back restores the track with its Vibe.
+    config.music_roots.push(other);
+    let prepared = config.prepare().expect("prepare");
+    run_pass(&prepared, config.settle, 2, &cancel).expect("pass");
+    assert!(tracks(&env).iter().all(|(_, missing)| !missing));
+    let back = library(&env).track_by_path(&b).expect("query").expect("b");
+    assert_eq!(back.vibes, [vibe]);
+}
+
+#[test]
+fn replacing_a_music_folder_with_its_parent_keeps_its_tracks() {
+    let env = env();
+    three_tracks(&env);
+    let mut config = config(&env);
+    config.music_roots = vec![env.music.join("sub")];
+    let cancel = Arc::new(AtomicBool::new(false));
+    let prepared = config.prepare().expect("prepare");
+    run_pass(&prepared, config.settle, 2, &cancel).expect("pass");
+    assert_eq!(tracks(&env).len(), 2);
+
+    config.music_roots = vec![env.music.clone()];
+    let runtime = runtime();
+    let server = runtime
+        .block_on(RunningServer::start(config))
+        .expect("start");
+    assert!(
+        tracks(&env).iter().all(|(_, missing)| !missing),
+        "not even for a moment"
+    );
+    runtime.block_on(server.shutdown());
+}
+
+#[test]
+fn a_scan_asked_for_during_an_audit_does_not_wait_for_it() {
+    let env = env();
+    let old = SystemTime::now() - Duration::from_hours(1);
+    // Long enough that one thread needs seconds for all of them. Generating
+    // the audio takes longer than that, so it is made once and copied.
+    let signal = Signal {
+        seconds: 30.0,
+        ..Signal::cd(18_000.0)
+    };
+    let first = env.music.join("00.flac");
+    write_fixture(&first, &signal, Fixture::Flac { bits: 16 }).expect("fixture");
+    set_mtime(&first, old);
+    for copy in 1..12 {
+        let path = env.music.join(format!("{copy:02}.flac"));
+        std::fs::copy(&first, &path).expect("copy");
+        set_mtime(&path, old);
+    }
+    let mut config = config(&env);
+    config.audit_threads = 1;
+    let runtime = runtime();
+    let server = runtime
+        .block_on(RunningServer::start(config))
+        .expect("start");
+    let audited = || {
+        library(&env)
+            .tracks()
+            .expect("tracks")
+            .iter()
+            .filter(|track| track.quality.is_some())
+            .count()
+    };
+    wait_for("the first scan", || tracks(&env).len() == 12);
+    let late = env.music.join("late.flac");
+    write_track(&late, 99, Fixture::Flac { bits: 16 });
+    set_mtime(&late, old);
+    server.scan_now();
+    wait_for("the new file", || tracks(&env).len() == 13);
+    assert!(audited() < 12, "the audit was still going");
+    wait_for("the audit to go on and finish", || audited() == 13);
+    runtime.block_on(server.shutdown());
+}
+
+#[test]
 fn refuses_a_missing_or_absent_music_folder() {
     let env = env();
     let none = ServerConfig {
@@ -711,6 +865,341 @@ fn pairing_and_device_commands_leave_an_old_library_to_the_server() {
     overtone_server::pairing::list_devices(&env.state).expect("then it works");
 }
 
+/// Phones paired with a running server over a scanned library, and a copy of
+/// the whole state folder (database and epoch marker) taken after that and
+/// before anything else changes.
+struct Restorable {
+    env: Env,
+    runtime: tokio::runtime::Runtime,
+    server: Option<RunningServer>,
+    host_id: String,
+    phones: Vec<Library>,
+    track: TrackId,
+    folder_copy: PathBuf,
+}
+
+impl Restorable {
+    fn new(phones: usize) -> Self {
+        let env = env();
+        three_tracks(&env);
+        let config = config(&env);
+        let prepared = config.prepare().expect("prepare");
+        // Scanned and audited before the server starts, so nothing it does in
+        // the background changes the library while the test counts revisions.
+        let cancel = Arc::new(AtomicBool::new(false));
+        run_pass(&prepared, config.settle, 2, &cancel).expect("pass");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let server = runtime
+            .block_on(RunningServer::start(config))
+            .expect("start");
+        let mut host_id = String::new();
+        let phones = (0..phones)
+            .map(|n| {
+                let (phone, id) = pair_phone(&env, &server, &format!("phone-{n}"));
+                host_id = id;
+                phone
+            })
+            .collect();
+        let track = library(&env).tracks().expect("tracks")[0].id;
+
+        let folder_copy = env.scratch.join("state-folder-copy");
+        std::fs::create_dir_all(&folder_copy).expect("mkdir");
+        library(&env)
+            .backup_to(&folder_copy.join("library.sqlite"))
+            .expect("backup");
+        std::fs::copy(
+            env.state.join("catalog-epoch"),
+            folder_copy.join("catalog-epoch"),
+        )
+        .expect("marker");
+        Self {
+            env,
+            runtime,
+            server: Some(server),
+            host_id,
+            phones,
+            track,
+            folder_copy,
+        }
+    }
+
+    /// The library goes on: five Vibes, which every phone is told about.
+    /// Returns their IDs.
+    fn life_goes_on(&mut self) -> Vec<VibeId> {
+        let lib = library(&self.env);
+        let ids = ["Dubs", "Rollers", "Deep", "Garage", "Peak"]
+            .map(|name| {
+                lib.create_vibe(&name.parse().expect("path"))
+                    .expect("vibe")
+                    .id
+            })
+            .to_vec();
+        for n in 0..self.phones.len() {
+            self.sync(n);
+        }
+        ids
+    }
+
+    fn sync(&mut self, phone: usize) {
+        sync(&mut self.phones[phone], &self.host_id);
+    }
+
+    /// Stops the server, puts the copy of the whole state folder back, and
+    /// starts the server again. The marker agrees with the database, so the
+    /// check at start sees nothing wrong.
+    fn restore_the_state_folder(&mut self) {
+        let old = self.server.take().expect("running");
+        self.runtime.block_on(old.shutdown());
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(self.env.state.join(format!("library.sqlite{suffix}")));
+        }
+        for file in ["library.sqlite", "catalog-epoch"] {
+            std::fs::copy(self.folder_copy.join(file), self.env.state.join(file)).expect("restore");
+        }
+        let server = self
+            .runtime
+            .block_on(RunningServer::start(config(&self.env)))
+            .expect("restart");
+        let url = format!("http://{}", server.addr());
+        for phone in &self.phones {
+            phone
+                .update_companion_host_address(&self.host_id, &url)
+                .expect("new address");
+        }
+        self.server = Some(server);
+    }
+
+    fn epoch(&self) -> String {
+        library(&self.env).companion_catalog_epoch().expect("epoch")
+    }
+
+    fn marker(&self) -> String {
+        std::fs::read_to_string(self.env.state.join("catalog-epoch")).expect("marker")
+    }
+
+    fn phone_epoch(&self, phone: usize) -> Option<String> {
+        self.phones[phone]
+            .companion_host_epoch(&self.host_id)
+            .expect("epoch")
+    }
+
+    fn phone_vibe_names(&self, phone: usize) -> Vec<String> {
+        let vibes = self.phones[phone].vibes().expect("vibes");
+        vibes.iter().map(|v| v.path.to_string()).collect()
+    }
+
+    fn finish(mut self) {
+        let server = self.server.take().expect("running");
+        self.runtime.block_on(server.shutdown());
+    }
+}
+
+/// The queued form of an edit that puts `track` in the Vibe `dubs`, as the
+/// phone names it with the host's ID.
+fn assign_to_dubs(track: TrackId, dubs: VibeId) -> String {
+    format!(
+        r#"{{"kind":"vibe_assign","remote_track_id":{},"vibe_slug":"dubs","vibe_id":{}}}"#,
+        track.0, dubs.0
+    )
+}
+
+#[test]
+fn a_restored_state_folder_is_noticed_by_a_phone_that_saw_later_data() {
+    let mut host = Restorable::new(2);
+    let made = host.life_goes_on();
+    let before = host.epoch();
+    let told = library(&host.env).companion_server_rev().expect("rev");
+
+    host.restore_the_state_folder();
+    // The marker came back with the database, so the check at start saw
+    // nothing wrong, and the next Vibe gets an ID that was handed out before.
+    assert_eq!(host.epoch(), before);
+    let reused = library(&host.env)
+        .create_vibe(&"Studio".parse().expect("path"))
+        .expect("vibe")
+        .id;
+    assert_eq!(reused, made[0]);
+    assert!(library(&host.env).companion_server_rev().expect("rev") < told);
+
+    // A phone that had seen the later data asks. The host can tell.
+    host.sync(0);
+    let rotated = host.epoch();
+    assert_ne!(rotated, before, "a new epoch");
+    assert!(host.marker().starts_with(&rotated), "the marker has it too");
+    assert_eq!(host.phone_epoch(0), Some(rotated.clone()));
+    let names = host.phone_vibe_names(0);
+    assert!(names.contains(&"Studio".to_owned()), "{names:?}");
+    assert!(
+        !names.contains(&"Rollers".to_owned()),
+        "the phone took the full catalog, which lacks what the restore took back: {names:?}"
+    );
+
+    // IDs from the host's database now start well above any handed out before.
+    let first_new = library(&host.env)
+        .create_vibe(&"Late".parse().expect("path"))
+        .expect("vibe")
+        .id;
+    let handed_out = made.iter().max().expect("made");
+    assert!(first_new > *handed_out, "{first_new:?} was handed out");
+    assert!(
+        first_new.0 > 1_000_000 && first_new.0 < 2_000_000,
+        "skipped ahead once: {first_new:?}"
+    );
+
+    // A second phone that saw the same later data, with the epoch from before
+    // the restore, proves nothing more: the epoch it names is already gone.
+    host.sync(1);
+    assert_eq!(host.epoch(), rotated, "still one new epoch");
+    assert_eq!(host.phone_epoch(1), Some(rotated));
+    assert!(
+        !host.phone_vibe_names(1).contains(&"Rollers".to_owned()),
+        "and took the full catalog too"
+    );
+    let next = library(&host.env)
+        .create_vibe(&"Later".parse().expect("path"))
+        .expect("vibe")
+        .id;
+    assert_eq!(next.0, first_new.0 + 1, "IDs were skipped once");
+    host.finish();
+}
+
+#[test]
+fn a_queued_edit_for_a_vibe_whose_id_was_reused_after_a_restore_lands_nowhere() {
+    let mut host = Restorable::new(1);
+    let made = host.life_goes_on();
+    // On the phone, the user puts a track in Dubs, the first Vibe made.
+    let dubs = made[0];
+    let payload = assign_to_dubs(host.track, dubs);
+    host.phones[0]
+        .enqueue_companion_op("assign-dubs", &host.host_id, "vibe_assign", &payload)
+        .expect("queue");
+
+    host.restore_the_state_folder();
+    // Another Vibe now has Dubs's ID.
+    let studio = library(&host.env)
+        .create_vibe(&"Studio".parse().expect("path"))
+        .expect("vibe")
+        .id;
+    assert_eq!(studio, dubs);
+
+    host.sync(0);
+    assert_eq!(
+        library(&host.env).track(host.track).expect("track").vibes,
+        [],
+        "the edit did not land in Studio"
+    );
+    // It was for Dubs, which the restored host does not have: refused, and
+    // kept in the list of edits the host turned down.
+    let rejected = host.phones[0].list_rejected_companion_ops().expect("list");
+    assert_eq!(rejected.len(), 1);
+    assert!(
+        rejected[0].reason.contains("dubs"),
+        "{}",
+        rejected[0].reason
+    );
+    assert_eq!(
+        host.phones[0]
+            .companion_outbox_count(&host.host_id)
+            .expect("count"),
+        0
+    );
+    host.finish();
+}
+
+#[test]
+fn phones_that_find_a_restore_at_the_same_moment_start_one_new_epoch() {
+    let mut host = Restorable::new(6);
+    host.life_goes_on();
+    let before = host.epoch();
+    let told = host.phones[0]
+        .companion_host(&host.host_id)
+        .expect("query")
+        .expect("host")
+        .last_rev;
+
+    // The race is a matter of microseconds, so the restore happens several
+    // times, with every phone back at what it saw before it.
+    for round in 0..12 {
+        host.restore_the_state_folder();
+        for phone in &host.phones {
+            phone
+                .update_companion_host_sync(&host.host_id, told)
+                .expect("rev");
+            phone
+                .set_companion_host_epoch(&host.host_id, &before)
+                .expect("epoch");
+        }
+        let hosts: Vec<_> = host
+            .phones
+            .iter()
+            .map(|phone| {
+                phone
+                    .companion_host(&host.host_id)
+                    .expect("query")
+                    .expect("host")
+            })
+            .collect();
+        let start = std::sync::Barrier::new(host.phones.len());
+        std::thread::scope(|scope| {
+            for (phone, paired) in host.phones.iter_mut().zip(&hosts) {
+                let start = &start;
+                scope.spawn(move || {
+                    start.wait();
+                    sync_with_host(phone, paired).expect("sync");
+                });
+            }
+        });
+
+        let rotated = host.epoch();
+        assert_ne!(rotated, before, "round {round}");
+        let first_new = library(&host.env)
+            .create_vibe(&"Late".parse().expect("path"))
+            .expect("vibe")
+            .id;
+        assert!(
+            first_new.0 > 1_000_000 && first_new.0 < 2_000_000,
+            "round {round}: IDs were skipped once, not once per phone: {first_new:?}"
+        );
+        for phone in 0..host.phones.len() {
+            assert_eq!(host.phone_epoch(phone), Some(rotated.clone()));
+        }
+    }
+    host.finish();
+}
+
+#[test]
+fn an_ordinary_phone_never_starts_a_new_catalog_epoch() {
+    let mut host = Restorable::new(2);
+    let made = host.life_goes_on();
+    let epoch = host.epoch();
+
+    // A phone behind the host, a phone level with it, edits sent in both
+    // directions, and a host that has moved on since the phone's last sync.
+    let lib = library(&host.env);
+    lib.create_vibe(&"Newer".parse().expect("path"))
+        .expect("vibe");
+    host.sync(0);
+    host.sync(0);
+    let payload = assign_to_dubs(host.track, made[0]);
+    host.phones[1]
+        .enqueue_companion_op("assign", &host.host_id, "vibe_assign", &payload)
+        .expect("queue");
+    host.sync(1);
+    host.sync(1);
+    lib.unassign_vibe(&[host.track], made[0]).expect("unassign");
+    host.sync(1);
+    host.sync(0);
+
+    assert_eq!(host.epoch(), epoch);
+    let next = lib
+        .create_vibe(&"Next".parse().expect("path"))
+        .expect("vibe")
+        .id;
+    assert!(next.0 < 1_000, "no IDs were skipped: {next:?}");
+    assert_eq!(host.phone_epoch(0), Some(epoch));
+    host.finish();
+}
+
 #[test]
 fn a_removal_is_still_remembered_after_months_of_scheduled_passes() {
     const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -751,6 +1240,8 @@ fn a_removal_is_still_remembered_after_months_of_scheduled_passes() {
                     vibe_id: Some(vibe.0),
                 },
             }],
+            catalog_epoch: None,
+            last_rev: None,
         },
     )
     .expect("ops");

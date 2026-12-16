@@ -116,6 +116,7 @@ const COMMANDS: &[&str] = &[
     "mirror_run",
     "mirror_cancel",
     "mirror_unlink",
+    "mirror_reconnect",
     "companion_revoke_device",
     "companion_status",
     "companion_pair",

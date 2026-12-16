@@ -45,9 +45,10 @@ A Raspberry Pi has no clock that runs while it is off, and the server uses the t
 
 ## Add music
 
-Copy files into the music folder over SMB, SFTP, or rsync. The server notices new files at its next scan (every 10 minutes by default). `sudo systemctl reload overtone-server` scans at once. Files that were modified in the last 30 seconds wait for the next scan, so a copy that is still running is not read half finished.
+Copy files into the music folder over SMB, SFTP, or rsync. The server notices new files at its next scan (every 10 minutes by default). `sudo systemctl reload overtone-server` scans at once, also while new tracks are still being analyzed: the analysis pauses after the track it is on and goes on after the scan. Files that were modified in the last 30 seconds wait for the next scan, so a copy that is still running is not read half finished.
 
 - Do not rename or move files after they are scanned. A moved file looks like a new track, and the old one is flagged missing with its Vibes still attached.
+- If you take a folder out of `OVERTONE_SERVER_MUSIC` and restart the server, its tracks are flagged missing. They keep their Vibes and reviews, and come back if you add the folder again.
 - Never run `rsync --delete` into the music folder, and don't clean it up from the server's side while the server runs. Overtone never deletes your files, but another program can.
 - If your music is on a disk of its own, it can be unplugged: while the music folder is empty, the server leaves its tracks alone and says so in the log. If the disk is mounted on a folder inside the music folder, its tracks are flagged missing until it is back. Nothing is lost either way.
 - Raise the scan interval, or turn scans off (`OVERTONE_SERVER_SCAN_MINUTES=0`) and reload when you add music, if scanning a very large folder on a slow disk is too much work to repeat every 10 minutes.
@@ -68,7 +69,7 @@ sudo -u overtone overtone-server pair --state-dir /var/lib/overtone-server --pub
 
 It prints a QR code, the address, and a 6-digit code. In Overtone on your phone, open **Settings > Desktop companion** and tap **Scan QR code**, or type the address and code. The code works once and expires after 5 minutes. After five wrong guesses it stops working, and you run `pair` again for a new one.
 
-`--public-url` is the address your phone uses to reach the server. Give it more than once to list several, tried in order. If the server listens on a network address (see below), you can give that address instead, for example `--bind 100.101.102.103:4242`. The command does not read `/etc/overtone-server.env`, so without either option it assumes the server listens on loopback only, which a phone can't reach, and asks for `--public-url`.
+`--public-url` is the address your phone uses to reach the server. Give it more than once to list several, tried in order. If the server listens on a network address (see below), you can leave it out: `pair` uses the address the server last started on. A server that listens on loopback only has no address a phone can use, so `pair` asks for `--public-url`.
 
 ## See and remove paired phones
 
@@ -104,9 +105,17 @@ If you use Serato, Rekordbox, or Traktor, your DJ software needs real files at s
 
 Overtone only adds files to the mirror folder. It never deletes, replaces, or moves one. A track the server removes stays on your Mac and is listed under **Removed from the server**. If the server's audio for a track changes, the new audio arrives as a new file and the old one is listed under **Replaced on the server**, for you to decide about.
 
+If the server moves a file to another folder, Overtone sees it as a new track with the same audio. It does not download it again: your copy stays where it is, keeps its place in your crates, and is linked to the track's new place on the server. The track loses its Vibes on the server when it moves. Your Mac's copy keeps them.
+
+If you rename a Vibe you chose, on the server or on your Mac, Overtone follows it and keeps mirroring it. If the server no longer has a Vibe you chose (it was deleted there), the card says so ("Dubs is no longer on the server, so nothing is mirrored for it.") and the pass says so too, and the tracks you already have stay. Untick the Vibe to stop choosing it. Overtone learns a Vibe's identity the next time you click **Check the server** or **Mirror now** after you choose it, so click one of them once after choosing.
+
+A pass stops early, and tells you why, when going on would not help: the server doesn't answer, it no longer accepts this Mac, or the mirror folder is gone (an unplugged disk). Files that finished stay, and the next pass picks up the rest.
+
+If the server gets a new address, or was reset, or its pairing with this Mac was revoked, click **Reconnect**. Enter the new address, and a new pairing code (or paste the pairing link) if the server asks for one. Your folder, Vibe choices, mirrored files, and edits you haven't sent all stay. You don't need **Stop mirroring** for this.
+
 While a Mac mirrors a server, it stops hosting for phones. Pair your phone with the server instead. Edits you make to a mirrored track (Vibes, metadata, reviews) go to the server on the next mirror pass. Edits made on the server after a track is first mirrored do not come to your Mac yet. The card shows how many edits wait to be sent, and lists any the server didn't take because it had a newer one. Edits you make with `overtone-cli` are not sent, and deleting a Vibe on your Mac leaves it on the server.
 
-To end it, click **Stop mirroring**. Your files and tracks stay. Then revoke `"Mac mirror"` on the server as shown under [See and remove paired phones](#see-and-remove-paired-phones), so the Mac's old pairing stops working.
+To end it for good, click **Stop mirroring**. Your files and tracks stay. Then revoke `"Mac mirror"` on the server as shown under [See and remove paired phones](#see-and-remove-paired-phones), so the Mac's old pairing stops working.
 
 ## What is not tested
 
