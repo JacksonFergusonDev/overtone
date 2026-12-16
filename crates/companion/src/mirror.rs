@@ -176,7 +176,7 @@ pub fn plan_mirror(
                 plan.link.push((*only, track.remote_track_id, hash.to_owned()));
             }
             _ => plan.unmatched.push(unmatched(
-                "Several tracks on this Mac have this audio, so none was picked. Remove the duplicates or link one by hand.",
+                "Several tracks on this Mac have this audio, so none was picked. Remove the duplicates, then mirror again.",
             )),
         }
     }

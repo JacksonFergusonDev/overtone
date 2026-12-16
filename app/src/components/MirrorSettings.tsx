@@ -96,8 +96,14 @@ function SetUp({ onDone }: { onDone: () => void }) {
   };
 
   return (
-    <div className="companion-pair">
-      <p className="hint">
+    <form
+      className="companion-pair-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void pair();
+      }}
+    >
+      <p className="dim">
         On the server, run <code>overtone-server pair</code> and enter the
         address and code it shows. You can also paste the pairing link.
       </p>
@@ -134,15 +140,14 @@ function SetUp({ onDone }: { onDone: () => void }) {
       </div>
       <div className="details-actions">
         <button
-          type="button"
+          type="submit"
           className="btn btn-primary"
           disabled={busy || !address.trim() || code.length !== 6 || !root}
-          onClick={() => void pair()}
         >
           Pair with the server
         </button>
       </div>
-    </div>
+    </form>
   );
 }
 
@@ -308,7 +313,7 @@ function Mirror({
               </label>
             ))}
             {slugs.size === 0 && (
-              <span className="hint">
+              <span className="dim">
                 Use Check the server to see its Vibes.
               </span>
             )}
@@ -378,12 +383,14 @@ function Mirror({
         </p>
       )}
       {plan && plan.unmatched.length > 0 && (
-        <section aria-label="Tracks to sort out">
+        <section className="companion-rejected" aria-label="Tracks to sort out">
           <h4>Tracks to sort out</h4>
           <ul>
             {plan.unmatched.map((u) => (
               <li key={u.remote_track_id}>
-                {u.file_name}: {u.reason}
+                <span>
+                  {u.file_name}: {u.reason}
+                </span>
               </li>
             ))}
           </ul>
@@ -399,29 +406,39 @@ function Mirror({
       />
 
       {status.superseded.length > 0 && (
-        <section aria-label="Replaced on the server">
+        <section
+          className="companion-rejected"
+          aria-label="Replaced on the server"
+        >
           <h4>Replaced on the server</h4>
-          <p className="hint">
+          <p className="dim">
             The server has different audio for these now. The new audio came as
             a new file, and these stay for you to decide about.
           </p>
           <ul className="mono">
             {status.superseded.map((t) => (
-              <li key={t.track_id}>{t.path}</li>
+              <li key={t.track_id}>
+                <span>{t.path}</span>
+              </li>
             ))}
           </ul>
         </section>
       )}
       {status.gone.length > 0 && (
-        <section aria-label="Removed from the server">
+        <section
+          className="companion-rejected"
+          aria-label="Removed from the server"
+        >
           <h4>Removed from the server</h4>
-          <p className="hint">
+          <p className="dim">
             The server no longer has these. Overtone never deletes your files,
             so they stay here.
           </p>
           <ul className="mono">
             {status.gone.map((t) => (
-              <li key={t.track_id}>{t.path}</li>
+              <li key={t.track_id}>
+                <span>{t.path}</span>
+              </li>
             ))}
           </ul>
         </section>
@@ -465,7 +482,7 @@ function DesktopMirrorCard({ onChanged }: { onChanged?: () => void }) {
           <h2 id="settings-mirror">Home server mirror</h2>
         </div>
       </header>
-      <p className="hint">
+      <p className="dim">
         Keep real copies of a home server&apos;s tracks in a folder on this Mac,
         so Serato, Rekordbox, and Traktor can use them. Overtone only adds
         files: it never deletes, replaces, or moves one. While this Mac mirrors

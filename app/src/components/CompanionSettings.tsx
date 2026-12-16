@@ -219,7 +219,7 @@ function DesktopCompanionCard({ mirrorChanges }: { mirrorChanges: number }) {
       </p>
 
       {mirroring && !status?.running && (
-        <p className="hint">
+        <p className="dim">
           This Mac mirrors a home server, so it doesn&apos;t host for phones
           too. Pair your phone with the home server instead: it stays on when
           this Mac sleeps.

@@ -37,7 +37,7 @@ export function RejectedEdits({
   return (
     <section className="companion-rejected" aria-label={title}>
       <h4>{title}</h4>
-      <p className="hint">{hint}</p>
+      <p className="dim">{hint}</p>
       <ul>
         {edits.map((op) => (
           <li key={op.id}>

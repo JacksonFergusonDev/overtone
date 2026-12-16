@@ -1696,7 +1696,7 @@ export function createMockBackend(): (
                 remote_track_id: 13,
                 file_name: "Twice on this Mac.flac",
                 reason:
-                  "Several tracks on this Mac have this audio, so none was picked. Remove the duplicates or link one by hand.",
+                  "Several tracks on this Mac have this audio, so none was picked. Remove the duplicates, then mirror again.",
               },
             ],
             already: 18,
