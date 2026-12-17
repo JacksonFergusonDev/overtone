@@ -25,6 +25,8 @@ pub struct IntegrityProgress {
     pub done: u32,
     pub total: u32,
     pub track_id: TrackId,
+    /// Whether the track was checked and found clean. `false` for a damaged
+    /// track and for one this ffmpeg has no decoder for.
     pub clean: bool,
 }
 
@@ -177,7 +179,7 @@ pub fn check_tracks(
                         done: report.checked + report.unsupported,
                         total,
                         track_id,
-                        clean: true,
+                        clean: false,
                     });
                     continue;
                 }
