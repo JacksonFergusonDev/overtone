@@ -99,7 +99,7 @@ The IPC contract and package split are in the [desktop UI plan](../plans/desktop
 Overtone has two themes, chosen in **Settings > Appearance** and saved per device in `localStorage`. `app/src/store/theme.ts` sets `data-theme` on the root element before the first render.
 
 - **Overtone**, the default, is `app/src/styles.css` with nothing on top.
-- **Instrument** is `app/src/themes/instrument.css`, loaded after it. Every rule in it starts with `:root[data-theme="instrument"]`, so it can't change the default. Its tokens, typefaces, and labels follow [house-style](https://github.com/JacksonFergusonDev/house-style), the design system Star Ground uses. House-style gives each project its own accent, so Instrument keeps Overtone's pink, which also keeps the accent distinct from the green **Pass** verdict.
+- **Instrument** is `app/src/themes/instrument.css`, loaded after it. Apart from its font faces, every rule in it is scoped to `:root[data-theme="instrument"]`, so it can't change the default. The scope sits in `:where()`, which adds no specificity, so the focus, pressed, drop, and phone rules in `styles.css` still win over a plain restyle. Its tokens, typefaces, and labels follow [house-style](https://github.com/JacksonFergusonDev/house-style), the design system Star Ground uses. House-style gives each project its own accent, so Instrument keeps Overtone's pink, which also keeps the accent distinct from the green **Pass** verdict.
 
 When you change the interface:
 

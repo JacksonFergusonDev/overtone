@@ -49,4 +49,15 @@ describe("theme", () => {
     expect(useTheme.getState().theme).toBe("instrument");
     expect(applied()).toBe("instrument");
   });
+
+  it("uses the default when saved settings can't be read", async () => {
+    const getItem = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(() => {
+        throw new Error("blocked");
+      });
+    const { useTheme } = await loadTheme();
+    getItem.mockRestore();
+    expect(useTheme.getState().theme).toBe("overtone");
+  });
 });

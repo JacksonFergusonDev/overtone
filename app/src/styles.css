@@ -2132,7 +2132,8 @@ details summary {
 }
 
 /* A native visualizer is drawn behind the page, so the page clears a window
-   for it. The app window's own color, the same as --bg, shows elsewhere. */
+   for it. The app window's own color, the default theme's --bg,
+   shows elsewhere. */
 :root.native-visualizer body,
 :root.native-visualizer .visualizer-view {
   background: transparent;

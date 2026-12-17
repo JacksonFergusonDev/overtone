@@ -27,11 +27,14 @@ export function AppearanceCard() {
               name="theme"
               value={theme}
               checked={current === theme}
+              aria-labelledby={`theme-${theme}-label`}
               aria-describedby={`theme-${theme}-description`}
               onChange={() => setTheme(theme)}
             />
             <span className="theme-option-text">
-              <span className="theme-option-label">{label}</span>
+              <span id={`theme-${theme}-label`} className="theme-option-label">
+                {label}
+              </span>
               <span id={`theme-${theme}-description`} className="dim small">
                 {description}
               </span>

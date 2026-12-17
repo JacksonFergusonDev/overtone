@@ -10,8 +10,8 @@ afterEach(() => {
 
 it("switches the app to the chosen theme", () => {
   render(<AppearanceCard />);
-  const instrument = screen.getByRole("radio", { name: /Instrument/ });
-  expect(screen.getByRole("radio", { name: /Overtone/ })).toBeChecked();
+  const instrument = screen.getByRole("radio", { name: "Instrument" });
+  expect(screen.getByRole("radio", { name: "Overtone" })).toBeChecked();
 
   fireEvent.click(instrument);
 
