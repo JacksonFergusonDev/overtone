@@ -259,38 +259,6 @@ export const EXPLANATIONS = {
       "Below it the same sound is split into four frequency bands, from sub-bass to treble, so you can see which part of the mix is moving. It never draws anything the audio doesn't contain.",
     ],
   },
-  "visualizer.subwoofer": {
-    title: "How Speaker works",
-    intro: [
-      "A three-way tower speaker in a dark room full of dust. Each driver moves with its own part of the sound, split like a real crossover, and blurs across as far as its cone traveled.",
-      "You can watch the sound leave it. Each push of a cone sends a pressure wave out through the air, and a thin sheet of light in front of the speaker shows the dust bunching up where the air is squeezed. Every wave travels at the same speed, slowed right down so you can see it. Low notes leave as wide, slow rings that spread everywhere, and higher notes as tighter rings that the tweeter beams straight ahead. A kick is a single ring, a held bass note a train of them. Waves fade as they spread, and a fainter copy bounces off the floor.",
-    ],
-    list: [
-      {
-        label: "Tweeter",
-        text: "Above 2.2 kHz: hats, cymbals, and the air on top. Its tight rings beam straight ahead and fade soonest.",
-      },
-      {
-        label: "Woofer",
-        text: "140 Hz to 2.2 kHz: bass lines, vocals, synths, snares.",
-      },
-      {
-        label: "Subwoofer",
-        text: "Below 140 Hz: sub-bass and kicks, from the cone and the port below it. Its rings are the widest.",
-      },
-    ],
-  },
-  "visualizer.speakerXray": {
-    title: "How Speaker (X-ray) works",
-    intro: [
-      "An X-ray side view of a three-way speaker cabinet. The cabinet stays sharp while each driver moves with its own part of the sound.",
-    ],
-    list: [
-      { label: "Tweeter", text: "Hats and other highs." },
-      { label: "Woofer", text: "The mids: vocals, synths, snares." },
-      { label: "Subwoofer", text: "Sub-bass and kicks." },
-    ],
-  },
 } satisfies Record<string, Explanation>;
 
 export type InfoTopic = keyof typeof EXPLANATIONS;

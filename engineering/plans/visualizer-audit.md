@@ -12,7 +12,7 @@ How Overtone's 15 visualizers measure up to the [visualizer guidelines](../visua
 | Black Hole | Keep | A standard-setter. |
 | Particles | Keep | A standard-setter, with looks that change shape. |
 | Oscilloscope | Keep | An honest instrument on a believable screen. Its looks already turn into each other. |
-| Speaker | Keep | An honest instrument. Each driver follows its own band. |
+| Speaker | Removed | An honest instrument, later removed on December 17, 2026. |
 | Ink | Rework (in progress) | A handful of separate blurry smears. Being rebuilt on the fluid simulation. |
 | Tunnel | Rework | Strong depth and a clear kick reaction, drawn in flat neon outlines. |
 | Cathedral | Removed | Bright stone fills the frame. Planned as a rework at first, then removed on December 15, 2026 ([issue 93](https://github.com/JacksonFergusonDev/overtone/issues/93)). |

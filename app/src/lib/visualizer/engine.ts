@@ -4,7 +4,6 @@ import type {
   VisualizerSelection,
 } from "../../store/visualizer";
 import { BlackHoleScene } from "./blackHoleScene";
-import { screenVertex } from "./cinematicShaders";
 import { FeedbackScene } from "./feedbackScene";
 import { HdrStage } from "./hdrStage";
 import { AudioLevelTracker, type LoudnessReference } from "./loudness";
@@ -21,8 +20,6 @@ import { MusicEvents } from "./musicEvents";
 import { PulsarScene } from "./pulsarScene";
 import type { MusicState } from "./musicMap";
 import { ScenePaces, type AskPace } from "./scenePace";
-import { SpeakerScene } from "./speakerScene";
-import { speakerXrayFragment } from "./speakerXray";
 import type { SceneContext } from "./scene";
 import {
   BarCadence,
@@ -50,27 +47,6 @@ function signalTexture(
   return texture;
 }
 
-/** A full-screen shader drawn straight to the screen, for the X-ray Speaker. */
-function screen(
-  fragmentShader: string,
-  uniforms: Record<string, THREE.IUniform>,
-) {
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(2, 2),
-    new THREE.ShaderMaterial({
-      vertexShader: screenVertex,
-      fragmentShader,
-      uniforms,
-      depthTest: false,
-      depthWrite: false,
-      toneMapped: false,
-    }),
-  );
-  mesh.frustumCulled = false;
-  mesh.renderOrder = -1;
-  return mesh;
-}
-
 /** The display's own pixel ratio, before the pace lowers it. */
 function fullPixelRatio(): number {
   return Math.min(window.devicePixelRatio || 1, 2);
@@ -83,7 +59,6 @@ export class VisualizerEngine {
   private readonly pulsar: PulsarScene;
   private readonly blackHole: BlackHoleScene;
   private readonly oscilloscope: OscilloscopeScene;
-  private readonly speaker: SpeakerScene;
   private readonly fractal: KishimisuFractalScene;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 160);
@@ -151,8 +126,6 @@ export class VisualizerEngine {
     ink: new THREE.Group(),
     particles: new THREE.Group(),
     oscilloscope: new THREE.Group(),
-    subwoofer: new THREE.Group(),
-    speakerXray: screen(speakerXrayFragment, this.uniforms),
   };
 
   private readonly variations = {
@@ -162,8 +135,6 @@ export class VisualizerEngine {
     ink: new SceneVariations(),
     particles: new SceneVariations(),
     oscilloscope: new SceneVariations(),
-    subwoofer: new SceneVariations(),
-    speakerXray: new SceneVariations(),
   };
   private readonly kickImpact = new BassImpact();
 
@@ -220,8 +191,6 @@ export class VisualizerEngine {
       this.uniforms,
     );
     this.scenes.oscilloscope.add(this.oscilloscope.mesh);
-    this.speaker = new SpeakerScene(this.renderer, this.stage, this.uniforms);
-    this.scenes.subwoofer.add(this.speaker.mesh);
 
     this.scene.add(...Object.values(this.scenes));
     this.paces.start(this.activeScene);
@@ -245,7 +214,6 @@ export class VisualizerEngine {
     this.pulsar.precompile();
     this.blackHole.precompile();
     this.oscilloscope.precompile();
-    this.speaker.precompile();
     this.fractal.precompile();
   }
 
@@ -303,9 +271,6 @@ export class VisualizerEngine {
     if (scene === "oscilloscope" && this.activeScene !== scene) {
       this.oscilloscope.reset();
     }
-    if (scene === "subwoofer" && this.activeScene !== scene) {
-      this.speaker.reset();
-    }
     const changed = this.activeScene !== scene;
     this.activeScene = scene;
     if (changed) {
@@ -348,7 +313,6 @@ export class VisualizerEngine {
     this.pulsar.resize(resolution.x, resolution.y);
     this.blackHole.resize(resolution.x, resolution.y);
     this.oscilloscope.resize(resolution.x, resolution.y);
-    this.speaker.resize(resolution.x, resolution.y);
   }
 
   renderFrame(
@@ -491,9 +455,6 @@ export class VisualizerEngine {
       case "oscilloscope":
         this.oscilloscope.update(dt, frame, uniforms.uVariants.value.z > 0.99);
         break;
-      case "subwoofer":
-        this.speaker.update(dt, frame, uniforms.uVariants.value);
-        break;
       case "fractal":
         if (advance) this.fractal.motion.reseed();
         this.fractal.update(
@@ -544,7 +505,6 @@ export class VisualizerEngine {
     this.pulsar.dispose();
     this.blackHole.dispose();
     this.oscilloscope.dispose();
-    this.speaker.dispose();
     this.stage.dispose();
     this.particles.dispose();
     this.particles.group.removeFromParent();

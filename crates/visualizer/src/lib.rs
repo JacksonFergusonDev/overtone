@@ -29,8 +29,6 @@ pub mod pace;
 #[cfg(feature = "gpu")]
 pub mod particles;
 #[cfg(feature = "gpu")]
-pub mod speaker;
-#[cfg(feature = "gpu")]
 pub mod stage;
 
 #[cfg(feature = "gpu")]

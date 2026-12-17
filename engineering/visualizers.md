@@ -11,7 +11,7 @@ Most rules come from the maintainer's reactions to earlier versions, and say so 
 There are two kinds so far:
 
 - **Worlds** are physical things you look into: a neutron star, a black hole, a cloud of dust. The music pushes on them, and they respond the way matter would. Pulsar, Black Hole, and Particles set the standard.
-- **Instruments** show the sound itself, accurately, on a believable device: Oscilloscope draws the waveform, Speaker moves each driver with its own band. An instrument never shows something the signal doesn't contain.
+- **Instruments** show the sound itself, accurately, on a believable device: Oscilloscope draws the waveform and its four frequency bands. An instrument never shows something the signal doesn't contain.
 
 **A new kind needs the maintainer's permission.** These two aren't meant to be the last, but don't build a visualizer that is neither until the maintainer says yes to its kind. Ask with:
 

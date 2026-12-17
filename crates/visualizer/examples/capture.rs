@@ -1,7 +1,7 @@
 //! Renders a visualizer offline, one fixed 1/60 s step at a time,
 //! so a look can be reviewed and compared without playing anything.
 //!
-//! `capture <track> --at 41.3,41.8,42.4 [--scene particles|blackHole|ink|subwoofer] [--look 0] [--then LOOK@SECONDS,...] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--bench | --govern HZ]`
+//! `capture <track> --at 41.3,41.8,42.4 [--scene particles|blackHole|ink] [--look 0] [--then LOOK@SECONDS,...] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--bench | --govern HZ]`
 //!
 //! `--steps 0,3@57.5` starts at quality step 0 and heads for step 3 at 57.5 s,
 //! the way the app does when frames run late. `--govern HZ` draws as if for a
@@ -36,7 +36,7 @@ use overtone_visualizer::frame::{BeatState, FRAME_BYTES, Frame};
 use overtone_visualizer::pace::{Display, Level, NATIVE, Pace};
 use shared::{Choice, Options, Scene};
 
-const USAGE: &str = "usage: capture <track> --at T1,T2,... [--scene particles|blackHole|ink|subwoofer] [--look N] [--then LOOK@SECONDS,...] [--size WxH] [--out FILE.png] [--cols N] [--lead SECONDS] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--bench | --govern HZ]
+const USAGE: &str = "usage: capture <track> --at T1,T2,... [--scene particles|blackHole|ink] [--look N] [--then LOOK@SECONDS,...] [--size WxH] [--out FILE.png] [--cols N] [--lead SECONDS] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--bench | --govern HZ]
        capture --frames FILE.bin [--beats FILE.json] --at T1,T2,... (same options)";
 const FPS: f64 = 60.0;
 const STEP: f32 = 1.0 / 60.0;
