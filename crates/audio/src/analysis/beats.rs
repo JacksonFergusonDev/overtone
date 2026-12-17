@@ -98,20 +98,31 @@ struct CoarseFrame {
 /// (`app/src-tauri/tauri.linux-bundle.conf.json`) do.
 fn bundled_beat_model() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let path = beat_model_beside(&exe)?;
-    has_hash(&path, &BEAT_MODEL).then_some(path)
+    beat_models_beside(&exe)
+        .into_iter()
+        .find(|path| has_hash(path, &BEAT_MODEL))
 }
 
-fn beat_model_beside(exe: &Path) -> Option<PathBuf> {
-    // Where Tauri puts resources: `Contents/Resources` on macOS, and
-    // `usr/lib/Overtone` in a Linux package or AppImage.
-    let resources = if cfg!(target_os = "macos") {
-        "Resources/models"
-    } else {
-        "lib/Overtone/models"
+/// Where a build of the app keeps its resources, relative to its executable.
+fn beat_models_beside(exe: &Path) -> Vec<PathBuf> {
+    let Some(dir) = exe.parent() else {
+        return Vec::new();
     };
-    let root = exe.parent()?.parent()?;
-    Some(root.join(resources).join(BEAT_MODEL.name))
+    let mut paths = Vec::new();
+    // A packaged app: `Contents/Resources` on macOS, and `usr/lib/Overtone` in
+    // a Linux package or AppImage.
+    if let Some(root) = dir.parent() {
+        let resources = if cfg!(target_os = "macos") {
+            "Resources/models"
+        } else {
+            "lib/Overtone/models"
+        };
+        paths.push(root.join(resources).join(BEAT_MODEL.name));
+    }
+    // An unpackaged build (`just dev-optimized`): tauri-build copies the
+    // resources beside the binary in `target/release`.
+    paths.push(dir.join("models").join(BEAT_MODEL.name));
+    paths
 }
 
 /// Returns the app's own copy of the MIT-licensed `Beat This!` small ONNX beat
@@ -1005,8 +1016,15 @@ mod tests {
             )
         };
         assert_eq!(
-            beat_model_beside(Path::new(exe)),
-            Some(PathBuf::from(model))
+            beat_models_beside(Path::new(exe)).first(),
+            Some(&PathBuf::from(model))
+        );
+        // `just dev-optimized` runs the binary from target/release, where
+        // tauri-build copied the resources.
+        assert!(
+            beat_models_beside(Path::new("/repo/target/release/Overtone")).contains(
+                &PathBuf::from("/repo/target/release/models/beat_this_small.onnx")
+            )
         );
     }
 

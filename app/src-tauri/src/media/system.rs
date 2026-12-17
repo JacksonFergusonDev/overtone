@@ -221,7 +221,13 @@ mod tests {
             Ok(MediaCommand::TogglePlayPause)
         );
 
+        // Dropping the controls gives up the bus name on MPRIS's own thread,
+        // a moment later, so wait for it rather than checking at once.
         platform.release();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while registered() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert!(!registered(), "a finished track gives up the media keys");
     }
 }
