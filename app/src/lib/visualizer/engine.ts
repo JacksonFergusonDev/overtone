@@ -21,8 +21,6 @@ import { MusicEvents } from "./musicEvents";
 import { PulsarScene } from "./pulsarScene";
 import type { MusicState } from "./musicMap";
 import { ScenePaces, type AskPace } from "./scenePace";
-import { JuliaScene } from "./juliaScene";
-import { JULIA_LOOKS } from "./juliaMotion";
 import { SpeakerScene } from "./speakerScene";
 import { speakerXrayFragment } from "./speakerXray";
 import type { SceneContext } from "./scene";
@@ -86,7 +84,6 @@ export class VisualizerEngine {
   private readonly blackHole: BlackHoleScene;
   private readonly oscilloscope: OscilloscopeScene;
   private readonly speaker: SpeakerScene;
-  private readonly julia: JuliaScene;
   private readonly fractal: KishimisuFractalScene;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 160);
@@ -156,7 +153,6 @@ export class VisualizerEngine {
     oscilloscope: new THREE.Group(),
     subwoofer: new THREE.Group(),
     speakerXray: screen(speakerXrayFragment, this.uniforms),
-    fractalJulia: new THREE.Group(),
   };
 
   private readonly variations = {
@@ -168,7 +164,6 @@ export class VisualizerEngine {
     oscilloscope: new SceneVariations(),
     subwoofer: new SceneVariations(),
     speakerXray: new SceneVariations(),
-    fractalJulia: new SceneVariations(JULIA_LOOKS.length),
   };
   private readonly kickImpact = new BassImpact();
 
@@ -227,8 +222,6 @@ export class VisualizerEngine {
     this.scenes.oscilloscope.add(this.oscilloscope.mesh);
     this.speaker = new SpeakerScene(this.renderer, this.stage, this.uniforms);
     this.scenes.subwoofer.add(this.speaker.mesh);
-    this.julia = new JuliaScene(this.renderer, this.stage, this.uniforms);
-    this.scenes.fractalJulia.add(this.julia.mesh);
 
     this.scene.add(...Object.values(this.scenes));
     this.paces.start(this.activeScene);
@@ -253,7 +246,6 @@ export class VisualizerEngine {
     this.blackHole.precompile();
     this.oscilloscope.precompile();
     this.speaker.precompile();
-    this.julia.precompile();
     this.fractal.precompile();
   }
 
@@ -311,9 +303,6 @@ export class VisualizerEngine {
     if (scene === "oscilloscope" && this.activeScene !== scene) {
       this.oscilloscope.reset();
     }
-    if (scene === "fractalJulia" && this.activeScene !== scene) {
-      this.julia.reset();
-    }
     if (scene === "subwoofer" && this.activeScene !== scene) {
       this.speaker.reset();
     }
@@ -360,7 +349,6 @@ export class VisualizerEngine {
     this.blackHole.resize(resolution.x, resolution.y);
     this.oscilloscope.resize(resolution.x, resolution.y);
     this.speaker.resize(resolution.x, resolution.y);
-    this.julia.resize(resolution.x, resolution.y);
   }
 
   renderFrame(
@@ -459,8 +447,8 @@ export class VisualizerEngine {
       const variations =
         this.variations[activeScene as keyof typeof this.variations];
       variations.update(dt, advance && this.selection !== "shuffle");
-      // Fractal and the Julia Fractal have more looks than uVariants holds, and morph between them themselves.
-      if (activeScene !== "fractal" && activeScene !== "fractalJulia") {
+      // Fractal has more looks than uVariants holds, and morphs between them themselves.
+      if (activeScene !== "fractal") {
         uniforms.uVariants.value.setScalar(0);
         uniforms.uVariants.value.setComponent(
           variations.current,
@@ -502,16 +490,6 @@ export class VisualizerEngine {
         break;
       case "oscilloscope":
         this.oscilloscope.update(dt, frame, uniforms.uVariants.value.z > 0.99);
-        break;
-      case "fractalJulia":
-        if (advance) this.julia.motion.reseed();
-        this.julia.update(
-          dt,
-          this.events,
-          this.levels,
-          frame.waveform,
-          this.variations.fractalJulia.next,
-        );
         break;
       case "subwoofer":
         this.speaker.update(dt, frame, uniforms.uVariants.value);
@@ -567,7 +545,6 @@ export class VisualizerEngine {
     this.blackHole.dispose();
     this.oscilloscope.dispose();
     this.speaker.dispose();
-    this.julia.dispose();
     this.stage.dispose();
     this.particles.dispose();
     this.particles.group.removeFromParent();

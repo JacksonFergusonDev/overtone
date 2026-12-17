@@ -276,39 +276,6 @@ export const EXPLANATIONS = {
       { label: "Subwoofer", text: "Below 140 Hz: sub-bass and kicks." },
     ],
   },
-  "visualizer.fractalJulia": {
-    title: "How Fractal (Julia) works",
-    intro: [
-      `A Julia set drawn as one thread of light around a dark body, with glowing gas in its folds. On the bar grid it bends from one shape into the next: spiral scrolls, a chain of bubbles, a jagged dragon, and a four-leafed clover. ${VISUALIZER_REACTS}`,
-    ],
-    list: [
-      {
-        label: "Kick",
-        text: "A wave runs out from the heart of each chamber into its folds.",
-      },
-      {
-        label: "Bass",
-        text: "The thread thickens and its glow ripples at the note's pitch.",
-      },
-      {
-        label: "Snare or clap",
-        text: "A flare bursts off one spot on the thread.",
-      },
-      { label: "Hats", text: "Glints along the thread." },
-      {
-        label: "Downbeat",
-        text: "A ring of light closes in on the thread from outside.",
-      },
-      {
-        label: "Build",
-        text: "The folds smooth out and the light drains into the hearts.",
-      },
-      {
-        label: "Drop",
-        text: "The folds burst back open and throw off a shell of light.",
-      },
-    ],
-  },
   "visualizer.speakerXray": {
     title: "How Speaker (X-ray) works",
     intro: [

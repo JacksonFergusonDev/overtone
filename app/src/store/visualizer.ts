@@ -13,8 +13,7 @@ export type VisualizerScene =
   | "fractal"
   | "oscilloscope"
   | "subwoofer"
-  | "speakerXray"
-  | "fractalJulia";
+  | "speakerXray";
 
 export type VisualizerSelection = VisualizerScene | "shuffle";
 
