@@ -1,8 +1,10 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PHONE_LAYOUT, TOUCH_ROWS } from "../hooks/useMediaQuery";
+import { handleAndroidBack } from "../lib/androidBack";
 import { usePlayer } from "../store/player";
-import { useUi } from "../store/ui";
+import { loadDoublePair } from "../store/quickDouble";
+import { setView, useUi } from "../store/ui";
 import { backend, resetBackend } from "../test/backendMock";
 import { renderApp, resetStores } from "../test/render";
 
@@ -109,5 +111,45 @@ describe("Touch layout", () => {
       });
     });
     expect(useUi.getState().view).toBe("review");
+  });
+});
+
+describe("Quick Double on a phone", () => {
+  it("folds the controls into a sheet that starts collapsed", async () => {
+    const { user } = await renderApp();
+    act(() => setView("double"));
+    await act(() => loadDoublePair(1, 2));
+
+    const sheet = screen.getByRole("region", {
+      name: "Quick Double controls sheet",
+    });
+    const toggle = within(sheet).getByRole("button", { name: /×/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    // Collapsed, the candidates have the screen and the controls are hidden.
+    expect(
+      screen.getByRole("region", { name: "Compatible Deck B candidates" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("toolbar", { name: "Quick Double controls" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(sheet).getByRole("button", { name: "Pause Quick Double" }),
+    ).toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByRole("toolbar", { name: "Quick Double controls" }),
+    ).toBeInTheDocument();
+    expect(
+      within(sheet).getByRole("region", { name: "Deck B" }),
+    ).toBeInTheDocument();
+
+    // Back collapses the sheet before leaving Quick Double.
+    act(() => {
+      expect(handleAndroidBack()).toBe(true);
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(useUi.getState().view).toBe("double");
   });
 });

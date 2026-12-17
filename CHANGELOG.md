@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- On a phone, **Quick Double** keeps its controls in a sheet at the bottom of the screen, so the list of Deck B candidates stays visible once you've picked a song. Collapsed, the sheet shows play, both titles, the match score, the stretch, and the transition. Tap it to open the decks, waveforms, and all the controls, and tap again or swipe back to close it.
 - The player bar is hidden on **Quick Double**, which has its own play and seek controls, and only one of the two plays at a time. Opening **Quick Double** pauses the library track, and leaving it pauses the double. Press play in either one and it picks up where it was paused, even after the other one played in between. While **Quick Double** is open, media keys, Control Center, AirPods, and Android audio focus control the double, and Now Playing shows both deck titles instead of the library track.
 - On Android, playing a track in Overtone now pauses music in other apps (SoundCloud, Spotify, Apple Music), and another app starting playback or a phone call pauses Overtone. Overtone resumes on its own after a call or short interruption, ducks under navigation prompts, and pauses when you unplug headphones or disconnect Bluetooth audio.
 - On Android, taps no longer flash a blue highlight over buttons, rows, and the scrubber, and holding a finger on the screen no longer selects text. Search and other text fields still select and paste as before.

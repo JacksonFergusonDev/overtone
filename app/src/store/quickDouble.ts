@@ -52,6 +52,8 @@ export interface QuickDoubleStore {
   dropSec: number;
   error: string | null;
   filters: CandidateFilters;
+  /** Whether the phone layout's controls sheet is expanded. */
+  sheetOpen: boolean;
 }
 
 const initialState: QuickDoubleStore = {
@@ -79,6 +81,7 @@ const initialState: QuickDoubleStore = {
     withinSixPct: false,
     query: "",
   },
+  sheetOpen: false,
 };
 
 export const useQuickDouble = create<QuickDoubleStore>(() => initialState);
@@ -208,6 +211,11 @@ export function resetQuickDouble(): void {
   stopDoublePolling();
   setDoubleClock(0, 0, false);
   useQuickDouble.setState(initialState, true);
+}
+
+/** Expands or collapses the controls sheet in the phone layout. */
+export function setDoubleSheetOpen(open: boolean): void {
+  useQuickDouble.setState({ sheetOpen: open });
 }
 
 export function setCandidateFilters(patch: Partial<CandidateFilters>): void {

@@ -433,6 +433,7 @@ See [Quick Double decision](decisions/quick-double.md) and [Quick Double plan](p
 - [ ] Play a library track, seek to about 1:00, and open **Quick Double**: the player bar disappears and the library track stops. Load and play a double, then go back to **Library**: the double stops, the player bar shows the library track paused, and play resumes it at about 1:00 with no overlap. Play another library track, go back to **Quick Double**, and press `Space`: after a short prepare, the double resumes where it was paused.
 - [ ] With **Quick Double** open on the Mac, use the keyboard play/pause key, Control Center, and AirPods: they play and pause the double (next and previous step through Deck B candidates), and Now Playing shows `Deck A title × Deck B title` by **Quick Double**. Back in **Library**, they control the library track again.
 - [ ] On Android, play a double with Spotify or SoundCloud playing: Overtone takes audio focus and the other app pauses. Start music in the other app: the double pauses.
+- [ ] On an Android phone, open **Quick Double** and pick a Deck A: the candidate list fills the screen above a one-line sheet with play and both titles. Tap the sheet: it opens with the decks, both waveforms drawn at full width, and the controls, and scrolls inside itself without scrolling the list. Swipe back: the sheet closes and you stay in **Quick Double**. Tap candidates with the sheet closed and open: Deck B changes and the sheet's titles follow.
 
 ## Cross-platform Track maps (`umxhq` + YAMNet on `rten`)
 
