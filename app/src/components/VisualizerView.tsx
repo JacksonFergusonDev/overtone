@@ -1,9 +1,7 @@
 import {
   Activity,
-  Disc3,
   Droplets,
   Eclipse,
-  Flame,
   Loader2,
   Maximize2,
   Minimize2,
@@ -59,12 +57,10 @@ import { VisualizerCreditLink } from "./VisualizerCreditLink";
 import { InfoButton } from "./InfoButton";
 
 const SCENES: { id: VisualizerScene; label: string; icon: typeof Zap }[] = [
-  { id: "pulsar", label: "Pulsar", icon: Zap },
-  { id: "blackHole", label: "Black Hole", icon: Eclipse },
   { id: "particles", label: "Particles", icon: Sparkles },
+  { id: "blackHole", label: "Black Hole", icon: Eclipse },
+  { id: "pulsar", label: "Pulsar", icon: Zap },
   { id: "ink", label: "Ink", icon: Droplets },
-  { id: "flame", label: "Flame", icon: Flame },
-  { id: "tunnel", label: "Tunnel", icon: Disc3 },
   { id: "fractal", label: "Fractal", icon: Snowflake },
   { id: "oscilloscope", label: "Oscilloscope", icon: Activity },
   { id: "subwoofer", label: "Speaker", icon: Speaker },

@@ -4,7 +4,7 @@ import type {
   VisualizerSelection,
 } from "../../store/visualizer";
 import { BlackHoleScene } from "./blackHoleScene";
-import { screenVertex, tunnelFragment } from "./cinematicShaders";
+import { screenVertex } from "./cinematicShaders";
 import { FeedbackScene } from "./feedbackScene";
 import { HdrStage } from "./hdrStage";
 import { AudioLevelTracker, type LoudnessReference } from "./loudness";
@@ -114,7 +114,6 @@ export class VisualizerEngine {
     uBrightness: { value: 0 },
     uOnset: { value: 0 },
     uSubBass: { value: 0 },
-    uTravel: { value: 0 },
     uBass: { value: 0 },
     uMids: { value: 0 },
     uHighs: { value: 0 },
@@ -162,24 +161,20 @@ export class VisualizerEngine {
   private readonly fractal = createKishimisuFractalScene(this.sceneCtx);
   private readonly particles: ReturnType<typeof createParticleScene>;
   private readonly scenes: Record<VisualizerScene, THREE.Object3D> = {
-    tunnel: screen(tunnelFragment, this.uniforms),
     fractal: this.fractal.group,
     blackHole: new THREE.Group(),
     pulsar: new THREE.Group(),
     ink: new THREE.Group(),
-    flame: new THREE.Group(),
     particles: new THREE.Group(),
     oscilloscope: screen(oscilloscopeFragment, this.oscilloscopeUniforms),
     subwoofer: screen(subwooferFragment, this.uniforms),
   };
 
   private readonly variations = {
-    tunnel: new SceneVariations(),
     pulsar: new SceneVariations(),
     blackHole: new SceneVariations(),
     fractal: new SceneVariations(KISHIMISU_LOOKS),
     ink: new SceneVariations(),
-    flame: new SceneVariations(),
     particles: new SceneVariations(),
     oscilloscope: new SceneVariations(),
     subwoofer: new SceneVariations(),
@@ -474,15 +469,6 @@ export class VisualizerEngine {
     switch (activeScene) {
       case "ink":
         this.feedback.update(dt, frame);
-        break;
-      case "tunnel":
-        uniforms.uTravel.value +=
-          dt *
-          ((frame.playing ? 2.0 : 0.3) +
-            uniforms.uBass.value * 1.5 +
-            this.kickImpact.strength *
-              Math.exp(-this.kickImpact.age * 18) *
-              1.5);
         break;
       case "blackHole":
         if (advance) this.blackHole.motion.reseed();

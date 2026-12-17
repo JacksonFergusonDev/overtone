@@ -228,37 +228,6 @@ export const EXPLANATIONS = {
       { label: "Drop", text: "It splashes out in a new palette." },
     ],
   },
-  "visualizer.flame": {
-    title: "How Flame works",
-    intro: [
-      `A 3D flame fractal, built from millions of points that follow a set of folding rules, floating in deep space. ${VISUALIZER_REACTS}`,
-    ],
-    list: [
-      { label: "Kick", text: "A shockwave and a pulse in the main arms." },
-      {
-        label: "Bass",
-        text: "The core swells and bends with the note's pitch.",
-      },
-      { label: "Snare or clap", text: "A crisp flash and a quick fold." },
-      { label: "Hats", text: "Sparkle on the outer tendrils." },
-      { label: "Mids", text: "The inner shapes twist and turn." },
-      { label: "Build", text: "It draws tighter and denser." },
-      { label: "Drop", text: "It blooms open into wide filigree." },
-      { label: "Breakdown", text: "The strands thin out and drift slowly." },
-    ],
-  },
-  "visualizer.tunnel": {
-    title: "How Tunnel works",
-    intro: ["A lit corridor you fly through, moving with the beat grid."],
-    list: [
-      { label: "Kick", text: "A shockwave runs down the walls." },
-      { label: "Hats and highs", text: "Lights chase along the walls." },
-      {
-        label: "Bass",
-        text: "Heavy sub-bass blurs the edges, like a speaker shaking the room.",
-      },
-    ],
-  },
   "visualizer.fractal": {
     title: "How Fractal works",
     intro: [
