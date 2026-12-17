@@ -30,7 +30,7 @@ use crate::events::MusicEvents;
 use crate::frame::{Frame, SPECTRUM_BINS, WAVEFORM_SAMPLES};
 use crate::gpu::{Vec3, Vec4};
 use crate::hits::{Hits, Random, SPENT};
-use crate::levels::{Levels, ease, smoothstep};
+use crate::levels::{Levels, ease, envelope, smoothstep};
 
 pub const KICKS: usize = 6;
 pub const SNARES: usize = 3;
@@ -49,6 +49,8 @@ const RIPPLE_RATE: [f64; 2] = [3.6, 6.4];
 const TRAIL: usize = 256;
 /// Seconds a change of look takes, as on the page.
 const CHANGE_SECONDS: f32 = 1.2;
+/// Seconds the drop's light takes to swell in.
+const DROP_RISE: f32 = 0.15;
 /// The latest drop is this old at most, as far as the shaders know.
 const OLDEST_DROP: f32 = 60.0;
 
@@ -144,8 +146,9 @@ pub struct Motion {
     /// change of note can't squeeze ripples that have already left back
     /// toward the hole.
     pub rings: [f32; RING_CELLS * 2],
-    /// Downbeat knots in the jets.
+    /// Downbeat knots in the jets, easing toward `jet_push`.
     pub jet: f32,
+    jet_push: f32,
     pub jet_age: f32,
     /// 1 when a build has drained the disk of light.
     pub drain: f32,
@@ -195,6 +198,7 @@ impl Default for Motion {
             swell: 0.0,
             rings: [0.0; RING_CELLS * 2],
             jet: 0.0,
+            jet_push: 0.0,
             jet_age: SPENT,
             drain: 0.0,
             drive: 0.0,
@@ -281,10 +285,11 @@ impl Motion {
             self.reseed();
         }
         self.drop[0] = events.drop_age.min(OLDEST_DROP);
-        self.drop[1] = events.drop_strength;
+        // The drop swells in over a few frames rather than switching on.
+        self.drop[1] = events.drop_strength * smoothstep(0.0, DROP_RISE, events.drop_age);
 
         let bass = levels.bass * (0.3 + events.drive * 0.7);
-        let seconds = if bass > self.swell { 0.03 } else { 0.18 };
+        let seconds = if bass > self.swell { 0.06 } else { 0.28 };
         self.swell = ease(self.swell, bass, seconds, dt);
         let [slow, quick] = RIPPLE_RATE;
         self.ripple_phase += f64::from(dt)
@@ -295,14 +300,15 @@ impl Motion {
         self.jet_age = (self.jet_age + dt).min(SPENT);
         if events.downbeat {
             self.jet_age = 0.0;
-            self.jet = 0.45 + events.drive * 0.55;
+            self.jet_push = 0.45 + events.drive * 0.55;
         }
-        self.jet *= (-dt / 0.55).exp();
+        self.jet_push *= (-dt / 0.6).exp();
+        self.jet = ease(self.jet, self.jet_push, 0.07, dt);
 
         let tension = events.tension;
         // Light drains late in a build, and floods back the moment it breaks.
         let drained = smoothstep(0.15, 0.95, tension);
-        let seconds = if drained > self.drain { 0.35 } else { 0.06 };
+        let seconds = if drained > self.drain { 0.35 } else { 0.2 };
         self.drain = ease(self.drain, drained, seconds, dt);
         self.since_ring += dt;
         if let Some(slot) = stored {
@@ -347,7 +353,7 @@ impl Motion {
         self.mids = levels.mids;
         for (smooth, &level) in self.spectrum.iter_mut().zip(&frame.spectrum) {
             let level = if frame.playing { level } else { 0.0 };
-            let seconds = if level > *smooth { 0.032 } else { 0.14 };
+            let seconds = if level > *smooth { 0.05 } else { 0.22 };
             *smooth = ease(*smooth, level, seconds, dt).clamp(0.0, 1.0);
         }
         let [primary, secondary] = palette(section.unwrap_or(SectionKind::Verse)).map(linear);
@@ -444,33 +450,31 @@ impl Motion {
             .zip(&self.kicks.slots)
             .zip(self.ringed)
         {
-            let fade = 1.0 - smoothstep(1.0, 1.4, kick.age);
+            let fade = 1.0 - smoothstep(0.9, 1.5, kick.age);
             *wave = Vec4::new(
                 // One speed for every ring, so none ever catches another.
                 RING_START + kick.age * RING_SPEED,
                 if ringed {
-                    kick.strength * (-kick.age * 2.0).exp() * fade
+                    kick.strength * envelope(kick.age, 0.08, 0.55) * fade
                 } else {
                     0.0
                 },
                 kick.strength * smoothstep(0.0, 0.2, kick.age),
-                (-kick.age * 4.0).exp(),
+                envelope(kick.age, 0.05, 0.3),
             );
         }
         for (flare, snare) in self.flares.iter_mut().zip(&self.snares.slots) {
             *flare = Vec4::new(
                 snare.seed,
                 snare.age,
-                if snare.age > 1.3 {
-                    0.0
-                } else {
-                    snare.strength * (-snare.age * 3.2).exp()
-                },
+                snare.strength
+                    * envelope(snare.age, 0.1, 0.4)
+                    * (1.0 - smoothstep(1.0, 1.6, snare.age)),
                 0.0,
             );
         }
         for (glint, hat) in self.glints.iter_mut().zip(&self.hats.slots) {
-            let level = hat.strength * (-hat.age * 8.5).exp();
+            let level = hat.strength * envelope(hat.age, 0.06, 0.14);
             *glint = Vec4::new(
                 (hat.seed * 37.0).floor(),
                 if level > 0.01 { level } else { 0.0 },
@@ -559,9 +563,10 @@ mod tests {
         let mut s = Setup::new();
         s.kick(1.0);
         let start = s.motion.waves[0][0];
-        assert!(s.motion.waves[0][1] > 0.9);
         assert_eq!(s.motion.waves[1][1], 0.0);
-        s.step(30);
+        s.step(5);
+        assert!(s.motion.waves[0][1] > 0.75);
+        s.step(25);
         assert!(s.motion.waves[0][0] > start + 8.0);
         s.step(90);
         assert_eq!(s.motion.waves[0][1], 0.0);
@@ -627,18 +632,46 @@ mod tests {
         s.events.snare.strength = 1.0;
         s.step(1);
         s.events.snare.hit = false;
+        s.step(6);
         assert_eq!(s.motion.flares.iter().filter(|f| f[2] > 0.5).count(), 1);
         assert!(s.motion.waves.iter().all(|w| w[1] == 0.0));
         assert_eq!(s.motion.jet, 0.0);
         s.events.downbeat = true;
         s.step(1);
         s.events.downbeat = false;
-        assert!(s.motion.jet > 0.4);
         assert_eq!(s.motion.jet_age, 0.0);
+        s.step(8);
+        assert!(s.motion.jet > 0.3);
         s.step(120);
         assert!(s.motion.jet < 0.05);
         assert!(s.motion.flares.iter().all(|f| f[2] == 0.0));
         assert!(!s.motion.flaring());
+    }
+
+    #[test]
+    fn hits_swell_in_and_fade_out_over_several_frames() {
+        let mut s = Setup::new();
+        s.events.drive = 1.0;
+        s.events.snare.hit = true;
+        s.events.snare.strength = 1.0;
+        s.events.hat.hit = true;
+        s.events.hat.strength = 1.0;
+        s.events.downbeat = true;
+        s.kick(1.0);
+        s.events.snare.hit = false;
+        s.events.hat.hit = false;
+        s.events.downbeat = false;
+        let light = |m: &Motion| [m.waves[0][1], m.flares[0][2], m.glints[0][1], m.jet];
+        let mut last = light(&s.motion);
+        assert!(last.iter().all(|&v| v < 0.3), "{last:?}");
+        for _ in 0..120 {
+            s.step(1);
+            let now = light(&s.motion);
+            for (a, b) in last.iter().zip(&now) {
+                assert!((a - b).abs() < 0.4, "{last:?} to {now:?}");
+            }
+            last = now;
+        }
     }
 
     #[test]
@@ -648,7 +681,8 @@ mod tests {
         s.events.hat.strength = 1.0;
         s.step(1);
         s.events.hat.hit = false;
-        assert!(s.motion.glints[0][1] > 0.8);
+        s.step(3);
+        assert!(s.motion.glints[0][1] > 0.5);
         s.step(60);
         assert!(s.motion.glints.iter().all(|g| g[1] == 0.0));
     }
@@ -671,7 +705,7 @@ mod tests {
         s.events.drop_strength = 1.0;
         s.step(1);
         s.events.dropped = false;
-        for _ in 0..20 {
+        for _ in 0..40 {
             s.events.drop_age += DT;
             s.step(1);
         }

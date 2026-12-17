@@ -19,8 +19,6 @@ const common = /* glsl */ `
   uniform vec3 uVariants;
   uniform float uMids;
   uniform float uVocal;
-  uniform float uKickAge;
-  uniform float uKickStrength;
   uniform sampler2D uSpectrum;
   uniform vec3 uPrimary;
   uniform vec3 uSecondary;
@@ -36,7 +34,8 @@ const common = /* glsl */ `
   uniform vec3 uFacing;
   uniform float uTurns;
   uniform float uZoom;
-  uniform vec2 uShake;
+  uniform vec2 uPulse;
+  uniform float uEnergy;
   uniform float uDrive;
   uniform float uTension;
   uniform float uFlare;
@@ -65,11 +64,12 @@ const common = /* glsl */ `
     return byLook(vec3(0.72, 0.86, 1.0), vec3(1.0, 0.84, 0.80), vec3(0.92, 0.97, 1.0));
   }
 
-  float starRadius() {
-    return 0.074 * (1.0 + uKickStrength * exp(-uKickAge * 9.0) * 0.16 + uSwell * 0.05 - uTension * 0.26);
-  }
+  // The latest kick's light, swelling in over a few frames.
   float kickGlow() {
-    return uKickStrength * exp(-uKickAge * 9.0);
+    return uPulse.y * smoothstep(0.0, 0.04, uPulse.x) * exp(-uPulse.x * 6.0);
+  }
+  float starRadius() {
+    return 0.074 * (1.0 + kickGlow() * 0.07 + uSwell * 0.05 - uTension * 0.26);
   }
   float dropShell() {
     return 1.9 * (1.0 - exp(-uDrop.x * 1.7));
@@ -122,7 +122,7 @@ const pointPrelude = /* glsl */ `
     vLight = light * (sharp * sharp) / (drawn * drawn);
     vBokeh = smoothstep(4.0, 12.0, drawn);
     gl_PointSize = drawn;
-    vec2 at = (p.xy * uZoom / w + uShake) * 2.0 * side / uResolution;
+    vec2 at = p.xy * uZoom / w * 2.0 * side / uResolution;
     gl_Position = vec4(at, 0.0, 1.0);
     if (max(max(vLight.r, vLight.g), vLight.b) < 0.0004) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }
@@ -162,14 +162,14 @@ export const pulsarFieldVertex = /* glsl */ `
       + stray * loose + 2.1 * uVariants.z * r;
     // The pluck: a standing wave between the two feet of the line.
     float pluck = sin(polar * uBassLobes + strand) * sin(uBassPhase + strand * 1.9) * uSwell * s;
-    longitude += pluck * 0.17;
-    r *= 1.0 + pluck * 0.10;
+    longitude += pluck * 0.11;
+    r *= 1.0 + pluck * 0.07;
     vec3 p = r * (s * (cos(longitude) * a + sin(longitude) * b) + cos(polar) * m);
 
     // Each kick sends a charge from the poles out to the equator.
-    float travel = (abs(polar - 0.25 * TAU) - (1.45 - uKickAge * 5.0)) * 5.0;
-    float charge = uKickStrength * exp(-uKickAge * 4.5 - travel * travel);
-    float level = (0.035 + uSwell * 0.34) * (1.0 - shell * 0.13) * smoothstep(star * 0.9, star * 2.6, r) + charge * 0.9;
+    float travel = (abs(polar - 0.25 * TAU) - (1.45 - uPulse.x * 5.0)) * 5.0;
+    float charge = uPulse.y * smoothstep(0.0, 0.05, uPulse.x) * exp(-uPulse.x * 4.5 - travel * travel);
+    float level = (0.035 + uSwell * 0.34) * (1.0 - shell * 0.13) * smoothstep(star * 0.9, star * 2.6, r) + charge * 0.6;
     vec3 tint = mix(coolTone(), paleTone(), clamp(uSwell * 0.30 + charge * 0.7 + pluck * pluck * 2.0, 0.0, 0.9));
     emit(p, tint * level * (0.35 + 1.3 * fract(seed.w * 91.0)) * (loose > 0.1 ? 0.45 : 1.0), 1.85);
   }
@@ -212,7 +212,7 @@ export const pulsarDiskVertex = /* glsl */ `
       float d = radius - ring.x;
       if (ring.y < 0.004 || abs(d) > 0.22) continue;
       // Steep in front, with a wake behind.
-      float front = exp(-d * d * (d > 0.0 ? 1800.0 : 420.0));
+      float front = exp(-d * d * (d > 0.0 ? 900.0 : 260.0));
       float wave = textureLod(uWaves, vec2(0.004 + fold * 0.992, (float(i) + 0.5) / ${KICK_SLOTS.toFixed(1)}), 0.0).r * 2.0 - 1.0;
       lift += (front * 0.030 + wave * front * 0.070) * ring.y * smoothstep(0.1, 0.3, radius);
       crest += front * ring.y;
@@ -226,7 +226,7 @@ export const pulsarDiskVertex = /* glsl */ `
     float tone = spectrum(clamp(0.05 + u * 0.8, 0.0, 0.95));
     float level = (0.05 + clump * 0.50 * (0.4 + arms) + tone * tone * 0.45) * (0.35 + uDrive * 0.5 + uMids * 0.35);
     level *= exp(-u * 1.1) * 1.5;
-    level += crest * 2.2 + blast * 0.8;
+    level += crest * 1.4 + blast * 0.8;
     level += uTension * exp(-u * 4.0) * 0.6;
     float heat = clamp(crest * 1.3 + blast + uTension * exp(-u * 3.0) * 0.8 + exp(-u * 9.0) * 0.35, 0.0, 1.0);
     vec3 tint = mix(mix(coolTone(), paleTone(), 0.25 * clump), hotTone(), heat);
@@ -238,7 +238,7 @@ export const pulsarDiskVertex = /* glsl */ `
       if (uGlints[i].y > 0.0) spark += step(0.990, hash1(seed.y * 917.0 + uGlints[i].x)) * uGlints[i].y;
     }
     // Uneven grains, brightest near the star, so they never read as a starfield.
-    light += paleTone() * spark * edge * exp(-u * 1.7) * (3.0 + 34.0 * grain * grain * grain);
+    light += paleTone() * spark * edge * exp(-u * 1.7) * (2.0 + 22.0 * grain * grain * grain);
     emit(p, light, 1.7 + spark * 0.8);
   }
 `;
@@ -273,7 +273,7 @@ export const pulsarBeamVertex = /* glsl */ `
 
     float tone = spectrum(clamp(0.04 + reach * 0.75, 0.0, 0.96));
     float pulse = exp(-pow((reach - uFlareAge * 2.1) * 6.0, 2.0) - uFlareAge * 1.6);
-    float level = (0.10 + tone * 0.55) * (0.45 + uFlare * 2.1) + pulse * 2.4;
+    float level = (0.06 + tone * 0.40) * (0.30 + uEnergy * 0.30 + uFlare * 1.5) + pulse * uFlare * 2.0;
     level *= exp(-reach * 1.5) * smoothstep(0.0, 0.04, run) * (1.0 - smoothstep(0.85, 1.0, run)) * power;
     vec3 tint = mix(coolTone(), paleTone(), clamp(0.35 + (1.0 - spread) * 0.4 + pulse * 0.3, 0.0, 1.0));
     if (second) tint = mix(tint, hotTone(), 0.75);
@@ -310,7 +310,7 @@ export const pulsarQuakeVertex = /* glsl */ `
     p += cross(uMagneticAxis, p) * flown * 2.2;
     p += (vec3(noise3(p * 1.7), noise3(p * 1.7 + 0.37), noise3(p * 1.7 + 0.71)) - 0.5) * flown * 0.9;
 
-    float level = shard.z * (1.0 - lag * 0.8) * mix(3.0, 12.0, smoothstep(0.0, 0.25, flown));
+    float level = shard.z * (1.0 - lag * 0.8) * mix(1.8, 6.5, smoothstep(0.0, 0.25, flown));
     vec3 tint = mix(paleTone(), hotTone(), clamp(shard.y * 0.9 + lag * 0.3, 0.1, 0.85));
     emit(p, tint * level * (0.4 + 1.2 * seed.y * seed.y), 1.4);
   }
@@ -378,7 +378,7 @@ const rays = /* glsl */ `
 
   vec3 viewRay() {
     float side = min(uResolution.x, uResolution.y);
-    vec2 at = ((vUv - 0.5) * uResolution / side - uShake) / uZoom;
+    vec2 at = (vUv - 0.5) * uResolution / side / uZoom;
     return normalize(vec3(at, -CAMERA));
   }
 `;
@@ -397,7 +397,7 @@ export const pulsarFogFragment = /* glsl */ `
     float width = 0.016 + reach * (0.085 + uFlare * 0.06);
     float body = exp(-across * across / (width * width));
     float pulse = exp(-pow((reach - uFlareAge * 2.1) * 4.5, 2.0) - uFlareAge * 1.6);
-    return body * exp(-reach * 1.7) * (0.35 + uFlare * 1.9 + pulse * 2.2) / (0.25 + reach);
+    return body * exp(-reach * 1.7) * (0.22 + uEnergy * 0.15 + uFlare * 1.4 + pulse * uFlare * 1.8) / (0.25 + reach);
   }
 
   void main() {
@@ -408,7 +408,7 @@ export const pulsarFogFragment = /* glsl */ `
     vec3 pale = paleTone();
     float star = starRadius();
     float voice = max(uVocal * 0.85, uMids * (1.0 - uDrive) * 0.6);
-    float glow = 0.30 + kickGlow() * 1.1 + uSwell * 0.35 + uTension * 0.15;
+    float glow = 0.18 + uEnergy * 0.14 + kickGlow() * 0.6 + uSwell * 0.35 + uTension * 0.15;
     float over = crossed();
     vec3 second = normalize(cross(uSpinAxis, uMagneticAxis));
     float shell = dropShell();
@@ -481,9 +481,9 @@ export const pulsarStarFragment = /* glsl */ `
       float poles = exp(-polar * 90.0) + exp(-polar * 14.0) * 0.16;
 
       vec3 surface = cool * (0.004 + rough * rough * 0.018);
-      surface += mix(cool, pale, 0.5) * rim * (0.9 + uSwell * 0.9 + kick * 1.6);
-      surface += mix(hot, pale, 0.15 + uQuake * 0.5) * seams * (0.03 + uQuake * 5.0 + kick * 0.25 + uTension * 1.8);
-      surface += pale * poles * (1.6 + uFlare * 4.0);
+      surface += mix(cool, pale, 0.5) * rim * (0.9 + uSwell * 0.9 + kick * 0.9);
+      surface += mix(hot, pale, 0.15 + uQuake * 0.5) * seams * (0.03 + uQuake * 2.6 + kick * 0.15 + uTension * 1.8);
+      surface += pale * poles * (1.0 + uEnergy * 0.5 + uFlare * 2.6);
       surface += hot * (kick * 0.05 + uTension * uTension * 0.35) * rough;
       light = mix(light, surface, cover);
     }
@@ -498,7 +498,7 @@ export const pulsarStarFragment = /* glsl */ `
     }
     float reach = 0.0035 + tone * tone * 0.020;
     light += mix(mix(cool, pale, 0.5), hot, clamp(kick + uTension * 0.6, 0.0, 0.8))
-      * exp(-limb / reach) * (1.0 - cover) * (0.35 + tone * 0.9 + kick * 1.8);
+      * exp(-limb / reach) * (1.0 - cover) * (0.35 + tone * 0.9 + kick * 1.0);
     gl_FragColor = vec4(light, 1.0);
   }
 `;
@@ -527,7 +527,7 @@ export const pulsarGradeFragment = /* glsl */ `
       textureLod(uPicture, at, 0.0).g,
       textureLod(uPicture, at + split, 0.0).b);
     light += textureLod(uBloom, at, 0.0).rgb;
-    light += mix(hotTone(), paleTone(), 0.15) * uDrop.y * exp(-uDrop.x * 9.0) * exp(-r * r * 14.0) * 1.6;
+    light += mix(hotTone(), paleTone(), 0.15) * uDrop.y * exp(-uDrop.x * 5.0) * exp(-r * r * 14.0) * 1.0;
 
     // A build closes the view in around the star.
     light *= 1.0 - uTension * 0.72 * smoothstep(0.28, 0.95, r);

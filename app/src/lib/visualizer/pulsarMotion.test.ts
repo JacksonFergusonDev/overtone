@@ -70,15 +70,19 @@ describe("PulsarMotion", () => {
   });
 
   it("fades rings and ejecta to nothing so the shader can skip them", () => {
-    const { motion, events, step } = setUp();
+    const { motion, events, levels, step } = setUp();
+    levels.loudness = 1;
+    events.drive = 1;
+    for (let i = 0; i < 300; i += 1) step();
     events.kickHit = events.snareHit = true;
     events.kick.strength = events.snare.strength = 1;
     step();
     events.kickHit = events.snareHit = false;
-    expect(motion.rings[0].y).toBeGreaterThan(0.9);
+    for (let i = 0; i < 4; i += 1) step();
+    expect(motion.rings[0].y).toBeGreaterThan(0.75);
     expect(motion.rings[1].y).toBe(0);
-    expect(motion.shards[0].z).toBeGreaterThan(0.9);
-    expect(motion.quake).toBeGreaterThan(0.8);
+    expect(motion.shards[0].z).toBeGreaterThan(0.6);
+    expect(motion.quake).toBeGreaterThan(0.5);
     const radius = motion.rings[0].x;
     for (let i = 0; i < 30; i += 1) step();
     expect(motion.rings[0].x).toBeGreaterThan(radius + 0.2);
@@ -87,6 +91,47 @@ describe("PulsarMotion", () => {
     for (let i = 0; i < 120; i += 1) step();
     expect(motion.rings[0].y).toBe(0);
     expect(motion.shards[0].z).toBe(0);
+  });
+
+  it("swells hits in over several frames, and keeps them soft when the music is quiet", () => {
+    const light = (loud: boolean) => {
+      const { motion, events, levels, step } = setUp();
+      levels.loudness = loud ? 1 : 0.2;
+      events.drive = loud ? 1 : 0;
+      for (let i = 0; i < 300; i += 1) step();
+      events.kickHit = events.snareHit = events.hatHit = events.downbeat = true;
+      events.kick.strength = events.snare.strength = events.hat.strength = 1;
+      step();
+      events.kickHit =
+        events.snareHit =
+        events.hatHit =
+        events.downbeat =
+          false;
+      const now = () => [
+        motion.rings[0].y,
+        motion.shards[0].z,
+        motion.glints[0].y,
+        motion.kick.y,
+        motion.flare,
+      ];
+      let last = now();
+      for (const value of last.slice(0, 3)) expect(value).toBeLessThan(0.3);
+      let peak = 0;
+      for (let i = 0; i < 90; i += 1) {
+        step();
+        const next = now();
+        next.forEach((value, k) =>
+          expect(Math.abs(value - last[k])).toBeLessThan(0.4),
+        );
+        peak = Math.max(peak, next[0]);
+        last = next;
+      }
+      return peak;
+    };
+    const quiet = light(false);
+    const loud = light(true);
+    expect(quiet).toBeLessThan(loud * 0.5);
+    expect(quiet).toBeGreaterThan(0.1);
   });
 
   it("turns a beam toward the viewer on every downbeat", () => {
