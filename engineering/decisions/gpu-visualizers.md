@@ -1,6 +1,6 @@
 # GPU visualizers in Rust with wgpu
 
-**Status:** on macOS and Android the app draws Particles, Black Hole, and Ink with `crates/visualizer`. On Windows and Linux it still draws the WebGL versions, until someone has tried the wgpu ones there.
+**Status:** on macOS and Android the app draws Particles, Black Hole, Ink, and Speaker with `crates/visualizer`. On Windows and Linux it still draws the WebGL versions, until someone has tried the wgpu ones there.
 
 ## Decision
 
@@ -97,6 +97,26 @@ Choices worth keeping:
 - The shared bloom adds about twice the light of the page's, so the grade halves it. It is also a little tighter.
 - Singers aren't known natively, since they come from the track's stems, so the background gas and dust follow the mids alone.
 
+## How Speaker works
+
+Speaker is the page's WebGL tower speaker (`speakerScene.ts`, `speakerShader.ts`, `speakerMotion.ts`) with the air around it added, which needs a compute pass for its million specks of dust. The page still draws the WebGL version, without the air, when the GPU fails. The tower, its materials and lights, depth of field, and the film grade are ported as they are, and `speaker/motion.rs` keeps the page's tests for the cones and the camera.
+
+The air shows the sound leaving the speaker. Real sound can't be shown at its own scale: a 50 Hz note is 7 m long and crosses a room in a hundredth of a second. So the picture slows sound to 1.1 m/s and gives each driver a wavelength that shrinks with its pitch, more gently than real sound does: about 90 cm for a 40 Hz note, 60 cm at 100 Hz, 30 cm at 500 Hz, and 9 cm at 8 kHz (`shown_frequency`). Every band travels at the same speed, as real sound does, so higher notes are faster, tighter waves. When a wave leaves and how strong it is come straight from the driver's band; its pitch comes from the loudest band of the spectrum within the driver's range.
+
+Each frame:
+
+1. **Waves** (`motion.rs`): each driver's wave is its strength times the sine of a phase that turns at the shown frequency. The strength follows the driver's band against its own typical level, rising in 15 ms and falling in 50 to 120 ms, so a kick leaves as one front and a held note as a train of them. A sound after silence starts its phase at a push. The wave is sampled 120 times a second into a history of 4.3 seconds per driver, long enough to cross the room.
+2. **Speaker** (`scene.wgsl`): traces the tower for each pixel, as the page does, and stores each pixel's distance. Each cone is drawn where its own wave pushes it now, plus the page's blur across the real travel within the frame.
+3. **Air** (`air.wgsl`): each speck rests at a place worked out from its number, so specks need no memory and any number of them fills the room evenly. It reads the sound at its distance from each of four sources (subwoofer, woofer, tweeter, and the port, which plays the subwoofer's sound) as it was `distance / speed` seconds ago, straight and off the floor, which is exact for sound in open air. The sound moves it along the way the sound travels and squeezes the air there. The subwoofer and port spread almost evenly in every direction, the woofer less, and the tweeter beams ahead and fades soonest. Strength falls as `0.3 / (r + 0.3)`, which is a spherical wave's 1/r beyond 30 cm. Specks behind the speaker are hidden by its distances, and the rest are added into the picture as single points that land at random within their blur, as in Particles.
+4. **Picture** (`blur.wgsl`, `resolve.wgsl`, the shared bloom, `grade.wgsl`): blurs the speaker out of focus at half size, adds the air blended with its last frame, and develops it with the film curve.
+
+Choices worth keeping:
+
+- Three quarters of the dust sits in a slab through the middle of the drivers, lit by a thin sheet of light from above, as acoustics labs show sound in smoke. Dust lit evenly through the whole room showed every wave front at every depth at once, and they added up to an even haze with no fronts in it.
+- Each source's front is lit where its own compression peaks (`cos^24` of its phase), on top of a dim picture of the total pressure. Lighting the total pressure alone made fronts as thick as half a wavelength, and where two drivers' waves crossed they blurred into each other.
+- The looks view the tower from 50 to 60 degrees off its front, so the sheet faces the camera. From the page's angles it was seen nearly edge on.
+- The cones pump with their slowed waves so that a front always leaves a cone as it pushes out. The page's blur across the real travel stays on top, so the cone still shows how far the signal moved it.
+
 ## Measurements
 
 Apple M3, macOS 27.2.1, dev profile with optimized dependencies, December 12, 2026. Each is the best of three runs of 240 frames from 57 s into the same garage track, rendered offscreen as fast as possible.
@@ -128,6 +148,20 @@ Black Hole, measured the same way on December 17, 2026, on the same M3 while oth
 | Step 3 | 2560×1720 | 5.6 to 6.2 ms |
 | Step 4 | 2560×1720 | 3.3 to 3.5 ms |
 
+Speaker, measured the same way on December 17, 2026, on the same M3 while other programs kept it busy: the Particles benchmark took 15.9 ms against 11.8 ms above, so these are likely about three quarters as long on an idle M3. Repeat these on an idle Mac.
+
+| Speaker | Picture | Time per frame (busy M3) |
+| --- | --- | --- |
+| Step 1: 1.2 million specks, side view | 2560×1720 | 13.1 ms |
+| Step 1, close view of the subwoofer | 2560×1720 | 11.7 ms |
+| Step 1, view from the floor | 2560×1720 | 12.4 ms |
+| Step 1 with almost no specks | 2560×1720 | 9.1 ms |
+| Step 2 | 2560×1720 | 9.8 ms |
+| Step 3 | 2560×1720 | 6.3 ms |
+| Step 4 | 2560×1720 | 4.1 ms |
+
+The speaker itself, traced for every pixel, costs more than the air, as on the page.
+
 The Particles default fits a 60 Hz display on an M3 but not a 120 Hz one, which allows 8.3 ms. Other programs were using the Mac, so repeat these on an idle one before relying on small differences.
 
 To measure again, run the `capture` example with `--bench`:
@@ -150,7 +184,8 @@ It gains little when every pixel can be worked out on its own from the time and 
 
 - **Black Hole:** yes, at the maintainer's request, so that Particles, Black Hole, and Ink run the same way and share the native pace. Most of its work is still tracing light for each pixel, which compute shaders don't make cheaper by themselves, so the port keeps the original's picture rather than changing it (see [How Black Hole works](#how-black-hole-works)). Its dust and gas are the parts that could gain from a simulation later.
 - **Pulsar:** not yet. It already draws HDR light in about 6 ms per frame at 1280×860 at 2x.
-- **Visualizers drawn by a single fragment shader** (Oscilloscope, Subwoofer, Fractal, and the retro ones): no. The same shader would run on the same GPU and look the same.
+- **Speaker:** yes, for the air. A million specks that each add up the sound from four sources need a compute pass that adds light straight into the picture (see [How Speaker works](#how-speaker-works)).
+- **Visualizers drawn by a single fragment shader** (Oscilloscope, Fractal, and the retro ones): no. The same shader would run on the same GPU and look the same.
 - **New visualizers** built on fluids, flocks, cloth, or millions of particles: start them in `crates/visualizer`.
 
 The fluid, lighting, bloom, film look, and music events in this crate can be shared, so each one costs less than the last. Ink reused the bloom, the passes (`gpu.rs`), the hits (`hits.rs`), the changes of look (`change.rs`), and the music events, and needed its own 2D fluid.

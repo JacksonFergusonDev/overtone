@@ -7,7 +7,7 @@
 
 mod gpu;
 mod motion;
-mod paths;
+pub(crate) mod paths;
 
 use crate::events::MusicEvents;
 use crate::frame::{BeatState, Frame};

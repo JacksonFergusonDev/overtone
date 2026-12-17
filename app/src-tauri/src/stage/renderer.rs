@@ -15,6 +15,7 @@ use overtone_visualizer::frame::{BeatState, Frame};
 use overtone_visualizer::ink::{self, Ink};
 use overtone_visualizer::pace::Display;
 use overtone_visualizer::particles::{Particles, Quality};
+use overtone_visualizer::speaker::{self, Speaker};
 use overtone_visualizer::stage::{Drawn, Stage};
 use tauri::{Runtime, Webview};
 
@@ -23,7 +24,7 @@ use crate::ipc::StageArea;
 use crate::stage::look_up_display;
 
 /// The visualizers drawn here, by their names in the page.
-pub const VISUALIZERS: &[&str] = &["particles", "blackHole", "ink"];
+pub const VISUALIZERS: &[&str] = &["particles", "blackHole", "ink", "subwoofer"];
 
 /// Longest the simulation steps at once, so a stall doesn't launch it.
 const LONGEST_STEP: f32 = 1.0 / 20.0;
@@ -622,6 +623,12 @@ fn make(
             black_hole::Quality::default(),
         )),
         "ink" => Box::new(Ink::new(device, queue, format, ink::Quality::default())),
+        "subwoofer" => Box::new(Speaker::new(
+            device,
+            queue,
+            format,
+            speaker::Quality::default(),
+        )),
         _ => return None,
     };
     log::info!("visualizer: built {name} in {:.0?}", started.elapsed());

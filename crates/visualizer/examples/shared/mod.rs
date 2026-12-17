@@ -15,6 +15,7 @@ use overtone_visualizer::frame::{BeatState, Frame};
 use overtone_visualizer::ink::{self, Ink};
 use overtone_visualizer::pace::Level;
 use overtone_visualizer::particles::{self, Particles};
+use overtone_visualizer::speaker::{self, Speaker};
 
 /// The files the beat model needs inside the model directory.
 const MODEL_FILES: [&str; 2] = ["beat_this_small.onnx", "mel_spectrogram.onnx"];
@@ -25,6 +26,7 @@ pub enum Choice {
     Particles(particles::Quality),
     BlackHole(black_hole::Quality),
     Ink(ink::Quality),
+    Speaker(speaker::Quality),
 }
 
 /// Options that mean something to only some visualizers.
@@ -89,8 +91,17 @@ impl Options {
                     detail: self.detail.unwrap_or(usual.detail),
                 }))
             }
+            Some("subwoofer" | "speaker") => {
+                if self.grid.is_some() || self.detail.is_some() {
+                    return Err("--grid and --detail don't go with --scene subwoofer".to_string());
+                }
+                let usual = speaker::Quality::default();
+                Ok(Choice::Speaker(speaker::Quality {
+                    particles: self.particles.unwrap_or(usual.particles),
+                }))
+            }
             Some(other) => Err(format!(
-                "no scene {other:?}: use particles, blackHole, or ink"
+                "no scene {other:?}: use particles, blackHole, ink, or subwoofer"
             )),
         }
     }
@@ -102,6 +113,7 @@ impl Choice {
             Self::Particles(_) => &["hypercube", "cloud", "knot", "galaxy", "sphere"],
             Self::BlackHole(_) => &["disk", "quasar", "spiral"],
             Self::Ink(_) => &["drops", "marble", "cells", "mandala", "brush"],
+            Self::Speaker(_) => &["tower", "close", "floor"],
         }
     }
 
@@ -110,6 +122,7 @@ impl Choice {
             Self::Particles(_) => "Overtone Particles",
             Self::BlackHole(_) => "Overtone Black Hole",
             Self::Ink(_) => "Overtone Ink",
+            Self::Speaker(_) => "Overtone Speaker",
         }
     }
 
@@ -127,6 +140,9 @@ impl Choice {
                 Scene::BlackHole(Box::new(BlackHole::new(device, queue, format, quality)))
             }
             Self::Ink(quality) => Scene::Ink(Box::new(Ink::new(device, queue, format, quality))),
+            Self::Speaker(quality) => {
+                Scene::Speaker(Box::new(Speaker::new(device, queue, format, quality)))
+            }
         }
     }
 }
@@ -136,6 +152,7 @@ pub enum Scene {
     Particles(Box<Particles>),
     BlackHole(Box<BlackHole>),
     Ink(Box<Ink>),
+    Speaker(Box<Speaker>),
 }
 
 macro_rules! each {
@@ -144,6 +161,7 @@ macro_rules! each {
             Scene::Particles($inner) => $call,
             Scene::BlackHole($inner) => $call,
             Scene::Ink($inner) => $call,
+            Scene::Speaker($inner) => $call,
         }
     };
 }
