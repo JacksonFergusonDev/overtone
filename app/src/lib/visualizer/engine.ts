@@ -9,10 +9,7 @@ import { FeedbackScene } from "./feedbackScene";
 import { HdrStage } from "./hdrStage";
 import { AudioLevelTracker, type LoudnessReference } from "./loudness";
 import { createParticleScene } from "./particleScene";
-import {
-  createKishimisuFractalScene,
-  KISHIMISU_LOOKS,
-} from "./kishimisuFractal";
+import { KishimisuFractalScene, KISHIMISU_LOOKS } from "./kishimisuFractal";
 import {
   SECTION_PALETTES,
   SPECTRUM_BINS,
@@ -88,6 +85,7 @@ export class VisualizerEngine {
   private readonly stage: HdrStage;
   private readonly pulsar: PulsarScene;
   private readonly blackHole: BlackHoleScene;
+  private readonly fractal: KishimisuFractalScene;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 160);
   private readonly spectrumBytes = new Uint8Array(SPECTRUM_BINS);
@@ -158,10 +156,9 @@ export class VisualizerEngine {
     variants: this.uniforms.uVariants.value,
   };
 
-  private readonly fractal = createKishimisuFractalScene(this.sceneCtx);
   private readonly particles: ReturnType<typeof createParticleScene>;
   private readonly scenes: Record<VisualizerScene, THREE.Object3D> = {
-    fractal: this.fractal.group,
+    fractal: new THREE.Group(),
     blackHole: new THREE.Group(),
     pulsar: new THREE.Group(),
     ink: new THREE.Group(),
@@ -224,6 +221,8 @@ export class VisualizerEngine {
       this.uniforms,
     );
     this.scenes.blackHole.add(this.blackHole.mesh);
+    this.fractal = new KishimisuFractalScene(this.stage, this.uniforms);
+    this.scenes.fractal.add(this.fractal.mesh);
     this.particles = createParticleScene(this.renderer, this.sceneCtx);
     this.scenes.particles.add(this.particles.group);
     this.oscilloscopeTrace.reset();
@@ -250,6 +249,7 @@ export class VisualizerEngine {
     this.feedback.precompile(this.camera);
     this.pulsar.precompile();
     this.blackHole.precompile();
+    this.fractal.precompile();
   }
 
   /** The scene on screen, which Shuffle picks for itself. */
@@ -300,6 +300,9 @@ export class VisualizerEngine {
     if (scene === "blackHole" && this.activeScene !== scene) {
       this.blackHole.reset();
     }
+    if (scene === "fractal" && this.activeScene !== scene) {
+      this.fractal.reset();
+    }
     if (scene === "oscilloscope" && this.activeScene !== scene) {
       this.oscilloscopeTrace.reset();
       this.oscilloscopeUniforms.uDeconSpread.value = 0;
@@ -339,7 +342,6 @@ export class VisualizerEngine {
     const resolution = this.renderer.getDrawingBufferSize(
       this.uniforms.uResolution.value,
     );
-    this.fractal.resize?.(resolution.x, resolution.y);
     // Ink carries its picture from frame to frame, and loses it when it
     // changes size. It is small, so it stays at the size for full quality.
     const full = fullPixelRatio();
@@ -445,13 +447,8 @@ export class VisualizerEngine {
       const variations =
         this.variations[activeScene as keyof typeof this.variations];
       variations.update(dt, advance && this.selection !== "shuffle");
-      if (activeScene === "fractal") {
-        this.fractal.setVariation(
-          variations.current,
-          variations.next,
-          variations.blend,
-        );
-      } else {
+      // Fractal has more looks than uVariants holds, and morphs between them itself.
+      if (activeScene !== "fractal") {
         uniforms.uVariants.value.setScalar(0);
         uniforms.uVariants.value.setComponent(
           variations.current,
@@ -505,13 +502,13 @@ export class VisualizerEngine {
         this.oscilloscopeTexture.needsUpdate = true;
         break;
       case "fractal":
+        if (advance) this.fractal.motion.reseed();
         this.fractal.update(
           dt,
-          this.elapsed,
-          this.intensity,
-          frame,
-          beat,
-          this.sceneCtx,
+          this.events,
+          this.levels,
+          frame.waveform,
+          this.variations.fractal.next,
         );
         break;
       case "particles":
@@ -556,7 +553,6 @@ export class VisualizerEngine {
     this.stage.dispose();
     this.particles.dispose();
     this.particles.group.removeFromParent();
-    this.fractal.group.removeFromParent();
     this.spectrumTexture.dispose();
     this.oscilloscopeTexture.dispose();
     this.scene.traverse((object) => {
