@@ -45,6 +45,10 @@ pub enum FfmpegError {
     Failed { input: PathBuf, message: String },
     #[error("ffmpeg's output for {input} couldn't be read: {message}")]
     BadOutput { input: PathBuf, message: String },
+    /// This ffmpeg was built without the decoder the file needs, which says
+    /// nothing about whether the file is sound.
+    #[error("this ffmpeg can't decode {codec}, so {input} wasn't checked")]
+    NoDecoder { input: PathBuf, codec: String },
     #[error("cancelled")]
     Cancelled,
     #[error("I/O error: {0}")]

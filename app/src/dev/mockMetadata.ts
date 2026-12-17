@@ -731,6 +731,7 @@ export function createMetadataMock(ctx: MockContext) {
           cancelled: false,
           damaged: [],
           edge_only: 0,
+          unsupported: 0,
           ffmpeg_version: "9.1-mock",
           elapsed_ms: ids.length * 5,
         };

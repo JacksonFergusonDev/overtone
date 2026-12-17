@@ -48,7 +48,7 @@ MacBook Air M3, ffmpeg 9.1 (Homebrew), `cargo run --release -p overtone-audio --
 2. `ffmpeg` next to the running executable, where Tauri puts an `externalBin` sidecar.
 3. `PATH`, then `/opt/homebrew/bin` and `/usr/local/bin`, because apps opened from Finder don't inherit the shell's `PATH`. Release builds of the Mac app skip this step and report that their copy is missing.
 
-Versions older than 6.0 are refused. Each binary's version is read once per process and cached by path, size, and modification time, so finding ffmpeg again costs a few `stat` calls rather than a 24 ms `ffmpeg -version` spawn (`cargo run --release -p overtone-ffmpeg --example locate_bench`: 23.5 ms per call before, 0.01 ms after). Failures aren't cached, so installing ffmpeg works without restarting. Tests that need ffmpeg skip with a note when none is installed, so CI runners without it still pass; the pre-push hooks on the development machine run them.
+Versions older than 6.0 are refused. Each binary's version is read once per process and cached by path, size, and modification time, so finding ffmpeg again costs a few `stat` calls rather than a 24 ms `ffmpeg -version` spawn (`cargo run --release -p overtone-ffmpeg --example locate_bench`: 23.5 ms per call before, 0.01 ms after). Failures aren't cached, so installing ffmpeg works without restarting. Tests that need ffmpeg skip with a note when none is installed, so a machine without it still passes. CI builds the bundled ffmpeg on its Mac runners and runs them there, and the pre-push hooks run them on the development machine.
 
 ## The bundled build
 
@@ -58,12 +58,12 @@ Measured December 16, 2026 on a MacBook Air M2 (8 cores, Apple clang 21), buildi
 
 | | Size | Build time |
 |---|---|---|
-| arm64 | 4.4 MB | 47 s (first component list) |
-| x86_64 | 4.9 MB | not timed alone |
-| Both, one after the other | 9.3 MB | 104 s |
+| arm64 | 4.7 MB | 47 s (first component list) |
+| x86_64 | 5.3 MB | not timed alone |
+| Both, one after the other | 10.0 MB | 104 s (before the MP2, ADPCM, and AC-3 decoders) |
 | soxr's share (arm64) | 0.15 MB | 0.7 s |
 
-Sizes are uncompressed. The build links only libraries macOS ships, and its minimum is macOS 11.
+Sizes are uncompressed. The build links only libraries macOS ships. It needs macOS 11, so `tauri.conf.json` sets that as the app's minimum.
 
 ### Why not a prebuilt or the user's ffmpeg
 
@@ -75,8 +75,9 @@ Sizes are uncompressed. The build links only libraries macOS ships, and its mini
 
 The first list came from reading the code and passed every Rust test, but failed on real files when compared with Homebrew's ffmpeg 9.1:
 
-- **Cover art.** Export copies artwork with `-c:v copy`, and ffmpeg still decodes a picture to learn its size. Without image decoders, every export of an MP3 or M4A with a cover failed with "dimensions not set". `bmp`, `gif`, `mjpeg`, `png` (which needs zlib), and `webp` fix it, and `exports_keep_the_cover_of_a_tagged_mp3` in `crates/core/src/export.rs` guards it.
+- **Cover art.** Export copies artwork with `-c:v copy`, and ffmpeg still decodes a picture to learn its size. Without image decoders, every export of an MP3 or M4A with a cover failed with "dimensions not set". `bmp`, `gif`, `mjpeg`, `png` (which needs zlib), `tiff`, and `webp` fix it, and `exports_keep_the_cover_of_a_tagged_mp3` in `crates/core/src/export.rs` guards it.
 - **PCM.** WAV and AIFF files can hold 8-bit, 32-bit, 64-bit float, A-law, and mu-law samples in either byte order.
+- **Formats under familiar extensions.** Overtone scans MP2 renamed to `.mp3`, ADPCM in WAV and AIFC, and AC-3 in `.m4a`, and Symphonia reads none of them. Without those decoders the files went unanalyzed and **Check files** called them damaged. A missing decoder is now its own error (`FfmpegError::NoDecoder`) and never saved as damage. `crates/ffmpeg/tests/decoders.rs` decodes a fixture of each.
 
 With both fixed, decodes of FLAC, MP3, AAC-LC, HE-AAC, ALAC, WMA, Vorbis, and every PCM type above are identical to Homebrew's, Opus differs by at most 7.5e-9, and all 24 combinations of PNG or JPEG art, FLAC, MP3, or M4A source, and FLAC, M4A, MP3, or AIFF output keep the cover. When you change how Overtone calls ffmpeg, rebuild and run the tests with `OVERTONE_FFMPEG` set to the staged binary.
 

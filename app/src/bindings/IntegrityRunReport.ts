@@ -12,4 +12,8 @@ damaged: Array<TrackId>,
 /**
  * Tracks whose only errors are junk at the very start or end.
  */
-edge_only: number, ffmpeg_version: string, elapsed_ms: number, };
+edge_only: number, 
+/**
+ * Tracks this ffmpeg has no decoder for. Nothing is saved for them.
+ */
+unsupported: number, ffmpeg_version: string, elapsed_ms: number, };

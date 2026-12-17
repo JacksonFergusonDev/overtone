@@ -52,6 +52,8 @@ case $arch in
     *) echo "error: --arch must be arm64 or x86_64, not $arch" >&2; exit 2 ;;
 esac
 
+# Keep this equal to bundle.macOS.minimumSystemVersion in tauri.conf.json. An
+# older target links a Swift library that those systems don't ship.
 export MACOSX_DEPLOYMENT_TARGET=11.0
 
 root=$PWD/target/ffmpeg
@@ -103,12 +105,15 @@ components=(
     --enable-protocol=file,pipe
     --enable-demuxer=aac,aiff,asf,caf,flac,mov,mp3,ogg,w64,wav
     --enable-muxer=adts,aiff,flac,ipod,mp3,mp4,null,wav
-    --enable-parser=aac,flac,mpegaudio,opus,vorbis
+    --enable-parser=aac,ac3,flac,mpegaudio,opus,vorbis
     --enable-decoder=aac,aac_fixed,alac,flac,mp3,mp3float,opus,vorbis,wmalossless,wmapro,wmav1,wmav2
     --enable-decoder=pcm_alaw,pcm_f32be,pcm_f32le,pcm_f64be,pcm_f64le,pcm_mulaw,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s24le,pcm_s32be,pcm_s32le,pcm_s8,pcm_u8
+    # Files Overtone scans can hold these too (MP2 renamed to .mp3, ADPCM in WAV
+    # and AIFC, AC-3 in .m4a), and Symphonia reads none of them.
+    --enable-decoder=ac3,adpcm_ima_qt,adpcm_ima_wav,adpcm_ms,eac3,mp1,mp1float,mp2,mp2float
     # Cover art is only ever copied, but ffmpeg decodes it to learn its size,
     # and refuses to write a picture whose size it doesn't know. PNG needs zlib.
-    --enable-decoder=bmp,gif,mjpeg,png,webp
+    --enable-decoder=bmp,gif,mjpeg,png,tiff,webp
     --enable-encoder=aac_at,alac,flac,libmp3lame,pcm_f32le,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s24le
     --enable-filter=aformat,anull,aresample,astats,ebur128,silencedetect,volumedetect
 )
@@ -134,7 +139,8 @@ build() {
 
     (cmake -S "$work/soxr" -B "$work/soxr/build" -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_INSTALL_PREFIX="$prefix" \
-        -DCMAKE_OSX_ARCHITECTURES="$arch" -DCMAKE_SYSTEM_PROCESSOR="$arch" \
+        -DCMAKE_OSX_ARCHITECTURES="$arch" \
+        -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR="$arch" \
         -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DWITH_OPENMP=OFF &&
         cmake --build "$work/soxr/build" -j "$jobs" &&
         cmake --install "$work/soxr/build") >"$work/soxr.log" 2>&1 ||
@@ -162,8 +168,11 @@ codesign --force --sign - "$staged" 2>/dev/null
 licenses=$binaries/ffmpeg-licenses
 mkdir -p "$licenses"
 cp "$root/$arch/ffmpeg/COPYING.LGPLv2.1" "$licenses/FFmpeg-COPYING.LGPLv2.1"
+cp "$root/$arch/ffmpeg/LICENSE.md" "$licenses/FFmpeg-LICENSE.md"
 cp "$root/$arch/lame/COPYING" "$licenses/LAME-COPYING"
 cp "$root/$arch/soxr/LICENCE" "$licenses/soxr-LICENCE"
 cp "$root/$arch/soxr/COPYING.LGPL" "$licenses/soxr-COPYING.LGPL"
+# The FFT that soxr uses on Intel has its own license, in its first comments.
+sed -n '1,/PFFFT : a Pretty Fast FFT/p' "$root/$arch/soxr/src/pffft.c" >"$licenses/soxr-pffft-LICENSE"
 echo "$script_hash" >"$stamp"
 echo "Built ffmpeg $ffmpeg_version ($(($(stat -f %z "$staged") / 1024)) KB) -> app/src-tauri/binaries/ffmpeg-$triple"

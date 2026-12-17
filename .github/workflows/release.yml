@@ -72,8 +72,8 @@ jobs:
   # One app per chip, so each carries only its own code, ffmpeg and models.
   # Both build on the Apple silicon Xcode 27 image, because the Apple helper
   # needs its SDK for Music Understanding
-  # (engineering/decisions/apple-on-device-ai.md). CI tests the bundled ffmpeg
-  # and the Rust code on an Intel Mac.
+  # (engineering/decisions/apple-on-device-ai.md). The intel-ffmpeg job then
+  # runs the Intel app's ffmpeg on an Intel Mac.
   app:
     name: Build the Mac app / ${{ matrix.label }}
     needs: verify
@@ -203,6 +203,7 @@ jobs:
           done
           codesign --verify --deep --strict "${app%/Contents}"
           test -s "$app/Resources/licenses/FFmpeg-COPYING.LGPLv2.1"
+          grep -q "Independent JPEG Group" "$app/Resources/THIRD-PARTY-NOTICES.md"
           if [[ "$ARCH" == x86_64 ]]; then test -s "$app/Resources/models/beat_this_small.onnx"; fi
           if [[ "$ARCH" == "$(uname -m)" ]]; then "$app/MacOS/ffmpeg" -hide_banner -version; fi
 
@@ -224,6 +225,41 @@ jobs:
           name: app-${{ matrix.label }}
           path: ${{ runner.temp }}/app/
           if-no-files-found: error
+
+  # The Intel ffmpeg is cross-compiled, so this runs the exact binary being
+  # released on the kind of Mac it is for.
+  intel-ffmpeg:
+    name: Test the Intel app's ffmpeg
+    needs: [ verify, app ]
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
+        with:
+          toolchain: 1.100.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: app-intel
+          path: ${{ runner.temp }}/intel
+
+      - name: Decode and encode with it
+        run: |
+          tar -xzf "$RUNNER_TEMP/intel/Overtone_${VERSION}_intel.app.tar.gz" -C "$RUNNER_TEMP/intel"
+          export OVERTONE_FFMPEG="$RUNNER_TEMP/intel/Overtone.app/Contents/MacOS/ffmpeg"
+          "$OVERTONE_FFMPEG" -hide_banner -version
+          "$OVERTONE_FFMPEG" -hide_banner -encoders > "$RUNNER_TEMP/encoders.txt"
+          for encoder in aac_at libmp3lame; do grep -w "$encoder" "$RUNNER_TEMP/encoders.txt"; done
+          cargo test --locked -p overtone-ffmpeg
 
   cli:
     name: Build the CLI / ${{ matrix.target }}
@@ -300,7 +336,7 @@ jobs:
   # until every file is up, so nobody sees a release half there.
   publish:
     name: Publish the GitHub release
-    needs: [ verify, ci, app, cli, server ]
+    needs: [ verify, ci, app, intel-ffmpeg, cli, server ]
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     permissions:

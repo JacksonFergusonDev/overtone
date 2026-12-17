@@ -684,6 +684,11 @@ mod tests {
     /// so an ffmpeg built without image decoders fails on every MP3 with art.
     #[test]
     fn exports_keep_the_cover_of_a_tagged_mp3() {
+        export_keeps_cover("image/png", COVER_PNG);
+        export_keeps_cover("image/tiff", include_bytes!("../tests/fixtures/cover.tiff"));
+    }
+
+    fn export_keeps_cover(mime: &str, cover: &[u8]) {
         let Ok(ffmpeg) = Ffmpeg::locate() else {
             eprintln!("skipping: needs ffmpeg");
             return;
@@ -706,8 +711,8 @@ mod tests {
         assert!(status.success());
 
         // An ID3v2.3 tag with one APIC frame: Latin-1, front cover.
-        let mut picture = b"\0image/png\0\x03\0".to_vec();
-        picture.extend_from_slice(COVER_PNG);
+        let mut picture = format!("\0{mime}\0\x03\0").into_bytes();
+        picture.extend_from_slice(cover);
         let mut frame = b"APIC".to_vec();
         frame.extend_from_slice(&u32::try_from(picture.len()).expect("size").to_be_bytes());
         frame.extend_from_slice(&[0, 0]);
@@ -753,8 +758,8 @@ mod tests {
         assert!(report.failures.is_empty(), "{report:?}");
         let exported = std::fs::read(&report.exported[0].path).expect("read");
         assert!(
-            exported.windows(COVER_PNG.len()).any(|w| w == COVER_PNG),
-            "the cover was dropped"
+            exported.windows(cover.len()).any(|w| w == cover),
+            "the {mime} cover was dropped"
         );
     }
 
