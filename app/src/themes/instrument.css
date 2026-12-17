@@ -1,0 +1,418 @@
+/*
+ * The Instrument theme: Overtone as a piece of lab equipment. Its colors,
+ * typefaces, and labels follow house-style, the design system Star Ground uses,
+ * with Overtone's own pink as the accent.
+ *
+ * Every rule is scoped to the theme, so the default theme is styles.css alone.
+ * Verdict, deck, section, and stem colors carry meaning and stay the same.
+ */
+
+@font-face {
+  font-family: "DM Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/dm-sans-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "DM Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/dm-sans-latin-500-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "DM Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/dm-sans-latin-600-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "DM Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/dm-sans-latin-700-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/jetbrains-mono-latin-700-normal.woff2") format("woff2");
+}
+
+:root[data-theme="instrument"] {
+  --bg: #0a0c0e;
+  --bg-rgb: 10, 12, 14;
+  --panel: #0e1114;
+  --panel-2: #12161a;
+  --raised: #171c20;
+  --raised-rgb: 23, 28, 32;
+  --line: #252c31;
+  --line-rgb: 37, 44, 49;
+  --line-strong: #38434a;
+  --text: #e8edef;
+  --muted: #939da6;
+  --accent-soft: rgba(244, 114, 182, 0.08);
+  --accent-border: rgba(244, 114, 182, 0.32);
+  --focus: #f472b6;
+  --selected: rgba(244, 114, 182, 0.1);
+  --selected-strong: rgba(244, 114, 182, 0.1);
+  --wave: #56636c;
+  --grid: rgba(37, 52, 60, 0.32);
+  --radius: 4px;
+  --font: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+:root[data-theme="instrument"] ::selection {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+/* Type: medium headings, and monospace for labels and anything measured. */
+
+:root[data-theme="instrument"] h1,
+:root[data-theme="instrument"] h2 {
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+:root[data-theme="instrument"] .num,
+:root[data-theme="instrument"] .row .col-key,
+:root[data-theme="instrument"] .row .col-format,
+:root[data-theme="instrument"] .clock,
+:root[data-theme="instrument"] .nav-count,
+:root[data-theme="instrument"] .view-count,
+:root[data-theme="instrument"] .status-bar,
+:root[data-theme="instrument"] .progress-label,
+:root[data-theme="instrument"] .zoom-readout,
+:root[data-theme="instrument"] .qd-key-pill,
+:root[data-theme="instrument"] .qd-cand-score,
+:root[data-theme="instrument"] .qd-slider-val {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+:root[data-theme="instrument"] .status-bar,
+:root[data-theme="instrument"] .view-count {
+  font-size: 11px;
+}
+
+:root[data-theme="instrument"] .sidebar-heading,
+:root[data-theme="instrument"] .head-row,
+:root[data-theme="instrument"] .facts dt,
+:root[data-theme="instrument"] .data-table th,
+:root[data-theme="instrument"] .check-table th,
+:root[data-theme="instrument"] .details-section h4,
+:root[data-theme="instrument"] .details-subsection h5,
+:root[data-theme="instrument"] .shortcut-groups h3,
+:root[data-theme="instrument"] .toolbar-label,
+:root[data-theme="instrument"] .inspect-gutter-label,
+:root[data-theme="instrument"] .lane-label,
+:root[data-theme="instrument"] .qd-tune-label {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* A graticule behind the pages. Tables and cards sit on it. */
+
+:root[data-theme="instrument"] .main {
+  background-image:
+    linear-gradient(to right, var(--grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+/* Sidebar */
+
+@media (min-width: 721px) {
+  :root[data-theme="instrument"] .nav-item {
+    padding-left: 18px;
+    color: var(--muted);
+  }
+
+  :root[data-theme="instrument"] .vibe-button {
+    padding-left: 14px;
+    color: var(--muted);
+  }
+
+  :root[data-theme="instrument"] .nav-item,
+  :root[data-theme="instrument"] .vibe-button {
+    position: relative;
+  }
+
+  :root[data-theme="instrument"] .nav-item:hover,
+  :root[data-theme="instrument"] .vibe-button:hover,
+  :root[data-theme="instrument"] .nav-item[aria-current="page"],
+  :root[data-theme="instrument"] .vibe-button[aria-current="page"] {
+    color: var(--text);
+  }
+
+  /* The current page ends a trace run in from the window's edge, at a pad. */
+  :root[data-theme="instrument"] .nav-item[aria-current="page"]::before {
+    content: "";
+    position: absolute;
+    top: calc(50% - 1px);
+    left: -8px;
+    width: 12px;
+    height: 2px;
+    background: var(--accent);
+  }
+
+  :root[data-theme="instrument"] .nav-item[aria-current="page"]::after,
+  :root[data-theme="instrument"] .vibe-button[aria-current="page"]::after {
+    content: "";
+    position: absolute;
+    top: calc(50% - 4px);
+    left: 3px;
+    width: 8px;
+    height: 8px;
+    border: 2px solid var(--accent);
+    border-radius: 50%;
+    background: var(--panel);
+  }
+
+  /* A vibe has no icon after its pad, so leave its name some room. */
+  :root[data-theme="instrument"] .vibe-button[aria-current="page"]::after {
+    left: 0;
+  }
+
+  /* Only the pad marks the current page, so the other icons stay quiet. */
+  :root[data-theme="instrument"]
+    .nav-item:not([aria-current="page"])
+    .icon-node {
+    fill: currentColor;
+  }
+}
+
+:root[data-theme="instrument"] .nav-count.attention {
+  padding: 0 6px;
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  border-radius: 3px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-weight: 400;
+}
+
+/* Controls: outlined, squared off, and labeled like a front panel. */
+
+:root[data-theme="instrument"] .btn {
+  background: var(--panel);
+  border-color: var(--line-strong);
+}
+
+:root[data-theme="instrument"] .btn-primary {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  font-weight: 500;
+}
+
+:root[data-theme="instrument"] .btn-primary:disabled,
+:root[data-theme="instrument"] .btn-danger:disabled {
+  background: transparent;
+  border-color: var(--line);
+}
+
+:root[data-theme="instrument"] .btn-danger:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
+:root[data-theme="instrument"] .btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+:root[data-theme="instrument"] .chip {
+  border-color: var(--line);
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+/* Words only: elsewhere chips carry units and bar counts (kHz, ms, 8b), which
+   capitals would change. */
+:root[data-theme="instrument"] .filter-bar .chip:not(.chip-vibe) {
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+:root[data-theme="instrument"] .chip[aria-pressed="true"],
+:root[data-theme="instrument"] .chip-vibe {
+  border-color: var(--accent);
+}
+
+:root[data-theme="instrument"] .search,
+:root[data-theme="instrument"] .settings-form input,
+:root[data-theme="instrument"] .field-edit input {
+  border-color: var(--line);
+  background: var(--bg);
+}
+
+:root[data-theme="instrument"] .search input,
+:root[data-theme="instrument"] .palette-input {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+:root[data-theme="instrument"] select {
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+:root[data-theme="instrument"] .badge,
+:root[data-theme="instrument"] .pill,
+:root[data-theme="instrument"] .app-pill,
+:root[data-theme="instrument"] .action-badge,
+:root[data-theme="instrument"] .source-pill,
+:root[data-theme="instrument"] .qd-badge,
+:root[data-theme="instrument"] .visualizer-chip,
+:root[data-theme="instrument"] .visualizer-section-pill {
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+:root[data-theme="instrument"] .freq-tick,
+:root[data-theme="instrument"] .time-tick,
+:root[data-theme="instrument"] .level-tick {
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+/* Narrow enough for "Inconclusive" when the inspector squeezes the table. */
+:root[data-theme="instrument"] .badge {
+  gap: 4px;
+  padding: 1px 5px;
+  font-size: 10px;
+}
+
+:root[data-theme="instrument"] .badge-dot {
+  width: 5px;
+  height: 5px;
+}
+
+:root[data-theme="instrument"] .pill {
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+  line-height: 16px;
+}
+
+:root[data-theme="instrument"] .card,
+:root[data-theme="instrument"] .inspect-details-layout .details-section,
+:root[data-theme="instrument"] .dialog {
+  border-radius: 5px;
+}
+
+/* Library */
+
+:root[data-theme="instrument"] .table-body,
+:root[data-theme="instrument"] .qd-candidate-list {
+  background: var(--bg);
+}
+
+:root[data-theme="instrument"] .row:hover {
+  background: var(--raised);
+}
+
+:root[data-theme="instrument"] .row.selected {
+  background: var(--selected);
+}
+
+/* Player: an outlined key, and a graticule behind the trace. */
+
+:root[data-theme="instrument"] .play-button {
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+:root[data-theme="instrument"] .play-button:hover {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+:root[data-theme="instrument"] .now-playing .np-title {
+  font-weight: 500;
+}
+
+:root[data-theme="instrument"] .waveform,
+:root[data-theme="instrument"] .expanded-wave-frame,
+:root[data-theme="instrument"] .overview-track,
+:root[data-theme="instrument"] .qd-waveform {
+  border-radius: 3px;
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(to right, var(--grid) 1px, transparent 1px),
+    linear-gradient(
+      to bottom,
+      transparent calc(50% - 0.5px),
+      var(--line) 0,
+      var(--line) calc(50% + 0.5px),
+      transparent 0
+    );
+  background-size:
+    10% 100%,
+    100% 100%;
+}
+
+:root[data-theme="instrument"] .waveform {
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+:root[data-theme="instrument"] .progress-track {
+  height: 4px;
+  border-radius: 0;
+}
+
+:root[data-theme="instrument"] .toast,
+:root[data-theme="instrument"] .context-menu,
+:root[data-theme="instrument"] .info-popover,
+:root[data-theme="instrument"] .dialog {
+  background: var(--panel-2);
+}
+
+:root[data-theme="instrument"] .overlay {
+  background: rgba(4, 5, 6, 0.66);
+}
+
+:root[data-theme="instrument"] .toast-error {
+  background: #1c1114;
+}
+
+:root[data-theme="instrument"] .visualizer-view {
+  background: #050607;
+}
+
+:root[data-theme="instrument"] .visualizer-meta,
+:root[data-theme="instrument"] .visualizer-controls,
+:root[data-theme="instrument"] .visualizer-timeline,
+:root[data-theme="instrument"] .visualizer-scene-btn {
+  border-radius: 4px;
+}

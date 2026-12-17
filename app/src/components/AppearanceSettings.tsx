@@ -1,0 +1,45 @@
+import { setTheme, useTheme, type Theme } from "../store/theme";
+
+const OPTIONS: { theme: Theme; label: string; description: string }[] = [
+  {
+    theme: "overtone",
+    label: "Overtone",
+    description: "Navy panels and rounded controls.",
+  },
+  {
+    theme: "instrument",
+    label: "Instrument",
+    description: "Near-black, fine lines, and monospaced readouts.",
+  },
+];
+
+export function AppearanceCard() {
+  const current = useTheme((s) => s.theme);
+  return (
+    <section className="card" aria-labelledby="settings-appearance">
+      <h2 id="settings-appearance">Appearance</h2>
+      <fieldset className="theme-picker">
+        <legend className="visually-hidden">Theme</legend>
+        {OPTIONS.map(({ theme, label, description }) => (
+          <label key={theme} className="theme-option">
+            <input
+              type="radio"
+              name="theme"
+              value={theme}
+              checked={current === theme}
+              aria-describedby={`theme-${theme}-description`}
+              onChange={() => setTheme(theme)}
+            />
+            <span className="theme-option-text">
+              <span className="theme-option-label">{label}</span>
+              <span id={`theme-${theme}-description`} className="dim small">
+                {description}
+              </span>
+            </span>
+            <span className={`theme-swatch ${theme}`} aria-hidden="true" />
+          </label>
+        ))}
+      </fieldset>
+    </section>
+  );
+}

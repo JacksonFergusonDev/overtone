@@ -92,6 +92,8 @@ import { TRACK_DRAG_TYPE } from "./TrackTable";
 import { LANE_COLORS } from "./Waveform";
 import { InfoButton } from "./InfoButton";
 import { QuickDoubleIcon } from "./icons";
+import { cssVar } from "../lib/cssVar";
+import { useTheme } from "../store/theme";
 
 const COL_W = 2;
 const COL_GAP = 1;
@@ -100,14 +102,6 @@ const LANE_H = 2;
 const LANE_GAP = 1;
 const LANES_TOTAL_H =
   INSTRUMENTS.length * LANE_H + (INSTRUMENTS.length - 1) * LANE_GAP;
-
-function cssVar(name: string, fallback: string): string {
-  if (typeof getComputedStyle !== "function") return fallback;
-  const val = getComputedStyle(document.documentElement)
-    .getPropertyValue(name)
-    .trim();
-  return val || fallback;
-}
 
 /** Samples peak `[min, max]` from `WaveformPeaks` at `trackSec`. */
 function samplePeakAt(
@@ -520,6 +514,7 @@ function DropLockedWaveform({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragging = useRef(false);
+  const theme = useTheme((s) => s.theme);
   const [size, setSize] = useState({ width: 0, height: 0 });
 
   useEffect(() => {
@@ -608,6 +603,7 @@ function DropLockedWaveform({
     deck,
     side,
     map,
+    theme,
   ]);
 
   const overlayLayer = useMemo(() => {
@@ -725,6 +721,7 @@ function DropLockedWaveform({
     map,
     muted,
     ownsBass,
+    theme,
   ]);
 
   const scrubAt = (event: PointerEvent<HTMLDivElement>) => {

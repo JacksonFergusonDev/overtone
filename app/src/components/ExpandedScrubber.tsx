@@ -24,6 +24,8 @@ import { useLibrary } from "../store/library";
 import { useMusicMap } from "../store/musicMaps";
 import { playbackClock, playTrackAt, seek, usePlayer } from "../store/player";
 import { LANE_COLORS } from "./Waveform";
+import { cssVar } from "../lib/cssVar";
+import { useTheme } from "../store/theme";
 
 export interface ScrubberLayers {
   sections: boolean;
@@ -62,14 +64,6 @@ function loudnessLufsAt(map: MusicMap, sec: number): number {
   return LOUDNESS_FLOOR_LUFS + (norm * 255) / LOUDNESS_STEPS_PER_LU;
 }
 
-function cssVar(name: string, fallback: string): string {
-  if (typeof getComputedStyle !== "function") return fallback;
-  const value = getComputedStyle(document.documentElement)
-    .getPropertyValue(name)
-    .trim();
-  return value || fallback;
-}
-
 function barsInRange(map: MusicMap, start: number, end: number): number {
   return map.bars.filter((b) => b >= start - 0.01 && b < end - 0.01).length;
 }
@@ -95,6 +89,7 @@ function OverviewMinimap({
   const position = usePlayer((s) => s.position);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const theme = useTheme((s) => s.theme);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const dragMode = useRef<null | {
     kind: "move" | "left" | "right";
@@ -186,7 +181,7 @@ function OverviewMinimap({
       frame = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(frame);
-  }, [columns, size, map, duration, isPlayingThis, playing, position]);
+  }, [columns, size, map, duration, isPlayingThis, playing, position, theme]);
 
   const zoomed = isTimeZoomed(viewport);
   const startSec = viewport.timeStart * duration;
@@ -382,6 +377,7 @@ export function ExpandedScrubber({
   const waveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lanesWrapRef = useRef<HTMLDivElement | null>(null);
   const lanesCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const theme = useTheme((s) => s.theme);
   const [waveSize, setWaveSize] = useState({ width: 0, height: 0 });
   const scrubbing = useRef(false);
 
@@ -597,6 +593,7 @@ export function ExpandedScrubber({
     playerPos,
     hoverSec,
     leadingSilenceMs,
+    theme,
   ]);
 
   // Draw the labeled instrument lanes canvas (synced 1:1 to timeStart..timeEnd).
@@ -735,6 +732,7 @@ export function ExpandedScrubber({
     playerPos,
     hoverSec,
     breaks,
+    theme,
   ]);
 
   const timeFromClientX = (

@@ -11,6 +11,10 @@ The Overtone desktop app is where you listen to tracks, check flagged files, tag
 
 Scans and audits run in the background. Their progress shows in the status bar at the bottom of the window, and the track table updates when they finish.
 
+## Choose a theme
+
+Open **Settings > Appearance** and pick **Overtone** (navy panels, the default) or **Instrument** (near-black with fine lines, a faint grid, and monospaced readouts). The change applies right away, and Overtone remembers it on this device. Verdict, deck, and section colors mean the same in both.
+
 ## Browse and play
 
 The **Library** view lists every track. Click a column header to sort by it, and click it again to reverse the order. Use the search field (`/` or `⌘ F`) to find tracks by title, artist, album, or comment, and the chips next to it to show only certain verdicts or missing files. Once **Check files** finds decode errors inside the music of any track, a **Damaged** chip appears with their count; choose it to list only those tracks. Likewise, **May not import** lists tracks DJ apps are likely to refuse ([Find files DJ apps may refuse](import-check.md)).
