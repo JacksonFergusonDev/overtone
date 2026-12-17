@@ -56,6 +56,7 @@ import {
   type VisualizerScene,
 } from "../store/visualizer";
 import { VisualizerCreditLink } from "./VisualizerCreditLink";
+import { InfoButton } from "./InfoButton";
 
 const SCENES: { id: VisualizerScene; label: string; icon: typeof Zap }[] = [
   { id: "pulsar", label: "Pulsar", icon: Zap },
@@ -650,6 +651,11 @@ export function VisualizerView() {
                 <span>{label}</span>
               </button>
             ))}
+            <InfoButton
+              topic={
+                scene === "shuffle" ? "visualizers" : `visualizer.${scene}`
+              }
+            />
           </div>
           <div
             className="visualizer-controls visualizer-subcontrols"

@@ -34,6 +34,7 @@ import { drumBreaks, kindName, sectionRuns } from "../lib/arrangement";
 import { SECTION_COLORS_CSS } from "../lib/visualizer/frame";
 import { useLibrary } from "../store/library";
 import { useMusicMap } from "../store/musicMaps";
+import { InfoButton } from "./InfoButton";
 
 const FIELD_LABEL: Record<MetadataField, string> = {
   title: "Title",
@@ -400,7 +401,10 @@ function KeyBpmSources({ track }: { track: Track }) {
   }
   return (
     <div className="details-subsection" aria-label="Key and BPM by source">
-      <h5>Key and BPM by source</h5>
+      <div className="heading-with-info">
+        <h5>Key and BPM by source</h5>
+        <InfoButton topic="keyBpm" />
+      </div>
       {readings.length > 0 && (
         <dl className="fields">
           {readings.map((reading) => (
@@ -450,7 +454,10 @@ function Arrangement({ track }: { track: Track }) {
   const total = runs.reduce((sum, run) => sum + run.bars, 0);
   return (
     <section className="details-section" aria-label="Arrangement">
-      <h4>Arrangement</h4>
+      <div className="heading-with-info">
+        <h4>Arrangement</h4>
+        <InfoButton topic="trackMaps" />
+      </div>
       {runs.length > 0 && total > 0 && (
         <div
           className="arrangement-strip"
@@ -551,7 +558,10 @@ export function TrackDetailsPanel({ track }: { track: Track }) {
   return (
     <div className="track-details">
       <section className="details-section" aria-label="Sound">
-        <h4>Sound</h4>
+        <div className="heading-with-info">
+          <h4>Sound</h4>
+          <InfoButton topic="loudness" />
+        </div>
         {loudness ? (
           <dl className="facts">
             <div>

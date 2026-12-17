@@ -4,6 +4,7 @@ import { CheckView } from "./components/CheckView";
 import { ContextMenu } from "./components/ContextMenu";
 import { DuplicatesView } from "./components/DuplicatesView";
 import { FileDropZone } from "./components/FileDropZone";
+import { InfoPopover } from "./components/InfoButton";
 import { Inspector } from "./components/Inspector";
 import { handleAndroidBack } from "./lib/androidBack";
 import { LibraryView } from "./components/LibraryView";
@@ -109,6 +110,7 @@ function Shell() {
       {modal === "shortcuts" && <ShortcutsOverlay />}
       <ConfirmDialog />
       <ContextMenu />
+      <InfoPopover />
     </div>
   );
 }

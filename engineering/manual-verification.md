@@ -208,6 +208,7 @@ Run the desktop app against a copy of your library under `local/` (see AGENTS.md
 
 Check at the default window size (1280x860) and the minimum (840x560). See [Using the desktop app](../docs/desktop-app.md) for the shortcuts.
 
+- [ ] Read every (i) explanation (the text is in `app/src/lib/explanations.ts`): each is accurate for how the feature behaves today, plain enough for a DJ who isn't technical, and short. Open a few at the default and minimum window sizes, near the window edges, and on an Android phone, where they open as a sheet and back closes them.
 - [ ] Scrolling the Library table with about 20,000 tracks stays smooth, and sorting or typing in the search field doesn't stall noticeably.
 - [x] At 840x560 the table drops the Time, Key, and Format columns without overlapping text, and the inspector floats over the table instead of squeezing it. Checked December 10, 2026: no overlap, long artists end in an ellipsis, and the inspector floats over the table.
 - [ ] The waveform is crisp on a Retina display, the played part is tinted, and click or drag seeks to the right spot by ear. December 10, 2026: the played part is tinted and `5` seeks to the middle; crispness and seeking by ear are still open.

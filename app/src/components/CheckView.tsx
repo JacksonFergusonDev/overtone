@@ -70,6 +70,7 @@ import {
   InteractiveSpectrogram,
   type ExternalSpectrogramSource,
 } from "./InteractiveSpectrogram";
+import { InfoButton } from "./InfoButton";
 
 const AUDIO_AND_ARCHIVE_EXTENSIONS = [
   "flac",
@@ -516,6 +517,7 @@ function CheckInspectBody({
         <section className="inspect-card">
           <div className="inspect-card-head">
             <h2 className="inspector-heading">Quality analysis</h2>
+            <InfoButton topic="quality" />
             <VerdictBadge quality={item.report} />
           </div>
           <dl className="facts">

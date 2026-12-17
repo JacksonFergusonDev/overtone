@@ -1,5 +1,6 @@
 import { closeContextMenu, useContextMenu } from "../store/contextMenu";
 import { settleConfirm } from "../store/confirm";
+import { closeInfo, useInfo } from "../store/info";
 import { setDoubleSheetOpen, useQuickDouble } from "../store/quickDouble";
 import {
   closeModal,
@@ -11,7 +12,7 @@ import {
 import { setVisualizerFullscreen, useVisualizer } from "../store/visualizer";
 
 /**
- * Steps back one level: the topmost menu or dialog, fullscreen Visualizer,
+ * Steps back one level: the topmost menu, explanation, or dialog, fullscreen Visualizer,
  * Quick Double's controls sheet, the Inspector, the track inspector, then
  * any other tab back to Library.
  * Returns false when already at the Library with nothing to dismiss, so the
@@ -20,6 +21,10 @@ import { setVisualizerFullscreen, useVisualizer } from "../store/visualizer";
 export function handleAndroidBack(): boolean {
   if (useContextMenu.getState().open) {
     closeContextMenu();
+    return true;
+  }
+  if (useInfo.getState().topic !== null) {
+    closeInfo();
     return true;
   }
   const ui = useUi.getState();

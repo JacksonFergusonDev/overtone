@@ -91,6 +91,7 @@ import { endTrackDrag, startTrackDrag, useTrackDrag } from "../store/trackDrag";
 import { openTrackInspect, useUi } from "../store/ui";
 import { TRACK_DRAG_TYPE } from "./TrackTable";
 import { LANE_COLORS } from "./Waveform";
+import { InfoButton } from "./InfoButton";
 
 const COL_W = 2;
 const COL_GAP = 1;
@@ -1652,6 +1653,7 @@ export function QuickDoubleView() {
         <h1 className="view-title">
           <Layers size={16} aria-hidden="true" /> Quick Double
         </h1>
+        <InfoButton topic="quickDouble" />
         {!phone && pairSummary}
       </header>
 
