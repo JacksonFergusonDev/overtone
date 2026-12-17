@@ -347,6 +347,9 @@ pub struct DoubleDeckSummary {
     /// Gain trim in dB applied before the isolator to level the drop toward `-12.0 LUFS`.
     pub trim_db: f32,
     pub has_music_map: bool,
+    /// Beat This! couldn't run (for example offline before its model was
+    /// downloaded), so beats and sections come from a simple estimator.
+    pub beats_estimated: bool,
     pub sections: Vec<TrackSection>,
 }
 

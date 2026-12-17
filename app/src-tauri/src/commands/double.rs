@@ -124,6 +124,9 @@ fn resolve_deck_input(state: &AppState, track_id: TrackId) -> Result<DeckInput, 
     let beats =
         beat_cache::beats(&dirs, &path, audio_hash.as_deref()).map_err(CommandError::internal)?;
     let model_ok = is_model_result(&beats);
+    // Without Beat This!, a stored map's beats replace the estimator's
+    // (`beat_fusion::combine`), so only a deck without one is estimated.
+    let beats_estimated = !model_ok && stored_map.is_none();
     let fusion = beat_fusion::combine(beats, model_ok, stored_map.as_ref());
     if fusion.compared()
         && let Err(err) =
@@ -152,6 +155,7 @@ fn resolve_deck_input(state: &AppState, track_id: TrackId) -> Result<DeckInput, 
         key_bpm,
         structure,
         music_map: stored_map,
+        beats_estimated,
         integrated_lufs,
         anchors,
     })
@@ -477,6 +481,9 @@ mod tests {
         // A paired desktop's newer map replaces the one the deck was built from.
         save(124.0);
         let rebuilt = resolve_deck_input(&state, id).expect("rebuilt");
+        // The deck's beats come from the map, not the estimator, even
+        // where Beat This! can't run.
+        assert!(!rebuilt.beats_estimated);
         assert_eq!(rebuilt.music_map.and_then(|m| m.bpm), Some(124.0));
     }
 }

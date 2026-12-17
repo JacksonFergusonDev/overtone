@@ -248,6 +248,7 @@ function createBackend(): Mocked<Backend> {
               drop_lufs: -9.5,
               trim_db: -2.5,
               has_music_map: false,
+              beats_estimated: false,
               sections: [
                 {
                   start_sec: 44.1,
@@ -279,6 +280,7 @@ function createBackend(): Mocked<Backend> {
               drop_lufs: -10.5,
               trim_db: -1.5,
               has_music_map: false,
+              beats_estimated: false,
               sections: [
                 {
                   start_sec: 44.6,

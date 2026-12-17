@@ -1464,6 +1464,7 @@ export function createMockBackend(): (
               drop_lufs: -9.4,
               trim_db: -2.6,
               has_music_map: true,
+              beats_estimated: false,
               sections: [
                 { start_sec: 0, end_sec: 22.05, kind: "intro", energy: 0.3 },
                 {
@@ -1493,7 +1494,8 @@ export function createMockBackend(): (
               bar_sec: barB,
               drop_lufs: -10.8,
               trim_db: -1.2,
-              has_music_map: true,
+              has_music_map: false,
+              beats_estimated: false,
               sections: [
                 { start_sec: 0, end_sec: 22.3, kind: "intro", energy: 0.25 },
                 {
