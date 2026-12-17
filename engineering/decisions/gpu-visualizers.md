@@ -1,6 +1,6 @@
 # GPU visualizers in Rust with wgpu
 
-**Status:** on macOS and Android the app draws Particles, Ink, and Flame with `crates/visualizer`. On Windows and Linux it still draws the WebGL versions, until someone has tried the wgpu ones there.
+**Status:** on macOS and Android the app draws Particles, Black Hole, and Ink with `crates/visualizer`. On Windows and Linux it still draws the WebGL versions, until someone has tried the wgpu ones there.
 
 ## Decision
 
@@ -22,7 +22,7 @@ The app's visualizers run in a web view through WebGL 2, which has no compute sh
 
 wgpu keeps one renderer for every platform. Weaker GPUs run the same code with fewer particles and pixels (see [Staying on time](#staying-on-time)), not a separate fallback.
 
-`winit` and `png` are only used by the examples and tests. `bytemuck` packs the shader parameters.
+`winit` and `png` are only used by the examples and tests. `glam` provides vector math, `encase` lays out WGSL uniform structs, and `bytemuck` casts flat storage slices and timestamp readbacks.
 
 ## How Particles works
 
@@ -78,17 +78,24 @@ Choices worth keeping:
 - Brushes lift while a drop bursts. The burst moved the ink so far between frames that a stroke became a row of steps.
 - Kicks push only one spot each. The lines they leave show the beat everywhere, without moving the whole picture.
 
-## How Flame works
+## How Black Hole works
 
-Flame is a 3D iterated function system (flame fractal) built from roughly 1.83 million chaos-game samples per frame (65,536 persistent 3D walkers running 28 iterations each).
+Black Hole is a port of the page's WebGL version (`blackHoleScene.ts`, `blackHoleShader.ts`, `blackHoleMotion.ts`), which the page still draws when the GPU fails. The maintainer asked for the port so that all four of the best visualizers run the same way, even though Black Hole needs no compute shaders to look the way it does (see [Which visualizers belong in wgpu](#which-visualizers-belong-in-wgpu)). It keeps the original's picture, so changes to one should go to the other while both exist.
 
-Each frame runs these shaders:
+`black_hole/motion.rs` turns the music into the same numbers the page's motion class does, and its tests are the page's tests. `black_hole/paths.rs` solves the bent light paths once at startup, as `lightPaths.ts` does, into two half-float tables the GPU blends between. Each frame then runs:
 
-1. **Iterate** (`iterate`): advances each persistent 3D walker through six interpolated 3D affine-plus-nonlinear transforms (linear, spherical, 3D swirl, sinusoidal, 3D Julia, bubble, 3D spiral, and crystalline fold), applies smooth rotational and mirror symmetry, shutter-time rotational motion blur, and per-sample bokeh depth of field, and atomically splats HDR RGB into a screen-sized histogram.
-2. **Resolve** (`resolve`): compresses the atomic histogram with Scott Draves' log-density curve so both gossamer outer filaments and bright caustic ridges remain clear, and blends temporally with the previous frame to eliminate Monte Carlo noise.
-3. **Picture** (`bloom`, `grade`): reuses the shared 6-level bloom pyramid and enlarges the picture with a Catmull-Rom curve, AgX filmic tone mapping, subtle vignette, and film grain.
+1. **Gas** (`gas.wgsl`): for each pixel of a picture at most 1080 pixels on its short side, finds where its ray crosses the disk in the tables and adds up the gas around each crossing.
+2. **Particles** (`dots.wgsl`): places each of the 344,000 particles of the five layers (motes, jets, flares, the drop's shell, and distant dust) where its bent light arrives.
+3. **Picture** (`picture.wgsl`): enlarges the gas, adds the ring of light at the shadow's edge, and draws each particle as a soft square, as WebGL draws points.
+4. **Glow and grade** (the shared bloom, `grade.wgsl`): adds the glow, bends the picture with the drop's wave, splits the colors at the edges, and develops it with the film curve.
 
-The five looks differ in 3D geometry, anisotropy, symmetry, and palette: sweeping bilateral wings (phoenix), a 5-fold open star-flower (lotus), tall braided vortex ribbons (helix), a 4-fold faceted crystal lattice (crown), and asymmetric sweeping silk caustics (nebula). Morphing interpolates the six IFS transforms, symmetry folds, palette, and camera framing directly so the same filaments unfold into the next shape.
+Choices worth keeping:
+
+- Each particle is placed once in a compute pass, and the four corners of its square read the result. Drawing squares straight from a vertex shader worked out every particle four times. On the M3 the two cost the same, because filling the small squares is what takes the time, but weaker GPUs do the arithmetic more slowly.
+- The quality steps shrink the picture, the particle count, and the gas, whose short side follows the square root of the detail. The remaining particles get brighter to match.
+- The noise volume is seeded the same way every time instead of from `Math.random`, so its pattern differs from the page's but repeats between runs.
+- The shared bloom adds about twice the light of the page's, so the grade halves it. It is also a little tighter.
+- Singers aren't known natively, since they come from the track's stems, so the background gas and dust follow the mids alone.
 
 ## Measurements
 
@@ -111,15 +118,15 @@ Ink, measured the same way later that day while the same Particles benchmark too
 | Mandala | 2560×1720 | 7.9 ms |
 | Brush | 2560×1720 | 7.5 ms |
 
-Flame, measured at 2560×1720 over 240 frames from 57 s into a garage track (65,536 walkers × 28 iterations = 1.83 million samples per frame):
+Black Hole, measured the same way on December 17, 2026, on the same M3 while other programs kept it much busier: the Particles benchmark took 19 to 22 ms, against 11.8 ms above. Black Hole took about two thirds as long as Particles in every interleaved pair, which suggests about 8 ms on an idle M3. Repeat these on an idle Mac.
 
-| Flame look | Picture | GPU time (fastest tenth) | Wall time per frame |
-| --- | --- | --- | --- |
-| Phoenix | 2560×1720 | 5.21 ms | 5.55 ms |
-| Lotus | 2560×1720 | 5.39 ms | 5.85 ms |
-| Helix | 2560×1720 | 5.23 ms | 5.57 ms |
-| Crown | 2560×1720 | 5.26 ms | 5.69 ms |
-| Nebula | 2560×1720 | 5.23 ms | 5.56 ms |
+| Black Hole | Picture | Time per frame (busy M3) |
+| --- | --- | --- |
+| Step 1: 344,000 particles, gas 1080 pixels on its short side | 2560×1720 | 13.6 to 14.1 ms |
+| The same with almost no particles | 2560×1720 | 9.0 to 9.7 ms |
+| Step 2 | 2560×1720 | 9.4 to 9.7 ms |
+| Step 3 | 2560×1720 | 5.6 to 6.2 ms |
+| Step 4 | 2560×1720 | 3.3 to 3.5 ms |
 
 The Particles default fits a 60 Hz display on an M3 but not a 120 Hz one, which allows 8.3 ms. Other programs were using the Mac, so repeat these on an idle one before relying on small differences.
 
@@ -141,8 +148,9 @@ wgpu's advantage over WebGL 2 is compute shaders: the GPU can keep a large state
 
 It gains little when every pixel can be worked out on its own from the time and the music, as in a ray-marched scene, a tunnel, or a waveform on a screen. The same shader on the same GPU costs and looks about the same. For the current ones:
 
-- **Pulsar and Black Hole:** not yet. They already draw HDR light in about 6 ms per frame at 1280×860 at 2x. Most of Black Hole's work is tracing light for each pixel, which compute shaders don't make cheaper by themselves. Their dust and gas are the parts that could gain, so revisit them once Particles runs inside the app.
-- **Visualizers drawn by a single fragment shader** (Oscilloscope, Subwoofer, Fractal, and the retro ones): no. The same shader would run on the same GPU and look the same.
+- **Black Hole:** yes, at the maintainer's request, so that Particles, Black Hole, and Ink run the same way and share the native pace. Most of its work is still tracing light for each pixel, which compute shaders don't make cheaper by themselves, so the port keeps the original's picture rather than changing it (see [How Black Hole works](#how-black-hole-works)). Its dust and gas are the parts that could gain from a simulation later.
+- **Pulsar:** not yet. It already draws HDR light in about 6 ms per frame at 1280×860 at 2x.
+- **Visualizers drawn by a single fragment shader** (Oscilloscope, Fractal, and the retro ones): no. The same shader would run on the same GPU and look the same.
 - **New visualizers** built on fluids, flocks, cloth, or millions of particles: start them in `crates/visualizer`.
 
 The fluid, lighting, bloom, film look, and music events in this crate can be shared, so each one costs less than the last. Ink reused the bloom, the passes (`gpu.rs`), the hits (`hits.rs`), the changes of look (`change.rs`), and the music events, and needed its own 2D fluid.

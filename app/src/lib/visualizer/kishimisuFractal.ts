@@ -1,47 +1,55 @@
 import * as THREE from "three";
-import type { LiveBeatState, ParsedVisualizerFrame } from "./frame";
-import type { SceneContext, VisualizerSceneModule } from "./scene";
+import { WAVEFORM_SAMPLES } from "./frame";
+import { FRACTAL_LOOKS, FractalMotion } from "./fractalMotion";
+import { filmGrade } from "./hdrShaders";
+import { disposeWorld, type HdrStage } from "./hdrStage";
+import { HAT_SLOTS, KICK_SLOTS, SNARE_SLOTS } from "./hitHistory";
+import type { AudioLevels } from "./loudness";
+import type { MusicEvents } from "./musicEvents";
 
 /**
  * Inspired by the shader art of Kishimisu (https://www.shadertoy.com/user/kishimisu),
  * whose folding rings the first look follows. The other seven fold different shapes.
  */
 
-const TAU = Math.PI * 2;
-export const KISHIMISU_LOOKS = 8;
+export const KISHIMISU_LOOKS = FRACTAL_LOOKS.length;
 
-const KISHIMISU_VERTEX = /* glsl */ `
-  varying vec2 vUv;
-
-  void main() {
-    vUv = uv;
-    gl_Position = vec4(position.xy, 0.0, 1.0);
-  }
-`;
-
-const KISHIMISU_FRAGMENT = /* glsl */ `
+const common = /* glsl */ `
   precision highp float;
-
   uniform vec2 uResolution;
+  uniform float uTime;
   uniform float uPhase;
   uniform float uRotation;
-  uniform float uBreath;
-  uniform float uLoudness;
-  uniform float uBass;
-  uniform float uHiHat;
-  uniform float uBeat;
-  uniform float uDownbeat;
-  uniform float uSceneA;
-  uniform float uSceneB;
-  uniform float uBlend;
-  uniform sampler2D uSpectrum;
-
-  varying vec2 vUv;
+  uniform float uScale;
+  uniform vec3 uRound;
+  uniform vec3 uAngular;
+  uniform vec3 uTurn;
+  uniform float uTiling;
+  uniform float uFalloff;
+  uniform float uFold;
+  uniform float uSpiral;
+  uniform float uFrequency;
+  uniform vec3 uBase;
+  uniform vec3 uAccent;
+  uniform vec4 uRipples[${KICK_SLOTS}];
+  uniform sampler2D uKickShapes;
+  uniform vec3 uFlares[${SNARE_SLOTS}];
+  uniform vec2 uGlints[${HAT_SLOTS}];
+  uniform vec2 uRing;
+  uniform vec3 uDrop;
+  uniform float uSwell;
+  uniform float uTension;
+  uniform float uDrain;
+  uniform float uGlow;
 
   const float PI = 3.14159265359;
   const float TAU = 6.28318530718;
-  // Deep velvet dark background (#05070e) so pastel filaments pop softly
-  const vec3 VELVET_BG = vec3(0.0196, 0.0275, 0.0549);
+`;
+
+/** The rings, in linear HDR light. */
+const ringsFragment = /* glsl */ `
+  ${common}
+  varying vec2 vUv;
 
   mat2 rot2(float a) {
     float c = cos(a);
@@ -49,35 +57,13 @@ const KISHIMISU_FRAGMENT = /* glsl */ `
     return mat2(c, -s, s, c);
   }
 
-  // Chroma-preserving shoulder compression so overlapping pastel rings stay
-  // richly colorful instead of bleaching out toward flat white
-  vec3 softToneMap(vec3 x) {
-    float lum = dot(x, vec3(0.2126, 0.7152, 0.0722));
-    vec3 mapped = x / (1.0 + lum * 0.95);
-    float mLum = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
-    return mix(vec3(mLum), mapped, 1.18);
+  float hash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
   }
 
-  // Vivid 6-stop pastel gradient driven by normalized loudness [0..1]:
-  // lavender-periwinkle -> bright sky -> aqua mint -> buttercup -> coral peach -> sakura rose
-  vec3 pastelGradient(float t) {
-    float x = fract(t) * 6.0;
-    vec3 c0 = vec3(0.62, 0.56, 1.00); // pastel lavender-periwinkle
-    vec3 c1 = vec3(0.42, 0.84, 1.00); // pastel sky cyan
-    vec3 c2 = vec3(0.44, 0.95, 0.80); // pastel aqua mint
-    vec3 c3 = vec3(1.00, 0.88, 0.48); // pastel buttercup gold
-    vec3 c4 = vec3(1.00, 0.62, 0.56); // pastel coral peach
-    vec3 c5 = vec3(0.98, 0.54, 0.88); // pastel sakura rose
-
-    if (x < 1.0) return mix(c0, c1, smoothstep(0.0, 1.0, x));
-    if (x < 2.0) return mix(c1, c2, smoothstep(0.0, 1.0, x - 1.0));
-    if (x < 3.0) return mix(c2, c3, smoothstep(0.0, 1.0, x - 2.0));
-    if (x < 4.0) return mix(c3, c4, smoothstep(0.0, 1.0, x - 3.0));
-    if (x < 5.0) return mix(c4, c5, smoothstep(0.0, 1.0, x - 4.0));
-    return mix(c5, c0, smoothstep(0.0, 1.0, x - 5.0));
-  }
-
-  // Distance primitives for the 8 Kishimisu fractal variations
+  // Distance primitives for the eight folds.
   float sdHex(vec2 p) {
     p = abs(p);
     return max(p.x * 0.8660254 + p.y * 0.5, p.y);
@@ -104,282 +90,270 @@ const KISHIMISU_FRAGMENT = /* glsl */ `
     return -length(p) * sign(p.y);
   }
 
-  vec2 polarFold(vec2 p, float sectors) {
-    float a = atan(p.y, p.x);
-    float r = length(p);
+  // The angle a mirrored into one sector of a kaleidoscope.
+  float foldAngle(float a, float sectors) {
     float sector = TAU / sectors;
-    a = mod(a + sector * 0.5, sector) - sector * 0.5;
-    a = abs(a);
-    return vec2(cos(a), sin(a)) * r;
-  }
-
-  vec3 renderKishimisuScene(
-    int sceneId,
-    vec2 baseUv,
-    float r0,
-    float radialAtten,
-    float specRadial
-  ) {
-    vec2 uv = baseUv;
-    if (sceneId == 3) {
-      // 6-petal rose mandala symmetry before folding
-      uv = polarFold(uv, 6.0);
-    } else if (sceneId == 4) {
-      // Log-polar spiral vortex domain
-      float a = atan(uv.y, uv.x);
-      float lr = log(max(r0, 0.035));
-      uv = vec2(lr * 0.58 - uPhase * 0.06, a / PI * 1.5);
-    }
-
-    vec3 acc = vec3(0.0);
-
-    for (int i = 0; i < 4; i++) {
-      float fi = float(i);
-      float d = 0.0;
-
-      if (sceneId == 0) {
-        // 0: Classic Kishimisu circular interference rings
-        uv = fract(uv * 1.5) - 0.5;
-        d = length(uv) * radialAtten;
-      } else if (sceneId == 1) {
-        // 1: Hexagonal honeycomb lattice
-        uv = rot2(0.2618 * (fi + 1.0)) * uv;
-        uv = fract(uv * 1.48) - 0.5;
-        d = sdHex(uv) * exp(-r0 * 0.85);
-      } else if (sceneId == 2) {
-        // 2: Crystalline diamond starburst
-        uv = rot2(0.7854) * uv;
-        uv = fract(uv * 1.52) - 0.5;
-        d = sdDiamond(uv) * exp(-r0 * 0.9);
-      } else if (sceneId == 3) {
-        // 3: Kaleidoscopic rose mandala
-        uv = fract(uv * 1.45) - 0.5;
-        d = (length(uv) * 0.72 + sdHex(uv) * 0.28) * exp(-r0 * 0.78);
-      } else if (sceneId == 4) {
-        // 4: Hyperbolic spiral ribbons
-        uv = fract(uv * 1.42) - 0.5;
-        d = length(uv) * exp(-r0 * 0.55);
-      } else if (sceneId == 5) {
-        // 5: Nested rounded-square architectural portal
-        uv = rot2(0.35 * fi * (mod(fi, 2.0) < 0.5 ? 1.0 : -1.0)) * uv;
-        uv = fract(uv * 1.5) - 0.5;
-        d = abs(sdRoundBox(uv, vec2(0.24), 0.06)) * exp(-r0 * 0.85);
-      } else if (sceneId == 6) {
-        // 6: Equilateral triangle prism tessellation
-        uv = rot2(1.0472 * fi) * uv;
-        uv = fract(uv * 1.46) - 0.5;
-        d = abs(sdTriangle(uv)) * exp(-r0 * 0.82);
-      } else {
-        // 7: Astral star-cross bloom
-        uv = rot2(0.3927 * fi) * uv;
-        uv = fract(uv * 1.54) - 0.5;
-        float crossD = min(abs(uv.x), abs(uv.y));
-        d = mix(length(uv), crossD, 0.42) * exp(-r0 * 0.88);
-      }
-
-      float layerSpecU = clamp(r0 * 0.34 + fi * 0.17, 0.02, 0.96);
-      float layerSpec = texture2D(uSpectrum, vec2(layerSpecU, 0.5)).r;
-      float specMod = mix(specRadial, layerSpec, 0.45);
-
-      // Pastel hue anchored by normalized loudness, fanned across radius,
-      // recursive layers, and spectrum so multiple pastel hues shimmer together
-      float pastelT =
-        uLoudness * 0.78 +
-        r0 * 0.26 +
-        fi * 0.145 +
-        specMod * 0.14 +
-        uPhase * 0.015;
-      vec3 layerCol = pastelGradient(pastelT);
-
-      // Continuous forward-flowing sine-wave ripples
-      float freq = sceneId == 4 ? 7.0 : 8.0;
-      d = sin(d * freq - uPhase + fi * 0.34) / freq;
-      d = abs(d);
-
-      float glowWidth =
-        0.0076 +
-        uLoudness * 0.0038 +
-        specMod * 0.0028 +
-        uHiHat * smoothstep(0.55, 0.9, layerSpecU) * 0.0035 +
-        uBeat * 0.0014 +
-        uDownbeat * 0.0020;
-
-      float ring = pow(glowWidth / max(d, 0.0022), 1.24);
-      ring = ring / (1.0 + ring * 0.58);
-
-      float layerWeight = mix(1.0, 0.72, fi / 3.0);
-      acc += layerCol * ring * layerWeight;
-    }
-
-    return acc;
+    return abs(mod(a + sector * 0.5, sector) - sector * 0.5);
   }
 
   void main() {
-    float minDim = max(min(uResolution.x, uResolution.y), 1.0);
-    vec2 uv = (vUv - 0.5) * 2.0 * (uResolution / minDim);
-
-    // Subtle slow rotation and gentle loudness/bass breathing scale
-    uv = rot2(uRotation) * uv;
-    uv /= 1.0 + uBreath * 0.08;
-
+    float side = min(uResolution.x, uResolution.y);
+    vec2 screen = (vUv - 0.5) * 2.0 * uResolution / side;
+    float r = length(screen);
+    float around = atan(screen.y, screen.x);
+    vec2 uv = rot2(uRotation) * screen / uScale;
     float r0 = length(uv);
-    float radialAtten = exp(-r0);
 
-    float baseSpecU = clamp(r0 * 0.42, 0.03, 0.95);
-    float specRadial =
-      texture2D(uSpectrum, vec2(baseSpecU - 0.02, 0.5)).r * 0.25 +
-      texture2D(uSpectrum, vec2(baseSpecU, 0.5)).r * 0.50 +
-      texture2D(uSpectrum, vec2(baseSpecU + 0.02, 0.5)).r * 0.25;
-
-    int idA = int(uSceneA + 0.5);
-    int idB = int(uSceneB + 0.5);
-    vec3 acc = renderKishimisuScene(idA, uv, r0, radialAtten, specRadial);
-    if (uBlend > 0.001 && idB != idA) {
-      vec3 accB = renderKishimisuScene(idB, uv, r0, radialAtten, specRadial);
-      acc = mix(acc, accB, smoothstep(0.0, 1.0, uBlend));
+    // Kicks: each ripple pushes the rings outward where it passes, shaped
+    // around the circle by the kick's own waveform.
+    float push = 0.0;
+    float side01 = abs(mod(around + PI, TAU) - PI) / PI;
+    for (int i = 0; i < ${KICK_SLOTS}; ++i) {
+      vec4 ripple = uRipples[i];
+      if (ripple.y < 0.004) continue;
+      vec2 spot = vec2(0.012 + side01 * 0.976, (ripple.w + 0.5) / ${KICK_SLOTS.toFixed(1)});
+      float shape = textureLod(uKickShapes, spot, 0.0).r * 2.0 - 1.0;
+      float x = (r - ripple.x - shape * 0.035 * ripple.z) / 0.075;
+      push += exp(-x * x) * ripple.y;
     }
 
-    // Subtle vignette anchoring the deep velvet edges
-    float vignette = 1.0 - smoothstep(0.85, 2.35, r0);
-    acc *= mix(0.68, 1.0, vignette);
+    // Kishimisu's folds, with every look's shape parameters blended, so a
+    // change of look bends one pattern into the next.
+    vec2 q = uv;
+    if (uFold > 0.001) {
+      // Folding the angle part of the way keeps every ring's radius, so a
+      // morph bends the rings around instead of squashing them.
+      float a = atan(q.y, q.x);
+      a = mix(a, foldAngle(a, 6.0), uFold);
+      q = length(q) * vec2(cos(a), sin(a));
+    }
+    if (uSpiral > 0.001) {
+      // Unrolls the plane into Kishimisu's log-polar spiral through the
+      // maps (z^k - 1) / k + k, which run from z itself (k = 1) to log z
+      // (k = 0) and keep every small shape's proportions on the way.
+      float k = 1.0 - uSpiral;
+      float radius = max(length(q), 0.035);
+      float a = atan(q.y, q.x);
+      vec2 w = k > 0.001
+        ? (pow(radius, k) * vec2(cos(k * a), sin(k * a)) - vec2(1.0, 0.0)) / k + vec2(k, 0.0)
+        : vec2(log(radius), a);
+      q = w * mix(vec2(1.0), vec2(0.58, 1.5 / PI), uSpiral) - vec2(uPhase * 0.06 * uSpiral, 0.0);
+    }
 
-    float exposure =
-      0.56 + uLoudness * 0.24 + uBeat * 0.05 + uDownbeat * 0.08;
-    vec3 pastelGlow = softToneMap(acc * exposure);
+    vec3 light = vec3(0.0);
+    float lit = 0.0;
+    vec3 tint = uBase;
+    for (int i = 0; i < 4; i++) {
+      float fi = float(i);
+      float alternate = mod(fi, 2.0) < 0.5 ? 1.0 : -1.0;
+      q = rot2((uTurn.x + uTurn.y * fi) * mix(1.0, alternate, uTurn.z)) * q;
+      q = fract(q * uTiling) - 0.5;
+      // Only the shapes this look (or the morph) uses are worked out.
+      float d = 0.0;
+      if (uRound.x > 0.0) d += uRound.x * length(q);
+      if (uRound.y > 0.0) d += uRound.y * sdHex(q);
+      if (uRound.z > 0.0) d += uRound.z * sdDiamond(q);
+      if (uAngular.x > 0.0) d += uAngular.x * abs(sdRoundBox(q, vec2(0.24), 0.06));
+      if (uAngular.y > 0.0) d += uAngular.y * abs(sdTriangle(q));
+      if (uAngular.z > 0.0) d += uAngular.z * min(abs(q.x), abs(q.y));
+      d *= exp(-r0 * uFalloff);
 
-    vec3 bgTint = pastelGradient(uLoudness) * (0.018 * vignette * (0.5 + uBass * 0.5));
-    vec3 finalColor = clamp(VELVET_BG + bgTint + pastelGlow * 0.96, 0.0, 0.96);
+      float wave = d * uFrequency - uPhase - push * 1.4 + fi * 0.34;
+      // Distance to the middle of the nearest ring.
+      float s = sin(wave) / uFrequency;
+      float pixel = fwidth(d);
+      float period = TAU / uFrequency;
+      // Deeper layers are thinner and dimmer, like rings further from focus;
+      // the bass thickens the inner ones while it holds.
+      float width = (0.0032 + fi * 0.0014) * (1.0 + uSwell * 1.3 * exp(-r * 2.2));
+      float w = max(width, pixel * 0.8);
+      float core = exp(-s * s / (w * w)) * width / w;
+      float halo = 0.012 / (1.0 + s * s / (w * w * 16.0));
+      // Where rings crowd closer than a few pixels, only their average is
+      // left, so they never shimmer or form moire.
+      float resolved = smoothstep(2.5, 6.0, period / max(pixel, 1e-6));
+      // Kept dim, so crowded rings read as haze rather than a flat fill.
+      float average = 0.4 * (width * 1.77 + 0.012 * w * 12.6) / period;
+      float ring = mix(average, core + halo, resolved);
 
-    gl_FragColor = vec4(finalColor, 1.0);
+      float depth = mix(1.0, 0.3, fi / 3.0);
+      vec3 layerTint = mix(uBase, uAccent, clamp(fi / 3.0 * 0.75 + r * 0.2, 0.0, 1.0));
+      light += layerTint * ring * depth;
+      lit += core * resolved * depth;
+      if (i == 0) tint = layerTint;
+    }
+    // Brightest in the middle, falling away toward the edges.
+    float centre = 0.05 + 1.9 * exp(-r * r * 1.6);
+    light *= centre * 2.2;
+    lit *= centre;
+
+    vec3 pale = mix(uAccent, vec3(1.0), 0.55);
+    // Kicks light the rings they push.
+    light += pale * lit * min(push, 1.5) * 6.0;
+
+    // Hats: glints on the outer rings only.
+    float outer = smoothstep(0.6, 1.05, r);
+    float sector = floor(around / TAU * 72.0);
+    for (int i = 0; i < ${HAT_SLOTS}; ++i) {
+      vec2 glint = uGlints[i];
+      if (glint.y <= 0.0) continue;
+      light += pale * lit * outer * step(0.86, hash(vec2(sector, glint.x))) * glint.y * 9.0;
+    }
+
+    // Claps: a flare runs outward along one sector.
+    for (int i = 0; i < ${SNARE_SLOTS}; ++i) {
+      vec3 flare = uFlares[i];
+      if (flare.z < 0.003) continue;
+      float off = abs(mod(around - flare.x + PI, TAU) - PI);
+      float x = (r - 0.15 - flare.y * 0.95) / 0.2;
+      float local = exp(-off * off / 0.06 - x * x);
+      light += mix(uAccent, pale, 0.5) * lit * local * flare.z * 8.0;
+    }
+
+    // Downbeats: a ring of light closes in from the edge.
+    float closing = 1.5 - uRing.x * 1.9;
+    float x = (r - closing) / 0.05;
+    light += tint * lit * exp(-x * x) * uRing.y * step(0.05, closing) * 5.0;
+
+    // The drop's shell flies out from the middle.
+    float shell = uDrop.x * 1.3;
+    x = (r - shell) / 0.09;
+    light += pale * (lit * 5.0 + 0.05) * exp(-x * x) * uDrop.y * exp(-uDrop.x * 0.9);
+
+    // A build drains the light from the edges inward.
+    light *= 1.0 - uDrain * 0.85 * smoothstep(0.15, 0.9, r);
+    light *= uGlow;
+    // A faint pool of the look's color behind the middle; otherwise black.
+    light += uBase * 0.0025 * exp(-r * r * 1.5);
+    gl_FragColor = vec4(light, 1.0);
+  }
+`;
+
+/** Grades the HDR picture for the screen. */
+const gradeFragment = /* glsl */ `
+  ${common}
+  varying vec2 vUv;
+  uniform sampler2D uPicture;
+  uniform sampler2D uBloom;
+  ${filmGrade}
+
+  void main() {
+    float side = min(uResolution.x, uResolution.y);
+    vec2 c = (vUv - 0.5) * uResolution / side;
+    float r = length(c);
+    vec2 outward = c / max(r, 1e-4) * side / uResolution;
+    // Lenses split color a little toward the edge.
+    vec2 split = outward * r * r * 0.0016;
+    vec3 light = vec3(
+      textureLod(uPicture, vUv - split, 0.0).r,
+      textureLod(uPicture, vUv, 0.0).g,
+      textureLod(uPicture, vUv + split, 0.0).b);
+    light += textureLod(uBloom, vUv, 0.0).rgb;
+    light *= 1.0 - uTension * 0.4 * smoothstep(0.25, 0.9, r);
+    light *= 1.0 - 0.45 * smoothstep(0.35, 1.15, r);
+    gl_FragColor = vec4(develop(light * 1.4, gl_FragCoord.xy, uTime), 1.0);
+    #include <colorspace_fragment>
   }
 `;
 
 /**
- * Multi-scene Kishimisu 2D Recursive Fractal visualizer:
- * - Crossfades between eight geometric variations on the shared bar cadence.
- * - Maps the engine's shared normalized loudness (see `loudness.ts`) across a
- *   curated pastel color gradient.
+ * Draws Fractal: Kishimisu's folding rings in HDR with bloom and the shared
+ * film grade. `FractalMotion` decides what moves and when.
  */
-export function createKishimisuFractalScene(
-  ctx: SceneContext,
-): VisualizerSceneModule & {
-  setVariation(current: number, next: number, blend: number): void;
-} {
-  const group = new THREE.Group();
-
-  const initialAspect = Math.max(ctx.camera.aspect || 16 / 9, 0.1);
-  const resolution = new THREE.Vector2(initialAspect * 1000, 1000);
-
-  const uniforms = {
-    uResolution: { value: resolution },
+export class KishimisuFractalScene {
+  /** Draws the finished picture; add it to the main scene. */
+  readonly mesh: THREE.Mesh;
+  readonly motion = new FractalMotion();
+  private readonly world = new THREE.Scene();
+  private readonly kickShapes = new THREE.DataTexture(
+    this.motion.hits.bytes,
+    WAVEFORM_SAMPLES,
+    KICK_SLOTS,
+    THREE.RedFormat,
+  );
+  private readonly own = {
     uPhase: { value: 0 },
     uRotation: { value: 0 },
-    uBreath: { value: 0 },
-    uLoudness: { value: 0.25 },
-    uBass: { value: 0 },
-    uHiHat: ctx.audioUniforms.uHiHat,
-    uBeat: { value: 0 },
-    uDownbeat: { value: 0 },
-    uSceneA: { value: 0 },
-    uSceneB: { value: 0 },
-    uBlend: { value: 0 },
-    uSpectrum: { value: ctx.spectrumTexture },
+    uScale: { value: 1 },
+    uRound: { value: this.motion.shape.round },
+    uAngular: { value: this.motion.shape.angular },
+    uTurn: { value: this.motion.shape.turn },
+    uTiling: { value: 1.5 },
+    uFalloff: { value: 1 },
+    uFold: { value: 0 },
+    uSpiral: { value: 0 },
+    uFrequency: { value: 8 },
+    uBase: { value: this.motion.shape.base },
+    uAccent: { value: this.motion.shape.accent },
+    uRipples: { value: this.motion.ripples },
+    uKickShapes: { value: this.kickShapes },
+    uFlares: { value: this.motion.flares },
+    uGlints: { value: this.motion.hits.glints },
+    uRing: { value: this.motion.ring },
+    uDrop: { value: this.motion.drop },
+    uSwell: { value: 0 },
+    uTension: { value: 0 },
+    uDrain: { value: 0 },
+    uGlow: { value: 0 },
   };
 
-  const geometry = new THREE.PlaneGeometry(2, 2);
-  const material = new THREE.ShaderMaterial({
-    vertexShader: KISHIMISU_VERTEX,
-    fragmentShader: KISHIMISU_FRAGMENT,
-    uniforms,
-    depthTest: false,
-    depthWrite: false,
-  });
+  constructor(
+    private readonly stage: HdrStage,
+    shared: Record<string, THREE.IUniform>,
+  ) {
+    this.kickShapes.minFilter = this.kickShapes.magFilter = THREE.LinearFilter;
+    this.kickShapes.needsUpdate = true;
+    const uniforms = { ...shared, ...this.own };
+    this.world.add(stage.quad(stage.material(ringsFragment, uniforms)));
+    this.mesh = stage.quad(
+      stage.material(gradeFragment, {
+        ...uniforms,
+        uPicture: { value: stage.picture.texture },
+        uBloom: { value: stage.bloom },
+      }),
+    );
+  }
 
-  const quad = new THREE.Mesh(geometry, material);
-  quad.frustumCulled = false;
-  group.add(quad);
+  precompile(): void {
+    this.stage.precompile(this.world);
+  }
 
-  // Damped audio state (zero allocations per frame)
-  let smoothSubBass = 0;
-  let smoothBass = 0;
-  let smoothBeat = 0;
-  let smoothDownbeat = 0;
-  let smoothBreath = 0;
+  reset(): void {
+    this.motion.reset();
+  }
 
-  // Eases the engine's shared normalized loudness so colors glide.
-  let normLoudness = 0.25;
+  /** `look` is the look to show, or to move toward. */
+  update(
+    dt: number,
+    events: MusicEvents,
+    levels: AudioLevels,
+    waveform: Float32Array,
+    look: number,
+  ): void {
+    const { motion, own } = this;
+    if (motion.update(dt, events, levels, waveform, look)) {
+      this.kickShapes.needsUpdate = true;
+    }
+    const { shape } = motion;
+    own.uPhase.value = motion.phase;
+    own.uRotation.value = motion.angle;
+    own.uScale.value = motion.scale;
+    own.uTiling.value = shape.tiling;
+    own.uFalloff.value = shape.falloff;
+    own.uFold.value = shape.fold;
+    own.uSpiral.value = shape.spiral;
+    own.uFrequency.value = shape.frequency;
+    own.uSwell.value = motion.swell;
+    own.uTension.value = events.tension;
+    own.uDrain.value = motion.drain;
+    own.uGlow.value = motion.glow;
+    this.stage.render(this.world);
+  }
 
-  // Forward-flowing integrated phases
-  let phase = 0;
-  let rotation = 0;
-
-  return {
-    group,
-    setVariation(current, next, blend) {
-      uniforms.uSceneA.value = current;
-      uniforms.uSceneB.value = next;
-      uniforms.uBlend.value = blend;
-    },
-
-    update(
-      dt: number,
-      _elapsed: number,
-      _intensity: number,
-      frame: ParsedVisualizerFrame,
-      beat: LiveBeatState,
-      ctx: SceneContext,
-    ): void {
-      const safeDt = Math.min(Math.max(dt, 0), 0.1);
-
-      const slowAlpha = 1 - Math.exp(-2.8 * safeDt);
-      const pulseAlpha = 1 - Math.exp(-5.5 * safeDt);
-
-      const subBass = ctx.levels.subBass;
-      const bass = ctx.levels.lowMids;
-
-      smoothSubBass += (subBass - smoothSubBass) * slowAlpha;
-      smoothBass += (bass - smoothBass) * slowAlpha;
-      smoothBeat += (beat.beatPulse - smoothBeat) * pulseAlpha;
-      smoothDownbeat += (beat.downbeatPulse - smoothDownbeat) * pulseAlpha;
-
-      const targetNorm = frame.playing ? ctx.levels.loudness : 0.18;
-      // The shared level is already eased; this only softens play/pause steps.
-      normLoudness += (targetNorm - normLoudness) * (1 - Math.exp(-8 * safeDt));
-
-      // Gentle bass breathing scale
-      const targetBreath =
-        smoothBass * 0.55 + smoothSubBass * 0.45 + smoothDownbeat * 0.16;
-      smoothBreath += (targetBreath - smoothBreath) * slowAlpha;
-
-      // Monotonic forward wave & slow hypnotic rotation
-      const phaseRate =
-        0.92 +
-        normLoudness * 0.72 +
-        smoothSubBass * 0.45 +
-        smoothDownbeat * 0.25;
-      phase = (phase + safeDt * phaseRate) % (TAU * 64);
-
-      const rotRate = 0.055 + normLoudness * 0.035 + smoothBass * 0.025;
-      rotation = (rotation + safeDt * rotRate) % TAU;
-
-      uniforms.uPhase.value = phase;
-      uniforms.uRotation.value = rotation;
-      uniforms.uBreath.value = smoothBreath;
-      uniforms.uLoudness.value = normLoudness;
-      uniforms.uBass.value = smoothBass;
-      uniforms.uBeat.value = smoothBeat;
-      uniforms.uDownbeat.value = smoothDownbeat;
-    },
-
-    resize(width: number, height: number): void {
-      if (width > 0 && height > 0) {
-        resolution.set(width, height);
-      }
-    },
-
-    dispose(): void {
-      geometry.dispose();
-      material.dispose();
-    },
-  };
+  dispose(): void {
+    this.mesh.removeFromParent();
+    (this.mesh.material as THREE.ShaderMaterial).dispose();
+    disposeWorld(this.world, this.stage);
+    this.kickShapes.dispose();
+  }
 }

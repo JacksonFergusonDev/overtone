@@ -2,6 +2,7 @@ default_install_hook_types:
   - pre-commit
   - commit-msg
   - pre-push
+  - post-checkout
 
 default_stages:
   - pre-commit
@@ -38,6 +39,18 @@ repos:
         # tsconfig files are JSON with comments.
         exclude: (^|/)tsconfig.*\.json$
       - id: check-toml
+
+  # New worktrees (git worktree add) build into the main checkout's target/
+  # instead of a fresh multi-GB one. See scripts/shared-cargo-target.sh.
+  - repo: local
+    hooks:
+      - id: shared-cargo-target
+        name: share the Cargo build folder across worktrees
+        entry: scripts/shared-cargo-target.sh
+        language: system
+        stages: [post-checkout]
+        always_run: true
+        pass_filenames: false
 
   # Rust (Cargo workspace at the repository root). Rust is Homebrew's
   # keg-only rustup, so each hook puts it on PATH.

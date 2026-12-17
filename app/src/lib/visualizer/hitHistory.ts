@@ -9,6 +9,30 @@ export const HAT_SLOTS = 4;
 /** A hit this many seconds old has faded from every scene. */
 export const SPENT = 10;
 
+/**
+ * How strongly a hit `age` seconds old still shows: it swells in over `rise`
+ * seconds and fades with time constant `fall`, so nothing appears or vanishes
+ * in a single frame. `levels.rs` has the same function for the GPU scenes.
+ */
+export function envelope(age: number, rise: number, fall: number): number {
+  return THREE.MathUtils.smoothstep(age, 0, rise) * Math.exp(-age / fall);
+}
+
+/**
+ * Fills `out` with each hat's glint, seed then brightness, as
+ * `HitHistory.glints` does, but swelling in with `envelope`.
+ */
+export function softGlints(
+  hats: readonly THREE.Vector3[],
+  out: readonly THREE.Vector2[],
+  scale = 1,
+): void {
+  hats.forEach(({ x: age, y: strength, z: seed }, i) => {
+    const level = strength * scale * envelope(age, 0.06, 0.14);
+    out[i].set(Math.floor(seed * 37), level > 0.01 ? level : 0);
+  });
+}
+
 function slots(count: number): THREE.Vector3[] {
   return Array.from({ length: count }, () => new THREE.Vector3(SPENT, 0, 0));
 }

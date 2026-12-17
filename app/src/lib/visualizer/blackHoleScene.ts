@@ -84,7 +84,7 @@ export class BlackHoleScene {
     uKickShapes: { value: this.kickShapes },
     uWaves: { value: this.motion.waves },
     uFlares: { value: this.motion.flares },
-    uGlints: { value: this.motion.hits.glints },
+    uGlints: { value: this.motion.glints },
     uDrop: { value: this.motion.drop },
     uAxis: { value: this.motion.axis },
     uFlow: { value: 0 },
