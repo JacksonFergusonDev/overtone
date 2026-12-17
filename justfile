@@ -78,6 +78,10 @@ alias check := ci
 apple-helper:
     scripts/build-apple-helper.sh
 
+# Build the audio-only ffmpeg the Mac app bundles, from pinned sources (macOS only; --universal for both architectures)
+ffmpeg *args:
+    scripts/build-ffmpeg.sh {{ args }}
+
 # Test the Swift helper's packages
 apple-helper-test:
     swift test --package-path native/apple-helper --scratch-path target/apple-helper

@@ -673,6 +673,91 @@ mod tests {
         id
     }
 
+    /// A 2 x 2 red PNG.
+    const COVER_PNG: &[u8] =
+        b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x02\
+        \x00\x00\x00\x02\x08\x02\x00\x00\x00\xfd\xd4\x9a\x73\x00\x00\x00\x10\x49\x44\x41\
+        \x54\x78\xda\x63\xf8\xcf\xc0\x00\x44\x0c\x10\x0a\x00\x1f\xee\x03\xfd\x63\x5e\xbb\
+        \x5b\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+
+    /// ffmpeg has to decode a cover to learn its size before it can copy it,
+    /// so an ffmpeg built without image decoders fails on every MP3 with art.
+    #[test]
+    fn exports_keep_the_cover_of_a_tagged_mp3() {
+        let Ok(ffmpeg) = Ffmpeg::locate() else {
+            eprintln!("skipping: needs ffmpeg");
+            return;
+        };
+        if !ffmpeg.has_encoder("libmp3lame").expect("encoders") {
+            eprintln!("skipping: this ffmpeg has no libmp3lame");
+            return;
+        }
+        let mut temp = TempLibrary::new();
+        let signal = Signal::cd(16_000.0);
+        let wav = temp.add_fixture("Plain", &signal, Fixture::Wav { bits: 16 });
+        let bare = temp.dir.path().join("bare.mp3");
+        let status = std::process::Command::new(ffmpeg.path())
+            .args(["-nostdin", "-v", "error", "-i"])
+            .arg(&wav)
+            .args(["-c:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "0"])
+            .arg(&bare)
+            .status()
+            .expect("run ffmpeg");
+        assert!(status.success());
+
+        // An ID3v2.3 tag with one APIC frame: Latin-1, front cover.
+        let mut picture = b"\0image/png\0\x03\0".to_vec();
+        picture.extend_from_slice(COVER_PNG);
+        let mut frame = b"APIC".to_vec();
+        frame.extend_from_slice(&u32::try_from(picture.len()).expect("size").to_be_bytes());
+        frame.extend_from_slice(&[0, 0]);
+        frame.extend_from_slice(&picture);
+        let size = frame.len();
+        let mut tagged = b"ID3\x03\0\0".to_vec();
+        tagged.extend(
+            [21, 14, 7, 0].map(|shift| u8::try_from((size >> shift) & 0x7f).expect("7 bits")),
+        );
+        tagged.extend_from_slice(&frame);
+        tagged.extend(std::fs::read(&bare).expect("read"));
+        let source = wav.with_file_name("With Cover.mp3");
+        std::fs::write(&source, tagged).expect("write");
+
+        let (id, _) = temp
+            .library
+            .upsert_scanned(&ScannedTrack {
+                path: source.display().to_string(),
+                file_size: 1,
+                modified_at: 1,
+                audio_hash: None,
+                properties: AudioProperties {
+                    format: Some(AudioFormat::Mp3),
+                    sample_rate_hz: Some(44_100),
+                    bit_depth: None,
+                    channels: Some(2),
+                    bitrate_kbps: Some(320),
+                    duration_ms: None,
+                },
+                tags: TrackTags::default(),
+                embedded: overtone_model::EmbeddedKeyBpm::default(),
+            })
+            .expect("insert");
+        let report = export_tracks(
+            &temp.library,
+            &[id],
+            &temp.dir.path().join("usb"),
+            &ExportSettings::cdj(),
+            &ExportOptions::default(),
+            &|_| {},
+        )
+        .expect("export");
+        assert!(report.failures.is_empty(), "{report:?}");
+        let exported = std::fs::read(&report.exported[0].path).expect("read");
+        assert!(
+            exported.windows(COVER_PNG.len()).any(|w| w == COVER_PNG),
+            "the cover was dropped"
+        );
+    }
+
     #[test]
     fn cdj_preset_downsamples_hi_res_to_16_bit_aiff_with_the_djs_title() {
         if Ffmpeg::locate().is_err() {

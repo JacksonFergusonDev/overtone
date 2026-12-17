@@ -7,7 +7,7 @@ Decided November 27, 2026. Phase 6 step 3 ([plan](../plans/metadata-and-conversi
 - Overtone uses ffmpeg only where Rust has no good answer: lossy encoding (Apple's AAC encoder through `aac_at`, MP3 through `libmp3lame`), decoding formats Symphonia can't (HE-AAC, Opus, WMA, damaged containers), integrity checks, and the encode side of format conversion.
 - Symphonia stays the decoder for analysis and is the independent check on everything ffmpeg produces. A conversion or export is accepted only when Symphonia's decode of the result matches what Overtone expects.
 - ffmpeg runs as a child process, never linked. `overtone-ffmpeg` locates it, checks its version, streams decoded PCM over a pipe, runs integrity checks, and runs encode jobs with progress and cancellation.
-- The desktop app will bundle a static, audio-only, LGPL ffmpeg as a Tauri sidecar (release packaging). The CLI and development builds use the same lookup order and fall back to a system ffmpeg.
+- The desktop app will bundle a static, audio-only, LGPL ffmpeg as a Tauri sidecar ([the bundled build](#the-bundled-build)). The CLI and development builds use the same lookup order and fall back to a system ffmpeg.
 
 ## Why a child process, not bindings
 
@@ -50,21 +50,32 @@ MacBook Air M3, ffmpeg 9.1 (Homebrew), `cargo run --release -p overtone-audio --
 
 Versions older than 6.0 are refused. Each binary's version is read once per process and cached by path, size, and modification time, so finding ffmpeg again costs a few `stat` calls rather than a 24 ms `ffmpeg -version` spawn (`cargo run --release -p overtone-ffmpeg --example locate_bench`: 23.5 ms per call before, 0.01 ms after). Failures aren't cached, so installing ffmpeg works without restarting. Tests that need ffmpeg skip with a note when none is installed, so CI runners without it still pass; the pre-push hooks on the development machine run them.
 
-## The bundled build (for release packaging)
+## The bundled build
 
-Not built yet; release packaging builds, signs, and notarizes it. The intended configuration is audio-only, static, and LGPL (no `--enable-gpl` or `--enable-nonfree`, so no `fdk-aac`):
+`scripts/build-ffmpeg.sh` (`just ffmpeg`) builds it from pinned, checksummed sources: FFmpeg 9.1, LAME 3.100, and soxr 0.1.3. It is audio-only, static, and LGPL 2.1 or later (no `--enable-gpl`, `--enable-version3`, or `--enable-nonfree`, so no `fdk-aac`). The script's `components` list is the source of truth for what is in it. It isn't in the app bundle or the release workflow yet.
 
-```text
---disable-everything --disable-autodetect --disable-network --disable-doc
---disable-ffplay --disable-ffprobe --enable-ffmpeg --enable-static --disable-shared
---enable-audiotoolbox --enable-libmp3lame --enable-libsoxr
---enable-protocol=file,pipe
---enable-demuxer=aac,aiff,asf,caf,flac,mov,mp3,ogg,w64,wav
---enable-muxer=adts,aiff,flac,ipod,mp3,mp4,null,wav
---enable-parser=aac,flac,mpegaudio,opus,vorbis
---enable-decoder=aac,aac_fixed,alac,flac,mp3,mp3float,opus,vorbis,wmalossless,wmapro,wmav1,wmav2,pcm_f32le,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s24le,pcm_s32le
---enable-encoder=aac_at,alac,flac,libmp3lame,pcm_f32le,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s24le
---enable-filter=aformat,anull,aresample,astats,ebur128,silencedetect,volumedetect
-```
+Measured December 16, 2026 on a MacBook Air M2 (8 cores, Apple clang 21), building from already downloaded sources:
 
-`libmp3lame` and `libsoxr` are LGPL and built from source as static libraries. Record the exact FFmpeg, LAME, and soxr versions and the build's `-buildconf` output here when the first release bundles it.
+| | Size | Build time |
+|---|---|---|
+| arm64 | 4.4 MB | 47 s (first component list) |
+| x86_64 | 4.9 MB | not timed alone |
+| Universal | 9.3 MB | 104 s |
+| soxr's share (arm64) | 0.15 MB | 0.7 s |
+
+Sizes are uncompressed. The build links only libraries macOS ships, and its minimum is macOS 11.
+
+### Why not a prebuilt or the user's ffmpeg
+
+- **The user's own:** versions and encoders differ between systems. ffmpeg 6.1 misses damage that 9 reports ([known differences on Linux](../platform-boundary.md#known-differences-on-linux)), and macOS ships none.
+- **Prebuilt:** the candidates with both Mac architectures were Martin Riedl's 9.1 (about 63 MB for the two zips, no soxr, and Intel release builds stop in January 2027) and Jellyfin's 8.1.3 (a patched fork with `fdk-aac`). Both carry video codecs Overtone never uses.
+- **Downloading on first use:** it would pin the version too, but the first export would need a network connection, and this build is small enough to ship.
+
+### What the component list has to cover
+
+The first list came from reading the code and passed every Rust test, but failed on real files when compared with Homebrew's ffmpeg 9.1:
+
+- **Cover art.** Export copies artwork with `-c:v copy`, and ffmpeg still decodes a picture to learn its size. Without image decoders, every export of an MP3 or M4A with a cover failed with "dimensions not set". `bmp`, `gif`, `mjpeg`, `png` (which needs zlib), and `webp` fix it, and `exports_keep_the_cover_of_a_tagged_mp3` in `crates/core/src/export.rs` guards it.
+- **PCM.** WAV and AIFF files can hold 8-bit, 32-bit, 64-bit float, A-law, and mu-law samples in either byte order.
+
+With both fixed, decodes of FLAC, MP3, AAC-LC, HE-AAC, ALAC, WMA, Vorbis, and every PCM type above are identical to Homebrew's, Opus differs by at most 7.5e-9, and all 24 combinations of PNG or JPEG art, FLAC, MP3, or M4A source, and FLAC, M4A, MP3, or AIFF output keep the cover. When you change how Overtone calls ffmpeg, rebuild and run the tests with `OVERTONE_FFMPEG` set to the staged binary.
