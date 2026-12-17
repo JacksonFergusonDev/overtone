@@ -7,8 +7,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use overtone_companion::{
-    CompanionClient, CompanionError, CompanionOp, PairRequest, PairingPayload, SyncSummary,
-    ensure_track_cached, evict_cache_if_needed, pinned_tracks_to_download, sync_with_host,
+    CompanionClient, CompanionError, CompanionOp, MapFetch, PairRequest, PairingPayload,
+    SyncSummary, ensure_track_cached, evict_cache_if_needed, pinned_tracks_to_download,
+    sync_with_host,
 };
 use overtone_core::library::{
     CompanionAudioQuality, CompanionDevice, CompanionHost, CompanionRejectedOp, Library,
@@ -17,7 +18,7 @@ use overtone_core::library::{
 use overtone_core::model::{AudioFormat, Track, TrackId, VibeId, VibePath};
 use overtone_core::{CoreError, music_map};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, Manager, Runtime, State};
 use ts_rs::TS;
 use uuid::Uuid;
 
@@ -74,6 +75,8 @@ pub struct CompanionDownloadSummary {
     pub cache_bytes: u64,
     /// Why the last failed track failed.
     pub error: Option<String>,
+    /// Pinned tracks that now use the desktop's map.
+    pub maps_fetched: usize,
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -758,6 +761,7 @@ pub(crate) fn fetch_desktop_music_map(state: &AppState, track_id: TrackId) {
         }
     };
     match overtone_companion::fetch_music_map(&library, track_id, &DESKTOP_MAPS) {
+        Ok(MapFetch::Stored) => state.note_changed_music_maps([track_id]),
         Ok(_) => {}
         Err(err @ (CompanionError::Http(_) | CompanionError::Unauthorized)) => {
             if let Ok(mut hosts) = UNREACHABLE.lock() {
@@ -872,18 +876,20 @@ pub async fn companion_download_pinned(
 ) -> Result<CompanionDownloadSummary, CommandError> {
     let library_path = state.library_path().to_path_buf();
     let cache_dir = state.companion_cache_dir().to_path_buf();
-    tauri::async_runtime::spawn_blocking(move || {
+    let (summary, maps) = tauri::async_runtime::spawn_blocking(move || {
         download_pinned(&library_path, &cache_dir, &host_id)
     })
     .await
-    .map_err(|err| join_error(&err))?
+    .map_err(|err| join_error(&err))??;
+    state.note_changed_music_maps(maps);
+    Ok(summary)
 }
 
 fn download_pinned(
     library_path: &Path,
     cache_dir: &Path,
     host_id: &str,
-) -> Result<CompanionDownloadSummary, CommandError> {
+) -> Result<(CompanionDownloadSummary, Vec<TrackId>), CommandError> {
     let library = Library::open(library_path).map_err(CoreError::from)?;
     let host = paired_host(&library, host_id)?;
     let pending = pinned_tracks_to_download(&library, &host)
@@ -893,6 +899,7 @@ fn download_pinned(
         failed: 0,
         cache_bytes: 0,
         error: None,
+        maps_fetched: 0,
     };
     let mut unreachable = false;
     for (done, track_id) in pending.iter().enumerate() {
@@ -913,31 +920,36 @@ fn download_pinned(
     }
     // Maps too, so Quick Double and the track view have the desktop's
     // sections and drops offline. Skipped once the desktop is unreachable.
-    if !unreachable {
-        fetch_pinned_music_maps(&library, host_id);
-    }
+    let maps = if unreachable {
+        Vec::new()
+    } else {
+        fetch_pinned_music_maps(&library, host_id)
+    };
+    summary.maps_fetched = maps.len();
     summary.cache_bytes = library
         .companion_cache_total_bytes(host_id)
         .map_err(CoreError::from)?;
-    Ok(summary)
+    Ok((summary, maps))
 }
 
 /// Fetches the desktop's map for every pinned track that lacks it, stopping
-/// at the first network error.
-fn fetch_pinned_music_maps(library: &Library, host_id: &str) {
+/// at the first network error. Returns the tracks whose map it replaced.
+fn fetch_pinned_music_maps(library: &Library, host_id: &str) -> Vec<TrackId> {
+    let mut stored = Vec::new();
     let pending = match library.pinned_tracks_needing_music_map(host_id) {
         Ok(pending) => pending,
         Err(err) => {
             log::warn!("Couldn't list pinned tracks needing maps: {err}");
-            return;
+            return stored;
         }
     };
     for track_id in pending {
         match overtone_companion::fetch_music_map(library, track_id, &DESKTOP_MAPS) {
+            Ok(MapFetch::Stored) => stored.push(track_id),
             Ok(_) => {}
             Err(err @ (CompanionError::Http(_) | CompanionError::Unauthorized)) => {
                 log::warn!("Stopped fetching track maps from the desktop: {err}");
-                return;
+                return stored;
             }
             Err(err) => {
                 log::warn!(
@@ -947,6 +959,28 @@ fn fetch_pinned_music_maps(library: &Library, host_id: &str) {
             }
         }
     }
+    stored
+}
+
+/// The tracks among `track_ids` and any others whose stored map a paired
+/// desktop's map replaced since the last call, so the frontend reloads maps
+/// it already shows. First fetches the desktop's map for each of
+/// `track_ids` the catalog newly lists, so a sync's new maps reach tracks
+/// that are already open.
+#[tauri::command]
+pub async fn companion_changed_music_maps<R: Runtime>(
+    app: AppHandle<R>,
+    track_ids: Vec<TrackId>,
+) -> Result<Vec<TrackId>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        for track_id in track_ids {
+            fetch_desktop_music_map(&state, track_id);
+        }
+        state.take_changed_music_maps()
+    })
+    .await
+    .map_err(|err| join_error(&err))
 }
 
 #[cfg(test)]
@@ -1267,8 +1301,10 @@ mod tests {
         phone
             .with_library(|library| Ok(library.pin_companion_vibe(&host_id, "peak")?))
             .expect("pin");
-        let download =
-            || download_pinned(phone.library_path(), phone.companion_cache_dir(), &host_id);
+        let download = || {
+            download_pinned(phone.library_path(), phone.companion_cache_dir(), &host_id)
+                .map(|(summary, _)| summary)
+        };
 
         let done = download().expect("download");
         assert_eq!((done.downloaded, done.failed, done.error), (1, 0, None));
@@ -1349,6 +1385,9 @@ mod tests {
             stored_map(&phone),
             Some((music_map::ALGORITHM.to_owned(), Some(174.0)))
         );
+        // The frontend learns the map changed, so it reloads one it shows.
+        assert_eq!(phone.take_changed_music_maps(), vec![track.id]);
+        assert!(phone.take_changed_music_maps().is_empty());
         // Opening the track or loading it in Quick Double reads it from here.
         let loaded = phone
             .with_library(|library| music_map::load(library, track.id, track.audio_hash.as_deref()))
@@ -1363,6 +1402,7 @@ mod tests {
             stored_map(&phone),
             Some((music_map::ALGORITHM.to_owned(), Some(174.0)))
         );
+        assert!(phone.take_changed_music_maps().is_empty());
         let fetched = phone
             .with_library(|library| Ok(library.companion_track_by_local_id(track.id)?))
             .expect("track")
@@ -1379,8 +1419,11 @@ mod tests {
         phone
             .with_library(|library| Ok(library.pin_companion_vibe(&host_id, "peak")?))
             .expect("pin");
-        download_pinned(phone.library_path(), phone.companion_cache_dir(), &host_id)
-            .expect("download");
+        let (summary, maps) =
+            download_pinned(phone.library_path(), phone.companion_cache_dir(), &host_id)
+                .expect("download");
+        assert_eq!(summary.maps_fetched, 1);
+        assert_eq!(maps, vec![only_track(&phone).id]);
         assert_eq!(
             stored_map(&phone),
             Some((music_map::ALGORITHM.to_owned(), Some(174.0)))

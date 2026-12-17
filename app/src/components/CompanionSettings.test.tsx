@@ -485,6 +485,7 @@ describe("CompanionCard", () => {
         failed: 4,
         cache_bytes: 0,
         error: "connection refused",
+        maps_fetched: 0,
       });
       const user = userEvent.setup();
       render(<CompanionCard />);
@@ -494,6 +495,22 @@ describe("CompanionCard", () => {
       await waitFor(() =>
         expect(toasts().join()).toMatch(/4 failed: connection refused/),
       );
+    });
+
+    it("says how many track maps came with pinned downloads", async () => {
+      vi.spyOn(backend, "companionDownloadPinned").mockResolvedValue({
+        downloaded: 0,
+        failed: 0,
+        cache_bytes: 0,
+        error: null,
+        maps_fetched: 3,
+      });
+      const user = userEvent.setup();
+      render(<CompanionCard />);
+      await user.click(
+        await screen.findByRole("button", { name: "Download pinned" }),
+      );
+      await waitFor(() => expect(toasts().join()).toMatch(/3 track maps/));
     });
   });
 });

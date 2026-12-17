@@ -61,7 +61,10 @@ pub async fn track_music_map<R: Runtime>(
 ) -> Result<Option<TrackMusicMap>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let Some(map) = music_map_for(&state, track_id)? else {
+        let map = music_map_for(&state, track_id)?;
+        // This answer has whatever map a paired desktop just sent.
+        state.forget_changed_music_map(track_id);
+        let Some(map) = map else {
             return Ok(None);
         };
         let algorithm = state.with_library(|library| {

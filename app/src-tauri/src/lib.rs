@@ -144,6 +144,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         companion::companion_set_prefs,
         companion::companion_pin_vibe,
         companion::companion_download_pinned,
+        companion::companion_changed_music_maps,
         #[cfg(desktop)]
         mirror::mirror_status,
         #[cfg(desktop)]

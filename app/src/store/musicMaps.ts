@@ -5,7 +5,7 @@
  */
 import { create } from "zustand";
 import { backend } from "../lib/backend";
-import type { MapSource, MusicMap, TrackId } from "../lib/types";
+import type { MapSource, MusicMap, TrackId, TrackMusicMap } from "../lib/types";
 import { useApple } from "./apple";
 import { loadMusicSummaries, useLibrary } from "./library";
 
@@ -63,15 +63,7 @@ export function ensureMusicMap(trackId: TrackId): Promise<void> {
   const request = backend
     .trackMusicMap(trackId)
     .then((found) => {
-      const map = found?.map ?? null;
-      useMusicMaps.setState((state) => {
-        const maps = new Map(state.maps);
-        maps.set(trackId, map);
-        const sources = new Map(state.sources);
-        if (found) sources.set(trackId, found.source);
-        else sources.delete(trackId);
-        return { maps, sources };
-      });
+      const map = storeMap(trackId, found);
       // A first analysis also stored the track's summary for the library.
       if (map && !useLibrary.getState().music.has(trackId)) {
         void loadMusicSummaries();
@@ -91,6 +83,53 @@ export function ensureMusicMap(trackId: TrackId): Promise<void> {
     });
   inFlight.set(trackId, request);
   return request;
+}
+
+/** Keeps `found` as `trackId`'s map and source, and returns the map. */
+function storeMap(
+  trackId: TrackId,
+  found: TrackMusicMap | null,
+): MusicMap | null {
+  const map = found?.map ?? null;
+  useMusicMaps.setState((state) => {
+    const maps = new Map(state.maps);
+    maps.set(trackId, map);
+    const sources = new Map(state.sources);
+    if (found) sources.set(trackId, found.source);
+    else sources.delete(trackId);
+    return { maps, sources };
+  });
+  return map;
+}
+
+/**
+ * Reloads loaded maps whose stored map a paired desktop's map replaced since
+ * they were loaded: by a sync, **Download pinned**, or Quick Double. The old
+ * map stays on screen until the new one arrives.
+ */
+export async function refreshChangedMusicMaps(): Promise<void> {
+  if (!ready()) return;
+  const loaded = [...useMusicMaps.getState().maps.keys()];
+  let changed: TrackId[];
+  try {
+    changed = await backend.companionChangedMusicMaps(loaded);
+  } catch {
+    return;
+  }
+  await Promise.all(
+    changed
+      .filter((id) => useMusicMaps.getState().maps.has(id) && !inFlight.has(id))
+      .map((id) =>
+        backend
+          .trackMusicMap(id)
+          .then((found) => {
+            storeMap(id, found);
+          })
+          .catch(() => {
+            // Keep the map already shown.
+          }),
+      ),
+  );
 }
 
 /** The track's map, or undefined when there isn't one (yet). */

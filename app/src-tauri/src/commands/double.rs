@@ -99,12 +99,13 @@ fn resolve_deck_input(state: &AppState, track_id: TrackId) -> Result<DeckInput, 
     )?;
 
     // Reuse cached deck input if the same track and file path were already analyzed in this session,
-    // unless a newly generated MusicMap appeared (which needs beat_fusion + anchor re-resolution).
+    // unless its MusicMap changed since (a new analysis, or a paired desktop's map replacing the
+    // phone's), which needs beat_fusion + anchor re-resolution.
     if let Ok(cache) = state.double_cache().lock() {
         for existing in [&cache.input_a, &cache.input_b].into_iter().flatten() {
             if existing.track_id == track_id
                 && existing.path == path
-                && !(stored_map.is_some() && existing.music_map.is_none())
+                && existing.music_map == stored_map
             {
                 let mut reused = existing.clone();
                 let prev_bpm = effective_deck_bpm(&reused.key_bpm, &reused.structure);
@@ -423,5 +424,60 @@ mod tests {
         assert_eq!(snap.plan.deck_a.track_id, id_a);
         assert_eq!(snap.plan.deck_b.track_id, id_b);
         assert!(snap.state.active);
+    }
+
+    #[test]
+    fn a_cached_deck_is_rebuilt_when_its_map_changes() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = state_in(&dir);
+        let wav = dir.path().join("a.wav");
+        write_fixture(&wav, &Signal::cd(12_000.0), Fixture::Wav { bits: 16 }).expect("wav");
+        let id = state
+            .with_library(|library| {
+                let (id, _) = library.upsert_scanned(&ScannedTrack {
+                    path: wav.display().to_string(),
+                    audio_hash: Some("hash-a".into()),
+                    ..ScannedTrack::default()
+                })?;
+                Ok(id)
+            })
+            .expect("seed");
+        let save = |bpm: f32| {
+            let map = overtone_core::model::MusicMap {
+                duration_sec: 12.0,
+                bpm: Some(bpm),
+                beats: (0..24).map(|i| i as f32 * 0.5).collect(),
+                bars: (0..6).map(|i| i as f32 * 2.0).collect(),
+                sections: Vec::new(),
+                segment_starts: Vec::new(),
+                phrase_starts: Vec::new(),
+                curve_start_sec: 0.0,
+                curve_interval_sec: 0.05,
+                instruments: Vec::new(),
+                loudness: Vec::new(),
+                integrated_lufs: None,
+            };
+            state
+                .with_library(|library| {
+                    music_map::save_with_version(
+                        library,
+                        id,
+                        music_map::MAP_VERSION,
+                        Some((&map, "27A1")),
+                        Some("hash-a"),
+                    )
+                })
+                .expect("save map");
+        };
+        let cache = |input: DeckInput| {
+            state.double_cache().lock().expect("cache").input_a = Some(input);
+        };
+
+        save(120.0);
+        cache(resolve_deck_input(&state, id).expect("first"));
+        // A paired desktop's newer map replaces the one the deck was built from.
+        save(124.0);
+        let rebuilt = resolve_deck_input(&state, id).expect("rebuilt");
+        assert_eq!(rebuilt.music_map.and_then(|m| m.bpm), Some(124.0));
     }
 }

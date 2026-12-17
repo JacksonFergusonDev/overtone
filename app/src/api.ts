@@ -756,6 +756,11 @@ export const commands = {
     invoke<string[]>("companion_pin_vibe", { hostId, vibeSlug, pinned }),
   companionDownloadPinned: (hostId: string) =>
     invoke<CompanionDownloadSummary>("companion_download_pinned", { hostId }),
+  /** Tracks whose stored map a paired desktop's map replaced since the last
+   * call, after first fetching the desktop's newly listed maps for
+   * `trackIds`. Empty on a desktop. */
+  companionChangedMusicMaps: (trackIds: TrackId[]) =>
+    invoke<TrackId[]>("companion_changed_music_maps", { trackIds }),
   androidUpdateCheck: () => invoke<AndroidUpdateStatus>("android_update_check"),
   androidUpdateDownload: (
     onProgress?: (progress: AndroidUpdateProgress) => void,

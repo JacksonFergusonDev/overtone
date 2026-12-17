@@ -1773,7 +1773,10 @@ export function createMockBackend(): (
           failed: 1,
           cache_bytes: 734_003_200,
           error: "track 12 not found",
+          maps_fetched: 2,
         };
+      case "companion_changed_music_maps":
+        return [];
       case "android_update_check":
         return {
           current_version_code: 1000,
