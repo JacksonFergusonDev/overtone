@@ -7,4 +7,8 @@ export type CompanionDownloadSummary = { downloaded: number, failed: number, cac
 /**
  * Why the last failed track failed.
  */
-error: string | null, };
+error: string | null, 
+/**
+ * Pinned tracks that now use the desktop's map.
+ */
+maps_fetched: number, };

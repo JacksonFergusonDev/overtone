@@ -506,6 +506,10 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 - [ ] Tap a large uncached track, then tap a cached one before it finishes: confirm the second starts at once and the first doesn't take over when its download ends.
 - [ ] Pin a Vibe and tap **Download pinned**, then clear Overtone's cache in Android's app settings: confirm the pinned tracks still play in Airplane Mode.
 - [ ] Open a phone track from the Mac in the visualizer, **Quick Double**, and the track inspector's spectrogram: confirm beats, the double, and the spectrogram load.
+- [ ] Map a few tracks on a Mac with Music Understanding, sync the phone, and open one of them on the phone: confirm the Arrangement section matches the Mac's, and that **Quick Double** on the phone picks the same drops as on the Mac for a pair of mapped tracks.
+- [ ] Pin a Vibe of mapped tracks, tap **Download pinned**, then put the phone in Airplane Mode: confirm the tracks still show the Mac's sections and Quick Double still finds their drops.
+- [ ] On the phone, open a track the Mac hasn't mapped so the phone maps it itself, then map it on the Mac and tap **Sync now** without leaving the track: confirm its Arrangement switches to the Mac's sections without restarting the app.
+- [ ] With the Mac asleep, open several tracks whose Mac maps the phone hasn't fetched yet, one after another: confirm only the first waits for the Mac (up to about 10 seconds) and the rest open without waiting.
 - [ ] On the Mac, click **Revoke** next to the paired phone: confirm **Sync now** on the phone fails as unauthorized, and that **Reconnect** with a newly scanned QR code fixes it without losing downloads.
 
 ## Home server (`overtone-server`)

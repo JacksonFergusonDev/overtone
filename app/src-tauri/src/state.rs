@@ -1,7 +1,7 @@
 //! Shared application state: the main library connection plus the flags and
 //! paths that long-running jobs need.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,6 +11,7 @@ use overtone_core::apple::{AppleFeatures, MusicAnalyzer};
 use overtone_core::beat_cache::BeatDirs;
 use overtone_core::check::CheckedSessionItem;
 use overtone_core::library::Library;
+use overtone_core::model::TrackId;
 use overtone_core::{AppStatus, CoreError};
 
 use crate::commands::double::DoubleCache;
@@ -48,6 +49,9 @@ pub struct AppState {
     /// Serializes on-demand cross-platform (`rten`) music map analyses so
     /// concurrent UI requests don't oversubscribe CPU threads or memory.
     local_music_analyzer: Mutex<()>,
+    /// Tracks whose stored map a paired desktop's map replaced since the
+    /// frontend last asked, so it reloads maps it already showed.
+    changed_music_maps: Mutex<BTreeSet<TrackId>>,
     player: Arc<PlaybackEngine>,
     media: MediaSession,
     stage: Stage,
@@ -140,6 +144,7 @@ impl AppState {
             double_cache: Mutex::default(),
             double_prepare_gen: AtomicU64::new(0),
             local_music_analyzer: Mutex::default(),
+            changed_music_maps: Mutex::default(),
             player: Arc::new(PlaybackEngine::new()),
             media: MediaSession::default(),
             stage: Stage::default(),
@@ -251,6 +256,28 @@ impl AppState {
 
     pub fn local_music_analyzer(&self) -> &Mutex<()> {
         &self.local_music_analyzer
+    }
+
+    /// Notes that `tracks`' stored maps changed behind the frontend's back.
+    pub fn note_changed_music_maps(&self, tracks: impl IntoIterator<Item = TrackId>) {
+        if let Ok(mut changed) = self.changed_music_maps.lock() {
+            changed.extend(tracks);
+        }
+    }
+
+    /// The tracks whose maps changed since the last call, emptying the list.
+    pub fn take_changed_music_maps(&self) -> Vec<TrackId> {
+        self.changed_music_maps.lock().map_or_else(
+            |_| Vec::new(),
+            |mut changed| std::mem::take(&mut *changed).into_iter().collect(),
+        )
+    }
+
+    /// Forgets that `track`'s map changed, once the frontend has its new map.
+    pub fn forget_changed_music_map(&self, track: TrackId) {
+        if let Ok(mut changed) = self.changed_music_maps.lock() {
+            changed.remove(&track);
+        }
     }
 
     pub fn player(&self) -> &Arc<PlaybackEngine> {

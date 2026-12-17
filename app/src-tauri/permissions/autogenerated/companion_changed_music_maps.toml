@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-companion-changed-music-maps"
+description = "Enables the companion_changed_music_maps command without any pre-configured scope."
+commands.allow = ["companion_changed_music_maps"]
+
+[[permission]]
+identifier = "deny-companion-changed-music-maps"
+description = "Denies the companion_changed_music_maps command without any pre-configured scope."
+commands.deny = ["companion_changed_music_maps"]

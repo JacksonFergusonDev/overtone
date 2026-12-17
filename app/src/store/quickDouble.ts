@@ -19,7 +19,7 @@ import type {
 } from "../lib/types";
 import { clampTime } from "../lib/waveform";
 import { loadWaveform, useLibrary } from "./library";
-import { ensureMusicMap } from "./musicMaps";
+import { ensureMusicMap, refreshChangedMusicMaps } from "./musicMaps";
 import {
   pauseForQuickDouble,
   registerDoubleTransport,
@@ -356,6 +356,8 @@ export async function loadDoublePair(
       nudge_ms: nudgeMs,
       autoplay,
     });
+    // Preparing may have fetched a paired desktop's map for either deck.
+    void refreshChangedMusicMaps();
     if (seq !== prepareSeq) return;
     const controlsChangedDuringLoad = transportSeq !== prepareTransportSeq;
     const latest = useQuickDouble.getState();

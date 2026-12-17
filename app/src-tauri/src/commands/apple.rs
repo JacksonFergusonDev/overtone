@@ -59,9 +59,15 @@ pub async fn track_music_map<R: Runtime>(
     app: AppHandle<R>,
     track_id: TrackId,
 ) -> Result<Option<MusicMap>, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || music_map_for(&app.state::<AppState>(), track_id))
-        .await
-        .map_err(|err| join_error(&err))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let map = music_map_for(&state, track_id)?;
+        // This answer has whatever map a paired desktop just sent.
+        state.forget_changed_music_map(track_id);
+        Ok(map)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
 }
 
 /// The stored map, or a new analysis when Music Understanding is ready.
@@ -73,6 +79,7 @@ pub(crate) fn music_map_for(
     track_id: TrackId,
 ) -> Result<Option<MusicMap>, CommandError> {
     let apple_ready = features(state, false).music_understanding.state == AppleFeatureState::Ready;
+    super::companion::fetch_desktop_music_map(state, track_id);
     let (path, audio_hash, stored) = state.with_library(|library| {
         let track = library.track(track_id)?;
         let stored = music_map::load_any(library, track_id, track.audio_hash.as_deref())?;
