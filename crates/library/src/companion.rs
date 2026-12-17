@@ -86,6 +86,10 @@ pub struct CompanionTrack {
     pub last_played_at: Option<UnixMillis>,
     /// When the desktop computed the waveform last seen in its catalog.
     pub remote_waveform_at: Option<UnixMillis>,
+    /// When the desktop made the track map last seen in its catalog.
+    pub remote_music_map_at: Option<UnixMillis>,
+    /// The `remote_music_map_at` of the map this phone last fetched.
+    pub music_map_fetched_at: Option<UnixMillis>,
 }
 
 /// A Vibe slug pinned for offline download on mobile.
@@ -168,6 +172,8 @@ fn decode_companion_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<Companion
         cache_bytes: row.get::<_, u64>(6)?,
         last_played_at: row.get(7)?,
         remote_waveform_at: row.get(8)?,
+        remote_music_map_at: row.get(9)?,
+        music_map_fetched_at: row.get(10)?,
     })
 }
 
@@ -624,7 +630,8 @@ impl Library {
             .conn
             .query_row(
                 "SELECT track_id, host_id, remote_track_id, remote_audio_hash, \
-                        cache_path, cache_quality, cache_bytes, last_played_at, remote_waveform_at \
+                        cache_path, cache_quality, cache_bytes, last_played_at, remote_waveform_at, \
+                        remote_music_map_at, music_map_fetched_at \
                  FROM companion_tracks WHERE track_id = ?1",
                 [track_id.0],
                 decode_companion_track,
@@ -641,7 +648,8 @@ impl Library {
             .conn
             .query_row(
                 "SELECT track_id, host_id, remote_track_id, remote_audio_hash, \
-                        cache_path, cache_quality, cache_bytes, last_played_at, remote_waveform_at \
+                        cache_path, cache_quality, cache_bytes, last_played_at, remote_waveform_at, \
+                        remote_music_map_at, music_map_fetched_at \
                  FROM companion_tracks WHERE host_id = ?1 AND remote_track_id = ?2",
                 params![host_id, remote_track_id],
                 decode_companion_track,
@@ -672,6 +680,34 @@ impl Library {
         self.conn.execute(
             "UPDATE companion_tracks SET remote_waveform_at = ?2 WHERE track_id = ?1",
             params![track_id.0, remote_waveform_at],
+        )?;
+        Ok(())
+    }
+
+    /// Records when the desktop made the track map its catalog lists, or
+    /// `None` if it has none.
+    pub fn set_companion_music_map_time(
+        &self,
+        track_id: TrackId,
+        remote_music_map_at: Option<UnixMillis>,
+    ) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "UPDATE companion_tracks SET remote_music_map_at = ?2 WHERE track_id = ?1",
+            params![track_id.0, remote_music_map_at],
+        )?;
+        Ok(())
+    }
+
+    /// Records that the desktop's map made at `fetched_at` was fetched, so it
+    /// isn't asked for again until the desktop makes a new one.
+    pub fn set_companion_music_map_fetched(
+        &self,
+        track_id: TrackId,
+        fetched_at: Option<UnixMillis>,
+    ) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "UPDATE companion_tracks SET music_map_fetched_at = ?2 WHERE track_id = ?1",
+            params![track_id.0, fetched_at],
         )?;
         Ok(())
     }
@@ -718,7 +754,8 @@ impl Library {
     ) -> Result<Vec<CompanionTrack>, LibraryError> {
         let mut stmt = self.conn.prepare(
             "SELECT track_id, host_id, remote_track_id, remote_audio_hash, \
-                    cache_path, cache_quality, cache_bytes, last_played_at, remote_waveform_at \
+                    cache_path, cache_quality, cache_bytes, last_played_at, remote_waveform_at, \
+                        remote_music_map_at, music_map_fetched_at \
              FROM companion_tracks WHERE host_id = ?1 AND cache_path IS NOT NULL",
         )?;
         let rows = stmt.query_map([host_id], decode_companion_track)?;
@@ -734,7 +771,7 @@ impl Library {
         let mut stmt = self.conn.prepare(
             "SELECT ct.track_id, ct.host_id, ct.remote_track_id, ct.remote_audio_hash, \
                     ct.cache_path, ct.cache_quality, ct.cache_bytes, ct.last_played_at, \
-                    ct.remote_waveform_at \
+                    ct.remote_waveform_at, ct.remote_music_map_at, ct.music_map_fetched_at \
              FROM companion_tracks ct \
              WHERE ct.host_id = ?1 \
                AND ct.cache_path IS NOT NULL \
@@ -868,7 +905,7 @@ impl Library {
         let mut stmt = self.conn.prepare(
             "SELECT DISTINCT ct.track_id, ct.host_id, ct.remote_track_id, ct.remote_audio_hash, \
                     ct.cache_path, ct.cache_quality, ct.cache_bytes, ct.last_played_at, \
-                    ct.remote_waveform_at \
+                    ct.remote_waveform_at, ct.remote_music_map_at, ct.music_map_fetched_at \
              FROM companion_tracks ct \
              JOIN track_vibes tv ON tv.track_id = ct.track_id \
              JOIN vibes v ON v.id = tv.vibe_id \
@@ -882,6 +919,28 @@ impl Library {
             params![host_id, desired_quality.as_str()],
             decode_companion_track,
         )?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Tracks in a pinned Vibe whose desktop has a track map this phone
+    /// hasn't fetched, so they can be fetched for offline use.
+    pub fn pinned_tracks_needing_music_map(
+        &self,
+        host_id: &str,
+    ) -> Result<Vec<TrackId>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT ct.track_id \
+             FROM companion_tracks ct \
+             JOIN track_vibes tv ON tv.track_id = ct.track_id \
+             JOIN vibes v ON v.id = tv.vibe_id \
+             JOIN companion_pinned_vibes pv \
+               ON pv.host_id = ct.host_id AND pv.vibe_slug = v.slug \
+             WHERE ct.host_id = ?1 \
+               AND ct.remote_music_map_at IS NOT NULL \
+               AND ct.remote_music_map_at IS NOT ct.music_map_fetched_at \
+             ORDER BY ct.track_id ASC",
+        )?;
+        let rows = stmt.query_map([host_id], |row| Ok(TrackId(row.get(0)?)))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -1134,6 +1193,18 @@ mod tests {
         });
         assert_bumps(&mut lib, "a waveform", |lib| {
             lib.save_waveform(track, 1, &[1, 2, 3]).expect("waveform");
+        });
+        assert_bumps(&mut lib, "a track map", |lib| {
+            let map = crate::StoredMusicMap {
+                algorithm: "apple-music-understanding".into(),
+                version: 1,
+                os_build: String::new(),
+                audio_hash: None,
+                data: b"{}".to_vec(),
+                summary: None,
+                analyzed_at: 0,
+            };
+            lib.save_music_map(track, &map).expect("map");
         });
         assert_bumps(&mut lib, "an accepted suggestion", |lib| {
             let suggestion = overtone_model::NewSuggestion {

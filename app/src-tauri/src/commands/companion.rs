@@ -1,19 +1,21 @@
 //! Desktop-to-mobile companion sync commands (host server lifecycle on desktop
 //! and pairing/sync/offline-pinning client on mobile).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use overtone_companion::{
     CompanionClient, CompanionError, CompanionOp, PairRequest, PairingPayload, SyncSummary,
     ensure_track_cached, evict_cache_if_needed, pinned_tracks_to_download, sync_with_host,
 };
-use overtone_core::CoreError;
 use overtone_core::library::{
     CompanionAudioQuality, CompanionDevice, CompanionHost, CompanionRejectedOp, Library,
-    LibraryError,
+    LibraryError, MapVersion,
 };
 use overtone_core::model::{AudioFormat, Track, TrackId, VibeId, VibePath};
+use overtone_core::{CoreError, music_map};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use ts_rs::TS;
@@ -708,6 +710,73 @@ fn paired_host(library: &Library, host_id: &str) -> Result<CompanionHost, Comman
         .ok_or_else(|| CommandError::io(format!("paired host '{host_id}' not found")))
 }
 
+/// The map versions a phone keeps from its desktop, best first: Apple's
+/// Music Understanding, then Overtone's own analysis.
+const DESKTOP_MAPS: [MapVersion<'static>; 2] =
+    [music_map::MAP_VERSION, music_map::LOCAL_MAP_VERSION];
+
+/// How long a desktop that couldn't be reached is left alone before a map is
+/// asked of it again, so opening tracks away from home doesn't wait on it
+/// each time.
+const UNREACHABLE_PAUSE: Duration = Duration::from_mins(1);
+
+/// When each desktop last couldn't be reached for a map.
+static UNREACHABLE: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+
+/// Fetches the paired desktop's map for `track_id` when the catalog lists one
+/// this phone hasn't fetched, so a track mapped by Music Understanding on the
+/// Mac gets the Mac's sections and drops. Blocks on the network; call it off
+/// the main thread. Does nothing for a local track. A failure is logged and
+/// leaves the phone's own map in use.
+pub(crate) fn fetch_desktop_music_map(state: &AppState, track_id: TrackId) {
+    let due = state.with_library(|library| {
+        Ok(library
+            .companion_track_by_local_id(track_id)?
+            .and_then(|track| {
+                (track.remote_music_map_at.is_some()
+                    && track.remote_music_map_at != track.music_map_fetched_at)
+                    .then_some(track.host_id)
+            }))
+    });
+    let Ok(Some(host_id)) = due else {
+        return;
+    };
+    let paused = UNREACHABLE
+        .lock()
+        .ok()
+        .and_then(|hosts| hosts.get(&host_id).copied())
+        .is_some_and(|since| since.elapsed() < UNREACHABLE_PAUSE);
+    if paused {
+        return;
+    }
+    // Its own connection, so the network wait holds up no other command.
+    let library = match Library::open(state.library_path()) {
+        Ok(library) => library,
+        Err(err) => {
+            log::warn!("Couldn't open the library to fetch a track map: {err}");
+            return;
+        }
+    };
+    match overtone_companion::fetch_music_map(&library, track_id, &DESKTOP_MAPS) {
+        Ok(_) => {}
+        Err(err @ (CompanionError::Http(_) | CompanionError::Unauthorized)) => {
+            if let Ok(mut hosts) = UNREACHABLE.lock() {
+                hosts.insert(host_id, Instant::now());
+            }
+            log::warn!(
+                "Couldn't fetch track {}'s map from the desktop: {err}",
+                track_id.0
+            );
+        }
+        Err(err) => {
+            log::warn!(
+                "Couldn't fetch track {}'s map from the desktop: {err}",
+                track_id.0
+            );
+        }
+    }
+}
+
 /// Downloads a paired desktop's track if it isn't cached, so a following
 /// `player_load` starts at once. Returns right away for a local track.
 #[tauri::command]
@@ -825,6 +894,7 @@ fn download_pinned(
         cache_bytes: 0,
         error: None,
     };
+    let mut unreachable = false;
     for (done, track_id) in pending.iter().enumerate() {
         match ensure_track_cached(&library, &host, *track_id, cache_dir) {
             Ok(_) => summary.downloaded += 1,
@@ -834,16 +904,49 @@ fn download_pinned(
                 // after its own timeout.
                 if matches!(err, CompanionError::Http(_) | CompanionError::Unauthorized) {
                     summary.failed += pending.len() - done;
+                    unreachable = true;
                     break;
                 }
                 summary.failed += 1;
             }
         }
     }
+    // Maps too, so Quick Double and the track view have the desktop's
+    // sections and drops offline. Skipped once the desktop is unreachable.
+    if !unreachable {
+        fetch_pinned_music_maps(&library, host_id);
+    }
     summary.cache_bytes = library
         .companion_cache_total_bytes(host_id)
         .map_err(CoreError::from)?;
     Ok(summary)
+}
+
+/// Fetches the desktop's map for every pinned track that lacks it, stopping
+/// at the first network error.
+fn fetch_pinned_music_maps(library: &Library, host_id: &str) {
+    let pending = match library.pinned_tracks_needing_music_map(host_id) {
+        Ok(pending) => pending,
+        Err(err) => {
+            log::warn!("Couldn't list pinned tracks needing maps: {err}");
+            return;
+        }
+    };
+    for track_id in pending {
+        match overtone_companion::fetch_music_map(library, track_id, &DESKTOP_MAPS) {
+            Ok(_) => {}
+            Err(err @ (CompanionError::Http(_) | CompanionError::Unauthorized)) => {
+                log::warn!("Stopped fetching track maps from the desktop: {err}");
+                return;
+            }
+            Err(err) => {
+                log::warn!(
+                    "Couldn't fetch track {}'s map from the desktop: {err}",
+                    track_id.0
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1175,6 +1278,119 @@ mod tests {
         let failed = download().expect("download");
         assert_eq!((failed.downloaded, failed.failed), (0, 1));
         assert!(failed.error.is_some());
+    }
+
+    fn map(bpm: f32) -> overtone_core::model::MusicMap {
+        overtone_core::model::MusicMap {
+            duration_sec: 180.0,
+            bpm: Some(bpm),
+            beats: vec![0.5, 1.0],
+            bars: vec![0.5],
+            sections: Vec::new(),
+            segment_starts: Vec::new(),
+            phrase_starts: Vec::new(),
+            curve_start_sec: 0.0,
+            curve_interval_sec: 0.05,
+            instruments: Vec::new(),
+            loudness: Vec::new(),
+            integrated_lufs: None,
+        }
+    }
+
+    fn save_map(state: &AppState, version: MapVersion<'_>, bpm: f32) {
+        let track = only_track(state);
+        state
+            .with_library(|library| {
+                music_map::save_with_version(
+                    library,
+                    track.id,
+                    version,
+                    Some((&map(bpm), "27A1")),
+                    track.audio_hash.as_deref(),
+                )
+            })
+            .expect("save map");
+    }
+
+    fn stored_map(state: &AppState) -> Option<(String, Option<f32>)> {
+        let track = only_track(state);
+        state
+            .with_library(|library| {
+                let stored = library.music_map(track.id)?;
+                let map = music_map::load_any(library, track.id, track.audio_hash.as_deref())?;
+                Ok(stored.zip(map).map(|(s, m)| (s.algorithm, m.bpm)))
+            })
+            .expect("map")
+    }
+
+    fn sync(phone: &AppState, host_id: &str) {
+        let mut library = Library::open(phone.library_path()).expect("open");
+        let host = paired_host(&library, host_id).expect("host");
+        sync_with_host(&mut library, &host).expect("sync");
+    }
+
+    #[test]
+    fn the_phone_takes_the_desktops_track_map_over_its_own() {
+        let dir = TempDir::new().expect("tempdir");
+        let desktop = desktop(&dir);
+        let (phone, host_id) = paired_phone(&dir, &desktop);
+        let track = only_track(&phone);
+
+        // Nothing to fetch before the desktop maps the track.
+        fetch_desktop_music_map(&phone, track.id);
+        assert_eq!(stored_map(&phone), None);
+
+        // The phone mapped it itself, then the Mac's Music Understanding did.
+        save_map(&phone, music_map::LOCAL_MAP_VERSION, 87.0);
+        save_map(&desktop, music_map::MAP_VERSION, 174.0);
+        sync(&phone, &host_id);
+        fetch_desktop_music_map(&phone, track.id);
+        assert_eq!(
+            stored_map(&phone),
+            Some((music_map::ALGORITHM.to_owned(), Some(174.0)))
+        );
+        // Opening the track or loading it in Quick Double reads it from here.
+        let loaded = phone
+            .with_library(|library| {
+                Ok(music_map::load(
+                    library,
+                    track.id,
+                    track.audio_hash.as_deref(),
+                )?)
+            })
+            .expect("load");
+        assert_eq!(loaded.and_then(|m| m.bpm), Some(174.0));
+
+        // A weaker map from the desktop doesn't replace it.
+        save_map(&desktop, music_map::LOCAL_MAP_VERSION, 87.0);
+        sync(&phone, &host_id);
+        fetch_desktop_music_map(&phone, track.id);
+        assert_eq!(
+            stored_map(&phone),
+            Some((music_map::ALGORITHM.to_owned(), Some(174.0)))
+        );
+        let fetched = phone
+            .with_library(|library| Ok(library.companion_track_by_local_id(track.id)?))
+            .expect("track")
+            .expect("companion");
+        assert_eq!(fetched.music_map_fetched_at, fetched.remote_music_map_at);
+    }
+
+    #[test]
+    fn pinned_downloads_bring_the_desktops_track_maps() {
+        let dir = TempDir::new().expect("tempdir");
+        let desktop = desktop(&dir);
+        save_map(&desktop, music_map::MAP_VERSION, 174.0);
+        let (phone, host_id) = paired_phone(&dir, &desktop);
+        phone
+            .with_library(|library| Ok(library.pin_companion_vibe(&host_id, "peak")?))
+            .expect("pin");
+        download_pinned(phone.library_path(), phone.companion_cache_dir(), &host_id)
+            .expect("download");
+        assert_eq!(
+            stored_map(&phone),
+            Some((music_map::ALGORITHM.to_owned(), Some(174.0)))
+        );
     }
 
     #[test]

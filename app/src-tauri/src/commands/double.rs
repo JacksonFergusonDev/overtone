@@ -66,6 +66,7 @@ pub struct DoubleCache {
 }
 
 fn resolve_deck_input(state: &AppState, track_id: TrackId) -> Result<DeckInput, CommandError> {
+    super::companion::fetch_desktop_music_map(state, track_id);
     let (path, audio_hash, duration_sec, key_bpm, stored_map, integrated_lufs) = state
         .with_library(|library| {
             let track = library.track(track_id)?;

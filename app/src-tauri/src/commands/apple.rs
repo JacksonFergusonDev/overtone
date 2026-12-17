@@ -73,6 +73,7 @@ pub(crate) fn music_map_for(
     track_id: TrackId,
 ) -> Result<Option<MusicMap>, CommandError> {
     let apple_ready = features(state, false).music_understanding.state == AppleFeatureState::Ready;
+    super::companion::fetch_desktop_music_map(state, track_id);
     let (path, audio_hash, stored) = state.with_library(|library| {
         let track = library.track(track_id)?;
         let stored = music_map::load_any(library, track_id, track.audio_hash.as_deref())?;
