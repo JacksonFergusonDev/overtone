@@ -1,8 +1,7 @@
 //! What every visualizer needs to run its shaders.
 
-/// Three and four numbers, laid out as WGSL expects them in a uniform.
-pub type Vec3 = [f32; 3];
-pub type Vec4 = [f32; 4];
+use encase::{ShaderSize, ShaderType, UniformBuffer, internal::WriteInto};
+pub use glam::{Vec2, Vec3, Vec4};
 
 /// Light in a picture before it is graded for the screen.
 pub const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -110,6 +109,28 @@ pub fn buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
             | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     })
+}
+
+/// A uniform buffer sized for `T` in WGSL's layout.
+pub fn uniform_buffer<T: ShaderSize>(device: &wgpu::Device, label: &str) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: T::SHADER_SIZE.get(),
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// Writes `value` into `buffer` using WGSL's uniform layout.
+pub fn write_uniform<T: ShaderType + ShaderSize + WriteInto>(
+    queue: &wgpu::Queue,
+    buffer: &wgpu::Buffer,
+    value: &T,
+) {
+    let size = usize::try_from(T::SHADER_SIZE.get()).expect("uniform size fits in usize");
+    let mut bytes = UniformBuffer::new(Vec::with_capacity(size));
+    bytes.write(value).expect("uniform fits in Vec");
+    queue.write_buffer(buffer, 0, bytes.as_ref());
 }
 
 pub fn texture(device: &wgpu::Device, label: &str, size: [u32; 3]) -> wgpu::TextureView {

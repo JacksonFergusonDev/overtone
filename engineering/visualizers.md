@@ -11,7 +11,7 @@ Most rules come from the maintainer's reactions to earlier versions, and say so 
 There are two kinds so far:
 
 - **Worlds** are physical things you look into: a neutron star, a black hole, a cloud of dust. The music pushes on them, and they respond the way matter would. Pulsar, Black Hole, and Particles set the standard.
-- **Instruments** show the sound itself, accurately, on a believable device: Oscilloscope draws the waveform, Speaker moves each driver with its own band. An instrument never shows something the signal doesn't contain.
+- **Instruments** show the sound itself, accurately, on a believable device: Oscilloscope draws the waveform and its four frequency bands. An instrument never shows something the signal doesn't contain.
 
 **A new kind needs the maintainer's permission.** These two aren't meant to be the last, but don't build a visualizer that is neither until the maintainer says yes to its kind. Ask with:
 
@@ -26,7 +26,9 @@ Once it's approved, add the kind to the list above, with any exceptions it was g
 
 - **Each element gets its own reaction.** Kicks, bass, claps and snares, hats, downbeats, builds, and drops each change a different part of the picture. One "energy" value driving everything makes every sound look the same.
 - **Strong, but local.** A hit changes its own part of the scene and fades out before it reaches the rest. Kicks that shoved the whole Particles cloud outward flattened everything else that was going on, however good they looked alone.
-- **Bass is sustained, drums are brief.** Bass swells, bends, and vibrates for as long as a note lasts. A drum hit rises at once and decays.
+- **Bass is sustained, drums are brief.** Bass swells, bends, and vibrates for as long as a note lasts. A drum hit rises fast and decays.
+- **Nothing switches on in one frame.** Every hit swells in over a few frames and fades out (`envelope` in `levels.rs` and `hitHistory.ts`). Light that appears at full strength at once looks jagged next to Particles and Ink, however quickly it fades. Black Hole and Pulsar taught this one.
+- **Follow the music's energy.** Scale hits and steady glow by how loud and full the music is, so a quiet passage stays calm and a loud one stays readable. Pulsar once looked frantic in breakdowns and turned to a wash of light on drops.
 - **Builds gather, drops release.** Matter pulls inward, drains, or tightens as tension grows, and the drop lets it all go. The wait is what makes the drop land, so start the build early and hold it.
 - **The drop lands on the drop.** Hear it in the audio. Section labels arrive late, can be missing, and often call a drop a verse, so they only make the detector more willing (`MusicEvents`, `events.rs`).
 - **Quiet passages are quiet.** Levels are relative to the track's own loudness, so a quiet master still moves. When playback pauses, the scene settles and never freezes mid-flash.

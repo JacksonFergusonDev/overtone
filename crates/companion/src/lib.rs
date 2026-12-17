@@ -7,6 +7,7 @@
 
 pub mod catalog;
 pub mod client;
+pub mod maps;
 pub mod protocol;
 pub mod token;
 
@@ -46,10 +47,11 @@ pub use client::{
     CompanionClient, SyncSummary, ensure_track_cached, evict_cache_if_needed,
     pinned_tracks_to_download, push_outbox, sync_with_host,
 };
+pub use maps::{MapFetch, fetch_music_map};
 pub use protocol::{
     CatalogFieldOverride, CatalogResponse, CatalogTrack, CatalogVibe, CompanionOp,
-    CompanionOpEnvelope, HealthResponse, OpsBatchRequest, OpsBatchResponse, PROTOCOL_VERSION,
-    PairRequest, PairResponse, PairingPayload, SkippedOp,
+    CompanionOpEnvelope, HealthResponse, MusicMapResponse, OpsBatchRequest, OpsBatchResponse,
+    PROTOCOL_VERSION, PairRequest, PairResponse, PairingPayload, SkippedOp,
 };
 #[cfg(feature = "server")]
 pub use server::{

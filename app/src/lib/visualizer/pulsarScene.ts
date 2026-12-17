@@ -53,13 +53,14 @@ export class PulsarScene {
     uWaves: { value: this.waves },
     uRings: { value: this.motion.rings },
     uShards: { value: this.motion.shards },
-    uGlints: { value: this.motion.hits.glints },
+    uGlints: { value: this.motion.glints },
+    uPulse: { value: this.motion.kick },
+    uEnergy: { value: 0 },
     uQuake: { value: 0 },
     uDrop: { value: this.motion.drop },
     uSpinAxis: { value: this.motion.spinAxis },
     uMagneticAxis: { value: this.motion.magneticAxis },
     uFacing: { value: this.motion.facing },
-    uShake: { value: this.motion.shake },
     uTurns: { value: 0 },
     uDiskTurns: { value: 0 },
     uZoom: { value: 1 },
@@ -148,6 +149,7 @@ export class PulsarScene {
     own.uZoom.value = motion.zoom;
     own.uDrive.value = events.drive;
     own.uTension.value = events.tension;
+    own.uEnergy.value = motion.energy;
     own.uFlare.value = motion.flare;
     own.uFlareAge.value = motion.flareAge;
     own.uSwell.value = motion.swell;

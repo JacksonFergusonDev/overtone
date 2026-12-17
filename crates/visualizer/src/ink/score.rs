@@ -52,18 +52,14 @@ const PALETTES: [Palette; 6] = [
 ];
 
 fn linear(hex: u32) -> Vec3 {
-    [16, 8, 0].map(|shift| {
+    Vec3::from_array([16, 8, 0].map(|shift| {
         let x = ((hex >> shift) & 0xff) as f32 / 255.0;
         if x <= 0.040_45 {
             x / 12.92
         } else {
             ((x + 0.055) / 1.055).powf(2.4)
         }
-    })
-}
-
-fn mix(a: Vec3, b: Vec3, t: f32) -> Vec3 {
-    [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
+    }))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -105,8 +101,8 @@ impl Default for Score {
             since: 0.0,
             palette: 0,
             pigments: [0, 1, 2, 3],
-            colors: [[0.0; 3]; VOICES],
-            washes: [[0.0; 4]; VOICES],
+            colors: [Vec3::ZERO; VOICES],
+            washes: [Vec4::ZERO; VOICES],
             held: 0.0,
             bars: 0,
             height: 0.3,
@@ -126,7 +122,7 @@ impl Default for Score {
             }
             let fade = (-(beat as f32) / 18.0).exp();
             score.entries.push_front(Entry {
-                colors: score.colors.map(|c| c.map(|x| x * (0.22 + 0.78 * fade))),
+                colors: score.colors.map(|c| c * (0.22 + 0.78 * fade)),
                 height: 0.3 + 0.6 * fade,
                 glow: 0.0,
             });
@@ -225,10 +221,8 @@ impl Score {
         }
         let palette = PALETTES[self.palette];
         for (wash, pigment) in self.washes.iter_mut().zip([1, 1, 2, 1]) {
-            let [r, g, b] = linear(palette[pigment]).map(|x| x * 0.6);
-            for (from, to) in wash.iter_mut().zip([r, g, b, 1.0]) {
-                *from = ease(*from, to, 2.0, dt);
-            }
+            let target = (linear(palette[pigment]) * 0.6).extend(1.0);
+            *wash = Vec4::from_array([0, 1, 2, 3].map(|i| ease(wash[i], target[i], 2.0, dt)));
         }
         let targets = self.targets();
         let hard = cut || events.kick.age < 0.2;
@@ -237,7 +231,7 @@ impl Score {
                 target
             } else {
                 let t = 1.0 - (-dt / 0.45).exp();
-                mix(*color, target, t)
+                color.lerp(target, t)
             };
         }
         let kick = events.kick.strength
@@ -267,8 +261,7 @@ impl Score {
         };
         let dim = 1.0 - 0.6 * events.tension * events.tension;
         for color in &mut entry.colors {
-            *color =
-                color.map(|x| x * dim * (0.22 + 0.78 * self.shine) * (0.75 + 0.5 * levels.mids));
+            *color *= dim * (0.22 + 0.78 * self.shine) * (0.75 + 0.5 * levels.mids);
         }
         if self.hair > 0.0 {
             self.hair -= 1.0;
@@ -281,7 +274,7 @@ impl Score {
             // ones would turn every busy bar into a barcode.
             let hot = linear(palette[4]);
             for color in &mut entry.colors {
-                *color = mix(color.map(|x| x * 2.2 + 0.02), hot, 0.45);
+                *color = (*color * 2.2 + Vec3::splat(0.02)).lerp(hot, 0.45);
             }
             entry.height += 0.5;
             entry.glow += 0.6 * events.snare.strength;
@@ -298,18 +291,15 @@ impl Score {
     /// Running totals from the newest entry back, a row for each voice, so
     /// the shader can average any stretch of the score with two reads.
     pub fn totals(&self) -> Vec<Vec4> {
-        let mut totals = vec![[0.0; 4]; TOTALS];
+        let mut totals = vec![Vec4::ZERO; TOTALS];
         for (voice, row) in totals.as_chunks_mut::<LENGTH>().0.iter_mut().enumerate() {
-            let mut sum = [0.0; 4];
+            let mut sum = Vec4::ZERO;
             let oldest = self.entries.back();
             for (i, slot) in row.iter_mut().enumerate() {
                 *slot = sum;
                 if let Some(entry) = self.entries.get(i).or(oldest) {
-                    let [r, g, b] = entry.colors[voice];
                     let extra = [entry.height, entry.glow][voice % 2];
-                    for (sum, x) in sum.iter_mut().zip([r, g, b, extra]) {
-                        *sum += x;
-                    }
+                    sum += entry.colors[voice].extend(extra);
                 }
             }
         }
@@ -374,7 +364,7 @@ mod tests {
             let red = totals[row + 1][0] - totals[row][0];
             assert!((red - score.entries[i].colors[voice][0]).abs() < 1e-3);
         }
-        assert!(totals.iter().flatten().all(|x| x.is_finite()));
+        assert!(totals.iter().all(|v| v.is_finite()));
     }
 
     #[test]

@@ -1,9 +1,13 @@
-//! Flame: a 3D luminous flame fractal (IFS attractor) suspended in deep space,
-//! built from millions of chaos-game samples with log-density tone mapping,
-//! depth of field, and filmic color.
+//! Black Hole: gas and particles around a hole that bends all of their light.
+//!
+//! A port of the page's WebGL Black Hole (`blackHoleScene.ts`), which the page
+//! still draws where the GPU fails. The gas is worked out per pixel from
+//! tables of bent light paths, the particles are soft dots drawn where their
+//! light arrives, and both are graded in HDR.
 
 mod gpu;
 mod motion;
+pub(crate) mod paths;
 
 use crate::events::MusicEvents;
 use crate::frame::{BeatState, Frame};
@@ -15,30 +19,27 @@ use motion::Motion;
 /// How much of the GPU to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Quality {
-    /// Persistent chaos-game walkers run in parallel each frame.
-    pub threads: u32,
-    /// Chaos-game iterations each walker plots per frame.
-    pub iterations: u32,
+    /// Most pixels along the short side of the gas, which is soft.
+    pub gas_side: u32,
+    /// Particles in all layers together.
+    pub particles: u32,
 }
 
 impl Default for Quality {
     fn default() -> Self {
         Self {
-            // 65,536 * 28 = ~1.83 million 3D samples per frame.
-            threads: 65_536,
-            iterations: 28,
+            gas_side: 1080,
+            particles: 344_000,
         }
     }
 }
 
-/// The number of looks `set_look` accepts.
-pub const LOOKS: usize = 5;
-
-/// Longest step the motion takes at once, so a stall doesn't jump the scene.
-const LONGEST_STEP: f32 = 1.0 / 30.0;
+/// The number of looks `set_look` accepts: just over the disk, the quasar
+/// almost edge-on, and the spiral from above.
+pub const LOOKS: usize = 3;
 
 #[derive(Debug)]
-pub struct Flame {
+pub struct BlackHole {
     events: MusicEvents,
     levels: Levels,
     motion: Motion,
@@ -46,7 +47,7 @@ pub struct Flame {
     step: f32,
 }
 
-impl Flame {
+impl BlackHole {
     /// The limits to request from a device that will run this visualizer.
     pub fn required_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
         crate::required_limits(adapter)
@@ -55,7 +56,7 @@ impl Flame {
     /// `output` is the format of the texture views passed to `render`.
     pub fn new(
         device: &wgpu::Device,
-        _queue: &wgpu::Queue,
+        queue: &wgpu::Queue,
         output: wgpu::TextureFormat,
         quality: Quality,
     ) -> Self {
@@ -63,7 +64,7 @@ impl Flame {
             events: MusicEvents::default(),
             levels: Levels::default(),
             motion: Motion::default(),
-            gpu: Gpu::new(device, output, quality),
+            gpu: Gpu::new(device, queue, output, quality),
             step: 1.0 / 60.0,
         }
     }
@@ -73,12 +74,12 @@ impl Flame {
         self.gpu.resize(device, width, height);
     }
 
-    /// Draws fewer samples on fewer pixels, or more. See `Visualizer`.
-    pub fn set_level(&mut self, device: &wgpu::Device, level: Level, rate: f32) {
-        self.gpu.set_level(device, level, rate);
+    /// Draws fewer particles and pixels, or more. See `Visualizer`.
+    pub fn set_level(&mut self, device: &wgpu::Device, level: Level, _rate: f32) {
+        self.gpu.set_level(device, level);
     }
 
-    /// Morphs to look `index`, or jumps there at once.
+    /// Glides to look `index`, or jumps there at once.
     pub fn set_look(&mut self, index: usize, jump: bool) {
         self.motion.set_look(index, jump);
     }
@@ -92,12 +93,14 @@ impl Flame {
         };
         self.events.update(dt, frame, beat);
         self.levels.update(dt, frame);
-        self.step = dt.min(LONGEST_STEP);
+        // As on the page, a stall moves things on by a twentieth at most.
+        self.step = dt.min(0.05);
+        let section = beat.section.map(|(_, kind, _)| kind);
         self.motion
-            .update(self.step, frame.playing, &self.events, &self.levels);
+            .update(self.step, &self.events, &self.levels, frame, section);
     }
 
-    /// Runs the chaos game and draws the flame to `target`.
+    /// Draws the latest moment to `target`.
     pub fn render(
         &mut self,
         queue: &wgpu::Queue,
@@ -110,11 +113,16 @@ impl Flame {
 
     /// One line about what the music is doing, for debugging.
     pub fn status(&self) -> String {
-        self.events.status(self.motion.bass, self.motion.beat)
+        let [look, next] = self.motion.looks();
+        format!(
+            "{} look {look}->{next} drain {:.2}",
+            self.events.status(self.motion.swell, self.motion.jet),
+            self.motion.drain
+        )
     }
 }
 
-impl crate::Visualizer for Flame {
+impl crate::Visualizer for BlackHole {
     fn looks(&self) -> usize {
         LOOKS
     }

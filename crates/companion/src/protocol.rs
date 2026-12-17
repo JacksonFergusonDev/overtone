@@ -2,8 +2,8 @@
 
 use overtone_library::CompanionAudioQuality;
 use overtone_model::{
-    AudioProperties, GridReview, KeyBpmReading, LoudnessReport, MetadataField, QualityReport,
-    ReviewStatus, TrackTags, UnixMillis,
+    AudioProperties, GridReview, KeyBpmReading, LoudnessReport, MetadataField, MusicSummary,
+    QualityReport, ReviewStatus, TrackTags, UnixMillis,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -147,8 +147,30 @@ pub struct CatalogTrack {
     pub field_overrides: Vec<CatalogFieldOverride>,
     /// When the desktop computed the waveform; `None` if it has none.
     pub waveform_at: Option<UnixMillis>,
+    /// When the desktop made the track's map (sections, drops, instruments),
+    /// fetched from `/v1/tracks/{id}/music-map`; `None` if it has none.
+    /// Missing from desktops that predate map sync.
+    #[serde(default)]
+    pub music_map_at: Option<UnixMillis>,
     pub added_at: UnixMillis,
     pub missing_since: Option<UnixMillis>,
+}
+
+/// Response body from `GET /v1/tracks/{id}/music-map`: the desktop's stored
+/// track map, which the phone stores as it is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MusicMapResponse {
+    /// Which analyzer made the map, such as Apple's Music Understanding.
+    pub algorithm: String,
+    pub version: u32,
+    pub os_build: String,
+    /// The audio the map was made from.
+    pub audio_hash: Option<String>,
+    /// When the desktop made it: the catalog's `music_map_at`.
+    pub analyzed_at: UnixMillis,
+    pub summary: Option<MusicSummary>,
+    /// The map in the desktop's stored form.
+    pub map: serde_json::Value,
 }
 
 /// Response body from `GET /v1/catalog`.

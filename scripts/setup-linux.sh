@@ -400,8 +400,9 @@ hook_registered() {
 
 install_hooks() {
   heading "Git hooks"
-  if hook_registered pre-commit && hook_registered commit-msg && hook_registered pre-push; then
-    ok "pre-commit, commit-msg, and pre-push hooks installed"
+  if hook_registered pre-commit && hook_registered commit-msg && hook_registered pre-push \
+    && hook_registered post-checkout; then
+    ok "pre-commit, commit-msg, pre-push, and post-checkout hooks installed"
     return 0
   fi
   if [ "$CHECK_ONLY" -eq 1 ]; then

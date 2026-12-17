@@ -1,5 +1,6 @@
 import type { DuplicateProgress } from "./bindings/DuplicateProgress";
 import type { DuplicateReport } from "./bindings/DuplicateReport";
+import type { TrackMusicMap } from "./bindings/TrackMusicMap";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { AndroidUpdateDownload } from "./bindings/AndroidUpdateDownload";
 import type { AndroidUpdateProgress } from "./bindings/AndroidUpdateProgress";
@@ -79,7 +80,6 @@ import type { Vibe } from "./bindings/Vibe";
 import type { VibeId } from "./bindings/VibeId";
 import type { WaveformPeaks } from "./bindings/WaveformPeaks";
 import type { BeatStructure } from "./bindings/BeatStructure";
-import type { MusicMap } from "./bindings/MusicMap";
 import type { MusicPassProgress } from "./bindings/MusicPassProgress";
 import type { MusicPassReport } from "./bindings/MusicPassReport";
 import type { TrackMusicSummary } from "./bindings/TrackMusicSummary";
@@ -610,11 +610,12 @@ export const commands = {
    * helper again instead of answering from memory. */
   appleFeatures: (refresh = false) =>
     invoke<AppleFeatures>("apple_features", { refresh }),
-  /** The track's musical map from Music Understanding (beats, labeled
-   * sections, instrument activity), analyzing it first if needed. Null
-   * when Music Understanding isn't ready or found nothing. */
+  /** The track's musical map (beats, labeled sections, instrument
+   * activity) and what made it: Music Understanding or Overtone's own
+   * analysis. Analyzes the track first if needed. Null when nothing could
+   * map it or the analysis found nothing. */
   trackMusicMap: (trackId: TrackId) =>
-    invoke<MusicMap | null>("track_music_map", { trackId }),
+    invoke<TrackMusicMap | null>("track_music_map", { trackId }),
   /** Summaries of every track with a current music map. */
   musicSummaries: () => invoke<TrackMusicSummary[]>("music_summaries"),
   /**
@@ -755,6 +756,11 @@ export const commands = {
     invoke<string[]>("companion_pin_vibe", { hostId, vibeSlug, pinned }),
   companionDownloadPinned: (hostId: string) =>
     invoke<CompanionDownloadSummary>("companion_download_pinned", { hostId }),
+  /** Tracks whose stored map a paired desktop's map replaced since the last
+   * call, after first fetching the desktop's newly listed maps for
+   * `trackIds`. Empty on a desktop. */
+  companionChangedMusicMaps: (trackIds: TrackId[]) =>
+    invoke<TrackId[]>("companion_changed_music_maps", { trackIds }),
   androidUpdateCheck: () => invoke<AndroidUpdateStatus>("android_update_check"),
   androidUpdateDownload: (
     onProgress?: (progress: AndroidUpdateProgress) => void,

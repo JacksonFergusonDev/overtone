@@ -57,6 +57,46 @@ export const EXPLANATIONS = {
       "Overtone then checks the beat grid against its own beat finder and marks tracks whose grid drifts, so you can check them by ear. Mapping only reads your files and never writes to them or to DJ apps.",
     ],
   },
+  "analysis.reduced": {
+    title: "What reduced analysis misses",
+    intro: [
+      "Overtone's own models made this track's map, because Apple's Music Understanding needs a Mac on macOS 27 or later. Compared with Music Understanding's map, measured on 50 tracks:",
+    ],
+    list: [
+      {
+        label: "Sections",
+        text: "Section starts land within 2 seconds of Music Understanding's about 6 times in 10, so some sections are missed or split in two.",
+      },
+      {
+        label: "Drums and bass",
+        text: "Followed almost as well.",
+      },
+      {
+        label: "Vocals",
+        text: "Often missed, or heard where there are none, so the bars without vocals in the intro and outro are less reliable.",
+      },
+    ],
+    outro: [
+      "If you have a Mac on macOS 27 or later, map the track there. A phone paired with that Mac uses the Mac's map after its next sync.",
+    ],
+  },
+  "analysis.basic": {
+    title: "What basic analysis misses",
+    intro: [
+      "Quick Double found this track's drops without a Music Understanding map. It takes the loudest sections from Overtone's own section finder, then adds the track's Serato cues. If neither gives anything, it starts at bar 17 and marks the drop as guessed.",
+      "Drops can be missed, or land a phrase early or late. Listen to the drop, and pick another from the deck's drop list if it's wrong.",
+    ],
+    outro: [
+      "For better drops, map the track with Music Understanding on a Mac with macOS 27 or later. A phone paired with that Mac uses the Mac's map after its next sync.",
+    ],
+  },
+  "analysis.minimal": {
+    title: "What minimal analysis misses",
+    intro: [
+      "Beat This!, Overtone's beat finder, couldn't run, usually because its model isn't downloaded yet and the device is offline. A simple estimator found the beats and sections instead.",
+      "The beat grid can be off, so the two tracks may drift apart, and drops are found less reliably than with basic analysis. Overtone downloads the model the next time it's online.",
+    ],
+  },
   loudness: {
     title: "How loudness is measured",
     intro: [
@@ -228,59 +268,35 @@ export const EXPLANATIONS = {
       { label: "Drop", text: "It splashes out in a new palette." },
     ],
   },
-  "visualizer.flame": {
-    title: "How Flame works",
-    intro: [
-      `A 3D flame fractal, built from millions of points that follow a set of folding rules, floating in deep space. ${VISUALIZER_REACTS}`,
-    ],
-    list: [
-      { label: "Kick", text: "A shockwave and a pulse in the main arms." },
-      {
-        label: "Bass",
-        text: "The core swells and bends with the note's pitch.",
-      },
-      { label: "Snare or clap", text: "A crisp flash and a quick fold." },
-      { label: "Hats", text: "Sparkle on the outer tendrils." },
-      { label: "Mids", text: "The inner shapes twist and turn." },
-      { label: "Build", text: "It draws tighter and denser." },
-      { label: "Drop", text: "It blooms open into wide filigree." },
-      { label: "Breakdown", text: "The strands thin out and drift slowly." },
-    ],
-  },
-  "visualizer.tunnel": {
-    title: "How Tunnel works",
-    intro: ["A lit corridor you fly through, moving with the beat grid."],
-    list: [
-      { label: "Kick", text: "A shockwave runs down the walls." },
-      { label: "Hats and highs", text: "Lights chase along the walls." },
-      {
-        label: "Bass",
-        text: "Heavy sub-bass blurs the edges, like a speaker shaking the room.",
-      },
-    ],
-  },
   "visualizer.fractal": {
     title: "How Fractal works",
     intro: [
-      "Folding rings inspired by the shader artist Kishimisu. It moves between eight shapes on the bar grid, and its colors follow how loud the track is at that moment, relative to the track's own loudness, so quiet masters still move.",
+      `Folding rings inspired by the shader artist Kishimisu. On the bar grid the rings bend from one of eight shapes into the next, each shape in its own color. ${VISUALIZER_REACTS}`,
+    ],
+    list: [
+      { label: "Kick", text: "A ripple runs out through the rings." },
+      {
+        label: "Bass",
+        text: "The pattern swells and its inner rings thicken.",
+      },
+      { label: "Snare or clap", text: "A flare runs outward along one side." },
+      { label: "Hats", text: "Glints on the outer rings." },
+      { label: "Downbeat", text: "A ring of light closes in from the edge." },
+      {
+        label: "Build",
+        text: "The rings tighten and slow, and the edges go dark.",
+      },
+      {
+        label: "Drop",
+        text: "The rings rush outward behind a shell of light.",
+      },
     ],
   },
   "visualizer.oscilloscope": {
     title: "How Oscilloscope works",
     intro: [
-      "An instrument that shows the sound itself. It draws the playing waveform like a lab oscilloscope, triggered on each cycle so steady notes hold still, with a fading phosphor trail.",
+      "An instrument that shows the sound itself. It draws the playing waveform like a lab oscilloscope, triggered on each cycle so steady notes hold still. The glass keeps a short afterglow, so a repeating note builds up brighter than a passing one.",
       "Below it the same sound is split into four frequency bands, from sub-bass to treble, so you can see which part of the mix is moving. It never draws anything the audio doesn't contain.",
-    ],
-  },
-  "visualizer.subwoofer": {
-    title: "How Speaker works",
-    intro: [
-      "An X-ray side view of a three-way speaker cabinet. The cabinet stays sharp while each driver moves with its own part of the sound.",
-    ],
-    list: [
-      { label: "Tweeter", text: "Hats and other highs." },
-      { label: "Woofer", text: "The mids: vocals, synths, snares." },
-      { label: "Subwoofer", text: "Sub-bass and kicks." },
     ],
   },
 } satisfies Record<string, Explanation>;

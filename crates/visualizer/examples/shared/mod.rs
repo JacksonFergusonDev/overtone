@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use overtone_model::BeatStructure;
 use overtone_visualizer::Visualizer;
+use overtone_visualizer::black_hole::{self, BlackHole};
 use overtone_visualizer::clock::GpuClock;
-use overtone_visualizer::flame::{self, Flame};
 use overtone_visualizer::frame::{BeatState, Frame};
 use overtone_visualizer::ink::{self, Ink};
 use overtone_visualizer::pace::Level;
@@ -23,8 +23,8 @@ const MODEL_FILES: [&str; 2] = ["beat_this_small.onnx", "mel_spectrogram.onnx"];
 #[derive(Debug, Clone, Copy)]
 pub enum Choice {
     Particles(particles::Quality),
+    BlackHole(black_hole::Quality),
     Ink(ink::Quality),
-    Flame(flame::Quality),
 }
 
 /// Options that mean something to only some visualizers.
@@ -69,6 +69,16 @@ impl Options {
                     grid: self.grid.unwrap_or(usual.grid),
                 }))
             }
+            Some("blackHole" | "black-hole") => {
+                if self.grid.is_some() || self.detail.is_some() {
+                    return Err("--grid and --detail don't go with --scene blackHole".to_string());
+                }
+                let usual = black_hole::Quality::default();
+                Ok(Choice::BlackHole(black_hole::Quality {
+                    particles: self.particles.unwrap_or(usual.particles),
+                    ..usual
+                }))
+            }
             Some("ink") => {
                 if self.particles.is_some() {
                     return Err("--particles goes with --scene particles".to_string());
@@ -79,17 +89,9 @@ impl Options {
                     detail: self.detail.unwrap_or(usual.detail),
                 }))
             }
-            Some("flame") => {
-                if self.grid.is_some() {
-                    return Err("--grid goes with --scene particles or ink".to_string());
-                }
-                let usual = flame::Quality::default();
-                Ok(Choice::Flame(flame::Quality {
-                    threads: self.particles.unwrap_or(usual.threads),
-                    iterations: self.detail.unwrap_or(usual.iterations),
-                }))
-            }
-            Some(other) => Err(format!("no scene {other:?}: use particles, ink, or flame")),
+            Some(other) => Err(format!(
+                "no scene {other:?}: use particles, blackHole, or ink"
+            )),
         }
     }
 }
@@ -97,17 +99,17 @@ impl Options {
 impl Choice {
     pub const fn looks(self) -> &'static [&'static str] {
         match self {
-            Self::Particles(_) => &["cloud", "knot", "galaxy", "sphere", "hypercube"],
+            Self::Particles(_) => &["hypercube", "cloud", "knot", "galaxy", "sphere"],
+            Self::BlackHole(_) => &["disk", "quasar", "spiral"],
             Self::Ink(_) => &["drops", "marble", "cells", "mandala", "brush"],
-            Self::Flame(_) => &["phoenix", "lotus", "helix", "crown", "nebula"],
         }
     }
 
     pub const fn title(self) -> &'static str {
         match self {
             Self::Particles(_) => "Overtone Particles",
+            Self::BlackHole(_) => "Overtone Black Hole",
             Self::Ink(_) => "Overtone Ink",
-            Self::Flame(_) => "Overtone Flame",
         }
     }
 
@@ -121,10 +123,10 @@ impl Choice {
             Self::Particles(quality) => {
                 Scene::Particles(Box::new(Particles::new(device, queue, format, quality)))
             }
-            Self::Ink(quality) => Scene::Ink(Box::new(Ink::new(device, queue, format, quality))),
-            Self::Flame(quality) => {
-                Scene::Flame(Box::new(Flame::new(device, queue, format, quality)))
+            Self::BlackHole(quality) => {
+                Scene::BlackHole(Box::new(BlackHole::new(device, queue, format, quality)))
             }
+            Self::Ink(quality) => Scene::Ink(Box::new(Ink::new(device, queue, format, quality))),
         }
     }
 }
@@ -132,16 +134,16 @@ impl Choice {
 /// A running visualizer. They all have the same methods.
 pub enum Scene {
     Particles(Box<Particles>),
+    BlackHole(Box<BlackHole>),
     Ink(Box<Ink>),
-    Flame(Box<Flame>),
 }
 
 macro_rules! each {
     ($scene:expr, $inner:ident => $call:expr) => {
         match $scene {
             Scene::Particles($inner) => $call,
+            Scene::BlackHole($inner) => $call,
             Scene::Ink($inner) => $call,
-            Scene::Flame($inner) => $call,
         }
     };
 }
