@@ -127,8 +127,6 @@ describe("explanations", () => {
       "blackHole",
       "particles",
       "ink",
-      "flame",
-      "tunnel",
       "fractal",
       "oscilloscope",
       "subwoofer",

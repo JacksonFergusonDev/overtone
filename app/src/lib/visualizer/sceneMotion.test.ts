@@ -7,7 +7,7 @@ import {
   BassImpact,
 } from "./sceneMotion";
 
-describe("tunnel impacts", () => {
+describe("bass impacts", () => {
   it("separates bass attacks at 174 BPM, including off-grid double kicks", () => {
     const impact = new BassImpact();
     const frame = createEmptyFrame();
@@ -132,7 +132,7 @@ describe("bar-based scene changes", () => {
   });
 
   it("uses each shuffled scene once before repeating", () => {
-    const scenes = ["core", "tunnel", "fractal"];
+    const scenes = ["core", "pulsar", "fractal"];
     const shuffle = new SceneShuffle(scenes);
     let current = "core";
     for (let cycle = 0; cycle < 4; cycle += 1) {

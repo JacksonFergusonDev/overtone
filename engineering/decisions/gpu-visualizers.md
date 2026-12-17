@@ -1,6 +1,6 @@
 # GPU visualizers in Rust with wgpu
 
-**Status:** on macOS and Android the app draws Particles, Ink, and Flame with `crates/visualizer`. On Windows and Linux it still draws the WebGL versions, until someone has tried the wgpu ones there.
+**Status:** on macOS and Android the app draws Particles and Ink with `crates/visualizer`. On Windows and Linux it still draws the WebGL versions, until someone has tried the wgpu ones there.
 
 ## Decision
 
@@ -78,18 +78,6 @@ Choices worth keeping:
 - Brushes lift while a drop bursts. The burst moved the ink so far between frames that a stroke became a row of steps.
 - Kicks push only one spot each. The lines they leave show the beat everywhere, without moving the whole picture.
 
-## How Flame works
-
-Flame is a 3D iterated function system (flame fractal) built from roughly 1.83 million chaos-game samples per frame (65,536 persistent 3D walkers running 28 iterations each).
-
-Each frame runs these shaders:
-
-1. **Iterate** (`iterate`): advances each persistent 3D walker through six interpolated 3D affine-plus-nonlinear transforms (linear, spherical, 3D swirl, sinusoidal, 3D Julia, bubble, 3D spiral, and crystalline fold), applies smooth rotational and mirror symmetry, shutter-time rotational motion blur, and per-sample bokeh depth of field, and atomically splats HDR RGB into a screen-sized histogram.
-2. **Resolve** (`resolve`): compresses the atomic histogram with Scott Draves' log-density curve so both gossamer outer filaments and bright caustic ridges remain clear, and blends temporally with the previous frame to eliminate Monte Carlo noise.
-3. **Picture** (`bloom`, `grade`): reuses the shared 6-level bloom pyramid and enlarges the picture with a Catmull-Rom curve, AgX filmic tone mapping, subtle vignette, and film grain.
-
-The five looks differ in 3D geometry, anisotropy, symmetry, and palette: sweeping bilateral wings (phoenix), a 5-fold open star-flower (lotus), tall braided vortex ribbons (helix), a 4-fold faceted crystal lattice (crown), and asymmetric sweeping silk caustics (nebula). Morphing interpolates the six IFS transforms, symmetry folds, palette, and camera framing directly so the same filaments unfold into the next shape.
-
 ## Measurements
 
 Apple M3, macOS 27.2.1, dev profile with optimized dependencies, December 12, 2026. Each is the best of three runs of 240 frames from 57 s into the same garage track, rendered offscreen as fast as possible.
@@ -110,16 +98,6 @@ Ink, measured the same way later that day while the same Particles benchmark too
 | Cells | 2560×1720 | 8.7 ms |
 | Mandala | 2560×1720 | 7.9 ms |
 | Brush | 2560×1720 | 7.5 ms |
-
-Flame, measured at 2560×1720 over 240 frames from 57 s into a garage track (65,536 walkers × 28 iterations = 1.83 million samples per frame):
-
-| Flame look | Picture | GPU time (fastest tenth) | Wall time per frame |
-| --- | --- | --- | --- |
-| Phoenix | 2560×1720 | 5.21 ms | 5.55 ms |
-| Lotus | 2560×1720 | 5.39 ms | 5.85 ms |
-| Helix | 2560×1720 | 5.23 ms | 5.57 ms |
-| Crown | 2560×1720 | 5.26 ms | 5.69 ms |
-| Nebula | 2560×1720 | 5.23 ms | 5.56 ms |
 
 The Particles default fits a 60 Hz display on an M3 but not a 120 Hz one, which allows 8.3 ms. Other programs were using the Mac, so repeat these on an idle one before relying on small differences.
 
