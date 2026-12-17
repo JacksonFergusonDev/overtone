@@ -80,9 +80,13 @@ fn system() -> Result<Ffmpeg, FfmpegError> {
         })
 }
 
+/// The bundled copy's name. It isn't plain `ffmpeg`, because the Linux package
+/// puts it in `/usr/bin`, beside the system's own.
+const BUNDLED_NAME: &str = "overtone-ffmpeg";
+
 fn bundled_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let candidate = exe.parent()?.join("ffmpeg");
+    let candidate = exe.parent()?.join(BUNDLED_NAME);
     is_executable(&candidate).then_some(candidate)
 }
 

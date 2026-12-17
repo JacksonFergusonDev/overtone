@@ -8,6 +8,7 @@ import {
 } from "react";
 import { errorMessage } from "../lib/backend";
 import { fuzzyRank } from "../lib/fuzzy";
+import { keyLabel } from "../lib/platform";
 import type { TrackId, Vibe } from "../lib/types";
 import { parseVibePath, vibeSlug } from "../lib/vibes";
 import { selectedTrackIds } from "../store/actions";
@@ -241,7 +242,7 @@ export function QuickTagPalette() {
                       ? "Some selected"
                       : ""}
                   {!query.trim() && recentIndex >= 0 && recentIndex < 9 && (
-                    <kbd>⌥{recentIndex + 1}</kbd>
+                    <kbd>{keyLabel(`⌥${recentIndex + 1}`)}</kbd>
                   )}
                 </span>
               </li>

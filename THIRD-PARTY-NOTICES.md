@@ -34,11 +34,11 @@ SOFTWARE.
 
 ## FFmpeg, LAME, and soxr
 
-The Mac app includes `ffmpeg`, a separate program built by `scripts/build-ffmpeg.sh` from unmodified sources and licensed under the GNU Lesser General Public License, version 2.1 or later. It contains [FFmpeg](https://ffmpeg.org) 9.1, [LAME](https://lame.sourceforge.io) 3.100 (LGPL), and [soxr](https://sourceforge.net/projects/soxr/) 0.1.3 (LGPL 2.1 or later), with PFFFT (FFTPACK license) in the Intel build. This software is based in part on the work of the Independent JPEG Group. Their license texts are in `Overtone.app/Contents/Resources/licenses`, and each [release](https://github.com/JacksonFergusonDev/overtone/releases) has their source and the build script in `overtone-ffmpeg-source-<version>.tar`.
+The Mac and Linux apps include `overtone-ffmpeg`, a separate program built by `scripts/build-ffmpeg.sh` from unmodified sources and licensed under the GNU Lesser General Public License, version 2.1 or later. It contains [FFmpeg](https://ffmpeg.org) 9.1, [LAME](https://lame.sourceforge.io) 3.100 (LGPL), and [soxr](https://sourceforge.net/projects/soxr/) 0.1.3 (LGPL 2.1 or later), with PFFFT (FFTPACK license) in the Intel and Linux builds. This software is based in part on the work of the Independent JPEG Group. Their license texts are in `Overtone.app/Contents/Resources/licenses` on a Mac and `/usr/lib/Overtone/licenses` on Linux, and each [release](https://github.com/JacksonFergusonDev/overtone/releases) has their source and the build script in `overtone-ffmpeg-source-<version>.tar`.
 
 ## Beat This
 
-The Mac app includes the small [Beat This!](https://github.com/CPJKU/beat_this) beat tracking model (MIT): a Core ML conversion on Apple silicon, and the ONNX file from [beat-this-rs](https://github.com/danigb/beat-this-rs) (MIT) on Intel.
+The app includes the small [Beat This!](https://github.com/CPJKU/beat_this) beat tracking model (MIT): a Core ML conversion on Apple silicon, and the ONNX file from [beat-this-rs](https://github.com/danigb/beat-this-rs) (MIT) on Intel Macs and Linux.
 
 ```text
 MIT License

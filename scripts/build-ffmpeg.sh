@@ -1,30 +1,34 @@
 #!/usr/bin/env bash
-# Builds the audio-only ffmpeg that Overtone bundles, from pinned sources, and
-# stages it where Tauri bundles sidecars.
+# Builds the audio-only ffmpeg that the Mac and Linux apps bundle, from pinned
+# sources, and stages it where Tauri bundles sidecars. It is called
+# overtone-ffmpeg, because a .deb puts it in /usr/bin beside the system's.
 #
 # usage: scripts/build-ffmpeg.sh [--arch arm64|x86_64] [--force]
 #        scripts/build-ffmpeg.sh --sources FILE
 #
-# It builds for this Mac's architecture unless --arch says otherwise, and does
+# It builds for this machine's architecture unless --arch says otherwise (only a
+# Mac can build for the other one), and does
 # nothing when the staged binary was built by this version of the script
 # (--force rebuilds). The licenses go to app/src-tauri/binaries/ffmpeg-licenses,
 # which Tauri bundles too. --sources writes the source archives and this script
 # to one .tar, which every release publishes because the LGPL asks for it.
 #
 # Everything is LGPL: no --enable-gpl, --enable-version3 or --enable-nonfree.
-# The only libraries it links dynamically are macOS's own. The component list
+# The only libraries it links dynamically are the system's own. The component list
 # is what crates/ffmpeg, overtone_core::export and the companion transcoder
 # ask for; engineering/decisions/ffmpeg.md explains it.
 #
-# Needs the Xcode command line tools, CMake, and NASM (for x86_64).
+# Needs a C compiler, make, CMake, and NASM. On Linux it also needs the zlib
+# headers, and it runs on the glibc it was built with or newer.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-if [[ "$(uname -s)" != "Darwin" ]]; then
-    echo "The bundled ffmpeg only builds on macOS; skipping." >&2
-    exit 0
-fi
+os=$(uname -s)
+case $os in
+    Darwin | Linux) ;;
+    *) echo "The bundled ffmpeg builds on macOS and Linux only; skipping." >&2; exit 0 ;;
+esac
 
 ffmpeg_version=9.1
 ffmpeg_sha256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
@@ -46,11 +50,17 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
-case $arch in
-    arm64) triple=aarch64-apple-darwin ;;
-    x86_64) triple=x86_64-apple-darwin ;;
+case $os-$arch in
+    Darwin-arm64) triple=aarch64-apple-darwin ;;
+    Darwin-x86_64) triple=x86_64-apple-darwin ;;
+    Linux-arm64 | Linux-aarch64) arch=aarch64 triple=aarch64-unknown-linux-gnu ;;
+    Linux-x86_64) triple=x86_64-unknown-linux-gnu ;;
     *) echo "error: --arch must be arm64 or x86_64, not $arch" >&2; exit 2 ;;
 esac
+if [[ $os == Linux && "$arch" != "$(uname -m)" ]]; then
+    echo "error: build the $arch ffmpeg on an $arch Linux machine" >&2
+    exit 2
+fi
 
 # Keep this equal to bundle.macOS.minimumSystemVersion in tauri.conf.json. An
 # older target links a Swift library that those systems don't ship.
@@ -59,8 +69,8 @@ export MACOSX_DEPLOYMENT_TARGET=11.0
 root=$PWD/target/ffmpeg
 sources=$root/sources
 binaries=$PWD/app/src-tauri/binaries
-jobs=$(sysctl -n hw.ncpu)
-staged=$binaries/ffmpeg-$triple
+jobs=$(getconf _NPROCESSORS_ONLN)
+staged=$binaries/overtone-ffmpeg-$triple
 stamp=$root/$arch/stamp
 script_hash=$(shasum -a 256 scripts/build-ffmpeg.sh | cut -d ' ' -f 1)
 mkdir -p "$sources" "$binaries"
@@ -72,7 +82,7 @@ if [[ -z "$sources_out" && $force == 0 && -x "$staged" && -d "$binaries/ffmpeg-l
 fi
 
 for tool in cmake nasm; do
-    command -v "$tool" >/dev/null || { echo "error: $tool is missing. Run: brew install $tool" >&2; exit 1; }
+    command -v "$tool" >/dev/null || { echo "error: $tool is missing. Install it with Homebrew or apt." >&2; exit 1; }
 done
 
 # fetch URL SHA256: downloads into $sources unless a verified copy is there.
@@ -101,7 +111,7 @@ components=(
     --disable-everything --disable-autodetect --disable-network --disable-doc
     --disable-ffplay --disable-ffprobe --enable-ffmpeg --enable-static --disable-shared
     --disable-debug
-    --enable-audiotoolbox --enable-libmp3lame --enable-libsoxr --enable-zlib
+    --enable-libmp3lame --enable-libsoxr --enable-zlib
     --enable-protocol=file,pipe
     --enable-demuxer=aac,aiff,asf,caf,flac,mov,mp3,ogg,w64,wav
     --enable-muxer=adts,aiff,flac,ipod,mp3,mp4,null,wav
@@ -114,16 +124,27 @@ components=(
     # Cover art is only ever copied, but ffmpeg decodes it to learn its size,
     # and refuses to write a picture whose size it doesn't know. PNG needs zlib.
     --enable-decoder=bmp,gif,mjpeg,png,tiff,webp
-    --enable-encoder=aac_at,alac,flac,libmp3lame,pcm_f32le,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s24le
+    --enable-encoder=alac,flac,libmp3lame,pcm_f32le,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s24le
     --enable-filter=aformat,anull,aresample,astats,ebur128,silencedetect,volumedetect
 )
+# Apple's AAC encoder is the better one, and Linux doesn't have it.
+if [[ $os == Darwin ]]; then
+    components+=(--enable-audiotoolbox --enable-encoder=aac_at)
+else
+    components+=(--enable-encoder=aac --extra-libs=-lm)
+fi
 
 # build ARCH: leaves the stripped binary at $root/ARCH/ffmpeg.
 build() {
     local arch=$1 work=$root/$1 prefix=$root/$1/prefix
-    local flags="-arch $arch -O3" cross=()
-    if [[ "$arch" != "$(uname -m)" ]]; then
-        cross=(--enable-cross-compile --target-os=darwin)
+    local cc=cc flags="-O3 -fPIC" archflag="" cross=() soxr_platform=()
+    if [[ $os == Darwin ]]; then
+        cc=clang archflag="-arch $arch" flags="-arch $arch -O3"
+        soxr_platform=(-DCMAKE_OSX_ARCHITECTURES="$arch"
+            -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR="$arch")
+        if [[ "$arch" != "$(uname -m)" ]]; then
+            cross=(--enable-cross-compile --target-os=darwin)
+        fi
     fi
     rm -rf "$work"
     mkdir -p "$work/lame" "$work/soxr" "$work/ffmpeg" "$prefix"
@@ -133,30 +154,37 @@ build() {
 
     (cd "$work/lame" && ./configure --prefix="$prefix" --host="$triple" \
         --disable-shared --enable-static --disable-frontend --disable-decoder \
-        --disable-dependency-tracking CC=clang CFLAGS="$flags" LDFLAGS="-arch $arch" &&
+        --disable-dependency-tracking CC="$cc" CFLAGS="$flags" LDFLAGS="$archflag" &&
         make -j"$jobs" && make install) >"$work/lame.log" 2>&1 ||
         { tail -40 "$work/lame.log" >&2; return 1; }
 
     (cmake -S "$work/soxr" -B "$work/soxr/build" -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_INSTALL_PREFIX="$prefix" \
-        -DCMAKE_OSX_ARCHITECTURES="$arch" \
-        -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR="$arch" \
+        -DCMAKE_INSTALL_LIBDIR=lib -DLIB_INSTALL_DIR="$prefix/lib" \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        ${soxr_platform[@]+"${soxr_platform[@]}"} \
         -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DWITH_OPENMP=OFF &&
         cmake --build "$work/soxr/build" -j "$jobs" &&
         cmake --install "$work/soxr/build") >"$work/soxr.log" 2>&1 ||
         { tail -40 "$work/soxr.log" >&2; return 1; }
 
-    (cd "$work/ffmpeg" && ./configure --prefix="$prefix" --arch="$arch" --cc=clang \
-        --extra-cflags="-arch $arch -I$prefix/include" \
-        --extra-ldflags="-arch $arch -L$prefix/lib" \
+    (cd "$work/ffmpeg" && ./configure --prefix="$prefix" --arch="$arch" --cc="$cc" \
+        --extra-cflags="$archflag -I$prefix/include" \
+        --extra-ldflags="$archflag -L$prefix/lib" \
         ${cross[@]+"${cross[@]}"} "${components[@]}" &&
         make -j"$jobs" ffmpeg) >"$work/ffmpeg.log" 2>&1 ||
         { tail -40 "$work/ffmpeg.log" >&2; return 1; }
 
     cp "$work/ffmpeg/ffmpeg" "$work/ffmpeg.bin"
     strip -x "$work/ffmpeg.bin"
-    # Anything outside the system would be missing on users' Macs.
-    if otool -L "$work/ffmpeg.bin" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then
+    # Anything outside the system would be missing on users' machines.
+    if [[ $os == Linux ]]; then
+        if readelf -d "$work/ffmpeg.bin" | grep NEEDED |
+            grep -vE '\[(libc|libm|libz|libpthread|libdl|ld-linux[^]]*)\.so[^]]*\]'; then
+            echo "error: the ffmpeg links a library beyond glibc and zlib" >&2
+            return 1
+        fi
+    elif otool -L "$work/ffmpeg.bin" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then
         echo "error: the $arch ffmpeg links a library macOS doesn't ship" >&2
         return 1
     fi
@@ -164,7 +192,7 @@ build() {
 
 build "$arch"
 cp "$root/$arch/ffmpeg.bin" "$staged"
-codesign --force --sign - "$staged" 2>/dev/null
+if [[ $os == Darwin ]]; then codesign --force --sign - "$staged" 2>/dev/null; fi
 licenses=$binaries/ffmpeg-licenses
 mkdir -p "$licenses"
 cp "$root/$arch/ffmpeg/COPYING.LGPLv2.1" "$licenses/FFmpeg-COPYING.LGPLv2.1"
@@ -172,7 +200,7 @@ cp "$root/$arch/ffmpeg/LICENSE.md" "$licenses/FFmpeg-LICENSE.md"
 cp "$root/$arch/lame/COPYING" "$licenses/LAME-COPYING"
 cp "$root/$arch/soxr/LICENCE" "$licenses/soxr-LICENCE"
 cp "$root/$arch/soxr/COPYING.LGPL" "$licenses/soxr-COPYING.LGPL"
-# The FFT that soxr uses on Intel has its own license, in its first comments.
+# The FFT that soxr uses with SIMD has its own license, in its first comments.
 sed -n '1,/PFFFT : a Pretty Fast FFT/p' "$root/$arch/soxr/src/pffft.c" >"$licenses/soxr-pffft-LICENSE"
 echo "$script_hash" >"$stamp"
-echo "Built ffmpeg $ffmpeg_version ($(($(stat -f %z "$staged") / 1024)) KB) -> app/src-tauri/binaries/ffmpeg-$triple"
+echo "Built ffmpeg $ffmpeg_version ($(($(wc -c <"$staged") / 1024)) KB) -> app/src-tauri/binaries/overtone-ffmpeg-$triple"

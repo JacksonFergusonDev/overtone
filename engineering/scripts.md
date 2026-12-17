@@ -48,7 +48,7 @@ In order, it installs any missing Homebrew packages (rustup, just, pnpm, uv, pre
 - **ffmpeg.** Ubuntu 24.04 ships ffmpeg 6.1, which fails two integrity-check tests, so the script links a static ffmpeg 9 at `~/.local/bin/ffmpeg`. Put `~/.local/bin` first in PATH, or set `OVERTONE_FFMPEG`. If `~/.local/bin` already has an `ffmpeg` or `go` that the script did not put there, it leaves it alone and tells you to update or move it.
 - **Options.** `--check` reports what is missing and changes nothing. `--android` also runs `scripts/android.sh setup --build-only`, which downloads Google's command-line tools (pinned by SHA-1), platform tools, and the NDK, adds the Rust target, and skips the emulator, system image, and AVD, because a container has no KVM. `--music` also downloads the free test music, which needs archive.org.
 - **Go version.** `GO_VERSION` in the script is the newest `go` line in the `go.mod` files of the Go hooks (gitleaks and actionlint) at the revs in `.pre-commit-config.yaml`. When Renovate moves a rev past it, raise `GO_VERSION` and the two checksums (from `https://dl.google.com/go/<file>.sha256`).
-- **No bundled ffmpeg.** `build-ffmpeg.sh` builds only on macOS, so this script installs neither CMake nor NASM for it.
+- **Bundled ffmpeg and packages.** It installs CMake, NASM, and the zlib headers for `build-ffmpeg.sh`, and `xdg-utils` and `file` for the AppImage, so `just build` makes the `.deb` and AppImage. `check-linux-app.sh` installs a built `.deb` with apt and starts both packages under `xvfb`; run it only on a throwaway machine.
 - **What a new dependency needs.** Add a system library the build needs to `APT_PACKAGES`, and to the Install Linux system libraries step in `.github/workflows/native.yml`.
 
 ## Free test music

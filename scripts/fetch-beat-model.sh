@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Fetches the Beat This! beat network that the Intel Mac app bundles, and
-# stages it where app/src-tauri/tauri.intel.conf.json picks it up. The Apple
+# Fetches the Beat This! beat network that the Intel Mac and Linux apps bundle,
+# and stages it where tauri.intel.conf.json and tauri.linux-bundle.conf.json in
+# app/src-tauri pick it up. The Apple
 # silicon app has a Core ML build of it instead, compiled into the binary.
 #
 # The commit is the one crates/audio/src/analysis/beats.rs pins (a test there

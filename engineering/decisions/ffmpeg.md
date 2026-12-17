@@ -7,7 +7,7 @@ Decided November 27, 2026. Phase 6 step 3 ([plan](../plans/metadata-and-conversi
 - Overtone uses ffmpeg only where Rust has no good answer: lossy encoding (Apple's AAC encoder through `aac_at`, MP3 through `libmp3lame`), decoding formats Symphonia can't (HE-AAC, Opus, WMA, damaged containers), integrity checks, and the encode side of format conversion.
 - Symphonia stays the decoder for analysis and is the independent check on everything ffmpeg produces. A conversion or export is accepted only when Symphonia's decode of the result matches what Overtone expects.
 - ffmpeg runs as a child process, never linked. `overtone-ffmpeg` locates it, checks its version, streams decoded PCM over a pipe, runs integrity checks, and runs encode jobs with progress and cancellation.
-- The Mac app bundles a static, audio-only, LGPL ffmpeg as a Tauri sidecar ([the bundled build](#the-bundled-build)), and its release builds never use another one (`overtone_ffmpeg::require_bundled`), so every user runs the version we tested. The CLI, the Linux server, and development builds use the same lookup order and fall back to a system ffmpeg.
+- The Mac and Linux apps bundle a static, audio-only, LGPL ffmpeg as a Tauri sidecar ([the bundled build](#the-bundled-build)), and its release builds never use another one (`overtone_ffmpeg::require_bundled`), so every user runs the version we tested. The CLI, the Linux server, and development builds use the same lookup order and fall back to a system ffmpeg.
 
 ## Why a child process, not bindings
 
@@ -45,14 +45,14 @@ MacBook Air M3, ffmpeg 9.1 (Homebrew), `cargo run --release -p overtone-audio --
 ## How `overtone-ffmpeg` finds ffmpeg
 
 1. `OVERTONE_FFMPEG`, if set.
-2. `ffmpeg` next to the running executable, where Tauri puts an `externalBin` sidecar.
-3. `PATH`, then `/opt/homebrew/bin` and `/usr/local/bin`, because apps opened from Finder don't inherit the shell's `PATH`. Release builds of the Mac app skip this step and report that their copy is missing.
+2. `overtone-ffmpeg` next to the running executable, where Tauri puts an `externalBin` sidecar. It has its own name because the `.deb` installs it in `/usr/bin`, beside any system ffmpeg.
+3. `PATH`, then `/opt/homebrew/bin` and `/usr/local/bin`, because apps opened from Finder don't inherit the shell's `PATH`. Release builds of the app skip this step and report that their copy is missing.
 
-Versions older than 6.0 are refused. Each binary's version is read once per process and cached by path, size, and modification time, so finding ffmpeg again costs a few `stat` calls rather than a 24 ms `ffmpeg -version` spawn (`cargo run --release -p overtone-ffmpeg --example locate_bench`: 23.5 ms per call before, 0.01 ms after). Failures aren't cached, so installing ffmpeg works without restarting. Tests that need ffmpeg skip with a note when none is installed, so a machine without it still passes. CI builds the bundled ffmpeg on its Mac runners and runs them there, and the pre-push hooks run them on the development machine.
+Versions older than 6.0 are refused. Each binary's version is read once per process and cached by path, size, and modification time, so finding ffmpeg again costs a few `stat` calls rather than a 24 ms `ffmpeg -version` spawn (`cargo run --release -p overtone-ffmpeg --example locate_bench`: 23.5 ms per call before, 0.01 ms after). Failures aren't cached, so installing ffmpeg works without restarting. Tests that need ffmpeg skip with a note when none is installed, so a machine without it still passes. CI builds the bundled ffmpeg on its Mac and Linux runners and runs them there, and the pre-push hooks run them on the development machine.
 
 ## The bundled build
 
-`scripts/build-ffmpeg.sh` (`just ffmpeg`) builds it from pinned, checksummed sources: FFmpeg 9.1, LAME 3.100, and soxr 0.1.3. It is audio-only, static, and LGPL 2.1 or later (no `--enable-gpl`, `--enable-version3`, or `--enable-nonfree`, so no `fdk-aac`). The script's `components` list is the source of truth for what is in it. `just build` and the release workflow put it in `Overtone.app/Contents/MacOS`, with its licenses in `Contents/Resources/licenses`, and each release publishes its source as `overtone-ffmpeg-source-<version>.tar`. CI runs the Rust tests against it on Apple silicon for every pull request, and also on Intel for pushes to `main`, releases, and manual runs.
+`scripts/build-ffmpeg.sh` (`just ffmpeg`) builds it from pinned, checksummed sources: FFmpeg 9.1, LAME 3.100, and soxr 0.1.3. It is audio-only, static, and LGPL 2.1 or later (no `--enable-gpl`, `--enable-version3`, or `--enable-nonfree`, so no `fdk-aac`). The script's `components` list is the source of truth for what is in it. `just build` and the release workflow put it in `Overtone.app/Contents/MacOS`, with its licenses in `Contents/Resources/licenses`, and in a Linux package at `/usr/bin/overtone-ffmpeg`, with its licenses in `/usr/lib/Overtone/licenses`, and each release publishes its source as `overtone-ffmpeg-source-<version>.tar`. CI runs the Rust tests against it on Apple silicon and both Linux chips for every pull request, and also on Intel for pushes to `main`, releases, and manual runs.
 
 Measured December 16, 2026 on a MacBook Air M2 (8 cores, Apple clang 21), building from already downloaded sources:
 
@@ -63,7 +63,9 @@ Measured December 16, 2026 on a MacBook Air M2 (8 cores, Apple clang 21), buildi
 | Both, one after the other | 10.0 MB | 104 s (before the MP2, ADPCM, and AC-3 decoders) |
 | soxr's share (arm64) | 0.15 MB | 0.7 s |
 
-Sizes are uncompressed. The build links only libraries macOS ships. It needs macOS 11, so `tauri.conf.json` sets that as the app's minimum.
+Sizes are uncompressed. The build links only libraries macOS ships.
+
+On Linux the same script builds natively, one chip per machine (it can't cross-compile there). Linux has no AudioToolbox, so AAC exports use ffmpeg's own `aac` encoder, which is weaker than Apple's at the same bitrate. The binary links only glibc, libm, and zlib, and needs the glibc it was built with or newer, so the release builds it on Ubuntu 24.04 (glibc 2.39). In an Ubuntu 24.04 arm64 container on the M2 (Docker, 8 cores) it took 48 s and came to 5.1 MB. It needs macOS 11, so `tauri.conf.json` sets that as the app's minimum.
 
 ### Why not a prebuilt or the user's ffmpeg
 

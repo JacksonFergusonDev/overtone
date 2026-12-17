@@ -34,6 +34,22 @@ export function isAndroid(): boolean {
   );
 }
 
+/** Whether this is a Mac, where shortcuts use ⌘ and ⌥. */
+export function isMac(): boolean {
+  return typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
+}
+
+/** Names a shortcut's keys the way this computer's keyboard does. */
+export function keyLabel(keys: string, mac = isMac()): string {
+  if (mac) return keys;
+  return keys.replace(/⌘ ?/g, "Ctrl ").replace(/⌥ ?/g, "Alt ");
+}
+
+/** What the system's file browser is called. */
+export function fileManagerName(mac = isMac()): string {
+  return mac ? "Finder" : "the file manager";
+}
+
 /**
  * Returns true when the native Android folder picker bridge is available.
  */

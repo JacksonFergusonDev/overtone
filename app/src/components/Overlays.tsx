@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
+import { keyLabel } from "../lib/platform";
 import { SHORTCUT_GROUPS } from "../lib/shortcuts";
 import { scanFraction, scanLabel, useJobs } from "../store/jobs";
 import { settleChoice, settleConfirm, useConfirm } from "../store/confirm";
@@ -243,7 +244,7 @@ export function ShortcutsOverlay() {
                   <div key={shortcut.action} className="shortcut">
                     <dt>
                       {shortcut.keys.map((key) => (
-                        <kbd key={key}>{key}</kbd>
+                        <kbd key={key}>{keyLabel(key)}</kbd>
                       ))}
                     </dt>
                     <dd>{shortcut.action}</dd>
