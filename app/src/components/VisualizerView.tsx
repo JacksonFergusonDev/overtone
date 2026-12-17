@@ -62,6 +62,7 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Zap }[] = [
   { id: "pulsar", label: "Pulsar", icon: Zap },
   { id: "ink", label: "Ink", icon: Droplets },
   { id: "fractal", label: "Fractal", icon: Snowflake },
+  { id: "fractalJulia", label: "Fractal (Julia)", icon: Snowflake },
   { id: "oscilloscope", label: "Oscilloscope", icon: Activity },
   { id: "subwoofer", label: "Speaker", icon: Speaker },
   { id: "speakerXray", label: "Speaker (X-ray)", icon: Speaker },
