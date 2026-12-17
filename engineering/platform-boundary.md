@@ -1,6 +1,6 @@
-# Platform boundary: Linux x86 vs Apple Silicon
+# Platform boundary: Linux vs Apple Silicon
 
-Overtone is developed on Apple Silicon Macs and ships for macOS first. Agents often run in Linux x86_64 containers instead. This page says what each kind of machine can verify, so nobody reports a check as done when their machine can't run it, and nobody skips a check their machine can run.
+Overtone is developed on Apple Silicon Macs and ships for macOS and Linux. Agents often run in Linux x86_64 containers instead. This page says what each kind of machine can verify, so nobody reports a check as done when their machine can't run it, and nobody skips a check their machine can run.
 
 Pick your setup:
 
@@ -36,11 +36,11 @@ You can use `just ci` for a full local run, as in AGENTS.md.
 | --- | --- |
 | Swift helper and Music Understanding (`just apple-helper`, `just apple-helper-test`) | Needs Xcode 27 and macOS frameworks. The Rust side compiles as stubs on Linux, so the helper's behavior is untested there. |
 | Core ML models, the Neural Engine, `ane-watch.c`, `powermetrics` power numbers | Apple hardware and frameworks. |
-| Desktop app in a real window (`just dev`, `just dev-optimized`) | The app uses WKWebView. Linux builds the shell against WebKitGTK, which is a different engine, so playback of FLAC and AIFF, layout in the real window, and keyboard flow need a Mac. Linux is not a supported desktop target. |
+| The Mac app in a real window (`just dev`, `just dev-optimized`) | The Mac app uses WKWebView. Linux builds the shell against WebKitGTK, a different engine, so layout in the Mac window needs a Mac. The Linux app itself is supported: CI builds both packages and starts them under `xvfb` (`scripts/check-linux-app.sh`), but how it looks and sounds on a real desktop needs a person ([manual verification](manual-verification.md#linux-desktop-app)). |
 | Metal visualizer look and speed | Linux runs a software renderer. Frame pacing and visual parity need real hardware. |
-| System media integration (Now Playing, media keys, display sleep) | macOS APIs. See [system media integration](decisions/system-media-integration.md). |
+| System media integration on macOS (Now Playing, media keys, display sleep) | macOS APIs. On Linux the same code uses MPRIS and `org.freedesktop.ScreenSaver`, and a test drives MPRIS over a private session bus (`dbus-run-session`). See [system media integration](decisions/system-media-integration.md). |
 | Performance and speed claims | Every benchmark in `engineering/decisions/` is an Apple Silicon (M3) measurement, so rerun them there. |
-| `just build`, bundling, signing, releases | macOS bundles. |
+| `just build` for the Mac, signing, notarization | macOS bundles. On Linux `just build` makes the `.deb` and AppImage. |
 | Protected-path checks against real folders (`~/Music`, `~/Library/...`) and `cp -c` clones of the real library in `local/` | Linux has none of those folders. The unit tests for the check pass on Linux. |
 | Android emulator and real-device behavior (`just android-dev`) | A container has no KVM, so an emulator would run in pure software and take many minutes to boot. Use `just android-setup` and `just android-dev` on an Apple Silicon Mac, which runs arm64 images natively. Touch input, the wgpu Vulkan underlay on a real GPU, and Android shared-storage quirks (no `xattr`, restricted hard links, SELinux) need a device. |
 

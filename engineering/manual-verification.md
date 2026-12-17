@@ -240,7 +240,7 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [x] Play a copied breakbeat track with off-grid kicks, rapid hats, and a sustained sub. In Tunnel, compare the moving shockwaves with the kicks and the LED flashes with the hats. Switch to Black Hole mid-phrase and check the kick timing there too. Checked by the maintainer December 10, 2026: reacts properly to the music; refinements wanted, nothing broken.
 - [x] Compare a sustained bass passage, a sparse drum intro, and a dense drop. Watch for distinct kick pulses on the Synthwave rails, Pixel exhaust, Lattice shells, and Pulsar rings. Hats should pick out Mosaic lead, Fractal lines, and individual Particles points. In Ink and Afterimage, check that the new marks decay cleanly through a pause. Repeat at the default and minimum window sizes. Checked by the maintainer December 10, 2026: reacts properly to the music; refinements wanted, nothing broken.
 - [ ] Opening the **Visualizer** view (from the sidebar or the eye icon in the player bar) renders all nine visualizers smoothly at 60/120 fps on Apple Silicon, pauses GPU work when switching back to Library, and resizes cleanly at both 1280x860 and 840x560.
-- [ ] While playing a track in the **Visualizer** view, `Beat This!` downloads its ~10 MB small ONNX weights once into `~/Library/Caches/com.jacksonferguson.overtone/models/`, locks the `BAR · BEAT` counter and visual pulses to the actual kicks/downbeats by ear, and displays structural sections (intro, buildup, drop, breakdown, outro) along the clickable bottom timeline.
+- [ ] While playing a track in the **Visualizer** view, `Beat This!` (included in the Mac app) locks the `BAR · BEAT` counter and visual pulses to the actual kicks/downbeats by ear, and displays structural sections (intro, buildup, drop, breakdown, outro) along the clickable bottom timeline.
 - [x] In Core and Tunnel, listen to a bass-heavy track and a quieter track. Check that kick drums move the core and drive forward motion in Tunnel, and that playback pauses and seeks settle without stuck pulses. Checked by the maintainer December 10, 2026: reacts properly to the music; refinements wanted, nothing broken.
 - [ ] In Black Hole, play a house track and a drum and bass track with a clear breakdown and drop. Check that you can tell the elements apart by eye: shock waves across the disk on kicks, thicker and rippling gas on the bass, loops of plasma off the disk on claps, sparks on hats, and knots of light up the jets on downbeats. Check, in the amber look especially, that each kick's ring is easy to follow on its own and that rings only ever travel outward, also while the bass line changes notes. Check that the disk drains before a drop, that it reignites on the drop rather than a beat early or late, and that the shadow stays centered without shaking or twitching. Check at 1280x860 and 840x560, and verify that switching scenes keeps playback running.
 - [ ] In Black Hole, judge the drop flash in a dark room at fullscreen, and check that motion stays smooth on a Retina display.
@@ -403,7 +403,7 @@ These need no Overtone code. They decide how step 8b relocates converted tracks,
 
 - [ ] On an Apple silicon Mac, open a track that has no saved beats in the visualizer, and confirm the Neural Engine is used: in a second terminal run `sudo powermetrics --samplers cpu_power,gpu_power,ane_power -i 500` while the beat analysis runs. Expect Neural Engine power of about 2 W and CPU about 1.4 W, against about 12 W of CPU and no Neural Engine power with the old `rten` path.
 - [ ] Compare the beat grid on a few tracks (one house, one drum and bass) by ear against the waveform. The Core ML network matches `rten` on a synthetic loop, but on real tracks the spike measured a mean beat F of 0.92, with `rten` the one reporting half tempo on some drum and bass.
-- [ ] On an Intel Mac (or the x86_64 slice under Rosetta), confirm beats still analyze through the downloaded `rten` network and the badge says Beat This!.
+- [ ] On an Intel Mac, confirm beats analyze through the `rten` network included in the app and the badge says Beat This!.
 
 ## Hybrid beat grid
 
@@ -424,7 +424,9 @@ See [Releasing Overtone](releasing.md) for the secret and key setup.
 
 - [ ] Generate the Tauri updater keypair (`pnpm --dir app exec tauri signer generate -w ~/.tauri/overtone-updater.key`), set `TAURI_SIGNING_PRIVATE_KEY` in GitHub Actions secrets, and commit the matching `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`.
 - [ ] Add `TAP_GITHUB_TOKEN` (and optional Apple Developer ID / notarization secrets) in GitHub Actions secrets before cutting `v0.1.0`.
-- [ ] Open the universal `.dmg` from a release dry run on Apple silicon and confirm `Overtone.app` launches cleanly and keeps its full pink icon outline in Finder and the Dock on macOS 26 without clipping at the edges or corners.
+- [ ] On a Mac without Homebrew's ffmpeg, install the release build and export an MP3 with cover art, convert a WAV to FLAC, and run **Check files**. Confirm all three work with the bundled ffmpeg.
+- [ ] On an Intel Mac, open `Overtone_<version>_intel.dmg` from a release dry run. Confirm it launches, and that with no network connection the Visualizer shows a Beat This! grid, not a placeholder.
+- [ ] Open the `apple-silicon` `.dmg` from a release dry run on Apple silicon and confirm `Overtone.app` launches cleanly and keeps its full pink icon outline in Finder and the Dock on macOS 26 without clipping at the edges or corners.
 
 ## Compute units
 
@@ -513,6 +515,14 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 - [ ] Tap a large uncached track, then tap a cached one before it finishes: confirm the second starts at once and the first doesn't take over when its download ends.
 - [ ] Pin a Vibe and tap **Download pinned**, then clear Overtone's cache in Android's app settings: confirm the pinned tracks still play in Airplane Mode.
 - [ ] Open a phone track from the Mac in the visualizer, **Quick Double**, and the track inspector's spectrogram: confirm beats, the double, and the spectrogram load.
+- [ ] Map a few tracks on a Mac with Music Understanding, sync the phone, and open one of them on the phone: confirm the Arrangement section matches the Mac's, and that **Quick Double** on the phone picks the same drops as on the Mac for a pair of mapped tracks.
+- [ ] Pin a Vibe of mapped tracks, tap **Download pinned**, then put the phone in Airplane Mode: confirm the tracks still show the Mac's sections and Quick Double still finds their drops.
+- [ ] On the phone, open a track the Mac hasn't mapped so the phone maps it itself, then map it on the Mac and tap **Sync now** without leaving the track: confirm its Arrangement switches to the Mac's sections without restarting the app.
+- [ ] With the Mac asleep, open several tracks whose Mac maps the phone hasn't fetched yet, one after another: confirm only the first waits for the Mac (up to about 10 seconds) and the rest open without waiting.
+- [ ] On the phone, load two tracks the Mac hasn't mapped in **Quick Double**: confirm each deck shows **Basic analysis**, that its (i) reads clearly on a phone screen, and that a track with no sections and no Serato cues lists its drop as **Bar 17, guessed**. Then map both on the Mac, sync, and load them again: confirm the labels are gone.
+- [ ] On a phone offline before Beat This! has ever downloaded, load a pair in **Quick Double**: confirm both decks show **Minimal analysis**. Judge by ear whether the wording matches how far off the beats are.
+- [ ] On the same offline phone, load a pair of pinned tracks the Mac mapped with Music Understanding: confirm neither deck shows a label, since their beats come from the Mac's map.
+- [ ] Open a track on the phone whose map the phone made itself: confirm **Reduced analysis** appears beside **Arrangement**, and listen to whether its sections are as far off as the (i) says.
 - [ ] On the Mac, click **Revoke** next to the paired phone: confirm **Sync now** on the phone fails as unauthorized, and that **Reconnect** with a newly scanned QR code fixes it without losing downloads.
 
 ## Home server (`overtone-server`)
@@ -553,6 +563,22 @@ Needs a Linux machine: a Raspberry Pi 5 (and a Pi 4, or a mini PC, if you have t
 - [ ] Run `gh workflow run release.yml --ref <branch>` (a dry run) after merging this stack: confirm both Linux archives and their `.sha256` files are built, `overtone-server --version` matches, the archives unpack flat with the four files, and they run on a Pi and on Ubuntu 24.04.
 - [ ] Check the oldest glibc the release archive needs (`objdump -T overtone-server | grep GLIBC_ | sort -uV | tail -1`) against Raspberry Pi OS (Debian 13).
 - [ ] Upgrade a server that has a library from the previous release: confirm a copy appears in `backups/` and the server starts on the migrated library.
+
+## Linux desktop app
+
+Use a real Linux desktop, not a container: CI already installs both packages and starts them under `xvfb`. Try Ubuntu 24.04 or newer with GNOME, and if you can, KDE Plasma and an arm64 machine. Use copies of music, not a real library.
+
+- [ ] Install the `.deb` from a dry run (`sudo apt install ./Overtone_<version>_linux-x86_64.deb`). Overtone appears in the app launcher with its icon and opens. Remove it with `sudo apt remove overtone`.
+- [ ] The AppImage opens with a double click after `chmod +x`, and shows its icon in the dock.
+- [ ] Add a folder, scan it, and play FLAC, WAV, AIFF, MP3, and M4A files. Each sounds right, and seeking and the waveform keep up.
+- [ ] Media keys on the keyboard and the GNOME (or KDE) media controls show the title, artist, and cover, and play, pause, skip, and seek. When a track ends they go back to the previous player.
+- [ ] While the Visualizer plays full screen, the screen doesn't dim or lock. It does again after you leave it.
+- [ ] The Visualizer runs smoothly on the machine's GPU (Linux uses the WebGL version). On NVIDIA, note whether the window stays blank; if it does, try `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
+- [ ] Export a track as AAC, MP3, and FLAC and listen to each. The AAC uses ffmpeg's own encoder: note whether it sounds worse than the Mac's at 256 kbps.
+- [ ] The keyboard shortcuts overlay (`?`) and the Quick Tag palette say Ctrl and Alt, not ⌘ and ⌥, and Ctrl+K, Ctrl+F, and Ctrl+1 to Ctrl+5 work.
+- [ ] **Reveal in the file manager** in Check opens the folder with the file selected.
+- [ ] Drag files from the file manager onto the window to import them.
+- [ ] The window is legible at its minimum size (840 by 560) and on a HiDPI screen with scaling.
 
 ## Linux setup and platform boundary
 

@@ -26,8 +26,8 @@ use uuid::Uuid;
 use crate::CompanionError;
 use crate::catalog::{apply_ops, export_catalog};
 use crate::protocol::{
-    AudioQuery, HealthResponse, IdentityResponse, OpsBatchRequest, PROTOCOL_VERSION, PairRequest,
-    PairResponse, PairingPayload,
+    AudioQuery, HealthResponse, IdentityResponse, MusicMapResponse, OpsBatchRequest,
+    PROTOCOL_VERSION, PairRequest, PairResponse, PairingPayload,
 };
 use crate::token::{
     MAX_PAIRING_ATTEMPTS, generate_pairing_code, generate_token, hash_token, now_millis,
@@ -75,13 +75,7 @@ struct CachedCatalog {
 impl CachedCatalog {
     /// Shares the cached bytes: a response costs no copy of the catalog.
     fn gzipped(&self) -> Bytes {
-        let gzip = self.gzip.get_or_init(|| {
-            let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-            // Writing to a Vec cannot fail.
-            let _ = encoder.write_all(&self.json);
-            encoder.finish().unwrap_or_default().into()
-        });
-        gzip.clone()
+        self.gzip.get_or_init(|| gzip(&self.json)).clone()
     }
 }
 
@@ -226,6 +220,7 @@ pub async fn start_server(
         .route("/v1/pair", post(handle_pair))
         .route("/v1/catalog", get(handle_catalog))
         .route("/v1/tracks/{id}/waveform", get(handle_waveform))
+        .route("/v1/tracks/{id}/music-map", get(handle_music_map))
         .route("/v1/tracks/{id}/audio", get(handle_audio))
         .route("/v1/ops", post(handle_ops))
         .with_state(state);
@@ -453,10 +448,7 @@ async fn handle_catalog(
     let cache = Arc::clone(&state.catalog_cache);
     let builds = Arc::clone(&state.catalog_builds);
     let marker = state.config.epoch_marker.clone();
-    let wants_gzip = headers
-        .get(header::ACCEPT_ENCODING)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(',').any(|part| part.trim().starts_with("gzip")));
+    let wants_gzip = accepts_gzip(&headers);
 
     tokio::task::spawn_blocking(move || {
         let internal =
@@ -590,6 +582,73 @@ async fn handle_waveform(
             .into_response()),
         None => Ok(StatusCode::NO_CONTENT.into_response()),
     }
+}
+
+/// The track's stored map, gzipped when the phone accepts it: a map holds
+/// every beat and instrument curve, so it compresses well. 204 when the track
+/// has no map, or only one from audio it no longer has.
+async fn handle_music_map(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Response, (StatusCode, String)> {
+    let lib_path = state.config.library_path.clone();
+    let wants_gzip = accepts_gzip(&headers);
+
+    let body = tokio::task::spawn_blocking(move || {
+        let internal =
+            |e: &dyn std::fmt::Display| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+        let lib = Library::open(&lib_path).map_err(|e| internal(&e))?;
+        let _device_id = authenticate_request(&lib, &headers)?;
+        let Some(stored) = lib.music_map(TrackId(id)).map_err(|e| internal(&e))? else {
+            return Ok(None);
+        };
+        let current_audio = lib.track(TrackId(id)).map_err(|e| internal(&e))?.audio_hash;
+        if stored.data.is_empty()
+            || (stored.audio_hash.is_some() && stored.audio_hash != current_audio)
+        {
+            return Ok(None);
+        }
+        let Ok(map) = serde_json::from_slice(&stored.data) else {
+            return Ok(None);
+        };
+        let response = MusicMapResponse {
+            algorithm: stored.algorithm,
+            version: stored.version,
+            os_build: stored.os_build,
+            audio_hash: stored.audio_hash,
+            analyzed_at: stored.analyzed_at,
+            summary: stored.summary,
+            map,
+        };
+        let json = serde_json::to_vec(&response).map_err(|e| internal(&e))?;
+        Ok::<Option<Vec<u8>>, (StatusCode, String)>(Some(json))
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+
+    let Some(json) = body else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    Ok(if wants_gzip {
+        json_response(gzip(&json), true)
+    } else {
+        json_response(json.into(), false)
+    })
+}
+
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|part| part.trim().starts_with("gzip")))
+}
+
+fn gzip(bytes: &[u8]) -> Bytes {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    // Writing to a Vec cannot fail.
+    let _ = encoder.write_all(bytes);
+    encoder.finish().unwrap_or_default().into()
 }
 
 async fn handle_audio(

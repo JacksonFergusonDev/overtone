@@ -28,6 +28,7 @@ import type {
 } from "../lib/types";
 import { confirmAction } from "../store/confirm";
 import { reloadTracks, useLibrary } from "../store/library";
+import { refreshChangedMusicMaps } from "../store/musicMaps";
 import { notify, notifyError } from "../store/toasts";
 import { closeModal, openModal, useUi } from "../store/ui";
 import { QrCode } from "./QrCode";
@@ -51,10 +52,12 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-/** Shows what a sync changed. Waveforms may have been recomputed. */
+/** Shows what a sync changed. Waveforms may have been recomputed, and the
+ * desktop may have mapped tracks already shown. */
 async function reloadAfterSync(): Promise<void> {
   useLibrary.setState({ waveforms: new Map() });
   await reloadTracks();
+  void refreshChangedMusicMaps();
 }
 
 function syncMessage({
@@ -336,16 +339,25 @@ function MobileHostPanel({
     try {
       const result = await backend.companionDownloadPinned(host.host_id);
       onChanged();
+      void refreshChangedMusicMaps();
+      const maps =
+        result.maps_fetched > 0
+          ? ` and ${plural(result.maps_fetched, "track map")} from ${host.name}`
+          : "";
       if (result.failed > 0) {
         notifyError(
-          `Downloaded ${plural(result.downloaded, "offline track")}, but ${result.failed} failed: ${result.error ?? "unknown error"}`,
+          `Downloaded ${plural(result.downloaded, "offline track")}${maps}, but ${result.failed} failed: ${result.error ?? "unknown error"}`,
+        );
+      } else if (result.downloaded > 0) {
+        notify(
+          `Downloaded ${plural(result.downloaded, "offline track")}${maps} (${formatMb(result.cache_bytes)} cached).`,
+        );
+      } else if (result.maps_fetched > 0) {
+        notify(
+          `Every pinned track is already on this phone. Got ${plural(result.maps_fetched, "track map")} from ${host.name}.`,
         );
       } else {
-        notify(
-          result.downloaded > 0
-            ? `Downloaded ${plural(result.downloaded, "offline track")} (${formatMb(result.cache_bytes)} cached).`
-            : "Every pinned track is already on this phone.",
-        );
+        notify("Every pinned track is already on this phone.");
       }
     } catch (error) {
       notifyError(`Offline download failed: ${errorMessage(error)}`);

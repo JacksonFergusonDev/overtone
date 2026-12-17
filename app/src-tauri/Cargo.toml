@@ -52,7 +52,7 @@ overtone-visualizer = { workspace = true, features = ["gpu"] }
 pollster.workspace = true
 wgpu.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 keepawake = { version = "0.6.1", default-features = false }
 playwire = "2.1.0"
 
@@ -61,6 +61,9 @@ overtone-testkit.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true
 tauri = { version = "2", features = ["protocol-asset", "test"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = "5"
 
 [lints]
 workspace = true

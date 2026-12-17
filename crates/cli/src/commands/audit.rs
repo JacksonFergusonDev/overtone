@@ -253,6 +253,12 @@ fn integrity(library: &mut Library, args: &AuditArgs, out: &Output) -> Result<()
             report.damaged.len(),
             report.edge_only
         );
+        if report.unsupported > 0 {
+            println!(
+                "{} couldn't be checked, because this ffmpeg has no decoder for them",
+                report.unsupported
+            );
+        }
         if !report.damaged.is_empty() {
             println!("List them with `overtone-cli ls --damaged`; `show <track>` has the details.");
         }

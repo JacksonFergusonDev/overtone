@@ -30,4 +30,9 @@ drop_lufs: number,
 /**
  * Gain trim in dB applied before the isolator to level the drop toward `-12.0 LUFS`.
  */
-trim_db: number, has_music_map: boolean, sections: Array<TrackSection>, };
+trim_db: number, has_music_map: boolean, 
+/**
+ * Beat This! couldn't run (for example offline before its model was
+ * downloaded), so beats and sections come from a simple estimator.
+ */
+beats_estimated: boolean, sections: Array<TrackSection>, };

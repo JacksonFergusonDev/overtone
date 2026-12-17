@@ -4,4 +4,9 @@ import type { TrackId } from "./TrackId";
 /**
  * Progress after each checked track.
  */
-export type IntegrityProgress = { done: number, total: number, track_id: TrackId, clean: boolean, };
+export type IntegrityProgress = { done: number, total: number, track_id: TrackId, 
+/**
+ * Whether the track was checked and found clean. `false` for a damaged
+ * track and for one this ffmpeg has no decoder for.
+ */
+clean: boolean, };

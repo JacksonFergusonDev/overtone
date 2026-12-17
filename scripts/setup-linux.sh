@@ -37,12 +37,14 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 # System libraries: audio output, libclang for bindgen, Tauri's WebKitGTK shell,
 # the tray icon, and a software Vulkan driver (lavapipe) so the wgpu visualizer
-# tests run without a GPU. xvfb gives headless windows for browser and GUI
-# checks.
+# tests run without a GPU. CMake, NASM, and zlib build the bundled ffmpeg
+# (scripts/build-ffmpeg.sh), and xdg-utils and file package the AppImage. xvfb
+# and dbus give headless windows and a session bus for GUI and media key checks.
 APT_PACKAGES="build-essential pkg-config git curl unzip ca-certificates \
   libasound2-dev libclang-dev libwebkit2gtk-4.1-dev libxdo-dev \
   libayatana-appindicator3-dev librsvg2-dev \
-  mesa-vulkan-drivers libvulkan1 xvfb"
+  cmake nasm zlib1g-dev xdg-utils file \
+  mesa-vulkan-drivers libvulkan1 xvfb dbus"
 ANDROID_APT_PACKAGES="openjdk-21-jdk-headless"
 
 # Overtone accepts ffmpeg 6, but the integrity-check tests only pass from 9 on

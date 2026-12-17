@@ -57,6 +57,46 @@ export const EXPLANATIONS = {
       "Overtone then checks the beat grid against its own beat finder and marks tracks whose grid drifts, so you can check them by ear. Mapping only reads your files and never writes to them or to DJ apps.",
     ],
   },
+  "analysis.reduced": {
+    title: "What reduced analysis misses",
+    intro: [
+      "Overtone's own models made this track's map, because Apple's Music Understanding needs a Mac on macOS 27 or later. Compared with Music Understanding's map, measured on 50 tracks:",
+    ],
+    list: [
+      {
+        label: "Sections",
+        text: "Section starts land within 2 seconds of Music Understanding's about 6 times in 10, so some sections are missed or split in two.",
+      },
+      {
+        label: "Drums and bass",
+        text: "Followed almost as well.",
+      },
+      {
+        label: "Vocals",
+        text: "Often missed, or heard where there are none, so the bars without vocals in the intro and outro are less reliable.",
+      },
+    ],
+    outro: [
+      "If you have a Mac on macOS 27 or later, map the track there. A phone paired with that Mac uses the Mac's map after its next sync.",
+    ],
+  },
+  "analysis.basic": {
+    title: "What basic analysis misses",
+    intro: [
+      "Quick Double found this track's drops without a Music Understanding map. It takes the loudest sections from Overtone's own section finder, then adds the track's Serato cues. If neither gives anything, it starts at bar 17 and marks the drop as guessed.",
+      "Drops can be missed, or land a phrase early or late. Listen to the drop, and pick another from the deck's drop list if it's wrong.",
+    ],
+    outro: [
+      "For better drops, map the track with Music Understanding on a Mac with macOS 27 or later. A phone paired with that Mac uses the Mac's map after its next sync.",
+    ],
+  },
+  "analysis.minimal": {
+    title: "What minimal analysis misses",
+    intro: [
+      "Beat This!, Overtone's beat finder, couldn't run, usually because its model isn't downloaded yet and the device is offline. A simple estimator found the beats and sections instead.",
+      "The beat grid can be off, so the two tracks may drift apart, and drops are found less reliably than with basic analysis. Overtone downloads the model the next time it's online.",
+    ],
+  },
   loudness: {
     title: "How loudness is measured",
     intro: [

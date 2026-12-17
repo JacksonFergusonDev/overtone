@@ -62,7 +62,8 @@ jobs:
           echo 'Acquire::http::Timeout "20"; Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libasound2-dev libclang-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev mesa-vulkan-drivers
+            libasound2-dev libclang-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev mesa-vulkan-drivers \
+            cmake nasm zlib1g-dev dbus
 
       - name: Use Strawberry Perl for the vendored OpenSSL build
         if: runner.os == 'Windows'
@@ -87,8 +88,24 @@ jobs:
       - name: Lint Rust workspace
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+      # Tests that need ffmpeg run against the one the app bundles, on every
+      # platform it ships for, instead of skipping.
+      - name: Build the bundled ffmpeg
+        if: runner.os != 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          for tool in cmake nasm; do command -v "$tool" || brew install "$tool"; done
+          scripts/build-ffmpeg.sh
+          rm -rf target/ffmpeg # Keep the build tree out of the saved Rust cache.
+          echo "OVERTONE_FFMPEG=$PWD/app/src-tauri/binaries/overtone-ffmpeg-$TARGET" >> "$GITHUB_ENV"
+
       - name: Test Rust workspace
-        run: cargo test --locked --workspace --no-fail-fast
+        # The session bus lets Linux test media keys.
+        run: |
+          run=()
+          if [[ "$RUNNER_OS" == Linux ]]; then run=(dbus-run-session --); fi
+          ${run[@]+"${run[@]}"} cargo test --locked --workspace --no-fail-fast
 
       # Intel runners' SDKs lack Music Understanding, so this also checks that
       # the helper builds without it.

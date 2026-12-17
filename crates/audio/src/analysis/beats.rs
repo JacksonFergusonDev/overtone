@@ -24,9 +24,8 @@ use super::decode::Decoder;
 use super::source::Source;
 use crate::AudioError;
 
-/// Core ML build of the beat network, for Apple silicon. The universal macOS
-/// build also compiles an x86_64 slice, which has no Neural Engine and keeps
-/// `rten`.
+/// Core ML build of the beat network, for Apple silicon. Intel Macs have no
+/// Neural Engine and keep `rten`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod coreml;
 
@@ -94,10 +93,45 @@ struct CoarseFrame {
     bands: [f32; SPECTRAL_BANDS],
 }
 
-/// Ensures the MIT-licensed `Beat This!` small ONNX beat network exists in
-/// `model_dir`, downloading it on first use. A file whose hash doesn't match
+/// The beat network inside the app, if this build ships it. The Intel Mac app
+/// (`app/src-tauri/tauri.intel.conf.json`) and the Linux app
+/// (`app/src-tauri/tauri.linux-bundle.conf.json`) do.
+fn bundled_beat_model() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    beat_models_beside(&exe)
+        .into_iter()
+        .find(|path| has_hash(path, &BEAT_MODEL))
+}
+
+/// Where a build of the app keeps its resources, relative to its executable.
+fn beat_models_beside(exe: &Path) -> Vec<PathBuf> {
+    let Some(dir) = exe.parent() else {
+        return Vec::new();
+    };
+    let mut paths = Vec::new();
+    // A packaged app: `Contents/Resources` on macOS, and `usr/lib/Overtone` in
+    // a Linux package or AppImage.
+    if let Some(root) = dir.parent() {
+        let resources = if cfg!(target_os = "macos") {
+            "Resources/models"
+        } else {
+            "lib/Overtone/models"
+        };
+        paths.push(root.join(resources).join(BEAT_MODEL.name));
+    }
+    // An unpackaged build (`just dev-optimized`): tauri-build copies the
+    // resources beside the binary in `target/release`.
+    paths.push(dir.join("models").join(BEAT_MODEL.name));
+    paths
+}
+
+/// Returns the app's own copy of the MIT-licensed `Beat This!` small ONNX beat
+/// network, or ensures one exists in `model_dir`, downloading it on first use. A file whose hash doesn't match
 /// the pinned one, such as a partial or corrupted copy, is downloaded again.
 pub fn ensure_beat_model(model_dir: &Path) -> Result<PathBuf, String> {
+    if let Some(bundled) = bundled_beat_model() {
+        return Ok(bundled);
+    }
     let _guard = MODEL_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -957,6 +991,40 @@ mod tests {
             sha256_hex(MEL_BYTES),
             listed_sha256("mel_spectrogram.onnx"),
             "models/SHA256SUMS is out of date"
+        );
+    }
+
+    /// `scripts/fetch-beat-model.sh` stages the bundled copy. A different
+    /// commit would fail the hash check and quietly download the model again.
+    #[test]
+    fn the_app_bundles_the_pinned_beat_model() {
+        let script = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/fetch-beat-model.sh"
+        ));
+        assert!(script.contains(&format!("commit={MODEL_COMMIT}\n")));
+        assert!(script.contains(BEAT_MODEL.name));
+        let (exe, model) = if cfg!(target_os = "macos") {
+            (
+                "/Applications/Overtone.app/Contents/MacOS/Overtone",
+                "/Applications/Overtone.app/Contents/Resources/models/beat_this_small.onnx",
+            )
+        } else {
+            (
+                "/usr/bin/Overtone",
+                "/usr/lib/Overtone/models/beat_this_small.onnx",
+            )
+        };
+        assert_eq!(
+            beat_models_beside(Path::new(exe)).first(),
+            Some(&PathBuf::from(model))
+        );
+        // `just dev-optimized` runs the binary from target/release, where
+        // tauri-build copied the resources.
+        assert!(
+            beat_models_beside(Path::new("/repo/target/release/Overtone")).contains(
+                &PathBuf::from("/repo/target/release/models/beat_this_small.onnx")
+            )
         );
     }
 

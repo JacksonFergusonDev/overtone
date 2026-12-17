@@ -5483,3 +5483,21 @@ fieldset.companion-prefs legend {
     z-index: 1240;
   }
 }
+
+/* A result from a weaker analysis, with an (i) saying what's worse. */
+.analysis-level {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 2px 1px 8px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.heading-with-info > .analysis-level {
+  margin-left: 6px;
+}

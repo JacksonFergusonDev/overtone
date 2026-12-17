@@ -24,7 +24,7 @@ fn status_json_is_the_only_stdout() {
         .output()
         .expect("run cli");
     assert!(output.status.success(), "{output:?}");
-    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+    let json = parse_json_stdout(&output);
     assert_eq!(json["library"]["track_count"], 0);
     assert_eq!(json["library_path"], library.display().to_string());
     assert!(library.exists());
@@ -53,20 +53,24 @@ fn errors_are_json_in_json_mode() {
         .output()
         .expect("run cli");
     assert!(!output.status.success());
-    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+    let json = parse_json_stdout(&output);
     assert!(json["error"]["code"].is_string());
 }
 
-fn run_json(dir: &TempDir, args: &[&str]) -> (bool, serde_json::Value) {
-    let output = cli(dir).arg("--json").args(args).output().expect("run cli");
-    let json = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+fn parse_json_stdout(output: &std::process::Output) -> serde_json::Value {
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
         panic!(
             "stdout is not valid JSON ({err}); status: {}\nstdout: {}\nstderr: {}",
             output.status,
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr),
         )
-    });
+    })
+}
+
+fn run_json(dir: &TempDir, args: &[&str]) -> (bool, serde_json::Value) {
+    let output = cli(dir).arg("--json").args(args).output().expect("run cli");
+    let json = parse_json_stdout(&output);
     (output.status.success(), json)
 }
 
@@ -573,7 +577,7 @@ fn check_command_analyzes_files_and_zip_without_creating_library() {
         "check must not open or create a library database"
     );
 
-    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+    let json = parse_json_stdout(&output);
     assert_eq!(json["analyzed"], 2);
     assert_eq!(json["items"].as_array().unwrap().len(), 2);
     assert_eq!(json["items"][0]["display_path"], "fullband.wav");

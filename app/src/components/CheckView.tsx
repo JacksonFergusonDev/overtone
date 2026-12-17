@@ -23,6 +23,7 @@ import {
   isAndroid,
   listenForAndroidCheckPicks,
   openAndroidCheckPicker,
+  fileManagerName,
 } from "../lib/platform";
 import { errorMessage } from "../lib/backend";
 import { notifyError } from "../store/toasts";
@@ -342,8 +343,8 @@ function CheckInspectBody({
               onClick={() => void revealCheckFile(item.id)}
               title={
                 item.archive_entry
-                  ? "Reveal archive in Finder"
-                  : "Reveal file in Finder"
+                  ? `Reveal archive in ${fileManagerName()}`
+                  : `Reveal file in ${fileManagerName()}`
               }
             >
               <FolderOpen size={14} aria-hidden="true" />
@@ -964,12 +965,12 @@ export function CheckView() {
                             aria-label={
                               item.archive_entry
                                 ? `Reveal archive for ${item.display_path}`
-                                : `Reveal ${item.display_path} in Finder`
+                                : `Reveal ${item.display_path} in ${fileManagerName()}`
                             }
                             title={
                               item.archive_entry
-                                ? "Reveal archive in Finder"
-                                : "Reveal in Finder"
+                                ? `Reveal archive in ${fileManagerName()}`
+                                : `Reveal in ${fileManagerName()}`
                             }
                             onClick={() => void revealCheckFile(item.id)}
                           >

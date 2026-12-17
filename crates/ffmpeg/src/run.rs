@@ -48,7 +48,14 @@ pub(crate) fn check_integrity(
             path: ffmpeg.path().to_path_buf(),
             source,
         })?;
-    let errors: Vec<String> = String::from_utf8_lossy(&output.stderr)
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if let Some(codec) = missing_decoder(&stderr) {
+        return Err(FfmpegError::NoDecoder {
+            input: input.to_path_buf(),
+            codec: codec.to_string(),
+        });
+    }
+    let errors: Vec<String> = stderr
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !is_noise(line))
@@ -58,6 +65,14 @@ pub(crate) fn check_integrity(
         aborted: !output.status.success(),
         errors,
     })
+}
+
+/// The codec ffmpeg had no decoder for, if that is why it stopped.
+fn missing_decoder(stderr: &str) -> Option<&str> {
+    stderr
+        .lines()
+        .find_map(|line| line.split_once("but no decoder found for: "))
+        .map(|(_, codec)| codec.trim())
 }
 
 /// Lines that say nothing about the audio: embedded artwork that fails to
@@ -196,6 +211,13 @@ mod tests {
 
     use super::*;
     use crate::testing::ffmpeg;
+
+    #[test]
+    fn a_missing_decoder_is_not_damage() {
+        let stderr = "[aist#0:0/mp2 @ 0x7944c0c300] Decoding requested, but no decoder found for: mp2\nError opening output files: Invalid argument\n";
+        assert_eq!(missing_decoder(stderr), Some("mp2"));
+        assert_eq!(missing_decoder("[flac @ 0x1] invalid sync code"), None);
+    }
 
     #[test]
     fn clean_file_passes_and_corrupt_file_reports_errors() {

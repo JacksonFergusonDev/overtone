@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "binaries/models/beat_this_small.onnx": "models/beat_this_small.onnx"
+    }
+  }
+}

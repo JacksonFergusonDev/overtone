@@ -142,6 +142,7 @@
     "allow-companion-set-prefs",
     "allow-companion-pin-vibe",
     "allow-companion-download-pinned",
+    "allow-companion-changed-music-maps",
     "allow-android-update-check",
     "allow-android-update-download"
   ]

@@ -2,9 +2,10 @@
 # Builds overtone-apple, the Swift helper for Apple's on-device frameworks
 # (native/apple-helper), and stages it where Tauri bundles sidecars.
 #
-# usage: scripts/build-apple-helper.sh [--universal]
+# usage: scripts/build-apple-helper.sh [--arch arm64|x86_64 | --universal]
 #
-# Without --universal it builds for this Mac's architecture: the binary lands
+# With --arch it builds for that architecture only, as each release app does.
+# Without options it builds for this Mac's architecture: the binary lands
 # in target/apple-helper/release/ (where debug builds of Overtone find it) and
 # is staged as app/src-tauri/binaries/overtone-apple-<host triple>.
 # With --universal it builds arm64 and x86_64 and stages
@@ -49,6 +50,15 @@ if [[ "${1:-}" == "--universal" ]]; then
     swift build "${flags[@]}" --product overtone-apple
     built="$(swift build "${flags[@]}" --show-bin-path)/overtone-apple"
     triple=universal-apple-darwin
+elif [[ "${1:-}" == "--arch" ]]; then
+    case "${2:-}" in
+        arm64) triple=aarch64-apple-darwin ;;
+        x86_64) triple=x86_64-apple-darwin ;;
+        *) echo "error: --arch must be arm64 or x86_64" >&2; exit 2 ;;
+    esac
+    flags=(-c release --package-path "$package" --scratch-path "$scratch" --arch "$2")
+    swift build "${flags[@]}" --product overtone-apple
+    built="$(swift build "${flags[@]}" --show-bin-path)/overtone-apple"
 else
     flags=(-c release --package-path "$package" --scratch-path "$scratch")
     swift build "${flags[@]}" --product overtone-apple
@@ -57,7 +67,8 @@ else
 fi
 
 cp "$built" "$binaries/overtone-apple-$triple"
-echo "Built $("$built" version) -> $binaries/overtone-apple-$triple"
+# An Intel build can't run on an Apple silicon Mac without Rosetta.
+echo "Built $("$built" version 2>/dev/null || echo overtone-apple) -> $binaries/overtone-apple-$triple"
 if [[ "$triple" == universal-apple-darwin ]]; then
     lipo "$built" -thin arm64 -output "$binaries/overtone-apple-aarch64-apple-darwin"
     lipo "$built" -thin x86_64 -output "$binaries/overtone-apple-x86_64-apple-darwin"

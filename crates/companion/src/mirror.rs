@@ -1063,6 +1063,7 @@ mod tests {
             loudness: None,
             field_overrides: Vec::new(),
             waveform_at: None,
+            music_map_at: None,
             added_at: 0,
             missing_since: missing.then_some(1),
         }
