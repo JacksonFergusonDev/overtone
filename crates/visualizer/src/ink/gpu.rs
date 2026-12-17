@@ -1,14 +1,14 @@
 //! Runs the Ink shaders: the fluid, the ink it carries, and the finished
 //! picture.
 
-use wgpu::util::{BufferInitDescriptor, DeviceExt};
+use encase::ShaderType;
 
 use super::Quality;
 use super::motion::{CUTS, Motion, NIBS, POPS, WELLS, WHIRLS};
 use super::score::{TOTALS, VOICES};
 use crate::gpu::{
     Bloom, BloomPasses, Pass, Vec4, bind, buffer, grade_pipeline, kernel, shader, texture,
-    texture_of, view,
+    texture_of, uniform_buffer, view, write_uniform,
 };
 
 /// Rounds of pressure solving per step.
@@ -17,7 +17,33 @@ const PRESSURE_ROUNDS: usize = 16;
 const TANK: f32 = 1.06;
 /// Most pixels on the picture's short side.
 const PICTURE_SIDE: u32 = 1440;
-const PARAM_ROWS: usize = 14 + WELLS + 2 * NIBS + WHIRLS + 2 * CUTS + POPS + VOICES;
+
+/// Matches `Params` in `shaders/common.wgsl`.
+#[derive(ShaderType)]
+struct Params {
+    size: Vec4,
+    cells: Vec4,
+    time: Vec4,
+    change: Vec4,
+    sweep: Vec4,
+    mood: Vec4,
+    bass: Vec4,
+    beat: Vec4,
+    drop: Vec4,
+    focus: Vec4,
+    marble: Vec4,
+    comb: Vec4,
+    mandala: Vec4,
+    foam: Vec4,
+    wells: [Vec4; WELLS],
+    nibs: [Vec4; NIBS],
+    hairs: [Vec4; NIBS],
+    whirls: [Vec4; WHIRLS],
+    slashes: [Vec4; CUTS],
+    cuts: [Vec4; CUTS],
+    pops: [Vec4; POPS],
+    washes: [Vec4; VOICES],
+}
 
 const STIR: &str = shader!(
     "shaders/common.wgsl",
@@ -95,11 +121,7 @@ impl Gpu {
             detail: quality.detail.clamp(1, 8),
         };
         Self {
-            params: device.create_buffer_init(&BufferInitDescriptor {
-                label: Some("ink params"),
-                contents: &[0; PARAM_ROWS * 16],
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            }),
+            params: uniform_buffer::<Params>(device, "ink params"),
             score: buffer(device, "score", TOTALS as u64 * 16),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("ink sampler"),
@@ -265,8 +287,8 @@ impl Gpu {
         let Some(picture) = &self.picture else {
             return;
         };
-        let rows = params(motion, picture, self.quality, self.drawn, dt);
-        queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&rows));
+        let params = params(motion, picture, self.quality, self.drawn, dt);
+        write_uniform(queue, &self.params, &params);
         queue.write_buffer(&self.score, 0, bytemuck::cast_slice(&motion.score.totals()));
         let parity = (self.frame % 2) as usize;
         {
@@ -312,66 +334,53 @@ impl Gpu {
 }
 
 /// Lays the motion out as `Params` in `common.wgsl`.
-fn params(
-    motion: &Motion,
-    picture: &Picture,
-    quality: Quality,
-    frame: u32,
-    dt: f32,
-) -> [Vec4; PARAM_ROWS] {
+fn params(motion: &Motion, picture: &Picture, quality: Quality, frame: u32, dt: f32) -> Params {
     let [width, height] = picture.size.map(|side| side as f32);
-    let [x, y] = motion.sweep();
-    let head = [
-        [width, height, picture.tank[0], picture.tank[1]],
-        [
+    let sweep = motion.sweep();
+    Params {
+        size: Vec4::new(width, height, picture.tank[0], picture.tank[1]),
+        cells: Vec4::new(
             picture.cells[0] as f32,
             picture.cells[1] as f32,
             quality.detail as f32,
             0.0,
-        ],
-        [motion.time, dt, frame as f32, motion.score.since()],
-        [
+        ),
+        time: Vec4::new(motion.time, dt, frame as f32, motion.score.since()),
+        change: Vec4::new(
             motion.change.origin() as f32,
             motion.change.target() as f32,
             motion.change.progress(),
             motion.pace,
-        ],
-        [
-            x,
-            y,
-            picture.tank[0] * x.abs() + picture.tank[1] * y.abs(),
+        ),
+        sweep: Vec4::new(
+            sweep.x,
+            sweep.y,
+            picture.tank[0] * sweep.x.abs() + picture.tank[1] * sweep.y.abs(),
             0.45,
-        ],
-        [motion.drive, motion.tension, motion.drain, motion.loudness],
-        [motion.bass, motion.bass_pitch, motion.ripple, motion.mids],
-        [
+        ),
+        mood: Vec4::new(motion.drive, motion.tension, motion.drain, motion.loudness),
+        bass: Vec4::new(motion.bass, motion.bass_pitch, motion.ripple, motion.mids),
+        beat: Vec4::new(
             motion.kick,
             (motion.kicks_heard % 64) as f32 * 0.37,
             motion.beat * motion.beat,
             0.0,
-        ],
-        [motion.drop_age, motion.drop, motion.burst, motion.splash],
-        motion.focus,
-        motion.marble,
-        motion.comb,
-        motion.mandala,
-        motion.foam,
-    ];
-    let mut rows = [[0.0; 4]; PARAM_ROWS];
-    let all = head
-        .iter()
-        .chain(&motion.wells)
-        .chain(&motion.nibs)
-        .chain(&motion.hairs)
-        .chain(&motion.whirls)
-        .chain(&motion.slashes)
-        .chain(&motion.cuts)
-        .chain(&motion.pops)
-        .chain(motion.score.washes());
-    for (slot, value) in rows.iter_mut().zip(all) {
-        *slot = *value;
+        ),
+        drop: Vec4::new(motion.drop_age, motion.drop, motion.burst, motion.splash),
+        focus: motion.focus,
+        marble: motion.marble,
+        comb: motion.comb,
+        mandala: motion.mandala,
+        foam: motion.foam,
+        wells: motion.wells,
+        nibs: motion.nibs,
+        hairs: motion.hairs,
+        whirls: motion.whirls,
+        slashes: motion.slashes,
+        cuts: motion.cuts,
+        pops: motion.pops,
+        washes: *motion.score.washes(),
     }
-    rows
 }
 
 #[cfg(test)]

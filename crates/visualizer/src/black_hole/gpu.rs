@@ -1,13 +1,16 @@
 //! Runs the Black Hole shaders: the gas, the particles, and the finished
 //! picture.
 
+use encase::ShaderType;
 use wgpu::util::{BufferInitDescriptor, DeviceExt, TextureDataOrder};
 
 use super::Quality;
 use super::motion::{HATS, KICKS, Motion, RING_CELLS, SNARES};
 use super::paths::{self, IMAGE_ANGLES, IMAGE_DEPTHS, NOISE_SIZE, RAY_ROWS, RAY_STEPS};
 use crate::frame::{SPECTRUM_BINS, WAVEFORM_SAMPLES};
-use crate::gpu::{Bloom, BloomPasses, HDR, Pass, Vec4, bind, module, shader, view};
+use crate::gpu::{
+    Bloom, BloomPasses, HDR, Pass, Vec4, bind, module, shader, uniform_buffer, view, write_uniform,
+};
 use crate::pace::Level;
 
 /// Most pixels on the picture's short side.
@@ -15,10 +18,27 @@ const PICTURE_SIDE: u32 = 2160;
 /// Out of focus, a particle this far from the focus spreads by this share of
 /// the short side.
 const DEFOCUS: f32 = 0.0042;
-const PARAM_ROWS: usize = 9 + KICKS + SNARES + HATS + LAYERS.len();
 /// Bytes of one placed particle, `Dot` in `common.wgsl`.
 const DOT_BYTES: u64 = 32;
 const SIGNALS: usize = WAVEFORM_SAMPLES * KICKS + RING_CELLS * 2 + SPECTRUM_BINS;
+
+/// Matches `Params` in `shaders/common.wgsl`.
+#[derive(ShaderType)]
+struct Params {
+    size: Vec4,
+    time: Vec4,
+    looks: Vec4,
+    primary: Vec4,
+    secondary: Vec4,
+    axis: Vec4,
+    mood: Vec4,
+    glow: Vec4,
+    drop: Vec4,
+    waves: [Vec4; KICKS],
+    flares: [Vec4; SNARES],
+    glints: [Vec4; HATS],
+    layers: [Vec4; LAYERS.len()],
+}
 
 const GAS: &str = shader!("shaders/common.wgsl", "shaders/gas.wgsl");
 const DOTS: &str = shader!("shaders/common.wgsl", "shaders/dots.wgsl");
@@ -233,11 +253,7 @@ impl Gpu {
             gas_side: quality.gas_side.clamp(64, 4096),
             particles: quality.particles.clamp(1_000, 4_000_000),
         };
-        let params = device.create_buffer_init(&BufferInitDescriptor {
-            label: Some("black hole params"),
-            contents: &[0; PARAM_ROWS * 16],
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
+        let params = uniform_buffer::<Params>(device, "black hole params");
         let signals = device.create_buffer_init(&BufferInitDescriptor {
             label: Some("black hole signals"),
             contents: &[0; SIGNALS * 4],
@@ -579,11 +595,8 @@ impl Gpu {
             return;
         };
         let layers = self.layers(motion);
-        let mut rows = params(motion, picture, self.level.detail, self.frame, dt);
-        for (row, [start, count]) in rows[PARAM_ROWS - LAYERS.len()..].iter_mut().zip(layers) {
-            *row = [start as f32, count as f32, 0.0, 0.0];
-        }
-        queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&rows));
+        let params = params(motion, picture, self.level.detail, self.frame, dt, layers);
+        write_uniform(queue, &self.params, &params);
         queue.write_buffer(&self.signals, 0, bytemuck::cast_slice(&signals(motion)));
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -678,37 +691,28 @@ fn params(
     detail: f32,
     frame: u32,
     dt: f32,
-) -> [Vec4; PARAM_ROWS] {
+    layers: [[u32; 2]; LAYERS.len()],
+) -> Params {
     let [width, height] = picture.size.map(|side| side as f32);
     let [gas_width, gas_height] = picture.gas_size.map(|side| side as f32);
-    let [disk, quasar, spiral] = motion.variants;
-    let [red, green, blue] = motion.primary;
-    let [red2, green2, blue2] = motion.secondary;
-    let [axis_x, axis_y, axis_z] = motion.axis;
     // Fewer particles each shine brighter, so the picture keeps its light.
     let light = 1.0 / detail.max(0.05);
-    let head = [
-        [width, height, gas_width, gas_height],
-        [motion.time, dt, frame as f32, DEFOCUS],
-        [disk, quasar, spiral, motion.mids],
+    Params {
+        size: Vec4::new(width, height, gas_width, gas_height),
+        time: Vec4::new(motion.time, dt, frame as f32, DEFOCUS),
+        looks: motion.variants.extend(motion.mids),
         // Only the page knows the vocals, from the track's stems.
-        [red, green, blue, 0.0],
-        [red2, green2, blue2, light],
-        [axis_x, axis_y, axis_z, motion.flow],
-        [motion.infall, motion.zoom, motion.drive, motion.tension],
-        [motion.drain, motion.swell, motion.jet, motion.jet_age],
-        [motion.drop[0], motion.drop[1], motion.drop[2], 0.0],
-    ];
-    let mut rows = [[0.0; 4]; PARAM_ROWS];
-    let all = head
-        .iter()
-        .chain(&motion.waves)
-        .chain(&motion.flares)
-        .chain(&motion.glints);
-    for (slot, value) in rows.iter_mut().zip(all) {
-        *slot = *value;
+        primary: motion.primary.extend(0.0),
+        secondary: motion.secondary.extend(light),
+        axis: motion.axis.extend(motion.flow),
+        mood: Vec4::new(motion.infall, motion.zoom, motion.drive, motion.tension),
+        glow: Vec4::new(motion.drain, motion.swell, motion.jet, motion.jet_age),
+        drop: motion.drop.extend(0.0),
+        waves: motion.waves,
+        flares: motion.flares,
+        glints: motion.glints,
+        layers: layers.map(|[start, count]| Vec4::new(start as f32, count as f32, 0.0, 0.0)),
     }
-    rows
 }
 
 #[cfg(test)]

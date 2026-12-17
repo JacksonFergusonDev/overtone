@@ -95,14 +95,14 @@ const fn palette(kind: SectionKind) -> [u32; 2] {
 
 /// A color written as sRGB hex, in linear light.
 fn linear(hex: u32) -> Vec3 {
-    [16, 8, 0].map(|shift| {
+    Vec3::from_array([16, 8, 0].map(|shift| {
         let srgb = ((hex >> shift) & 0xff) as f32 / 255.0;
         if srgb <= 0.04045 {
             srgb / 12.92
         } else {
             ((srgb + 0.055) / 1.055).powf(2.4)
         }
-    })
+    }))
 }
 
 /// The camera's own drift around its pose.
@@ -179,16 +179,16 @@ impl Default for Motion {
         let [primary, secondary] = palette(SectionKind::Verse).map(linear);
         Self {
             time: 0.0,
-            variants: [1.0, 0.0, 0.0],
+            variants: Vec3::X,
             look: 0,
             next_look: 0,
             change: 0.0,
-            drop: [SPENT, 0.0, 0.0],
-            waves: [[0.0; 4]; KICKS],
+            drop: Vec3::new(SPENT, 0.0, 0.0),
+            waves: [Vec4::ZERO; KICKS],
             shapes: [[0.5; WAVEFORM_SAMPLES]; KICKS],
-            flares: [[0.0; 4]; SNARES],
-            glints: [[0.0; 4]; HATS],
-            axis: [0.0, 1.0, 0.0],
+            flares: [Vec4::ZERO; SNARES],
+            glints: [Vec4::ZERO; HATS],
+            axis: Vec3::Y,
             flow: 0.0,
             infall: 0.0,
             zoom: 1.0,
@@ -253,7 +253,7 @@ impl Motion {
             }
         }
         let blend = smoothstep(0.0, 1.0, self.change);
-        self.variants = [0.0; LOOKS];
+        self.variants = Vec3::ZERO;
         if self.next_look == self.look {
             self.variants[self.look] = 1.0;
         } else {
@@ -320,6 +320,7 @@ impl Motion {
             self.drop[1] * (-self.drop[0] / 1.6).exp() * (1.0 - (-self.drop[0] / 0.12).exp());
         let base: f32 = self
             .variants
+            .to_array()
             .iter()
             .zip(&POSES)
             .map(|(w, p)| w * p.zoom)
@@ -351,14 +352,8 @@ impl Motion {
         }
         let [primary, secondary] = palette(section.unwrap_or(SectionKind::Verse)).map(linear);
         let blend = 1.0 - (-dt * 2.4).exp();
-        for (color, to) in [
-            (&mut self.primary, primary),
-            (&mut self.secondary, secondary),
-        ] {
-            for (c, t) in color.iter_mut().zip(to) {
-                *c += (t - *c) * blend;
-            }
-        }
+        self.primary = self.primary.lerp(primary, blend);
+        self.secondary = self.secondary.lerp(secondary, blend);
     }
 
     /// Stores new drum hits. Returns the slot of a new kick.
@@ -389,6 +384,7 @@ impl Motion {
         self.lean.roll += (self.lean_target.roll - self.lean.roll) * glide;
         let pose = |part: fn(&Pose) -> f32| -> f32 {
             self.variants
+                .to_array()
                 .iter()
                 .zip(&POSES)
                 .map(|(w, p)| w * part(p))
@@ -401,11 +397,11 @@ impl Motion {
             .to_radians();
         let roll =
             (pose(|p| p.roll) + self.lean.roll + (self.time * 0.09).sin() * 3.0).to_radians();
-        self.axis = [
+        self.axis = Vec3::new(
             -roll.sin() * elevation.cos(),
             roll.cos() * elevation.cos(),
             elevation.sin(),
-        ];
+        );
     }
 
     /// Records the bass at the center and moves the past outward.
@@ -449,7 +445,7 @@ impl Motion {
             .zip(self.ringed)
         {
             let fade = 1.0 - smoothstep(1.0, 1.4, kick.age);
-            *wave = [
+            *wave = Vec4::new(
                 // One speed for every ring, so none ever catches another.
                 RING_START + kick.age * RING_SPEED,
                 if ringed {
@@ -459,10 +455,10 @@ impl Motion {
                 },
                 kick.strength * smoothstep(0.0, 0.2, kick.age),
                 (-kick.age * 4.0).exp(),
-            ];
+            );
         }
         for (flare, snare) in self.flares.iter_mut().zip(&self.snares.slots) {
-            *flare = [
+            *flare = Vec4::new(
                 snare.seed,
                 snare.age,
                 if snare.age > 1.3 {
@@ -471,16 +467,16 @@ impl Motion {
                     snare.strength * (-snare.age * 3.2).exp()
                 },
                 0.0,
-            ];
+            );
         }
         for (glint, hat) in self.glints.iter_mut().zip(&self.hats.slots) {
             let level = hat.strength * (-hat.age * 8.5).exp();
-            *glint = [
+            *glint = Vec4::new(
                 (hat.seed * 37.0).floor(),
                 if level > 0.01 { level } else { 0.0 },
                 0.0,
                 0.0,
-            ];
+            );
         }
     }
 
@@ -555,11 +551,7 @@ mod tests {
     }
 
     fn distance(a: Vec3, b: Vec3) -> f32 {
-        a.iter()
-            .zip(b)
-            .map(|(x, y)| (x - y).powi(2))
-            .sum::<f32>()
-            .sqrt()
+        a.distance(b)
     }
 
     #[test]
@@ -720,9 +712,9 @@ mod tests {
             s.motion.set_look(look, false);
             for _ in 0..40 {
                 s.step(15);
-                let length = s.motion.axis.iter().map(|x| x * x).sum::<f32>().sqrt();
+                let length = s.motion.axis.length();
                 assert!((length - 1.0).abs() < 1e-5);
-                assert!(s.motion.axis[2] > 0.04);
+                assert!(s.motion.axis.z > 0.04);
             }
         }
     }
@@ -736,14 +728,14 @@ mod tests {
         for _ in 0..90 {
             s.step(1);
             let v = s.motion.variants;
-            assert!((v.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+            assert!((v.element_sum() - 1.0).abs() < 1e-5);
             assert!(distance(v, last) < 0.05);
             last = v;
         }
-        assert_eq!(s.motion.variants, [0.0, 1.0, 0.0]);
+        assert_eq!(s.motion.variants, Vec3::Y);
         assert_eq!(s.motion.looks(), [1, 1]);
         s.motion.set_look(2, true);
-        assert_eq!(s.motion.variants, [0.0, 0.0, 1.0]);
+        assert_eq!(s.motion.variants, Vec3::Z);
     }
 
     #[test]

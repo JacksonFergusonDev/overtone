@@ -22,7 +22,7 @@ The app's visualizers run in a web view through WebGL 2, which has no compute sh
 
 wgpu keeps one renderer for every platform. Weaker GPUs run the same code with fewer particles and pixels (see [Staying on time](#staying-on-time)), not a separate fallback.
 
-`winit` and `png` are only used by the examples and tests. `bytemuck` packs the shader parameters.
+`winit` and `png` are only used by the examples and tests. `glam` provides vector math, `encase` lays out WGSL uniform structs, and `bytemuck` casts flat storage slices and timestamp readbacks.
 
 ## How Particles works
 
