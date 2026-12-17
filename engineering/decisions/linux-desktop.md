@@ -21,4 +21,15 @@ Decided December 16, 2026. Overtone supports macOS and Linux. Windows is not sup
 
 ## Measurements
 
-MEASUREMENTS
+In an Ubuntu 24.04 arm64 container under OrbStack on a MacBook Air M2 (December 17, 2026):
+
+| | Result |
+|---|---|
+| `.deb` | 40.3 MB, installs about 86 MB. Depends on `libasound2t64 \| libasound2`, `zlib1g`, `libwebkit2gtk-4.1-0`, and `libgtk-3-0`, and recommends the GStreamer base and good plugins. |
+| AppImage | 110 MB, because it carries WebKitGTK and GTK. |
+| `scripts/check-linux-app.sh` | Both packages start, open their library, and log no panic. |
+| `media_keys_reach_the_app_over_mpris` | Passes under `dbus-run-session`. |
+
+The container has 3.9 GB of memory, which isn't enough to link the app with the release profile's whole-program optimization (`lto = true`, one codegen unit): the linker is killed. The numbers above come from a build with `CARGO_PROFILE_RELEASE_LTO=thin` and 16 codegen units. GitHub's Linux runners have 16 GB, so the release workflow builds with the normal profile. To build a release-profile Linux app locally, give the container 8 GB or more.
+
+The app plays audio natively, not through WebKit, so GStreamer is only recommended: WebKitGTK uses it for the QR scanner's camera preview and warns at startup when `appsink` is missing.

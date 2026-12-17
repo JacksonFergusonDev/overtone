@@ -21,6 +21,10 @@
         "depends": [
           "libasound2t64 | libasound2",
           "zlib1g"
+        ],
+        "recommends": [
+          "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-good"
         ]
       }
     }
