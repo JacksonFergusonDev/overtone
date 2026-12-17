@@ -83,6 +83,40 @@ export function ensureMusicMap(trackId: TrackId): Promise<void> {
   return request;
 }
 
+/**
+ * Reloads loaded maps whose stored map a paired desktop's map replaced since
+ * they were loaded: by a sync, **Download pinned**, or Quick Double. The old
+ * map stays on screen until the new one arrives.
+ */
+export async function refreshChangedMusicMaps(): Promise<void> {
+  if (!ready()) return;
+  const loaded = [...useMusicMaps.getState().maps.keys()];
+  let changed: TrackId[];
+  try {
+    changed = await backend.companionChangedMusicMaps(loaded);
+  } catch {
+    return;
+  }
+  await Promise.all(
+    changed
+      .filter((id) => useMusicMaps.getState().maps.has(id) && !inFlight.has(id))
+      .map((id) =>
+        backend
+          .trackMusicMap(id)
+          .then((map) => {
+            useMusicMaps.setState((state) => {
+              const maps = new Map(state.maps);
+              maps.set(id, map);
+              return { maps };
+            });
+          })
+          .catch(() => {
+            // Keep the map already shown.
+          }),
+      ),
+  );
+}
+
 /** The track's map, or undefined when there isn't one (yet). */
 export function useMusicMap(trackId: TrackId | null): MusicMap | undefined {
   return useMusicMaps((s) =>
