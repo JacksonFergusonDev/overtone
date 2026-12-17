@@ -1,7 +1,7 @@
 # Releases Overtone when a version tag is pushed (`just release 0.1.0` pushes
 # `main` and the tag together). It reruns CI on the tagged commit, builds a
-# universal Mac app and the CLI for each Mac architecture, and the home server
-# for Linux x86_64 and aarch64, publishes them as a GitHub release with
+# Mac app and the CLI for each Mac architecture, and the home server for Linux
+# x86_64 and aarch64, publishes them as a GitHub release with
 # CHANGELOG.md's notes, and updates the Homebrew formula.
 #
 # Run it by hand (Actions > Release > Run workflow, or `gh workflow run
@@ -69,18 +69,33 @@ jobs:
       actions: write
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository] actionlint resolves the local workflow with this syntax.
 
-  # One app for Apple silicon and Intel, so downloads need one universal DMG.
-  # The Xcode 27 image, because the Apple helper needs its SDK for Music
-  # Understanding (engineering/decisions/apple-on-device-ai.md).
+  # One app per chip, so each carries only its own code, ffmpeg and models.
+  # Both build on the Apple silicon Xcode 27 image, because the Apple helper
+  # needs its SDK for Music Understanding
+  # (engineering/decisions/apple-on-device-ai.md). CI tests the bundled ffmpeg
+  # and the Rust code on an Intel Mac.
   app:
-    name: Build the Mac app
+    name: Build the Mac app / ${{ matrix.label }}
     needs: verify
     runs-on: xcode-27
     timeout-minutes: 90
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: apple-silicon
+            arch: arm64
+            target: aarch64-apple-darwin
+          - label: intel
+            arch: x86_64
+            target: x86_64-apple-darwin
     env:
       VERSION: ${{ needs.verify.outputs.version }}
+      LABEL: ${{ matrix.label }}
+      ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,11 +106,11 @@ jobs:
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_27.2.app
 
-      - name: Install Rust for both Mac architectures
+      - name: Install Rust
         uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
         with:
           toolchain: 1.100.1
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: ${{ matrix.target }}
 
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -110,6 +125,15 @@ jobs:
 
       - name: Install frontend dependencies
         run: pnpm --dir app install --frozen-lockfile
+
+      - name: Build the bundled ffmpeg
+        run: |
+          for tool in cmake nasm; do command -v "$tool" || brew install "$tool"; done
+          scripts/build-ffmpeg.sh --arch "$ARCH"
+
+      - name: Fetch the Beat This! model for Intel
+        if: matrix.arch == 'x86_64'
+        run: scripts/fetch-beat-model.sh
 
       # Tauri signs and notarizes when the APPLE_* variables are set, and
       # signs ad hoc with the identity "-" otherwise. A release must sign its
@@ -165,23 +189,39 @@ jobs:
           for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             if [[ -z "${!name}" ]]; then unset "$name"; fi
           done
-          APPLE_HELPER_REQUIRE_SDK=1 scripts/build-apple-helper.sh --universal
-          pnpm --dir app tauri build --target universal-apple-darwin --bundles app,dmg \
+          if [[ "$ARCH" == x86_64 ]]; then extra_configs+=(--config src-tauri/tauri.intel.conf.json); fi
+          APPLE_HELPER_REQUIRE_SDK=1 scripts/build-apple-helper.sh --arch "$ARCH"
+          pnpm --dir app tauri build --target "$TARGET" --bundles app,dmg \
             --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.sidecars.conf.json \
-            "${extra_configs[@]}"
+            ${extra_configs[@]+"${extra_configs[@]}"}
+
+      - name: Check what is in the app
+        run: |
+          app="target/$TARGET/release/bundle/macos/Overtone.app/Contents"
+          for binary in Overtone overtone-apple ffmpeg; do
+            test "$(lipo -archs "$app/MacOS/$binary")" = "$ARCH"
+          done
+          codesign --verify --deep --strict "${app%/Contents}"
+          test -s "$app/Resources/licenses/FFmpeg-COPYING.LGPLv2.1"
+          if [[ "$ARCH" == x86_64 ]]; then test -s "$app/Resources/models/beat_this_small.onnx"; fi
+          if [[ "$ARCH" == "$(uname -m)" ]]; then "$app/MacOS/ffmpeg" -hide_banner -version; fi
 
       - name: Collect the release files
         run: |
-          bundle=target/universal-apple-darwin/release/bundle
+          bundle="target/$TARGET/release/bundle"
           out="$RUNNER_TEMP/app"
           mkdir -p "$out"
-          cp "$bundle/dmg/Overtone_${VERSION}_universal.dmg" "$out/"
-          cp "$bundle/macos/Overtone.app.tar.gz" "$out/Overtone_${VERSION}_universal.app.tar.gz"
-          cp "$bundle/macos/Overtone.app.tar.gz.sig" "$out/Overtone_${VERSION}_universal.app.tar.gz.sig"
+          cp "$bundle"/dmg/Overtone_"${VERSION}"_*.dmg "$out/Overtone_${VERSION}_${LABEL}.dmg"
+          cp "$bundle/macos/Overtone.app.tar.gz" "$out/Overtone_${VERSION}_${LABEL}.app.tar.gz"
+          cp "$bundle/macos/Overtone.app.tar.gz.sig" "$out/Overtone_${VERSION}_${LABEL}.app.tar.gz.sig"
+          # The source of the LGPL ffmpeg inside, which has to be offered with it.
+          if [[ "$ARCH" == arm64 ]]; then
+            scripts/build-ffmpeg.sh --sources "$out/overtone-ffmpeg-source-${VERSION}.tar"
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: app
+          name: app-${{ matrix.label }}
           path: ${{ runner.temp }}/app/
           if-no-files-found: error
 
@@ -279,23 +319,26 @@ jobs:
           path: ${{ runner.temp }}/release
           merge-multiple: true
 
-      # The updater reads this from the latest release. Apple silicon and
-      # Intel Macs both install the universal app.
+      # The updater reads this from the latest release, and each Mac installs
+      # the app for its own chip.
       - name: Write the update manifest
         working-directory: ${{ runner.temp }}/release
         run: |
-          archive="Overtone_${VERSION}_universal.app.tar.gz"
-          url="https://github.com/${GH_REPO}/releases/download/${TAG}/${archive}"
+          base="https://github.com/${GH_REPO}/releases/download/${TAG}"
+          silicon="Overtone_${VERSION}_apple-silicon.app.tar.gz"
+          intel="Overtone_${VERSION}_intel.app.tar.gz"
           jq -n \
             --arg version "$VERSION" \
             --rawfile notes notes.md \
             --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --rawfile signature "${archive}.sig" \
-            --arg url "$url" \
+            --rawfile silicon_signature "${silicon}.sig" \
+            --arg silicon_url "$base/$silicon" \
+            --rawfile intel_signature "${intel}.sig" \
+            --arg intel_url "$base/$intel" \
             '{version: $version, notes: $notes, pub_date: $date,
               platforms: {
-                "darwin-aarch64": {signature: $signature, url: $url},
-                "darwin-x86_64": {signature: $signature, url: $url}}}' \
+                "darwin-aarch64": {signature: $silicon_signature, url: $silicon_url},
+                "darwin-x86_64": {signature: $intel_signature, url: $intel_url}}}' \
             > latest.json
           jq . latest.json
 
@@ -317,9 +360,13 @@ jobs:
           prerelease: ${{ env.PRERELEASE }}
           dry-run: ${{ env.DRY_RUN }}
           files: |
-            Overtone_${{ env.VERSION }}_universal.dmg
-            Overtone_${{ env.VERSION }}_universal.app.tar.gz
-            Overtone_${{ env.VERSION }}_universal.app.tar.gz.sig
+            Overtone_${{ env.VERSION }}_apple-silicon.dmg
+            Overtone_${{ env.VERSION }}_apple-silicon.app.tar.gz
+            Overtone_${{ env.VERSION }}_apple-silicon.app.tar.gz.sig
+            Overtone_${{ env.VERSION }}_intel.dmg
+            Overtone_${{ env.VERSION }}_intel.app.tar.gz
+            Overtone_${{ env.VERSION }}_intel.app.tar.gz.sig
+            overtone-ffmpeg-source-${{ env.VERSION }}.tar
             overtone-cli-${{ env.VERSION }}-*.tar.gz
             overtone-cli-${{ env.VERSION }}-*.tar.gz.sha256
             overtone-server-${{ env.VERSION }}-*.tar.gz

@@ -24,9 +24,8 @@ use super::decode::Decoder;
 use super::source::Source;
 use crate::AudioError;
 
-/// Core ML build of the beat network, for Apple silicon. The universal macOS
-/// build also compiles an x86_64 slice, which has no Neural Engine and keeps
-/// `rten`.
+/// Core ML build of the beat network, for Apple silicon. Intel Macs have no
+/// Neural Engine and keep `rten`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod coreml;
 
@@ -94,10 +93,26 @@ struct CoarseFrame {
     bands: [f32; SPECTRAL_BANDS],
 }
 
-/// Ensures the MIT-licensed `Beat This!` small ONNX beat network exists in
-/// `model_dir`, downloading it on first use. A file whose hash doesn't match
+/// The beat network inside the Mac app (`Contents/Resources/models`), if this
+/// build ships it. The Intel app does (`app/src-tauri/tauri.intel.conf.json`).
+fn bundled_beat_model() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let path = beat_model_beside(&exe)?;
+    has_hash(&path, &BEAT_MODEL).then_some(path)
+}
+
+fn beat_model_beside(exe: &Path) -> Option<PathBuf> {
+    let contents = exe.parent()?.parent()?;
+    Some(contents.join("Resources/models").join(BEAT_MODEL.name))
+}
+
+/// Returns the app's own copy of the MIT-licensed `Beat This!` small ONNX beat
+/// network, or ensures one exists in `model_dir`, downloading it on first use. A file whose hash doesn't match
 /// the pinned one, such as a partial or corrupted copy, is downloaded again.
 pub fn ensure_beat_model(model_dir: &Path) -> Result<PathBuf, String> {
+    if let Some(bundled) = bundled_beat_model() {
+        return Ok(bundled);
+    }
     let _guard = MODEL_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -957,6 +972,26 @@ mod tests {
             sha256_hex(MEL_BYTES),
             listed_sha256("mel_spectrogram.onnx"),
             "models/SHA256SUMS is out of date"
+        );
+    }
+
+    /// `scripts/fetch-beat-model.sh` stages the Intel app's copy. A different
+    /// commit would fail the hash check and quietly download the model again.
+    #[test]
+    fn the_intel_app_bundles_the_pinned_beat_model() {
+        let script = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/fetch-beat-model.sh"
+        ));
+        assert!(script.contains(&format!("commit={MODEL_COMMIT}\n")));
+        assert!(script.contains(BEAT_MODEL.name));
+        assert_eq!(
+            beat_model_beside(Path::new(
+                "/Applications/Overtone.app/Contents/MacOS/Overtone"
+            )),
+            Some(PathBuf::from(
+                "/Applications/Overtone.app/Contents/Resources/models/beat_this_small.onnx"
+            ))
         );
     }
 

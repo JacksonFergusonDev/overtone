@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use crate::{Ffmpeg, FfmpegError};
@@ -27,6 +28,16 @@ pub enum Origin {
     System,
 }
 
+/// Set by [`require_bundled`].
+static BUNDLED_ONLY: AtomicBool = AtomicBool::new(false);
+
+/// Makes [`Ffmpeg::locate`] ignore any ffmpeg installed on the system, so an
+/// app that ships its own copy never runs an untested version. Only
+/// [`ENV_VAR`] still overrides it. Call it once at startup.
+pub fn require_bundled() {
+    BUNDLED_ONLY.store(true, Ordering::Relaxed);
+}
+
 const FALLBACK_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
 
 pub(crate) fn locate() -> Result<Ffmpeg, FfmpegError> {
@@ -36,6 +47,13 @@ pub(crate) fn locate() -> Result<Ffmpeg, FfmpegError> {
     if let Some(bundled) = bundled_path() {
         return probe(&bundled, Origin::Bundled);
     }
+    if BUNDLED_ONLY.load(Ordering::Relaxed) {
+        return Err(FfmpegError::NotBundled);
+    }
+    system()
+}
+
+fn system() -> Result<Ffmpeg, FfmpegError> {
     let path_dirs = std::env::var_os("PATH").map_or_else(Vec::new, |value| {
         std::env::split_paths(&value).collect::<Vec<_>>()
     });

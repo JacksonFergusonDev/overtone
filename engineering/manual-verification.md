@@ -411,8 +411,9 @@ See [Releasing Overtone](releasing.md) for the secret and key setup.
 
 - [ ] Generate the Tauri updater keypair (`pnpm --dir app exec tauri signer generate -w ~/.tauri/overtone-updater.key`), set `TAURI_SIGNING_PRIVATE_KEY` in GitHub Actions secrets, and commit the matching `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`.
 - [ ] Add `TAP_GITHUB_TOKEN` (and optional Apple Developer ID / notarization secrets) in GitHub Actions secrets before cutting `v0.1.0`.
-- [ ] On an Intel Mac, run `just ffmpeg`, then run the Rust tests with `OVERTONE_FFMPEG` set to the binary it stages. The x86_64 build has only been compiled, on an Apple silicon Mac without Rosetta, never run.
-- [ ] Open the universal `.dmg` from a release dry run on Apple silicon and confirm `Overtone.app` launches cleanly and keeps its full pink icon outline in Finder and the Dock on macOS 26 without clipping at the edges or corners.
+- [ ] On a Mac without Homebrew's ffmpeg, install the release build and export an MP3 with cover art, convert a WAV to FLAC, and run **Check files**. Confirm all three work with the bundled ffmpeg.
+- [ ] On an Intel Mac, open `Overtone_<version>_intel.dmg` from a release dry run. Confirm it launches, and that with no network connection the Visualizer shows a Beat This! grid, not a placeholder.
+- [ ] Open the `apple-silicon` `.dmg` from a release dry run on Apple silicon and confirm `Overtone.app` launches cleanly and keeps its full pink icon outline in Finder and the Dock on macOS 26 without clipping at the edges or corners.
 
 ## Compute units
 

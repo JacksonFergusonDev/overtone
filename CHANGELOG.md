@@ -4,6 +4,8 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- The Mac app now includes its own ffmpeg, so exporting, converting to FLAC, checking files for damage, and playing HE-AAC work without installing anything. It no longer uses an ffmpeg from Homebrew. `overtone-cli` and `overtone-server` still use the one on your system.
+- The Mac app is now a separate, smaller download for each chip: **apple-silicon** for M1 and newer, and **intel**. The Intel app includes the beat tracking model, so the Visualizer's beat grid works without downloading it.
 - On Android, playing a track in Overtone now pauses music in other apps (SoundCloud, Spotify, Apple Music), and another app starting playback or a phone call pauses Overtone. Overtone resumes on its own after a call or short interruption, ducks under navigation prompts, and pauses when you unplug headphones or disconnect Bluetooth audio.
 - On Android, taps no longer flash a blue highlight over buttons, rows, and the scrubber, and holding a finger on the screen no longer selects text. Search and other text fields still select and paste as before.
 - The phone layout looks and feels more like a native music app: Library rows show the artist under the title, filter chips scroll in one row under a full-width search field, the bottom navigation uses short labels with an indicator behind the active icon and a badge for **Review**, the **Vibes** drawer and the long-press menu slide up as sheets that a tap outside closes, buttons respond when pressed, and tabs fade in when you switch.

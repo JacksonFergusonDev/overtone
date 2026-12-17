@@ -7,7 +7,7 @@ Decided November 27, 2026. Phase 6 step 3 ([plan](../plans/metadata-and-conversi
 - Overtone uses ffmpeg only where Rust has no good answer: lossy encoding (Apple's AAC encoder through `aac_at`, MP3 through `libmp3lame`), decoding formats Symphonia can't (HE-AAC, Opus, WMA, damaged containers), integrity checks, and the encode side of format conversion.
 - Symphonia stays the decoder for analysis and is the independent check on everything ffmpeg produces. A conversion or export is accepted only when Symphonia's decode of the result matches what Overtone expects.
 - ffmpeg runs as a child process, never linked. `overtone-ffmpeg` locates it, checks its version, streams decoded PCM over a pipe, runs integrity checks, and runs encode jobs with progress and cancellation.
-- The desktop app will bundle a static, audio-only, LGPL ffmpeg as a Tauri sidecar ([the bundled build](#the-bundled-build)). The CLI and development builds use the same lookup order and fall back to a system ffmpeg.
+- The Mac app bundles a static, audio-only, LGPL ffmpeg as a Tauri sidecar ([the bundled build](#the-bundled-build)), and its release builds never use another one (`overtone_ffmpeg::require_bundled`), so every user runs the version we tested. The CLI, the Linux server, and development builds use the same lookup order and fall back to a system ffmpeg.
 
 ## Why a child process, not bindings
 
@@ -46,13 +46,13 @@ MacBook Air M3, ffmpeg 9.1 (Homebrew), `cargo run --release -p overtone-audio --
 
 1. `OVERTONE_FFMPEG`, if set.
 2. `ffmpeg` next to the running executable, where Tauri puts an `externalBin` sidecar.
-3. `PATH`, then `/opt/homebrew/bin` and `/usr/local/bin`, because apps opened from Finder don't inherit the shell's `PATH`.
+3. `PATH`, then `/opt/homebrew/bin` and `/usr/local/bin`, because apps opened from Finder don't inherit the shell's `PATH`. Release builds of the Mac app skip this step and report that their copy is missing.
 
 Versions older than 6.0 are refused. Each binary's version is read once per process and cached by path, size, and modification time, so finding ffmpeg again costs a few `stat` calls rather than a 24 ms `ffmpeg -version` spawn (`cargo run --release -p overtone-ffmpeg --example locate_bench`: 23.5 ms per call before, 0.01 ms after). Failures aren't cached, so installing ffmpeg works without restarting. Tests that need ffmpeg skip with a note when none is installed, so CI runners without it still pass; the pre-push hooks on the development machine run them.
 
 ## The bundled build
 
-`scripts/build-ffmpeg.sh` (`just ffmpeg`) builds it from pinned, checksummed sources: FFmpeg 9.1, LAME 3.100, and soxr 0.1.3. It is audio-only, static, and LGPL 2.1 or later (no `--enable-gpl`, `--enable-version3`, or `--enable-nonfree`, so no `fdk-aac`). The script's `components` list is the source of truth for what is in it. It isn't in the app bundle or the release workflow yet.
+`scripts/build-ffmpeg.sh` (`just ffmpeg`) builds it from pinned, checksummed sources: FFmpeg 9.1, LAME 3.100, and soxr 0.1.3. It is audio-only, static, and LGPL 2.1 or later (no `--enable-gpl`, `--enable-version3`, or `--enable-nonfree`, so no `fdk-aac`). The script's `components` list is the source of truth for what is in it. `just build` and the release workflow put it in `Overtone.app/Contents/MacOS`, with its licenses in `Contents/Resources/licenses`, and each release publishes its source as `overtone-ffmpeg-source-<version>.tar`. CI runs the Rust tests against it on Apple silicon for every pull request, and also on Intel for pushes to `main`, releases, and manual runs.
 
 Measured December 16, 2026 on a MacBook Air M2 (8 cores, Apple clang 21), building from already downloaded sources:
 
@@ -60,7 +60,7 @@ Measured December 16, 2026 on a MacBook Air M2 (8 cores, Apple clang 21), buildi
 |---|---|---|
 | arm64 | 4.4 MB | 47 s (first component list) |
 | x86_64 | 4.9 MB | not timed alone |
-| Universal | 9.3 MB | 104 s |
+| Both, one after the other | 9.3 MB | 104 s |
 | soxr's share (arm64) | 0.15 MB | 0.7 s |
 
 Sizes are uncompressed. The build links only libraries macOS ships, and its minimum is macOS 11.

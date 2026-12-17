@@ -78,7 +78,7 @@ alias check := ci
 apple-helper:
     scripts/build-apple-helper.sh
 
-# Build the audio-only ffmpeg the Mac app bundles, from pinned sources (macOS only; --universal for both architectures)
+# Build the audio-only ffmpeg the Mac app bundles, from pinned sources (macOS only; --arch x86_64 for Intel, --force to rebuild)
 ffmpeg *args:
     scripts/build-ffmpeg.sh {{ args }}
 
@@ -91,12 +91,12 @@ dev: sync apple-helper
     pnpm --dir app tauri dev
 
 # Build and run the app as a release behaves, without hot reload
-dev-optimized: sync apple-helper
+dev-optimized: sync apple-helper ffmpeg
     pnpm --dir app tauri build --no-bundle --config src-tauri/tauri.sidecars.conf.json
     target/release/Overtone
 
 # Build the macOS app bundle (target/release/bundle/macos/)
-build: sync apple-helper
+build: sync apple-helper ffmpeg
     pnpm --dir app tauri build --bundles app --config src-tauri/tauri.sidecars.conf.json
 
 # One-time setup: install Android SDK/NDK and create an arm64 Pixel emulator AVD (--build-only skips the emulator, for Linux containers)

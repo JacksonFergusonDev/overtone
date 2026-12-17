@@ -1,5 +1,10 @@
 {
   "bundle": {
-    "externalBin": ["binaries/overtone-apple"]
+    "externalBin": ["binaries/overtone-apple", "binaries/ffmpeg"],
+    "resources": {
+      "../../LICENSE": "LICENSE",
+      "../../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
+      "binaries/ffmpeg-licenses/": "licenses/"
+    }
   }
 }

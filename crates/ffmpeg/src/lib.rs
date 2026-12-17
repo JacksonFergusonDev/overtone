@@ -22,7 +22,7 @@ use std::process::{Command, Stdio};
 use thiserror::Error;
 
 pub use decode::{DecodeOptions, PcmReader};
-pub use locate::{ENV_VAR, MIN_MAJOR_VERSION, Origin};
+pub use locate::{ENV_VAR, MIN_MAJOR_VERSION, Origin, require_bundled};
 pub use run::{IntegrityReport, Job, JobOutcome};
 
 #[derive(Debug, Error)]
@@ -31,6 +31,8 @@ pub enum FfmpegError {
         "ffmpeg wasn't found. Install it (for example `brew install ffmpeg`) or set {ENV_VAR} to its path"
     )]
     NotFound,
+    #[error("Overtone's own copy of ffmpeg is missing. Reinstall Overtone to restore it")]
+    NotBundled,
     #[error("ffmpeg at {path} is version {found}; Overtone needs {MIN_MAJOR_VERSION} or newer")]
     TooOld { path: PathBuf, found: String },
     #[error("couldn't run ffmpeg at {path}: {source}")]
@@ -61,6 +63,7 @@ impl Ffmpeg {
     /// Finds ffmpeg: the `OVERTONE_FFMPEG` variable, then the copy bundled
     /// next to the running executable, then `PATH`, then the Homebrew
     /// folders (apps opened from Finder don't inherit the shell's `PATH`).
+    /// After [`require_bundled`], only the first two.
     pub fn locate() -> Result<Self, FfmpegError> {
         locate::locate()
     }
