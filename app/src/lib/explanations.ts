@@ -231,25 +231,32 @@ export const EXPLANATIONS = {
   "visualizer.fractal": {
     title: "How Fractal works",
     intro: [
-      "Folding rings inspired by the shader artist Kishimisu. It moves between eight shapes on the bar grid, and its colors follow how loud the track is at that moment, relative to the track's own loudness, so quiet masters still move.",
+      `Folding rings inspired by the shader artist Kishimisu. On the bar grid the rings bend from one of eight shapes into the next, each shape in its own color. ${VISUALIZER_REACTS}`,
+    ],
+    list: [
+      { label: "Kick", text: "A ripple runs out through the rings." },
+      {
+        label: "Bass",
+        text: "The pattern swells and its inner rings thicken.",
+      },
+      { label: "Snare or clap", text: "A flare runs outward along one side." },
+      { label: "Hats", text: "Glints on the outer rings." },
+      { label: "Downbeat", text: "A ring of light closes in from the edge." },
+      {
+        label: "Build",
+        text: "The rings tighten and slow, and the edges go dark.",
+      },
+      {
+        label: "Drop",
+        text: "The rings rush outward behind a shell of light.",
+      },
     ],
   },
   "visualizer.oscilloscope": {
     title: "How Oscilloscope works",
     intro: [
-      "An instrument that shows the sound itself. It draws the playing waveform like a lab oscilloscope, triggered on each cycle so steady notes hold still, with a fading phosphor trail.",
+      "An instrument that shows the sound itself. It draws the playing waveform like a lab oscilloscope, triggered on each cycle so steady notes hold still. The glass keeps a short afterglow, so a repeating note builds up brighter than a passing one.",
       "Below it the same sound is split into four frequency bands, from sub-bass to treble, so you can see which part of the mix is moving. It never draws anything the audio doesn't contain.",
-    ],
-  },
-  "visualizer.subwoofer": {
-    title: "How Speaker works",
-    intro: [
-      "An X-ray side view of a three-way speaker cabinet. The cabinet stays sharp while each driver moves with its own part of the sound.",
-    ],
-    list: [
-      { label: "Tweeter", text: "Hats and other highs." },
-      { label: "Woofer", text: "The mids: vocals, synths, snares." },
-      { label: "Subwoofer", text: "Sub-bass and kicks." },
     ],
   },
 } satisfies Record<string, Explanation>;

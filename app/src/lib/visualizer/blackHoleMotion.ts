@@ -15,7 +15,15 @@
  */
 import * as THREE from "three";
 import type { AudioLevels } from "./loudness";
-import { HitHistory, KICK_SLOTS, SNARE_SLOTS, SPENT } from "./hitHistory";
+import {
+  envelope,
+  HAT_SLOTS,
+  HitHistory,
+  KICK_SLOTS,
+  SNARE_SLOTS,
+  SPENT,
+  softGlints,
+} from "./hitHistory";
 import type { MusicEvents } from "./musicEvents";
 
 const RADIANS = Math.PI / 180;
@@ -33,6 +41,8 @@ const RING_GAP = 0.2;
 const RIPPLE_RATE = [3.6, 6.4];
 /** Frames of bass remembered: the trip across the disk at up to 200 fps. */
 const TRAIL = 256;
+/** Seconds the drop's light takes to swell in. */
+const DROP_RISE = 0.15;
 
 interface Pose {
   /** Degrees above the disk's plane. */
@@ -62,6 +72,11 @@ export class BlackHoleMotion {
     { length: SNARE_SLOTS },
     () => new THREE.Vector3(),
   );
+  /** Per hat: seed and brightness, 0 once it has faded. */
+  readonly glints = Array.from(
+    { length: HAT_SLOTS },
+    () => new THREE.Vector2(),
+  );
   /** The disk's axis in view space: x right, y up, z toward the viewer. */
   readonly axis = new THREE.Vector3(0, 1, 0);
   /** How far the gas has turned, in radians at the disk's inner edge. */
@@ -76,8 +91,9 @@ export class BlackHoleMotion {
    * of note can't squeeze ripples that have already left back toward the hole.
    */
   readonly rings = new Float32Array(RING_CELLS * 2);
-  /** Downbeat knots in the jets. */
+  /** Downbeat knots in the jets, easing toward `jetPush`. */
   jet = 0;
+  private jetPush = 0;
   jetAge = SPENT;
   /** 1 when a build has drained the disk of light. */
   drain = 0;
@@ -102,6 +118,7 @@ export class BlackHoleMotion {
     this.drop.set(SPENT, 0, 0);
     this.swell = 0;
     this.jet = 0;
+    this.jetPush = 0;
     this.jetAge = SPENT;
     this.drain = 0;
     this.surge = 0;
@@ -135,10 +152,13 @@ export class BlackHoleMotion {
       this.reseed();
     }
     this.drop.x = Math.min(60, events.dropAge);
-    this.drop.y = events.dropStrength;
+    // The drop swells in over a few frames rather than switching on.
+    this.drop.y =
+      events.dropStrength *
+      THREE.MathUtils.smoothstep(events.dropAge, 0, DROP_RISE);
 
     const bass = levels.bass * (0.3 + events.drive * 0.7);
-    this.swell = ease(this.swell, bass, bass > this.swell ? 0.03 : 0.18);
+    this.swell = ease(this.swell, bass, bass > this.swell ? 0.06 : 0.28);
     const [slow, quick] = RIPPLE_RATE;
     this.ripplePhase +=
       dt * Math.PI * 2 * (slow + events.bassPitch * (quick - slow));
@@ -147,14 +167,15 @@ export class BlackHoleMotion {
     this.jetAge = Math.min(SPENT, this.jetAge + dt);
     if (events.downbeat) {
       this.jetAge = 0;
-      this.jet = 0.45 + events.drive * 0.55;
+      this.jetPush = 0.45 + events.drive * 0.55;
     }
-    this.jet *= Math.exp(-dt / 0.55);
+    this.jetPush *= Math.exp(-dt / 0.6);
+    this.jet = ease(this.jet, this.jetPush, 0.07);
 
     const { tension } = events;
     // Light drains late in a build, and floods back the moment it breaks.
     const drained = THREE.MathUtils.smoothstep(tension, 0.15, 0.95);
-    this.drain = ease(this.drain, drained, drained > this.drain ? 0.35 : 0.06);
+    this.drain = ease(this.drain, drained, drained > this.drain ? 0.35 : 0.2);
     this.sinceRing += dt;
     if (stored) {
       this.surge = Math.max(this.surge, events.kick.strength);
@@ -237,21 +258,24 @@ export class BlackHoleMotion {
 
   private publish(): void {
     this.hits.kicks.forEach(({ x: age, y: strength }, i) => {
-      const fade = 1 - THREE.MathUtils.smoothstep(age, 1, 1.4);
+      const fade = 1 - THREE.MathUtils.smoothstep(age, 0.9, 1.5);
       this.waves[i].set(
         // One speed for every ring, so none ever catches another.
         RING_START + age * RING_SPEED,
-        this.ringed[i] ? strength * Math.exp(-age * 2) * fade : 0,
+        this.ringed[i] ? strength * envelope(age, 0.08, 0.55) * fade : 0,
         strength * THREE.MathUtils.smoothstep(age, 0, 0.2),
-        Math.exp(-age * 4),
+        envelope(age, 0.05, 0.3),
       );
     });
     this.hits.snares.forEach(({ x: age, y: strength, z: seed }, i) => {
       this.flares[i].set(
         seed,
         age,
-        age > 1.3 ? 0 : strength * Math.exp(-age * 3.2),
+        strength *
+          envelope(age, 0.1, 0.4) *
+          (1 - THREE.MathUtils.smoothstep(age, 1, 1.6)),
       );
     });
+    softGlints(this.hits.hats, this.glints);
   }
 }

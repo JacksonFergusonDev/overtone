@@ -1,13 +1,13 @@
 //! Runs the Particles shaders: the fluid, the dust it carries, the light in
 //! the dust, and the finished picture.
 
-use wgpu::util::{BufferInitDescriptor, DeviceExt};
+use encase::ShaderType;
 
 use super::Quality;
-use super::motion::{GLINTS, JETS, Motion, STREAMS, WAVES, cross, normalize};
+use super::motion::{GLINTS, JETS, Motion, STREAMS, WAVES};
 use crate::gpu::{
     Bloom, BloomPasses, BloomTextures, Constants, Pass, Vec3, Vec4, bind, buffer, grade_pipeline,
-    kernel, shader, texture, view,
+    kernel, shader, texture, uniform_buffer, view, write_uniform,
 };
 use crate::pace::Level;
 
@@ -40,8 +40,37 @@ const PICTURE_SIDE: u32 = 1440;
 const HAZE_DIVISOR: u32 = 4;
 /// The picture's short side spans this many units at distance 1.
 const LENS: f32 = 2.75;
-const PARAM_ROWS: usize = 18 + 4 * WAVES + JETS + STREAMS + GLINTS;
 const PARTICLE_BYTES: u64 = 32;
+
+/// Matches `Params` in `shaders/common.wgsl`.
+#[derive(ShaderType)]
+struct Params {
+    right: Vec4,
+    up: Vec4,
+    forward: Vec4,
+    eye: Vec4,
+    axis: Vec4,
+    time: Vec4,
+    size: Vec4,
+    looks: Vec4,
+    forms: Vec4,
+    pattern: Vec4,
+    frame_x: Vec4,
+    frame_z: Vec4,
+    change: Vec4,
+    sweep: Vec4,
+    mood: Vec4,
+    bass: Vec4,
+    flow: Vec4,
+    drop: Vec4,
+    waves: [Vec4; WAVES],
+    origins: [Vec4; WAVES],
+    leans: [Vec4; WAVES],
+    folds: [Vec4; WAVES],
+    jets: [Vec4; JETS],
+    streams: [Vec4; STREAMS],
+    glints: [Vec4; GLINTS],
+}
 
 const CURL: &str = shader!("shaders/common.wgsl", "shaders/curl.wgsl");
 const STIR: &str = shader!("shaders/common.wgsl", "shaders/stir.wgsl");
@@ -182,11 +211,7 @@ impl Gpu {
         };
         let n = quality.grid;
         let cells = u64::from(n).pow(3) * 4;
-        let params = device.create_buffer_init(&BufferInitDescriptor {
-            label: Some("particles params"),
-            contents: &[0; PARAM_ROWS * 16],
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
+        let params = uniform_buffer::<Params>(device, "particles params");
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("particles sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -489,11 +514,10 @@ impl Gpu {
         // New ones split off from at least 87 others (see `dust.wgsl`).
         self.count = count.max(87);
         let work = self.fluid.advance(dt);
-        let mut rows = params(motion, picture, self.count, self.frame, dt);
-        // These fill gaps at the ends of rows.
-        rows[FLUID_ROW][3] = self.fluid.step;
-        rows[HAD_ROW][3] = had as f32;
-        queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&rows));
+        let mut params = params(motion, picture, self.count, self.frame, dt);
+        params.pattern.w = self.fluid.step;
+        params.drop.w = had as f32;
+        write_uniform(queue, &self.params, &params);
         encoder.clear_buffer(&self.crowd, 0, None);
         encoder.clear_buffer(&picture.around.specks, 0, Some(speck_bytes(picture.size)));
         let groups = [self.count.div_ceil(256), 1, 1];
@@ -557,67 +581,50 @@ fn speck_bytes(size: [u32; 2]) -> u64 {
 }
 
 /// The rows of `Params` that `render` completes.
-const FLUID_ROW: usize = 9;
-const HAD_ROW: usize = 17;
-
 /// Lays the motion out as `Params` in `common.wgsl`, with `count` particles.
-fn params(
-    motion: &Motion,
-    picture: &Picture,
-    count: u32,
-    frame: u32,
-    dt: f32,
-) -> [Vec4; PARAM_ROWS] {
-    let row = |[x, y, z]: Vec3, w: f32| [x, y, z, w];
+fn params(motion: &Motion, picture: &Picture, count: u32, frame: u32, dt: f32) -> Params {
     let [width, height] = picture.size.map(|side| side as f32);
     let short = width.min(height);
-    let forward = normalize(motion.eye.map(|x| -x));
-    let right = normalize(cross(forward, [0.0, 1.0, 0.0]));
-    let up = cross(right, forward);
-    let distance = motion.eye.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let forward = (-motion.eye).normalize_or_zero();
+    let right = forward.cross(Vec3::Y).normalize_or_zero();
+    let up = right.cross(forward);
+    let distance = motion.eye.length();
     // Keeps the cloud as bright with any number of particles or pixels.
     let light = 620_000.0 / count as f32 * (short * short / (1000.0 * 1000.0));
     let [cloud, knot, galaxy, sphere, cube] = motion.looks;
-    let head = [
-        row(right, LENS * short / width),
-        row(up, LENS * short / height),
+    Params {
+        right: right.extend(LENS * short / width),
+        up: up.extend(LENS * short / height),
         // Focus a little in front of the middle, where the detail is.
-        row(forward, distance - 0.45 * motion.radius),
-        row(motion.eye, count as f32),
-        row(motion.axis, motion.spin),
-        [motion.time, dt, frame as f32, light],
-        [
+        forward: forward.extend(distance - 0.45 * motion.radius),
+        eye: motion.eye.extend(count as f32),
+        axis: motion.axis.extend(motion.spin),
+        time: Vec4::new(motion.time, dt, frame as f32, light),
+        size: Vec4::new(
             width,
             height,
             picture.around.haze_size[0] as f32,
             picture.around.haze_size[1] as f32,
-        ],
-        [cloud, knot, galaxy, motion.radius],
-        [sphere, cube, motion.grip, motion.variation],
-        [motion.ripples, motion.fourth, knot + sphere + cube, 0.0],
-        row(motion.frame[0], 0.0),
-        row(motion.frame[1], 0.0),
-        motion.change.row(),
-        motion.change.sweep(),
-        [motion.drive, motion.tension, motion.drain, motion.loudness],
-        [motion.bass, motion.bass_pitch, motion.stir, motion.mids],
-        [motion.source, motion.rings, motion.shiver, motion.dye],
-        [motion.drop_age, motion.drop, motion.beat, 0.0],
-    ];
-    let mut rows = [[0.0; 4]; PARAM_ROWS];
-    let all = head
-        .iter()
-        .chain(&motion.waves)
-        .chain(&motion.origins)
-        .chain(&motion.leans)
-        .chain(&motion.folds)
-        .chain(&motion.jets)
-        .chain(&motion.streams)
-        .chain(&motion.glints);
-    for (slot, value) in rows.iter_mut().zip(all) {
-        *slot = *value;
+        ),
+        looks: Vec4::new(cloud, knot, galaxy, motion.radius),
+        forms: Vec4::new(sphere, cube, motion.grip, motion.variation),
+        pattern: Vec4::new(motion.ripples, motion.fourth, knot + sphere + cube, 0.0),
+        frame_x: motion.frame[0].extend(0.0),
+        frame_z: motion.frame[1].extend(0.0),
+        change: motion.change.row(),
+        sweep: motion.change.sweep(),
+        mood: Vec4::new(motion.drive, motion.tension, motion.drain, motion.loudness),
+        bass: Vec4::new(motion.bass, motion.bass_pitch, motion.stir, motion.mids),
+        flow: Vec4::new(motion.source, motion.rings, motion.shiver, motion.dye),
+        drop: Vec4::new(motion.drop_age, motion.drop, motion.beat, 0.0),
+        waves: motion.waves,
+        origins: motion.origins,
+        leans: motion.leans,
+        folds: motion.folds,
+        jets: motion.jets,
+        streams: motion.streams,
+        glints: motion.glints,
     }
-    rows
 }
 
 #[cfg(test)]

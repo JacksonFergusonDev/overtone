@@ -8,19 +8,37 @@
  * | Bass           | The magnetic field swells and vibrates at its pitch   |
  * | Snare or clap  | The crust cracks and sprays plasma                    |
  * | Hats           | Glints in the disk around the star                    |
- * | Downbeat       | A beam swings past the viewer and flares              |
+ * | Downbeat       | The beams flare; every other one faces the viewer     |
  * | Build          | Faster spin, infalling matter, a tightening field     |
  * | Drop           | A supernova, then a second pair of beams              |
+ *
+ * Every hit swells in over a few frames and is scaled by how much energy the
+ * music has, so a quiet passage stays calm and a loud one stays readable.
+ * The camera never shakes.
  */
 import * as THREE from "three";
 import type { LiveBeatState } from "./frame";
-import { HitHistory, KICK_SLOTS, SNARE_SLOTS, SPENT } from "./hitHistory";
+import {
+  envelope,
+  HAT_SLOTS,
+  HitHistory,
+  KICK_SLOTS,
+  SNARE_SLOTS,
+  SPENT,
+  softGlints,
+} from "./hitHistory";
 import type { AudioLevels } from "./loudness";
 import type { MusicEvents } from "./musicEvents";
 
 /** Spins per second without a beat grid. */
-const FREE_SPIN = 0.13;
+const FREE_SPIN = 0.065;
+/** Bars per half turn, so a beam faces the viewer every other downbeat. */
+const BARS_PER_HALF_TURN = 2;
+/** How much faster the star spins at the height of a build. */
+const BUILD_SPIN = 2;
 const RADIANS = Math.PI / 180;
+/** Seconds the drop's light takes to swell in. */
+const DROP_RISE = 0.15;
 
 interface Pose {
   /** Degrees between the spin axis and the line of sight. */
@@ -58,8 +76,21 @@ export class PulsarMotion {
     { length: SNARE_SLOTS },
     () => new THREE.Vector3(),
   );
-  /** How hard the crust is cracking, and the seed of the crack pattern. */
+  /** Per hat: seed and brightness, 0 once it has faded. */
+  readonly glints = Array.from(
+    { length: HAT_SLOTS },
+    () => new THREE.Vector2(),
+  );
+  /** The latest kick: its age and how brightly it lights the star. */
+  readonly kick = new THREE.Vector2(SPENT, 0);
+  /** How hard the crust is cracking. */
   quake = 0;
+  /**
+   * 0 in a quiet passage to 1 with the whole track playing loud. It scales
+   * every hit and the steady glow, and follows the music slowly so it never
+   * pumps on a single beat.
+   */
+  energy = 0;
   /** Unit axes in view space: x right, y up, z toward the viewer. */
   readonly spinAxis = new THREE.Vector3(0, 1, 0);
   readonly magneticAxis = new THREE.Vector3(0, 1, 0);
@@ -70,7 +101,6 @@ export class PulsarMotion {
   /** Rotation of the matter around it, which lags behind. */
   diskTurns = 0;
   zoom = 1;
-  readonly shake = new THREE.Vector2();
   /** Downbeat flare, its age, and the swell and phase of the bass strings. */
   flare = 0;
   flareAge = SPENT;
@@ -82,7 +112,7 @@ export class PulsarMotion {
   private spinRate = FREE_SPIN;
   private barSeconds: number | null = null;
   private time = 0;
-  private shock = 0;
+  private flarePush = 0;
   private readonly lean = { inclination: 0, roll: 0, obliquity: 0 };
   private readonly leanTarget = { inclination: 0, roll: 0, obliquity: 0 };
   private readonly side = new THREE.Vector3();
@@ -95,17 +125,19 @@ export class PulsarMotion {
     this.hits.reset();
     this.drop.set(SPENT, 0, 0);
     this.flare = 0;
+    this.flarePush = 0;
     this.flareAge = SPENT;
     this.swell = 0;
-    this.shock = 0;
-    this.shake.set(0, 0);
+    this.energy = 0;
+    this.kick.set(SPENT, 0);
+    for (const glint of this.glints) glint.set(0, 0);
   }
 
   /** Picks a new camera angle near the current look's own. */
   reseed(): void {
     const spread = (degrees: number) => (this.random() * 2 - 1) * degrees;
-    this.leanTarget.inclination = spread(11);
-    this.leanTarget.roll = spread(24);
+    this.leanTarget.inclination = spread(9);
+    this.leanTarget.roll = spread(12);
     this.leanTarget.obliquity = spread(8);
   }
 
@@ -123,48 +155,50 @@ export class PulsarMotion {
   ): boolean {
     this.time += dt;
     const stored = this.hits.update(dt, events, waveform);
-    if (stored) this.shock = Math.max(this.shock, events.kick.strength);
+    const ease = (from: number, to: number, seconds: number) =>
+      from + (to - from) * (1 - Math.exp(-dt / seconds));
+
+    const energy = THREE.MathUtils.clamp(
+      levels.loudness * 0.4 + events.drive * 0.6,
+      0,
+      1,
+    );
+    this.energy = ease(this.energy, energy, energy > this.energy ? 0.5 : 1.2);
 
     // The drop's size settles just after it lands, so follow it live.
     if (events.drop > 0) {
       this.drop.z = this.random() * 100;
-      this.shock = 1;
       this.reseed();
     }
     this.drop.x = Math.min(60, events.dropAge);
-    this.drop.y = events.dropStrength;
+    this.drop.y =
+      events.dropStrength *
+      THREE.MathUtils.smoothstep(events.dropAge, 0, DROP_RISE);
 
     this.flareAge = Math.min(SPENT, this.flareAge + dt);
     if (events.downbeat) {
       this.flareAge = 0;
       // Downbeats keep marking the bar in a breakdown, only more softly.
-      this.flare = 0.45 + events.drive * 0.55;
+      this.flarePush = 0.25 + events.drive * 0.6;
     }
-    this.flare *= Math.exp(-dt / 0.42);
+    this.flarePush *= Math.exp(-dt / 0.5);
+    this.flare = ease(this.flare, this.flarePush, 0.07);
 
-    const ease = (from: number, to: number, seconds: number) =>
-      from + (to - from) * (1 - Math.exp(-dt / seconds));
     const bass = levels.bass * (0.3 + events.drive * 0.7);
-    this.swell = ease(this.swell, bass, bass > this.swell ? 0.03 : 0.16);
-    this.bassLobes = ease(this.bassLobes, 2 + events.bassPitch * 7, 0.09);
-    this.bassPhase += dt * (9 + events.bassPitch * 16);
+    this.swell = ease(this.swell, bass, bass > this.swell ? 0.06 : 0.26);
+    this.bassLobes = ease(this.bassLobes, 2 + events.bassPitch * 7, 0.2);
+    this.bassPhase += dt * (6 + events.bassPitch * 10);
     this.infall += dt * (0.25 + events.tension * 1.5);
 
     this.spin(dt, beat, events.tension);
 
-    this.shock *= Math.exp(-dt / 0.09);
-    const jolt = this.shock * (0.0035 + events.drive * 0.0035);
-    this.shake.set(
-      Math.sin(this.time * 71) * jolt,
-      Math.cos(this.time * 83) * jolt,
-    );
     // Push in through a build, then throw the camera back on the drop.
     const recoil =
       this.drop.y *
       Math.exp(-this.drop.x / 1.1) *
       (1 - Math.exp(-this.drop.x / 0.05));
     const zoom = 1 + events.tension * 0.42 - recoil * 0.34;
-    this.zoom = ease(this.zoom, zoom, events.dropAge < 0.5 ? 0.06 : 0.3);
+    this.zoom = ease(this.zoom, zoom, events.dropAge < 0.5 ? 0.14 : 0.3);
 
     this.aim(dt, looks);
     this.publish();
@@ -172,29 +206,36 @@ export class PulsarMotion {
   }
 
   /**
-   * Half a turn per bar, so one of the two beams faces the viewer on every
-   * downbeat. A build spins the star up off the grid; once the tension goes,
-   * it eases back into step.
+   * Half a turn every two bars, so one of the two beams faces the viewer on
+   * every other downbeat. Most of the picture turns with the star, so it reads
+   * as the whole view turning: keep it slow. A build spins the star up to
+   * three times as fast, off the grid; once the tension goes, it eases back
+   * into step.
    */
   private spin(dt: number, beat: LiveBeatState, tension: number): void {
     if (beat.barSeconds !== null) this.barSeconds = beat.barSeconds;
     const onGrid = beat.barPhase !== null && this.barSeconds !== null;
     const base =
-      onGrid && this.barSeconds !== null ? 0.5 / this.barSeconds : FREE_SPIN;
-    const rate = base * (1 + tension * tension * 3.2);
-    this.spinRate += (rate - this.spinRate) * (1 - Math.exp(-dt / 0.2));
+      onGrid && this.barSeconds !== null
+        ? 0.5 / (this.barSeconds * BARS_PER_HALF_TURN)
+        : FREE_SPIN;
+    const rate = base * (1 + tension * tension * BUILD_SPIN);
+    this.spinRate += (rate - this.spinRate) * (1 - Math.exp(-dt / 0.8));
     this.turns += this.spinRate * dt;
     this.diskTurns += this.spinRate * dt * 0.3;
     if (onGrid && beat.barPhase !== null) {
-      const error = wrapHalf(beat.barPhase / 2 - this.turns);
-      const pull = 5 * Math.max(0, 1 - tension * 3);
+      const bar = (beat.barNumber - 1) % BARS_PER_HALF_TURN;
+      const error = wrapHalf(
+        (bar + beat.barPhase) / (2 * BARS_PER_HALF_TURN) - this.turns,
+      );
+      const pull = 1.5 * Math.max(0, 1 - tension * 3);
       this.turns += error * (1 - Math.exp(-dt * pull));
     }
   }
 
   private aim(dt: number, looks: THREE.Vector3): void {
     const weights = [looks.x, looks.y, looks.z];
-    const blend = 1 - Math.exp(-dt / 0.9);
+    const blend = 1 - Math.exp(-dt / 2.5);
     const angle = (key: keyof Pose) => {
       this.lean[key] += (this.leanTarget[key] - this.lean[key]) * blend;
       const pose = POSES.reduce((sum, p, i) => sum + p[key] * weights[i], 0);
@@ -205,7 +246,7 @@ export class PulsarMotion {
       70 * RADIANS,
       angle("inclination") + Math.sin(this.time * 0.11) * 4 * RADIANS,
     );
-    const roll = angle("roll") + Math.sin(this.time * 0.07) * 7 * RADIANS;
+    const roll = angle("roll") + Math.sin(this.time * 0.05) * 5 * RADIANS;
     const obliquity = angle("obliquity");
 
     this.spinAxis.set(
@@ -227,23 +268,31 @@ export class PulsarMotion {
   }
 
   private publish(): void {
+    // Quiet passages still show every hit, only softly.
+    const scale = 0.3 + this.energy * 0.7;
+    this.kick.set(SPENT, 0);
     this.hits.kicks.forEach(({ x: age, y: strength }, i) => {
       const fade = THREE.MathUtils.smoothstep(age, 1.5, 2);
       this.rings[i].set(
         0.05 + age * (0.5 + strength * 0.2),
-        strength * Math.exp(-age * 1.9) * (1 - fade),
+        strength * scale * envelope(age, 0.07, 0.5) * (1 - fade),
         0.026 * strength * THREE.MathUtils.smoothstep(age, 0, 0.25),
-        Math.exp(-age * 3),
+        envelope(age, 0.05, 0.33),
       );
+      if (age < this.kick.x) this.kick.set(age, strength * scale);
     });
     this.quake = 0;
     this.hits.snares.forEach(({ x: age, y: strength, z: seed }, i) => {
-      this.quake += strength * Math.exp(-age * 7);
+      this.quake += strength * scale * envelope(age, 0.04, 0.15);
       this.shards[i].set(
         seed,
         1 - Math.exp(-age * 2.3),
-        age > 1.1 ? 0 : strength * Math.exp(-age * 4.2) * 1.15,
+        strength *
+          scale *
+          envelope(age, 0.07, 0.25) *
+          (1 - THREE.MathUtils.smoothstep(age, 0.8, 1.2)),
       );
     });
+    softGlints(this.hits.hats, this.glints, scale);
   }
 }

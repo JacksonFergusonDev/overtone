@@ -7,6 +7,8 @@
 //! windows.
 
 #[cfg(feature = "gpu")]
+pub mod black_hole;
+#[cfg(feature = "gpu")]
 mod change;
 #[cfg(feature = "gpu")]
 pub mod clock;

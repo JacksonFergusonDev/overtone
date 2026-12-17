@@ -114,9 +114,9 @@ impl Default for Motion {
                 change.jump(HYPERCUBE);
                 change
             },
-            axis: [0.0, 1.0, 0.0],
-            eye: [0.0, 0.0, DISTANCE],
-            frame: [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            axis: Vec3::Y,
+            eye: Vec3::new(0.0, 0.0, DISTANCE),
+            frame: [Vec3::X, Vec3::Z],
             turn: 0.0,
             grip: 1.0,
             variation: 0.0,
@@ -140,13 +140,13 @@ impl Default for Motion {
             mids: 0.0,
             drop_age: SPENT,
             drop: 0.0,
-            waves: [[0.0; 4]; WAVES],
-            origins: [[0.0; 4]; WAVES],
-            leans: [[0.0; 4]; WAVES],
-            folds: [[0.0; 4]; WAVES],
-            jets: [[0.0; 4]; JETS],
-            streams: [[0.0; 4]; STREAMS],
-            glints: [[0.0; 4]; GLINTS],
+            waves: [Vec4::ZERO; WAVES],
+            origins: [Vec4::ZERO; WAVES],
+            leans: [Vec4::ZERO; WAVES],
+            folds: [Vec4::ZERO; WAVES],
+            jets: [Vec4::ZERO; JETS],
+            streams: [Vec4::ZERO; STREAMS],
+            glints: [Vec4::ZERO; GLINTS],
             kicks: Hits::new(),
             snares: Hits::new(),
             hats: Hits::new(),
@@ -172,8 +172,8 @@ impl Motion {
         if jump {
             self.change.jump(look);
         } else {
-            let [x, y, z, _] = self.random.anywhere();
-            self.change.start(look, [x, y, z]);
+            let dir = self.random.anywhere().truncate();
+            self.change.start(look, dir);
         }
         self.looks = self.change.weights();
     }
@@ -197,7 +197,7 @@ impl Motion {
         if events.kick.hit && self.since_wave >= WAVE_GAP {
             let seed = self.random.next() * 100.0;
             let slot = self.kicks.add(events.kick.strength, seed);
-            self.origins[slot] = self.random.anywhere().map(|x| x * 0.16);
+            self.origins[slot] = self.random.anywhere() * 0.16;
             self.leans[slot] = self.random.anywhere();
             self.folds[slot] = self.random.anywhere();
             self.since_wave = 0.0;
@@ -245,35 +245,35 @@ impl Motion {
     fn react(&mut self, dt: f32, events: &MusicEvents) {
         for (wave, kick) in self.waves.iter_mut().zip(&self.kicks.slots) {
             let fade = 1.0 - smoothstep(0.55, 0.95, kick.age);
-            *wave = [
+            *wave = Vec4::new(
                 0.1 + kick.age * WAVE_SPEED,
                 kick.strength * (-kick.age * 6.5).exp() * fade,
                 kick.strength * (-kick.age * 5.0).exp() * fade,
                 kick.seed,
-            ];
+            );
         }
         for (jet, snare) in self.jets.iter_mut().zip(&self.snares.slots) {
             // A short, hard push; the fluid carries it on from there.
             let push =
                 snare.strength * smoothstep(0.0, 0.02, snare.age) * (-snare.age / 0.09).exp();
             let heat = snare.strength * (-snare.age / 0.16).exp();
-            *jet = [
+            *jet = Vec4::new(
                 snare.seed,
                 snare.age,
                 if push > 0.004 { push } else { 0.0 },
                 if heat > 0.004 { heat } else { 0.0 },
-            ];
+            );
         }
         for (glint, hat) in self.glints.iter_mut().zip(&self.hats.slots) {
             let level = hat.strength * (-hat.age * 8.5).exp();
-            *glint = [
+            *glint = Vec4::new(
                 (hat.seed * 37.0).floor(),
                 if level > 0.01 { level } else { 0.0 },
                 0.0,
                 0.0,
-            ];
+            );
         }
-        let hats: f32 = self.glints.iter().map(|g| g[1]).sum();
+        let hats: f32 = self.glints.iter().map(|g| g.y).sum();
         self.shiver = ease(self.shiver, hats.min(1.2), 0.04, dt);
         self.rings = self.beat * self.beat;
         self.stir += dt * (1.1 + events.drive * 0.9 + self.bass * 1.2);
@@ -307,11 +307,10 @@ impl Motion {
             self.stir * 0.06 + self.turn * 0.15,
         );
         self.turn += dt * self.spin * 0.8;
-        let side = normalize(cross(self.axis, [1.0, 0.0, 0.0]));
-        let other = cross(side, self.axis);
+        let side = self.axis.cross(Vec3::X).normalize_or_zero();
+        let other = side.cross(self.axis);
         let (sin, cos) = self.turn.sin_cos();
-        let mix = |a: f32, b: f32| [0, 1, 2].map(|i| side[i] * a + other[i] * b);
-        self.frame = [mix(cos, sin), mix(-sin, cos)];
+        self.frame = [side * cos + other * sin, -side * sin + other * cos];
     }
 
     fn glide(&mut self, dt: f32, events: &MusicEvents) {
@@ -334,29 +333,16 @@ impl Motion {
             + self.looks[1] * 0.6
             + self.looks[4] * 0.2;
         let (sin, cos) = lift.sin_cos();
-        self.eye = [
+        self.eye = Vec3::new(
             self.yaw.sin() * cos * self.distance,
             sin * self.distance,
             self.yaw.cos() * cos * self.distance,
-        ];
+        );
         // The axis wanders, so smoke rings never leave twice the same way.
         let lean = 0.35 * (1.0 - self.looks[2] * 0.5) + 0.15 * (self.time * 0.05).sin();
         let around = self.time * 0.061;
-        self.axis = normalize([lean * around.sin(), 1.0, lean * around.cos()]);
+        self.axis = Vec3::new(lean * around.sin(), 1.0, lean * around.cos()).normalize_or_zero();
     }
-}
-
-pub fn normalize(v: Vec3) -> Vec3 {
-    let length = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
-    v.map(|x| x / length)
-}
-
-pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 #[cfg(test)]
@@ -457,12 +443,7 @@ mod tests {
                 (step - 300) as f32 * DT
             };
             motion.update(DT, &events, &Levels::default());
-            let moved = last
-                .iter()
-                .zip(&motion.eye)
-                .map(|(a, b)| (a - b).powi(2))
-                .sum::<f32>()
-                .sqrt();
+            let moved = last.distance(motion.eye);
             assert!(moved < 0.04, "the camera jumped by {moved}");
             last = motion.eye;
         }

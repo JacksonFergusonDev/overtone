@@ -78,8 +78,8 @@ describe("Visualizer fullscreen and controls", () => {
     await user.keyboard("]");
     expect(useVisualizer.getState().scene).toBe("ink");
     // "[[" is how user-event types one "[".
-    await user.keyboard("[[[[[[[[");
-    expect(useVisualizer.getState().scene).toBe("subwoofer");
+    await user.keyboard("[[[[[[[[[[");
+    expect(useVisualizer.getState().scene).toBe("fractal");
     await user.keyboard("s");
     expect(useVisualizer.getState().scene).toBe("shuffle");
     expect(screen.getByRole("button", { name: "Shuffle" })).toHaveAttribute(
@@ -97,13 +97,13 @@ describe("Visualizer fullscreen and controls", () => {
     expect(useVisualizer.getState().scene).toBe("pulsar");
   });
 
-  it("selects the Speaker and Fractal scenes from the scene controls", async () => {
+  it("selects the Oscilloscope and Fractal scenes from the scene controls", async () => {
     const { user } = await openVisualizer();
-    const speaker = screen.getByRole("button", { name: "Speaker" });
-    expect(speaker).toHaveAttribute("aria-pressed", "false");
-    await user.click(speaker);
-    expect(useVisualizer.getState().scene).toBe("subwoofer");
-    expect(speaker).toHaveAttribute("aria-pressed", "true");
+    const oscilloscope = screen.getByRole("button", { name: "Oscilloscope" });
+    expect(oscilloscope).toHaveAttribute("aria-pressed", "false");
+    await user.click(oscilloscope);
+    expect(useVisualizer.getState().scene).toBe("oscilloscope");
+    expect(oscilloscope).toHaveAttribute("aria-pressed", "true");
 
     const fractal = screen.getByRole("button", { name: "Fractal" });
     expect(fractal).toHaveAttribute("aria-pressed", "false");

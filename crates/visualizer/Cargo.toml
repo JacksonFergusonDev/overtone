@@ -8,10 +8,12 @@ license.workspace = true
 
 [features]
 default = ["gpu"]
-gpu = ["dep:bytemuck", "dep:log", "dep:overtone-model", "dep:wgpu"]
+gpu = ["dep:bytemuck", "dep:encase", "dep:glam", "dep:log", "dep:overtone-model", "dep:wgpu"]
 
 [dependencies]
 bytemuck = { workspace = true, optional = true }
+encase = { workspace = true, optional = true }
+glam = { workspace = true, optional = true }
 log = { workspace = true, optional = true }
 overtone-model = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }

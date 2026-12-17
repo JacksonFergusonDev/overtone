@@ -72,6 +72,8 @@ comfy-table = "8.0.1"
 cpal = "0.18.2"
 dirs = "7"
 ebur128 = "0.1.11"
+encase = "0.13.0"
+glam = { version = "0.34.3", features = ["bytemuck", "encase-013"] }
 # Trained transcode detector, MIT code and weights. Pinned: a new model
 # changes verdicts and needs an analyzer version bump.
 lossprint = { version = "=1.1.0", default-features = false }

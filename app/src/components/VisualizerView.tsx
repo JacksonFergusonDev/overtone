@@ -8,7 +8,6 @@ import {
   Snowflake,
   Shuffle,
   Sparkles,
-  Speaker,
   Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -63,7 +62,6 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Zap }[] = [
   { id: "ink", label: "Ink", icon: Droplets },
   { id: "fractal", label: "Fractal", icon: Snowflake },
   { id: "oscilloscope", label: "Oscilloscope", icon: Activity },
-  { id: "subwoofer", label: "Speaker", icon: Speaker },
 ];
 
 /** How often to read the playhead while Rust draws the visualizer. */

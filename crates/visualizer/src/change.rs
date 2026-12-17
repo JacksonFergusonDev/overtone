@@ -42,7 +42,7 @@ impl<const N: usize> Default for Change<N> {
             progress: 0.0,
             back: None,
             next: None,
-            direction: [0.0, 1.0, 0.0],
+            direction: Vec3::Y,
         }
     }
 }
@@ -132,19 +132,19 @@ impl<const N: usize> Change<N> {
 
     /// Old look, new look, direction, pace.
     pub fn row(&self) -> Vec4 {
-        [
+        Vec4::new(
             self.from as f32,
             self.to as f32,
             if self.back.is_some() { -1.0 } else { 1.0 },
             self.pace() / PARTICLE_SECONDS,
-        ]
+        )
     }
 
     /// Which way the front moves, and how far it has come.
     pub fn sweep(&self) -> Vec4 {
-        let [x, y, z] = self.direction;
         // Starts just short of the shape and ends past it.
-        [x, y, z, (self.progress / SWEEP).min(1.0) * 1.05 - 0.01]
+        self.direction
+            .extend((self.progress / SWEEP).min(1.0) * 1.05 - 0.01)
     }
 }
 
@@ -153,7 +153,7 @@ mod tests {
     use super::*;
 
     const DT: f32 = 1.0 / 60.0;
-    const UP: Vec3 = [0.0, 1.0, 0.0];
+    const UP: Vec3 = Vec3::Y;
 
     fn run(change: &mut Change<5>, seconds: f32) {
         let mut last = change.weights();

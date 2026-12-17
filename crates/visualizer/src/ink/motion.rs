@@ -16,7 +16,7 @@ use super::LOOKS;
 use super::score::Score;
 use crate::change::Change;
 use crate::events::MusicEvents;
-use crate::gpu::Vec4;
+use crate::gpu::{Vec2, Vec4};
 use crate::hits::{Hits, Random, SPENT};
 use crate::levels::{Levels, ease, smoothstep};
 
@@ -25,8 +25,6 @@ pub const NIBS: usize = 7;
 pub const WHIRLS: usize = 5;
 pub const CUTS: usize = 4;
 pub const POPS: usize = 6;
-
-type Vec2 = [f32; 2];
 
 const TAU: f32 = std::f32::consts::TAU;
 const MANDALA: usize = 3;
@@ -95,20 +93,20 @@ impl Default for Motion {
             score: Score::default(),
             change: Change::default(),
             looks: [1.0, 0.0, 0.0, 0.0, 0.0],
-            extent: [1.5, 1.0],
+            extent: Vec2::new(1.5, 1.0),
             pace: 1.0,
-            wells: [[0.0; 4]; WELLS],
-            nibs: [[0.0; 4]; NIBS],
-            hairs: [[0.0; 4]; NIBS],
-            whirls: [[0.0, 0.0, 0.0, 1.0]; WHIRLS],
-            slashes: [[0.0, 0.0, 1.0, 0.0]; CUTS],
-            cuts: [[SPENT, 0.0, 0.0, 1.0]; CUTS],
-            pops: [[0.0, 0.0, 0.0, 1.0]; POPS],
-            marble: [0.0, 1.0, 0.1, COMBS[0]],
-            comb: [0.0; 4],
-            mandala: [FOLDS[0], 0.0, 1.0, 0.1],
-            foam: [CELLS[0], 0.0, 0.08, 0.0],
-            focus: [0.0, 0.0, 1.0, 0.0],
+            wells: [Vec4::ZERO; WELLS],
+            nibs: [Vec4::ZERO; NIBS],
+            hairs: [Vec4::ZERO; NIBS],
+            whirls: [Vec4::new(0.0, 0.0, 0.0, 1.0); WHIRLS],
+            slashes: [Vec4::new(0.0, 0.0, 1.0, 0.0); CUTS],
+            cuts: [Vec4::new(SPENT, 0.0, 0.0, 1.0); CUTS],
+            pops: [Vec4::new(0.0, 0.0, 0.0, 1.0); POPS],
+            marble: Vec4::new(0.0, 1.0, 0.1, COMBS[0]),
+            comb: Vec4::ZERO,
+            mandala: Vec4::new(FOLDS[0], 0.0, 1.0, 0.1),
+            foam: Vec4::new(CELLS[0], 0.0, 0.08, 0.0),
+            focus: Vec4::new(0.0, 0.0, 1.0, 0.0),
             drive: 0.0,
             tension: 0.0,
             drain: 0.0,
@@ -142,26 +140,22 @@ impl Motion {
         if jump {
             self.change.jump(look);
         } else {
-            let [x, y, z, _] = self.random.anywhere();
-            self.change.start(look, [x, y, z]);
+            let dir = self.random.anywhere().truncate();
+            self.change.start(look, dir);
         }
         self.looks = self.change.weights();
     }
 
     pub fn resize(&mut self, width: f32, height: f32) {
         let short = width.min(height).max(1.0);
-        self.extent = [width / short, height / short];
+        self.extent = Vec2::new(width / short, height / short);
     }
 
     /// How far across the picture the change's front moves, as a direction.
     pub fn sweep(&self) -> Vec2 {
-        let [x, y, ..]: Vec4 = self.change.sweep();
-        let length = x.hypot(y);
-        if length < 1e-3 {
-            [1.0, 0.0]
-        } else {
-            [x / length, y / length]
-        }
+        let sweep = self.change.sweep();
+        let dir = Vec2::new(sweep.x, sweep.y);
+        dir.try_normalize().unwrap_or(Vec2::X)
     }
 
     pub fn update(&mut self, dt: f32, events: &MusicEvents, levels: &Levels) {
@@ -175,8 +169,10 @@ impl Motion {
     }
 
     fn anywhere(&mut self, share: f32) -> Vec2 {
-        self.extent
-            .map(|side| side * self.random.between(-share, share))
+        Vec2::new(
+            self.extent.x * self.random.between(-share, share),
+            self.extent.y * self.random.between(-share, share),
+        )
     }
 
     /// Follows the levels and stores new hits.
@@ -196,18 +192,23 @@ impl Motion {
         if events.kick.hit {
             self.kicks_heard += 1;
             let slot = self.kicks.add(events.kick.strength, 0.0);
-            let [x, y] = self.kick_spot();
-            self.pops[slot] = [x, y, 0.0, 0.15];
+            let spot = self.kick_spot();
+            self.pops[slot] = Vec4::new(spot.x, spot.y, 0.0, 0.15);
         }
         if events.snare.hit {
             let bend = self.random.between(-0.9, 0.9);
             let slot = self.snares.add(events.snare.strength, bend);
             let long = self.random.between(0.55, 0.95);
             let turn = self.random.next() * TAU;
-            let [x, y] = self.anywhere(0.7);
+            let spot = self.anywhere(0.7);
             let (sin, cos) = turn.sin_cos();
-            self.slashes[slot] = [x - cos * long * 0.5, y - sin * long * 0.5, cos, sin];
-            self.cuts[slot][3] = long;
+            self.slashes[slot] = Vec4::new(
+                spot.x - cos * long * 0.5,
+                spot.y - sin * long * 0.5,
+                cos,
+                sin,
+            );
+            self.cuts[slot].w = long;
         }
         if events.downbeat {
             self.bars += 1;
@@ -243,12 +244,12 @@ impl Motion {
         match self.look() {
             0 => {
                 let well = self.wells[turn * 3 % WELLS];
-                [well[0], well[1]]
+                Vec2::new(well.x, well.y)
             }
-            MANDALA => [0.0; 2],
+            MANDALA => Vec2::ZERO,
             BRUSH => {
                 let nib = self.nibs[turn % NIBS];
-                [nib[0], nib[1]]
+                Vec2::new(nib.x, nib.y)
             }
             _ => self.anywhere(0.8),
         }
@@ -283,7 +284,7 @@ impl Motion {
     /// Moves the places each look works from.
     fn place(&mut self, dt: f32) {
         let t = self.time;
-        let [wide, tall] = self.extent;
+        let Vec2 { x: wide, y: tall } = self.extent;
         // Spread by the golden ratio, so any shape of picture fills evenly.
         let across_first = wide >= tall;
         let mut k = 0.0;
@@ -296,40 +297,40 @@ impl Motion {
                 (short, long)
             };
             let sway = [(t * 0.071 + k * 2.1).sin(), (t * 0.083 + k * 1.3).cos()];
-            *well = [
+            *well = Vec4::new(
                 x * wide * 0.86 + sway[0] * 0.14,
                 y * tall * 0.74 + sway[1] * 0.12,
                 0.026 + 0.009 * (k * 1.9 + t * 0.05).sin(),
                 k % 4.0,
-            ];
+            );
             k += 1.0;
         }
 
         let version = self.version;
         let lean = 0.35 * (t * 0.023).sin() + if version.is_multiple_of(2) { 0.0 } else { 0.9 };
-        self.marble[0] = ease(self.marble[0], lean.sin(), 1.5, dt);
-        self.marble[1] = ease(self.marble[1], lean.cos(), 1.5, dt);
-        let length = self.marble[0].hypot(self.marble[1]).max(1e-3);
-        self.marble[0] /= length;
-        self.marble[1] /= length;
-        self.marble[2] = 0.16;
-        self.marble[3] = ease(self.marble[3], COMBS[version % COMBS.len()], 1.5, dt);
-        self.comb = [
+        self.marble.x = ease(self.marble.x, lean.sin(), 1.5, dt);
+        self.marble.y = ease(self.marble.y, lean.cos(), 1.5, dt);
+        let length = self.marble.x.hypot(self.marble.y).max(1e-3);
+        self.marble.x /= length;
+        self.marble.y /= length;
+        self.marble.z = 0.16;
+        self.marble.w = ease(self.marble.w, COMBS[version % COMBS.len()], 1.5, dt);
+        self.comb = Vec4::new(
             1.5 + self.bass * 1.5,
             1.4 + self.bass * 0.8,
             0.12 * (t * 0.31).sin(),
             0.25 + 0.2 * (t * 0.17).sin(),
-        ];
+        );
 
-        self.mandala[0] = FOLDS[version % FOLDS.len()];
-        self.mandala[1] += dt * (0.03 + self.drive * 0.03 + self.tension * 0.3);
-        self.mandala[2] = 0.35 + self.bass * 0.35;
-        self.mandala[3] = 0.17;
+        self.mandala.x = FOLDS[version % FOLDS.len()];
+        self.mandala.y += dt * (0.03 + self.drive * 0.03 + self.tension * 0.3);
+        self.mandala.z = 0.35 + self.bass * 0.35;
+        self.mandala.w = 0.17;
 
-        self.foam[0] = ease(self.foam[0], CELLS[version % CELLS.len()], 1.5, dt);
-        self.foam[1] = 0.0;
-        self.foam[2] = 0.17;
-        self.foam[3] += dt * 0.006;
+        self.foam.x = ease(self.foam.x, CELLS[version % CELLS.len()], 1.5, dt);
+        self.foam.y = 0.0;
+        self.foam.z = 0.17;
+        self.foam.w += dt * 0.006;
 
         let mut k = 0.0;
         for whirl in &mut self.whirls {
@@ -337,15 +338,15 @@ impl Motion {
             let y = (t * (0.13 + k * 0.019) + k * 1.7).cos() * tall * 0.75;
             let way = if k % 2.0 < 0.5 { 1.0 } else { -1.0 };
             let radius = 0.42 - 0.26 * self.bass_pitch;
-            *whirl = [x, y, way * self.bass * self.bass * 0.45, radius];
+            *whirl = Vec4::new(x, y, way * self.bass * self.bass * 0.45, radius);
             k += 1.0;
         }
         self.brush(dt);
         // Builds gather a little off the middle, somewhere else each time.
         let turn = version as f32 * 2.4;
         let aside = if self.looks[MANDALA] > 0.5 { 0.0 } else { 0.22 };
-        self.focus[0] = ease(self.focus[0], turn.cos() * aside * wide, 1.2, dt);
-        self.focus[1] = ease(self.focus[1], turn.sin() * aside * tall, 1.2, dt);
+        self.focus.x = ease(self.focus.x, turn.cos() * aside * wide, 1.2, dt);
+        self.focus.y = ease(self.focus.y, turn.sin() * aside * tall, 1.2, dt);
     }
 
     fn brush(&mut self, dt: f32) {
@@ -365,12 +366,12 @@ impl Motion {
         for (nib, hair) in self.nibs.iter_mut().zip(&mut self.hairs) {
             let now = stroke(self.extent, self.stroke, k);
             let next = stroke(self.extent, self.stroke + 1e-2, k);
-            let angle = (next[1] - now[1]).atan2(next[0] - now[0]);
+            let angle = (next.y - now.y).atan2(next.x - now.x);
             // The short way around from the last angle.
-            let turn = angle - hair[3];
+            let turn = angle - hair.w;
             let turn = turn - (turn / TAU).round() * TAU;
-            *nib = [now[0], now[1], nib[0], nib[1]];
-            *hair = [width, k % 4.0, angle - turn, angle];
+            *nib = Vec4::new(now.x, now.y, nib.x, nib.y);
+            *hair = Vec4::new(width, k % 4.0, angle - turn, angle);
             k += 1.0;
         }
     }
@@ -378,7 +379,7 @@ impl Motion {
 
 /// Where brush `k` is after `s` seconds of painting: loops along a path that
 /// wanders over the whole picture.
-fn stroke([wide, tall]: Vec2, s: f32, k: f32) -> Vec2 {
+fn stroke(Vec2 { x: wide, y: tall }: Vec2, s: f32, k: f32) -> Vec2 {
     let way = if k % 2.0 < 0.5 { 1.0 } else { -1.0 };
     let (sin, cos) = (way * s * (1.5 + k * 0.17) + k).sin_cos();
     let size = (0.40 + 0.10 * (s * 0.4 + k).sin()) * (wide * tall / 1.5).sqrt().min(1.5);
@@ -386,10 +387,10 @@ fn stroke([wide, tall]: Vec2, s: f32, k: f32) -> Vec2 {
     // picture is left bare for long. They drift more slowly than the brush
     // goes around, or it would stop and turn on the spot.
     let place = k / NIBS as f32 * TAU;
-    [
+    Vec2::new(
         (s * 0.16 + place).sin() * wide * 0.84 + cos * size,
         (s * 0.12 + place * 3.0).sin() * tall * 0.78 + sin * size,
-    ]
+    )
 }
 
 #[cfg(test)]

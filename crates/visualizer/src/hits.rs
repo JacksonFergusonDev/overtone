@@ -81,7 +81,7 @@ impl Random {
         let y = self.between(-1.0, 1.0);
         let flat = (1.0 - y * y).sqrt();
         let (sin, cos) = ((turn + self.next() * 0.25) * std::f32::consts::TAU).sin_cos();
-        [flat * cos, y, flat * sin, 0.0]
+        Vec4::new(flat * cos, y, flat * sin, 0.0)
     }
 
     pub fn between(&mut self, low: f32, high: f32) -> f32 {
