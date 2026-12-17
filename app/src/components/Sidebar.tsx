@@ -1,17 +1,4 @@
-import {
-  ArrowLeftRight,
-  Copy,
-  Flag,
-  Layers,
-  Library,
-  Pencil,
-  Plus,
-  Settings,
-  ShieldCheck,
-  Sparkles,
-  Tags,
-  Trash2,
-} from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import {
   useEffect,
   useMemo,
@@ -47,6 +34,17 @@ import { notify, notifyError } from "../store/toasts";
 import { useTrackDrag } from "../store/trackDrag";
 import { showVibe, useUi, type View } from "../store/ui";
 import { TRACK_DRAG_TYPE } from "./TrackTable";
+import {
+  CheckIcon,
+  DuplicatesIcon,
+  LibraryIcon,
+  QuickDoubleIcon,
+  ReviewIcon,
+  SettingsIcon,
+  SyncIcon,
+  VibeIcon,
+  VisualizerIcon,
+} from "./icons";
 
 function NavItem({
   view,
@@ -312,7 +310,7 @@ function QuickDoubleNavItem() {
         openTracksInQuickDouble(ids);
       }}
     >
-      <Layers size={16} aria-hidden="true" />
+      <QuickDoubleIcon size={16} aria-hidden="true" />
       <span className="nav-label">{phone ? "Double" : "Quick Double"}</span>
       {dropState === "accept" && (
         <span className="nav-drop-pill">
@@ -361,13 +359,13 @@ export function Sidebar() {
       </div>
       <NavItem
         view="library"
-        icon={<Library size={16} aria-hidden="true" />}
+        icon={<LibraryIcon size={16} aria-hidden="true" />}
         label="Library"
         count={total}
       />
       <NavItem
         view="review"
-        icon={<Flag size={16} aria-hidden="true" />}
+        icon={<ReviewIcon size={16} aria-hidden="true" />}
         label="Needs review"
         shortLabel="Review"
         count={reviewCount}
@@ -375,7 +373,7 @@ export function Sidebar() {
       />
       <NavItem
         view="check"
-        icon={<ShieldCheck size={16} aria-hidden="true" />}
+        icon={<CheckIcon size={16} aria-hidden="true" />}
         label="Check"
         count={checkFlagged > 0 ? checkFlagged : undefined}
         highlight
@@ -383,7 +381,7 @@ export function Sidebar() {
       <QuickDoubleNavItem />
       <NavItem
         view="duplicates"
-        icon={<Copy size={16} aria-hidden="true" />}
+        icon={<DuplicatesIcon size={16} aria-hidden="true" />}
         label="Duplicates"
         shortLabel="Dupes"
       />
@@ -391,7 +389,7 @@ export function Sidebar() {
       {!phone && (
         <NavItem
           view="visualizer"
-          icon={<Sparkles size={16} aria-hidden="true" />}
+          icon={<VisualizerIcon size={16} aria-hidden="true" />}
           label="Visualizer"
         />
       )}
@@ -403,7 +401,7 @@ export function Sidebar() {
           aria-controls="sidebar-vibes"
           onClick={() => setVibesOpen((open) => !open)}
         >
-          <Tags size={16} aria-hidden="true" />
+          <VibeIcon size={16} aria-hidden="true" />
           <span className="nav-label">Vibes</span>
         </button>
       )}
@@ -481,13 +479,13 @@ export function Sidebar() {
         {!isAndroid() && (
           <NavItem
             view="sync"
-            icon={<ArrowLeftRight size={16} aria-hidden="true" />}
+            icon={<SyncIcon size={16} aria-hidden="true" />}
             label="Sync"
           />
         )}
         <NavItem
           view="settings"
-          icon={<Settings size={16} aria-hidden="true" />}
+          icon={<SettingsIcon size={16} aria-hidden="true" />}
           label="Settings"
         />
       </div>

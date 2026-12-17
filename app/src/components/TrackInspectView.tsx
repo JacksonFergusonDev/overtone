@@ -5,7 +5,6 @@ import {
   Pause,
   Play,
   RotateCcw,
-  Tag,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -69,6 +68,7 @@ import { REVIEW_ACTIONS, SecondOpinionFacts } from "./Inspector";
 import { InteractiveSpectrogram } from "./InteractiveSpectrogram";
 import { TrackDetailsPanel } from "./TrackDetailsPanel";
 import { InfoButton } from "./InfoButton";
+import { VibeIcon } from "./icons";
 
 const RETURN_LABELS: Partial<Record<View, string>> = {
   library: "Library",
@@ -371,7 +371,7 @@ function TrackInspectBody({
             title="Tag vibes (T)"
             onClick={() => openPalette()}
           >
-            <Tag size={15} aria-hidden="true" />
+            <VibeIcon size={15} aria-hidden="true" />
           </button>
 
           {sourceIndex >= 0 && (

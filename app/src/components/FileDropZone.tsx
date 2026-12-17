@@ -1,5 +1,5 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ShieldCheck, Upload } from "lucide-react";
+import { Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { droppedTrackId } from "../lib/drop";
@@ -10,6 +10,7 @@ import { playTrack } from "../store/player";
 import { dropTrackDrag, trackDragOver, useTrackDrag } from "../store/trackDrag";
 import { notify, notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";
+import { CheckIcon } from "./icons";
 
 /**
  * Listens for native OS file/folder drops (e.g. from macOS Finder) anywhere
@@ -100,7 +101,7 @@ export function FileDropZone() {
       <div className="file-drop-card">
         {hoverMode === "check" ? (
           <>
-            <ShieldCheck size={28} aria-hidden="true" />
+            <CheckIcon size={28} aria-hidden="true" />
             <p className="file-drop-title">
               Drop files, folders, or archives to check quality
             </p>

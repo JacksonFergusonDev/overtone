@@ -4,7 +4,6 @@ import {
   ScanSearch,
   SkipBack,
   SkipForward,
-  Sparkles,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -22,6 +21,7 @@ import {
 } from "../store/player";
 import { closeTrackInspect, openTrackInspect, useUi } from "../store/ui";
 import { Waveform } from "./Waveform";
+import { VisualizerIcon } from "./icons";
 
 /** Transport controls, native Rust playback status, and waveform scrubber. */
 export function PlayerBar() {
@@ -147,7 +147,7 @@ export function PlayerBar() {
         title="3D Visualizer"
         onClick={() => goTo(view === "visualizer" ? "library" : "visualizer")}
       >
-        <Sparkles size={16} aria-hidden="true" />
+        <VisualizerIcon size={16} aria-hidden="true" />
       </button>
       <div className="volume">
         <button

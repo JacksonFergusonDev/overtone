@@ -335,6 +335,18 @@ kbd {
   background: var(--selected-strong);
 }
 
+.icon-harmonic {
+  opacity: 0.5;
+}
+
+.nav-item .icon-node {
+  fill: var(--accent);
+}
+
+.nav-item.drop-target-reject .icon-node {
+  fill: currentColor;
+}
+
 .nav-label {
   flex: 1;
 }

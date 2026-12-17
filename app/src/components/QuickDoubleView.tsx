@@ -3,7 +3,6 @@ import {
   ArrowUpDown,
   ChevronDown,
   ChevronUp,
-  Layers,
   Pause,
   Play,
   RotateCcw,
@@ -92,6 +91,7 @@ import { openTrackInspect, useUi } from "../store/ui";
 import { TRACK_DRAG_TYPE } from "./TrackTable";
 import { LANE_COLORS } from "./Waveform";
 import { InfoButton } from "./InfoButton";
+import { QuickDoubleIcon } from "./icons";
 
 const COL_W = 2;
 const COL_GAP = 1;
@@ -1651,7 +1651,7 @@ export function QuickDoubleView() {
     <div className="view qd-view">
       <header className="view-header qd-header">
         <h1 className="view-title">
-          <Layers size={16} aria-hidden="true" /> Quick Double
+          <QuickDoubleIcon size={16} aria-hidden="true" /> Quick Double
         </h1>
         <InfoButton topic="quickDouble" />
         {!phone && pairSummary}
