@@ -6,7 +6,7 @@
 overtone-cli export --vibe "Dubs/Deep" --to /Volumes/USB/Dubs
 ```
 
-Name tracks by id or path, or pass `--vibe` to export every track in a vibe. Exporting needs ffmpeg (`brew install ffmpeg`).
+Name tracks by id or path, or pass `--vibe` to export every track in a vibe. The Mac app includes the ffmpeg that exporting uses; `overtone-cli` needs it installed (`brew install ffmpeg`).
 
 ## Export for the players you'll play on
 

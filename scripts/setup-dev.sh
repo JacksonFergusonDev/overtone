@@ -28,8 +28,10 @@ set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
-# Formulas the build, the hooks, and the tests need.
-REQUIRED_FORMULAE="rustup just pnpm uv prek ffmpeg"
+# Formulas the build, the hooks, and the tests need. cmake and nasm build the
+# ffmpeg the app bundles (scripts/build-ffmpeg.sh); the ffmpeg formula is what
+# the CLI and the tests use until then.
+REQUIRED_FORMULAE="rustup just pnpm uv prek ffmpeg cmake nasm"
 # Spek is for comparing spectrograms by eye (engineering/manual-verification.md).
 OPTIONAL_PACKAGES="spek"
 

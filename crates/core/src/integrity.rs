@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use overtone_ffmpeg::Ffmpeg;
+use overtone_ffmpeg::{Ffmpeg, FfmpegError};
 use overtone_library::Library;
 use overtone_model::{IntegrityCheck, TrackId, UnixMillis};
 use rayon::prelude::*;
@@ -25,6 +25,8 @@ pub struct IntegrityProgress {
     pub done: u32,
     pub total: u32,
     pub track_id: TrackId,
+    /// Whether the track was checked and found clean. `false` for a damaged
+    /// track and for one this ffmpeg has no decoder for.
     pub clean: bool,
 }
 
@@ -39,6 +41,8 @@ pub struct IntegrityRunReport {
     pub damaged: Vec<TrackId>,
     /// Tracks whose only errors are junk at the very start or end.
     pub edge_only: u32,
+    /// Tracks this ffmpeg has no decoder for. Nothing is saved for them.
+    pub unsupported: u32,
     pub ffmpeg_version: String,
     pub elapsed_ms: u64,
 }
@@ -121,12 +125,13 @@ pub fn check_tracks(
         cancelled: false,
         damaged: Vec::new(),
         edge_only: 0,
+        unsupported: 0,
         ffmpeg_version: ffmpeg.version().to_string(),
         elapsed_ms: 0,
     };
     let cancel = options.cancel.clone();
     let is_cancelled = move || cancel.as_ref().is_some_and(|f| f.load(Ordering::Relaxed));
-    let (sender, receiver) = mpsc::channel::<IntegrityCheck>();
+    let (sender, receiver) = mpsc::channel::<Result<IntegrityCheck, TrackId>>();
     let ffmpeg = &ffmpeg;
     std::thread::scope(|scope| -> Result<(), CoreError> {
         scope.spawn(move || {
@@ -139,6 +144,10 @@ pub fn check_tracks(
                         }
                         let (clean, errors) = match ffmpeg.check_integrity(path) {
                             Ok(found) => (found.is_clean(), found.errors),
+                            Err(FfmpegError::NoDecoder { .. }) => {
+                                let _ = sender.send(Err(*id));
+                                return;
+                            }
                             Err(err) => (false, vec![err.to_string()]),
                         };
                         let edge_only = !clean && only_at_edges(ffmpeg, path, *duration_ms);
@@ -155,13 +164,26 @@ pub fn check_tracks(
                             ffmpeg_version: ffmpeg.version().to_string(),
                             checked_at: now_millis(),
                         };
-                        let _ = sender.send(check);
+                        let _ = sender.send(Ok(check));
                     },
                 );
             });
         });
         let mut batch = Vec::with_capacity(SAVE_BATCH);
         for check in receiver {
+            let check = match check {
+                Ok(check) => check,
+                Err(track_id) => {
+                    report.unsupported += 1;
+                    on_progress(IntegrityProgress {
+                        done: report.checked + report.unsupported,
+                        total,
+                        track_id,
+                        clean: false,
+                    });
+                    continue;
+                }
+            };
             report.checked += 1;
             if check.is_damaged() {
                 report.damaged.push(check.track_id);
@@ -169,7 +191,7 @@ pub fn check_tracks(
                 report.edge_only += 1;
             }
             on_progress(IntegrityProgress {
-                done: report.checked,
+                done: report.checked + report.unsupported,
                 total,
                 track_id: check.track_id,
                 clean: !check.is_damaged(),
@@ -183,7 +205,7 @@ pub fn check_tracks(
         library.save_integrity_checks(&batch)?;
         Ok(())
     })?;
-    report.skipped = total.saturating_sub(report.checked);
+    report.skipped = total.saturating_sub(report.checked + report.unsupported);
     report.cancelled = report.skipped > 0;
     report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(report)

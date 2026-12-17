@@ -1,8 +1,10 @@
 //! Finding ffmpeg and checking its version.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use crate::{Ffmpeg, FfmpegError};
@@ -27,15 +29,44 @@ pub enum Origin {
     System,
 }
 
+/// Set by [`require_bundled`].
+static BUNDLED_ONLY: AtomicBool = AtomicBool::new(false);
+
+/// Makes [`Ffmpeg::locate`] ignore any ffmpeg installed on the system, so an
+/// app that ships its own copy never runs an untested version. Only
+/// [`ENV_VAR`] still overrides it. Call it once at startup.
+pub fn require_bundled() {
+    BUNDLED_ONLY.store(true, Ordering::Relaxed);
+}
+
 const FALLBACK_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
 
 pub(crate) fn locate() -> Result<Ffmpeg, FfmpegError> {
-    if let Some(path) = std::env::var_os(ENV_VAR).filter(|v| !v.is_empty()) {
+    locate_from(
+        std::env::var_os(ENV_VAR),
+        bundled_path(),
+        BUNDLED_ONLY.load(Ordering::Relaxed),
+    )
+}
+
+fn locate_from(
+    override_path: Option<OsString>,
+    bundled: Option<PathBuf>,
+    bundled_only: bool,
+) -> Result<Ffmpeg, FfmpegError> {
+    if let Some(path) = override_path.filter(|v| !v.is_empty()) {
         return probe(Path::new(&path), Origin::Environment);
     }
-    if let Some(bundled) = bundled_path() {
+    if let Some(bundled) = bundled {
         return probe(&bundled, Origin::Bundled);
     }
+    if bundled_only {
+        return Err(FfmpegError::NotBundled);
+    }
+    system()
+}
+
+fn system() -> Result<Ffmpeg, FfmpegError> {
     let path_dirs = std::env::var_os("PATH").map_or_else(Vec::new, |value| {
         std::env::split_paths(&value).collect::<Vec<_>>()
     });
@@ -181,6 +212,21 @@ mod tests {
             Ffmpeg::at(Path::new("/nonexistent/ffmpeg")),
             Err(FfmpegError::Spawn { .. })
         ));
+    }
+
+    #[test]
+    fn an_app_with_its_own_ffmpeg_never_uses_the_systems() {
+        assert!(matches!(
+            locate_from(None, None, true),
+            Err(FfmpegError::NotBundled)
+        ));
+        if let Some(ffmpeg) = crate::testing::ffmpeg() {
+            let path = ffmpeg.path().to_path_buf();
+            let bundled = locate_from(None, Some(path.clone()), true).expect("bundled");
+            assert_eq!(bundled.origin(), Origin::Bundled);
+            let chosen = locate_from(Some(path.into()), None, true).expect("override");
+            assert_eq!(chosen.origin(), Origin::Environment);
+        }
     }
 
     #[test]

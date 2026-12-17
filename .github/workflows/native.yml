@@ -87,6 +87,18 @@ jobs:
       - name: Lint Rust workspace
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+      # Tests that need ffmpeg run against the one the Mac app bundles, on both
+      # chips, instead of skipping.
+      - name: Build the bundled ffmpeg
+        if: runner.os == 'macOS'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          for tool in cmake nasm; do command -v "$tool" || brew install "$tool"; done
+          scripts/build-ffmpeg.sh
+          rm -rf target/ffmpeg # Keep the build tree out of the saved Rust cache.
+          echo "OVERTONE_FFMPEG=$PWD/app/src-tauri/binaries/ffmpeg-$TARGET" >> "$GITHUB_ENV"
+
       - name: Test Rust workspace
         run: cargo test --locked --workspace --no-fail-fast
 

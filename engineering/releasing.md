@@ -1,6 +1,6 @@
 # Releasing Overtone
 
-A release is one pushed tag. [`.github/workflows/release.yml`](../.github/workflows/release.yml) verifies the tag and changelog via `ci-cd-release-infrastructure`, reruns CI on the tagged commit, and builds the universal macOS app and dual-arch CLI in parallel. Once all checks and builds pass, it publishes a GitHub release with `latest.json` and updates the Homebrew formula. Nothing about a version is edited by hand outside `CHANGELOG.md`.
+A release is one pushed tag. [`.github/workflows/release.yml`](../.github/workflows/release.yml) verifies the tag and changelog via `ci-cd-release-infrastructure`, reruns CI on the tagged commit, and builds the macOS app and the CLI for Apple silicon and Intel in parallel. Once all checks and builds pass, it publishes a GitHub release with `latest.json` and updates the Homebrew formula. Nothing about a version is edited by hand outside `CHANGELOG.md`.
 
 ## Cutting a release
 
@@ -18,9 +18,10 @@ A version with a hyphen, such as `0.2.0-beta.1`, is published as a prerelease. P
 
 | File | Used by |
 | --- | --- |
-| `Overtone_<version>_universal.dmg` | Direct macOS downloads for Apple silicon and Intel Macs. |
-| `Overtone_<version>_universal.app.tar.gz` and `.sig` | The in-app updater, verified against `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`. |
-| `latest.json` | The updater manifest read from `releases/latest/download/latest.json`. |
+| `Overtone_<version>_apple-silicon.dmg` and `Overtone_<version>_intel.dmg` | Direct macOS downloads, one per chip. Each has only its own code, ffmpeg, and Beat This! model. |
+| `Overtone_<version>_<chip>.app.tar.gz` and `.sig` | The in-app updater, verified against `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`. |
+| `latest.json` | The updater manifest read from `releases/latest/download/latest.json`. It points each chip at its own archive. |
+| `overtone-ffmpeg-source-<version>.tar` | The source archives and build script of the LGPL ffmpeg inside the app. The license requires offering them, so never publish the app without this file. |
 | `overtone-cli-<version>-<target>.tar.gz` and `.sha256` | Homebrew (`Formula/overtone-cli.rb`) and manual CLI installs. Each archive contains `overtone-cli` and `LICENSE`. |
 
 ## Secrets

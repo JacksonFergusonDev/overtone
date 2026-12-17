@@ -32,6 +32,39 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## FFmpeg, LAME, and soxr
+
+The Mac app includes `ffmpeg`, a separate program built by `scripts/build-ffmpeg.sh` from unmodified sources and licensed under the GNU Lesser General Public License, version 2.1 or later. It contains [FFmpeg](https://ffmpeg.org) 9.1, [LAME](https://lame.sourceforge.io) 3.100 (LGPL), and [soxr](https://sourceforge.net/projects/soxr/) 0.1.3 (LGPL 2.1 or later), with PFFFT (FFTPACK license) in the Intel build. This software is based in part on the work of the Independent JPEG Group. Their license texts are in `Overtone.app/Contents/Resources/licenses`, and each [release](https://github.com/JacksonFergusonDev/overtone/releases) has their source and the build script in `overtone-ffmpeg-source-<version>.tar`.
+
+## Beat This
+
+The Mac app includes the small [Beat This!](https://github.com/CPJKU/beat_this) beat tracking model (MIT): a Core ML conversion on Apple silicon, and the ONNX file from [beat-this-rs](https://github.com/danigb/beat-this-rs) (MIT) on Intel.
+
+```text
+MIT License
+
+Copyright (c) 2025 danigb (Rust port)
+Copyright (c) 2024 Institute of Computational Perception, JKU Linz, Austria ("Beat This!" original work)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Holzhaus/serato-tags
 
 `crates/sync-serato/src/tags/` reads the cue, loop, and beatgrid tags Serato DJ writes into audio files. The byte layouts of `Serato Markers2`, `Serato Markers_` (including the `serato32` encoding), and `Serato BeatGrid`, and the way FLAC and MP4 wrap them in base64, come from the format documents in [Holzhaus/serato-tags](https://github.com/Holzhaus/serato-tags) (`docs/`). The Rust code is written for Overtone and copies none of that project's source, but the format documentation is its work, so its license is kept here.

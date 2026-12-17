@@ -34,7 +34,7 @@ The converters are not tested in CI: they need Xcode, a network download, and mi
 
 `setup-dev.sh` gets a fresh checkout ready for development: `just setup`, or `scripts/setup-dev.sh` before `just` is installed. It is bash because it runs before uv, Rust, or a current Python exist, and it sticks to what macOS's bash 3.2 supports. It assumes macOS with Homebrew and the Command Line Tools, checks for both first, and stops with the fix if either is missing (it never installs Homebrew, which needs your password, and never uses sudo).
 
-In order, it installs any missing Homebrew packages (rustup, just, pnpm, uv, prek, ffmpeg, Spek, and Node when nothing else provides it), installs the Rust toolchain pinned in `rust-toolchain.toml`, runs `just sync`, runs `prek install`, and runs `fetch_free_music.py` if `local/` has no audio. Each step reports success, a warning, or a failure with the command to retry, and later steps still run after a failure that doesn't block them. It exits non-zero if anything needs attention and is safe to rerun.
+In order, it installs any missing Homebrew packages (rustup, just, pnpm, uv, prek, ffmpeg, CMake and NASM for `build-ffmpeg.sh`, Spek, and Node when nothing else provides it), installs the Rust toolchain pinned in `rust-toolchain.toml`, runs `just sync`, runs `prek install`, and runs `fetch_free_music.py` if `local/` has no audio. Each step reports success, a warning, or a failure with the command to retry, and later steps still run after a failure that doesn't block them. It exits non-zero if anything needs attention and is safe to rerun.
 
 - **Options.** `--check` reports what is missing and changes nothing. `--skip-music`, `--music-count N`, and `--skip-optional` trim it. `--android` also runs `scripts/android.sh setup` (several GB), and with `--check` it lists the Android pieces that are missing (`scripts/android.sh check`).
 - **PATH.** It puts Homebrew's `bin` and keg-only rustup ahead of your PATH for its own run, and warns if your shell would pick a different pnpm (a Volta or npm copy that can't switch to the pinned version). It prints the line to add to `~/.zshrc` and never edits your shell configuration.
@@ -48,6 +48,7 @@ In order, it installs any missing Homebrew packages (rustup, just, pnpm, uv, pre
 - **ffmpeg.** Ubuntu 24.04 ships ffmpeg 6.1, which fails two integrity-check tests, so the script links a static ffmpeg 9 at `~/.local/bin/ffmpeg`. Put `~/.local/bin` first in PATH, or set `OVERTONE_FFMPEG`. If `~/.local/bin` already has an `ffmpeg` or `go` that the script did not put there, it leaves it alone and tells you to update or move it.
 - **Options.** `--check` reports what is missing and changes nothing. `--android` also runs `scripts/android.sh setup --build-only`, which downloads Google's command-line tools (pinned by SHA-1), platform tools, and the NDK, adds the Rust target, and skips the emulator, system image, and AVD, because a container has no KVM. `--music` also downloads the free test music, which needs archive.org.
 - **Go version.** `GO_VERSION` in the script is the newest `go` line in the `go.mod` files of the Go hooks (gitleaks and actionlint) at the revs in `.pre-commit-config.yaml`. When Renovate moves a rev past it, raise `GO_VERSION` and the two checksums (from `https://dl.google.com/go/<file>.sha256`).
+- **No bundled ffmpeg.** `build-ffmpeg.sh` builds only on macOS, so this script installs neither CMake nor NASM for it.
 - **What a new dependency needs.** Add a system library the build needs to `APT_PACKAGES`, and to the Install Linux system libraries step in `.github/workflows/native.yml`.
 
 ## Free test music
@@ -73,6 +74,6 @@ The default set works as a test corpus. Scanned and audited on December 15, 2026
 ## What is Python and what is not
 
 - `compute_unit_power.py` is Python because it parses `powermetrics` output and averages samples, which the old awk one-liner made hard to test. `tests/` runs it against a captured sample. The `sudo powermetrics` run itself is manual (see [manual verification](manual-verification.md)).
-- `build-apple-helper.sh` and `build-readme-logos.sh` stay bash: they are short sequences of `swift`, `xcrun`, `lipo`, and `inkscape` commands with almost no logic of their own.
+- `build-apple-helper.sh`, `build-ffmpeg.sh`, and `build-readme-logos.sh` stay bash: they are short sequences of `swift`, `xcrun`, `configure`, `cmake`, `make`, `lipo`, and `inkscape` commands with almost no logic of their own.
 - `setup-dev.sh`, `setup-linux.sh`, and `android.sh` are bash because they install or launch other tools, and `setup-dev.sh` runs before uv exists. See [contributor setup](#contributor-setup) and the [Android emulator preview](plans/android-port.md#local-emulator-preview-on-apple-silicon).
 - `ane-watch.c` stays C: it polls IOKit registry properties every 20 ms.

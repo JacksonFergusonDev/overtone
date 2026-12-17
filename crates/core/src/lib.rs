@@ -125,7 +125,9 @@ impl CoreError {
             Self::Rekordbox(_) => "rekordbox",
             #[cfg(feature = "dj-sync")]
             Self::Traktor(_) => "traktor",
-            Self::Ffmpeg(overtone_ffmpeg::FfmpegError::NotFound) => "ffmpeg_missing",
+            Self::Ffmpeg(
+                overtone_ffmpeg::FfmpegError::NotFound | overtone_ffmpeg::FfmpegError::NotBundled,
+            ) => "ffmpeg_missing",
             Self::Ffmpeg(_) => "ffmpeg",
             Self::Apple(overtone_apple_helper::HelperError::Command { .. }) => "apple_analysis",
             Self::Apple(_) => "apple_helper",

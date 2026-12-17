@@ -209,7 +209,11 @@ export const runIntegrity = (trackIds: TrackId[] | null) =>
     "integrity",
     (onProgress) => backend.checkIntegrity(trackIds, onProgress),
     (r) =>
-      `Checked ${r.checked} file(s): ${r.damaged.length} with errors in the music, ${r.edge_only} with harmless junk at the edges`,
+      `Checked ${r.checked} file(s): ${r.damaged.length} with errors in the music, ${r.edge_only} with harmless junk at the edges${
+        r.unsupported > 0
+          ? `, ${r.unsupported} couldn't be checked (format not supported)`
+          : ""
+      }`,
   );
 
 export const runExport = (
