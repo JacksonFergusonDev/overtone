@@ -4,8 +4,8 @@ use overtone_model::{BeatStructure, SectionKind};
 
 const VERSION: f32 = 5.0;
 const HEADER_FLOATS: usize = 23;
-const SPECTRUM_BINS: usize = 128;
-const WAVEFORM_SAMPLES: usize = 128;
+pub const SPECTRUM_BINS: usize = 128;
+pub const WAVEFORM_SAMPLES: usize = 128;
 const DECON_BANDS: usize = 4;
 const PARTIALS_START: usize =
     HEADER_FLOATS + SPECTRUM_BINS + WAVEFORM_SAMPLES + DECON_BANDS * WAVEFORM_SAMPLES;
@@ -34,6 +34,10 @@ pub struct Frame {
     /// The lowest strong partial: cycles in the 1,024-sample window, then
     /// amplitude.
     pub bass_partial: [f32; 2],
+    /// Level of each band from low to high, 0 to 1.
+    pub spectrum: [f32; SPECTRUM_BINS],
+    /// The latest stretch of the signal, about -1 to 1.
+    pub waveform: [f32; WAVEFORM_SAMPLES],
 }
 
 impl Default for Frame {
@@ -51,6 +55,8 @@ impl Default for Frame {
             hat_hit: 0.0,
             momentary_lufs: SILENT_LUFS,
             bass_partial: [0.0; 2],
+            spectrum: [0.0; SPECTRUM_BINS],
+            waveform: [0.0; WAVEFORM_SAMPLES],
         }
     }
 }
@@ -82,6 +88,8 @@ impl Frame {
             snare_hit: at(21),
             hat_hit: at(22),
             bass_partial: [at(PARTIALS_START), at(PARTIALS_START + 1)],
+            spectrum: std::array::from_fn(|i| at(HEADER_FLOATS + i)),
+            waveform: std::array::from_fn(|i| at(HEADER_FLOATS + SPECTRUM_BINS + i)),
         })
     }
 }
@@ -149,6 +157,8 @@ mod tests {
         assert!(frame.momentary_lufs > -30.0);
         // 55 Hz turns 1.17 times in 1,024 samples at 48 kHz.
         assert!((frame.bass_partial[0] - 1.17).abs() < 0.25);
+        assert!(frame.spectrum[..8].iter().any(|&level| level > 0.1));
+        assert!(frame.waveform.iter().any(|&sample| sample.abs() > 0.1));
     }
 
     #[test]
