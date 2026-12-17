@@ -9,54 +9,6 @@
  * Verdict, deck, section, and stem colors carry meaning and stay the same.
  */
 
-@font-face {
-  font-family: "DM Sans";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("./fonts/dm-sans-latin-400-normal.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "DM Sans";
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url("./fonts/dm-sans-latin-500-normal.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "DM Sans";
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url("./fonts/dm-sans-latin-600-normal.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "DM Sans";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("./fonts/dm-sans-latin-700-normal.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "JetBrains Mono";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("./fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "JetBrains Mono";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("./fonts/jetbrains-mono-latin-700-normal.woff2") format("woff2");
-}
-
 :root[data-theme="instrument"] {
   --bg: #0a0c0e;
   --bg-rgb: 10, 12, 14;
@@ -78,7 +30,7 @@
   --grid: rgba(37, 52, 60, 0.32);
   --radius: 4px;
   --font: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --label-font: var(--mono);
 }
 
 :where(:root[data-theme="instrument"]) ::selection {
@@ -129,6 +81,28 @@
 :where(:root[data-theme="instrument"]) .qd-tune-label {
   font-family: var(--mono);
   font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* The rule for monospace: anything Overtone measured, and anything labeled
+   like a control on a front panel. Names people wrote (titles, artists,
+   vibes) and explanations stay in DM Sans. */
+
+:where(:root[data-theme="instrument"]) .visualizer-scene-btn,
+:where(:root[data-theme="instrument"]) .visualizer-credit,
+:where(:root[data-theme="instrument"]) .qd-fact,
+:where(:root[data-theme="instrument"]) .qd-deck-badge,
+:where(:root[data-theme="instrument"]) .qd-drop-tag {
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+:where(:root[data-theme="instrument"]) .card-header h2,
+:where(:root[data-theme="instrument"]) .info-popover-header h2 {
+  font-family: var(--mono);
+  font-size: 11.5px;
   font-weight: 400;
   letter-spacing: 0.08em;
   text-transform: uppercase;

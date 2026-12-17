@@ -18,3 +18,12 @@ it("switches the app to the chosen theme", () => {
   expect(instrument).toBeChecked();
   expect(document.documentElement.dataset.theme).toBe("instrument");
 });
+
+it("offers the light Sleeve theme", () => {
+  render(<AppearanceCard />);
+
+  fireEvent.click(screen.getByRole("radio", { name: "Sleeve" }));
+
+  expect(screen.getByRole("radio", { name: "Sleeve" })).toBeChecked();
+  expect(document.documentElement.dataset.theme).toBe("sleeve");
+});

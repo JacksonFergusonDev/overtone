@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export const THEMES = ["overtone", "instrument"] as const;
+export const THEMES = ["overtone", "instrument", "sleeve"] as const;
 export type Theme = (typeof THEMES)[number];
 
 const THEME_KEY = "overtone.theme";

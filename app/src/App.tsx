@@ -36,8 +36,11 @@ import {
 } from "./store/player";
 import { useUi, type View } from "./store/ui";
 import { useVisualizer } from "./store/visualizer";
+import "./fonts.css";
 import "./styles.css";
+import "./details.css";
 import "./themes/instrument.css";
+import "./themes/sleeve.css";
 
 const VIEWS: { view: View; render: () => React.ReactNode }[] = [
   { view: "library", render: () => <LibraryView tableKey="library" /> },

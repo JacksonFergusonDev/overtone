@@ -421,6 +421,7 @@ export function ExpandedScrubber({
     const playedColor = cssVar("--wave-played", "#f472b6");
     const restColor = cssVar("--wave", "#475569");
     const playheadColor = cssVar("--text", "#e5e7eb");
+    const ink = cssVar("--ink-rgb", "248, 250, 252");
 
     const render = () => {
       const ctx = canvas.getContext("2d");
@@ -495,7 +496,7 @@ export function ExpandedScrubber({
           const x = Math.round(secToX(barSec));
           const isPhrase = phraseSet.has(Math.round(barSec * 20));
           ctx.fillStyle = isPhrase
-            ? "rgba(226, 232, 240, 0.28)"
+            ? `rgba(${ink}, 0.28)`
             : "rgba(148, 163, 184, 0.14)";
           ctx.fillRect(
             x,
@@ -506,7 +507,7 @@ export function ExpandedScrubber({
           const barNum = i + 1;
           if ((isPhrase || x - lastLabelX >= 34) && x - lastLabelX >= 26) {
             ctx.fillStyle = isPhrase
-              ? "rgba(226, 232, 240, 0.72)"
+              ? `rgba(${ink}, 0.72)`
               : "rgba(148, 163, 184, 0.55)";
             ctx.fillText(String(barNum), x + 3, 2);
             lastLabelX = x;
@@ -560,7 +561,7 @@ export function ExpandedScrubber({
       // Synced hover hairline.
       if (hoverSec !== null && hoverSec >= startSec && hoverSec <= endSec) {
         const hx = Math.round(secToX(hoverSec));
-        ctx.fillStyle = "rgba(248, 250, 252, 0.45)";
+        ctx.fillStyle = `rgba(${ink}, 0.45)`;
         ctx.fillRect(hx, 0, 1, h);
       }
 
@@ -607,6 +608,7 @@ export function ExpandedScrubber({
     const secToX = (sec: number) =>
       ((sec - startSec) / spanSec) * waveSize.width;
     const playheadColor = cssVar("--text", "#e5e7eb");
+    const ink = cssVar("--ink-rgb", "248, 250, 252");
 
     const render = () => {
       const ctx = canvas.getContext("2d");
@@ -618,7 +620,7 @@ export function ExpandedScrubber({
       // Subtle row backgrounds.
       INSTRUMENTS.forEach((instrument, row) => {
         const top = row * (LANE_ROW_H + LANE_GAP);
-        ctx.fillStyle = "rgba(255, 255, 255, 0.025)";
+        ctx.fillStyle = `rgba(${ink}, 0.025)`;
         ctx.fillRect(0, top, w, LANE_ROW_H);
 
         const lane = map.instruments.find((l) => l.instrument === instrument);
@@ -670,7 +672,7 @@ export function ExpandedScrubber({
 
         // Subtle drum-break marker along the bottom of the drum lane.
         if (instrument === "drum" && breaks.length > 0) {
-          ctx.fillStyle = "rgba(248, 250, 252, 0.28)";
+          ctx.fillStyle = `rgba(${ink}, 0.28)`;
           for (const br of breaks) {
             const bStart = map.bars[br.from - 1];
             const bEnd = map.bars[br.to] ?? duration;
@@ -686,7 +688,7 @@ export function ExpandedScrubber({
 
       // Faint phrase grid lines carried down through the lanes.
       if (layers.beats && duration > 0) {
-        ctx.fillStyle = "rgba(226, 232, 240, 0.14)";
+        ctx.fillStyle = `rgba(${ink}, 0.14)`;
         for (const p of map.phrase_starts) {
           if (p < startSec) continue;
           if (p > endSec) break;
@@ -696,7 +698,7 @@ export function ExpandedScrubber({
 
       // Synced hover hairline.
       if (hoverSec !== null && hoverSec >= startSec && hoverSec <= endSec) {
-        ctx.fillStyle = "rgba(248, 250, 252, 0.45)";
+        ctx.fillStyle = `rgba(${ink}, 0.45)`;
         ctx.fillRect(Math.round(secToX(hoverSec)), 0, 1, LANES_TOTAL_H);
       }
 

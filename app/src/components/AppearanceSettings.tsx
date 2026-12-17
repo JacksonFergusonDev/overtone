@@ -11,6 +11,11 @@ const OPTIONS: { theme: Theme; label: string; description: string }[] = [
     label: "Instrument",
     description: "Near-black, fine lines, and monospaced readouts.",
   },
+  {
+    theme: "sleeve",
+    label: "Sleeve",
+    description: "Light: paper, black ink, and printed headings.",
+  },
 ];
 
 export function AppearanceCard() {

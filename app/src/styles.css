@@ -27,13 +27,17 @@
   --selected-strong: rgba(244, 114, 182, 0.28);
   --wave: #475569;
   --wave-played: #f472b6;
+  /* The color canvases draw hairlines and labels in, as channels. */
+  --ink-rgb: 248, 250, 252;
   --sidebar-w: 220px;
   --inspector-w: 380px;
   --row-h: 30px;
   --radius: 6px;
   --font:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
-  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  /* Short labels drawn on canvases, such as Quick Double's transition. */
+  --label-font: var(--font);
   --cols: 28px minmax(140px, 2fr) minmax(100px, 1.3fr) 56px 48px 96px 56px 132px
     minmax(100px, 1.2fr);
 }
@@ -1459,6 +1463,22 @@ kbd {
     repeating-linear-gradient(to right, #14202570 0 1px, transparent 1px 8px),
     repeating-linear-gradient(#14202570 0 1px, transparent 1px 8px),
     #0a0c0e;
+}
+
+.theme-swatch.sleeve {
+  border-color: #b5a98f;
+  border-radius: 3px;
+  background:
+    linear-gradient(#c0266d, #c0266d) 26px 10px / 22px 3px no-repeat,
+    linear-gradient(#1c1a16, #1c1a16) 26px 20px / 16px 3px no-repeat,
+    radial-gradient(circle at 9px 18px, #1c1a16 0 3px, transparent 3.5px),
+    radial-gradient(
+      circle at 9px 18px,
+      transparent 0 7px,
+      #1c1a16 7.5px 8.5px,
+      transparent 9px
+    ),
+    linear-gradient(to right, #ece6d8 18px, #f4f0e6 18px);
 }
 
 .player-picker {

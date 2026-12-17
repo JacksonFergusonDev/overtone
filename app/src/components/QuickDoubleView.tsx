@@ -94,6 +94,7 @@ import { InfoButton } from "./InfoButton";
 import { QuickDoubleIcon } from "./icons";
 import { cssVar } from "../lib/cssVar";
 import { useTheme } from "../store/theme";
+import { StrobeLoader } from "./StrobeLoader";
 
 const COL_W = 2;
 const COL_GAP = 1;
@@ -463,7 +464,7 @@ function drawTransitionOverlay(
   // 7. Small transition pill at the top edge on Deck A.
   if (side === "a") {
     const pillText = `${formatTransitionDuration(transition.duration_bars)} ${TRANSITION_PRESET_LABELS[transition.preset]}`;
-    ctx.font = "600 10px system-ui, -apple-system, sans-serif";
+    ctx.font = `600 10px ${cssVar("--label-font", "system-ui, sans-serif")}`;
     const textW = ctx.measureText(pillText).width;
     const pillW = textW + 10;
     const pillH = 14;
@@ -1735,6 +1736,7 @@ export function QuickDoubleView() {
 
       {loading && !plan && (
         <div className="qd-empty" role="status">
+          <StrobeLoader size={28} className="qd-loading-strobe" />
           <p className="dim">
             Aligning drops, time-stretching Deck B, and locking kick transients…
           </p>

@@ -1,4 +1,4 @@
-import { Loader2, Maximize2, Minimize2 } from "lucide-react";
+import { Maximize2, Minimize2 } from "lucide-react";
 import {
   type ReactElement,
   useCallback,
@@ -60,6 +60,7 @@ import {
 } from "../store/visualizer";
 import { VisualizerCreditLink } from "./VisualizerCreditLink";
 import { InfoButton } from "./InfoButton";
+import { StrobeLoader } from "./StrobeLoader";
 
 const SCENES: {
   id: VisualizerScene;
@@ -629,7 +630,7 @@ export function VisualizerView() {
             )}
             {analyzing && (
               <span className="visualizer-chip analyzing">
-                <Loader2 size={12} className="spin" aria-hidden="true" />
+                <StrobeLoader size={13} />
                 Analyzing beats &amp; structure…
               </span>
             )}

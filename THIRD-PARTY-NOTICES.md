@@ -167,7 +167,7 @@ GNU General Public License for more details.
 
 ## DM Sans and JetBrains Mono
 
-`app/src/themes/fonts/` holds the Latin subsets of [DM Sans](https://github.com/googlefonts/dm-fonts) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) from [Fontsource](https://fontsource.org) 5.3.0, which the Instrument theme uses. Both are licensed under the SIL Open Font License 1.1.
+`app/src/fonts/` holds the Latin subset of [DM Sans](https://github.com/googlefonts/dm-fonts) from [Fontsource](https://fontsource.org) 5.3.0, which the Instrument theme uses, and a subset of [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) 2.304 built from the upstream release (see `app/src/fonts/README.md`), which every theme uses for monospace text. Both are licensed under the SIL Open Font License 1.1.
 
 ```text
 Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts) DMSans-Italic[opsz,wght].ttf: Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts)

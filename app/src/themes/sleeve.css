@@ -1,0 +1,261 @@
+/*
+ * The Sleeve theme: Overtone printed on a record sleeve. Off-white paper,
+ * black ink, serif titles like a label's, and letterspaced credits like the
+ * back of a jacket. The pink is darkened to an ink so it reads on paper.
+ *
+ * Every rule is scoped to the theme, in :where() so it adds no specificity,
+ * as in instrument.css. Verdict, deck, and section colors keep their meaning;
+ * the verdict colors are darker shades of the same hues so they read on paper.
+ * The visualizer and spectrograms stay dark: they're screens, not print.
+ */
+
+:root[data-theme="sleeve"] {
+  color-scheme: light;
+  --bg: #f4f0e6;
+  --bg-rgb: 244, 240, 230;
+  --panel: #ece6d8;
+  --panel-2: #e6dfcf;
+  --raised: #e0d8c6;
+  --raised-rgb: 224, 216, 198;
+  --line: #d4cab5;
+  --line-rgb: 212, 202, 181;
+  --line-strong: #b5a98f;
+  --text: #1c1a16;
+  --muted: #645d4f;
+  --accent: #c0266d;
+  --accent-strong: #c0266d;
+  --accent-soft: rgba(192, 38, 109, 0.1);
+  --accent-border: rgba(192, 38, 109, 0.4);
+  --focus: #c0266d;
+  --danger: #b42318;
+  --danger-soft: rgba(180, 35, 24, 0.1);
+  --warn: #9a5a06;
+  --warn-soft: rgba(161, 92, 7, 0.12);
+  --ok: #1f7a3a;
+  --ok-soft: rgba(31, 122, 58, 0.12);
+  --info: #4338ca;
+  --selected: rgba(192, 38, 109, 0.1);
+  --selected-strong: rgba(192, 38, 109, 0.16);
+  --wave: #b3a993;
+  --wave-played: #c0266d;
+  --ink-rgb: 28, 26, 22;
+  --radius: 3px;
+  --serif: ui-serif, "New York", "Noto Serif", Georgia, serif;
+}
+
+:where(:root[data-theme="sleeve"]) ::selection {
+  background: var(--text);
+  color: var(--bg);
+}
+
+/* Paper: a faint grain under the pages, printed once and tiled. */
+
+:where(:root[data-theme="sleeve"]) .main {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .11 0 0 0 0 .1 0 0 0 0 .09 0 0 0 .06 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)'/%3E%3C/svg%3E");
+}
+
+/* Type: titles set like a record label, credits like a jacket's back. */
+
+:where(:root[data-theme="sleeve"]) .view-header h1,
+:where(:root[data-theme="sleeve"]) .dialog h2,
+:where(:root[data-theme="sleeve"]) .card > h2,
+:where(:root[data-theme="sleeve"]) .card-header h2,
+:where(:root[data-theme="sleeve"]) .info-popover-header h2,
+:where(:root[data-theme="sleeve"]) .now-playing .np-title,
+:where(:root[data-theme="sleeve"]) .qd-deck-title {
+  font-family: var(--serif);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+
+:where(:root[data-theme="sleeve"]) .view-header h1 {
+  font-size: 22px;
+}
+
+:where(:root[data-theme="sleeve"]) .sidebar-heading,
+:where(:root[data-theme="sleeve"]) .head-row,
+:where(:root[data-theme="sleeve"]) .facts dt,
+:where(:root[data-theme="sleeve"]) .data-table th,
+:where(:root[data-theme="sleeve"]) .check-table th,
+:where(:root[data-theme="sleeve"]) .details-section h4,
+:where(:root[data-theme="sleeve"]) .details-subsection h5,
+:where(:root[data-theme="sleeve"]) .shortcut-groups h3,
+:where(:root[data-theme="sleeve"]) .toolbar-label,
+:where(:root[data-theme="sleeve"]) .lane-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* The view header sits on a printed double rule. */
+:where(:root[data-theme="sleeve"]) .view-header {
+  border-bottom: 3px double var(--line-strong);
+  margin-bottom: 4px;
+}
+
+/* Sidebar: the inner sleeve, a shade darker. */
+
+:where(:root[data-theme="sleeve"]) .sidebar {
+  border-right-color: var(--line-strong);
+}
+
+:where(:root[data-theme="sleeve"]) .nav-item[aria-current="page"],
+:where(:root[data-theme="sleeve"]) .vibe-button[aria-current="page"] {
+  background: var(--text);
+  color: var(--bg);
+}
+
+:where(:root[data-theme="sleeve"]) .nav-item[aria-current="page"] .nav-count {
+  color: var(--bg);
+}
+
+:root[data-theme="sleeve"] .nav-item[aria-current="page"] .icon-node {
+  fill: var(--bg);
+}
+
+/* Controls: printed outlines, with ink for the main action. */
+
+:where(:root[data-theme="sleeve"]) .btn {
+  background: transparent;
+  border-color: var(--line-strong);
+}
+
+:where(:root[data-theme="sleeve"]) .btn-primary {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}
+
+:where(:root[data-theme="sleeve"]) .btn-primary:disabled,
+:where(:root[data-theme="sleeve"]) .btn-danger:disabled {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+:where(:root[data-theme="sleeve"]) .btn-danger {
+  color: var(--danger);
+}
+
+:where(:root[data-theme="sleeve"]) .chip {
+  border-radius: 3px;
+}
+
+:where(:root[data-theme="sleeve"]) .chip[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+:where(:root[data-theme="sleeve"]) .search,
+:where(:root[data-theme="sleeve"]) .settings-form input,
+:where(:root[data-theme="sleeve"]) .field-edit input {
+  background: #fbf8f1;
+}
+
+:where(:root[data-theme="sleeve"]) .pill {
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+}
+
+:where(:root[data-theme="sleeve"]) .badge,
+:where(:root[data-theme="sleeve"]) .card,
+:where(:root[data-theme="sleeve"]) .dialog {
+  border-radius: 3px;
+}
+
+:where(:root[data-theme="sleeve"]) .card {
+  background: #f8f5ed;
+}
+
+/* Library */
+
+:where(:root[data-theme="sleeve"]) .table-body {
+  background: transparent;
+}
+
+:where(:root[data-theme="sleeve"]) .row.playing .col-title {
+  font-weight: 600;
+}
+
+/* Player: an ink disc for play. */
+
+@media (hover: hover) and (pointer: fine) {
+  :where(:root[data-theme="sleeve"]) .play-button:hover {
+    background: var(--accent);
+    color: var(--bg);
+  }
+}
+
+@media (pointer: coarse) {
+  :where(:root[data-theme="sleeve"]) .play-button:active:not(:disabled) {
+    background: var(--accent);
+  }
+}
+
+:where(:root[data-theme="sleeve"]) .waveform,
+:where(:root[data-theme="sleeve"]) .expanded-wave-frame,
+:where(:root[data-theme="sleeve"]) .overview-track,
+:where(:root[data-theme="sleeve"]) .qd-waveform {
+  background-color: #ebe5d6;
+}
+
+/* Colors written for a dark page, darkened for paper. */
+
+:where(:root[data-theme="sleeve"]) .toast {
+  background: #fbf8f1;
+  box-shadow: 0 6px 20px rgba(60, 50, 30, 0.18);
+}
+
+:where(:root[data-theme="sleeve"]) .toast-error {
+  background: #f7e3dd;
+}
+
+:where(:root[data-theme="sleeve"]) .context-menu,
+:where(:root[data-theme="sleeve"]) .info-popover,
+:where(:root[data-theme="sleeve"]) .dialog {
+  background: #fbf8f1;
+  box-shadow: 0 10px 30px rgba(60, 50, 30, 0.2);
+}
+
+:where(:root[data-theme="sleeve"]) .overlay {
+  background: rgba(40, 34, 24, 0.32);
+}
+
+:where(:root[data-theme="sleeve"]) .banner-warn,
+:where(:root[data-theme="sleeve"]) .lufs-badge {
+  color: var(--warn);
+}
+
+:where(:root[data-theme="sleeve"]) .qd-deck-badge.deck-b,
+:where(:root[data-theme="sleeve"]) .qd-cand-deck-btn.deck-b:hover {
+  color: #0369a1;
+  border-color: #0369a1;
+}
+
+:where(:root[data-theme="sleeve"]) .qd-vocal-duck-btn[aria-pressed="true"] {
+  border-color: #0369a1;
+  color: #0369a1;
+}
+
+/* The visualizer is a screen: inside it, the default dark palette. */
+
+:where(:root[data-theme="sleeve"]) .visualizer-view {
+  color-scheme: dark;
+  --bg: #0b1120;
+  --bg-rgb: 11, 17, 32;
+  --panel: #111827;
+  --panel-2: #172033;
+  --raised: #1e293b;
+  --raised-rgb: 30, 41, 59;
+  --line: #243045;
+  --line-rgb: 36, 48, 69;
+  --line-strong: #334155;
+  --text: #e5e7eb;
+  --muted: #9aa8bc;
+  --accent: #f472b6;
+  --accent-soft: rgba(244, 114, 182, 0.16);
+  --focus: #f9a8d4;
+  --ink-rgb: 248, 250, 252;
+  color: var(--text);
+}
