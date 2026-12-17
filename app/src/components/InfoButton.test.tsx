@@ -2,7 +2,7 @@ import { act, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PHONE_LAYOUT } from "../hooks/useMediaQuery";
 import { handleAndroidBack } from "../lib/androidBack";
-import { EXPLANATIONS } from "../lib/explanations";
+import { EXPLANATIONS, type Explanation } from "../lib/explanations";
 import { closeInfo, useInfo } from "../store/info";
 import { setView } from "../store/ui";
 import type { VisualizerScene } from "../store/visualizer";
@@ -105,7 +105,7 @@ describe("InfoButton", () => {
 });
 
 describe("explanations", () => {
-  const all = Object.entries(EXPLANATIONS);
+  const all: [string, Explanation][] = Object.entries(EXPLANATIONS);
 
   it("each has a title and text, and follows the writing conventions", () => {
     for (const [topic, explanation] of all) {
