@@ -485,8 +485,7 @@ export function ExpandedScrubber({
         }
 
         // Bars + bar numbers + stronger phrase starts.
-        ctx.font =
-          "10px ui-monospace, SFMono-Regular, Menlo, Monaco, monospace";
+        ctx.font = `10px ${cssVar("--mono", "ui-monospace, monospace")}`;
         ctx.textBaseline = "top";
         let lastLabelX = -100;
         for (let i = 0; i < map.bars.length; i += 1) {

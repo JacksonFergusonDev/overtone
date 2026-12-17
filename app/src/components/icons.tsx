@@ -152,3 +152,84 @@ export function SettingsIcon(props: IconProps) {
     </Icon>
   );
 }
+
+/*
+ * Visualizer scenes. Each draws what the scene shows, in the same three parts.
+ */
+
+/** Dust drawn into a swirl. */
+export function ParticlesIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M18.5 12A6.5 6.5 0 1 1 12 5.5" />
+      <Harmonic d="M16.5 3.5v.01M20.5 7v.01M3 19.5v.01M21.5 18v.01M7 21.5v.01M2.5 7.5v.01" />
+      <Node x={12} y={12} r={2.25} />
+    </Icon>
+  );
+}
+
+/** A dark sphere in a tilted disk of gas, with its two jets. */
+export function BlackHoleIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="12" cy="12" r="4.5" />
+      <Harmonic d="M2.5 13c0 2 4.3 3.5 9.5 3.5s9.5-1.5 9.5-3.5c0-1.1-1.3-2.1-3.4-2.8M5.9 10.2C3.8 10.9 2.5 11.9 2.5 13M12 2.5v2M12 19.5v2" />
+      <Node x={19.5} y={15.2} r={1.5} />
+    </Icon>
+  );
+}
+
+/** A spinning star sweeping out its two beams. */
+export function PulsarIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M10.6 9.3 8.5 2.5M13.4 9.3l2.1-6.8M10.6 14.7l-2.1 6.8M13.4 14.7l2.1 6.8" />
+      <Harmonic d="M3 12c0 1.9 4 3.5 9 3.5s9-1.6 9-3.5-4-3.5-9-3.5S3 10.1 3 12Z" />
+      <Node x={12} y={12} r={2.5} />
+    </Icon>
+  );
+}
+
+/** A drop of paint with a curl of color in it. */
+export function InkIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12 2.8c3.6 4.3 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 2.4-6.7 6-11Z" />
+      <Harmonic d="M8.8 13.6c1-1.7 2.4-1.9 3.4-.9s2.3.8 2.9-.7" />
+      <Node x={12} y={18.2} r={1.25} />
+    </Icon>
+  );
+}
+
+/** One shape folding into the next. */
+export function FractalIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12 2.5 21.5 12 12 21.5 2.5 12Z" />
+      <Harmonic d="M7.25 7.25h9.5v9.5h-9.5Z" />
+      <Node x={12} y={12} />
+    </Icon>
+  );
+}
+
+/** A trace held still on the glass. */
+export function OscilloscopeIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M5 12c1.2-4.5 2.8-4.5 4 0s2.8 4.5 4 0 2.8-4.5 4 0" />
+      <Harmonic d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" />
+      <Node x={19} y={12} r={1.5} />
+    </Icon>
+  );
+}
+
+/** Two tracks crossing, as a mix does: the scene changes on the bar. */
+export function ShuffleScenesIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M3 17h3c4.5 0 7.5-10 12-10h1.5" />
+      <Harmonic d="M3 7h3c4.5 0 7.5 10 12 10h1.5" />
+      <Node x={20} y={7} />
+    </Icon>
+  );
+}

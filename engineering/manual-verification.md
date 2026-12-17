@@ -209,6 +209,8 @@ Run the desktop app against a copy of your library under `local/` (see AGENTS.md
 Check at the default window size (1280x860) and the minimum (840x560). See [Using the desktop app](../docs/desktop-app.md) for the shortcuts.
 
 - [ ] In the packaged app, the sidebar icons look sharp at their 16 px size, and you can tell each view apart without reading its label.
+- [ ] In the visualizer picker on a window wider than 1400 px (the icons hide below that), the scene icons look sharp at 14 px, match the scene they name, and the selected scene's dot turns pink. Check both themes.
+- [ ] With **Instrument** on, open the expanded scrubber and confirm the bar numbers on the waveform are drawn in JetBrains Mono, like the labels around them.
 - [ ] In the packaged app, choose **Settings > Appearance > Instrument**: the text switches to DM Sans and JetBrains Mono (the fonts load under the app's content security policy), waveforms already on screen change color at once, and the theme is still on after you quit and reopen Overtone, with no flash of navy at launch. Check the same on an Android phone.
 - [ ] Read every (i) explanation (the text is in `app/src/lib/explanations.ts`): each is accurate for how the feature behaves today, plain enough for a DJ who isn't technical, and short. Open a few at the default and minimum window sizes, near the window edges, and on an Android phone, where they open as a sheet and back closes them.
 - [ ] Scrolling the Library table with about 20,000 tracks stays smooth, and sorting or typing in the search field doesn't stall noticeably.
