@@ -5,7 +5,12 @@ import {
   PARTIAL_FLOATS,
   WAVEFORM_SAMPLES,
 } from "./frame";
-import { findTriggerStart, OscilloscopeTrace } from "./oscilloscope";
+import {
+  findTriggerStart,
+  OscilloscopeTrace,
+  PHOSPHOR_SECONDS,
+  phosphorKeep,
+} from "./oscilloscope";
 
 describe("oscilloscope trace", () => {
   it("finds the first rising zero-crossing within the search window", () => {
@@ -64,6 +69,11 @@ describe("oscilloscope trace", () => {
       trace.update(1 / 30, wave, true, bands, partials);
     }
 
+    // Each row knows how far its trace swings from 0 V.
+    expect(trace.reach[0]).toBeCloseTo(1, 1);
+    expect(trace.reach[2]).toBeCloseTo(0.6, 2);
+    expect(trace.reach[5]).toBeCloseTo(0.4, 2);
+    expect(trace.reach[3]).toBe(0);
     // Band 0 (row 2) is positive, band 3 (row 5) is negative.
     expect(trace.bytes[2 * WAVEFORM_SAMPLES]).toBeGreaterThan(190);
     expect(trace.bytes[5 * WAVEFORM_SAMPLES]).toBeLessThan(90);
@@ -77,5 +87,28 @@ describe("oscilloscope trace", () => {
       trace.update(1 / 30, wave, true, bands, partials);
     }
     expect(trace.deconSpread).toBe(1);
+  });
+
+  it("fades the phosphor's afterglow at the same rate at any frame rate", () => {
+    // Two frames at 120 Hz keep as much as one at 60 Hz.
+    expect(phosphorKeep(1 / 120) ** 2).toBeCloseTo(phosphorKeep(1 / 60), 10);
+    expect(phosphorKeep(PHOSPHOR_SECONDS)).toBeCloseTo(Math.exp(-1), 10);
+    expect(phosphorKeep(0)).toBe(1);
+    expect(phosphorKeep(-1)).toBe(1);
+  });
+
+  it("builds a repeating trace up to full brightness and leaves a wandering one faint", () => {
+    // Glow at one pixel after a second of frames, mixed in as the scene does.
+    const glowAfter = (hitEvery: number) => {
+      let glow = 0;
+      for (let frame = 0; frame < 60; frame += 1) {
+        const beam = frame % hitEvery === 0 ? 1 : 0;
+        const keep = phosphorKeep(1 / 60);
+        glow = beam * (1 - keep) + glow * keep;
+      }
+      return glow;
+    };
+    expect(glowAfter(1)).toBeGreaterThan(0.99);
+    expect(glowAfter(8)).toBeLessThan(0.35);
   });
 });

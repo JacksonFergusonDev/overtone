@@ -237,19 +237,25 @@ export const EXPLANATIONS = {
   "visualizer.oscilloscope": {
     title: "How Oscilloscope works",
     intro: [
-      "An instrument that shows the sound itself. It draws the playing waveform like a lab oscilloscope, triggered on each cycle so steady notes hold still, with a fading phosphor trail.",
+      "An instrument that shows the sound itself. It draws the playing waveform like a lab oscilloscope, triggered on each cycle so steady notes hold still. The glass keeps a short afterglow, so a repeating note builds up brighter than a passing one.",
       "Below it the same sound is split into four frequency bands, from sub-bass to treble, so you can see which part of the mix is moving. It never draws anything the audio doesn't contain.",
     ],
   },
   "visualizer.subwoofer": {
     title: "How Speaker works",
     intro: [
-      "An X-ray side view of a three-way speaker cabinet. The cabinet stays sharp while each driver moves with its own part of the sound.",
+      "A three-way tower speaker in a dark room. Each driver moves with its own part of the sound, split like a real crossover, and blurs across as far as its cone traveled. Heavy bass pushes the dust in front of the subwoofer.",
     ],
     list: [
-      { label: "Tweeter", text: "Hats and other highs." },
-      { label: "Woofer", text: "The mids: vocals, synths, snares." },
-      { label: "Subwoofer", text: "Sub-bass and kicks." },
+      {
+        label: "Tweeter",
+        text: "Above 2.2 kHz: hats, cymbals, and the air on top.",
+      },
+      {
+        label: "Woofer",
+        text: "140 Hz to 2.2 kHz: bass lines, vocals, synths, snares.",
+      },
+      { label: "Subwoofer", text: "Below 140 Hz: sub-bass and kicks." },
     ],
   },
 } satisfies Record<string, Explanation>;

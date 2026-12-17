@@ -4,7 +4,6 @@ import type {
   VisualizerSelection,
 } from "../../store/visualizer";
 import { BlackHoleScene } from "./blackHoleScene";
-import { screenVertex } from "./cinematicShaders";
 import { FeedbackScene } from "./feedbackScene";
 import { HdrStage } from "./hdrStage";
 import { AudioLevelTracker, type LoudnessReference } from "./loudness";
@@ -16,20 +15,15 @@ import {
 import {
   SECTION_PALETTES,
   SPECTRUM_BINS,
-  WAVEFORM_SAMPLES,
   type LiveBeatState,
   type ParsedVisualizerFrame,
 } from "./frame";
-import {
-  OSCILLOSCOPE_ROWS,
-  OscilloscopeTrace,
-  oscilloscopeFragment,
-} from "./oscilloscope";
+import { OscilloscopeScene } from "./oscilloscopeScene";
 import { MusicEvents } from "./musicEvents";
 import { PulsarScene } from "./pulsarScene";
 import type { MusicState } from "./musicMap";
 import { ScenePaces, type AskPace } from "./scenePace";
-import { subwooferFragment } from "./subwoofer";
+import { SpeakerScene } from "./speakerScene";
 import type { SceneContext } from "./scene";
 import {
   BarCadence,
@@ -57,26 +51,6 @@ function signalTexture(
   return texture;
 }
 
-function screen(
-  fragmentShader: string,
-  uniforms: Record<string, THREE.IUniform>,
-) {
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(2, 2),
-    new THREE.ShaderMaterial({
-      vertexShader: screenVertex,
-      fragmentShader,
-      uniforms,
-      depthTest: false,
-      depthWrite: false,
-      toneMapped: false,
-    }),
-  );
-  mesh.frustumCulled = false;
-  mesh.renderOrder = -1;
-  return mesh;
-}
-
 /** The display's own pixel ratio, before the pace lowers it. */
 function fullPixelRatio(): number {
   return Math.min(window.devicePixelRatio || 1, 2);
@@ -88,6 +62,8 @@ export class VisualizerEngine {
   private readonly stage: HdrStage;
   private readonly pulsar: PulsarScene;
   private readonly blackHole: BlackHoleScene;
+  private readonly oscilloscope: OscilloscopeScene;
+  private readonly speaker: SpeakerScene;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 160);
   private readonly spectrumBytes = new Uint8Array(SPECTRUM_BINS);
@@ -133,18 +109,6 @@ export class VisualizerEngine {
     uAccent: { value: this.accentColor },
   };
   private readonly events = new MusicEvents();
-  private readonly oscilloscopeTrace = new OscilloscopeTrace();
-  private readonly oscilloscopeTexture = signalTexture(
-    this.oscilloscopeTrace.bytes,
-    WAVEFORM_SAMPLES,
-    OSCILLOSCOPE_ROWS,
-  );
-  private readonly oscilloscopeUniforms = {
-    ...this.uniforms,
-    uOscilloscope: { value: this.oscilloscopeTexture },
-    uPartials: { value: this.oscilloscopeTrace.partials },
-    uDeconSpread: { value: 0 },
-  };
   private readonly levels = new AudioLevelTracker();
   private readonly sceneCtx: SceneContext = {
     scene: this.scene,
@@ -166,8 +130,8 @@ export class VisualizerEngine {
     pulsar: new THREE.Group(),
     ink: new THREE.Group(),
     particles: new THREE.Group(),
-    oscilloscope: screen(oscilloscopeFragment, this.oscilloscopeUniforms),
-    subwoofer: screen(subwooferFragment, this.uniforms),
+    oscilloscope: new THREE.Group(),
+    subwoofer: new THREE.Group(),
   };
 
   private readonly variations = {
@@ -226,8 +190,14 @@ export class VisualizerEngine {
     this.scenes.blackHole.add(this.blackHole.mesh);
     this.particles = createParticleScene(this.renderer, this.sceneCtx);
     this.scenes.particles.add(this.particles.group);
-    this.oscilloscopeTrace.reset();
-    this.oscilloscopeTexture.needsUpdate = true;
+    this.oscilloscope = new OscilloscopeScene(
+      this.renderer,
+      this.stage,
+      this.uniforms,
+    );
+    this.scenes.oscilloscope.add(this.oscilloscope.mesh);
+    this.speaker = new SpeakerScene(this.renderer, this.stage, this.uniforms);
+    this.scenes.subwoofer.add(this.speaker.mesh);
 
     this.scene.add(...Object.values(this.scenes));
     this.paces.start(this.activeScene);
@@ -250,6 +220,8 @@ export class VisualizerEngine {
     this.feedback.precompile(this.camera);
     this.pulsar.precompile();
     this.blackHole.precompile();
+    this.oscilloscope.precompile();
+    this.speaker.precompile();
   }
 
   /** The scene on screen, which Shuffle picks for itself. */
@@ -301,9 +273,10 @@ export class VisualizerEngine {
       this.blackHole.reset();
     }
     if (scene === "oscilloscope" && this.activeScene !== scene) {
-      this.oscilloscopeTrace.reset();
-      this.oscilloscopeUniforms.uDeconSpread.value = 0;
-      this.oscilloscopeTexture.needsUpdate = true;
+      this.oscilloscope.reset();
+    }
+    if (scene === "subwoofer" && this.activeScene !== scene) {
+      this.speaker.reset();
     }
     const changed = this.activeScene !== scene;
     this.activeScene = scene;
@@ -347,6 +320,8 @@ export class VisualizerEngine {
     this.stage.resize(resolution.x, resolution.y);
     this.pulsar.resize(resolution.x, resolution.y);
     this.blackHole.resize(resolution.x, resolution.y);
+    this.oscilloscope.resize(resolution.x, resolution.y);
+    this.speaker.resize(resolution.x, resolution.y);
   }
 
   renderFrame(
@@ -492,17 +467,10 @@ export class VisualizerEngine {
         );
         break;
       case "oscilloscope":
-        this.oscilloscopeTrace.update(
-          dt,
-          frame.waveform,
-          frame.playing,
-          frame.bandWaves,
-          frame.partials,
-          uniforms.uVariants.value.z > 0.99,
-        );
-        this.oscilloscopeUniforms.uDeconSpread.value =
-          this.oscilloscopeTrace.deconSpread;
-        this.oscilloscopeTexture.needsUpdate = true;
+        this.oscilloscope.update(dt, frame, uniforms.uVariants.value.z > 0.99);
+        break;
+      case "subwoofer":
+        this.speaker.update(dt, frame, uniforms.uVariants.value);
         break;
       case "fractal":
         this.fractal.update(
@@ -553,12 +521,13 @@ export class VisualizerEngine {
     this.feedback.dispose();
     this.pulsar.dispose();
     this.blackHole.dispose();
+    this.oscilloscope.dispose();
+    this.speaker.dispose();
     this.stage.dispose();
     this.particles.dispose();
     this.particles.group.removeFromParent();
     this.fractal.group.removeFromParent();
     this.spectrumTexture.dispose();
-    this.oscilloscopeTexture.dispose();
     this.scene.traverse((object) => {
       if (object instanceof THREE.Mesh) {
         object.geometry.dispose();
