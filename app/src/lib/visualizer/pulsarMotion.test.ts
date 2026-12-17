@@ -134,20 +134,26 @@ describe("PulsarMotion", () => {
     expect(quiet).toBeGreaterThan(0.1);
   });
 
-  it("turns a beam toward the viewer on every downbeat", () => {
+  it("turns a beam toward the viewer on every other downbeat", () => {
     const { motion, step } = setUp();
     const bar = 1.875;
     let position = 0.7;
     for (; position < bar * 8; position += DT) step(beat(position, bar));
     const facing: number[] = [];
-    for (; position < bar * 10.5; position += DT) {
+    for (; position < bar * 12.5; position += DT) {
       step(beat(position, bar));
       facing.push(Math.abs((motion.turns * 2) % 1));
     }
-    // Half a turn per bar: the phase wraps once per bar, at the downbeat.
-    const wraps = facing.filter((v, i) => i > 0 && v < facing[i - 1] - 0.5);
-    expect(wraps).toHaveLength(2);
-    expect(facing[0]).toBeLessThan(0.05);
+    // Half a turn every two bars: the phase wraps on every other downbeat,
+    // starting with the one at bar 8.
+    const wraps = facing.flatMap((v, i) =>
+      i > 0 && v < facing[i - 1] - 0.5 ? [i] : [],
+    );
+    const twoBars = (bar * 2) / DT;
+    expect(wraps).toHaveLength(3);
+    expect(wraps[0]).toBeLessThan(3);
+    expect(Math.abs(wraps[1] - wraps[0] - twoBars)).toBeLessThan(2);
+    expect(Math.abs(wraps[2] - wraps[1] - twoBars)).toBeLessThan(2);
     motion.turns = 0;
     step(beat(0, bar));
     expect(motion.magneticAxis.z).toBeGreaterThan(0.95);
@@ -161,10 +167,23 @@ describe("PulsarMotion", () => {
       calm.step(beat(i * DT, 2));
       tense.step(beat(i * DT, 2));
     }
-    expect(tense.motion.turns).toBeGreaterThan(calm.motion.turns * 2);
+    expect(tense.motion.turns).toBeGreaterThan(calm.motion.turns * 1.5);
     expect(tense.motion.zoom).toBeGreaterThan(calm.motion.zoom + 0.3);
-    expect(tense.motion.diskTurns).toBeGreaterThan(calm.motion.diskTurns * 2);
+    expect(tense.motion.diskTurns).toBeGreaterThan(calm.motion.diskTurns * 1.5);
     expect(tense.motion.infall).toBeGreaterThan(calm.motion.infall * 3);
+  });
+
+  it("spins slowly, and at most three times as fast in a build", () => {
+    const bar = 1.875;
+    for (const tension of [0, 1]) {
+      const { motion, events, step } = setUp();
+      events.tension = tension;
+      for (let i = 0; i < 600; i += 1) step(beat(i * DT, bar));
+      const before = motion.turns;
+      for (let i = 0; i < 60; i += 1) step(beat((600 + i) * DT, bar));
+      const perSecond = motion.turns - before;
+      expect(perSecond).toBeLessThan((tension ? 3.05 : 1.05) * (0.25 / bar));
+    }
   });
 
   it("throws the camera back on a drop and picks a new angle", () => {

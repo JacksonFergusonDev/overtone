@@ -8,7 +8,7 @@
  * | Bass           | The magnetic field swells and vibrates at its pitch   |
  * | Snare or clap  | The crust cracks and sprays plasma                    |
  * | Hats           | Glints in the disk around the star                    |
- * | Downbeat       | A beam swings past the viewer and flares              |
+ * | Downbeat       | The beams flare; every other one faces the viewer     |
  * | Build          | Faster spin, infalling matter, a tightening field     |
  * | Drop           | A supernova, then a second pair of beams              |
  *
@@ -31,7 +31,11 @@ import type { AudioLevels } from "./loudness";
 import type { MusicEvents } from "./musicEvents";
 
 /** Spins per second without a beat grid. */
-const FREE_SPIN = 0.13;
+const FREE_SPIN = 0.065;
+/** Bars per half turn, so a beam faces the viewer every other downbeat. */
+const BARS_PER_HALF_TURN = 2;
+/** How much faster the star spins at the height of a build. */
+const BUILD_SPIN = 2;
 const RADIANS = Math.PI / 180;
 /** Seconds the drop's light takes to swell in. */
 const DROP_RISE = 0.15;
@@ -132,8 +136,8 @@ export class PulsarMotion {
   /** Picks a new camera angle near the current look's own. */
   reseed(): void {
     const spread = (degrees: number) => (this.random() * 2 - 1) * degrees;
-    this.leanTarget.inclination = spread(11);
-    this.leanTarget.roll = spread(24);
+    this.leanTarget.inclination = spread(9);
+    this.leanTarget.roll = spread(12);
     this.leanTarget.obliquity = spread(8);
   }
 
@@ -202,29 +206,36 @@ export class PulsarMotion {
   }
 
   /**
-   * Half a turn per bar, so one of the two beams faces the viewer on every
-   * downbeat. A build spins the star up off the grid; once the tension goes,
-   * it eases back into step.
+   * Half a turn every two bars, so one of the two beams faces the viewer on
+   * every other downbeat. Most of the picture turns with the star, so it reads
+   * as the whole view turning: keep it slow. A build spins the star up to
+   * three times as fast, off the grid; once the tension goes, it eases back
+   * into step.
    */
   private spin(dt: number, beat: LiveBeatState, tension: number): void {
     if (beat.barSeconds !== null) this.barSeconds = beat.barSeconds;
     const onGrid = beat.barPhase !== null && this.barSeconds !== null;
     const base =
-      onGrid && this.barSeconds !== null ? 0.5 / this.barSeconds : FREE_SPIN;
-    const rate = base * (1 + tension * tension * 3.2);
-    this.spinRate += (rate - this.spinRate) * (1 - Math.exp(-dt / 0.2));
+      onGrid && this.barSeconds !== null
+        ? 0.5 / (this.barSeconds * BARS_PER_HALF_TURN)
+        : FREE_SPIN;
+    const rate = base * (1 + tension * tension * BUILD_SPIN);
+    this.spinRate += (rate - this.spinRate) * (1 - Math.exp(-dt / 0.8));
     this.turns += this.spinRate * dt;
     this.diskTurns += this.spinRate * dt * 0.3;
     if (onGrid && beat.barPhase !== null) {
-      const error = wrapHalf(beat.barPhase / 2 - this.turns);
-      const pull = 5 * Math.max(0, 1 - tension * 3);
+      const bar = (beat.barNumber - 1) % BARS_PER_HALF_TURN;
+      const error = wrapHalf(
+        (bar + beat.barPhase) / (2 * BARS_PER_HALF_TURN) - this.turns,
+      );
+      const pull = 1.5 * Math.max(0, 1 - tension * 3);
       this.turns += error * (1 - Math.exp(-dt * pull));
     }
   }
 
   private aim(dt: number, looks: THREE.Vector3): void {
     const weights = [looks.x, looks.y, looks.z];
-    const blend = 1 - Math.exp(-dt / 0.9);
+    const blend = 1 - Math.exp(-dt / 2.5);
     const angle = (key: keyof Pose) => {
       this.lean[key] += (this.leanTarget[key] - this.lean[key]) * blend;
       const pose = POSES.reduce((sum, p, i) => sum + p[key] * weights[i], 0);
@@ -235,7 +246,7 @@ export class PulsarMotion {
       70 * RADIANS,
       angle("inclination") + Math.sin(this.time * 0.11) * 4 * RADIANS,
     );
-    const roll = angle("roll") + Math.sin(this.time * 0.07) * 7 * RADIANS;
+    const roll = angle("roll") + Math.sin(this.time * 0.05) * 5 * RADIANS;
     const obliquity = angle("obliquity");
 
     this.spinAxis.set(
