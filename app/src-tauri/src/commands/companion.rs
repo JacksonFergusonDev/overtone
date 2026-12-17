@@ -1351,13 +1351,7 @@ mod tests {
         );
         // Opening the track or loading it in Quick Double reads it from here.
         let loaded = phone
-            .with_library(|library| {
-                Ok(music_map::load(
-                    library,
-                    track.id,
-                    track.audio_hash.as_deref(),
-                )?)
-            })
+            .with_library(|library| music_map::load(library, track.id, track.audio_hash.as_deref()))
             .expect("load");
         assert_eq!(loaded.and_then(|m| m.bpm), Some(174.0));
 
