@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { syncWindowToTheme } from "../lib/windowTheme";
 
 export const THEMES = ["overtone", "instrument", "sleeve"] as const;
 export type Theme = (typeof THEMES)[number];
@@ -19,6 +20,7 @@ export function savedTheme(): Theme {
 /** Selects the theme's rules in `themes/`. The default theme has none. */
 function applyTheme(theme: Theme): void {
   document.documentElement.dataset.theme = theme;
+  syncWindowToTheme();
 }
 
 export const useTheme = create<{ theme: Theme }>(() => ({

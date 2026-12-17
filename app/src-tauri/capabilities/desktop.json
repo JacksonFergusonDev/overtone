@@ -11,6 +11,8 @@
     "main"
   ],
   "permissions": [
-    "core:window:allow-set-fullscreen"
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-set-background-color",
+    "core:window:allow-set-theme"
   ]
 }

@@ -5,6 +5,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 ## Unreleased
 
 - Added a light theme, **Sleeve**, in **Settings > Appearance**: off-white paper, black ink, serif titles like a record label, and letterspaced headings like the back of a jacket. The visualizer and spectrograms stay dark.
+- On a Mac, the window's title bar now takes the theme's colors instead of staying navy: paper with dark window buttons in **Sleeve**, near-black in **Instrument**.
 - Every theme borrows a few details from DJ gear: a turntable's strobe dots while something loads, LED segments in progress bars, a glow on pressed toggles like a backlit pad, a hot-cue flag on selected rows, fader caps on sliders, and a record with its needle in the run-out groove when a list is empty.
 - Monospaced text is now JetBrains Mono in every theme, including arrows and key symbols such as ⌘, ⌥, and ← in shortcuts, which used to fall back to another font. In **Instrument**, the visualizer's scene picker, Quick Double's deck and drop labels and readouts, and section headings in Settings and the (i) explanations are now monospaced too.
 - Added a second theme. **Settings > Appearance** switches between **Overtone**, the look the app has always had and still the default, and **Instrument**, which looks like lab equipment: near-black panels with fine lines, a faint grid, and monospaced labels and readouts. Overtone remembers your choice on each device.
