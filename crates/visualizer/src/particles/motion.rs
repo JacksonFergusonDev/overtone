@@ -108,8 +108,12 @@ impl Default for Motion {
     fn default() -> Self {
         Self {
             time: 0.0,
-            looks: [1.0, 0.0, 0.0, 0.0, 0.0],
-            change: Change::default(),
+            looks: [0.0, 0.0, 0.0, 0.0, 1.0],
+            change: {
+                let mut change = Change::default();
+                change.jump(HYPERCUBE);
+                change
+            },
             axis: [0.0, 1.0, 0.0],
             eye: [0.0, 0.0, DISTANCE],
             frame: [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
@@ -156,6 +160,9 @@ impl Default for Motion {
         }
     }
 }
+
+/// The look Overtone opens on: the hypercube.
+pub const HYPERCUBE: usize = 4;
 
 /// The camera's distance from the cloud at rest.
 const DISTANCE: f32 = 4.5;

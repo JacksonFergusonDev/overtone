@@ -13,7 +13,6 @@ pub mod clock;
 #[cfg(feature = "gpu")]
 pub mod events;
 #[cfg(feature = "gpu")]
-pub mod flame;
 #[cfg(feature = "gpu")]
 pub mod frame;
 #[cfg(feature = "gpu")]

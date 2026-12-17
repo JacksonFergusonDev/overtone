@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- Removed the **Flame** and **Tunnel** visualizers. **Particles** is now first in the scene list, followed by **Black Hole**, and Particles opens on the hypercube before moving through cloud, knot, galaxy, and sphere.
 - The Mac app now includes its own ffmpeg, so exporting, converting to FLAC, checking files for damage, and playing HE-AAC work without installing anything. It no longer uses an ffmpeg from Homebrew. `overtone-cli` and `overtone-server` still use the one on your system.
 - The Mac app is now a separate, smaller download for each chip: **apple-silicon** for M1 and newer, and **intel**. The Intel app includes the beat tracking model, so the Visualizer's beat grid works without downloading it. Both need macOS 11 or later.
 - **Check files** no longer reports a file as damaged when ffmpeg has no decoder for its format. It says how many it couldn't check instead.

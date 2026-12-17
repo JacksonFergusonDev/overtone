@@ -10,7 +10,6 @@ use overtone_audio::PlaybackEngine;
 use overtone_core::model::BeatStructure;
 use overtone_underlay::{Area, Underlay};
 use overtone_visualizer::Visualizer;
-use overtone_visualizer::flame::{self, Flame};
 use overtone_visualizer::frame::{BeatState, Frame};
 use overtone_visualizer::ink::{self, Ink};
 use overtone_visualizer::pace::Display;
@@ -23,7 +22,7 @@ use crate::ipc::StageArea;
 use crate::stage::look_up_display;
 
 /// The visualizers drawn here, by their names in the page.
-pub const VISUALIZERS: &[&str] = &["particles", "ink", "flame"];
+pub const VISUALIZERS: &[&str] = &["particles", "ink"];
 
 /// Longest the simulation steps at once, so a stall doesn't launch it.
 const LONGEST_STEP: f32 = 1.0 / 20.0;
@@ -616,7 +615,6 @@ fn make(
     let made: Box<dyn Visualizer> = match name {
         "particles" => Box::new(Particles::new(device, queue, format, Quality::default())),
         "ink" => Box::new(Ink::new(device, queue, format, ink::Quality::default())),
-        "flame" => Box::new(Flame::new(device, queue, format, flame::Quality::default())),
         _ => return None,
     };
     log::info!("visualizer: built {name} in {:.0?}", started.elapsed());

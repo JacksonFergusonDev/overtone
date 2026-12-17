@@ -49,7 +49,7 @@ describe("Visualizer fullscreen and controls", () => {
     expect(shell).not.toHaveClass("immersive");
 
     // Double-clicking a scene button does not toggle fullscreen.
-    fireEvent.doubleClick(screen.getByRole("button", { name: "Tunnel" }));
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Pulsar" }));
     expect(useVisualizer.getState().fullscreen).toBe(false);
 
     // Double-clicking the canvas enters fullscreen.
@@ -76,9 +76,9 @@ describe("Visualizer fullscreen and controls", () => {
     const { user } = await openVisualizer();
     expect(useVisualizer.getState().scene).toBe("pulsar");
     await user.keyboard("]");
-    expect(useVisualizer.getState().scene).toBe("blackHole");
+    expect(useVisualizer.getState().scene).toBe("ink");
     // "[[" is how user-event types one "[".
-    await user.keyboard("[[[[");
+    await user.keyboard("[[[[[[[[");
     expect(useVisualizer.getState().scene).toBe("subwoofer");
     await user.keyboard("s");
     expect(useVisualizer.getState().scene).toBe("shuffle");
