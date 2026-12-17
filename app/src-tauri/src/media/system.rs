@@ -1,8 +1,9 @@
 //! Now Playing and remote commands through `playwire`
-//! (`MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`), and display
-//! sleep through `keepawake` (an IOKit `PreventUserIdleDisplaySleep`
-//! assertion, as IINA's `SleepPreventer` once took). Both crates hold the
-//! `unsafe` FFI the workspace forbids here.
+//! (`MPNowPlayingInfoCenter` and `MPRemoteCommandCenter` on macOS, MPRIS on
+//! Linux), and display sleep through `keepawake` (an IOKit
+//! `PreventUserIdleDisplaySleep` assertion, as IINA's `SleepPreventer` once
+//! took, or `org.freedesktop.ScreenSaver`). Both crates hold the `unsafe` FFI
+//! the workspace forbids here.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,6 +12,10 @@ use playwire::{Capabilities, Event, MediaControls, PlaybackState, PlayerConfig, 
 
 use super::{NowPlayingTrack, NowPlayingTransport, file_url};
 use crate::ipc::MediaCommand;
+
+/// The `.desktop` file Tauri writes is named after the product. GNOME and KDE
+/// use it to find the app's name and icon.
+const DESKTOP_ENTRY: &str = "Overtone";
 
 type Sender = Arc<dyn Fn(MediaCommand) -> bool + Send + Sync>;
 
@@ -41,7 +46,11 @@ impl Platform {
             };
             // Without Now Playing the app still plays; only the media keys
             // and Control Center go quiet.
-            self.controls = MediaControls::new(PlayerConfig::new("Overtone"), handler).ok();
+            self.controls = MediaControls::new(
+                PlayerConfig::new("Overtone").desktop_entry(DESKTOP_ENTRY),
+                handler,
+            )
+            .ok();
         }
         let Some(controls) = self.controls.as_mut() else {
             return;
@@ -159,5 +168,60 @@ mod tests {
         assert!(!state.playing);
         assert_eq!(state.position, Duration::from_millis(12_500));
         assert_eq!(state.duration, None);
+    }
+
+    /// What a desktop's media keys and controls see. Needs a session bus, so
+    /// CI runs the tests under `dbus-run-session`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn media_keys_reach_the_app_over_mpris() {
+        use std::sync::mpsc;
+
+        const NAME: &str = "org.mpris.MediaPlayer2.Overtone";
+        if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
+            eprintln!("skipped: no D-Bus session bus");
+            return;
+        }
+        let bus = zbus::blocking::Connection::session().expect("session bus");
+        let registered = || {
+            zbus::blocking::fdo::DBusProxy::new(&bus)
+                .and_then(|dbus| Ok(dbus.name_has_owner(NAME.try_into()?)?))
+                .expect("name query")
+        };
+        let (sent, received) = mpsc::channel();
+        let mut platform = Platform::default();
+        platform.start(move |command| sent.send(command).is_ok());
+        assert!(!registered(), "nothing is published before the first track");
+
+        let track = NowPlayingTrack {
+            id: TrackId(7),
+            title: "Night Bus".into(),
+            artist: Some("Burial".into()),
+            album: None,
+            artwork: None,
+        };
+        let transport = NowPlayingTransport {
+            elapsed_sec: 1.0,
+            duration_sec: 60.0,
+            playing: true,
+        };
+        platform.publish(&track, transport);
+        let player = zbus::blocking::Proxy::new(
+            &bus,
+            NAME,
+            "/org/mpris/MediaPlayer2",
+            "org.mpris.MediaPlayer2.Player",
+        )
+        .expect("proxy");
+        let status: String = player.get_property("PlaybackStatus").expect("status");
+        assert_eq!(status, "Playing");
+        player.call_method("PlayPause", &()).expect("PlayPause");
+        assert_eq!(
+            received.recv_timeout(Duration::from_secs(5)),
+            Ok(MediaCommand::TogglePlayPause)
+        );
+
+        platform.release();
+        assert!(!registered(), "a finished track gives up the media keys");
     }
 }

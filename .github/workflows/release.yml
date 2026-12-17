@@ -1,14 +1,13 @@
 # Releases Overtone when a version tag is pushed (`just release 0.1.0` pushes
-# `main` and the tag together). It reruns CI on the tagged commit, builds a
-# Mac app and the CLI for each Mac architecture, and the home server for Linux
-# x86_64 and aarch64, publishes them as a GitHub release with
+# `main` and the tag together). It reruns CI on the tagged commit, builds the
+# desktop app and the CLI for each Mac and Linux architecture, and the home
+# server for Linux, publishes them as a GitHub release with
 # CHANGELOG.md's notes, and updates the Homebrew formula.
 #
 # Run it by hand (Actions > Release > Run workflow, or `gh workflow run
 # release.yml --ref BRANCH`) for a dry run: it checks the manifests
-# agree, reruns CI, builds and signs the app, both CLIs and both server
-# archives, writes latest.json
-# and the Homebrew formula, and uploads them all as workflow artifacts, but
+# agree, reruns CI, builds and signs the apps, the CLIs and the server
+# archives, writes latest.json and the Homebrew formula, and uploads them all as workflow artifacts, but
 # creates no release and pushes nothing to the tap. It builds the version the
 # manifests say, with the changelog's Unreleased notes.
 #
@@ -58,7 +57,7 @@ jobs:
     with:
       dry_run: ${{ github.event_name != 'push' }}
       # The CLI's targets; the matrix picks their runners.
-      targets: aarch64-apple-darwin,x86_64-apple-darwin
+      targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-unknown-linux-gnu,x86_64-unknown-linux-gnu
 
   ci:
     name: CI
@@ -198,14 +197,14 @@ jobs:
       - name: Check what is in the app
         run: |
           app="target/$TARGET/release/bundle/macos/Overtone.app/Contents"
-          for binary in Overtone overtone-apple ffmpeg; do
+          for binary in Overtone overtone-apple overtone-ffmpeg; do
             test "$(lipo -archs "$app/MacOS/$binary")" = "$ARCH"
           done
           codesign --verify --deep --strict "${app%/Contents}"
           test -s "$app/Resources/licenses/FFmpeg-COPYING.LGPLv2.1"
           grep -q "Independent JPEG Group" "$app/Resources/THIRD-PARTY-NOTICES.md"
           if [[ "$ARCH" == x86_64 ]]; then test -s "$app/Resources/models/beat_this_small.onnx"; fi
-          if [[ "$ARCH" == "$(uname -m)" ]]; then "$app/MacOS/ffmpeg" -hide_banner -version; fi
+          if [[ "$ARCH" == "$(uname -m)" ]]; then "$app/MacOS/overtone-ffmpeg" -hide_banner -version; fi
 
       - name: Collect the release files
         run: |
@@ -255,11 +254,120 @@ jobs:
       - name: Decode and encode with it
         run: |
           tar -xzf "$RUNNER_TEMP/intel/Overtone_${VERSION}_intel.app.tar.gz" -C "$RUNNER_TEMP/intel"
-          export OVERTONE_FFMPEG="$RUNNER_TEMP/intel/Overtone.app/Contents/MacOS/ffmpeg"
+          export OVERTONE_FFMPEG="$RUNNER_TEMP/intel/Overtone.app/Contents/MacOS/overtone-ffmpeg"
           "$OVERTONE_FFMPEG" -hide_banner -version
           "$OVERTONE_FFMPEG" -hide_banner -encoders > "$RUNNER_TEMP/encoders.txt"
           for encoder in aac_at libmp3lame; do grep -w "$encoder" "$RUNNER_TEMP/encoders.txt"; done
           cargo test --locked -p overtone-ffmpeg
+
+  # The Linux app, as a .deb and an AppImage for each architecture. Both are
+  # built on the oldest Ubuntu we support, because they need its glibc or newer
+  # (engineering/decisions/linux-desktop.md). Each architecture builds on its own
+  # kind of machine, so the finished app is also started here.
+  app-linux:
+    name: Build the Linux app / ${{ matrix.label }}
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: x86_64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - label: arm64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      LABEL: ${{ matrix.label }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libclang-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+            cmake nasm zlib1g-dev xdg-utils file xvfb dbus
+
+      - name: Install Rust
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
+        with:
+          toolchain: 1.100.1-${{ matrix.target }}
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+
+      - name: Install Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+
+      - name: Install frontend dependencies
+        run: pnpm --dir app install --frozen-lockfile
+
+      - name: Build the bundled ffmpeg and fetch the beat model
+        run: |
+          scripts/build-ffmpeg.sh
+          scripts/fetch-beat-model.sh
+
+      # As for the Mac app: a release signs its updates with the real key, and a
+      # dry run without it uses a throwaway one.
+      - name: Build the app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          extra_configs=()
+          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            if [[ "$DRY_RUN" != "true" ]]; then
+              echo "::error::TAURI_SIGNING_PRIVATE_KEY isn't set, so installed copies couldn't verify this update."
+              exit 1
+            fi
+            pnpm --dir app exec tauri signer generate --ci --password "" --write-keys "$RUNNER_TEMP/dry-run.key"
+            TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/dry-run.key")"
+            export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+            jq -n --rawfile pubkey "$RUNNER_TEMP/dry-run.key.pub" \
+              '{plugins: {updater: {pubkey: ($pubkey | rtrimstr("\n"))}}}' \
+              > "$RUNNER_TEMP/dry-run-updater.conf.json"
+            extra_configs+=(--config "$RUNNER_TEMP/dry-run-updater.conf.json")
+          fi
+          pnpm --dir app tauri build --target "$TARGET" --bundles deb,appimage \
+            --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.linux-bundle.conf.json \
+            ${extra_configs[@]+"${extra_configs[@]}"}
+
+      - name: Collect the release files
+        run: |
+          bundle="target/$TARGET/release/bundle"
+          out="$RUNNER_TEMP/app"
+          mkdir -p "$out"
+          for kind in deb:deb appimage:AppImage; do
+            built=("$bundle/${kind%%:*}"/*."${kind##*:}")
+            test "${#built[@]}" = 1
+            cp "${built[0]}" "$out/Overtone_${VERSION}_linux-${LABEL}.${kind##*:}"
+            cp "${built[0]}.sig" "$out/Overtone_${VERSION}_linux-${LABEL}.${kind##*:}.sig"
+          done
+
+      # Installs the package as a person would, checks what it carries, then
+      # starts both and sees that they are still running and logged no panic.
+      - name: Install and start it
+        run: scripts/check-linux-app.sh "$RUNNER_TEMP/app/Overtone_${VERSION}_linux-${LABEL}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: app-linux-${{ matrix.label }}
+          path: ${{ runner.temp }}/app/
+          if-no-files-found: error
 
   cli:
     name: Build the CLI / ${{ matrix.target }}
@@ -275,6 +383,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Install the sound library headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libclang-dev cmake pkg-config libasound2-dev
 
       - name: Build and package the CLI
         uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/build-rust-binary@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
@@ -336,7 +448,7 @@ jobs:
   # until every file is up, so nobody sees a release half there.
   publish:
     name: Publish the GitHub release
-    needs: [ verify, ci, app, intel-ffmpeg, cli, server ]
+    needs: [ verify, ci, app, intel-ffmpeg, app-linux, cli, server ]
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     permissions:
@@ -355,8 +467,8 @@ jobs:
           path: ${{ runner.temp }}/release
           merge-multiple: true
 
-      # The updater reads this from the latest release, and each Mac installs
-      # the app for its own chip.
+      # The updater reads this from the latest release, and each computer installs
+      # the app for its own chip, as the kind of package it already has.
       - name: Write the update manifest
         working-directory: ${{ runner.temp }}/release
         run: |
@@ -376,6 +488,14 @@ jobs:
                 "darwin-aarch64": {signature: $silicon_signature, url: $silicon_url},
                 "darwin-x86_64": {signature: $intel_signature, url: $intel_url}}}' \
             > latest.json
+          for target in x86_64:x86_64 aarch64:arm64; do
+            for kind in deb:deb appimage:AppImage; do
+              file="Overtone_${VERSION}_linux-${target##*:}.${kind##*:}"
+              jq --arg key "linux-${target%%:*}-${kind%%:*}" --rawfile signature "${file}.sig" --arg url "$base/$file" \
+                '.platforms[$key] = {signature: $signature, url: $url}' latest.json > latest.json.new
+              mv latest.json.new latest.json
+            done
+          done
           jq . latest.json
 
       - name: Keep the dry run's files
@@ -402,6 +522,10 @@ jobs:
             Overtone_${{ env.VERSION }}_intel.dmg
             Overtone_${{ env.VERSION }}_intel.app.tar.gz
             Overtone_${{ env.VERSION }}_intel.app.tar.gz.sig
+            Overtone_${{ env.VERSION }}_linux-*.deb
+            Overtone_${{ env.VERSION }}_linux-*.deb.sig
+            Overtone_${{ env.VERSION }}_linux-*.AppImage
+            Overtone_${{ env.VERSION }}_linux-*.AppImage.sig
             overtone-ffmpeg-source-${{ env.VERSION }}.tar
             overtone-cli-${{ env.VERSION }}-*.tar.gz
             overtone-cli-${{ env.VERSION }}-*.tar.gz.sha256

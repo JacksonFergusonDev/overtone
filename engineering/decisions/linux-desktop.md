@@ -1,0 +1,24 @@
+# Linux desktop app
+
+Decided December 16, 2026. Overtone supports macOS and Linux. Windows is not supported.
+
+## Decisions
+
+- **Packages.** One `.deb` and one AppImage for each of x86_64 and arm64, built by Tauri (`app/src-tauri/tauri.linux-bundle.conf.json`, `just build`). The `.deb` suits Debian and Ubuntu, and the AppImage runs on other distributions without installing. No `.rpm` or Flatpak yet: add one when someone asks.
+- **Supported systems.** 64-bit Linux with glibc 2.39 or newer and WebKitGTK 4.1: Ubuntu 24.04 or newer, Debian 13, and distributions of the same age. The release builds on Ubuntu 24.04 runners because the binaries need the glibc they were built with or newer, the same reason as the [home server](home-server-packaging.md).
+- **ffmpeg.** The same pinned, audio-only build as the Mac app ([the bundled build](ffmpeg.md#the-bundled-build)), built natively on each chip by `scripts/build-ffmpeg.sh`, without `aac_at`. It is named `overtone-ffmpeg` on every platform, so the `.deb` can put it in `/usr/bin` without replacing the system's. Release builds never use another ffmpeg.
+- **Beat This!** The ONNX model is bundled at `/usr/lib/Overtone/models`, as on Intel Macs, so the beat grid works offline.
+- **Media keys and screen sleep.** The macOS code runs unchanged on Linux: `playwire` publishes MPRIS over D-Bus (pure Rust, through `zbus`), and `keepawake` calls `org.freedesktop.ScreenSaver.Inhibit`. MPRIS uses the `.desktop` file's name, `Overtone`, so GNOME and KDE show the app's icon.
+- **Visualizer.** Linux uses the WebGL version in the page. The native wgpu stage draws under a transparent webview, which needs per-platform code (`crates/underlay`) that exists only for macOS and Android.
+- **Labels.** Keyboard shortcuts show Ctrl and Alt instead of ⌘ and ⌥ off a Mac (`keyLabel` in `app/src/lib/platform.ts`), and Check says "the file manager" instead of Finder. The shortcuts themselves already used `mod`, which is Ctrl off a Mac.
+- **Updates.** `latest.json` lists `linux-<arch>-deb` and `linux-<arch>-appimage`, so the updater replaces the kind of package that is installed. Like the Mac app, nothing calls the updater yet.
+
+## How it is checked
+
+- CI runs clippy and the whole Rust test suite on both Linux chips for every pull request, against the bundled ffmpeg and under `dbus-run-session`, so a test drives MPRIS the way a desktop's media keys do (`media_keys_reach_the_app_over_mpris`).
+- A release builds both packages on each chip, installs the `.deb` with apt, checks what it carries, and starts both packages under `xvfb` for 20 seconds (`scripts/check-linux-app.sh`). It fails if the app exits, logs a panic, misses a library, or never opens its library.
+- What only a person can check is in [manual verification](../manual-verification.md#linux-desktop-app): sound, media controls on a real desktop, GPU drivers, and how the window looks.
+
+## Measurements
+
+MEASUREMENTS

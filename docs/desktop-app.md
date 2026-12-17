@@ -2,6 +2,16 @@
 
 The Overtone desktop app is where you listen to tracks, check flagged files, tag vibes, and sync crates to your DJ software. You can do almost everything from the keyboard; press `?` at any time to see every shortcut.
 
+## Install
+
+Download the file for your computer from the [latest release](https://github.com/JacksonFergusonDev/overtone/releases/latest):
+
+- **Mac with Apple silicon (M1 or newer):** `Overtone_<version>_apple-silicon.dmg`. On an Intel Mac, use the `intel` one. Both need macOS 11 or later.
+- **Linux on Ubuntu, Debian, or a distribution based on them:** the `.deb` for your chip (`x86_64` for most PCs, `arm64` for Arm machines). Install it with `sudo apt install ./Overtone_<version>_linux-x86_64.deb`.
+- **Other Linux distributions:** the AppImage for your chip. Make it executable (`chmod +x Overtone_*.AppImage`) and open it.
+
+On Linux you need glibc 2.39 or newer, as in Ubuntu 24.04 or Debian 13. If the window stays blank on an NVIDIA graphics card, start Overtone with `WEBKIT_DISABLE_DMABUF_RENDERER=1`. On Linux the keyboard shortcuts below use Ctrl where they show ⌘, and Alt where they show ⌥.
+
 ## Set up your library
 
 1. Open **Settings** in the sidebar.

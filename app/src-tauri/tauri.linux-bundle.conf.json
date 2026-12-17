@@ -1,0 +1,28 @@
+{
+  "bundle": {
+    "targets": [
+      "deb",
+      "appimage"
+    ],
+    "shortDescription": "DJ library manager",
+    "longDescription": "Checks audio quality, organizes tracks into overlapping vibes without duplicating files, and syncs crates to Serato, Rekordbox, and Traktor.",
+    "externalBin": [
+      "binaries/overtone-ffmpeg"
+    ],
+    "resources": {
+      "../../LICENSE": "LICENSE",
+      "../../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
+      "binaries/ffmpeg-licenses/": "licenses/",
+      "binaries/models/beat_this_small.onnx": "models/beat_this_small.onnx"
+    },
+    "linux": {
+      "deb": {
+        "section": "sound",
+        "depends": [
+          "libasound2t64 | libasound2",
+          "zlib1g"
+        ]
+      }
+    }
+  }
+}

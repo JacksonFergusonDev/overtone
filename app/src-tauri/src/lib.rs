@@ -221,8 +221,9 @@ fn log_panics() {
 /// Panics if Tauri fails to build or run the application.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Release builds for Mac ship their own ffmpeg (tauri.sidecars.conf.json).
-    #[cfg(all(target_os = "macos", not(debug_assertions)))]
+    // Release builds ship their own ffmpeg (tauri.sidecars.conf.json and
+    // tauri.linux-bundle.conf.json).
+    #[cfg(all(any(target_os = "macos", target_os = "linux"), not(debug_assertions)))]
     overtone_core::ffmpeg::require_bundled();
 
     let app_builder = builder::<tauri::Wry>()

@@ -18,9 +18,12 @@
 //! Now Playing calls run on the main thread through the dispatcher
 //! [`MediaSession::attach`] receives. Before that (in tests) the session
 //! publishes nothing.
+//!
+//! On Linux the same calls go to MPRIS over D-Bus, which is what media keys
+//! and the GNOME and KDE media controls talk to.
 
-#[cfg(target_os = "macos")]
-mod macos;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod system;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -107,8 +110,8 @@ pub struct MediaSession {
     main: OnceLock<MainThread>,
     listener: Listener,
     published: Mutex<Published>,
-    #[cfg(target_os = "macos")]
-    platform: Arc<Mutex<macos::Platform>>,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    platform: Arc<Mutex<system::Platform>>,
 }
 
 impl MediaSession {
@@ -116,17 +119,17 @@ impl MediaSession {
     /// commands go. Registering for them waits for the first track. Call
     /// once, from setup.
     #[cfg_attr(
-        not(target_os = "macos"),
+        not(any(target_os = "macos", target_os = "linux")),
         allow(
             clippy::needless_return,
-            reason = "only macOS registers for commands after this"
+            reason = "only macOS and Linux register for commands after this"
         )
     )]
     pub fn attach(&self, main: MainThread) {
         if self.main.set(main).is_err() {
             return;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let listener = Arc::clone(&self.listener);
             let platform = Arc::clone(&self.platform);
@@ -161,7 +164,7 @@ impl MediaSession {
             return;
         };
         let action = Action::for_state(state);
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let platform = Arc::clone(&self.platform);
             self.on_main(move || {
@@ -172,7 +175,7 @@ impl MediaSession {
                 }
             });
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         self.on_main(move || drop((track, transport, action)));
     }
 
@@ -188,13 +191,16 @@ impl MediaSession {
 
     /// Keeps the display from sleeping while `awake`, as a video player does.
     #[cfg_attr(
-        not(target_os = "macos"),
-        allow(clippy::unused_self, reason = "only macOS holds the sleep assertion")
+        not(any(target_os = "macos", target_os = "linux")),
+        allow(
+            clippy::unused_self,
+            reason = "only macOS and Linux hold a sleep assertion"
+        )
     )]
     pub fn keep_display_awake(&self, awake: bool) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         lock(&self.platform).keep_display_awake(awake);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let _ = awake;
     }
 
@@ -210,7 +216,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Sends `command` to the webview. Returns whether anyone was listening.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn dispatch(listener: &Listener, command: MediaCommand) -> bool {
     lock(listener)
         .as_ref()
@@ -308,7 +314,7 @@ fn image_extension(bytes: &[u8]) -> Option<&'static str> {
 
 /// A `file://` URL for `path`, percent-encoding everything but unreserved
 /// characters and separators, so paths with spaces survive `NSURL`.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn file_url(path: &Path) -> String {
     let mut url = String::from("file://");
     for &byte in path.as_os_str().as_encoded_bytes() {

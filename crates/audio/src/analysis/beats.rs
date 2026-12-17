@@ -93,8 +93,9 @@ struct CoarseFrame {
     bands: [f32; SPECTRAL_BANDS],
 }
 
-/// The beat network inside the Mac app (`Contents/Resources/models`), if this
-/// build ships it. The Intel app does (`app/src-tauri/tauri.intel.conf.json`).
+/// The beat network inside the app, if this build ships it. The Intel Mac app
+/// (`app/src-tauri/tauri.intel.conf.json`) and the Linux app
+/// (`app/src-tauri/tauri.linux-bundle.conf.json`) do.
 fn bundled_beat_model() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let path = beat_model_beside(&exe)?;
@@ -102,8 +103,15 @@ fn bundled_beat_model() -> Option<PathBuf> {
 }
 
 fn beat_model_beside(exe: &Path) -> Option<PathBuf> {
-    let contents = exe.parent()?.parent()?;
-    Some(contents.join("Resources/models").join(BEAT_MODEL.name))
+    // Where Tauri puts resources: `Contents/Resources` on macOS, and
+    // `usr/lib/Overtone` in a Linux package or AppImage.
+    let resources = if cfg!(target_os = "macos") {
+        "Resources/models"
+    } else {
+        "lib/Overtone/models"
+    };
+    let root = exe.parent()?.parent()?;
+    Some(root.join(resources).join(BEAT_MODEL.name))
 }
 
 /// Returns the app's own copy of the MIT-licensed `Beat This!` small ONNX beat
@@ -975,23 +983,30 @@ mod tests {
         );
     }
 
-    /// `scripts/fetch-beat-model.sh` stages the Intel app's copy. A different
+    /// `scripts/fetch-beat-model.sh` stages the bundled copy. A different
     /// commit would fail the hash check and quietly download the model again.
     #[test]
-    fn the_intel_app_bundles_the_pinned_beat_model() {
+    fn the_app_bundles_the_pinned_beat_model() {
         let script = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../scripts/fetch-beat-model.sh"
         ));
         assert!(script.contains(&format!("commit={MODEL_COMMIT}\n")));
         assert!(script.contains(BEAT_MODEL.name));
+        let (exe, model) = if cfg!(target_os = "macos") {
+            (
+                "/Applications/Overtone.app/Contents/MacOS/Overtone",
+                "/Applications/Overtone.app/Contents/Resources/models/beat_this_small.onnx",
+            )
+        } else {
+            (
+                "/usr/bin/Overtone",
+                "/usr/lib/Overtone/models/beat_this_small.onnx",
+            )
+        };
         assert_eq!(
-            beat_model_beside(Path::new(
-                "/Applications/Overtone.app/Contents/MacOS/Overtone"
-            )),
-            Some(PathBuf::from(
-                "/Applications/Overtone.app/Contents/Resources/models/beat_this_small.onnx"
-            ))
+            beat_model_beside(Path::new(exe)),
+            Some(PathBuf::from(model))
         );
     }
 

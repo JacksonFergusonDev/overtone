@@ -78,7 +78,10 @@ alias check := ci
 apple-helper:
     scripts/build-apple-helper.sh
 
-# Build the audio-only ffmpeg the Mac app bundles, from pinned sources (macOS only; --arch x86_64 for Intel, --force to rebuild)
+# What a packaged app carries: its own ffmpeg, licenses, and models.
+bundle_config := if os() == "linux" { "src-tauri/tauri.linux-bundle.conf.json" } else { "src-tauri/tauri.sidecars.conf.json" }
+
+# Build the audio-only ffmpeg the app bundles, from pinned sources (--force to rebuild; on a Mac, --arch x86_64 for Intel)
 ffmpeg *args:
     scripts/build-ffmpeg.sh {{ args }}
 
@@ -93,13 +96,15 @@ dev: sync apple-helper
 
 # Build and run the app as a release behaves, without hot reload
 dev-optimized: sync apple-helper ffmpeg
-    pnpm --dir app tauri build --no-bundle --config src-tauri/tauri.sidecars.conf.json
+    {{ if os() == "linux" { "scripts/fetch-beat-model.sh" } else { "true" } }}
+    pnpm --dir app tauri build --no-bundle --config {{ bundle_config }}
     scripts/clear-conflicts.sh --binary target/release/Overtone
     target/release/Overtone
 
-# Build the macOS app bundle (target/release/bundle/macos/)
+# Build the app: a .app on macOS, a .deb and an AppImage on Linux (target/release/bundle/)
 build: sync apple-helper ffmpeg
-    pnpm --dir app tauri build --bundles app --config src-tauri/tauri.sidecars.conf.json
+    {{ if os() == "linux" { "scripts/fetch-beat-model.sh" } else { "true" } }}
+    pnpm --dir app tauri build --bundles {{ if os() == "linux" { "deb,appimage" } else { "app" } }} --config {{ bundle_config }}
 
 # One-time setup: install Android SDK/NDK and create an arm64 Pixel emulator AVD (--build-only skips the emulator, for Linux containers)
 android-setup *args:

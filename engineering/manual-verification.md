@@ -544,6 +544,22 @@ Needs a Linux machine: a Raspberry Pi 5 (and a Pi 4, or a mini PC, if you have t
 - [ ] Check the oldest glibc the release archive needs (`objdump -T overtone-server | grep GLIBC_ | sort -uV | tail -1`) against Raspberry Pi OS (Debian 13).
 - [ ] Upgrade a server that has a library from the previous release: confirm a copy appears in `backups/` and the server starts on the migrated library.
 
+## Linux desktop app
+
+Use a real Linux desktop, not a container: CI already installs both packages and starts them under `xvfb`. Try Ubuntu 24.04 or newer with GNOME, and if you can, KDE Plasma and an arm64 machine. Use copies of music, not a real library.
+
+- [ ] Install the `.deb` from a dry run (`sudo apt install ./Overtone_<version>_linux-x86_64.deb`). Overtone appears in the app launcher with its icon and opens. Remove it with `sudo apt remove overtone`.
+- [ ] The AppImage opens with a double click after `chmod +x`, and shows its icon in the dock.
+- [ ] Add a folder, scan it, and play FLAC, WAV, AIFF, MP3, and M4A files. Each sounds right, and seeking and the waveform keep up.
+- [ ] Media keys on the keyboard and the GNOME (or KDE) media controls show the title, artist, and cover, and play, pause, skip, and seek. When a track ends they go back to the previous player.
+- [ ] While the Visualizer plays full screen, the screen doesn't dim or lock. It does again after you leave it.
+- [ ] The Visualizer runs smoothly on the machine's GPU (Linux uses the WebGL version). On NVIDIA, note whether the window stays blank; if it does, try `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
+- [ ] Export a track as AAC, MP3, and FLAC and listen to each. The AAC uses ffmpeg's own encoder: note whether it sounds worse than the Mac's at 256 kbps.
+- [ ] The keyboard shortcuts overlay (`?`) and the Quick Tag palette say Ctrl and Alt, not ⌘ and ⌥, and Ctrl+K, Ctrl+F, and Ctrl+1 to Ctrl+5 work.
+- [ ] **Reveal in the file manager** in Check opens the folder with the file selected.
+- [ ] Drag files from the file manager onto the window to import them.
+- [ ] The window is legible at its minimum size (840 by 560) and on a HiDPI screen with scaling.
+
 ## Linux setup and platform boundary
 
 The Mac side is checked (see [platform boundary](platform-boundary.md#checked-on-apple-silicon)). One decision is left.

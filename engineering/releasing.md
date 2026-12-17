@@ -20,9 +20,10 @@ A version with a hyphen, such as `0.2.0-beta.1`, is published as a prerelease. P
 | --- | --- |
 | `Overtone_<version>_apple-silicon.dmg` and `Overtone_<version>_intel.dmg` | Direct macOS downloads, one per chip. Each has only its own code, ffmpeg, and Beat This! model. |
 | `Overtone_<version>_<chip>.app.tar.gz` and `.sig` | The in-app updater, verified against `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`. |
-| `latest.json` | The updater manifest read from `releases/latest/download/latest.json`. It points each chip at its own archive. |
+| `latest.json` | The updater manifest read from `releases/latest/download/latest.json`. It points each Mac chip at its own archive, and each Linux chip at its `.deb` or AppImage (`linux-x86_64-deb`, `linux-x86_64-appimage`, and so on), so an update keeps the kind of package that was installed. |
+| `Overtone_<version>_linux-x86_64.deb` and `Overtone_<version>_linux-arm64.deb`, and an `.AppImage` of each | Direct Linux downloads. Each has its own ffmpeg and the Beat This! model. The `.sig` beside each is for the updater. |
 | `overtone-ffmpeg-source-<version>.tar` | The source archives and build script of the LGPL ffmpeg inside the app. The license requires offering them, so never publish the app without this file. |
-| `overtone-cli-<version>-<target>.tar.gz` and `.sha256` | Homebrew (`Formula/overtone-cli.rb`) and manual CLI installs. Each archive contains `overtone-cli` and `LICENSE`. |
+| `overtone-cli-<version>-<target>.tar.gz` and `.sha256` | Homebrew (`Formula/overtone-cli.rb`, Mac only) and manual CLI installs, for both Mac and both Linux chips. Each archive contains `overtone-cli` and `LICENSE`. |
 
 ## Secrets
 
