@@ -258,6 +258,17 @@ export const EXPLANATIONS = {
       { label: "Subwoofer", text: "Below 140 Hz: sub-bass and kicks." },
     ],
   },
+  "visualizer.speakerXray": {
+    title: "How Speaker (X-ray) works",
+    intro: [
+      "An X-ray side view of a three-way speaker cabinet. The cabinet stays sharp while each driver moves with its own part of the sound.",
+    ],
+    list: [
+      { label: "Tweeter", text: "Hats and other highs." },
+      { label: "Woofer", text: "The mids: vocals, synths, snares." },
+      { label: "Subwoofer", text: "Sub-bass and kicks." },
+    ],
+  },
 } satisfies Record<string, Explanation>;
 
 export type InfoTopic = keyof typeof EXPLANATIONS;

@@ -78,7 +78,7 @@ describe("Visualizer fullscreen and controls", () => {
     await user.keyboard("]");
     expect(useVisualizer.getState().scene).toBe("ink");
     // "[[" is how user-event types one "[".
-    await user.keyboard("[[[[[[[[");
+    await user.keyboard("[[[[[[[[[[");
     expect(useVisualizer.getState().scene).toBe("subwoofer");
     await user.keyboard("s");
     expect(useVisualizer.getState().scene).toBe("shuffle");

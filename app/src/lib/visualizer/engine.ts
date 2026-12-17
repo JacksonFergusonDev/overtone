@@ -4,6 +4,7 @@ import type {
   VisualizerSelection,
 } from "../../store/visualizer";
 import { BlackHoleScene } from "./blackHoleScene";
+import { screenVertex } from "./cinematicShaders";
 import { FeedbackScene } from "./feedbackScene";
 import { HdrStage } from "./hdrStage";
 import { AudioLevelTracker, type LoudnessReference } from "./loudness";
@@ -24,6 +25,7 @@ import { PulsarScene } from "./pulsarScene";
 import type { MusicState } from "./musicMap";
 import { ScenePaces, type AskPace } from "./scenePace";
 import { SpeakerScene } from "./speakerScene";
+import { speakerXrayFragment } from "./speakerXray";
 import type { SceneContext } from "./scene";
 import {
   BarCadence,
@@ -49,6 +51,27 @@ function signalTexture(
   texture.minFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
   return texture;
+}
+
+/** A full-screen shader drawn straight to the screen, for the X-ray Speaker. */
+function screen(
+  fragmentShader: string,
+  uniforms: Record<string, THREE.IUniform>,
+) {
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(2, 2),
+    new THREE.ShaderMaterial({
+      vertexShader: screenVertex,
+      fragmentShader,
+      uniforms,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    }),
+  );
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -1;
+  return mesh;
 }
 
 /** The display's own pixel ratio, before the pace lowers it. */
@@ -132,6 +155,7 @@ export class VisualizerEngine {
     particles: new THREE.Group(),
     oscilloscope: new THREE.Group(),
     subwoofer: new THREE.Group(),
+    speakerXray: screen(speakerXrayFragment, this.uniforms),
   };
 
   private readonly variations = {
@@ -142,6 +166,7 @@ export class VisualizerEngine {
     particles: new SceneVariations(),
     oscilloscope: new SceneVariations(),
     subwoofer: new SceneVariations(),
+    speakerXray: new SceneVariations(),
   };
   private readonly kickImpact = new BassImpact();
 

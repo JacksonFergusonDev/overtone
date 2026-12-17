@@ -12,7 +12,8 @@ export type VisualizerScene =
   | "ink"
   | "fractal"
   | "oscilloscope"
-  | "subwoofer";
+  | "subwoofer"
+  | "speakerXray";
 
 export type VisualizerSelection = VisualizerScene | "shuffle";
 

@@ -64,6 +64,7 @@ const SCENES: { id: VisualizerScene; label: string; icon: typeof Zap }[] = [
   { id: "fractal", label: "Fractal", icon: Snowflake },
   { id: "oscilloscope", label: "Oscilloscope", icon: Activity },
   { id: "subwoofer", label: "Speaker", icon: Speaker },
+  { id: "speakerXray", label: "Speaker (X-ray)", icon: Speaker },
 ];
 
 /** How often to read the playhead while Rust draws the visualizer. */
