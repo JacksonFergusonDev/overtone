@@ -267,10 +267,10 @@ impl AppState {
 
     /// The tracks whose maps changed since the last call, emptying the list.
     pub fn take_changed_music_maps(&self) -> Vec<TrackId> {
-        self.changed_music_maps
-            .lock()
-            .map(|mut changed| std::mem::take(&mut *changed).into_iter().collect())
-            .unwrap_or_default()
+        self.changed_music_maps.lock().map_or_else(
+            |_| Vec::new(),
+            |mut changed| std::mem::take(&mut *changed).into_iter().collect(),
+        )
     }
 
     /// Forgets that `track`'s map changed, once the frontend has its new map.
