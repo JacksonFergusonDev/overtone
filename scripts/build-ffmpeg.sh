@@ -25,6 +25,7 @@ fi
 
 ffmpeg_version=9.1
 ffmpeg_sha256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+# Not 4.1: it measured worse at 320 kbps (engineering/decisions/ffmpeg.md).
 lame_version=3.100
 lame_sha256=ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
 soxr_version=0.1.3

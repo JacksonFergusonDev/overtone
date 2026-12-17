@@ -79,3 +79,18 @@ The first list came from reading the code and passed every Rust test, but failed
 - **PCM.** WAV and AIFF files can hold 8-bit, 32-bit, 64-bit float, A-law, and mu-law samples in either byte order.
 
 With both fixed, decodes of FLAC, MP3, AAC-LC, HE-AAC, ALAC, WMA, Vorbis, and every PCM type above are identical to Homebrew's, Opus differs by at most 7.5e-9, and all 24 combinations of PNG or JPEG art, FLAC, MP3, or M4A source, and FLAC, M4A, MP3, or AIFF output keep the cover. When you change how Overtone calls ffmpeg, rebuild and run the tests with `OVERTONE_FFMPEG` set to the staged binary.
+
+### Why LAME 3.100 and not 4.1
+
+LAME 4.1 (December 9, 2026) builds and passes every test, but its MP3s measured no better, and worse at the 320 kbps that exports use. Its changelog says it disables noise-shaping amplification for constant bitrates because that degraded quality. Our measurements don't show the gain. Measured December 16, 2026 on an M2 with the same FFmpeg 9.1 build and ffmpeg's default LAME quality:
+
+| | LAME 3.100 | LAME 4.1 |
+|---|---|---|
+| Error against the source at 320 kbps (40 tracks, 60 s each) | baseline | 0.4 to 3.3 dB higher by band (medians), higher on 31 to 39 of 40 tracks |
+| Encode time for those tracks | 21.7 s | 23.7 s |
+| Noise-to-mask ratio, 320 / 192 / 128 kbps (20 tracks, 30 s each) | 12.8 / 17.1 / 20.1 dB | 14.5 / 17.3 / 20.1 dB |
+| Length errors, decode errors | 0 | 0 |
+
+The slower quality settings (`-compression_level 2` and `0`) didn't close the gap. The noise-to-mask ratio came from a strict, uncalibrated model written for this comparison, so use it only to rank the two, not to say whether the difference is audible. It isn't PEAQ and nobody has listened. The security fixes in LAME's 3.101 to 4.1 changelog that we read are in its command-line tools, Windows modules, and decoder, which this build doesn't include, or need a caller that misuses the mono interleaved API.
+
+Revisit this if a blind listening test or PEAQ favors 4.1, or if a fix lands in the encoder library itself.
