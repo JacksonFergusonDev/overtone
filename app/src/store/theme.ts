@@ -20,7 +20,7 @@ export function savedTheme(): Theme {
 /** Selects the theme's rules in `themes/`. The default theme has none. */
 function applyTheme(theme: Theme): void {
   document.documentElement.dataset.theme = theme;
-  syncWindowToTheme();
+  syncWindowToTheme(theme);
 }
 
 export const useTheme = create<{ theme: Theme }>(() => ({
