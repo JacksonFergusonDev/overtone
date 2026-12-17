@@ -84,7 +84,7 @@ apple-helper-test:
 
 # Run the desktop app with hot reload (offers to stop a dev server or app already in the way)
 dev: sync apple-helper
-    scripts/clear-conflicts.sh --port 1420 --binary target/debug/Overtone
+    scripts/clear-conflicts.sh --port 1420 --vite app --binary target/debug/Overtone
     pnpm --dir app tauri dev
 
 # Build and run the app as a release behaves, without hot reload

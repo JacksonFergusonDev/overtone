@@ -2,9 +2,11 @@
 # Finds processes that would stop a `just` recipe from starting, shows each
 # one, and asks whether to stop it before going on.
 #
-# usage: scripts/clear-conflicts.sh [--port N]... [--binary PATH]...
+# usage: scripts/clear-conflicts.sh [--port N]... [--vite DIR]... [--binary PATH]...
 #
 # --port N       a TCP port the recipe listens on, such as Vite's 1420
+# --vite DIR     a Vite project the recipe serves, such as app; Vite allows one
+#                dev server per project, even on another port
 # --binary PATH  an executable the recipe runs, such as target/debug/Overtone;
 #                a copy of it that is already running would share the library
 #
@@ -17,6 +19,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 ports=()
+vite_dirs=()
 binaries=()
 while (($#)); do
     case "$1" in
@@ -24,12 +27,16 @@ while (($#)); do
             ports+=("$2")
             shift 2
             ;;
+        --vite)
+            vite_dirs+=("$2")
+            shift 2
+            ;;
         --binary)
             if [[ "$2" == /* ]]; then binaries+=("$2"); else binaries+=("$(pwd)/$2"); fi
             shift 2
             ;;
         *)
-            echo "usage: $0 [--port N]... [--binary PATH]..." >&2
+            echo "usage: $0 [--port N]... [--vite DIR]... [--binary PATH]..." >&2
             exit 2
             ;;
     esac
@@ -50,7 +57,19 @@ if ((${#ports[@]})); then
     fi
 fi
 
-for binary in "${binaries[@]}"; do
+# Vite records each running dev server in a lock file. A lock can outlive its
+# server, and the PID may then belong to something else, so check the command.
+for dir in ${vite_dirs[@]+"${vite_dirs[@]}"}; do
+    for lock in "$dir"/node_modules/.vite/lock/*.json; do
+        [[ -f "$lock" ]] && grep -q '"command": "dev"' "$lock" || continue
+        pid="$(sed -n 's/^ *"pid": \([0-9][0-9]*\).*/\1/p' "$lock")"
+        [[ -n "$pid" ]] || continue
+        [[ "$(ps -o command= -p "$pid" 2>/dev/null)" == *vite* ]] &&
+            conflicts+=("$pid is another Vite dev server for $dir/")
+    done
+done
+
+for binary in ${binaries[@]+"${binaries[@]}"}; do
     while read -r pid command; do
         # The executable itself, not a shell or editor that mentions its path.
         [[ "$command" == "$binary" || "$command" == "$binary "* ]] &&
