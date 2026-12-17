@@ -10,6 +10,7 @@ import { useJobs } from "../store/jobs";
 import { useLibrary } from "../store/library";
 import { BackgroundProgress } from "./FilesSettings";
 import { InfoButton } from "./InfoButton";
+import { isAndroid } from "../lib/platform";
 
 const NAMES: Record<keyof AppleFeatures, string> = {
   music_understanding: "Music Understanding",
@@ -109,8 +110,10 @@ export function MusicMapCard() {
             <p className="dim small analysis-note">
               Maps made here are less accurate than Music Understanding's on a
               Mac with macOS 27 or later: some sections are missed and vocals
-              often are. Tracks from a paired Mac use the Mac's maps when it has
-              them. <InfoButton topic="analysis.reduced" />
+              often are.
+              {isAndroid() &&
+                " Tracks from a paired Mac use the Mac's maps when it has them."}{" "}
+              <InfoButton topic="analysis.reduced" />
             </p>
           )}
           <p className="dim small num">

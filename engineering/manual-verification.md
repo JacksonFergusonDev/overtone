@@ -507,6 +507,7 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 - [ ] With the Mac asleep, open several tracks whose Mac maps the phone hasn't fetched yet, one after another: confirm only the first waits for the Mac (up to about 10 seconds) and the rest open without waiting.
 - [ ] On the phone, load two tracks the Mac hasn't mapped in **Quick Double**: confirm each deck shows **Basic analysis**, that its (i) reads clearly on a phone screen, and that a track with no sections and no Serato cues lists its drop as **Bar 17, guessed**. Then map both on the Mac, sync, and load them again: confirm the labels are gone.
 - [ ] On a phone offline before Beat This! has ever downloaded, load a pair in **Quick Double**: confirm both decks show **Minimal analysis**. Judge by ear whether the wording matches how far off the beats are.
+- [ ] On the same offline phone, load a pair of pinned tracks the Mac mapped with Music Understanding: confirm neither deck shows a label, since their beats come from the Mac's map.
 - [ ] Open a track on the phone whose map the phone made itself: confirm **Reduced analysis** appears beside **Arrangement**, and listen to whether its sections are as far off as the (i) says.
 - [ ] On the Mac, click **Revoke** next to the paired phone: confirm **Sync now** on the phone fails as unauthorized, and that **Reconnect** with a newly scanned QR code fixes it without losing downloads.
 
