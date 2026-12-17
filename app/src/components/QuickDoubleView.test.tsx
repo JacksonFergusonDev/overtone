@@ -1,7 +1,26 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TRACK_DRAG_TYPE } from "./TrackTable";
 import { startTrackDrag } from "../store/trackDrag";
+import {
+  handleMediaCommand,
+  playTrack,
+  seek,
+  togglePlay,
+  usePlayer,
+} from "../store/player";
+import {
+  loadDoublePair,
+  toggleDoublePlay,
+  useQuickDouble,
+} from "../store/quickDouble";
+import { setView } from "../store/ui";
 import { backend, resetBackend } from "../test/backendMock";
 import { renderApp, resetStores } from "../test/render";
 
@@ -351,5 +370,83 @@ describe("QuickDoubleView", () => {
       }),
     );
     expect(backend.doublePrepare.mock.calls[0][0].track_b).not.toBe(2);
+  });
+});
+
+describe("Quick Double and the library player", () => {
+  function appRoot(): HTMLElement {
+    const root = document.querySelector<HTMLElement>(".app");
+    if (!root) throw new Error("App didn't render");
+    return root;
+  }
+
+  it("hides the player bar and pauses the library track on the Quick Double screen", async () => {
+    await renderApp();
+    act(() => playTrack(1));
+    await waitFor(() => expect(backend.playerLoad).toHaveBeenCalledTimes(1));
+    expect(appRoot()).not.toHaveClass("player-hidden");
+
+    act(() => setView("double"));
+    expect(appRoot()).toHaveClass("player-hidden");
+    expect(usePlayer.getState().playing).toBe(false);
+    await waitFor(() => expect(backend.playerPause).toHaveBeenCalled());
+
+    act(() => setView("library"));
+    expect(appRoot()).not.toHaveClass("player-hidden");
+  });
+
+  it("pauses the double on leaving and plays the library track again from where it was", async () => {
+    await renderApp();
+    act(() => playTrack(1));
+    await waitFor(() => expect(backend.playerLoad).toHaveBeenCalledTimes(1));
+    act(() => seek(42));
+
+    act(() => setView("double"));
+    await act(() => loadDoublePair(1, 2));
+    expect(useQuickDouble.getState().playing).toBe(true);
+
+    act(() => setView("library"));
+    expect(useQuickDouble.getState().playing).toBe(false);
+    await waitFor(() => expect(backend.doublePause).toHaveBeenCalled());
+
+    // The engine dropped the library track for the double: play loads it again.
+    backend.playerSeek.mockClear();
+    act(() => togglePlay());
+    await waitFor(() => expect(backend.playerLoad).toHaveBeenCalledTimes(2));
+    expect(backend.playerLoad).toHaveBeenLastCalledWith(1, true);
+    await waitFor(() =>
+      expect(backend.playerSeek).toHaveBeenCalledWith(expect.closeTo(42, 0)),
+    );
+    expect(backend.playerPlay).not.toHaveBeenCalled();
+  });
+
+  it("sends media keys to the double while its screen is open", async () => {
+    await renderApp();
+    act(() => setView("double"));
+    await act(() => loadDoublePair(1, 2, { autoplay: false }));
+
+    act(() => handleMediaCommand({ kind: "toggle_play_pause" }));
+    await waitFor(() => expect(backend.doublePlay).toHaveBeenCalledTimes(1));
+    expect(backend.playerPlay).not.toHaveBeenCalled();
+    expect(backend.playerLoad).not.toHaveBeenCalled();
+  });
+
+  it("prepares the double again after the library player took the engine", async () => {
+    await renderApp();
+    act(() => setView("double"));
+    await act(() => loadDoublePair(1, 2));
+    act(() => setView("library"));
+    act(() => playTrack(3));
+    await waitFor(() => expect(backend.playerLoad).toHaveBeenCalledTimes(1));
+
+    act(() => setView("double"));
+    expect(usePlayer.getState().playing).toBe(false);
+    act(() => toggleDoublePlay());
+    await waitFor(() => expect(backend.doublePrepare).toHaveBeenCalledTimes(2));
+    expect(backend.doublePrepare).toHaveBeenLastCalledWith(
+      expect.objectContaining({ track_a: 1, track_b: 2, autoplay: false }),
+    );
+    await waitFor(() => expect(backend.doublePlay).toHaveBeenCalledTimes(1));
+    expect(useQuickDouble.getState().playing).toBe(true);
   });
 });

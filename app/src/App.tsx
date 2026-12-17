@@ -65,10 +65,13 @@ function Shell() {
   const immersive = useVisualizer((s) => s.fullscreen) && view === "visualizer";
   const showInspector =
     inspectorOpen && (view === "library" || view === "review");
+  // Quick Double has its own transport and owns the audio engine while you
+  // use it, so the library player bar would control nothing that is playing.
+  const playerHidden = view === "double";
 
   return (
     <div
-      className={`app${showInspector ? " with-inspector" : ""}${immersive ? " immersive" : ""}`}
+      className={`app${showInspector ? " with-inspector" : ""}${immersive ? " immersive" : ""}${playerHidden ? " player-hidden" : ""}`}
       onContextMenu={(event) => {
         const target = event.target as HTMLElement | null;
         if (

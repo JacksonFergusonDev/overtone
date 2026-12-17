@@ -430,6 +430,9 @@ See [Quick Double decision](decisions/quick-double.md) and [Quick Double plan](p
 - [ ] Load a Serato-cued file from `local/music`: confirm its named Serato hot cues appear in the deck's anchor menu alongside detected drops and re-anchor cleanly when chosen.
 - [ ] Press `J` and `K` to step through 5 to 10 Deck B candidates in a row while Deck A stays fixed: confirm switching candidates takes under a second on Apple Silicon and memory stays steady.
 - [ ] Check the **Quick Double** view at both default (`1280x860`) and minimum (`840x560`) window sizes: confirm both drop-locked waveforms, the compatibility badges, transport/nudge controls, and candidate list stay reachable and legible without shrinking text.
+- [ ] Play a library track, seek to about 1:00, and open **Quick Double**: the player bar disappears and the library track stops. Load and play a double, then go back to **Library**: the double stops, the player bar shows the library track paused, and play resumes it at about 1:00 with no overlap. Play another library track, go back to **Quick Double**, and press `Space`: after a short prepare, the double resumes where it was paused.
+- [ ] With **Quick Double** open on the Mac, use the keyboard play/pause key, Control Center, and AirPods: they play and pause the double (next and previous step through Deck B candidates), and Now Playing shows `Deck A title × Deck B title` by **Quick Double**. Back in **Library**, they control the library track again.
+- [ ] On Android, play a double with Spotify or SoundCloud playing: Overtone takes audio focus and the other app pauses. Start music in the other app: the double pauses.
 
 ## Cross-platform Track maps (`umxhq` + YAMNet on `rten`)
 

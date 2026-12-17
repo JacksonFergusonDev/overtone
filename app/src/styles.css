@@ -214,6 +214,11 @@ kbd {
   display: none;
 }
 
+/* Quick Double shows its own transport instead of the library player. */
+.app.player-hidden > .player {
+  display: none;
+}
+
 .main {
   grid-area: main;
   min-width: 0;
