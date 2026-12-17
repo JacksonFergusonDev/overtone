@@ -9,6 +9,7 @@ import type { TrackId } from "../lib/types";
 import { useJobs } from "../store/jobs";
 import { useLibrary } from "../store/library";
 import { playTrack } from "../store/player";
+import { InfoButton } from "./InfoButton";
 
 const LABELS: Record<DuplicateKind, string> = {
   matching_payload: "Matching encoded audio",
@@ -91,6 +92,7 @@ export function DuplicatesView() {
     <div className="view scroll-view">
       <header className="view-header">
         <h1 className="view-title">Duplicates</h1>
+        <InfoButton topic="duplicates" />
       </header>
       <section className="card" aria-label="Find duplicates">
         <p className="dim">

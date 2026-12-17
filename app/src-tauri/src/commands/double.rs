@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use overtone_audio::analysis::beats::is_model_result;
 use overtone_core::model::{
-    DoubleLiveControls, DoublePlaybackState, DoublePrepareRequest, DoubleSessionSnapshot, TrackId,
+    DoubleLiveControls, DoublePlaybackState, DoublePrepareRequest, DoubleSessionSnapshot,
+    PlaybackState, TrackId,
 };
 use overtone_core::quick_double::{
     self, CachedDeckWindow, DeckInput, effective_deck_bpm, resolve_anchors,
@@ -16,7 +17,44 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::join_error;
 use crate::error::CommandError;
+use crate::media::NowPlayingTrack;
 use crate::state::AppState;
+
+/// The double's transport in the shape Now Playing takes.
+fn now_playing_transport(double: &DoublePlaybackState) -> PlaybackState {
+    PlaybackState {
+        playing: double.active && double.playing,
+        position_sec: double.position_sec,
+        duration_sec: double.duration_sec,
+        volume: 0.0,
+        ended: double.ended,
+        error: double.error.clone(),
+    }
+}
+
+/// What Now Playing shows for a double: both titles, so media keys and
+/// Control Center never claim a library track is loaded while the double is.
+fn double_now_playing(state: &AppState, a: TrackId, b: TrackId) -> NowPlayingTrack {
+    let title_of = |id: TrackId| {
+        state
+            .with_library(|library| {
+                let track = library.track(id)?;
+                Ok(track.tags.title.unwrap_or_else(|| {
+                    PathBuf::from(&track.path)
+                        .file_stem()
+                        .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned())
+                }))
+            })
+            .unwrap_or_default()
+    };
+    NowPlayingTrack {
+        id: a,
+        title: format!("{} × {}", title_of(a), title_of(b)),
+        artist: Some("Quick Double".into()),
+        album: None,
+        artwork: None,
+    }
+}
 
 /// In-memory cache of recently analyzed Quick Double decks and Deck A's decoded
 /// 48 kHz window so cycling candidate Track Bs skips re-analyzing and re-decoding Deck A.
@@ -174,7 +212,10 @@ fn prepare_sync_with_gen(
     let playback = state
         .player()
         .load_double(session, start_sec, request.autoplay);
-    state.media().sync_transport(&state.player().state());
+    state.media().set_track(
+        double_now_playing(state, request.track_a, request.track_b),
+        &now_playing_transport(&playback),
+    );
 
     Ok(DoubleSessionSnapshot {
         plan,
@@ -212,17 +253,29 @@ pub async fn double_set_controls(
 #[tauri::command]
 pub async fn double_play(state: State<'_, AppState>) -> Result<DoublePlaybackState, CommandError> {
     let player = Arc::clone(state.player());
-    tauri::async_runtime::spawn_blocking(move || player.double_play())
+    let playback = tauri::async_runtime::spawn_blocking(move || player.double_play())
         .await
-        .map_err(|err| join_error(&err))
+        .map_err(|err| join_error(&err))?;
+    if playback.active {
+        state
+            .media()
+            .set_transport(&now_playing_transport(&playback));
+    }
+    Ok(playback)
 }
 
 #[tauri::command]
 pub async fn double_pause(state: State<'_, AppState>) -> Result<DoublePlaybackState, CommandError> {
     let player = Arc::clone(state.player());
-    tauri::async_runtime::spawn_blocking(move || player.double_pause())
+    let playback = tauri::async_runtime::spawn_blocking(move || player.double_pause())
         .await
-        .map_err(|err| join_error(&err))
+        .map_err(|err| join_error(&err))?;
+    if playback.active {
+        state
+            .media()
+            .set_transport(&now_playing_transport(&playback));
+    }
+    Ok(playback)
 }
 
 #[tauri::command]
@@ -231,9 +284,15 @@ pub async fn double_seek(
     seconds: f64,
 ) -> Result<DoublePlaybackState, CommandError> {
     let player = Arc::clone(state.player());
-    tauri::async_runtime::spawn_blocking(move || player.double_seek(seconds))
+    let playback = tauri::async_runtime::spawn_blocking(move || player.double_seek(seconds))
         .await
-        .map_err(|err| join_error(&err))
+        .map_err(|err| join_error(&err))?;
+    if playback.active {
+        state
+            .media()
+            .set_transport(&now_playing_transport(&playback));
+    }
+    Ok(playback)
 }
 
 #[tauri::command]
@@ -247,7 +306,15 @@ pub async fn double_stop(state: State<'_, AppState>) -> Result<DoublePlaybackSta
 
 #[tauri::command]
 pub fn double_state(state: State<'_, AppState>) -> DoublePlaybackState {
-    state.player().double_state()
+    let playback = state.player().double_state();
+    // The webview polls this while the double plays; it republishes only
+    // when the window ends.
+    if playback.active {
+        state
+            .media()
+            .sync_transport(&now_playing_transport(&playback));
+    }
+    playback
 }
 
 #[cfg(test)]
@@ -259,6 +326,34 @@ mod tests {
 
     use super::*;
     use crate::state::tests::state_in;
+
+    #[test]
+    fn now_playing_follows_the_double_only_while_it_holds_the_engine() {
+        let double = DoublePlaybackState {
+            active: true,
+            playing: true,
+            position_sec: 12.5,
+            duration_sec: 66.0,
+            drop_sec: 22.0,
+            ended: false,
+            transition: DoubleTransitionConfig::default(),
+            bass_owner: DeckSide::A,
+            solo: None,
+            nudge_ms: 0.0,
+            bar_offset_b: 0,
+            error: None,
+        };
+        let transport = now_playing_transport(&double);
+        assert!(transport.playing);
+        assert!((transport.position_sec - 12.5).abs() < f64::EPSILON);
+        assert!((transport.duration_sec - 66.0).abs() < f64::EPSILON);
+
+        let gone = DoublePlaybackState {
+            active: false,
+            ..double
+        };
+        assert!(!now_playing_transport(&gone).playing);
+    }
 
     #[test]
     fn prepare_sync_rejects_identical_tracks_and_loads_valid_pair() {

@@ -68,6 +68,7 @@ import {
 import { REVIEW_ACTIONS, SecondOpinionFacts } from "./Inspector";
 import { InteractiveSpectrogram } from "./InteractiveSpectrogram";
 import { TrackDetailsPanel } from "./TrackDetailsPanel";
+import { InfoButton } from "./InfoButton";
 
 const RETURN_LABELS: Partial<Record<View, string>> = {
   library: "Library",
@@ -679,6 +680,7 @@ function TrackInspectBody({
             >
               <h4>
                 <span>Quality</span>
+                <InfoButton topic="quality" />
                 <span className="dim small inspect-card-meta">
                   Analyzed {formatDateTime(track.quality.analyzed_at)}
                 </span>

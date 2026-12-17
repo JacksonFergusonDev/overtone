@@ -39,6 +39,7 @@ import {
 } from "../store/ui";
 import { VerdictBadge } from "./Badges";
 import { TrackDetailsPanel } from "./TrackDetailsPanel";
+import { InfoButton } from "./InfoButton";
 
 const DEFAULT_FRAME_WIDTH = 250;
 /** Height the cutoff label needs above its line, in CSS pixels. */
@@ -356,7 +357,9 @@ export function Inspector() {
             <>
               <dl className="facts">
                 <div>
-                  <dt>Verdict</dt>
+                  <dt>
+                    Verdict <InfoButton topic="quality" />
+                  </dt>
                   <dd>
                     <VerdictBadge quality={track.quality} />
                   </dd>

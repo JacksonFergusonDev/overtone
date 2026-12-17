@@ -90,6 +90,41 @@ let transportRevision = 0;
 let transportPending = false;
 /** Counts track changes, so a download knows if its track is still wanted. */
 let loadRevision = 0;
+/**
+ * Whether Quick Double holds the audio engine. The engine plays one source
+ * at a time, so loading a double drops the library track. The store keeps
+ * that track and its position, and loads it again when you press play.
+ */
+let lentToDouble = false;
+
+/**
+ * Quick Double's transport, which media keys, Control Center, and Android
+ * audio focus drive while its screen is open. Quick Double registers it, so
+ * this store doesn't import that one.
+ */
+export interface DoubleTransport {
+  /** Whether the Quick Double screen is open. */
+  active(): boolean;
+  /** Whether a double is loaded that play could resume. */
+  loaded(): boolean;
+  playing(): boolean;
+  togglePlay(): void;
+  seek(seconds: number): void;
+  /** Steps to the next (1) or previous (-1) Deck B candidate. */
+  step(direction: 1 | -1): void;
+  subscribe(listener: () => void): () => void;
+}
+
+let doubleTransport: DoubleTransport | null = null;
+
+export function registerDoubleTransport(transport: DoubleTransport): void {
+  doubleTransport = transport;
+}
+
+/** Whether the library player has handed the engine to Quick Double. */
+export function isLentToDouble(): boolean {
+  return lentToDouble;
+}
 
 export function playbackReadRevision(): number | null {
   // While a track downloads, the engine still holds the previous one.
@@ -213,6 +248,7 @@ function abandonDownload(): void {
  * queue, so pausing, seeking, or picking another track doesn't wait for it.
  */
 function loadCurrentTrack(track: Track): void {
+  lentToDouble = false;
   abandonDownload();
   const load = () => {
     const { playing, position } = usePlayer.getState();
@@ -281,6 +317,7 @@ function stopPolling(): void {
 }
 
 export function resetPlayer(): void {
+  lentToDouble = false;
   loadRevision += 1;
   transportRevision += 1;
   transportPending = false;
@@ -292,8 +329,12 @@ export function resetPlayer(): void {
   );
 }
 
-/** Pauses single-track UI state when Quick Double takes over the shared audio engine. */
+/**
+ * Pauses the library player when Quick Double takes over the shared audio
+ * engine, keeping the track and its position for when you press play again.
+ */
 export function pauseForQuickDouble(): void {
+  lentToDouble = true;
   abandonDownload();
   const { playing, duration } = usePlayer.getState();
   const pos = playbackClock().position;
@@ -340,6 +381,7 @@ export function playTrack(trackId: TrackId): void {
 }
 
 export function playCheckedItem(item: CheckedFile): void {
+  lentToDouble = false;
   abandonDownload();
   const duration = (item.duration_ms ?? 0) / 1000;
   setClockAnchor(0, duration, true);
@@ -363,6 +405,7 @@ export function playCheckedItemAt(item: CheckedFile, seconds: number): void {
     seek(seconds);
     return;
   }
+  lentToDouble = false;
   abandonDownload();
   const duration = (item.duration_ms ?? 0) / 1000;
   const target =
@@ -466,7 +509,31 @@ export function togglePlay(): void {
   } else {
     setClockAnchor(position, duration, true);
     usePlayer.setState({ playing: true, error: null });
+    if (lentToDouble) {
+      reclaimFromDouble(position);
+      return;
+    }
     queueTransport(() => backend.playerPlay());
+  }
+}
+
+/**
+ * Loads the library track or checked file again after Quick Double had the
+ * engine, and plays it from where it was paused.
+ */
+function reclaimFromDouble(position: number): void {
+  const { currentId, currentCheckId } = usePlayer.getState();
+  if (currentId !== null) {
+    const track = useLibrary.getState().tracks.get(currentId);
+    if (track) loadCurrentTrack(track);
+    return;
+  }
+  if (currentCheckId !== null) {
+    lentToDouble = false;
+    queueTransport(async () => {
+      const loaded = await backend.checkPlay(currentCheckId, true);
+      return position > 0 ? backend.playerSeek(position) : loaded;
+    });
   }
 }
 
@@ -476,7 +543,9 @@ export function seek(seconds: number): void {
   const target = clampTime(seconds, length);
   setClockAnchor(target, length, playing);
   usePlayer.setState({ position: target });
-  if (downloading) return; // It starts from there once it has arrived.
+  // It starts from there once it has arrived, or once Quick Double gives
+  // the engine back.
+  if (downloading || lentToDouble) return;
   queueTransport(() => backend.playerSeek(target));
 }
 
@@ -565,6 +634,10 @@ export function restoreVolume(): void {
  * current table order.
  */
 export function handleMediaCommand(command: MediaCommand): void {
+  if (doubleTransport?.active()) {
+    handleDoubleMediaCommand(doubleTransport, command);
+    return;
+  }
   const { currentId, playing } = usePlayer.getState();
   switch (command.kind) {
     case "play":
@@ -586,6 +659,38 @@ export function handleMediaCommand(command: MediaCommand): void {
       if (currentId !== null) seek(command.position_sec);
       break;
   }
+}
+
+/** Sends a media command to Quick Double while its screen is open. */
+function handleDoubleMediaCommand(
+  double: DoubleTransport,
+  command: MediaCommand,
+): void {
+  switch (command.kind) {
+    case "play":
+      if (!double.playing()) double.togglePlay();
+      break;
+    case "pause":
+      if (double.playing()) double.togglePlay();
+      break;
+    case "toggle_play_pause":
+      double.togglePlay();
+      break;
+    case "next_track":
+      double.step(1);
+      break;
+    case "previous_track":
+      double.step(-1);
+      break;
+    case "seek":
+      double.seek(command.position_sec);
+      break;
+  }
+}
+
+/** Whether either the library player or Quick Double is playing. */
+function anyPlaying(): boolean {
+  return usePlayer.getState().playing || (doubleTransport?.playing() ?? false);
 }
 
 /** Starts receiving system media commands. Call once at startup. */
@@ -613,10 +718,13 @@ export function shareAudioFocus(): () => void {
     if (release !== null) clearTimeout(release);
     release = null;
   };
-  const unsubscribe = usePlayer.subscribe((state, prev) => {
-    if (state.playing === prev.playing) return;
+  let wasPlaying = anyPlaying();
+  const onChange = () => {
+    const playing = anyPlaying();
+    if (playing === wasPlaying) return;
+    wasPlaying = playing;
     cancelRelease();
-    if (state.playing) {
+    if (playing) {
       report(true);
     } else {
       // Moving on to the next track stops for a moment: keep focus over it.
@@ -625,22 +733,28 @@ export function shareAudioFocus(): () => void {
         report(false);
       }, FOCUS_RELEASE_MS);
     }
-  });
+  };
+  const unsubscribePlayer = usePlayer.subscribe(onChange);
+  const unsubscribeDouble = doubleTransport?.subscribe(onChange) ?? (() => {});
   window.__overtoneAudioFocus = (command) => {
     const { currentId, currentCheckId } = usePlayer.getState();
+    const double = doubleTransport?.active() ? doubleTransport : null;
     if (command === "pause") {
       handleMediaCommand({ kind: "pause" });
       // The shell waits for this, even if playback had already stopped.
       cancelRelease();
       report(false);
-    } else if (currentId !== null || currentCheckId !== null) {
+    } else if (
+      double ? double.loaded() : currentId !== null || currentCheckId !== null
+    ) {
       // Resume what was playing; never start a track nobody chose.
       handleMediaCommand({ kind: "play" });
     }
   };
   return () => {
     cancelRelease();
-    unsubscribe();
+    unsubscribePlayer();
+    unsubscribeDouble();
     delete window.__overtoneAudioFocus;
   };
 }

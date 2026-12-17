@@ -86,13 +86,15 @@ ffmpeg *args:
 apple-helper-test:
     swift test --package-path native/apple-helper --scratch-path target/apple-helper
 
-# Run the desktop app with hot reload
+# Run the desktop app with hot reload (offers to stop a dev server or app already in the way)
 dev: sync apple-helper
+    scripts/clear-conflicts.sh --port 1420 --binary target/debug/Overtone
     pnpm --dir app tauri dev
 
 # Build and run the app as a release behaves, without hot reload
 dev-optimized: sync apple-helper ffmpeg
     pnpm --dir app tauri build --no-bundle --config src-tauri/tauri.sidecars.conf.json
+    scripts/clear-conflicts.sh --binary target/release/Overtone
     target/release/Overtone
 
 # Build the macOS app bundle (target/release/bundle/macos/)
@@ -107,8 +109,9 @@ android-setup *args:
 android-emu:
     scripts/android.sh emu
 
-# Preview the Android app in the local emulator (or plugged-in phone) with hot reload
+# Preview the Android app in the local emulator (or plugged-in phone) with hot reload (offers to stop a dev server already in the way)
 android-dev: sync
+    scripts/clear-conflicts.sh --port 1420 --port 1421
     scripts/android.sh dev
 
 alias android-preview := android-dev

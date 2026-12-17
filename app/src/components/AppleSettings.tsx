@@ -9,6 +9,7 @@ import { runMusicMap } from "../store/details";
 import { useJobs } from "../store/jobs";
 import { useLibrary } from "../store/library";
 import { BackgroundProgress } from "./FilesSettings";
+import { InfoButton } from "./InfoButton";
 
 const NAMES: Record<keyof AppleFeatures, string> = {
   music_understanding: "Music Understanding",
@@ -95,7 +96,10 @@ export function MusicMapCard() {
     <section className="card" aria-labelledby="settings-music-map">
       <header className="card-header">
         <div>
-          <h2 id="settings-music-map">Track maps</h2>
+          <div className="heading-with-info">
+            <h2 id="settings-music-map">Track maps</h2>
+            <InfoButton topic="trackMaps" />
+          </div>
           <p className="dim">
             {appleReady
               ? "Apple's Music Understanding finds each track's sections, where the vocals and drums play, and its tempo, for the Intro and Outro columns and filters. Overtone then checks its beat grid against its own beat finder and marks the tracks to check by ear. A few seconds a track; it only reads your files and never writes to them or to DJ apps."

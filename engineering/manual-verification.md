@@ -208,6 +208,7 @@ Run the desktop app against a copy of your library under `local/` (see AGENTS.md
 
 Check at the default window size (1280x860) and the minimum (840x560). See [Using the desktop app](../docs/desktop-app.md) for the shortcuts.
 
+- [ ] Read every (i) explanation (the text is in `app/src/lib/explanations.ts`): each is accurate for how the feature behaves today, plain enough for a DJ who isn't technical, and short. Open a few at the default and minimum window sizes, near the window edges, and on an Android phone, where they open as a sheet and back closes them.
 - [ ] Scrolling the Library table with about 20,000 tracks stays smooth, and sorting or typing in the search field doesn't stall noticeably.
 - [x] At 840x560 the table drops the Time, Key, and Format columns without overlapping text, and the inspector floats over the table instead of squeezing it. Checked December 10, 2026: no overlap, long artists end in an ellipsis, and the inspector floats over the table.
 - [ ] The waveform is crisp on a Retina display, the played part is tinted, and click or drag seeks to the right spot by ear. December 10, 2026: the played part is tinted and `5` seeks to the middle; crispness and seeking by ear are still open.
@@ -432,6 +433,10 @@ See [Quick Double decision](decisions/quick-double.md) and [Quick Double plan](p
 - [ ] Load a Serato-cued file from `local/music`: confirm its named Serato hot cues appear in the deck's anchor menu alongside detected drops and re-anchor cleanly when chosen.
 - [ ] Press `J` and `K` to step through 5 to 10 Deck B candidates in a row while Deck A stays fixed: confirm switching candidates takes under a second on Apple Silicon and memory stays steady.
 - [ ] Check the **Quick Double** view at both default (`1280x860`) and minimum (`840x560`) window sizes: confirm both drop-locked waveforms, the compatibility badges, transport/nudge controls, and candidate list stay reachable and legible without shrinking text.
+- [ ] Play a library track, seek to about 1:00, and open **Quick Double**: the player bar disappears and the library track stops. Load and play a double, then go back to **Library**: the double stops, the player bar shows the library track paused, and play resumes it at about 1:00 with no overlap. Play another library track, go back to **Quick Double**, and press `Space`: after a short prepare, the double resumes where it was paused.
+- [ ] With **Quick Double** open on the Mac, use the keyboard play/pause key, Control Center, and AirPods: they play and pause the double (next and previous step through Deck B candidates), and Now Playing shows `Deck A title × Deck B title` by **Quick Double**. Back in **Library**, they control the library track again.
+- [ ] On Android, play a double with Spotify or SoundCloud playing: Overtone takes audio focus and the other app pauses. Start music in the other app: the double pauses.
+- [ ] On an Android phone, open **Quick Double** and pick a Deck A: the candidate list fills the screen above a one-line sheet with play and both titles. Tap the sheet: it opens with the decks, both waveforms drawn at full width, and the controls, and scrolls inside itself without scrolling the list. Swipe back: the sheet closes and you stay in **Quick Double**. Tap candidates with the sheet closed and open: Deck B changes and the sheet's titles follow.
 
 ## Cross-platform Track maps (`umxhq` + YAMNet on `rten`)
 

@@ -25,6 +25,8 @@ import { reloadTracks } from "../store/library";
 import { notify, notifyError } from "../store/toasts";
 import { setView, updateTable, useUi } from "../store/ui";
 import { UsbExportSection } from "./UsbExportSection";
+import { InfoButton } from "./InfoButton";
+import type { InfoTopic } from "../lib/explanations";
 
 type AppKey = keyof RunningApps;
 
@@ -46,8 +48,11 @@ export function SyncTargetCard({
   actions,
   runningNote,
   children,
+  info,
 }: {
   title: string;
+  /** What the (i) button beside the title explains. */
+  info?: InfoTopic;
   app?: AppKey;
   running?: RunningApps | null;
   description: ReactNode;
@@ -62,7 +67,10 @@ export function SyncTargetCard({
     <section className="card sync-card" aria-labelledby={headingId}>
       <header className="card-header">
         <div>
-          <h2 id={headingId}>{title}</h2>
+          <div className="heading-with-info">
+            <h2 id={headingId}>{title}</h2>
+            {info && <InfoButton topic={info} />}
+          </div>
           <p className="dim">{description}</p>
         </div>
         <div className="card-actions">{actions}</div>
@@ -300,6 +308,7 @@ function SeratoSection({
   return (
     <SyncTargetCard
       title="Serato"
+      info="serato"
       app="serato"
       running={running}
       description="Each vibe becomes a crate under the Overtone crate; nested vibes become subcrates."
@@ -424,6 +433,7 @@ function TagMirrorSection({ onApplied }: { onApplied: () => void }) {
   return (
     <SyncTargetCard
       title="Comment tags"
+      info="commentTags"
       description="Optional: mirror vibes as hashtags such as #dubs/deep in each file's Comment, for smart crates and CDJ screens."
       actions={
         <>
@@ -546,6 +556,7 @@ export function RekordboxSection({
   return (
     <SyncTargetCard
       title="Rekordbox"
+      info="rekordboxXml"
       app="rekordbox"
       running={running}
       runningNote="Rekordbox is running. You can still export; import the file again in Rekordbox afterwards to see the changes."
@@ -699,6 +710,7 @@ export function RekordboxTagsSection({
   return (
     <SyncTargetCard
       title="Rekordbox My Tags"
+      info="rekordboxTags"
       app="rekordbox"
       running={running}
       runningNote="Rekordbox is running. Quit it, including rekordboxAgent in the menu bar, before applying. You can still preview."
@@ -861,6 +873,7 @@ export function TraktorSection({
   return (
     <SyncTargetCard
       title="Traktor"
+      info="traktor"
       app="traktor"
       running={running}
       runningNote="Traktor is running. Quit it before applying: Traktor rewrites its collection when it closes, which would undo the sync."

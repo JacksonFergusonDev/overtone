@@ -4,6 +4,7 @@ import { CheckView } from "./components/CheckView";
 import { ContextMenu } from "./components/ContextMenu";
 import { DuplicatesView } from "./components/DuplicatesView";
 import { FileDropZone } from "./components/FileDropZone";
+import { InfoPopover } from "./components/InfoButton";
 import { Inspector } from "./components/Inspector";
 import { handleAndroidBack } from "./lib/androidBack";
 import { LibraryView } from "./components/LibraryView";
@@ -65,10 +66,13 @@ function Shell() {
   const immersive = useVisualizer((s) => s.fullscreen) && view === "visualizer";
   const showInspector =
     inspectorOpen && (view === "library" || view === "review");
+  // Quick Double has its own transport and owns the audio engine while you
+  // use it, so the library player bar would control nothing that is playing.
+  const playerHidden = view === "double";
 
   return (
     <div
-      className={`app${showInspector ? " with-inspector" : ""}${immersive ? " immersive" : ""}`}
+      className={`app${showInspector ? " with-inspector" : ""}${immersive ? " immersive" : ""}${playerHidden ? " player-hidden" : ""}`}
       onContextMenu={(event) => {
         const target = event.target as HTMLElement | null;
         if (
@@ -106,6 +110,7 @@ function Shell() {
       {modal === "shortcuts" && <ShortcutsOverlay />}
       <ConfirmDialog />
       <ContextMenu />
+      <InfoPopover />
     </div>
   );
 }

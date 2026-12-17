@@ -20,6 +20,7 @@ import {
   type PointerEvent,
 } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
+import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
 import { INSTRUMENTS } from "../lib/arrangement";
 import { formatBpm, formatClock, trackTitle } from "../lib/format";
 import {
@@ -74,6 +75,7 @@ import {
   selectDeckAnchor,
   setCandidateFilters,
   setDoublePostDropBars,
+  setDoubleSheetOpen,
   setDoubleStretchMode,
   setTransitionPreset,
   shiftDeckBBars,
@@ -89,6 +91,7 @@ import { endTrackDrag, startTrackDrag, useTrackDrag } from "../store/trackDrag";
 import { openTrackInspect, useUi } from "../store/ui";
 import { TRACK_DRAG_TYPE } from "./TrackTable";
 import { LANE_COLORS } from "./Waveform";
+import { InfoButton } from "./InfoButton";
 
 const COL_W = 2;
 const COL_GAP = 1;
@@ -1024,6 +1027,9 @@ export function QuickDoubleView() {
   const nudgeMs = useQuickDouble((s) => s.nudgeMs);
   const error = useQuickDouble((s) => s.error);
   const filters = useQuickDouble((s) => s.filters);
+  const sheetOpen = useQuickDouble((s) => s.sheetOpen);
+  // On a phone the controls fold into a sheet under the candidate list.
+  const phone = useMediaQuery(PHONE_LAYOUT);
 
   const [tuneOpen, setTuneOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -1135,88 +1141,520 @@ export function QuickDoubleView() {
 
   const comp = plan?.compatibility;
 
+  const pairSummary = (
+    <>
+      {comp && (
+        <div className="qd-compat-strip" aria-label="Pair compatibility">
+          <span
+            className={`qd-badge ${
+              comp.score >= 75 ? "ok" : comp.score >= 50 ? "warn" : "danger"
+            } num`}
+            title="Technical transition compatibility score (tempo, key, vocal overlap, and grid stability)"
+          >
+            Match {comp.score}
+          </span>
+          <span
+            className={`qd-badge ${
+              comp.harmonic === true
+                ? "ok"
+                : comp.harmonic === false
+                  ? "danger"
+                  : "neutral"
+            }`}
+          >
+            {comp.same_key
+              ? `Same key (${comp.camelot_a})`
+              : comp.harmonic === true
+                ? `Harmonic (${comp.camelot_a} → ${comp.camelot_b})`
+                : comp.harmonic === false
+                  ? `Key clash (${comp.camelot_a} vs ${comp.camelot_b})`
+                  : "Key unknown"}
+          </span>
+          <span
+            className={`qd-badge num ${comp.stretch_warning ? "warn" : "neutral"}`}
+            title={
+              comp.stretch_warning
+                ? "Tempo stretch exceeds 6%: check transients and vocals by ear"
+                : "Tempo change applied to Deck B"
+            }
+          >
+            Stretch {formatStretchPct(comp.stretch_pct)}
+          </span>
+          {comp.vocal_clash_bars > 0 && (
+            <span
+              className="qd-badge danger"
+              title="Both decks have active vocals simultaneously during the shaded bars"
+            >
+              <AlertTriangle size={12} aria-hidden="true" /> Vocal clash (
+              {comp.vocal_clash_bars}{" "}
+              {comp.vocal_clash_bars === 1 ? "bar" : "bars"})
+            </span>
+          )}
+          {(comp.grid_review_a ||
+            comp.grid_review_b ||
+            comp.variable_tempo_a ||
+            comp.variable_tempo_b) && (
+            <span
+              className="qd-badge warn"
+              title="One or both tracks have a flagged or drifting beat grid; nudge with , and . if kicks drift"
+            >
+              <AlertTriangle size={12} aria-hidden="true" />{" "}
+              {comp.variable_tempo_a || comp.variable_tempo_b
+                ? "Tempo moves"
+                : "Check grid"}
+            </span>
+          )}
+        </div>
+      )}
+      {plan && (
+        <div className="qd-header-actions">
+          <button
+            type="button"
+            className="btn btn-small"
+            title="Swap Deck A and Deck B"
+            onClick={() => swapDoubleDecks()}
+            disabled={loading}
+          >
+            <ArrowUpDown size={13} aria-hidden="true" /> Swap A ↔ B
+          </button>
+        </div>
+      )}
+    </>
+  );
+
+  const controls = plan && (
+    <>
+      <div className={`qd-decks${loading ? " is-loading" : ""}`}>
+        <DeckCard
+          side="a"
+          track={trackA}
+          deck={plan.deck_a}
+          plan={plan}
+          transition={transition}
+          bassOwner={bassOwner}
+          solo={solo}
+        />
+        <DeckCard
+          side="b"
+          track={trackB}
+          deck={plan.deck_b}
+          plan={plan}
+          transition={transition}
+          bassOwner={bassOwner}
+          solo={solo}
+        />
+      </div>
+
+      <div
+        className="qd-transport"
+        role="toolbar"
+        aria-label="Quick Double controls"
+      >
+        <div className="qd-transport-group">
+          <button
+            type="button"
+            className="btn btn-primary qd-play-btn"
+            aria-label={playing ? "Pause Quick Double" : "Play Quick Double"}
+            title="Play or pause (Space)"
+            onClick={() => toggleDoublePlay()}
+          >
+            {playing ? (
+              <Pause size={14} aria-hidden="true" />
+            ) : (
+              <Play size={14} aria-hidden="true" />
+            )}
+            {playing ? "Pause" : "Play"}
+          </button>
+          <button
+            type="button"
+            className="chip"
+            title="Jump 16 bars before the drop (Shift+R)"
+            onClick={() => jumpDoublePreRoll(16)}
+          >
+            -16b
+          </button>
+          <button
+            type="button"
+            className="chip"
+            title="Jump 8 bars before the drop (R)"
+            onClick={() => jumpDoublePreRoll(8)}
+          >
+            -8b
+          </button>
+          <button
+            type="button"
+            className="chip"
+            title="Jump straight to the aligned drop downbeat (0)"
+            onClick={() => jumpDoublePreRoll(0)}
+          >
+            Drop
+          </button>
+          <QuickDoubleClock
+            dropTimelineSec={plan.drop_timeline_sec}
+            barDurationSec={plan.bar_duration_sec}
+            duration={duration}
+          />
+        </div>
+
+        <div
+          className="qd-transport-group qd-preset-group"
+          role="group"
+          aria-label="Transition preset"
+        >
+          {TRANSITION_PRESET_ORDER.map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              className="chip"
+              aria-pressed={transition.preset === preset}
+              title={`${TRANSITION_PRESET_DESCRIPTIONS[preset]} (E cycles)`}
+              onClick={() => setTransitionPreset(preset)}
+            >
+              {TRANSITION_PRESET_LABELS[preset]}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="chip qd-vocal-duck-btn"
+            aria-pressed={transition.vocal_ducking}
+            title="Automatically duck the non-bass-owner's Mids by -3.5 dB when both decks have active vocals"
+            onClick={() => toggleVocalDucking()}
+          >
+            Vocal Duck
+          </button>
+          <button
+            type="button"
+            className="chip qd-tune-btn"
+            aria-expanded={tuneOpen}
+            aria-controls="qd-fine-tune"
+            title="Toggle Fine-Tune transition parameters (T)"
+            onClick={() => setTuneOpen((open) => !open)}
+          >
+            <SlidersHorizontal size={12} aria-hidden="true" />
+            Tune
+            {customized && (
+              <span
+                className="qd-tune-dot"
+                aria-label="Customized from preset defaults"
+              />
+            )}
+          </button>
+        </div>
+
+        <div className="qd-transport-group">
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={stretchMode === "master_tempo"}
+            title="Toggle pitch-preserving Master Tempo vs. turntable Repitch (M)"
+            onClick={() =>
+              setDoubleStretchMode(
+                stretchMode === "master_tempo" ? "repitch" : "master_tempo",
+              )
+            }
+          >
+            {stretchMode === "master_tempo" ? "Master Tempo" : "Repitch"}
+          </button>
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={postDropBars === 48}
+            title="Switch post-drop audition window between 32 and 48 bars"
+            onClick={() => setDoublePostDropBars(postDropBars === 32 ? 48 : 32)}
+          >
+            {postDropBars}b window
+          </button>
+        </div>
+
+        <div
+          className="qd-transport-group num"
+          role="group"
+          aria-label="Phrase and kick alignment"
+        >
+          <span className="qd-nudge-cluster">
+            <button
+              type="button"
+              className="chip"
+              title="Shift Deck B earlier by 4 bars (Shift+[)"
+              onClick={() => shiftDeckBBars(-4)}
+            >
+              -4b
+            </button>
+            <button
+              type="button"
+              className="chip"
+              title="Shift Deck B earlier by 1 bar ([)"
+              onClick={() => shiftDeckBBars(-1)}
+            >
+              -1b
+            </button>
+            <button
+              type="button"
+              className="chip qd-readout"
+              title="Reset Deck B bar phrase offset to 0"
+              onClick={() => resetDeckBBars()}
+            >
+              {barOffsetB > 0 ? `+${barOffsetB}` : barOffsetB}b
+            </button>
+            <button
+              type="button"
+              className="chip"
+              title="Shift Deck B later by 1 bar (])"
+              onClick={() => shiftDeckBBars(1)}
+            >
+              +1b
+            </button>
+            <button
+              type="button"
+              className="chip"
+              title="Shift Deck B later by 4 bars (Shift+])"
+              onClick={() => shiftDeckBBars(4)}
+            >
+              +4b
+            </button>
+          </span>
+
+          <span className="qd-nudge-cluster">
+            <button
+              type="button"
+              className="chip"
+              title="Nudge Deck B 5 ms earlier (, · Shift+, for 1 ms)"
+              onClick={() => nudgeDeckB(-5)}
+            >
+              -5ms
+            </button>
+            <button
+              type="button"
+              className="chip qd-readout"
+              title={`Auto kick-transient offset: ${plan.auto_micro_offset_ms >= 0 ? "+" : ""}${plan.auto_micro_offset_ms.toFixed(1)} ms. Click to reset.`}
+              onClick={() => resetDeckBNudge()}
+            >
+              {nudgeMs >= 0 ? "+" : ""}
+              {nudgeMs.toFixed(1)}ms
+              {Math.abs(nudgeMs - plan.auto_micro_offset_ms) > 0.15 && (
+                <RotateCcw size={10} aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              className="chip"
+              title="Nudge Deck B 5 ms later (. · Shift+. for 1 ms)"
+              onClick={() => nudgeDeckB(5)}
+            >
+              +5ms
+            </button>
+          </span>
+        </div>
+      </div>
+
+      {tuneOpen && (
+        <div
+          id="qd-fine-tune"
+          className="qd-fine-tune"
+          role="region"
+          aria-label="Transition fine-tune"
+        >
+          <div className="qd-tune-group" role="group" aria-label="Anchor">
+            <span className="qd-tune-label">Anchor</span>
+            {ANCHOR_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className="chip qd-tune-chip"
+                aria-pressed={transition.anchor === opt.value}
+                onClick={() => patchTransition({ anchor: opt.value })}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="qd-tune-group" role="group" aria-label="Duration">
+            <span className="qd-tune-label">Duration</span>
+            {DURATION_OPTIONS.map((opt) => (
+              <button
+                key={opt.label}
+                type="button"
+                className="chip qd-tune-chip num"
+                aria-pressed={
+                  Math.abs(transition.duration_bars - opt.value) < 0.01
+                }
+                onClick={() => patchTransition({ duration_bars: opt.value })}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="qd-tune-group" role="group" aria-label="Curve">
+            <span className="qd-tune-label">Curve</span>
+            {CURVE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className="chip qd-tune-chip"
+                aria-pressed={transition.curve === opt.value}
+                onClick={() => patchTransition({ curve: opt.value })}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="qd-tune-group" role="group" aria-label="Filter">
+            <span className="qd-tune-label">Filter</span>
+            <label className="qd-slider-field">
+              <span>Sweep</span>
+              <input
+                type="range"
+                aria-label="Filter sweep"
+                min={0}
+                max={1}
+                step={0.01}
+                value={transition.filter_sweep}
+                onChange={(e) =>
+                  patchTransition({ filter_sweep: Number(e.target.value) })
+                }
+              />
+              <span className="qd-slider-val num">
+                {Math.round(transition.filter_sweep * 100)}%
+              </span>
+            </label>
+            <label className="qd-slider-field">
+              <span>Res</span>
+              <input
+                type="range"
+                aria-label="Filter resonance"
+                min={0}
+                max={1}
+                step={0.01}
+                value={transition.filter_resonance}
+                onChange={(e) =>
+                  patchTransition({
+                    filter_resonance: Number(e.target.value),
+                  })
+                }
+              />
+              <span className="qd-slider-val num">
+                {Math.round(transition.filter_resonance * 100)}%
+              </span>
+            </label>
+          </div>
+
+          <div className="qd-tune-group" role="group" aria-label="Echo">
+            <span className="qd-tune-label">Echo</span>
+            <select
+              aria-label="Echo division"
+              className="qd-select qd-tune-select num"
+              value={transition.echo_division}
+              onChange={(e) =>
+                patchTransition({
+                  echo_division: e.target.value as EchoDivision,
+                })
+              }
+            >
+              {ECHO_DIVISION_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <label className="qd-slider-field">
+              <span>Wet</span>
+              <input
+                type="range"
+                aria-label="Echo wet"
+                min={0}
+                max={1}
+                step={0.01}
+                value={transition.echo_wet}
+                onChange={(e) =>
+                  patchTransition({ echo_wet: Number(e.target.value) })
+                }
+              />
+              <span className="qd-slider-val num">
+                {Math.round(transition.echo_wet * 100)}%
+              </span>
+            </label>
+            <label className="qd-slider-field">
+              <span>Fb</span>
+              <input
+                type="range"
+                aria-label="Echo feedback"
+                min={0}
+                max={0.85}
+                step={0.01}
+                value={transition.echo_feedback}
+                onChange={(e) =>
+                  patchTransition({ echo_feedback: Number(e.target.value) })
+                }
+              />
+              <span className="qd-slider-val num">
+                {Math.round(transition.echo_feedback * 100)}%
+              </span>
+            </label>
+          </div>
+
+          <div className="qd-tune-group" role="group" aria-label="Reverb">
+            <span className="qd-tune-label">Reverb</span>
+            <label className="qd-slider-field">
+              <span>Wet</span>
+              <input
+                type="range"
+                aria-label="Reverb wet"
+                min={0}
+                max={1}
+                step={0.01}
+                value={transition.reverb_wet}
+                onChange={(e) =>
+                  patchTransition({ reverb_wet: Number(e.target.value) })
+                }
+              />
+              <span className="qd-slider-val num">
+                {Math.round(transition.reverb_wet * 100)}%
+              </span>
+            </label>
+            <label className="qd-slider-field">
+              <span>Decay</span>
+              <input
+                type="range"
+                aria-label="Reverb decay"
+                min={0.2}
+                max={0.92}
+                step={0.01}
+                value={transition.reverb_decay}
+                onChange={(e) =>
+                  patchTransition({ reverb_decay: Number(e.target.value) })
+                }
+              />
+              <span className="qd-slider-val num">
+                {Math.round(transition.reverb_decay * 100)}%
+              </span>
+            </label>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-small qd-tune-reset"
+            title="Restore active preset defaults"
+            disabled={!customized}
+            onClick={() => resetTransitionToPreset()}
+          >
+            <RotateCcw size={12} aria-hidden="true" /> Reset
+          </button>
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div className="view qd-view">
       <header className="view-header qd-header">
         <h1 className="view-title">
           <Layers size={16} aria-hidden="true" /> Quick Double
         </h1>
-        {comp && (
-          <div className="qd-compat-strip" aria-label="Pair compatibility">
-            <span
-              className={`qd-badge ${
-                comp.score >= 75 ? "ok" : comp.score >= 50 ? "warn" : "danger"
-              } num`}
-              title="Technical transition compatibility score (tempo, key, vocal overlap, and grid stability)"
-            >
-              Match {comp.score}
-            </span>
-            <span
-              className={`qd-badge ${
-                comp.harmonic === true
-                  ? "ok"
-                  : comp.harmonic === false
-                    ? "danger"
-                    : "neutral"
-              }`}
-            >
-              {comp.same_key
-                ? `Same key (${comp.camelot_a})`
-                : comp.harmonic === true
-                  ? `Harmonic (${comp.camelot_a} → ${comp.camelot_b})`
-                  : comp.harmonic === false
-                    ? `Key clash (${comp.camelot_a} vs ${comp.camelot_b})`
-                    : "Key unknown"}
-            </span>
-            <span
-              className={`qd-badge num ${comp.stretch_warning ? "warn" : "neutral"}`}
-              title={
-                comp.stretch_warning
-                  ? "Tempo stretch exceeds 6%: check transients and vocals by ear"
-                  : "Tempo change applied to Deck B"
-              }
-            >
-              Stretch {formatStretchPct(comp.stretch_pct)}
-            </span>
-            {comp.vocal_clash_bars > 0 && (
-              <span
-                className="qd-badge danger"
-                title="Both decks have active vocals simultaneously during the shaded bars"
-              >
-                <AlertTriangle size={12} aria-hidden="true" /> Vocal clash (
-                {comp.vocal_clash_bars}{" "}
-                {comp.vocal_clash_bars === 1 ? "bar" : "bars"})
-              </span>
-            )}
-            {(comp.grid_review_a ||
-              comp.grid_review_b ||
-              comp.variable_tempo_a ||
-              comp.variable_tempo_b) && (
-              <span
-                className="qd-badge warn"
-                title="One or both tracks have a flagged or drifting beat grid; nudge with , and . if kicks drift"
-              >
-                <AlertTriangle size={12} aria-hidden="true" />{" "}
-                {comp.variable_tempo_a || comp.variable_tempo_b
-                  ? "Tempo moves"
-                  : "Check grid"}
-              </span>
-            )}
-          </div>
-        )}
-        {plan && (
-          <div className="qd-header-actions">
-            <button
-              type="button"
-              className="btn btn-small"
-              title="Swap Deck A and Deck B"
-              onClick={() => swapDoubleDecks()}
-              disabled={loading}
-            >
-              <ArrowUpDown size={13} aria-hidden="true" /> Swap A ↔ B
-            </button>
-          </div>
-        )}
+        <InfoButton topic="quickDouble" />
+        {!phone && pairSummary}
       </header>
 
       {error && (
@@ -1306,436 +1744,7 @@ export function QuickDoubleView() {
         </div>
       )}
 
-      {plan && (
-        <>
-          <div className={`qd-decks${loading ? " is-loading" : ""}`}>
-            <DeckCard
-              side="a"
-              track={trackA}
-              deck={plan.deck_a}
-              plan={plan}
-              transition={transition}
-              bassOwner={bassOwner}
-              solo={solo}
-            />
-            <DeckCard
-              side="b"
-              track={trackB}
-              deck={plan.deck_b}
-              plan={plan}
-              transition={transition}
-              bassOwner={bassOwner}
-              solo={solo}
-            />
-          </div>
-
-          <div
-            className="qd-transport"
-            role="toolbar"
-            aria-label="Quick Double controls"
-          >
-            <div className="qd-transport-group">
-              <button
-                type="button"
-                className="btn btn-primary qd-play-btn"
-                aria-label={
-                  playing ? "Pause Quick Double" : "Play Quick Double"
-                }
-                title="Play or pause (Space)"
-                onClick={() => toggleDoublePlay()}
-              >
-                {playing ? (
-                  <Pause size={14} aria-hidden="true" />
-                ) : (
-                  <Play size={14} aria-hidden="true" />
-                )}
-                {playing ? "Pause" : "Play"}
-              </button>
-              <button
-                type="button"
-                className="chip"
-                title="Jump 16 bars before the drop (Shift+R)"
-                onClick={() => jumpDoublePreRoll(16)}
-              >
-                -16b
-              </button>
-              <button
-                type="button"
-                className="chip"
-                title="Jump 8 bars before the drop (R)"
-                onClick={() => jumpDoublePreRoll(8)}
-              >
-                -8b
-              </button>
-              <button
-                type="button"
-                className="chip"
-                title="Jump straight to the aligned drop downbeat (0)"
-                onClick={() => jumpDoublePreRoll(0)}
-              >
-                Drop
-              </button>
-              <QuickDoubleClock
-                dropTimelineSec={plan.drop_timeline_sec}
-                barDurationSec={plan.bar_duration_sec}
-                duration={duration}
-              />
-            </div>
-
-            <div
-              className="qd-transport-group qd-preset-group"
-              role="group"
-              aria-label="Transition preset"
-            >
-              {TRANSITION_PRESET_ORDER.map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  className="chip"
-                  aria-pressed={transition.preset === preset}
-                  title={`${TRANSITION_PRESET_DESCRIPTIONS[preset]} (E cycles)`}
-                  onClick={() => setTransitionPreset(preset)}
-                >
-                  {TRANSITION_PRESET_LABELS[preset]}
-                </button>
-              ))}
-              <button
-                type="button"
-                className="chip qd-vocal-duck-btn"
-                aria-pressed={transition.vocal_ducking}
-                title="Automatically duck the non-bass-owner's Mids by -3.5 dB when both decks have active vocals"
-                onClick={() => toggleVocalDucking()}
-              >
-                Vocal Duck
-              </button>
-              <button
-                type="button"
-                className="chip qd-tune-btn"
-                aria-expanded={tuneOpen}
-                aria-controls="qd-fine-tune"
-                title="Toggle Fine-Tune transition parameters (T)"
-                onClick={() => setTuneOpen((open) => !open)}
-              >
-                <SlidersHorizontal size={12} aria-hidden="true" />
-                Tune
-                {customized && (
-                  <span
-                    className="qd-tune-dot"
-                    aria-label="Customized from preset defaults"
-                  />
-                )}
-              </button>
-            </div>
-
-            <div className="qd-transport-group">
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={stretchMode === "master_tempo"}
-                title="Toggle pitch-preserving Master Tempo vs. turntable Repitch (M)"
-                onClick={() =>
-                  setDoubleStretchMode(
-                    stretchMode === "master_tempo" ? "repitch" : "master_tempo",
-                  )
-                }
-              >
-                {stretchMode === "master_tempo" ? "Master Tempo" : "Repitch"}
-              </button>
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={postDropBars === 48}
-                title="Switch post-drop audition window between 32 and 48 bars"
-                onClick={() =>
-                  setDoublePostDropBars(postDropBars === 32 ? 48 : 32)
-                }
-              >
-                {postDropBars}b window
-              </button>
-            </div>
-
-            <div
-              className="qd-transport-group num"
-              role="group"
-              aria-label="Phrase and kick alignment"
-            >
-              <span className="qd-nudge-cluster">
-                <button
-                  type="button"
-                  className="chip"
-                  title="Shift Deck B earlier by 4 bars (Shift+[)"
-                  onClick={() => shiftDeckBBars(-4)}
-                >
-                  -4b
-                </button>
-                <button
-                  type="button"
-                  className="chip"
-                  title="Shift Deck B earlier by 1 bar ([)"
-                  onClick={() => shiftDeckBBars(-1)}
-                >
-                  -1b
-                </button>
-                <button
-                  type="button"
-                  className="chip qd-readout"
-                  title="Reset Deck B bar phrase offset to 0"
-                  onClick={() => resetDeckBBars()}
-                >
-                  {barOffsetB > 0 ? `+${barOffsetB}` : barOffsetB}b
-                </button>
-                <button
-                  type="button"
-                  className="chip"
-                  title="Shift Deck B later by 1 bar (])"
-                  onClick={() => shiftDeckBBars(1)}
-                >
-                  +1b
-                </button>
-                <button
-                  type="button"
-                  className="chip"
-                  title="Shift Deck B later by 4 bars (Shift+])"
-                  onClick={() => shiftDeckBBars(4)}
-                >
-                  +4b
-                </button>
-              </span>
-
-              <span className="qd-nudge-cluster">
-                <button
-                  type="button"
-                  className="chip"
-                  title="Nudge Deck B 5 ms earlier (, · Shift+, for 1 ms)"
-                  onClick={() => nudgeDeckB(-5)}
-                >
-                  -5ms
-                </button>
-                <button
-                  type="button"
-                  className="chip qd-readout"
-                  title={`Auto kick-transient offset: ${plan.auto_micro_offset_ms >= 0 ? "+" : ""}${plan.auto_micro_offset_ms.toFixed(1)} ms. Click to reset.`}
-                  onClick={() => resetDeckBNudge()}
-                >
-                  {nudgeMs >= 0 ? "+" : ""}
-                  {nudgeMs.toFixed(1)}ms
-                  {Math.abs(nudgeMs - plan.auto_micro_offset_ms) > 0.15 && (
-                    <RotateCcw size={10} aria-hidden="true" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className="chip"
-                  title="Nudge Deck B 5 ms later (. · Shift+. for 1 ms)"
-                  onClick={() => nudgeDeckB(5)}
-                >
-                  +5ms
-                </button>
-              </span>
-            </div>
-          </div>
-
-          {tuneOpen && (
-            <div
-              id="qd-fine-tune"
-              className="qd-fine-tune"
-              role="region"
-              aria-label="Transition fine-tune"
-            >
-              <div className="qd-tune-group" role="group" aria-label="Anchor">
-                <span className="qd-tune-label">Anchor</span>
-                {ANCHOR_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    className="chip qd-tune-chip"
-                    aria-pressed={transition.anchor === opt.value}
-                    onClick={() => patchTransition({ anchor: opt.value })}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="qd-tune-group" role="group" aria-label="Duration">
-                <span className="qd-tune-label">Duration</span>
-                {DURATION_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    className="chip qd-tune-chip num"
-                    aria-pressed={
-                      Math.abs(transition.duration_bars - opt.value) < 0.01
-                    }
-                    onClick={() =>
-                      patchTransition({ duration_bars: opt.value })
-                    }
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="qd-tune-group" role="group" aria-label="Curve">
-                <span className="qd-tune-label">Curve</span>
-                {CURVE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    className="chip qd-tune-chip"
-                    aria-pressed={transition.curve === opt.value}
-                    onClick={() => patchTransition({ curve: opt.value })}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="qd-tune-group" role="group" aria-label="Filter">
-                <span className="qd-tune-label">Filter</span>
-                <label className="qd-slider-field">
-                  <span>Sweep</span>
-                  <input
-                    type="range"
-                    aria-label="Filter sweep"
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={transition.filter_sweep}
-                    onChange={(e) =>
-                      patchTransition({ filter_sweep: Number(e.target.value) })
-                    }
-                  />
-                  <span className="qd-slider-val num">
-                    {Math.round(transition.filter_sweep * 100)}%
-                  </span>
-                </label>
-                <label className="qd-slider-field">
-                  <span>Res</span>
-                  <input
-                    type="range"
-                    aria-label="Filter resonance"
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={transition.filter_resonance}
-                    onChange={(e) =>
-                      patchTransition({
-                        filter_resonance: Number(e.target.value),
-                      })
-                    }
-                  />
-                  <span className="qd-slider-val num">
-                    {Math.round(transition.filter_resonance * 100)}%
-                  </span>
-                </label>
-              </div>
-
-              <div className="qd-tune-group" role="group" aria-label="Echo">
-                <span className="qd-tune-label">Echo</span>
-                <select
-                  aria-label="Echo division"
-                  className="qd-select qd-tune-select num"
-                  value={transition.echo_division}
-                  onChange={(e) =>
-                    patchTransition({
-                      echo_division: e.target.value as EchoDivision,
-                    })
-                  }
-                >
-                  {ECHO_DIVISION_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                <label className="qd-slider-field">
-                  <span>Wet</span>
-                  <input
-                    type="range"
-                    aria-label="Echo wet"
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={transition.echo_wet}
-                    onChange={(e) =>
-                      patchTransition({ echo_wet: Number(e.target.value) })
-                    }
-                  />
-                  <span className="qd-slider-val num">
-                    {Math.round(transition.echo_wet * 100)}%
-                  </span>
-                </label>
-                <label className="qd-slider-field">
-                  <span>Fb</span>
-                  <input
-                    type="range"
-                    aria-label="Echo feedback"
-                    min={0}
-                    max={0.85}
-                    step={0.01}
-                    value={transition.echo_feedback}
-                    onChange={(e) =>
-                      patchTransition({ echo_feedback: Number(e.target.value) })
-                    }
-                  />
-                  <span className="qd-slider-val num">
-                    {Math.round(transition.echo_feedback * 100)}%
-                  </span>
-                </label>
-              </div>
-
-              <div className="qd-tune-group" role="group" aria-label="Reverb">
-                <span className="qd-tune-label">Reverb</span>
-                <label className="qd-slider-field">
-                  <span>Wet</span>
-                  <input
-                    type="range"
-                    aria-label="Reverb wet"
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={transition.reverb_wet}
-                    onChange={(e) =>
-                      patchTransition({ reverb_wet: Number(e.target.value) })
-                    }
-                  />
-                  <span className="qd-slider-val num">
-                    {Math.round(transition.reverb_wet * 100)}%
-                  </span>
-                </label>
-                <label className="qd-slider-field">
-                  <span>Decay</span>
-                  <input
-                    type="range"
-                    aria-label="Reverb decay"
-                    min={0.2}
-                    max={0.92}
-                    step={0.01}
-                    value={transition.reverb_decay}
-                    onChange={(e) =>
-                      patchTransition({ reverb_decay: Number(e.target.value) })
-                    }
-                  />
-                  <span className="qd-slider-val num">
-                    {Math.round(transition.reverb_decay * 100)}%
-                  </span>
-                </label>
-              </div>
-
-              <button
-                type="button"
-                className="btn btn-small qd-tune-reset"
-                title="Restore active preset defaults"
-                disabled={!customized}
-                onClick={() => resetTransitionToPreset()}
-              >
-                <RotateCcw size={12} aria-hidden="true" /> Reset
-              </button>
-            </div>
-          )}
-        </>
-      )}
+      {plan && !phone && controls}
 
       {trackA && (
         <section
@@ -1977,6 +1986,58 @@ export function QuickDoubleView() {
                 No compatible tracks match these filters.
               </p>
             )}
+          </div>
+        </section>
+      )}
+
+      {plan && phone && (
+        <section
+          className={`qd-sheet${sheetOpen ? " open" : ""}`}
+          aria-label="Quick Double controls sheet"
+        >
+          <div className="qd-sheet-bar">
+            <button
+              type="button"
+              className="btn btn-primary qd-sheet-play"
+              aria-label={playing ? "Pause Quick Double" : "Play Quick Double"}
+              onClick={() => toggleDoublePlay()}
+            >
+              {playing ? (
+                <Pause size={16} aria-hidden="true" />
+              ) : (
+                <Play size={16} aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              className="qd-sheet-toggle"
+              aria-expanded={sheetOpen}
+              aria-controls="qd-sheet-body"
+              title={sheetOpen ? "Hide the controls" : "Show the controls"}
+              onClick={() => setDoubleSheetOpen(!sheetOpen)}
+            >
+              <span className="qd-sheet-titles truncate">
+                {trackA ? trackTitle(trackA) : "Deck A"}
+                <span className="dim"> × </span>
+                {trackB ? trackTitle(trackB) : "Deck B"}
+              </span>
+              <span className="qd-sheet-facts dim small num truncate">
+                {comp && `Match ${comp.score} · `}
+                {comp && `${formatStretchPct(comp.stretch_pct)} · `}
+                {stretchMode === "master_tempo" ? "Master Tempo" : "Repitch"}
+                {" · "}
+                {TRANSITION_PRESET_LABELS[transition.preset]}
+              </span>
+              {sheetOpen ? (
+                <ChevronDown size={18} aria-hidden="true" className="dim" />
+              ) : (
+                <ChevronUp size={18} aria-hidden="true" className="dim" />
+              )}
+            </button>
+          </div>
+          <div id="qd-sheet-body" className="qd-sheet-body" hidden={!sheetOpen}>
+            <div className="qd-sheet-summary">{pairSummary}</div>
+            {controls}
           </div>
         </section>
       )}
