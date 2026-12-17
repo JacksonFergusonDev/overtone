@@ -1,5 +1,7 @@
 //! Stored musical maps (`music_maps`), one per track.
 
+use std::collections::HashMap;
+
 use overtone_model::{MusicSummary, TrackId, UnixMillis};
 use rusqlite::{OptionalExtension, params};
 
@@ -81,6 +83,20 @@ impl Library {
                 },
             )
             .optional()?)
+    }
+
+    /// When each track's map was made, for tracks whose map was made from
+    /// the audio they have now and found something. Paired phones fetch a
+    /// map when its time changes.
+    pub fn music_map_times(&self) -> Result<HashMap<TrackId, UnixMillis>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT m.track_id, m.analyzed_at FROM music_maps m \
+             JOIN tracks t ON t.id = m.track_id \
+             WHERE length(m.data) > 0 \
+               AND (m.audio_hash IS NULL OR m.audio_hash IS t.audio_hash)",
+        )?;
+        let rows = stmt.query_map([], |row| Ok((TrackId(row.get(0)?), row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Present tracks with no stored map from `version`, or one computed
@@ -241,5 +257,29 @@ mod tests {
             2
         );
         assert!(lib.music_summaries(CURRENT).expect("summaries").is_empty());
+    }
+
+    #[test]
+    fn map_times_list_maps_that_found_something_for_the_current_audio() {
+        let mut lib = Library::open_in_memory().expect("open");
+        let (a, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("a");
+        let (b, _) = lib.upsert_scanned(&scanned("/m/b.flac")).expect("b");
+        let (c, _) = lib.upsert_scanned(&scanned("/m/c.flac")).expect("c");
+        let hash = |lib: &Library, id| lib.track(id).expect("track").audio_hash;
+        let mut found = stored(2, b"{}");
+        found.audio_hash = hash(&lib, a);
+        lib.save_music_map(a, &found).expect("a");
+        let mut empty = stored(2, b"");
+        empty.audio_hash = hash(&lib, b);
+        lib.save_music_map(b, &empty).expect("b");
+        let mut stale = stored(2, b"{}");
+        stale.audio_hash = Some("other audio".into());
+        lib.save_music_map(c, &stale).expect("c");
+        let times = lib.music_map_times().expect("times");
+        assert_eq!(times.keys().copied().collect::<Vec<_>>(), vec![a]);
+        assert_eq!(
+            times[&a],
+            lib.music_map(a).expect("map").expect("stored").analyzed_at
+        );
     }
 }

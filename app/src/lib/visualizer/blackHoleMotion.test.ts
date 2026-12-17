@@ -34,9 +34,10 @@ describe("BlackHoleMotion", () => {
     step();
     events.kickHit = false;
     const start = motion.waves[0].x;
-    expect(motion.waves[0].y).toBeGreaterThan(0.9);
     expect(motion.waves[1].y).toBe(0);
-    step(30);
+    step(5);
+    expect(motion.waves[0].y).toBeGreaterThan(0.75);
+    step(25);
     expect(motion.waves[0].x).toBeGreaterThan(start + 8);
     step(90);
     expect(motion.waves[0].y).toBe(0);
@@ -92,17 +93,44 @@ describe("BlackHoleMotion", () => {
     events.snare.strength = 1;
     step();
     events.snareHit = false;
+    step(6);
     expect(motion.flares.filter(({ z }) => z > 0.5)).toHaveLength(1);
     expect(motion.waves.every(({ y }) => y === 0)).toBe(true);
     expect(motion.jet).toBe(0);
     events.downbeat = true;
     step();
     events.downbeat = false;
-    expect(motion.jet).toBeGreaterThan(0.4);
     expect(motion.jetAge).toBe(0);
+    step(8);
+    expect(motion.jet).toBeGreaterThan(0.3);
     step(120);
     expect(motion.jet).toBeLessThan(0.05);
     expect(motion.flares.every(({ z }) => z === 0)).toBe(true);
+  });
+
+  it("swells every hit in and fades it out over several frames", () => {
+    const { motion, events, step } = setUp();
+    events.drive = 1;
+    events.kickHit = events.snareHit = events.hatHit = events.downbeat = true;
+    events.kick.strength = events.snare.strength = events.hat.strength = 1;
+    step();
+    events.kickHit = events.snareHit = events.hatHit = events.downbeat = false;
+    const light = () => [
+      motion.waves[0].y,
+      motion.flares[0].z,
+      motion.glints[0].y,
+      motion.jet,
+    ];
+    let last = light();
+    for (const value of last) expect(value).toBeLessThan(0.3);
+    for (let i = 0; i < 120; i += 1) {
+      step();
+      const now = light();
+      now.forEach((value, k) =>
+        expect(Math.abs(value - last[k])).toBeLessThan(0.4),
+      );
+      last = now;
+    }
   });
 
   it("drains the disk through a build and floods it on the drop", () => {
@@ -122,7 +150,7 @@ describe("BlackHoleMotion", () => {
     events.dropStrength = 1;
     step();
     events.drop = 0;
-    for (let i = 0; i < 20; i += 1) {
+    for (let i = 0; i < 40; i += 1) {
       events.dropAge += DT;
       step();
     }

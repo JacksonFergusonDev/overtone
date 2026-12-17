@@ -467,7 +467,7 @@ export const blackHoleFlareVertex = /* glsl */ `
     vec3 p = r * (cos(around) * a + sin(around) * c) + end * uAxis * (arch * tall + torn * arch);
     p += (vec3(noise3(p * 0.06), noise3(p * 0.06 + 0.37), noise3(p * 0.06 + 0.71)) - 0.5) * (0.9 + age * 7.0);
 
-    float level = flare.z * (0.7 + 1.6 * exp(-age * 12.0)) * (0.35 + 0.8 * arch);
+    float level = flare.z * (0.7 + 0.9 * exp(-age * 6.0)) * (0.35 + 0.8 * arch);
     vec3 tint = mix(paleTone(), hotTone(), clamp(age * 2.2 + seed.z * 0.3, 0.0, 0.9));
     emit(p, tint * level * (0.3 + 1.4 * seed.z * seed.z), 1.6, fract(seed.w * 12.0) < 0.2);
   }

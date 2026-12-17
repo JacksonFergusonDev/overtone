@@ -43,6 +43,9 @@ pub struct DeckInput {
     pub key_bpm: KeyBpm,
     pub structure: BeatStructure,
     pub music_map: Option<MusicMap>,
+    /// Beat This! couldn't run, so beats and sections come from Overtone's
+    /// simple estimator.
+    pub beats_estimated: bool,
     pub integrated_lufs: Option<f32>,
     pub anchors: Vec<DoubleAnchor>,
 }
@@ -780,6 +783,7 @@ pub fn build_double_session(
             drop_lufs: drop_lufs_a,
             trim_db: trim_db_a,
             has_music_map: input_a.music_map.is_some(),
+            beats_estimated: input_a.beats_estimated,
             sections: input_a.structure.sections.clone(),
         },
         deck_b: DoubleDeckSummary {
@@ -795,6 +799,7 @@ pub fn build_double_session(
             drop_lufs: drop_lufs_b,
             trim_db: trim_db_b,
             has_music_map: input_b.music_map.is_some(),
+            beats_estimated: input_b.beats_estimated,
             sections: input_b.structure.sections.clone(),
         },
         compatibility,
@@ -1025,6 +1030,7 @@ mod tests {
                 key_bpm: key_bpm(f64::from(bpm), key),
                 structure,
                 music_map: Some(map),
+                beats_estimated: false,
                 integrated_lufs: Some(-11.0),
                 anchors,
             }

@@ -6,7 +6,7 @@
 import { vi } from "vitest";
 import type { Backend } from "../lib/backend";
 import { defaultTransitionConfig } from "../lib/quickDouble";
-import type { DoubleTransitionConfig } from "../lib/types";
+import type { DoubleTransitionConfig, TrackId } from "../lib/types";
 import { STATUS, TRACKS, VIBES } from "./fixtures";
 
 type Mocked<T> = { [K in keyof T]: T[K] & ReturnType<typeof vi.fn> };
@@ -248,6 +248,7 @@ function createBackend(): Mocked<Backend> {
               drop_lufs: -9.5,
               trim_db: -2.5,
               has_music_map: false,
+              beats_estimated: false,
               sections: [
                 {
                   start_sec: 44.1,
@@ -279,6 +280,7 @@ function createBackend(): Mocked<Backend> {
               drop_lufs: -10.5,
               trim_db: -1.5,
               has_music_map: false,
+              beats_estimated: false,
               sections: [
                 {
                   start_sec: 44.6,
@@ -636,7 +638,9 @@ function createBackend(): Mocked<Backend> {
       failed: 0,
       cache_bytes: 0,
       error: null,
+      maps_fetched: 0,
     })),
+    companionChangedMusicMaps: vi.fn(async (): Promise<TrackId[]> => []),
     androidUpdateCheck: vi.fn(async () => ({
       current_version_code: 1000,
       current_commit_sha: null,

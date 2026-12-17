@@ -277,8 +277,9 @@ hook_registered() {
 
 install_hooks() {
   heading "Git hooks"
-  if hook_registered pre-commit && hook_registered commit-msg && hook_registered pre-push; then
-    ok "pre-commit, commit-msg, and pre-push hooks installed"
+  if hook_registered pre-commit && hook_registered commit-msg && hook_registered pre-push \
+    && hook_registered post-checkout; then
+    ok "pre-commit, commit-msg, pre-push, and post-checkout hooks installed"
     return 0
   fi
   if [ "$CHECK_ONLY" -eq 1 ]; then
@@ -294,6 +295,22 @@ install_hooks() {
     ok "Git hooks installed"
   else
     fail "prek install failed; run it yourself in $REPO_ROOT and read the error"
+  fi
+}
+
+# --- Shared Cargo build folder ---
+
+shared_target() {
+  heading "Shared Cargo build folder"
+  local helper="$REPO_ROOT/scripts/shared-cargo-target.sh"
+  if (cd "$REPO_ROOT" && "$helper" --check); then
+    ok "Worktrees under .claude/worktrees/ share the main checkout's target/"
+  elif [ "$CHECK_ONLY" -eq 1 ]; then
+    warn "Worktrees would each build their own target/; setup writes .claude/.cargo/config.toml to share one"
+  elif (cd "$REPO_ROOT" && "$helper"); then
+    ok "Worktrees under .claude/worktrees/ now share the main checkout's target/"
+  else
+    warn "Could not write .claude/.cargo/config.toml; run scripts/shared-cargo-target.sh to see why"
   fi
 }
 
@@ -402,6 +419,7 @@ main() {
   install_rust
   install_frontend
   install_hooks
+  shared_target
   install_music
   install_android
   summary

@@ -81,6 +81,8 @@ export type { BeatStructure } from "../bindings/BeatStructure";
 export type { Instrument } from "../bindings/Instrument";
 export type { InstrumentLane } from "../bindings/InstrumentLane";
 export type { MusicMap } from "../bindings/MusicMap";
+export type { MapSource } from "../bindings/MapSource";
+export type { TrackMusicMap } from "../bindings/TrackMusicMap";
 export type { MusicPassReport } from "../bindings/MusicPassReport";
 export type { MusicSummary } from "../bindings/MusicSummary";
 export type { TimeRange } from "../bindings/TimeRange";

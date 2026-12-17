@@ -247,6 +247,53 @@ describe("QuickDoubleView", () => {
     );
   });
 
+  it("labels decks found without a track map and marks a guessed drop", async () => {
+    type Prepare = typeof backend.doublePrepare;
+    const prepare =
+      backend.doublePrepare.getMockImplementation() as unknown as (
+        request: Parameters<Prepare>[0],
+      ) => ReturnType<Prepare>;
+    backend.doublePrepare.mockImplementation(async (request) => {
+      const snapshot = await prepare(request);
+      const deckB = snapshot.plan.deck_b;
+      snapshot.plan.deck_a.has_music_map = true;
+      deckB.beats_estimated = true;
+      deckB.anchors = [
+        ...deckB.anchors,
+        {
+          id: "downbeat-1",
+          label: "Bar 17",
+          kind: "downbeat" as const,
+          position_sec: 30,
+          snapped_sec: 30,
+          color: null,
+        },
+      ];
+      return snapshot;
+    });
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("row", { name: /Alpha/ }));
+    await user.keyboard("{Meta>}");
+    await user.click(screen.getByRole("row", { name: /Bravo/ }));
+    await user.keyboard("{/Meta}");
+    await user.click(screen.getByRole("button", { name: "Double" }));
+
+    const deckA = await screen.findByRole("combobox", {
+      name: "Deck A anchor",
+    });
+    const deckB = screen.getByRole("combobox", { name: "Deck B anchor" });
+    // Deck A has a Music Understanding map: no label.
+    expect(screen.queryByText("Basic analysis")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Minimal analysis")).toHaveLength(1);
+    expect(
+      screen.getByRole("button", { name: "What minimal analysis misses" }),
+    ).toBeInTheDocument();
+    expect(
+      within(deckB).getByRole("option", { name: /Bar 17, guessed/ }),
+    ).toBeInTheDocument();
+    expect(within(deckA).queryByRole("option", { name: /guessed/ })).toBeNull();
+  });
+
   it("supports dragging 1 or 2 tracks onto the Quick Double sidebar item and rejects more than 2", async () => {
     await renderApp();
     const navBtn = screen.getByRole("button", { name: /Quick Double/ });

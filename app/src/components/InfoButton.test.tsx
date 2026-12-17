@@ -127,11 +127,8 @@ describe("explanations", () => {
       "blackHole",
       "particles",
       "ink",
-      "flame",
-      "tunnel",
       "fractal",
       "oscilloscope",
-      "subwoofer",
     ];
     for (const scene of scenes) {
       expect(EXPLANATIONS[`visualizer.${scene}`], scene).toBeDefined();

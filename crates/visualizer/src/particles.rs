@@ -30,6 +30,10 @@ impl Default for Quality {
 /// The number of looks `set_look` accepts.
 pub const LOOKS: usize = 5;
 
+/// The order `set_look` counts looks in, as the shaders number them (cloud,
+/// knot, galaxy, sphere, hypercube): the hypercube first.
+const ORDER: [usize; LOOKS] = [4, 0, 1, 2, 3];
+
 /// Longest step the fluid takes at once, so a stall doesn't blow it up.
 const LONGEST_STEP: f32 = 1.0 / 30.0;
 
@@ -76,7 +80,7 @@ impl Particles {
 
     /// Glides to look `index`, or jumps there at once.
     pub fn set_look(&mut self, index: usize, jump: bool) {
-        self.motion.set_look(index, jump);
+        self.motion.set_look(ORDER[index % LOOKS], jump);
     }
 
     /// Advances the music and the motion by `dt` seconds.

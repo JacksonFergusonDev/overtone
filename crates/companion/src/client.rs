@@ -19,7 +19,7 @@ use crate::CompanionError;
 use crate::catalog::{SyncImportStats, drop_cached_audio, import_catalog};
 use crate::protocol::{
     CatalogResponse, CompanionOp, CompanionOpEnvelope, HealthResponse, IdentityResponse,
-    OpsBatchRequest, OpsBatchResponse, PairRequest, PairResponse,
+    MusicMapResponse, OpsBatchRequest, OpsBatchResponse, PairRequest, PairResponse,
 };
 use crate::token::now_millis;
 
@@ -211,6 +211,24 @@ impl CompanionClient {
             .call()
             .map_err(|e| CompanionError::Http(e.to_string()))?;
         parse_json_response(&mut resp)
+    }
+
+    /// The desktop's map for a track, or `None` if it has none.
+    pub fn fetch_music_map(
+        &self,
+        remote_track_id: i64,
+    ) -> Result<Option<MusicMapResponse>, CompanionError> {
+        let url = format!("{}/v1/tracks/{remote_track_id}/music-map", self.base_url);
+        let mut resp = self
+            .agent
+            .get(&url)
+            .header("Authorization", &self.auth_header())
+            .call()
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        if resp.status().as_u16() == 204 {
+            return Ok(None);
+        }
+        parse_json_response(&mut resp).map(Some)
     }
 
     pub fn fetch_waveform(&self, remote_track_id: i64) -> Result<Option<Vec<u8>>, CompanionError> {

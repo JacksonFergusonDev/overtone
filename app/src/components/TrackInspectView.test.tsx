@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { MusicMap, SpectrogramImage } from "../lib/types";
+import type { MusicMap, SpectrogramImage, TrackMusicMap } from "../lib/types";
 import { playTrack, usePlayer } from "../store/player";
 import { useUi } from "../store/ui";
 import { backend, resetBackend } from "../test/backendMock";
@@ -184,7 +184,10 @@ describe("Dedicated track inspection page", () => {
       music_understanding: { state: "ready", detail: null },
       foundation_models: { state: "unavailable", detail: null },
     });
-    backend.trackMusicMap.mockResolvedValue(SAMPLE_MAP);
+    backend.trackMusicMap.mockResolvedValue({
+      source: "music_understanding",
+      map: SAMPLE_MAP,
+    });
 
     const { user } = await renderApp();
     await user.click(screen.getByRole("row", { name: /Bravo/ }));
@@ -281,12 +284,12 @@ describe("Dedicated track inspection page", () => {
     });
 
     let resolveSpec!: (image: SpectrogramImage) => void;
-    let resolveMap!: (map: MusicMap | null) => void;
+    let resolveMap!: (map: TrackMusicMap | null) => void;
     backend.renderSpectrogram.mockImplementation(
       () => new Promise<SpectrogramImage>((r) => (resolveSpec = r)),
     );
     backend.trackMusicMap.mockImplementation(
-      () => new Promise<MusicMap | null>((r) => (resolveMap = r)),
+      () => new Promise<TrackMusicMap | null>((r) => (resolveMap = r)),
     );
 
     const { user } = await renderApp();
@@ -320,7 +323,7 @@ describe("Dedicated track inspection page", () => {
     expect(within(page).getByText(/2 of 2/)).toBeInTheDocument();
 
     // Once the music map arrives, the progress bar disappears and layer toggles show.
-    resolveMap(SAMPLE_MAP);
+    resolveMap({ source: "music_understanding", map: SAMPLE_MAP });
     await waitFor(() =>
       expect(within(page).queryByRole("progressbar")).not.toBeInTheDocument(),
     );

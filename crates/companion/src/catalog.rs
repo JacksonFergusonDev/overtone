@@ -93,6 +93,7 @@ fn export_catalog_snapshot(
     let mut overrides = lib.all_field_overrides()?;
     let mut loudness = lib.all_loudness()?;
     let waveform_times = lib.waveform_times()?;
+    let music_map_times = lib.music_map_times()?;
     let mut catalog_tracks = Vec::with_capacity(tracks.len());
     for track in tracks {
         let file_name = Path::new(&track.path)
@@ -129,6 +130,7 @@ fn export_catalog_snapshot(
             loudness: loudness.remove(&track.id),
             field_overrides,
             waveform_at: waveform_times.get(&track.id).copied(),
+            music_map_at: music_map_times.get(&track.id).copied(),
             added_at: track.added_at,
             missing_since: track.missing_since,
         });
@@ -217,9 +219,14 @@ pub fn import_catalog(
             ct.remote_track_id,
             ct.audio_hash.as_deref(),
         )?;
-        if previous.and_then(|p| p.remote_waveform_at) != ct.waveform_at {
+        if previous.as_ref().and_then(|p| p.remote_waveform_at) != ct.waveform_at {
             lib.delete_waveform(local_id)?;
             lib.set_companion_waveform_time(local_id, ct.waveform_at)?;
+        }
+        // The phone's own map stays until the desktop's is fetched, when a
+        // view needs it or with a pinned Vibe's downloads.
+        if previous.as_ref().and_then(|p| p.remote_music_map_at) != ct.music_map_at {
+            lib.set_companion_music_map_time(local_id, ct.music_map_at)?;
         }
         // A track whose file is missing on the desktop can't be fetched, but a
         // copy already on the phone still plays.

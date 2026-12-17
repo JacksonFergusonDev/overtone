@@ -127,6 +127,7 @@ const COMMANDS: &[&str] = &[
     "companion_set_prefs",
     "companion_pin_vibe",
     "companion_download_pinned",
+    "companion_changed_music_maps",
     "android_update_check",
     "android_update_download",
 ];

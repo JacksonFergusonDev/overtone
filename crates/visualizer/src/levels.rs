@@ -16,6 +16,13 @@ pub(crate) fn smoothstep(low: f32, high: f32, value: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// How strongly a hit `age` seconds old still shows: it swells in over `rise`
+/// seconds and fades with time constant `fall`, so nothing appears or vanishes
+/// in a single frame. A port of `envelope` in `hitHistory.ts`.
+pub(crate) fn envelope(age: f32, rise: f32, fall: f32) -> f32 {
+    smoothstep(0.0, rise, age) * (-age / fall).exp()
+}
+
 /// Maps loudness in LUFS onto 0 to 1, linear in decibels.
 pub fn lufs_to_unit(lufs: f32) -> f32 {
     ((lufs - UNIT_FLOOR_LUFS) / -UNIT_FLOOR_LUFS).clamp(0.0, 1.0)

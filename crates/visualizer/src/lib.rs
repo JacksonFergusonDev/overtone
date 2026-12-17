@@ -7,13 +7,14 @@
 //! windows.
 
 #[cfg(feature = "gpu")]
+pub mod black_hole;
+#[cfg(feature = "gpu")]
 mod change;
 #[cfg(feature = "gpu")]
 pub mod clock;
 #[cfg(feature = "gpu")]
 pub mod events;
 #[cfg(feature = "gpu")]
-pub mod flame;
 #[cfg(feature = "gpu")]
 pub mod frame;
 #[cfg(feature = "gpu")]

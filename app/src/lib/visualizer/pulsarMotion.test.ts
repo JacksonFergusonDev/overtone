@@ -70,15 +70,19 @@ describe("PulsarMotion", () => {
   });
 
   it("fades rings and ejecta to nothing so the shader can skip them", () => {
-    const { motion, events, step } = setUp();
+    const { motion, events, levels, step } = setUp();
+    levels.loudness = 1;
+    events.drive = 1;
+    for (let i = 0; i < 300; i += 1) step();
     events.kickHit = events.snareHit = true;
     events.kick.strength = events.snare.strength = 1;
     step();
     events.kickHit = events.snareHit = false;
-    expect(motion.rings[0].y).toBeGreaterThan(0.9);
+    for (let i = 0; i < 4; i += 1) step();
+    expect(motion.rings[0].y).toBeGreaterThan(0.75);
     expect(motion.rings[1].y).toBe(0);
-    expect(motion.shards[0].z).toBeGreaterThan(0.9);
-    expect(motion.quake).toBeGreaterThan(0.8);
+    expect(motion.shards[0].z).toBeGreaterThan(0.6);
+    expect(motion.quake).toBeGreaterThan(0.5);
     const radius = motion.rings[0].x;
     for (let i = 0; i < 30; i += 1) step();
     expect(motion.rings[0].x).toBeGreaterThan(radius + 0.2);
@@ -89,20 +93,67 @@ describe("PulsarMotion", () => {
     expect(motion.shards[0].z).toBe(0);
   });
 
-  it("turns a beam toward the viewer on every downbeat", () => {
+  it("swells hits in over several frames, and keeps them soft when the music is quiet", () => {
+    const light = (loud: boolean) => {
+      const { motion, events, levels, step } = setUp();
+      levels.loudness = loud ? 1 : 0.2;
+      events.drive = loud ? 1 : 0;
+      for (let i = 0; i < 300; i += 1) step();
+      events.kickHit = events.snareHit = events.hatHit = events.downbeat = true;
+      events.kick.strength = events.snare.strength = events.hat.strength = 1;
+      step();
+      events.kickHit =
+        events.snareHit =
+        events.hatHit =
+        events.downbeat =
+          false;
+      const now = () => [
+        motion.rings[0].y,
+        motion.shards[0].z,
+        motion.glints[0].y,
+        motion.kick.y,
+        motion.flare,
+      ];
+      let last = now();
+      for (const value of last.slice(0, 3)) expect(value).toBeLessThan(0.3);
+      let peak = 0;
+      for (let i = 0; i < 90; i += 1) {
+        step();
+        const next = now();
+        next.forEach((value, k) =>
+          expect(Math.abs(value - last[k])).toBeLessThan(0.4),
+        );
+        peak = Math.max(peak, next[0]);
+        last = next;
+      }
+      return peak;
+    };
+    const quiet = light(false);
+    const loud = light(true);
+    expect(quiet).toBeLessThan(loud * 0.5);
+    expect(quiet).toBeGreaterThan(0.1);
+  });
+
+  it("turns a beam toward the viewer on every other downbeat", () => {
     const { motion, step } = setUp();
     const bar = 1.875;
     let position = 0.7;
     for (; position < bar * 8; position += DT) step(beat(position, bar));
     const facing: number[] = [];
-    for (; position < bar * 10.5; position += DT) {
+    for (; position < bar * 12.5; position += DT) {
       step(beat(position, bar));
       facing.push(Math.abs((motion.turns * 2) % 1));
     }
-    // Half a turn per bar: the phase wraps once per bar, at the downbeat.
-    const wraps = facing.filter((v, i) => i > 0 && v < facing[i - 1] - 0.5);
-    expect(wraps).toHaveLength(2);
-    expect(facing[0]).toBeLessThan(0.05);
+    // Half a turn every two bars: the phase wraps on every other downbeat,
+    // starting with the one at bar 8.
+    const wraps = facing.flatMap((v, i) =>
+      i > 0 && v < facing[i - 1] - 0.5 ? [i] : [],
+    );
+    const twoBars = (bar * 2) / DT;
+    expect(wraps).toHaveLength(3);
+    expect(wraps[0]).toBeLessThan(3);
+    expect(Math.abs(wraps[1] - wraps[0] - twoBars)).toBeLessThan(2);
+    expect(Math.abs(wraps[2] - wraps[1] - twoBars)).toBeLessThan(2);
     motion.turns = 0;
     step(beat(0, bar));
     expect(motion.magneticAxis.z).toBeGreaterThan(0.95);
@@ -116,10 +167,23 @@ describe("PulsarMotion", () => {
       calm.step(beat(i * DT, 2));
       tense.step(beat(i * DT, 2));
     }
-    expect(tense.motion.turns).toBeGreaterThan(calm.motion.turns * 2);
+    expect(tense.motion.turns).toBeGreaterThan(calm.motion.turns * 1.5);
     expect(tense.motion.zoom).toBeGreaterThan(calm.motion.zoom + 0.3);
-    expect(tense.motion.diskTurns).toBeGreaterThan(calm.motion.diskTurns * 2);
+    expect(tense.motion.diskTurns).toBeGreaterThan(calm.motion.diskTurns * 1.5);
     expect(tense.motion.infall).toBeGreaterThan(calm.motion.infall * 3);
+  });
+
+  it("spins slowly, and at most three times as fast in a build", () => {
+    const bar = 1.875;
+    for (const tension of [0, 1]) {
+      const { motion, events, step } = setUp();
+      events.tension = tension;
+      for (let i = 0; i < 600; i += 1) step(beat(i * DT, bar));
+      const before = motion.turns;
+      for (let i = 0; i < 60; i += 1) step(beat((600 + i) * DT, bar));
+      const perSecond = motion.turns - before;
+      expect(perSecond).toBeLessThan((tension ? 3.05 : 1.05) * (0.25 / bar));
+    }
   });
 
   it("throws the camera back on a drop and picks a new angle", () => {

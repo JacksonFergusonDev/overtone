@@ -71,8 +71,8 @@ describe("NativeStage", () => {
 
   it("leaves other visualizers to the page", async () => {
     const { calls, stage } = await openStage();
-    stage.want("tunnel");
-    expect(stage.draws("tunnel")).toBe(false);
+    stage.want("pulsar");
+    expect(stage.draws("pulsar")).toBe(false);
     expect(calls.showNativeVisualizer).not.toHaveBeenCalled();
   });
 
