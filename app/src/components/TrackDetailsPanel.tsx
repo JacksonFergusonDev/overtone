@@ -33,7 +33,8 @@ import { formatBpm, gridReviewText, sourceName } from "../lib/format";
 import { drumBreaks, kindName, sectionRuns } from "../lib/arrangement";
 import { SECTION_COLORS_CSS } from "../lib/visualizer/frame";
 import { useLibrary } from "../store/library";
-import { useMusicMap } from "../store/musicMaps";
+import { useMusicMap, useMusicMapSource } from "../store/musicMaps";
+import { AnalysisLevel } from "./AnalysisLevel";
 import { InfoButton } from "./InfoButton";
 
 const FIELD_LABEL: Record<MetadataField, string> = {
@@ -448,6 +449,7 @@ function bars(count: number): string {
 function Arrangement({ track }: { track: Track }) {
   const summary = useLibrary((s) => s.music.get(track.id));
   const map = useMusicMap(track.id);
+  const source = useMusicMapSource(track.id);
   if (!summary && !map) return null;
   const runs = map ? sectionRuns(map) : [];
   const breaks = map ? drumBreaks(map) : [];
@@ -457,6 +459,7 @@ function Arrangement({ track }: { track: Track }) {
       <div className="heading-with-info">
         <h4>Arrangement</h4>
         <InfoButton topic="trackMaps" />
+        {source === "overtone" && <AnalysisLevel level="reduced" />}
       </div>
       {runs.length > 0 && total > 0 && (
         <div

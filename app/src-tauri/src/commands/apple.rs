@@ -58,10 +58,43 @@ pub(crate) fn features(state: &AppState, refresh: bool) -> AppleFeatures {
 pub async fn track_music_map<R: Runtime>(
     app: AppHandle<R>,
     track_id: TrackId,
-) -> Result<Option<MusicMap>, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || music_map_for(&app.state::<AppState>(), track_id))
-        .await
-        .map_err(|err| join_error(&err))?
+) -> Result<Option<TrackMusicMap>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let Some(map) = music_map_for(&state, track_id)? else {
+            return Ok(None);
+        };
+        let algorithm = state.with_library(|library| {
+            Ok(library.music_map(track_id)?.map(|stored| stored.algorithm))
+        })?;
+        let source = if algorithm.as_deref() == Some(music_map::ALGORITHM) {
+            MapSource::MusicUnderstanding
+        } else {
+            MapSource::Overtone
+        };
+        Ok(Some(TrackMusicMap { source, map }))
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+/// What made a track's map. Music Understanding (a Mac on macOS 27, or a
+/// phone's paired Mac) finds sections and drops far better than Overtone's
+/// own analysis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum MapSource {
+    MusicUnderstanding,
+    Overtone,
+}
+
+/// A track's map and what made it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct TrackMusicMap {
+    pub source: MapSource,
+    pub map: MusicMap,
 }
 
 /// The stored map, or a new analysis when Music Understanding is ready.

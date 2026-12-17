@@ -105,6 +105,14 @@ export function MusicMapCard() {
               ? "Apple's Music Understanding finds each track's sections, where the vocals and drums play, and its tempo, for the Intro and Outro columns and filters. Overtone then checks its beat grid against its own beat finder and marks the tracks to check by ear. A few seconds a track; it only reads your files and never writes to them or to DJ apps."
               : "Overtone's on-device models find each track's sections, where the vocals, drums, and bass play, and its tempo, for the Intro and Outro columns, stem lanes, and filters. Downloads about 158 MB of models on first use; it only reads your files and never writes to them or to DJ apps."}
           </p>
+          {!appleReady && (
+            <p className="dim small analysis-note">
+              Maps made here are less accurate than Music Understanding's on a
+              Mac with macOS 27 or later: some sections are missed and vocals
+              often are. Tracks from a paired Mac use the Mac's maps when it has
+              them. <InfoButton topic="analysis.reduced" />
+            </p>
+          )}
           <p className="dim small num">
             {mapped.toLocaleString()} of {present.toLocaleString()} tracks
             mapped

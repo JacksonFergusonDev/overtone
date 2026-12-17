@@ -92,6 +92,7 @@ import { openTrackInspect, useUi } from "../store/ui";
 import { TRACK_DRAG_TYPE } from "./TrackTable";
 import { LANE_COLORS } from "./Waveform";
 import { InfoButton } from "./InfoButton";
+import { AnalysisLevel, deckAnalysisLevel } from "./AnalysisLevel";
 
 const COL_W = 2;
 const COL_GAP = 1;
@@ -802,6 +803,7 @@ function DeckCard({
   const ownsBass = bassOwner === side;
   const isSolo = solo === side;
   const muted = solo !== null && solo !== side;
+  const level = deckAnalysisLevel(deck);
   const camelot =
     side === "a" ? plan.compatibility.camelot_a : plan.compatibility.camelot_b;
   const bpmLabel =
@@ -927,6 +929,7 @@ function DeckCard({
             {deck.drop_lufs.toFixed(1)} LUFS ({deck.trim_db >= 0 ? "+" : ""}
             {deck.trim_db.toFixed(1)} dB)
           </span>
+          {level && <AnalysisLevel level={level} />}
         </div>
         <div className="qd-deck-controls">
           <select
@@ -937,7 +940,9 @@ function DeckCard({
           >
             {deck.anchors.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.label} ({formatClock(a.snapped_sec)})
+                {a.label}
+                {a.kind === "downbeat" ? ", guessed" : ""} (
+                {formatClock(a.snapped_sec)})
               </option>
             ))}
           </select>

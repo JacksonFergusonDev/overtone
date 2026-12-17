@@ -151,6 +151,7 @@ fn resolve_deck_input(state: &AppState, track_id: TrackId) -> Result<DeckInput, 
         key_bpm,
         structure,
         music_map: stored_map,
+        beats_estimated: !model_ok,
         integrated_lufs,
         anchors,
     })

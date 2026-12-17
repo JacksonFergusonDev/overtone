@@ -5,19 +5,22 @@
  */
 import { create } from "zustand";
 import { backend } from "../lib/backend";
-import type { MusicMap, TrackId } from "../lib/types";
+import type { MapSource, MusicMap, TrackId } from "../lib/types";
 import { useApple } from "./apple";
 import { loadMusicSummaries, useLibrary } from "./library";
 
 interface MusicMapsState {
   /** `null` when the track was analyzed and has no map. */
   maps: ReadonlyMap<TrackId, MusicMap | null>;
+  /** What made each loaded map. */
+  sources: ReadonlyMap<TrackId, MapSource>;
   /** Tracks whose music map is currently being fetched or analyzed. */
   loading: ReadonlySet<TrackId>;
 }
 
 export const useMusicMaps = create<MusicMapsState>(() => ({
   maps: new Map(),
+  sources: new Map(),
   loading: new Set(),
 }));
 
@@ -25,7 +28,10 @@ const inFlight = new Map<TrackId, Promise<void>>();
 
 export function resetMusicMaps(): void {
   inFlight.clear();
-  useMusicMaps.setState({ maps: new Map(), loading: new Set() }, true);
+  useMusicMaps.setState(
+    { maps: new Map(), sources: new Map(), loading: new Set() },
+    true,
+  );
 }
 
 function ready(): boolean {
@@ -56,11 +62,15 @@ export function ensureMusicMap(trackId: TrackId): Promise<void> {
   });
   const request = backend
     .trackMusicMap(trackId)
-    .then((map) => {
+    .then((found) => {
+      const map = found?.map ?? null;
       useMusicMaps.setState((state) => {
         const maps = new Map(state.maps);
         maps.set(trackId, map);
-        return { maps };
+        const sources = new Map(state.sources);
+        if (found) sources.set(trackId, found.source);
+        else sources.delete(trackId);
+        return { maps, sources };
       });
       // A first analysis also stored the track's summary for the library.
       if (map && !useLibrary.getState().music.has(trackId)) {
@@ -87,6 +97,15 @@ export function ensureMusicMap(trackId: TrackId): Promise<void> {
 export function useMusicMap(trackId: TrackId | null): MusicMap | undefined {
   return useMusicMaps((s) =>
     trackId === null ? undefined : (s.maps.get(trackId) ?? undefined),
+  );
+}
+
+/** What made `trackId`'s loaded map, or undefined without one. */
+export function useMusicMapSource(
+  trackId: TrackId | null,
+): MapSource | undefined {
+  return useMusicMaps((s) =>
+    trackId === null ? undefined : s.sources.get(trackId),
   );
 }
 
