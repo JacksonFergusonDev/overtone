@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use crate::Visualizer;
 use crate::clock::GpuClock;
+use crate::fade::Fader;
 use crate::frame::{BeatState, Frame};
 use crate::pace::{self, Display, Pace};
 
@@ -194,6 +195,8 @@ pub struct Stage {
     drawn_at: Instant,
     blitter: wgpu::util::TextureBlitter,
     held: Option<Held>,
+    /// Made on the first switch from one visualizer to another.
+    fader: Option<Fader>,
 }
 
 impl Stage {
@@ -276,7 +279,23 @@ impl Stage {
             current: String::new(),
             drawn_at: Instant::now(),
             held: None,
+            fader: None,
         }
+    }
+
+    /// Hands the stage from `from`, the visualizer on it, to the one called
+    /// `name`, dissolving from `from`'s picture into the new one's.
+    pub fn switch(&mut self, from: &mut dyn Visualizer, name: &str) {
+        if self.has_surface() {
+            let fader = self
+                .fader
+                .get_or_insert_with(|| Fader::new(&self.device, self.config.format));
+            let last = fader.start(&self.device, self.config.width, self.config.height);
+            let mut encoder = self.encoder();
+            from.render(&self.queue, &mut encoder, &last);
+            self.queue.submit([encoder.finish()]);
+        }
+        self.follow(name);
     }
 
     /// Goes on with the pace that suits the visualizer `name`. Call this when
@@ -329,6 +348,13 @@ impl Stage {
     pub fn detach_surface(&mut self) {
         self.surface = None;
         self.held = None;
+        self.stop_fade();
+    }
+
+    fn stop_fade(&mut self) {
+        if let Some(fader) = &mut self.fader {
+            fader.stop();
+        }
     }
 
     /// Attaches a fresh swapchain surface and configures it at the current size.
@@ -356,6 +382,7 @@ impl Stage {
             readback.resize(&self.device, self.config.width, self.config.height);
         }
         self.held = None;
+        self.stop_fade();
         self.pace().disturb();
     }
 
@@ -417,7 +444,14 @@ impl Stage {
         }
         let held = self.held.as_ref().map(|held| view_of(&held.texture));
         let target = held.as_ref().unwrap_or(&view);
-        visualizer.render(&self.queue, &mut encoder, target);
+        // While a switch lasts, the new picture goes to the fader first.
+        let fading = self.fader.as_mut().and_then(Fader::target);
+        visualizer.render(&self.queue, &mut encoder, fading.as_ref().unwrap_or(target));
+        if fading.is_some()
+            && let Some(fader) = &self.fader
+        {
+            fader.draw(&self.queue, &mut encoder, target);
+        }
         if let Some(clock) = &mut self.clock {
             clock.stop(&mut encoder, target);
         }
@@ -610,9 +644,10 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     use super::*;
+    use crate::fade::FADE;
 
     /// Fills the frame with one color.
-    struct Fill;
+    struct Fill(wgpu::Color);
 
     impl Visualizer for Fill {
         fn looks(&self) -> usize {
@@ -633,7 +668,7 @@ mod tests {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::RED),
+                        load: wgpu::LoadOp::Clear(self.0),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -677,12 +712,22 @@ mod tests {
         stage.follow("fill");
 
         // A sink that hasn't shown the last frame yet gets no new one.
-        let drawn = stage.draw(&mut Fill, 0.016, &Frame::default(), &BeatState::default());
+        let drawn = stage.draw(
+            &mut Fill(wgpu::Color::RED),
+            0.016,
+            &Frame::default(),
+            &BeatState::default(),
+        );
         assert_eq!(drawn, Drawn::Occluded);
         assert!(shared.frames.lock().unwrap().is_empty());
 
         shared.ready.store(true, Ordering::Release);
-        let drawn = stage.draw(&mut Fill, 0.016, &Frame::default(), &BeatState::default());
+        let drawn = stage.draw(
+            &mut Fill(wgpu::Color::RED),
+            0.016,
+            &Frame::default(),
+            &BeatState::default(),
+        );
         assert_eq!(drawn, Drawn::Presented);
         let frames = shared.frames.lock().unwrap();
         let (pixels, width, height) = frames.last().expect("a frame");
@@ -696,5 +741,51 @@ mod tests {
                 .iter()
                 .all(|pixel| *pixel == [0, 0, 255, 255])
         );
+    }
+
+    /// The color of a frame's first pixel, in blue-green-red-alpha order.
+    fn first_pixel(shared: &Shared) -> [u8; 4] {
+        let frames = shared.frames.lock().unwrap();
+        let (pixels, ..) = frames.last().expect("a frame");
+        pixels[..4].try_into().unwrap()
+    }
+
+    #[test]
+    fn switching_dissolves_from_the_old_picture_into_the_new() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let shared = Arc::new(Shared::default());
+        let Ok(mut stage) = pollster::block_on(Stage::open_offscreen(
+            &instance,
+            Box::new(TestSink(Arc::clone(&shared))),
+        )) else {
+            eprintln!("skipped: no GPU");
+            return;
+        };
+        shared.ready.store(true, Ordering::Release);
+        stage.resize(8, 8);
+        stage.follow("red");
+        let mut red = Fill(wgpu::Color::RED);
+        let mut blue = Fill(wgpu::Color::BLUE);
+        let (frame, beat) = (Frame::default(), BeatState::default());
+        stage.draw(&mut red, 0.016, &frame, &beat);
+        assert_eq!(first_pixel(&shared), [0, 0, 255, 255]);
+
+        stage.switch(&mut red, "blue");
+        assert_eq!(
+            stage.draw(&mut blue, 0.016, &frame, &beat),
+            Drawn::Presented
+        );
+        let [b, _, r, _] = first_pixel(&shared);
+        assert!(r > 200 && b < 100, "starts from the old picture: {b} {r}");
+
+        // Halfway through, both show.
+        stage.fader.as_mut().unwrap().age(FADE / 2);
+        stage.draw(&mut blue, 0.016, &frame, &beat);
+        let [b, _, r, _] = first_pixel(&shared);
+        assert!(r > 100 && b > 100, "mixes both halfway: {b} {r}");
+
+        stage.fader.as_mut().unwrap().age(FADE);
+        stage.draw(&mut blue, 0.016, &frame, &beat);
+        assert_eq!(first_pixel(&shared), [255, 0, 0, 255]);
     }
 }

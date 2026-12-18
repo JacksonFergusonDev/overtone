@@ -45,7 +45,7 @@ Once it's approved, add the kind to the list above, with any exceptions it was g
 ## Looks and transitions
 
 - **Looks differ in shape, not only color.** Each visualizer has at least three, and returning to one brings back a variation of it. Repetition was the first complaint about the old Pulsar.
-- **Change by transforming, not by fading.** The same matter becomes the next shape: particles stream from one structure to the other, a waveform peels into its bands. You should never see two pictures on top of each other, or the old one dissolve.
+- **Change by transforming, not by fading.** The same matter becomes the next shape: particles stream from one structure to the other, a waveform peels into its bands. You should never see two pictures on top of each other, or the old one dissolve. The one exception is switching from one visualizer to another, by you or by **Shuffle**: two visualizers share no matter, so the stage dissolves from the old one's last picture into the new one's live picture over 0.6 s (`fade.rs`), easing in and out, with brightness kept even.
 - **The path matters as much as the ends.** Keep structure visible all the way. Neighbors travel together, and the old pull fades exactly as the new one grows.
 - **Change on the music.** A look changes when a section starts or every 8 or 16 bars within it (`BarCadence`), and never just before a drop.
 

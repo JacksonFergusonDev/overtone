@@ -16,6 +16,8 @@ pub mod clock;
 pub mod events;
 #[cfg(feature = "gpu")]
 #[cfg(feature = "gpu")]
+mod fade;
+#[cfg(feature = "gpu")]
 pub mod frame;
 #[cfg(feature = "gpu")]
 mod gpu;

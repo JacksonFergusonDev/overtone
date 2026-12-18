@@ -721,7 +721,13 @@ impl Thread {
             {
                 // The most recently shown goes last.
                 let ready = self.ready.remove(index);
-                stage.follow(&ready.name);
+                match self.ready.last_mut().filter(|_| self.on) {
+                    // Dissolves from the one on screen.
+                    Some(leaving) if leaving.name != ready.name => {
+                        stage.switch(leaving.visualizer.as_mut(), &ready.name);
+                    }
+                    _ => stage.follow(&ready.name),
+                }
                 self.ready.push(ready);
                 self.wanted = None;
                 self.on = true;
