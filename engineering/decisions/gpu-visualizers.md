@@ -199,6 +199,15 @@ Black Hole, measured the same way on December 17, 2026, on the same M3 while oth
 | Step 3 | 2560×1720 | 5.6 to 6.2 ms |
 | Step 4 | 2560×1720 | 3.3 to 3.5 ms |
 
+Pulsar, measured the same way on December 18, 2026, with the release profile (`cargo run --release`), at the default 496,000 particles, in the fastest tenth of frames. The machine was not checked to be idle, so repeat on an idle one before relying on small differences. The default step ladder (`pace::NATIVE`) thins the particles and shrinks the fog and picture, and Pulsar uses it:
+
+| Pulsar | Picture | GPU time | Time per frame |
+| --- | --- | --- | --- |
+| Step 0 | 2560×1720 | 6.2 ms | 6.8 ms |
+| Step 1 | 2560×1720 | 4.9 ms | 5.3 ms |
+| Step 2 | 2560×1720 | 3.3 ms | 3.6 ms |
+| Step 3 | 2560×1720 | 2.0 ms | 2.3 ms |
+
 The Particles default fits a 60 Hz display on an M3 but not a 120 Hz one, which allows 8.3 ms. Other programs were using the Mac, so repeat these on an idle one before relying on small differences.
 
 To measure again, run the `capture` example with `--bench`:
