@@ -149,11 +149,22 @@ wgpu's advantage over WebGL 2 is compute shaders: the GPU can keep a large state
 It gains little when every pixel can be worked out on its own from the time and the music, as in a ray-marched scene, a tunnel, or a waveform on a screen. The same shader on the same GPU costs and looks about the same. For the current ones:
 
 - **Black Hole:** yes, at the maintainer's request, so that Particles, Black Hole, and Ink run the same way and share the native pace. Most of its work is still tracing light for each pixel, which compute shaders don't make cheaper by themselves, so the port keeps the original's picture rather than changing it (see [How Black Hole works](#how-black-hole-works)). Its dust and gas are the parts that could gain from a simulation later.
-- **Pulsar:** not yet. It already draws HDR light in about 6 ms per frame at 1280×860 at 2x.
-- **Visualizers drawn by a single fragment shader** (Oscilloscope, Fractal, and the retro ones): no. The same shader would run on the same GPU and look the same.
+- **Pulsar, Oscilloscope, and Fractal:** yes, at the maintainer's request, so that every visualizer runs in one place and the page drops WebGL and three.js. They gain little from compute shaders on their own, so they move onto the shared [rig](#the-rig) and keep their pictures, with what wgpu adds (storage buffers, any number of passes, and a shared clock) used where it helps.
+- **The retro visualizers:** no. They are drawn by a single fragment shader each, and the same shader would run on the same GPU and look the same.
 - **New visualizers** built on fluids, flocks, cloth, or millions of particles: start them in `crates/visualizer`.
 
 The fluid, lighting, bloom, film look, and music events in this crate can be shared, so each one costs less than the last. Ink reused the bloom, the passes (`gpu.rs`), the hits (`hits.rs`), the changes of look (`change.rs`), and the music events, and needed its own 2D fluid.
+
+## The rig
+
+`rig.rs` is the shared kit for visualizers that draw light in HDR, what WebGL's `HdrStage` was to the page's visualizers, so that each one ports shader by shader. A scene draws its light into one HDR picture, with full-screen passes and with particles; the rig blooms it; and the scene's grade turns picture and bloom into the frame. It holds:
+
+- **Particles drawn by vertex pulling:** a scene writes `fn place(seed, index) -> Point` and gets an instanced square per particle that adds a soft dot of light, widening to an even disc out of focus. WebGL's points were capped at 64 px on many GPUs and had no index; these are any size and can read any buffer.
+- **Seeds and noise made the same way every time:** four numbers per particle, for up to 150,000 particles, and a tiling 64³ volume of four octaves of smooth noise. WebGL drew both from `Math.random`, so every launch looked a little different.
+- **Bloom with a share per level:** the same thirteen-tap downsample, with brightness-weighted taps on the first level so a single hot particle doesn't flicker, and tent upsampling that adds each level's share, as `HdrStage` had.
+- **The film look:** AgX with the steeper, richer curve, and grain that changes 24 times a second, as `filmGrade` had.
+
+Shaders join `rig.wgsl` (group 0: seeds, noise, samplers, size, and clock), the scene's own WGSL (group 1), and then `dots.wgsl` for particles or `film.wgsl` for the grade (group 2: picture and bloom). Struct-valued `const`s are avoided, because Metal would need a global constructor it refuses.
 
 ## In the app
 
@@ -273,7 +284,7 @@ Beat analysis of the playing track ran during these runs without stalling the pa
 
 ## Still to do
 
-- Measure the memory each kept visualizer costs, and choose `KEEP` from that.
+- Measure the memory each kept visualizer costs, and choose `KEEP` from that. Each rig holds its seeds (2.4 MB), noise (256 KB), and a picture with its bloom; sharing the seeds and noise between visualizers is the first saving to try.
 - Check the pace on a 120 Hz display. It has only been measured on a 60 Hz one.
 - Start the next session at the quality the last one settled on, if the first seconds turn out to stutter on slow computers.
 - Try Particles, Ink, and Black Hole on real Windows and Linux GPUs, on DirectX 12 and Vulkan, at several DPI scales ([manual verification](../manual-verification.md#gpu-visualizers-on-windows-and-linux)).
