@@ -28,6 +28,8 @@ pub mod ink;
 pub mod levels;
 #[cfg(feature = "gpu")]
 mod noise;
+#[cfg(feature = "gpu")]
+pub mod oscilloscope;
 pub mod pace;
 #[cfg(feature = "gpu")]
 pub mod particles;

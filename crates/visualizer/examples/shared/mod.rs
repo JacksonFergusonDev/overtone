@@ -13,6 +13,7 @@ use overtone_visualizer::black_hole::{self, BlackHole};
 use overtone_visualizer::clock::GpuClock;
 use overtone_visualizer::frame::{BeatState, Frame};
 use overtone_visualizer::ink::{self, Ink};
+use overtone_visualizer::oscilloscope::{self, Oscilloscope};
 use overtone_visualizer::pace::Level;
 use overtone_visualizer::particles::{self, Particles};
 
@@ -25,6 +26,7 @@ pub enum Choice {
     Particles(particles::Quality),
     BlackHole(black_hole::Quality),
     Ink(ink::Quality),
+    Oscilloscope(oscilloscope::Quality),
 }
 
 /// Options that mean something to only some visualizers.
@@ -89,8 +91,17 @@ impl Options {
                     detail: self.detail.unwrap_or(usual.detail),
                 }))
             }
+            Some("oscilloscope") => {
+                if self.particles.is_some() || self.grid.is_some() || self.detail.is_some() {
+                    return Err(
+                        "--particles, --grid, and --detail don't go with --scene oscilloscope"
+                            .to_string(),
+                    );
+                }
+                Ok(Choice::Oscilloscope(oscilloscope::Quality::default()))
+            }
             Some(other) => Err(format!(
-                "no scene {other:?}: use particles, blackHole, or ink"
+                "no scene {other:?}: use particles, blackHole, ink, or oscilloscope"
             )),
         }
     }
@@ -102,6 +113,7 @@ impl Choice {
             Self::Particles(_) => &["hypercube", "cloud", "knot", "galaxy", "sphere"],
             Self::BlackHole(_) => &["disk", "quasar", "spiral"],
             Self::Ink(_) => &["drops", "marble", "cells", "mandala", "brush"],
+            Self::Oscilloscope(_) => &["bands", "sines", "classic"],
         }
     }
 
@@ -110,6 +122,7 @@ impl Choice {
             Self::Particles(_) => "Overtone Particles",
             Self::BlackHole(_) => "Overtone Black Hole",
             Self::Ink(_) => "Overtone Ink",
+            Self::Oscilloscope(_) => "Overtone Oscilloscope",
         }
     }
 
@@ -127,6 +140,9 @@ impl Choice {
                 Scene::BlackHole(Box::new(BlackHole::new(device, queue, format, quality)))
             }
             Self::Ink(quality) => Scene::Ink(Box::new(Ink::new(device, queue, format, quality))),
+            Self::Oscilloscope(quality) => {
+                Scene::Oscilloscope(Box::new(Oscilloscope::new(device, queue, format, quality)))
+            }
         }
     }
 }
@@ -136,6 +152,7 @@ pub enum Scene {
     Particles(Box<Particles>),
     BlackHole(Box<BlackHole>),
     Ink(Box<Ink>),
+    Oscilloscope(Box<Oscilloscope>),
 }
 
 macro_rules! each {
@@ -144,6 +161,7 @@ macro_rules! each {
             Scene::Particles($inner) => $call,
             Scene::BlackHole($inner) => $call,
             Scene::Ink($inner) => $call,
+            Scene::Oscilloscope($inner) => $call,
         }
     };
 }

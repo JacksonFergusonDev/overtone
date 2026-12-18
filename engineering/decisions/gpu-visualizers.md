@@ -97,6 +97,30 @@ Choices worth keeping:
 - The shared bloom adds about twice the light of the page's, so the grade halves it. It is also a little tighter.
 - Singers aren't known natively, since they come from the track's stems, so the background gas and dust follow the mids alone.
 
+## How Oscilloscope works
+
+Oscilloscope is a port of the page's former WebGL version (`oscilloscopeScene.ts`, `oscilloscopeShader.ts`, and `oscilloscope.ts`, removed with the other WebGL fallbacks and still in Git history). It is an instrument, so nothing in it reacts to the beat: the trace is the waveform, its four frequency bands, and the five strongest sine partials of the window, and it needs no `MusicEvents` or `Levels`. It is the first visualizer to draw through the [rig](#the-rig), and its picture is the page's.
+
+`oscilloscope/motion.rs` is the page's `OscilloscopeTrace` with its tests: it triggers on the first rising zero crossing, smooths the bands and partials, tracks how far each row swings from 0 V, and peels the bands apart once when the music first plays. The partials come from the audio frame, so `Frame` gained `partials` (cycles, amplitude, and phase of each of five). Each frame runs these passes, all through the rig:
+
+1. **Beam** (`beam.wgsl`, a rig light pass): draws the trace alone into an HDR picture, inside the curved glass. The waves are read from a storage buffer of floats, where the page packed them into an 8-bit texture. The core is far brighter than 1, and the bloom makes the halo.
+2. **Glow** (`glow.wgsl`, a light pass with group 3 inputs): mixes the beam into the previous frame's glow at half the size, keeping `exp(-dt / 0.12)` of it, as the page's phosphor did. Two glow pictures swap each frame, with one input group for each way round.
+3. **Face** (`face.wgsl`, into the rig's picture): the glass, graticule lit by its amber lamp, bezel, the beam, and half of the glow.
+4. **Bloom and grade** (the rig's bloom, `grade.wgsl`): adds the bloom, darkens the corners, and develops the picture with the rig's film look.
+
+The three looks keep turning into each other rather than fading, by the same weights as the page (`variants`, turning over 1.2 s): the waveform peeled into four bands, each band as its strongest pure sine with a fifth splitting out of the highs and the partials' sum drawn over the waveform, and one classic trace.
+
+Choices worth keeping:
+
+- The beam's smoothing kernel adds up to 0.72, not 1, as the page's did, which sets how tall a trace stands in the glass. It is kept so the look doesn't change; raising it to 1 would make full-scale signals a third taller.
+- Rows are sampled by linear interpolation by hand, so there is no 8-bit quantisation in the trace, and the trace's samples map exactly to the screen from edge to edge instead of by half a texel.
+- Width in pixels follows the picture, so a smaller picture under load draws a slightly thicker beam. The quality steps only shrink the picture (at most 1800 pixels on its short side, then enlarged), because the shader's cost is per pixel and the trace is cheap.
+- The page replayed the peel-out whenever you opened Oscilloscope. The stage keeps visualizers built, so it now plays once per session and the bands are open on every later visit.
+- The grain, the film look, and the bloom are the rig's, and the page's grade added the bloom at the same strength, so the picture matches without a tuned share.
+- Group 2 is empty in the light passes that read from other passes, so the rig gained `Rig::blank`, a bind group for that slot.
+
+Measured at 2560×1720 on an M3 MacBook Air with `capture --scene oscilloscope --bench`: 2.3 ms of GPU time for the bands, 2.8 ms for the sines, and 2.0 ms for the classic trace, in the fastest tenth of frames. That is well inside the 12 ms budget, so the step ladder only has to protect slow GPUs.
+
 ## Measurements
 
 Apple M3, macOS 27.2.1, dev profile with optimized dependencies, December 12, 2026. Each is the best of three runs of 240 frames from 57 s into the same garage track, rendered offscreen as fast as possible.
@@ -149,7 +173,7 @@ wgpu's advantage over WebGL 2 is compute shaders: the GPU can keep a large state
 It gains little when every pixel can be worked out on its own from the time and the music, as in a ray-marched scene, a tunnel, or a waveform on a screen. The same shader on the same GPU costs and looks about the same. For the current ones:
 
 - **Black Hole:** yes, at the maintainer's request, so that Particles, Black Hole, and Ink run the same way and share the native pace. Most of its work is still tracing light for each pixel, which compute shaders don't make cheaper by themselves, so the port keeps the original's picture rather than changing it (see [How Black Hole works](#how-black-hole-works)). Its dust and gas are the parts that could gain from a simulation later.
-- **Pulsar, Oscilloscope, and Fractal:** yes, at the maintainer's request, so that every visualizer runs in one place and the page drops WebGL and three.js. They gain little from compute shaders on their own, so they move onto the shared [rig](#the-rig) and keep their pictures, with what wgpu adds (storage buffers, any number of passes, and a shared clock) used where it helps.
+- **Pulsar, Oscilloscope, and Fractal:** yes, at the maintainer's request, so that every visualizer runs in one place and the page drops WebGL and three.js. They gain little from compute shaders on their own, so they move onto the shared [rig](#the-rig) and keep their pictures, with what wgpu adds (storage buffers, any number of passes, and a shared clock) used where it helps. Oscilloscope is the first to have moved (see [How Oscilloscope works](#how-oscilloscope-works)): its waveform lives in a storage buffer of floats and its afterglow is a ping-pong pass.
 - **The retro visualizers:** no. They are drawn by a single fragment shader each, and the same shader would run on the same GPU and look the same.
 - **New visualizers** built on fluids, flocks, cloth, or millions of particles: start them in `crates/visualizer`.
 

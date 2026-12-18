@@ -428,6 +428,13 @@ impl Rig {
         );
     }
 
+    /// A group with no values, for the slot between a scene's group 1 and the
+    /// inputs in group 3 that a pass reads from another (`light` and `grade`
+    /// leave group 2 empty unless the pass is a grade).
+    pub fn blank(&self, device: &wgpu::Device) -> wgpu::BindGroup {
+        gpu::bind(device, &self.empty, 0, &[])
+    }
+
     /// The rig's own resources, for group 0 of every pass.
     pub fn shared(&self) -> &wgpu::BindGroup {
         &self.shared

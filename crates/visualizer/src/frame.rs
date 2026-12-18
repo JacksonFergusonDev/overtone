@@ -9,10 +9,12 @@ pub const WAVEFORM_SAMPLES: usize = 128;
 /// Bands the audio is split into, from sub-bass to treble, with crossovers at
 /// 140 Hz, 550 Hz, and 2.2 kHz.
 pub const DECON_BANDS: usize = 4;
+/// Sine partials the audio engine reports, strongest first.
+pub const PARTIALS: usize = 5;
 const PARTIALS_START: usize =
     HEADER_FLOATS + SPECTRUM_BINS + WAVEFORM_SAMPLES + DECON_BANDS * WAVEFORM_SAMPLES;
 /// Length of one packed frame.
-pub const FRAME_BYTES: usize = (PARTIALS_START + 5 * 3) * 4;
+pub const FRAME_BYTES: usize = (PARTIALS_START + PARTIALS * 3) * 4;
 
 /// Loudness reported for silence, pauses, and the meter's first 400 ms.
 const SILENT_LUFS: f32 = -70.0;
@@ -36,6 +38,9 @@ pub struct Frame {
     /// The lowest strong partial: cycles in the 1,024-sample window, then
     /// amplitude.
     pub bass_partial: [f32; 2],
+    /// The strongest sine partials of the window: cycles, amplitude, and
+    /// phase in radians of each.
+    pub partials: [[f32; 3]; PARTIALS],
     /// Level of each band from low to high, 0 to 1.
     pub spectrum: [f32; SPECTRUM_BINS],
     /// The latest stretch of the signal, about -1 to 1.
@@ -59,6 +64,7 @@ impl Default for Frame {
             hat_hit: 0.0,
             momentary_lufs: SILENT_LUFS,
             bass_partial: [0.0; 2],
+            partials: [[0.0; 3]; PARTIALS],
             spectrum: [0.0; SPECTRUM_BINS],
             waveform: [0.0; WAVEFORM_SAMPLES],
             band_waves: [[0.0; WAVEFORM_SAMPLES]; DECON_BANDS],
@@ -93,6 +99,9 @@ impl Frame {
             snare_hit: at(21),
             hat_hit: at(22),
             bass_partial: [at(PARTIALS_START), at(PARTIALS_START + 1)],
+            partials: std::array::from_fn(|p| {
+                std::array::from_fn(|k| at(PARTIALS_START + p * 3 + k))
+            }),
             spectrum: std::array::from_fn(|i| at(HEADER_FLOATS + i)),
             waveform: std::array::from_fn(|i| at(HEADER_FLOATS + SPECTRUM_BINS + i)),
             band_waves: std::array::from_fn(|band| {
@@ -166,6 +175,7 @@ mod tests {
         assert!(frame.momentary_lufs > -30.0);
         // 55 Hz turns 1.17 times in 1,024 samples at 48 kHz.
         assert!((frame.bass_partial[0] - 1.17).abs() < 0.25);
+        assert_eq!(frame.partials[0][..2], frame.bass_partial);
         assert!(frame.spectrum[..8].iter().any(|&level| level > 0.1));
         assert!(frame.waveform.iter().any(|&sample| sample.abs() > 0.1));
         // A 55 Hz tone is all sub-bass, and the bands add up to the signal.
