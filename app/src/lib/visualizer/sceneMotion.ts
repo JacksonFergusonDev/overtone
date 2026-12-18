@@ -96,11 +96,14 @@ export class SceneShuffle<T> {
     this.remaining = [];
   }
 
-  next(current: T): T {
-    if (this.remaining.length === 0) this.remaining = [...this.scenes];
+  /** Picks the next scene, skipping any that aren't `usable` if it can. */
+  next(current: T, usable: (scene: T) => boolean = () => true): T {
+    if (!this.remaining.some(usable)) this.remaining = [...this.scenes];
+    const usableLeft = this.remaining.filter(usable);
+    const pool = usableLeft.length > 0 ? usableLeft : this.remaining;
     // Keep the bag exhaustive and avoid an immediate repeat across refills.
-    const eligible = this.remaining.filter((scene) => scene !== current);
-    const choices = eligible.length > 0 ? eligible : this.remaining;
+    const eligible = pool.filter((scene) => scene !== current);
+    const choices = eligible.length > 0 ? eligible : pool;
     const selected = choices[Math.floor(Math.random() * choices.length)];
     this.remaining.splice(this.remaining.indexOf(selected), 1);
     return selected;

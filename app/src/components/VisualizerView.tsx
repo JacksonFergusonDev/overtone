@@ -21,7 +21,7 @@ import {
 } from "./icons";
 import { gridReviewText, gridSourceTitle, trackTitle } from "../lib/format";
 import { VISUALIZER_CREDITS } from "../lib/visualizer/credits";
-import { VisualizerEngine } from "../lib/visualizer/engine";
+import { NATIVE_SCENES, VisualizerEngine } from "../lib/visualizer/engine";
 import {
   createEmptyFrame,
   evaluateBeatState,
@@ -33,7 +33,11 @@ import {
   setWindowFullscreen,
   watchWindowFullscreen,
 } from "../lib/visualizer/fullscreen";
-import { areaOf, NativeStage } from "../lib/visualizer/nativeStage";
+import {
+  areaOf,
+  NativeStage,
+  NO_NATIVE_STAGE,
+} from "../lib/visualizer/nativeStage";
 import type { LoudnessReference } from "../lib/visualizer/loudness";
 import { evaluateMusicState } from "../lib/visualizer/musicMap";
 import type { SceneClock } from "../lib/visualizer/sceneMotion";
@@ -135,11 +139,16 @@ export function VisualizerView() {
   const engineRef = useRef<VisualizerEngine | null>(null);
   /** The scene on screen, which Shuffle picks for itself. */
   const [shownScene, setShownScene] = useState<VisualizerScene | null>(null);
+  /** Counts changes to which native visualizers can't start, to redraw. */
+  const [, setNativeChanges] = useState(0);
   // One stage for as long as the app runs, like the native view behind it.
   const [nativeStage] = useState(
     () =>
-      new NativeStage(backend, (shown) =>
-        document.documentElement.classList.toggle("native-visualizer", shown),
+      new NativeStage(
+        backend,
+        (shown) =>
+          document.documentElement.classList.toggle("native-visualizer", shown),
+        () => setNativeChanges((changes) => changes + 1),
       ),
   );
   const barBeatRef = useRef<HTMLSpanElement | null>(null);
@@ -299,6 +308,10 @@ export function VisualizerView() {
         backend.paceVisualizer,
       );
       engine.setDrawnElsewhere((scene) => nativeStage.draws(scene));
+      engine.setUnusable(
+        (scene) =>
+          NATIVE_SCENES.has(scene) && nativeStage.unavailable(scene) !== null,
+      );
       engine.setScene(useVisualizer.getState().scene);
       engine.setSceneBars(useVisualizer.getState().sceneBars);
       engine.setLoudnessReference(loudnessRef.current);
@@ -565,6 +578,12 @@ export function VisualizerView() {
 
   const creditedScene = scene === "shuffle" ? shownScene : scene;
   const credit = creditedScene && VISUALIZER_CREDITS[creditedScene];
+  // Only Rust draws these, so when it can't, say why rather than show nothing.
+  const nativeProblem =
+    creditedScene && NATIVE_SCENES.has(creditedScene)
+      ? nativeStage.unavailable(creditedScene)
+      : null;
+  const nativeLabel = SCENES.find((s) => s.id === creditedScene)?.label;
 
   return (
     <div
@@ -575,6 +594,29 @@ export function VisualizerView() {
       onMouseDown={fullscreen ? wakeHud : undefined}
     >
       <canvas ref={canvasRef} className="visualizer-canvas" />
+
+      {nativeProblem && (
+        <div className="visualizer-fallback" role="status">
+          <VisualizerIcon size={24} aria-hidden="true" />
+          <p>
+            {nativeProblem === NO_NATIVE_STAGE
+              ? `${nativeLabel} runs only in the Overtone app on macOS, Windows, Linux, and Android.`
+              : `${nativeLabel} couldn't start on this computer's graphics card. Pick another visualizer, or update the graphics driver and try again.`}
+          </p>
+          {nativeProblem !== NO_NATIVE_STAGE && (
+            <>
+              <p className="visualizer-fallback-detail">{nativeProblem}</p>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => nativeStage.retry()}
+              >
+                Try again
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {webglError && (
         <div className="visualizer-fallback" role="status">

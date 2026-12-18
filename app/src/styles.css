@@ -2171,7 +2171,20 @@ details summary {
   align-items: center;
   justify-content: center;
   gap: 10px;
+  padding: 0 24px;
   color: var(--muted);
+  text-align: center;
+}
+
+.visualizer-fallback p {
+  max-width: 52ch;
+  margin: 0;
+}
+
+.visualizer-fallback-detail {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .visualizer-hud-top {

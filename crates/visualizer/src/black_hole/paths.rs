@@ -1,4 +1,5 @@
-//! Light around a black hole, solved once. A port of `lightPaths.ts`.
+//! Light around a black hole, solved once. A port of the page's former
+//! `lightPaths.ts`.
 //!
 //! A ray near a non-spinning hole stays in a plane and follows
 //! u'' = 3u² - u, where u is 1 / distance and the derivative is by angle

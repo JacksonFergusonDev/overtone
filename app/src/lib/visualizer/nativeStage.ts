@@ -26,13 +26,35 @@ export interface NativeStageBackend {
   setNativeBeats(beats: BeatStructure | null): Promise<void>;
 }
 
+/** Why nothing draws a visualizer that only Rust can draw. */
+export const NO_NATIVE_STAGE = "This system has no GPU visualizers.";
+
+/** The message from a failed backend call. */
+function reasonOf(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === "string") return err;
+  if (
+    typeof err === "object" &&
+    err !== null &&
+    "message" in err &&
+    typeof err.message === "string"
+  ) {
+    return err.message;
+  }
+  return "The visualizer stopped.";
+}
+
 /**
  * Shows visualizers that Rust draws in a view behind the page. The page has
  * to be transparent there, so `onShown` says when a picture is up and the
- * page can step out of its way.
+ * page can step out of its way. The page has no copy of these visualizers,
+ * so `onUnavailable` says when one can't be shown, and `unavailable` why.
  */
 export class NativeStage {
   private readonly available = new Set<string>();
+  /** Why each visualizer that failed to start did. */
+  private readonly failed = new Map<string, string>();
+  private opened = false;
   private wanted: string | null = null;
   private shown: string | null = null;
   private area: StageArea | null = null;
@@ -41,6 +63,7 @@ export class NativeStage {
   constructor(
     private readonly backend: NativeStageBackend,
     private readonly onShown: (shown: boolean) => void,
+    private readonly onUnavailable: () => void = () => undefined,
     private readonly painted: (then: () => void) => void = afterPaint,
   ) {}
 
@@ -56,13 +79,32 @@ export class NativeStage {
         await this.backend.prepareNativeVisualizer(name);
       }
     } catch {
-      // The page draws everything itself.
+      // Whatever it found before the failure stays available.
     }
+    this.opened = true;
+    this.onUnavailable();
   }
 
   /** Whether Rust draws `visualizer`, rather than the page. */
   draws(visualizer: string): boolean {
-    return this.available.has(visualizer);
+    return this.available.has(visualizer) && !this.failed.has(visualizer);
+  }
+
+  /**
+   * Why the native `visualizer` can't be shown, or null if it can, or if it
+   * is too soon to say.
+   */
+  unavailable(visualizer: string): string | null {
+    if (!this.opened) return null;
+    if (!this.available.has(visualizer)) return NO_NATIVE_STAGE;
+    return this.failed.get(visualizer) ?? null;
+  }
+
+  /** Tries again the visualizers that failed, the next time they are wanted. */
+  retry(): void {
+    if (this.failed.size === 0) return;
+    this.failed.clear();
+    this.onUnavailable();
   }
 
   get visible(): boolean {
@@ -130,13 +172,14 @@ export class NativeStage {
     if (this.area === null) return;
     try {
       await this.backend.showNativeVisualizer(visualizer, this.area);
-    } catch {
-      // Let the page draw it from now on.
-      this.available.delete(visualizer);
+    } catch (err) {
+      // Asking again every frame would fail again every frame.
+      this.failed.set(visualizer, reasonOf(err));
       if (this.wanted === visualizer) {
         this.wanted = null;
         this.setShown(null);
       }
+      this.onUnavailable();
       return;
     }
     if (this.wanted === visualizer) {

@@ -1,4 +1,4 @@
-// Shared by every Black Hole shader. A port of `blackHoleShader.ts`.
+// Shared by every Black Hole shader. A port of the page's former `blackHoleShader.ts`.
 //
 // The hole sits at the origin of view space (x right, y up, z toward the
 // viewer) and its horizon has radius 2. Both the gas, worked out per pixel,

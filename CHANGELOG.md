@@ -4,6 +4,8 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- On Linux, the **Particles**, **Black Hole**, and **Ink** visualizers are now the same GPU versions as on the Mac, with the fluid and over a million particles, instead of simpler WebGL ones. They work on X11 and Wayland.
+- When a computer's graphics card can't run **Particles**, **Black Hole**, or **Ink**, the Visualizer now says so, with the reason and a **Try again** button, and **Shuffle** skips them. Without a usable graphics card they use the system's software renderer, slowly, if it has one.
 - Added a light theme, **Sleeve**, in **Settings > Appearance**: off-white paper, black ink, serif titles like a record label, and letterspaced headings like the back of a jacket. The visualizer and spectrograms stay dark.
 - On a Mac, the window's title bar now takes the theme's colors instead of staying navy: paper with dark window buttons in **Sleeve**, near-black in **Instrument**.
 - Every theme borrows a few details from DJ gear: a turntable's strobe dots while something loads, LED segments in progress bars, a glow on pressed toggles like a backlit pad, a hot-cue flag on selected rows, fader caps on sliders, and a record with its needle in the run-out groove when a list is empty.
