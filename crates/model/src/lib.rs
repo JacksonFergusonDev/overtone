@@ -34,9 +34,9 @@ pub use metadata::{
     SuggestionStatus,
 };
 pub use music_map::{
-    INSTRUMENTAL_MAX_VOCAL, Instrument, InstrumentLane, LOUDNESS_FLOOR_LUFS, MusicMap,
-    MusicSummary, STEADY_TEMPO_SPREAD, TimeRange, activity_byte, activity_level, loudness_byte,
-    loudness_lufs,
+    INSTRUMENTAL_MAX_VOCAL, Instrument, InstrumentLane, LOUDNESS_FLOOR_LUFS, LOUDNESS_STEPS_PER_LU,
+    MusicMap, MusicSummary, STEADY_TEMPO_SPREAD, TimeRange, activity_byte, activity_level,
+    loudness_byte, loudness_lufs,
 };
 pub use quality::{
     ForensicFrameGrid, ForensicOpusEdge, ForensicWall, LoudnessReport, ModelOpinion,

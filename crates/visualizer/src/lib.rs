@@ -29,6 +29,8 @@ pub mod ink;
 #[cfg(feature = "gpu")]
 pub mod levels;
 #[cfg(feature = "gpu")]
+pub mod music;
+#[cfg(feature = "gpu")]
 mod noise;
 #[cfg(feature = "gpu")]
 pub mod oscilloscope;
@@ -62,8 +64,14 @@ pub trait Visualizer: Send {
     }
     /// Call before the first `render` and whenever the target changes size.
     fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32);
-    /// Advances the music and the motion by `dt` seconds.
+    /// Advances the music and the motion by `dt` seconds. `beat.music` has
+    /// what the track's music map says about the moment.
     fn update(&mut self, dt: f32, frame: &Frame, beat: &BeatState);
+    /// Called just before `update`, once per frame, with the music events
+    /// that the stage keeps warm across every visualizer it shows. A
+    /// visualizer that wants them takes a copy and skips updating its own;
+    /// the others needn't override this.
+    fn hear(&mut self, _events: &events::MusicEvents) {}
     /// Draws more or less, so that frames stay on time. `level` glides from
     /// one quality to another over many calls, so there is no need to blend.
     /// `rate` is how many frames a second to expect.
