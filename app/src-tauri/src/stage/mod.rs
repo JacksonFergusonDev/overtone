@@ -17,7 +17,8 @@ mod renderer;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use overtone_core::model::{BeatStructure, MusicMap};
+use overtone_core::model::{BeatStructure, MusicMap, TrackId};
+use overtone_visualizer::levels::LoudnessReference;
 use overtone_visualizer::pace::{Display, PAGE, Pace};
 
 use crate::error::CommandError;
@@ -237,9 +238,30 @@ impl Stage {
         self.with(|renderer| renderer.set_beats(beats))
     }
 
-    /// The playing track's music map, or none while it has none.
-    pub fn set_music(&self, map: Option<MusicMap>) -> Result<(), CommandError> {
-        self.with(|renderer| renderer.set_music(map))
+    /// Whether the renderer already has `track`'s music map and loudness.
+    pub fn holds_track(&self, track: TrackId) -> bool {
+        self.lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|renderer| renderer.holds_track(track)))
+            .unwrap_or(false)
+    }
+
+    /// Names the playing track, which makes the renderer forget another
+    /// track's music map and loudness until `finish_track` brings the new
+    /// ones.
+    pub fn begin_track(&self, track: Option<TrackId>) -> Result<(), CommandError> {
+        self.with(|renderer| renderer.begin_track(track))
+    }
+
+    /// The music map and loudness audit found for `track`, either of which
+    /// may be missing.
+    pub fn finish_track(
+        &self,
+        track: Option<TrackId>,
+        map: Option<MusicMap>,
+        reference: Option<LoudnessReference>,
+    ) -> Result<(), CommandError> {
+        self.with(|renderer| renderer.finish_track(track, map, reference))
     }
 
     fn with(&self, f: impl FnOnce(&renderer::Renderer)) -> Result<(), CommandError> {
@@ -305,7 +327,20 @@ impl Stage {
         Ok(())
     }
 
-    pub fn set_music(&self, _map: Option<MusicMap>) -> Result<(), CommandError> {
+    pub fn holds_track(&self, _track: TrackId) -> bool {
+        false
+    }
+
+    pub fn begin_track(&self, _track: Option<TrackId>) -> Result<(), CommandError> {
+        Ok(())
+    }
+
+    pub fn finish_track(
+        &self,
+        _track: Option<TrackId>,
+        _map: Option<MusicMap>,
+        _reference: Option<LoudnessReference>,
+    ) -> Result<(), CommandError> {
         Ok(())
     }
 }

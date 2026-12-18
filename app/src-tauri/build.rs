@@ -100,7 +100,7 @@ const COMMANDS: &[&str] = &[
     "hide_native_visualizer",
     "next_native_look",
     "set_native_beats",
-    "set_native_music",
+    "set_native_track",
     "apple_features",
     "track_music_map",
     "music_summaries",

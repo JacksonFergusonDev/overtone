@@ -10,8 +10,7 @@ mod motion;
 pub(crate) mod paths;
 
 use crate::events::MusicEvents;
-use crate::frame::{BeatState, Frame};
-use crate::levels::Levels;
+use crate::music::Moment;
 use crate::pace::Level;
 use gpu::Gpu;
 use motion::Motion;
@@ -40,8 +39,6 @@ pub const LOOKS: usize = 3;
 
 #[derive(Debug)]
 pub struct BlackHole {
-    events: MusicEvents,
-    levels: Levels,
     motion: Motion,
     gpu: Gpu,
     step: f32,
@@ -61,8 +58,6 @@ impl BlackHole {
         quality: Quality,
     ) -> Self {
         Self {
-            events: MusicEvents::default(),
-            levels: Levels::default(),
             motion: Motion::default(),
             gpu: Gpu::new(device, queue, output, quality),
             step: 1.0 / 60.0,
@@ -84,20 +79,23 @@ impl BlackHole {
         self.motion.set_look(index, jump);
     }
 
-    /// Advances the music and the motion by `dt` seconds.
-    pub fn update(&mut self, dt: f32, frame: &Frame, beat: &BeatState) {
+    /// Advances the motion by `dt` seconds.
+    pub fn update(&mut self, dt: f32, moment: &Moment) {
         let dt = if dt.is_finite() {
             dt.clamp(0.0, 0.1)
         } else {
             0.0
         };
-        self.events.update(dt, frame, beat);
-        self.levels.update(dt, frame);
         // As on the page, a stall moves things on by a twentieth at most.
         self.step = dt.min(0.05);
-        let section = beat.section.map(|(_, kind, _)| kind);
-        self.motion
-            .update(self.step, &self.events, &self.levels, frame, section);
+        let section = moment.beat.section.map(|(_, kind, _)| kind);
+        self.motion.update(
+            self.step,
+            moment.events,
+            moment.levels,
+            moment.frame,
+            section,
+        );
     }
 
     /// Draws the latest moment to `target`.
@@ -112,11 +110,11 @@ impl BlackHole {
     }
 
     /// One line about what the music is doing, for debugging.
-    pub fn status(&self) -> String {
+    pub fn status(&self, events: &MusicEvents) -> String {
         let [look, next] = self.motion.looks();
         format!(
             "{} look {look}->{next} drain {:.2}",
-            self.events.status(self.motion.swell, self.motion.jet),
+            events.status(self.motion.swell, self.motion.jet),
             self.motion.drain
         )
     }
@@ -135,8 +133,8 @@ impl crate::Visualizer for BlackHole {
         self.resize(device, width, height);
     }
 
-    fn update(&mut self, dt: f32, frame: &Frame, beat: &BeatState) {
-        self.update(dt, frame, beat);
+    fn update(&mut self, dt: f32, moment: &Moment) {
+        self.update(dt, moment);
     }
 
     fn set_level(&mut self, device: &wgpu::Device, level: Level, rate: f32) {

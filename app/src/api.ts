@@ -599,11 +599,12 @@ export const commands = {
   setNativeBeats: (beats: BeatStructure | null) =>
     invoke<void>("set_native_beats", { beats }),
   /**
-   * The playing track, whose stored music map the native visualizers follow
-   * (Rust reads it itself), or null while the track has none.
+   * The playing track, whose stored music map and loudness audit Rust reads
+   * itself for the native visualizers. `reload` asks for them again even if
+   * Rust has the track, after the page's map changed.
    */
-  setNativeMusic: (trackId: TrackId | null) =>
-    invoke<void>("set_native_music", { trackId }),
+  setNativeTrack: (trackId: TrackId | null, reload: boolean) =>
+    invoke<void>("set_native_track", { trackId, reload }),
   analyzeTrackBeats: (trackId: TrackId) =>
     invoke<BeatStructure>("analyze_track_beats", { trackId }),
   /** Streams commands from media keys, Control Center, and AirPods. */

@@ -614,6 +614,8 @@ The native stage now computes the track's music state (instrument levels, sectio
 - [ ] **A track whose map isn't ready:** play a track that was never analyzed. The visualizer starts on the audio alone (`music.has_map` false), and picks up the map without a jump a few seconds after the analysis finishes.
 - [ ] **Seek:** drag the playhead across a drop and back. Bar-locked motion lands on the beat at once, with no catching up, and the colors glide to the new section instead of cutting.
 - [ ] **Shared events:** switch to a visualizer in the middle of a drop. It opens with the drop already in progress, not at rest.
+- [ ] **Switch during a vocal:** switch between native visualizers while someone sings. The level that follows the vocal doesn't dip at the switch, and it doesn't dip when the map is loaded again (after an analysis finishes, or a paired Mac refreshes it).
+- [ ] **Loudness from the first second:** start a track you've already checked, on a quiet master and on a loud one, in **Particles**, **Ink**, **Black Hole**, and **Fractal**. They move with the music from the first bar instead of spending a few seconds adapting, and switching between them doesn't make any start over.
 
 ## Linux setup and platform boundary
 

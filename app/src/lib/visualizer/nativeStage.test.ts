@@ -1,3 +1,4 @@
+import type { MusicMap } from "../types";
 import { describe, expect, it, vi } from "vitest";
 import {
   NO_NATIVE_STAGE,
@@ -16,7 +17,7 @@ function backend(overrides: Partial<NativeStageBackend> = {}) {
     hideNativeVisualizer: vi.fn(async () => undefined),
     nextNativeLook: vi.fn(async () => undefined),
     setNativeBeats: vi.fn(async () => undefined),
-    setNativeMusic: vi.fn(async () => undefined),
+    setNativeTrack: vi.fn(async () => undefined),
     ...overrides,
   };
 }
@@ -231,21 +232,54 @@ describe("NativeStage", () => {
     });
   });
 
-  it("tells Rust which track has a music map, once, and again after a show", async () => {
+  it("names the playing track to Rust, once, and without reloading after a show", async () => {
     const { calls, stage } = await openStage();
-    stage.setMusic(7);
+    const map = {} as MusicMap;
+    stage.setTrack(7, map);
     // Nothing is showing yet, so nothing is sent.
-    expect(calls.setNativeMusic).not.toHaveBeenCalled();
+    expect(calls.setNativeTrack).not.toHaveBeenCalled();
     stage.want("particles");
+    // On a show, Rust keeps a track it already has.
     await vi.waitFor(() =>
-      expect(calls.setNativeMusic).toHaveBeenCalledWith(7),
+      expect(calls.setNativeTrack).toHaveBeenCalledWith(7, false),
     );
-    stage.setMusic(7);
-    stage.setMusic(7);
-    expect(calls.setNativeMusic).toHaveBeenCalledTimes(1);
-    stage.setMusic(null);
+    stage.setTrack(7, map);
+    stage.setTrack(7, map);
+    expect(calls.setNativeTrack).toHaveBeenCalledTimes(1);
+    stage.setTrack(null, undefined);
     await vi.waitFor(() =>
-      expect(calls.setNativeMusic).toHaveBeenLastCalledWith(null),
+      expect(calls.setNativeTrack).toHaveBeenLastCalledWith(null, true),
+    );
+  });
+
+  it("sends a map that replaces another for the same track, and one that arrives late", async () => {
+    const { calls, stage } = await openStage();
+    stage.want("particles");
+    stage.setTrack(7, undefined);
+    await vi.waitFor(() =>
+      expect(calls.setNativeTrack).toHaveBeenCalledTimes(2),
+    );
+    // The first analysis lands.
+    const first = {} as MusicMap;
+    stage.setTrack(7, first);
+    await vi.waitFor(() =>
+      expect(calls.setNativeTrack).toHaveBeenCalledTimes(3),
+    );
+    // A refreshed map object for the same track reaches Rust too.
+    stage.setTrack(7, { ...first });
+    await vi.waitFor(() =>
+      expect(calls.setNativeTrack).toHaveBeenCalledTimes(4),
+    );
+    expect(vi.mocked(calls.setNativeTrack).mock.calls.at(-1)).toEqual([
+      7,
+      true,
+    ]);
+    // Setting the same map object again does nothing.
+    const refreshed = {} as MusicMap;
+    stage.setTrack(7, refreshed);
+    stage.setTrack(7, refreshed);
+    await vi.waitFor(() =>
+      expect(calls.setNativeTrack).toHaveBeenCalledTimes(5),
     );
   });
 
@@ -254,15 +288,15 @@ describe("NativeStage", () => {
     let release = () => {};
     const slow = new Promise<void>((resolve) => (release = resolve));
     const { stage } = await openStage({
-      setNativeMusic: vi.fn(async (id: number | null) => {
+      setNativeTrack: vi.fn(async (id: number | null) => {
         if (id === 1) await slow;
         order.push(id);
       }),
     });
     stage.want("particles");
     await vi.waitFor(() => expect(order).toEqual([null]));
-    stage.setMusic(1);
-    stage.setMusic(2);
+    stage.setTrack(1, undefined);
+    stage.setTrack(2, undefined);
     release();
     await vi.waitFor(() => expect(order).toEqual([null, 1, 2]));
   });

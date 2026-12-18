@@ -30,6 +30,7 @@ use crate::frame::{Frame, SPECTRUM_BINS, WAVEFORM_SAMPLES};
 use crate::gpu::{Vec3, Vec4};
 use crate::hits::{Hits, Random, SPENT};
 use crate::levels::{Levels, ease, envelope, smoothstep};
+use crate::music::linear;
 
 pub const KICKS: usize = 6;
 pub const SNARES: usize = 3;
@@ -92,18 +93,6 @@ const fn palette(kind: SectionKind) -> [u32; 2] {
         SectionKind::Breakdown => [0xa8_55_f7, 0x14_b8_a6],
         SectionKind::Outro => [0x60_a5_fa, 0x33_41_55],
     }
-}
-
-/// A color written as sRGB hex, in linear light.
-fn linear(hex: u32) -> Vec3 {
-    Vec3::from_array([16, 8, 0].map(|shift| {
-        let srgb = ((hex >> shift) & 0xff) as f32 / 255.0;
-        if srgb <= 0.04045 {
-            srgb / 12.92
-        } else {
-            ((srgb + 0.055) / 1.055).powf(2.4)
-        }
-    }))
 }
 
 /// The camera's own drift around its pose.

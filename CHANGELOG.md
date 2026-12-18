@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- **Particles**, **Black Hole**, **Ink**, and **Fractal** no longer start cold when you switch to them. A visualizer shown in the middle of a drop opens with the drop already in progress, and loudness is judged against the track's measured range from the first second, so the picture isn't flat for the first few seconds of a track.
 - **Oscilloscope** is now drawn by the same native GPU code as **Particles**, **Black Hole**, and **Ink**, so switching to it dissolves like the others and it runs the same way on the Mac, Windows, Linux, and Android. Its trace is drawn with full precision, and in the second look the pure sines and their sum now match the height of the waveform rows they come from.
 - **Fractal** is now drawn natively on the GPU, like **Particles**, **Black Hole**, and **Ink**, with the same eight shapes, colors, and reactions to the music. When the computer is busy it draws a smaller picture instead of stuttering, and it dissolves into and out of the other visualizers.
 - Switching between the **Particles**, **Black Hole**, and **Ink** visualizers, by hand or in **Shuffle**, now dissolves from one into the next over about half a second instead of cutting.

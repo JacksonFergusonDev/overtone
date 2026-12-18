@@ -54,9 +54,6 @@ pub struct Frame {
     pub hi_hat: f32,
     /// The playback reached the end of the track.
     pub ended: bool,
-    /// The five strongest partials: cycles in the 1,024-sample window,
-    /// amplitude, and phase.
-    pub partials: [[f32; 3]; 5],
     /// The lowest strong partial: cycles in the 1,024-sample window, then
     /// amplitude.
     pub bass_partial: [f32; 2],
@@ -95,7 +92,6 @@ impl Default for Frame {
             kick: 0.0,
             hi_hat: 0.0,
             ended: false,
-            partials: [[0.0; 3]; 5],
             bass_partial: [0.0; 2],
             partials: [[0.0; 3]; PARTIALS],
             spectrum: [0.0; SPECTRUM_BINS],
@@ -137,9 +133,6 @@ impl Frame {
             ended: at(15) > 0.5,
             kick: at(18),
             hi_hat: at(19),
-            partials: std::array::from_fn(|i| {
-                std::array::from_fn(|j| at(PARTIALS_START + i * 3 + j))
-            }),
             kick_hit: at(20),
             snare_hit: at(21),
             hat_hit: at(22),
@@ -385,8 +378,11 @@ mod tests {
         assert!(close(at(13.5).phase, 0.25));
         assert_eq!(at(13.5).bar, Some(7));
         assert!(close(at(13.5).bar_seconds, 2.0));
-        // A pause is the same position again.
-        assert_eq!(at(13.5), at(13.5));
+        // A pause is the same position again, however many frames it lasts,
+        // so nothing here can drift: the phase is still the one it paused on.
+        let paused = BeatState::at(Some(&structure), 13.5);
+        assert_eq!((paused.phase, paused.bar), (at(13.5).phase, at(13.5).bar));
+        assert!(close(paused.phase, 0.25));
         // The last bar borrows the length of the one before, then wraps.
         assert!(close(at(19.5).phase, 0.25));
         assert!(close(at(21.0).phase, 0.0));
@@ -434,5 +430,36 @@ mod tests {
         assert!(at(1.2).beat_pulse < 0.2 && at(1.2).beat_pulse > 0.0);
         assert!(at(1.6).downbeat_pulse > 0.0);
         assert!(at(1.95).downbeat_pulse.abs() < 1e-6);
+    }
+
+    #[test]
+    fn reads_every_header_slot_where_the_audio_engine_puts_it() {
+        // Every float is its own index, so a field read from the wrong slot
+        // shows as the wrong number. The version is the one exception.
+        let mut bytes = Vec::with_capacity(FRAME_BYTES);
+        for i in 0..FRAME_BYTES / 4 {
+            let value = if i == 0 { VERSION } else { i as f32 };
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let frame = Frame::parse(&bytes).expect("a frame");
+        assert!(frame.playing);
+        assert_eq!((frame.position, frame.duration), (2.0, 3.0));
+        assert_eq!(frame.rms, [4.0, 5.0]);
+        assert_eq!(frame.peak, [6.0, 7.0]);
+        assert_eq!(frame.correlation, 8.0);
+        assert_eq!(
+            (frame.sub_bass, frame.bass, frame.mids, frame.highs),
+            (9.0, 10.0, 11.0, 12.0)
+        );
+        assert_eq!((frame.onset_flux, frame.centroid), (13.0, 14.0));
+        assert!(frame.ended);
+        assert_eq!((frame.momentary_lufs, frame.short_term_lufs), (16.0, 17.0));
+        assert_eq!((frame.kick, frame.hi_hat), (18.0, 19.0));
+        assert_eq!(
+            (frame.kick_hit, frame.snare_hit, frame.hat_hit),
+            (20.0, 21.0, 22.0)
+        );
+        assert_eq!(frame.spectrum[0], HEADER_FLOATS as f32);
+        assert_eq!(frame.partials[1][0], (PARTIALS_START + 3) as f32);
     }
 }

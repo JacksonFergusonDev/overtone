@@ -10,7 +10,7 @@ use std::time::Instant;
 use crate::Visualizer;
 use crate::clock::GpuClock;
 use crate::fade::Fader;
-use crate::frame::{BeatState, Frame};
+use crate::music::Moment;
 use crate::pace::{self, Display, Pace};
 
 /// What became of a frame.
@@ -448,13 +448,7 @@ impl Stage {
 
     /// Advances `visualizer` by `dt` seconds and shows it. Blocks until the
     /// display is ready for another frame.
-    pub fn draw(
-        &mut self,
-        visualizer: &mut dyn Visualizer,
-        dt: f32,
-        frame: &Frame,
-        beat: &BeatState,
-    ) -> Drawn {
+    pub fn draw(&mut self, visualizer: &mut dyn Visualizer, dt: f32, moment: &Moment) -> Drawn {
         if self.failed.load(Ordering::Acquire) {
             return Drawn::Lost;
         }
@@ -463,7 +457,7 @@ impl Stage {
             let pace = Pace::new(visualizer.steps(), self.display);
             self.paces.insert(self.current.clone(), pace);
         }
-        visualizer.update(dt, frame, beat);
+        visualizer.update(dt, moment);
         self.keep_pace();
         let (shown, view) = match self.acquire() {
             Ok(acquired) => acquired,
@@ -681,7 +675,10 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     use super::*;
+    use crate::events::MusicEvents;
     use crate::fade::FADE;
+    use crate::frame::{BeatState, Frame};
+    use crate::levels::Levels;
 
     /// Fills the frame with one color.
     struct Fill(wgpu::Color);
@@ -692,7 +689,7 @@ mod tests {
         }
         fn set_look(&mut self, _index: usize, _jump: bool) {}
         fn resize(&mut self, _device: &wgpu::Device, _width: u32, _height: u32) {}
-        fn update(&mut self, _dt: f32, _frame: &Frame, _beat: &BeatState) {}
+        fn update(&mut self, _dt: f32, _moment: &Moment) {}
         fn render(
             &mut self,
             _queue: &wgpu::Queue,
@@ -752,8 +749,12 @@ mod tests {
         let drawn = stage.draw(
             &mut Fill(wgpu::Color::RED),
             0.016,
-            &Frame::default(),
-            &BeatState::default(),
+            &Moment {
+                frame: &Frame::default(),
+                beat: &BeatState::default(),
+                events: &MusicEvents::default(),
+                levels: &Levels::default(),
+            },
         );
         assert_eq!(drawn, Drawn::Occluded);
         assert!(shared.frames.lock().unwrap().is_empty());
@@ -762,8 +763,12 @@ mod tests {
         let drawn = stage.draw(
             &mut Fill(wgpu::Color::RED),
             0.016,
-            &Frame::default(),
-            &BeatState::default(),
+            &Moment {
+                frame: &Frame::default(),
+                beat: &BeatState::default(),
+                events: &MusicEvents::default(),
+                levels: &Levels::default(),
+            },
         );
         assert_eq!(drawn, Drawn::Presented);
         let frames = shared.frames.lock().unwrap();
@@ -804,16 +809,20 @@ mod tests {
         let mut red = Fill(wgpu::Color::RED);
         let mut blue = Fill(wgpu::Color::BLUE);
         let (frame, beat) = (Frame::default(), BeatState::default());
-        stage.draw(&mut red, 0.016, &frame, &beat);
+        let (events, levels) = (MusicEvents::default(), Levels::default());
+        let moment = Moment {
+            frame: &frame,
+            beat: &beat,
+            events: &events,
+            levels: &levels,
+        };
+        stage.draw(&mut red, 0.016, &moment);
         assert_eq!(first_pixel(&shared), [0, 0, 255, 255]);
 
         let start = Instant::now();
         stage.frozen = Some(start);
         stage.switch(&mut red, "blue");
-        assert_eq!(
-            stage.draw(&mut blue, 0.016, &frame, &beat),
-            Drawn::Presented
-        );
+        assert_eq!(stage.draw(&mut blue, 0.016, &moment), Drawn::Presented);
         assert_eq!(
             first_pixel(&shared),
             [0, 0, 255, 255],
@@ -822,12 +831,12 @@ mod tests {
 
         // Halfway through, both show.
         stage.frozen = Some(start + FADE / 2);
-        stage.draw(&mut blue, 0.016, &frame, &beat);
+        stage.draw(&mut blue, 0.016, &moment);
         let [b, _, r, _] = first_pixel(&shared);
         assert!(r > 100 && b > 100, "mixes both halfway: {b} {r}");
 
         stage.frozen = Some(start + FADE);
-        stage.draw(&mut blue, 0.016, &frame, &beat);
+        stage.draw(&mut blue, 0.016, &moment);
         assert!(!stage.fader.running(), "lets go of its pictures once over");
         assert_eq!(first_pixel(&shared), [255, 0, 0, 255]);
     }
@@ -850,17 +859,24 @@ mod tests {
         let mut blue = Fill(wgpu::Color::BLUE);
         let mut green = Fill(wgpu::Color::GREEN);
         let (frame, beat) = (Frame::default(), BeatState::default());
+        let (events, levels) = (MusicEvents::default(), Levels::default());
+        let moment = Moment {
+            frame: &frame,
+            beat: &beat,
+            events: &events,
+            levels: &levels,
+        };
         let start = Instant::now();
         stage.frozen = Some(start);
-        stage.draw(&mut red, 0.016, &frame, &beat);
+        stage.draw(&mut red, 0.016, &moment);
         stage.switch(&mut red, "blue");
         stage.frozen = Some(start + FADE / 2);
-        stage.draw(&mut blue, 0.016, &frame, &beat);
+        stage.draw(&mut blue, 0.016, &moment);
         let halfway = first_pixel(&shared);
 
         // Red is still half on screen, so the next switch starts from it.
         stage.switch(&mut blue, "green");
-        stage.draw(&mut green, 0.016, &frame, &beat);
+        stage.draw(&mut green, 0.016, &moment);
         assert_eq!(
             first_pixel(&shared),
             halfway,

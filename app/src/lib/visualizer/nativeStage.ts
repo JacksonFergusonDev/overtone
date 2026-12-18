@@ -1,5 +1,5 @@
 import type { StageArea } from "../../bindings/StageArea";
-import type { BeatStructure, TrackId } from "../types";
+import type { BeatStructure, MusicMap, TrackId } from "../types";
 
 /** Where `element` is in the page. */
 export function areaOf(element: Element): StageArea {
@@ -24,7 +24,7 @@ export interface NativeStageBackend {
   hideNativeVisualizer(): Promise<void>;
   nextNativeLook(): Promise<void>;
   setNativeBeats(beats: BeatStructure | null): Promise<void>;
-  setNativeMusic(trackId: TrackId | null): Promise<void>;
+  setNativeTrack(trackId: TrackId | null, reload: boolean): Promise<void>;
 }
 
 /** Why nothing draws a visualizer that only Rust can draw. */
@@ -66,10 +66,11 @@ export class NativeStage {
   private shown: string | null = null;
   private area: StageArea | null = null;
   private beats: BeatStructure | null = null;
-  /** The track whose stored music map Rust follows, once it has one. */
-  private music: TrackId | null = null;
-  /** Keeps the answers to `setNativeMusic` in the order they were asked. */
-  private musicCalls: Promise<unknown> = Promise.resolve();
+  /** The playing track, and the page's music map for it. */
+  private track: TrackId | null = null;
+  private map: MusicMap | null = null;
+  /** Keeps the calls to `setNativeTrack` in the order they were made. */
+  private trackCalls: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly backend: NativeStageBackend,
@@ -188,13 +189,17 @@ export class NativeStage {
   }
 
   /**
-   * The playing track once its music map exists, or null. Rust reads the map
-   * from the library itself. Cheap to call every frame.
+   * The playing track and the page's music map for it, if it has one. Rust
+   * reads the stored map and the track's loudness itself, so only a change
+   * of track, or of the map object (a first analysis, or a map refreshed from
+   * a paired Mac), makes it look again. Cheap to call every frame.
    */
-  setMusic(trackId: TrackId | null): void {
-    if (trackId === this.music) return;
-    this.music = trackId;
-    if (this.wanted !== null) this.sendMusic();
+  setTrack(trackId: TrackId | null, map: MusicMap | null | undefined): void {
+    const next = map ?? null;
+    if (trackId === this.track && next === this.map) return;
+    this.track = trackId;
+    this.map = next;
+    if (this.wanted !== null) this.sendTrack(true);
   }
 
   nextLook(): void {
@@ -229,7 +234,9 @@ export class NativeStage {
     if (call !== this.shows) return;
     if (this.wanted === visualizer) {
       this.sendBeats();
-      this.sendMusic();
+      // Rust keeps what it has, so switching between native visualizers
+      // doesn't load the track again.
+      this.sendTrack(false);
       this.setShown(visualizer);
     } else if (this.wanted === null) {
       // Hidden again while it started, perhaps before it heard so.
@@ -245,12 +252,12 @@ export class NativeStage {
     void this.backend.setNativeBeats(this.beats).catch(() => undefined);
   }
 
-  private sendMusic(): void {
-    const track = this.music;
+  private sendTrack(reload: boolean): void {
+    const track = this.track;
     // Loading a map takes a moment, so a slow one mustn't land after the
     // next track's.
-    this.musicCalls = this.musicCalls
-      .then(() => this.backend.setNativeMusic(track))
+    this.trackCalls = this.trackCalls
+      .then(() => this.backend.setNativeTrack(track, reload))
       .catch(() => undefined);
   }
 

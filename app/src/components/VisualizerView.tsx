@@ -499,7 +499,7 @@ export function VisualizerView() {
       }
       engineRef.current?.renderFrame(dt, frame, beat, sceneClock, music);
       nativeStage.setBeats(struct ?? null);
-      nativeStage.setMusic(map ? id : null);
+      nativeStage.setTrack(id, map);
       if (engineRef.current?.takeLookChange()) nativeStage.nextLook();
 
       // Update live HUD refs directly (zero React re-renders per frame).

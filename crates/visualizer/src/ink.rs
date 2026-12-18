@@ -5,8 +5,7 @@ mod motion;
 mod score;
 
 use crate::events::MusicEvents;
-use crate::frame::{BeatState, Frame};
-use crate::levels::Levels;
+use crate::music::Moment;
 use gpu::Gpu;
 use motion::Motion;
 
@@ -37,8 +36,6 @@ const LONGEST_STEP: f32 = 1.0 / 30.0;
 
 #[derive(Debug)]
 pub struct Ink {
-    events: MusicEvents,
-    levels: Levels,
     motion: Motion,
     gpu: Gpu,
     step: f32,
@@ -58,8 +55,6 @@ impl Ink {
         quality: Quality,
     ) -> Self {
         Self {
-            events: MusicEvents::default(),
-            levels: Levels::default(),
             motion: Motion::default(),
             gpu: Gpu::new(device, output, quality),
             step: 1.0 / 60.0,
@@ -77,17 +72,15 @@ impl Ink {
         self.motion.set_look(index, jump);
     }
 
-    /// Advances the music and the motion by `dt` seconds.
-    pub fn update(&mut self, dt: f32, frame: &Frame, beat: &BeatState) {
+    /// Advances the motion by `dt` seconds.
+    pub fn update(&mut self, dt: f32, moment: &Moment) {
         let dt = if dt.is_finite() {
             dt.clamp(0.0, 0.1)
         } else {
             0.0
         };
-        self.events.update(dt, frame, beat);
-        self.levels.update(dt, frame);
         self.step = dt.min(LONGEST_STEP);
-        self.motion.update(self.step, &self.events, &self.levels);
+        self.motion.update(self.step, moment.events, moment.levels);
     }
 
     /// Simulates one step and draws it to `target`.
@@ -102,8 +95,8 @@ impl Ink {
     }
 
     /// One line about what the music is doing, for debugging.
-    pub fn status(&self) -> String {
-        let e = &self.events;
+    pub fn status(&self, events: &MusicEvents) -> String {
+        let e = events;
         format!(
             "{} looks {:.2?}",
             e.status(self.motion.bass, self.motion.beat),
@@ -125,8 +118,8 @@ impl crate::Visualizer for Ink {
         self.resize(device, width, height);
     }
 
-    fn update(&mut self, dt: f32, frame: &Frame, beat: &BeatState) {
-        self.update(dt, frame, beat);
+    fn update(&mut self, dt: f32, moment: &Moment) {
+        self.update(dt, moment);
     }
 
     fn render(

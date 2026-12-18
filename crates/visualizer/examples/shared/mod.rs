@@ -11,9 +11,10 @@ use overtone_model::BeatStructure;
 use overtone_visualizer::Visualizer;
 use overtone_visualizer::black_hole::{self, BlackHole};
 use overtone_visualizer::clock::GpuClock;
+use overtone_visualizer::events::MusicEvents;
 use overtone_visualizer::fractal::Fractal;
-use overtone_visualizer::frame::{BeatState, Frame};
 use overtone_visualizer::ink::{self, Ink};
+use overtone_visualizer::music::Moment;
 use overtone_visualizer::oscilloscope::{self, Oscilloscope};
 use overtone_visualizer::pace::Level;
 use overtone_visualizer::particles::{self, Particles};
@@ -200,8 +201,8 @@ impl Scene {
         each!(self, scene => scene.set_look(index, jump));
     }
 
-    pub fn update(&mut self, dt: f32, frame: &Frame, beat: &BeatState) {
-        each!(self, scene => scene.update(dt, frame, beat));
+    pub fn update(&mut self, dt: f32, moment: &Moment) {
+        each!(self, scene => scene.update(dt, moment));
     }
 
     pub fn set_level(&mut self, device: &wgpu::Device, level: Level, rate: f32) {
@@ -217,8 +218,14 @@ impl Scene {
         each!(self, scene => scene.render(queue, encoder, target));
     }
 
-    pub fn status(&self) -> String {
-        each!(self, scene => scene.status())
+    pub fn status(&self, events: &MusicEvents) -> String {
+        match self {
+            Self::Particles(scene) => scene.status(events),
+            Self::BlackHole(scene) => scene.status(events),
+            Self::Ink(scene) => scene.status(events),
+            Self::Oscilloscope(scene) => scene.status(),
+            Self::Fractal(scene) => scene.status(events),
+        }
     }
 }
 
