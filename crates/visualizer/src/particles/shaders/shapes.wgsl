@@ -66,10 +66,13 @@ fn hypercube(seat: u32, along: f32) -> vec3f {
   var p = vec4f(
     select(-0.5, 0.5, (pick & 64u) != 0u), select(-0.5, 0.5, (pick & 128u) != 0u),
     select(-0.5, 0.5, (pick & 256u) != 0u), select(-0.5, 0.5, (pick & 512u) != 0u));
-  p[run] = along - 0.5;
+  // Masks rather than `p[run] = ...`: FXC (Direct3D 12) can't write a vector
+  // component chosen at run time.
+  let axes = vec4u(0u, 1u, 2u, 3u);
+  p = select(p, vec4f(along - 0.5), axes == vec4u(run));
   let lines = 1u + u32(params.forms.w) % 4u;
   if ((pick >> 12u) % 100u < 42u) {
-    p[step] = f32((pick >> 20u) % (lines + 1u)) / f32(lines) - 0.5;
+    p = select(p, vec4f(f32((pick >> 20u) % (lines + 1u)) / f32(lines) - 0.5), axes == vec4u(step));
   }
   let a = params.pattern.y;
   let b = params.pattern.y * 0.5 + params.time.x * 0.11;

@@ -70,7 +70,7 @@ type OnMain = Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
 /// How the drawing thread gets somewhere to draw.
 enum Opening {
     /// Into a native view, from the start.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     Surface(wgpu::Surface<'static>),
     /// Into memory, for the page's drawing area to paint.
     #[cfg(target_os = "linux")]
@@ -270,8 +270,8 @@ impl Renderer {
             .name("visualizer".into())
             .spawn(move || {
                 let _done = SetOnDrop(done);
-                let opened = match opening {
-                    #[cfg(not(target_os = "linux"))]
+                let opened: Option<Result<Stage, String>> = match opening {
+                    #[cfg(any(target_os = "macos", target_os = "windows"))]
                     Opening::Surface(surface) => {
                         Some(pollster::block_on(Stage::open(&instance, surface)))
                     }
