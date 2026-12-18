@@ -1,0 +1,93 @@
+# Publishes the four Open-Unmix `umxhq` ONNX models that cross-platform Track
+# maps download on first use (`DEFAULT_UMX_BASE_URL` in
+# crates/audio/src/analysis/activity.rs) to the `models-umxhq-v1` release.
+#
+# Run it by hand (Actions > Track map models > Run workflow, or `gh workflow
+# run models.yml`). It exports the models with scripts/export_umxhq_onnx.py
+# and the pinned `umxhq` uv group, and stops unless every file's BLAKE3
+# matches the hash pinned in activity.rs, so it can only publish the exact
+# bytes the app accepts. Rerunning it is safe: it uploads only files the
+# release is missing, and fails rather than replace a file that differs.
+#
+# The release is a prerelease so it never becomes the repository's latest
+# release, which the desktop updater reads `latest.json` from.
+name: Track map models
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: models-umxhq
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TAG: models-umxhq-v1
+
+jobs:
+  publish:
+    name: Export and publish umxhq models
+    # The pins come from an export with torch 2.15.0 on Apple silicon macOS;
+    # the `umxhq` group only installs there.
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Export and check against the pinned hashes
+        run: |
+          uv run --directory scripts --locked --group umxhq --python 3.12 \
+            python export_umxhq_onnx.py --check "$RUNNER_TEMP/umxhq"
+
+      - name: Publish to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          cd "$RUNNER_TEMP/umxhq"
+          files=(umxhq_vocals.onnx umxhq_drums.onnx umxhq_bass.onnx umxhq_other.onnx)
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            notes="The four Open-Unmix umxhq stem models (MIT, https://github.com/sigsep/open-unmix-pytorch) as fixed 20 s FP32 ONNX, which Overtone downloads on first use to make Track maps on Linux, Windows, Android, and Macs without Apple's Music Understanding. Exported by scripts/export_umxhq_onnx.py at ${COMMIT_SHA}; each file matches the BLAKE3 hash pinned in crates/audio/src/analysis/activity.rs."
+            gh release create "$TAG" "${files[@]}" \
+              --prerelease \
+              --latest=false \
+              --title "Track map models (umxhq v1)" \
+              --target "$COMMIT_SHA" \
+              --notes "$notes"
+            exit 0
+          fi
+
+          # The release exists: keep files already there if they match, upload
+          # missing ones, and never replace a file that differs.
+          published="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          mkdir -p "$RUNNER_TEMP/published"
+          for file in "${files[@]}"; do
+            if grep -Fxq "$file" <<<"$published"; then
+              gh release download "$TAG" --pattern "$file" --dir "$RUNNER_TEMP/published" --clobber
+              if ! cmp -s "$file" "$RUNNER_TEMP/published/$file"; then
+                echo "::error::$TAG already has a $file that differs from the pinned export; not replacing it."
+                exit 1
+              fi
+              echo "$file is already published and matches."
+            else
+              gh release upload "$TAG" "$file"
+              echo "Uploaded $file."
+            fi
+          done

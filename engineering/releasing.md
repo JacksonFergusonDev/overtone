@@ -25,6 +25,14 @@ A version with a hyphen, such as `0.2.0-beta.1`, is published as a prerelease. P
 | `overtone-ffmpeg-source-<version>.tar` | The source archives and build script of the LGPL ffmpeg inside the app. The license requires offering them, so never publish the app without this file. |
 | `overtone-cli-<version>-<target>.tar.gz` and `.sha256` | Homebrew (`Formula/overtone-cli.rb`, Mac only) and manual CLI installs, for both Mac and both Linux chips. Each archive contains `overtone-cli` and `LICENSE`. |
 
+## Track map models
+
+Track maps on Linux, Windows, Android, and Macs without Apple's Music Understanding download four Open-Unmix `umxhq` ONNX models (about 142 MB) from the `models-umxhq-v1` release on first use, plus `yamnet.onnx` from its pinned Hugging Face commit. The app checks every file against the BLAKE3 hash pinned in [`activity.rs`](../crates/audio/src/analysis/activity.rs), so the release must hold exactly those bytes.
+
+Publish them once, before the first release that maps tracks on those platforms, by running the **Track map models** workflow (`gh workflow run models.yml`). It exports the models with [`export_umxhq_onnx.py`](../scripts/export_umxhq_onnx.py) and the pinned `umxhq` uv group, stops unless all four hashes match the pins, and creates `models-umxhq-v1` as a prerelease so it never becomes the latest release the updater reads. Rerunning it only uploads missing files and fails rather than replace one that differs.
+
+To change the models, export them, pin the new hashes in `activity.rs`, and publish to a new tag (`models-umxhq-v2`) in `DEFAULT_UMX_BASE_URL` and the workflow's `TAG`, so installed copies keep downloading the files they pin.
+
 ## Secrets
 
 Configure these under **Settings > Secrets and variables > Actions**:
