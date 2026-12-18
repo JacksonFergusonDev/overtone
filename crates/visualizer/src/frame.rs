@@ -155,8 +155,9 @@ impl Frame {
 ///
 /// `at` works everything out from the position alone, so it is right at once
 /// after a seek, through a pause, and across tempo changes: nothing counts
-/// time between frames. It mirrors the page's `evaluateBeatState`
-/// (`frame.ts`); the two should change together.
+/// time between frames. The page counts bars the same way
+/// (`evaluateBeatState` in `beatState.ts`) to know when to change visualizer;
+/// the two should change together.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BeatState {
     /// The bar playing now, counted from 1; `None` without a usable grid.

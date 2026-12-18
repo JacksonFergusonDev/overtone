@@ -3,7 +3,7 @@
 //! Consumes stereo `f32` samples from a lock-free `rtrb` tap fed by the native
 //! audio callback, runs a 2048-point windowed real FFT via `realfft` (NEON
 //! SIMD on `aarch64`), and packs a compact little-endian `f32` binary frame
-//! ready to transfer straight into a WebGL2 / Three.js `Float32Array`.
+//! for `crates/visualizer`, which draws from it.
 //!
 //! Loudness comes from an EBU R128 meter (`ebur128`, the same crate the
 //! audit uses): K-weighted momentary (400 ms) and short-term (3 s) loudness

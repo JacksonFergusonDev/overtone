@@ -1,7 +1,6 @@
 //! Decides how much a visualizer draws, so that every frame is on time.
 //!
-//! This is the one policy for all visualizers. The native ones ask it on
-//! every frame. The page draws the rest, and sends its frames twice a second.
+//! This is the one policy for all visualizers, which ask it on every frame.
 //! Nothing in here touches the GPU or a clock, so the tests can feed it any
 //! kind of computer.
 
@@ -53,8 +52,9 @@ pub const NATIVE: &[Step] = &[
     step(0.6, 0.22, 0.44),
 ];
 
-/// For the page's visualizers, which spend nearly all their time on pixels.
-pub const PAGE: &[Step] = &[
+/// For visualizers that spend nearly all their time on pixels, so the
+/// picture's size is the only lever.
+pub const PIXELS: &[Step] = &[
     step(1.0, 1.0, 1.0),
     step(0.85, 1.0, 0.72),
     step(0.7, 1.0, 0.49),
@@ -524,7 +524,7 @@ mod tests {
 
     #[test]
     fn plans_get_cheaper_and_never_look_like_a_slide_show() {
-        for steps in [NATIVE, PAGE] {
+        for steps in [NATIVE, PIXELS] {
             for hz in [48.0, 60.0, 120.0, 144.0] {
                 let plans = plans(steps, hz);
                 assert_eq!(plans[0], Plan { step: 0, every: 1 });
@@ -587,7 +587,7 @@ mod tests {
 
     #[test]
     fn a_covered_window_changes_nothing() {
-        let mut governor = Governor::new(PAGE, 60.0);
+        let mut governor = Governor::new(PIXELS, 60.0);
         for _ in 0..200 {
             assert!(!governor.frame(1.0, None));
             assert!(!governor.frame(1.0 / 60.0, None));
@@ -612,7 +612,7 @@ mod tests {
 
     #[test]
     fn settles_at_any_load_without_going_back_and_forth() {
-        for steps in [NATIVE, PAGE] {
+        for steps in [NATIVE, PIXELS] {
             for hz in [60.0, 120.0] {
                 for clock in [true, false] {
                     for tenths in 5..60 {

@@ -1,12 +1,12 @@
 # GPU visualizers in Rust with wgpu
 
-**Status:** the app draws Particles, Black Hole, and Ink only with `crates/visualizer`, on macOS, Android, Windows, and Linux. The page's WebGL versions are gone ([#131](https://github.com/JacksonFergusonDev/overtone/issues/131)). On Linux, all three were seen drawing under the page in an Ubuntu 24.04 arm64 VM, on X11 under Xvfb with llvmpipe, the software Vulkan driver, where they settled at 30 frames a second at 60% size. The Windows code compiles, but nobody has run it. Neither has been tried on a real GPU, and Linux not on Wayland (see [manual verification](../manual-verification.md#gpu-visualizers-on-windows-and-linux)).
+**Status:** the app draws every visualizer with `crates/visualizer`, on macOS, Android, Windows, and Linux. The page has no WebGL and no three.js: it picks the visualizer, follows the track's bars, and shows the controls ([#131](https://github.com/JacksonFergusonDev/overtone/issues/131)). On Linux, Particles, Black Hole, and Ink were seen drawing under the page in an Ubuntu 24.04 arm64 VM, on X11 under Xvfb with llvmpipe, the software Vulkan driver, where they settled at 30 frames a second at 60% size. The Windows code compiles, but nobody has run it. Neither has been tried on a real GPU, and Linux not on Wayland (see [manual verification](../manual-verification.md#gpu-visualizers-on-windows-and-linux)).
 
 ## Decision
 
 Draw demanding visualizers with [wgpu](https://wgpu.rs) compute shaders from Rust, starting with Particles. On macOS, show them in a native view behind the web page, so the page's controls stay on top.
 
-The app's visualizers run in a web view through WebGL 2, which has no compute shaders. A fluid simulation needs them: it writes to 3D grids, and drawing more than a million particles is only fast when a shader can add light straight into the picture. Compute shaders give Particles:
+The app's visualizers used to run in the web view through WebGL 2, which has no compute shaders. A fluid simulation needs them: it writes to 3D grids, and drawing more than a million particles is only fast when a shader can add light straight into the picture. Compute shaders give Particles:
 
 - A 96×96×96 fluid simulation that the music stirs, instead of a formula for the flow.
 - 1.5 million particles instead of 65,536, which shade each other from the light.
@@ -114,7 +114,7 @@ Choices worth keeping:
 
 - The beam's smoothing kernel adds up to 1, so the sampled rows stand as tall as the analytic sines and the partial sum. The page's kernel added up to 0.72, which made the rows shorter than the sines drawn over them; `amp` is now 0.62 × 0.72, so the rows keep the height they had and the sines drop to match them.
 - Rows are sampled by linear interpolation by hand, so there is no 8-bit quantisation in the trace, and the trace's samples map exactly to the screen from edge to edge instead of by half a texel.
-- The beam is 0.0046 of the glass's half height wide, which is the same on-screen thickness whatever the picture's size above about 500 pixels on its short side, so a smaller picture under load only makes it softer. The quality steps shrink the picture (at most 1800 pixels on its short side, then enlarged), because the shader's cost is per pixel and the trace is cheap. It asks the stage for `pace::PAGE`'s steps (down to half the picture) through `Visualizer::steps`, since the picture's size is its only lever; the default is `pace::NATIVE`, tuned on Particles.
+- The beam is 0.0046 of the glass's half height wide, which is the same on-screen thickness whatever the picture's size above about 500 pixels on its short side, so a smaller picture under load only makes it softer. The quality steps shrink the picture (at most 1800 pixels on its short side, then enlarged), because the shader's cost is per pixel and the trace is cheap. It asks the stage for `pace::PIXELS`'s steps (down to half the picture) through `Visualizer::steps`, since the picture's size is its only lever; the default is `pace::NATIVE`, tuned on Particles.
 - The page reset Oscilloscope every time you opened it. The stage keeps visualizers built, so `Visualizer::show` is called each time one takes the stage, and Oscilloscope clears its trace, replays the peel-out, and darkens the glass (keeping its look).
 - The grain, the film look, and the bloom are the rig's, and the page's grade added the bloom at the same strength, so the picture matches without a tuned share.
 - A light pass with group 3 inputs leaves group 2 as a gap in its pipeline layout (wgpu takes `None` there), so it sets no bind group for it.
@@ -141,7 +141,7 @@ Choices worth keeping:
 - The kick waveforms are uploaded only when a kick stores a new one.
 - Fractal has more looks than the shared looks code covers, so `motion.rs` keeps its own eight shape sets and blends them over three seconds, as the page did. The page's next look is always the following one, which is also what the stage does.
 - The shader never read the vocal level, so there was nothing to replace.
-- The only way to draw less is a smaller picture (`set_level`), so Fractal asks for the page's quality steps (`pace::PAGE`), which change the picture's size and nothing else: the rings cost the same on every pixel. The grade samples the picture with filtering, and rings narrower than a few pixels fade to their average, so a smaller picture stays calm. The picture is capped at 2,160 pixels on its short side, so a 5K display in fullscreen draws 3840×2160 and enlarges it, which the soft, filtered rings hide.
+- The only way to draw less is a smaller picture (`set_level`), so Fractal asks for the picture-only quality steps (`pace::PIXELS`), which change the picture's size and nothing else: the rings cost the same on every pixel. The grade samples the picture with filtering, and rings narrower than a few pixels fade to their average, so a smaller picture stays calm. The picture is capped at 2,160 pixels on its short side, so a 5K display in fullscreen draws 3840×2160 and enlarges it, which the soft, filtered rings hide.
 - The page's `fwidth` ring widths and moire guard are unchanged, so the rings stay smooth at any picture size.
 
 ## How Pulsar works
@@ -229,7 +229,7 @@ wgpu's advantage over WebGL 2 is compute shaders: the GPU can keep a large state
 It gains little when every pixel can be worked out on its own from the time and the music, as in a ray-marched scene, a tunnel, or a waveform on a screen. The same shader on the same GPU costs and looks about the same. For the current ones:
 
 - **Black Hole:** yes, at the maintainer's request, so that Particles, Black Hole, and Ink run the same way and share the native pace. Most of its work is still tracing light for each pixel, which compute shaders don't make cheaper by themselves, so the port keeps the original's picture rather than changing it (see [How Black Hole works](#how-black-hole-works)). Its dust and gas are the parts that could gain from a simulation later.
-- **Pulsar, Oscilloscope, and Fractal:** yes, and all three have moved (see [How Pulsar works](#how-pulsar-works), [How Oscilloscope works](#how-oscilloscope-works), and [How Fractal works](#how-fractal-works)), at the maintainer's request, so that every visualizer runs in one place and the page drops WebGL and three.js. They gain little from compute shaders on their own, so they move onto the shared [rig](#the-rig) and keep their pictures, with what wgpu adds (storage buffers, any number of passes, and a shared clock) used where it helps. Oscilloscope is the first to have moved (see [How Oscilloscope works](#how-oscilloscope-works)): its waveform lives in a storage buffer of floats and its afterglow is a ping-pong pass.
+- **Pulsar, Oscilloscope, and Fractal:** yes, and all three have moved (see [How Pulsar works](#how-pulsar-works), [How Oscilloscope works](#how-oscilloscope-works), and [How Fractal works](#how-fractal-works)), at the maintainer's request, so that every visualizer runs in one place and the page could drop WebGL and three.js. They gain little from compute shaders on their own, so they move onto the shared [rig](#the-rig) and keep their pictures, with what wgpu adds (storage buffers, any number of passes, and a shared clock) used where it helps. Oscilloscope is the first to have moved (see [How Oscilloscope works](#how-oscilloscope-works)): its waveform lives in a storage buffer of floats and its afterglow is a ping-pong pass.
 - **The retro visualizers:** no. They are drawn by a single fragment shader each, and the same shader would run on the same GPU and look the same.
 - **New visualizers** built on fluids, flocks, cloth, or millions of particles: start them in `crates/visualizer`.
 
@@ -259,8 +259,8 @@ VisualizerView.tsx ── nativeStage.ts ──IPC──> commands/stage.rs ─�
 - **Layers on Linux:** a native window can't sit behind the page there. On X11, a child window always covers what GTK draws into its parent, so the page's controls would disappear behind the picture. Instead `crates/underlay` moves the WebKitGTK view into a `gtk::Overlay`, above a `gtk::DrawingArea`, and the stage draws into a texture whose frames are copied back to memory (`Stage::open_offscreen` and the `Sink` trait) and painted there by cairo. That works the same on X11 and Wayland. GTK paints on its own frame clock and the stage waits for each frame to be painted before drawing the next, which keeps it at the display's pace, and a window that isn't painted counts as covered. The copy costs time: about 8 MB a frame at 1920×1080, which the pace pays for with a smaller picture on a slow computer. A Wayland subsurface could skip the copy there, at the price of a second path for X11.
 - **Layers on Android:** `MainActivity` puts a `SurfaceView` below the web view, and `crates/underlay` passes its surface to wgpu's Vulkan backend. Android takes the surface away whenever the view is hidden or the app leaves the screen, and waits for the render thread to let go of it first. The GPU device and the built visualizer stay, so coming back is quick. Sizes come from the surface events, because Tauri's scale factor is always 1 on Android.
 - **Unsafe code:** reaching the web view's native window needs `unsafe`, which the workspace forbids. `crates/underlay` is the second reviewed exception, after `crates/coreml`, and holds nothing else.
-- **One reader for the audio:** reading an audio frame uses up the drum hits in it. Only the render thread reads frames while a native visualizer shows, and the page asks for the playhead ten times a second instead.
-- **One place for timing:** the page still counts bars and shuffles, for native and WebGL visualizers alike, and tells the renderer when to change looks. Shuffle skips native visualizers that can't start.
+- **One reader for the audio:** reading an audio frame uses up the drum hits in it. Only the render thread reads frames. The page asks for the playhead ten times a second and fills in between.
+- **One place for timing:** the page counts bars and shuffles (`sceneDirector.ts`) and tells the renderer when to change looks. Shuffle skips native visualizers that can't start.
 - **No gaps:** on macOS the app opens the GPU a second after launch and builds every native visualizer in parallel, each on a thread of its own, so the render thread can always answer at once. Elsewhere this happens the first time the Visualizer opens: Windows compiles shaders again on every launch (FXC keeps no cache), Linux would move the web view into its overlay while you use the app, and Android has no GPU device until the first surface exists. The one you ask for starts building at once rather than waiting behind the others. Built visualizers stay ready (`KEEP` in `renderer.rs`), so switching back to one draws its first frame within about 25 ms, and the one on screen keeps moving while the next one builds. macOS caches compiled shaders: on a busy M3, Ink took 4 s to build the first time and 0.2 s after that. See [Opening and switching](#opening-and-switching).
 - **Switching:** the stage dissolves from the visualizer you left into the one you chose over 0.6 s (`fade.rs`). At the switch it draws the old one once more into a picture of its own, then mixes that with the new one's live pictures in linear light, so brightness stays even. It costs two screen-sized 8-bit pictures and one pass while a switch lasts, and nothing otherwise. Mixing graded pictures rather than linear HDR light keeps it the same for every visualizer, whatever its grade. Switching again during a dissolve starts the next one from the blend on screen, so nothing jumps, and hiding the Visualizer lets go of both pictures. On a display whose surface has no sRGB format, the mix happens in gamma space instead, which only makes the middle of the dissolve a little darker.
 - **Cost while hidden:** no drawing: the render thread sleeps until the page asks for a picture, and while another window covers Overtone, it checks ten times a second whether it can draw again. The built visualizers keep their GPU memory, from launch on macOS.
@@ -270,7 +270,7 @@ To add a visualizer, implement `Visualizer` in `crates/visualizer`, then add its
 
 ## Music data on the native stage
 
-The page's WebGL engine read the track's music map (`musicMap.ts`), the live beat state (`frame.ts`), the music events (`musicEvents.ts`), and section colors. The native stage began with only the audio frame and the beat structure, so ports had to fall back (Pulsar's mids for vocals, its own bar tracker). It now gets everything a visualizer can use, from Rust. Music maps exist on every platform (Apple Music Understanding on macOS 27 and later, Overtone's own umxhq, YAMNet, and Beat This! analysis elsewhere), so the vocal lane is not an Apple-only feature.
+The page's WebGL engine, now only in Git history, read the track's music map (`musicMap.ts`), the live beat state (`frame.ts`), the music events (`musicEvents.ts`), and section colors. The "Page's engine" column records what it used, so nothing gets lost. The native stage began with only the audio frame and the beat structure, so ports had to fall back (Pulsar's mids for vocals, its own bar tracker). It now gets everything a visualizer can use, from Rust. Music maps exist on every platform (Apple Music Understanding on macOS 27 and later, Overtone's own umxhq, YAMNet, and Beat This! analysis elsewhere), so the vocal lane is not an Apple-only feature.
 
 | Data | Page's engine | Native stage | A visualizer can use it for |
 | --- | --- | --- | --- |
@@ -319,7 +319,7 @@ With vsync, the time between frames is the same whether the GPU is half idle or 
 - A pass with no work in it never writes its timestamp.
 - Copying the timestamps in the same submission as the frame returns old values, because Metal doesn't make the copy wait. They are copied with a later frame, once the GPU reports this one done.
 
-A GPU without timestamps, and the page's WebGL, fall back to the time between frames. Frames are ignored for 1.5 seconds after a resize, a covered window, a gap of a quarter second, or a change of quality.
+A GPU without timestamps falls back to the time between frames. Frames are ignored for 1.5 seconds after a resize, a covered window, a gap of a quarter second, or a change of quality.
 
 ### Deciding
 
@@ -355,12 +355,6 @@ On faster displays the fluid still moves 60 or 30 times a second, and its work i
 - **More particles:** each new one splits off from a random one already there, at the same age and speed. Starting them the normal way drew bright shells in the cloud. Splitting the same few over and over drew clumps.
 - **Another size:** the first frame at a new size blends with the last one at the old size. The haze and bloom stay at full size, so the glow doesn't spread. The final pass enlarges the picture with a Catmull-Rom curve and adds film grain at the display's own size.
 
-### Sharing it with the page
-
-The page sends the times of its latest frames twice a second (`pace_visualizer`) and gets back how much to draw. That keeps one policy with one set of tests, at two small messages a second. The alternative was a second copy of the policy in TypeScript, sharing only its constants, and the two could drift apart.
-
-The page's visualizers only change their resolution, or draw on every other animation frame. They aim for 60 frames a second at most, because WebKit doesn't give pages more than that by default, even on faster displays.
-
 ### Finding the limits on Windows and Linux
 
 - **Windows:** the refresh rate of the monitor the window is on (`EnumDisplaySettingsW`), capped at 60 while battery saver is on. Windows scales by drawing larger, so every pixel of the window is a real one.
@@ -387,12 +381,12 @@ Measured on an M3 MacBook Air, December 17, 2026, with timings logged from the p
 
 | What | Before | After opening at launch |
 | --- | --- | --- |
-| Page frozen while the Visualizer opens (WebGL setup and shader compiling) | 115 to 160 ms, 860 ms cold | unchanged until WebGL is gone |
+| Page frozen while the Visualizer opens (WebGL setup and shader compiling) | 115 to 160 ms, 860 ms cold | gone with WebGL; opening the page is not measured again yet |
 | GPU device opened | on first visit, 21 to 141 ms | a second after launch (macOS) |
 | Native visualizers built | on first visit, one at a time: 10 to 35 ms each warm, about 1 s cold | all three by 1.3 s after launch (macOS), in parallel |
 | First frame after switching to Black Hole (debug build) | 185 ms, rebuilt every time | 22 to 27 ms |
 | First frame after switching to Particles or Ink | 24 to 31 ms | 5 to 6 ms |
-| Page frozen while switching to a WebGL visualizer | 40 to 105 ms | unchanged until WebGL is gone |
+| Page frozen while switching to a WebGL visualizer | 40 to 105 ms | gone: no visualizer uses WebGL |
 
 Beat analysis of the playing track ran during these runs without stalling the page. Keeping every built visualizer costs memory even if you never open the Visualizer; how much, against how fast switching stays with fewer kept, is still to measure.
 

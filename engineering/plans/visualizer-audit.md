@@ -28,7 +28,7 @@ That leaves eight of the fifteen. Only Pulsar, Black Hole, and Particles separat
 
 ## Reworks, in order
 
-1. **Tunnel.** Keep the kick-driven flight. Rebuild the walls from real material on `HdrStage`: lit panels, haze, and light sources that pass by. Builds narrow it and drops open it into a large space.
+1. **Tunnel.** Keep the kick-driven flight. Rebuild the walls from real material on the shared rig (`crates/visualizer/src/rig.rs`): lit panels, haze, and light sources that pass by. Builds narrow it and drops open it into a large space.
 
 ## Small fixes
 

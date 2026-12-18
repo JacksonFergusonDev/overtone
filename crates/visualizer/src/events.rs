@@ -1,6 +1,6 @@
 //! Turns the audio frame and the beat grid into separate musical events, so a
 //! scene can answer a kick, a clap, a downbeat, and a drop each in its own
-//! way. A port of `musicEvents.ts`; the two should change together.
+//! way. A port of the page's former `musicEvents.ts`.
 
 use std::collections::VecDeque;
 

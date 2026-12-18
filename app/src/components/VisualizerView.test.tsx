@@ -58,10 +58,10 @@ describe("Visualizer fullscreen and controls", () => {
     expect(shell).not.toHaveClass("immersive");
   });
 
-  it("toggles fullscreen on canvas double-click while ignoring controls", async () => {
+  it("toggles fullscreen on a double-click while ignoring controls", async () => {
     const { container } = await openVisualizer();
     const shell = container.querySelector(".app");
-    const canvas = container.querySelector(".visualizer-canvas") as HTMLElement;
+    const stage = container.querySelector(".visualizer-view") as HTMLElement;
 
     expect(useVisualizer.getState().fullscreen).toBe(false);
     expect(shell).not.toHaveClass("immersive");
@@ -70,13 +70,13 @@ describe("Visualizer fullscreen and controls", () => {
     fireEvent.doubleClick(screen.getByRole("button", { name: "Pulsar" }));
     expect(useVisualizer.getState().fullscreen).toBe(false);
 
-    // Double-clicking the canvas enters fullscreen.
-    fireEvent.doubleClick(canvas);
+    // Double-clicking the picture enters fullscreen.
+    fireEvent.doubleClick(stage);
     expect(useVisualizer.getState().fullscreen).toBe(true);
     expect(shell).toHaveClass("immersive");
 
-    // Double-clicking the canvas again exits fullscreen.
-    fireEvent.doubleClick(canvas);
+    // Double-clicking it again exits fullscreen.
+    fireEvent.doubleClick(stage);
     expect(useVisualizer.getState().fullscreen).toBe(false);
     expect(shell).not.toHaveClass("immersive");
   });

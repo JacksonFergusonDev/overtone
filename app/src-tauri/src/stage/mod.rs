@@ -1,5 +1,5 @@
-//! What visualizers need from the system: a native view behind the web page
-//! for those drawn in Rust, and the display's limits for all of them.
+//! What visualizers need from the system: a native view behind the web page,
+//! and the display's limits.
 //!
 //! The page picks the visualizer and tells this module where it goes; a
 //! thread of its own draws it at the display's pace. macOS, Android, Windows,
@@ -14,20 +14,14 @@
 ))]
 mod renderer;
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use overtone_core::model::{BeatStructure, MusicMap, TrackId};
 use overtone_visualizer::levels::LoudnessReference;
-use overtone_visualizer::pace::{Display, PAGE, Pace};
+use overtone_visualizer::pace::Display;
 
 use crate::error::CommandError;
-use crate::ipc::{PagePace, StageArea};
-
-/// The fastest the page is asked to draw. WebKit gives pages 60 animation
-/// frames a second even on faster displays, so aiming higher would look like
-/// every frame was late.
-const PAGE_HZ: f32 = 60.0;
+use crate::ipc::StageArea;
 
 /// The one native stage of the main window.
 #[derive(Default)]
@@ -39,56 +33,6 @@ pub struct Stage {
         target_os = "linux"
     ))]
     renderer: Mutex<Option<renderer::Renderer>>,
-    /// The pace of each visualizer the page draws.
-    page: Mutex<HashMap<String, Pace>>,
-    /// The display the window is on, as far as anyone has looked.
-    display: Arc<Mutex<Display>>,
-}
-
-impl Stage {
-    /// Takes in the seconds between the page's latest frames of `visualizer`
-    /// and says how much of it to draw from now on.
-    pub fn pace_page<R: tauri::Runtime>(
-        &self,
-        webview: &tauri::Webview<R>,
-        visualizer: String,
-        frames: &[f32],
-        disturbed: bool,
-    ) -> Result<PagePace, CommandError> {
-        let known = Arc::clone(&self.display);
-        // Commands like this one run on the main thread, so the answer is
-        // here at once. Elsewhere it would be in time for the next call.
-        look_up_display(webview, move |display| {
-            if let Ok(mut known) = known.lock() {
-                *known = display;
-            }
-        });
-        let poisoned = |_| CommandError::internal("visualizer lock poisoned");
-        let display = *self
-            .display
-            .lock()
-            .map_err(|_| CommandError::internal("visualizer lock poisoned"))?;
-        let display = Display {
-            hz: display.hz.min(PAGE_HZ),
-            ..display
-        };
-        let mut paces = self.page.lock().map_err(poisoned)?;
-        let pace = paces
-            .entry(visualizer)
-            .or_insert_with(|| Pace::new(PAGE, display));
-        pace.set_display(display);
-        if disturbed {
-            pace.disturb();
-        }
-        for &frame in frames {
-            pace.frame(frame, None);
-        }
-        let goal = pace.goal();
-        Ok(PagePace {
-            pixels: goal.pixels * goal.sharpness,
-            every: pace.every(),
-        })
-    }
 }
 
 /// Finds the limits of the display that shows `webview` and passes them on,

@@ -177,8 +177,6 @@ function createBackend(): Mocked<Backend> {
       return { ...player };
     }),
     playerState: vi.fn(async () => ({ ...player })),
-    visualizerFrame: vi.fn(async () => new ArrayBuffer(272 * 4)),
-    paceVisualizer: vi.fn(async () => ({ pixels: 1, every: 1 })),
     nativeVisualizers: vi.fn(async () => [] as string[]),
     showNativeVisualizer: vi.fn(async () => undefined),
     prepareNativeVisualizer: vi.fn(async () => undefined),

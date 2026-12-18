@@ -1,60 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createEmptyFrame } from "./frame";
-import {
-  BarCadence,
-  SceneShuffle,
-  SceneVariations,
-  BassImpact,
-} from "./sceneMotion";
-
-describe("bass impacts", () => {
-  it("separates bass attacks at 174 BPM, including off-grid double kicks", () => {
-    const impact = new BassImpact();
-    const frame = createEmptyFrame();
-    frame.playing = true;
-    const dt = 1 / 120;
-    const spacing = 60 / 174 / 2;
-    const hits: number[] = [];
-    for (let i = 0; i < 120; i += 1) {
-      const time = i * dt;
-      const pulse = Math.exp(-25 * (time % spacing));
-      frame.kick = pulse;
-      impact.update(dt, frame);
-      if (impact.age === 0) hits.push(time);
-    }
-    expect(hits).toHaveLength(6);
-    for (let i = 0; i < hits.length; i += 1) {
-      expect(Math.abs(hits[i] - spacing * i)).toBeLessThan(dt);
-    }
-  });
-
-  it("lets a wave travel past one second and clears it on a seek", () => {
-    const impact = new BassImpact();
-    const frame = createEmptyFrame();
-    frame.playing = true;
-    frame.kick = 0.8;
-    impact.update(0.01, frame);
-    frame.kick = 0;
-    for (let i = 0; i < 12; i++) {
-      frame.position += 0.1;
-      impact.update(0.1, frame);
-    }
-    expect(impact.age).toBeGreaterThan(1);
-    frame.position = 8;
-    impact.update(0.01, frame);
-    expect(impact.strength).toBe(0);
-  });
-
-  it("ignores high-frequency attacks with no bass", () => {
-    const impact = new BassImpact();
-    const frame = createEmptyFrame();
-    frame.playing = true;
-    frame.onsetFlux = 1;
-    frame.highs = 1;
-    impact.update(0.02, frame);
-    expect(impact.strength).toBe(0);
-  });
-});
+import { BarCadence, SceneShuffle } from "./sceneMotion";
 
 describe("bar-based scene changes", () => {
   it.each([8, 16] as const)(
@@ -158,21 +103,5 @@ describe("bar-based scene changes", () => {
     }
     // With nothing usable, it still picks something.
     expect(scenes).toContain(shuffle.next("pulsar", () => false));
-  });
-
-  it("crossfades only when explicitly advanced", () => {
-    const motion = new SceneVariations();
-    motion.update(20, false);
-    expect(motion.current).toBe(0);
-    expect(motion.next).toBe(0);
-    for (const expected of [1, 2, 0]) {
-      motion.update(0.5, true);
-      expect(motion.next).toBe(expected);
-      expect(motion.blend).toBeGreaterThan(0);
-      expect(motion.blend).toBeLessThan(1);
-      motion.update(2, false);
-      expect(motion.current).toBe(expected);
-      expect(motion.blend).toBe(0);
-    }
   });
 });

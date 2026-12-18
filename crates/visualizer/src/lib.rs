@@ -1,10 +1,9 @@
 //! Native GPU visualizers.
 //!
-//! The web visualizers in `app/src/lib/visualizer` draw with WebGL 2, which
-//! has no compute shaders. This crate holds the ones that simulate real
-//! physics: it runs on Metal, Vulkan, and DirectX 12 through `wgpu`, and
-//! draws into whatever texture it is given, so it knows nothing about
-//! windows. The page has no WebGL copy of these.
+//! Every visualizer in the app is drawn here, on Metal, Vulkan, and
+//! DirectX 12 through `wgpu`. The crate draws into whatever texture it is
+//! given, so it knows nothing about windows, and the web page only picks
+//! which visualizer shows (`app/src/lib/visualizer`).
 
 #[cfg(feature = "gpu")]
 pub mod black_hole;
@@ -60,7 +59,7 @@ pub trait Visualizer: Send {
     fn show(&mut self) {}
     /// The quality steps the pace may choose from, best first. The default
     /// lowers detail as well as the picture, as Particles does; a visualizer
-    /// whose only lever is the picture's size returns `pace::PAGE`.
+    /// whose only lever is the picture's size returns `pace::PIXELS`.
     fn steps(&self) -> &'static [pace::Step] {
         pace::NATIVE
     }

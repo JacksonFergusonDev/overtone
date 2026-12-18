@@ -1,8 +1,8 @@
 //! What the track's music map says about the moment at the playhead: how
 //! strongly the vocals, drums, bass, and everything else play, which section
 //! it is and which comes next, how close the next one is, and the colors the
-//! section calls for. A port of `musicMap.ts` and the color and easing parts
-//! of `engine.ts`; the two should change together.
+//! section calls for. A port of the page's former `musicMap.ts` and the color
+//! and easing parts of its `engine.ts`.
 //!
 //! [`evaluate`] works from the position alone, so it is right at once after a
 //! seek or a track change. [`Conductor`] owns what must carry over from frame
@@ -387,10 +387,8 @@ pub struct Moment<'a> {
 }
 
 /// Everything the visualizers get from the track's structure, kept up to
-/// date every frame whichever visualizer is on screen. It is the native
-/// counterpart of the page's engine-wide `MusicEvents` and
-/// `AudioLevelTracker`: nothing in it starts over when the stage switches
-/// from one visualizer to another.
+/// date every frame whichever visualizer is on screen: nothing in it starts
+/// over when the stage switches from one visualizer to another.
 #[derive(Debug, Clone, Default)]
 pub struct Conductor {
     /// The track the map and the loudness reference belong to.

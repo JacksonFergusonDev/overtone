@@ -1,5 +1,5 @@
 //! Loudness and bass, scaled so quiet and loud masters both use the full
-//! range. A port of `loudness.ts`; the two should change together.
+//! range. A port of the page's former `loudness.ts`.
 
 use crate::frame::Frame;
 

@@ -2145,22 +2145,12 @@ details summary {
   background: #06080f;
 }
 
-.visualizer-canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
 /* A native visualizer is drawn behind the page, so the page clears a window
    for it. The app window's own color, the default theme's --bg,
    shows elsewhere. */
 :root.native-visualizer body,
 :root.native-visualizer .visualizer-view {
   background: transparent;
-}
-
-:root.native-visualizer .visualizer-canvas {
-  visibility: hidden;
 }
 
 .visualizer-fallback {

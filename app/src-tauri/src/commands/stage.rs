@@ -1,5 +1,4 @@
-//! Commands that place and steer the natively drawn visualizers, and that
-//! keep the page's own on time.
+//! Commands that place and steer the natively drawn visualizers.
 
 use std::sync::Arc;
 
@@ -9,26 +8,10 @@ use tauri::{AppHandle, Manager, Runtime, State, Webview};
 
 use super::join_error;
 use crate::error::CommandError;
-use crate::ipc::{PagePace, StageArea};
+use crate::ipc::StageArea;
 use crate::state::AppState;
 
-/// Says how much the page should draw of `visualizer`, given the seconds that
-/// each of its latest frames took. `disturbed` means something other than the
-/// GPU held them up, such as a resize.
-#[tauri::command]
-pub fn pace_visualizer<R: Runtime>(
-    state: State<'_, AppState>,
-    webview: Webview<R>,
-    visualizer: String,
-    frames: Vec<f32>,
-    disturbed: bool,
-) -> Result<PagePace, CommandError> {
-    state
-        .stage()
-        .pace_page(&webview, visualizer, &frames, disturbed)
-}
-
-/// The visualizers this system draws natively. The page draws the rest.
+/// The visualizers this system can draw.
 #[tauri::command]
 pub fn native_visualizers(state: State<'_, AppState>) -> Vec<String> {
     let names = state.stage().visualizers();

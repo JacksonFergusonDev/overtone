@@ -50,7 +50,7 @@ import type {
   Track,
   WaveformPeaks,
 } from "../lib/types";
-import { SECTION_COLORS_CSS } from "../lib/visualizer/frame";
+import { SECTION_COLORS_CSS } from "../lib/visualizer/beatState";
 import { curveLevel } from "../lib/visualizer/musicMap";
 import { canvasSize, clampTime, timeToX, xToTime } from "../lib/waveform";
 import { openTracksInQuickDouble } from "../store/actions";

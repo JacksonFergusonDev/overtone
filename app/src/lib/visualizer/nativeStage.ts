@@ -106,7 +106,7 @@ export class NativeStage {
     this.onUnavailable();
   }
 
-  /** Whether Rust draws `visualizer`, rather than the page. */
+  /** Whether Rust can draw `visualizer`. */
   draws(visualizer: string): boolean {
     return this.available.has(visualizer) && !this.failed.has(visualizer);
   }
@@ -152,8 +152,8 @@ export class NativeStage {
     this.wanted = next;
     if (next === null) {
       this.setShown(null);
-      // The page may spend a while building its own scene. Keep the old
-      // picture up behind it until then, rather than an empty window.
+      // Keep the old picture up until the page has painted over it, rather
+      // than show an empty window.
       this.painted(() => {
         if (this.wanted === null) this.hide();
       });

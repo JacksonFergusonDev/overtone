@@ -131,7 +131,7 @@ impl crate::Visualizer for Fractal {
     /// The rings cost the same on every pixel, so the picture's size is the
     /// only lever, as for the page's visualizers.
     fn steps(&self) -> &'static [crate::pace::Step] {
-        crate::pace::PAGE
+        crate::pace::PIXELS
     }
 
     fn update(&mut self, dt: f32, moment: &Moment) {

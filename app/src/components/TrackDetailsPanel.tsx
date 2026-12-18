@@ -31,7 +31,7 @@ import { notifyError } from "../store/toasts";
 import { backend } from "../lib/backend";
 import { formatBpm, gridReviewText, sourceName } from "../lib/format";
 import { drumBreaks, kindName, sectionRuns } from "../lib/arrangement";
-import { SECTION_COLORS_CSS } from "../lib/visualizer/frame";
+import { SECTION_COLORS_CSS } from "../lib/visualizer/beatState";
 import { useLibrary } from "../store/library";
 import { useMusicMap, useMusicMapSource } from "../store/musicMaps";
 import { AnalysisLevel } from "./AnalysisLevel";

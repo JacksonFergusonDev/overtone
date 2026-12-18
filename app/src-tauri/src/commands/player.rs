@@ -10,7 +10,7 @@ use overtone_audio::tags::read_cover_art;
 use overtone_core::apple::AppleFeatureState;
 use overtone_core::model::{BeatStructure, OutputDevice, OutputDevices, PlaybackState, TrackId};
 use overtone_core::{beat_cache, beat_fusion, music_map};
-use tauri::ipc::{Channel, Response};
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::join_error;
@@ -168,13 +168,6 @@ pub fn media_subscribe(state: State<'_, AppState>, on_command: Channel<MediaComm
 #[tauri::command]
 pub fn set_keep_display_awake(state: State<'_, AppState>, awake: bool) {
     state.media().keep_display_awake(awake);
-}
-
-/// Returns the latest binary NEON-FFT visualizer frame (`1104` bytes of little-endian `f32`s)
-/// straight as an `ArrayBuffer` over `ipc://localhost` with zero JSON overhead.
-#[tauri::command]
-pub fn visualizer_frame(state: State<'_, AppState>) -> Response {
-    Response::new(state.player().visualizer_frame())
 }
 
 /// Runs `Beat This!` beat/downbeat detection + hybrid DSP structural segmentation
