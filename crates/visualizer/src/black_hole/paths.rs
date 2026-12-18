@@ -19,7 +19,7 @@
 
 use std::f64::consts::PI;
 
-use crate::hits::Random;
+pub use crate::noise::{NOISE_SIZE, noise};
 
 /// Camera distance from the hole.
 pub const CAMERA_DISTANCE: f64 = 34.0;
@@ -33,9 +33,6 @@ pub const IMAGE_ANGLES: usize = 256;
 pub const IMAGE_DEPTHS: usize = 256;
 /// Share of the ray rows spent on rays that fall in.
 pub const CAPTURED_SHARE: f64 = 0.35;
-/// Samples along each side of the tiling noise volume.
-pub const NOISE_SIZE: usize = 64;
-
 /// Largest `b`: a ray leaving the camera at right angles.
 pub fn max_b() -> f64 {
     CAMERA_DISTANCE / (1.0 - 2.0 / CAMERA_DISTANCE).sqrt()
@@ -143,48 +140,6 @@ pub fn solve() -> LightPaths {
     LightPaths { rays, images }
 }
 
-/// Four octaves of smooth noise in one tiling volume from 0 to 1, so shaders
-/// fetch it once.
-pub fn noise() -> Vec<u8> {
-    let size = NOISE_SIZE;
-    let mut random = Random::default();
-    let mut sum = vec![0.0_f32; size * size * size];
-    let mut cells = 4;
-    let mut weight = 1.0;
-    while cells <= 32 {
-        let lattice: Vec<f32> = (0..cells * cells * cells).map(|_| random.next()).collect();
-        let (mut cell, mut next, mut blend) = (vec![0; size], vec![0; size], vec![0.0; size]);
-        for i in 0..size {
-            let at = (i * cells) as f32 / size as f32;
-            cell[i] = at.floor() as usize;
-            next[i] = (cell[i] + 1) % cells;
-            let t = at - cell[i] as f32;
-            blend[i] = t * t * (3.0 - 2.0 * t);
-        }
-        let corner = |x: usize, y: usize, z: usize| lattice[x + (y + z * cells) * cells];
-        let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-        let mut i = 0;
-        for z in 0..size {
-            for y in 0..size {
-                for x in 0..size {
-                    let row =
-                        |yy, zz| lerp(corner(cell[x], yy, zz), corner(next[x], yy, zz), blend[x]);
-                    let sheet = |zz| lerp(row(cell[y], zz), row(next[y], zz), blend[y]);
-                    sum[i] += weight * lerp(sheet(cell[z]), sheet(next[z]), blend[z]);
-                    i += 1;
-                }
-            }
-        }
-        cells *= 2;
-        weight *= 0.5;
-    }
-    let low = sum.iter().copied().fold(f32::INFINITY, f32::min);
-    let high = sum.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    sum.iter()
-        .map(|v| ((v - low) / (high - low) * 255.0) as u8)
-        .collect()
-}
-
 /// A number as a half-precision float, rounded to the nearest one, for
 /// textures that the GPU blends between texels.
 pub fn half(value: f32) -> u16 {
@@ -253,14 +208,6 @@ mod tests {
             bent > straight && bent < straight * 1.25,
             "{bent} vs {straight}"
         );
-    }
-
-    #[test]
-    fn noise_fills_its_range() {
-        let noise = noise();
-        assert_eq!(noise.len(), NOISE_SIZE.pow(3));
-        assert_eq!(noise.iter().copied().min(), Some(0));
-        assert_eq!(noise.iter().copied().max(), Some(255));
     }
 
     #[test]

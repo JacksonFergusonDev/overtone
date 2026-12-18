@@ -15,6 +15,11 @@ fn corners(@builtin(vertex_index) i: u32) -> Corner {
 // AgX by Troy Sobotka, in Benjamin Wrensch's polynomial fit (MIT). Bright
 // colors lose saturation the way film does instead of clipping to neon.
 fn agx(light: vec3f) -> vec3f {
+  return agx_look(light, 1.6, 1.65);
+}
+
+// AgX with its own contrast and saturation after the curve.
+fn agx_look(light: vec3f, contrast: f32, saturation: f32) -> vec3f {
   let inset = mat3x3f(
     0.842479062253094, 0.0423282422610123, 0.0423756549057051,
     0.0784335999999992, 0.878468636469772, 0.0784336,
@@ -28,8 +33,8 @@ fn agx(light: vec3f) -> vec3f {
   let v4 = v2 * v2;
   v = 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232;
   // A steeper, richer look than AgX's flat default.
-  v = pow(max(v, vec3f(0.0)), vec3f(1.6));
+  v = pow(max(v, vec3f(0.0)), vec3f(contrast));
   let grey = dot(v, vec3f(0.2126, 0.7152, 0.0722));
-  v = mix(vec3f(grey), v, 1.65);
+  v = mix(vec3f(grey), v, saturation);
   return pow(max(outset * v, vec3f(0.0)), vec3f(2.2));
 }

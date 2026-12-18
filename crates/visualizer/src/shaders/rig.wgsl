@@ -1,16 +1,15 @@
-// What every visualizer drawn through the rig shares: particle seeds, a
+// Needs screen.wgsl first. What every visualizer drawn through the rig shares: particle seeds, a
 // tiling noise volume, samplers, the size of the picture, and the clock.
-// A scene's own values come in group 1, and the finished picture and its
-// bloom in group 2, for the grade.
+// A scene's own values come in group 1; the picture and its bloom in group
+// 2, for the grade; and what one pass reads from another in group 3.
 
 const TAU = 6.2831853;
 
 struct Rig {
   resolution: vec2f,
   time: f32,
-  // Hits, waves and spectra fade by this between frames, for scenes that
-  // smooth them on the GPU.
-  frame: f32,
+  // Seconds since the last frame.
+  dt: f32,
 }
 
 @group(0) @binding(0) var<storage, read> seeds: array<vec4f>;
@@ -50,24 +49,14 @@ fn modulo(x: f32, y: f32) -> f32 {
   return x - y * floor(x / y);
 }
 
-// A full-screen pass. `up` runs from 0 to 1 with y pointing up, like
-// WebGL's texture coordinates; `uv` is the same point in a wgpu texture,
-// whose rows run downward.
-struct Screen {
-  @builtin(position) place: vec4f,
-  @location(0) up: vec2f,
-  @location(1) uv: vec2f,
-}
-
-@vertex
-fn screen(@builtin(vertex_index) i: u32) -> Screen {
-  let at = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-  return Screen(vec4f(at * 2.0 - 1.0, 0.0, 1.0), at, vec2f(at.x, 1.0 - at.y));
-}
+// Full-screen passes use `corners` from screen.wgsl, which comes first:
+// `Corner.at` runs from 0 to 1 with y pointing down, like wgpu textures.
+// WebGL's `vUv` is `vec2f(at.x, 1.0 - at.y)`.
 
 // Where a particle lands and how it looks. `at` is in clip space, y up;
 // `size` is its width in pixels, and 0 hides it. Scenes write
-// `fn place(seed: vec4f, index: u32) -> Point`.
+// `fn place(seed: vec4f, index: u32) -> Point`, which runs once per
+// particle in a compute pass (dots_place.wgsl).
 struct Point {
   at: vec2f,
   size: f32,

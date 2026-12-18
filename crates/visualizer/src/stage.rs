@@ -195,8 +195,10 @@ pub struct Stage {
     drawn_at: Instant,
     blitter: wgpu::util::TextureBlitter,
     held: Option<Held>,
-    /// Made on the first switch from one visualizer to another.
-    fader: Option<Fader>,
+    fader: Fader,
+    /// The time tests see, so a fade's progress is never left to chance.
+    #[cfg(test)]
+    frozen: Option<Instant>,
 }
 
 impl Stage {
@@ -270,6 +272,8 @@ impl Stage {
             readback,
             clock: GpuClock::new(&device, &queue),
             blitter: wgpu::util::TextureBlitter::new(&device, config.format),
+            // Made now, so the first switch has no shader to compile.
+            fader: Fader::new(&device, config.format),
             config,
             device,
             queue,
@@ -279,7 +283,8 @@ impl Stage {
             current: String::new(),
             drawn_at: Instant::now(),
             held: None,
-            fader: None,
+            #[cfg(test)]
+            frozen: None,
         }
     }
 
@@ -287,23 +292,52 @@ impl Stage {
     /// `name`, dissolving from `from`'s picture into the new one's.
     pub fn switch(&mut self, from: &mut dyn Visualizer, name: &str) {
         if self.has_surface() {
-            let fader = self
-                .fader
-                .get_or_insert_with(|| Fader::new(&self.device, self.config.format));
-            let last = fader.start(&self.device, self.config.width, self.config.height);
+            let now = self.now();
             let mut encoder = self.encoder();
-            from.render(&self.queue, &mut encoder, &last);
+            let size = (self.config.width, self.config.height);
+            let queue = &self.queue;
+            self.fader.start(
+                &self.device,
+                queue,
+                &mut encoder,
+                size,
+                now,
+                |encoder, view| {
+                    from.render(queue, encoder, view);
+                },
+            );
             self.queue.submit([encoder.finish()]);
         }
-        self.follow(name);
+        self.take(name);
     }
 
-    /// Goes on with the pace that suits the visualizer `name`. Call this when
-    /// another one takes the stage.
+    /// Goes on with the pace that suits the visualizer `name`, with no
+    /// dissolve. Call this when another one takes the stage.
     pub fn follow(&mut self, name: &str) {
+        self.fader.stop();
+        self.take(name);
+    }
+
+    fn take(&mut self, name: &str) {
         name.clone_into(&mut self.current);
         self.held = None;
         self.pace().disturb();
+    }
+
+    /// Lets go of the pictures kept between frames, when nothing will be
+    /// drawn for a while.
+    pub fn rest(&mut self) {
+        self.held = None;
+        self.fader.stop();
+    }
+
+    #[cfg_attr(not(test), allow(clippy::unused_self))]
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(frozen) = self.frozen {
+            return frozen;
+        }
+        Instant::now()
     }
 
     /// The most the display can show. Call this whenever that may have
@@ -347,14 +381,7 @@ impl Stage {
     /// and compiled visualizer pipelines alive.
     pub fn detach_surface(&mut self) {
         self.surface = None;
-        self.held = None;
-        self.stop_fade();
-    }
-
-    fn stop_fade(&mut self) {
-        if let Some(fader) = &mut self.fader {
-            fader.stop();
-        }
+        self.rest();
     }
 
     /// Attaches a fresh swapchain surface and configures it at the current size.
@@ -381,8 +408,7 @@ impl Stage {
         if let Some(readback) = &mut self.readback {
             readback.resize(&self.device, self.config.width, self.config.height);
         }
-        self.held = None;
-        self.stop_fade();
+        self.rest();
         self.pace().disturb();
     }
 
@@ -445,12 +471,11 @@ impl Stage {
         let held = self.held.as_ref().map(|held| view_of(&held.texture));
         let target = held.as_ref().unwrap_or(&view);
         // While a switch lasts, the new picture goes to the fader first.
-        let fading = self.fader.as_mut().and_then(Fader::target);
+        let now = self.now();
+        let fading = self.fader.target(now);
         visualizer.render(&self.queue, &mut encoder, fading.as_ref().unwrap_or(target));
-        if fading.is_some()
-            && let Some(fader) = &self.fader
-        {
-            fader.draw(&self.queue, &mut encoder, target);
+        if fading.is_some() {
+            self.fader.draw(&self.queue, &mut encoder, target, now);
         }
         if let Some(clock) = &mut self.clock {
             clock.stop(&mut encoder, target);
@@ -770,22 +795,74 @@ mod tests {
         stage.draw(&mut red, 0.016, &frame, &beat);
         assert_eq!(first_pixel(&shared), [0, 0, 255, 255]);
 
+        let start = Instant::now();
+        stage.frozen = Some(start);
         stage.switch(&mut red, "blue");
         assert_eq!(
             stage.draw(&mut blue, 0.016, &frame, &beat),
             Drawn::Presented
         );
-        let [b, _, r, _] = first_pixel(&shared);
-        assert!(r > 200 && b < 100, "starts from the old picture: {b} {r}");
+        assert_eq!(
+            first_pixel(&shared),
+            [0, 0, 255, 255],
+            "starts from the old picture"
+        );
 
         // Halfway through, both show.
-        stage.fader.as_mut().unwrap().age(FADE / 2);
+        stage.frozen = Some(start + FADE / 2);
         stage.draw(&mut blue, 0.016, &frame, &beat);
         let [b, _, r, _] = first_pixel(&shared);
         assert!(r > 100 && b > 100, "mixes both halfway: {b} {r}");
 
-        stage.fader.as_mut().unwrap().age(FADE);
+        stage.frozen = Some(start + FADE);
         stage.draw(&mut blue, 0.016, &frame, &beat);
+        assert!(!stage.fader.running(), "lets go of its pictures once over");
         assert_eq!(first_pixel(&shared), [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn switching_again_starts_from_the_blend_on_screen() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let shared = Arc::new(Shared::default());
+        let Ok(mut stage) = pollster::block_on(Stage::open_offscreen(
+            &instance,
+            Box::new(TestSink(Arc::clone(&shared))),
+        )) else {
+            eprintln!("skipped: no GPU");
+            return;
+        };
+        shared.ready.store(true, Ordering::Release);
+        stage.resize(8, 8);
+        stage.follow("red");
+        let mut red = Fill(wgpu::Color::RED);
+        let mut blue = Fill(wgpu::Color::BLUE);
+        let mut green = Fill(wgpu::Color::GREEN);
+        let (frame, beat) = (Frame::default(), BeatState::default());
+        let start = Instant::now();
+        stage.frozen = Some(start);
+        stage.draw(&mut red, 0.016, &frame, &beat);
+        stage.switch(&mut red, "blue");
+        stage.frozen = Some(start + FADE / 2);
+        stage.draw(&mut blue, 0.016, &frame, &beat);
+        let halfway = first_pixel(&shared);
+
+        // Red is still half on screen, so the next switch starts from it.
+        stage.switch(&mut blue, "green");
+        stage.draw(&mut green, 0.016, &frame, &beat);
+        assert_eq!(
+            first_pixel(&shared),
+            halfway,
+            "no jump at the second switch"
+        );
+
+        // Following or resting drops the switch and its pictures.
+        stage.follow("green");
+        assert!(!stage.fader.running());
+        stage.switch(&mut green, "red");
+        stage.rest();
+        assert!(!stage.fader.running());
+        stage.switch(&mut red, "blue");
+        stage.resize(6, 6);
+        assert!(!stage.fader.running(), "a resize ends a switch");
     }
 }

@@ -626,6 +626,9 @@ impl Thread {
                     self.visible = false;
                     self.on = false;
                     self.wanted = None;
+                    if let Some(stage) = &mut stage {
+                        stage.rest();
+                    }
                     // Nothing will be drawn for the pages still waiting. The
                     // page ignores answers to requests it has since replaced.
                     for (_, page) in self.waiting.drain(..) {
@@ -719,14 +722,14 @@ impl Thread {
                 .as_deref()
                 .and_then(|wanted| self.ready.iter().position(|ready| ready.name == wanted))
             {
+                // Asked again for the one already on screen.
+                let already = self.on && index + 1 == self.ready.len();
                 // The most recently shown goes last.
                 let ready = self.ready.remove(index);
-                match self.ready.last_mut().filter(|_| self.on) {
+                match self.ready.last_mut().filter(|_| self.on && !already) {
                     // Dissolves from the one on screen.
-                    Some(leaving) if leaving.name != ready.name => {
-                        stage.switch(leaving.visualizer.as_mut(), &ready.name);
-                    }
-                    _ => stage.follow(&ready.name),
+                    Some(leaving) => stage.switch(leaving.visualizer.as_mut(), &ready.name),
+                    None => stage.follow(&ready.name),
                 }
                 self.ready.push(ready);
                 self.wanted = None;

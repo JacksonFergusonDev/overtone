@@ -15,7 +15,6 @@ pub mod clock;
 #[cfg(feature = "gpu")]
 pub mod events;
 #[cfg(feature = "gpu")]
-#[cfg(feature = "gpu")]
 mod fade;
 #[cfg(feature = "gpu")]
 pub mod frame;
@@ -27,6 +26,8 @@ mod hits;
 pub mod ink;
 #[cfg(feature = "gpu")]
 pub mod levels;
+#[cfg(feature = "gpu")]
+mod noise;
 pub mod pace;
 #[cfg(feature = "gpu")]
 pub mod particles;

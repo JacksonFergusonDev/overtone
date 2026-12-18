@@ -22,6 +22,7 @@ pub struct Fader {
 #[derive(Debug)]
 struct Running {
     started: Instant,
+    size: (u32, u32),
     /// The new visualizer's picture. The bind group keeps both alive.
     to: wgpu::TextureView,
     bind: wgpu::BindGroup,
@@ -42,30 +43,33 @@ impl Fader {
         }
     }
 
-    /// Starts a switch at `width` × `height` pixels, and returns where to
-    /// draw the last picture of the visualizer you left.
-    pub fn start(&mut self, device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
-        let picture = |label| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d {
-                        width,
-                        height,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: self.format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                    texture_binding_view_dimension: None,
-                })
-                .create_view(&wgpu::TextureViewDescriptor::default())
+    /// Starts a switch at `width` × `height` pixels. `leaving` draws the
+    /// visualizer you left into the view it is given. If a switch is still
+    /// running, the new one starts from the blend on screen, so nothing jumps.
+    pub fn start(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        (width, height): (u32, u32),
+        now: Instant,
+        leaving: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView),
+    ) {
+        let from = self.picture(device, "fade from", width, height);
+        let running = self
+            .running
+            .take()
+            .filter(|running| running.size == (width, height) && now < running.started + FADE);
+        let to = if let Some(running) = running {
+            // The one you left was the one fading in: blend it with what
+            // it was fading from, as the screen shows it now.
+            leaving(encoder, &running.to);
+            self.blend(queue, encoder, &running, now, &from);
+            running.to
+        } else {
+            leaving(encoder, &from);
+            self.picture(device, "fade to", width, height)
         };
-        let (from, to) = (picture("fade from"), picture("fade to"));
         let bind = gpu::bind(
             device,
             &self.pipeline.get_bind_group_layout(0),
@@ -77,18 +81,45 @@ impl Fader {
             ],
         );
         self.running = Some(Running {
-            started: Instant::now(),
+            started: now,
+            size: (width, height),
             to,
             bind,
         });
-        from
+    }
+
+    fn picture(
+        &self,
+        device: &wgpu::Device,
+        label: &str,
+        width: u32,
+        height: u32,
+    ) -> wgpu::TextureView {
+        device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default())
     }
 
     /// Where to draw the new visualizer's picture while a switch lasts, or
     /// `None` once it is over, which also lets go of its pictures.
-    pub fn target(&mut self) -> Option<wgpu::TextureView> {
+    pub fn target(&mut self, now: Instant) -> Option<wgpu::TextureView> {
         let running = self.running.as_ref()?;
-        if running.started.elapsed() >= FADE {
+        if now >= running.started + FADE {
             self.running = None;
             return None;
         }
@@ -102,11 +133,26 @@ impl Fader {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
+        now: Instant,
     ) {
-        let Some(running) = &self.running else {
-            return;
-        };
-        let weight = eased(running.started.elapsed().as_secs_f32() / FADE.as_secs_f32());
+        if let Some(running) = &self.running {
+            self.blend(queue, encoder, running, now, target);
+        }
+    }
+
+    /// The weight is written when the encoder is submitted, so draw one blend
+    /// per submission.
+    fn blend(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        running: &Running,
+        now: Instant,
+        target: &wgpu::TextureView,
+    ) {
+        let weight = eased(
+            now.saturating_duration_since(running.started).as_secs_f32() / FADE.as_secs_f32(),
+        );
         queue.write_buffer(
             &self.weight,
             0,
@@ -133,15 +179,13 @@ impl Fader {
         pass.draw(0..3, 0..1);
     }
 
-    /// Makes a running switch `by` older, so tests need no waiting.
+    /// Whether a switch holds pictures.
     #[cfg(test)]
-    pub fn age(&mut self, by: Duration) {
-        if let Some(running) = &mut self.running {
-            running.started -= by;
-        }
+    pub fn running(&self) -> bool {
+        self.running.is_some()
     }
 
-    /// Ends a switch at once, as when the picture changes size.
+    /// Ends a switch at once, as when the picture changes size or hides.
     pub fn stop(&mut self) {
         self.running = None;
     }

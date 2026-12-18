@@ -59,7 +59,7 @@ Once it's approved, add the kind to the list above, with any exceptions it was g
 ## Building one
 
 - **Motion is separate from drawing.** A motion class turns events into positions and strengths, and tests cover it without a GPU.
-- **Share the pipeline.** On the web side, use `HdrStage`, `MusicEvents`, and `HitHistory`. Use wgpu when the picture needs compute shaders ([what benefits](decisions/gpu-visualizers.md#which-visualizers-belong-in-wgpu)).
+- **Share the pipeline.** Build new visualizers in `crates/visualizer`. Draw HDR light through the [rig](decisions/gpu-visualizers.md#the-rig) (`rig.rs`), and use the music events (`events.rs`) and hits (`hits.rs`). Reach for compute shaders where the picture gains from them ([what benefits](decisions/gpu-visualizers.md#which-visualizers-belong-in-wgpu)).
 - **One implementation for every system.** Scale quality down for weaker hardware instead of writing a fallback version. A wgpu visualizer has no WebGL copy: when the GPU fails, the page says so.
 - **Credit the source.** A port or an adaptation names its author and links the project in the app (`credits.ts`), the changelog, and the source file, and follows its license. Ask authors who publish without a license, or write your own.
 - **Try it on real tracks.** Use at least a house or garage track and a drum and bass track, each with a build and a drop, and look at stills and at motion. Add what only a person can judge to the [manual checklist](manual-verification.md).
