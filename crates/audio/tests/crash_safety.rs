@@ -5,7 +5,7 @@ mod common;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use common::*;
@@ -15,6 +15,17 @@ use overtone_fs::ProtectedRoots;
 use tempfile::TempDir;
 
 const CHILD_ENV: &str = "OVERTONE_CRASH_CHILD_FILE";
+
+/// Kills the child when dropped, so a failed assertion never leaves
+/// `crash_child` writing in a loop after the test ends.
+struct KillOnDrop(Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
 
 /// Runs only inside the child process: writes Comments until killed.
 #[test]
@@ -51,13 +62,15 @@ fn crash_mid_write_leaves_a_valid_file() {
 
     let mut writes_seen = 0;
     for round in 0..8u64 {
-        let mut child = Command::new(std::env::current_exe().expect("exe"))
-            .args(["--exact", "crash_child", "--ignored", "--nocapture"])
-            .env(CHILD_ENV, &path)
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("spawn");
-        let stdout = child.stdout.take().expect("piped stdout");
+        let mut child = KillOnDrop(
+            Command::new(std::env::current_exe().expect("exe"))
+                .args(["--exact", "crash_child", "--ignored", "--nocapture"])
+                .env(CHILD_ENV, &path)
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("spawn"),
+        );
+        let stdout = child.0.stdout.take().expect("piped stdout");
         let mut reader = BufReader::new(stdout);
         // Wait for the child to start (and in round 0, complete at least one
         // write) so slow process startup on CI never kills every round before
@@ -77,8 +90,8 @@ fn crash_mid_write_leaves_a_valid_file() {
             }
         }
         std::thread::sleep(Duration::from_millis(40 + round * 37));
-        child.kill().expect("kill");
-        child.wait().expect("wait");
+        child.0.kill().expect("kill");
+        child.0.wait().expect("wait");
 
         let layout = raw::inspect(&path, Container::Mp3).expect("still walks");
         let now = std::fs::read(&path).expect("read");
