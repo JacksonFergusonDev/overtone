@@ -18,7 +18,17 @@ function afterPaint(then: () => void): void {
 /** The backend calls that place and steer the natively drawn visualizers. */
 export interface NativeStageBackend {
   nativeVisualizers(): Promise<string[]>;
-  showNativeVisualizer(visualizer: string, area: StageArea): Promise<void>;
+  /**
+   * `shuffled` says Shuffle picked it, so the change waits for a downbeat.
+   * `reducedMotion` says the person asked for less motion, so the change uses
+   * no transition that flashes.
+   */
+  showNativeVisualizer(
+    visualizer: string,
+    area: StageArea,
+    shuffled?: boolean,
+    reducedMotion?: boolean,
+  ): Promise<void>;
   prepareNativeVisualizer(visualizer: string): Promise<void>;
   moveNativeVisualizer(area: StageArea): Promise<void>;
   hideNativeVisualizer(): Promise<void>;
@@ -138,8 +148,11 @@ export class NativeStage {
     this.onUnavailable();
   }
 
-  /** Shows `visualizer`, or nothing. Cheap to call every frame. */
-  want(visualizer: string | null): void {
+  /**
+   * Shows `visualizer`, or nothing. Cheap to call every frame. `shuffled` says
+   * that Shuffle chose it, which makes the change wait for a downbeat.
+   */
+  want(visualizer: string | null, shuffled = false): void {
     const next =
       visualizer !== null && this.area !== null && this.draws(visualizer)
         ? visualizer
@@ -154,7 +167,7 @@ export class NativeStage {
         if (this.wanted === null) this.hide();
       });
     } else {
-      void this.show(next);
+      void this.show(next, shuffled);
     }
   }
 
@@ -209,11 +222,24 @@ export class NativeStage {
     this.hide();
   }
 
-  private async show(visualizer: string): Promise<void> {
+  private async show(visualizer: string, shuffled: boolean): Promise<void> {
     if (this.area === null) return;
     const call = ++this.shows;
     try {
-      await this.backend.showNativeVisualizer(visualizer, this.area);
+      const reduced =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      await (reduced
+        ? this.backend.showNativeVisualizer(
+            visualizer,
+            this.area,
+            shuffled,
+            true,
+          )
+        : shuffled
+          ? this.backend.showNativeVisualizer(visualizer, this.area, true)
+          : this.backend.showNativeVisualizer(visualizer, this.area));
     } catch (err) {
       if (call !== this.shows) return;
       // Asking again every frame would fail again every frame.

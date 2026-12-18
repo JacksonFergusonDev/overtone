@@ -54,6 +54,45 @@ describe("NativeStage", () => {
     await vi.waitFor(() => expect(onShown).toHaveBeenCalledWith(true));
   });
 
+  it("tells Rust when Shuffle picked the visualizer, and only then", async () => {
+    const { calls, stage } = await openStage({
+      nativeVisualizers: vi.fn(async () => ["particles", "ink"]),
+    });
+    stage.want("particles");
+    await vi.waitFor(() =>
+      expect(calls.showNativeVisualizer).toHaveBeenCalledTimes(1),
+    );
+    stage.want("ink", true);
+    await vi.waitFor(() =>
+      expect(calls.showNativeVisualizer).toHaveBeenCalledTimes(2),
+    );
+    expect(vi.mocked(calls.showNativeVisualizer).mock.calls).toEqual([
+      ["particles", AREA],
+      ["ink", AREA, true],
+    ]);
+  });
+
+  it("tells Rust when the person asked for less motion", async () => {
+    const matchMedia = vi.fn((query: string) => ({
+      matches: query.includes("prefers-reduced-motion"),
+    }));
+    vi.stubGlobal("matchMedia", matchMedia);
+    try {
+      const { calls, stage } = await openStage({
+        nativeVisualizers: vi.fn(async () => ["particles"]),
+      });
+      stage.want("particles");
+      await vi.waitFor(() =>
+        expect(calls.showNativeVisualizer).toHaveBeenCalledTimes(1),
+      );
+      expect(vi.mocked(calls.showNativeVisualizer).mock.calls).toEqual([
+        ["particles", AREA, false, true],
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("prepares every native visualizer at startup", async () => {
     const { calls } = await openStage({
       nativeVisualizers: vi.fn(async () => ["particles", "ink"]),

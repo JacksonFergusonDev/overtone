@@ -19,17 +19,29 @@ pub fn native_visualizers(state: State<'_, AppState>) -> Vec<String> {
 }
 
 /// Shows `visualizer` behind the page at `area`, returning once it is up.
+/// `shuffled` says that Shuffle picked it, so the change waits for a downbeat.
+/// `reduced_motion` says the person asked for less motion, so the change uses
+/// no transition that flashes.
 #[tauri::command]
 pub async fn show_native_visualizer<R: Runtime>(
     app: AppHandle<R>,
     webview: Webview<R>,
     visualizer: String,
     area: StageArea,
+    shuffled: Option<bool>,
+    reduced_motion: Option<bool>,
 ) -> Result<(), CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let player = Arc::clone(state.player());
-        state.stage().show(&webview, &player, &visualizer, area)
+        state.stage().show(
+            &webview,
+            &player,
+            &visualizer,
+            area,
+            shuffled.unwrap_or(false),
+            reduced_motion.unwrap_or(false),
+        )
     })
     .await
     .map_err(|err| join_error(&err))?

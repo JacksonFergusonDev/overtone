@@ -180,6 +180,20 @@ pub struct BeatState {
     /// What the music map says about the playhead. Empty until the
     /// `Conductor` fills it in.
     pub music: MusicState,
+    /// Where the playhead sits between beats, for what has to land on one.
+    /// `None` where `bar` is, and after the last downbeat.
+    pub clock: Option<Countdown>,
+}
+
+/// Seconds around the playhead, for transitions that land on the music.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Countdown {
+    /// Seconds between the beats around the playhead.
+    pub beat: f32,
+    /// Seconds until the next beat.
+    pub to_beat: f32,
+    /// Seconds until the next downbeat.
+    pub to_downbeat: f32,
 }
 
 /// Gaps between downbeats outside 40 to 240 BPM aren't bars.
@@ -188,6 +202,33 @@ const BAR_SECONDS: std::ops::RangeInclusive<f32> = 1.0..=6.0;
 /// The last index whose time is at or before `at`.
 fn last_at_or_before(times: &[f32], at: f32) -> Option<usize> {
     times.partition_point(|&time| time <= at).checked_sub(1)
+}
+
+/// The countdown to the next beat and downbeat. `length` is the length of the
+/// bar the playhead is in, which exists only while a downbeat follows, so after
+/// the last downbeat there is none.
+fn countdown(
+    structure: &BeatStructure,
+    passed: usize,
+    position: f32,
+    length: Option<f32>,
+) -> Option<Countdown> {
+    let to_downbeat = structure.downbeats.get(passed)? - position;
+    let bar = length?;
+    let beats = &structure.beats;
+    let next = beats.partition_point(|&at| at <= position);
+    // A grid may have downbeats and no beats.
+    let (beat, to_beat) = beats.get(next).map_or((bar / 4.0, to_downbeat), |&at| {
+        let beat = next
+            .checked_sub(1)
+            .map_or(60.0 / structure.bpm.max(1.0), |last| at - beats[last]);
+        (beat, at - position)
+    });
+    (passed > 0 && (0.1..=3.0).contains(&beat)).then_some(Countdown {
+        beat,
+        to_beat: to_beat.min(to_downbeat),
+        to_downbeat,
+    })
 }
 
 impl BeatState {
@@ -255,6 +296,7 @@ impl BeatState {
                 0.0
             },
             music: MusicState::default(),
+            clock: countdown(structure, passed, position, length),
         }
     }
 }
@@ -475,5 +517,26 @@ mod tests {
         );
         assert_eq!(frame.spectrum[0], HEADER_FLOATS as f32);
         assert_eq!(frame.partials[1][0], (PARTIALS_START + 3) as f32);
+    }
+
+    #[test]
+    fn counts_down_to_the_next_beat_and_downbeat() {
+        let structure = BeatStructure {
+            bpm: 120.0,
+            beats: vec![1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0],
+            downbeats: vec![1.0, 3.0, 5.0],
+            phrase_boundaries: vec![],
+            sections: vec![],
+            duration_sec: 8.0,
+            model_used: "test".into(),
+            grid_review: None,
+        };
+        let clock = BeatState::at(Some(&structure), 3.25).clock.unwrap();
+        assert!((clock.beat - 0.5).abs() < 1e-6);
+        assert!((clock.to_beat - 0.25).abs() < 1e-6);
+        assert!((clock.to_downbeat - 1.75).abs() < 1e-6);
+        // No downbeat follows the last one, and none comes before the first.
+        assert_eq!(BeatState::at(Some(&structure), 5.5).clock, None);
+        assert_eq!(BeatState::at(Some(&structure), 0.5).clock, None);
     }
 }

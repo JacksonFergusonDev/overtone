@@ -580,8 +580,18 @@ export const commands = {
   /** The visualizers Rust draws behind the page on this system. */
   nativeVisualizers: () => invoke<string[]>("native_visualizers"),
   /** Shows a native visualizer, resolving once its first frame is up. */
-  showNativeVisualizer: (visualizer: string, area: StageArea) =>
-    invoke<void>("show_native_visualizer", { visualizer, area }),
+  showNativeVisualizer: (
+    visualizer: string,
+    area: StageArea,
+    shuffled?: boolean,
+    reducedMotion?: boolean,
+  ) =>
+    invoke<void>("show_native_visualizer", {
+      visualizer,
+      area,
+      shuffled,
+      reducedMotion,
+    }),
   /** Builds a native visualizer ahead of time, so showing it is instant. */
   prepareNativeVisualizer: (visualizer: string) =>
     invoke<void>("prepare_native_visualizer", { visualizer }),
