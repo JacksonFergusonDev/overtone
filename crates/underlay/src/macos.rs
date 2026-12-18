@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::sync::Mutex;
 
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
@@ -88,10 +89,13 @@ unsafe impl Send for Underlay {}
 unsafe impl Sync for Underlay {}
 
 impl Underlay {
-    /// Adds a hidden view right behind `webview`. Returns `None` off the main
-    /// thread or if the web view isn't in a window. Call it once per window,
-    /// because the view stays until the app quits.
+    /// Adds a hidden view right behind `webview`, or finds the one added
+    /// before: the view stays until the app quits, so a renderer that starts
+    /// again reuses it. Returns `None` off the main thread or if the web view
+    /// isn't in a window.
     pub fn behind(webview: &PlatformWebview) -> Option<Self> {
+        /// The views made so far, by the address of the web view's parent.
+        static MADE: Mutex<Vec<(usize, Underlay)>> = Mutex::new(Vec::new());
         let main = MainThreadMarker::new()?;
         let page = NonNull::new(webview.inner().cast::<NSView>())?;
         // SAFETY: Tauri passes its live WKWebView, an NSView subclass, and
@@ -102,6 +106,11 @@ impl Underlay {
         // SAFETY: a plain getter; the parent is retained while we use it.
         #[allow(unsafe_code)]
         let parent = unsafe { page.superview() }?;
+        let key = Retained::as_ptr(&parent) as usize;
+        let mut made = MADE.lock().ok()?;
+        if let Some((_, underlay)) = made.iter().find(|(parent, _)| *parent == key) {
+            return Some(*underlay);
+        }
         let view = NSView::initWithFrame(NSView::alloc(main), parent.bounds());
         // Follows the window until the page reports its new size.
         view.setAutoresizingMask(
@@ -111,7 +120,9 @@ impl Underlay {
         view.setHidden(true);
         parent.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, Some(page));
         // Never released, so every copy of the pointer stays valid.
-        NonNull::new(Retained::into_raw(view)).map(|view| Self { view })
+        let underlay = NonNull::new(Retained::into_raw(view)).map(|view| Self { view })?;
+        made.push((key, underlay));
+        Some(underlay)
     }
 
     /// Moves the view to `area` of the page. Does nothing off the main thread.

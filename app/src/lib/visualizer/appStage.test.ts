@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const open = vi.fn(async () => undefined);
-let android = false;
+let mac = true;
 
 vi.mock("../backend", () => ({ backend: {} }));
-vi.mock("../platform", () => ({ isAndroid: () => android }));
+vi.mock("../platform", () => ({ isMac: () => mac }));
 vi.mock("./nativeStage", () => ({
   NativeStage: class {
     open = open;
@@ -18,7 +18,7 @@ describe("openStageAfterLaunch", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     open.mockClear();
-    android = false;
+    mac = true;
   });
   afterEach(() => {
     vi.clearAllTimers();
@@ -32,8 +32,8 @@ describe("openStageAfterLaunch", () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves Android to open it with the Visualizer", () => {
-    android = true;
+  it("leaves other systems to open it with the Visualizer", () => {
+    mac = false;
     openStageAfterLaunch();
     vi.advanceTimersByTime(OPEN_AFTER_LAUNCH_MS);
     expect(open).not.toHaveBeenCalled();

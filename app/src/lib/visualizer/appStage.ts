@@ -1,5 +1,5 @@
 import { backend } from "../backend";
-import { isAndroid } from "../platform";
+import { isMac } from "../platform";
 import { NativeStage } from "./nativeStage";
 
 /** How long after launch to open the GPU, so the first paint goes first. */
@@ -28,11 +28,14 @@ export function onStageChange(listener: () => void): () => void {
 
 /**
  * Opens the GPU and builds every native visualizer soon after launch, so the
- * Visualizer is ready the first time you open it. Android has no GPU until
- * the Visualizer first shows its surface, so it opens there instead.
+ * Visualizer is ready the first time you open it. Only on macOS for now,
+ * where the system keeps compiled shaders, so building costs little. Windows
+ * compiles them again on every launch, Linux would move the web view into
+ * its overlay while you use the app, and Android has no GPU until the
+ * Visualizer first shows its surface: there it opens with the Visualizer.
  */
 export function openStageAfterLaunch(): () => void {
-  if (isAndroid()) return () => undefined;
+  if (!isMac()) return () => undefined;
   const timer = window.setTimeout(() => {
     void appStage.open();
   }, OPEN_AFTER_LAUNCH_MS);

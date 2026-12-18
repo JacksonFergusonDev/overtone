@@ -488,6 +488,10 @@ impl Thread {
             if self.is_ready(&name) || self.building.contains(&name) {
                 continue;
             }
+            // Building more than can be kept would only throw them away.
+            if wanted.as_ref() != Some(&name) && self.ready.len() + self.building.len() >= KEEP {
+                continue;
+            }
             if self.building.len() >= BUILDS_AT_ONCE && wanted.as_ref() != Some(&name) {
                 if !later.contains(&name) {
                     later.push_back(name);
@@ -554,7 +558,8 @@ impl Thread {
                     visualizer: name,
                     shown,
                 }) => {
-                    // An older request is over, though it never drew.
+                    // An older request is over, though it never drew. The page
+                    // ignores answers to requests it has since replaced.
                     for (_, page) in self.waiting.drain(..) {
                         let _ = page.send(Ok(()));
                     }
@@ -620,6 +625,12 @@ impl Thread {
                     }
                     self.visible = false;
                     self.on = false;
+                    self.wanted = None;
+                    // Nothing will be drawn for the pages still waiting. The
+                    // page ignores answers to requests it has since replaced.
+                    for (_, page) in self.waiting.drain(..) {
+                        let _ = page.send(Ok(()));
+                    }
                     continue;
                 }
                 Ok(Message::NextLook) => {
@@ -715,6 +726,7 @@ impl Thread {
                 self.wanted = None;
                 self.on = true;
                 last = Instant::now();
+                self.trim();
             }
             let Some(ready) = self.ready.last_mut().filter(|_| self.on) else {
                 continue;

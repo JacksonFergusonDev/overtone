@@ -4,7 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
-- The **Particles**, **Black Hole**, and **Ink** visualizers are ready as soon as you open the Visualizer, and switching between them is instant: Overtone now prepares them in the background right after it starts.
+- Switching between the **Particles**, **Black Hole**, and **Ink** visualizers is now instant once each has been shown, and the old one keeps moving until the next is ready. On a Mac they are also ready the first time you open the Visualizer: Overtone prepares them in the background right after it starts.
 - On Windows, the phone companion's server now remembers which converted tracks it played recently, so trimming its cache removes the oldest instead of tracks you just played.
 - On Linux, the **Particles**, **Black Hole**, and **Ink** visualizers are now the same GPU versions as on the Mac, with the fluid and over a million particles, instead of simpler WebGL ones. They work on X11 and Wayland.
 - When a computer's graphics card can't run **Particles**, **Black Hole**, or **Ink**, the Visualizer now says so, with the reason and a **Try again** button, and **Shuffle** skips them. Without a usable graphics card they use the system's software renderer, slowly, if it has one.
