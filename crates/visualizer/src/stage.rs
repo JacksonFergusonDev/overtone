@@ -1127,6 +1127,50 @@ mod tests {
     }
 
     #[test]
+    fn no_transition_is_brighter_than_its_pictures() {
+        let Some((mut stage, shared, _instance)) = stage_of(64) else {
+            return;
+        };
+        let dim = wgpu::Color {
+            r: 0.05,
+            g: 0.05,
+            b: 0.05,
+            a: 1.0,
+        };
+        let (mut old, mut new) = (Fill(dim), Fill(dim));
+        let quiet = Quiet::default();
+        let moment = quiet.moment();
+        stage.crowded = Some(false);
+        // The sum of the colours, so a few embers along an edge are fine.
+        let light = |frame: &[u8]| -> u64 {
+            frame
+                .chunks(4)
+                .flat_map(|p| &p[..3])
+                .map(|c| u64::from(*c))
+                .sum()
+        };
+        for (kind, variant) in WAYS {
+            let start = Instant::now();
+            stage.frozen = Some(start);
+            stage.follow("old");
+            stage.draw(&mut old, 0.016, &moment);
+            let most = light(&last_frame(&shared));
+            stage.transitions.force(kind, variant);
+            stage.switch(&mut old, "new", click());
+            let duration = stage.transitions.duration().unwrap();
+            for step in 0..40_u32 {
+                stage.frozen = Some(start + duration * step / 40);
+                stage.draw(&mut new, 0.016, &moment);
+                let now = light(&last_frame(&shared));
+                assert!(
+                    now * 100 <= most * 108,
+                    "{kind:?} {variant} flashes at {step} of 40: {now} against {most}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn switching_again_starts_from_the_picture_on_screen() {
         let Some((mut stage, shared, _instance)) = stage_of(48) else {
             return;

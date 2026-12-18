@@ -59,7 +59,7 @@ fn span(kind: Kind) -> (f32, f32, f32) {
         Kind::Wipe => (0.6, 0.9, 1.5),
         Kind::Match => (0.8, 1.2, 1.8),
         Kind::Dust | Kind::Burn => (1.0, 1.4, 2.0),
-        Kind::Mosh => (0.7, 1.0, 1.5),
+        Kind::Mosh => (1.0, 1.5, 2.2),
         // Set by the cut.
         Kind::Cut => (0.0, 0.0, 0.0),
     }
