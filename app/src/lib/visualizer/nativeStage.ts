@@ -55,6 +55,8 @@ export class NativeStage {
   /** Why each visualizer that failed to start did. */
   private readonly failed = new Map<string, string>();
   private opened = false;
+  /** The answer to `open`, shared by everyone who asks. */
+  private opening: Promise<void> | null = null;
   /** Why asking what this system can draw failed, if it did. */
   private openFailure: string | null = null;
   private wanted: string | null = null;
@@ -69,8 +71,16 @@ export class NativeStage {
     private readonly painted: (then: () => void) => void = afterPaint,
   ) {}
 
-  /** Asks what this system can draw natively. */
-  async open(): Promise<void> {
+  /**
+   * Asks what this system can draw natively, and has Rust build all of it.
+   * Asking again waits for the same answer.
+   */
+  open(): Promise<void> {
+    this.opening ??= this.load();
+    return this.opening;
+  }
+
+  private async load(): Promise<void> {
     try {
       // A reloaded page may have left a visualizer running behind it.
       await this.backend.hideNativeVisualizer();
@@ -110,6 +120,7 @@ export class NativeStage {
     if (this.openFailure !== null) {
       this.openFailure = null;
       this.opened = false;
+      this.opening = null;
       this.onUnavailable();
       void this.open();
       return;

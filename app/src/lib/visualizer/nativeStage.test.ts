@@ -62,6 +62,13 @@ describe("NativeStage", () => {
     ]);
   });
 
+  it("opens once, however many ask", async () => {
+    const { calls, stage } = await openStage();
+    await Promise.all([stage.open(), stage.open()]);
+    expect(calls.nativeVisualizers).toHaveBeenCalledTimes(1);
+    expect(calls.prepareNativeVisualizer).toHaveBeenCalledTimes(1);
+  });
+
   it("says why when the next visualizer fails", async () => {
     const { onShown, stage } = await openStage({
       nativeVisualizers: vi.fn(async () => ["particles", "ink"]),
