@@ -93,3 +93,18 @@ Decided November 27, 2026, after a survey of current packages (versions as of th
 - **IPC:** long-running commands are `async` and run their blocking work through `tauri::async_runtime::spawn_blocking`, streaming progress over `tauri::ipc::Channel`. Every command that touches the library is `async` too, so none runs on the main thread, where waiting would freeze the window. Short commands share one connection behind a mutex; jobs that read or write files (scan, audit, tag mirroring, DJ software sync, exports) open their own connection, so they never hold that mutex while working. Spectrogram PNGs are written to the app cache and served over the asset protocol, so images stay out of the IPC path. Tauri's asset protocol answers `Range` requests, so seeking in large files works; FLAC and AIFF playback in WKWebView is on the [manual verification checklist](../manual-verification.md).
 
 The IPC contract and package split are in the [desktop UI plan](../plans/desktop-ui.md).
+
+## Themes
+
+Overtone has two themes, chosen in **Settings > Appearance** and saved per device in `localStorage`. `app/src/store/theme.ts` sets `data-theme` on the root element before the first render.
+
+- **Overtone**, the default, is `app/src/styles.css` with nothing on top.
+- **Instrument** is `app/src/themes/instrument.css`, loaded after it. Apart from its font faces, every rule in it is scoped to `:root[data-theme="instrument"]`, so it can't change the default. The scope sits in `:where()`, which adds no specificity, so the focus, pressed, drop, and phone rules in `styles.css` still win over a plain restyle. Its tokens, typefaces, and labels follow [house-style](https://github.com/JacksonFergusonDev/house-style), the design system Star Ground uses. House-style gives each project its own accent, so Instrument keeps Overtone's pink, which also keeps the accent distinct from the green **Pass** verdict.
+
+When you change the interface:
+
+- Take colors from the variables in `styles.css`, and use `rgba(var(--bg-rgb), 0.8)` and its siblings for translucent fills.
+- Keep colors that carry meaning (verdicts, decks, sections, stems) the same in both themes.
+- Canvases don't follow CSS. Read colors with `cssVar`, and list the theme from `useTheme` in the dependencies of whatever draws.
+- Don't set labels that can hold units or bar counts in capitals: `8b` is eight bars, and `8B` is a key.
+- Check new views in both themes.

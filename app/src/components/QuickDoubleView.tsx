@@ -3,7 +3,6 @@ import {
   ArrowUpDown,
   ChevronDown,
   ChevronUp,
-  Layers,
   Pause,
   Play,
   RotateCcw,
@@ -92,6 +91,10 @@ import { openTrackInspect, useUi } from "../store/ui";
 import { TRACK_DRAG_TYPE } from "./TrackTable";
 import { LANE_COLORS } from "./Waveform";
 import { InfoButton } from "./InfoButton";
+import { QuickDoubleIcon } from "./icons";
+import { cssVar } from "../lib/cssVar";
+import { useTheme } from "../store/theme";
+import { StrobeLoader } from "./StrobeLoader";
 import { AnalysisLevel, deckAnalysisLevel } from "./AnalysisLevel";
 
 const COL_W = 2;
@@ -101,14 +104,6 @@ const LANE_H = 2;
 const LANE_GAP = 1;
 const LANES_TOTAL_H =
   INSTRUMENTS.length * LANE_H + (INSTRUMENTS.length - 1) * LANE_GAP;
-
-function cssVar(name: string, fallback: string): string {
-  if (typeof getComputedStyle !== "function") return fallback;
-  const val = getComputedStyle(document.documentElement)
-    .getPropertyValue(name)
-    .trim();
-  return val || fallback;
-}
 
 /** Samples peak `[min, max]` from `WaveformPeaks` at `trackSec`. */
 function samplePeakAt(
@@ -470,7 +465,7 @@ function drawTransitionOverlay(
   // 7. Small transition pill at the top edge on Deck A.
   if (side === "a") {
     const pillText = `${formatTransitionDuration(transition.duration_bars)} ${TRANSITION_PRESET_LABELS[transition.preset]}`;
-    ctx.font = "600 10px system-ui, -apple-system, sans-serif";
+    ctx.font = `600 10px ${cssVar("--label-font", "system-ui, sans-serif")}`;
     const textW = ctx.measureText(pillText).width;
     const pillW = textW + 10;
     const pillH = 14;
@@ -521,6 +516,7 @@ function DropLockedWaveform({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragging = useRef(false);
+  const theme = useTheme((s) => s.theme);
   const [size, setSize] = useState({ width: 0, height: 0 });
 
   useEffect(() => {
@@ -609,6 +605,7 @@ function DropLockedWaveform({
     deck,
     side,
     map,
+    theme,
   ]);
 
   const overlayLayer = useMemo(() => {
@@ -726,6 +723,7 @@ function DropLockedWaveform({
     map,
     muted,
     ownsBass,
+    theme,
   ]);
 
   const scrubAt = (event: PointerEvent<HTMLDivElement>) => {
@@ -1656,7 +1654,7 @@ export function QuickDoubleView() {
     <div className="view qd-view">
       <header className="view-header qd-header">
         <h1 className="view-title">
-          <Layers size={16} aria-hidden="true" /> Quick Double
+          <QuickDoubleIcon size={16} aria-hidden="true" /> Quick Double
         </h1>
         <InfoButton topic="quickDouble" />
         {!phone && pairSummary}
@@ -1743,6 +1741,7 @@ export function QuickDoubleView() {
 
       {loading && !plan && (
         <div className="qd-empty" role="status">
+          <StrobeLoader size={28} className="qd-loading-strobe" />
           <p className="dim">
             Aligning drops, time-stretching Deck B, and locking kick transients…
           </p>

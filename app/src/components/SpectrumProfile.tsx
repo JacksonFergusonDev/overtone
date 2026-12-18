@@ -5,6 +5,9 @@ import { LEVEL_BOTTOM_DB, LEVEL_TOP_DB } from "../lib/spectrogramAxes";
 import type { TrackForensics } from "../lib/types";
 import { canvasSize, clamp } from "../lib/waveform";
 import { useElementSize } from "./Inspector";
+import { StrobeLoader } from "./StrobeLoader";
+import { cssVar } from "../lib/cssVar";
+import { useTheme } from "../store/theme";
 
 const DEFAULT_PROFILE_WIDTH = 96;
 
@@ -64,9 +67,12 @@ export function SpectrumProfile({
   const profileWidth =
     boxSize.width > 0 ? Math.round(boxSize.width) : DEFAULT_PROFILE_WIDTH;
 
+  const theme = useTheme((s) => s.theme);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || height <= 0 || profileWidth <= 0) return;
+    const ink = cssVar("--ink-rgb", "248, 250, 252");
     const ratio = window.devicePixelRatio || 1;
     const backing = canvasSize(profileWidth, height, ratio);
     if (canvas.width !== backing.width) canvas.width = backing.width;
@@ -169,7 +175,7 @@ export function SpectrumProfile({
     // Synced hover hairline + dots.
     if (hoverY !== null) {
       const y = (1 - hoverY) * h;
-      ctx.fillStyle = "rgba(248, 250, 252, 0.42)";
+      ctx.fillStyle = `rgba(${ink}, 0.42)`;
       ctx.fillRect(0, Math.round(y), w, 1);
       const hz = fractionToHz(freqStart + hoverY * freqSpan, sampleRate, log);
       const mx = dbToX(sampleDb(forensics.mean_db, hz, nyquist), w);
@@ -195,6 +201,7 @@ export function SpectrumProfile({
     hoverY,
     showEvidence,
     showExpectedLine,
+    theme,
   ]);
 
   const hoverReadout =
@@ -231,7 +238,10 @@ export function SpectrumProfile({
         </span>
       </div>
       {loading && !forensics && (
-        <span className="spectrum-profile-loading dim small">Measuring…</span>
+        <span className="spectrum-profile-loading dim small">
+          <StrobeLoader size={12} />
+          Measuring…
+        </span>
       )}
       {hoverReadout && (
         <span className="spectrum-profile-readout num" aria-hidden="true">

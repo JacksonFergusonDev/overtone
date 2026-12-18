@@ -28,6 +28,7 @@ import { useLibrary } from "../store/library";
 import { notify, notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";
 import { AndroidUpdateCard } from "./AndroidUpdateSettings";
+import { AppearanceCard } from "./AppearanceSettings";
 import { AppleCard, MusicMapCard } from "./AppleSettings";
 import { CompanionCard } from "./CompanionSettings";
 import { MirrorCard } from "./MirrorSettings";
@@ -568,6 +569,7 @@ export function SettingsView() {
         <h1 className="view-title">Settings</h1>
       </header>
       <Folders />
+      <AppearanceCard />
       <CompanionCard mirrorChanges={mirrorChanges} />
       <MirrorCard onChanged={() => setMirrorChanges((n) => n + 1)} />
       <AndroidUpdateCard />

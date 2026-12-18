@@ -11,7 +11,6 @@ import {
   Play,
   RotateCcw,
   ScanSearch,
-  ShieldCheck,
   X,
   ZoomIn,
   ZoomOut,
@@ -72,6 +71,7 @@ import {
   type ExternalSpectrogramSource,
 } from "./InteractiveSpectrogram";
 import { InfoButton } from "./InfoButton";
+import { CheckIcon } from "./icons";
 
 const AUDIO_AND_ARCHIVE_EXTENSIONS = [
   "flac",
@@ -800,7 +800,7 @@ export function CheckView() {
 
       {!running && !hasResults && (
         <div className="check-empty">
-          <ShieldCheck size={36} className="dim" aria-hidden="true" />
+          <CheckIcon size={36} className="dim" aria-hidden="true" />
           <h2>
             {android
               ? "Choose files, folders, or archives to check"

@@ -1,4 +1,4 @@
-import { Layers, Maximize2, Search, Tag, X } from "lucide-react";
+import { Maximize2, Search, X } from "lucide-react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useRef } from "react";
 import {
@@ -24,6 +24,7 @@ import {
   type TableKey,
 } from "../store/ui";
 import { TrackTable } from "./TrackTable";
+import { QuickDoubleIcon, VibeIcon } from "./icons";
 
 const VERDICTS: QualityVerdict[] = [
   "suspect",
@@ -269,7 +270,7 @@ export function LibraryView({ tableKey }: { tableKey: TableKey }) {
               disabled={selectedCount === 0}
               onClick={() => openPalette()}
             >
-              <Tag size={13} aria-hidden="true" />
+              <VibeIcon size={13} aria-hidden="true" />
               Tag vibes
             </button>
             <button
@@ -290,7 +291,7 @@ export function LibraryView({ tableKey }: { tableKey: TableKey }) {
               title="Audition in Quick Double (D)"
               onClick={() => auditionQuickDouble()}
             >
-              <Layers size={13} aria-hidden="true" />
+              <QuickDoubleIcon size={13} aria-hidden="true" />
               <span className="btn-label">Double</span>
             </button>
             <button

@@ -24,6 +24,8 @@ import { useLibrary } from "../store/library";
 import { useMusicMap } from "../store/musicMaps";
 import { playbackClock, playTrackAt, seek, usePlayer } from "../store/player";
 import { LANE_COLORS } from "./Waveform";
+import { cssVar } from "../lib/cssVar";
+import { useTheme } from "../store/theme";
 
 export interface ScrubberLayers {
   sections: boolean;
@@ -62,14 +64,6 @@ function loudnessLufsAt(map: MusicMap, sec: number): number {
   return LOUDNESS_FLOOR_LUFS + (norm * 255) / LOUDNESS_STEPS_PER_LU;
 }
 
-function cssVar(name: string, fallback: string): string {
-  if (typeof getComputedStyle !== "function") return fallback;
-  const value = getComputedStyle(document.documentElement)
-    .getPropertyValue(name)
-    .trim();
-  return value || fallback;
-}
-
 function barsInRange(map: MusicMap, start: number, end: number): number {
   return map.bars.filter((b) => b >= start - 0.01 && b < end - 0.01).length;
 }
@@ -95,6 +89,7 @@ function OverviewMinimap({
   const position = usePlayer((s) => s.position);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const theme = useTheme((s) => s.theme);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const dragMode = useRef<null | {
     kind: "move" | "left" | "right";
@@ -186,7 +181,7 @@ function OverviewMinimap({
       frame = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(frame);
-  }, [columns, size, map, duration, isPlayingThis, playing, position]);
+  }, [columns, size, map, duration, isPlayingThis, playing, position, theme]);
 
   const zoomed = isTimeZoomed(viewport);
   const startSec = viewport.timeStart * duration;
@@ -382,6 +377,7 @@ export function ExpandedScrubber({
   const waveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lanesWrapRef = useRef<HTMLDivElement | null>(null);
   const lanesCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const theme = useTheme((s) => s.theme);
   const [waveSize, setWaveSize] = useState({ width: 0, height: 0 });
   const scrubbing = useRef(false);
 
@@ -425,6 +421,7 @@ export function ExpandedScrubber({
     const playedColor = cssVar("--wave-played", "#f472b6");
     const restColor = cssVar("--wave", "#475569");
     const playheadColor = cssVar("--text", "#e5e7eb");
+    const ink = cssVar("--ink-rgb", "248, 250, 252");
 
     const render = () => {
       const ctx = canvas.getContext("2d");
@@ -489,8 +486,7 @@ export function ExpandedScrubber({
         }
 
         // Bars + bar numbers + stronger phrase starts.
-        ctx.font =
-          "10px ui-monospace, SFMono-Regular, Menlo, Monaco, monospace";
+        ctx.font = `10px ${cssVar("--mono", "ui-monospace, monospace")}`;
         ctx.textBaseline = "top";
         let lastLabelX = -100;
         for (let i = 0; i < map.bars.length; i += 1) {
@@ -500,7 +496,7 @@ export function ExpandedScrubber({
           const x = Math.round(secToX(barSec));
           const isPhrase = phraseSet.has(Math.round(barSec * 20));
           ctx.fillStyle = isPhrase
-            ? "rgba(226, 232, 240, 0.28)"
+            ? `rgba(${ink}, 0.28)`
             : "rgba(148, 163, 184, 0.14)";
           ctx.fillRect(
             x,
@@ -511,7 +507,7 @@ export function ExpandedScrubber({
           const barNum = i + 1;
           if ((isPhrase || x - lastLabelX >= 34) && x - lastLabelX >= 26) {
             ctx.fillStyle = isPhrase
-              ? "rgba(226, 232, 240, 0.72)"
+              ? `rgba(${ink}, 0.72)`
               : "rgba(148, 163, 184, 0.55)";
             ctx.fillText(String(barNum), x + 3, 2);
             lastLabelX = x;
@@ -565,7 +561,7 @@ export function ExpandedScrubber({
       // Synced hover hairline.
       if (hoverSec !== null && hoverSec >= startSec && hoverSec <= endSec) {
         const hx = Math.round(secToX(hoverSec));
-        ctx.fillStyle = "rgba(248, 250, 252, 0.45)";
+        ctx.fillStyle = `rgba(${ink}, 0.45)`;
         ctx.fillRect(hx, 0, 1, h);
       }
 
@@ -597,6 +593,7 @@ export function ExpandedScrubber({
     playerPos,
     hoverSec,
     leadingSilenceMs,
+    theme,
   ]);
 
   // Draw the labeled instrument lanes canvas (synced 1:1 to timeStart..timeEnd).
@@ -611,6 +608,7 @@ export function ExpandedScrubber({
     const secToX = (sec: number) =>
       ((sec - startSec) / spanSec) * waveSize.width;
     const playheadColor = cssVar("--text", "#e5e7eb");
+    const ink = cssVar("--ink-rgb", "248, 250, 252");
 
     const render = () => {
       const ctx = canvas.getContext("2d");
@@ -622,7 +620,7 @@ export function ExpandedScrubber({
       // Subtle row backgrounds.
       INSTRUMENTS.forEach((instrument, row) => {
         const top = row * (LANE_ROW_H + LANE_GAP);
-        ctx.fillStyle = "rgba(255, 255, 255, 0.025)";
+        ctx.fillStyle = `rgba(${ink}, 0.025)`;
         ctx.fillRect(0, top, w, LANE_ROW_H);
 
         const lane = map.instruments.find((l) => l.instrument === instrument);
@@ -674,7 +672,7 @@ export function ExpandedScrubber({
 
         // Subtle drum-break marker along the bottom of the drum lane.
         if (instrument === "drum" && breaks.length > 0) {
-          ctx.fillStyle = "rgba(248, 250, 252, 0.28)";
+          ctx.fillStyle = `rgba(${ink}, 0.28)`;
           for (const br of breaks) {
             const bStart = map.bars[br.from - 1];
             const bEnd = map.bars[br.to] ?? duration;
@@ -690,7 +688,7 @@ export function ExpandedScrubber({
 
       // Faint phrase grid lines carried down through the lanes.
       if (layers.beats && duration > 0) {
-        ctx.fillStyle = "rgba(226, 232, 240, 0.14)";
+        ctx.fillStyle = `rgba(${ink}, 0.14)`;
         for (const p of map.phrase_starts) {
           if (p < startSec) continue;
           if (p > endSec) break;
@@ -700,7 +698,7 @@ export function ExpandedScrubber({
 
       // Synced hover hairline.
       if (hoverSec !== null && hoverSec >= startSec && hoverSec <= endSec) {
-        ctx.fillStyle = "rgba(248, 250, 252, 0.45)";
+        ctx.fillStyle = `rgba(${ink}, 0.45)`;
         ctx.fillRect(Math.round(secToX(hoverSec)), 0, 1, LANES_TOTAL_H);
       }
 
@@ -735,6 +733,7 @@ export function ExpandedScrubber({
     playerPos,
     hoverSec,
     breaks,
+    theme,
   ]);
 
   const timeFromClientX = (

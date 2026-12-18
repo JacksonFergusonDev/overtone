@@ -1,18 +1,24 @@
+import { Maximize2, Minimize2 } from "lucide-react";
 import {
-  Activity,
-  Droplets,
-  Eclipse,
-  Loader2,
-  Maximize2,
-  Minimize2,
-  Snowflake,
-  Shuffle,
-  Sparkles,
-  Zap,
-} from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { backend } from "../lib/backend";
+import {
+  BlackHoleIcon,
+  FractalIcon,
+  type IconProps,
+  InkIcon,
+  OscilloscopeIcon,
+  ParticlesIcon,
+  PulsarIcon,
+  ShuffleScenesIcon,
+  VisualizerIcon,
+} from "./icons";
 import { gridReviewText, gridSourceTitle, trackTitle } from "../lib/format";
 import { VISUALIZER_CREDITS } from "../lib/visualizer/credits";
 import { VisualizerEngine } from "../lib/visualizer/engine";
@@ -54,14 +60,19 @@ import {
 } from "../store/visualizer";
 import { VisualizerCreditLink } from "./VisualizerCreditLink";
 import { InfoButton } from "./InfoButton";
+import { StrobeLoader } from "./StrobeLoader";
 
-const SCENES: { id: VisualizerScene; label: string; icon: typeof Zap }[] = [
-  { id: "particles", label: "Particles", icon: Sparkles },
-  { id: "blackHole", label: "Black Hole", icon: Eclipse },
-  { id: "pulsar", label: "Pulsar", icon: Zap },
-  { id: "ink", label: "Ink", icon: Droplets },
-  { id: "fractal", label: "Fractal", icon: Snowflake },
-  { id: "oscilloscope", label: "Oscilloscope", icon: Activity },
+const SCENES: {
+  id: VisualizerScene;
+  label: string;
+  icon: (props: IconProps) => ReactElement;
+}[] = [
+  { id: "particles", label: "Particles", icon: ParticlesIcon },
+  { id: "blackHole", label: "Black Hole", icon: BlackHoleIcon },
+  { id: "pulsar", label: "Pulsar", icon: PulsarIcon },
+  { id: "ink", label: "Ink", icon: InkIcon },
+  { id: "fractal", label: "Fractal", icon: FractalIcon },
+  { id: "oscilloscope", label: "Oscilloscope", icon: OscilloscopeIcon },
 ];
 
 /** How often to read the playhead while Rust draws the visualizer. */
@@ -567,7 +578,7 @@ export function VisualizerView() {
 
       {webglError && (
         <div className="visualizer-fallback" role="status">
-          <Activity size={24} aria-hidden="true" />
+          <VisualizerIcon size={24} aria-hidden="true" />
           <p>Visualizer requires WebGL2 ({webglError}).</p>
         </div>
       )}
@@ -619,7 +630,7 @@ export function VisualizerView() {
             )}
             {analyzing && (
               <span className="visualizer-chip analyzing">
-                <Loader2 size={12} className="spin" aria-hidden="true" />
+                <StrobeLoader size={13} />
                 Analyzing beats &amp; structure…
               </span>
             )}
@@ -662,7 +673,7 @@ export function VisualizerView() {
               aria-pressed={scene === "shuffle"}
               onClick={() => setVisualizerScene("shuffle")}
             >
-              <Shuffle size={14} aria-hidden="true" />
+              <ShuffleScenesIcon size={14} aria-hidden="true" />
               <span>Shuffle</span>
             </button>
             <button

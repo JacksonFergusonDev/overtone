@@ -89,10 +89,10 @@ ffmpeg *args:
 apple-helper-test:
     swift test --package-path native/apple-helper --scratch-path target/apple-helper
 
-# Run the desktop app with hot reload (offers to stop a dev server or app already in the way)
+# Run the desktop app with hot reload (offers another port if a dev server is in the way)
 dev: sync apple-helper
-    scripts/clear-conflicts.sh --port 1420 --binary target/debug/Overtone
-    pnpm --dir app tauri dev
+    port="$(scripts/clear-conflicts.sh --port 1420 --vite app --binary target/debug/Overtone --offer-port)" && \
+        OVERTONE_DEV_PORT="$port" pnpm --dir app tauri dev --config "{\"build\":{\"devUrl\":\"http://localhost:$port\"}}"
 
 # Build and run the app as a release behaves, without hot reload
 dev-optimized: sync apple-helper ffmpeg

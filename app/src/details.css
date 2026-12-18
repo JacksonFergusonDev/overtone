@@ -1,0 +1,175 @@
+/*
+ * Details borrowed from DJ gear, for every theme: strobe dots while work runs,
+ * LED segments for progress, backlit pads for toggles, a hot-cue flag on
+ * selected rows, fader caps on sliders, and a needle in the run-out groove
+ * when there's nothing to show. A theme restyles any of them in themes/.
+ */
+
+/* Strobe dots: they creep round the platter while the work runs. One step is
+   two dots, so the loop has no seam. */
+
+.strobe-loader {
+  flex: none;
+  vertical-align: -2px;
+}
+
+.strobe-loader-dots {
+  transform-origin: 12px 12px;
+  animation: strobe-creep 1.6s linear infinite;
+}
+
+.strobe-loader .icon-node {
+  fill: var(--accent);
+}
+
+@keyframes strobe-creep {
+  to {
+    transform: rotate(60deg);
+  }
+}
+
+.spectrum-profile-loading {
+  gap: 6px;
+}
+
+.qd-loading-strobe {
+  color: var(--muted);
+}
+
+/* LED segments: the track is the unlit ladder and the fill lights it. */
+
+.progress-track {
+  border-radius: 1px;
+  mask-image: repeating-linear-gradient(
+    to right,
+    #000 0 5px,
+    transparent 5px 7px
+  );
+}
+
+.progress-fill,
+.progress-fill.progress-indeterminate {
+  border-radius: 0;
+}
+
+/* Backlit pads: a pressed toggle glows in its own color. */
+
+.chip[aria-pressed="true"],
+.btn[aria-pressed="true"],
+.qd-solo-btn.active,
+.qd-bass-btn.active {
+  box-shadow: 0 0 12px -3px var(--pad-glow, var(--accent));
+}
+
+.qd-solo-btn.active {
+  --pad-glow: var(--warn);
+}
+
+.qd-vocal-duck-btn[aria-pressed="true"] {
+  --pad-glow: #38bdf8;
+}
+
+/* Hot cue: a selected row carries a cue flag at its left edge. With the
+   cursor's bar beside it, the two read as a cue marker. */
+
+.row.selected::before {
+  content: "";
+  position: absolute;
+  top: calc(50% - 4px);
+  left: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 5px solid var(--accent);
+  pointer-events: none;
+}
+
+/* Fader caps: a cap with a center line, riding a groove. */
+
+input[type="range"] {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 16px;
+  margin-top: -6.5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background:
+    linear-gradient(
+      to right,
+      transparent 3.5px,
+      var(--accent) 3.5px,
+      var(--accent) 5.5px,
+      transparent 5.5px
+    ),
+    var(--raised);
+}
+
+input[type="range"]:hover::-webkit-slider-thumb {
+  border-color: var(--muted);
+}
+
+input[type="range"]:focus-visible {
+  outline: none;
+}
+
+input[type="range"]:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+@media (pointer: coarse) {
+  input[type="range"] {
+    height: 28px;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    width: 16px;
+    height: 24px;
+    margin-top: -10.5px;
+    background:
+      linear-gradient(
+        to right,
+        transparent 6.5px,
+        var(--accent) 6.5px,
+        var(--accent) 8.5px,
+        transparent 8.5px
+      ),
+      var(--raised);
+  }
+}
+
+/* Run-out groove: an empty page shows a record with the needle resting at its
+   end. The drawing is a mask, so it takes the text's color in any theme. */
+
+.empty:not(.small)::before {
+  content: "";
+  display: block;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 14px;
+  background: currentColor;
+  opacity: 0.55;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='21' cy='26' r='18'/%3E%3Ccircle cx='21' cy='26' r='13.5' stroke-opacity='.45'/%3E%3Ccircle cx='21' cy='26' r='10.5' stroke-opacity='.45'/%3E%3Ccircle cx='21' cy='26' r='5'/%3E%3Ccircle cx='21' cy='26' r='1' fill='black'/%3E%3Ccircle cx='42' cy='6.5' r='2.5'/%3E%3Cpath d='M42 9v13l-11.5 8.5'/%3E%3Cpath d='M28.6 28.2l3.6 4.8' stroke-width='2.5'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .strobe-loader-dots {
+    animation: none;
+  }
+}

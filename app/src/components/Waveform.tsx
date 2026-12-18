@@ -14,6 +14,8 @@ import { loadCheckWaveform, useCheck } from "../store/check";
 import { loadWaveform, useLibrary } from "../store/library";
 import { useMusicMap } from "../store/musicMaps";
 import { playbackClock, seek, usePlayer } from "../store/player";
+import { cssVar } from "../lib/cssVar";
+import { useTheme } from "../store/theme";
 
 const BAR = 2;
 const GAP = 1;
@@ -33,14 +35,6 @@ export const LANE_COLORS: Record<Instrument, string> = {
   bass: "#38bdf8",
   other: "#a3e635",
 };
-
-function cssVar(name: string, fallback: string): string {
-  if (typeof getComputedStyle !== "function") return fallback;
-  const value = getComputedStyle(document.documentElement)
-    .getPropertyValue(name)
-    .trim();
-  return value || fallback;
-}
 
 /**
  * Draws what doesn't change while playing: section tints and strip, phrase
@@ -153,6 +147,7 @@ export function Waveform({
   );
   const peaks = trackId !== null ? libraryPeaks : (checkPeaks ?? undefined);
   const map = useMusicMap(trackId);
+  const theme = useTheme((s) => s.theme);
   const playing = usePlayer((s) => s.playing);
   const duration = usePlayer((s) => s.duration);
   const position = usePlayer((s) => s.position);
@@ -197,7 +192,8 @@ export function Waveform({
     canvas.height = backing.height;
     drawMap(canvas, map, size.width, size.height, length, ratio);
     return canvas;
-  }, [map, size, length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- drawMap reads the theme's colors
+  }, [map, size, length, theme]);
 
   // Redraw on resize, new peaks, or seeks; while playing, every frame.
   useEffect(() => {
@@ -231,7 +227,17 @@ export function Waveform({
       frame = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(frame);
-  }, [columns, size, playing, position, duration, trackId, checkId, layer]);
+  }, [
+    columns,
+    size,
+    playing,
+    position,
+    duration,
+    trackId,
+    checkId,
+    layer,
+    theme,
+  ]);
 
   const timeAt = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
