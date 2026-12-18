@@ -9,10 +9,10 @@ use std::time::Instant;
 
 use crate::Visualizer;
 use crate::clock::GpuClock;
+use crate::frame::BeatState;
 use crate::music::Moment;
 use crate::pace::{self, Display, Level, Pace};
 use crate::transition::{Allow, Plan, Transitions};
-use crate::frame::BeatState;
 
 /// What became of a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -557,12 +557,7 @@ impl Stage {
 
     /// Advances `visualizer` by `dt` seconds and shows it. Blocks until the
     /// display is ready for another frame.
-    pub fn draw(
-        &mut self,
-        visualizer: &mut dyn Visualizer,
-        dt: f32,
-        moment: &Moment,
-    ) -> Drawn {
+    pub fn draw(&mut self, visualizer: &mut dyn Visualizer, dt: f32, moment: &Moment) -> Drawn {
         self.draw_with(visualizer, None, dt, moment)
     }
 

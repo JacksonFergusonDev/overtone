@@ -388,6 +388,8 @@ Measured on an M3 MacBook Air, December 17, 2026, with timings logged from the p
 | First frame after switching to Particles or Ink | 24 to 31 ms | 5 to 6 ms |
 | Page frozen while switching to a WebGL visualizer | 40 to 105 ms | gone: no visualizer uses WebGL |
 
+Every switch between these visualizers, now all six, uses one of the transitions below with the old visualizer kept live. The shaders compile on a thread of their own once the stage opens, so the first switch waits for nothing; one made before they are ready is a plain cut. The old visualizer is drawn with the same `Moment` from the one `Conductor` as the new one, so the shared events and levels never reset on a switch, and `show()` runs only when a visualizer really takes the stage.
+
 Beat analysis of the playing track ran during these runs without stalling the page. Keeping every built visualizer costs memory even if you never open the Visualizer; how much, against how fast switching stays with fewer kept, is still to measure.
 
 ## Transitions
@@ -412,18 +414,18 @@ Measured at 2560×1720 on this Mac (an M-series GPU), December 18, 2026, as the 
 | Match, brightness | 0.3 ms | 0.3 ms | 0.3 ms | 0.3 ms |
 | Match, zoom | 0.6 ms | 2.2 ms | 2.2 ms | 2.1 ms |
 | Dust | 6.3 ms | 6.3 ms | 5.5 ms | 10.2 ms |
-| Film burn | 4.2 ms | 3.8 ms | 3.8 ms | 3.7 ms |
+| Film burn | 1.0 ms | 1.1 ms | 1.4 ms | 1.4 ms |
 | Beat cut | 0.5 ms | 0.1 ms | 0.1 ms | 0.1 ms |
 | Datamosh | 1.0 ms | 1.0 ms | 1.1 ms | 1.0 ms |
 
-The "old one small" column now costs the same as the others, since shrinking the old visualizer is done by the visualizer itself and the transition samples it with the same single tap. `Transitions::cost` uses a round number from each row, scaled by pixel count, to decide at the switch whether a transition fits.
+The film burn's uneven edge depends only on the picture and the seed, so it is drawn once into a texture a quarter of the size on the first frame (`burn_noise`); that took the burn from 3.8 ms to about 1.1 ms (measured by removing the noise: 0.96 ms, so the bake got nearly all of it). The "old one small" column now costs the same as the others, since shrinking the old visualizer is done by the visualizer itself and the transition samples it with the same single tap. `Transitions::cost` uses a round number from each row, scaled by pixel count, to decide at the switch whether a transition fits.
 
-These add to the two visualizers' own cost. Dust, the burn, and the zoom cost the most; the dust's particles are the first thing to trim on a slower GPU, with a wider spacing. They have only been measured on one Mac, and on a 60 Hz display. The first column group was measured on December 18, 2026 after the review changes (the dust is now placed in its vertex shader from one texture load per particle, with no buffer or compute pass, and the datamosh uses 32-pixel blocks); the clear and copy back no longer show in the baseline.
+These add to the two visualizers' own cost. The fit check (`Stage::choose`) uses each visualizer's own measured frame time and its own lowest step, so it needs no per-visualizer figures; all six keep their pictures (`KEEP`), and `trim` never drops the one on screen, the one asked for, or the one being left. Dust and the zoom cost the most; the dust's particles are the first thing to trim on a slower GPU, with a wider spacing. They have only been measured on one Mac, and on a 60 Hz display. The first column group was measured on December 18, 2026 after the review changes (the dust is now placed in its vertex shader from one texture load per particle, with no buffer or compute pass, and the datamosh uses 32-pixel blocks); the clear and copy back no longer show in the baseline.
 
 ## Still to do
 
 - Measure the memory each kept visualizer costs, and choose `KEEP` from that. Oscilloscope alone holds about 110 MB of HDR targets at 2560×1720 (the picture, its bloom levels, the beam, and two glows); sharing targets between visualizers and freeing them while hidden are the savings to weigh. Each rig holds its seeds (2.4 MB), noise (256 KB), and a picture with its bloom; sharing the seeds and noise between visualizers is the first saving to try.
-- Measure the transitions on a Windows and a Linux GPU, and with real visualizers rather than clears, to see how often the old visualizer has to be drawn small. Bake the film burn's time-independent edge noise into a small texture once, and consider a half-resolution datamosh, if either shows up on a slower GPU.
+- Measure the transitions on a Windows and a Linux GPU, and with real visualizers rather than clears, to see how often the old visualizer has to be drawn small. Consider a half-resolution datamosh if it shows up on a slower GPU.
 - Check the pace on a 120 Hz display. It has only been measured on a 60 Hz one.
 - Start the next session at the quality the last one settled on, if the first seconds turn out to stutter on slow computers.
 - Try Particles, Ink, and Black Hole on real Windows and Linux GPUs, on DirectX 12 and Vulkan, at several DPI scales ([manual verification](../manual-verification.md#gpu-visualizers-on-windows-and-linux)).

@@ -85,7 +85,7 @@ impl Kind {
             (Self::Match, _) => 2.2,
             (Self::Cut, _) => 0.4,
             (Self::Dust, _) => 6.5,
-            (Self::Burn, _) => 4.0,
+            (Self::Burn, _) => 1.2,
             (Self::Mosh, _) => 1.2,
         }
     }
@@ -289,12 +289,16 @@ fn dust_grid(width: u32, height: u32) -> (u32, u32, f32) {
     )
 }
 
+/// The film burn's baked edge, a quarter of the picture's size.
+const NOISE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
 /// The pipelines of every transition.
 #[derive(Debug)]
 struct Pipelines {
     wipe: wgpu::RenderPipeline,
     grow: wgpu::RenderPipeline,
     burn: wgpu::RenderPipeline,
+    bake: wgpu::RenderPipeline,
     cut: wgpu::RenderPipeline,
     mosh: wgpu::RenderPipeline,
     dust: wgpu::RenderPipeline,
@@ -329,6 +333,27 @@ impl Pipelines {
                 cache: None,
             })
         };
+        let bake = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("burn_noise"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("corners"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("burn_noise"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(NOISE_FORMAT.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
         let compute = |entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
@@ -379,6 +404,7 @@ impl Pipelines {
             wipe: screen("wipe"),
             grow: screen("grow"),
             burn: screen("burn"),
+            bake,
             cut: screen("cut"),
             mosh: screen("mosh"),
             dust: screen("dust_base"),
@@ -409,6 +435,12 @@ enum Extra {
         estimate: wgpu::BindGroup,
         groups: [u32; 2],
         previous: wgpu::Texture,
+    },
+    /// The film burn's edge, drawn once on the first frame.
+    Burn {
+        bake: wgpu::BindGroup,
+        edge: wgpu::TextureView,
+        _texture: wgpu::Texture,
     },
     /// The dust: how many particles, and where the specks bind.
     Dust {
@@ -782,6 +814,38 @@ impl Transitions {
                     self.still.clone(),
                 )
             }
+            Kind::Burn => {
+                let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("burn edge"),
+                    size: wgpu::Extent3d {
+                        width: width.div_ceil(4).max(1),
+                        height: height.div_ceil(4).max(1),
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: NOISE_FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                });
+                let edge = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                let bake = gpu::bind_at(
+                    &self.device,
+                    &self.pipelines().bake.get_bind_group_layout(0),
+                    &[(3, self.params.as_entire_binding())],
+                );
+                (
+                    Extra::Burn {
+                        bake,
+                        edge: edge.clone(),
+                        _texture: texture,
+                    },
+                    edge,
+                )
+            }
             _ => (Extra::Nothing, self.still.clone()),
         }
     }
@@ -802,7 +866,7 @@ impl Transitions {
         ];
         match kind {
             Kind::Match => resources.push((5, self.focus.as_entire_binding())),
-            Kind::Mosh => resources.push((6, gpu::view(flow))),
+            Kind::Mosh | Kind::Burn => resources.push((6, gpu::view(flow))),
             _ => {}
         }
         gpu::bind_at(
@@ -924,6 +988,27 @@ impl Transitions {
             pass.set_pipeline(&pipelines.estimate);
             pass.set_bind_group(0, estimate, &[]);
             pass.dispatch_workgroups(groups[0], groups[1], 1);
+        }
+        if let (Extra::Burn { bake, edge, .. }, 0) = (&running.extra, running.frames.get()) {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("burn edge"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: edge,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&pipelines.bake);
+            pass.set_bind_group(0, bake, &[]);
+            pass.draw(0..3, 0..1);
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

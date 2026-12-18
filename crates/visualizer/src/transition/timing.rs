@@ -73,9 +73,7 @@ pub fn length(kind: Kind, shuffled: bool, beat: &BeatState) -> Duration {
     let (shortest, usual, longest) = span(kind);
     let fits = |seconds: f32| (shortest..=longest).contains(&seconds).then_some(seconds);
     let by_grid = beat.clock.and_then(|clock| {
-        let bar = shuffled
-            .then(|| beat.bar_seconds.and_then(fits))
-            .flatten();
+        let bar = shuffled.then(|| beat.bar_seconds.and_then(fits)).flatten();
         bar.or_else(|| fits(clock.beat * (shortest / clock.beat).ceil().max(1.0)))
     });
     Duration::from_secs_f32(by_grid.unwrap_or(usual))

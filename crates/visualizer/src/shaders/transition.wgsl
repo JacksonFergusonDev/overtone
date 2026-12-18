@@ -165,6 +165,17 @@ fn grow(corner: Corner) -> @location(0) vec4f {
   return vec4f(mix(colour, vec3f(1.0, 0.96, 0.9), white), 1.0);
 }
 
+// The film burn's uneven edge, which depends on the picture and the seed but
+// not on the time, so it is drawn once at a quarter of the size.
+@fragment
+fn burn_noise(corner: Corner) -> @location(0) vec4f {
+  let uv = corner.at;
+  let aspect = vec2f(p.resolution.x / p.resolution.y, 1.0);
+  let ragged = (clouds(uv * aspect * 3.2 + p.seed.zw * 31.0) - 0.5) * 0.16
+    + (smooth_noise(uv * aspect * 14.0 + p.seed.wz * 7.0) - 0.5) * 0.05;
+  return vec4f(ragged, 0.0, 0.0, 1.0);
+}
+
 // Film burn: from one corner the old picture overexposes, the glare melts
 // through it, and the new picture develops out of what is left.
 @fragment
@@ -174,8 +185,8 @@ fn burn(corner: Corner) -> @location(0) vec4f {
   let hot = vec2f(select(0.0, 1.0, p.seed.x > 0.5), select(0.0, 1.0, p.seed.y > 0.5));
   let across = length(aspect);
   // Distance from the hot corner, with an uneven edge like melted film.
-  let ragged = (clouds(uv * aspect * 3.2 + p.seed.zw * 31.0) - 0.5) * 0.16
-    + (smooth_noise(uv * aspect * 14.0 + p.seed.wz * 7.0) - 0.5) * 0.05;
+  // The uneven edge, baked once into a small picture by `burn_noise`.
+  let ragged = textureSampleLevel(flow, linear, uv, 0.0).x;
   let s = length((uv - hot) * aspect) / across + ragged;
   let front = mix(-0.6, 2.0, mix(p.progress, smoothstep(0.0, 1.0, p.progress), 0.5));
   let ahead = s - front;
