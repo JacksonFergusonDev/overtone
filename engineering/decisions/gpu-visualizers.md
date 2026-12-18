@@ -121,6 +121,25 @@ Choices worth keeping:
 
 Measured at 2560×1720 on an M3 MacBook Air with `capture --scene oscilloscope --bench`: 2.3 ms of GPU time for the bands, 2.8 ms for the sines, and 2.0 ms for the classic trace, in the fastest tenth of frames. That is well inside the 12 ms budget, so the step ladder only has to protect slow GPUs.
 
+## How Fractal works
+
+Fractal is a port of the page's former WebGL version (`kishimisuFractal.ts` and `fractalMotion.ts`, still in the tree until the WebGL code is removed). The maintainer considers its rework finished, so the port keeps the look. It is inspired by the shader art of Kishimisu, who is credited in the app, the changelog, and the source headers; no code was copied.
+
+Fractal is one fragment shader that works out every pixel from the time and the music, so wgpu gives it nothing new to compute. It runs on the shared [rig](#the-rig) because the WebGL version drew HDR light, bloomed it, and graded it with `filmGrade`, which is what the rig is. `fractal/motion.rs` turns the music into the page's numbers, and its tests are the page's tests. Each frame runs:
+
+1. **Rings** (`rings.wgsl`, drawn with `Rig::light`): four layers of folded, tiled distance shapes make rings of light. Every look's shape weights are blended, so a change of look bends one pattern into the next. Kicks push the rings outward, claps flare along a sector, hats glint on the outer rings, a downbeat closes a ring in from the edge, and the drop sends out a shell.
+2. **Bloom** (the rig's).
+3. **Grade** (`grade.wgsl`, `Rig::grade`): splits the colors a little toward the edge, adds the bloom, dims the rim in a build, and develops the picture with the film look.
+
+Choices worth keeping:
+
+- Each kick's waveform shapes its ripple around the circle. The page uploaded them as a small texture; here they are a storage buffer, and the shader blends between neighboring samples itself.
+- Hits swell in over a few frames (kicks 0.06 s, claps 0.08 s, hats 0.05 s, the drop's shell 0.15 s) instead of appearing at full strength in one, as [the guidelines](../visualizers.md) ask. The page's version switched them on at once; the difference is small.
+- Fractal has more looks than the shared looks code covers, so `motion.rs` keeps its own eight shape sets and blends them over three seconds, as the page did. The page's next look is always the following one, which is also what the stage does.
+- The shader never read the vocal level, so there was nothing to replace.
+- The only way to draw less is a smaller picture (`set_level`): the rings cost the same on every pixel. The grade samples the picture with filtering, and rings narrower than a few pixels fade to their average, so a smaller picture stays calm.
+- The page's `fwidth` ring widths and moire guard are unchanged, so the rings stay smooth at any picture size.
+
 ## Measurements
 
 Apple M3, macOS 27.2.1, dev profile with optimized dependencies, December 12, 2026. Each is the best of three runs of 240 frames from 57 s into the same garage track, rendered offscreen as fast as possible.
@@ -173,7 +192,7 @@ wgpu's advantage over WebGL 2 is compute shaders: the GPU can keep a large state
 It gains little when every pixel can be worked out on its own from the time and the music, as in a ray-marched scene, a tunnel, or a waveform on a screen. The same shader on the same GPU costs and looks about the same. For the current ones:
 
 - **Black Hole:** yes, at the maintainer's request, so that Particles, Black Hole, and Ink run the same way and share the native pace. Most of its work is still tracing light for each pixel, which compute shaders don't make cheaper by themselves, so the port keeps the original's picture rather than changing it (see [How Black Hole works](#how-black-hole-works)). Its dust and gas are the parts that could gain from a simulation later.
-- **Pulsar, Oscilloscope, and Fractal:** yes, at the maintainer's request, so that every visualizer runs in one place and the page drops WebGL and three.js. They gain little from compute shaders on their own, so they move onto the shared [rig](#the-rig) and keep their pictures, with what wgpu adds (storage buffers, any number of passes, and a shared clock) used where it helps. Oscilloscope is the first to have moved (see [How Oscilloscope works](#how-oscilloscope-works)): its waveform lives in a storage buffer of floats and its afterglow is a ping-pong pass.
+- **Pulsar, Oscilloscope, and Fractal:** yes (Fractal: see [How Fractal works](#how-fractal-works)), at the maintainer's request, so that every visualizer runs in one place and the page drops WebGL and three.js. They gain little from compute shaders on their own, so they move onto the shared [rig](#the-rig) and keep their pictures, with what wgpu adds (storage buffers, any number of passes, and a shared clock) used where it helps. Oscilloscope is the first to have moved (see [How Oscilloscope works](#how-oscilloscope-works)): its waveform lives in a storage buffer of floats and its afterglow is a ping-pong pass.
 - **The retro visualizers:** no. They are drawn by a single fragment shader each, and the same shader would run on the same GPU and look the same.
 - **New visualizers** built on fluids, flocks, cloth, or millions of particles: start them in `crates/visualizer`.
 

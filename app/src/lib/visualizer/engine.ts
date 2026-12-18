@@ -52,6 +52,7 @@ export const NATIVE_SCENES: ReadonlySet<VisualizerScene> = new Set([
   "blackHole",
   "ink",
   "oscilloscope",
+  "fractal",
 ]);
 
 /** The display's own pixel ratio, before the pace lowers it. */

@@ -11,6 +11,7 @@ use overtone_core::model::BeatStructure;
 use overtone_underlay::{Area, Underlay};
 use overtone_visualizer::Visualizer;
 use overtone_visualizer::black_hole::{self, BlackHole};
+use overtone_visualizer::fractal::Fractal;
 use overtone_visualizer::frame::{BeatState, Frame};
 use overtone_visualizer::ink::{self, Ink};
 use overtone_visualizer::oscilloscope::{self, Oscilloscope};
@@ -26,7 +27,7 @@ use crate::ipc::StageArea;
 use crate::stage::look_up_display;
 
 /// The visualizers drawn here, by their names in the page.
-pub const VISUALIZERS: &[&str] = &["particles", "blackHole", "ink", "oscilloscope"];
+pub const VISUALIZERS: &[&str] = &["particles", "blackHole", "ink", "oscilloscope", "fractal"];
 
 /// Longest the simulation steps at once, so a stall doesn't launch it.
 const LONGEST_STEP: f32 = 1.0 / 20.0;
@@ -840,6 +841,7 @@ fn make(
             format,
             oscilloscope::Quality::default(),
         )),
+        "fractal" => Box::new(Fractal::new(device, queue, format)),
         _ => return None,
     };
     log::info!("visualizer: built {name} in {:.0?}", started.elapsed());
