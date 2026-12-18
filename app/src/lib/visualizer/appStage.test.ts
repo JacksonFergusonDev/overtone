@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const open = vi.fn(async () => undefined);
+const open = vi.fn(async (...args: [first?: string | null]) => void args);
 let mac = true;
 
 vi.mock("../backend", () => ({ backend: {} }));
@@ -29,7 +29,8 @@ describe("openStageAfterLaunch", () => {
     openStageAfterLaunch();
     expect(open).not.toHaveBeenCalled();
     vi.advanceTimersByTime(OPEN_AFTER_LAUNCH_MS);
-    expect(open).toHaveBeenCalledTimes(1);
+    // Only the selected visualizer, which is Pulsar at launch.
+    expect(open.mock.calls).toEqual([["pulsar"]]);
   });
 
   it("leaves other systems to open it with the Visualizer", () => {

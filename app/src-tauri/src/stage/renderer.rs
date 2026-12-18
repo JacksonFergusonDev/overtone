@@ -29,6 +29,7 @@ use tauri::{Runtime, Webview};
 use crate::error::CommandError;
 use crate::ipc::StageArea;
 use crate::stage::look_up_display;
+use crate::stage::shelf::Shelf;
 
 /// The visualizers drawn here, by their names in the page.
 pub const VISUALIZERS: &[&str] = &[
@@ -48,10 +49,8 @@ const LONGEST_STEP: f32 = 1.0 / 20.0;
 const DISPLAY_CHECK: Duration = Duration::from_secs(1);
 /// How long to wait before drawing again while the window is covered.
 const COVERED_WAIT: Duration = Duration::from_millis(100);
-/// How many built visualizers to keep, the one on screen included. Every one,
-/// for now, so that switching back to one is instant; measuring their memory
-/// will settle this.
-const KEEP: usize = VISUALIZERS.len();
+/// Longest to wait for the GPU to finish with memory that was let go of.
+const RELEASE_WAIT: Duration = Duration::from_secs(1);
 /// Most visualizers built at once while preparing. The one asked for starts
 /// at once regardless.
 const BUILDS_AT_ONCE: usize = 3;
@@ -297,7 +296,7 @@ impl Renderer {
             display: None,
             building: HashSet::new(),
             prepare: VecDeque::new(),
-            ready: Vec::new(),
+            shelf: Shelf::default(),
             on: false,
             shuffled: false,
             reduced_motion: false,
@@ -499,9 +498,9 @@ struct Thread {
     building: HashSet<String>,
     /// Visualizers to build before anyone asks for them.
     prepare: VecDeque<String>,
-    /// Built visualizers, least recently shown first.
-    ready: Vec<Ready>,
-    /// Whether the last of `ready` is on screen.
+    /// Built visualizers.
+    shelf: Shelf,
+    /// Whether the last of `shelf` is on screen.
     on: bool,
     /// Whether the visualizer wanted was picked by Shuffle, which waits for a
     /// downbeat before the switch.
@@ -512,15 +511,6 @@ struct Thread {
     wait: Option<Wait>,
     /// Pages waiting for a frame of the visualizer they asked for.
     waiting: Vec<(String, Sender<Result<(), String>>)>,
-}
-
-/// A built visualizer, kept to show again at once.
-struct Ready {
-    name: String,
-    visualizer: Box<dyn Visualizer>,
-    look: usize,
-    /// The size it last drew at.
-    size: (u32, u32),
 }
 
 impl Thread {
@@ -542,25 +532,17 @@ impl Thread {
         }
     }
 
-    fn is_ready(&self, name: &str) -> bool {
-        self.ready.iter().any(|ready| ready.name == name)
-    }
-
-    /// Drops the least recently shown visualizers beyond `KEEP`, but never
-    /// the one on screen, the one asked for, or the one a transition is
-    /// leaving, which is still drawn.
-    fn trim(&mut self, leaving: Option<&str>) {
-        while self.ready.len() > KEEP {
-            let last = self.ready.len() - 1;
-            let Some(index) = self.ready.iter().enumerate().position(|(index, ready)| {
-                !(self.on && index == last)
-                    && self.wanted.as_deref() != Some(ready.name.as_str())
-                    && leaving != Some(ready.name.as_str())
-            }) else {
-                return;
-            };
-            let dropped = self.ready.remove(index);
-            log::info!("visualizer: let go of {}", dropped.name);
+    /// Stops drawing, and frees the memory that only drawing needs.
+    fn leave(&mut self, stage: Option<&mut Stage>) {
+        self.visible = false;
+        self.on = false;
+        self.wanted = None;
+        // Opening the Visualizer again asks for the rest again.
+        self.prepare.clear();
+        self.shelf.close(Instant::now());
+        if let Some(stage) = stage {
+            stage.rest();
+            release(stage);
         }
     }
 
@@ -575,11 +557,11 @@ impl Thread {
         let mut later = VecDeque::new();
         let prepare = std::mem::take(&mut self.prepare);
         for name in wanted.iter().cloned().chain(prepare) {
-            if self.is_ready(&name) || self.building.contains(&name) {
+            if self.shelf.holds(&name) || self.building.contains(&name) {
                 continue;
             }
             // Building more than can be kept would only throw them away.
-            if wanted.as_ref() != Some(&name) && self.ready.len() + self.building.len() >= KEEP {
+            if wanted.as_ref() != Some(&name) && !self.shelf.has_room(self.building.len()) {
                 continue;
             }
             if self.building.len() >= BUILDS_AT_ONCE && wanted.as_ref() != Some(&name) {
@@ -620,6 +602,11 @@ impl Thread {
         let mut frames = 0_u32;
         let mut checked = Instant::now();
         loop {
+            if self.shelf.tidy(Instant::now())
+                && let Some(stage) = &stage
+            {
+                release(stage);
+            }
             let has_surface = stage.as_ref().is_some_and(Stage::has_surface);
             if let Some(stage) = &stage {
                 self.build_next(stage);
@@ -627,14 +614,20 @@ impl Thread {
             let switch = self
                 .wanted
                 .as_deref()
-                .is_some_and(|name| self.is_ready(name));
+                .is_some_and(|name| self.shelf.holds(name));
             // Waits for work while hidden, while Android has no surface, and
             // while nothing is built to show, so it costs nothing then. While
             // another is being built, the one on screen goes on moving.
             let message = if !self.visible || !has_surface || !(self.on || switch) {
-                self.inbox
-                    .recv()
-                    .map_err(|_| RecvTimeoutError::Disconnected)
+                match self.shelf.closes_at() {
+                    Some(at) => self
+                        .inbox
+                        .recv_timeout(at.saturating_duration_since(Instant::now())),
+                    None => self
+                        .inbox
+                        .recv()
+                        .map_err(|_| RecvTimeoutError::Disconnected),
+                }
             } else if covered {
                 self.inbox.recv_timeout(COVERED_WAIT)
             } else {
@@ -656,6 +649,8 @@ impl Thread {
                         let _ = page.send(Ok(()));
                     }
                     self.wanted = Some(name.clone());
+                    self.shelf.open();
+                    self.shelf.favor(&name);
                     self.shuffled = shuffled;
                     self.reduced_motion = reduced_motion;
                     self.wait = None;
@@ -671,36 +666,21 @@ impl Thread {
                 Ok(Message::Prepare(name)) => {
                     // Android has no GPU open until it first shows a surface.
                     if stage.is_some() && !self.prepare.contains(&name) {
+                        if !self.visible {
+                            self.shelf.favor(&name);
+                        }
                         self.prepare.push_back(name);
                     }
                     continue;
                 }
                 Ok(Message::Built { name, made }) => {
                     self.building.remove(&name);
-                    match (made, &stage) {
-                        (Some(mut made), Some(stage)) => {
-                            let size = stage.size();
-                            made.resize(stage.device(), size.0, size.1);
-                            // Built but not yet shown, so the first to go.
-                            self.ready.insert(
-                                0,
-                                Ready {
-                                    name,
-                                    visualizer: made,
-                                    look: 0,
-                                    size,
-                                },
-                            );
-                            let leaving = stage.leaving().map(str::to_owned);
-                            self.trim(leaving.as_deref());
-                        }
-                        (None, _) if self.wanted.as_deref() == Some(name.as_str()) => {
-                            self.fail_waiting(&format!("could not build {name}"));
-                            self.wanted = None;
-                            self.visible = false;
-                            self.on = false;
-                        }
-                        _ => {}
+                    if let Some(made) = made {
+                        // It gets its pictures when it is first drawn.
+                        self.shelf.add(name, made);
+                    } else if self.wanted.as_deref() == Some(name.as_str()) {
+                        self.fail_waiting(&format!("could not build {name}"));
+                        self.leave(stage.as_mut());
                     }
                     continue;
                 }
@@ -719,12 +699,7 @@ impl Thread {
                             f64::from(frames) / seconds.max(0.001),
                         );
                     }
-                    self.visible = false;
-                    self.on = false;
-                    self.wanted = None;
-                    if let Some(stage) = &mut stage {
-                        stage.rest();
-                    }
+                    self.leave(stage.as_mut());
                     // Nothing will be drawn for the pages still waiting. The
                     // page ignores answers to requests it has since replaced.
                     for (_, page) in self.waiting.drain(..) {
@@ -733,7 +708,7 @@ impl Thread {
                     continue;
                 }
                 Ok(Message::NextLook) => {
-                    if let Some(ready) = self.ready.last_mut().filter(|_| self.on) {
+                    if let Some(ready) = self.shelf.ready.last_mut().filter(|_| self.on) {
                         ready.look = (ready.look + 1) % ready.visualizer.looks();
                         ready.visualizer.set_look(ready.look, false);
                     }
@@ -805,6 +780,11 @@ impl Thread {
                                 stage.detach_surface();
                             }
                             let _ = ack.send(());
+                            // The app may be in the background for long.
+                            self.shelf.rest_except(&[]);
+                            if let Some(stage) = &stage {
+                                release(stage);
+                            }
                             // Nobody can see it until there is a surface again,
                             // which may take longer than the page waits.
                             for (_, page) in self.waiting.drain(..) {
@@ -829,10 +809,10 @@ impl Thread {
             if let Some(index) = self
                 .wanted
                 .as_deref()
-                .and_then(|wanted| self.ready.iter().position(|ready| ready.name == wanted))
+                .and_then(|wanted| self.shelf.position(wanted))
             {
                 // Asked again for the one already on screen.
-                let already = self.on && index + 1 == self.ready.len();
+                let already = self.on && index + 1 == self.shelf.ready.len();
                 let switching = self.on && !already;
                 // A switch made by Shuffle waits for the next downbeat, so the
                 // change lands with the music. The one on screen goes on.
@@ -855,8 +835,8 @@ impl Thread {
                         live: true,
                     };
                     // The most recently shown goes last.
-                    let mut ready = self.ready.remove(index);
-                    match self.ready.last_mut().filter(|_| switching) {
+                    let mut ready = self.shelf.ready.remove(index);
+                    match self.shelf.ready.last_mut().filter(|_| switching) {
                         // A transition from the one on screen.
                         Some(leaving) => {
                             stage.switch(leaving.visualizer.as_mut(), &ready.name, how);
@@ -867,17 +847,23 @@ impl Thread {
                         // It takes the stage, from another or from hiding.
                         ready.visualizer.show();
                     }
-                    self.ready.push(ready);
+                    self.shelf.ready.push(ready);
                     self.wanted = None;
                     self.shuffled = false;
                     self.wait = None;
+                    // Phones have less memory and slower compilers, so there
+                    // each is built when it is first asked for.
+                    if !self.on && !cfg!(target_os = "android") {
+                        // The Visualizer opened: get the others ready to
+                        // switch to, once this one has drawn.
+                        self.prepare
+                            .extend(VISUALIZERS.iter().map(ToString::to_string));
+                    }
                     self.on = true;
                     last = Instant::now();
-                    let leaving = stage.leaving().map(str::to_owned);
-                    self.trim(leaving.as_deref());
                 }
             }
-            let Some(last_index) = self.ready.len().checked_sub(1).filter(|_| self.on) else {
+            let Some(last_index) = self.shelf.ready.len().checked_sub(1).filter(|_| self.on) else {
                 continue;
             };
             // Only the last of a run of sizes is worth allocating for.
@@ -887,26 +873,25 @@ impl Thread {
             }
             // The visualizer being left keeps moving while a transition lasts.
             let leaving_at = stage.leaving().and_then(|name| {
-                self.ready[..last_index]
+                self.shelf.ready[..last_index]
                     .iter()
                     .position(|ready| ready.name == name)
             });
-            let (before, last_ready) = self.ready.split_at_mut(last_index);
+            let (before, last_ready) = self.shelf.ready.split_at_mut(last_index);
             let ready = &mut last_ready[0];
+            for (index, idle) in before.iter_mut().enumerate() {
+                // Off screen, or gone from it now the transition is over.
+                if leaving_at != Some(index) {
+                    idle.rest();
+                }
+            }
             let mut leaving = leaving_at.map(|at| &mut before[at]);
             for visualizer in leaving
                 .iter_mut()
                 .map(|leaving| &mut **leaving)
                 .chain([&mut *ready])
             {
-                if visualizer.size != stage.size() {
-                    visualizer.size = stage.size();
-                    visualizer.visualizer.resize(
-                        stage.device(),
-                        visualizer.size.0,
-                        visualizer.size.1,
-                    );
-                }
+                visualizer.fit(stage.device(), stage.size());
             }
             let now = Instant::now();
             if now.duration_since(checked) >= DISPLAY_CHECK {
@@ -961,6 +946,18 @@ impl Thread {
                 Drawn::Retry => {}
             }
         }
+    }
+}
+
+/// Waits for the GPU to finish the last frame, so that memory let go of since
+/// is freed now. Otherwise it waits for the next frame, and none is coming.
+fn release(stage: &Stage) {
+    let done = stage.device().poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: Some(RELEASE_WAIT),
+    });
+    if let Err(err) = done {
+        log::warn!("visualizer: the GPU is slow to free memory: {err}");
     }
 }
 

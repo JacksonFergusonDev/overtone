@@ -4,8 +4,8 @@
 //! `memory <scene>[,<scene>...] [WIDTHxHEIGHT]`
 //!
 //! For the visualizers named, built side by side in one process: the process's
-//! memory with them drawing at full size, with their pictures shrunk to
-//! almost nothing, and once they are dropped. Also how long the first frame
+//! memory with them drawing at full size, while they rest without their
+//! pictures, and once they are dropped. Also how long the first frame
 //! takes after each. Run one scene per process, since the GPU driver keeps
 //! some memory of whatever ran before.
 
@@ -20,8 +20,6 @@ use shared::{Choice, Options, Scene};
 
 const STEP: f32 = 1.0 / 60.0;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
-/// Small enough to cost nothing, large enough for every bloom level.
-const SMALL: (u32, u32) = (64, 64);
 
 struct Bench {
     device: wgpu::Device,
@@ -170,9 +168,9 @@ fn main() {
     let kept = bench.memory() - empty;
 
     for scene in &mut scenes {
-        scene.resize(&bench.device, SMALL.0, SMALL.1);
+        scene.rest();
     }
-    let shrunk = bench.memory() - empty;
+    let rested = bench.memory() - empty;
     let started = Instant::now();
     for scene in &mut scenes {
         scene.resize(&bench.device, size.0, size.1);
@@ -194,7 +192,7 @@ fn main() {
         rebuilt += took;
     }
     println!(
-        "{names}: kept {kept:.0} MB, shrunk {shrunk:.0} MB, dropped {dropped:.0} MB | \
+        "{names}: kept {kept:.0} MB, rested {rested:.0} MB, dropped {dropped:.0} MB | \
          first build {first:.0} ms, rebuilt {rebuilt:.0} ms, regrown {regrown:.0} ms, \
          ordinary frame {frame:.1} ms | empty process {empty:.0} MB"
     );

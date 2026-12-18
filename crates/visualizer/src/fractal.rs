@@ -120,6 +120,10 @@ impl crate::Visualizer for Fractal {
         self.set_look(index, jump);
     }
 
+    fn rest(&mut self) {
+        self.gpu.rest();
+    }
+
     fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         self.resize(device, width, height);
     }

@@ -1,5 +1,6 @@
 import { backend } from "../backend";
 import { isMac } from "../platform";
+import { useVisualizer } from "../../store/visualizer";
 import { NativeStage } from "./nativeStage";
 
 /** How long after launch to open the GPU, so the first paint goes first. */
@@ -27,8 +28,9 @@ export function onStageChange(listener: () => void): () => void {
 }
 
 /**
- * Opens the GPU and builds every native visualizer soon after launch, so the
- * Visualizer is ready the first time you open it. Only on macOS for now,
+ * Opens the GPU and builds the selected visualizer soon after launch, so the
+ * Visualizer is ready the first time you open it. The others wait until then,
+ * to save their memory if you never do. Only on macOS for now,
  * where the system keeps compiled shaders, so building costs little. Windows
  * compiles them again on every launch, Linux would move the web view into
  * its overlay while you use the app, and Android has no GPU until the
@@ -37,7 +39,8 @@ export function onStageChange(listener: () => void): () => void {
 export function openStageAfterLaunch(): () => void {
   if (!isMac()) return () => undefined;
   const timer = window.setTimeout(() => {
-    void appStage.open();
+    const { scene } = useVisualizer.getState();
+    void appStage.open(scene === "shuffle" ? null : scene);
   }, OPEN_AFTER_LAUNCH_MS);
   return () => window.clearTimeout(timer);
 }

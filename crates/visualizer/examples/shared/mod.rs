@@ -216,6 +216,12 @@ impl Scene {
         each!(self, scene => scene.resize(device, width, height));
     }
 
+    #[allow(dead_code)] // Only the memory example lets go of pictures.
+    pub fn rest(&mut self) {
+        use overtone_visualizer::Visualizer as _;
+        each!(self, scene => scene.rest());
+    }
+
     pub fn set_look(&mut self, index: usize, jump: bool) {
         each!(self, scene => scene.set_look(index, jump));
     }

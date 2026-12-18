@@ -90,23 +90,24 @@ export class NativeStage {
   ) {}
 
   /**
-   * Asks what this system can draw natively, and has Rust build all of it.
+   * Asks what this system can draw natively, and has Rust build `first` so
+   * that it shows at once. Rust builds the others when the first one shows.
    * Asking again waits for the same answer.
    */
-  open(): Promise<void> {
-    this.opening ??= this.load();
+  open(first: string | null = null): Promise<void> {
+    this.opening ??= this.load(first);
     return this.opening;
   }
 
-  private async load(): Promise<void> {
+  private async load(first: string | null): Promise<void> {
     try {
       // A reloaded page may have left a visualizer running behind it.
       await this.backend.hideNativeVisualizer();
       for (const name of await this.backend.nativeVisualizers()) {
         this.available.add(name);
       }
-      for (const name of this.available) {
-        await this.backend.prepareNativeVisualizer(name);
+      if (first !== null && this.available.has(first)) {
+        await this.backend.prepareNativeVisualizer(first);
       }
     } catch (err) {
       // Whatever it found before the failure stays available.

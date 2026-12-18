@@ -13,6 +13,13 @@
     target_os = "linux"
 ))]
 mod renderer;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "linux"
+))]
+mod shelf;
 
 use std::sync::Mutex;
 
