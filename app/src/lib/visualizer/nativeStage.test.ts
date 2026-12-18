@@ -16,6 +16,7 @@ function backend(overrides: Partial<NativeStageBackend> = {}) {
     hideNativeVisualizer: vi.fn(async () => undefined),
     nextNativeLook: vi.fn(async () => undefined),
     setNativeBeats: vi.fn(async () => undefined),
+    setNativeMusic: vi.fn(async () => undefined),
     ...overrides,
   };
 }
@@ -228,5 +229,41 @@ describe("NativeStage", () => {
       ...AREA,
       width: 900,
     });
+  });
+
+  it("tells Rust which track has a music map, once, and again after a show", async () => {
+    const { calls, stage } = await openStage();
+    stage.setMusic(7);
+    // Nothing is showing yet, so nothing is sent.
+    expect(calls.setNativeMusic).not.toHaveBeenCalled();
+    stage.want("particles");
+    await vi.waitFor(() =>
+      expect(calls.setNativeMusic).toHaveBeenCalledWith(7),
+    );
+    stage.setMusic(7);
+    stage.setMusic(7);
+    expect(calls.setNativeMusic).toHaveBeenCalledTimes(1);
+    stage.setMusic(null);
+    await vi.waitFor(() =>
+      expect(calls.setNativeMusic).toHaveBeenLastCalledWith(null),
+    );
+  });
+
+  it("sends the tracks in the order they changed, however slowly one loads", async () => {
+    const order: (number | null)[] = [];
+    let release = () => {};
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    const { stage } = await openStage({
+      setNativeMusic: vi.fn(async (id: number | null) => {
+        if (id === 1) await slow;
+        order.push(id);
+      }),
+    });
+    stage.want("particles");
+    await vi.waitFor(() => expect(order).toEqual([null]));
+    stage.setMusic(1);
+    stage.setMusic(2);
+    release();
+    await vi.waitFor(() => expect(order).toEqual([null, 1, 2]));
   });
 });

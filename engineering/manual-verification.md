@@ -606,6 +606,15 @@ Oscilloscope is drawn by `crates/visualizer` now. Its shaders were checked on Me
 - [ ] On a 2560x1720 or larger window, the log's `visualizer: drew ... a second` line stays at the display's rate with **Oscilloscope** shown, and the picture is sharp (the pace only lowers it on a slow GPU).
 - [ ] In the second look, the sines and the partial-sum overlay line up with the waveform rows they come from (the overlay follows the composite trace closely on a steady tone).
 
+## Music data on the native stage
+
+The native stage now computes the track's music state (instrument levels, section and next section, anticipation and release, a palette, and the bar phase) and shares one set of music events across visualizers. No visualizer reads it yet, so there is nothing to see until a port does. Check these when the first one does.
+
+- [ ] **A track with a music map:** in a native visualizer that reads `BeatState.music`, a vocal passage lifts the vocal-driven part and an instrumental passage leaves it flat. Check a Mac with Music Understanding and a Linux or Windows computer with Overtone's own maps.
+- [ ] **A track whose map isn't ready:** play a track that was never analyzed. The visualizer starts on the audio alone (`music.has_map` false), and picks up the map without a jump a few seconds after the analysis finishes.
+- [ ] **Seek:** drag the playhead across a drop and back. Bar-locked motion lands on the beat at once, with no catching up, and the colors glide to the new section instead of cutting.
+- [ ] **Shared events:** switch to a visualizer in the middle of a drop. It opens with the drop already in progress, not at rest.
+
 ## Linux setup and platform boundary
 
 The Mac side is checked (see [platform boundary](platform-boundary.md#checked-on-apple-silicon)). One decision is left.

@@ -7,13 +7,14 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use overtone_audio::PlaybackEngine;
-use overtone_core::model::BeatStructure;
+use overtone_core::model::{BeatStructure, MusicMap};
 use overtone_underlay::{Area, Underlay};
 use overtone_visualizer::Visualizer;
 use overtone_visualizer::black_hole::{self, BlackHole};
 use overtone_visualizer::fractal::Fractal;
-use overtone_visualizer::frame::{BeatState, Frame};
+use overtone_visualizer::frame::Frame;
 use overtone_visualizer::ink::{self, Ink};
+use overtone_visualizer::music::Conductor;
 use overtone_visualizer::oscilloscope::{self, Oscilloscope};
 use overtone_visualizer::pace::Display;
 use overtone_visualizer::particles::{Particles, Quality};
@@ -67,6 +68,7 @@ enum Message {
     Hide,
     NextLook,
     Beats(Option<Box<BeatStructure>>),
+    Music(Option<Arc<MusicMap>>),
     Display(Display),
     #[cfg(target_os = "android")]
     Surface(overtone_underlay::SurfaceEvent),
@@ -265,7 +267,7 @@ impl Renderer {
             messages: messages.clone(),
             look_up,
             player: Arc::clone(player),
-            beats: None,
+            conductor: Conductor::default(),
             size: (1, 1),
             visible: false,
             wanted: None,
@@ -390,6 +392,10 @@ impl Renderer {
         let _ = self.messages.send(Message::Beats(beats.map(Box::new)));
     }
 
+    pub fn set_music(&self, map: Option<MusicMap>) {
+        let _ = self.messages.send(Message::Music(map.map(Arc::new)));
+    }
+
     fn set_visible(&self, visible: bool) {
         let underlay = Arc::clone(&self.underlay);
         (self.on_main)(Box::new(move || underlay.set_visible(visible)));
@@ -410,7 +416,9 @@ struct Thread {
     messages: Sender<Message>,
     look_up: LookUp,
     player: Arc<PlaybackEngine>,
-    beats: Option<Box<BeatStructure>>,
+    /// The beats and music map of the playing track, and the music events
+    /// that every visualizer shares.
+    conductor: Conductor,
     size: (u32, u32),
     visible: bool,
     /// Visualizer requested by the most recent `Show`.
@@ -646,7 +654,11 @@ impl Thread {
                     continue;
                 }
                 Ok(Message::Beats(beats)) => {
-                    self.beats = beats;
+                    self.conductor.set_beats(beats);
+                    continue;
+                }
+                Ok(Message::Music(map)) => {
+                    self.conductor.set_map(map);
                     continue;
                 }
                 Ok(Message::Display(display)) => {
@@ -775,7 +787,10 @@ impl Thread {
                     }
                     Frame::default()
                 });
-                let beat = BeatState::at(self.beats.as_deref(), frame.position);
+                // One conductor serves every visualizer, so the events stay
+                // warm when another one takes over.
+                let beat = self.conductor.step(dt, &frame);
+                ready.visualizer.hear(self.conductor.events());
                 stage.draw(ready.visualizer.as_mut(), dt, &frame, &beat)
             });
             covered = drawn == Drawn::Occluded;

@@ -17,7 +17,7 @@ mod renderer;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use overtone_core::model::BeatStructure;
+use overtone_core::model::{BeatStructure, MusicMap};
 use overtone_visualizer::pace::{Display, PAGE, Pace};
 
 use crate::error::CommandError;
@@ -237,6 +237,11 @@ impl Stage {
         self.with(|renderer| renderer.set_beats(beats))
     }
 
+    /// The playing track's music map, or none while it has none.
+    pub fn set_music(&self, map: Option<MusicMap>) -> Result<(), CommandError> {
+        self.with(|renderer| renderer.set_music(map))
+    }
+
     fn with(&self, f: impl FnOnce(&renderer::Renderer)) -> Result<(), CommandError> {
         if let Some(renderer) = self.lock()?.as_ref() {
             f(renderer);
@@ -297,6 +302,10 @@ impl Stage {
     }
 
     pub fn set_beats(&self, _beats: Option<BeatStructure>) -> Result<(), CommandError> {
+        Ok(())
+    }
+
+    pub fn set_music(&self, _map: Option<MusicMap>) -> Result<(), CommandError> {
         Ok(())
     }
 }

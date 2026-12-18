@@ -598,6 +598,12 @@ export const commands = {
   /** The playing track's beats, which native visualizers follow. */
   setNativeBeats: (beats: BeatStructure | null) =>
     invoke<void>("set_native_beats", { beats }),
+  /**
+   * The playing track, whose stored music map the native visualizers follow
+   * (Rust reads it itself), or null while the track has none.
+   */
+  setNativeMusic: (trackId: TrackId | null) =>
+    invoke<void>("set_native_music", { trackId }),
   analyzeTrackBeats: (trackId: TrackId) =>
     invoke<BeatStructure>("analyze_track_beats", { trackId }),
   /** Streams commands from media keys, Control Center, and AirPods. */

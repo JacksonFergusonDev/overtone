@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use overtone_core::model::BeatStructure;
+use overtone_core::model::{BeatStructure, MusicMap, TrackId};
 use tauri::{AppHandle, Manager, Runtime, State, Webview};
 
 use super::join_error;
@@ -94,4 +94,34 @@ pub fn set_native_beats(
     beats: Option<BeatStructure>,
 ) -> Result<(), CommandError> {
     state.stage().set_beats(beats)
+}
+
+/// The playing track, so that the native visualizers can follow its stored
+/// music map, or none while it has none yet. Rust reads the map itself, so
+/// the page never ships it over. The page says so again once an analysis
+/// finishes.
+#[tauri::command]
+pub async fn set_native_music<R: Runtime>(
+    app: AppHandle<R>,
+    track_id: Option<TrackId>,
+) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let map = match track_id {
+            Some(id) => stored_music_map(&state, id)?,
+            None => None,
+        };
+        state.stage().set_music(map)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+/// The track's stored music map, from Music Understanding or Overtone's own
+/// analysis. Never starts an analysis.
+fn stored_music_map(state: &AppState, track_id: TrackId) -> Result<Option<MusicMap>, CommandError> {
+    state.with_library(|library| {
+        let hash = library.track(track_id)?.audio_hash;
+        overtone_core::music_map::load_any(library, track_id, hash.as_deref())
+    })
 }
