@@ -247,12 +247,11 @@ fn the_host_stores_the_time_the_edit_was_made_not_when_it_arrived() {
     host.send(set_title(&host, "Old"), 60_000);
     host.send(review(&host, ReviewStatus::VerifiedOk), 60_000);
     host.send(unassign(&host, vibe), 50_000);
-    let after = now_ms();
-    // Arrival fell between `before` and `after`, so the stored edit time must
-    // lie within `[before - age, after - age]` rather than at arrival.
+    // Arrival fell between `before` and `now_ms()`, so the stored edit time
+    // must lie within `[before - age, now_ms() - age]` rather than at arrival.
     let made = |at: Option<i64>, age: i64| {
         let at = at.expect("time");
-        at >= before - age && at <= after - age
+        at >= before - age && at <= now_ms() - age
     };
     let title = |host: &Host| {
         host.lib
