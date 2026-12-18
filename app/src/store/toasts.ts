@@ -26,6 +26,12 @@ export function dismissToast(id: number): void {
   }));
 }
 
+export function resetToasts(): void {
+  for (const timer of timers.values()) clearTimeout(timer);
+  timers.clear();
+  useToasts.setState({ toasts: [] });
+}
+
 /** Shows a message; info clears after 4 s, errors after 10 s. */
 export function showToast(kind: ToastKind, message: string): number {
   const id = nextId;

@@ -5,7 +5,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TRACK_DRAG_TYPE } from "./TrackTable";
 import { startTrackDrag } from "../store/trackDrag";
 import {
@@ -29,6 +29,10 @@ vi.mock("../lib/backend", () => import("../test/backendMock"));
 beforeEach(() => {
   resetBackend();
   resetStores();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("QuickDoubleView", () => {
@@ -444,8 +448,10 @@ describe("Quick Double and the library player", () => {
 
   it("pauses the double on leaving and plays the library track again from where it was", async () => {
     await renderApp();
+    vi.useFakeTimers();
     act(() => playTrack(1));
-    await waitFor(() => expect(backend.playerLoad).toHaveBeenCalledTimes(1));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(backend.playerLoad).toHaveBeenCalledTimes(1);
     act(() => seek(42));
 
     act(() => setView("double"));
@@ -454,16 +460,16 @@ describe("Quick Double and the library player", () => {
 
     act(() => setView("library"));
     expect(useQuickDouble.getState().playing).toBe(false);
-    await waitFor(() => expect(backend.doublePause).toHaveBeenCalled());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(backend.doublePause).toHaveBeenCalled();
 
     // The engine dropped the library track for the double: play loads it again.
     backend.playerSeek.mockClear();
     act(() => togglePlay());
-    await waitFor(() => expect(backend.playerLoad).toHaveBeenCalledTimes(2));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(backend.playerLoad).toHaveBeenCalledTimes(2);
     expect(backend.playerLoad).toHaveBeenLastCalledWith(1, true);
-    await waitFor(() =>
-      expect(backend.playerSeek).toHaveBeenCalledWith(expect.closeTo(42, 0)),
-    );
+    expect(backend.playerSeek).toHaveBeenCalledWith(expect.closeTo(42, 0));
     expect(backend.playerPlay).not.toHaveBeenCalled();
   });
 

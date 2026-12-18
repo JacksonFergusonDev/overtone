@@ -119,6 +119,14 @@ impl Pair {
             .expect("queue");
     }
 
+    fn queue_at(&self, op: &CompanionOp, created_at: i64) {
+        let id = format!("op-{}", uuid::Uuid::new_v4());
+        let payload = serde_json::to_string(op).expect("json");
+        self.phone
+            .enqueue_companion_op_at(&id, HOST, op.kind_str(), &payload, created_at)
+            .expect("queue");
+    }
+
     fn pending(&self) -> u64 {
         self.phone.companion_outbox_count(HOST).expect("count")
     }
@@ -229,21 +237,24 @@ fn stranger() -> (String, std::sync::mpsc::Receiver<String>) {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { return };
-            let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(300)));
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
             let mut request = Vec::new();
             let mut buffer = [0u8; 4096];
             while let Ok(count @ 1..) = stream.read(&mut buffer) {
                 request.extend_from_slice(&buffer[..count]);
+                if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
             }
-            let _ = stream.write_all(
-                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            );
             if sender
                 .send(String::from_utf8_lossy(&request).into_owned())
                 .is_err()
             {
                 return;
             }
+            let _ = stream.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
         }
     });
     (url, received)
@@ -266,8 +277,18 @@ fn a_stranger_at_the_first_address_gets_no_secrets_and_does_not_hide_the_answer(
     request.code = code;
     CompanionClient::pair_at_any(&urls, &request).expect("pair at the second address");
 
-    let seen: Vec<String> = received.try_iter().collect();
-    assert_eq!(seen.len(), 2, "asked once per attempt: {seen:?}");
+    let seen = [
+        received
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("first stranger request"),
+        received
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("second stranger request"),
+    ];
+    assert!(
+        received.try_recv().is_err(),
+        "expected exactly 2 stranger requests"
+    );
     for request in seen {
         assert!(request.starts_with("GET /v1/identity "), "{request}");
         assert!(!request.contains("earlier-token"), "{request}");
@@ -609,16 +630,25 @@ fn the_newer_edit_wins() {
         .expect("report");
     pair.sync();
     let local = pair.phone_id(track);
-    let edit_on_phone = |pair: &Pair, value: &str| {
+    let now = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis(),
+    )
+    .expect("fits");
+    let edit_on_phone_at = |pair: &Pair, value: &str, at: i64| {
         pair.phone
-            .set_user_field(local, MetadataField::Label, Some(value))
+            .set_user_field_at(local, MetadataField::Label, Some(value), at)
             .expect("edit");
-        pair.queue(&CompanionOp::SetFieldOverride {
-            remote_track_id: track.0,
-            field: MetadataField::Label,
-            value: Some(value.to_string()),
-        });
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        pair.queue_at(
+            &CompanionOp::SetFieldOverride {
+                remote_track_id: track.0,
+                field: MetadataField::Label,
+                value: Some(value.to_string()),
+            },
+            at,
+        );
     };
     let label = |library: &Library, id: TrackId| {
         library
@@ -627,18 +657,21 @@ fn the_newer_edit_wins() {
             .value
     };
 
-    // The phone edits first, then the desktop. The phone syncs last.
-    edit_on_phone(&pair, "older");
-    pair.queue(&CompanionOp::SetReview {
-        remote_track_id: track.0,
-        review: ReviewStatus::ReplaceWanted,
-    });
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    // The phone edits first (60 s ago), then the desktop (30 s ago). The phone
+    // syncs last.
+    edit_on_phone_at(&pair, "older", now - 60_000);
+    pair.queue_at(
+        &CompanionOp::SetReview {
+            remote_track_id: track.0,
+            review: ReviewStatus::ReplaceWanted,
+        },
+        now - 60_000,
+    );
     pair.desktop
-        .set_user_field(track, MetadataField::Label, Some("newer"))
+        .set_user_field_at(track, MetadataField::Label, Some("newer"), now - 30_000)
         .expect("edit");
     pair.desktop
-        .set_review(track, ReviewStatus::VerifiedOk)
+        .set_review_at(track, ReviewStatus::VerifiedOk, now - 30_000)
         .expect("review");
     let summary = pair.sync();
     assert_eq!((summary.ops_pushed, summary.ops_skipped), (0, 2));
@@ -647,9 +680,15 @@ fn the_newer_edit_wins() {
     let review = pair.desktop.track(track).expect("track").quality;
     assert_eq!(review.expect("report").review, ReviewStatus::VerifiedOk);
 
-    // The phone edits last.
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    edit_on_phone(&pair, "newest");
+    // The phone edits last (now, 30 s after the desktop's edit).
+    pair.phone
+        .set_user_field(local, MetadataField::Label, Some("newest"))
+        .expect("edit");
+    pair.queue(&CompanionOp::SetFieldOverride {
+        remote_track_id: track.0,
+        field: MetadataField::Label,
+        value: Some("newest".to_string()),
+    });
     assert_eq!(pair.sync().ops_pushed, 1);
     assert_eq!(label(&pair.desktop, track).as_deref(), Some("newest"));
 }

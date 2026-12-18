@@ -1015,7 +1015,12 @@ fn a_server_that_disappears_ends_the_pass_after_one_more_file() {
         if !stopped_once.replace(true) {
             // The first file is in. Now the server goes away.
             w.server.shutdown();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             while std::net::TcpStream::connect(addr).is_ok() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "server at {addr} still accepted connections 10s after shutdown"
+                );
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }

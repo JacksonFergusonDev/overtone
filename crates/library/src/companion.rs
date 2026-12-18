@@ -971,6 +971,26 @@ impl Library {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Like [`Self::enqueue_companion_op`], but records an explicit wall-clock
+    /// timestamp with no monotonic boot offset so callers (and tests) can place
+    /// an edit at a known time.
+    pub fn enqueue_companion_op_at(
+        &self,
+        op_id: &str,
+        host_id: &str,
+        kind: &str,
+        payload: &str,
+        created_at: i64,
+    ) -> Result<i64, LibraryError> {
+        self.conn.execute(
+            "INSERT INTO companion_outbox \
+             (op_id, host_id, kind, payload, created_at, boot_id, since_boot_ms) \
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL)",
+            params![op_id, host_id, kind, payload, created_at],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
     pub fn list_companion_outbox(
         &self,
         host_id: &str,

@@ -535,7 +535,13 @@ fn show_summarizes_serato_cues_loops_and_beatgrid() {
         .args(["show", serato.to_str().expect("utf8")])
         .output()
         .expect("run cli");
-    assert!(output.status.success());
+    assert!(
+        output.status.success(),
+        "show failed ({})\nstdout: {}\nstderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("Serato"), "{text}");
     assert!(text.contains("beatgrid"), "{text}");

@@ -3,9 +3,10 @@
 
 mod common;
 
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use common::*;
 use overtone_audio::tags::raw::{self, Container};
@@ -23,9 +24,16 @@ fn crash_child() {
         return;
     };
     let path = Path::new(&path);
+    let mut stdout = std::io::stdout().lock();
+    let _ = writeln!(stdout, "started");
+    let _ = stdout.flush();
     let mut i = 0u64;
     loop {
         write_comment(&ProtectedRoots::none(), path, Some(&format!("#n{i}"))).expect("write");
+        if i == 0 {
+            let _ = writeln!(stdout, "wrote");
+            let _ = stdout.flush();
+        }
         i += 1;
     }
 }
@@ -46,8 +54,28 @@ fn crash_mid_write_leaves_a_valid_file() {
         let mut child = Command::new(std::env::current_exe().expect("exe"))
             .args(["--exact", "crash_child", "--ignored", "--nocapture"])
             .env(CHILD_ENV, &path)
+            .stdout(Stdio::piped())
             .spawn()
             .expect("spawn");
+        let stdout = child.stdout.take().expect("piped stdout");
+        let mut reader = BufReader::new(stdout);
+        // Wait for the child to start (and in round 0, complete at least one
+        // write) so slow process startup on CI never kills every round before
+        // `crash_child` has begun writing.
+        let target = if round == 0 { "wrote" } else { "started" };
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let read = reader.read_line(&mut line).expect("read child stdout");
+            assert!(
+                read > 0 && Instant::now() < deadline,
+                "child exited or timed out before {target} in round {round}"
+            );
+            if line.trim() == target {
+                break;
+            }
+        }
         std::thread::sleep(Duration::from_millis(40 + round * 37));
         child.kill().expect("kill");
         child.wait().expect("wait");

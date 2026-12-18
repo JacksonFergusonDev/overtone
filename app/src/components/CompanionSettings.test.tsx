@@ -1,6 +1,12 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleAndroidBack } from "../lib/androidBack";
 import { backend } from "../lib/backend";
 import * as platform from "../lib/platform";
@@ -37,6 +43,10 @@ describe("CompanionCard", () => {
     vi.restoreAllMocks();
     useUi.setState({ view: "settings", modal: null });
     useLibrary.setState({ vibes: [] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("turns off hosting for phones while this Mac mirrors a home server", async () => {
@@ -132,6 +142,7 @@ describe("CompanionCard", () => {
   });
 
   it("ends the pairing on screen once a phone has used the code", async () => {
+    vi.useFakeTimers();
     vi.spyOn(platform, "isAndroid").mockReturnValue(false);
     useToasts.setState({ toasts: [] });
     const server = {
@@ -154,11 +165,12 @@ describe("CompanionCard", () => {
       code: "654321",
       expires_at: Date.now() + 300_000,
     });
-    const user = userEvent.setup();
     render(<CompanionCard />);
-    await user.click(screen.getByRole("button", { name: /Pair a phone/i }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    fireEvent.click(screen.getByRole("button", { name: /Pair a phone/i }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
     expect(
-      await screen.findByRole("img", { name: "Pairing QR code" }),
+      screen.getByRole("img", { name: "Pairing QR code" }),
     ).toBeInTheDocument();
 
     status.mockResolvedValue({
@@ -173,9 +185,8 @@ describe("CompanionCard", () => {
         },
       ],
     });
-    await waitFor(() => expect(screen.queryByText("654321")).toBeNull(), {
-      timeout: 4000,
-    });
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.queryByText("654321")).toBeNull();
     expect(screen.getByText("Pixel")).toBeInTheDocument();
     expect(useToasts.getState().toasts.map((t) => t.message)).toContain(
       "Paired with Pixel.",
