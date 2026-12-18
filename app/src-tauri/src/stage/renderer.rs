@@ -70,6 +70,7 @@ type OnMain = Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
 /// How the drawing thread gets somewhere to draw.
 enum Opening {
     /// Into a native view, from the start.
+    #[cfg(not(target_os = "linux"))]
     Surface(wgpu::Surface<'static>),
     /// Into memory, for the page's drawing area to paint.
     #[cfg(target_os = "linux")]
@@ -270,6 +271,7 @@ impl Renderer {
             .spawn(move || {
                 let _done = SetOnDrop(done);
                 let opened = match opening {
+                    #[cfg(not(target_os = "linux"))]
                     Opening::Surface(surface) => {
                         Some(pollster::block_on(Stage::open(&instance, surface)))
                     }
@@ -309,6 +311,8 @@ impl Renderer {
     pub fn show(&self, visualizer: &str, area: StageArea) -> Result<(), CommandError> {
         let gone = || CommandError::internal("the visualizer stopped");
         self.set_area(area);
+        // Visible first, so that Linux's drawing area takes the first frames.
+        self.set_visible(true);
         let (shown, answer) = mpsc::channel();
         self.messages
             .send(Message::Show {
@@ -316,7 +320,6 @@ impl Renderer {
                 shown,
             })
             .map_err(|_| gone())?;
-        self.set_visible(true);
         let result = match answer.recv_timeout(FIRST_FRAME) {
             Ok(result) => result.map_err(CommandError::internal),
             Err(RecvTimeoutError::Timeout) => Err(CommandError::internal(

@@ -582,7 +582,7 @@ Use a real Linux desktop, not a container: CI already installs both packages and
 
 ## GPU visualizers on Windows and Linux
 
-Particles, Black Hole, and Ink are drawn with wgpu on these systems too, and the page no longer has WebGL versions of them. CI builds and tests the code, and a Linux VM showed the picture under the page with a software renderer, but nobody has watched them on a real GPU yet. Run the log with `RUST_LOG=info` to see the `visualizer:` lines.
+Particles, Black Hole, and Ink are drawn with wgpu on these systems too, and the page no longer has WebGL versions of them. On Linux they were seen drawing under the page in a VM on X11 with llvmpipe, and typing still worked after the web view moved. Nobody has run the Windows version, or either on a real GPU, or Linux on Wayland. Run the log with `RUST_LOG=info` to see the `visualizer:` lines.
 
 - [ ] **Linux, X11 and Wayland:** in a GNOME session on Wayland and in an X11 session, open **Particles**, **Black Hole**, and **Ink** while a track plays. The picture fills the area behind the controls with no gap or offset, the scene picker, title, and timeline stay on top and clickable, and the log names the Vulkan GPU in `visualizer: drawing with`. Resize the window and go fullscreen: the picture follows without a stretched frame lasting more than a moment.
 - [ ] **Linux, after the move into the overlay:** typing in the library search, keyboard shortcuts, scrolling, drag and drop of files onto the window, and right-click menus all still work after the Visualizer has been opened once. (The web view moves into a GTK overlay when the app starts its visualizer stage.)

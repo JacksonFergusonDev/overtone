@@ -1,5 +1,5 @@
 use std::num::NonZeroIsize;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle,
@@ -111,9 +111,15 @@ pub struct Underlay {
 
 impl Underlay {
     /// Adds a hidden child window to `parent`, below its other children,
-    /// which include the web view. Call it on the thread that owns `parent`,
-    /// once per window, because the child stays until the parent goes.
+    /// which include the web view. Call it on the thread that owns `parent`.
+    /// The child stays until the parent goes, so later calls for the same
+    /// parent return the same one.
     pub fn behind(parent: NonZeroIsize) -> Option<Self> {
+        static MADE: Mutex<Vec<Underlay>> = Mutex::new(Vec::new());
+        let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(existing) = made.iter().find(|underlay| underlay.parent == parent) {
+            return Some(*existing);
+        }
         let class = register_class()?;
         // SAFETY: the class is registered, the parent is a live window of
         // this thread, and every pointer argument is null or a static string.
@@ -139,6 +145,7 @@ impl Underlay {
         let window = NonZeroIsize::new(window as isize)?;
         let underlay = Self { window, parent };
         underlay.to_bottom(SWP_NOMOVE | SWP_NOSIZE);
+        made.push(underlay);
         Some(underlay)
     }
 

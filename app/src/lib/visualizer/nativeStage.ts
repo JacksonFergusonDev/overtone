@@ -55,6 +55,8 @@ export class NativeStage {
   /** Why each visualizer that failed to start did. */
   private readonly failed = new Map<string, string>();
   private opened = false;
+  /** Why asking what this system can draw failed, if it did. */
+  private openFailure: string | null = null;
   private wanted: string | null = null;
   private shown: string | null = null;
   private area: StageArea | null = null;
@@ -78,8 +80,9 @@ export class NativeStage {
       for (const name of this.available) {
         await this.backend.prepareNativeVisualizer(name);
       }
-    } catch {
+    } catch (err) {
       // Whatever it found before the failure stays available.
+      this.openFailure = reasonOf(err);
     }
     this.opened = true;
     this.onUnavailable();
@@ -96,12 +99,21 @@ export class NativeStage {
    */
   unavailable(visualizer: string): string | null {
     if (!this.opened) return null;
-    if (!this.available.has(visualizer)) return NO_NATIVE_STAGE;
+    if (!this.available.has(visualizer)) {
+      return this.openFailure ?? NO_NATIVE_STAGE;
+    }
     return this.failed.get(visualizer) ?? null;
   }
 
   /** Tries again the visualizers that failed, the next time they are wanted. */
   retry(): void {
+    if (this.openFailure !== null) {
+      this.openFailure = null;
+      this.opened = false;
+      this.onUnavailable();
+      void this.open();
+      return;
+    }
     if (this.failed.size === 0) return;
     this.failed.clear();
     this.onUnavailable();

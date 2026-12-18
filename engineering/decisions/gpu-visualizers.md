@@ -1,6 +1,6 @@
 # GPU visualizers in Rust with wgpu
 
-**Status:** the app draws Particles, Black Hole, and Ink only with `crates/visualizer`, on macOS, Android, Windows, and Linux. The page's WebGL versions are gone ([#131](https://github.com/JacksonFergusonDev/overtone/issues/131)). Windows and Linux have only been compiled and tested in CI and a Linux VM, not tried on real GPUs yet (see [manual verification](../manual-verification.md#gpu-visualizers-on-windows-and-linux)).
+**Status:** the app draws Particles, Black Hole, and Ink only with `crates/visualizer`, on macOS, Android, Windows, and Linux. The page's WebGL versions are gone ([#131](https://github.com/JacksonFergusonDev/overtone/issues/131)). On Linux, all three were seen drawing under the page in an Ubuntu 24.04 arm64 VM, on X11 under Xvfb with llvmpipe, the software Vulkan driver, where they settled at 30 frames a second at 60% size. The Windows code compiles, but nobody has run it. Neither has been tried on a real GPU, and Linux not on Wayland (see [manual verification](../manual-verification.md#gpu-visualizers-on-windows-and-linux)).
 
 ## Decision
 

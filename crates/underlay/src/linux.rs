@@ -82,6 +82,9 @@ impl Shared {
 /// What only the GTK thread may touch.
 struct Canvas {
     area: gtk::DrawingArea,
+    /// What the underlay shares with the drawing thread, for a stage that
+    /// starts again after its GPU failed.
+    shared: Arc<Shared>,
     /// The frame on screen, painted again whenever GTK asks.
     shown: Option<cairo::ImageSurface>,
 }
@@ -117,15 +120,15 @@ impl std::fmt::Debug for Underlay {
 impl Underlay {
     /// Moves `webview` into an overlay, above a drawing area that is empty
     /// until frames arrive. Returns `None` off the GTK thread, or if the web
-    /// view isn't packed in a box as Tauri packs it. Call it once per app,
-    /// because the drawing area stays until the app quits.
+    /// view isn't packed in a box as Tauri packs it. The drawing area stays
+    /// until the app quits, so later calls return the same one.
     pub fn behind(webview: &PlatformWebview) -> Option<Self> {
         if !gtk::is_initialized_main_thread() {
             return None;
         }
-        if CANVAS.with_borrow(Option::is_some) {
-            log::warn!("underlay: the page already has a drawing area behind it");
-            return None;
+        let existing = CANVAS.with_borrow(|canvas| canvas.as_ref().map(|c| Arc::clone(&c.shared)));
+        if let Some(shared) = existing {
+            return Some(Self { shared });
         }
         let page = webview.inner();
         let page: &gtk::Widget = page.upcast_ref();
@@ -155,7 +158,11 @@ impl Underlay {
             paint(&painter, cr);
             glib::Propagation::Proceed
         });
-        CANVAS.set(Some(Canvas { area, shown: None }));
+        CANVAS.set(Some(Canvas {
+            area,
+            shared: Arc::clone(&shared),
+            shown: None,
+        }));
         Some(Self { shared })
     }
 
@@ -187,15 +194,16 @@ impl Underlay {
     }
 
     /// Waits a little for GTK to paint the last frame. `false` means it
-    /// hasn't, so the window is probably hidden or covered.
+    /// hasn't, so the window is probably hidden or covered, or that GTK hasn't
+    /// shown the drawing area yet.
     pub fn ready(&self) -> bool {
         let state = self.shared.lock();
         let (state, _) = self
             .shared
             .painted
-            .wait_timeout_while(state, PAINT_WAIT, |state| state.unpainted)
+            .wait_timeout_while(state, PAINT_WAIT, |state| state.unpainted || !state.visible)
             .unwrap_or_else(PoisonError::into_inner);
-        !state.unpainted
+        state.visible && !state.unpainted
     }
 
     /// Hands GTK a frame of `width` × `height` pixels, 4 bytes each, in blue,
@@ -231,8 +239,8 @@ fn paint(shared: &Shared, cr: &cairo::Context) {
         if let Some(picture) = picture {
             canvas.shown = surface(picture);
         }
-        if let (true, Some(area), Some(shown)) = (visible, area, &canvas.shown) {
-            draw(cr, area, shown);
+        if let (true, Some(area)) = (visible, area) {
+            draw(cr, area, canvas.shown.as_ref());
         }
     });
     if painted {
@@ -245,15 +253,15 @@ fn paint(shared: &Shared, cr: &cairo::Context) {
 fn surface(picture: Picture) -> Option<cairo::ImageSurface> {
     let width = i32::try_from(picture.width).ok()?;
     let height = i32::try_from(picture.height).ok()?;
-    // Cairo's ARGB32 is these bytes on a little-endian machine, and every
-    // pixel is opaque, so premultiplying changes nothing.
-    let stride = cairo::Format::ARgb32.stride_for_width(picture.width).ok()?;
+    // Cairo's RGB24 is these bytes on a little-endian machine, with the alpha
+    // byte ignored: the stage's last pass doesn't promise to write it.
+    let stride = cairo::Format::Rgb24.stride_for_width(picture.width).ok()?;
     if stride != width * 4 {
         return None;
     }
     cairo::ImageSurface::create_for_data(
         picture.pixels,
-        cairo::Format::ARgb32,
+        cairo::Format::Rgb24,
         width,
         height,
         stride,
@@ -262,15 +270,19 @@ fn surface(picture: Picture) -> Option<cairo::ImageSurface> {
     .ok()
 }
 
-/// Stretches `shown` over `area`, which is in the page's units.
-fn draw(cr: &cairo::Context, area: Area, shown: &cairo::ImageSurface) {
-    let (width, height) = (f64::from(shown.width()), f64::from(shown.height()));
-    if width <= 0.0 || height <= 0.0 {
-        return;
-    }
+/// Stretches `shown` over `area`, which is in the page's units, or fills it
+/// with black until there is a frame, so the theme's background never shows.
+fn draw(cr: &cairo::Context, area: Area, shown: Option<&cairo::ImageSurface>) {
     let _ = cr.save();
     cr.rectangle(area.x, area.y, area.width, area.height);
     cr.clip();
+    let Some(shown) = shown.filter(|shown| shown.width() > 0 && shown.height() > 0) else {
+        cr.set_source_rgb(0.0, 0.0, 0.0);
+        let _ = cr.paint();
+        let _ = cr.restore();
+        return;
+    };
+    let (width, height) = (f64::from(shown.width()), f64::from(shown.height()));
     cr.translate(area.x, area.y);
     cr.scale(area.width / width, area.height / height);
     if cr.set_source_surface(shown, 0.0, 0.0).is_ok() {

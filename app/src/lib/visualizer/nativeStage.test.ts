@@ -147,11 +147,7 @@ describe("NativeStage", () => {
   });
 
   it("says a system without a native stage can't draw them", async () => {
-    const calls = backend({
-      nativeVisualizers: vi.fn(async () => {
-        throw new Error("not in the desktop app");
-      }),
-    });
+    const calls = backend({ nativeVisualizers: vi.fn(async () => []) });
     const onUnavailable = vi.fn();
     const stage = new NativeStage(calls, vi.fn(), onUnavailable);
     // Too soon to tell while it is still asking.
@@ -160,6 +156,19 @@ describe("NativeStage", () => {
     expect(onUnavailable).toHaveBeenCalledTimes(1);
     expect(stage.unavailable("particles")).toBe(NO_NATIVE_STAGE);
     expect(stage.draws("particles")).toBe(false);
+  });
+
+  it("says why asking failed, and asks again on retry", async () => {
+    const nativeVisualizers = vi
+      .fn<() => Promise<string[]>>()
+      .mockRejectedValueOnce({ message: "visualizer lock poisoned" })
+      .mockResolvedValue(["particles"]);
+    const stage = new NativeStage(backend({ nativeVisualizers }), vi.fn());
+    await stage.open();
+    expect(stage.unavailable("particles")).toBe("visualizer lock poisoned");
+    stage.retry();
+    await vi.waitFor(() => expect(stage.draws("particles")).toBe(true));
+    expect(stage.unavailable("particles")).toBeNull();
   });
 
   it("follows the page and skips moves that change nothing", async () => {
