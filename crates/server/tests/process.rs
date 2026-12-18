@@ -2,6 +2,7 @@
 //! that is where the server runs.
 #![cfg(unix)]
 
+use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -16,7 +17,7 @@ use tempfile::TempDir;
 const TOKEN: &str = "test-token";
 
 /// How long the stand-in ffmpeg takes for one encode.
-const ENCODE: Duration = Duration::from_secs(3);
+const ENCODE: Duration = Duration::from_secs(5);
 
 fn write_track(path: &Path, seed: u64) {
     let signal = Signal {
@@ -48,22 +49,17 @@ fn slow_ffmpeg(dir: &Path) -> std::path::PathBuf {
     path
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("bind")
-        .local_addr()
-        .expect("addr")
-        .port()
-}
-
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    for _ in 0..600 {
+fn wait_until(what: &str, stderr_log: &Path, mut done: impl FnMut() -> bool) {
+    // 5 minutes matches `crates/server/tests/server.rs` for debug-mode audits
+    // on contended CI runners.
+    for _ in 0..3000 {
         if done() {
             return;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    panic!("timed out waiting for {what}");
+    let stderr = std::fs::read_to_string(stderr_log).unwrap_or_default();
+    panic!("timed out waiting for {what}\nserver stderr:\n{stderr}");
 }
 
 fn terminate(child: &mut Child) -> (std::process::ExitStatus, Duration) {
@@ -88,33 +84,43 @@ fn stopping_does_not_wait_for_every_queued_transcode() {
     for n in 0..tracks {
         write_track(&music.join(format!("{n}.flac")), n);
     }
-    let port = free_port();
+    let stderr_path = base.join("server.stderr");
+    let stderr_file = std::fs::File::create(&stderr_path).expect("stderr file");
     let mut server = Command::new(env!("CARGO_BIN_EXE_overtone-server"))
         .arg("run")
         .arg("--state-dir")
         .arg(&state)
         .arg("--music")
         .arg(&music)
-        .args(["--bind", &format!("127.0.0.1:{port}")])
+        .args(["--bind", "127.0.0.1:0"])
         .env("OVERTONE_FFMPEG", slow_ffmpeg(&base))
         // Whatever the stand-in writes stays out of the source tree.
         .current_dir(&base)
-        .stderr(Stdio::null())
+        .stderr(Stdio::from(stderr_file))
         .spawn()
         .expect("start");
 
-    // The first scan and audit must be over, so that only encodes are left to
-    // wait for. A device is added directly: pairing is not what is tested.
+    // The first scan and audit must be over, and the ephemeral bind address
+    // recorded, so that only encodes are left to wait for. A device is added
+    // directly: pairing is not what is tested.
     let library_path = state.join("library.sqlite");
-    wait_until("the audit", || {
+    wait_until("the audit and bind address", &stderr_path, || {
         library_path.exists()
-            && Library::open(&library_path)
-                .and_then(|lib| lib.tracks())
-                .is_ok_and(|all| {
-                    all.len() as u64 == tracks && all.iter().all(|t| t.quality.is_some())
-                })
+            && Library::open(&library_path).is_ok_and(|lib| {
+                lib.setting::<SocketAddr>("server_bind_address")
+                    .ok()
+                    .flatten()
+                    .is_some()
+                    && lib.tracks().is_ok_and(|all| {
+                        all.len() as u64 == tracks && all.iter().all(|t| t.quality.is_some())
+                    })
+            })
     });
     let library = Library::open(&library_path).expect("library");
+    let addr: SocketAddr = library
+        .setting("server_bind_address")
+        .expect("setting")
+        .expect("bind address");
     library
         .insert_companion_device("phone", "Phone", &hash_token(TOKEN))
         .expect("device");
@@ -126,7 +132,7 @@ fn stopping_does_not_wait_for_every_queued_transcode() {
         .map(|track| {
             let dest = out.join(track.id.0.to_string());
             std::thread::spawn(move || {
-                CompanionClient::new(format!("http://127.0.0.1:{port}"), TOKEN).download_audio(
+                CompanionClient::new(format!("http://{addr}"), TOKEN).download_audio(
                     track.id.0,
                     CompanionAudioQuality::Aac256,
                     &dest,
@@ -140,17 +146,22 @@ fn stopping_does_not_wait_for_every_queued_transcode() {
             .lines()
             .count()
     };
-    wait_until("the first encode", || encodes() >= 1);
+    wait_until("the first encode", &stderr_path, || encodes() >= 1);
     // Let the others reach the queue.
     std::thread::sleep(Duration::from_millis(500));
 
     let (status, took) = terminate(&mut server);
-    assert!(status.success(), "{status}");
+    let stderr = std::fs::read_to_string(&stderr_path).unwrap_or_default();
+    assert!(status.success(), "{status}\nserver stderr:\n{stderr}");
     assert!(
-        took < ENCODE * 2,
-        "stopping waited for queued encodes: {took:?}"
+        took < ENCODE * 3,
+        "stopping waited for queued encodes: {took:?}\nserver stderr:\n{stderr}"
     );
-    assert_eq!(encodes(), 1, "no encode was started after the signal");
+    assert_eq!(
+        encodes(),
+        1,
+        "no encode was started after the signal\nserver stderr:\n{stderr}"
+    );
     for request in requests {
         let _ = request.join().expect("thread");
     }

@@ -54,6 +54,7 @@
 
 - Keep library, audio analysis, tagging, and DJ sync behavior shared by the desktop app and CLI in the Rust crates under `crates/`. Keep Tauri commands and CLI presentation in their respective entry points. When changing a CLI command that supports `--json`, keep stdout limited to the JSON payload and suppress progress output in JSON mode.
 - Use fixtures and temporary directories for automated tests that write files, including `tempfile::TempDir` in Rust. Isolate test libraries, audio fixtures, and DJ databases from real user data. Never touch `~/Music`, `_Serato_`, Rekordbox `master.db`, or Traktor `collection.nml` during automated tests.
+- Keep automated tests deterministic on slow, contended CI runners (especially macOS x64): pass explicit timestamps or use wide gaps (tens of seconds) instead of tight wall-clock margins against `SystemTime::now()`, synchronize threads and subprocesses with channels, barriers, or bounded polling with generous deadlines instead of fixed `sleep` calls, bind ephemeral `127.0.0.1:0` ports instead of probing a free port ahead of time, avoid sub-second wall-clock latency assertions in debug tests, use `vi.useFakeTimers()` for timer-driven frontend tests and clear store timers in teardown, and include `stdout` and `stderr` in assertion messages when subprocess checks fail.
 
 ## Writing conventions
 

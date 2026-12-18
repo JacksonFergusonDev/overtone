@@ -1394,10 +1394,17 @@ mod tests {
         let session = DecodeSession::start_with_capacity(&path, 0, 44_100, 1_024);
         let status = Arc::clone(&session.status);
         drop(session);
-        thread::sleep(Duration::from_millis(50));
-        let stopped_at = status.produced_frames.load(Ordering::Acquire);
-        thread::sleep(Duration::from_millis(50));
-        assert_eq!(status.produced_frames.load(Ordering::Acquire), stopped_at);
+        // The decoder thread holds the only other `Arc` clone of `status`, so
+        // waiting for the strong count to reach 1 confirms the thread exited
+        // cleanly without racing fixed sleeps.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Arc::strong_count(&status) > 1 {
+            assert!(
+                Instant::now() < deadline,
+                "decoder thread did not stop after dropping session"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
         assert!(!status.finished.load(Ordering::Acquire));
     }
 

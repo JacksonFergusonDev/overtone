@@ -180,10 +180,11 @@ fn review(host: &Host, status: ReviewStatus) -> CompanionOp {
 }
 
 // An edit made at T=100 that arrives at T=300 must not beat another device's
-// edit made at T=200 that arrives at T=310. Ages stand in for the times: 900 ms
-// old is T=100, 800 ms old is T=200.
-const MADE_FIRST: i64 = 900;
-const MADE_LATER: i64 = 800;
+// edit made at T=200 that arrives at T=310. Ages stand in for the times, with
+// a wide gap (20 s; midpoint 10 s from each) so CI scheduling jitter between
+// sends cannot invert them, while staying newer than 60 s setup edits.
+const MADE_FIRST: i64 = 30_000;
+const MADE_LATER: i64 = 10_000;
 
 #[test]
 fn a_later_vibe_unassign_beats_an_earlier_assign_that_arrived_first() {
@@ -246,9 +247,12 @@ fn the_host_stores_the_time_the_edit_was_made_not_when_it_arrived() {
     host.send(set_title(&host, "Old"), 60_000);
     host.send(review(&host, ReviewStatus::VerifiedOk), 60_000);
     host.send(unassign(&host, vibe), 50_000);
-    // Arrival was within a second of `before`, so a time this old was not the
-    // arrival time.
-    let made = |at: Option<i64>, age: i64| at.expect("time") <= before - age + 1_000;
+    // Arrival fell between `before` and `now_ms()`, so the stored edit time
+    // must lie within `[before - age, now_ms() - age]` rather than at arrival.
+    let made = |at: Option<i64>, age: i64| {
+        let at = at.expect("time");
+        at >= before - age && at <= now_ms() - age
+    };
     let title = |host: &Host| {
         host.lib
             .field_override_changed_at(host.track, MetadataField::Title)
@@ -320,7 +324,7 @@ fn a_later_review_reset_beats_an_earlier_verify_that_arrived_first() {
 #[test]
 fn an_older_verify_cannot_undo_a_later_reset() {
     let mut host = Host::new();
-    host.send(review(&host, ReviewStatus::VerifiedOk), 5_000);
+    host.send(review(&host, ReviewStatus::VerifiedOk), 60_000);
     host.send(review(&host, ReviewStatus::Unreviewed), MADE_LATER);
     // `reviewed_at` is empty for Unreviewed, so without a time of its own the
     // reset would lose to any older verify.

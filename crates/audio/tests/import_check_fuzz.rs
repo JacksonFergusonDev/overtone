@@ -48,7 +48,7 @@ fn third_party_files_never_panic_or_hang() {
             let _ = check_file(&copy);
             let took = started.elapsed();
             assert!(
-                took < Duration::from_millis(500),
+                took < Duration::from_secs(10),
                 "{} as .{ext} took {took:?}",
                 path.display()
             );

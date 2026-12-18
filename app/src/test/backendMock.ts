@@ -6,12 +6,40 @@
 import { vi } from "vitest";
 import type { Backend } from "../lib/backend";
 import { defaultTransitionConfig } from "../lib/quickDouble";
-import type { DoubleTransitionConfig, TrackId } from "../lib/types";
+import type {
+  DoublePlaybackState,
+  DoubleTransitionConfig,
+  PlaybackState,
+  TrackId,
+} from "../lib/types";
 import { STATUS, TRACKS, VIBES } from "./fixtures";
 
 type Mocked<T> = { [K in keyof T]: T[K] & ReturnType<typeof vi.fn> };
 
 function createBackend(): Mocked<Backend> {
+  let player: PlaybackState = {
+    playing: false,
+    position_sec: 0,
+    duration_sec: 210,
+    volume: 0.8,
+    ended: false,
+    error: null,
+  };
+  let doublePlayback: DoublePlaybackState = {
+    active: true,
+    playing: false,
+    position_sec: 11,
+    duration_sec: 66,
+    drop_sec: 22,
+    ended: false,
+    transition: defaultTransitionConfig("double_drop"),
+    bass_owner: "a",
+    solo: null,
+    nudge_ms: -3.5,
+    bar_offset_b: 0,
+    error: null,
+  };
+
   return {
     appStatus: vi.fn(async () => STATUS),
     findDuplicates: vi.fn(async () => ({
@@ -121,54 +149,34 @@ function createBackend(): Mocked<Backend> {
     planTagWrites: vi.fn(async () => []),
     writeTags: vi.fn(),
     restoreOriginalTags: vi.fn(),
-    playerLoad: vi.fn(async (_trackId: number, autoplay: boolean) => ({
-      playing: autoplay,
-      position_sec: 0,
-      duration_sec: 210,
-      volume: 0.8,
-      ended: false,
-      error: null,
-    })),
-    playerPlay: vi.fn(async () => ({
-      playing: true,
-      position_sec: 0,
-      duration_sec: 210,
-      volume: 0.8,
-      ended: false,
-      error: null,
-    })),
-    playerPause: vi.fn(async () => ({
-      playing: false,
-      position_sec: 0,
-      duration_sec: 210,
-      volume: 0.8,
-      ended: false,
-      error: null,
-    })),
-    playerSeek: vi.fn(async (seconds: number) => ({
-      playing: false,
-      position_sec: seconds,
-      duration_sec: 210,
-      volume: 0.8,
-      ended: false,
-      error: null,
-    })),
-    playerSetVolume: vi.fn(async (volume: number) => ({
-      playing: false,
-      position_sec: 0,
-      duration_sec: 210,
-      volume,
-      ended: false,
-      error: null,
-    })),
-    playerState: vi.fn(async () => ({
-      playing: false,
-      position_sec: 0,
-      duration_sec: 210,
-      volume: 0.8,
-      ended: false,
-      error: null,
-    })),
+    playerLoad: vi.fn(async (_trackId: number, autoplay: boolean) => {
+      player = {
+        ...player,
+        playing: autoplay,
+        position_sec: 0,
+        duration_sec: 210,
+        ended: false,
+        error: null,
+      };
+      return { ...player };
+    }),
+    playerPlay: vi.fn(async () => {
+      player = { ...player, playing: true, ended: false };
+      return { ...player };
+    }),
+    playerPause: vi.fn(async () => {
+      player = { ...player, playing: false };
+      return { ...player };
+    }),
+    playerSeek: vi.fn(async (seconds: number) => {
+      player = { ...player, position_sec: seconds, ended: false };
+      return { ...player };
+    }),
+    playerSetVolume: vi.fn(async (volume: number) => {
+      player = { ...player, volume };
+      return { ...player };
+    }),
+    playerState: vi.fn(async () => ({ ...player })),
     visualizerFrame: vi.fn(async () => new ArrayBuffer(272 * 4)),
     paceVisualizer: vi.fn(async () => ({ pixels: 1, every: 1 })),
     nativeVisualizers: vi.fn(async () => [] as string[]),
@@ -216,6 +224,20 @@ function createBackend(): Mocked<Backend> {
         const totalSec =
           (request.pre_roll_bars + request.post_drop_bars) * barSec;
         const nudge = request.nudge_ms ?? -3.5;
+        doublePlayback = {
+          active: true,
+          playing: request.autoplay,
+          position_sec: Math.max(0, dropSec - 8 * barSec),
+          duration_sec: totalSec,
+          drop_sec: dropSec,
+          ended: false,
+          transition: request.transition,
+          bass_owner: request.bass_owner,
+          solo: null,
+          nudge_ms: nudge,
+          bar_offset_b: request.bar_offset_b,
+          error: null,
+        };
         return {
           plan: {
             deck_a: {
@@ -321,20 +343,7 @@ function createBackend(): Mocked<Backend> {
             bass_owner: request.bass_owner,
             stretch_mode: request.stretch_mode,
           },
-          state: {
-            active: true,
-            playing: request.autoplay,
-            position_sec: Math.max(0, dropSec - 8 * barSec),
-            duration_sec: totalSec,
-            drop_sec: dropSec,
-            ended: false,
-            transition: request.transition,
-            bass_owner: request.bass_owner,
-            solo: null,
-            nudge_ms: nudge,
-            bar_offset_b: request.bar_offset_b,
-            error: null,
-          },
+          state: { ...doublePlayback },
         };
       },
     ),
@@ -345,91 +354,58 @@ function createBackend(): Mocked<Backend> {
         solo: "a" | "b" | null;
         nudge_ms: number;
         bar_offset_b: number;
-      }) => ({
-        active: true,
-        playing: false,
-        position_sec: 11,
-        duration_sec: 66,
-        drop_sec: 22,
-        ended: false,
-        transition: controls.transition,
-        bass_owner: controls.bass_owner,
-        solo: controls.solo,
-        nudge_ms: controls.nudge_ms,
-        bar_offset_b: controls.bar_offset_b,
-        error: null,
-      }),
+      }) => {
+        doublePlayback = {
+          ...doublePlayback,
+          active: true,
+          transition: controls.transition,
+          bass_owner: controls.bass_owner,
+          solo: controls.solo,
+          nudge_ms: controls.nudge_ms,
+          bar_offset_b: controls.bar_offset_b,
+        };
+        return { ...doublePlayback };
+      },
     ),
-    doublePlay: vi.fn(async () => ({
-      active: true,
-      playing: true,
-      position_sec: 11,
-      duration_sec: 66,
-      drop_sec: 22,
-      ended: false,
-      transition: defaultTransitionConfig("double_drop"),
-      bass_owner: "a" as const,
-      solo: null,
-      nudge_ms: -3.5,
-      bar_offset_b: 0,
-      error: null,
-    })),
-    doublePause: vi.fn(async () => ({
-      active: true,
-      playing: false,
-      position_sec: 11,
-      duration_sec: 66,
-      drop_sec: 22,
-      ended: false,
-      transition: defaultTransitionConfig("double_drop"),
-      bass_owner: "a" as const,
-      solo: null,
-      nudge_ms: -3.5,
-      bar_offset_b: 0,
-      error: null,
-    })),
-    doubleSeek: vi.fn(async (seconds: number) => ({
-      active: true,
-      playing: false,
-      position_sec: seconds,
-      duration_sec: 66,
-      drop_sec: 22,
-      ended: false,
-      transition: defaultTransitionConfig("double_drop"),
-      bass_owner: "a" as const,
-      solo: null,
-      nudge_ms: -3.5,
-      bar_offset_b: 0,
-      error: null,
-    })),
-    doubleStop: vi.fn(async () => ({
-      active: false,
-      playing: false,
-      position_sec: 0,
-      duration_sec: 0,
-      drop_sec: 0,
-      ended: false,
-      transition: defaultTransitionConfig("double_drop"),
-      bass_owner: "a" as const,
-      solo: null,
-      nudge_ms: 0,
-      bar_offset_b: 0,
-      error: null,
-    })),
-    doubleState: vi.fn(async () => ({
-      active: true,
-      playing: false,
-      position_sec: 11,
-      duration_sec: 66,
-      drop_sec: 22,
-      ended: false,
-      transition: defaultTransitionConfig("double_drop"),
-      bass_owner: "a" as const,
-      solo: null,
-      nudge_ms: -3.5,
-      bar_offset_b: 0,
-      error: null,
-    })),
+    doublePlay: vi.fn(async () => {
+      doublePlayback = {
+        ...doublePlayback,
+        active: true,
+        playing: true,
+        ended: false,
+      };
+      return { ...doublePlayback };
+    }),
+    doublePause: vi.fn(async () => {
+      doublePlayback = { ...doublePlayback, playing: false };
+      return { ...doublePlayback };
+    }),
+    doubleSeek: vi.fn(async (seconds: number) => {
+      doublePlayback = {
+        ...doublePlayback,
+        position_sec: seconds,
+        ended: false,
+      };
+      return { ...doublePlayback };
+    }),
+    doubleStop: vi.fn(async () => {
+      doublePlayback = {
+        active: false,
+        playing: false,
+        position_sec: 0,
+        duration_sec: 0,
+        drop_sec: 0,
+        ended: false,
+        transition: defaultTransitionConfig("double_drop"),
+        bass_owner: "a",
+        solo: null,
+        nudge_ms: 0,
+        bar_offset_b: 0,
+        error: null,
+      };
+      return { ...doublePlayback };
+    }),
+    doubleState: vi.fn(async () => ({ ...doublePlayback })),
     mediaSubscribe: vi.fn(async () => undefined),
     setKeepDisplayAwake: vi.fn(async () => undefined),
     analyzeTrackBeats: vi.fn(async () => ({
@@ -520,15 +496,17 @@ function createBackend(): Mocked<Backend> {
         () => [-0.5, 0.5] as [number, number],
       ),
     })),
-    checkPlay: vi.fn(async (_itemId: number, autoplay: boolean) => ({
-      loaded: true,
-      playing: autoplay,
-      position_sec: 0,
-      duration_sec: 180,
-      volume: 0.8,
-      ended: false,
-      error: null,
-    })),
+    checkPlay: vi.fn(async (_itemId: number, autoplay: boolean) => {
+      player = {
+        ...player,
+        playing: autoplay,
+        position_sec: 0,
+        duration_sec: 180,
+        ended: false,
+        error: null,
+      };
+      return { loaded: true, ...player };
+    }),
     checkRevealFile: vi.fn(async () => undefined),
     companionServerStatus: vi.fn(async () => ({
       running: false,

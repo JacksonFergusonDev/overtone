@@ -41,19 +41,23 @@ describe("QrScanner", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     Reflect.deleteProperty(navigator, "mediaDevices");
   });
 
   it("keeps scanning past other codes, then stops the camera", async () => {
+    vi.useFakeTimers();
     vi.mocked(readQrCode)
       .mockResolvedValueOnce("other")
       .mockResolvedValue("mine");
     const onScan = vi.fn((text: string) => (text === "mine" ? null : "No."));
     open(onScan);
-    expect(await screen.findByRole("alert")).toHaveTextContent("No.");
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByRole("alert")).toHaveTextContent("No.");
     expect(stopTrack).not.toHaveBeenCalled();
-    await waitFor(() => expect(onScan).toHaveBeenLastCalledWith("mine"));
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(onScan).toHaveBeenLastCalledWith("mine");
     expect(stopTrack).toHaveBeenCalledOnce();
   });
 

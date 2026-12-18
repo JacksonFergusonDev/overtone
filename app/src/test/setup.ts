@@ -30,6 +30,8 @@ Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
 Element.prototype.scrollTo ??= function scrollTo() {};
 Element.prototype.scrollIntoView ??= function scrollIntoView() {};
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  const { resetStores } = await import("./resetStores");
+  resetStores();
 });
