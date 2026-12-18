@@ -44,7 +44,7 @@ const fn step(pixels: f32, detail: f32, cost: f32) -> Step {
     }
 }
 
-/// For the visualizers in this crate. The costs were measured on Particles.
+/// For visualizers that can also draw less detail. The costs were measured on Particles.
 pub const NATIVE: &[Step] = &[
     step(1.0, 1.0, 1.0),
     step(0.9, 0.75, 0.71),

@@ -7,7 +7,6 @@ import {
   useState,
 } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
-import { backend } from "../lib/backend";
 import {
   BlackHoleIcon,
   FractalIcon,
@@ -38,12 +37,10 @@ import type { SceneClock } from "../lib/visualizer/sceneMotion";
 import { musicMapOf, useMusicMap } from "../store/musicMaps";
 import { useLibrary } from "../store/library";
 import {
-  isCurrentPlaybackRead,
   keepDisplayAwake,
   playbackClock,
   playbackReadRevision,
   seek,
-  syncClockFromFrame,
   usePlayer,
 } from "../store/player";
 import { useUi } from "../store/ui";
@@ -71,9 +68,6 @@ const SCENES: {
   { id: "fractal", label: "Fractal", icon: FractalIcon },
   { id: "oscilloscope", label: "Oscilloscope", icon: OscilloscopeIcon },
 ];
-
-/** How often to read the playhead from Rust. */
-const CLOCK_MS = 100;
 
 /** Seconds without mouse or keyboard input before fullscreen hides the controls. */
 const HUD_IDLE_MS = 2500;
@@ -265,37 +259,14 @@ export function VisualizerView() {
     if (!active) return;
 
     let rafId = 0;
-    let inFlight = false;
-    let lastClockMs = 0;
     let cancelled = false;
 
-    const tick = (nowMs: number) => {
+    const tick = () => {
       if (cancelled) return;
       const revision = playbackReadRevision();
       const shown = director.currentScene;
       nativeStage.want(shown);
       setShownScene(shown);
-      // Rust hears the audio itself; the page only needs the playhead.
-      if (!inFlight && revision !== null && nowMs - lastClockMs >= CLOCK_MS) {
-        lastClockMs = nowMs;
-        inFlight = true;
-        void backend
-          .playerState()
-          .then((state) => {
-            if (cancelled || !isCurrentPlaybackRead(revision)) return;
-            syncClockFromFrame(
-              state.position_sec,
-              state.duration_sec,
-              state.playing,
-              state.ended,
-            );
-          })
-          .catch(() => undefined)
-          .finally(() => {
-            inFlight = false;
-          });
-      }
-
       const clock = playbackClock();
       const { currentId: id, playing } = usePlayer.getState();
       const visualizer = useVisualizer.getState();

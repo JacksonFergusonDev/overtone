@@ -17,9 +17,9 @@ use realfft::{ComplexToReal, RealFftPlanner, RealToComplex, num_complex::Complex
 /// FFT window size. At 48 kHz this is ~42.7 ms (~23.4 Hz bin spacing),
 /// taking ~2 µs per frame on Apple Silicon NEON.
 pub const FFT_SIZE: usize = 2048;
-/// Number of log-spaced spectrum bins exported to the frontend.
+/// Number of log-spaced spectrum bins in each frame.
 pub const SPECTRUM_BINS: usize = 128;
-/// Number of time-domain waveform samples exported to the frontend.
+/// Number of time-domain waveform samples in each frame.
 pub const WAVEFORM_SAMPLES: usize = 128;
 /// Number of frequency bands reconstructed via inverse FFT.
 pub const DECON_BANDS: usize = 4;

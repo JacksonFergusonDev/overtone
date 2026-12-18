@@ -1,6 +1,6 @@
 # Android APK port plan
 
-Overtone targets macOS as its primary desktop platform, with portable Rust crates underneath a Tauri v2 shell. This plan covers producing a sideloadable `aarch64` Android APK so you can listen to your local music library, inspect waveforms and spectrograms, run spectral audits, tag vibes, edit tags, and use the WebGL 2 visualizer on an Android phone.
+Overtone targets macOS as its primary desktop platform, with portable Rust crates underneath a Tauri v2 shell. This plan covers producing a sideloadable `aarch64` Android APK so you can listen to your local music library, inspect waveforms and spectrograms, run spectral audits, tag vibes, edit tags, and use the visualizers on an Android phone.
 
 ## Scope and decisions
 
@@ -12,7 +12,7 @@ Overtone targets macOS as its primary desktop platform, with portable Rust crate
 - **Audio playback**: `cpal` uses Oboe/AAudio on Android. Signalsmith Stretch (Quick Double) needs the C++ runtime, so `.cargo/config.toml` and `app/src-tauri/build.rs` link it statically and the APK doesn't have to package `libc++_shared.so`. The Android workflow checks this.
 - **App data directory**: `dirs::data_dir()` returns `None` on Android. On Android, `app/src-tauri/src/lib.rs` resolves the SQLite database path from `app.path().app_data_dir()` instead of passing `None` to `AppState::open`.
 - **Android FUSE filesystem edge cases**: Extended attributes (`xattr`) fail with `EOPNOTSUPP` on Android shared storage, and hard links (`persist_noclobber`) can fail with `EPERM`/`EOPNOTSUPP`. Gate `xattr` off Android in `overtone-audio`. When `persist_noclobber` returns `PermissionDenied` or `Unsupported` on Android, `overtone-fs` reserves the name with an exclusive create and renames over that empty file, so it still never replaces an existing one. Android's SELinux policy also refuses the clone request (`FICLONE`) with `EACCES`, which `reflink-copy` doesn't recover from, so `overtone-fs` copies the file itself there.
-- **Visualizers**: all of them draw natively with `wgpu` on Vulkan in a `SurfaceView` behind the WebView (see [GPU visualizers](../decisions/gpu-visualizers.md)). The `gpu` feature of `overtone-visualizer` still lets the Linux and Windows apps, which only use its `pace` module, build without `wgpu`.
+- **Visualizers**: all of them draw natively with `wgpu` on Vulkan in a `SurfaceView` behind the WebView (see [GPU visualizers](../decisions/gpu-visualizers.md)).
 
 ## PR stack
 

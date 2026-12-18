@@ -24,7 +24,7 @@ log.workspace = true
 overtone-audio = { workspace = true, features = ["playback"] }
 overtone-companion = { workspace = true, default-features = false }
 overtone-core = { workspace = true, default-features = false }
-overtone-visualizer = { workspace = true, default-features = false }
+overtone-visualizer.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -48,7 +48,6 @@ tauri-plugin-updater = "2"
 
 [target.'cfg(any(target_os = "macos", target_os = "android", target_os = "windows", target_os = "linux"))'.dependencies]
 overtone-underlay.workspace = true
-overtone-visualizer = { workspace = true, features = ["gpu"] }
 pollster.workspace = true
 wgpu.workspace = true
 

@@ -18,6 +18,12 @@ use std::sync::Mutex;
 
 use overtone_core::model::{BeatStructure, MusicMap, TrackId};
 use overtone_visualizer::levels::LoudnessReference;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "linux"
+))]
 use overtone_visualizer::pace::Display;
 
 use crate::error::CommandError;
@@ -97,19 +103,6 @@ fn look_up_display<R: tauri::Runtime>(
             });
         }
     });
-}
-
-/// Nothing to look up elsewhere, so the defaults stand.
-#[cfg(not(any(
-    target_os = "macos",
-    target_os = "android",
-    target_os = "windows",
-    target_os = "linux"
-)))]
-fn look_up_display<R: tauri::Runtime>(
-    _webview: &tauri::Webview<R>,
-    _found: impl FnOnce(Display) + Send + 'static,
-) {
 }
 
 #[cfg(any(

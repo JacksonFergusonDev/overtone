@@ -138,10 +138,6 @@ export class NativeStage {
     this.onUnavailable();
   }
 
-  get visible(): boolean {
-    return this.shown !== null;
-  }
-
   /** Shows `visualizer`, or nothing. Cheap to call every frame. */
   want(visualizer: string | null): void {
     const next =

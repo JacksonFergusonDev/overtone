@@ -121,11 +121,6 @@ export function registerDoubleTransport(transport: DoubleTransport): void {
   doubleTransport = transport;
 }
 
-/** Whether the library player has handed the engine to Quick Double. */
-export function isLentToDouble(): boolean {
-  return lentToDouble;
-}
-
 export function playbackReadRevision(): number | null {
   // While a track downloads, the engine still holds the previous one.
   const stale = transportPending || usePlayer.getState().downloading;
@@ -149,35 +144,6 @@ function setClockAnchor(
   anchorDuration = duration;
   anchorPlaying = playing;
   anchorTimeMs = nowMs();
-}
-
-/** Updates the live clock directly from a binary visualizer frame (60-120 fps). */
-export function syncClockFromFrame(
-  position: number,
-  duration: number,
-  playing: boolean,
-  ended: boolean,
-): void {
-  const state = usePlayer.getState();
-  if (state.currentId === null && state.currentCheckId === null) return;
-  const wasPlaying = state.playing;
-  playing = playing && !ended;
-  setClockAnchor(position, duration, playing);
-  if (
-    Math.abs(state.position - position) >= 0.25 ||
-    (duration > 0 && Math.abs(state.duration - duration) >= 0.5) ||
-    state.playing !== playing
-  ) {
-    usePlayer.setState({
-      position,
-      duration: duration > 0 ? duration : state.duration,
-      playing,
-    });
-  }
-  if (wasPlaying && ended) {
-    stopPolling();
-    skip(1);
-  }
 }
 
 /** Current interpolated playback position and duration (for `rAF` loops). */

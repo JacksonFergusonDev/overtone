@@ -295,6 +295,121 @@ mod tests {
         assert!((quiet - loud).abs() < 0.15, "{quiet} vs {loud}");
     }
 
+    /// Four seconds at a time: two at `base`, then two 12 LU quieter.
+    fn phrase(time: f32, base: f32) -> f32 {
+        lufs_to_unit(if time % 4.0 < 2.0 { base } else { base - 12.0 })
+    }
+
+    /// Plays `input` and returns the lowest and highest level of the last
+    /// four seconds.
+    fn play(
+        level: &mut AdaptiveLevel,
+        seconds: u16,
+        fps: u16,
+        input: impl Fn(f32) -> f32,
+    ) -> (f32, f32) {
+        let frames = u32::from(seconds) * u32::from(fps);
+        let mut range = (1.0_f32, 0.0_f32);
+        for i in 0..frames {
+            let dt = 1.0 / f32::from(fps);
+            level.update(dt, input(i as f32 * dt), true);
+            if i + 4 * u32::from(fps) >= frames {
+                range = (range.0.min(level.value), range.1.max(level.value));
+            }
+        }
+        range
+    }
+
+    #[test]
+    fn loudness_maps_onto_zero_to_one() {
+        for (lufs, unit) in [
+            (0.0, 1.0),
+            (6.0, 1.0),
+            (-20.0, 2.0 / 3.0),
+            (-60.0, 0.0),
+            (f32::NEG_INFINITY, 0.0),
+        ] {
+            assert!((lufs_to_unit(lufs) - unit).abs() < 1e-5, "{lufs}");
+        }
+    }
+
+    #[test]
+    fn the_level_does_not_depend_on_the_frame_rate() {
+        let at = |fps| {
+            let mut level = AdaptiveLevel::new(LOUDNESS);
+            play(&mut level, 10, fps, |t| phrase(t, -12.0));
+            level.value
+        };
+        assert!((at(60) - at(120)).abs() < 0.03);
+    }
+
+    #[test]
+    fn silence_keeps_the_learned_range() {
+        let mut level = AdaptiveLevel::new(LOUDNESS);
+        let before = play(&mut level, 24, 60, |t| phrase(t, -12.0)).1;
+        for _ in 0..600 {
+            level.update(1.0 / 60.0, 0.0, false);
+        }
+        assert!(level.value < 0.01);
+        let after = play(&mut level, 4, 60, |t| phrase(t, -12.0)).1;
+        assert!((after - before).abs() < 0.05, "{after} vs {before}");
+    }
+
+    #[test]
+    fn a_steady_signal_settles_mid_range() {
+        let mut level = AdaptiveLevel::new(LOUDNESS);
+        play(&mut level, 120, 60, |_| lufs_to_unit(-14.0));
+        assert!((0.3..0.7).contains(&level.value), "{}", level.value);
+    }
+
+    #[test]
+    fn bass_kicks_stand_out_from_the_troughs_between_them() {
+        let mut level = AdaptiveLevel::new(BASS);
+        let (low, high) = play(&mut level, 8, 120, |t| {
+            0.3 + 0.4 * (-14.0 * (t % (60.0 / 128.0))).exp()
+        });
+        assert!(high > 0.85 && low < 0.15, "{low} to {high}");
+    }
+
+    #[test]
+    fn another_track_starts_fresh() {
+        let mut levels = settle(-6.0, 0.5);
+        let frame = Frame {
+            playing: true,
+            duration: 80.0,
+            momentary_lufs: -26.0,
+            ..Frame::default()
+        };
+        levels.update(1.0 / 60.0, &frame);
+        assert!(levels.loudness < 0.1);
+        // It learns the quiet track's range instead of hearing silence.
+        for _ in 0..180 {
+            levels.update(1.0 / 60.0, &frame);
+        }
+        assert!(levels.loudness > 0.25, "{}", levels.loudness);
+    }
+
+    #[test]
+    fn an_absurd_reference_stays_finite() {
+        for (integrated_lufs, range_lu) in [(f32::NAN, -5.0), (40.0, 1e9), (-9.0, f32::NAN)] {
+            let mut levels = Levels::default();
+            levels.set_reference(Some(LoudnessReference {
+                integrated_lufs,
+                range_lu,
+            }));
+            let frame = Frame {
+                playing: true,
+                duration: 100.0,
+                momentary_lufs: -10.0,
+                ..Frame::default()
+            };
+            for _ in 0..120 {
+                levels.update(1.0 / 60.0, &frame);
+                assert!((0.0..=1.0).contains(&levels.loudness));
+            }
+        }
+    }
+
     #[test]
     fn silence_falls_to_zero() {
         let mut levels = settle(-12.0, 0.5);
