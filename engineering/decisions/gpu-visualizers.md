@@ -390,7 +390,7 @@ Measured on an M3 MacBook Air, December 17, 2026, with timings logged from the p
 
 Every switch between these visualizers, now all six, uses one of the transitions below with the old visualizer kept live. The shaders compile on a thread of their own once the stage opens, so the first switch waits for nothing; one made before they are ready is a plain cut. The old visualizer is drawn with the same `Moment` from the one `Conductor` as the new one, so the shared events and levels never reset on a switch, and `show()` runs only when a visualizer really takes the stage.
 
-Beat analysis of the playing track ran during these runs without stalling the page. Keeping every built visualizer costs memory even if you never open the Visualizer; how much, against how fast switching stays with fewer kept, is still to measure.
+Beat analysis of the playing track ran during these runs without stalling the page. What keeping every built visualizer costs is in [Memory](#memory).
 
 ## Transitions
 
@@ -421,6 +421,34 @@ Measured at 2560×1720 on this Mac (an M-series GPU), December 18, 2026, as the 
 The film burn's uneven edge depends only on the picture and the seed, so it is drawn once into a texture a quarter of the size on the first frame (`burn_noise`); that took the burn from 3.8 ms to about 1.1 ms (measured by removing the noise: 0.96 ms, so the bake got nearly all of it). The "old one small" column now costs the same as the others, since shrinking the old visualizer is done by the visualizer itself and the transition samples it with the same single tap. `Transitions::cost` uses a round number from each row, scaled by pixel count, to decide at the switch whether a transition fits.
 
 These add to the two visualizers' own cost. The fit check (`Stage::choose`) uses each visualizer's own measured frame time and its own lowest step, so it needs no per-visualizer figures; all six keep their pictures (`KEEP`), and `trim` never drops the one on screen, the one asked for, or the one being left. Dust and the zoom cost the most; the dust's particles are the first thing to trim on a slower GPU, with a wider spacing. They have only been measured on one Mac, and on a 60 Hz display. The first column group was measured on December 18, 2026 after the review changes (the dust is now placed in its vertex shader from one texture load per particle, with no buffer or compute pass, and the datamosh uses 32-pixel blocks); the clear and copy back no longer show in the baseline.
+
+## Memory
+
+What each visualizer adds to the process on an M3 MacBook Air with 16 GB, at 2560×1720, December 18, 2026, from `cargo run --release -p overtone-visualizer --example memory -- SCENE`. Memory is what `footprint` counts, the GPU's included, less the 9 MB of an empty process. "Shrunk" keeps everything built but resizes the pictures to 64×64. Times run to the first finished frame, with macOS's shader cache warm, over two or three runs.
+
+| Visualizer | Kept | Shrunk | Dropped | First frame after shrinking | First frame after dropping | Ordinary frame |
+| --- | --- | --- | --- | --- | --- | --- |
+| Particles | 225 MB | 140 MB | 26 MB | 22 to 30 ms | 32 to 42 ms | 11 ms |
+| Black Hole | 118 MB | 39 MB | 32 MB | 27 to 28 ms | 37 to 50 ms | 6 ms |
+| Ink | 99 MB | 26 MB | 29 MB | 22 to 27 ms | 21 to 28 ms | 6 to 7 ms |
+| Oscilloscope | 184 MB | 44 MB | 68 MB | 11 ms | 17 to 21 ms | 3 ms |
+| Fractal | 123 MB | 33 MB | 61 MB | 10 to 14 ms | 18 to 25 ms | 4 ms |
+| Pulsar | 141 MB | 46 MB | 67 MB | 13 to 19 ms | 29 to 41 ms | 5 ms |
+| All six | 687 MB | 200 MB | 82 MB | 73 ms | 128 ms | |
+
+- The pictures are most of the memory, and their size follows the window's.
+- Dropping one doesn't give everything back: the driver keeps some, and for four of the six more was counted after dropping than after shrinking.
+- The rebuild times hold only where the system caches shaders. With that cache cold, building took 0.2 to 1.2 s each, and Windows compiles again on every launch, so dropping costs far more there.
+
+## Crates considered
+
+Surveyed December 18, 2026, against wgpu 31. None is adopted.
+
+- **`naga_oil` 0.23, `wgsl_bindgen` 0.23, and `wgpu-profiler` 0.28** need naga or wgpu 30, and `naga_oil` is archived.
+- **`wesl` 0.6** (imports and conditions for WGSL) and **`wgsl_to_wgpu` 0.20** (typed bind groups from shaders) do work with it. They would replace the `shader!` macro and hand-written bind groups, which work and are tested. Worth a spike if shared shader code grows, checking that FXC still accepts what they write.
+- **Sharing targets between visualizers** needs no crate. wgpu's transient attachments don't apply, since later passes read the pictures.
+- **wgpu's `PipelineCache`** works only on Vulkan, so it could help Android start faster.
+- **DXC instead of FXC** is an option of wgpu's on Windows (`Dx12Compiler`). It means shipping two DLLs or linking DXC in, and needs a real Windows GPU to judge.
 
 ## Still to do
 
