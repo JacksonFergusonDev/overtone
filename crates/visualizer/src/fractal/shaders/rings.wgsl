@@ -54,6 +54,53 @@ fn kick_shape(row: u32, u: f32) -> f32 {
   return mix(kick_shapes[base], kick_shapes[base + 1u], blend) * 2.0 - 1.0;
 }
 
+struct Layer {
+  q: vec2f,
+  light: vec3f,
+  lit: f32,
+  tint: vec3f,
+}
+
+// One ring layer, number `fi` from 0 to 3: folds `q_in` into cells and
+// draws the rings of its distance shape. Gives back the folded plane for the
+// next layer, the light, how much of it is bright ring, and its tint.
+fn layer(q_in: vec2f, fi: f32, r: f32, r0: f32, push: f32) -> Layer {
+  let alternate = select(-1.0, 1.0, modulo(fi, 2.0) < 0.5);
+  var q = rot2(q_in, (scene.turn.x + scene.turn.y * fi) * mix(1.0, alternate, scene.turn.z));
+  q = fract(q * scene.tiling) - 0.5;
+  // Only the shapes this look (or the morph) uses are worked out.
+  var d = 0.0;
+  if (scene.round.x > 0.0) { d += scene.round.x * length(q); }
+  if (scene.round.y > 0.0) { d += scene.round.y * sd_hex(q); }
+  if (scene.round.z > 0.0) { d += scene.round.z * sd_diamond(q); }
+  if (scene.angular.x > 0.0) { d += scene.angular.x * abs(sd_round_box(q, vec2f(0.24), 0.06)); }
+  if (scene.angular.y > 0.0) { d += scene.angular.y * abs(sd_triangle(q)); }
+  if (scene.angular.z > 0.0) { d += scene.angular.z * min(abs(q.x), abs(q.y)); }
+  d *= exp(-r0 * scene.falloff);
+
+  let wave = d * scene.frequency - scene.phase - push * 1.4 + fi * 0.34;
+  // Distance to the middle of the nearest ring.
+  let s = sin(wave) / scene.frequency;
+  let pixel = fwidth(d);
+  let period = TAU / scene.frequency;
+  // Deeper layers are thinner and dimmer, like rings further from focus;
+  // the bass thickens the inner ones while it holds.
+  let width = (0.0032 + fi * 0.0014) * (1.0 + scene.swell * 1.3 * exp(-r * 2.2));
+  let w = max(width, pixel * 0.8);
+  let core = exp(-s * s / (w * w)) * width / w;
+  let halo = 0.012 / (1.0 + s * s / (w * w * 16.0));
+  // Where rings crowd closer than a few pixels, only their average is
+  // left, so they never shimmer or form moire.
+  let resolved = smoothstep(2.5, 6.0, period / max(pixel, 1e-6));
+  // Kept dim, so crowded rings read as haze rather than a flat fill.
+  let average = 0.4 * (width * 1.77 + 0.012 * w * 12.6) / period;
+  let ring = mix(average, core + halo, resolved);
+
+  let depth = mix(1.0, 0.3, fi / 3.0);
+  let tint = mix(scene.base, scene.accent, clamp(fi / 3.0 * 0.75 + r * 0.2, 0.0, 1.0));
+  return Layer(q, tint * ring * depth, core * resolved * depth, tint);
+}
+
 @fragment
 fn rings(corner: Corner) -> @location(0) vec4f {
   let size = rig.resolution;
@@ -98,53 +145,19 @@ fn rings(corner: Corner) -> @location(0) vec4f {
     if (k > 0.001) {
       w = (pow(radius, k) * vec2f(cos(k * a), sin(k * a)) - vec2f(1.0, 0.0)) / k + vec2f(k, 0.0);
     }
-    q = w * mix(vec2f(1.0), vec2f(0.58, 1.5 / PI), scene.spiral) - vec2f(scene.phase * 0.06 * scene.spiral, 0.0);
+    q = w * mix(vec2f(1.0), vec2f(0.58, 1.5 / PI), scene.spiral) - vec2f(scene.shift * scene.spiral, 0.0);
   }
 
-  var light = vec3f(0.0);
-  var lit = 0.0;
-  var tint = scene.base;
-  for (var i = 0; i < 4; i++) {
-    let fi = f32(i);
-    let alternate = select(-1.0, 1.0, modulo(fi, 2.0) < 0.5);
-    q = rot2(q, (scene.turn.x + scene.turn.y * fi) * mix(1.0, alternate, scene.turn.z));
-    q = fract(q * scene.tiling) - 0.5;
-    // Only the shapes this look (or the morph) uses are worked out.
-    var d = 0.0;
-    if (scene.round.x > 0.0) { d += scene.round.x * length(q); }
-    if (scene.round.y > 0.0) { d += scene.round.y * sd_hex(q); }
-    if (scene.round.z > 0.0) { d += scene.round.z * sd_diamond(q); }
-    if (scene.angular.x > 0.0) { d += scene.angular.x * abs(sd_round_box(q, vec2f(0.24), 0.06)); }
-    if (scene.angular.y > 0.0) { d += scene.angular.y * abs(sd_triangle(q)); }
-    if (scene.angular.z > 0.0) { d += scene.angular.z * min(abs(q.x), abs(q.y)); }
-    d *= exp(-r0 * scene.falloff);
-
-    let wave = d * scene.frequency - scene.phase - push * 1.4 + fi * 0.34;
-    // Distance to the middle of the nearest ring.
-    let s = sin(wave) / scene.frequency;
-    let pixel = fwidth(d);
-    let period = TAU / scene.frequency;
-    // Deeper layers are thinner and dimmer, like rings further from focus;
-    // the bass thickens the inner ones while it holds.
-    let width = (0.0032 + fi * 0.0014) * (1.0 + scene.swell * 1.3 * exp(-r * 2.2));
-    let w = max(width, pixel * 0.8);
-    let core = exp(-s * s / (w * w)) * width / w;
-    let halo = 0.012 / (1.0 + s * s / (w * w * 16.0));
-    // Where rings crowd closer than a few pixels, only their average is
-    // left, so they never shimmer or form moire.
-    let resolved = smoothstep(2.5, 6.0, period / max(pixel, 1e-6));
-    // Kept dim, so crowded rings read as haze rather than a flat fill.
-    let average = 0.4 * (width * 1.77 + 0.012 * w * 12.6) / period;
-    let ring = mix(average, core + halo, resolved);
-
-    let depth = mix(1.0, 0.3, fi / 3.0);
-    let layer_tint = mix(scene.base, scene.accent, clamp(fi / 3.0 * 0.75 + r * 0.2, 0.0, 1.0));
-    light += layer_tint * ring * depth;
-    lit += core * resolved * depth;
-    if (i == 0) {
-      tint = layer_tint;
-    }
-  }
+  // Each layer folds the plane again, a little deeper. They are four calls
+  // with their own numbers, not a loop, because the derivative inside
+  // `layer` must not sit in a loop on Direct3D's compiler.
+  let l0 = layer(q, 0.0, r, r0, push);
+  let l1 = layer(l0.q, 1.0, r, r0, push);
+  let l2 = layer(l1.q, 2.0, r, r0, push);
+  let l3 = layer(l2.q, 3.0, r, r0, push);
+  var light = l0.light + l1.light + l2.light + l3.light;
+  var lit = l0.lit + l1.lit + l2.lit + l3.lit;
+  let tint = l0.tint;
   // Brightest in the middle, falling away toward the edges.
   let centre = 0.05 + 1.9 * exp(-r * r * 1.6);
   light *= centre * 2.2;
@@ -185,7 +198,7 @@ fn rings(corner: Corner) -> @location(0) vec4f {
   // The drop's shell flies out from the middle.
   let shell = scene.drop.x * 1.3;
   x = (r - shell) / 0.09;
-  light += pale * (lit * 5.0 + 0.05) * exp(-x * x) * scene.drop.y * exp(-scene.drop.x * 0.9);
+  light += pale * (lit * 5.0 + 0.05) * exp(-x * x) * scene.drop.y * exp(-max(scene.drop.x - 0.15, 0.0) * 0.9);
 
   // A build drains the light from the edges inward.
   light *= 1.0 - scene.drain * 0.85 * smoothstep(0.15, 0.9, r);

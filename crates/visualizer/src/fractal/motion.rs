@@ -35,7 +35,7 @@ use crate::events::MusicEvents;
 use crate::frame::WAVEFORM_SAMPLES;
 use crate::gpu::{Vec2, Vec3, Vec4};
 use crate::hits::{Hits, Random, SPENT};
-use crate::levels::{Levels, ease, envelope, smoothstep};
+use crate::levels::{Levels, ease, smoothstep};
 
 pub const KICKS: usize = 6;
 pub const SNARES: usize = 3;
@@ -49,7 +49,18 @@ pub const RIPPLE_END: f32 = 1.15;
 /// Seconds a change of look takes.
 pub const MORPH_SECONDS: f32 = 3.0;
 /// Seconds the drop's light takes to swell in.
-const DROP_RISE: f32 = 0.15;
+pub const DROP_RISE: f32 = 0.15;
+/// The spiral's shift of the rings wraps at this many radians. It is far
+/// longer than a session usually lasts, and short enough that the shader's
+/// 32-bit numbers stay fine.
+const SHIFT_PERIOD: f64 = 1_000.0;
+
+/// How strongly a hit `age` seconds old still shows: it swells in over `rise`
+/// seconds, then fades with time constant `fall` from full strength, so the
+/// swell-in never lowers the peak.
+fn swell(age: f32, rise: f32, fall: f32) -> f32 {
+    smoothstep(0.0, rise, age) * (-(age - rise).max(0.0) / fall).exp()
+}
 
 type Rgb = [f32; 3];
 
@@ -284,9 +295,13 @@ pub struct Motion {
     pub ring: Vec2,
     /// Age, strength, and seed of the last drop.
     pub drop: Vec3,
-    /// How far the rings have flowed outward, in radians of their wave.
-    pub phase: f32,
+    /// How far the rings have flowed outward, in radians of their wave. Kept
+    /// in double precision, so that hours of play never stall it.
+    pub phase: f64,
+    /// The pattern's turn, in radians from 0 to a full turn.
     pub rotation: f32,
+    /// Changes whenever a kick stores a new waveform in `shapes`.
+    pub shapes_version: u32,
     /// Size of the pattern: the bass swells it and a build tightens it.
     pub scale: f32,
     pub swell: f32,
@@ -326,6 +341,7 @@ impl Default for Motion {
             drop: Vec3::new(SPENT, 0.0, 0.0),
             phase: 0.0,
             rotation: 0.0,
+            shapes_version: 0,
             scale: 1.0,
             swell: 0.0,
             drain: 0.0,
@@ -383,6 +399,36 @@ impl Motion {
         self.rotation + self.turn_offset
     }
 
+    /// The rings' wave phase for the shader, from 0 to a full turn. The wave
+    /// repeats every turn, so wrapping it changes nothing on screen.
+    pub fn wave(&self) -> f32 {
+        self.phase.rem_euclid(f64::from(TAU)) as f32
+    }
+
+    /// How far the spiral look has slid the rings, for the shader.
+    pub fn shift(&self) -> f32 {
+        (self.phase * 0.06).rem_euclid(SHIFT_PERIOD) as f32
+    }
+
+    /// Starts over, as the page's scene did each time it was shown: no hits,
+    /// ring, drop, bass swell, or drained light left, the size back at its
+    /// variation's own, and any change of look finished.
+    pub fn show(&mut self) {
+        self.kicks = Hits::new();
+        self.snares = Hits::new();
+        self.hats = Hits::new();
+        self.ring = Vec2::new(SPENT, 0.0);
+        self.drop = Vec3::new(SPENT, 0.0, 0.0);
+        self.swell = 0.0;
+        self.drain = 0.0;
+        self.scale = self.scale_offset;
+        self.progress = 1.0;
+        self.shape = Shape::of(&FRACTAL_LOOKS[self.look]);
+        self.from = self.shape;
+        self.to = self.shape;
+        self.publish();
+    }
+
     pub fn update(
         &mut self,
         dt: f32,
@@ -436,11 +482,12 @@ impl Motion {
         // The rings flow with the groove, almost stop in a build, and rush
         // out when the drop releases them.
         let flow = (0.35 + events.drive * 0.85) * (1.0 - tension * 0.8) + release * 3.0;
-        self.phase += dt * flow;
+        self.phase += f64::from(dt * flow);
         self.turn_offset = ease(self.turn_offset, self.turn_target, 1.5, dt);
         self.scale_offset = ease(self.scale_offset, self.scale_target, 1.5, dt);
-        self.rotation +=
-            dt * self.direction * (0.035 + events.drive * 0.02) * (1.0 - tension * 0.6);
+        self.rotation = (self.rotation
+            + dt * self.direction * (0.035 + events.drive * 0.02) * (1.0 - tension * 0.6))
+            .rem_euclid(TAU);
         let scale = self.scale_offset * (1.0 + self.swell * 0.06 - tension * 0.2 + release * 0.08);
         let seconds = if events.drop_age < 1.0 { 0.12 } else { 0.35 };
         self.scale = ease(self.scale, scale, seconds, dt);
@@ -456,6 +503,7 @@ impl Motion {
         if events.kick.hit {
             let slot = self.kicks.add(events.kick.strength, 0.0);
             self.shapes[slot] = shape(waveform);
+            self.shapes_version = self.shapes_version.wrapping_add(1);
         }
         if events.snare.hit {
             let seed = self.random.next() * 100.0;
@@ -473,7 +521,7 @@ impl Motion {
             let fade = 1.0 - smoothstep(0.7, RIPPLE_END, radius);
             *ripple = Vec4::new(
                 radius,
-                kick.strength * envelope(kick.age, 0.06, 0.625) * fade,
+                kick.strength * swell(kick.age, 0.06, 0.625) * fade,
                 (-kick.age * 4.0).exp(),
                 row as f32,
             );
@@ -485,12 +533,12 @@ impl Motion {
                 if snare.age > 1.2 {
                     0.0
                 } else {
-                    snare.strength * envelope(snare.age, 0.08, 1.0 / 3.0)
+                    snare.strength * swell(snare.age, 0.08, 1.0 / 3.0)
                 },
             );
         }
         for (glint, hat) in self.glints.iter_mut().zip(&self.hats.slots) {
-            let level = hat.strength * envelope(hat.age, 0.05, 0.12);
+            let level = hat.strength * swell(hat.age, 0.05, 1.0 / 8.5);
             *glint = Vec2::new(
                 (hat.seed * 37.0).floor(),
                 if level > 0.01 { level } else { 0.0 },
@@ -781,7 +829,9 @@ mod tests {
             s.events.downbeat = false;
             s.events.dropped = false;
             s.events.drop_age += DT;
-            assert!((s.motion.angle() - angle).abs() < 0.01);
+            // The pattern repeats every turn, so only the change matters.
+            let turned = (s.motion.angle() - angle + TAU / 2.0).rem_euclid(TAU) - TAU / 2.0;
+            assert!(turned.abs() < 0.01);
             assert!((s.motion.scale - scale).abs() < 0.02);
         }
     }
@@ -808,5 +858,67 @@ mod tests {
         s.step(10);
         assert_eq!(s.motion.drop.x, SPENT);
         assert!(s.motion.phase.is_finite() && s.motion.scale.is_finite());
+    }
+
+    #[test]
+    fn keeps_flowing_after_hours_of_play() {
+        let mut s = Setup::new();
+        // A build almost stops the rings, which is when a 32-bit phase would
+        // stall at this size.
+        s.events.tension = 1.0;
+        s.motion.phase = 2.0e4;
+        let before = (s.motion.wave(), s.motion.shift());
+        s.step(120);
+        let after = (s.motion.wave(), s.motion.shift());
+        assert!(s.motion.phase > 2.0e4);
+        assert!(
+            (after.0 - before.0).abs() > 1e-3,
+            "{before:?} then {after:?}"
+        );
+        assert!(
+            (after.1 - before.1).abs() > 1e-5,
+            "{before:?} then {after:?}"
+        );
+        assert!((0.0..TAU).contains(&after.0) && after.1 < 1_000.0);
+        // Hours of turning stay a single turn.
+        s.motion.rotation = 3.0 * TAU;
+        s.step(1);
+        assert!((0.0..TAU).contains(&s.motion.rotation));
+    }
+
+    #[test]
+    fn starts_over_each_time_it_is_shown_keeping_its_look() {
+        let mut s = Setup::new();
+        s.motion.set_look(3, true);
+        s.events.kick.hit = true;
+        s.events.kick.strength = 1.0;
+        s.events.snare.hit = true;
+        s.events.snare.strength = 1.0;
+        s.events.downbeat = true;
+        s.levels.bass = 1.0;
+        s.events.tension = 1.0;
+        s.step(30);
+        s.motion.set_look(5, false);
+        s.step(10);
+        s.motion.show();
+        assert!(s.motion.ripples.iter().all(|r| r.y == 0.0));
+        assert!(s.motion.flares.iter().all(|f| f.z == 0.0));
+        assert_eq!(s.motion.ring.y, 0.0);
+        assert_eq!(s.motion.drop.y, 0.0);
+        assert_eq!(s.motion.swell, 0.0);
+        assert_eq!(s.motion.drain, 0.0);
+        // The change of look to 5 is over, not left half done.
+        assert_eq!(s.motion.shape, Shape::of(&FRACTAL_LOOKS[5]));
+    }
+
+    #[test]
+    fn hits_peak_at_full_strength_after_swelling_in() {
+        for (rise, fall) in [(0.06, 0.625), (0.08, 1.0 / 3.0), (0.05, 1.0 / 8.5)] {
+            let peak = (0..200)
+                .map(|i| swell(i as f32 / 1000.0, rise, fall))
+                .fold(0.0, f32::max);
+            assert!((peak - 1.0).abs() < 1e-3, "peaks at {peak}");
+            assert_eq!(swell(0.0, rise, fall), 0.0);
+        }
     }
 }

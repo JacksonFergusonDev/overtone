@@ -29,8 +29,8 @@ struct Params {
   glow: f32,
   accent: vec3f,
   tiling: f32,
-  // How far the rings have flowed, the pattern's rotation and size, and its
-  // rings per unit of distance.
+  // How far the rings have flowed (wrapped to a turn), the pattern's rotation
+  // and size, and its rings per unit of distance.
   phase: f32,
   rotation: f32,
   scale: f32,
@@ -39,6 +39,8 @@ struct Params {
   falloff: f32,
   fold: f32,
   spiral: f32,
+  // How far the spiral look has slid the rings.
+  shift: f32,
   // The downbeat ring's age and strength.
   ring: vec2f,
   // The last drop's age, strength, and seed.

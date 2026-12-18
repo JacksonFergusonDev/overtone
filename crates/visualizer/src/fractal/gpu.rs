@@ -33,6 +33,7 @@ struct Params {
     falloff: f32,
     fold: f32,
     spiral: f32,
+    shift: f32,
     ring: Vec2,
     drop: Vec3,
     ripples: [Vec4; KICKS],
@@ -54,13 +55,14 @@ impl Params {
             glow: motion.glow,
             accent: shape.accent,
             tiling: shape.tiling,
-            phase: motion.phase,
+            phase: motion.wave(),
             rotation: motion.angle(),
             scale: motion.scale,
             frequency: shape.frequency,
             falloff: shape.falloff,
             fold: shape.fold,
             spiral: shape.spiral,
+            shift: motion.shift(),
             ring: motion.ring,
             drop: motion.drop,
             ripples: motion.ripples,
@@ -83,6 +85,8 @@ pub struct Gpu {
     target: [u32; 2],
     params: wgpu::Buffer,
     shapes: wgpu::Buffer,
+    /// Which of the motion's kick waveforms `shapes` holds.
+    shapes_version: u32,
     scene: wgpu::BindGroup,
     light: wgpu::RenderPipeline,
     grade: wgpu::RenderPipeline,
@@ -128,6 +132,7 @@ impl Gpu {
             target: [1, 1],
             params,
             shapes,
+            shapes_version: 0,
             scene,
             sized: false,
         }
@@ -164,8 +169,10 @@ impl Gpu {
     ) {
         assert!(self.sized, "resize the Fractal before drawing");
         write_uniform(queue, &self.params, &Params::of(motion));
-        let shapes: Vec<f32> = motion.shapes.iter().flatten().copied().collect();
-        queue.write_buffer(&self.shapes, 0, bytemuck::cast_slice(&shapes));
+        if self.shapes_version != motion.shapes_version {
+            queue.write_buffer(&self.shapes, 0, bytemuck::cast_slice(&motion.shapes));
+            self.shapes_version = motion.shapes_version;
+        }
         #[allow(clippy::cast_possible_truncation)]
         self.rig.set_time(queue, motion.time as f32, step);
 
@@ -199,15 +206,15 @@ mod tests {
     use crate::gpu::testing::{check_shader, test_device};
     use crate::pace::Level;
 
-    const FILM: &str = shader!("../shaders/film.wgsl");
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-    const SIZE: [u32; 2] = [320, 200];
+    /// About a laptop's window, so the rings are as many pixels wide as in use.
+    const SIZE: [u32; 2] = [1600, 1000];
     const DT: f32 = 1.0 / 60.0;
 
     #[test]
     fn shaders_are_valid() {
-        check_shader("rings", &format!("{}\n{RINGS}", rig::RIG));
-        check_shader("grade", &format!("{}\n{FILM}\n{GRADE}", rig::RIG));
+        check_shader("rings", &rig::light_source(RINGS));
+        check_shader("grade", &rig::grade_source(GRADE));
     }
 
     /// A frame of music, playing, with whatever `with` sets.
@@ -370,8 +377,14 @@ mod tests {
     /// Two identical runs, except that the second hears `hit` once. Returns
     /// their pictures after `later` more frames.
     fn with_and_without(hit: impl Fn(&mut Frame), later: usize) -> Option<[Vec<u8>; 2]> {
+        Some(heard_or_not(hit, later)?.0)
+    }
+
+    /// As `with_and_without`, and the direction the first clap flared in.
+    fn heard_or_not(hit: impl Fn(&mut Frame), later: usize) -> Option<([Vec<u8>; 2], f32)> {
         let quiet = playing(|_| {});
         let mut pictures = Vec::new();
+        let mut direction = 0.0;
         for heard in [false, true] {
             let mut run = Run::new()?;
             run.update(120, &quiet);
@@ -381,9 +394,10 @@ mod tests {
             } else {
                 run.update(1 + later, &quiet);
             }
+            direction = run.fractal.motion().flares[0].x;
             pictures.push(run.green());
         }
-        pictures.try_into().ok()
+        Some((pictures.try_into().ok()?, direction))
     }
 
     fn lit(picture: &[u8]) -> u32 {
@@ -418,22 +432,84 @@ mod tests {
     }
 
     #[test]
+    fn a_clap_flares_toward_the_side_it_points_to() {
+        let Some(([without, with], direction)) = heard_or_not(|f| f.snare_hit = 1.0, 20) else {
+            return;
+        };
+        // Where the flare reaches 21 frames in, and the opposite point, as
+        // shares of the picture with y down.
+        let spot = |turn: f32| {
+            let [width, height] = SIZE.map(|n| n as f32);
+            let side = width.min(height);
+            let radius = 0.15 + 21.0 / 60.0 * 0.95;
+            [
+                0.5 + turn.cos() * radius * side / width,
+                0.5 - turn.sin() * radius * side / height,
+            ]
+        };
+        let gain = |at: [f32; 2]| mean(&with, at, 0.1) - mean(&without, at, 0.1);
+        let there = gain(spot(direction));
+        let opposite = gain(spot(direction + std::f32::consts::PI));
+        assert!(there > 0.4, "the flare adds {there} where it points");
+        assert!(
+            there > opposite * 3.0 + 0.3,
+            "{there} there, {opposite} opposite (direction {direction})"
+        );
+    }
+
+    #[test]
     fn draws_fewer_pixels_when_asked_and_still_fills_the_frame() {
         let Some(mut run) = Run::new() else { return };
         let frame = playing(|_| {});
         run.update(60, &frame);
         let full = run.fractal.gpu_picture();
+        let sharp = run.green();
         run.fractal.set_level(
             &run.device,
             Level {
-                pixels: 0.5,
+                pixels: 0.7,
                 ..Level::default()
             },
             60.0,
         );
         let half = run.fractal.gpu_picture();
-        assert_eq!(half.0 * 2, full.0);
+        assert_eq!((full.0, half.0), (1600, 1120));
         let green = run.green();
         assert!(mean(&green, [0.5, 0.5], 0.3) > 8.0);
+        // The same moment at 0.7 of the pixels is the same picture, softer.
+        // Fine rings differ pixel by pixel, so compare the light in blocks.
+        let blocks = |picture: &[u8]| -> Vec<f32> {
+            let [width, height] = SIZE;
+            (0..height / 10)
+                .flat_map(|y| (0..width / 10).map(move |x| (x, y)))
+                .map(|(x, y)| {
+                    let sum: u32 = (0..10)
+                        .flat_map(|dy| (0..10).map(move |dx| (dx, dy)))
+                        .map(|(dx, dy)| {
+                            u32::from(picture[((y * 10 + dy) * width + x * 10 + dx) as usize])
+                        })
+                        .sum();
+                    sum as f32 / 100.0
+                })
+                .collect()
+        };
+        let (soft, hard) = (blocks(&green), blocks(&sharp));
+        let apart = soft
+            .iter()
+            .zip(&hard)
+            .map(|(a, b)| (a - b).abs())
+            .sum::<f32>()
+            / soft.len() as f32;
+        assert!(
+            apart < 4.0,
+            "the pictures are {apart} levels apart in blocks"
+        );
+        for spot in [[0.5, 0.5], [0.1, 0.1], [0.9, 0.5], [0.5, 0.9]] {
+            let (a, b) = (mean(&green, spot, 0.12), mean(&sharp, spot, 0.12));
+            assert!(
+                (a - b).abs() < 0.2 * b.max(10.0),
+                "{spot:?}: {a} against {b}"
+            );
+        }
     }
 }
