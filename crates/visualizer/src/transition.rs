@@ -85,7 +85,7 @@ impl Kind {
             (Self::Match, _) => 2.2,
             (Self::Cut, _) => 0.4,
             (Self::Dust, _) => 6.5,
-            (Self::Burn, _) => 1.2,
+            (Self::Burn, _) => 1.3,
             (Self::Mosh, _) => 1.2,
         }
     }

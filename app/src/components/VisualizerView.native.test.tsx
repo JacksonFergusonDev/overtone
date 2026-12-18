@@ -96,6 +96,49 @@ describe("Visualizers on the native stage", () => {
     expect(parseFloat(playhead?.style.left ?? "")).toBeGreaterThan(25);
   });
 
+  it("tells Rust when Shuffle, not a click, changed the visualizer", async () => {
+    const bars = Array.from({ length: 30 }, (_, i) => i * 2);
+    backend.analyzeTrackBeats.mockResolvedValue({
+      bpm: 120,
+      beats: Array.from({ length: 120 }, (_, i) => i / 2),
+      downbeats: bars,
+      phrase_boundaries: [0],
+      sections: [{ start_sec: 0, end_sec: 60, kind: "drop", energy: 0.8 }],
+      duration_sec: 60,
+      model_used: "beat_this_small_coreml",
+      grid_review: null,
+    });
+    useVisualizer.setState({ scene: "shuffle" });
+    await openVisualizer();
+    await vi.waitFor(() =>
+      expect(backend.showNativeVisualizer).toHaveBeenCalled(),
+    );
+    // The first one is the person's choice of Shuffle, so it does not wait.
+    expect(backend.showNativeVisualizer.mock.calls[0]).toHaveLength(2);
+
+    const started = performance.now();
+    const state = async () => ({
+      playing: true,
+      position_sec: 15.5 + (performance.now() - started) / 1000,
+      duration_sec: 60,
+      volume: 0.8,
+      ended: false,
+      error: null,
+    });
+    backend.playerLoad.mockImplementation(state);
+    backend.playerState.mockImplementation(state);
+    playTrack(TRACKS[0].id);
+    await vi.waitFor(
+      () =>
+        expect(
+          backend.showNativeVisualizer.mock.calls.some(
+            (call) => call[2] === true,
+          ),
+        ).toBe(true),
+      { timeout: 4000 },
+    );
+  });
+
   it("keeps a paused track's place while Quick Double has the engine", async () => {
     const { user } = await renderApp();
     playTrack(TRACKS[0].id);
