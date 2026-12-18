@@ -30,6 +30,16 @@ Running a converter installs its group into `scripts/.venv`, so mypy runs with `
 
 The converters are not tested in CI: they need Xcode, a network download, and minutes of CPU, and their output is verified by the Rust tests and `crates/audio/models/SHA256SUMS`.
 
+## The `umxhq` ONNX export
+
+`export_umxhq_onnx.py` exports the four Open-Unmix `umxhq` stems to the fixed 20 s ONNX files that cross-platform Track maps download from the `models-umxhq-v1` release. Its opt-in `umxhq` group pins the same torch 2.15.0 stack as `lossprint`, plus torchaudio, `openunmix`, and `blake3`, and conflicts with `beat-this`.
+
+```bash
+uv run --directory scripts --locked --group umxhq python export_umxhq_onnx.py --check /tmp/umxhq
+```
+
+The export is deterministic, but the bytes depend on the torch version: every torch release tried from 2.7.0 to 2.16.0 writes different bytes from the same weights, and only 2.15.0 on Apple silicon macOS matches the BLAKE3 hashes pinned in `crates/audio/src/analysis/activity.rs`. `--check` exits non-zero unless all four match. The **Track map models** workflow runs it that way before publishing (see [releasing](releasing.md#track-map-models)). It has an underscore name because `tests/test_export_umxhq_onnx.py` imports it to check that it reads all four pins from `activity.rs`; torch and `openunmix` are imported only inside the export.
+
 ## Contributor setup
 
 `setup-dev.sh` gets a fresh checkout ready for development: `just setup`, or `scripts/setup-dev.sh` before `just` is installed. It is bash because it runs before uv, Rust, or a current Python exist, and it sticks to what macOS's bash 3.2 supports. It assumes macOS with Homebrew and the Command Line Tools, checks for both first, and stops with the fix if either is missing (it never installs Homebrew, which needs your password, and never uses sudo).
@@ -73,6 +83,7 @@ The default set works as a test corpus. Scanned and audited on December 15, 2026
 
 ## What is Python and what is not
 
+- `export_umxhq_onnx.py` is Python because torch exports the ONNX models.
 - `compute_unit_power.py` is Python because it parses `powermetrics` output and averages samples, which the old awk one-liner made hard to test. `tests/` runs it against a captured sample. The `sudo powermetrics` run itself is manual (see [manual verification](manual-verification.md)).
 - `build-apple-helper.sh`, `build-ffmpeg.sh`, and `build-readme-logos.sh` stay bash: they are short sequences of `swift`, `xcrun`, `configure`, `cmake`, `make`, `lipo`, and `inkscape` commands with almost no logic of their own.
 - `setup-dev.sh`, `setup-linux.sh`, and `android.sh` are bash because they install or launch other tools, and `setup-dev.sh` runs before uv exists. See [contributor setup](#contributor-setup) and the [Android emulator preview](plans/android-port.md#local-emulator-preview-on-apple-silicon).
