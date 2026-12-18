@@ -92,6 +92,9 @@ enum Message {
     Display(Display),
     #[cfg(target_os = "android")]
     Surface(overtone_underlay::SurfaceEvent),
+    /// Asks which visualizers are built and whether each holds pictures.
+    #[cfg(test)]
+    Inspect(Sender<Vec<(String, bool)>>),
 }
 
 /// Asks for a `Message::Display`.
@@ -794,6 +797,13 @@ impl Thread {
                     }
                     continue;
                 }
+                #[cfg(test)]
+                Ok(Message::Inspect(answer)) => {
+                    let built = self.shelf.ready.iter();
+                    let built = built.map(|r| (r.name.clone(), r.size.is_some()));
+                    let _ = answer.send(built.collect());
+                    continue;
+                }
                 Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -1011,4 +1021,127 @@ fn make(
     };
     log::info!("visualizer: built {name} in {:.0?}", started.elapsed());
     Some(made)
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use overtone_visualizer::stage::Sink;
+
+    use super::*;
+
+    struct Nowhere;
+
+    impl Sink for Nowhere {
+        fn ready(&self) -> bool {
+            true
+        }
+        fn show(&self, _pixels: Vec<u8>, _width: u32, _height: u32) {}
+    }
+
+    const PATIENCE: Duration = Duration::from_secs(120);
+
+    fn built(messages: &Sender<Message>) -> Vec<(String, bool)> {
+        let (answer, built) = mpsc::channel();
+        messages.send(Message::Inspect(answer)).unwrap();
+        built.recv_timeout(PATIENCE).expect("the thread runs")
+    }
+
+    /// Asks what is built until `done` is happy with it.
+    fn wait_for(messages: &Sender<Message>, what: &str, done: impl Fn(&[(String, bool)]) -> bool) {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            let built = built(messages);
+            if done(&built) {
+                return;
+            }
+            assert!(Instant::now() < until, "{what}: {built:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn show(messages: &Sender<Message>, name: &str) {
+        let (shown, answer) = mpsc::channel();
+        messages
+            .send(Message::Show {
+                visualizer: name.to_owned(),
+                shuffled: false,
+                reduced_motion: false,
+                shown,
+            })
+            .unwrap();
+        assert_eq!(answer.recv_timeout(PATIENCE), Ok(Ok(())), "{name}");
+    }
+
+    /// The names that hold pictures.
+    fn drawn(built: &[(String, bool)]) -> Vec<&str> {
+        let held = built.iter().filter(|(_, pictures)| *pictures);
+        held.map(|(name, _)| name.as_str()).collect()
+    }
+
+    /// `cargo test -p overtone-app --lib builds_the_others -- --ignored`
+    #[test]
+    #[ignore = "builds every visualizer, which is slow without a real GPU"]
+    fn opening_builds_the_others_and_closing_keeps_one() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(stage) = pollster::block_on(Stage::open_offscreen(&instance, Box::new(Nowhere)))
+        else {
+            eprintln!("skipped: no GPU");
+            return;
+        };
+        stage.warm();
+        let (messages, inbox) = mpsc::channel();
+        let thread = Thread {
+            inbox,
+            messages: messages.clone(),
+            look_up: Box::new(|| {}),
+            player: Arc::new(PlaybackEngine::new()),
+            conductor: Conductor::default(),
+            size: (320, 200),
+            visible: false,
+            wanted: None,
+            display: None,
+            building: HashSet::new(),
+            prepare: VecDeque::new(),
+            shelf: Shelf::lingering(Duration::from_secs(2)),
+            on: false,
+            shuffled: false,
+            reduced_motion: false,
+            wait: None,
+            waiting: Vec::new(),
+        };
+        std::thread::spawn(move || thread.run(&instance, Some(stage)));
+
+        // At launch, one is built and holds no pictures.
+        messages.send(Message::Prepare("ink".into())).unwrap();
+        wait_for(&messages, "prepared", |built| built.len() == 1);
+        assert_eq!(drawn(&built(&messages)), [""; 0]);
+
+        // Opening it builds the rest, without pictures.
+        show(&messages, "ink");
+        wait_for(&messages, "all built", |built| {
+            built.len() == VISUALIZERS.len()
+        });
+        assert_eq!(drawn(&built(&messages)), ["ink"]);
+
+        // Each switch ends with only the new one holding pictures.
+        for name in VISUALIZERS.iter().chain(["ink", "fractal"].iter()) {
+            show(&messages, name);
+            wait_for(&messages, name, |built| drawn(built) == [*name]);
+        }
+
+        // Coming back soon finds them all, and staying away leaves one.
+        messages.send(Message::Hide).unwrap();
+        let closed = built(&messages);
+        assert_eq!(closed.len(), VISUALIZERS.len());
+        assert_eq!(drawn(&closed), [""; 0]);
+        show(&messages, "fractal");
+        messages.send(Message::Hide).unwrap();
+        wait_for(&messages, "tidied up", |built| {
+            built == [("fractal".to_owned(), false)]
+        });
+        show(&messages, "pulsar");
+        wait_for(&messages, "built again", |built| {
+            built.len() == VISUALIZERS.len()
+        });
+    }
 }

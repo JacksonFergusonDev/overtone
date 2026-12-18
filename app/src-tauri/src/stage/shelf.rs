@@ -62,6 +62,8 @@ pub struct Shelf {
     /// The visualizer asked for most recently, to keep while closed.
     favorite: Option<String>,
     hours: Hours,
+    /// How long after closing to keep every visualizer.
+    linger: Duration,
 }
 
 impl Default for Shelf {
@@ -70,11 +72,21 @@ impl Default for Shelf {
             ready: Vec::new(),
             favorite: None,
             hours: Hours::Closed,
+            linger: LINGER,
         }
     }
 }
 
 impl Shelf {
+    /// One that keeps every visualizer only for `linger` after closing.
+    #[cfg(test)]
+    pub fn lingering(linger: Duration) -> Self {
+        Self {
+            linger,
+            ..Self::default()
+        }
+    }
+
     pub fn holds(&self, name: &str) -> bool {
         self.position(name).is_some()
     }
@@ -104,11 +116,12 @@ impl Shelf {
         self.hours = Hours::Open;
     }
 
-    /// Frees every picture, and most of the visualizers `LINGER` from `now`.
+    /// Frees every picture, and most of the visualizers a while
+    /// after `now`.
     pub fn close(&mut self, now: Instant) {
         self.rest_except(&[]);
         if self.hours == Hours::Open {
-            self.hours = Hours::Closing(now + LINGER);
+            self.hours = Hours::Closing(now + self.linger);
         }
     }
 
