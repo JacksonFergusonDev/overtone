@@ -174,9 +174,12 @@ pub fn resolve_audio_file(
 
     let key = source.cache_key();
     let cached_path = cache.path_for(source, bitrate_kbps);
-    if let Ok(file) = std::fs::File::open(&cached_path) {
-        // The modification time records the last use, for `trim`.
-        let _ = file.set_modified(std::time::SystemTime::now());
+    if cached_path.is_file() {
+        // The modification time records the last use, for `trim`. Windows only
+        // changes it through a handle opened for writing.
+        if let Ok(file) = std::fs::File::options().write(true).open(&cached_path) {
+            let _ = file.set_modified(std::time::SystemTime::now());
+        }
         return Ok((cached_path, "audio/mp4"));
     }
 
@@ -341,7 +344,9 @@ mod tests {
         for (name, age_s) in [("old.m4a", 30), ("mid.m4a", 20), ("new.m4a", 10)] {
             let path = dir.path().join(name);
             std::fs::write(&path, [0u8; 100]).expect("write");
-            std::fs::File::open(&path)
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
                 .expect("open")
                 .set_modified(now - Duration::from_secs(age_s))
                 .expect("age");
@@ -350,7 +355,9 @@ mod tests {
         // Left by a server that was killed while it was encoding.
         let abandoned = dir.path().join(".tmp-killed.m4a");
         std::fs::write(&abandoned, [0u8; 500]).expect("abandoned");
-        std::fs::File::open(&abandoned)
+        std::fs::File::options()
+            .write(true)
+            .open(&abandoned)
             .expect("open")
             .set_modified(now - Duration::from_hours(25))
             .expect("age");

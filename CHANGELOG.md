@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- On Windows, the phone companion's server now remembers which converted tracks it played recently, so trimming its cache removes the oldest instead of tracks you just played.
 - On Linux, the **Particles**, **Black Hole**, and **Ink** visualizers are now the same GPU versions as on the Mac, with the fluid and over a million particles, instead of simpler WebGL ones. They work on X11 and Wayland.
 - When a computer's graphics card can't run **Particles**, **Black Hole**, or **Ink**, the Visualizer now says so, with the reason and a **Try again** button, and **Shuffle** skips them. Without a usable graphics card they use the system's software renderer, slowly, if it has one.
 - Added a light theme, **Sleeve**, in **Settings > Appearance**: off-white paper, black ink, serif titles like a record label, and letterspaced headings like the back of a jacket. The visualizer and spectrograms stay dark.

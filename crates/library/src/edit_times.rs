@@ -229,7 +229,12 @@ mod tests {
             .vibe_pair_changed_at(track, vibe)
             .expect("t")
             .expect("some");
-        assert!(near_now(removed) && removed >= assigned);
+        // The removal is stamped by SQLite's clock, which ticks every 15.6 ms
+        // on Windows, and the assignment by Rust's precise one.
+        assert!(
+            near_now(removed) && removed + 20 >= assigned,
+            "{removed} {assigned}"
+        );
 
         // Assigning again clears the tombstone.
         lib.assign_vibe(&[track], vibe).expect("assign");
