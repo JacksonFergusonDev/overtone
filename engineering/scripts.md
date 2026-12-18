@@ -28,6 +28,8 @@ Both write to `crates/audio/models/` and `SHA256SUMS`. The first run downloads t
 
 Running a converter installs its group into `scripts/.venv`, so mypy runs with `--exact`, which removes the packages that are not in the default groups first, so it sees the `dev` environment, which has no coremltools, torch, onnx, or numpy, so those imports are untyped (`ignore_missing_imports` in `scripts/pyproject.toml`). The files keep their hyphenated names because they are run as commands and never imported.
 
+The converters are not tested in CI: they need Xcode, a network download, and minutes of CPU, and their output is verified by the Rust tests and `crates/audio/models/SHA256SUMS`.
+
 ## The `umxhq` ONNX export
 
 `export_umxhq_onnx.py` exports the four Open-Unmix `umxhq` stems to the fixed 20 s ONNX files that cross-platform Track maps download from the `models-umxhq-v1` release. Its opt-in `umxhq` group pins the same torch 2.15.0 stack as `lossprint`, plus torchaudio, `openunmix`, and `blake3`, and conflicts with `beat-this`.
@@ -37,8 +39,6 @@ uv run --directory scripts --locked --group umxhq python export_umxhq_onnx.py --
 ```
 
 The export is deterministic, but the bytes depend on the torch version: every torch release tried from 2.7.0 to 2.16.0 writes different bytes from the same weights, and only 2.15.0 on Apple silicon macOS matches the BLAKE3 hashes pinned in `crates/audio/src/analysis/activity.rs`. `--check` exits non-zero unless all four match. The **Track map models** workflow runs it that way before publishing (see [releasing](releasing.md#track-map-models)). It has an underscore name because `tests/test_export_umxhq_onnx.py` imports it to check that it reads all four pins from `activity.rs`; torch and `openunmix` are imported only inside the export.
-
-The converters are not tested in CI: they need Xcode, a network download, and minutes of CPU, and their output is verified by the Rust tests and `crates/audio/models/SHA256SUMS`.
 
 ## Contributor setup
 

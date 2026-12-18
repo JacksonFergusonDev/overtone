@@ -74,9 +74,11 @@ jobs:
             exit 0
           fi
 
-          # The release exists: keep files already there if they match, upload
+          # The release exists, perhaps as a draft left by a create that
+          # failed part way: keep files already there if they match, upload
           # missing ones, and never replace a file that differs.
           published="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          state="$(gh release view "$TAG" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')"
           mkdir -p "$RUNNER_TEMP/published"
           for file in "${files[@]}"; do
             if grep -Fxq "$file" <<<"$published"; then
@@ -87,7 +89,17 @@ jobs:
               fi
               echo "$file is already published and matches."
             else
-              gh release upload "$TAG" "$file"
+              if ! gh release upload "$TAG" "$file"; then
+                echo "::error::Couldn't upload $file to $TAG. If the release is immutable, publish to a new tag (models-umxhq-v2) as engineering/releasing.md describes."
+                exit 1
+              fi
               echo "Uploaded $file."
             fi
           done
+
+          # A draft serves no downloads, and a full release could become the
+          # latest one the updater reads, so publish it as a prerelease.
+          if [ "$state" != "false true" ]; then
+            gh release edit "$TAG" --draft=false --prerelease --latest=false
+            echo "Published $TAG as a prerelease (was: isDraft isPrerelease = $state)."
+          fi
