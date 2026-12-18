@@ -3,6 +3,9 @@
 // chose, as a function of `p.progress` alone, so a transition can be drawn at
 // any moment. Needs screen.wgsl first. Both pictures are sRGB textures, so
 // they load as linear light.
+//
+// The pictures are mostly black, so nothing here may turn white or make a
+// picture brighter than it was. What covers a change is darkness.
 
 struct Params {
   resolution: vec2f,
@@ -137,32 +140,32 @@ fn grow(corner: Corner) -> @location(0) vec4f {
     let edge = (lum - level) / (0.8 * soft);
     let rim = exp(-edge * edge) * smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.9, 1.0, t));
     let fresh = new_at(0.5 + (uv - 0.5) * mix(0.86, 1.0, e));
-    let glow = mix(old, vec3f(1.0, 0.94, 0.82), 0.5) * rim * 0.3;
-    return vec4f(mix(old, fresh, open) + glow, 1.0);
+    // A dark rim keeps the two apart.
+    return vec4f(mix(old, fresh, open) * (1.0 - 0.7 * rim), 1.0);
   }
-  // Into the brightest point of the old picture, and out of the same point
-  // inside the new one.
+  // Into the brightest point of the old picture, through black, and out of
+  // the same point inside the new one. It darkens before the bright point
+  // can fill the screen.
   let zoom = 14.0;
   let aim = focus.xy;
   var colour = vec3f(0.0);
-  var white = 0.0;
+  var light = 1.0;
   if (t < 0.5) {
     let u = smoothstep(0.0, 1.0, 2.0 * t);
     for (var i = 0; i < 6; i++) {
       let s = exp(log(zoom) * u * (1.0 - 0.07 * f32(i) / 5.0));
       colour += textureSampleLevel(leaving, linear, aim + (uv - aim) / s, 0.0).rgb / 6.0;
     }
-    colour *= 1.0 + 0.8 * u * u;
-    white = 0.5 * u * u * u;
+    light = 1.0 - smoothstep(0.15, 0.85, u);
   } else {
     let v = smoothstep(0.0, 1.0, 2.0 * t - 1.0);
     for (var i = 0; i < 6; i++) {
       let s = exp(log(zoom) * (1.0 - v) * (1.0 - 0.07 * f32(i) / 5.0));
       colour += textureSampleLevel(arriving, linear, aim + (uv - aim) / s, 0.0).rgb / 6.0;
     }
-    white = 0.5 * (1.0 - v) * (1.0 - v) * (1.0 - v);
+    light = smoothstep(0.15, 0.85, v);
   }
-  return vec4f(mix(colour, vec3f(1.0, 0.96, 0.9), white), 1.0);
+  return vec4f(colour * light, 1.0);
 }
 
 // The film burn's uneven edge, which depends on the picture and the seed but
@@ -176,8 +179,8 @@ fn burn_noise(corner: Corner) -> @location(0) vec4f {
   return vec4f(ragged, 0.0, 0.0, 1.0);
 }
 
-// Film burn: from one corner the old picture overexposes, the glare melts
-// through it, and the new picture develops out of what is left.
+// Film burn: from one corner the old picture chars to black behind a thin
+// line of embers, and the new picture comes up out of the dark.
 @fragment
 fn burn(corner: Corner) -> @location(0) vec4f {
   let uv = corner.at;
@@ -192,33 +195,22 @@ fn burn(corner: Corner) -> @location(0) vec4f {
   let ahead = s - front;
   let behind = -ahead;
 
-  // Before the front: exposure climbs and warms toward the edge.
-  let near = select(0.0, 1.0 - smoothstep(0.0, 0.7, ahead), ahead > 0.0);
-  let near3 = near * near * near;
-  var before_front = old_at(uv) * (1.0 + 3.5 * near3);
-  before_front *= mix(vec3f(1.0), vec3f(1.0, 0.64, 0.32), near * near);
-  before_front += vec3f(1.0, 0.55, 0.2) * 0.3 * near3 * near;
-  // A scorched line where the film gives way.
-  let scorch = (ahead - 0.012) / 0.014;
-  before_front *= 1.0 - 0.75 * exp(-scorch * scorch) * step(0.0, ahead);
-
-  // Behind it: white glare that clears, with amber at its edge, and the new
-  // picture overexposed at first and developing to normal.
-  let fade = smoothstep(0.03, 0.9, behind);
-  let amber_at = behind / 0.07;
-  let amber = exp(-amber_at * amber_at);
-  var after_front = mix(vec3f(1.0, 0.9, 0.74) * 1.1, new_at(uv) * (1.0 + 1.5 * (1.0 - fade)), fade);
-  after_front = mix(after_front, vec3f(1.0, 0.5, 0.16) * 1.4, amber * 0.55 * (1.0 - fade));
+  // Before the front: the film browns, then chars.
+  let near = select(1.0, 1.0 - smoothstep(0.0, 0.5, ahead), ahead > 0.0);
+  let brown = mix(vec3f(1.0), vec3f(0.85, 0.5, 0.28), near);
+  let before_front = old_at(uv) * brown * (1.0 - smoothstep(0.35, 1.0, near));
+  // Behind it: black, and then the new picture.
+  let after_front = new_at(uv) * smoothstep(0.06, 0.8, behind);
   var colour = select(before_front, after_front, behind > 0.0);
-  // Grain that changes 24 times a second, strongest in the glare.
-  let strength = near3 + (1.0 - fade) * step(0.0, behind);
-  let grain = hash(corner.place.xy + floor(p.seconds * 24.0) * 17.0) - 0.5;
-  colour += grain * 0.07 * strength;
-  return vec4f(max(colour, vec3f(0.0)), 1.0);
+  // Embers along the edge, thin, deep orange, and uneven.
+  let line = ahead / 0.007;
+  let alight = smoothstep(0.35, 0.8, smooth_noise(uv * aspect * 22.0 + p.seed.xy * 9.0));
+  colour += vec3f(0.5, 0.09, 0.01) * exp(-line * line) * alight;
+  return vec4f(colour, 1.0);
 }
 
-// Beat cut: the old picture until the cut, then the new one under a flash
-// that dies away in a few frames, with a little push in.
+// Beat cut: the old picture until the cut, then black, which the new one
+// comes out of in a few frames, with a little push in.
 @fragment
 fn cut(corner: Corner) -> @location(0) vec4f {
   let uv = corner.at;
@@ -229,33 +221,86 @@ fn cut(corner: Corner) -> @location(0) vec4f {
     old_at(uv),
     textureSampleLevel(arriving, linear, 0.5 + (uv - 0.5) / push, 0.0).rgb,
     after);
-  let flash = select(0.0, 0.08 * exp(-since * 14.0), after);
-  return vec4f(mix(shown, vec3f(1.0, 0.97, 0.92), flash), 1.0);
+  let dark = select(0.0, exp(-since * 14.0), after);
+  return vec4f(shown * (1.0 - dark), 1.0);
 }
 
-// Datamosh: the old picture's pixels smear along the new one's motion, a
-// block at a time, before the blocks settle into the new picture.
+// Turns a colour's hue by `angle`, keeping black black.
+fn turn_hue(c: vec3f, angle: f32) -> vec3f {
+  let k = vec3f(0.57735027);
+  let turned = c * cos(angle) + cross(k, c) * sin(angle) + k * dot(k, c) * (1.0 - cos(angle));
+  return max(turned, vec3f(0.0));
+}
+
+// A flow with whirls, like a liquid's. Waves rather than noise, since it is
+// read several times for each pixel.
+fn whirls(q: vec2f) -> vec2f {
+  let bent = q + 0.6 * sin(q.yx * 1.7 + vec2f(1.3, 4.1));
+  return vec2f(sin(bent.y * 2.3), cos(bent.x * 2.1));
+}
+
+// Repeats a picture mirrored past its edges.
+fn mirrored(uv: vec2f) -> vec2f {
+  return 1.0 - abs(1.0 - fract(uv * 0.5) * 2.0);
+}
+
+// Datamosh: as when a video loses its key frame, the new picture's motion
+// drives the old one's pixels. Blocks of three sizes come loose one by one and
+// melt through whirls, trailing echoes whose hues turn the further they get.
+// Then the old colours take on the new picture's shapes, and the blocks snap
+// to the new picture patch by patch, which unwinds from the same whirls.
 @fragment
 fn mosh(corner: Corner) -> @location(0) vec4f {
   let uv = corner.at;
   let t = p.progress;
-  let block = 32.0;
-  let cell = floor(corner.place.xy / block);
-  let middle = (cell + 0.5) * block / p.resolution;
-  let motion = textureSampleLevel(flow, linear, middle, 0.0).xy;
-  let push = sin(t * 3.14159265);
-  let luck = hash(cell * 1.7 + p.seed.xy * 13.0);
-  let drag = motion * push * 2.4 * (0.6 + 0.8 * luck);
-  var smear = vec3f(0.0);
-  for (var i = 0; i < 6; i++) {
-    let along = f32(i) / 5.0;
-    smear = max(smear, old_at(uv - drag * along) * (1.0 - 0.08 * f32(i)));
+  let aspect = vec2f(p.resolution.x / p.resolution.y, 1.0);
+  // As many blocks across whatever the window's size.
+  let unit = p.resolution.y / 16.0;
+  var block = unit;
+  var cell = floor(corner.place.xy / block);
+  for (var i = 0; i < 2; i++) {
+    if (hash(cell + p.seed.zw * (61.0 + f32(i))) < 0.45) {
+      break;
+    }
+    block *= 0.5;
+    cell = floor(corner.place.xy / block);
   }
-  // The colour channels drag a little differently, as corrupted video does.
-  smear.r = mix(smear.r, old_at(uv - drag * 1.12).r, push * 0.7);
-  smear.b = mix(smear.b, old_at(uv - drag * 0.88).b, push * 0.7);
-  let settle = smoothstep(luck * 0.6, luck * 0.6 + 0.25, t * 1.1);
-  let fresh = new_at(uv + motion * push * 0.3 * (1.0 - settle));
+  let middle = (cell + 0.5) * block / p.resolution;
+  let luck = hash(cell * 1.7 + p.seed.xy * 13.0 + block);
+
+  let loose = smoothstep(luck * 0.2, luck * 0.2 + 0.45, t);
+  // The new picture spreads in patches, like an infection.
+  let spread = smoothstep(0.25, 0.75, smooth_noise(middle * aspect * 3.0 + p.seed.zw * 30.0));
+  let snap = 0.42 + 0.38 * mix(spread, luck, 0.25);
+  let settle = smoothstep(snap, snap + 0.06, t);
+  let unwound = 1.0 - smoothstep(snap, 1.0, t);
+  let melt = loose * unwound;
+
+  // Mostly the same within a block, so that the blocks tear apart.
+  let held = mix(uv, middle, 0.7);
+  let motion = textureSampleLevel(flow, linear, middle, 0.0).xy;
+  var gone = vec2f(0.0);
+  var smear = old_at(uv);
+  // Blocks that are still whole, or whole again, have no echoes.
+  if (melt > 0.001) {
+    for (var i = 1; i <= 5; i++) {
+      let field = whirls((held + gone) * aspect * 2.6 + p.seed.xy * 40.0 + t * 0.5);
+      gone += (field / aspect * 0.045 + motion * 0.7) * melt * (0.5 + luck);
+      let echo = turn_hue(old_at(mirrored(uv + gone)), melt * (0.7 * f32(i) + 1.5 * luck));
+      smear = max(smear * mix(1.0, 0.75, melt), echo * (1.0 - 0.07 * f32(i)));
+    }
+  }
+  // Where echoes pile up, they deepen in colour instead of going white.
+  let grey = dot(smear, vec3f(0.2126, 0.7152, 0.0722));
+  smear = max(mix(vec3f(grey), smear, 1.0 + 0.8 * melt), vec3f(0.0));
+  let tint = 0.75 + 0.65 * cos(TAU * (vec3f(0.0, 0.33, 0.67) + length(gone) * 3.0 + p.seed.z + t * 0.4));
+  smear *= mix(vec3f(1.0), tint, melt * 0.6);
+  let peak = max(smear.r, max(smear.g, smear.b));
+  smear *= mix(1.0, min(1.0, 0.85 / max(peak, 0.001)), melt);
+
+  let fresh = turn_hue(new_at(mirrored(uv + gone * 0.6)), unwound * (1.0 + 2.0 * luck));
+  let shape = bright(fresh);
+  smear = mix(smear, smear * (0.45 + 1.1 * shape), smoothstep(0.3, 0.6, t) * 0.8);
   return vec4f(mix(smear, fresh, settle), 1.0);
 }
 
@@ -310,7 +355,7 @@ fn place_dust(i: u32) -> Part {
       vec2f(at.x / p.resolution.x * 2.0 - 1.0, 1.0 - at.y / p.resolution.y * 2.0),
       spacing * (1.6 - 0.7 * life),
       pow(1.0 - life, 1.5) * smoothstep(0.0, 0.06, life),
-      vec4f(colour * 2.2, 0.0));
+      vec4f(colour * 1.1, 0.0));
   }
   return part;
 }

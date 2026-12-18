@@ -10,7 +10,8 @@
 //! picture on screen can be drawn again at any moment. That is what lets a
 //! switch during a transition start from what is on screen.
 //!
-//! Some transitions brighten the picture a lot (see [`flashes`]). Those are
+//! None turns white or brighter than its pictures, which are mostly black.
+//! Some go dark for a moment (see [`flashes`]). Those are
 //! kept at least [`FLASH_GAP`] apart, never follow a switch that interrupted
 //! another transition, and are left out when the person asked for reduced
 //! motion, so that nothing flashes more than three times a second.
@@ -36,8 +37,7 @@ const DUST_SPACING: f32 = 3.0;
 const MOST_DUST: f32 = 700_000.0;
 /// Pixels in each side of a block of the datamosh's motion.
 const MOTION_BLOCK: u32 = 32;
-/// Shortest time between the starts of two transitions that brighten the
-/// picture a lot.
+/// Shortest time between the starts of two transitions that flash to black.
 pub const FLASH_GAP: Duration = Duration::from_secs(2);
 
 /// The kinds of transition.
@@ -49,11 +49,11 @@ pub enum Kind {
     Match,
     /// The old picture turns to dust on the wind.
     Dust,
-    /// The old picture overexposes from a corner and the new one develops.
+    /// The old picture chars from a corner and the new one comes out of black.
     Burn,
-    /// A hard cut on the beat with a soft flash.
+    /// A hard cut on the beat, through a moment of black.
     Cut,
-    /// The old picture's pixels smear along the new one's motion.
+    /// The old picture melts in blocks along the new one's motion.
     Mosh,
 }
 
@@ -86,18 +86,17 @@ impl Kind {
             (Self::Cut, _) => 0.4,
             (Self::Dust, _) => 6.5,
             (Self::Burn, _) => 1.3,
-            (Self::Mosh, _) => 1.2,
+            (Self::Mosh, _) => 4.5,
         }
     }
 }
 
-/// Whether a way of going brightens the picture a lot, or flashes to black:
-/// the iris, the zoom into the brightest point, and the burn's glare. The
-/// beat cut's flash is soft enough not to count.
+/// Whether a way of going darkens the whole picture for a moment: the iris,
+/// the zoom into the brightest point, the burn, and the beat cut.
 pub fn flashes(kind: Kind, variant: u32) -> bool {
     matches!(
         (kind, variant),
-        (Kind::Wipe, 2) | (Kind::Match, 1) | (Kind::Burn, _)
+        (Kind::Wipe, 2) | (Kind::Match, 1) | (Kind::Burn | Kind::Cut, _)
     )
 }
 
@@ -501,7 +500,7 @@ pub struct Transitions {
     running: Option<Running>,
     /// Pictures from earlier transitions, to draw into again.
     spare: Vec<(u32, u32, wgpu::Texture)>,
-    /// When the last transition that brightens the picture a lot started.
+    /// When the last transition that flashes to black started.
     last_flash: Option<Instant>,
     /// The person asked for less motion: nothing that flashes.
     reduced_motion: bool,
@@ -1153,7 +1152,8 @@ mod tests {
             picker.accept(&choice);
             assert!(choice.kind.cost(choice.variant) <= 0.5, "{choice:?}");
         }
-        // The flashing ways are the iris, the zoom, and the burn.
+        // The flashing ways are the iris, the zoom, the burn, and
+        // the cut.
         let flashing: Vec<_> = Kind::ALL
             .into_iter()
             .flat_map(|kind| (0..kind.variants()).map(move |v| (kind, v)))
@@ -1161,7 +1161,12 @@ mod tests {
             .collect();
         assert_eq!(
             flashing,
-            [(Kind::Wipe, 2), (Kind::Match, 1), (Kind::Burn, 0)]
+            [
+                (Kind::Wipe, 2),
+                (Kind::Match, 1),
+                (Kind::Burn, 0),
+                (Kind::Cut, 0)
+            ]
         );
     }
 }
