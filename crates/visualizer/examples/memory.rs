@@ -37,7 +37,9 @@ impl Bench {
         self.frame.position += STEP;
         let beat = self.conductor.step(STEP, &self.frame);
         scene.update(STEP, &self.conductor.moment(&self.frame, &beat));
-        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         scene.render(&self.queue, &mut encoder, target);
         self.queue.submit([encoder.finish()]);
         self.wait();
@@ -51,7 +53,8 @@ impl Bench {
     }
 
     fn view(&self) -> wgpu::TextureView {
-        self.target.create_view(&Default::default())
+        self.target
+            .create_view(&wgpu::TextureViewDescriptor::default())
     }
 
     /// The process's memory in MB once things settle, the GPU's included.
