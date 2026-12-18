@@ -11,3 +11,9 @@ fn settle_glow(corner: Corner) -> @location(0) vec4f {
   let before = textureSampleLevel(glow_before, smooth_clamp, corner.at, 0.0).rgb;
   return vec4f(mix(now, before, scope.trace.y), 1.0);
 }
+
+// Draws the previous picture's glow into a new one of another size.
+@fragment
+fn carry_glow(corner: Corner) -> @location(0) vec4f {
+  return vec4f(textureSampleLevel(glow_before, smooth_clamp, corner.at, 0.0).rgb, 1.0);
+}

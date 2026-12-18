@@ -4,7 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
-- **Oscilloscope** is now drawn by the same native GPU code as **Particles**, **Black Hole**, and **Ink**, so switching to it dissolves like the others and it runs the same way on the Mac, Windows, Linux, and Android. It looks the same, and now draws the waveform with full float precision instead of 8 bits.
+- **Oscilloscope** is now drawn by the same native GPU code as **Particles**, **Black Hole**, and **Ink**, so switching to it dissolves like the others and it runs the same way on the Mac, Windows, Linux, and Android. Its trace is drawn with full precision, and in the second look the pure sines and their sum now match the height of the waveform rows they come from.
 - Switching between the **Particles**, **Black Hole**, and **Ink** visualizers, by hand or in **Shuffle**, now dissolves from one into the next over about half a second instead of cutting.
 - Switching between the **Particles**, **Black Hole**, and **Ink** visualizers is now instant once each has been shown, and the old one keeps moving until the next is ready. On a Mac they are also ready the first time you open the Visualizer: Overtone prepares them in the background right after it starts.
 - On Windows, the phone companion's server now remembers which converted tracks it played recently, so trimming its cache removes the oldest instead of tracks you just played.

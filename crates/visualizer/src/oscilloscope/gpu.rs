@@ -54,7 +54,11 @@ pub struct Gpu {
     waves: wgpu::Buffer,
     scene: wgpu::BindGroup,
     pair: wgpu::BindGroupLayout,
-    blank: wgpu::BindGroup,
+    carry: wgpu::RenderPipeline,
+    /// Draws the last picture's glow into the new one after a resize.
+    carried: Option<wgpu::BindGroup>,
+    /// Set when the glow must start from black on the next frame.
+    dark: bool,
     beam: wgpu::RenderPipeline,
     glow: wgpu::RenderPipeline,
     face: wgpu::RenderPipeline,
@@ -128,7 +132,16 @@ impl Gpu {
                 "draw_face",
             ),
             grade: rig.grade(device, &scene_layout, None, GRADE, "draw_frame", output),
-            blank: rig.blank(device),
+            carry: rig.light(
+                device,
+                &scene_layout,
+                Some(&pair),
+                "scope carry",
+                GLOW,
+                "carry_glow",
+            ),
+            carried: None,
+            dark: true,
             quality,
             level: Level::default(),
             target: [1, 1],
@@ -141,6 +154,11 @@ impl Gpu {
             frame: 0,
             picture: None,
         }
+    }
+
+    /// The glass goes dark: the next frame starts without any afterglow.
+    pub fn show(&mut self) {
+        self.dark = true;
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
@@ -160,7 +178,21 @@ impl Gpu {
         let size = self.level.picture(self.target, self.quality.side);
         if self.picture.as_ref().is_none_or(|p| p.size != size) {
             self.rig.resize(device, &self.queue, size[0], size[1]);
-            self.picture = Some(self.picture(device, size));
+            let picture = self.picture(device, size);
+            // The glow carries over to the new size, so a steady note
+            // doesn't dim when the picture changes size.
+            self.carried = self.picture.take().map(|old| {
+                gpu::bind(
+                    device,
+                    &self.pair,
+                    0,
+                    &[
+                        gpu::view(&picture.beam),
+                        gpu::view(&old.glow[self.frame % 2]),
+                    ],
+                )
+            });
+            self.picture = Some(picture);
         }
     }
 
@@ -198,12 +230,28 @@ impl Gpu {
             return;
         };
         gpu::write_uniform(queue, &self.params, &params(motion));
-        let rows: Vec<f32> = motion.trace.rows.iter().flatten().copied().collect();
-        queue.write_buffer(&self.waves, 0, bytemuck::cast_slice(&rows));
+        queue.write_buffer(
+            &self.waves,
+            0,
+            bytemuck::cast_slice(motion.trace.rows.as_flattened()),
+        );
         #[allow(clippy::cast_possible_truncation)]
         self.rig.set_time(queue, motion.time as f32, motion.dt);
 
         let parity = self.frame % 2;
+        if std::mem::take(&mut self.dark) {
+            self.carried = None;
+            for glow in &picture.glow {
+                rig::begin(encoder, "scope dark glass", glow);
+            }
+        } else if let Some(carried) = self.carried.take() {
+            let mut pass = rig::begin(encoder, "scope carry", &picture.glow[parity]);
+            pass.set_pipeline(&self.carry);
+            pass.set_bind_group(0, self.rig.shared(), &[]);
+            pass.set_bind_group(1, &self.scene, &[]);
+            pass.set_bind_group(3, &carried, &[]);
+            pass.draw(0..3, 0..1);
+        }
         self.frame = self.frame.wrapping_add(1);
         {
             let mut pass = rig::begin(encoder, "scope beam", &picture.beam);
@@ -217,7 +265,6 @@ impl Gpu {
             pass.set_pipeline(&self.glow);
             pass.set_bind_group(0, self.rig.shared(), &[]);
             pass.set_bind_group(1, &self.scene, &[]);
-            pass.set_bind_group(2, &self.blank, &[]);
             pass.set_bind_group(3, &picture.settle[parity], &[]);
             pass.draw(0..3, 0..1);
         }
@@ -225,7 +272,6 @@ impl Gpu {
             let mut pass = self.rig.draw(encoder);
             pass.set_pipeline(&self.face);
             pass.set_bind_group(1, &self.scene, &[]);
-            pass.set_bind_group(2, &self.blank, &[]);
             pass.set_bind_group(3, &picture.face[parity], &[]);
             pass.draw(0..3, 0..1);
         }
@@ -264,19 +310,28 @@ mod tests {
     use crate::frame::Frame;
     use crate::gpu::testing::{check_shader, test_device};
 
-    const FILM: &str = shader!("../shaders/film.wgsl");
-
     #[test]
     fn shaders_are_valid() {
-        check_shader("beam", &format!("{}\n{BEAM}", rig::RIG));
-        check_shader("glow", &format!("{}\n{GLOW}", rig::RIG));
-        check_shader("face", &format!("{}\n{FACE}", rig::RIG));
-        check_shader("grade", &format!("{}\n{FILM}\n{GRADE}", rig::RIG));
+        check_shader("beam", &rig::light_source(BEAM));
+        check_shader("glow", &rig::light_source(GLOW));
+        check_shader("face", &rig::light_source(FACE));
+        check_shader("grade", &rig::grade_source(GRADE));
     }
 
     /// Draws `frames` frames of a steady tone in `look`, and returns the
     /// finished picture's red, green, and blue, top row first.
     fn draw(width: u32, height: u32, look: usize, frames: usize) -> Option<Vec<[u8; 3]>> {
+        draw_then(width, height, look, frames, 0)
+    }
+
+    /// As `draw`, then `silent` more frames with the music stopped.
+    fn draw_then(
+        width: u32,
+        height: u32,
+        look: usize,
+        frames: usize,
+        silent: usize,
+    ) -> Option<Vec<[u8; 3]>> {
         let (device, queue) = test_device()?;
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let mut gpu = Gpu::new(&device, &queue, format, Quality::default());
@@ -318,7 +373,8 @@ mod tests {
             [20.0, 0.1, 0.0],
             [12.0, 0.05, 0.0],
         ];
-        for _ in 0..frames {
+        for step in 0..frames + silent {
+            frame.playing = step < frames;
             motion.update(1.0 / 60.0, &frame);
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -409,6 +465,59 @@ mod tests {
         assert!(
             lower > 6,
             "only {lower} rows of lanes are lit below the middle"
+        );
+    }
+
+    #[test]
+    fn the_sines_and_their_sum_are_drawn_in_the_second_look() {
+        let (width, height) = (400, 300);
+        let Some(picture) = draw(width, height, 1, 150) else {
+            return;
+        };
+        let at = |x: u32, y: u32| picture[(y * width + x) as usize];
+        // The partials' sum and the lowest lane are warm: red well above blue.
+        let warm = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let [r, g, b] = at(x, y);
+                r > 200 && g > 120 && b < 120
+            })
+            .count();
+        assert!(warm > 100, "only {warm} warm pixels");
+        // Cool lanes (the cyan and blue sines) light rows in the lower half.
+        let cool_rows = (height / 2..height)
+            .filter(|&y| (0..width).any(|x| at(x, y)[2] > 200))
+            .count();
+        assert!(cool_rows > 4, "only {cool_rows} rows of cool lanes");
+    }
+
+    /// The brightest green anywhere off the middle band, where the graticule's
+    /// axis would otherwise count.
+    fn peak_green(picture: &[[u8; 3]], width: u32, height: u32) -> u8 {
+        (0..height)
+            .filter(|y| y.abs_diff(height / 2) > height / 10)
+            .flat_map(|y| (20..width - 20).map(move |x| (x, y)))
+            .map(|(x, y)| picture[(y * width + x) as usize][1])
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn the_afterglow_fades_once_the_music_stops() {
+        let (width, height) = (400, 300);
+        let (Some(playing), Some(silent)) = (
+            draw(width, height, 2, 30),
+            draw_then(width, height, 2, 30, 60),
+        ) else {
+            return;
+        };
+        let before = peak_green(&playing, width, height);
+        let after = peak_green(&silent, width, height);
+        // A glow that stuck on a stale picture would keep the old trace lit.
+        assert!(before > 200, "the trace shows {before}");
+        assert!(
+            after < 90,
+            "the afterglow still shows {after} a second later"
         );
     }
 }

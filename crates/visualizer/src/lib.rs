@@ -48,6 +48,16 @@ pub trait Visualizer: Send {
     fn looks(&self) -> usize;
     /// Morphs to look `index`, or jumps there at once.
     fn set_look(&mut self, index: usize, jump: bool);
+    /// Called each time this visualizer takes the stage again, after being
+    /// built, hidden, or left for another. The page reset its WebGL scenes
+    /// on every show; a visualizer that did so starts over here.
+    fn show(&mut self) {}
+    /// The quality steps the pace may choose from, best first. The default
+    /// lowers detail as well as the picture, as Particles does; a visualizer
+    /// whose only lever is the picture's size returns `pace::PAGE`.
+    fn steps(&self) -> &'static [pace::Step] {
+        pace::NATIVE
+    }
     /// Call before the first `render` and whenever the target changes size.
     fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32);
     /// Advances the music and the motion by `dt` seconds.

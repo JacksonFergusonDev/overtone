@@ -38,6 +38,16 @@ const BLOOM: &str = shader!(
     "shaders/rig_bloom.wgsl"
 );
 
+/// The WGSL of a grade pass: the rig, the film look, and the scene's `source`.
+pub(crate) fn grade_source(scene: &str) -> String {
+    format!("{RIG}\n{FILM}\n{scene}")
+}
+
+/// The WGSL of a full-screen light pass: the rig and the scene's `source`.
+pub(crate) fn light_source(scene: &str) -> String {
+    format!("{RIG}\n{scene}")
+}
+
 /// The most particles one layer may draw.
 pub const MAX_PARTICLES: u32 = 150_000;
 /// How much each bloom level adds, from a tight glow to the widest haze.
@@ -67,7 +77,6 @@ pub struct Rig {
     shared_layout: wgpu::BindGroupLayout,
     shared: wgpu::BindGroup,
     globals: wgpu::Buffer,
-    empty: wgpu::BindGroupLayout,
     developed_layout: wgpu::BindGroupLayout,
     step_layout: wgpu::BindGroupLayout,
     placing_layout: wgpu::BindGroupLayout,
@@ -126,7 +135,6 @@ impl Rig {
                 entry(4, uniform_type()),
             ],
         );
-        let empty = layout("no values", &[]);
         let developed_layout = layout(
             "developed",
             &[
@@ -184,19 +192,18 @@ impl Rig {
             ],
         );
 
-        let bloom_layout = pipeline_layout(device, &[&shared_layout, &step_layout]);
+        let bloom_layout = pipeline_layout(device, &[Some(&shared_layout), Some(&step_layout)]);
         let bloom = gpu::module(device, "bloom", BLOOM);
         let down = screen_pipeline(device, &bloom_layout, "bloom down", &bloom, "down", HDR);
         let up = screen_pipeline(device, &bloom_layout, "bloom up", &bloom, "up", HDR);
         let draw_dots = dots_pipeline(
             device,
-            &pipeline_layout(device, &[&shared_layout, &placed_layout]),
+            &pipeline_layout(device, &[Some(&shared_layout), Some(&placed_layout)]),
         );
         Self {
             shared_layout,
             shared,
             globals,
-            empty,
             developed_layout,
             step_layout,
             placing_layout,
@@ -209,7 +216,9 @@ impl Rig {
     }
 
     /// The groups a pass sees: the rig's, the scene's, the picture and
-    /// bloom for a grade, and what the pass reads from another.
+    /// bloom for a grade (group 2), and what the pass reads from another
+    /// (group 3). A pass that reads another's output without being a grade
+    /// leaves group 2 unused, and sets no bind group there.
     fn layout(
         &self,
         device: &wgpu::Device,
@@ -217,15 +226,11 @@ impl Rig {
         grade: bool,
         inputs: Option<&wgpu::BindGroupLayout>,
     ) -> wgpu::PipelineLayout {
-        let mut groups = vec![&self.shared_layout, scene];
+        let mut groups = vec![Some(&self.shared_layout), Some(scene)];
         if grade || inputs.is_some() {
-            groups.push(if grade {
-                &self.developed_layout
-            } else {
-                &self.empty
-            });
+            groups.push(grade.then_some(&self.developed_layout));
         }
-        if let Some(inputs) = inputs {
+        if inputs.is_some() {
             groups.push(inputs);
         }
         pipeline_layout(device, &groups)
@@ -250,7 +255,11 @@ impl Rig {
             label: Some(label),
             layout: Some(&pipeline_layout(
                 device,
-                &[&self.shared_layout, scene, &self.placing_layout],
+                &[
+                    Some(&self.shared_layout),
+                    Some(scene),
+                    Some(&self.placing_layout),
+                ],
             )),
             module: &module,
             entry_point: Some("place_dots"),
@@ -293,7 +302,7 @@ impl Rig {
         source: &str,
         entry: &str,
     ) -> wgpu::RenderPipeline {
-        let module = gpu::module(device, label, &format!("{RIG}\n{source}"));
+        let module = gpu::module(device, label, &light_source(source));
         let layout = self.layout(device, scene, false, inputs);
         screen_pipeline(device, &layout, label, &module, entry, HDR)
     }
@@ -309,7 +318,7 @@ impl Rig {
         entry: &str,
         format: wgpu::TextureFormat,
     ) -> wgpu::RenderPipeline {
-        let module = gpu::module(device, "grade", &format!("{RIG}\n{FILM}\n{source}"));
+        let module = gpu::module(device, "grade", &grade_source(source));
         let layout = self.layout(device, scene, true, inputs);
         screen_pipeline(device, &layout, "grade", &module, entry, format)
     }
@@ -426,13 +435,6 @@ impl Rig {
                 dt,
             },
         );
-    }
-
-    /// A group with no values, for the slot between a scene's group 1 and the
-    /// inputs in group 3 that a pass reads from another (`light` and `grade`
-    /// leave group 2 empty unless the pass is a grade).
-    pub fn blank(&self, device: &wgpu::Device) -> wgpu::BindGroup {
-        gpu::bind(device, &self.empty, 0, &[])
     }
 
     /// The rig's own resources, for group 0 of every pass.
@@ -567,12 +569,11 @@ pub fn texture_type(view_dimension: wgpu::TextureViewDimension) -> wgpu::Binding
 
 fn pipeline_layout(
     device: &wgpu::Device,
-    groups: &[&wgpu::BindGroupLayout],
+    groups: &[Option<&wgpu::BindGroupLayout>],
 ) -> wgpu::PipelineLayout {
-    let groups: Vec<_> = groups.iter().copied().map(Some).collect();
     device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("rig"),
-        bind_group_layouts: &groups,
+        bind_group_layouts: groups,
         immediate_size: 0,
     })
 }

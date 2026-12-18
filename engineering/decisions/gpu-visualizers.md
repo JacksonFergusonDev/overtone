@@ -99,25 +99,25 @@ Choices worth keeping:
 
 ## How Oscilloscope works
 
-Oscilloscope is a port of the page's former WebGL version (`oscilloscopeScene.ts`, `oscilloscopeShader.ts`, and `oscilloscope.ts`, removed with the other WebGL fallbacks and still in Git history). It is an instrument, so nothing in it reacts to the beat: the trace is the waveform, its four frequency bands, and the five strongest sine partials of the window, and it needs no `MusicEvents` or `Levels`. It is the first visualizer to draw through the [rig](#the-rig), and its picture is the page's.
+Oscilloscope is a port of the page's former WebGL version (`oscilloscopeScene.ts`, `oscilloscopeShader.ts`, and `oscilloscope.ts`, deleted in the same change and still in Git history; the page's engine no longer builds it). It is an instrument, so nothing in it reacts to the beat: the trace is the waveform, its four frequency bands, and five sine partials of the window (the strongest sine in each of five frequency zones, lowest first), and it needs no `MusicEvents` or `Levels`. It is the first visualizer to draw through the [rig](#the-rig), and its picture is the page's.
 
-`oscilloscope/motion.rs` is the page's `OscilloscopeTrace` with its tests: it triggers on the first rising zero crossing, smooths the bands and partials, tracks how far each row swings from 0 V, and peels the bands apart once when the music first plays. The partials come from the audio frame, so `Frame` gained `partials` (cycles, amplitude, and phase of each of five). Each frame runs these passes, all through the rig:
+`oscilloscope/motion.rs` is the page's `OscilloscopeTrace` with its tests: it triggers on the first rising zero crossing, smooths the bands and partials, tracks how far each row swings from 0 V, and peels the bands apart once after each show. The partials come from the audio frame, so `Frame` gained `partials` (cycles, amplitude, and phase of each of five). Each frame runs these passes, all through the rig:
 
 1. **Beam** (`beam.wgsl`, a rig light pass): draws the trace alone into an HDR picture, inside the curved glass. The waves are read from a storage buffer of floats, where the page packed them into an 8-bit texture. The core is far brighter than 1, and the bloom makes the halo.
-2. **Glow** (`glow.wgsl`, a light pass with group 3 inputs): mixes the beam into the previous frame's glow at half the size, keeping `exp(-dt / 0.12)` of it, as the page's phosphor did. Two glow pictures swap each frame, with one input group for each way round.
+2. **Glow** (`glow.wgsl`, a light pass with group 3 inputs): mixes the beam into the previous frame's glow at half the size, keeping `exp(-dt / 0.12)` of it, as the page's phosphor did. Two glow pictures swap each frame, with one input group for each way round. When the picture changes size, the old glow is drawn into the new one, so a steady note doesn't dim.
 3. **Face** (`face.wgsl`, into the rig's picture): the glass, graticule lit by its amber lamp, bezel, the beam, and half of the glow.
 4. **Bloom and grade** (the rig's bloom, `grade.wgsl`): adds the bloom, darkens the corners, and develops the picture with the rig's film look.
 
-The three looks keep turning into each other rather than fading, by the same weights as the page (`variants`, turning over 1.2 s): the waveform peeled into four bands, each band as its strongest pure sine with a fifth splitting out of the highs and the partials' sum drawn over the waveform, and one classic trace.
+The three looks keep turning into each other rather than fading, by the same weights as the page (`variants`, turning over 1.2 s): the waveform peeled into four bands, each band as the sine of its zone with a fifth splitting out of the highs and the partials' sum drawn over the waveform, and one classic trace.
 
 Choices worth keeping:
 
-- The beam's smoothing kernel adds up to 0.72, not 1, as the page's did, which sets how tall a trace stands in the glass. It is kept so the look doesn't change; raising it to 1 would make full-scale signals a third taller.
+- The beam's smoothing kernel adds up to 1, so the sampled rows stand as tall as the analytic sines and the partial sum. The page's kernel added up to 0.72, which made the rows shorter than the sines drawn over them; `amp` is now 0.62 × 0.72, so the rows keep the height they had and the sines drop to match them.
 - Rows are sampled by linear interpolation by hand, so there is no 8-bit quantisation in the trace, and the trace's samples map exactly to the screen from edge to edge instead of by half a texel.
-- Width in pixels follows the picture, so a smaller picture under load draws a slightly thicker beam. The quality steps only shrink the picture (at most 1800 pixels on its short side, then enlarged), because the shader's cost is per pixel and the trace is cheap.
-- The page replayed the peel-out whenever you opened Oscilloscope. The stage keeps visualizers built, so it now plays once per session and the bands are open on every later visit.
+- The beam is 0.0046 of the glass's half height wide, which is the same on-screen thickness whatever the picture's size above about 500 pixels on its short side, so a smaller picture under load only makes it softer. The quality steps shrink the picture (at most 1800 pixels on its short side, then enlarged), because the shader's cost is per pixel and the trace is cheap. It asks the stage for `pace::PAGE`'s steps (down to half the picture) through `Visualizer::steps`, since the picture's size is its only lever; the default is `pace::NATIVE`, tuned on Particles.
+- The page reset Oscilloscope every time you opened it. The stage keeps visualizers built, so `Visualizer::show` is called each time one takes the stage, and Oscilloscope clears its trace, replays the peel-out, and darkens the glass (keeping its look).
 - The grain, the film look, and the bloom are the rig's, and the page's grade added the bloom at the same strength, so the picture matches without a tuned share.
-- Group 2 is empty in the light passes that read from other passes, so the rig gained `Rig::blank`, a bind group for that slot.
+- A light pass with group 3 inputs leaves group 2 as a gap in its pipeline layout (wgpu takes `None` there), so it sets no bind group for it.
 
 Measured at 2560×1720 on an M3 MacBook Air with `capture --scene oscilloscope --bench`: 2.3 ms of GPU time for the bands, 2.8 ms for the sines, and 2.0 ms for the classic trace, in the fastest tenth of frames. That is well inside the 12 ms budget, so the step ladder only has to protect slow GPUs.
 
@@ -308,7 +308,7 @@ Beat analysis of the playing track ran during these runs without stalling the pa
 
 ## Still to do
 
-- Measure the memory each kept visualizer costs, and choose `KEEP` from that. Each rig holds its seeds (2.4 MB), noise (256 KB), and a picture with its bloom; sharing the seeds and noise between visualizers is the first saving to try.
+- Measure the memory each kept visualizer costs, and choose `KEEP` from that. Oscilloscope alone holds about 110 MB of HDR targets at 2560×1720 (the picture, its bloom levels, the beam, and two glows); sharing targets between visualizers and freeing them while hidden are the savings to weigh. Each rig holds its seeds (2.4 MB), noise (256 KB), and a picture with its bloom; sharing the seeds and noise between visualizers is the first saving to try.
 - Check the pace on a 120 Hz display. It has only been measured on a 60 Hz one.
 - Start the next session at the quality the last one settled on, if the first seconds turn out to stutter on slow computers.
 - Try Particles, Ink, and Black Hole on real Windows and Linux GPUs, on DirectX 12 and Vulkan, at several DPI scales ([manual verification](../manual-verification.md#gpu-visualizers-on-windows-and-linux)).

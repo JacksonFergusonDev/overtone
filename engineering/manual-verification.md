@@ -597,14 +597,14 @@ Particles, Black Hole, and Ink are drawn with wgpu on these systems too, and the
 
 ## Oscilloscope on the native stage
 
-Oscilloscope is drawn by `crates/visualizer` now. Its shaders were checked on Metal, and translated to HLSL (shader model 5.0) and SPIR-V with naga, and a rendered frame was checked for a lit trace on a dark bezel, but no one has looked at it running in the app, or compared it with the WebGL version it replaces.
+Oscilloscope is drawn by `crates/visualizer` now. Its shaders were checked on Metal, and translated to HLSL (shader model 5.0) and SPIR-V with naga, and rendered frames of all three looks were checked for lit traces on a dark bezel, but no one has looked at it running in the app, or compared it with the WebGL version it replaces.
 
-- [ ] Open **Oscilloscope** while playing a track with steady bass notes, then one with busy drums, and compare it with the old version (a build from before this change). Check that the phosphor green, the amber graticule and ticks, the curved glass, and the bezel look the same at 1280x860, 840x560, and full screen, and that the trace is no taller or shorter than before.
+- [ ] Open **Oscilloscope** while playing a track with steady bass notes, then one with busy drums, and compare it with the old version (a build from before this change). Check that the phosphor green, the amber graticule and ticks, the curved glass, and the bezel look the same at 1280x860, 840x560, and full screen, and that the composite trace is as tall as before. The sines and the partial sum in the second look are about 0.72 times their old height now, so they match the rows.
 - [ ] While it plays, check the three looks: the first peels the waveform into four colored bands (Highs, Mids, Bass, Sub), the second turns each band into a pure sine with a warm partial sum over the waveform, and the third folds everything back into one green trace on the 0 V axis. Changes between looks should turn into each other over about a second, with no fade and no jump.
 - [ ] A steady note builds up brighter on the glass than a changing waveform, and the afterglow never reads as a second picture during a change of look. Pause: the trace settles to a flat line and the glow dies out within a second.
-- [ ] Open **Oscilloscope** a second time in one session (switch away and back). The bands start peeled apart at once, where the old version peeled them out again on every visit. Decide whether that matters.
+- [ ] Switch away from **Oscilloscope** and back, and hide and reopen the Visualizer: each time the glass starts dark with a flat trace and the bands peel apart again, as the old version did, and the look you were in stays. Resize the window while a steady note plays: the glow doesn't flash or dim.
 - [ ] On a 2560x1720 or larger window, the log's `visualizer: drew ... a second` line stays at the display's rate with **Oscilloscope** shown, and the picture is sharp (the pace only lowers it on a slow GPU).
-- [ ] Look at the trace's height against a loud track's waveform: a full-scale signal reaches about 0.45 of the glass's half height, because the beam's smoothing kernel was kept exactly as the WebGL version had it (its weights add to 0.72). Decide whether to raise it.
+- [ ] In the second look, the sines and the partial-sum overlay line up with the waveform rows they come from (the overlay follows the composite trace closely on a steady tone).
 
 ## Linux setup and platform boundary
 

@@ -4,7 +4,7 @@
 //!
 //! An instrument never shows what the signal doesn't contain, so nothing here
 //! reacts to the beat: the trace is the waveform, the four band waves, and
-//! the five strongest sine partials, each smoothed a little so the beam
+//! the five sine partials (one per frequency zone, lowest first), each smoothed a little so the beam
 //! doesn't jitter.
 
 // Sample indices are small and the shaders read f32, so these casts cannot
@@ -234,6 +234,12 @@ impl Motion {
         self.blend_looks(0.0);
     }
 
+    /// The glass starts over with a flat trace, and the bands peel apart
+    /// again once the music plays. The look stays.
+    pub fn show(&mut self) {
+        self.trace = Trace::default();
+    }
+
     fn blend_looks(&mut self, dt: f32) {
         if self.next_look != self.look {
             self.change = (self.change + dt / CHANGE_SECONDS).min(1.0);
@@ -355,8 +361,8 @@ mod tests {
         for _ in 0..120 {
             trace.update(1.0 / 60.0, &frame, false);
         }
-        // The window is 117 of 128 samples, so a partial that turned 5 times
-        // across all of them turns 5 * 127 / 128 times across the window.
+        // The trigger skips 11 samples, leaving a window of 117, which spans
+        // 116 of the 128 intervals the partial's cycles are counted over.
         let span = 116.0 / 128.0;
         assert!((trace.partials[0][0] - 5.0 * span).abs() < 0.01);
         // And it starts 11 samples in.

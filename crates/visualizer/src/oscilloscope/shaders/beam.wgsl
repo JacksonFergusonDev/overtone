@@ -10,15 +10,15 @@ fn read_wave(x: f32, row: u32) -> f32 {
 }
 
 // The row at `x` from 0 to 1, with light smoothing across neighboring
-// samples that keeps the beam silky and its transients crisp. The page's
-// kernel adds up to 0.72, not 1, which sets how tall the trace stands in the
-// glass; it is kept as it was.
+// samples that keeps the beam silky and its transients crisp. The weights
+// add up to 1, so the rows stand as tall as the analytic sines do. (The
+// page's kernel added up to 0.72; `draw_beam`'s `amp` carries that factor.)
 fn sample_wave(x: f32, row: u32) -> f32 {
   let s = 0.008;
   let w0 = read_wave(x, row);
   let w1 = (read_wave(x - s, row) + read_wave(x + s, row)) * 0.5;
   let w2 = (read_wave(x - 2.0 * s, row) + read_wave(x + 2.0 * s, row)) * 0.5;
-  return w0 * 0.44 + w1 * 0.22 + w2 * 0.06;
+  return w0 * 0.44 + w1 * 0.44 + w2 * 0.12;
 }
 
 // Light at distance `dist` from the beam's center line, where the trace has
@@ -154,8 +154,10 @@ fn draw_beam(corner: Corner) -> @location(0) vec4f {
   }
   let spread = scope.trace.x * decon_amount;
 
-  // A fixed gain, like a scope's volts per division.
-  let amp = 0.62;
+  // A fixed gain, like a scope's volts per division: 0.62 as the page had it,
+  // times the 0.72 its beam kernel took off the rows, so that rows and
+  // sines are the same height and the picture's height stays as it was.
+  let amp = 0.62 * 0.72;
   let width = max(0.0046, px * 1.15);
 
   let comp_y = mix(0.62, 0.64, morph) * spread;

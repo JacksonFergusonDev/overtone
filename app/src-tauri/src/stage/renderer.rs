@@ -726,11 +726,15 @@ impl Thread {
                 // Asked again for the one already on screen.
                 let already = self.on && index + 1 == self.ready.len();
                 // The most recently shown goes last.
-                let ready = self.ready.remove(index);
+                let mut ready = self.ready.remove(index);
                 match self.ready.last_mut().filter(|_| self.on && !already) {
                     // Dissolves from the one on screen.
                     Some(leaving) => stage.switch(leaving.visualizer.as_mut(), &ready.name),
                     None => stage.follow(&ready.name),
+                }
+                if !already {
+                    // It takes the stage, from another or from hiding.
+                    ready.visualizer.show();
                 }
                 self.ready.push(ready);
                 self.wanted = None;

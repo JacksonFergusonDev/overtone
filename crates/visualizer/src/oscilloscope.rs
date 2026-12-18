@@ -1,9 +1,9 @@
 //! Oscilloscope: a beam on a CRT face that draws the sound itself.
 //!
 //! A port of the page's former WebGL Oscilloscope (`oscilloscopeScene.ts`,
-//! `oscilloscopeShader.ts`, and `oscilloscope.ts`, now only in Git history).
+//! `oscilloscopeShader.ts`, and `oscilloscope.ts`, deleted with this port and still in Git history).
 //! An instrument, not a world: it shows the waveform, its four frequency
-//! bands, and the sine partials that make it up, and nothing the signal
+//! bands, and the sine partials of its window, and nothing the signal
 //! doesn't contain. It draws through the shared [rig](crate::rig).
 
 mod gpu;
@@ -66,6 +66,13 @@ impl Oscilloscope {
         self.gpu.set_level(device, level);
     }
 
+    /// The glass goes dark and the bands peel apart again, as the page did
+    /// on every visit. The look stays.
+    pub fn show(&mut self) {
+        self.motion.show();
+        self.gpu.show();
+    }
+
     /// Turns into look `index`, or jumps there at once.
     pub fn set_look(&mut self, index: usize, jump: bool) {
         self.motion.set_look(index, jump);
@@ -104,6 +111,15 @@ impl Oscilloscope {
 impl crate::Visualizer for Oscilloscope {
     fn looks(&self) -> usize {
         LOOKS
+    }
+
+    fn show(&mut self) {
+        self.show();
+    }
+
+    fn steps(&self) -> &'static [crate::pace::Step] {
+        // The picture's size is the only thing it can lower.
+        crate::pace::PAGE
     }
 
     fn set_look(&mut self, index: usize, jump: bool) {

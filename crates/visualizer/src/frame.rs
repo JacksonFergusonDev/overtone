@@ -9,7 +9,7 @@ pub const WAVEFORM_SAMPLES: usize = 128;
 /// Bands the audio is split into, from sub-bass to treble, with crossovers at
 /// 140 Hz, 550 Hz, and 2.2 kHz.
 pub const DECON_BANDS: usize = 4;
-/// Sine partials the audio engine reports, strongest first.
+/// Sine partials the audio engine reports, one per frequency zone.
 pub const PARTIALS: usize = 5;
 const PARTIALS_START: usize =
     HEADER_FLOATS + SPECTRUM_BINS + WAVEFORM_SAMPLES + DECON_BANDS * WAVEFORM_SAMPLES;
@@ -38,8 +38,9 @@ pub struct Frame {
     /// The lowest strong partial: cycles in the 1,024-sample window, then
     /// amplitude.
     pub bass_partial: [f32; 2],
-    /// The strongest sine partials of the window: cycles, amplitude, and
-    /// phase in radians of each.
+    /// The strongest sine in each of five frequency zones, lowest zone first
+    /// (25 to 120, 120 to 280, 280 to 650, 650 to 1,500, and 1,500 to
+    /// 3,400 Hz): cycles, amplitude, and phase in radians of each.
     pub partials: [[f32; 3]; PARTIALS],
     /// Level of each band from low to high, 0 to 1.
     pub spectrum: [f32; SPECTRUM_BINS],
@@ -186,6 +187,24 @@ mod tests {
             let sum: f32 = frame.band_waves.iter().map(|band| band[i]).sum();
             assert!((sum - sample).abs() < 1e-3);
         }
+    }
+
+    #[test]
+    fn reads_every_partial_from_a_packed_frame() {
+        let mut floats = vec![0.0_f32; FRAME_BYTES / 4];
+        floats[0] = VERSION;
+        for p in 0..PARTIALS {
+            for k in 0..3 {
+                floats[PARTIALS_START + p * 3 + k] = (p * 10 + k + 1) as f32;
+            }
+        }
+        let bytes: Vec<u8> = floats.iter().flat_map(|f| f.to_le_bytes()).collect();
+        let frame = Frame::parse(&bytes).unwrap();
+        for (p, partial) in frame.partials.iter().enumerate() {
+            let at = (p * 10) as f32;
+            assert_eq!(*partial, [at + 1.0, at + 2.0, at + 3.0]);
+        }
+        assert_eq!(frame.bass_partial, [1.0, 2.0]);
     }
 
     #[test]
