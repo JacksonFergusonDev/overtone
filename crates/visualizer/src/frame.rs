@@ -155,8 +155,9 @@ impl Frame {
 ///
 /// `at` works everything out from the position alone, so it is right at once
 /// after a seek, through a pause, and across tempo changes: nothing counts
-/// time between frames. It mirrors the page's `evaluateBeatState`
-/// (`frame.ts`); the two should change together.
+/// time between frames. The page counts bars the same way
+/// (`evaluateBeatState` in `beatState.ts`) to know when to change visualizer;
+/// the two should change together.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BeatState {
     /// The bar playing now, counted from 1; `None` without a usable grid.
@@ -262,6 +263,19 @@ impl BeatState {
 mod tests {
     use super::*;
     use overtone_audio::visualizer as dsp;
+
+    #[test]
+    fn values_that_are_not_finite_read_as_zero() {
+        let mut bytes = dsp::VisualizerDsp::new(48_000).compute_frame(true, 1.0, 180.0, false);
+        for (index, value) in [(9, f32::NAN), (16, f32::NEG_INFINITY), (3, f32::INFINITY)] {
+            bytes[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let frame = Frame::parse(&bytes).unwrap();
+        assert_eq!(
+            [frame.sub_bass, frame.momentary_lufs, frame.duration],
+            [0.0; 3]
+        );
+    }
 
     #[test]
     fn reads_the_frames_the_audio_engine_packs() {

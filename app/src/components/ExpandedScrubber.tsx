@@ -17,7 +17,7 @@ import {
   type InspectViewport,
 } from "../lib/inspectViewport";
 import type { Instrument, MusicMap, Track, WaveformPeaks } from "../lib/types";
-import { SECTION_COLORS_CSS } from "../lib/visualizer/frame";
+import { SECTION_COLORS_CSS } from "../lib/visualizer/beatState";
 import { curveLevel } from "../lib/visualizer/musicMap";
 import { canvasSize, clamp, resamplePeaks, timeToX } from "../lib/waveform";
 import { useLibrary } from "../store/library";

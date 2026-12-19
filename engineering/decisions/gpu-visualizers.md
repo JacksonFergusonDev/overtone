@@ -1,12 +1,12 @@
 # GPU visualizers in Rust with wgpu
 
-**Status:** the app draws Particles, Black Hole, and Ink only with `crates/visualizer`, on macOS, Android, Windows, and Linux. The page's WebGL versions are gone ([#131](https://github.com/JacksonFergusonDev/overtone/issues/131)). On Linux, all three were seen drawing under the page in an Ubuntu 24.04 arm64 VM, on X11 under Xvfb with llvmpipe, the software Vulkan driver, where they settled at 30 frames a second at 60% size. The Windows code compiles, but nobody has run it. Neither has been tried on a real GPU, and Linux not on Wayland (see [manual verification](../manual-verification.md#gpu-visualizers-on-windows-and-linux)).
+**Status:** the app draws every visualizer with `crates/visualizer`, on macOS, Android, Windows, and Linux. The page has no WebGL and no three.js: it picks the visualizer, follows the track's bars, and shows the controls ([#131](https://github.com/JacksonFergusonDev/overtone/issues/131)). On Linux, Particles, Black Hole, and Ink were seen drawing under the page in an Ubuntu 24.04 arm64 VM, on X11 under Xvfb with llvmpipe, the software Vulkan driver, where they settled at 30 frames a second at 60% size. The Windows code compiles, but nobody has run it. Neither has been tried on a real GPU, and Linux not on Wayland (see [manual verification](../manual-verification.md#gpu-visualizers-on-windows-and-linux)).
 
 ## Decision
 
 Draw demanding visualizers with [wgpu](https://wgpu.rs) compute shaders from Rust, starting with Particles. On macOS, show them in a native view behind the web page, so the page's controls stay on top.
 
-The app's visualizers run in a web view through WebGL 2, which has no compute shaders. A fluid simulation needs them: it writes to 3D grids, and drawing more than a million particles is only fast when a shader can add light straight into the picture. Compute shaders give Particles:
+The app's visualizers used to run in the web view through WebGL 2, which has no compute shaders. A fluid simulation needs them: it writes to 3D grids, and drawing more than a million particles is only fast when a shader can add light straight into the picture. Compute shaders give Particles:
 
 - A 96×96×96 fluid simulation that the music stirs, instead of a formula for the flow.
 - 1.5 million particles instead of 65,536, which shade each other from the light.
@@ -99,7 +99,7 @@ Choices worth keeping:
 
 ## How Oscilloscope works
 
-Oscilloscope is a port of the page's former WebGL version (`oscilloscopeScene.ts`, `oscilloscopeShader.ts`, and `oscilloscope.ts`, deleted in the same change and still in Git history; the page's engine no longer builds it). It is an instrument, so nothing in it reacts to the beat: the trace is the waveform, its four frequency bands, and five sine partials of the window (the strongest sine in each of five frequency zones, lowest first), and it needs no `MusicEvents` or `Levels`. It is the first visualizer to draw through the [rig](#the-rig), and its picture is the page's.
+Oscilloscope is a port of the page's former WebGL version (`oscilloscopeScene.ts`, `oscilloscopeShader.ts`, and `oscilloscope.ts`, deleted in the same change and still in Git history). It is an instrument, so nothing in it reacts to the beat: the trace is the waveform, its four frequency bands, and five sine partials of the window (the strongest sine in each of five frequency zones, lowest first), and it needs no `MusicEvents` or `Levels`. It is the first visualizer to draw through the [rig](#the-rig), and its picture is the page's.
 
 `oscilloscope/motion.rs` is the page's `OscilloscopeTrace` with its tests: it triggers on the first rising zero crossing, smooths the bands and partials, tracks how far each row swings from 0 V, and peels the bands apart once after each show. The partials come from the audio frame, so `Frame` gained `partials` (cycles, amplitude, and phase of each of five). Each frame runs these passes, all through the rig:
 
@@ -114,7 +114,7 @@ Choices worth keeping:
 
 - The beam's smoothing kernel adds up to 1, so the sampled rows stand as tall as the analytic sines and the partial sum. The page's kernel added up to 0.72, which made the rows shorter than the sines drawn over them; `amp` is now 0.62 × 0.72, so the rows keep the height they had and the sines drop to match them.
 - Rows are sampled by linear interpolation by hand, so there is no 8-bit quantisation in the trace, and the trace's samples map exactly to the screen from edge to edge instead of by half a texel.
-- The beam is 0.0046 of the glass's half height wide, which is the same on-screen thickness whatever the picture's size above about 500 pixels on its short side, so a smaller picture under load only makes it softer. The quality steps shrink the picture (at most 1800 pixels on its short side, then enlarged), because the shader's cost is per pixel and the trace is cheap. It asks the stage for `pace::PAGE`'s steps (down to half the picture) through `Visualizer::steps`, since the picture's size is its only lever; the default is `pace::NATIVE`, tuned on Particles.
+- The beam is 0.0046 of the glass's half height wide, which is the same on-screen thickness whatever the picture's size above about 500 pixels on its short side, so a smaller picture under load only makes it softer. The quality steps shrink the picture (at most 1800 pixels on its short side, then enlarged), because the shader's cost is per pixel and the trace is cheap. It asks the stage for `pace::PIXELS`'s steps (down to half the picture) through `Visualizer::steps`, since the picture's size is its only lever; the default is `pace::NATIVE`, tuned on Particles.
 - The page reset Oscilloscope every time you opened it. The stage keeps visualizers built, so `Visualizer::show` is called each time one takes the stage, and Oscilloscope clears its trace, replays the peel-out, and darkens the glass (keeping its look).
 - The grain, the film look, and the bloom are the rig's, and the page's grade added the bloom at the same strength, so the picture matches without a tuned share.
 - A light pass with group 3 inputs leaves group 2 as a gap in its pipeline layout (wgpu takes `None` there), so it sets no bind group for it.
@@ -123,7 +123,7 @@ Measured at 2560×1720 on an M3 MacBook Air with `capture --scene oscilloscope -
 
 ## How Fractal works
 
-Fractal is a port of the page's former WebGL version (`kishimisuFractal.ts`, `fractalMotion.ts`, and its test, deleted in the same change and still in Git history; the page's engine no longer builds it). The maintainer considers its rework finished, so the port keeps the look. It is inspired by the shader art of Kishimisu, who is credited in the app, the changelog, and the source headers. Credit isn't permission: whether the first look's folding-rings technique can stay under Overtone's license is an [open item in the visualizer audit](../plans/visualizer-audit.md).
+Fractal is a port of the page's former WebGL version (`kishimisuFractal.ts`, `fractalMotion.ts`, and its test, deleted in the same change and still in Git history). The maintainer considers its rework finished, so the port keeps the look. It is inspired by the shader art of Kishimisu, who is credited in the app, the changelog, and the source headers. Credit isn't permission: whether the first look's folding-rings technique can stay under Overtone's license is an [open item in the visualizer audit](../plans/visualizer-audit.md).
 
 Fractal is one fragment shader that works out every pixel from the time and the music, so wgpu gives it nothing new to compute. It runs on the shared [rig](#the-rig) because the WebGL version drew HDR light, bloomed it, and graded it with `filmGrade`, which is what the rig is. `fractal/motion.rs` turns the music into the page's numbers, and its tests are the page's tests, with the new ones below. Each frame runs:
 
@@ -141,12 +141,12 @@ Choices worth keeping:
 - The kick waveforms are uploaded only when a kick stores a new one.
 - Fractal has more looks than the shared looks code covers, so `motion.rs` keeps its own eight shape sets and blends them over three seconds, as the page did. The page's next look is always the following one, which is also what the stage does.
 - The shader never read the vocal level, so there was nothing to replace.
-- The only way to draw less is a smaller picture (`set_level`), so Fractal asks for the page's quality steps (`pace::PAGE`), which change the picture's size and nothing else: the rings cost the same on every pixel. The grade samples the picture with filtering, and rings narrower than a few pixels fade to their average, so a smaller picture stays calm. The picture is capped at 2,160 pixels on its short side, so a 5K display in fullscreen draws 3840×2160 and enlarges it, which the soft, filtered rings hide.
+- The only way to draw less is a smaller picture (`set_level`), so Fractal asks for the picture-only quality steps (`pace::PIXELS`), which change the picture's size and nothing else: the rings cost the same on every pixel. The grade samples the picture with filtering, and rings narrower than a few pixels fade to their average, so a smaller picture stays calm. The picture is capped at 2,160 pixels on its short side, so a 5K display in fullscreen draws 3840×2160 and enlarges it, which the soft, filtered rings hide.
 - The page's `fwidth` ring widths and moire guard are unchanged, so the rings stay smooth at any picture size.
 
 ## How Pulsar works
 
-Pulsar is a port of the page's former WebGL version (`pulsarScene.ts`, `pulsarShader.ts`, `pulsarMotion.ts` with its test, and `hitHistory.ts`, deleted in the same change and still in Git history; the page's engine no longer builds or draws it). It keeps the look and the musical behaviour but is not pixel for pixel the same picture. It runs on the shared [rig](#the-rig), like Fractal, because the WebGL version drew HDR light, bloomed it, and graded it with `filmGrade`.
+Pulsar is a port of the page's former WebGL version (`pulsarScene.ts`, `pulsarShader.ts`, `pulsarMotion.ts` with its test, and `hitHistory.ts`, deleted in the same change and still in Git history). It keeps the look and the musical behaviour but is not pixel for pixel the same picture. It runs on the shared [rig](#the-rig), like Fractal, because the WebGL version drew HDR light, bloomed it, and graded it with `filmGrade`.
 
 Six layers of particles are placed each frame by the rig's compute pass from their seeds: the field lines of the star's magnetic dipole (105,000), the accretion disk (145,000), the beams (60,000), the quake plasma a snare throws off the crust (42,000), the shell of a drop (130,000), and the dust that sings with the vocal (14,000). That is the page's 496,000 particles. The quake and blast layers are placed and drawn only while a snare or a drop has them in flight. `pulsar/motion.rs` turns the music into the page's numbers (it is `pulsarMotion.ts` with its tests, plus the new ones) and reads the shared music events, levels, and music map from the `Moment` rather than keeping its own copies.
 
@@ -229,7 +229,7 @@ wgpu's advantage over WebGL 2 is compute shaders: the GPU can keep a large state
 It gains little when every pixel can be worked out on its own from the time and the music, as in a ray-marched scene, a tunnel, or a waveform on a screen. The same shader on the same GPU costs and looks about the same. For the current ones:
 
 - **Black Hole:** yes, at the maintainer's request, so that Particles, Black Hole, and Ink run the same way and share the native pace. Most of its work is still tracing light for each pixel, which compute shaders don't make cheaper by themselves, so the port keeps the original's picture rather than changing it (see [How Black Hole works](#how-black-hole-works)). Its dust and gas are the parts that could gain from a simulation later.
-- **Pulsar, Oscilloscope, and Fractal:** yes, and all three have moved (see [How Pulsar works](#how-pulsar-works), [How Oscilloscope works](#how-oscilloscope-works), and [How Fractal works](#how-fractal-works)), at the maintainer's request, so that every visualizer runs in one place and the page drops WebGL and three.js. They gain little from compute shaders on their own, so they move onto the shared [rig](#the-rig) and keep their pictures, with what wgpu adds (storage buffers, any number of passes, and a shared clock) used where it helps. Oscilloscope is the first to have moved (see [How Oscilloscope works](#how-oscilloscope-works)): its waveform lives in a storage buffer of floats and its afterglow is a ping-pong pass.
+- **Pulsar, Oscilloscope, and Fractal:** yes, and all three have moved (see [How Pulsar works](#how-pulsar-works), [How Oscilloscope works](#how-oscilloscope-works), and [How Fractal works](#how-fractal-works)), at the maintainer's request, so that every visualizer runs in one place and the page could drop WebGL and three.js. They gain little from compute shaders on their own, so they move onto the shared [rig](#the-rig) and keep their pictures, with what wgpu adds (storage buffers, any number of passes, and a shared clock) used where it helps. Oscilloscope is the first to have moved (see [How Oscilloscope works](#how-oscilloscope-works)): its waveform lives in a storage buffer of floats and its afterglow is a ping-pong pass.
 - **The retro visualizers:** no. They are drawn by a single fragment shader each, and the same shader would run on the same GPU and look the same.
 - **New visualizers** built on fluids, flocks, cloth, or millions of particles: start them in `crates/visualizer`.
 
@@ -259,8 +259,8 @@ VisualizerView.tsx ── nativeStage.ts ──IPC──> commands/stage.rs ─�
 - **Layers on Linux:** a native window can't sit behind the page there. On X11, a child window always covers what GTK draws into its parent, so the page's controls would disappear behind the picture. Instead `crates/underlay` moves the WebKitGTK view into a `gtk::Overlay`, above a `gtk::DrawingArea`, and the stage draws into a texture whose frames are copied back to memory (`Stage::open_offscreen` and the `Sink` trait) and painted there by cairo. That works the same on X11 and Wayland. GTK paints on its own frame clock and the stage waits for each frame to be painted before drawing the next, which keeps it at the display's pace, and a window that isn't painted counts as covered. The copy costs time: about 8 MB a frame at 1920×1080, which the pace pays for with a smaller picture on a slow computer. A Wayland subsurface could skip the copy there, at the price of a second path for X11.
 - **Layers on Android:** `MainActivity` puts a `SurfaceView` below the web view, and `crates/underlay` passes its surface to wgpu's Vulkan backend. Android takes the surface away whenever the view is hidden or the app leaves the screen, and waits for the render thread to let go of it first. The GPU device and the built visualizer stay, so coming back is quick. Sizes come from the surface events, because Tauri's scale factor is always 1 on Android.
 - **Unsafe code:** reaching the web view's native window needs `unsafe`, which the workspace forbids. `crates/underlay` is the second reviewed exception, after `crates/coreml`, and holds nothing else.
-- **One reader for the audio:** reading an audio frame uses up the drum hits in it. Only the render thread reads frames while a native visualizer shows, and the page asks for the playhead ten times a second instead.
-- **One place for timing:** the page still counts bars and shuffles, for native and WebGL visualizers alike, and tells the renderer when to change looks. Shuffle skips native visualizers that can't start.
+- **One reader for the audio:** reading an audio frame uses up the drum hits in it. Only the render thread reads frames. The page reads the playhead about seven times a second while a track plays and fills in between.
+- **One place for timing:** the page counts bars and shuffles (`sceneDirector.ts`) and tells the renderer when to change looks. Shuffle skips native visualizers that can't start.
 - **No gaps:** on macOS the app opens the GPU a second after launch and builds every native visualizer in parallel, each on a thread of its own, so the render thread can always answer at once. Elsewhere this happens the first time the Visualizer opens: Windows compiles shaders again on every launch (FXC keeps no cache), Linux would move the web view into its overlay while you use the app, and Android has no GPU device until the first surface exists. The one you ask for starts building at once rather than waiting behind the others. Built visualizers stay ready (`KEEP` in `renderer.rs`), so switching back to one draws its first frame within about 25 ms, and the one on screen keeps moving while the next one builds. macOS caches compiled shaders: on a busy M3, Ink took 4 s to build the first time and 0.2 s after that. See [Opening and switching](#opening-and-switching).
 - **Switching:** the stage dissolves from the visualizer you left into the one you chose over 0.6 s (`fade.rs`). At the switch it draws the old one once more into a picture of its own, then mixes that with the new one's live pictures in linear light, so brightness stays even. It costs two screen-sized 8-bit pictures and one pass while a switch lasts, and nothing otherwise. Mixing graded pictures rather than linear HDR light keeps it the same for every visualizer, whatever its grade. Switching again during a dissolve starts the next one from the blend on screen, so nothing jumps, and hiding the Visualizer lets go of both pictures. On a display whose surface has no sRGB format, the mix happens in gamma space instead, which only makes the middle of the dissolve a little darker.
 - **Cost while hidden:** no drawing: the render thread sleeps until the page asks for a picture, and while another window covers Overtone, it checks ten times a second whether it can draw again. The built visualizers keep their GPU memory, from launch on macOS.
@@ -270,22 +270,22 @@ To add a visualizer, implement `Visualizer` in `crates/visualizer`, then add its
 
 ## Music data on the native stage
 
-The page's WebGL engine read the track's music map (`musicMap.ts`), the live beat state (`frame.ts`), the music events (`musicEvents.ts`), and section colors. The native stage began with only the audio frame and the beat structure, so ports had to fall back (Pulsar's mids for vocals, its own bar tracker). It now gets everything a visualizer can use, from Rust. Music maps exist on every platform (Apple Music Understanding on macOS 27 and later, Overtone's own umxhq, YAMNet, and Beat This! analysis elsewhere), so the vocal lane is not an Apple-only feature.
+The page's WebGL engine, now only in Git history, read the track's music map (`musicMap.ts`), the live beat state (`frame.ts`), the music events (`musicEvents.ts`), and section colors. The "Page's engine" column records what it used, so nothing gets lost. The native stage began with only the audio frame and the beat structure, so ports had to fall back (Pulsar's mids for vocals, its own bar tracker). It now gets everything a visualizer can use, from Rust. Music maps exist on every platform (Apple Music Understanding on macOS 27 and later, Overtone's own umxhq, YAMNet, and Beat This! analysis elsewhere), so the vocal lane is not an Apple-only feature.
 
 | Data | Page's engine | Native stage | A visualizer can use it for |
 | --- | --- | --- | --- |
 | Instrument levels (vocal, drum, bass, other) from the map's activity curves | Yes (`uVocal`, `uDrums`, `uBassLine`, `uOther`, eased) | Yes: `BeatState.music.vocal`, `drums`, `bass`, `other`, eased the same | Singing, the rhythm section, and the rest each drive their own part |
 | Section now and next (kind, energy, progress) | Section kind only, for palettes and the HUD | Yes: `music.section`, `music.next` | Look changes, section-specific behavior |
-| Anticipation and release | Yes (`uAnticipation`, `uRelease`), though no page scene draws those uniforms, the beat pulses, or the palette any more | Yes: `music.anticipation`, `music.release`. With a map only: without one both are 0, as on the page | A run-up that gathers and a landing on the downbeat after a section without drums and bass |
-| Seconds and bars to the next section | Seconds, for the drop detector's pick-up; bars, for the HUD countdown | Yes: `music.seconds_to_next`, `bars_to_next`, and the shared events read them with a map, as the page's do | Counting in |
+| Anticipation and release | Yes (`uAnticipation`, `uRelease`), though its last scenes drew none of those uniforms, the beat pulses, or the palette | Yes: `music.anticipation`, `music.release`. With a map only: without one both are 0 | A run-up that gathers and a landing on the downbeat after a section without drums and bass |
+| Seconds and bars to the next section | Seconds, for the drop detector's pick-up; bars, for the HUD countdown | Yes: `music.seconds_to_next`, `bars_to_next`, and the shared events read them with a map | Counting in |
 | Palette (primary, secondary, accent, intensity) | Yes (`uPrimary`, `uSecondary`, `uAccent`, from the section kind, leaning into the next) | Yes: `music.palette`, in linear light, gliding. The lean into the next section needs a map; without one the palette follows the beat structure's section alone | A scheme that follows the track instead of a fixed one |
 | Bar phase, bar length, beat in bar, beat and downbeat pulses | Yes (`LiveBeatState`) | Yes: `BeatState.phase`, `bar_seconds`, `beat_in_bar`, `beat_pulse`, `downbeat_pulse` | Anything locked to the bar, with no bar tracker of its own |
 | Bar number and section from the beat structure | Yes | Yes: `BeatState.bar`, `section` (unchanged) | The shared events and cadence |
-| Music events (kick, snare, hat, downbeat, drop, drive, tension, bass pitch) | Yes, one set for the whole engine | One `MusicEvents` kept by the renderer's `Conductor` and passed to every visualizer in its `Moment`. With a map it uses the map's section, seconds to the next section, and raw anticipation (the tension target is the largest of the roll, the run-up, and the anticipation), as `musicEvents.ts` does | Warm across switches: a visualizer shown mid-drop no longer opens with drive and tension at zero |
+| Music events (kick, snare, hat, downbeat, drop, drive, tension, bass pitch) | Yes, one set for the whole engine | One `MusicEvents` kept by the renderer's `Conductor` and passed to every visualizer in its `Moment`. With a map it uses the map's section, seconds to the next section, and raw anticipation (the tension target is the largest of the roll, the run-up, and the anticipation) | Warm across switches: a visualizer shown mid-drop no longer opens with drive and tension at zero |
 | Tempo (`bpm`) | The beat structure's, in the HUD | Yes: `music.bpm` (the map's, else the beat structure's) | Tempo-scaled motion; drum and bass often reads at half |
 | Normalized levels (`loudness`, `bass`, `mids`, `highs`) seeded from the track's audited loudness | Yes (`AudioLevelTracker`, one for the engine, seeded in `VisualizerView`) | One `Levels` in the `Conductor`, in the `Moment`, seeded from the stored loudness report (integrated loudness and range) even when the track has no map | Levels that are right from the first second and don't start cold after a switch |
 | Short-term loudness and integrated loudness from the map | No (the page's levels come from the live audio) | Yes: `music.loudness_lufs`, `integrated_lufs` | A quiet passage that is quiet for the track, known a few seconds ahead of the audio meter |
-| Frame fields the engine packs but `Frame` dropped: stereo level and peak, correlation, spectral flux and centroid, short-term loudness, per-mix kick and hat attack, and `ended` | Yes, the page parses all of them | Yes: now `Frame.rms`, `peak`, `correlation`, `onset_flux`, `centroid`, `short_term_lufs`, `kick`, `hi_hat`, `ended`. (`Frame.partials`, the strongest sine in each of five frequency zones, came with Oscilloscope.) | Stereo width for Oscilloscope, brightness for color, a pitch ladder from the partials |
+| Frame fields the engine packs but `Frame` dropped: stereo level and peak, correlation, spectral flux and centroid, short-term loudness, per-mix kick and hat attack, and `ended` | Yes, the page parsed all of them | Yes: now `Frame.rms`, `peak`, `correlation`, `onset_flux`, `centroid`, `short_term_lufs`, `kick`, `hi_hat`, `ended`. (`Frame.partials`, the strongest sine in each of five frequency zones, came with Oscilloscope.) | Stereo width for Oscilloscope, brightness for color, a pitch ladder from the partials |
 | Instrument spans, phrase and segment starts, per-section energy curve | No (the scrubber and Quick Double use them) | Not sent: `music.section.energy` carries the section's energy | Phrase starts could drive a look cadence, but `BarCadence` counts bars already |
 | Key (`key_bpm.key`), BPM from tags and DJ apps | No | No | A key-to-hue mapping would be possible, but it is a library fact, not a moment in the track, so it isn't wired |
 | Quality verdict, vibes, tags, DJ cue points, loops | No | No | Not music data the picture should follow. Vibes are the DJ's curation, which Overtone leaves to them |
@@ -304,7 +304,7 @@ How it gets there:
 
 ## Staying on time
 
-`crates/visualizer/src/pace.rs` decides how much every visualizer draws, native or not. It aims for one frame per refresh of the display the window is on, at no more than the display's real pixels.
+`crates/visualizer/src/pace.rs` decides how much every visualizer draws. It aims for one frame per refresh of the display the window is on, at no more than the display's real pixels.
 
 ### Finding the limits
 
@@ -319,7 +319,7 @@ With vsync, the time between frames is the same whether the GPU is half idle or 
 - A pass with no work in it never writes its timestamp.
 - Copying the timestamps in the same submission as the frame returns old values, because Metal doesn't make the copy wait. They are copied with a later frame, once the GPU reports this one done.
 
-A GPU without timestamps, and the page's WebGL, fall back to the time between frames. Frames are ignored for 1.5 seconds after a resize, a covered window, a gap of a quarter second, or a change of quality.
+A GPU without timestamps falls back to the time between frames. Frames are ignored for 1.5 seconds after a resize, a covered window, a gap of a quarter second, or a change of quality.
 
 ### Deciding
 
@@ -355,12 +355,6 @@ On faster displays the fluid still moves 60 or 30 times a second, and its work i
 - **More particles:** each new one splits off from a random one already there, at the same age and speed. Starting them the normal way drew bright shells in the cloud. Splitting the same few over and over drew clumps.
 - **Another size:** the first frame at a new size blends with the last one at the old size. The haze and bloom stay at full size, so the glow doesn't spread. The final pass enlarges the picture with a Catmull-Rom curve and adds film grain at the display's own size.
 
-### Sharing it with the page
-
-The page sends the times of its latest frames twice a second (`pace_visualizer`) and gets back how much to draw. That keeps one policy with one set of tests, at two small messages a second. The alternative was a second copy of the policy in TypeScript, sharing only its constants, and the two could drift apart.
-
-The page's visualizers only change their resolution, or draw on every other animation frame. They aim for 60 frames a second at most, because WebKit doesn't give pages more than that by default, even on faster displays.
-
 ### Finding the limits on Windows and Linux
 
 - **Windows:** the refresh rate of the monitor the window is on (`EnumDisplaySettingsW`), capped at 60 while battery saver is on. Windows scales by drawing larger, so every pixel of the window is a real one.
@@ -387,12 +381,12 @@ Measured on an M3 MacBook Air, December 17, 2026, with timings logged from the p
 
 | What | Before | After opening at launch |
 | --- | --- | --- |
-| Page frozen while the Visualizer opens (WebGL setup and shader compiling) | 115 to 160 ms, 860 ms cold | unchanged until WebGL is gone |
+| Page frozen while the Visualizer opens (WebGL setup and shader compiling) | 115 to 160 ms, 860 ms cold | gone with WebGL; opening the page is not measured again yet |
 | GPU device opened | on first visit, 21 to 141 ms | a second after launch (macOS) |
 | Native visualizers built | on first visit, one at a time: 10 to 35 ms each warm, about 1 s cold | all three by 1.3 s after launch (macOS), in parallel |
 | First frame after switching to Black Hole (debug build) | 185 ms, rebuilt every time | 22 to 27 ms |
 | First frame after switching to Particles or Ink | 24 to 31 ms | 5 to 6 ms |
-| Page frozen while switching to a WebGL visualizer | 40 to 105 ms | unchanged until WebGL is gone |
+| Page frozen while switching to a WebGL visualizer | 40 to 105 ms | gone: no visualizer uses WebGL |
 
 Beat analysis of the playing track ran during these runs without stalling the page. Keeping every built visualizer costs memory even if you never open the Visualizer; how much, against how fast switching stays with fewer kept, is still to measure.
 

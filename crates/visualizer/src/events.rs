@@ -1,6 +1,6 @@
 //! Turns the audio frame and the beat grid into separate musical events, so a
 //! scene can answer a kick, a clap, a downbeat, and a drop each in its own
-//! way. A port of `musicEvents.ts`; the two should change together.
+//! way. A port of the page's former `musicEvents.ts`.
 
 use std::collections::VecDeque;
 
@@ -163,10 +163,8 @@ enum SectionRef {
     Structure(usize),
 }
 
-/// Reads the audio frame and the beat state, and keeps what the page's
-/// `MusicEvents` keeps. With a music map (`beat.music.has_map`) the section,
-/// the time to the next one, and the run-up come from the map, as on the page
-/// (`musicEvents.ts`); without one they come from the beat structure.
+/// Turns the audio frame and the beat state into events. With a music map (`beat.music.has_map`) the section,
+/// the time to the next one, and the run-up come from the map; without one they come from the beat structure.
 #[derive(Debug, Clone)]
 pub struct MusicEvents {
     pub kick: HitLatch,
@@ -449,6 +447,75 @@ mod tests {
     }
 
     #[test]
+    fn a_kick_needs_low_end_behind_it() {
+        let mut track = Track::new();
+        track.frame.sub_bass = 0.05;
+        track.frame.kick_hit = 1.0;
+        for _ in 0..30 {
+            track.step();
+            assert!(!track.events.kick.hit);
+        }
+    }
+
+    #[test]
+    fn claps_hats_and_a_clap_on_a_kick_each_register() {
+        let mut track = Track::new();
+        track.frame.sub_bass = 0.7;
+        track.frame.momentary_lufs = -7.0;
+        let mut hit = |kick, snare, hat| {
+            (
+                track.frame.kick_hit,
+                track.frame.snare_hit,
+                track.frame.hat_hit,
+            ) = (0.0, 0.0, 0.0);
+            track.run(0.5);
+            (
+                track.frame.kick_hit,
+                track.frame.snare_hit,
+                track.frame.hat_hit,
+            ) = (kick, snare, hat);
+            track.step();
+            let events = &track.events;
+            (events.kick.hit, events.snare.hit, events.hat.hit)
+        };
+        assert_eq!(hit(0.1, 0.9, 0.2), (false, true, false));
+        assert_eq!(hit(0.0, 0.1, 0.8), (false, false, true));
+        assert_eq!(hit(1.0, 0.95, 0.0), (true, true, false));
+    }
+
+    #[test]
+    fn a_hit_takes_the_strength_of_its_attacks_peak() {
+        let mut latch = HitLatch::new(0.5, 0.1);
+        latch.update(DT, 0.6);
+        latch.update(DT, 0.95);
+        assert!((latch.strength - 0.95).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_steady_groove_or_a_first_beat_is_not_a_drop() {
+        let mut track = Track::new();
+        track.frame.sub_bass = 0.7;
+        track.frame.momentary_lufs = -7.0;
+        assert_eq!(track.run(20.0), 0);
+    }
+
+    #[test]
+    fn a_drop_waits_out_a_pickup_fill_for_the_section_start() {
+        let mut track = Track::new();
+        track.frame.sub_bass = 0.12;
+        track.frame.momentary_lufs = -15.0;
+        track.beat.section = Some((0, SectionKind::Breakdown, 10.0));
+        assert_eq!(track.run(9.3), 0);
+        // The bass comes back in the fill, just before the section ends.
+        track.frame.sub_bass = 0.7;
+        track.frame.momentary_lufs = -7.0;
+        assert_eq!(track.run(0.6), 0);
+        track.beat.section = Some((1, SectionKind::Drop, 40.0));
+        assert_eq!(track.run(0.3), 1);
+        assert_eq!(track.run(3.0), 0);
+    }
+
+    #[test]
     fn a_drop_needs_bass_and_loudness_together() {
         let breakdown = |track: &mut Track| {
             track.frame.sub_bass = 0.05;
@@ -569,7 +636,7 @@ mod tests {
         let early = mapped.track.events.tension;
         mapped.run(7.9);
         assert!(mapped.track.events.tension > early + 0.4);
-        // Let go at once when the drop lands, as the page does.
+        // Let go at once when the drop lands.
         mapped.track.frame.sub_bass = 0.8;
         mapped.track.frame.momentary_lufs = -9.0;
         assert_eq!(mapped.run(1.5), 1);

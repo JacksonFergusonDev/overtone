@@ -7,7 +7,7 @@ import {
 } from "../lib/arrangement";
 import { formatClock } from "../lib/format";
 import type { Instrument, MusicMap, TrackId } from "../lib/types";
-import { SECTION_COLORS_CSS } from "../lib/visualizer/frame";
+import { SECTION_COLORS_CSS } from "../lib/visualizer/beatState";
 import { curveLevel } from "../lib/visualizer/musicMap";
 import { canvasSize, resamplePeaks, timeToX, xToTime } from "../lib/waveform";
 import { loadCheckWaveform, useCheck } from "../store/check";

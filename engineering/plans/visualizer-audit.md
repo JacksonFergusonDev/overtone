@@ -16,7 +16,7 @@ How Overtone's 15 visualizers measure up to the [visualizer guidelines](../visua
 | Ink | Rework (in progress) | A handful of separate blurry smears. Being rebuilt on the fluid simulation. |
 | Tunnel | Rework | Strong depth and a clear kick reaction, drawn in flat neon outlines. |
 | Cathedral | Removed | Bright stone fills the frame. Planned as a rework at first, then removed on December 15, 2026 ([issue 93](https://github.com/JacksonFergusonDev/overtone/issues/93)). |
-| Fractal | Keep (polished) | Intricate and smooth. A 3D rework replaced it on December 13, 2026, and the maintainer chose to go back to the 2D shader ([issue 93](https://github.com/JacksonFergusonDev/overtone/issues/93)). Polished on December 17, 2026: it now renders on `HdrStage` with the shared film grade, one palette per look, anti-aliased rings, looks that morph instead of crossfading, and `FractalMotion` reactions from `MusicEvents`. |
+| Fractal | Keep (polished) | Intricate and smooth. A 3D rework replaced it on December 13, 2026, and the maintainer chose to go back to the 2D shader ([issue 93](https://github.com/JacksonFergusonDev/overtone/issues/93)). Polished on December 17, 2026: it now renders on the shared rig with the shared film grade, one palette per look, anti-aliased rings, looks that morph instead of crossfading, and `FractalMotion` reactions from `MusicEvents`. |
 | Core | Removed | A sphere with a ring, which Pulsar now does far better. |
 | Afterimage | Removed | Jagged lines cover the frame, with no subject to look at. |
 | Lattice | Removed | A cloud of identical cubes. Particles' hypercube covers the idea. |
@@ -28,7 +28,7 @@ That leaves eight of the fifteen. Only Pulsar, Black Hole, and Particles separat
 
 ## Reworks, in order
 
-1. **Tunnel.** Keep the kick-driven flight. Rebuild the walls from real material on `HdrStage`: lit panels, haze, and light sources that pass by. Builds narrow it and drops open it into a large space.
+1. **Tunnel.** Keep the kick-driven flight. Rebuild the walls from real material on the shared rig (`crates/visualizer/src/rig.rs`): lit panels, haze, and light sources that pass by. Builds narrow it and drops open it into a large space.
 
 ## Small fixes
 

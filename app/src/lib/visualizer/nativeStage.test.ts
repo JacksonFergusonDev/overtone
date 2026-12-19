@@ -86,7 +86,7 @@ describe("NativeStage", () => {
 
   it("ignores a failure of a request it has replaced", async () => {
     const answers: ((err?: Error) => void)[] = [];
-    const { stage } = await openStage({
+    const { onShown, stage } = await openStage({
       nativeVisualizers: vi.fn(async () => ["particles", "ink"]),
       showNativeVisualizer: vi.fn(
         () =>
@@ -99,7 +99,7 @@ describe("NativeStage", () => {
     stage.want("ink");
     answers[0](new Error("lost the GPU"));
     answers[1]();
-    await vi.waitFor(() => expect(stage.visible).toBe(true));
+    await vi.waitFor(() => expect(onShown).toHaveBeenLastCalledWith(true));
     expect(stage.unavailable("particles")).toBeNull();
   });
 
@@ -149,7 +149,7 @@ describe("NativeStage", () => {
     expect(onShown).not.toHaveBeenCalled();
   });
 
-  it("keeps the picture up until the page has painted its own", async () => {
+  it("keeps the picture up until the page has painted over it", async () => {
     const { calls, onShown, paint, stage } = await openStage();
     stage.want("particles");
     await vi.waitFor(() => expect(onShown).toHaveBeenCalledWith(true));

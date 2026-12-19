@@ -7,7 +7,6 @@ import {
   useState,
 } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
-import { backend } from "../lib/backend";
 import {
   BlackHoleIcon,
   FractalIcon,
@@ -21,33 +20,27 @@ import {
 } from "./icons";
 import { gridReviewText, gridSourceTitle, trackTitle } from "../lib/format";
 import { VISUALIZER_CREDITS } from "../lib/visualizer/credits";
-import { NATIVE_SCENES, VisualizerEngine } from "../lib/visualizer/engine";
 import {
-  createEmptyFrame,
   evaluateBeatState,
-  parseVisualizerFrame,
   SECTION_COLORS_CSS,
   sectionStartBars,
-} from "../lib/visualizer/frame";
+} from "../lib/visualizer/beatState";
 import {
   setWindowFullscreen,
   watchWindowFullscreen,
 } from "../lib/visualizer/fullscreen";
 import { appStage, onStageChange } from "../lib/visualizer/appStage";
 import { areaOf, NO_NATIVE_STAGE } from "../lib/visualizer/nativeStage";
-import type { LoudnessReference } from "../lib/visualizer/loudness";
-import { evaluateMusicState } from "../lib/visualizer/musicMap";
+import { nextSection } from "../lib/visualizer/musicMap";
+import { SceneDirector } from "../lib/visualizer/sceneDirector";
 import type { SceneClock } from "../lib/visualizer/sceneMotion";
-import { useDetails } from "../store/details";
 import { musicMapOf, useMusicMap } from "../store/musicMaps";
 import { useLibrary } from "../store/library";
 import {
-  isCurrentPlaybackRead,
   keepDisplayAwake,
   playbackClock,
   playbackReadRevision,
   seek,
-  syncClockFromFrame,
   usePlayer,
 } from "../store/player";
 import { useUi } from "../store/ui";
@@ -76,39 +69,13 @@ const SCENES: {
   { id: "oscilloscope", label: "Oscilloscope", icon: OscilloscopeIcon },
 ];
 
-/** How often to read the playhead while Rust draws the visualizer. */
-const NATIVE_CLOCK_MS = 100;
-
 /** Seconds without mouse or keyboard input before fullscreen hides the controls. */
 const HUD_IDLE_MS = 2500;
 
-// Hot-swap the Three.js VisualizerEngine in place during `vite` / `tauri dev`
-// whenever `engine.ts` or any scene shader module changes, so updated shaders
-// appear immediately without restarting the app or interrupting playback.
-let EngineClass = VisualizerEngine;
-const engineHmrListeners = new Set<() => void>();
-
-interface ViteHot {
-  accept(
-    dep: string,
-    cb: (
-      mod: { VisualizerEngine?: typeof VisualizerEngine } | undefined,
-    ) => void,
-  ): void;
-}
-const hot = (import.meta as ImportMeta & { hot?: ViteHot }).hot;
-if (hot) {
-  hot.accept("../lib/visualizer/engine", (mod) => {
-    if (mod?.VisualizerEngine) {
-      EngineClass = mod.VisualizerEngine;
-      for (const listener of engineHmrListeners) listener();
-    }
-  });
-}
-
 /**
- * Full-bleed visualizer driven by Rust NEON FFT + Beat This! Three.js draws
- * most scenes on the canvas; Rust draws the rest behind the page.
+ * The Visualizer's controls and track timeline. Rust draws the picture behind
+ * the page (`crates/visualizer`); the page picks the visualizer and follows
+ * the track's bars to know when to change it.
  */
 export function VisualizerView() {
   const active = useUi((s) => s.view === "visualizer");
@@ -132,13 +99,18 @@ export function VisualizerView() {
   );
 
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const engineRef = useRef<VisualizerEngine | null>(null);
   /** The scene on screen, which Shuffle picks for itself. */
   const [shownScene, setShownScene] = useState<VisualizerScene | null>(null);
   /** Counts changes to which native visualizers can't start, to redraw. */
   const [, setNativeChanges] = useState(0);
   const nativeStage = appStage;
+  const [director] = useState(
+    () =>
+      new SceneDirector(
+        SCENES.map(({ id }) => id),
+        (id) => nativeStage.unavailable(id) === null,
+      ),
+  );
   useEffect(
     () => onStageChange(() => setNativeChanges((changes) => changes + 1)),
     [],
@@ -147,8 +119,6 @@ export function VisualizerView() {
   const sectionBadgeRef = useRef<HTMLSpanElement | null>(null);
   const nextSectionRef = useRef<HTMLSpanElement | null>(null);
   const playheadRef = useRef<HTMLDivElement | null>(null);
-  const [webglError, setWebglError] = useState<string | null>(null);
-  const [engineRevision, setEngineRevision] = useState(0);
   const [hudIdle, setHudIdle] = useState(false);
   const idleTimerRef = useRef<number | null>(null);
 
@@ -213,15 +183,13 @@ export function VisualizerView() {
     (delta: number) => {
       const selection = useVisualizer.getState().scene;
       const current =
-        selection === "shuffle"
-          ? (engineRef.current?.currentScene ?? SCENES[0].id)
-          : selection;
+        selection === "shuffle" ? director.currentScene : selection;
       const index = SCENES.findIndex(({ id }) => id === current);
       const next = (index + delta + SCENES.length) % SCENES.length;
       setVisualizerScene(SCENES[next].id);
       wakeHud();
     },
-    [wakeHud],
+    [director, wakeHud],
   );
 
   const hotkeys = { scopes: "global", enabled: active, preventDefault: true };
@@ -241,13 +209,13 @@ export function VisualizerView() {
     () => {
       setVisualizerScene(
         useVisualizer.getState().scene === "shuffle"
-          ? (engineRef.current?.currentScene ?? SCENES[0].id)
+          ? director.currentScene
           : "shuffle",
       );
       wakeHud();
     },
     hotkeys,
-    [wakeHud],
+    [director, wakeHud],
   );
 
   // Like a video player, keep the display on while the Visualizer plays.
@@ -256,19 +224,6 @@ export function VisualizerView() {
     keepDisplayAwake(awake);
     return () => keepDisplayAwake(false);
   }, [awake]);
-
-  const loudnessRef = useRef<LoudnessReference | null>(null);
-  // Keep the last frame across visits so reopening the view starts from the
-  // live audio state rather than one silent frame.
-  const [frame] = useState(createEmptyFrame);
-
-  useEffect(() => {
-    const bump = () => setEngineRevision((r) => r + 1);
-    engineHmrListeners.add(bump);
-    return () => {
-      engineHmrListeners.delete(bump);
-    };
-  }, []);
 
   // Run Beat This! + structural analysis for each track that loads once the
   // Visualizer has been opened (this view stays mounted after its first
@@ -284,198 +239,48 @@ export function VisualizerView() {
     return () => nativeStage.close();
   }, [nativeStage]);
 
-  // Initialize Three.js WebGL2 engine (and rebuild seamlessly on Vite HMR).
+  // Tell Rust where the picture goes.
   useEffect(() => {
-    const canvas = canvasRef.current;
     const stage = stageRef.current;
-    if (!canvas || !stage) return;
+    if (!stage) return;
+    const place = () => nativeStage.place(areaOf(stage));
+    place();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(place);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [nativeStage]);
 
-    let engine: VisualizerEngine | null = null;
-    try {
-      const rect = stage.getBoundingClientRect();
-      engine = new EngineClass(
-        canvas,
-        Math.max(1, rect.width),
-        Math.max(1, rect.height),
-        backend.paceVisualizer,
-      );
-      engine.setDrawnElsewhere((scene) => nativeStage.draws(scene));
-      engine.setUnusable(
-        (scene) =>
-          NATIVE_SCENES.has(scene) && nativeStage.unavailable(scene) !== null,
-      );
-      engine.setScene(useVisualizer.getState().scene);
-      engine.setSceneBars(useVisualizer.getState().sceneBars);
-      engine.setLoudnessReference(loudnessRef.current);
-      engineRef.current = engine;
-      nativeStage.place(areaOf(stage));
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "WebGL2 context unavailable";
-      queueMicrotask(() => setWebglError(msg));
-      return;
-    }
+  useEffect(() => director.setScene(scene), [director, scene]);
+  useEffect(() => director.setSceneBars(sceneBars), [director, sceneBars]);
 
-    const observer =
-      typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver((entries) => {
-            const rect = entries[0]?.contentRect;
-            if (rect && rect.width > 0 && rect.height > 0) {
-              engine?.resize(rect.width, rect.height);
-              nativeStage.place(areaOf(stage));
-            }
-          })
-        : null;
-    observer?.observe(stage);
-
-    return () => {
-      observer?.disconnect();
-      engineRef.current = null;
-      engine?.dispose();
-    };
-  }, [engineRevision, nativeStage]);
-
-  // Start loudness-reactive scenes in this track's audited loudness range.
-  // Uses cached details when the inspector already loaded them, and never
-  // toasts: tracks without an audit simply learn their range as they play.
-  useEffect(() => {
-    let cancelled = false;
-    const apply = (reference: LoudnessReference | null) => {
-      if (cancelled) return;
-      loudnessRef.current = reference;
-      engineRef.current?.setLoudnessReference(reference);
-    };
-    const fromDetails = (
-      loudness: {
-        integrated_lufs: number | null;
-        loudness_range_lu: number | null;
-      } | null,
-    ): LoudnessReference | null =>
-      loudness?.integrated_lufs == null
-        ? null
-        : {
-            integratedLufs: loudness.integrated_lufs,
-            rangeLu: loudness.loudness_range_lu ?? 6,
-          };
-    apply(null);
-    if (currentId !== null) {
-      const cached = useDetails.getState().details.get(currentId);
-      if (cached) {
-        apply(fromDetails(cached.loudness));
-      } else {
-        backend
-          .trackDetails(currentId)
-          .then((details) => apply(fromDetails(details.loudness)))
-          .catch(() => {
-            // No reference: the normalizer adapts during its warmup.
-          });
-      }
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [currentId]);
-
-  // Switch active 3D scene without rebuilding WebGL context.
-  useEffect(() => {
-    engineRef.current?.setScene(scene);
-  }, [scene]);
-
-  // Apply the same bar interval to scene variations and Shuffle.
-  useEffect(() => {
-    engineRef.current?.setSceneBars(sceneBars);
-  }, [sceneBars]);
-
-  // Pull binary NEON FFT frames on rAF only while the Visualizer view is visible.
+  // Follow the track while the Visualizer is on screen.
   useEffect(() => {
     if (!active) return;
 
     let rafId = 0;
-    let inFlight = false;
-    let lastMs = performance.now();
-    let lastClockMs = 0;
     let cancelled = false;
 
-    const tick = (nowMs: number) => {
+    const tick = () => {
       if (cancelled) return;
-      if (engineRef.current?.skipsFrame()) {
-        rafId = requestAnimationFrame(tick);
-        return;
-      }
-      const dt = (nowMs - lastMs) / 1000;
-      lastMs = nowMs;
-
       const revision = playbackReadRevision();
-      const shown = engineRef.current?.currentScene ?? null;
+      const shown = director.currentScene;
       nativeStage.want(shown);
       setShownScene(shown);
-      if (!inFlight && revision !== null && nativeStage.visible) {
-        // Reading a frame uses up its drum hits, so leave those to Rust and
-        // ask only where the playhead is.
-        if (nowMs - lastClockMs >= NATIVE_CLOCK_MS) {
-          lastClockMs = nowMs;
-          inFlight = true;
-          void backend
-            .playerState()
-            .then((state) => {
-              if (cancelled || !isCurrentPlaybackRead(revision)) return;
-              syncClockFromFrame(
-                state.position_sec,
-                state.duration_sec,
-                state.playing,
-                state.ended,
-              );
-            })
-            .catch(() => undefined)
-            .finally(() => {
-              inFlight = false;
-            });
-        }
-      } else if (!inFlight && revision !== null) {
-        inFlight = true;
-        void backend
-          .visualizerFrame()
-          .then((buf) => {
-            if (
-              !cancelled &&
-              buf &&
-              isCurrentPlaybackRead(revision) &&
-              parseVisualizerFrame(buf, frame)
-            ) {
-              syncClockFromFrame(
-                frame.position,
-                frame.duration,
-                frame.playing,
-                frame.ended,
-              );
-            }
-          })
-          .catch(() => {
-            // Keep rendering smoothly even if a frame call fails.
-          })
-          .finally(() => {
-            inFlight = false;
-          });
-      }
-
       const clock = playbackClock();
       const { currentId: id, playing } = usePlayer.getState();
       const visualizer = useVisualizer.getState();
       const struct = id === null ? undefined : visualizer.structures.get(id);
       const map = musicMapOf(id);
       const beat = evaluateBeatState(struct, clock.position);
-      const music = map
-        ? evaluateMusicState(
+      const upcoming = map
+        ? nextSection(
             map,
             clock.position,
             struct?.downbeats.length ? struct.downbeats : undefined,
           )
         : null;
 
-      if (!playing) {
-        beat.beatPulse = 0;
-        beat.downbeatPulse = 0;
-      }
       const grid = struct?.downbeats.length ? struct.downbeats : struct?.beats;
       let sceneClock: SceneClock | null = null;
       if (
@@ -497,10 +302,9 @@ export function VisualizerView() {
             sectionIndex >= 0 ? (starts[sectionIndex + 1] ?? null) : null,
         };
       }
-      engineRef.current?.renderFrame(dt, frame, beat, sceneClock, music);
       nativeStage.setBeats(struct ?? null);
       nativeStage.setTrack(id, map);
-      if (engineRef.current?.takeLookChange()) nativeStage.nextLook();
+      if (director.advance(sceneClock)) nativeStage.nextLook();
 
       // Update live HUD refs directly (zero React re-renders per frame).
       if (barBeatRef.current && struct) {
@@ -520,15 +324,15 @@ export function VisualizerView() {
         }
       }
       if (nextSectionRef.current) {
-        const bars = music?.barsToNext ?? null;
+        const bars = upcoming?.barsToNext ?? null;
         // Count down the last 8 bars, the run-up a DJ counts in.
-        if (music?.next && bars !== null && bars > 0 && bars <= 8) {
-          const label = `${music.next.kind.toUpperCase()} IN ${bars}`;
+        if (upcoming?.next && bars !== null && bars > 0 && bars <= 8) {
+          const label = `${upcoming.next.kind.toUpperCase()} IN ${bars}`;
           if (nextSectionRef.current.textContent !== label) {
             nextSectionRef.current.textContent = label;
             nextSectionRef.current.style.setProperty(
               "--section-color",
-              SECTION_COLORS_CSS[music.next.kind],
+              SECTION_COLORS_CSS[upcoming.next.kind],
             );
           }
           nextSectionRef.current.hidden = false;
@@ -553,7 +357,7 @@ export function VisualizerView() {
       cancelAnimationFrame(rafId);
       nativeStage.want(null);
     };
-  }, [active, frame, nativeStage]);
+  }, [active, director, nativeStage]);
 
   const totalDuration =
     structure?.duration_sec ||
@@ -571,11 +375,10 @@ export function VisualizerView() {
 
   const creditedScene = scene === "shuffle" ? shownScene : scene;
   const credit = creditedScene && VISUALIZER_CREDITS[creditedScene];
-  // Only Rust draws these, so when it can't, say why rather than show nothing.
-  const nativeProblem =
-    creditedScene && NATIVE_SCENES.has(creditedScene)
-      ? nativeStage.unavailable(creditedScene)
-      : null;
+  // When Rust can't draw it, say why rather than show nothing.
+  const nativeProblem = creditedScene
+    ? nativeStage.unavailable(creditedScene)
+    : null;
   const nativeLabel = SCENES.find((s) => s.id === creditedScene)?.label;
 
   return (
@@ -586,8 +389,6 @@ export function VisualizerView() {
       onMouseMove={fullscreen ? wakeHud : undefined}
       onMouseDown={fullscreen ? wakeHud : undefined}
     >
-      <canvas ref={canvasRef} className="visualizer-canvas" />
-
       {nativeProblem && (
         <div className="visualizer-fallback" role="status">
           <VisualizerIcon size={24} aria-hidden="true" />
@@ -608,13 +409,6 @@ export function VisualizerView() {
               </button>
             </>
           )}
-        </div>
-      )}
-
-      {webglError && (
-        <div className="visualizer-fallback" role="status">
-          <VisualizerIcon size={24} aria-hidden="true" />
-          <p>Visualizer requires WebGL2 ({webglError}).</p>
         </div>
       )}
 

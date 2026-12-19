@@ -119,7 +119,7 @@ impl crate::Visualizer for Oscilloscope {
 
     fn steps(&self) -> &'static [crate::pace::Step] {
         // The picture's size is the only thing it can lower.
-        crate::pace::PAGE
+        crate::pace::PIXELS
     }
 
     fn set_look(&mut self, index: usize, jump: bool) {

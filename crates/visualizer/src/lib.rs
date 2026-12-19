@@ -1,66 +1,45 @@
 //! Native GPU visualizers.
 //!
-//! The web visualizers in `app/src/lib/visualizer` draw with WebGL 2, which
-//! has no compute shaders. This crate holds the ones that simulate real
-//! physics: it runs on Metal, Vulkan, and DirectX 12 through `wgpu`, and
-//! draws into whatever texture it is given, so it knows nothing about
-//! windows. The page has no WebGL copy of these.
+//! Every visualizer in the app is drawn here, on Metal, Vulkan, and
+//! DirectX 12 through `wgpu`. The crate draws into whatever texture it is
+//! given, so it knows nothing about windows, and the web page only picks
+//! which visualizer shows (`app/src/lib/visualizer`).
 
-#[cfg(feature = "gpu")]
 pub mod black_hole;
-#[cfg(feature = "gpu")]
 mod change;
-#[cfg(feature = "gpu")]
 pub mod clock;
-#[cfg(feature = "gpu")]
 pub mod events;
-#[cfg(feature = "gpu")]
 mod fade;
-#[cfg(feature = "gpu")]
 pub mod fractal;
-#[cfg(feature = "gpu")]
 pub mod frame;
-#[cfg(feature = "gpu")]
 mod gpu;
-#[cfg(feature = "gpu")]
 mod hits;
-#[cfg(feature = "gpu")]
 pub mod ink;
-#[cfg(feature = "gpu")]
 pub mod levels;
-#[cfg(feature = "gpu")]
 pub mod music;
-#[cfg(feature = "gpu")]
 mod noise;
-#[cfg(feature = "gpu")]
 pub mod oscilloscope;
 pub mod pace;
-#[cfg(feature = "gpu")]
 pub mod particles;
-#[cfg(feature = "gpu")]
 pub mod pulsar;
-#[cfg(feature = "gpu")]
 pub mod rig;
-#[cfg(feature = "gpu")]
 pub mod stage;
 
-#[cfg(feature = "gpu")]
 use music::Moment;
 
 /// What every visualizer in this crate can do.
-#[cfg(feature = "gpu")]
 pub trait Visualizer: Send {
     /// The number of looks `set_look` accepts.
     fn looks(&self) -> usize;
     /// Morphs to look `index`, or jumps there at once.
     fn set_look(&mut self, index: usize, jump: bool);
     /// Called each time this visualizer takes the stage again, after being
-    /// built, hidden, or left for another. The page reset its WebGL scenes
-    /// on every show; a visualizer that did so starts over here.
+    /// built, hidden, or left for another. A visualizer whose motion should
+    /// start over does that here.
     fn show(&mut self) {}
     /// The quality steps the pace may choose from, best first. The default
     /// lowers detail as well as the picture, as Particles does; a visualizer
-    /// whose only lever is the picture's size returns `pace::PAGE`.
+    /// whose only lever is the picture's size returns `pace::PIXELS`.
     fn steps(&self) -> &'static [pace::Step] {
         pace::NATIVE
     }
@@ -86,7 +65,6 @@ pub trait Visualizer: Send {
 }
 
 /// The limits to request from a device that will run these visualizers.
-#[cfg(feature = "gpu")]
 pub fn required_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
     let has = adapter.limits();
     // Large pictures and particle counts need more than the defaults.

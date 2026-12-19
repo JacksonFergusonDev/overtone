@@ -1,7 +1,6 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { mockKeyBpm } from "./keyBpm";
 import { createMetadataMock } from "./mockMetadata";
-import { FRAME_FLOATS } from "../lib/visualizer/frame";
 import { defaultTransitionConfig } from "../lib/quickDouble";
 import type {
   CompanionAudioQuality,
@@ -1307,12 +1306,7 @@ export function createMockBackend(): (
           ended: false,
           error: null,
         };
-      case "visualizer_frame":
-        return new ArrayBuffer(FRAME_FLOATS * 4);
-      // The policy that lowers quality under load runs in Rust.
-      case "pace_visualizer":
-        return { pixels: 1, every: 1 };
-      // Native visualizers need the desktop app; the page draws them here.
+      // Visualizers need the desktop app: Rust draws them.
       case "native_visualizers":
         return [];
       case "show_native_visualizer":
