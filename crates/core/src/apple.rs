@@ -38,18 +38,38 @@ const FEATURES: &[FeatureSpec] = &[
     },
 ];
 
+/// The helper's file name.
+const BINARY: &str = "overtone-apple";
+
+/// The Cargo build folder that `exe` is in, such as `target` for
+/// `target/debug/Overtone`.
+fn build_folder(exe: &Path) -> Option<&Path> {
+    exe.ancestors()
+        .skip(1)
+        .find(|dir| dir.file_name().is_some_and(|name| name == "target"))
+}
+
 /// Where to find `overtone-apple`: `OVERTONE_APPLE_HELPER`, then beside the
 /// running executable (the app's sidecar), then, in debug builds, where
-/// `just apple-helper` builds it in this checkout.
+/// `just apple-helper` builds it.
 fn config() -> HelperConfig {
     let mut dev_paths = Vec::new();
     if cfg!(debug_assertions) {
-        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/apple-helper");
-        dev_paths.push(target.join("release/overtone-apple"));
-        dev_paths.push(target.join("debug/overtone-apple"));
+        // The build folder this runs from comes first. Worktrees share the
+        // main checkout's, so Cargo may reuse this crate as another worktree
+        // compiled it, whose path has no helper or no longer exists.
+        let running = std::env::current_exe()
+            .ok()
+            .and_then(|exe| build_folder(&exe).map(Path::to_path_buf));
+        let compiled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+        for target in running.into_iter().chain([compiled]) {
+            for profile in ["release", "debug"] {
+                dev_paths.push(target.join("apple-helper").join(profile).join(BINARY));
+            }
+        }
     }
     HelperConfig {
-        binary_name: "overtone-apple",
+        binary_name: BINARY,
         env_var: HELPER_ENV,
         dev_paths,
     }
@@ -178,6 +198,23 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+
+    #[test]
+    fn finds_the_build_folder_a_binary_runs_from() {
+        for exe in [
+            "/code/overtone/target/debug/Overtone",
+            "/code/overtone/target/debug/deps/overtone_core-1234",
+            "/code/overtone/target/aarch64-apple-darwin/debug/overtone-cli",
+        ] {
+            assert_eq!(
+                build_folder(Path::new(exe)),
+                Some(Path::new("/code/overtone/target")),
+                "{exe}"
+            );
+        }
+        let installed = "/Applications/Overtone.app/Contents/MacOS/Overtone";
+        assert_eq!(build_folder(Path::new(installed)), None);
+    }
 
     fn caps(music: CapabilityState, message: Option<&str>) -> Capabilities {
         let capability = |state| Capability {
