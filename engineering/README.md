@@ -13,6 +13,7 @@
 - [Audio-only content hashing](decisions/content-hashing.md)
 - [Library duplicate detection](decisions/duplicate-detection.md)
 - [ffmpeg as a child process](decisions/ffmpeg.md)
+- [Worktree build folders](decisions/worktree-build-folders.md)
 - [Linux desktop app](decisions/linux-desktop.md)
 - [Metadata lookup](decisions/metadata-lookup.md)
 - [Import check: what DJ app importers refuse](decisions/import-check.md)

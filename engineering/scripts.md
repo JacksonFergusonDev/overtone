@@ -44,11 +44,15 @@ The export is deterministic, but the bytes depend on the torch version: every to
 
 `setup-dev.sh` gets a fresh checkout ready for development: `just setup`, or `scripts/setup-dev.sh` before `just` is installed. It is bash because it runs before uv, Rust, or a current Python exist, and it sticks to what macOS's bash 3.2 supports. It assumes macOS with Homebrew and the Command Line Tools, checks for both first, and stops with the fix if either is missing (it never installs Homebrew, which needs your password, and never uses sudo).
 
-In order, it installs any missing Homebrew packages (rustup, just, pnpm, uv, prek, ffmpeg, CMake and NASM for `build-ffmpeg.sh`, Spek, and Node when nothing else provides it), installs the Rust toolchain pinned in `rust-toolchain.toml`, runs `just sync`, runs `prek install`, and runs `fetch_free_music.py` if `local/` has no audio. Each step reports success, a warning, or a failure with the command to retry, and later steps still run after a failure that doesn't block them. It exits non-zero if anything needs attention and is safe to rerun.
+In order, it installs any missing Homebrew packages (rustup, just, pnpm, uv, prek, ffmpeg, CMake and NASM for `build-ffmpeg.sh`, Spek, and Node when nothing else provides it), installs the Rust toolchain pinned in `rust-toolchain.toml`, runs `just sync`, runs `prek install`, runs `worktree_target.py`, and runs `fetch_free_music.py` if `local/` has no audio. Each step reports success, a warning, or a failure with the command to retry, and later steps still run after a failure that doesn't block them. It exits non-zero if anything needs attention and is safe to rerun.
 
 - **Options.** `--check` reports what is missing and changes nothing. `--skip-music`, `--music-count N`, and `--skip-optional` trim it. `--android` also runs `scripts/android.sh setup` (several GB), and with `--check` it lists the Android pieces that are missing (`scripts/android.sh check`).
 - **PATH.** It puts Homebrew's `bin` and keg-only rustup ahead of your PATH for its own run, and warns if your shell would pick a different pnpm (a Volta or npm copy that can't switch to the pinned version). It prints the line to add to `~/.zshrc` and never edits your shell configuration.
 - **What a new dependency needs.** When you add a tool contributors must have, add it to `REQUIRED_FORMULAE` in the script, and mention it in the README's manual list.
+
+## Worktree build folders
+
+`worktree_target.py` gives each Git worktree its own Cargo `target/`, starting with the third-party crates already compiled elsewhere in the clone, and removes the build folders of idle worktrees. Hooks run it, so you rarely need to. `--status` lists the build folders and when they were last used, and `--all` fills every worktree that has none. It runs with the Command Line Tools' Python 3.9, outside uv. [Worktree build folders](decisions/worktree-build-folders.md) has the reasons and measurements.
 
 ## Linux setup
 
