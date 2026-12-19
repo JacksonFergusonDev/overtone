@@ -363,6 +363,38 @@ install_rust() {
   fi
 }
 
+# --- Cargo tools: nextest and deny ---
+
+# cargo-nextest runs the Rust tests and cargo-deny checks dependency licenses.
+# Neither has an apt package, so they build from source, which takes a few minutes.
+install_cargo_tool() {
+  local subcommand=$1 crate=$2
+  if (cd "$REPO_ROOT" && cargo "$subcommand" --version >/dev/null 2>&1); then
+    ok "$crate"
+    return 0
+  fi
+  if [ "$CHECK_ONLY" -eq 1 ]; then
+    fail "$crate is not installed"
+    return 0
+  fi
+  say "Installing $crate (builds from source)..."
+  if (cd "$REPO_ROOT" && cargo install --locked "$crate"); then
+    ok "$crate installed"
+  else
+    fail "Could not install $crate. Try: cargo install --locked $crate"
+  fi
+}
+
+install_cargo_tools() {
+  heading "Cargo tools"
+  command -v cargo >/dev/null 2>&1 || {
+    fail "cargo is not available, so cargo-nextest and cargo-deny can't be installed"
+    return 0
+  }
+  install_cargo_tool nextest cargo-nextest
+  install_cargo_tool deny cargo-deny
+}
+
 # --- Frontend dependencies ---
 
 install_frontend() {
@@ -499,6 +531,7 @@ main() {
   install_go
   install_ffmpeg
   install_rust
+  install_cargo_tools
   install_frontend
   install_hooks
   install_android
