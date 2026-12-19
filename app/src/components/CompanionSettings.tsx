@@ -43,7 +43,9 @@ const QUALITY_OPTIONS: { value: CompanionAudioQuality; label: string }[] = [
 
 const CACHE_LIMIT_OPTIONS = [1024, 2048, 4096, 8192];
 
-const DEFAULT_PHONE_NAME = "Android Phone";
+function defaultPhoneName(): string {
+  return window.OvertoneAndroid?.deviceName?.()?.trim() || "Android Phone";
+}
 
 /** How often the Mac checks whether a phone has used the pairing code. */
 const PAIRING_POLL_MS = 2000;
@@ -394,7 +396,7 @@ function MobileHostPanel({
         const result = await backend.companionPair(
           addresses,
           code,
-          DEFAULT_PHONE_NAME,
+          defaultPhoneName(),
           host.host_id,
         );
         await reloadAfterSync();
@@ -703,7 +705,7 @@ function MobileCompanionCard() {
   const [status, setStatus] = useState<CompanionClientStatus | null>(null);
   const [baseUrl, setBaseUrl] = useState("");
   const [code, setCode] = useState("");
-  const [deviceName, setDeviceName] = useState(DEFAULT_PHONE_NAME);
+  const [deviceName, setDeviceName] = useState(defaultPhoneName);
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(() => {
@@ -728,7 +730,7 @@ function MobileCompanionCard() {
       const result = await backend.companionPair(
         addresses,
         pairingCode,
-        deviceName.trim() || DEFAULT_PHONE_NAME,
+        deviceName.trim() || defaultPhoneName(),
         hostId,
       );
       await reloadAfterSync();

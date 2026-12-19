@@ -12,6 +12,7 @@ alias ot='cargo run -q --release -p overtone-cli -- --library /tmp/overtone-veri
 
 ## Setup
 
+- [ ] On Android, check that **Phone name** matches the device name in Settings. Edit it and confirm the Mac lists your chosen name after pairing.
 - [x] Scan the testing ground: `ot scan local/music`. Expect about 1,151 tracks and no tag read failures. Checked December 10, 2026: 1,151 tracks. `Tokyo Drift` now reads its tags; its empty `LIST` chunk is flagged by the import check instead ("ffmpeg refuses to open the file").
 - [ ] Run the audit: `ot audit`. Expect roughly 1,082 pass, 39 warning, 25 suspect, 5 inconclusive (analyzer version 6), taking about 4 to 5 minutes on an Apple Silicon Mac (about 12 without Core ML). Checked December 10, 2026 at version 3: 1,089 pass, 34 warning, 23 suspect, 5 inconclusive; the desktop app's audit gave the same counts. Version 4 moved one Warning to Suspect (see the analyzer version 4 measurement).
 

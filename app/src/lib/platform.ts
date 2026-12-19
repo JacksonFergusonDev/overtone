@@ -1,4 +1,5 @@
 interface OvertoneAndroidBridge {
+  deviceName?: () => string | null;
   pickFolder?: () => void;
   takePickedFolder?: () => string | null;
   pickCheckFolder?: () => void;

@@ -436,6 +436,13 @@ class MainActivity : TauriActivity() {
 
   private inner class AndroidBridge {
     @JavascriptInterface
+    fun deviceName(): String? = try {
+      Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
+    } catch (_: SecurityException) {
+      null
+    }
+
+    @JavascriptInterface
     fun pickFolder() {
       runOnUiThread {
         try {
