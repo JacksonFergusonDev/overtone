@@ -7,7 +7,8 @@ Decided December 18, 2026. The Rust tests run under cargo-nextest, and CI and th
 `just test`, the pre-push hook, and the native CI job run `cargo nextest run --locked --workspace`. nextest skips doctests, so each of them follows with `cargo test --locked --workspace --doc`.
 
 - **Why.** Every test runs in its own process, so global state such as the bundled SQLCipher and Core ML model handles can't leak between tests. A test that hangs is stopped instead of stalling the run (`slow-timeout` in `.config/nextest.toml`), and the `ci` profile retries a failure twice and reports a test that passed on retry as flaky, so slow shared runners stop failing a build on timing alone without hiding the flake.
-- **First run.** On this Mac, 1,392 tests passed and 10 were skipped in 186 seconds, with the three Core ML parity tests taking 66 to 159 seconds each while the rest ran beside them. The TypeScript bindings under `app/src/bindings/` came out unchanged. We haven't compared wall-clock time with `cargo test` on the same tree.
+- **Speed.** Three alternating runs on an otherwise idle M3, December 19, 2026, with everything already built: `cargo test --locked --workspace` took 68.7 to 78.5 seconds, and nextest plus the doctest step took 29.3 to 31.6 seconds. Both passed 1,392 tests and skipped 10. The workspace has no doctests today, so that step is only a guard for the first one. Under heavy load from other builds, nextest once took 186 seconds.
+- **CI.** A manual run of every job on this branch passed with nextest on macOS arm64 and x64 and Linux arm64 and x64, with no test reported flaky. The TypeScript bindings came out unchanged.
 - **Run one test crate.** `cargo nextest run --locked -p overtone-sync-serato`. Add `--profile ci` to see the retry behavior.
 
 ## cargo-deny
