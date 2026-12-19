@@ -2,11 +2,16 @@
 //! for those drawn in Rust, and the display's limits for all of them.
 //!
 //! The page picks the visualizer and tells this module where it goes; a
-//! thread of its own draws it at the display's pace. macOS and
-//! Android have the native view. Elsewhere [`Stage::visualizers`] is empty and
-//! the page keeps drawing with WebGL.
+//! thread of its own draws it at the display's pace. macOS, Android, Windows,
+//! and Linux have the native view. Elsewhere [`Stage::visualizers`] is empty
+//! and the page says that this system can't draw them.
 
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "linux"
+))]
 mod renderer;
 
 use std::collections::HashMap;
@@ -26,7 +31,12 @@ const PAGE_HZ: f32 = 60.0;
 /// The one native stage of the main window.
 #[derive(Default)]
 pub struct Stage {
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows",
+        target_os = "linux"
+    ))]
     renderer: Mutex<Option<renderer::Renderer>>,
     /// The pace of each visualizer the page draws.
     page: Mutex<HashMap<String, Pace>>,
@@ -113,15 +123,56 @@ fn look_up_display<R: tauri::Runtime>(
     });
 }
 
-/// Nothing to look up yet elsewhere, so the defaults stand.
-#[cfg(not(any(target_os = "macos", target_os = "android")))]
+#[cfg(target_os = "windows")]
+fn look_up_display<R: tauri::Runtime>(
+    webview: &tauri::Webview<R>,
+    found: impl FnOnce(Display) + Send + 'static,
+) {
+    let found_one = overtone_underlay::window_of(&webview.window())
+        .and_then(overtone_underlay::Display::showing);
+    if let Some(display) = found_one {
+        found(Display {
+            hz: display.hz,
+            sharpness: display.sharpness,
+        });
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn look_up_display<R: tauri::Runtime>(
+    webview: &tauri::Webview<R>,
+    found: impl FnOnce(Display) + Send + 'static,
+) {
+    // GTK needs its own thread. Fails only while the app is shutting down.
+    let _ = webview.with_webview(move |page| {
+        if let Some(display) = overtone_underlay::Display::showing(&page) {
+            found(Display {
+                hz: display.hz,
+                sharpness: display.sharpness,
+            });
+        }
+    });
+}
+
+/// Nothing to look up elsewhere, so the defaults stand.
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "linux"
+)))]
 fn look_up_display<R: tauri::Runtime>(
     _webview: &tauri::Webview<R>,
     _found: impl FnOnce(Display) + Send + 'static,
 ) {
 }
 
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "linux"
+))]
 impl Stage {
     /// The visualizers this stage can draw, by their names in the page.
     #[allow(clippy::unused_self)]
@@ -200,7 +251,12 @@ impl Stage {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "android")))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "linux"
+)))]
 #[allow(clippy::unused_self, clippy::unnecessary_wraps)]
 impl Stage {
     pub fn visualizers(&self) -> &'static [&'static str] {
@@ -215,7 +271,7 @@ impl Stage {
         _area: StageArea,
     ) -> Result<(), CommandError> {
         Err(CommandError::internal(
-            "this system has no native visualizers yet",
+            "this system has no native visualizers",
         ))
     }
 

@@ -1,6 +1,6 @@
 # GPU visualizers in Rust with wgpu
 
-**Status:** on macOS and Android the app draws Particles, Black Hole, and Ink with `crates/visualizer`. On Windows and Linux it still draws the WebGL versions, until someone has tried the wgpu ones there.
+**Status:** the app draws Particles, Black Hole, and Ink only with `crates/visualizer`, on macOS, Android, Windows, and Linux. The page's WebGL versions are gone ([#131](https://github.com/JacksonFergusonDev/overtone/issues/131)). On Linux, all three were seen drawing under the page in an Ubuntu 24.04 arm64 VM, on X11 under Xvfb with llvmpipe, the software Vulkan driver, where they settled at 30 frames a second at 60% size. The Windows code compiles, but nobody has run it. Neither has been tried on a real GPU, and Linux not on Wayland (see [manual verification](../manual-verification.md#gpu-visualizers-on-windows-and-linux)).
 
 ## Decision
 
@@ -80,9 +80,9 @@ Choices worth keeping:
 
 ## How Black Hole works
 
-Black Hole is a port of the page's WebGL version (`blackHoleScene.ts`, `blackHoleShader.ts`, `blackHoleMotion.ts`), which the page still draws when the GPU fails. The maintainer asked for the port so that all four of the best visualizers run the same way, even though Black Hole needs no compute shaders to look the way it does (see [Which visualizers belong in wgpu](#which-visualizers-belong-in-wgpu)). It keeps the original's picture, so changes to one should go to the other while both exist.
+Black Hole is a port of the page's former WebGL version (`blackHoleScene.ts`, `blackHoleShader.ts`, `blackHoleMotion.ts`, and `lightPaths.ts`, removed with the other WebGL fallbacks and still in Git history). The maintainer asked for the port so that all four of the best visualizers run the same way, even though Black Hole needs no compute shaders to look the way it does (see [Which visualizers belong in wgpu](#which-visualizers-belong-in-wgpu)). It kept the original's picture.
 
-`black_hole/motion.rs` turns the music into the same numbers the page's motion class does, and its tests are the page's tests. `black_hole/paths.rs` solves the bent light paths once at startup, as `lightPaths.ts` does, into two half-float tables the GPU blends between. Each frame then runs:
+`black_hole/motion.rs` turns the music into the same numbers the page's motion class did, and its tests were the page's tests. `black_hole/paths.rs` solves the bent light paths once at startup into two half-float tables the GPU blends between. Each frame then runs:
 
 1. **Gas** (`gas.wgsl`): for each pixel of a picture at most 1080 pixels on its short side, finds where its ray crosses the disk in the tables and adds up the gas around each crossing.
 2. **Particles** (`dots.wgsl`): places each of the 344,000 particles of the five layers (motes, jets, flares, the drop's shell, and distant dust) where its bent light arrives.
@@ -106,7 +106,7 @@ Apple M3, macOS 27.2.1, dev profile with optimized dependencies, December 12, 20
 | wgpu Particles, 1.5 million particles, 96³ grid | 2560×1720 | 11.8 ms |
 | wgpu Particles, 1.5 million particles, 96³ grid | 1280×860 | 9.1 ms |
 | wgpu Particles, 500,000 particles, 64³ grid | 2560×1720 | 5.9 ms |
-| WebGL Particles, 65,536 particles, in WKWebView | 1280×860 at 2x | 2.8 ms |
+| WebGL Particles (since removed), 65,536 particles, in WKWebView | 1280×860 at 2x | 2.8 ms |
 
 Ink, measured the same way later that day while the same Particles benchmark took 10.8 to 10.9 ms:
 
@@ -164,13 +164,15 @@ VisualizerView.tsx ── nativeStage.ts ──IPC──> commands/stage.rs ─�
 ```
 
 - **Layers:** `crates/underlay` puts an empty `NSView` below the web view, and wgpu draws into it. While a native visualizer shows, the page clears its own background in that area. The window stays opaque and its `backgroundColor` matches the page's `--bg`, so it needs no private macOS API.
+- **Layers on Windows:** `crates/underlay` adds a child window below the WebView2's window, and wgpu draws into it through DirectComposition (`Dx12SwapchainKind::DxgiFromVisual`) on Direct3D 12. Windows stacks DirectComposition content in the order of the child windows, so the web view stays on top. A plain swapchain on the child window would cover the page instead. The child window has no redirection bitmap and lets clicks through. The web view's background is made transparent when the stage starts.
+- **Layers on Linux:** a native window can't sit behind the page there. On X11, a child window always covers what GTK draws into its parent, so the page's controls would disappear behind the picture. Instead `crates/underlay` moves the WebKitGTK view into a `gtk::Overlay`, above a `gtk::DrawingArea`, and the stage draws into a texture whose frames are copied back to memory (`Stage::open_offscreen` and the `Sink` trait) and painted there by cairo. That works the same on X11 and Wayland. GTK paints on its own frame clock and the stage waits for each frame to be painted before drawing the next, which keeps it at the display's pace, and a window that isn't painted counts as covered. The copy costs time: about 8 MB a frame at 1920×1080, which the pace pays for with a smaller picture on a slow computer. A Wayland subsurface could skip the copy there, at the price of a second path for X11.
 - **Layers on Android:** `MainActivity` puts a `SurfaceView` below the web view, and `crates/underlay` passes its surface to wgpu's Vulkan backend. Android takes the surface away whenever the view is hidden or the app leaves the screen, and waits for the render thread to let go of it first. The GPU device and the built visualizer stay, so coming back is quick. Sizes come from the surface events, because Tauri's scale factor is always 1 on Android.
 - **Unsafe code:** reaching the web view's native window needs `unsafe`, which the workspace forbids. `crates/underlay` is the second reviewed exception, after `crates/coreml`, and holds nothing else.
 - **One reader for the audio:** reading an audio frame uses up the drum hits in it. Only the render thread reads frames while a native visualizer shows, and the page asks for the playhead ten times a second instead.
-- **One place for timing:** the page still counts bars and shuffles, for native and WebGL visualizers alike, and tells the renderer when to change looks.
+- **One place for timing:** the page still counts bars and shuffles, for native and WebGL visualizers alike, and tells the renderer when to change looks. Shuffle skips native visualizers that can't start.
 - **No gaps:** the app builds every visualizer's shaders at startup but keeps only the first, to save memory. macOS caches the compiled shaders: on a busy M3, Ink took 4 s to build the first time and 0.2 s after that. Building happens on a thread of its own, so the render thread can always answer at once. On Android there is no GPU device until the first surface exists, so nothing is built at startup and each visualizer's first show waits for its shaders. The page keeps its old picture until the first native frame is up. Going the other way, the native picture stays until the page has painted.
 - **Cost while hidden:** none. The render thread sleeps until the page asks for a picture. While another window covers Overtone, it checks ten times a second whether it can draw again.
-- **If the GPU fails,** the page draws its WebGL version instead.
+- **If the GPU fails:** without a hardware GPU that can run the visualizers, the stage opens the system's software renderer (WARP on Windows, llvmpipe or lavapipe on Linux) and the pace draws fewer, smaller frames. If that fails too, or the GPU is lost, the page says which visualizer couldn't start and why, with a **Try again** button, instead of drawing nothing. A system without a native stage (iOS, or the page in a browser) says that the visualizer runs only in the app. The page has no copy of these visualizers to fall back to: keeping a second version of each in WebGL meant every change had to be made twice.
 
 To add a visualizer, implement `Visualizer` in `crates/visualizer`, then add its name to `VISUALIZERS` and `make` in `app/src-tauri/src/stage/renderer.rs`. The name is the scene's ID in the page. Implement `set_level` too, so it can draw less when the computer is busy.
 
@@ -231,7 +233,12 @@ On faster displays the fluid still moves 60 or 30 times a second, and its work i
 
 The page sends the times of its latest frames twice a second (`pace_visualizer`) and gets back how much to draw. That keeps one policy with one set of tests, at two small messages a second. The alternative was a second copy of the policy in TypeScript, sharing only its constants, and the two could drift apart.
 
-The page's visualizers only change their resolution, or draw on every other animation frame. They aim for 60 frames a second at most, because WebKit doesn't give pages more than that by default, even on faster displays. Elsewhere than macOS and Android the app doesn't know the display's refresh rate yet and assumes 60 Hz.
+The page's visualizers only change their resolution, or draw on every other animation frame. They aim for 60 frames a second at most, because WebKit doesn't give pages more than that by default, even on faster displays.
+
+### Finding the limits on Windows and Linux
+
+- **Windows:** the refresh rate of the monitor the window is on (`EnumDisplaySettingsW`), capped at 60 while battery saver is on. Windows scales by drawing larger, so every pixel of the window is a real one.
+- **Linux:** the refresh rate GDK reports for the window's monitor, or 60 when it doesn't say. GTK 3 scales by whole numbers, so every pixel is a real one there too. There is no standard way to ask whether the system is saving power.
 
 ### Where the time goes
 
@@ -252,5 +259,6 @@ No step stands out, and there's no cheap speedup left that keeps the picture. Pr
 
 - Check the pace on a 120 Hz display. It has only been measured on a 60 Hz one.
 - Start the next session at the quality the last one settled on, if the first seconds turn out to stutter on slow computers.
-- Ask Windows and Linux for the display's limits, once native visualizers run there.
-- Try it on Windows and Linux, then remove the WebGL Particles. Nothing has run there yet, and the layers need their own version of `crates/underlay`.
+- Try Particles, Ink, and Black Hole on real Windows and Linux GPUs, on DirectX 12 and Vulkan, at several DPI scales ([manual verification](../manual-verification.md#gpu-visualizers-on-windows-and-linux)).
+- Copy frames back on Linux in a pipeline of two buffers instead of waiting for each, if the copy shows up in the frame time.
+- On Windows, consider DXC instead of FXC (the default) if a shader is slow to compile or fails there.

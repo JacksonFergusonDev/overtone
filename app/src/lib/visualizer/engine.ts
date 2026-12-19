@@ -3,11 +3,8 @@ import type {
   VisualizerScene,
   VisualizerSelection,
 } from "../../store/visualizer";
-import { BlackHoleScene } from "./blackHoleScene";
-import { FeedbackScene } from "./feedbackScene";
 import { HdrStage } from "./hdrStage";
 import { AudioLevelTracker, type LoudnessReference } from "./loudness";
-import { createParticleScene } from "./particleScene";
 import { KishimisuFractalScene, KISHIMISU_LOOKS } from "./kishimisuFractal";
 import {
   SECTION_PALETTES,
@@ -20,7 +17,6 @@ import { MusicEvents } from "./musicEvents";
 import { PulsarScene } from "./pulsarScene";
 import type { MusicState } from "./musicMap";
 import { ScenePaces, type AskPace } from "./scenePace";
-import type { SceneContext } from "./scene";
 import {
   BarCadence,
   SceneShuffle,
@@ -47,6 +43,17 @@ function signalTexture(
   return texture;
 }
 
+/**
+ * Scenes that only Rust draws (`crates/visualizer`), behind the page. The
+ * engine keeps their time and shuffles to them, and clears its canvas while
+ * they show.
+ */
+export const NATIVE_SCENES: ReadonlySet<VisualizerScene> = new Set([
+  "particles",
+  "blackHole",
+  "ink",
+]);
+
 /** The display's own pixel ratio, before the pace lowers it. */
 function fullPixelRatio(): number {
   return Math.min(window.devicePixelRatio || 1, 2);
@@ -54,10 +61,8 @@ function fullPixelRatio(): number {
 
 export class VisualizerEngine {
   private readonly renderer: THREE.WebGLRenderer;
-  private readonly feedback: FeedbackScene;
   private readonly stage: HdrStage;
   private readonly pulsar: PulsarScene;
-  private readonly blackHole: BlackHoleScene;
   private readonly oscilloscope: OscilloscopeScene;
   private readonly fractal: KishimisuFractalScene;
   private readonly scene = new THREE.Scene();
@@ -106,19 +111,8 @@ export class VisualizerEngine {
   };
   private readonly events = new MusicEvents();
   private readonly levels = new AudioLevelTracker();
-  private readonly sceneCtx: SceneContext = {
-    scene: this.scene,
-    camera: this.camera,
-    spectrumTexture: this.spectrumTexture,
-    primaryColor: this.primaryColor,
-    secondaryColor: this.secondaryColor,
-    accentColor: this.accentColor,
-    levels: this.levels,
-    audioUniforms: this.uniforms,
-    variants: this.uniforms.uVariants.value,
-  };
 
-  private readonly particles: ReturnType<typeof createParticleScene>;
+  /** Native scenes have empty groups, so the canvas shows only the background. */
   private readonly scenes: Record<VisualizerScene, THREE.Object3D> = {
     fractal: new THREE.Group(),
     blackHole: new THREE.Group(),
@@ -130,10 +124,7 @@ export class VisualizerEngine {
 
   private readonly variations = {
     pulsar: new SceneVariations(),
-    blackHole: new SceneVariations(),
     fractal: new SceneVariations(KISHIMISU_LOOKS),
-    ink: new SceneVariations(),
-    particles: new SceneVariations(),
     oscilloscope: new SceneVariations(),
   };
   private readonly kickImpact = new BassImpact();
@@ -150,6 +141,8 @@ export class VisualizerEngine {
   private disposed = false;
   /** Set while something else draws the active scene. */
   private drawnElsewhere: (scene: VisualizerScene) => boolean = () => false;
+  /** Native scenes that can't be shown here, which Shuffle skips. */
+  private unusable: (scene: VisualizerScene) => boolean = () => false;
   private lookChanged = false;
   private width = 1;
   private height = 1;
@@ -170,21 +163,11 @@ export class VisualizerEngine {
     });
     this.renderer.setPixelRatio(fullPixelRatio());
     this.scene.background = new THREE.Color(0x06080f);
-    this.feedback = new FeedbackScene(this.renderer, this.uniforms);
-    this.scenes.ink.add(this.feedback.mesh);
     this.stage = new HdrStage(this.renderer);
     this.pulsar = new PulsarScene(this.renderer, this.stage, this.uniforms);
     this.scenes.pulsar.add(this.pulsar.mesh);
-    this.blackHole = new BlackHoleScene(
-      this.renderer,
-      this.stage,
-      this.uniforms,
-    );
-    this.scenes.blackHole.add(this.blackHole.mesh);
     this.fractal = new KishimisuFractalScene(this.stage, this.uniforms);
     this.scenes.fractal.add(this.fractal.mesh);
-    this.particles = createParticleScene(this.renderer, this.sceneCtx);
-    this.scenes.particles.add(this.particles.group);
     this.oscilloscope = new OscilloscopeScene(
       this.renderer,
       this.stage,
@@ -210,9 +193,7 @@ export class VisualizerEngine {
     this.renderer.compileAsync(this.scene, this.camera).catch(() => {
       // Scenes still compile lazily on first render if this fails.
     });
-    this.feedback.precompile(this.camera);
     this.pulsar.precompile();
-    this.blackHole.precompile();
     this.oscilloscope.precompile();
     this.fractal.precompile();
   }
@@ -227,14 +208,24 @@ export class VisualizerEngine {
     this.selection = selection;
     this.cadence.reset();
     if (selection === "shuffle") this.shuffle.reset();
-    this.showScene(
-      selection === "shuffle" ? this.shuffle.next(this.activeScene) : selection,
+    this.showScene(selection === "shuffle" ? this.nextShuffled() : selection);
+  }
+
+  private nextShuffled(): VisualizerScene {
+    return this.shuffle.next(
+      this.activeScene,
+      (scene) => !this.unusable(scene),
     );
   }
 
   /** Scenes for which `drawn` is true keep time here but aren't drawn. */
   setDrawnElsewhere(drawn: (scene: VisualizerScene) => boolean): void {
     this.drawnElsewhere = drawn;
+  }
+
+  /** Shuffle skips scenes for which `unusable` is true. */
+  setUnusable(unusable: (scene: VisualizerScene) => boolean): void {
+    this.unusable = unusable;
   }
 
   /** Whether the active scene was due a new look since the last call. */
@@ -256,14 +247,8 @@ export class VisualizerEngine {
   }
 
   private showScene(scene: VisualizerScene): void {
-    if (scene === "ink" && this.activeScene !== scene) {
-      this.feedback.reset();
-    }
     if (scene === "pulsar" && this.activeScene !== scene) {
       this.pulsar.reset();
-    }
-    if (scene === "blackHole" && this.activeScene !== scene) {
-      this.blackHole.reset();
     }
     if (scene === "fractal" && this.activeScene !== scene) {
       this.fractal.reset();
@@ -305,13 +290,8 @@ export class VisualizerEngine {
     const resolution = this.renderer.getDrawingBufferSize(
       this.uniforms.uResolution.value,
     );
-    // Ink carries its picture from frame to frame, and loses it when it
-    // changes size. It is small, so it stays at the size for full quality.
-    const full = fullPixelRatio();
-    this.feedback.resize(width * full, height * full);
     this.stage.resize(resolution.x, resolution.y);
     this.pulsar.resize(resolution.x, resolution.y);
-    this.blackHole.resize(resolution.x, resolution.y);
     this.oscilloscope.resize(resolution.x, resolution.y);
   }
 
@@ -402,7 +382,7 @@ export class VisualizerEngine {
 
     const advance = this.cadence.advance(clock, this.bars);
     if (advance && this.selection === "shuffle") {
-      this.showScene(this.shuffle.next(this.activeScene));
+      this.showScene(this.nextShuffled());
     }
     const { activeScene } = this;
     if (advance) this.lookChanged = true;
@@ -427,20 +407,9 @@ export class VisualizerEngine {
       }
     }
 
+    // A native scene that isn't showing, because its GPU failed, leaves only
+    // the background; the view says why.
     switch (activeScene) {
-      case "ink":
-        this.feedback.update(dt, frame);
-        break;
-      case "blackHole":
-        if (advance) this.blackHole.motion.reseed();
-        this.blackHole.update(
-          dt,
-          this.events,
-          this.levels,
-          frame.waveform,
-          uniforms.uVariants.value,
-        );
-        break;
       case "pulsar":
         if (advance) this.pulsar.motion.reseed();
         this.pulsar.update(
@@ -463,16 +432,6 @@ export class VisualizerEngine {
           this.levels,
           frame.waveform,
           this.variations.fractal.next,
-        );
-        break;
-      case "particles":
-        this.particles.update(
-          dt,
-          this.elapsed,
-          this.intensity,
-          frame,
-          beat,
-          this.sceneCtx,
         );
         break;
     }
@@ -501,13 +460,9 @@ export class VisualizerEngine {
   dispose(): void {
     this.disposed = true;
     this.fractal.dispose();
-    this.feedback.dispose();
     this.pulsar.dispose();
-    this.blackHole.dispose();
     this.oscilloscope.dispose();
     this.stage.dispose();
-    this.particles.dispose();
-    this.particles.group.removeFromParent();
     this.spectrumTexture.dispose();
     this.scene.traverse((object) => {
       if (object instanceof THREE.Mesh) {

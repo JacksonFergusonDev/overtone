@@ -7,17 +7,39 @@
 //! This is one of the workspace's two exceptions to `forbid(unsafe_code)`:
 //! Tauri hands out the web view as a raw pointer (or JNI handle on Android),
 //! and `wgpu` takes the native view as one. Both conversions live here.
-#![cfg(any(target_os = "macos", target_os = "android"))]
+//!
+//! Each system does it its own way:
+//!
+//! - **macOS:** an `NSView` below the `WKWebView`.
+//! - **Android:** a `SurfaceView` below the `WebView`.
+//! - **Windows:** a child window below the `WebView2`, drawn through
+//!   `DirectComposition`.
+//! - **Linux:** a GTK drawing area below the `WebKitGTK` view, painted with
+//!   frames copied back from the GPU (see `linux.rs` for why).
+#![cfg(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "linux"
+))]
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
 
 #[cfg(target_os = "android")]
 pub use android::{NativeSurface, SurfaceEvent, Underlay};
+#[cfg(target_os = "linux")]
+pub use linux::Underlay;
 #[cfg(target_os = "macos")]
 pub use macos::Underlay;
+#[cfg(target_os = "windows")]
+pub use windows::{Underlay, window_of};
 
 /// A rectangle in the page's own units, from its top left corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,5 +65,7 @@ pub struct Display {
 }
 
 /// Pictures a second are capped at this in Low Power Mode or when the device is
-/// hot, matching macOS and Android power-saving behavior.
+/// hot, matching macOS and Android power-saving behavior, and while Windows
+/// saves battery.
+#[cfg(not(target_os = "linux"))]
 pub(crate) const SAVING_HZ: f32 = 60.0;

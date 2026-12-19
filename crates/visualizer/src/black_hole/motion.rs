@@ -1,6 +1,5 @@
 //! Moves the Black Hole scene: each musical event drives its own part. A port
-//! of `blackHoleMotion.ts`; the two should change together while the page
-//! still draws Black Hole where the GPU can't.
+//! of the page's former `blackHoleMotion.ts`.
 //!
 //! | Music          | Black Hole                                              |
 //! | -------------- | ------------------------------------------------------- |

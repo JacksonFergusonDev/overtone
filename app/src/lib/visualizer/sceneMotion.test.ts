@@ -147,6 +147,19 @@ describe("bar-based scene changes", () => {
     }
   });
 
+  it("skips scenes that can't be shown while others can", () => {
+    const scenes = ["particles", "pulsar", "fractal"];
+    const shuffle = new SceneShuffle(scenes);
+    const usable = (scene: string) => scene !== "particles";
+    let current = "pulsar";
+    for (let i = 0; i < 12; i += 1) {
+      current = shuffle.next(current, usable);
+      expect(current).not.toBe("particles");
+    }
+    // With nothing usable, it still picks something.
+    expect(scenes).toContain(shuffle.next("pulsar", () => false));
+  });
+
   it("crossfades only when explicitly advanced", () => {
     const motion = new SceneVariations();
     motion.update(20, false);

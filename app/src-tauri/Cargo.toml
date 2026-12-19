@@ -46,7 +46,7 @@ overtone-sync-serato.workspace = true
 overtone-sync-traktor.workspace = true
 tauri-plugin-updater = "2"
 
-[target.'cfg(any(target_os = "macos", target_os = "android"))'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "android", target_os = "windows", target_os = "linux"))'.dependencies]
 overtone-underlay.workspace = true
 overtone-visualizer = { workspace = true, features = ["gpu"] }
 pollster.workspace = true

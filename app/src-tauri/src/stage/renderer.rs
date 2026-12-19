@@ -15,6 +15,8 @@ use overtone_visualizer::frame::{BeatState, Frame};
 use overtone_visualizer::ink::{self, Ink};
 use overtone_visualizer::pace::Display;
 use overtone_visualizer::particles::{Particles, Quality};
+#[cfg(target_os = "linux")]
+use overtone_visualizer::stage::Sink;
 use overtone_visualizer::stage::{Drawn, Stage};
 use tauri::{Runtime, Webview};
 
@@ -51,7 +53,7 @@ enum Message {
         made: Option<Box<dyn Visualizer>>,
     },
     /// Android reports sizes with its surface events instead.
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "android"))]
     Resize(u32, u32),
     Hide,
     NextLook,
@@ -65,13 +67,41 @@ enum Message {
 type LookUp = Box<dyn Fn() + Send>;
 type OnMain = Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
 
+/// How the drawing thread gets somewhere to draw.
+enum Opening {
+    /// Into a native view, from the start.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    Surface(wgpu::Surface<'static>),
+    /// Into memory, for the page's drawing area to paint.
+    #[cfg(target_os = "linux")]
+    Sink(Box<dyn Sink>),
+    /// Once the system hands over a surface (Android).
+    #[cfg(target_os = "android")]
+    Later,
+}
+
+/// Hands frames drawn into memory to the drawing area behind the page.
+#[cfg(target_os = "linux")]
+struct Painter(Arc<Underlay>);
+
+#[cfg(target_os = "linux")]
+impl Sink for Painter {
+    fn ready(&self) -> bool {
+        self.0.ready()
+    }
+
+    fn show(&self, pixels: Vec<u8>, width: u32, height: u32) {
+        self.0.show(pixels, width, height);
+    }
+}
+
 /// A handle to the drawing thread.
 #[derive(Clone)]
 pub struct Renderer {
     messages: Sender<Message>,
-    underlay: Underlay,
+    underlay: Arc<Underlay>,
     on_main: OnMain,
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "android"))]
     scale: Arc<dyn Fn() -> f64 + Send + Sync>,
     stopped: Arc<AtomicBool>,
 }
@@ -86,7 +116,7 @@ impl Renderer {
         let (messages, inbox) = mpsc::channel();
 
         #[cfg(target_os = "macos")]
-        let (underlay, instance, initial_surface) = {
+        let (underlay, instance, opening) = {
             let (made, rx) = mpsc::channel();
             webview
                 .with_webview(move |page| {
@@ -107,11 +137,71 @@ impl Renderer {
                 .flatten()
                 .ok_or_else(|| failed("no window to draw in"))?;
             let surface = surface.map_err(|err| failed(&err.to_string()))?;
-            (underlay, instance, Some(surface))
+            (underlay, instance, Opening::Surface(surface))
+        };
+
+        #[cfg(target_os = "windows")]
+        let (underlay, instance, opening) = {
+            let parent = overtone_underlay::window_of(&webview.window())
+                .ok_or_else(|| failed("no window to draw in"))?;
+            let (made, rx) = mpsc::channel();
+            webview
+                .with_webview(move |_page| {
+                    // The child window belongs to the thread that makes it,
+                    // which has to be the one that runs the window.
+                    let _ = made.send(Underlay::behind(parent));
+                })
+                .map_err(|err| failed(&err.to_string()))?;
+            let underlay = rx
+                .recv()
+                .ok()
+                .flatten()
+                .ok_or_else(|| failed("could not add a window behind the page"))?;
+            // DirectComposition stacks the picture with the child windows, so
+            // the web view's window stays on top. A plain swapchain would
+            // cover the page.
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::DX12,
+                backend_options: wgpu::BackendOptions {
+                    dx12: wgpu::Dx12BackendOptions {
+                        presentation_system: wgpu::Dx12SwapchainKind::DxgiFromVisual,
+                        ..wgpu::Dx12BackendOptions::from_env_or_default()
+                    },
+                    ..wgpu::BackendOptions::from_env_or_default()
+                },
+                ..wgpu::InstanceDescriptor::new_without_display_handle()
+            });
+            let surface = instance
+                .create_surface(underlay)
+                .map_err(|err| failed(&err.to_string()))?;
+            (underlay, instance, Opening::Surface(surface))
+        };
+
+        #[cfg(target_os = "linux")]
+        let (underlay, instance, opening) = {
+            let (made, rx) = mpsc::channel();
+            webview
+                .with_webview(move |page| {
+                    // GTK needs its own thread.
+                    let _ = made.send(Underlay::behind(&page));
+                })
+                .map_err(|err| failed(&err.to_string()))?;
+            let underlay = Arc::new(
+                rx.recv()
+                    .ok()
+                    .flatten()
+                    .ok_or_else(|| failed("could not put a drawing area behind the page"))?,
+            );
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::VULKAN,
+                ..wgpu::InstanceDescriptor::new_without_display_handle()
+            });
+            let sink: Box<dyn Sink> = Box::new(Painter(Arc::clone(&underlay)));
+            (underlay, instance, Opening::Sink(sink))
         };
 
         #[cfg(target_os = "android")]
-        let (underlay, instance, initial_surface) = {
+        let (underlay, instance, opening) = {
             let (made, rx) = mpsc::channel();
             let surface_tx = messages.clone();
             webview
@@ -129,17 +219,27 @@ impl Renderer {
                 backends: wgpu::Backends::VULKAN,
                 ..wgpu::InstanceDescriptor::new_without_display_handle()
             });
-            (underlay, instance, None::<wgpu::Surface<'static>>)
+            (underlay, instance, Opening::Later)
         };
+        #[cfg(not(target_os = "linux"))]
+        let underlay = Arc::new(underlay);
+
+        // Where the page is transparent, what is behind the web view shows.
+        // macOS needs nothing here, and Android's web view is see-through
+        // already (`MainActivity`).
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        webview
+            .set_background_color(Some(tauri::window::Color(0, 0, 0, 0)))
+            .map_err(|err| failed(&err.to_string()))?;
 
         let window = webview.window();
         let on_main: OnMain = Arc::new(move |f| {
             // Fails only while the app is shutting down.
             let _ = window.run_on_main_thread(f);
         });
-        #[cfg(target_os = "macos")]
+        #[cfg(not(target_os = "android"))]
         let window = webview.window();
-        #[cfg(target_os = "macos")]
+        #[cfg(not(target_os = "android"))]
         let scale = Arc::new(move || window.scale_factor().unwrap_or(1.0));
         let page = webview.clone();
         let found = messages.clone();
@@ -170,14 +270,24 @@ impl Renderer {
             .name("visualizer".into())
             .spawn(move || {
                 let _done = SetOnDrop(done);
-                let stage = match initial_surface {
-                    Some(surface) => match pollster::block_on(Stage::open(&instance, surface)) {
-                        Ok(stage) => Some(stage),
-                        Err(reason) => {
-                            thread.refuse(&reason);
-                            return;
-                        }
-                    },
+                let opened: Option<Result<Stage, String>> = match opening {
+                    #[cfg(any(target_os = "macos", target_os = "windows"))]
+                    Opening::Surface(surface) => {
+                        Some(pollster::block_on(Stage::open(&instance, surface)))
+                    }
+                    #[cfg(target_os = "linux")]
+                    Opening::Sink(sink) => {
+                        Some(pollster::block_on(Stage::open_offscreen(&instance, sink)))
+                    }
+                    #[cfg(target_os = "android")]
+                    Opening::Later => None,
+                };
+                let stage = match opened {
+                    Some(Ok(stage)) => Some(stage),
+                    Some(Err(reason)) => {
+                        thread.refuse(&reason);
+                        return;
+                    }
                     None => None,
                 };
                 thread.run(&instance, stage);
@@ -187,7 +297,7 @@ impl Renderer {
             messages,
             underlay,
             on_main,
-            #[cfg(target_os = "macos")]
+            #[cfg(not(target_os = "android"))]
             scale,
             stopped,
         })
@@ -201,6 +311,8 @@ impl Renderer {
     pub fn show(&self, visualizer: &str, area: StageArea) -> Result<(), CommandError> {
         let gone = || CommandError::internal("the visualizer stopped");
         self.set_area(area);
+        // Visible first, so that Linux's drawing area takes the first frames.
+        self.set_visible(true);
         let (shown, answer) = mpsc::channel();
         self.messages
             .send(Message::Show {
@@ -208,7 +320,6 @@ impl Renderer {
                 shown,
             })
             .map_err(|_| gone())?;
-        self.set_visible(true);
         let result = match answer.recv_timeout(FIRST_FRAME) {
             Ok(result) => result.map_err(CommandError::internal),
             Err(RecvTimeoutError::Timeout) => Err(CommandError::internal(
@@ -229,7 +340,7 @@ impl Renderer {
     pub fn set_area(&self, area: StageArea) {
         // On Android the window always claims a scale of 1, and the surface
         // events carry the real size.
-        #[cfg(target_os = "macos")]
+        #[cfg(not(target_os = "android"))]
         {
             let scale = (self.scale)();
             let pixels = |length: f64| {
@@ -243,7 +354,7 @@ impl Renderer {
                 .messages
                 .send(Message::Resize(pixels(area.width), pixels(area.height)));
         }
-        let underlay = self.underlay;
+        let underlay = Arc::clone(&self.underlay);
         (self.on_main)(Box::new(move || {
             underlay.set_area(Area {
                 x: area.x,
@@ -269,7 +380,7 @@ impl Renderer {
     }
 
     fn set_visible(&self, visible: bool) {
-        let underlay = self.underlay;
+        let underlay = Arc::clone(&self.underlay);
         (self.on_main)(Box::new(move || underlay.set_visible(visible)));
     }
 }
@@ -434,7 +545,7 @@ impl Thread {
                     }
                     continue;
                 }
-                #[cfg(target_os = "macos")]
+                #[cfg(not(target_os = "android"))]
                 Ok(Message::Resize(width, height)) => {
                     self.size = (width, height);
                     continue;

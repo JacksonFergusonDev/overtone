@@ -4,7 +4,7 @@
 //! has no compute shaders. This crate holds the ones that simulate real
 //! physics: it runs on Metal, Vulkan, and DirectX 12 through `wgpu`, and
 //! draws into whatever texture it is given, so it knows nothing about
-//! windows.
+//! windows. The page has no WebGL copy of these.
 
 #[cfg(feature = "gpu")]
 pub mod black_hole;

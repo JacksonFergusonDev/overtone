@@ -1,7 +1,7 @@
 //! Black Hole: gas and particles around a hole that bends all of their light.
 //!
-//! A port of the page's WebGL Black Hole (`blackHoleScene.ts`), which the page
-//! still draws where the GPU fails. The gas is worked out per pixel from
+//! A port of the page's former WebGL Black Hole (`blackHoleScene.ts`, now only
+//! in Git history). The gas is worked out per pixel from
 //! tables of bent light paths, the particles are soft dots drawn where their
 //! light arrives, and both are graded in HDR.
 

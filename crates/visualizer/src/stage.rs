@@ -1,5 +1,6 @@
 //! Draws a visualizer onto a surface the caller owns, such as a window or a
-//! native view behind the app's web page.
+//! native view behind the app's web page, or into memory for the caller to
+//! show itself.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -33,10 +34,153 @@ struct Held {
     repeats: u32,
 }
 
-/// A surface and the GPU that draws to it.
+/// Takes the frames of a stage that draws into memory, for systems where no
+/// native view can sit behind the page and show through it.
+pub trait Sink: Send {
+    /// Waits a little for the last frame to be on screen. `false` means it
+    /// still isn't, so nobody can see the window right now.
+    fn ready(&self) -> bool;
+    /// Takes a frame of `width` × `height` pixels, 4 bytes each: blue, green,
+    /// red, and alpha, sRGB encoded, top row first, with no gaps between rows.
+    fn show(&self, pixels: Vec<u8>, width: u32, height: u32);
+}
+
+/// The format of the frames a [`Sink`] gets.
+pub const SINK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+
+/// Frames drawn into a texture and copied back to memory for a [`Sink`].
+struct Readback {
+    sink: Box<dyn Sink>,
+    texture: wgpu::Texture,
+    buffer: wgpu::Buffer,
+    /// Bytes from one row to the next in `buffer`, which the GPU pads.
+    row_bytes: u32,
+}
+
+impl std::fmt::Debug for Readback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Readback")
+            .field("size", &self.texture.size())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Readback {
+    fn new(device: &wgpu::Device, sink: Box<dyn Sink>, width: u32, height: u32) -> Self {
+        let (texture, buffer, row_bytes) = Self::allocate(device, width, height);
+        Self {
+            sink,
+            texture,
+            buffer,
+            row_bytes,
+        }
+    }
+
+    fn allocate(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+    ) -> (wgpu::Texture, wgpu::Buffer, u32) {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("stage frame"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: SINK_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let row_bytes = (width * 4).div_ceil(align) * align;
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("stage frame readback"),
+            size: u64::from(row_bytes) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        (texture, buffer, row_bytes)
+    }
+
+    fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        (self.texture, self.buffer, self.row_bytes) = Self::allocate(device, width, height);
+    }
+
+    fn copy(&self, encoder: &mut wgpu::CommandEncoder) {
+        encoder.copy_texture_to_buffer(
+            self.texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.row_bytes),
+                    rows_per_image: Some(self.texture.height()),
+                },
+            },
+            self.texture.size(),
+        );
+    }
+
+    /// Waits for the copy and hands the frame to the sink. Returns false if
+    /// the GPU couldn't finish it.
+    fn send(&self, device: &wgpu::Device) -> bool {
+        let (done, finished) = std::sync::mpsc::channel();
+        self.buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = done.send(result);
+            });
+        if let Err(err) = device.poll(wgpu::PollType::wait_indefinitely()) {
+            log::error!("visualizer: waiting for a frame failed: {err}");
+            return false;
+        }
+        match finished.recv() {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                log::error!("visualizer: could not read a frame back: {err}");
+                return false;
+            }
+            Err(_) => return false,
+        }
+        let (width, height) = (self.texture.width(), self.texture.height());
+        let tight = width as usize * 4;
+        let pixels = match self.buffer.slice(..).get_mapped_range() {
+            Ok(mapped) => {
+                let mut pixels = Vec::with_capacity(tight * height as usize);
+                for row in mapped.chunks_exact(self.row_bytes as usize) {
+                    pixels.extend_from_slice(&row[..tight]);
+                }
+                pixels
+            }
+            Err(err) => {
+                log::error!("visualizer: could not read a frame back: {err}");
+                return false;
+            }
+        };
+        self.buffer.unmap();
+        self.sink.show(pixels, width, height);
+        true
+    }
+}
+
+/// Where the frame being drawn goes when it is done.
+enum Shown {
+    /// To the window, with whether the surface needs configuring again after.
+    Surface(wgpu::SurfaceTexture, bool),
+    /// Back to memory, for the sink.
+    Readback,
+}
+
+/// A surface, or a sink, and the GPU that draws to it.
 #[derive(Debug)]
 pub struct Stage {
     surface: Option<wgpu::Surface<'static>>,
+    readback: Option<Readback>,
     config: wgpu::SurfaceConfiguration,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -58,31 +202,7 @@ impl Stage {
         instance: &wgpu::Instance,
         surface: wgpu::Surface<'static>,
     ) -> Result<Self, String> {
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: Some(&surface),
-                ..Default::default()
-            })
-            .await
-            .map_err(|err| format!("no usable GPU: {err}"))?;
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("overtone visualizer"),
-                required_features: GpuClock::features(&adapter),
-                required_limits: crate::required_limits(&adapter),
-                ..Default::default()
-            })
-            .await
-            .map_err(|err| format!("could not open the GPU: {err}"))?;
-        let failed = Arc::new(AtomicBool::new(false));
-        let on_error = Arc::clone(&failed);
-        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
-            // One failed frame tends to repeat, so log only the first.
-            if !on_error.swap(true, Ordering::AcqRel) {
-                log::error!("visualizer GPU error: {error}");
-            }
-        }));
+        let (adapter, device, queue) = connect(instance, Some(&surface)).await?;
         let mut config = surface
             .get_default_config(&adapter, 1, 1)
             .ok_or("this GPU cannot draw to the window")?;
@@ -102,8 +222,49 @@ impl Stage {
             config.format = format;
         }
         config.present_mode = wgpu::PresentMode::Fifo;
-        Ok(Self {
-            surface: Some(surface),
+        Ok(Self::new(device, queue, config, Some(surface), None))
+    }
+
+    /// Opens the best GPU there is, to draw frames into memory and hand them
+    /// to `sink` instead of a window.
+    pub async fn open_offscreen(
+        instance: &wgpu::Instance,
+        sink: Box<dyn Sink>,
+    ) -> Result<Self, String> {
+        let (_, device, queue) = connect(instance, None).await?;
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: SINK_FORMAT,
+            width: 1,
+            height: 1,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            view_formats: Vec::new(),
+            color_space: wgpu::SurfaceColorSpace::Auto,
+        };
+        let readback = Readback::new(&device, sink, 1, 1);
+        Ok(Self::new(device, queue, config, None, Some(readback)))
+    }
+
+    fn new(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        config: wgpu::SurfaceConfiguration,
+        surface: Option<wgpu::Surface<'static>>,
+        readback: Option<Readback>,
+    ) -> Self {
+        let failed = Arc::new(AtomicBool::new(false));
+        let on_error = Arc::clone(&failed);
+        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+            // One failed frame tends to repeat, so log only the first.
+            if !on_error.swap(true, Ordering::AcqRel) {
+                log::error!("visualizer GPU error: {error}");
+            }
+        }));
+        Self {
+            surface,
+            readback,
             clock: GpuClock::new(&device, &queue),
             blitter: wgpu::util::TextureBlitter::new(&device, config.format),
             config,
@@ -115,7 +276,7 @@ impl Stage {
             current: String::new(),
             drawn_at: Instant::now(),
             held: None,
-        })
+        }
     }
 
     /// Goes on with the pace that suits the visualizer `name`. Call this when
@@ -178,9 +339,9 @@ impl Stage {
         self.pace().disturb();
     }
 
-    /// Whether a live presentation surface is currently attached.
+    /// Whether there is somewhere to draw: a live surface, or a sink.
     pub fn has_surface(&self) -> bool {
-        self.surface.is_some()
+        self.surface.is_some() || self.readback.is_some()
     }
 
     /// Matches the surface to its size in pixels. Resize the visualizers too.
@@ -190,6 +351,9 @@ impl Stage {
         self.config.height = height.clamp(1, largest);
         if let Some(surface) = &self.surface {
             surface.configure(&self.device, &self.config);
+        }
+        if let Some(readback) = &mut self.readback {
+            readback.resize(&self.device, self.config.width, self.config.height);
         }
         self.held = None;
         self.pace().disturb();
@@ -209,7 +373,7 @@ impl Stage {
         if self.held.as_ref()?.repeats == 0 {
             return None;
         }
-        let (texture, view, stale) = match self.acquire() {
+        let (shown, view) = match self.acquire() {
             Ok(acquired) => acquired,
             Err(why) => return Some(why),
         };
@@ -219,8 +383,7 @@ impl Stage {
             self.blitter
                 .copy(&self.device, &mut encoder, &view_of(&held.texture), &view);
         }
-        self.present(encoder, texture, stale);
-        Some(Drawn::Presented)
+        Some(self.present(encoder, shown))
     }
 
     /// Advances `visualizer` by `dt` seconds and shows it. Blocks until the
@@ -237,7 +400,7 @@ impl Stage {
         }
         visualizer.update(dt, frame, beat);
         self.keep_pace();
-        let (texture, view, stale) = match self.acquire() {
+        let (shown, view) = match self.acquire() {
             Ok(acquired) => acquired,
             Err(why) => return why,
         };
@@ -261,11 +424,11 @@ impl Stage {
         if let Some(held) = &held {
             self.blitter.copy(&self.device, &mut encoder, held, &view);
         }
-        self.present(encoder, texture, stale);
+        let drawn = self.present(encoder, shown);
         if let Some(clock) = &mut self.clock {
             clock.submitted(&self.queue);
         }
-        Drawn::Presented
+        drawn
     }
 
     /// Tells the governor about the last frame.
@@ -315,10 +478,17 @@ impl Stage {
         }
     }
 
-    /// The surface's next texture, and whether the surface needs configuring
-    /// again after it.
-    fn acquire(&mut self) -> Result<(wgpu::SurfaceTexture, wgpu::TextureView, bool), Drawn> {
+    /// Where the next frame goes, and a view of the texture to draw it in.
+    fn acquire(&mut self) -> Result<(Shown, wgpu::TextureView), Drawn> {
         use wgpu::CurrentSurfaceTexture as Texture;
+        if let Some(readback) = &self.readback {
+            if readback.sink.ready() {
+                return Ok((Shown::Readback, view_of(&readback.texture)));
+            }
+            // Not the GPU running late either.
+            self.pace().disturb();
+            return Err(Drawn::Occluded);
+        }
         let Some(surface) = &self.surface else {
             return Err(Drawn::Occluded);
         };
@@ -341,7 +511,7 @@ impl Stage {
             }
         };
         let view = view_of(&texture.texture);
-        Ok((texture, view, stale))
+        Ok((Shown::Surface(texture, stale), view))
     }
 
     fn encoder(&self) -> wgpu::CommandEncoder {
@@ -349,15 +519,182 @@ impl Stage {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default())
     }
 
-    fn present(&self, encoder: wgpu::CommandEncoder, texture: wgpu::SurfaceTexture, stale: bool) {
-        self.queue.submit([encoder.finish()]);
-        self.queue.present(texture);
-        if stale && let Some(surface) = &self.surface {
-            surface.configure(&self.device, &self.config);
+    fn present(&self, mut encoder: wgpu::CommandEncoder, shown: Shown) -> Drawn {
+        match shown {
+            Shown::Surface(texture, stale) => {
+                self.queue.submit([encoder.finish()]);
+                self.queue.present(texture);
+                if stale && let Some(surface) = &self.surface {
+                    surface.configure(&self.device, &self.config);
+                }
+                Drawn::Presented
+            }
+            Shown::Readback => {
+                let Some(readback) = &self.readback else {
+                    return Drawn::Lost;
+                };
+                readback.copy(&mut encoder);
+                self.queue.submit([encoder.finish()]);
+                if readback.send(&self.device) {
+                    Drawn::Presented
+                } else {
+                    Drawn::Lost
+                }
+            }
         }
     }
 }
 
+/// Opens the best GPU that can draw to `surface`, if there is one. Without a
+/// GPU that can run the visualizers, it settles for the system's software
+/// renderer (WARP on Windows, llvmpipe or lavapipe on Linux), which draws
+/// fewer and smaller frames but draws them.
+async fn connect(
+    instance: &wgpu::Instance,
+    surface: Option<&wgpu::Surface<'static>>,
+) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), String> {
+    let hardware = open_adapter(instance, surface, false).await;
+    match hardware {
+        Ok(opened) => Ok(opened),
+        Err(why) => {
+            log::warn!("visualizer: {why}; trying the software renderer");
+            open_adapter(instance, surface, true)
+                .await
+                .map_err(|software| {
+                    format!("{why}, and the software renderer failed too: {software}")
+                })
+        }
+    }
+}
+
+async fn open_adapter(
+    instance: &wgpu::Instance,
+    surface: Option<&wgpu::Surface<'static>>,
+    software: bool,
+) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), String> {
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: surface,
+            force_fallback_adapter: software,
+            ..Default::default()
+        })
+        .await
+        .map_err(|err| format!("no usable GPU: {err}"))?;
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            label: Some("overtone visualizer"),
+            required_features: GpuClock::features(&adapter),
+            required_limits: crate::required_limits(&adapter),
+            ..Default::default()
+        })
+        .await
+        .map_err(|err| format!("could not open the GPU: {err}"))?;
+    let info = adapter.get_info();
+    log::info!(
+        "visualizer: drawing with {} ({:?}, {:?})",
+        info.name,
+        info.backend,
+        info.device_type
+    );
+    Ok((adapter, device, queue))
+}
+
 fn view_of(texture: &wgpu::Texture) -> wgpu::TextureView {
     texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+    use std::sync::atomic::AtomicBool;
+
+    use super::*;
+
+    /// Fills the frame with one color.
+    struct Fill;
+
+    impl Visualizer for Fill {
+        fn looks(&self) -> usize {
+            1
+        }
+        fn set_look(&mut self, _index: usize, _jump: bool) {}
+        fn resize(&mut self, _device: &wgpu::Device, _width: u32, _height: u32) {}
+        fn update(&mut self, _dt: f32, _frame: &Frame, _beat: &BeatState) {}
+        fn render(
+            &mut self,
+            _queue: &wgpu::Queue,
+            encoder: &mut wgpu::CommandEncoder,
+            target: &wgpu::TextureView,
+        ) {
+            encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::RED),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+        }
+    }
+
+    #[derive(Default)]
+    struct Shared {
+        ready: AtomicBool,
+        frames: Mutex<Vec<(Vec<u8>, u32, u32)>>,
+    }
+
+    struct TestSink(Arc<Shared>);
+
+    impl Sink for TestSink {
+        fn ready(&self) -> bool {
+            self.0.ready.load(Ordering::Acquire)
+        }
+        fn show(&self, pixels: Vec<u8>, width: u32, height: u32) {
+            self.0.frames.lock().unwrap().push((pixels, width, height));
+        }
+    }
+
+    #[test]
+    fn offscreen_stage_hands_tightly_packed_frames_to_its_sink() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let shared = Arc::new(Shared::default());
+        let Ok(mut stage) = pollster::block_on(Stage::open_offscreen(
+            &instance,
+            Box::new(TestSink(Arc::clone(&shared))),
+        )) else {
+            eprintln!("skipped: no GPU");
+            return;
+        };
+        assert_eq!(stage.format(), SINK_FORMAT);
+        assert!(stage.has_surface());
+        // A width whose rows the GPU pads, to check that the padding is gone.
+        stage.resize(70, 9);
+        stage.follow("fill");
+
+        // A sink that hasn't shown the last frame yet gets no new one.
+        let drawn = stage.draw(&mut Fill, 0.016, &Frame::default(), &BeatState::default());
+        assert_eq!(drawn, Drawn::Occluded);
+        assert!(shared.frames.lock().unwrap().is_empty());
+
+        shared.ready.store(true, Ordering::Release);
+        let drawn = stage.draw(&mut Fill, 0.016, &Frame::default(), &BeatState::default());
+        assert_eq!(drawn, Drawn::Presented);
+        let frames = shared.frames.lock().unwrap();
+        let (pixels, width, height) = frames.last().expect("a frame");
+        assert_eq!((*width, *height), (70, 9));
+        assert_eq!(pixels.len(), 70 * 9 * 4);
+        // Red, in blue-green-red-alpha order.
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| *pixel == [0, 0, 255, 255])
+        );
+    }
 }

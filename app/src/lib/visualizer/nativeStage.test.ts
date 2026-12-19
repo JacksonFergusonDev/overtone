@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { NativeStage, type NativeStageBackend } from "./nativeStage";
+import {
+  NO_NATIVE_STAGE,
+  NativeStage,
+  type NativeStageBackend,
+} from "./nativeStage";
 
 const AREA = { x: 200, y: 0, width: 800, height: 600, page_height: 700 };
 
@@ -20,13 +24,16 @@ async function openStage(overrides?: Partial<NativeStageBackend>) {
   const calls = backend(overrides);
   const hide = vi.mocked(calls.hideNativeVisualizer);
   const onShown = vi.fn();
+  const onUnavailable = vi.fn();
   const painted: (() => void)[] = [];
-  const stage = new NativeStage(calls, onShown, (then) => painted.push(then));
+  const stage = new NativeStage(calls, onShown, onUnavailable, (then) =>
+    painted.push(then),
+  );
   await stage.open();
   stage.place(AREA);
   hide.mockClear();
   const paint = () => painted.splice(0).forEach((then) => then());
-  return { calls, onShown, paint, stage };
+  return { calls, onShown, onUnavailable, paint, stage };
 }
 
 describe("NativeStage", () => {
@@ -55,7 +62,7 @@ describe("NativeStage", () => {
     ]);
   });
 
-  it("hands back to the page when the next visualizer fails", async () => {
+  it("says why when the next visualizer fails", async () => {
     const { onShown, stage } = await openStage({
       nativeVisualizers: vi.fn(async () => ["particles", "ink"]),
       showNativeVisualizer: vi.fn(async (name: string) => {
@@ -67,6 +74,8 @@ describe("NativeStage", () => {
     stage.want("ink");
     await vi.waitFor(() => expect(onShown).toHaveBeenLastCalledWith(false));
     expect(stage.draws("ink")).toBe(false);
+    expect(stage.unavailable("ink")).toBe("lost the GPU");
+    expect(stage.unavailable("particles")).toBeNull();
   });
 
   it("leaves other visualizers to the page", async () => {
@@ -110,15 +119,56 @@ describe("NativeStage", () => {
     expect(calls.hideNativeVisualizer).toHaveBeenCalledTimes(1);
   });
 
-  it("hands a visualizer back to the page when the GPU fails", async () => {
-    const { onShown, stage } = await openStage({
+  it("asks once when the GPU fails, and again only on retry", async () => {
+    const { calls, onShown, onUnavailable, stage } = await openStage({
       showNativeVisualizer: vi.fn(async () => {
-        throw new Error("no GPU");
+        // Tauri rejects with the command's error, which isn't an Error.
+        throw { message: "no usable GPU" };
       }),
     });
+    onUnavailable.mockClear();
     stage.want("particles");
     await vi.waitFor(() => expect(stage.draws("particles")).toBe(false));
+    expect(stage.unavailable("particles")).toBe("no usable GPU");
+    expect(onUnavailable).toHaveBeenCalledTimes(1);
     expect(onShown).not.toHaveBeenCalled();
+
+    // The page asks every frame, which mustn't start it every frame.
+    stage.want("particles");
+    stage.want("particles");
+    expect(calls.showNativeVisualizer).toHaveBeenCalledTimes(1);
+
+    stage.retry();
+    expect(stage.unavailable("particles")).toBeNull();
+    stage.want("particles");
+    await vi.waitFor(() =>
+      expect(calls.showNativeVisualizer).toHaveBeenCalledTimes(2),
+    );
+  });
+
+  it("says a system without a native stage can't draw them", async () => {
+    const calls = backend({ nativeVisualizers: vi.fn(async () => []) });
+    const onUnavailable = vi.fn();
+    const stage = new NativeStage(calls, vi.fn(), onUnavailable);
+    // Too soon to tell while it is still asking.
+    expect(stage.unavailable("particles")).toBeNull();
+    await stage.open();
+    expect(onUnavailable).toHaveBeenCalledTimes(1);
+    expect(stage.unavailable("particles")).toBe(NO_NATIVE_STAGE);
+    expect(stage.draws("particles")).toBe(false);
+  });
+
+  it("says why asking failed, and asks again on retry", async () => {
+    const nativeVisualizers = vi
+      .fn<() => Promise<string[]>>()
+      .mockRejectedValueOnce({ message: "visualizer lock poisoned" })
+      .mockResolvedValue(["particles"]);
+    const stage = new NativeStage(backend({ nativeVisualizers }), vi.fn());
+    await stage.open();
+    expect(stage.unavailable("particles")).toBe("visualizer lock poisoned");
+    stage.retry();
+    await vi.waitFor(() => expect(stage.draws("particles")).toBe(true));
+    expect(stage.unavailable("particles")).toBeNull();
   });
 
   it("follows the page and skips moves that change nothing", async () => {
