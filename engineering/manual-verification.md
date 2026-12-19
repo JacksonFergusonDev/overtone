@@ -664,3 +664,7 @@ Only on a ProMotion Mac. See [120 Hz frame pacing](decisions/visualizer-120hz-pa
 
 - [ ] In the app on that display, open **Particles** and read the log line `visualizer: Particles goes to ... at 120 frames a second`. It should settle at 120 frames a second at a quality step the eye can't tell from full. Check the motion looks smooth and the picture doesn't pump as the step changes.
 - [ ] Switch to another app with cmd+tab and straight back within a second, several times, while a visualizer runs. wgpu issue 11001 says Metal can freeze for about a second: note whether the visualizer stutters.
+
+## Shader hot reload
+
+- [ ] Run `cargo run -p overtone-visualizer --features hot-reload --example particles -- <track> --scene pulsar`, play, and edit a number in `crates/visualizer/src/pulsar/shaders/grade.wgsl`. The picture rebuilds within a few seconds with the track still playing, the visualizer keeps its look, and nothing jumps. Then break the shader (misspell a variable): the window keeps drawing the last good picture and the terminal shows the line and column of the error. Fix it and the picture comes back. (The `capture --watch` path was run and works; the window was not.)

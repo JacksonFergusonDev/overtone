@@ -21,6 +21,8 @@ pub mod oscilloscope;
 pub mod pace;
 pub mod particles;
 pub mod pulsar;
+#[cfg(feature = "hot-reload")]
+pub mod reload;
 pub mod rig;
 pub mod stage;
 pub mod transition;

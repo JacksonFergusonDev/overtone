@@ -188,6 +188,25 @@ impl Choice {
     }
 }
 
+impl Choice {
+    /// Like `open`, but a shader that fails validation is an error to show
+    /// rather than the end of the process (`gpu` exits on any GPU error that
+    /// no scope caught), so a broken edit can wait for the next one.
+    pub fn try_open(
+        self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+    ) -> Result<Scene, String> {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let scene = self.open(device, queue, format);
+        match pollster::block_on(scope.pop()) {
+            Some(error) => Err(error.to_string()),
+            None => Ok(scene),
+        }
+    }
+}
+
 /// A running visualizer. They all have the same methods.
 pub enum Scene {
     Particles(Box<Particles>),

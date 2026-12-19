@@ -125,6 +125,9 @@ struct App {
     fps: f32,
     last_title: Instant,
     parse_warned: bool,
+    /// Rebuilds the scene when a `.wgsl` file changes (`--features hot-reload`).
+    #[cfg(feature = "hot-reload")]
+    shaders: Option<overtone_visualizer::reload::Watcher>,
 }
 
 impl App {
@@ -164,7 +167,50 @@ impl App {
             fps: 0.0,
             last_title: now,
             parse_warned: false,
+            #[cfg(feature = "hot-reload")]
+            shaders: match overtone_visualizer::reload::watch() {
+                Ok(watcher) => {
+                    println!("hot reload: edit a .wgsl file and the scene rebuilds");
+                    Some(watcher)
+                }
+                Err(err) => {
+                    eprintln!("hot reload: cannot watch the shaders: {err}");
+                    None
+                }
+            },
         }
+    }
+
+    /// Builds the scene again if a shader file changed. A shader that doesn't
+    /// compile is reported, and the scene that works stays.
+    #[cfg(feature = "hot-reload")]
+    fn reload_shaders(&mut self) {
+        let Some(changed) = self
+            .shaders
+            .as_ref()
+            .map(overtone_visualizer::reload::Watcher::poll)
+            .filter(|c| !c.is_empty())
+        else {
+            return;
+        };
+        let Some(gfx) = &mut self.gfx else { return };
+        let started = Instant::now();
+        let format = gfx.config.format;
+        match self.args.scene.try_open(&gfx.device, &gfx.queue, format) {
+            Ok(mut scene) => {
+                scene.resize(&gfx.device, gfx.config.width, gfx.config.height);
+                scene.set_look(self.look, true);
+                gfx.scene = scene;
+                println!(
+                    "reloaded {} file(s) in {:.0?}",
+                    changed.len(),
+                    started.elapsed()
+                );
+            }
+            Err(message) => eprintln!("shader error, keeping the last scene: {message}"),
+        }
+        // Building takes a while, and the step after it would be a huge one.
+        self.last_frame = Instant::now();
     }
 
     fn create_gfx(&self, event_loop: &ActiveEventLoop) -> Option<Gfx> {
@@ -313,6 +359,8 @@ impl App {
         if self.occluded || self.gfx.as_ref().is_none_or(|gfx| !gfx.sized) {
             return;
         }
+        #[cfg(feature = "hot-reload")]
+        self.reload_shaders();
         if let Ok(beats) = self.beats_rx.try_recv() {
             self.conductor.set_beats(beats.map(Box::new));
         }
