@@ -1,7 +1,8 @@
 //! Throwaway measurements of notify 9 and notify-debouncer-full on macOS
 //! (FSEvents). Everything happens inside a fresh temporary directory.
 //!
-//! usage: watch_spike [latency|storm|clone|rename|debounced]...   (default: all)
+//! usage: [WATCH_DIR=/Volumes/Drive/scratch] watch_spike [latency|storm|clone|rename|debounced]...
+//! (default: all)
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -14,6 +15,15 @@ use notify::event::{ModifyKind, RenameMode};
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use notify_debouncer_full::new_debouncer;
 use tempfile::TempDir;
+
+/// A fresh temporary folder, under `$WATCH_DIR` when set (an external drive or
+/// a network share to try), else the system temporary folder.
+fn scratch() -> TempDir {
+    match std::env::var_os("WATCH_DIR") {
+        Some(dir) => TempDir::new_in(dir).expect("tempdir in WATCH_DIR"),
+        None => TempDir::new().expect("tempdir"),
+    }
+}
 
 fn kind_name(kind: &EventKind) -> String {
     match kind {
@@ -31,7 +41,7 @@ fn kind_name(kind: &EventKind) -> String {
 }
 
 fn setup() -> (TempDir, PathBuf, notify::RecommendedWatcher, Receiver<notify::Result<Event>>) {
-    let dir = TempDir::new().expect("tempdir");
+    let dir = scratch();
     let root = dir.path().canonicalize().expect("canonical");
     let (tx, rx) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(tx).expect("watcher");
@@ -123,7 +133,7 @@ fn storm() {
 fn clone_burst() {
     let (_dir, root, _w, rx) = setup();
     // Build a source tree outside the watched folder, then `cp -c` it in.
-    let src_dir = TempDir::new().unwrap();
+    let src_dir = scratch();
     let src = src_dir.path().join("lib");
     fs::create_dir(&src).unwrap();
     for d in 0..20 {
@@ -183,7 +193,7 @@ fn rename() {
 }
 
 fn debounced() {
-    let dir = TempDir::new().unwrap();
+    let dir = scratch();
     let root = dir.path().canonicalize().unwrap();
     let (tx, rx) = mpsc::channel();
     let mut deb = new_debouncer(Duration::from_millis(500), None, tx).expect("debouncer");
