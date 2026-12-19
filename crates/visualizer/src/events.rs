@@ -155,6 +155,18 @@ const DROP_SETTLE_SECONDS: f32 = 0.7;
 /// Run-up over which a passage without low end builds toward its end.
 const RUN_UP_SECONDS: f32 = 8.0;
 
+/// Which list a section index belongs to: the music map's or the beat
+/// structure's, which number their sections differently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SectionRef {
+    Map(usize),
+    Structure(usize),
+}
+
+/// Reads the audio frame and the beat state, and keeps what the page's
+/// `MusicEvents` keeps. With a music map (`beat.music.has_map`) the section,
+/// the time to the next one, and the run-up come from the map, as on the page
+/// (`musicEvents.ts`); without one they come from the beat structure.
 #[derive(Debug, Clone)]
 pub struct MusicEvents {
     pub kick: HitLatch,
@@ -181,7 +193,7 @@ pub struct MusicEvents {
     position: Option<f32>,
     duration: f32,
     bar: Option<usize>,
-    section: Option<usize>,
+    section: Option<SectionRef>,
     /// Whether `section` has been read since the last seek.
     placed: bool,
     since_boundary: f32,
@@ -237,6 +249,7 @@ impl MusicEvents {
         self.dropped = false;
 
         let playing = frame.playing;
+        let mapped = beat.music.has_map;
         let low = if playing {
             frame.sub_bass.clamp(0.0, 1.0)
         } else {
@@ -278,13 +291,20 @@ impl MusicEvents {
         let mut to_next = f32::INFINITY;
         if playing {
             self.since_boundary += dt;
-            let section = beat.section.map(|(index, ..)| index);
+            let from_structure = beat.section.map(|(index, ..)| SectionRef::Structure(index));
+            let section = if mapped {
+                (beat.music.section.map(|s| SectionRef::Map(s.index))).or(from_structure)
+            } else {
+                from_structure
+            };
             if self.placed && self.section != section {
                 self.since_boundary = 0.0;
             }
             self.section = section;
             self.placed = true;
-            if let Some((_, _, end)) = beat.section {
+            if mapped {
+                to_next = beat.music.seconds_to_next;
+            } else if let Some((_, _, end)) = beat.section {
                 to_next = end - frame.position;
             }
             let to_boundary = if to_next < PICKUP_SECONDS {
@@ -315,7 +335,10 @@ impl MusicEvents {
         let run_up = (1.0 - self.drive)
             * (1.0 - smoothstep(0.0, RUN_UP_SECONDS, to_next.clamp(0.0, RUN_UP_SECONDS)));
         let target = if playing && self.drop_age > 4.0 {
-            (roll * 0.85).max(run_up * 0.95)
+            // The map's anticipation is raw here: `Conductor` eases it only
+            // after the events have read it.
+            let anticipation = if mapped { beat.music.anticipation } else { 0.0 };
+            (roll * 0.85).max(run_up * 0.95).max(anticipation)
         } else {
             0.0
         };
@@ -477,5 +500,108 @@ mod tests {
         assert!(!at(Some(9)));
         assert!(!at(None));
         assert!(!at(Some(10)));
+    }
+
+    /// A 120 BPM map with a breakdown to 30 s and a drop to 60 s.
+    fn two_section_map() -> overtone_model::MusicMap {
+        let section = |start, end, kind| overtone_model::TrackSection {
+            start_sec: start,
+            end_sec: end,
+            kind,
+            energy: 0.5,
+        };
+        overtone_model::MusicMap {
+            duration_sec: 60.0,
+            bpm: Some(120.0),
+            beats: (0..120).map(|i| i as f32 * 0.5).collect(),
+            bars: (0..30).map(|i| i as f32 * 2.0).collect(),
+            sections: vec![
+                section(0.0, 30.0, SectionKind::Breakdown),
+                section(30.0, 60.0, SectionKind::Drop),
+            ],
+            segment_starts: vec![],
+            phrase_starts: vec![],
+            curve_start_sec: 0.0,
+            curve_interval_sec: 0.1,
+            instruments: vec![],
+            loudness: vec![],
+            integrated_lufs: None,
+        }
+    }
+
+    /// A track whose beat state comes from a music map, as the stage's
+    /// `Conductor` makes it, with no beat structure.
+    struct Mapped {
+        track: Track,
+        map: overtone_model::MusicMap,
+    }
+
+    impl Mapped {
+        fn new(start: f32) -> Self {
+            let mut track = Track::new();
+            track.frame.position = start;
+            track.frame.sub_bass = 0.05;
+            track.frame.momentary_lufs = -22.0;
+            Self {
+                track,
+                map: two_section_map(),
+            }
+        }
+
+        fn run(&mut self, seconds: f32) -> usize {
+            let end = self.track.frame.position + seconds;
+            let mut drops = 0;
+            while self.track.frame.position < end {
+                self.track.beat.music =
+                    crate::music::evaluate(&self.map, self.track.frame.position + DT, None);
+                self.track.step();
+                drops += usize::from(self.track.events.dropped);
+            }
+            drops
+        }
+    }
+
+    #[test]
+    fn the_maps_run_up_builds_tension_without_a_structure() {
+        // 22 s to 29.9 s: the last two bars are the run-up into the drop.
+        let mut mapped = Mapped::new(18.0);
+        mapped.run(4.0);
+        let early = mapped.track.events.tension;
+        mapped.run(7.9);
+        assert!(mapped.track.events.tension > early + 0.4);
+        // Let go at once when the drop lands, as the page does.
+        mapped.track.frame.sub_bass = 0.8;
+        mapped.track.frame.momentary_lufs = -9.0;
+        assert_eq!(mapped.run(1.5), 1);
+        assert!(mapped.track.events.tension < 0.2);
+    }
+
+    #[test]
+    fn the_last_section_of_a_map_has_no_run_up() {
+        let mut mapped = Mapped::new(40.0);
+        // The beat structure claims a section ends in two seconds. The map
+        // knows better: nothing follows.
+        mapped.track.beat.section = Some((3, SectionKind::Breakdown, 42.0));
+        mapped.run(1.9);
+        assert!(mapped.track.events.tension < 0.1);
+        // Without the map, the same structure does build.
+        let mut unmapped = Track::new();
+        unmapped.frame.position = 40.0;
+        unmapped.frame.sub_bass = 0.05;
+        unmapped.frame.momentary_lufs = -22.0;
+        unmapped.beat.section = Some((3, SectionKind::Breakdown, 42.0));
+        unmapped.run(1.9);
+        assert!(unmapped.events.tension > 0.1);
+    }
+
+    #[test]
+    fn a_drop_lands_once_with_a_map_and_the_section_change_is_the_maps() {
+        let mut mapped = Mapped::new(10.0);
+        assert_eq!(mapped.run(8.0), 0);
+        mapped.track.frame.sub_bass = 0.8;
+        mapped.track.frame.momentary_lufs = -9.0;
+        assert_eq!(mapped.run(3.0), 1);
+        assert!(mapped.track.events.drop_strength > 0.6);
+        assert!(mapped.track.events.drive > 0.9);
     }
 }

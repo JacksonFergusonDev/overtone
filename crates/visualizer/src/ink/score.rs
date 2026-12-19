@@ -11,6 +11,7 @@ use crate::events::MusicEvents;
 use crate::gpu::{Vec3, Vec4};
 use crate::hits::Random;
 use crate::levels::{Levels, ease, smoothstep};
+use crate::music::linear;
 
 /// Versions of the score with the same rhythm in other colors.
 pub const VOICES: usize = 4;
@@ -50,17 +51,6 @@ const PALETTES: [Palette; 6] = [
         0x0d_0406, 0x60_0a1a, 0xdc_1a2a, 0xff_5a1e, 0xf2_b632, 0xff_f0cf,
     ],
 ];
-
-fn linear(hex: u32) -> Vec3 {
-    Vec3::from_array([16, 8, 0].map(|shift| {
-        let x = ((hex >> shift) & 0xff) as f32 / 255.0;
-        if x <= 0.040_45 {
-            x / 12.92
-        } else {
-            ((x + 0.055) / 1.055).powf(2.4)
-        }
-    }))
-}
 
 #[derive(Debug, Clone, Copy)]
 struct Entry {

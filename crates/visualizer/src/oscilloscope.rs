@@ -9,7 +9,7 @@
 mod gpu;
 mod motion;
 
-use crate::frame::{BeatState, Frame};
+use crate::music::Moment;
 use crate::pace::Level;
 use gpu::Gpu;
 use motion::Motion;
@@ -79,13 +79,13 @@ impl Oscilloscope {
     }
 
     /// Advances the traces by `dt` seconds.
-    pub fn update(&mut self, dt: f32, frame: &Frame, _beat: &BeatState) {
+    pub fn update(&mut self, dt: f32, moment: &Moment) {
         let dt = if dt.is_finite() {
             dt.clamp(0.0, 0.1)
         } else {
             0.0
         };
-        self.motion.update(dt, frame);
+        self.motion.update(dt, moment.frame);
     }
 
     /// One line about what the scope is showing, for debugging.
@@ -130,8 +130,8 @@ impl crate::Visualizer for Oscilloscope {
         self.resize(device, width, height);
     }
 
-    fn update(&mut self, dt: f32, frame: &Frame, beat: &BeatState) {
-        self.update(dt, frame, beat);
+    fn update(&mut self, dt: f32, moment: &Moment) {
+        self.update(dt, moment);
     }
 
     fn set_level(&mut self, device: &wgpu::Device, level: Level, rate: f32) {

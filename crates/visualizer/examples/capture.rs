@@ -1,7 +1,7 @@
 //! Renders a visualizer offline, one fixed 1/60 s step at a time,
 //! so a look can be reviewed and compared without playing anything.
 //!
-//! `capture <track> --at 41.3,41.8,42.4 [--scene particles|blackHole|ink|oscilloscope|fractal] [--look 0] [--then LOOK@SECONDS,...] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--bench | --govern HZ]`
+//! `capture <track> --at 41.3,41.8,42.4 [--scene particles|blackHole|ink|oscilloscope|fractal] [--look 0] [--then LOOK@SECONDS,...] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--music FILE.json] [--bench | --govern HZ]`
 //!
 //! `--steps 0,3@57.5` starts at quality step 0 and heads for step 3 at 57.5 s,
 //! the way the app does when frames run late. `--govern HZ` draws as if for a
@@ -10,7 +10,9 @@
 //!
 //! `--frames FILE.bin --beats FILE.json` stands in for `<track>`: the bin
 //! file is packed frames recorded at 60 fps from time 0, the json a
-//! serialized beat structure.
+//! serialized beat structure. `--music FILE.json` gives the visualizer the
+//! track's music map (a serialized `MusicMap`), as the app does, so the
+//! instrument levels, sections, and palette work.
 
 // Times and sample counts are small, non-negative numbers, so these casts
 // cannot lose anything that matters.
@@ -30,13 +32,14 @@ use std::time::{Duration, Instant};
 
 use overtone_audio::analysis::decode::Decoder;
 use overtone_audio::visualizer::VisualizerDsp;
-use overtone_model::BeatStructure;
+use overtone_model::{BeatStructure, MusicMap, TrackId};
 use overtone_visualizer::clock::GpuClock;
-use overtone_visualizer::frame::{BeatState, FRAME_BYTES, Frame};
+use overtone_visualizer::frame::{FRAME_BYTES, Frame};
+use overtone_visualizer::music::Conductor;
 use overtone_visualizer::pace::{Display, Level, NATIVE, Pace};
 use shared::{Choice, Options, Scene};
 
-const USAGE: &str = "usage: capture <track> --at T1,T2,... [--scene particles|blackHole|ink|oscilloscope|fractal] [--look N] [--then LOOK@SECONDS,...] [--size WxH] [--out FILE.png] [--cols N] [--lead SECONDS] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--bench | --govern HZ]
+const USAGE: &str = "usage: capture <track> --at T1,T2,... [--scene particles|blackHole|ink|oscilloscope|fractal] [--look N] [--then LOOK@SECONDS,...] [--size WxH] [--out FILE.png] [--cols N] [--lead SECONDS] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--music FILE.json] [--bench | --govern HZ]
        capture --frames FILE.bin [--beats FILE.json] --at T1,T2,... (same options)";
 const FPS: f64 = 60.0;
 const STEP: f32 = 1.0 / 60.0;
@@ -72,6 +75,8 @@ struct Args {
     steps: Vec<(usize, f64)>,
     bench: bool,
     govern: Option<f32>,
+    /// A serialized `MusicMap` for the track.
+    music: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -88,6 +93,7 @@ fn parse_args() -> Result<Args, String> {
     let mut bench = false;
     let mut steps = Vec::new();
     let mut govern = None;
+    let mut music = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--bench" {
@@ -163,6 +169,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--frames" => frames = Some(PathBuf::from(&value)),
             "--beats" => beats = Some(PathBuf::from(&value)),
+            "--music" => music = Some(PathBuf::from(&value)),
             _ if options.take(&arg, &value)? => {}
             _ => return Err(format!("unknown option {arg}")),
         }
@@ -209,6 +216,7 @@ fn parse_args() -> Result<Args, String> {
         steps,
         bench,
         govern,
+        music,
     })
 }
 
@@ -469,6 +477,16 @@ fn load_beats(args: &Args) -> Result<Option<BeatStructure>, String> {
     }
 }
 
+fn load_music(args: &Args) -> Result<Option<MusicMap>, String> {
+    let Some(path) = &args.music else {
+        return Ok(None);
+    };
+    let json = std::fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
+    serde_json::from_slice(&json)
+        .map(Some)
+        .map_err(|err| format!("{}: not a music map: {err}", path.display()))
+}
+
 fn write_sheet(
     path: &Path,
     cells: &[Vec<u8>],
@@ -511,6 +529,16 @@ fn run(args: &Args) -> Result<(), String> {
     let (warm_step, render_step) = (step_of(warm_from), step_of(render_from));
 
     let beats = load_beats(args)?;
+    // The app's conductor, stepped once per frame drawn, so the visualizer
+    // gets its hits, levels, music state, and palette here too.
+    let mut conductor = Conductor::default();
+    conductor.set_track(Some(TrackId(0)));
+    conductor.set_track_data(
+        Some(TrackId(0)),
+        load_music(args)?.map(std::sync::Arc::new),
+        None,
+    );
+    conductor.set_beats(beats.clone().map(Box::new));
     let mut source: Box<dyn FrameSource> = match &args.source {
         Source::Track(track) => Box::new(Decoded::open(
             track,
@@ -538,19 +566,16 @@ fn run(args: &Args) -> Result<(), String> {
     let mut next_capture = 0;
     let mut warned = false;
     let mut step = warm_step;
-    let mut upcoming =
-        |source: &mut dyn FrameSource, step: u64| -> Result<(Frame, BeatState), String> {
-            let bytes = source.next_frame(step)?;
-            let frame = Frame::parse(&bytes).unwrap_or_else(|| {
-                if !warned {
-                    eprintln!("warning: a frame has an unknown layout");
-                    warned = true;
-                }
-                Frame::default()
-            });
-            let beat = BeatState::at(beats.as_ref(), frame.position);
-            Ok((frame, beat))
-        };
+    let mut upcoming = |source: &mut dyn FrameSource, step: u64| -> Result<Frame, String> {
+        let bytes = source.next_frame(step)?;
+        Ok(Frame::parse(&bytes).unwrap_or_else(|| {
+            if !warned {
+                eprintln!("warning: a frame has an unknown layout");
+                warned = true;
+            }
+            Frame::default()
+        }))
+    };
 
     let goal_at = |step: u64| {
         let reached = args.steps.iter().rfind(|(_, time)| step_of(*time) <= step);
@@ -562,7 +587,7 @@ fn run(args: &Args) -> Result<(), String> {
     let mut level = goal_at(0);
 
     while next_capture < args.at.len() {
-        let (frame, beat) = upcoming(source.as_mut(), step)?;
+        let frame = upcoming(source.as_mut(), step)?;
         level.glide(goal_at(step), STEP);
         scene.set_level(&device, level, FPS as f32);
         for &(look, time) in &args.then {
@@ -570,7 +595,8 @@ fn run(args: &Args) -> Result<(), String> {
                 scene.set_look(look, false);
             }
         }
-        scene.update(STEP, &frame, &beat);
+        let beat = conductor.step(STEP, &frame);
+        scene.update(STEP, &conductor.moment(&frame, &beat));
         if step >= render_step {
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -587,7 +613,11 @@ fn run(args: &Args) -> Result<(), String> {
                 }
                 // Several requested times can fall on one step.
                 while next_capture < args.at.len() && step_of(args.at[next_capture]) == step {
-                    println!("{:.2} s: {}", args.at[next_capture], scene.status());
+                    println!(
+                        "{:.2} s: {}",
+                        args.at[next_capture],
+                        scene.status(conductor.events())
+                    );
                     cells.push(target.read_rgb(&device));
                     next_capture += 1;
                 }
@@ -598,7 +628,15 @@ fn run(args: &Args) -> Result<(), String> {
 
     if let Some(hz) = args.govern {
         let mut next = |step| upcoming(source.as_mut(), step);
-        return govern(hz, &device, &queue, &target, &mut scene, step, &mut next);
+        return govern(
+            hz,
+            (&device, &queue),
+            &target,
+            &mut scene,
+            &mut conductor,
+            step,
+            &mut next,
+        );
     }
     if args.bench {
         // The audio analysis stays out of the timing.
@@ -617,8 +655,9 @@ fn run(args: &Args) -> Result<(), String> {
         let mut clock = GpuClock::new(&device, &queue);
         let mut work = Vec::new();
         let started = Instant::now();
-        for (frame, beat) in &inputs {
-            scene.update(STEP, frame, beat);
+        for frame in &inputs {
+            let beat = conductor.step(STEP, frame);
+            scene.update(STEP, &conductor.moment(frame, &beat));
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             if let Some(clock) = &mut clock {
@@ -663,12 +702,12 @@ fn run(args: &Args) -> Result<(), String> {
 /// Draws at the pace of a made-up display and prints what the governor does.
 fn govern(
     hz: f32,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
+    (device, queue): (&wgpu::Device, &wgpu::Queue),
     target: &Target,
     scene: &mut Scene,
+    conductor: &mut Conductor,
     first: u64,
-    upcoming: &mut dyn FnMut(u64) -> Result<(Frame, BeatState), String>,
+    upcoming: &mut dyn FnMut(u64) -> Result<Frame, String>,
 ) -> Result<(), String> {
     let display = Display { hz, sharpness: 1.0 };
     let mut pace = Pace::new(NATIVE, display);
@@ -706,9 +745,10 @@ fn govern(
                 pace.rate()
             );
         }
-        let (frame, beat) = input.unwrap_or_default();
+        let frame = input.unwrap_or_default();
         scene.set_level(device, pace.level(dt), pace.rate());
-        scene.update(dt, &frame, &beat);
+        let beat = conductor.step(dt, &frame);
+        scene.update(dt, &conductor.moment(&frame, &beat));
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         if let Some(clock) = &mut clock {
             clock.start(&mut encoder);

@@ -99,6 +99,25 @@ impl AdaptiveLevel {
         }
     }
 
+    /// Forgets everything learned and starts from the tuning's range.
+    fn reset(&mut self) {
+        *self = Self::new(self.tuning);
+    }
+
+    /// Starts from a known range instead of learning one, and skips the
+    /// warmup, since the range is already right.
+    fn seed(&mut self, floor: f32, ceiling: f32) {
+        if !floor.is_finite() || !ceiling.is_finite() {
+            return;
+        }
+        let t = self.tuning;
+        self.floor = floor.clamp(0.0, 1.0 - t.min_span);
+        self.ceiling = ceiling
+            .clamp(self.floor + t.min_span, 1.0)
+            .max(self.floor + t.min_span);
+        self.heard = t.warmup;
+    }
+
     fn update(&mut self, dt: f32, input: f32, playing: bool) {
         let t = self.tuning;
         let toward =
@@ -137,7 +156,17 @@ impl AdaptiveLevel {
     }
 }
 
-/// Normalized levels, each 0 to 1.
+/// A track's audited loudness, used to start the loudness level in the right
+/// range.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoudnessReference {
+    pub integrated_lufs: f32,
+    /// EBU Tech 3342 loudness range, in LU.
+    pub range_lu: f32,
+}
+
+/// Normalized levels, each 0 to 1. One set serves every visualizer, so
+/// switching never starts cold. A port of `AudioLevelTracker`.
 #[derive(Debug, Clone)]
 pub struct Levels {
     pub loudness: f32,
@@ -146,7 +175,9 @@ pub struct Levels {
     pub highs: f32,
     loudness_level: AdaptiveLevel,
     bass_level: AdaptiveLevel,
-    duration: f32,
+    /// The duration of the track being followed, once a frame has said.
+    duration: Option<f32>,
+    reference: Option<LoudnessReference>,
 }
 
 impl Default for Levels {
@@ -158,19 +189,62 @@ impl Default for Levels {
             highs: 0.0,
             loudness_level: AdaptiveLevel::new(LOUDNESS),
             bass_level: AdaptiveLevel::new(BASS),
-            duration: 0.0,
+            duration: None,
+            reference: None,
         }
     }
 }
 
 impl Levels {
+    pub fn reference(&self) -> Option<LoudnessReference> {
+        self.reference
+    }
+
+    /// Starts the loudness level in the track's audited range, or goes back
+    /// to learning it during the warmup when there is no audit.
+    pub fn set_reference(&mut self, reference: Option<LoudnessReference>) {
+        self.reference = reference;
+        if reference.is_some() {
+            self.apply_reference();
+        } else {
+            self.loudness_level.reset();
+        }
+    }
+
+    fn apply_reference(&mut self) {
+        let Some(reference) = self.reference else {
+            return;
+        };
+        let range = if reference.range_lu.is_finite() {
+            reference.range_lu
+        } else {
+            6.0
+        }
+        .clamp(3.0, 20.0);
+        // Momentary loudness spends most of its time within roughly the
+        // loudness range below the integrated level and a few LU above it.
+        self.loudness_level.seed(
+            lufs_to_unit(reference.integrated_lufs - range * 0.5 - 4.0),
+            lufs_to_unit(reference.integrated_lufs + 3.0),
+        );
+    }
+
     pub fn update(&mut self, dt: f32, frame: &Frame) {
-        // Another duration means another track, with its own mastering.
-        if frame.playing && (frame.duration - self.duration).abs() > 0.05 {
-            *self = Self {
-                duration: frame.duration,
-                ..Self::default()
-            };
+        // Another duration means another track, with its own mastering. The
+        // first one heard is the track the reference was made for.
+        if frame.playing {
+            match self.duration {
+                None => self.duration = Some(frame.duration),
+                Some(known) if (frame.duration - known).abs() > 0.05 => {
+                    *self = Self {
+                        duration: Some(frame.duration),
+                        reference: self.reference,
+                        ..Self::default()
+                    };
+                    self.apply_reference();
+                }
+                Some(_) => {}
+            }
         }
         let unit = |v: f32| {
             if frame.playing {

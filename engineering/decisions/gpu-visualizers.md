@@ -95,7 +95,7 @@ Choices worth keeping:
 - The quality steps shrink the picture, the particle count, and the gas, whose short side follows the square root of the detail. The remaining particles get brighter to match.
 - The noise volume is seeded the same way every time instead of from `Math.random`, so its pattern differs from the page's but repeats between runs.
 - The shared bloom adds about twice the light of the page's, so the grade halves it. It is also a little tighter.
-- Singers aren't known natively, since they come from the track's stems, so the background gas and dust follow the mids alone.
+- The background gas and dust follow the mids alone. The singers are known natively now, since the track's music map has a vocal lane (see [Music data on the native stage](#music-data-on-the-native-stage)), but using them here is follow-up work.
 
 ## How Oscilloscope works
 
@@ -218,7 +218,7 @@ Shaders join `screen.wgsl` and `rig.wgsl` (group 0: seeds, noise, samplers, size
 ```text
 VisualizerView.tsx ── nativeStage.ts ──IPC──> commands/stage.rs ──> stage/renderer.rs ──> overtone-visualizer
  controls, shuffle,    show, move, hide,                            render thread,         Stage, Particles, Ink
- bar counting          next look, beats                             audio frames
+ bar counting          next look, beats, music map                  audio frames
 ```
 
 - **Layers:** `crates/underlay` puts an empty `NSView` below the web view, and wgpu draws into it. While a native visualizer shows, the page clears its own background in that area. The window stays opaque and its `backgroundColor` matches the page's `--bg`, so it needs no private macOS API.
@@ -234,6 +234,40 @@ VisualizerView.tsx ── nativeStage.ts ──IPC──> commands/stage.rs ─�
 - **If the GPU fails:** without a hardware GPU that can run the visualizers, the stage opens the system's software renderer (WARP on Windows, llvmpipe or lavapipe on Linux) and the pace draws fewer, smaller frames. If that fails too, or the GPU is lost, the page says which visualizer couldn't start and why, with a **Try again** button, instead of drawing nothing. A system without a native stage (iOS, or the page in a browser) says that the visualizer runs only in the app. The page has no copy of these visualizers to fall back to: keeping a second version of each in WebGL meant every change had to be made twice.
 
 To add a visualizer, implement `Visualizer` in `crates/visualizer`, then add its name to `VISUALIZERS` and `make` in `app/src-tauri/src/stage/renderer.rs`. The name is the scene's ID in the page. Implement `set_level` too, so it can draw less when the computer is busy.
+
+## Music data on the native stage
+
+The page's WebGL engine read the track's music map (`musicMap.ts`), the live beat state (`frame.ts`), the music events (`musicEvents.ts`), and section colors. The native stage began with only the audio frame and the beat structure, so ports had to fall back (Pulsar's mids for vocals, its own bar tracker). It now gets everything a visualizer can use, from Rust. Music maps exist on every platform (Apple Music Understanding on macOS 27 and later, Overtone's own umxhq, YAMNet, and Beat This! analysis elsewhere), so the vocal lane is not an Apple-only feature.
+
+| Data | Page's engine | Native stage | A visualizer can use it for |
+| --- | --- | --- | --- |
+| Instrument levels (vocal, drum, bass, other) from the map's activity curves | Yes (`uVocal`, `uDrums`, `uBassLine`, `uOther`, eased) | Yes: `BeatState.music.vocal`, `drums`, `bass`, `other`, eased the same | Singing, the rhythm section, and the rest each drive their own part |
+| Section now and next (kind, energy, progress) | Section kind only, for palettes and the HUD | Yes: `music.section`, `music.next` | Look changes, section-specific behavior |
+| Anticipation and release | Yes (`uAnticipation`, `uRelease`), though no page scene draws those uniforms, the beat pulses, or the palette any more | Yes: `music.anticipation`, `music.release`. With a map only: without one both are 0, as on the page | A run-up that gathers and a landing on the downbeat after a section without drums and bass |
+| Seconds and bars to the next section | Seconds, for the drop detector's pick-up; bars, for the HUD countdown | Yes: `music.seconds_to_next`, `bars_to_next`, and the shared events read them with a map, as the page's do | Counting in |
+| Palette (primary, secondary, accent, intensity) | Yes (`uPrimary`, `uSecondary`, `uAccent`, from the section kind, leaning into the next) | Yes: `music.palette`, in linear light, gliding. The lean into the next section needs a map; without one the palette follows the beat structure's section alone | A scheme that follows the track instead of a fixed one |
+| Bar phase, bar length, beat in bar, beat and downbeat pulses | Yes (`LiveBeatState`) | Yes: `BeatState.phase`, `bar_seconds`, `beat_in_bar`, `beat_pulse`, `downbeat_pulse` | Anything locked to the bar, with no bar tracker of its own |
+| Bar number and section from the beat structure | Yes | Yes: `BeatState.bar`, `section` (unchanged) | The shared events and cadence |
+| Music events (kick, snare, hat, downbeat, drop, drive, tension, bass pitch) | Yes, one set for the whole engine | One `MusicEvents` kept by the renderer's `Conductor` and passed to every visualizer in its `Moment`. With a map it uses the map's section, seconds to the next section, and raw anticipation (the tension target is the largest of the roll, the run-up, and the anticipation), as `musicEvents.ts` does | Warm across switches: a visualizer shown mid-drop no longer opens with drive and tension at zero |
+| Tempo (`bpm`) | The beat structure's, in the HUD | Yes: `music.bpm` (the map's, else the beat structure's) | Tempo-scaled motion; drum and bass often reads at half |
+| Normalized levels (`loudness`, `bass`, `mids`, `highs`) seeded from the track's audited loudness | Yes (`AudioLevelTracker`, one for the engine, seeded in `VisualizerView`) | One `Levels` in the `Conductor`, in the `Moment`, seeded from the stored loudness report (integrated loudness and range) even when the track has no map | Levels that are right from the first second and don't start cold after a switch |
+| Short-term loudness and integrated loudness from the map | No (the page's levels come from the live audio) | Yes: `music.loudness_lufs`, `integrated_lufs` | A quiet passage that is quiet for the track, known a few seconds ahead of the audio meter |
+| Frame fields the engine packs but `Frame` dropped: stereo level and peak, correlation, spectral flux and centroid, short-term loudness, per-mix kick and hat attack, and `ended` | Yes, the page parses all of them | Yes: now `Frame.rms`, `peak`, `correlation`, `onset_flux`, `centroid`, `short_term_lufs`, `kick`, `hi_hat`, `ended`. (`Frame.partials`, the strongest sine in each of five frequency zones, came with Oscilloscope.) | Stereo width for Oscilloscope, brightness for color, a pitch ladder from the partials |
+| Instrument spans, phrase and segment starts, per-section energy curve | No (the scrubber and Quick Double use them) | Not sent: `music.section.energy` carries the section's energy | Phrase starts could drive a look cadence, but `BarCadence` counts bars already |
+| Key (`key_bpm.key`), BPM from tags and DJ apps | No | No | A key-to-hue mapping would be possible, but it is a library fact, not a moment in the track, so it isn't wired |
+| Quality verdict, vibes, tags, DJ cue points, loops | No | No | Not music data the picture should follow. Vibes are the DJ's curation, which Overtone leaves to them |
+| `variable_tempo` (the map's summary says the grid drifts), and the library's true peak (`true_peak_dbtp`) | No | No | Neither is a moment of the track. A drifting tempo could stop a visualizer from trusting `bar_seconds`, and a true peak could scale bloom, but nothing needs them yet |
+| Quick Double's two-deck state (both decks' positions, the match, the stretch) | No: Quick Double has no visualizer, and pauses the library track while it is open | No | A visualizer of the mix would need its own frames for the second deck, which the audio engine doesn't pack |
+| Artwork colors | No: the engine's colors come from the section palette alone | No | Nothing reads artwork today; an album-art palette would be a new feature |
+| Drops and builds | Only as detected from the audio (`MusicEvents`) and as `anticipation` from section ends. The map has no drop list | As above: `MusicEvents.dropped`, `tension`, and `music.anticipation` | Already covered |
+
+How it gets there:
+
+- **The page says which track, Rust reads the rest.** `setNativeTrack(trackId, reload)` (`nativeStage.ts`, command `set_native_track`) names the playing track, or `null`. The page calls it again when the map object changes (a first analysis, or one refreshed from a paired Mac), with `reload` set; a show only asks Rust to keep what it has. The command first tells the renderer the track, which makes it forget any other track's map and loudness at once, then loads the stored map (`music_map::load_any`) and the loudness report (integrated loudness and range) from the library, and sends both tagged with the track. The renderer drops an answer for a track that is no longer playing. On a load error it sends none, then returns the error. It never starts an analysis. Calls are made in order, so a slow load can't land after the next track's. Beats still arrive through `setNativeBeats`.
+- **One conductor per stage** (`music.rs`): `Conductor::step` runs once per drawn frame on the render thread, whichever visualizer is showing. It builds `BeatState` from the beat structure (bar phase and the rest, from the position alone, as `evaluateBeatState` does), adds the `MusicState` at the playhead (a port of `musicMap.ts`, with the page's tests), updates the shared `MusicEvents` and `Levels`, and eases the layers and palette. Seeks and track changes need nothing special: everything but the easing is a function of the position. A new map doesn't reset the eased layers, so they glide as the page's do. `Conductor::beat_at(position)` reads the same state for any position without stepping anything. After the last downbeat, `phase` and `bar_seconds` borrow the previous bar's length, so they must not be used to time a landing on a next downbeat.
+- **What a visualizer reads:** `Visualizer::update(&mut self, dt, moment: &Moment)`, where `Moment { frame, beat, events, levels }` holds references. Visualizers keep no events or levels of their own: a switch changes who reads the conductor and nothing in it, and `show()` resets only a visualizer's own motion. Particles, Black Hole, Ink and Fractal read the shared events and levels with the same algorithms as before. Oscilloscope reads neither. Its picture is the signal alone.
+- **No map yet:** `music.has_map` is false and the layers are 0. Sections, bars, and tempo come from the beat structure if there is one, but anticipation, release, and the palette's lean are 0, as on the page. The vocal fallback is always `max(vocal * 0.85, mids * (1 - drive) * 0.6)`, as Pulsar's shader has it, so it needs no check of `has_map`: with no map `vocal` is 0 and the mids term remains.
+- **Pause:** pulses, layers, anticipation, and release settle to 0 over a few frames. The section stays known.
 
 ## Staying on time
 

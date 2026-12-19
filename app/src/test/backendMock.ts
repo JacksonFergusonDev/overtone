@@ -186,6 +186,7 @@ function createBackend(): Mocked<Backend> {
     hideNativeVisualizer: vi.fn(async () => undefined),
     nextNativeLook: vi.fn(async () => undefined),
     setNativeBeats: vi.fn(async () => undefined),
+    setNativeTrack: vi.fn(async () => undefined),
     audioOutputDevices: vi.fn(async () => ({
       devices: [
         { id: "coreaudio:speakers", name: "MacBook Pro Speakers" },

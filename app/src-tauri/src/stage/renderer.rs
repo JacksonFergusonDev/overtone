@@ -1,19 +1,21 @@
 //! The thread that draws native visualizers, and the messages that steer it.
 
 use std::collections::{HashSet, VecDeque};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use overtone_audio::PlaybackEngine;
-use overtone_core::model::BeatStructure;
+use overtone_core::model::{BeatStructure, MusicMap, TrackId};
 use overtone_underlay::{Area, Underlay};
 use overtone_visualizer::Visualizer;
 use overtone_visualizer::black_hole::{self, BlackHole};
 use overtone_visualizer::fractal::Fractal;
-use overtone_visualizer::frame::{BeatState, Frame};
+use overtone_visualizer::frame::Frame;
 use overtone_visualizer::ink::{self, Ink};
+use overtone_visualizer::levels::LoudnessReference;
+use overtone_visualizer::music::Conductor;
 use overtone_visualizer::oscilloscope::{self, Oscilloscope};
 use overtone_visualizer::pace::Display;
 use overtone_visualizer::particles::{Particles, Quality};
@@ -67,6 +69,14 @@ enum Message {
     Hide,
     NextLook,
     Beats(Option<Box<BeatStructure>>),
+    /// The playing track changed, or is being loaded again.
+    Track(Option<TrackId>),
+    /// What was loaded for a track. Dropped if the track has moved on.
+    TrackData {
+        track: Option<TrackId>,
+        map: Option<Arc<MusicMap>>,
+        reference: Option<LoudnessReference>,
+    },
     Display(Display),
     #[cfg(target_os = "android")]
     Surface(overtone_underlay::SurfaceEvent),
@@ -113,6 +123,8 @@ pub struct Renderer {
     #[cfg(not(target_os = "android"))]
     scale: Arc<dyn Fn() -> f64 + Send + Sync>,
     stopped: Arc<AtomicBool>,
+    /// The track whose map and loudness the thread has been sent, if any.
+    loaded: Arc<Mutex<Option<TrackId>>>,
 }
 
 impl Renderer {
@@ -265,7 +277,7 @@ impl Renderer {
             messages: messages.clone(),
             look_up,
             player: Arc::clone(player),
-            beats: None,
+            conductor: Conductor::default(),
             size: (1, 1),
             visible: false,
             wanted: None,
@@ -311,6 +323,7 @@ impl Renderer {
             #[cfg(not(target_os = "android"))]
             scale,
             stopped,
+            loaded: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -390,6 +403,41 @@ impl Renderer {
         let _ = self.messages.send(Message::Beats(beats.map(Box::new)));
     }
 
+    /// Whether the thread already has `track`'s map and loudness.
+    pub fn holds_track(&self, track: TrackId) -> bool {
+        self.loaded
+            .lock()
+            .is_ok_and(|loaded| *loaded == Some(track))
+    }
+
+    /// Names the playing track. The thread forgets another track's map and
+    /// loudness at once, before the new ones load.
+    pub fn begin_track(&self, track: Option<TrackId>) {
+        if let Ok(mut loaded) = self.loaded.lock()
+            && *loaded != track
+        {
+            *loaded = None;
+        }
+        let _ = self.messages.send(Message::Track(track));
+    }
+
+    /// Sends what was loaded for `track`.
+    pub fn finish_track(
+        &self,
+        track: Option<TrackId>,
+        map: Option<MusicMap>,
+        reference: Option<LoudnessReference>,
+    ) {
+        if let Ok(mut loaded) = self.loaded.lock() {
+            *loaded = track;
+        }
+        let _ = self.messages.send(Message::TrackData {
+            track,
+            map: map.map(Arc::new),
+            reference,
+        });
+    }
+
     fn set_visible(&self, visible: bool) {
         let underlay = Arc::clone(&self.underlay);
         (self.on_main)(Box::new(move || underlay.set_visible(visible)));
@@ -410,7 +458,9 @@ struct Thread {
     messages: Sender<Message>,
     look_up: LookUp,
     player: Arc<PlaybackEngine>,
-    beats: Option<Box<BeatStructure>>,
+    /// The beats and music map of the playing track, and the music events
+    /// that every visualizer shares.
+    conductor: Conductor,
     size: (u32, u32),
     visible: bool,
     /// Visualizer requested by the most recent `Show`.
@@ -646,7 +696,19 @@ impl Thread {
                     continue;
                 }
                 Ok(Message::Beats(beats)) => {
-                    self.beats = beats;
+                    self.conductor.set_beats(beats);
+                    continue;
+                }
+                Ok(Message::Track(track)) => {
+                    self.conductor.set_track(track);
+                    continue;
+                }
+                Ok(Message::TrackData {
+                    track,
+                    map,
+                    reference,
+                }) => {
+                    self.conductor.set_track_data(track, map, reference);
                     continue;
                 }
                 Ok(Message::Display(display)) => {
@@ -775,8 +837,11 @@ impl Thread {
                     }
                     Frame::default()
                 });
-                let beat = BeatState::at(self.beats.as_deref(), frame.position);
-                stage.draw(ready.visualizer.as_mut(), dt, &frame, &beat)
+                // One conductor serves every visualizer, so the events stay
+                // warm when another one takes over.
+                let beat = self.conductor.step(dt, &frame);
+                let moment = self.conductor.moment(&frame, &beat);
+                stage.draw(ready.visualizer.as_mut(), dt, &moment)
             });
             covered = drawn == Drawn::Occluded;
             frames += u32::from(repeated.is_none() && drawn == Drawn::Presented);

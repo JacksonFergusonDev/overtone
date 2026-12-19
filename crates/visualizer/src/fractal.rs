@@ -16,8 +16,7 @@ mod gpu;
 mod motion;
 
 use crate::events::MusicEvents;
-use crate::frame::{BeatState, Frame};
-use crate::levels::Levels;
+use crate::music::Moment;
 use crate::pace::Level;
 use gpu::Gpu;
 use motion::Motion;
@@ -28,8 +27,6 @@ pub const LOOKS: usize = 8;
 
 #[derive(Debug)]
 pub struct Fractal {
-    events: MusicEvents,
-    levels: Levels,
     motion: Motion,
     gpu: Gpu,
     step: f32,
@@ -44,8 +41,6 @@ impl Fractal {
     /// `output` is the format of the texture views passed to `render`.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, output: wgpu::TextureFormat) -> Self {
         Self {
-            events: MusicEvents::default(),
-            levels: Levels::default(),
             motion: Motion::default(),
             gpu: Gpu::new(device, queue, output),
             step: 1.0 / 60.0,
@@ -67,18 +62,20 @@ impl Fractal {
         self.motion.set_look(index, jump);
     }
 
-    /// Advances the music and the motion by `dt` seconds.
-    pub fn update(&mut self, dt: f32, frame: &Frame, beat: &BeatState) {
+    /// Advances the motion by `dt` seconds.
+    pub fn update(&mut self, dt: f32, moment: &Moment) {
         let dt = if dt.is_finite() {
             dt.clamp(0.0, 0.1)
         } else {
             0.0
         };
-        self.events.update(dt, frame, beat);
-        self.levels.update(dt, frame);
         self.step = dt.min(0.05);
-        self.motion
-            .update(self.step, &self.events, &self.levels, &frame.waveform);
+        self.motion.update(
+            self.step,
+            moment.events,
+            moment.levels,
+            &moment.frame.waveform,
+        );
     }
 
     /// Draws the latest moment to `target`.
@@ -105,10 +102,10 @@ impl Fractal {
     }
 
     /// One line about what the music is doing, for debugging.
-    pub fn status(&self) -> String {
+    pub fn status(&self, events: &MusicEvents) -> String {
         format!(
             "{} drain {:.2}",
-            self.events.status(self.motion.swell, self.motion.ring.y),
+            events.status(self.motion.swell, self.motion.ring.y),
             self.motion.drain
         )
     }
@@ -137,8 +134,8 @@ impl crate::Visualizer for Fractal {
         crate::pace::PAGE
     }
 
-    fn update(&mut self, dt: f32, frame: &Frame, beat: &BeatState) {
-        self.update(dt, frame, beat);
+    fn update(&mut self, dt: f32, moment: &Moment) {
+        self.update(dt, moment);
     }
 
     fn set_level(&mut self, device: &wgpu::Device, level: Level, rate: f32) {

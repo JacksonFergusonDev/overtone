@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use overtone_core::model::BeatStructure;
+use overtone_core::model::{BeatStructure, MusicMap, TrackId};
+use overtone_visualizer::levels::LoudnessReference;
 use tauri::{AppHandle, Manager, Runtime, State, Webview};
 
 use super::join_error;
@@ -94,4 +95,288 @@ pub fn set_native_beats(
     beats: Option<BeatStructure>,
 ) -> Result<(), CommandError> {
     state.stage().set_beats(beats)
+}
+
+/// The playing track, so that the native visualizers can follow its stored
+/// music map and start their loudness in its audited range, or none while no
+/// track plays. Rust reads both itself, so the page never ships them over;
+/// it says so again once an analysis finishes, with `reload` set. Without
+/// `reload`, a track the renderer already has is left alone. Never starts an
+/// analysis.
+#[tauri::command]
+pub async fn set_native_track<R: Runtime>(
+    app: AppHandle<R>,
+    track_id: Option<TrackId>,
+    reload: bool,
+) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        follow_track(state.stage(), &state, track_id, reload)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+/// What `follow_track` tells the renderer.
+pub(crate) trait TrackSink {
+    fn holds(&self, track: TrackId) -> bool;
+    fn begin(&self, track: Option<TrackId>) -> Result<(), CommandError>;
+    fn finish(
+        &self,
+        track: Option<TrackId>,
+        map: Option<MusicMap>,
+        reference: Option<LoudnessReference>,
+    ) -> Result<(), CommandError>;
+}
+
+impl TrackSink for crate::stage::Stage {
+    fn holds(&self, track: TrackId) -> bool {
+        self.holds_track(track)
+    }
+
+    fn begin(&self, track: Option<TrackId>) -> Result<(), CommandError> {
+        self.begin_track(track)
+    }
+
+    fn finish(
+        &self,
+        track: Option<TrackId>,
+        map: Option<MusicMap>,
+        reference: Option<LoudnessReference>,
+    ) -> Result<(), CommandError> {
+        self.finish_track(track, map, reference)
+    }
+}
+
+/// Names `track` to the renderer, which forgets any other track's map and
+/// loudness at once, then loads and sends this one's. A load error sends
+/// none, so the renderer never keeps an old track's data, and then returns
+/// the error.
+pub(crate) fn follow_track(
+    sink: &impl TrackSink,
+    state: &AppState,
+    track: Option<TrackId>,
+    reload: bool,
+) -> Result<(), CommandError> {
+    if !reload && track.is_some_and(|track| sink.holds(track)) {
+        return Ok(());
+    }
+    sink.begin(track)?;
+    let Some(id) = track else {
+        return Ok(());
+    };
+    match stored_track_data(state, id) {
+        Ok((map, reference)) => sink.finish(track, map, reference),
+        Err(err) => {
+            sink.finish(track, None, None)?;
+            Err(err)
+        }
+    }
+}
+
+/// The track's stored music map, from Music Understanding or Overtone's own
+/// analysis, and its loudness audit. Never starts an analysis.
+// LUFS and LU values are small, so `f32` holds them exactly enough.
+#[allow(clippy::cast_possible_truncation)]
+fn stored_track_data(
+    state: &AppState,
+    track_id: TrackId,
+) -> Result<(Option<MusicMap>, Option<LoudnessReference>), CommandError> {
+    state.with_library(|library| {
+        let hash = library.track(track_id)?.audio_hash;
+        let map = overtone_core::music_map::load_any(library, track_id, hash.as_deref())?;
+        let reference = library.loudness(track_id)?.and_then(|report| {
+            // The range is only a guess at how far the level swings, so a
+            // track without one gets the typical 6 LU, as on the page.
+            report.integrated_lufs.map(|integrated| LoudnessReference {
+                integrated_lufs: integrated as f32,
+                range_lu: report.loudness_range_lu.map_or(6.0, |range| range as f32),
+            })
+        });
+        Ok((map, reference))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use overtone_core::model::{Instrument, InstrumentLane, SectionKind, TrackSection};
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::commands::library::tests::scanned_state;
+
+    /// What a renderer was told, in order.
+    #[derive(Debug, PartialEq)]
+    enum Told {
+        Begin(Option<TrackId>),
+        Finish(Option<TrackId>, bool, Option<LoudnessReference>),
+    }
+
+    #[derive(Default)]
+    struct Recorder {
+        told: RefCell<Vec<Told>>,
+        holding: Option<TrackId>,
+    }
+
+    impl TrackSink for Recorder {
+        fn holds(&self, track: TrackId) -> bool {
+            self.holding == Some(track)
+        }
+
+        fn begin(&self, track: Option<TrackId>) -> Result<(), CommandError> {
+            self.told.borrow_mut().push(Told::Begin(track));
+            Ok(())
+        }
+
+        fn finish(
+            &self,
+            track: Option<TrackId>,
+            map: Option<MusicMap>,
+            reference: Option<LoudnessReference>,
+        ) -> Result<(), CommandError> {
+            self.told
+                .borrow_mut()
+                .push(Told::Finish(track, map.is_some(), reference));
+            Ok(())
+        }
+    }
+
+    fn small_map() -> MusicMap {
+        MusicMap {
+            duration_sec: 10.0,
+            bpm: Some(120.0),
+            beats: vec![0.0, 0.5],
+            bars: vec![0.0],
+            sections: vec![TrackSection {
+                start_sec: 0.0,
+                end_sec: 10.0,
+                kind: SectionKind::Drop,
+                energy: 1.0,
+            }],
+            segment_starts: vec![0.0],
+            phrase_starts: vec![0.0],
+            curve_start_sec: 0.0,
+            curve_interval_sec: 0.1,
+            instruments: vec![InstrumentLane {
+                instrument: Instrument::Vocal,
+                spans: vec![],
+                activity: vec![255],
+            }],
+            loudness: vec![],
+            integrated_lufs: Some(-9.0),
+        }
+    }
+
+    fn store_map(state: &AppState, id: TrackId) {
+        state
+            .with_library(|library| {
+                let hash = library.track(id)?.audio_hash;
+                overtone_core::music_map::save_with_version(
+                    library,
+                    id,
+                    overtone_core::music_map::MAP_VERSION,
+                    Some((&small_map(), "test")),
+                    hash.as_deref(),
+                )
+            })
+            .expect("store the map");
+    }
+
+    fn first_track(state: &AppState) -> TrackId {
+        state
+            .with_library(|library| Ok(library.tracks()?[0].id))
+            .expect("a track")
+    }
+
+    #[test]
+    fn sends_a_stored_map_and_the_loudness_audit() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = scanned_state(&dir, 1);
+        let id = first_track(&state);
+        store_map(&state, id);
+        state
+            .with_library(|library| {
+                library.save_loudness(
+                    id,
+                    &overtone_core::model::LoudnessReport {
+                        integrated_lufs: Some(-8.5),
+                        loudness_range_lu: Some(4.0),
+                        true_peak_dbtp: None,
+                        sample_peak_dbfs: None,
+                        clipped_runs: 0,
+                        leading_silence_ms: 0,
+                    },
+                )?;
+                Ok(())
+            })
+            .expect("loudness");
+        let sink = Recorder::default();
+        follow_track(&sink, &state, Some(id), true).expect("follow");
+        let reference = LoudnessReference {
+            integrated_lufs: -8.5,
+            range_lu: 4.0,
+        };
+        assert_eq!(
+            *sink.told.borrow(),
+            [
+                Told::Begin(Some(id)),
+                Told::Finish(Some(id), true, Some(reference))
+            ]
+        );
+    }
+
+    #[test]
+    fn sends_the_loudness_even_without_a_map_and_never_analyzes() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = scanned_state(&dir, 1);
+        let id = first_track(&state);
+        let sink = Recorder::default();
+        follow_track(&sink, &state, Some(id), true).expect("follow");
+        assert_eq!(
+            *sink.told.borrow(),
+            [Told::Begin(Some(id)), Told::Finish(Some(id), false, None)]
+        );
+        // Nothing was stored by looking.
+        let stored = state
+            .with_library(|library| Ok(library.music_map(id)?.is_some()))
+            .expect("read");
+        assert!(!stored);
+    }
+
+    #[test]
+    fn an_unknown_track_clears_the_renderer_then_reports_the_error() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = scanned_state(&dir, 1);
+        let sink = Recorder::default();
+        let unknown = TrackId(9_999);
+        assert!(follow_track(&sink, &state, Some(unknown), true).is_err());
+        assert_eq!(
+            *sink.told.borrow(),
+            [
+                Told::Begin(Some(unknown)),
+                Told::Finish(Some(unknown), false, None)
+            ]
+        );
+    }
+
+    #[test]
+    fn no_track_clears_and_a_held_track_is_not_loaded_again() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = scanned_state(&dir, 1);
+        let id = first_track(&state);
+        let sink = Recorder::default();
+        follow_track(&sink, &state, None, false).expect("none");
+        assert_eq!(*sink.told.borrow(), [Told::Begin(None)]);
+        let holding = Recorder {
+            holding: Some(id),
+            ..Recorder::default()
+        };
+        follow_track(&holding, &state, Some(id), false).expect("held");
+        assert!(holding.told.borrow().is_empty());
+        // The page asks again after a refresh, and then it loads.
+        follow_track(&holding, &state, Some(id), true).expect("reload");
+        assert_eq!(holding.told.borrow().len(), 2);
+    }
 }

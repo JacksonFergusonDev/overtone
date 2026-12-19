@@ -202,8 +202,9 @@ impl Gpu {
 mod tests {
     use super::*;
     use crate::fractal::{Fractal, LOOKS};
-    use crate::frame::{BeatState, Frame};
+    use crate::frame::Frame;
     use crate::gpu::testing::{check_shader, test_device};
+    use crate::music::Conductor;
     use crate::pace::Level;
 
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -235,6 +236,7 @@ mod tests {
         device: wgpu::Device,
         queue: wgpu::Queue,
         fractal: Fractal,
+        conductor: Conductor,
         frame: wgpu::Texture,
     }
 
@@ -262,13 +264,16 @@ mod tests {
                 device,
                 queue,
                 fractal,
+                conductor: Conductor::default(),
                 frame,
             })
         }
 
         fn update(&mut self, frames: usize, frame: &Frame) {
             for _ in 0..frames {
-                self.fractal.update(DT, frame, &BeatState::default());
+                let beat = self.conductor.step(DT, frame);
+                self.fractal
+                    .update(DT, &self.conductor.moment(frame, &beat));
             }
         }
 

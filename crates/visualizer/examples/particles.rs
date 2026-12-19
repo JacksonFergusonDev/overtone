@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use overtone_audio::playback::PlaybackEngine;
 use overtone_model::BeatStructure;
 use overtone_visualizer::frame::{BeatState, Frame};
+use overtone_visualizer::music::Conductor;
 use shared::{Choice, Options, Scene};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -109,7 +110,8 @@ struct App {
     args: Args,
     engine: PlaybackEngine,
     beats_rx: Receiver<Option<BeatStructure>>,
-    beats: Option<BeatStructure>,
+    /// The app's conductor, so the scene gets hits, levels, and the palette.
+    conductor: Conductor,
     gfx: Option<Gfx>,
     shift: bool,
     occluded: bool,
@@ -149,7 +151,7 @@ impl App {
             args,
             engine,
             beats_rx,
-            beats: None,
+            conductor: Conductor::default(),
             gfx: None,
             shift: false,
             occluded: false,
@@ -312,7 +314,7 @@ impl App {
             return;
         }
         if let Ok(beats) = self.beats_rx.try_recv() {
-            self.beats = beats;
+            self.conductor.set_beats(beats.map(Box::new));
         }
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_frame).as_secs_f32();
@@ -330,11 +332,11 @@ impl App {
             }
             Frame::default()
         });
-        let beat = BeatState::at(self.beats.as_ref(), frame.position);
+        let beat = self.conductor.step(dt, &frame);
         self.follow_bars(&beat);
 
         let Some(gfx) = &mut self.gfx else { return };
-        gfx.scene.update(dt, &frame, &beat);
+        gfx.scene.update(dt, &self.conductor.moment(&frame, &beat));
         match gfx.draw() {
             Drawn::Presented | Drawn::Retry => {}
             Drawn::Occluded => self.retry_at = Some(now + OCCLUDED_RETRY),
@@ -348,7 +350,7 @@ impl App {
                 self.fps,
                 self.look + 1,
                 self.args.scene.looks()[self.look],
-                gfx.scene.status()
+                gfx.scene.status(self.conductor.events())
             ));
         }
     }
