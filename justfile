@@ -110,16 +110,17 @@ build: sync apple-helper ffmpeg
 android-setup *args:
     scripts/android.sh setup {{ args }}
 
-# Boot the local Android emulator (reuses an already-running device or emulator)
-android-emu:
+# Preview the Android app in the local emulator with hot reload (offers to stop a dev server already in the way)
+android-emu: sync
+    scripts/clear-conflicts.sh --port 1420 --port 1421
     scripts/android.sh emu
 
-# Preview the Android app in the local emulator (or plugged-in phone) with hot reload (offers to stop a dev server already in the way)
+alias android-preview := android-emu
+
+# Run the Android app on a connected phone with hot reload (offers to stop a dev server already in the way)
 android-dev: sync
     scripts/clear-conflicts.sh --port 1420 --port 1421
     scripts/android.sh dev
-
-alias android-preview := android-dev
 
 # Lint the Android Rust crates with clippy (-D warnings)
 android-lint:

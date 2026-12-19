@@ -42,7 +42,7 @@ You can use `just ci` for a full local run, as in AGENTS.md.
 | Performance and speed claims | Every benchmark in `engineering/decisions/` is an Apple Silicon (M3) measurement, so rerun them there. |
 | `just build` for the Mac, signing, notarization | macOS bundles. On Linux `just build` makes the `.deb` and AppImage. |
 | Protected-path checks against real folders (`~/Music`, `~/Library/...`) and `cp -c` clones of the real library in `local/` | Linux has none of those folders. The unit tests for the check pass on Linux. |
-| Android emulator and real-device behavior (`just android-dev`) | A container has no KVM, so an emulator would run in pure software and take many minutes to boot. Use `just android-setup` and `just android-dev` on an Apple Silicon Mac, which runs arm64 images natively. Touch input, the wgpu Vulkan underlay on a real GPU, and Android shared-storage quirks (no `xattr`, restricted hard links, SELinux) need a device. |
+| Android emulator and real-device behavior (`just android-emu`, `just android-dev`) | A container has no KVM, so an emulator would run in pure software and take many minutes to boot. Use `just android-setup` and `just android-emu` on an Apple Silicon Mac, which runs arm64 images natively. Touch input, the wgpu Vulkan underlay on a real GPU, and Android shared-storage quirks (no `xattr`, restricted hard links, SELinux) need a device (`just android-dev`). |
 
 ## What needs a human
 

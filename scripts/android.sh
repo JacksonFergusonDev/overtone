@@ -220,7 +220,7 @@ cmd_setup() {
             --force
     fi
 
-    echo "Android emulator setup complete. Run 'just android-dev' to preview Overtone."
+    echo "Android emulator setup complete. Run 'just android-emu' to preview Overtone."
 }
 
 # Lists what `setup` still has to install, one per line, and changes nothing.
@@ -279,9 +279,96 @@ wait_for_boot() {
     done
 }
 
-# Picks the one device to use and exports it as ANDROID_SERIAL, which adb
-# follows, so other attached devices don't get in the way.
-cmd_emu() {
+boot_emulator() {
+    if ! emulator -list-avds | grep -qx "$AVD_NAME"; then
+        echo "error: AVD '${AVD_NAME}' not found. Run 'just android-setup' first." >&2
+        exit 1
+    fi
+
+    export ANDROID_SERIAL="emulator-${EMU_PORT}"
+    local log="${TMPDIR:-/tmp}/overtone-android-emulator.log"
+    echo "Starting Android emulator '${AVD_NAME}' (log: ${log})..."
+    nohup emulator -avd "$AVD_NAME" -port "$EMU_PORT" -no-snapshot-save >"$log" 2>&1 </dev/null &
+
+    echo "Waiting for Android to finish booting..."
+    wait_for_boot "$ANDROID_SERIAL" "$!" "$log"
+    echo "Android emulator '${AVD_NAME}' is ready."
+}
+
+# Picks a connected physical Android phone and exports it as ANDROID_SERIAL.
+# Never boots the emulator.
+select_phone() {
+    export_env
+    if ! command -v adb >/dev/null 2>&1; then
+        echo "error: Android SDK tools (adb) not found. Run 'just android-setup' first." >&2
+        exit 1
+    fi
+
+    if [[ -z "${ANDROID_SERIAL:-}" ]]; then
+        local ready
+        ready="$(devices_in_state device | grep -v '^emulator-' || true)"
+        if [[ "$ready" == *$'\n'* ]]; then
+            echo "error: several Android phones are connected. Choose one with ANDROID_SERIAL:" >&2
+            echo "$ready" >&2
+            exit 1
+        fi
+        ANDROID_SERIAL="$ready"
+    fi
+
+    if [[ -z "$ANDROID_SERIAL" ]]; then
+        echo "error: no ready Android phone found via adb." >&2
+        local pending
+        pending="$(adb devices | awk 'NR>1 && $1 !~ /^emulator-/ && ($2=="unauthorized" || $2=="offline") { print $0 }')"
+        if [[ -n "$pending" ]]; then
+            echo "Detected phone(s) not ready yet:" >&2
+            echo "$pending" >&2
+            echo "Unlock the phone and accept the debugging prompt, or reconnect it." >&2
+        else
+            echo "Connect a phone with USB debugging or Wireless debugging enabled." >&2
+        fi
+        echo "To run in the emulator instead, use 'just android-emu'." >&2
+        exit 1
+    fi
+
+    export ANDROID_SERIAL
+    echo "Using the Android phone ${ANDROID_SERIAL}."
+    wait_for_boot "$ANDROID_SERIAL"
+}
+
+# Picks a running Android emulator or boots the local AVD, and exports it as
+# ANDROID_SERIAL. Ignores physical phones.
+select_emulator() {
+    export_env
+    if ! command -v adb >/dev/null 2>&1 || ! command -v emulator >/dev/null 2>&1; then
+        echo "error: Android SDK tools not found. Run 'just android-setup' first." >&2
+        exit 1
+    fi
+
+    if [[ -z "${ANDROID_SERIAL:-}" ]]; then
+        local ready
+        ready="$(devices_in_state device | grep '^emulator-' || true)"
+        if [[ "$ready" == *$'\n'* ]]; then
+            echo "error: several Android emulators are running. Choose one with ANDROID_SERIAL:" >&2
+            echo "$ready" >&2
+            exit 1
+        fi
+        # An emulator that is still starting shows as offline.
+        ANDROID_SERIAL="${ready:-$(devices_in_state offline | grep '^emulator-' | head -n 1 || true)}"
+    fi
+
+    if [[ -n "$ANDROID_SERIAL" ]]; then
+        export ANDROID_SERIAL
+        echo "Using the Android emulator ${ANDROID_SERIAL}."
+        wait_for_boot "$ANDROID_SERIAL"
+        return 0
+    fi
+
+    boot_emulator
+}
+
+# Picks the one device to use (phone or emulator) and exports it as
+# ANDROID_SERIAL, booting the emulator when none is connected.
+select_any_device() {
     export_env
     if ! command -v adb >/dev/null 2>&1 || ! command -v emulator >/dev/null 2>&1; then
         echo "error: Android SDK tools not found. Run 'just android-setup' first." >&2
@@ -307,19 +394,7 @@ cmd_emu() {
         return 0
     fi
 
-    if ! emulator -list-avds | grep -qx "$AVD_NAME"; then
-        echo "error: AVD '${AVD_NAME}' not found. Run 'just android-setup' first." >&2
-        exit 1
-    fi
-
-    export ANDROID_SERIAL="emulator-${EMU_PORT}"
-    local log="${TMPDIR:-/tmp}/overtone-android-emulator.log"
-    echo "Starting Android emulator '${AVD_NAME}' (log: ${log})..."
-    nohup emulator -avd "$AVD_NAME" -port "$EMU_PORT" -no-snapshot-save >"$log" 2>&1 </dev/null &
-
-    echo "Waiting for Android to finish booting..."
-    wait_for_boot "$ANDROID_SERIAL" "$!" "$log"
-    echo "Android emulator '${AVD_NAME}' is ready."
+    boot_emulator
 }
 
 # Linux only: Maven Central answers shared and sandbox IPs with HTTP 429, so
@@ -331,14 +406,23 @@ use_gradle_mirror() {
     cp scripts/gradle/maven-mirror.init.gradle "$dir/overtone-maven-mirror.gradle"
 }
 
-cmd_dev() {
-    cmd_emu
+run_tauri_dev() {
     if [[ -z "${NDK_HOME:-}" ]]; then
         echo "error: Android NDK not found. Run 'just android-setup' first." >&2
         exit 1
     fi
     use_gradle_mirror
     pnpm --dir app tauri android dev
+}
+
+cmd_emu() {
+    select_emulator
+    run_tauri_dev
+}
+
+cmd_dev() {
+    select_phone
+    run_tauri_dev
 }
 
 cmd_lint() {
@@ -392,7 +476,7 @@ cmd_push_music() {
         echo "usage: just android-push-music <path-to-test-music-folder>" >&2
         exit 1
     fi
-    cmd_emu
+    select_any_device
     local dest="/sdcard/Music/overtone-test"
     echo "Pushing '${src}' to '${dest}' on ${ANDROID_SERIAL}..."
     adb shell mkdir -p "$dest"
