@@ -118,16 +118,21 @@ impl Stage {
         renderer::VISUALIZERS
     }
 
-    /// Shows `visualizer` at `area` and waits until its first frame is up.
-    /// Blocks, so call it off the main thread.
+    /// Shows `visualizer` at `area` and waits until its first frame is up. A
+    /// switch that `shuffled` made waits for a downbeat first. With
+    /// `reduced_motion`, the switch uses no transition that flashes. Blocks,
+    /// so call it off the main thread.
     pub fn show<R: tauri::Runtime>(
         &self,
         webview: &tauri::Webview<R>,
         player: &std::sync::Arc<overtone_audio::PlaybackEngine>,
         visualizer: &str,
         area: StageArea,
+        shuffled: bool,
+        reduced_motion: bool,
     ) -> Result<(), CommandError> {
-        self.renderer(webview, player)?.show(visualizer, area)
+        self.renderer(webview, player)?
+            .show(visualizer, area, shuffled, reduced_motion)
     }
 
     /// Gets `visualizer` ready, so that showing it later is instant.
@@ -233,6 +238,8 @@ impl Stage {
         _player: &std::sync::Arc<overtone_audio::PlaybackEngine>,
         _visualizer: &str,
         _area: StageArea,
+        _shuffled: bool,
+        _reduced_motion: bool,
     ) -> Result<(), CommandError> {
         Err(CommandError::internal(
             "this system has no native visualizers",

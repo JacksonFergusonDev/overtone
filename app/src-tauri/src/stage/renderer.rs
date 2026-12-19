@@ -22,7 +22,8 @@ use overtone_visualizer::particles::{Particles, Quality};
 use overtone_visualizer::pulsar::{self, Pulsar};
 #[cfg(target_os = "linux")]
 use overtone_visualizer::stage::Sink;
-use overtone_visualizer::stage::{Drawn, Stage};
+use overtone_visualizer::stage::{Drawn, Stage, Switch};
+use overtone_visualizer::transition::Wait;
 use tauri::{Runtime, Webview};
 
 use crate::error::CommandError;
@@ -63,6 +64,10 @@ enum Message {
     Prepare(String),
     Show {
         visualizer: String,
+        /// Whether Shuffle picked it, so the switch waits for a downbeat.
+        shuffled: bool,
+        /// Whether the person asked for less motion.
+        reduced_motion: bool,
         /// Answered once a frame is on screen, or with why there is none.
         shown: Sender<Result<(), String>>,
     },
@@ -294,6 +299,9 @@ impl Renderer {
             prepare: VecDeque::new(),
             ready: Vec::new(),
             on: false,
+            shuffled: false,
+            reduced_motion: false,
+            wait: None,
             waiting: Vec::new(),
         };
         let done = Arc::clone(&stopped);
@@ -321,6 +329,10 @@ impl Renderer {
                     }
                     None => None,
                 };
+                if let Some(stage) = &stage {
+                    // Compile the transitions now, so no switch waits for them.
+                    stage.warm();
+                }
                 thread.run(&instance, stage);
             })
             .map_err(|err| failed(&err.to_string()))?;
@@ -340,7 +352,13 @@ impl Renderer {
         self.stopped.load(Ordering::Acquire)
     }
 
-    pub fn show(&self, visualizer: &str, area: StageArea) -> Result<(), CommandError> {
+    pub fn show(
+        &self,
+        visualizer: &str,
+        area: StageArea,
+        shuffled: bool,
+        reduced_motion: bool,
+    ) -> Result<(), CommandError> {
         let gone = || CommandError::internal("the visualizer stopped");
         self.set_area(area);
         // Visible first, so that Linux's drawing area takes the first frames.
@@ -349,6 +367,8 @@ impl Renderer {
         self.messages
             .send(Message::Show {
                 visualizer: visualizer.to_owned(),
+                shuffled,
+                reduced_motion,
                 shown,
             })
             .map_err(|_| gone())?;
@@ -483,6 +503,13 @@ struct Thread {
     ready: Vec<Ready>,
     /// Whether the last of `ready` is on screen.
     on: bool,
+    /// Whether the visualizer wanted was picked by Shuffle, which waits for a
+    /// downbeat before the switch.
+    shuffled: bool,
+    /// Whether the person asked for less motion.
+    reduced_motion: bool,
+    /// The wait for that downbeat, once it has begun.
+    wait: Option<Wait>,
     /// Pages waiting for a frame of the visualizer they asked for.
     waiting: Vec<(String, Sender<Result<(), String>>)>,
 }
@@ -520,12 +547,15 @@ impl Thread {
     }
 
     /// Drops the least recently shown visualizers beyond `KEEP`, but never
-    /// the one on screen or the one asked for.
-    fn trim(&mut self) {
+    /// the one on screen, the one asked for, or the one a transition is
+    /// leaving, which is still drawn.
+    fn trim(&mut self, leaving: Option<&str>) {
         while self.ready.len() > KEEP {
             let last = self.ready.len() - 1;
             let Some(index) = self.ready.iter().enumerate().position(|(index, ready)| {
-                !(self.on && index == last) && self.wanted.as_deref() != Some(ready.name.as_str())
+                !(self.on && index == last)
+                    && self.wanted.as_deref() != Some(ready.name.as_str())
+                    && leaving != Some(ready.name.as_str())
             }) else {
                 return;
             };
@@ -616,6 +646,8 @@ impl Thread {
             match message {
                 Ok(Message::Show {
                     visualizer: name,
+                    shuffled,
+                    reduced_motion,
                     shown,
                 }) => {
                     // An older request is over, though it never drew. The page
@@ -624,6 +656,9 @@ impl Thread {
                         let _ = page.send(Ok(()));
                     }
                     self.wanted = Some(name.clone());
+                    self.shuffled = shuffled;
+                    self.reduced_motion = reduced_motion;
+                    self.wait = None;
                     (self.look_up)();
                     self.visible = true;
                     covered = false;
@@ -656,7 +691,8 @@ impl Thread {
                                     size,
                                 },
                             );
-                            self.trim();
+                            let leaving = stage.leaving().map(str::to_owned);
+                            self.trim(leaving.as_deref());
                         }
                         (None, _) if self.wanted.as_deref() == Some(name.as_str()) => {
                             self.fail_waiting(&format!("could not build {name}"));
@@ -745,6 +781,7 @@ impl Thread {
                             } else {
                                 match pollster::block_on(Stage::open(instance, surface)) {
                                     Ok(mut opened) => {
+                                        opened.warm();
                                         if let Some(display) = self.display {
                                             opened.set_display(display);
                                         }
@@ -796,24 +833,51 @@ impl Thread {
             {
                 // Asked again for the one already on screen.
                 let already = self.on && index + 1 == self.ready.len();
-                // The most recently shown goes last.
-                let mut ready = self.ready.remove(index);
-                match self.ready.last_mut().filter(|_| self.on && !already) {
-                    // Dissolves from the one on screen.
-                    Some(leaving) => stage.switch(leaving.visualizer.as_mut(), &ready.name),
-                    None => stage.follow(&ready.name),
+                let switching = self.on && !already;
+                // A switch made by Shuffle waits for the next downbeat, so the
+                // change lands with the music. The one on screen goes on.
+                let state = self.player.state();
+                #[allow(clippy::cast_possible_truncation)]
+                let in_music = self.conductor.beat_at(state.position_sec as f32);
+                let ready_to_go = !(switching && self.shuffled) || {
+                    let now = Instant::now();
+                    let wait = *self
+                        .wait
+                        .get_or_insert_with(|| Wait::new(now, &in_music, state.playing));
+                    wait.over(now, &in_music, state.playing)
+                };
+                if ready_to_go {
+                    stage.set_reduced_motion(self.reduced_motion);
+                    let how = Switch {
+                        shuffled: self.shuffled,
+                        beat: in_music,
+                        // The visualizer being left goes on being drawn.
+                        live: true,
+                    };
+                    // The most recently shown goes last.
+                    let mut ready = self.ready.remove(index);
+                    match self.ready.last_mut().filter(|_| switching) {
+                        // A transition from the one on screen.
+                        Some(leaving) => {
+                            stage.switch(leaving.visualizer.as_mut(), &ready.name, how);
+                        }
+                        None => stage.follow(&ready.name),
+                    }
+                    if !already {
+                        // It takes the stage, from another or from hiding.
+                        ready.visualizer.show();
+                    }
+                    self.ready.push(ready);
+                    self.wanted = None;
+                    self.shuffled = false;
+                    self.wait = None;
+                    self.on = true;
+                    last = Instant::now();
+                    let leaving = stage.leaving().map(str::to_owned);
+                    self.trim(leaving.as_deref());
                 }
-                if !already {
-                    // It takes the stage, from another or from hiding.
-                    ready.visualizer.show();
-                }
-                self.ready.push(ready);
-                self.wanted = None;
-                self.on = true;
-                last = Instant::now();
-                self.trim();
             }
-            let Some(ready) = self.ready.last_mut().filter(|_| self.on) else {
+            let Some(last_index) = self.ready.len().checked_sub(1).filter(|_| self.on) else {
                 continue;
             };
             // Only the last of a run of sizes is worth allocating for.
@@ -821,11 +885,28 @@ impl Thread {
                 stage.resize(self.size.0, self.size.1);
                 self.size = stage.size();
             }
-            if ready.size != stage.size() {
-                ready.size = stage.size();
-                ready
-                    .visualizer
-                    .resize(stage.device(), ready.size.0, ready.size.1);
+            // The visualizer being left keeps moving while a transition lasts.
+            let leaving_at = stage.leaving().and_then(|name| {
+                self.ready[..last_index]
+                    .iter()
+                    .position(|ready| ready.name == name)
+            });
+            let (before, last_ready) = self.ready.split_at_mut(last_index);
+            let ready = &mut last_ready[0];
+            let mut leaving = leaving_at.map(|at| &mut before[at]);
+            for visualizer in leaving
+                .iter_mut()
+                .map(|leaving| &mut **leaving)
+                .chain([&mut *ready])
+            {
+                if visualizer.size != stage.size() {
+                    visualizer.size = stage.size();
+                    visualizer.visualizer.resize(
+                        stage.device(),
+                        visualizer.size.0,
+                        visualizer.size.1,
+                    );
+                }
             }
             let now = Instant::now();
             if now.duration_since(checked) >= DISPLAY_CHECK {
@@ -846,10 +927,18 @@ impl Thread {
                     Frame::default()
                 });
                 // One conductor serves every visualizer, so the events stay
-                // warm when another one takes over.
+                // warm when another one takes over, and the one being left
+                // gets the same moment as the one arriving.
                 let beat = self.conductor.step(dt, &frame);
                 let moment = self.conductor.moment(&frame, &beat);
-                stage.draw(ready.visualizer.as_mut(), dt, &moment)
+                stage.draw_with(
+                    ready.visualizer.as_mut(),
+                    leaving
+                        .as_mut()
+                        .map(|leaving| -> &mut dyn Visualizer { leaving.visualizer.as_mut() }),
+                    dt,
+                    &moment,
+                )
             });
             covered = drawn == Drawn::Occluded;
             frames += u32::from(repeated.is_none() && drawn == Drawn::Presented);

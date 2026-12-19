@@ -163,6 +163,11 @@ impl Governor {
         self.steps[self.plan().step]
     }
 
+    /// The cheapest step this governor can choose.
+    pub fn lowest(&self) -> Step {
+        self.steps[self.steps.len() - 1]
+    }
+
     /// Aims for another rate, because the display changed. Keeps the quality
     /// and goes back to a frame for every picture.
     pub fn set_hz(&mut self, hz: f32) {
@@ -307,7 +312,7 @@ impl Governor {
     }
 
     /// Seconds between frames.
-    fn period(&self) -> f32 {
+    pub fn period(&self) -> f32 {
         self.plan().every as f32 / self.hz
     }
 }
@@ -411,6 +416,8 @@ pub struct Pace {
     governor: Governor,
     display: Display,
     level: Level,
+    /// Seconds of GPU time the last frame took, where known.
+    work: Option<f32>,
 }
 
 impl Pace {
@@ -420,7 +427,23 @@ impl Pace {
             level: Level::at(governor.step(), display),
             governor,
             display,
+            work: None,
         }
+    }
+
+    /// Records the GPU time of a frame, in seconds.
+    pub fn note(&mut self, work: Option<f32>) {
+        self.work = work.or(self.work);
+    }
+
+    /// The GPU time of the last frame, in seconds, where known.
+    pub fn work(&self) -> Option<f32> {
+        self.work
+    }
+
+    /// The cheapest quality this visualizer's governor can choose.
+    pub fn lowest(&self) -> Step {
+        self.governor.lowest()
     }
 
     /// Follows the window to another display, or the display to another mode.
@@ -459,11 +482,32 @@ impl Pace {
     pub fn rate(&self) -> f32 {
         self.display.hz / self.every() as f32
     }
+
+    /// Whether `needed` seconds of GPU time for a frame fit where this
+    /// visualizer is drawn, as while switching: it is not already drawing less
+    /// than it could, and the time stays under where the governor aims to keep
+    /// the GPU.
+    pub fn fits(&self, needed: f32) -> bool {
+        let plan = self.governor.plan();
+        plan.step == 0 && plan.every == 1 && needed / self.governor.period() <= DOWN_TO
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_pictures_need_room_for_both() {
+        let pace = Pace::new(NATIVE, Display::default());
+        // A 60 Hz frame is 16.7 ms, and the governor aims for 90% of it.
+        assert!(pace.fits(0.014));
+        assert!(!pace.fits(0.016));
+        // Already drawing less than it could: no room.
+        let mut slow = Pace::new(NATIVE, Display::default());
+        while !slow.frame(1.0 / 60.0, Some(0.030)) {}
+        assert!(!slow.fits(0.001));
+    }
 
     /// A computer whose GPU needs `full` seconds for a frame at full quality.
     struct Computer {

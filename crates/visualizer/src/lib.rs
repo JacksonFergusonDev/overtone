@@ -9,7 +9,6 @@ pub mod black_hole;
 mod change;
 pub mod clock;
 pub mod events;
-mod fade;
 pub mod fractal;
 pub mod frame;
 mod gpu;
@@ -24,6 +23,7 @@ pub mod particles;
 pub mod pulsar;
 pub mod rig;
 pub mod stage;
+pub mod transition;
 
 use music::Moment;
 

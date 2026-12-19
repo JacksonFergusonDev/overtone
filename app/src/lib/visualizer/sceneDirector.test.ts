@@ -40,6 +40,25 @@ describe("SceneDirector", () => {
     expect(director.currentScene).toBe(shown);
   });
 
+  it("says when Shuffle, rather than a click, chose the visualizer", () => {
+    const director = new SceneDirector(SCENES);
+    director.setScene("shuffle");
+    expect(director.shuffled).toBe(false);
+    play(director, 1, 9);
+    expect(director.shuffled).toBe(true);
+    // A look changing within the same visualizer does not clear it, but
+    // choosing a visualizer does.
+    director.setScene("ink");
+    expect(director.shuffled).toBe(false);
+    play(director, 1, 9);
+    expect(director.shuffled).toBe(false);
+    director.setScene("shuffle");
+    play(director, 1, 9);
+    expect(director.shuffled).toBe(true);
+    director.setScene("particles");
+    expect(director.shuffled).toBe(false);
+  });
+
   it("skips visualizers that can't be shown in Shuffle", () => {
     const director = new SceneDirector(SCENES, (scene) => scene !== "ink");
     director.setScene("shuffle");

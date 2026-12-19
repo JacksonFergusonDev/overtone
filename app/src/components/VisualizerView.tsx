@@ -265,7 +265,7 @@ export function VisualizerView() {
       if (cancelled) return;
       const revision = playbackReadRevision();
       const shown = director.currentScene;
-      nativeStage.want(shown);
+      nativeStage.want(shown, director.shuffled);
       setShownScene(shown);
       const clock = playbackClock();
       const { currentId: id, playing } = usePlayer.getState();

@@ -19,6 +19,7 @@ export class SceneDirector {
   private selection: VisualizerSelection = "pulsar";
   private bars: SceneBars = 8;
   private scene: VisualizerScene = "pulsar";
+  private chosenByShuffle = false;
 
   /** Shuffle goes through `scenes`, skipping any that `usable` rejects. */
   constructor(
@@ -33,9 +34,19 @@ export class SceneDirector {
     return this.scene;
   }
 
+  /**
+   * Whether Shuffle picked the visualizer on screen by itself, so that the
+   * change to it can wait for a downbeat. Clicking one, or choosing Shuffle
+   * yourself, does not count.
+   */
+  get shuffled(): boolean {
+    return this.chosenByShuffle;
+  }
+
   setScene(selection: VisualizerSelection): void {
     if (this.selection === selection) return;
     this.selection = selection;
+    this.chosenByShuffle = false;
     this.cadence.reset();
     if (selection === "shuffle") this.shuffle.reset();
     this.scene = selection === "shuffle" ? this.nextShuffled() : selection;
@@ -53,7 +64,10 @@ export class SceneDirector {
    */
   advance(clock: SceneClock | null): boolean {
     const due = this.cadence.advance(clock, this.bars);
-    if (due && this.selection === "shuffle") this.scene = this.nextShuffled();
+    if (due && this.selection === "shuffle") {
+      this.scene = this.nextShuffled();
+      this.chosenByShuffle = true;
+    }
     return due;
   }
 
