@@ -100,12 +100,20 @@ jobs:
           rm -rf target/ffmpeg # Keep the build tree out of the saved Rust cache.
           echo "OVERTONE_FFMPEG=$PWD/app/src-tauri/binaries/overtone-ffmpeg-$TARGET" >> "$GITHUB_ENV"
 
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: nextest
+
       - name: Test Rust workspace
-        # The session bus lets Linux test media keys.
+        # The session bus lets Linux test media keys. The ci profile retries a
+        # failed test twice and reports the ones that passed on a retry as flaky.
+        # nextest skips doctests, so they run after it.
         run: |
           run=()
           if [[ "$RUNNER_OS" == Linux ]]; then run=(dbus-run-session --); fi
-          ${run[@]+"${run[@]}"} cargo test --locked --workspace --no-fail-fast
+          ${run[@]+"${run[@]}"} cargo nextest run --locked --workspace --profile ci
+          ${run[@]+"${run[@]}"} cargo test --locked --workspace --doc
 
       # Intel runners' SDKs lack Music Understanding, so this also checks that
       # the helper builds without it.
@@ -135,5 +143,5 @@ jobs:
           # before saving, so the cache doesn't grow with every save.
           prune-commands: |
             cargo clippy --locked --workspace --all-targets -- -D warnings
-            cargo test --locked --workspace --no-run
+            cargo nextest run --locked --workspace --no-run
             cargo build --locked --workspace --bins

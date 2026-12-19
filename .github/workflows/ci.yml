@@ -99,6 +99,15 @@ jobs:
             exit 1
           fi
 
+      # Licenses must be compatible with GPL-3.0-only; see deny.toml.
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-deny
+
+      - name: Check dependency licenses, advisories, and sources
+        run: cargo deny --locked check
+
       - name: Check Python formatting
         run: uv run --directory scripts --locked ruff format --check .
 
