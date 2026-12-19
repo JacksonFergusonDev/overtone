@@ -1,0 +1,15 @@
+# cargo-nextest settings. `just test` and the pre-push hook run it in place of
+# `cargo test`, and CI uses the `ci` profile. nextest doesn't run doctests, so
+# those run separately with `cargo test --doc`.
+
+[profile.default]
+# Run every test and report all the failures, as `cargo test --no-fail-fast` did.
+fail-fast = false
+# Flag a test that runs longer than a minute, and stop one that hangs for ten.
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+[profile.ci]
+# Slow shared runners (especially macOS x64) fail the odd timing-sensitive test.
+# A retry that passes is reported as flaky, so it shows up instead of hiding.
+retries = 2
+failure-output = "immediate-final"

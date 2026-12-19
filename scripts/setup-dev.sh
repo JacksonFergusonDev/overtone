@@ -30,8 +30,9 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 # Formulas the build, the hooks, and the tests need. cmake and nasm build the
 # ffmpeg the app bundles (scripts/build-ffmpeg.sh); the ffmpeg formula is what
-# the CLI and the tests use until then.
-REQUIRED_FORMULAE="rustup just pnpm uv prek ffmpeg cmake nasm"
+# the CLI and the tests use until then. cargo-nextest runs the Rust tests and
+# cargo-deny checks dependency licenses and advisories.
+REQUIRED_FORMULAE="rustup just pnpm uv prek ffmpeg cmake nasm cargo-nextest cargo-deny"
 # Spek is for comparing spectrograms by eye (engineering/manual-verification.md).
 OPTIONAL_PACKAGES="spek"
 

@@ -59,7 +59,8 @@ typecheck: sync
 # Run Rust workspace and frontend tests
 test: sync
     printf "\n{{ blue }}=== Running Tests ==={{ nc }}\n"
-    cargo test --locked --workspace
+    cargo nextest run --locked --workspace
+    cargo test --locked --workspace --doc
     pnpm --dir app test
     {{ script_tools }} pytest -q
 
@@ -67,8 +68,13 @@ test: sync
 release version *flags:
     uv run https://raw.githubusercontent.com/JacksonFergusonDev/ci-cd-release-infrastructure/9191e6cfc82f70ee77878546e7600bfb52978efc/scripts/tauri_release.py release --name Overtone {{ version }} {{ flags }}
 
+# Check dependency licenses, RustSec advisories, and sources (deny.toml); the advisory database needs the network
+deny:
+    printf "\n{{ blue }}=== Checking Dependencies ==={{ nc }}\n"
+    cargo deny --locked check
+
 # Run the local CI suite on demand
-ci: fmt-check lint typecheck test
+ci: fmt-check lint typecheck deny test
     printf "\n{{ green }}✔ Local CI pipeline completed successfully.{{ nc }}\n"
 
 alias fmt := format
