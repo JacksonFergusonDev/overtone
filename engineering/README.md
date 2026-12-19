@@ -25,6 +25,7 @@
 - [Home server: edits from several devices](decisions/home-server-conflicts.md)
 - [Home server: mirror mode on a Mac](decisions/home-server-mirror.md)
 - [Home server: packaging](decisions/home-server-packaging.md)
+- [Track maps on phones](decisions/phone-track-maps.md)
 - [Vibe tags in audio files and DJ software](decisions/vibe-tags.md)
 - [Writing Comment tags safely](decisions/tag-writing.md)
 - [Key and BPM from tags and DJ app libraries](decisions/key-and-bpm.md)
