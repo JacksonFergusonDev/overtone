@@ -9,6 +9,7 @@
 ## Decisions
 
 - [Architecture, data model, and UI stack](decisions/architecture-and-ui.md)
+- [Golden-image tests for the visualizers](decisions/golden-images.md)
 - [Audio quality analysis and spectral forensics](decisions/audio-quality-analysis.md)
 - [Audio-only content hashing](decisions/content-hashing.md)
 - [Library duplicate detection](decisions/duplicate-detection.md)
