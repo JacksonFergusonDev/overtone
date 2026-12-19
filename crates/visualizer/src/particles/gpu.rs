@@ -129,6 +129,8 @@ impl Surroundings {
 /// Everything sized to the picture.
 #[derive(Debug)]
 struct Picture {
+    /// Whether nothing was drawn before it that it could blend with.
+    first: bool,
     size: [u32; 2],
     around: Surroundings,
     pictures: [wgpu::TextureView; 2],
@@ -364,6 +366,11 @@ impl Gpu {
         }
     }
 
+    /// Lets go of the picture until the next `resize`.
+    pub fn rest(&mut self) {
+        self.picture = None;
+    }
+
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         self.target = [width.max(1), height.max(1)];
         self.fit(device);
@@ -446,6 +453,7 @@ impl Gpu {
                 ],
             )
         };
+        let first = old.as_ref().is_none_or(|old| old.first);
         let before = old.map(|old| {
             let [even, odd] = old.pictures;
             let newest = match old.before {
@@ -458,6 +466,7 @@ impl Gpu {
             (newest, blend)
         });
         Picture {
+            first,
             splat: pass(
                 &self.splat,
                 size,
@@ -517,6 +526,7 @@ impl Gpu {
         let mut params = params(motion, picture, self.count, self.frame, dt);
         params.pattern.w = self.fluid.step;
         params.drop.w = had as f32;
+        params.frame_z.w = f32::from(std::mem::take(&mut picture.first));
         write_uniform(queue, &self.params, &params);
         encoder.clear_buffer(&self.crowd, 0, None);
         encoder.clear_buffer(&picture.around.specks, 0, Some(speck_bytes(picture.size)));
@@ -774,5 +784,94 @@ mod tests {
             .filter(|p| p[0].max(p[2]) > 40)
             .count();
         assert!(lit > 300, "only {lit} pixels are lit");
+    }
+
+    /// The picture has to come back as bright as it left, not fade in from a
+    /// last picture that is gone.
+    #[test]
+    fn it_is_as_bright_after_resting() {
+        let Some((device, queue)) = test_device() else {
+            return;
+        };
+        let size = 128;
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let quality = Quality {
+            particles: 20_000,
+            grid: 32,
+        };
+        let mut gpu = Gpu::new(&device, format, quality);
+        gpu.resize(&device, size, size);
+        let picture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let target = picture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut motion = Motion::default();
+        let mut draw = |gpu: &mut Gpu, dt: f32| {
+            motion.update(dt, &MusicEvents::default(), &Levels::default());
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            gpu.render(&queue, &mut encoder, &target, &motion, dt);
+            queue.submit([encoder.finish()]);
+        };
+        let light = || -> u64 {
+            let pixels = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: u64::from(size * size * 4),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            encoder.copy_texture_to_buffer(
+                picture.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &pixels,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(size * 4),
+                        rows_per_image: None,
+                    },
+                },
+                picture.size(),
+            );
+            queue.submit([encoder.finish()]);
+            pixels
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, Result::unwrap);
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let bytes = pixels.slice(..).get_mapped_range().unwrap().to_vec();
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|pixel| &pixel[..3])
+                .map(|c| u64::from(*c))
+                .sum()
+        };
+        for _ in 0..60 {
+            draw(&mut gpu, 1.0 / 60.0);
+        }
+        let before = light();
+        gpu.rest();
+        gpu.resize(&device, size, size);
+        // The first frame comes right after the pictures are made again.
+        draw(&mut gpu, 0.001);
+        let after = light();
+        assert!(
+            after * 10 > before * 8,
+            "it came back at {after} after {before}"
+        );
     }
 }

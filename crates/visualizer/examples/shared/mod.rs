@@ -1,4 +1,4 @@
-//! Setup both examples share: the GPU device and the beat grid.
+//! Setup the examples share: the GPU device and the beat grid.
 
 // Each example uses a different part of this module.
 #![allow(dead_code)]
@@ -214,6 +214,11 @@ macro_rules! each {
 impl Scene {
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         each!(self, scene => scene.resize(device, width, height));
+    }
+
+    pub fn rest(&mut self) {
+        use overtone_visualizer::Visualizer as _;
+        each!(self, scene => scene.rest());
     }
 
     pub fn set_look(&mut self, index: usize, jump: bool) {

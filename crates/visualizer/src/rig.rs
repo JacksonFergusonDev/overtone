@@ -349,6 +349,11 @@ impl Rig {
         screen_pipeline(device, &layout, "grade", &module, entry, format)
     }
 
+    /// Lets go of the picture until the next `resize`.
+    pub fn rest(&mut self) {
+        self.sized = None;
+    }
+
     /// Makes the picture `width` × `height` pixels.
     pub fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
         let size = (width.max(2), height.max(2));

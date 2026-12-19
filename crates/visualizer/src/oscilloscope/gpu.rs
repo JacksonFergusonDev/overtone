@@ -161,6 +161,13 @@ impl Gpu {
         self.dark = true;
     }
 
+    /// Lets go of the picture until the next `resize`.
+    pub fn rest(&mut self) {
+        self.rig.rest();
+        self.picture = None;
+        self.carried = None;
+    }
+
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         self.target = [width.max(1), height.max(1)];
         self.fit(device);

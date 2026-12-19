@@ -43,7 +43,12 @@ pub trait Visualizer: Send {
     fn steps(&self) -> &'static [pace::Step] {
         pace::NATIVE
     }
-    /// Call before the first `render` and whenever the target changes size.
+    /// Lets go of everything sized to the picture, while this visualizer is
+    /// neither on screen nor being left. What its motion lives in stays. The
+    /// next `render` comes after another `resize`.
+    fn rest(&mut self) {}
+    /// Call before the first `render`, after `rest`, and whenever the target
+    /// changes size.
     fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32);
     /// Advances the motion by `dt` seconds. `moment` has the audio frame, the
     /// beat state with the music map's state in `beat.music`, and the music

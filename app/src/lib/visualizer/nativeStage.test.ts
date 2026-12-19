@@ -93,14 +93,21 @@ describe("NativeStage", () => {
     }
   });
 
-  it("prepares every native visualizer at startup", async () => {
-    const { calls } = await openStage({
+  it("prepares only the visualizer it is opened with", async () => {
+    const calls = backend({
       nativeVisualizers: vi.fn(async () => ["particles", "ink"]),
     });
+    await new NativeStage(calls, vi.fn()).open("ink");
     expect(vi.mocked(calls.prepareNativeVisualizer).mock.calls).toEqual([
-      ["particles"],
       ["ink"],
     ]);
+  });
+
+  it("prepares nothing when the Visualizer opens it, or for a name it can't draw", async () => {
+    const calls = backend();
+    await new NativeStage(calls, vi.fn()).open();
+    await new NativeStage(calls, vi.fn()).open("ink");
+    expect(calls.prepareNativeVisualizer).not.toHaveBeenCalled();
   });
 
   it("waits for the latest request's picture, not an answer to a replaced one", async () => {
@@ -146,7 +153,6 @@ describe("NativeStage", () => {
     const { calls, stage } = await openStage();
     await Promise.all([stage.open(), stage.open()]);
     expect(calls.nativeVisualizers).toHaveBeenCalledTimes(1);
-    expect(calls.prepareNativeVisualizer).toHaveBeenCalledTimes(1);
   });
 
   it("says why when the next visualizer fails", async () => {
