@@ -95,10 +95,9 @@ impl Shelf {
         self.ready.iter().position(|ready| ready.name == name)
     }
 
-    /// Whether there is room for another visualizer, with `building` on the
-    /// way.
-    pub fn has_room(&self, building: usize) -> bool {
-        self.hours != Hours::Closed || self.ready.len() + building == 0
+    /// Whether `name` would stay if it were built now.
+    pub fn has_room(&self, name: &str) -> bool {
+        self.hours != Hours::Closed || self.favorite.as_deref() == Some(name)
     }
 
     /// Adds one that was just built, behind those that have been shown.
@@ -215,14 +214,18 @@ mod tests {
     }
 
     #[test]
-    fn before_it_opens_there_is_room_for_one() {
+    fn while_closed_there_is_room_for_the_favorite_only() {
         let mut shelf = Shelf::default();
-        assert!(shelf.has_room(0));
-        assert!(!shelf.has_room(1));
+        shelf.favor("ink");
+        assert!(shelf.has_room("ink") && !shelf.has_room("pulsar"));
         add(&mut shelf, "ink");
-        assert!(!shelf.has_room(0));
+        // A page that loaded again asks for another, which takes its place.
+        shelf.favor("pulsar");
+        assert!(shelf.has_room("pulsar"));
+        add(&mut shelf, "pulsar");
+        assert_eq!(names(&shelf), ["pulsar"]);
         shelf.open();
-        assert!(shelf.has_room(3));
+        assert!(shelf.has_room("ink"));
     }
 
     #[test]

@@ -18,6 +18,6 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // The last picture may have been another size.
   let old = textureSampleLevel(before, smooth_clamp, uv, 0.0).rgb;
   // Sixtieths of a second, so faster displays blend the same amount.
-  let keep = select(pow(0.58, params.time.y * 60.0), 0.0, params.time.z < 1.0);
+  let keep = select(pow(0.58, params.time.y * 60.0), 0.0, params.frame_z.w > 0.5);
   textureStore(picture, id.xy, vec4f(mix(fresh, old, keep), 1.0));
 }

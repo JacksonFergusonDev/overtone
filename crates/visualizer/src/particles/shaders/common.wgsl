@@ -14,7 +14,7 @@ struct Params {
   forms: vec4f,        // weights of sphere and hypercube, grip, variation
   pattern: vec4f,      // sphere's waves, turn through 4D, share with structure, fluid's dt
   frame_x: vec4f,      // the shapes' own axes, which turn with the spin
-  frame_z: vec4f,
+  frame_z: vec4f,      // w: 1 where there is no last picture to blend in
   change: vec4f,       // old look, new look, direction, pace
   sweep: vec4f,        // which way a change sweeps through, how far it is
   mood: vec4f,         // drive, tension, drain, loudness

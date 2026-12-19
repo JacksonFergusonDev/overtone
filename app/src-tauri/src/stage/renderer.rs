@@ -564,7 +564,7 @@ impl Thread {
                 continue;
             }
             // Building more than can be kept would only throw them away.
-            if wanted.as_ref() != Some(&name) && !self.shelf.has_room(self.building.len()) {
+            if wanted.as_ref() != Some(&name) && !self.shelf.has_room(&name) {
                 continue;
             }
             if self.building.len() >= BUILDS_AT_ONCE && wanted.as_ref() != Some(&name) {

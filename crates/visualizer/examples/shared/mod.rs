@@ -1,4 +1,4 @@
-//! Setup both examples share: the GPU device and the beat grid.
+//! Setup the examples share: the GPU device and the beat grid.
 
 // Each example uses a different part of this module.
 #![allow(dead_code)]
@@ -216,7 +216,6 @@ impl Scene {
         each!(self, scene => scene.resize(device, width, height));
     }
 
-    #[allow(dead_code)] // Only the memory example lets go of pictures.
     pub fn rest(&mut self) {
         use overtone_visualizer::Visualizer as _;
         each!(self, scene => scene.rest());
