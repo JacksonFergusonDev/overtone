@@ -12,7 +12,6 @@ import {
   type LiveBeatState,
   type ParsedVisualizerFrame,
 } from "./frame";
-import { OscilloscopeScene } from "./oscilloscopeScene";
 import { MusicEvents } from "./musicEvents";
 import { PulsarScene } from "./pulsarScene";
 import type { MusicState } from "./musicMap";
@@ -52,6 +51,7 @@ export const NATIVE_SCENES: ReadonlySet<VisualizerScene> = new Set([
   "particles",
   "blackHole",
   "ink",
+  "oscilloscope",
 ]);
 
 /** The display's own pixel ratio, before the pace lowers it. */
@@ -63,7 +63,6 @@ export class VisualizerEngine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly stage: HdrStage;
   private readonly pulsar: PulsarScene;
-  private readonly oscilloscope: OscilloscopeScene;
   private readonly fractal: KishimisuFractalScene;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 160);
@@ -112,7 +111,7 @@ export class VisualizerEngine {
   private readonly events = new MusicEvents();
   private readonly levels = new AudioLevelTracker();
 
-  /** Native scenes have empty groups, so the canvas shows only the background. */
+  /** Native scenes (`NATIVE_SCENES`) have empty groups, so the canvas shows only the background. */
   private readonly scenes: Record<VisualizerScene, THREE.Object3D> = {
     fractal: new THREE.Group(),
     blackHole: new THREE.Group(),
@@ -125,7 +124,6 @@ export class VisualizerEngine {
   private readonly variations = {
     pulsar: new SceneVariations(),
     fractal: new SceneVariations(KISHIMISU_LOOKS),
-    oscilloscope: new SceneVariations(),
   };
   private readonly kickImpact = new BassImpact();
 
@@ -168,12 +166,6 @@ export class VisualizerEngine {
     this.scenes.pulsar.add(this.pulsar.mesh);
     this.fractal = new KishimisuFractalScene(this.stage, this.uniforms);
     this.scenes.fractal.add(this.fractal.mesh);
-    this.oscilloscope = new OscilloscopeScene(
-      this.renderer,
-      this.stage,
-      this.uniforms,
-    );
-    this.scenes.oscilloscope.add(this.oscilloscope.mesh);
 
     this.scene.add(...Object.values(this.scenes));
     this.paces.start(this.activeScene);
@@ -194,7 +186,6 @@ export class VisualizerEngine {
       // Scenes still compile lazily on first render if this fails.
     });
     this.pulsar.precompile();
-    this.oscilloscope.precompile();
     this.fractal.precompile();
   }
 
@@ -253,9 +244,6 @@ export class VisualizerEngine {
     if (scene === "fractal" && this.activeScene !== scene) {
       this.fractal.reset();
     }
-    if (scene === "oscilloscope" && this.activeScene !== scene) {
-      this.oscilloscope.reset();
-    }
     const changed = this.activeScene !== scene;
     this.activeScene = scene;
     if (changed) {
@@ -292,7 +280,6 @@ export class VisualizerEngine {
     );
     this.stage.resize(resolution.x, resolution.y);
     this.pulsar.resize(resolution.x, resolution.y);
-    this.oscilloscope.resize(resolution.x, resolution.y);
   }
 
   renderFrame(
@@ -421,9 +408,6 @@ export class VisualizerEngine {
           uniforms.uVariants.value,
         );
         break;
-      case "oscilloscope":
-        this.oscilloscope.update(dt, frame, uniforms.uVariants.value.z > 0.99);
-        break;
       case "fractal":
         if (advance) this.fractal.motion.reseed();
         this.fractal.update(
@@ -461,7 +445,6 @@ export class VisualizerEngine {
     this.disposed = true;
     this.fractal.dispose();
     this.pulsar.dispose();
-    this.oscilloscope.dispose();
     this.stage.dispose();
     this.spectrumTexture.dispose();
     this.scene.traverse((object) => {

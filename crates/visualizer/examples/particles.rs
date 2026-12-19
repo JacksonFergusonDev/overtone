@@ -1,6 +1,6 @@
 //! A live window for a visualizer, driven by a playing track.
 //!
-//! `cargo run --release -p overtone-visualizer --example particles -- <track> [--scene particles|blackHole|ink] [--particles N] [--grid N] [--detail N] [--start SECONDS] [--volume PERCENT]`
+//! `cargo run --release -p overtone-visualizer --example particles -- <track> [--scene particles|blackHole|ink|oscilloscope] [--particles N] [--grid N] [--detail N] [--start SECONDS] [--volume PERCENT]`
 
 mod shared;
 
@@ -20,7 +20,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
-const USAGE: &str = "usage: particles <track> [--scene particles|blackHole|ink] [--particles N] [--grid N] [--detail N] [--start SECONDS] [--volume PERCENT]";
+const USAGE: &str = "usage: particles <track> [--scene particles|blackHole|ink|oscilloscope] [--particles N] [--grid N] [--detail N] [--start SECONDS] [--volume PERCENT]";
 const KEYS: &str = "\
 keys:
   Space        play or pause

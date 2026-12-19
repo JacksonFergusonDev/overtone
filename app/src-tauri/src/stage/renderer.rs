@@ -13,6 +13,7 @@ use overtone_visualizer::Visualizer;
 use overtone_visualizer::black_hole::{self, BlackHole};
 use overtone_visualizer::frame::{BeatState, Frame};
 use overtone_visualizer::ink::{self, Ink};
+use overtone_visualizer::oscilloscope::{self, Oscilloscope};
 use overtone_visualizer::pace::Display;
 use overtone_visualizer::particles::{Particles, Quality};
 #[cfg(target_os = "linux")]
@@ -25,7 +26,7 @@ use crate::ipc::StageArea;
 use crate::stage::look_up_display;
 
 /// The visualizers drawn here, by their names in the page.
-pub const VISUALIZERS: &[&str] = &["particles", "blackHole", "ink"];
+pub const VISUALIZERS: &[&str] = &["particles", "blackHole", "ink", "oscilloscope"];
 
 /// Longest the simulation steps at once, so a stall doesn't launch it.
 const LONGEST_STEP: f32 = 1.0 / 20.0;
@@ -725,11 +726,15 @@ impl Thread {
                 // Asked again for the one already on screen.
                 let already = self.on && index + 1 == self.ready.len();
                 // The most recently shown goes last.
-                let ready = self.ready.remove(index);
+                let mut ready = self.ready.remove(index);
                 match self.ready.last_mut().filter(|_| self.on && !already) {
                     // Dissolves from the one on screen.
                     Some(leaving) => stage.switch(leaving.visualizer.as_mut(), &ready.name),
                     None => stage.follow(&ready.name),
+                }
+                if !already {
+                    // It takes the stage, from another or from hiding.
+                    ready.visualizer.show();
                 }
                 self.ready.push(ready);
                 self.wanted = None;
@@ -829,6 +834,12 @@ fn make(
             black_hole::Quality::default(),
         )),
         "ink" => Box::new(Ink::new(device, queue, format, ink::Quality::default())),
+        "oscilloscope" => Box::new(Oscilloscope::new(
+            device,
+            queue,
+            format,
+            oscilloscope::Quality::default(),
+        )),
         _ => return None,
     };
     log::info!("visualizer: built {name} in {:.0?}", started.elapsed());

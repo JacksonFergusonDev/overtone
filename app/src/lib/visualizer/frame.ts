@@ -49,7 +49,7 @@ export interface ParsedVisualizerFrame {
   waveform: Float32Array;
   /** Exact additive IFFT band waveforms (`DECON_BANDS` x `WAVEFORM_SAMPLES`). */
   bandWaves: Float32Array;
-  /** Dominant Fourier sine partials (`FOURIER_PARTIALS` x `[cycles, amp, phase]`). */
+  /** The strongest sine in each of five frequency zones, lowest first (`FOURIER_PARTIALS` x `[cycles, amp, phase]`). */
   partials: Float32Array;
 }
 

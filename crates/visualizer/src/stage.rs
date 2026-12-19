@@ -321,7 +321,7 @@ impl Stage {
     fn take(&mut self, name: &str) {
         name.clone_into(&mut self.current);
         self.held = None;
-        self.pace().disturb();
+        self.disturb();
     }
 
     /// Lets go of the pictures kept between frames, when nothing will be
@@ -357,6 +357,13 @@ impl Stage {
         }
     }
 
+    /// Restarts the measuring of the current visualizer's pace, if it has one.
+    fn disturb(&mut self) {
+        if let Some(pace) = self.paces.get_mut(&self.current) {
+            pace.disturb();
+        }
+    }
+
     fn pace(&mut self) -> &mut Pace {
         self.paces
             .entry(self.current.clone())
@@ -389,7 +396,7 @@ impl Stage {
         surface.configure(&self.device, &self.config);
         self.surface = Some(surface);
         self.held = None;
-        self.pace().disturb();
+        self.disturb();
     }
 
     /// Whether there is somewhere to draw: a live surface, or a sink.
@@ -409,7 +416,7 @@ impl Stage {
             readback.resize(&self.device, self.config.width, self.config.height);
         }
         self.rest();
-        self.pace().disturb();
+        self.disturb();
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -450,6 +457,11 @@ impl Stage {
     ) -> Drawn {
         if self.failed.load(Ordering::Acquire) {
             return Drawn::Lost;
+        }
+        // A visualizer's pace is made from the steps it asks for.
+        if !self.paces.contains_key(&self.current) {
+            let pace = Pace::new(visualizer.steps(), self.display);
+            self.paces.insert(self.current.clone(), pace);
         }
         visualizer.update(dt, frame, beat);
         self.keep_pace();
@@ -545,7 +557,7 @@ impl Stage {
                 return Ok((Shown::Readback, view_of(&readback.texture)));
             }
             // Not the GPU running late either.
-            self.pace().disturb();
+            self.disturb();
             return Err(Drawn::Occluded);
         }
         let Some(surface) = &self.surface else {
@@ -565,7 +577,7 @@ impl Stage {
                     _ => Drawn::Retry,
                 };
                 // Whatever this was, it wasn't the GPU running late.
-                self.pace().disturb();
+                self.disturb();
                 return Err(outcome);
             }
         };
