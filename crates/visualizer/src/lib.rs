@@ -17,6 +17,8 @@ pub mod events;
 #[cfg(feature = "gpu")]
 mod fade;
 #[cfg(feature = "gpu")]
+pub mod fractal;
+#[cfg(feature = "gpu")]
 pub mod frame;
 #[cfg(feature = "gpu")]
 mod gpu;

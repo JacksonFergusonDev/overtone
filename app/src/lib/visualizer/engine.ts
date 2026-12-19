@@ -5,7 +5,6 @@ import type {
 } from "../../store/visualizer";
 import { HdrStage } from "./hdrStage";
 import { AudioLevelTracker, type LoudnessReference } from "./loudness";
-import { KishimisuFractalScene, KISHIMISU_LOOKS } from "./kishimisuFractal";
 import {
   SECTION_PALETTES,
   SPECTRUM_BINS,
@@ -52,6 +51,7 @@ export const NATIVE_SCENES: ReadonlySet<VisualizerScene> = new Set([
   "blackHole",
   "ink",
   "oscilloscope",
+  "fractal",
 ]);
 
 /** The display's own pixel ratio, before the pace lowers it. */
@@ -63,7 +63,6 @@ export class VisualizerEngine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly stage: HdrStage;
   private readonly pulsar: PulsarScene;
-  private readonly fractal: KishimisuFractalScene;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 160);
   private readonly spectrumBytes = new Uint8Array(SPECTRUM_BINS);
@@ -123,7 +122,6 @@ export class VisualizerEngine {
 
   private readonly variations = {
     pulsar: new SceneVariations(),
-    fractal: new SceneVariations(KISHIMISU_LOOKS),
   };
   private readonly kickImpact = new BassImpact();
 
@@ -164,8 +162,6 @@ export class VisualizerEngine {
     this.stage = new HdrStage(this.renderer);
     this.pulsar = new PulsarScene(this.renderer, this.stage, this.uniforms);
     this.scenes.pulsar.add(this.pulsar.mesh);
-    this.fractal = new KishimisuFractalScene(this.stage, this.uniforms);
-    this.scenes.fractal.add(this.fractal.mesh);
 
     this.scene.add(...Object.values(this.scenes));
     this.paces.start(this.activeScene);
@@ -186,7 +182,6 @@ export class VisualizerEngine {
       // Scenes still compile lazily on first render if this fails.
     });
     this.pulsar.precompile();
-    this.fractal.precompile();
   }
 
   /** The scene on screen, which Shuffle picks for itself. */
@@ -240,9 +235,6 @@ export class VisualizerEngine {
   private showScene(scene: VisualizerScene): void {
     if (scene === "pulsar" && this.activeScene !== scene) {
       this.pulsar.reset();
-    }
-    if (scene === "fractal" && this.activeScene !== scene) {
-      this.fractal.reset();
     }
     const changed = this.activeScene !== scene;
     this.activeScene = scene;
@@ -378,19 +370,16 @@ export class VisualizerEngine {
       const variations =
         this.variations[activeScene as keyof typeof this.variations];
       variations.update(dt, advance && this.selection !== "shuffle");
-      // Fractal has more looks than uVariants holds, and morphs between them themselves.
-      if (activeScene !== "fractal") {
-        uniforms.uVariants.value.setScalar(0);
+      uniforms.uVariants.value.setScalar(0);
+      uniforms.uVariants.value.setComponent(
+        variations.current,
+        1 - variations.blend,
+      );
+      if (variations.next !== variations.current) {
         uniforms.uVariants.value.setComponent(
-          variations.current,
-          1 - variations.blend,
+          variations.next,
+          variations.blend,
         );
-        if (variations.next !== variations.current) {
-          uniforms.uVariants.value.setComponent(
-            variations.next,
-            variations.blend,
-          );
-        }
       }
     }
 
@@ -406,16 +395,6 @@ export class VisualizerEngine {
           this.levels,
           frame.waveform,
           uniforms.uVariants.value,
-        );
-        break;
-      case "fractal":
-        if (advance) this.fractal.motion.reseed();
-        this.fractal.update(
-          dt,
-          this.events,
-          this.levels,
-          frame.waveform,
-          this.variations.fractal.next,
         );
         break;
     }
@@ -443,7 +422,6 @@ export class VisualizerEngine {
 
   dispose(): void {
     this.disposed = true;
-    this.fractal.dispose();
     this.pulsar.dispose();
     this.stage.dispose();
     this.spectrumTexture.dispose();

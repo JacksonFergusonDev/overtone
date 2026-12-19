@@ -11,6 +11,7 @@ use overtone_model::BeatStructure;
 use overtone_visualizer::Visualizer;
 use overtone_visualizer::black_hole::{self, BlackHole};
 use overtone_visualizer::clock::GpuClock;
+use overtone_visualizer::fractal::Fractal;
 use overtone_visualizer::frame::{BeatState, Frame};
 use overtone_visualizer::ink::{self, Ink};
 use overtone_visualizer::oscilloscope::{self, Oscilloscope};
@@ -27,6 +28,7 @@ pub enum Choice {
     BlackHole(black_hole::Quality),
     Ink(ink::Quality),
     Oscilloscope(oscilloscope::Quality),
+    Fractal,
 }
 
 /// Options that mean something to only some visualizers.
@@ -100,8 +102,17 @@ impl Options {
                 }
                 Ok(Choice::Oscilloscope(oscilloscope::Quality::default()))
             }
+            Some("fractal") => {
+                if self.particles.is_some() || self.grid.is_some() || self.detail.is_some() {
+                    return Err(
+                        "--particles, --grid, and --detail don't go with --scene fractal"
+                            .to_string(),
+                    );
+                }
+                Ok(Choice::Fractal)
+            }
             Some(other) => Err(format!(
-                "no scene {other:?}: use particles, blackHole, ink, or oscilloscope"
+                "no scene {other:?}: use particles, blackHole, ink, oscilloscope, or fractal"
             )),
         }
     }
@@ -114,6 +125,16 @@ impl Choice {
             Self::BlackHole(_) => &["disk", "quasar", "spiral"],
             Self::Ink(_) => &["drops", "marble", "cells", "mandala", "brush"],
             Self::Oscilloscope(_) => &["bands", "sines", "classic"],
+            Self::Fractal => &[
+                "rings",
+                "honeycomb",
+                "diamonds",
+                "rose",
+                "spiral",
+                "portal",
+                "prisms",
+                "star",
+            ],
         }
     }
 
@@ -123,6 +144,7 @@ impl Choice {
             Self::BlackHole(_) => "Overtone Black Hole",
             Self::Ink(_) => "Overtone Ink",
             Self::Oscilloscope(_) => "Overtone Oscilloscope",
+            Self::Fractal => "Overtone Fractal",
         }
     }
 
@@ -143,6 +165,7 @@ impl Choice {
             Self::Oscilloscope(quality) => {
                 Scene::Oscilloscope(Box::new(Oscilloscope::new(device, queue, format, quality)))
             }
+            Self::Fractal => Scene::Fractal(Box::new(Fractal::new(device, queue, format))),
         }
     }
 }
@@ -153,6 +176,7 @@ pub enum Scene {
     BlackHole(Box<BlackHole>),
     Ink(Box<Ink>),
     Oscilloscope(Box<Oscilloscope>),
+    Fractal(Box<Fractal>),
 }
 
 macro_rules! each {
@@ -162,6 +186,7 @@ macro_rules! each {
             Scene::BlackHole($inner) => $call,
             Scene::Ink($inner) => $call,
             Scene::Oscilloscope($inner) => $call,
+            Scene::Fractal($inner) => $call,
         }
     };
 }
