@@ -107,6 +107,23 @@ impl HelperError {
     }
 }
 
+/// Writes an executable shell script to `path` from another process.
+///
+/// On Linux, a file can't be run while any process has it open for writing.
+/// If this process wrote it, a helper that another test starts at the same
+/// moment could inherit the open file and make running it fail with "Text
+/// file busy".
+#[cfg(all(test, unix))]
+pub(crate) fn write_script(path: &Path, body: &str) {
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"printf '%s' "$2" > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(path)
+        .arg(format!("#!/bin/sh\n{body}\n"))
+        .status()
+        .unwrap();
+    assert!(status.success(), "couldn't write {}", path.display());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

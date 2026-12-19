@@ -175,15 +175,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn talks_to_a_process_and_times_out() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("fake-helper");
-        std::fs::write(
+        crate::write_script(
             &script,
-            "#!/bin/sh\nread line\necho '{\"id\":1,\"result\":{\"ok\":true}}'\nread line\nsleep 30\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            r#"read line
+echo '{"id":1,"result":{"ok":true}}'
+read line
+sleep 30"#,
+        );
         let mut helper = HelperProcess::spawn(&script).unwrap();
         let answer: Value = helper
             .request("x", &serde_json::json!({}), Duration::from_secs(10))

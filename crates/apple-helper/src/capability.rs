@@ -383,10 +383,8 @@ mod tests {
 
     #[cfg(unix)]
     fn fake_helper(dir: &Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join("fake-helper");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::write_script(&path, body);
         path
     }
 
