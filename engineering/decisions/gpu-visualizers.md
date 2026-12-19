@@ -170,8 +170,8 @@ VisualizerView.tsx ── nativeStage.ts ──IPC──> commands/stage.rs ─�
 - **Unsafe code:** reaching the web view's native window needs `unsafe`, which the workspace forbids. `crates/underlay` is the second reviewed exception, after `crates/coreml`, and holds nothing else.
 - **One reader for the audio:** reading an audio frame uses up the drum hits in it. Only the render thread reads frames while a native visualizer shows, and the page asks for the playhead ten times a second instead.
 - **One place for timing:** the page still counts bars and shuffles, for native and WebGL visualizers alike, and tells the renderer when to change looks. Shuffle skips native visualizers that can't start.
-- **No gaps:** the app builds every visualizer's shaders at startup but keeps only the first, to save memory. macOS caches the compiled shaders: on a busy M3, Ink took 4 s to build the first time and 0.2 s after that. Building happens on a thread of its own, so the render thread can always answer at once. On Android there is no GPU device until the first surface exists, so nothing is built at startup and each visualizer's first show waits for its shaders. The page keeps its old picture until the first native frame is up. Going the other way, the native picture stays until the page has painted.
-- **Cost while hidden:** none. The render thread sleeps until the page asks for a picture. While another window covers Overtone, it checks ten times a second whether it can draw again.
+- **No gaps:** on macOS the app opens the GPU a second after launch and builds every native visualizer in parallel, each on a thread of its own, so the render thread can always answer at once. Elsewhere this happens the first time the Visualizer opens: Windows compiles shaders again on every launch (FXC keeps no cache), Linux would move the web view into its overlay while you use the app, and Android has no GPU device until the first surface exists. The one you ask for starts building at once rather than waiting behind the others. Built visualizers stay ready (`KEEP` in `renderer.rs`), so switching back to one draws its first frame within about 25 ms, and the one on screen keeps moving while the next one builds. macOS caches compiled shaders: on a busy M3, Ink took 4 s to build the first time and 0.2 s after that. See [Opening and switching](#opening-and-switching).
+- **Cost while hidden:** no drawing: the render thread sleeps until the page asks for a picture, and while another window covers Overtone, it checks ten times a second whether it can draw again. The built visualizers keep their GPU memory, from launch on macOS.
 - **If the GPU fails:** without a hardware GPU that can run the visualizers, the stage opens the system's software renderer (WARP on Windows, llvmpipe or lavapipe on Linux) and the pace draws fewer, smaller frames. If that fails too, or the GPU is lost, the page says which visualizer couldn't start and why, with a **Try again** button, instead of drawing nothing. A system without a native stage (iOS, or the page in a browser) says that the visualizer runs only in the app. The page has no copy of these visualizers to fall back to: keeping a second version of each in WebGL meant every change had to be made twice.
 
 To add a visualizer, implement `Visualizer` in `crates/visualizer`, then add its name to `VISUALIZERS` and `make` in `app/src-tauri/src/stage/renderer.rs`. The name is the scene's ID in the page. Implement `set_level` too, so it can draw less when the computer is busy.
@@ -255,8 +255,24 @@ GPU time for each step at 2560×1720 on an Apple M3, from timestamp queries over
 
 No step stands out, and there's no cheap speedup left that keeps the picture. Pressure passes shaped along rows in memory (16×4×1 instead of 4×4×4) were slower. Inside the app, with other programs busy on the same Mac, Particles reached 33 frames a second at 2980×1904. Quality that follows the load matters more than faster shaders.
 
+## Opening and switching
+
+Measured on an M3 MacBook Air, December 17, 2026, with timings logged from the page and the render thread while a script opened the Visualizer and stepped through every visualizer twice. "Cold" moves the app's and WebKit's shader caches aside first.
+
+| What | Before | After opening at launch |
+| --- | --- | --- |
+| Page frozen while the Visualizer opens (WebGL setup and shader compiling) | 115 to 160 ms, 860 ms cold | unchanged until WebGL is gone |
+| GPU device opened | on first visit, 21 to 141 ms | a second after launch (macOS) |
+| Native visualizers built | on first visit, one at a time: 10 to 35 ms each warm, about 1 s cold | all three by 1.3 s after launch (macOS), in parallel |
+| First frame after switching to Black Hole (debug build) | 185 ms, rebuilt every time | 22 to 27 ms |
+| First frame after switching to Particles or Ink | 24 to 31 ms | 5 to 6 ms |
+| Page frozen while switching to a WebGL visualizer | 40 to 105 ms | unchanged until WebGL is gone |
+
+Beat analysis of the playing track ran during these runs without stalling the page. Keeping every built visualizer costs memory even if you never open the Visualizer; how much, against how fast switching stays with fewer kept, is still to measure.
+
 ## Still to do
 
+- Measure the memory each kept visualizer costs, and choose `KEEP` from that.
 - Check the pace on a 120 Hz display. It has only been measured on a 60 Hz one.
 - Start the next session at the quality the last one settled on, if the first seconds turn out to stutter on slow computers.
 - Try Particles, Ink, and Black Hole on real Windows and Linux GPUs, on DirectX 12 and Vulkan, at several DPI scales ([manual verification](../manual-verification.md#gpu-visualizers-on-windows-and-linux)).

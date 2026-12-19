@@ -33,11 +33,8 @@ import {
   setWindowFullscreen,
   watchWindowFullscreen,
 } from "../lib/visualizer/fullscreen";
-import {
-  areaOf,
-  NativeStage,
-  NO_NATIVE_STAGE,
-} from "../lib/visualizer/nativeStage";
+import { appStage, onStageChange } from "../lib/visualizer/appStage";
+import { areaOf, NO_NATIVE_STAGE } from "../lib/visualizer/nativeStage";
 import type { LoudnessReference } from "../lib/visualizer/loudness";
 import { evaluateMusicState } from "../lib/visualizer/musicMap";
 import type { SceneClock } from "../lib/visualizer/sceneMotion";
@@ -141,15 +138,10 @@ export function VisualizerView() {
   const [shownScene, setShownScene] = useState<VisualizerScene | null>(null);
   /** Counts changes to which native visualizers can't start, to redraw. */
   const [, setNativeChanges] = useState(0);
-  // One stage for as long as the app runs, like the native view behind it.
-  const [nativeStage] = useState(
-    () =>
-      new NativeStage(
-        backend,
-        (shown) =>
-          document.documentElement.classList.toggle("native-visualizer", shown),
-        () => setNativeChanges((changes) => changes + 1),
-      ),
+  const nativeStage = appStage;
+  useEffect(
+    () => onStageChange(() => setNativeChanges((changes) => changes + 1)),
+    [],
   );
   const barBeatRef = useRef<HTMLSpanElement | null>(null);
   const sectionBadgeRef = useRef<HTMLSpanElement | null>(null);

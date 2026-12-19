@@ -62,6 +62,52 @@ describe("NativeStage", () => {
     ]);
   });
 
+  it("waits for the latest request's picture, not an answer to a replaced one", async () => {
+    const answers: (() => void)[] = [];
+    const { onShown, paint, stage } = await openStage({
+      showNativeVisualizer: vi.fn(
+        () => new Promise<void>((resolve) => answers.push(resolve)),
+      ),
+    });
+    stage.want("particles");
+    stage.want(null);
+    paint();
+    stage.want("particles");
+    // Rust answers the first request when the hide replaces it.
+    answers[0]();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onShown).not.toHaveBeenCalledWith(true);
+    answers[1]();
+    await vi.waitFor(() => expect(onShown).toHaveBeenCalledWith(true));
+  });
+
+  it("ignores a failure of a request it has replaced", async () => {
+    const answers: ((err?: Error) => void)[] = [];
+    const { stage } = await openStage({
+      nativeVisualizers: vi.fn(async () => ["particles", "ink"]),
+      showNativeVisualizer: vi.fn(
+        () =>
+          new Promise<void>((resolve, reject) =>
+            answers.push((err) => (err ? reject(err) : resolve())),
+          ),
+      ),
+    });
+    stage.want("particles");
+    stage.want("ink");
+    answers[0](new Error("lost the GPU"));
+    answers[1]();
+    await vi.waitFor(() => expect(stage.visible).toBe(true));
+    expect(stage.unavailable("particles")).toBeNull();
+  });
+
+  it("opens once, however many ask", async () => {
+    const { calls, stage } = await openStage();
+    await Promise.all([stage.open(), stage.open()]);
+    expect(calls.nativeVisualizers).toHaveBeenCalledTimes(1);
+    expect(calls.prepareNativeVisualizer).toHaveBeenCalledTimes(1);
+  });
+
   it("says why when the next visualizer fails", async () => {
     const { onShown, stage } = await openStage({
       nativeVisualizers: vi.fn(async () => ["particles", "ink"]),

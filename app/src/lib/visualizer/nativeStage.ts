@@ -55,9 +55,13 @@ export class NativeStage {
   /** Why each visualizer that failed to start did. */
   private readonly failed = new Map<string, string>();
   private opened = false;
+  /** The answer to `open`, shared by everyone who asks. */
+  private opening: Promise<void> | null = null;
   /** Why asking what this system can draw failed, if it did. */
   private openFailure: string | null = null;
   private wanted: string | null = null;
+  /** Counts calls to show, so that only the latest one's answer counts. */
+  private shows = 0;
   private shown: string | null = null;
   private area: StageArea | null = null;
   private beats: BeatStructure | null = null;
@@ -69,8 +73,16 @@ export class NativeStage {
     private readonly painted: (then: () => void) => void = afterPaint,
   ) {}
 
-  /** Asks what this system can draw natively. */
-  async open(): Promise<void> {
+  /**
+   * Asks what this system can draw natively, and has Rust build all of it.
+   * Asking again waits for the same answer.
+   */
+  open(): Promise<void> {
+    this.opening ??= this.load();
+    return this.opening;
+  }
+
+  private async load(): Promise<void> {
     try {
       // A reloaded page may have left a visualizer running behind it.
       await this.backend.hideNativeVisualizer();
@@ -110,6 +122,7 @@ export class NativeStage {
     if (this.openFailure !== null) {
       this.openFailure = null;
       this.opened = false;
+      this.opening = null;
       this.onUnavailable();
       void this.open();
       return;
@@ -182,9 +195,11 @@ export class NativeStage {
 
   private async show(visualizer: string): Promise<void> {
     if (this.area === null) return;
+    const call = ++this.shows;
     try {
       await this.backend.showNativeVisualizer(visualizer, this.area);
     } catch (err) {
+      if (call !== this.shows) return;
       // Asking again every frame would fail again every frame.
       this.failed.set(visualizer, reasonOf(err));
       if (this.wanted === visualizer) {
@@ -194,6 +209,9 @@ export class NativeStage {
       this.onUnavailable();
       return;
     }
+    // Rust answers a request that a later one or a hide replaced without
+    // drawing it, so only the latest answer means the picture is up.
+    if (call !== this.shows) return;
     if (this.wanted === visualizer) {
       this.sendBeats();
       this.setShown(visualizer);

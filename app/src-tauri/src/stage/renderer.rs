@@ -1,6 +1,6 @@
 //! The thread that draws native visualizers, and the messages that steer it.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
@@ -35,6 +35,13 @@ const LONGEST_STEP: f32 = 1.0 / 20.0;
 const DISPLAY_CHECK: Duration = Duration::from_secs(1);
 /// How long to wait before drawing again while the window is covered.
 const COVERED_WAIT: Duration = Duration::from_millis(100);
+/// How many built visualizers to keep, the one on screen included. Every one,
+/// for now, so that switching back to one is instant; measuring their memory
+/// will settle this.
+const KEEP: usize = VISUALIZERS.len();
+/// Most visualizers built at once while preparing. The one asked for starts
+/// at once regardless.
+const BUILDS_AT_ONCE: usize = 3;
 /// How long the page waits for a first frame. Building the shaders takes a
 /// second or two on a cold start, and much longer on a busy computer.
 const FIRST_FRAME: Duration = Duration::from_secs(60);
@@ -261,8 +268,10 @@ impl Renderer {
             visible: false,
             wanted: None,
             display: None,
-            building: false,
+            building: HashSet::new(),
             prepare: VecDeque::new(),
+            ready: Vec::new(),
+            on: false,
             waiting: Vec::new(),
         };
         let done = Arc::clone(&stopped);
@@ -406,12 +415,25 @@ struct Thread {
     wanted: Option<String>,
     /// Most recent display info, re-applied if `Stage` opens lazily on Android.
     display: Option<Display>,
-    /// Whether a visualizer is being built. One at a time, to save memory.
-    building: bool,
-    /// Visualizers to build once nothing else is.
+    /// Visualizers being built.
+    building: HashSet<String>,
+    /// Visualizers to build before anyone asks for them.
     prepare: VecDeque<String>,
-    /// Pages waiting for a frame to be on screen.
-    waiting: Vec<Sender<Result<(), String>>>,
+    /// Built visualizers, least recently shown first.
+    ready: Vec<Ready>,
+    /// Whether the last of `ready` is on screen.
+    on: bool,
+    /// Pages waiting for a frame of the visualizer they asked for.
+    waiting: Vec<(String, Sender<Result<(), String>>)>,
+}
+
+/// A built visualizer, kept to show again at once.
+struct Ready {
+    name: String,
+    visualizer: Box<dyn Visualizer>,
+    look: usize,
+    /// The size it last drew at.
+    size: (u32, u32),
 }
 
 impl Thread {
@@ -428,51 +450,79 @@ impl Thread {
 
     fn fail_waiting(&mut self, reason: &str) {
         log::error!("visualizer: {reason}");
-        for page in self.waiting.drain(..) {
+        for (_, page) in self.waiting.drain(..) {
             let _ = page.send(Err(reason.to_owned()));
         }
     }
 
-    /// Starts building the visualizer to show, or else the next one to
-    /// prepare, if `built` isn't it already. Building takes seconds, so it has
-    /// a thread of its own: Android stops the app's main thread until this one
-    /// has let go of a surface that is going away.
-    fn build_next(&mut self, stage: &Stage, built: Option<&str>) {
-        if self.building {
-            return;
-        }
-        let wanted = self.wanted.as_deref().filter(|_| self.visible);
-        let name = if let Some(name) = wanted.filter(|name| built != Some(name)) {
-            name.to_owned()
-        } else {
-            self.prepare.retain(|name| built != Some(name));
-            let Some(name) = self.prepare.pop_front() else {
+    fn is_ready(&self, name: &str) -> bool {
+        self.ready.iter().any(|ready| ready.name == name)
+    }
+
+    /// Drops the least recently shown visualizers beyond `KEEP`, but never
+    /// the one on screen or the one asked for.
+    fn trim(&mut self) {
+        while self.ready.len() > KEEP {
+            let last = self.ready.len() - 1;
+            let Some(index) = self.ready.iter().enumerate().position(|(index, ready)| {
+                !(self.on && index == last) && self.wanted.as_deref() != Some(ready.name.as_str())
+            }) else {
                 return;
             };
-            name
-        };
-        let build = Build {
-            name,
-            made: None,
-            messages: self.messages.clone(),
-        };
-        let (device, queue) = (stage.device().clone(), stage.queue().clone());
-        let format = stage.format();
-        self.building = std::thread::Builder::new()
-            .name("visualizer build".into())
-            .spawn(move || {
-                let mut build = build;
-                build.made = make(&build.name, &device, &queue, format);
-                drop(build); // Sends the answer.
-            })
-            .inspect_err(|err| log::error!("visualizer: {err}"))
-            .is_ok();
+            let dropped = self.ready.remove(index);
+            log::info!("visualizer: let go of {}", dropped.name);
+        }
+    }
+
+    /// Starts building the visualizer asked for, and those to prepare, that
+    /// aren't built or being built. Building takes up to a second or two each
+    /// on a cold start, so each has a thread of its own, and the one asked for
+    /// never waits behind the others. Android stops the app's main thread
+    /// until the drawing thread has let go of a surface that is going away, so
+    /// the drawing thread must not build either.
+    fn build_next(&mut self, stage: &Stage) {
+        let wanted = self.wanted.clone().filter(|_| self.visible);
+        let mut later = VecDeque::new();
+        let prepare = std::mem::take(&mut self.prepare);
+        for name in wanted.iter().cloned().chain(prepare) {
+            if self.is_ready(&name) || self.building.contains(&name) {
+                continue;
+            }
+            // Building more than can be kept would only throw them away.
+            if wanted.as_ref() != Some(&name) && self.ready.len() + self.building.len() >= KEEP {
+                continue;
+            }
+            if self.building.len() >= BUILDS_AT_ONCE && wanted.as_ref() != Some(&name) {
+                if !later.contains(&name) {
+                    later.push_back(name);
+                }
+                continue;
+            }
+            let build = Build {
+                name: name.clone(),
+                made: None,
+                messages: self.messages.clone(),
+            };
+            let (device, queue) = (stage.device().clone(), stage.queue().clone());
+            let format = stage.format();
+            let started = std::thread::Builder::new()
+                .name("visualizer build".into())
+                .spawn(move || {
+                    let mut build = build;
+                    build.made = make(&build.name, &device, &queue, format);
+                    drop(build); // Sends the answer.
+                })
+                .inspect_err(|err| log::error!("visualizer: {err}"))
+                .is_ok();
+            if started {
+                self.building.insert(name);
+            }
+        }
+        self.prepare = later;
     }
 
     #[allow(unused_variables)]
     fn run(mut self, instance: &wgpu::Instance, mut stage: Option<Stage>) {
-        let mut visualizer: Option<(String, Box<dyn Visualizer>)> = None;
-        let mut look = 0;
         let mut last = Instant::now();
         let mut covered = false;
         let mut warned = false;
@@ -481,14 +531,17 @@ impl Thread {
         let mut checked = Instant::now();
         loop {
             let has_surface = stage.as_ref().is_some_and(Stage::has_surface);
-            let built = visualizer.as_ref().map(|(name, _)| name.as_str());
             if let Some(stage) = &stage {
-                self.build_next(stage, built);
+                self.build_next(stage);
             }
-            let unbuilt = self.wanted.is_some() && self.wanted.as_deref() != built;
+            let switch = self
+                .wanted
+                .as_deref()
+                .is_some_and(|name| self.is_ready(name));
             // Waits for work while hidden, while Android has no surface, and
-            // while what to show is being built, so it costs nothing then.
-            let message = if !self.visible || !has_surface || unbuilt {
+            // while nothing is built to show, so it costs nothing then. While
+            // another is being built, the one on screen goes on moving.
+            let message = if !self.visible || !has_surface || !(self.on || switch) {
                 self.inbox
                     .recv()
                     .map_err(|_| RecvTimeoutError::Disconnected)
@@ -505,41 +558,51 @@ impl Thread {
                     visualizer: name,
                     shown,
                 }) => {
-                    self.wanted = Some(name);
+                    // An older request is over, though it never drew. The page
+                    // ignores answers to requests it has since replaced.
+                    for (_, page) in self.waiting.drain(..) {
+                        let _ = page.send(Ok(()));
+                    }
+                    self.wanted = Some(name.clone());
                     (self.look_up)();
                     self.visible = true;
                     covered = false;
                     last = Instant::now();
                     shown_at = last;
                     frames = 0;
-                    self.waiting.push(shown);
+                    self.waiting.push((name, shown));
                     continue;
                 }
                 Ok(Message::Prepare(name)) => {
                     // Android has no GPU open until it first shows a surface.
-                    if stage.is_some() {
+                    if stage.is_some() && !self.prepare.contains(&name) {
                         self.prepare.push_back(name);
                     }
                     continue;
                 }
                 Ok(Message::Built { name, made }) => {
-                    self.building = false;
-                    let wanted = self.wanted.as_deref() == Some(name.as_str());
+                    self.building.remove(&name);
                     match (made, &stage) {
-                        // Only one is kept, to save memory. Building another still
-                        // gets its shaders into the system's cache, after which
-                        // building it again is quick.
-                        (Some(mut made), Some(stage)) if wanted || visualizer.is_none() => {
-                            let (width, height) = stage.size();
-                            made.resize(stage.device(), width, height);
-                            visualizer = Some((name, made));
-                            look = 0;
-                            last = Instant::now();
+                        (Some(mut made), Some(stage)) => {
+                            let size = stage.size();
+                            made.resize(stage.device(), size.0, size.1);
+                            // Built but not yet shown, so the first to go.
+                            self.ready.insert(
+                                0,
+                                Ready {
+                                    name,
+                                    visualizer: made,
+                                    look: 0,
+                                    size,
+                                },
+                            );
+                            self.trim();
                         }
-                        (None, _) if wanted => {
+                        (None, _) if self.wanted.as_deref() == Some(name.as_str()) => {
                             self.fail_waiting(&format!("could not build {name}"));
                             self.wanted = None;
                             self.visible = false;
+                            self.on = false;
                         }
                         _ => {}
                     }
@@ -561,12 +624,19 @@ impl Thread {
                         );
                     }
                     self.visible = false;
+                    self.on = false;
+                    self.wanted = None;
+                    // Nothing will be drawn for the pages still waiting. The
+                    // page ignores answers to requests it has since replaced.
+                    for (_, page) in self.waiting.drain(..) {
+                        let _ = page.send(Ok(()));
+                    }
                     continue;
                 }
                 Ok(Message::NextLook) => {
-                    if let Some((_, visualizer)) = &mut visualizer {
-                        look = (look + 1) % visualizer.looks();
-                        visualizer.set_look(look, false);
+                    if let Some(ready) = self.ready.last_mut().filter(|_| self.on) {
+                        ready.look = (ready.look + 1) % ready.visualizer.looks();
+                        ready.visualizer.set_look(ready.look, false);
                     }
                     continue;
                 }
@@ -625,7 +695,7 @@ impl Thread {
                             let _ = ack.send(());
                             // Nobody can see it until there is a surface again,
                             // which may take longer than the page waits.
-                            for page in self.waiting.drain(..) {
+                            for (_, page) in self.waiting.drain(..) {
                                 let _ = page.send(Ok(()));
                             }
                         }
@@ -644,21 +714,33 @@ impl Thread {
             if !stage.has_surface() {
                 continue;
             }
-            let Some((name, visualizer)) = &mut visualizer else {
+            if let Some(index) = self
+                .wanted
+                .as_deref()
+                .and_then(|wanted| self.ready.iter().position(|ready| ready.name == wanted))
+            {
+                // The most recently shown goes last.
+                let ready = self.ready.remove(index);
+                stage.follow(&ready.name);
+                self.ready.push(ready);
+                self.wanted = None;
+                self.on = true;
+                last = Instant::now();
+                self.trim();
+            }
+            let Some(ready) = self.ready.last_mut().filter(|_| self.on) else {
                 continue;
             };
-            if let Some(wanted) = &self.wanted {
-                if wanted != name {
-                    continue;
-                }
-                stage.follow(name);
-                self.wanted = None;
-            }
             // Only the last of a run of sizes is worth allocating for.
             if stage.size() != self.size {
                 stage.resize(self.size.0, self.size.1);
                 self.size = stage.size();
-                visualizer.resize(stage.device(), self.size.0, self.size.1);
+            }
+            if ready.size != stage.size() {
+                ready.size = stage.size();
+                ready
+                    .visualizer
+                    .resize(stage.device(), ready.size.0, ready.size.1);
             }
             let now = Instant::now();
             if now.duration_since(checked) >= DISPLAY_CHECK {
@@ -679,16 +761,21 @@ impl Thread {
                     Frame::default()
                 });
                 let beat = BeatState::at(self.beats.as_deref(), frame.position);
-                stage.draw(visualizer.as_mut(), dt, &frame, &beat)
+                stage.draw(ready.visualizer.as_mut(), dt, &frame, &beat)
             });
             covered = drawn == Drawn::Occluded;
             frames += u32::from(repeated.is_none() && drawn == Drawn::Presented);
             match drawn {
                 // Covered by another window, it draws once someone can see it.
                 Drawn::Presented | Drawn::Occluded => {
-                    for page in self.waiting.drain(..) {
+                    let name = ready.name.as_str();
+                    self.waiting.retain(|(wanted, page)| {
+                        if wanted != name {
+                            return true;
+                        }
                         let _ = page.send(Ok(()));
-                    }
+                        false
+                    });
                 }
                 Drawn::Lost => {
                     self.fail_waiting("lost the GPU");

@@ -36,6 +36,7 @@ import {
 } from "./store/player";
 import { useUi, type View } from "./store/ui";
 import { useVisualizer } from "./store/visualizer";
+import { openStageAfterLaunch } from "./lib/visualizer/appStage";
 import "./fonts.css";
 import "./styles.css";
 import "./details.css";
@@ -63,6 +64,7 @@ function Shell() {
     };
   }, []);
   useGlobalHotkeys();
+  useEffect(() => openStageAfterLaunch(), []);
   const view = useUi((s) => s.view);
   const visited = useUi((s) => s.visited);
   const modal = useUi((s) => s.modal);
