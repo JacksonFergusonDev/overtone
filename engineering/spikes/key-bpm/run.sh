@@ -12,6 +12,8 @@
 # local/ testing ground. Everything it reads is opened read-only or copied
 # first; outputs go to $OUT (default: a new temporary folder).
 #
+# SKIP_BEAT=1 leaves out Beat This! (the slowest step) and keeps stratum-dsp.
+#
 # usage: engineering/spikes/key-bpm/run.sh [subset size, default 300]
 set -euo pipefail
 
