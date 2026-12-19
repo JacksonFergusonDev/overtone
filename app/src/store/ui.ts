@@ -11,6 +11,8 @@ import type { SortSpec } from "../lib/sort";
 import type { QualityVerdict, TrackId, VibeId } from "../lib/types";
 
 export type View =
+  | "vibes"
+  | "tools"
   | "library"
   | "review"
   | "check"
@@ -20,6 +22,15 @@ export type View =
   | "visualizer"
   | "sync"
   | "settings";
+export function isTool(view: View): boolean {
+  return (
+    view === "review" ||
+    view === "check" ||
+    view === "duplicates" ||
+    view === "visualizer" ||
+    view === "sync"
+  );
+}
 export type TableKey = "library" | "review";
 export type Modal = "palette" | "shortcuts" | "confirm" | "scanner" | null;
 

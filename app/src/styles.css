@@ -4516,27 +4516,48 @@ details summary {
     position: relative;
   }
 
-  .sidebar .brand,
-  .sidebar-vibes {
+  .sidebar .brand {
     display: none;
   }
 
-  /* Drawer above the navigation bar. */
-  .sidebar-vibes.open {
-    position: absolute;
-    z-index: 20;
-    right: 0;
-    bottom: 100%;
-    left: 0;
+  .sidebar-vibes {
     display: flex;
     flex-direction: column;
-    max-height: 60vh;
-    padding: 0 8px 8px;
-    border-top: 1px solid var(--line-strong);
-    background: var(--panel);
-    box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.45);
+    min-height: 0;
+    flex: 1;
+    padding: 0 12px 12px;
   }
-
+  .sidebar-vibes .sidebar-heading {
+    font-size: 22px;
+    letter-spacing: normal;
+    text-transform: none;
+    color: var(--text);
+  }
+  .sidebar-vibes .vibe-actions {
+    display: flex;
+    position: static;
+    background: none;
+  }
+  .phone-tools .nav-item {
+    background: var(--panel-2);
+    padding: 16px;
+    border-radius: 14px;
+    gap: 14px;
+    font-size: 16px;
+    min-height: 60px;
+  }
+  .phone-tools .nav-item svg {
+    width: 22px;
+    height: 22px;
+    color: var(--accent);
+  }
+  .phone-tools .nav-item:active {
+    background: var(--selected-strong);
+  }
+  .nav-item {
+    touch-action: manipulation;
+    transition: none;
+  }
   .sidebar-vibes .icon-button {
     width: 40px;
     height: 40px;
@@ -4797,11 +4818,6 @@ details summary {
 }
 
 @media (max-width: 720px) {
-  /* A short fade as a tab comes up, instead of a hard cut. */
-  .view-slot:not([hidden]) {
-    animation: view-in 180ms cubic-bezier(0.2, 0, 0, 1);
-  }
-
   /* Header: title, count, and icon actions stay on one line. */
   .table-view .view-header {
     flex-wrap: nowrap;
@@ -5029,25 +5045,21 @@ details summary {
   .sidebar .nav-item {
     position: relative;
     gap: 4px;
-    min-height: 56px;
+    min-height: 64px;
     padding: 6px 0 4px;
     border-radius: 0;
     color: var(--muted);
-    font-size: 11px;
+    font-size: 13px;
     font-weight: 500;
     background: transparent;
   }
 
   .sidebar .nav-item svg {
     box-sizing: content-box;
-    width: 20px;
-    height: 20px;
-    padding: 4px 16px;
+    width: 24px;
+    height: 24px;
+    padding: 5px 14px;
     border-radius: 16px;
-    transition:
-      background-color 200ms ease,
-      color 200ms ease,
-      transform 120ms ease;
   }
 
   .sidebar .nav-item[aria-current="page"],
@@ -5063,7 +5075,8 @@ details summary {
   }
 
   .sidebar .nav-item:active svg {
-    transform: scale(0.9);
+    background: var(--selected);
+    color: var(--accent);
   }
 
   /* What needs attention shows as a badge on the icon. */
@@ -5081,7 +5094,7 @@ details summary {
     text-align: center;
   }
 
-  /* Sheets: the vibes drawer and long-press menus. */
+  /* Sheets: long-press menus. */
   .sheet-backdrop {
     display: block;
     position: fixed;
@@ -5099,14 +5112,6 @@ details summary {
     margin: 8px auto 4px;
     border-radius: 2px;
     background: var(--line-strong);
-  }
-
-  .sidebar-vibes.open {
-    border-top: none;
-    border-radius: 16px 16px 0 0;
-    background: var(--panel-2);
-    box-shadow: 0 -16px 40px rgba(0, 0, 0, 0.5);
-    animation: sheet-in 260ms cubic-bezier(0.2, 0, 0, 1);
   }
 
   .sidebar-vibes .vibe-row {
@@ -5174,8 +5179,6 @@ details summary {
 }
 
 @media (max-width: 720px) and (prefers-reduced-motion: reduce) {
-  .view-slot:not([hidden]),
-  .sidebar-vibes.open,
   .context-menu.sheet,
   .info-popover.sheet,
   .sheet-backdrop,
