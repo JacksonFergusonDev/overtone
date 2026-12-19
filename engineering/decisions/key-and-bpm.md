@@ -128,7 +128,7 @@ stratum-dsp had moved from 1.1.0 to 2.2.0 (new key templates, a new beat tracker
 | BPM within 0.5 | 40.5% | 77.7% | Beat This! 80.3% |
 | BPM octave error | 50.0% | 13.3% | Beat This! 3.8% |
 
-The key decision stands. libkeyfinder (now ported) still leads in every folder (house 79.6% against 64.8%, garage 56.6% against 43.4%), and stratum-dsp took 8 to 9 times as long in the same run (17 times at 1.1.0). For BPM, 2.2.0 is no longer a failure, and it is the one result that could change a plan: the [BPM follow-up](#follow-ups) says a library-wide BPM needs Beat This! in the audit at about 16 s per track. stratum-dsp 2.x gives 77.7% within 0.5 BPM, with drum and bass at the right octave 69.4% of the time, for a few seconds a track. Adopt it later, as the audit-time BPM estimator for tracks with no beat grid, only if that cost blocks the BPM backfill.
+The key decision stands. libkeyfinder (now ported) still leads in every folder (house 79.6% against 64.8%, garage 56.6% against 43.4%), and stratum-dsp took 8 to 9 times as long in the same run (17 times at 1.1.0), and 6 times as long on a quiet machine (1.7 s against 0.27 s a track). For BPM, 2.2.0 is no longer a failure, and it is the one result that could change a plan: the [BPM follow-up](#follow-ups) says a library-wide BPM needs Beat This! in the audit at about 16 s per track. stratum-dsp 2.x gives 77.7% within 0.5 BPM, with drum and bass at the right octave 69.4% of the time, for a few seconds a track. Adopt it later, as the audit-time BPM estimator for tracks with no beat grid, only if that cost blocks the BPM backfill.
 
 ### Recommendation
 

@@ -2,18 +2,41 @@
 
 Measured 2026-12-18 on an M3 (aarch64-apple-darwin, Rust 1.100.1). The question: which candidate crates are worth adopting, and which should be rejected? Every number below comes from the code in this folder, which is outside the Cargo workspace and never shipped.
 
-**Machine load matters.** Other sessions were building on the same Mac during every run, with a load average of 85 to 245 on 8 cores. Absolute times are upper bounds. Where a conclusion depends on noise, the comparison was run interleaved on the same machine state, and the text says so.
+**Machine load matters.** Other sessions were building on the same Mac during the December 18 runs, with a load average of 85 to 245 on 8 cores. The benchmarks were run again one at a time on a quiet machine on December 19, and [that rerun](#quiet-machine-rerun) changed the divan verdict. The verdicts below include it. The sections after the rerun record the loaded runs.
 
 ## Verdicts
 
 | Candidate | Verdict | One line |
 | --- | --- | --- |
-| divan 0.1.21 | Adopt, dev-only | Robust min and median statistics under heavy contention, half the build cost of criterion. Last release April 2025, so port to criterion if it goes unmaintained (the benches are about 10 lines each). No regression gating in CI. |
-| criterion 0.8.2 | Reject as the default | Its mean-based estimate was 4 to 25 times the true cost under contention. Baselines and `critcmp` are the one thing it does better. |
+| divan 0.1.21 | Reject | On a quiet machine its advantage is compile time alone (3.7 s against 9.5 s). Its last release was April 2025. |
+| criterion 0.8.2 | Adopt, dev-only | Stable when benches are run by hand on a quiet machine, and it can compare against saved baselines. Don't trust it on a loaded one. |
 | proptest 1.12.0 | Adopt | Found no bug in the splicer, the walkers, or the Serato codec, which is a result in itself. Shrinking is excellent. Properties run in about 9 s for 768 cases, or 3 minutes for 16,000. |
 | notify 9.0.0 | Adopt later, as a hint only | Latency is 2 to 25 ms and no path was lost in a 5,000-file storm, but events are coalesced and unreliable as facts. Use them to wake the existing scan, never to decide what changed. |
-| notify-debouncer-full 0.8.0 | Reject | Lost 7 to 21% of paths in a storm in 4 of 5 runs, each with a rescan request, and its rename pairing isn't needed for a scan that decides by path and file state. |
+| notify-debouncer-full 0.8.0 | Reject | Not needed: a scan decides by path and file state. It lost paths only under heavy load. |
 | stratum-dsp 2.2.0 | Reject for key; adopt later for a cheap library-wide BPM | Key 58.0% exact against libkeyfinder's 68.6%. BPM 77.7% within 0.5, up from 40.5% at 1.1.0. See [stratum-dsp](#stratum-dsp-220). |
+
+## Quiet-machine rerun
+
+December 19, 2026, the same Mac and code, each measurement run alone (load average about 2 to 12, mostly from the previous step).
+
+### divan against criterion
+
+| Benchmark | divan median, 5 runs | criterion estimate, 5 runs |
+| --- | --- | --- |
+| `audio_hash_wav_60s` | 5.32 to 5.35 ms | 5.32 to 5.43 ms |
+| `analyze_flac_30s` | 53.8 to 54.3 ms | 53.7 to 54.7 ms |
+| `read_metadata_flac` | 23.1 to 25.3 µs | 22.9 to 23.5 µs |
+| `serato_crate_parse/2000` | 59.9 to 64.7 µs | 96.7 to 100.2 µs |
+
+The two agree within a few percent except on the parse. That gap is most likely the harnesses timing different things: divan drops the returned value outside the timed region, and criterion's `iter` drops it inside. A clean build of a trivial bench took 3.7 s (16 s CPU, 19 crates) for divan and 9.5 s (49 s CPU, 45 crates) for criterion.
+
+Adopt criterion. Benches are run by hand on a quiet Apple Silicon machine, where noise no longer separates the two. criterion's saved baselines answer "did this get slower?", and 6 s of compile time in a dev-dependency is a small price.
+
+### The rest
+
+- **proptest:** all properties passed. The run took 9.5 s, 8.2 s of it in the tag suite.
+- **notify:** latency median 12.1 ms, max 12.3 ms. No path was lost in 6 raw storm runs. The debouncer also delivered every path in all 6 runs, so the earlier losses came with heavy load.
+- **stratum-dsp 2.2.0:** median 1,730 ms per track (median length 235 s) run sequentially, against 271 ms for libkeyfinder, which does the key only. That is 6 times as long, not 8 to 9, and 2.5 times the crate's claim of about 0.7 s. Accuracy is deterministic and was not re-measured on the full subset. Beat This! was not timed, so the BPM backfill saving is still an estimate from its earlier loaded figure.
 
 ## divan against criterion
 
@@ -61,7 +84,7 @@ Each harness ran the four benchmarks five times in a row (divan under load 85 to
 
 ### Verdict
 
-Adopt divan as the checked-in harness, as a dev-dependency of the crates that have hot paths (`overtone-audio` first). Keep it out of CI gates. Record results in decision files the way `content-hashing.md` does. The one risk is maintenance: divan 0.1.21 was released in April 2025, and criterion's last release was February 2026. The benches here show how small a port back to criterion would be.
+Superseded by the [quiet-machine rerun](#quiet-machine-rerun): adopt criterion. The loaded runs had favored divan, because contention inflates criterion's mean-based estimate.
 
 ## proptest on the tag writer and the Serato codec
 
