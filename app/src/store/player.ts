@@ -15,6 +15,7 @@ import { activeTable, useUi } from "./ui";
 
 export interface PlayerState {
   currentId: TrackId | null;
+  artwork: string | null;
   /** Active ad-hoc checked item when playing a file from Check view. */
   currentCheckId: number | null;
   currentCheckTitle: string | null;
@@ -62,6 +63,7 @@ let unmutedVolume = savedVolume(UNMUTED_VOLUME_KEY, DEFAULT_VOLUME);
 
 const initialState: PlayerState = {
   currentId: null,
+  artwork: null,
   currentCheckId: null,
   currentCheckTitle: null,
   currentCheckSubtitle: null,
@@ -216,10 +218,17 @@ function abandonDownload(): void {
 function loadCurrentTrack(track: Track): void {
   lentToDouble = false;
   abandonDownload();
+  const revision = loadRevision;
   const load = () => {
     const { playing, position } = usePlayer.getState();
     queueTransport(async () => {
       const loaded = await backend.playerLoad(track.id, playing);
+      if (
+        revision === loadRevision &&
+        usePlayer.getState().currentId === track.id
+      ) {
+        usePlayer.setState({ artwork: loaded.artwork ?? null });
+      }
       return position > 0 ? backend.playerSeek(position) : loaded;
     });
   };
@@ -228,7 +237,6 @@ function loadCurrentTrack(track: Track): void {
     return;
   }
 
-  const revision = loadRevision;
   usePlayer.setState({ downloading: true });
   queueTransport(async () => {
     await backend.playerPause();
@@ -335,6 +343,7 @@ export function playTrack(trackId: TrackId): void {
   setClockAnchor(0, duration, true);
   usePlayer.setState({
     currentId: trackId,
+    artwork: null,
     currentCheckId: null,
     currentCheckTitle: null,
     currentCheckSubtitle: null,
@@ -353,6 +362,7 @@ export function playCheckedItem(item: CheckedFile): void {
   setClockAnchor(0, duration, true);
   usePlayer.setState({
     currentId: null,
+    artwork: null,
     currentCheckId: item.id,
     currentCheckTitle: item.display_path,
     currentCheckSubtitle: item.archive_entry
@@ -379,6 +389,7 @@ export function playCheckedItemAt(item: CheckedFile, seconds: number): void {
   setClockAnchor(target, duration, true);
   usePlayer.setState({
     currentId: null,
+    artwork: null,
     currentCheckId: item.id,
     currentCheckTitle: item.display_path,
     currentCheckSubtitle: item.archive_entry
@@ -420,6 +431,7 @@ export function playTrackAt(trackId: TrackId, seconds: number): void {
   setClockAnchor(target, duration, true);
   usePlayer.setState({
     currentId: trackId,
+    artwork: null,
     currentCheckId: null,
     currentCheckTitle: null,
     currentCheckSubtitle: null,

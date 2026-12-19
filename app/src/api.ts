@@ -552,7 +552,10 @@ export const commands = {
 
   /** Native Rust audio playback and real-time NEON DSP visualizer commands. */
   playerLoad: (trackId: TrackId, autoplay: boolean) =>
-    invoke<PlaybackState>("player_load", { trackId, autoplay }),
+    invoke<PlaybackState & { artwork?: string | null }>("player_load", {
+      trackId,
+      autoplay,
+    }),
   playerPlay: () => invoke<PlaybackState>("player_play"),
   playerPause: () => invoke<PlaybackState>("player_pause"),
   playerSeek: (seconds: number) =>

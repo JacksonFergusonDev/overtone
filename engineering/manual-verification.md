@@ -12,6 +12,7 @@ alias ot='cargo run -q --release -p overtone-cli -- --library /tmp/overtone-veri
 
 ## Setup
 
+- [ ] On a phone, play tracks with and without covers. Check that swipes skip once in each direction, vertical drags do nothing, and Play and Pause work without expanding. Open the player, seek, change volume and collapse with Back. Check Quick Double, Check playback, the Visualizer and rotation.
 - [ ] On a phone, switch tabs rapidly in development and release builds. Check feedback on first and repeat taps, edit a nested vibe, and use Back from a filtered library and each tool. Rotate and verify that navigation stays usable.
 - [ ] On Android, check that **Phone name** matches the device name in Settings. Edit it and confirm the Mac lists your chosen name after pairing.
 - [x] Scan the testing ground: `ot scan local/music`. Expect about 1,151 tracks and no tag read failures. Checked December 10, 2026: 1,151 tracks. `Tokyo Drift` now reads its tags; its empty `LIST` chunk is flagged by the import check instead ("ffmpeg refuses to open the file").

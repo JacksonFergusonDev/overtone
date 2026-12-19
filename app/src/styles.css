@@ -4615,42 +4615,6 @@ details summary {
     display: none;
   }
 
-  .player {
-    flex-wrap: wrap;
-    height: auto;
-    gap: 6px 10px;
-    padding: 8px 12px;
-  }
-
-  /* The scrubber between its clocks, with the controls below. */
-  .player .clock[aria-label="Position"] {
-    order: -3;
-  }
-
-  .player .waveform {
-    order: -2;
-    flex: 1 0 calc(100% - 108px);
-    height: 30px;
-  }
-
-  .player .waveform.mapped {
-    height: 52px;
-  }
-
-  .player .clock[aria-label="Duration"] {
-    order: -1;
-  }
-
-  .player .volume {
-    display: none;
-  }
-
-  .player .now-playing {
-    flex: 1 1 120px;
-    min-width: 0;
-    max-width: none;
-  }
-
   /* Covers the page, not the player or the navigation bar. */
   .inspector {
     grid-area: main;
@@ -4996,42 +4960,159 @@ details summary {
     background: var(--selected);
   }
 
-  /* Player: a card above the navigation bar. */
-  .player {
-    gap: 4px 10px;
-    padding: 10px 14px 8px;
-    border-top-color: transparent;
+  .player.mini-player {
+    height: auto;
+    margin: 4px 10px;
+    padding: 4px 6px 4px 18px;
+    border: 1px solid var(--line);
+    border-radius: 32px;
     background: var(--panel-2);
-    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
+    touch-action: pan-y;
+    user-select: none;
   }
 
-  .player .clock {
-    font-size: 11px;
-    color: var(--muted);
-    min-width: 34px;
+  .mini-player .now-playing {
+    flex: 1;
+    max-width: none;
+    text-align: left;
+    justify-content: center;
+    min-height: 48px;
+    background: transparent;
+    color: inherit;
+    padding: 0;
+    border: none;
+    font: inherit;
+    gap: 2px;
   }
 
-  .player .clock[aria-label="Duration"] {
+  .mini-player .play-button {
+    width: 48px;
+    height: 48px;
+  }
+  .mini-player:active {
+    background: var(--raised);
+  }
+  .mini-player .np-title {
+    font-size: 15px;
+  }
+
+  .app:has(> .full-player) > :is(.main, .sidebar, .inspector) {
+    visibility: hidden;
+  }
+
+  .player.full-player {
+    grid-area: 1 / 1 / -1 / -1;
+    z-index: 10;
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr) 48px;
+    grid-template-rows: auto minmax(84px, 1fr) auto auto auto auto auto;
+    grid-template-areas:
+      "heading heading heading"
+      "cover cover cover"
+      "title title title"
+      "wave wave wave"
+      "start . end"
+      "transport transport transport"
+      "inspect volume visualizer";
+    height: auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px clamp(16px, 6vw, 40px) 20px;
+    border: none;
+    gap: clamp(4px, 1.3vh, 16px) 8px;
+    background: linear-gradient(var(--panel-2), var(--bg));
+  }
+  .player-heading {
+    grid-area: heading;
+    display: grid;
+    grid-template-columns: 48px 1fr 48px;
+    text-align: center;
+    align-items: center;
+  }
+  .player-cover {
+    grid-area: cover;
+    justify-self: center;
+    height: 100%;
+    max-width: 100%;
+    aspect-ratio: 1;
+    max-height: min(86vw, 440px);
+    display: grid;
+    place-items: center;
+    background: linear-gradient(145deg, var(--selected-strong), var(--panel-2));
+    border-radius: 18px;
+    color: var(--accent);
+    overflow: hidden;
+    box-shadow: 0 12px 28px rgb(0 0 0 / 20%);
+  }
+  .player-cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    min-height: 0;
+  }
+  .full-player .now-playing {
+    grid-area: title;
+    width: 100%;
+    max-width: none;
+    gap: 4px;
+    padding: 8px 0;
+  }
+  .full-player .np-title {
+    font-size: clamp(20px, 6vw, 28px);
+  }
+  .full-player .np-artist {
+    font-size: 16px;
+  }
+  .full-player .waveform {
+    grid-area: wave;
+    height: 56px;
+  }
+  .full-player .waveform.mapped {
+    height: 80px;
+  }
+  .full-player .clock[aria-label="Position"] {
+    grid-area: start;
+    text-align: left;
+  }
+  .full-player .clock[aria-label="Duration"] {
+    grid-area: end;
     text-align: right;
   }
-
-  .player .play-button {
-    width: 44px;
-    height: 44px;
+  .full-player .transport {
+    grid-area: transport;
+    justify-content: center;
+    gap: 6vw;
   }
-
-  .player .transport .icon-button:not(.play-button),
-  .player > .icon-button {
-    width: 40px;
-    height: 40px;
+  .full-player .icon-button {
+    width: 48px;
+    height: 48px;
   }
-
-  .player .np-title {
-    font-size: 14px;
+  .full-player .icon-button svg {
+    width: 24px;
+    height: 24px;
   }
-
-  .player .now-playing {
-    flex: 1 1 0;
+  .full-player .play-button {
+    width: 68px;
+    height: 68px;
+  }
+  .full-player .play-button svg {
+    width: 32px;
+    height: 32px;
+  }
+  .full-player > .icon-button {
+    grid-area: inspect;
+  }
+  .full-player > .icon-button + .icon-button {
+    grid-area: visualizer;
+  }
+  .full-player .volume {
+    grid-area: volume;
+    justify-content: center;
+  }
+  .full-player .volume input {
+    min-width: 0;
+    width: 100%;
+    max-width: 160px;
   }
 
   /* Navigation bar: an indicator behind the icon, as Android's own apps do. */
@@ -5166,9 +5247,8 @@ details summary {
   .toasts {
     right: 12px;
     left: 12px;
-    /* The player (up to about 118 px with a track map) and the navigation
-       bar (about 66 px) below it. */
-    bottom: calc(196px + env(safe-area-inset-bottom, 0px));
+    /* Clear the compact player and five-tab bar. */
+    bottom: calc(144px + env(safe-area-inset-bottom, 0px));
     max-width: none;
   }
 

@@ -39,6 +39,10 @@ export function handleAndroidBack(): boolean {
     closeModal();
     return true;
   }
+  if (ui.playerExpanded) {
+    useUi.setState({ playerExpanded: false });
+    return true;
+  }
   if (ui.view === "visualizer" && useVisualizer.getState().fullscreen) {
     setVisualizerFullscreen(false);
     return true;

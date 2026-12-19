@@ -41,6 +41,25 @@ afterEach(() => {
 });
 
 describe("player transport", () => {
+  it("clears the cover immediately when moving to a track without artwork", async () => {
+    vi.useFakeTimers();
+    const [first, second] = TRACKS;
+    useLibrary.setState({
+      tracks: new Map(TRACKS.map((track) => [track.id, track])),
+    });
+    const withCover = { ...playing, artwork: "/cache/now-playing/1.jpg" };
+    backend.playerLoad
+      .mockResolvedValueOnce(withCover)
+      .mockResolvedValueOnce(playing);
+    playTrack(first.id);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usePlayer.getState().artwork).toBe(withCover.artwork);
+    playTrack(second.id);
+    expect(usePlayer.getState().artwork).toBeNull();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usePlayer.getState().artwork).toBeNull();
+  });
+
   it("ignores a playing snapshot requested before pausing", async () => {
     vi.useFakeTimers();
     const track = TRACKS[0];

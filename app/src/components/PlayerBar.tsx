@@ -1,4 +1,6 @@
 import {
+  ChevronDown,
+  Music2,
   Pause,
   Play,
   ScanSearch,
@@ -7,7 +9,9 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
+import { imageSrc } from "../lib/backend";
 import { formatClock, trackTitle } from "../lib/format";
 import { ensureMusicMap, useMusicMapsReady } from "../store/musicMaps";
 import { goTo } from "../store/actions";
@@ -23,14 +27,90 @@ import { closeTrackInspect, openTrackInspect, useUi } from "../store/ui";
 import { Waveform } from "./Waveform";
 import { VisualizerIcon } from "./icons";
 
+function collapsePlayer() {
+  useUi.setState({ playerExpanded: false });
+}
+
+function MiniPlayer({
+  children,
+  play,
+}: {
+  children: ReactNode;
+  play: ReactNode;
+}) {
+  const start = useRef<{ id: number; x: number; y: number } | null>(null);
+  const dragged = useRef(false);
+  return (
+    <footer
+      className="player mini-player"
+      aria-label="Player"
+      onPointerDown={(event) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        dragged.current = false;
+        start.current = {
+          id: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+        };
+      }}
+      onPointerCancel={() => {
+        start.current = null;
+      }}
+      onPointerUp={(event) => {
+        const origin = start.current;
+        if (!origin || origin.id !== event.pointerId) return;
+        start.current = null;
+        const dx = event.clientX - origin.x;
+        const dy = event.clientY - origin.y;
+        dragged.current = Math.hypot(dx, dy) > 12;
+        if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.5)
+          skip(dx < 0 ? 1 : -1);
+      }}
+      onClickCapture={(event) => {
+        if (dragged.current && event.detail !== 0) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="now-playing"
+        aria-label="Expand player"
+        onClick={() => useUi.setState({ playerExpanded: true })}
+      >
+        {children}
+      </button>
+      {play}
+    </footer>
+  );
+}
+
+function Cover({ path }: { path: string | null }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="player-cover">
+      {path && !failed ? (
+        <img src={imageSrc(path)} alt="" onError={() => setFailed(true)} />
+      ) : (
+        <Music2 size="34%" aria-hidden="true" />
+      )}
+    </div>
+  );
+}
+
 /** Transport controls, native Rust playback status, and waveform scrubber. */
 export function PlayerBar() {
+  const phone = useMediaQuery(PHONE_LAYOUT);
+  const expanded = useUi((s) => s.playerExpanded);
+  const artwork = usePlayer((s) => s.artwork);
+  const mini = phone && !expanded;
   const currentId = usePlayer((s) => s.currentId);
   const currentCheckId = usePlayer((s) => s.currentCheckId);
   const currentCheckTitle = usePlayer((s) => s.currentCheckTitle);
   const currentCheckSubtitle = usePlayer((s) => s.currentCheckSubtitle);
   const playing = usePlayer((s) => s.playing);
-  const position = usePlayer((s) => s.position);
+  const position = usePlayer((s) => (mini ? 0 : s.position));
   const duration = usePlayer((s) => s.duration);
   const volume = usePlayer((s) => s.volume);
   const error = usePlayer((s) => s.error);
@@ -40,6 +120,9 @@ export function PlayerBar() {
   const track = useLibrary((s) =>
     currentId === null ? undefined : s.tracks.get(currentId),
   );
+  useEffect(() => {
+    if (!phone && expanded) collapsePlayer();
+  }, [phone, expanded]);
   const mapsReady = useMusicMapsReady();
 
   // The scrubber's sections and lanes, and the phrase and section jumps,
@@ -48,8 +131,79 @@ export function PlayerBar() {
     if (currentId !== null && mapsReady) void ensureMusicMap(currentId);
   }, [currentId, mapsReady]);
 
+  const play = (
+    <button
+      type="button"
+      className="icon-button play-button"
+      aria-label={playing ? "Pause (Space)" : "Play (Space)"}
+      onClick={togglePlay}
+    >
+      {playing ? (
+        <Pause size={18} aria-hidden="true" />
+      ) : (
+        <Play size={18} aria-hidden="true" />
+      )}
+    </button>
+  );
+  const info = (
+    <>
+      {" "}
+      {track ? (
+        <>
+          <span className="np-title truncate" title={trackTitle(track)}>
+            {trackTitle(track)}
+          </span>
+          <span className="np-artist truncate" title={track.tags.artist ?? ""}>
+            {error ? (
+              <span className="error-text">{error}</span>
+            ) : downloading ? (
+              "Downloading from your Mac…"
+            ) : (
+              (track.tags.artist ?? "")
+            )}
+          </span>
+        </>
+      ) : currentCheckId !== null && currentCheckTitle ? (
+        <>
+          <span className="np-title truncate" title={currentCheckTitle}>
+            {currentCheckTitle}
+          </span>
+          <span className="np-artist truncate">
+            {error ? (
+              <span className="error-text">{error}</span>
+            ) : (
+              (currentCheckSubtitle ?? "Quality check")
+            )}
+          </span>
+        </>
+      ) : (
+        <span className="dim">Nothing playing</span>
+      )}
+    </>
+  );
+  if (mini) return <MiniPlayer play={play}>{info}</MiniPlayer>;
+
   return (
-    <footer className="player" aria-label="Player">
+    <footer
+      className={phone ? "player full-player" : "player"}
+      aria-label="Player"
+    >
+      {phone && (
+        <>
+          <div className="player-heading">
+            <button
+              className="icon-button"
+              type="button"
+              aria-label="Collapse player"
+              onClick={collapsePlayer}
+            >
+              <ChevronDown aria-hidden="true" />
+            </button>
+            <strong>Now playing</strong>
+          </div>
+          <Cover key={artwork ?? currentId} path={artwork} />
+        </>
+      )}
       <div className="transport">
         <button
           type="button"
@@ -59,18 +213,7 @@ export function PlayerBar() {
         >
           <SkipBack size={16} aria-hidden="true" />
         </button>
-        <button
-          type="button"
-          className="icon-button play-button"
-          aria-label={playing ? "Pause (Space)" : "Play (Space)"}
-          onClick={togglePlay}
-        >
-          {playing ? (
-            <Pause size={18} aria-hidden="true" />
-          ) : (
-            <Play size={18} aria-hidden="true" />
-          )}
-        </button>
+        {play}
         <button
           type="button"
           className="icon-button"
@@ -81,39 +224,9 @@ export function PlayerBar() {
         </button>
       </div>
       <div className="now-playing">
-        {track ? (
-          <>
-            <span className="np-title truncate" title={trackTitle(track)}>
-              {trackTitle(track)}
-            </span>
-            <span
-              className="np-artist truncate"
-              title={track.tags.artist ?? ""}
-            >
-              {error ? (
-                <span className="error-text">{error}</span>
-              ) : downloading ? (
-                "Downloading from your Mac…"
-              ) : (
-                (track.tags.artist ?? "")
-              )}
-            </span>
-          </>
-        ) : currentCheckId !== null && currentCheckTitle ? (
-          <>
-            <span className="np-title truncate" title={currentCheckTitle}>
-              {currentCheckTitle}
-            </span>
-            <span className="np-artist truncate">
-              {error ? (
-                <span className="error-text">{error}</span>
-              ) : (
-                (currentCheckSubtitle ?? "Quality check")
-              )}
-            </span>
-          </>
-        ) : (
-          <span className="dim">Nothing playing</span>
+        {info}
+        {phone && track?.tags.album && (
+          <span className="dim truncate">{track.tags.album}</span>
         )}
       </div>
       <span className="clock num" aria-label="Position">
@@ -131,6 +244,7 @@ export function PlayerBar() {
         disabled={currentId === null}
         onClick={() => {
           if (currentId === null) return;
+          if (phone) collapsePlayer();
           if (view === "inspect" && inspectedTrackId === currentId) {
             closeTrackInspect();
           } else {

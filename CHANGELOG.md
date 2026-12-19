@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- On phones, tap the compact player to open the waveform, cover art and playback controls. Swipe left for the next track or right for the previous one.
 - On phones, five larger tabs respond without a fade. **Vibes** has its own page. Open **Tools** for **Needs review**, **Check**, **Duplicates** and **Visualizer**.
 - When you pair your phone, Overtone fills in its Android device name. You can edit it before pairing.
 - The visualizers use much less memory. Only the one on screen keeps its full-size pictures, which cuts what all six hold by up to two thirds, and a minute after you leave the Visualizer, Overtone keeps only the last one you watched ready. On a Mac, only that one is prepared at launch; the others get ready when you open the Visualizer.

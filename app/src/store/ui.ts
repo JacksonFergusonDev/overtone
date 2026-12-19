@@ -52,6 +52,7 @@ export interface TableState {
 
 export interface UiState {
   view: View;
+  playerExpanded: boolean;
   /** Views shown at least once; they stay mounted and are hidden when inactive. */
   visited: ReadonlySet<View>;
   /** Vibe chosen in the sidebar; filters the library to it and its children. */
@@ -85,6 +86,7 @@ const table = (sort: SortSpec): TableState => ({
 
 const initialState: UiState = {
   view: "library",
+  playerExpanded: false,
   visited: new Set<View>(["library"]),
   vibeFilter: null,
   tables: {
@@ -109,6 +111,7 @@ export function resetUi(): void {
 export function setView(view: View): void {
   useUi.setState((state) => ({
     view,
+    playerExpanded: false,
     visited: state.visited.has(view)
       ? state.visited
       : new Set([...state.visited, view]),

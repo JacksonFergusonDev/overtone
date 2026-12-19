@@ -71,6 +71,53 @@ describe("Touch layout", () => {
     expect(backend.playerLoad).toHaveBeenCalledOnce();
   });
 
+  it("keeps the scrubber behind the compact player and collapses on Back", async () => {
+    const { user } = await renderApp();
+    await user.click(rows()[0]);
+    const player = within(screen.getByLabelText("Player"));
+    expect(player.queryByLabelText("Position")).toBeNull();
+    await user.click(player.getByRole("button", { name: /Pause/ }));
+    expect(usePlayer.getState().playing).toBe(false);
+    await user.click(player.getByLabelText("Expand player"));
+    expect(screen.getByLabelText("Position")).toBeVisible();
+    expect(screen.getByLabelText("Volume")).toBeVisible();
+    act(() => {
+      expect(handleAndroidBack()).toBe(true);
+    });
+    expect(screen.getByLabelText("Expand player")).toBeVisible();
+    expect(screen.queryByLabelText("Position")).toBeNull();
+  });
+
+  it("skips in either direction without opening the player on swipe", async () => {
+    const { user } = await renderApp();
+    // Delta is missing, so transport skips it.
+    const [first, , second] = rows();
+    await user.click(first);
+    const pill = screen.getByLabelText("Expand player");
+    const swipe = (x: number, y: number) => {
+      fireEvent.pointerDown(pill, {
+        pointerId: 1,
+        isPrimary: true,
+        button: 0,
+        clientX: 120,
+        clientY: 120,
+      });
+      fireEvent.pointerUp(pill, {
+        pointerId: 1,
+        clientX: 120 + x,
+        clientY: 120 + y,
+      });
+      fireEvent.click(pill, { detail: 1 });
+    };
+    swipe(-90, 2);
+    expect(usePlayer.getState().currentId).toBe(Number(second.dataset.id));
+    swipe(65, 95);
+    expect(usePlayer.getState().currentId).toBe(Number(second.dataset.id));
+    swipe(80, 5);
+    expect(usePlayer.getState().currentId).toBe(Number(first.dataset.id));
+    expect(useUi.getState().playerExpanded).toBe(false);
+  });
+
   it("selects several tracks from the long-press menu", async () => {
     const { user } = await renderApp();
     const [first, second] = rows();

@@ -19,13 +19,21 @@ use crate::ipc::MediaCommand;
 use crate::media::{NowPlayingTrack, cache_artwork};
 use crate::state::AppState;
 
+/// The artwork belongs to this load, not to subsequent transport updates.
+#[derive(serde::Serialize)]
+pub struct LoadedTrack {
+    #[serde(flatten)]
+    playback: PlaybackState,
+    artwork: Option<PathBuf>,
+}
+
 /// Loads a library track into the native Rust audio engine and optionally starts playback.
 #[tauri::command]
 pub async fn player_load(
     state: State<'_, AppState>,
     track_id: TrackId,
     autoplay: bool,
-) -> Result<PlaybackState, CommandError> {
+) -> Result<LoadedTrack, CommandError> {
     let (path, duration_sec, mut now_playing) = state.with_library(|library| {
         let track = library.track(track_id)?;
         let duration = track
@@ -66,9 +74,9 @@ pub async fn player_load(
     })
     .await
     .map_err(|err| join_error(&err))??;
-    now_playing.artwork = artwork;
+    now_playing.artwork.clone_from(&artwork);
     state.media().set_track(now_playing, &playback);
-    Ok(playback)
+    Ok(LoadedTrack { playback, artwork })
 }
 
 #[tauri::command]
