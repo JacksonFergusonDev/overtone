@@ -18,6 +18,7 @@ use overtone_visualizer::music::Moment;
 use overtone_visualizer::oscilloscope::{self, Oscilloscope};
 use overtone_visualizer::pace::Level;
 use overtone_visualizer::particles::{self, Particles};
+use overtone_visualizer::pulsar::{self, Pulsar};
 
 /// The files the beat model needs inside the model directory.
 const MODEL_FILES: [&str; 2] = ["beat_this_small.onnx", "mel_spectrogram.onnx"];
@@ -30,6 +31,7 @@ pub enum Choice {
     Ink(ink::Quality),
     Oscilloscope(oscilloscope::Quality),
     Fractal,
+    Pulsar(pulsar::Quality),
 }
 
 /// Options that mean something to only some visualizers.
@@ -112,8 +114,18 @@ impl Options {
                 }
                 Ok(Choice::Fractal)
             }
+            Some("pulsar") => {
+                if self.grid.is_some() || self.detail.is_some() {
+                    return Err("--grid and --detail don't go with --scene pulsar".to_string());
+                }
+                let usual = pulsar::Quality::default();
+                Ok(Choice::Pulsar(pulsar::Quality {
+                    particles: self.particles.unwrap_or(usual.particles),
+                    ..usual
+                }))
+            }
             Some(other) => Err(format!(
-                "no scene {other:?}: use particles, blackHole, ink, oscilloscope, or fractal"
+                "no scene {other:?}: use particles, blackHole, ink, oscilloscope, fractal, or pulsar"
             )),
         }
     }
@@ -136,6 +148,7 @@ impl Choice {
                 "prisms",
                 "star",
             ],
+            Self::Pulsar(_) => &["lighthouse", "disk", "magnetar"],
         }
     }
 
@@ -146,6 +159,7 @@ impl Choice {
             Self::Ink(_) => "Overtone Ink",
             Self::Oscilloscope(_) => "Overtone Oscilloscope",
             Self::Fractal => "Overtone Fractal",
+            Self::Pulsar(_) => "Overtone Pulsar",
         }
     }
 
@@ -167,6 +181,9 @@ impl Choice {
                 Scene::Oscilloscope(Box::new(Oscilloscope::new(device, queue, format, quality)))
             }
             Self::Fractal => Scene::Fractal(Box::new(Fractal::new(device, queue, format))),
+            Self::Pulsar(quality) => {
+                Scene::Pulsar(Box::new(Pulsar::new(device, queue, format, quality)))
+            }
         }
     }
 }
@@ -178,6 +195,7 @@ pub enum Scene {
     Ink(Box<Ink>),
     Oscilloscope(Box<Oscilloscope>),
     Fractal(Box<Fractal>),
+    Pulsar(Box<Pulsar>),
 }
 
 macro_rules! each {
@@ -188,6 +206,7 @@ macro_rules! each {
             Scene::Ink($inner) => $call,
             Scene::Oscilloscope($inner) => $call,
             Scene::Fractal($inner) => $call,
+            Scene::Pulsar($inner) => $call,
         }
     };
 }
@@ -225,6 +244,7 @@ impl Scene {
             Self::Ink(scene) => scene.status(events),
             Self::Oscilloscope(scene) => scene.status(),
             Self::Fractal(scene) => scene.status(events),
+            Self::Pulsar(scene) => scene.status(events),
         }
     }
 }

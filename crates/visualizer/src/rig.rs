@@ -103,7 +103,32 @@ pub struct Dots {
     kernel: wgpu::ComputePipeline,
     placing: wgpu::BindGroup,
     placed: wgpu::BindGroup,
+    /// How many particles the layer places and draws now.
     count: u32,
+    /// How many its memory holds, which is what it was made with.
+    capacity: u32,
+}
+
+impl Dots {
+    /// Places and draws only the first `count` particles, from 1 up to the
+    /// layer's capacity as `dots` asserts. A scene draws fewer this way when
+    /// the computer is busy, and lights each remaining particle more.
+    /// Taking the first ones thins the layer evenly only because every
+    /// particle's seed is drawn independently of its index (`seeds` below),
+    /// so keep any structure out of how `place` uses `index`.
+    pub fn set_shown(&mut self, count: u32) {
+        self.count = count.clamp(1, self.capacity);
+    }
+
+    /// How many particles it places and draws now.
+    pub const fn count(&self) -> u32 {
+        self.count
+    }
+
+    /// How many particles it can place and draw.
+    pub const fn capacity(&self) -> u32 {
+        self.capacity
+    }
 }
 
 impl Rig {
@@ -287,6 +312,7 @@ impl Rig {
                 &[buffer.as_entire_binding()],
             ),
             count,
+            capacity: count,
         }
     }
 

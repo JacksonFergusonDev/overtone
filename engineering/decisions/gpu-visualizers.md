@@ -144,6 +144,30 @@ Choices worth keeping:
 - The only way to draw less is a smaller picture (`set_level`), so Fractal asks for the page's quality steps (`pace::PAGE`), which change the picture's size and nothing else: the rings cost the same on every pixel. The grade samples the picture with filtering, and rings narrower than a few pixels fade to their average, so a smaller picture stays calm. The picture is capped at 2,160 pixels on its short side, so a 5K display in fullscreen draws 3840×2160 and enlarges it, which the soft, filtered rings hide.
 - The page's `fwidth` ring widths and moire guard are unchanged, so the rings stay smooth at any picture size.
 
+## How Pulsar works
+
+Pulsar is a port of the page's former WebGL version (`pulsarScene.ts`, `pulsarShader.ts`, `pulsarMotion.ts` with its test, and `hitHistory.ts`, deleted in the same change and still in Git history; the page's engine no longer builds or draws it). It keeps the look and the musical behaviour but is not pixel for pixel the same picture. It runs on the shared [rig](#the-rig), like Fractal, because the WebGL version drew HDR light, bloomed it, and graded it with `filmGrade`.
+
+Six layers of particles are placed each frame by the rig's compute pass from their seeds: the field lines of the star's magnetic dipole (105,000), the accretion disk (145,000), the beams (60,000), the quake plasma a snare throws off the crust (42,000), the shell of a drop (130,000), and the dust that sings with the vocal (14,000). That is the page's 496,000 particles. The quake and blast layers are placed and drawn only while a snare or a drop has them in flight. `pulsar/motion.rs` turns the music into the page's numbers (it is `pulsarMotion.ts` with its tests, plus the new ones) and reads the shared music events, levels, and music map from the `Moment` rather than keeping its own copies.
+
+1. **Fog** (`fog.wgsl`, a rig light pass at a fixed low resolution, 22 ray steps): the haze the star glows through, tinted by the section's colors, thickened by dust and tension.
+2. **Star** (`star.wgsl`, a light pass that reads the fog through group 3, drawn first into the rig's picture): the surface, its limb, the crust that cracks on a snare, and the spectrum written round the equator. Past the glow's reach the nine reads of the spectrum are skipped.
+3. **Particles** (the six layers, additive, with depth of field).
+4. **Bloom** (the rig's) and **grade** (`grade.wgsl`, `Rig::grade`): bends the picture away from the drop's front, splits the colors a little, darkens the edges in a build, and develops the picture with the film look.
+
+Choices worth keeping:
+
+- Colors are `beat.music.palette`, which already glides and leans toward the next section, so Pulsar does not ease them again. Bar timing is `beat.phase` and `beat.bar_seconds`, keeping the last bar length while the grid is lost, as `pulsarMotion.ts` did. The spin locks to the bar while there is a grid.
+- Singing is `max(vocal * 0.85, mids * (1 - drive) * 0.6)`, as the page's shader had it, with the map's eased vocal level.
+- Build-ups come from the shared events' tension, which includes the map's anticipation.
+- Hits swell in over a few frames (`envelope`), as [the guidelines](../visualizers.md) ask.
+- `show()` clears Pulsar's own hits, drop, flare, bass swell, energy, kick, and glints, as the page's reset did, and nothing shared: the events and levels belong to the stage's conductor.
+- The spectrum is smoothed as the page's `damp` was (rising in 0.032 s, falling in 0.14 s). The star's turn is kept within one turn so it stays exact over long sessions.
+- A kick's waveform is copied to the GPU only when a kick stores a new one, and the spectrum every frame.
+- To draw less, the quality steps draw a share of every layer's particles (`Dots::set_shown`) and light each remaining particle more to keep the picture as bright. Taking the first particles of a layer thins it evenly only because every seed is drawn independently of its index. All layers shrink by one factor, so a count above what a layer can hold (`MAX_PARTICLES`) cannot happen. The picture and the fog also shrink on the slowest steps.
+- The three looks (lighthouse, disk, magnetar) blend over 1.2 s, as the page's did.
+- The shaders avoid writing through dynamic indexes into arrays and vectors, which Direct3D's FXC compiler rejects.
+
 ## Measurements
 
 Apple M3, macOS 27.2.1, dev profile with optimized dependencies, December 12, 2026. Each is the best of three runs of 240 frames from 57 s into the same garage track, rendered offscreen as fast as possible.
@@ -175,6 +199,15 @@ Black Hole, measured the same way on December 17, 2026, on the same M3 while oth
 | Step 3 | 2560×1720 | 5.6 to 6.2 ms |
 | Step 4 | 2560×1720 | 3.3 to 3.5 ms |
 
+Pulsar, measured the same way on December 18, 2026, with the release profile (`cargo run --release`), at the default 496,000 particles, in the fastest tenth of frames. The machine was not checked to be idle, so repeat on an idle one before relying on small differences. The default step ladder (`pace::NATIVE`) thins the particles and shrinks the fog and picture, and Pulsar uses it:
+
+| Pulsar | Picture | GPU time | Time per frame |
+| --- | --- | --- | --- |
+| Step 0 | 2560×1720 | 6.2 ms | 6.8 ms |
+| Step 1 | 2560×1720 | 4.9 ms | 5.3 ms |
+| Step 2 | 2560×1720 | 3.3 ms | 3.6 ms |
+| Step 3 | 2560×1720 | 2.0 ms | 2.3 ms |
+
 The Particles default fits a 60 Hz display on an M3 but not a 120 Hz one, which allows 8.3 ms. Other programs were using the Mac, so repeat these on an idle one before relying on small differences.
 
 To measure again, run the `capture` example with `--bench`:
@@ -196,7 +229,7 @@ wgpu's advantage over WebGL 2 is compute shaders: the GPU can keep a large state
 It gains little when every pixel can be worked out on its own from the time and the music, as in a ray-marched scene, a tunnel, or a waveform on a screen. The same shader on the same GPU costs and looks about the same. For the current ones:
 
 - **Black Hole:** yes, at the maintainer's request, so that Particles, Black Hole, and Ink run the same way and share the native pace. Most of its work is still tracing light for each pixel, which compute shaders don't make cheaper by themselves, so the port keeps the original's picture rather than changing it (see [How Black Hole works](#how-black-hole-works)). Its dust and gas are the parts that could gain from a simulation later.
-- **Pulsar, Oscilloscope, and Fractal:** yes (Fractal: see [How Fractal works](#how-fractal-works)), at the maintainer's request, so that every visualizer runs in one place and the page drops WebGL and three.js. They gain little from compute shaders on their own, so they move onto the shared [rig](#the-rig) and keep their pictures, with what wgpu adds (storage buffers, any number of passes, and a shared clock) used where it helps. Oscilloscope is the first to have moved (see [How Oscilloscope works](#how-oscilloscope-works)): its waveform lives in a storage buffer of floats and its afterglow is a ping-pong pass.
+- **Pulsar, Oscilloscope, and Fractal:** yes, and all three have moved (see [How Pulsar works](#how-pulsar-works), [How Oscilloscope works](#how-oscilloscope-works), and [How Fractal works](#how-fractal-works)), at the maintainer's request, so that every visualizer runs in one place and the page drops WebGL and three.js. They gain little from compute shaders on their own, so they move onto the shared [rig](#the-rig) and keep their pictures, with what wgpu adds (storage buffers, any number of passes, and a shared clock) used where it helps. Oscilloscope is the first to have moved (see [How Oscilloscope works](#how-oscilloscope-works)): its waveform lives in a storage buffer of floats and its afterglow is a ping-pong pass.
 - **The retro visualizers:** no. They are drawn by a single fragment shader each, and the same shader would run on the same GPU and look the same.
 - **New visualizers** built on fluids, flocks, cloth, or millions of particles: start them in `crates/visualizer`.
 

@@ -38,6 +38,8 @@ pub mod pace;
 #[cfg(feature = "gpu")]
 pub mod particles;
 #[cfg(feature = "gpu")]
+pub mod pulsar;
+#[cfg(feature = "gpu")]
 pub mod rig;
 #[cfg(feature = "gpu")]
 pub mod stage;

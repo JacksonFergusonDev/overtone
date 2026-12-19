@@ -19,6 +19,7 @@ use overtone_visualizer::music::Conductor;
 use overtone_visualizer::oscilloscope::{self, Oscilloscope};
 use overtone_visualizer::pace::Display;
 use overtone_visualizer::particles::{Particles, Quality};
+use overtone_visualizer::pulsar::{self, Pulsar};
 #[cfg(target_os = "linux")]
 use overtone_visualizer::stage::Sink;
 use overtone_visualizer::stage::{Drawn, Stage};
@@ -29,7 +30,14 @@ use crate::ipc::StageArea;
 use crate::stage::look_up_display;
 
 /// The visualizers drawn here, by their names in the page.
-pub const VISUALIZERS: &[&str] = &["particles", "blackHole", "ink", "oscilloscope", "fractal"];
+pub const VISUALIZERS: &[&str] = &[
+    "particles",
+    "blackHole",
+    "ink",
+    "oscilloscope",
+    "fractal",
+    "pulsar",
+];
 
 /// Longest the simulation steps at once, so a stall doesn't launch it.
 const LONGEST_STEP: f32 = 1.0 / 20.0;
@@ -907,6 +915,12 @@ fn make(
             oscilloscope::Quality::default(),
         )),
         "fractal" => Box::new(Fractal::new(device, queue, format)),
+        "pulsar" => Box::new(Pulsar::new(
+            device,
+            queue,
+            format,
+            pulsar::Quality::default(),
+        )),
         _ => return None,
     };
     log::info!("visualizer: built {name} in {:.0?}", started.elapsed());

@@ -12,13 +12,11 @@ import {
   type ParsedVisualizerFrame,
 } from "./frame";
 import { MusicEvents } from "./musicEvents";
-import { PulsarScene } from "./pulsarScene";
 import type { MusicState } from "./musicMap";
 import { ScenePaces, type AskPace } from "./scenePace";
 import {
   BarCadence,
   SceneShuffle,
-  SceneVariations,
   BassImpact,
   type SceneBars,
   type SceneClock,
@@ -52,6 +50,7 @@ export const NATIVE_SCENES: ReadonlySet<VisualizerScene> = new Set([
   "ink",
   "oscilloscope",
   "fractal",
+  "pulsar",
 ]);
 
 /** The display's own pixel ratio, before the pace lowers it. */
@@ -62,7 +61,6 @@ function fullPixelRatio(): number {
 export class VisualizerEngine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly stage: HdrStage;
-  private readonly pulsar: PulsarScene;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 160);
   private readonly spectrumBytes = new Uint8Array(SPECTRUM_BINS);
@@ -120,9 +118,6 @@ export class VisualizerEngine {
     oscilloscope: new THREE.Group(),
   };
 
-  private readonly variations = {
-    pulsar: new SceneVariations(),
-  };
   private readonly kickImpact = new BassImpact();
 
   private readonly cadence = new BarCadence();
@@ -160,8 +155,6 @@ export class VisualizerEngine {
     this.renderer.setPixelRatio(fullPixelRatio());
     this.scene.background = new THREE.Color(0x06080f);
     this.stage = new HdrStage(this.renderer);
-    this.pulsar = new PulsarScene(this.renderer, this.stage, this.uniforms);
-    this.scenes.pulsar.add(this.pulsar.mesh);
 
     this.scene.add(...Object.values(this.scenes));
     this.paces.start(this.activeScene);
@@ -181,7 +174,6 @@ export class VisualizerEngine {
     this.renderer.compileAsync(this.scene, this.camera).catch(() => {
       // Scenes still compile lazily on first render if this fails.
     });
-    this.pulsar.precompile();
   }
 
   /** The scene on screen, which Shuffle picks for itself. */
@@ -233,9 +225,6 @@ export class VisualizerEngine {
   }
 
   private showScene(scene: VisualizerScene): void {
-    if (scene === "pulsar" && this.activeScene !== scene) {
-      this.pulsar.reset();
-    }
     const changed = this.activeScene !== scene;
     this.activeScene = scene;
     if (changed) {
@@ -271,7 +260,6 @@ export class VisualizerEngine {
       this.uniforms.uResolution.value,
     );
     this.stage.resize(resolution.x, resolution.y);
-    this.pulsar.resize(resolution.x, resolution.y);
   }
 
   renderFrame(
@@ -366,39 +354,6 @@ export class VisualizerEngine {
     const { activeScene } = this;
     if (advance) this.lookChanged = true;
     if (this.drawnElsewhere(activeScene)) return;
-    if (activeScene in this.variations) {
-      const variations =
-        this.variations[activeScene as keyof typeof this.variations];
-      variations.update(dt, advance && this.selection !== "shuffle");
-      uniforms.uVariants.value.setScalar(0);
-      uniforms.uVariants.value.setComponent(
-        variations.current,
-        1 - variations.blend,
-      );
-      if (variations.next !== variations.current) {
-        uniforms.uVariants.value.setComponent(
-          variations.next,
-          variations.blend,
-        );
-      }
-    }
-
-    // A native scene that isn't showing, because its GPU failed, leaves only
-    // the background; the view says why.
-    switch (activeScene) {
-      case "pulsar":
-        if (advance) this.pulsar.motion.reseed();
-        this.pulsar.update(
-          dt,
-          this.events,
-          beat,
-          this.levels,
-          frame.waveform,
-          uniforms.uVariants.value,
-        );
-        break;
-    }
-
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -422,7 +377,6 @@ export class VisualizerEngine {
 
   dispose(): void {
     this.disposed = true;
-    this.pulsar.dispose();
     this.stage.dispose();
     this.spectrumTexture.dispose();
     this.scene.traverse((object) => {

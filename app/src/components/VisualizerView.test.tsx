@@ -26,7 +26,7 @@ async function openVisualizer() {
 }
 
 describe("Visualizers that only Rust draws", () => {
-  it("says where Particles runs when there is no native stage", async () => {
+  it("says where Particles and Pulsar run when there is no native stage", async () => {
     const { user } = await openVisualizer();
     await user.click(screen.getByRole("button", { name: "Particles" }));
     expect(
@@ -35,7 +35,11 @@ describe("Visualizers that only Rust draws", () => {
       ),
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Pulsar" }));
-    expect(screen.queryByText(/runs only in the Overtone app/)).toBeNull();
+    expect(
+      await screen.findByText(
+        "Pulsar runs only in the Overtone app on macOS, Windows, Linux, and Android.",
+      ),
+    ).toBeInTheDocument();
   });
 });
 
