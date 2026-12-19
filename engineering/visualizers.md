@@ -45,7 +45,7 @@ Once it's approved, add the kind to the list above, with any exceptions it was g
 ## Looks and transitions
 
 - **Looks differ in shape, not only color.** Each visualizer has at least three, and returning to one brings back a variation of it. Repetition was the first complaint about the old Pulsar.
-- **Change by transforming, not by fading.** The same matter becomes the next shape: particles stream from one structure to the other, a waveform peels into its bands. You should never see two pictures on top of each other, or the old one dissolve.
+- **Change by transforming, not by fading.** The same matter becomes the next shape: particles stream from one structure to the other, a waveform peels into its bands. You should never see two pictures on top of each other, or the old one dissolve. The one exception is switching from one visualizer to another, by you or by **Shuffle**: two visualizers share no matter, so the stage dissolves from the old one's last picture into the new one's live picture over 0.6 s (`fade.rs`), easing in and out, with brightness kept even.
 - **The path matters as much as the ends.** Keep structure visible all the way. Neighbors travel together, and the old pull fades exactly as the new one grows.
 - **Change on the music.** A look changes when a section starts or every 8 or 16 bars within it (`BarCadence`), and never just before a drop.
 
@@ -59,7 +59,7 @@ Once it's approved, add the kind to the list above, with any exceptions it was g
 ## Building one
 
 - **Motion is separate from drawing.** A motion class turns events into positions and strengths, and tests cover it without a GPU.
-- **Share the pipeline.** On the web side, use `HdrStage`, `MusicEvents`, and `HitHistory`. Use wgpu when the picture needs compute shaders ([what benefits](decisions/gpu-visualizers.md#which-visualizers-belong-in-wgpu)).
+- **Share the pipeline.** Build new visualizers in `crates/visualizer`. Draw HDR light through the [rig](decisions/gpu-visualizers.md#the-rig) (`rig.rs`), and use the music events (`events.rs`) and hits (`hits.rs`). Reach for compute shaders where the picture gains from them ([what benefits](decisions/gpu-visualizers.md#which-visualizers-belong-in-wgpu)).
 - **One implementation for every system.** Scale quality down for weaker hardware instead of writing a fallback version. A wgpu visualizer has no WebGL copy: when the GPU fails, the page says so.
 - **Credit the source.** A port or an adaptation names its author and links the project in the app (`credits.ts`), the changelog, and the source file, and follows its license. Ask authors who publish without a license, or write your own.
 - **Try it on real tracks.** Use at least a house or garage track and a drum and bass track, each with a build and a drop, and look at stills and at motion. Add what only a person can judge to the [manual checklist](manual-verification.md).
