@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- The Visualizer has a **Cover tint** button that leans every visualizer's colors toward the playing track's artwork, nudged by its key. It is off until you turn it on.
 - On a Mac with an HDR display, the Visualizer has an **HDR** button that lets glints and bright cores go brighter than white. It is off until you turn it on. **Ink** looks the same either way.
 - The visualizers use much less memory. Only the one on screen keeps its full-size pictures, which cuts what all six hold by up to two thirds, and a minute after you leave the Visualizer, Overtone keeps only the last one you watched ready. On a Mac, only that one is prepared at launch; the others get ready when you open the Visualizer.
 - **Particles**, **Black Hole**, **Ink**, and **Fractal** no longer start cold when you switch to them. A visualizer shown in the middle of a drop opens with the drop already in progress, and loudness is judged against the track's measured range from the first second, so the picture isn't flat for the first few seconds of a track.

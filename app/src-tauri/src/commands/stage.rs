@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use overtone_core::model::{BeatStructure, MusicMap, TrackId};
+use overtone_audio::tags::read_cover_art;
+use overtone_core::model::{BeatStructure, MusicMap, MusicalKey, TrackId};
 use overtone_visualizer::levels::LoudnessReference;
 use tauri::{AppHandle, Manager, Runtime, State, Webview};
 
@@ -56,6 +57,19 @@ pub async fn set_native_hdr<R: Runtime>(
     tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().stage().set_hdr(enabled))
         .await
         .map_err(|err| join_error(&err))?
+}
+
+/// Turns the artwork tint of the native visualizers on or off.
+#[tauri::command]
+pub async fn set_native_cover_tint<R: Runtime>(
+    app: AppHandle<R>,
+    enabled: bool,
+) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>().stage().set_cover_tint(enabled)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
 }
 
 /// Builds `visualizer` ahead of time, so that showing it is instant.
@@ -133,9 +147,15 @@ pub(crate) trait TrackSink {
         map: Option<MusicMap>,
         reference: Option<LoudnessReference>,
     ) -> Result<(), CommandError>;
+    /// How far the artwork and key turn the picture's hues, in radians.
+    fn turn(&self, _angle: f32) {}
 }
 
 impl TrackSink for crate::stage::Stage {
+    fn turn(&self, angle: f32) {
+        self.set_turn(angle);
+    }
+
     fn holds(&self, track: TrackId) -> bool {
         self.holds_track(track)
     }
@@ -169,15 +189,44 @@ pub(crate) fn follow_track(
     }
     sink.begin(track)?;
     let Some(id) = track else {
+        sink.turn(0.0);
         return Ok(());
     };
-    match stored_track_data(state, id) {
+    let data = stored_track_data(state, id);
+    // After the map, which the picture needs sooner.
+    let turn = track_turn(state, id).unwrap_or(0.0);
+    sink.turn(turn);
+    match data {
         Ok((map, reference)) => sink.finish(track, map, reference),
         Err(err) => {
             sink.finish(track, None, None)?;
             Err(err)
         }
     }
+}
+
+/// The turn of hues that the track's artwork and key ask for.
+fn track_turn(state: &AppState, track_id: TrackId) -> Result<f32, CommandError> {
+    let (path, key) = state.with_library(|library| {
+        let track = library.track(track_id)?;
+        Ok((
+            std::path::PathBuf::from(&track.path),
+            track.tags.key.clone(),
+        ))
+    })?;
+    // Read outside the library's lock: the file may be on a slow drive.
+    let art = read_cover_art(&path)
+        .and_then(|bytes| image::load_from_memory(&bytes).ok())
+        .and_then(|cover| {
+            let small = cover.thumbnail(64, 64).to_rgb8();
+            let pixels: Vec<[u8; 3]> = small.pixels().map(|pixel| pixel.0).collect();
+            overtone_visualizer::tint::dominant_hue(&pixels)
+        });
+    let camelot = key
+        .as_deref()
+        .and_then(MusicalKey::parse)
+        .map(MusicalKey::camelot_number);
+    Ok(overtone_visualizer::tint::turn(art, camelot))
 }
 
 /// The track's stored music map, from Music Understanding or Overtone's own

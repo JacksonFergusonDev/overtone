@@ -95,6 +95,8 @@ enum Message {
     Display(Display, f32),
     /// Whether the person asked for HDR highlights.
     Hdr(bool),
+    /// How far to turn the picture's hues, in radians.
+    Turn(f32),
     #[cfg(target_os = "android")]
     Surface(overtone_underlay::SurfaceEvent),
     /// Asks which visualizers are built and whether each holds pictures.
@@ -304,6 +306,7 @@ impl Renderer {
             display: None,
             hdr: false,
             headroom: 1.0,
+            turn: 0.0,
             building: HashSet::new(),
             prepare: VecDeque::new(),
             shelf: Shelf::default(),
@@ -440,6 +443,10 @@ impl Renderer {
         let _ = self.messages.send(Message::Hdr(hdr));
     }
 
+    pub fn set_turn(&self, angle: f32) {
+        let _ = self.messages.send(Message::Turn(angle));
+    }
+
     pub fn set_beats(&self, beats: Option<BeatStructure>) {
         let _ = self.messages.send(Message::Beats(beats.map(Box::new)));
     }
@@ -512,6 +519,8 @@ struct Thread {
     hdr: bool,
     /// How far past white the display can go.
     headroom: f32,
+    /// How far to turn the picture's hues.
+    turn: f32,
     /// Visualizers being built.
     building: HashSet<String>,
     /// Visualizers to build before anyone asks for them.
@@ -759,6 +768,13 @@ impl Thread {
                     }
                     continue;
                 }
+                Ok(Message::Turn(turn)) => {
+                    self.turn = turn;
+                    if let Some(stage) = &mut stage {
+                        stage.set_turn(turn);
+                    }
+                    continue;
+                }
                 Ok(Message::Beats(beats)) => {
                     self.conductor.set_beats(beats);
                     continue;
@@ -804,6 +820,7 @@ impl Thread {
                                 match pollster::block_on(Stage::open(instance, surface)) {
                                     Ok(mut opened) => {
                                         opened.warm();
+                                        opened.set_turn(self.turn);
                                         if let Some(display) = self.display {
                                             opened.set_display(display);
                                         }
@@ -1148,6 +1165,7 @@ mod tests {
             display: None,
             hdr: false,
             headroom: 1.0,
+            turn: 0.0,
             building: HashSet::new(),
             prepare: VecDeque::new(),
             shelf: Shelf::lingering(Duration::from_secs(2)),

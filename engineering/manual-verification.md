@@ -680,3 +680,10 @@ On a Mac whose display has EDR headroom, such as a MacBook Pro's built-in displa
 - [ ] In a dim room, open **Particles**, **Black Hole**, **Pulsar**, **Fractal** and **Oscilloscope** and toggle **HDR** on each. Glints and cores go past white and the rest looks the same. Judge whether it is better or only brighter, and that nothing glares or flashes on a drop.
 - [ ] Toggle **HDR** while a track plays and while a transition runs: the picture rebuilds within a few seconds and no switch afterwards looks wrong.
 - [ ] With **HDR** on, drag the window to a display without HDR and back. The picture follows within a second or two, with nothing clipped flat or washed out.
+
+## Visualizer cover tint
+
+See [artwork and key tint](decisions/cover-tint.md).
+
+- [ ] Turn **Cover tint** on and play tracks whose covers are strongly red, green and blue, then one with grey artwork and no key. Each visualizer leans toward the cover within about a second, still reads as itself, and keeps its darkness. Judge whether 25 degrees is visible enough without looking wrong, especially on **Pulsar**'s lighthouse colors and **Ink**'s pigments.
+- [ ] With it on, switch visualizers and tracks during a transition: the hues ease, with no jump or flash, and the frame rate holds on **Particles**.

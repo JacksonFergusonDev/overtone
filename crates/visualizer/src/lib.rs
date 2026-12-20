@@ -26,6 +26,7 @@ pub mod pulsar;
 pub mod reload;
 pub mod rig;
 pub mod stage;
+pub mod tint;
 pub mod transition;
 
 use music::Moment;

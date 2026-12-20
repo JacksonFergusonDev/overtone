@@ -13,6 +13,7 @@ use crate::frame::BeatState;
 use crate::gpu;
 use crate::music::Moment;
 use crate::pace::{self, Display, Level, Pace};
+use crate::tint::Tinter;
 use crate::transition::{Allow, Plan, Transitions};
 
 /// What became of a frame.
@@ -215,6 +216,11 @@ pub struct Stage {
     drawn_at: Instant,
     blitter: wgpu::util::TextureBlitter,
     held: Option<Held>,
+    /// Built the first time there is a turn.
+    tinter: Option<Tinter>,
+    /// How far the picture's hues are turned, and where that is heading.
+    turn: f32,
+    wanted_turn: f32,
     transitions: Transitions,
     /// The time tests see, so a transition's progress is never left to chance.
     #[cfg(test)]
@@ -309,6 +315,9 @@ impl Stage {
             current: String::new(),
             drawn_at: Instant::now(),
             held: None,
+            tinter: None,
+            turn: 0.0,
+            wanted_turn: 0.0,
             #[cfg(test)]
             frozen: None,
             #[cfg(test)]
@@ -447,6 +456,9 @@ impl Stage {
     pub fn rest(&mut self) {
         self.held = None;
         self.transitions.stop();
+        if let Some(tinter) = &mut self.tinter {
+            tinter.rest();
+        }
     }
 
     #[cfg_attr(not(test), allow(clippy::unused_self))]
@@ -496,9 +508,16 @@ impl Stage {
         surface.configure(&self.device, &self.config);
         self.blitter = wgpu::util::TextureBlitter::new(&self.device, format);
         self.transitions = self.transitions.rebuilt(format);
+        self.tinter = None;
         self.rest();
         self.disturb();
         true
+    }
+
+    /// Turns the hues of everything shown toward `angle` radians, over about
+    /// a second. See [`crate::tint`].
+    pub fn set_turn(&mut self, angle: f32) {
+        self.wanted_turn = angle;
     }
 
     /// Restarts the measuring of the current visualizer's pace, if it has one.
@@ -632,7 +651,20 @@ impl Stage {
             clock.start(&mut encoder);
         }
         let held = self.held.as_ref().map(|held| view_of(&held.texture));
-        let target = held.as_ref().unwrap_or(&view);
+        let shown_in = held.as_ref().unwrap_or(&view);
+        // With a turn, everything is drawn aside first and turned into place.
+        self.turn += (self.wanted_turn - self.turn) * (dt * 3.0).min(1.0);
+        let turned = self.turn.abs() > 0.005;
+        let aside = turned.then(|| {
+            let (device, format) = (&self.device, self.config.format);
+            self.tinter
+                .get_or_insert_with(|| Tinter::new(device, format))
+                .target(device, (self.config.width, self.config.height), format)
+        });
+        if !turned && let Some(tinter) = &mut self.tinter {
+            tinter.rest();
+        }
+        let target = aside.as_ref().unwrap_or(shown_in);
         // While a switch lasts, the new picture goes to the transition first.
         let now = self.now();
         let arriving = self.transitions.target(now);
@@ -661,8 +693,18 @@ impl Stage {
             self.transitions
                 .draw(&self.queue, &mut encoder, target, now);
         }
+        if let (Some(aside), Some(tinter)) = (&aside, &self.tinter) {
+            tinter.draw(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                aside,
+                shown_in,
+                self.turn,
+            );
+        }
         if let Some(clock) = &mut self.clock {
-            clock.stop(&mut encoder, target);
+            clock.stop(&mut encoder, shown_in);
         }
         if let Some(held) = &held {
             self.blitter.copy(&self.device, &mut encoder, held, &view);
@@ -1633,6 +1675,36 @@ mod tests {
     /// `TRANSITION_SHEETS`, to look at: `TRANSITION_SHEETS=/tmp/x cargo test
     /// -p overtone-visualizer --lib sheets -- --ignored`.
     #[test]
+    fn a_turn_of_hues_changes_the_picture_and_its_absence_does_not() {
+        let Some((mut stage, shared, _instance)) = stage_of(8) else {
+            return;
+        };
+        let mut red = Fill(wgpu::Color {
+            r: 0.6,
+            g: 0.05,
+            b: 0.05,
+            a: 1.0,
+        });
+        let mut last = |stage: &mut Stage| {
+            let frame = Frame::default();
+            let mut conductor = crate::music::Conductor::default();
+            let beat = conductor.step(1.0, &frame);
+            stage.draw(&mut red, 1.0, &conductor.moment(&frame, &beat));
+            let frames = shared.frames.lock().unwrap();
+            frames.last().expect("a frame").0[..4].to_vec()
+        };
+        let plain = last(&mut stage);
+        stage.set_turn(0.4);
+        let turned = last(&mut stage);
+        assert!(!stage.failed.load(Ordering::Acquire), "a GPU error");
+        assert_ne!(plain, turned);
+        // BGRA: red turned one way gains green, toward orange.
+        assert!(turned[1] > plain[1], "{plain:?} {turned:?}");
+        stage.set_turn(0.0);
+        assert_eq!(last(&mut stage), plain);
+    }
+
+    #[test]
     fn every_visualizer_and_transition_draws_in_extended_range() {
         use crate::music::Conductor;
         let Some((stage, _shared, _instance)) = stage_of(8) else {
@@ -1641,6 +1713,7 @@ mod tests {
         let (device, queue, format) = (stage.device(), stage.queue(), gpu::HDR_OUTPUT);
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         Transitions::new(device, format).build_now();
+        let _ = Tinter::new(device, format);
         let visualizers: [Box<dyn Visualizer>; 6] = [
             Box::new(crate::particles::Particles::new(
                 device,

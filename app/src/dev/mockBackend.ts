@@ -1317,6 +1317,7 @@ export function createMockBackend(): (
       case "set_native_beats":
       case "set_native_track":
       case "set_native_hdr":
+      case "set_native_cover_tint":
       case "media_subscribe":
       case "set_keep_display_awake":
         return null;

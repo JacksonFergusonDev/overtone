@@ -49,6 +49,10 @@ pub struct Stage {
     /// Whether the person asked for HDR highlights, kept for a renderer that
     /// starts later.
     hdr: std::sync::atomic::AtomicBool,
+    /// Whether the person asked for the artwork tint, and the playing
+    /// track's turn of hues.
+    cover_tint: std::sync::atomic::AtomicBool,
+    turn: std::sync::atomic::AtomicU32,
 }
 
 /// Finds the limits of the display that shows `webview` and passes them on,
@@ -182,6 +186,7 @@ impl Stage {
             _ => {
                 let started = renderer::Renderer::start(webview, player)?;
                 started.set_hdr(self.hdr.load(std::sync::atomic::Ordering::Relaxed));
+                started.set_turn(self.shown_turn());
                 *slot = Some(started.clone());
                 Ok(started)
             }
@@ -192,6 +197,30 @@ impl Stage {
     pub fn set_hdr(&self, hdr: bool) -> Result<(), CommandError> {
         self.hdr.store(hdr, std::sync::atomic::Ordering::Relaxed);
         self.with(|renderer| renderer.set_hdr(hdr))
+    }
+
+    /// Lets the artwork and key tint the visualizers.
+    pub fn set_cover_tint(&self, on: bool) -> Result<(), CommandError> {
+        self.cover_tint
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+        self.with(|renderer| renderer.set_turn(self.shown_turn()))
+    }
+
+    /// Notes the playing track's turn of hues, shown if the tint is on.
+    pub fn set_turn(&self, angle: f32) {
+        self.turn
+            .store(angle.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        // Fails only if the lock is poisoned, and then nothing is drawn.
+        let _ = self.with(|renderer| renderer.set_turn(self.shown_turn()));
+    }
+
+    fn shown_turn(&self) -> f32 {
+        use std::sync::atomic::Ordering;
+        if self.cover_tint.load(Ordering::Relaxed) {
+            f32::from_bits(self.turn.load(Ordering::Relaxed))
+        } else {
+            0.0
+        }
     }
 
     pub fn set_area(&self, area: StageArea) -> Result<(), CommandError> {
@@ -300,6 +329,12 @@ impl Stage {
     pub fn set_hdr(&self, _hdr: bool) -> Result<(), CommandError> {
         Ok(())
     }
+
+    pub fn set_cover_tint(&self, _on: bool) -> Result<(), CommandError> {
+        Ok(())
+    }
+
+    pub fn set_turn(&self, _angle: f32) {}
 
     pub fn set_beats(&self, _beats: Option<BeatStructure>) -> Result<(), CommandError> {
         Ok(())
