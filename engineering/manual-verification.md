@@ -668,3 +668,10 @@ Only on a ProMotion Mac. See [120 Hz frame pacing](decisions/visualizer-120hz-pa
 ## Shader hot reload
 
 - [ ] Run `cargo run -p overtone-visualizer --features hot-reload --example particles -- <track> --scene pulsar`, play, and edit a number in `crates/visualizer/src/pulsar/shaders/grade.wgsl`. The picture rebuilds within a few seconds with the track still playing, the visualizer keeps its look, and nothing jumps. Then break the shader (misspell a variable): the window keeps drawing the last good picture and the terminal shows the line and column of the error. Fix it and the picture comes back. (The `capture --watch` path was run and works; the window was not.)
+
+## Folder watching (spike, not wired in)
+
+[Crate evaluations](spikes/crate-evaluations/README.md) measured `notify` on the internal APFS volume only. Before wiring a watcher into the server or the app, check the cases the spike couldn't:
+
+- [ ] Run `WATCH_DIR=/Volumes/<drive>/scratch cargo run --release --bin watch_spike` in `engineering/spikes/crate-evaluations` (the folder must exist) for an external APFS drive, an exFAT USB stick, and an SMB share. Note which of them deliver events, how late, and whether the storm loses paths.
+- [ ] Unplug the external drive while a storm of files is arriving and confirm the watcher reports an error or a rescan request rather than going quiet.

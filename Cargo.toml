@@ -70,6 +70,8 @@ sha2 = "0.11.3"
 clap = { version = "4", features = ["derive"] }
 comfy-table = "8.0.1"
 cpal = "0.18.2"
+# Benchmarks, run by hand with `just bench`. See engineering/decisions/benchmarks-and-property-tests.md.
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 dirs = "7"
 ebur128 = "0.1.11"
 encase = "0.13.0"
@@ -92,6 +94,7 @@ rayon = "1.12"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 log = "0.4.29"
 png = "0.18.1"
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 pollster = "1.0.3"
 quick-xml = "0.42"
 # Draws the pairing QR code in a terminal. No image support: a headless server only needs text. Surveyed in engineering/decisions/home-server-pairing.md.
