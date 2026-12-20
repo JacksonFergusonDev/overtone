@@ -1,7 +1,11 @@
 //! Renders a visualizer offline, one fixed 1/60 s step at a time,
 //! so a look can be reviewed and compared without playing anything.
 //!
-//! `capture <track> --at 41.3,41.8,42.4 [--scene particles|blackHole|ink|oscilloscope|fractal|pulsar] [--look 0] [--then LOOK@SECONDS,...] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--music FILE.json] [--bench | --govern HZ]`
+//! `capture <track> --at 41.3,41.8,42.4 [--scene particles|blackHole|ink|oscilloscope|fractal|pulsar] [--look 0] [--then LOOK@SECONDS,...] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--music FILE.json] [--bench | --passes | --govern HZ]`
+//!
+//! `--watch` (needs `--features hot-reload`) draws again, and rewrites the
+//! sheet, each time a `.wgsl` file changes. A shader that doesn't compile is
+//! reported and the last sheet stays.
 //!
 //! `--steps 0,3@57.5` starts at quality step 0 and heads for step 3 at 57.5 s,
 //! the way the app does when frames run late. `--govern HZ` draws as if for a
@@ -39,7 +43,7 @@ use overtone_visualizer::music::Conductor;
 use overtone_visualizer::pace::{Display, Level, NATIVE, Pace};
 use shared::{Choice, Options, Scene};
 
-const USAGE: &str = "usage: capture <track> --at T1,T2,... [--scene particles|blackHole|ink|oscilloscope|fractal|pulsar] [--look N] [--then LOOK@SECONDS,...] [--size WxH] [--out FILE.png] [--cols N] [--lead SECONDS] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--music FILE.json] [--bench | --govern HZ]
+const USAGE: &str = "usage: capture <track> --at T1,T2,... [--scene particles|blackHole|ink|oscilloscope|fractal|pulsar] [--look N] [--then LOOK@SECONDS,...] [--size WxH] [--out FILE.png] [--cols N] [--lead SECONDS] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--music FILE.json] [--bench | --passes | --govern HZ]
        capture --frames FILE.bin [--beats FILE.json] --at T1,T2,... (same options)";
 const FPS: f64 = 60.0;
 const STEP: f32 = 1.0 / 60.0;
@@ -74,9 +78,13 @@ struct Args {
     /// Quality steps to head for, and when.
     steps: Vec<(usize, f64)>,
     bench: bool,
+    /// Time each pass of each frame (implies `--bench`).
+    passes: bool,
     govern: Option<f32>,
     /// A serialized `MusicMap` for the track.
     music: Option<PathBuf>,
+    /// Draw again whenever a shader file changes.
+    watch: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -91,13 +99,24 @@ fn parse_args() -> Result<Args, String> {
     let mut lead = 8.0;
     let mut options = Options::default();
     let mut bench = false;
+    let mut passes = false;
     let mut steps = Vec::new();
     let mut govern = None;
     let mut music = None;
+    let mut watch = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--bench" {
             bench = true;
+            continue;
+        }
+        if arg == "--watch" {
+            watch = true;
+            continue;
+        }
+        if arg == "--passes" {
+            bench = true;
+            passes = true;
             continue;
         }
         if arg == "-h" || arg == "--help" {
@@ -215,8 +234,10 @@ fn parse_args() -> Result<Args, String> {
         scene,
         steps,
         bench,
+        passes,
         govern,
         music,
+        watch,
     })
 }
 
@@ -385,7 +406,9 @@ impl Target {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
@@ -554,7 +577,7 @@ fn run(args: &Args) -> Result<(), String> {
     let (_adapter, device, queue) = shared::gpu(None, &instance);
     let target = Target::new(&device, args.size.0, args.size.1);
     let started = Instant::now();
-    let mut scene = args.scene.open(&device, &queue, FORMAT);
+    let mut scene = args.scene.try_open(&device, &queue, FORMAT)?;
     eprintln!("built the shaders in {:.0?}", started.elapsed());
     scene.resize(&device, args.size.0, args.size.1);
     scene.set_look(args.look, true);
@@ -652,6 +675,16 @@ fn run(args: &Args) -> Result<(), String> {
             }
         }
         wait(&device, None);
+        if args.passes {
+            return passes(
+                args,
+                (&device, &queue),
+                &target,
+                &mut scene,
+                &mut conductor,
+                &inputs,
+            );
+        }
         let mut clock = GpuClock::new(&device, &queue);
         let mut work = Vec::new();
         let started = Instant::now();
@@ -696,6 +729,138 @@ fn run(args: &Args) -> Result<(), String> {
 
     write_sheet(&args.out, &cells, args.cols, args.size)?;
     println!("wrote {}", args.out.display());
+    Ok(())
+}
+
+/// Draws each frame alone, waits for it, and prints how long each pass took.
+///
+/// `chain` is the time a pass adds to the frame: from the later of its own
+/// start and the end of the pass before, to its end. `alone` is its own
+/// start to its own end. Passes with nothing to wait for (such as the haze,
+/// which only needs the light the splat is also reading) start together, and
+/// then `alone` counts the time twice.
+fn passes(
+    args: &Args,
+    (device, queue): (&wgpu::Device, &wgpu::Queue),
+    target: &Target,
+    scene: &mut Scene,
+    conductor: &mut Conductor,
+    inputs: &[Frame],
+) -> Result<(), String> {
+    use overtone_visualizer::probe::{self, Kind};
+    if !probe::enable(device, queue) {
+        return Err("this GPU cannot time passes".to_string());
+    }
+    let mut order: Vec<String> = Vec::new();
+    let mut chain: std::collections::HashMap<String, Vec<f64>> = std::collections::HashMap::new();
+    let mut alone: std::collections::HashMap<String, Vec<f64>> = std::collections::HashMap::new();
+    let mut spans = Vec::new();
+    let mut walls = Vec::new();
+    let mut clock = GpuClock::new(device, queue);
+    let mut clocked = Vec::new();
+    for frame in inputs {
+        let beat = conductor.step(STEP, frame);
+        scene.update(STEP, &conductor.moment(frame, &beat));
+        probe::start();
+        let started = Instant::now();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        if let Some(clock) = &mut clock {
+            clocked.extend(clock.read(device));
+            clock.start(&mut encoder);
+        }
+        scene.render(queue, &mut encoder, &target.view);
+        if let Some(clock) = &mut clock {
+            clock.stop(&mut encoder, &target.view);
+        }
+        probe::resolve(&mut encoder);
+        queue.submit([encoder.finish()]);
+        if let Some(clock) = &mut clock {
+            clock.submitted(queue);
+        }
+        wait(device, None);
+        walls.push(started.elapsed().as_secs_f64() * 1e3);
+        let timed = probe::read(device);
+        let Some(first) = timed.iter().find(|t| t.kind == Kind::Compute) else {
+            continue;
+        };
+        if std::env::var_os("PROBE_RAW").is_some() {
+            for pass in &timed {
+                eprintln!(
+                    "{:>22} {:?} begin {:8.3} end {:8.3} ms",
+                    pass.label,
+                    pass.kind,
+                    (pass.begin - first.begin) * 1e3,
+                    (pass.end - first.begin) * 1e3
+                );
+            }
+            eprintln!();
+        }
+        let mut previous = first.begin;
+        let mut this_chain = std::collections::HashMap::<String, f64>::new();
+        let mut this_alone = std::collections::HashMap::<String, f64>::new();
+        for pass in &timed {
+            if !order.contains(&pass.label) {
+                order.push(pass.label.clone());
+            }
+            let from = match pass.kind {
+                Kind::Compute => previous.max(pass.begin),
+                Kind::After => previous,
+            };
+            *this_chain.entry(pass.label.clone()).or_default() += (pass.end - from).max(0.0) * 1e3;
+            if pass.kind == Kind::Compute {
+                *this_alone.entry(pass.label.clone()).or_default() +=
+                    (pass.end - pass.begin).max(0.0) * 1e3;
+            }
+            previous = previous.max(pass.end);
+        }
+        spans.push((previous - first.begin) * 1e3);
+        for (label, ms) in this_chain {
+            chain.entry(label).or_default().push(ms);
+        }
+        for (label, ms) in this_alone {
+            alone.entry(label).or_default().push(ms);
+        }
+    }
+    let median = |v: &[f64]| {
+        let mut v = v.to_vec();
+        v.sort_by(f64::total_cmp);
+        v.get(v.len() / 2).copied().unwrap_or(f64::NAN)
+    };
+    let skip = 20.min(inputs.len() / 2);
+    println!(
+        "per pass at {}x{}, median of {} frames, each run alone on the GPU",
+        args.size.0,
+        args.size.1,
+        inputs.len() - skip
+    );
+    println!("   chain      alone  pass");
+    for label in &order {
+        let c = &chain[label];
+        let c = &c[skip.min(c.len())..];
+        let alone_ms = alone.get(label).map_or(String::from("      -"), |a| {
+            format!("{:7.3}", median(&a[skip.min(a.len())..]))
+        });
+        println!("{:8.3} ms {alone_ms} ms  {label}", median(c));
+    }
+    if let Some(clock) = &mut clock {
+        wait(device, None);
+        clocked.extend(clock.read(device));
+    }
+    println!(
+        "{:8.3} ms  frame time by clock.rs (median of {}): first compute pass to the end of the last render pass",
+        median(
+            &clocked
+                .iter()
+                .map(|&c| f64::from(c) * 1e3)
+                .collect::<Vec<_>>()
+        ),
+        clocked.len()
+    );
+    println!(
+        "{:8.3} ms  GPU span of a frame (median)\n{:8.3} ms  wall time of a frame run alone, with encoding and waiting",
+        median(&spans[skip.min(spans.len())..]),
+        median(&walls[skip..])
+    );
     Ok(())
 }
 
@@ -796,7 +961,45 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if let Err(message) = run(&args) {
+    let first = run(&args);
+    if args.watch {
+        watch(&args, first);
+    }
+    if let Err(message) = first {
         fail(&message);
     }
+}
+
+#[cfg(feature = "hot-reload")]
+fn watch(args: &Args, first: Result<(), String>) -> ! {
+    let watcher = overtone_visualizer::reload::watch()
+        .unwrap_or_else(|err| fail(&format!("cannot watch the shaders: {err}")));
+    if let Err(message) = first {
+        eprintln!("error: {message}");
+    }
+    eprintln!("watching the shaders; edit a .wgsl file (Ctrl-C to stop)");
+    loop {
+        let changed = watcher.wait(Duration::from_secs(3600));
+        if changed.is_empty() {
+            continue;
+        }
+        let started = Instant::now();
+        let names: Vec<_> = changed
+            .iter()
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect();
+        eprintln!("changed: {}", names.join(", "));
+        match run(args) {
+            Ok(()) => eprintln!("reloaded in {:.0?}", started.elapsed()),
+            Err(message) => eprintln!(
+                "error after {:.0?}, keeping the last sheet: {message}",
+                started.elapsed()
+            ),
+        }
+    }
+}
+
+#[cfg(not(feature = "hot-reload"))]
+fn watch(_: &Args, _: Result<(), String>) -> ! {
+    fail("--watch needs --features hot-reload");
 }

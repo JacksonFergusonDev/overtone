@@ -28,8 +28,8 @@ use tauri::{Runtime, Webview};
 
 use crate::error::CommandError;
 use crate::ipc::StageArea;
-use crate::stage::look_up_display;
 use crate::stage::shelf::Shelf;
+use crate::stage::{Headroom, look_up_display};
 
 /// The visualizers drawn here, by their names in the page.
 pub const VISUALIZERS: &[&str] = &[
@@ -74,6 +74,8 @@ enum Message {
     Built {
         name: String,
         made: Option<Box<dyn Visualizer>>,
+        /// What it was built to draw in.
+        format: wgpu::TextureFormat,
     },
     /// Android reports sizes with its surface events instead.
     #[cfg(not(target_os = "android"))]
@@ -89,7 +91,12 @@ enum Message {
         map: Option<Arc<MusicMap>>,
         reference: Option<LoudnessReference>,
     },
-    Display(Display),
+    /// The display's limits, and how far past white it can go.
+    Display(Display, Headroom),
+    /// Whether the person asked for HDR highlights.
+    Hdr(bool),
+    /// The hue to pull the picture's colors toward, in radians.
+    Hue(Option<f32>),
     #[cfg(target_os = "android")]
     Surface(overtone_underlay::SurfaceEvent),
     /// Asks which visualizers are built and whether each holds pictures.
@@ -281,8 +288,8 @@ impl Renderer {
         let found = messages.clone();
         let look_up: LookUp = Box::new(move || {
             let found = found.clone();
-            look_up_display(&page, move |display| {
-                let _ = found.send(Message::Display(display));
+            look_up_display(&page, move |display, headroom| {
+                let _ = found.send(Message::Display(display, headroom));
             });
         });
         look_up();
@@ -297,6 +304,9 @@ impl Renderer {
             visible: false,
             wanted: None,
             display: None,
+            hdr: false,
+            headroom: Headroom::default(),
+            hue: None,
             building: HashSet::new(),
             prepare: VecDeque::new(),
             shelf: Shelf::default(),
@@ -429,6 +439,14 @@ impl Renderer {
         let _ = self.messages.send(Message::NextLook);
     }
 
+    pub fn set_hdr(&self, hdr: bool) {
+        let _ = self.messages.send(Message::Hdr(hdr));
+    }
+
+    pub fn set_hue(&self, hue: Option<f32>) {
+        let _ = self.messages.send(Message::Hue(hue));
+    }
+
     pub fn set_beats(&self, beats: Option<BeatStructure>) {
         let _ = self.messages.send(Message::Beats(beats.map(Box::new)));
     }
@@ -497,6 +515,12 @@ struct Thread {
     wanted: Option<String>,
     /// Most recent display info, re-applied if `Stage` opens lazily on Android.
     display: Option<Display>,
+    /// Whether the person asked for HDR highlights.
+    hdr: bool,
+    /// How far past white the display can go.
+    headroom: Headroom,
+    /// The hue to pull the picture's colors toward.
+    hue: Option<f32>,
     /// Visualizers being built.
     building: HashSet<String>,
     /// Visualizers to build before anyone asks for them.
@@ -535,6 +559,29 @@ impl Thread {
         }
     }
 
+    /// Draws in HDR if it was asked for and the display can show it. A change
+    /// drops every visualizer built for the old format. The one on screen is
+    /// asked for again, and while the Visualizer is closed so is the one kept
+    /// ready. Each comes back with the look it had.
+    fn apply_hdr(&mut self, stage: &mut Stage) {
+        if !stage.set_hdr(self.hdr && self.headroom.potential > 1.0) {
+            return;
+        }
+        if self.on && self.wanted.is_none() {
+            self.wanted = self.shelf.ready.last().map(|ready| ready.name.clone());
+        }
+        self.on = false;
+        self.wait = None;
+        let dropped = self.shelf.take_down();
+        if self.visible {
+            // Once the one on screen has drawn, it asks for the rest.
+            self.prepare.clear();
+        } else {
+            self.prepare.extend(dropped);
+        }
+        release(stage);
+    }
+
     /// Stops drawing, and frees the memory that only drawing needs.
     fn leave(&mut self, stage: Option<&mut Stage>) {
         self.visible = false;
@@ -557,6 +604,11 @@ impl Thread {
     /// the drawing thread must not build either.
     fn build_next(&mut self, stage: &Stage) {
         let wanted = self.wanted.clone().filter(|_| self.visible);
+        if wanted.is_none() && self.hdr && self.display.is_none() {
+            // Whether to build for HDR depends on the display, which is about
+            // to answer.
+            return;
+        }
         let mut later = VecDeque::new();
         let prepare = std::mem::take(&mut self.prepare);
         for name in wanted.iter().cloned().chain(prepare) {
@@ -576,6 +628,7 @@ impl Thread {
             let build = Build {
                 name: name.clone(),
                 made: None,
+                format: stage.format(),
                 messages: self.messages.clone(),
             };
             let (device, queue) = (stage.device().clone(), stage.queue().clone());
@@ -676,9 +729,12 @@ impl Thread {
                     }
                     continue;
                 }
-                Ok(Message::Built { name, made }) => {
+                Ok(Message::Built { name, made, format }) => {
                     self.building.remove(&name);
-                    if let Some(made) = made {
+                    if stage.as_ref().is_some_and(|stage| stage.format() != format) {
+                        // HDR was switched while it was being built.
+                        self.prepare.push_back(name);
+                    } else if let Some(made) = made {
                         // It gets its pictures when it is first drawn.
                         self.shelf.add(name, made);
                     } else if self.wanted.as_deref() == Some(name.as_str()) {
@@ -717,6 +773,20 @@ impl Thread {
                     }
                     continue;
                 }
+                Ok(Message::Hdr(hdr)) => {
+                    self.hdr = hdr;
+                    if let Some(stage) = &mut stage {
+                        self.apply_hdr(stage);
+                    }
+                    continue;
+                }
+                Ok(Message::Hue(hue)) => {
+                    self.hue = hue;
+                    if let Some(stage) = &mut stage {
+                        stage.set_hue(hue);
+                    }
+                    continue;
+                }
                 Ok(Message::Beats(beats)) => {
                     self.conductor.set_beats(beats);
                     continue;
@@ -733,10 +803,13 @@ impl Thread {
                     self.conductor.set_track_data(track, map, reference);
                     continue;
                 }
-                Ok(Message::Display(display)) => {
+                Ok(Message::Display(display, headroom)) => {
                     self.display = Some(display);
+                    self.headroom = headroom;
                     if let Some(stage) = &mut stage {
                         stage.set_display(display);
+                        self.apply_hdr(stage);
+                        stage.set_headroom(headroom.current);
                     }
                     continue;
                 }
@@ -760,6 +833,7 @@ impl Thread {
                                 match pollster::block_on(Stage::open(instance, surface)) {
                                     Ok(mut opened) => {
                                         opened.warm();
+                                        opened.set_hue(self.hue);
                                         if let Some(display) = self.display {
                                             opened.set_display(display);
                                         }
@@ -975,6 +1049,7 @@ fn release(stage: &Stage) {
 /// instead of leaving the page waiting.
 struct Build {
     name: String,
+    format: wgpu::TextureFormat,
     made: Option<Box<dyn Visualizer>>,
     messages: Sender<Message>,
 }
@@ -984,6 +1059,7 @@ impl Drop for Build {
         let _ = self.messages.send(Message::Built {
             name: std::mem::take(&mut self.name),
             made: self.made.take(),
+            format: self.format,
         });
     }
 }
@@ -1100,6 +1176,9 @@ mod tests {
             visible: false,
             wanted: None,
             display: None,
+            hdr: false,
+            headroom: Headroom::default(),
+            hue: None,
             building: HashSet::new(),
             prepare: VecDeque::new(),
             shelf: Shelf::lingering(Duration::from_secs(2)),

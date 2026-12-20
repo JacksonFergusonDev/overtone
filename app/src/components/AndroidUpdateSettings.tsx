@@ -31,7 +31,7 @@ function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Checks for and installs newer Android APKs from the rolling `android-latest` prerelease. */
+/** Checks for and installs newer Android APKs from immutable `android-<versionCode>` prereleases. */
 export function AndroidUpdateCard() {
   const [status, setStatus] = useState<AndroidUpdateStatus | null>(null);
   const [checking, setChecking] = useState(false);
@@ -163,9 +163,8 @@ export function AndroidUpdateCard() {
       </div>
 
       <p className="hint">
-        Checks the rolling <code>android-latest</code> build from{" "}
-        <code>main</code>, verifies its SHA-256 digest, and launches Android's
-        in-place installer.
+        Checks the latest Android prerelease from <code>main</code>, verifies
+        its SHA-256 digest, and launches Android's in-place installer.
       </p>
 
       {status && (

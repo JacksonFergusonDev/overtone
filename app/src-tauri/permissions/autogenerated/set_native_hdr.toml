@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-native-hdr"
+description = "Enables the set_native_hdr command without any pre-configured scope."
+commands.allow = ["set_native_hdr"]
+
+[[permission]]
+identifier = "deny-set-native-hdr"
+description = "Denies the set_native_hdr command without any pre-configured scope."
+commands.deny = ["set_native_hdr"]

@@ -540,6 +540,16 @@ impl Transitions {
         }
     }
 
+    /// The same transitions for another `format`, with what was asked of
+    /// these, compiling their shaders.
+    pub fn rebuilt(&self, format: wgpu::TextureFormat) -> Self {
+        let mut new = Self::new(&self.device, format);
+        new.reduced_motion = self.reduced_motion;
+        new.last_flash = self.last_flash;
+        new.warm();
+        new
+    }
+
     /// Compiles the shaders on a thread of their own. A switch before they are
     /// done is a plain cut.
     pub fn warm(&self) {

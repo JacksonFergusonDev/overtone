@@ -128,6 +128,8 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         native::next_native_look,
         native::set_native_beats,
         native::set_native_track,
+        native::set_native_hdr,
+        native::set_native_cover_tint,
         companion::companion_server_status,
         companion::companion_start_server,
         companion::companion_stop_server,
@@ -361,6 +363,11 @@ mod tests {
             ("native_visualizers", serde_json::json!({})),
             ("hide_native_visualizer", serde_json::json!({})),
             ("set_native_beats", serde_json::json!({ "beats": null })),
+            ("set_native_hdr", serde_json::json!({ "enabled": false })),
+            (
+                "set_native_cover_tint",
+                serde_json::json!({ "enabled": false }),
+            ),
             (
                 "set_native_track",
                 serde_json::json!({ "trackId": null, "reload": false }),

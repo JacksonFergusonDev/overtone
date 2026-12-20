@@ -118,6 +118,8 @@
     "allow-next-native-look",
     "allow-set-native-beats",
     "allow-set-native-track",
+    "allow-set-native-hdr",
+    "allow-set-native-cover-tint",
     "allow-companion-server-status",
     "allow-companion-start-server",
     "allow-companion-stop-server",

@@ -20,9 +20,13 @@ mod noise;
 pub mod oscilloscope;
 pub mod pace;
 pub mod particles;
+pub mod probe;
 pub mod pulsar;
+#[cfg(feature = "hot-reload")]
+pub mod reload;
 pub mod rig;
 pub mod stage;
+pub mod tint;
 pub mod transition;
 
 use music::Moment;

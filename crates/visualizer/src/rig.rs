@@ -61,6 +61,7 @@ struct Globals {
     resolution: Vec2,
     time: f32,
     dt: f32,
+    headroom: f32,
 }
 
 #[derive(ShaderType)]
@@ -85,6 +86,7 @@ pub struct Rig {
     up: wgpu::RenderPipeline,
     draw_dots: wgpu::RenderPipeline,
     sized: Option<Sized>,
+    headroom: f32,
 }
 
 /// Everything that depends on the picture's size.
@@ -237,6 +239,7 @@ impl Rig {
             up,
             draw_dots,
             sized: None,
+            headroom: 1.0,
         }
     }
 
@@ -451,6 +454,11 @@ impl Rig {
         self.sized.as_ref().map_or((2, 2), |sized| sized.size)
     }
 
+    /// How far past SDR white the grade may go, from the next `set_time` on.
+    pub fn set_headroom(&mut self, headroom: f32) {
+        self.headroom = headroom;
+    }
+
     /// Sets the clock for this frame, in seconds: the time and the time
     /// since the last frame.
     pub fn set_time(&self, queue: &wgpu::Queue, time: f32, dt: f32) {
@@ -464,6 +472,7 @@ impl Rig {
                 resolution,
                 time,
                 dt,
+                headroom: self.headroom,
             },
         );
     }
@@ -478,7 +487,7 @@ impl Rig {
     pub fn place(&self, encoder: &mut wgpu::CommandEncoder, layers: &[(&Dots, &wgpu::BindGroup)]) {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("place particles"),
-            timestamp_writes: None,
+            timestamp_writes: crate::probe::compute("place particles"),
         });
         pass.set_bind_group(0, &self.shared, &[]);
         for (dots, scene) in layers {

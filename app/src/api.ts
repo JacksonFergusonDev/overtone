@@ -603,6 +603,12 @@ export const commands = {
   hideNativeVisualizer: () => invoke<void>("hide_native_visualizer"),
   /** Morphs the native visualizer to its next look. */
   nextNativeLook: () => invoke<void>("next_native_look"),
+  /** Lets the brightest light in native visualizers go past white. */
+  setNativeHdr: (enabled: boolean) =>
+    invoke<void>("set_native_hdr", { enabled }),
+  /** Tints native visualizers from the track's artwork and key. */
+  setNativeCoverTint: (enabled: boolean) =>
+    invoke<void>("set_native_cover_tint", { enabled }),
   /** The playing track's beats, which native visualizers follow. */
   setNativeBeats: (beats: BeatStructure | null) =>
     invoke<void>("set_native_beats", { beats }),

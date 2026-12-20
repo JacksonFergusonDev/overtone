@@ -43,6 +43,40 @@ impl Display {
     }
 }
 
+/// How many times brighter than SDR white a display can go, 1 being no more.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Headroom {
+    /// The most it can ever do.
+    pub potential: f32,
+    /// What it can do right now. This shrinks as the display's brightness goes
+    /// up, and is 1 until something on it draws in extended range.
+    pub current: f32,
+}
+
+/// The headroom of the display under `webview`: none off the main thread.
+// Headroom is a small multiple.
+#[allow(clippy::cast_possible_truncation)]
+pub fn edr_headroom(webview: &PlatformWebview) -> Headroom {
+    let screen = MainThreadMarker::new()
+        .and_then(|_| NonNull::new(webview.inner().cast::<NSView>()))
+        .and_then(|page| {
+            // SAFETY: as in `Underlay::behind`.
+            #[allow(unsafe_code)]
+            let view = unsafe { page.as_ref() };
+            view.window()?.screen()
+        });
+    screen.map_or(
+        Headroom {
+            potential: 1.0,
+            current: 1.0,
+        },
+        |screen| Headroom {
+            potential: screen.maximumPotentialExtendedDynamicRangeColorComponentValue() as f32,
+            current: screen.maximumExtendedDynamicRangeColorComponentValue() as f32,
+        },
+    )
+}
+
 // Close enough: only the ratio of two such areas matters.
 #[allow(clippy::cast_precision_loss)]
 fn sharpness(screen: &NSScreen) -> Option<f32> {

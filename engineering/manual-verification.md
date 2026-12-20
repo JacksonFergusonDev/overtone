@@ -641,7 +641,7 @@ The Mac side is checked (see [platform boundary](platform-boundary.md#checked-on
 
 ## Android in-app APK updater
 
-- [ ] Configure the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` GitHub Actions secrets, push a commit to `main`, and confirm the **Android APK** workflow updates the `android-latest` prerelease with `overtone-aarch64-<versionCode>.apk`, `overtone-aarch64.apk`, and `latest.json`, moves the `android-latest` tag to that commit, keeps only the two newest versioned APKs, and leaves the desktop `/releases/latest` target unchanged. Re-run an older successful `main` run and confirm its publish job skips without replacing the newer build.
+- [ ] Configure the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` GitHub Actions secrets, push an Android-relevant commit to `main`, and confirm the **Android APK** workflow publishes an immutable `android-<versionCode>` prerelease with `overtone-aarch64-<versionCode>.apk`, `overtone-aarch64.apk`, and `latest.json`, prunes older `android-*` prereleases and tags down to the two newest, skips non-Android commits on `main`, and leaves the desktop `/releases/latest` target unchanged. Re-run an older successful `main` run and confirm its publish job skips without publishing a duplicate or older build.
 - [ ] On Android, open **Settings > App updates**, tap **Check for update**, then **Download & install**: confirm the first install prompts for **Allow from this source** once, and tapping **Install update** updates Overtone in place while preserving your library database, paired Mac token, and granted storage access.
 - [ ] Open the **Visualizer** view and check the scene buttons run Particles, Black Hole, Pulsar, Ink, Fractal, Oscilloscope, with no Flame, Tunnel, or Speaker. Open Particles fresh and confirm it starts on the hypercube, that the next look (press next look or wait) is the cloud, and that the looks then continue knot, galaxy, sphere.
 - [ ] Open **Oscilloscope** while playing a track with sustained bass notes, then one with busy drums. Check that the beam glows from its own light (a hot, nearly white core with bloom, not a flat neon line), that a steady note builds up brighter on the glass while changing waveforms leave only a faint, quick afterglow, that the afterglow never looks like a second picture during the look changes (bands peeling out, turning into sines, folding back into one trace), that the graticule is a dim, steady amber that does not pulse with kicks, that the trace height no longer swells with the bass, and that the glass is near black with a soft reflection and the bezel reads as a dark frame at 1280x860, 840x560, and full screen. Pause: the trace settles to a flat line and the glow fades out.
@@ -650,6 +650,51 @@ The Mac side is checked (see [platform boundary](platform-boundary.md#checked-on
 - [ ] In **Pulsar**, step through the three looks (lighthouse, disk, magnetar) and check each changes the shape and not only the color, and that a change of look bends one into the next with no jump. Play a track with a vocal and check the dust sings with it, and a track without a map and check the dust still follows the mids.
 - [ ] In **Pulsar** on a 120 Hz display, and on a slow computer or a busy one, check the picture stays smooth and about as bright when it draws fewer particles, with no flicker as the pace changes.
 - [ ] Switch between **Pulsar** and the other visualizers by hand and in **Shuffle**: each switch uses one of the transitions, Pulsar opens in the middle of a drop if one is playing, and it starts fresh with no leftover rings or flash.
+
+## Golden images for the visualizers
+
+- [ ] Look at the seven pictures in `crates/visualizer/golden/` (the six `visualizer-*.png` sheets, four moments each, and `transitions.png`, nine rows of quarter, half, and three quarters) and say whether each is a fair picture of its visualizer or transition. They are small (160 x 96 and 80 x 48) and drawn from a made-up track, so they only need to look like the thing. If one looks wrong, fix the visualizer or the script, then regenerate with `OVERTONE_GOLDEN=update cargo test -p overtone-visualizer golden`.
+- [ ] Run `cargo test -p overtone-visualizer golden` on another Apple Silicon Mac (an M1 or M4, or after a macOS update) and say whether it passes. It was only measured on one M3, where 77 comparisons over 11 runs were bit for bit identical. A failure on a second machine is a decision to make: regenerate the pictures, loosen the tolerance in `golden.rs`, or run the tests only on the maintainer's machine.
+
+## Visualizer research spikes
+
+- [ ] Decide whether a MilkDrop-style kind (Lactea presets) is wanted at all. The [Lactea spike](decisions/lactea-milkdrop-spike.md) measured 3 to 7 ms a frame at 2560x1720, but its stills fill the frame with saturated color, which the guidelines rule out. If wanted, follow the guidelines' request for a new kind and audit each preset's license first.
+- [ ] Play a bass-heavy garage or drum and bass track with sustained, sharp-attack bass notes and watch the kick-driven parts of Pulsar and Particles: do kicks flash on bass notes with no drum under them? The [HPSS spike](decisions/hpss-kick-detection-spike.md) found about 100 false kicks a minute on a synthetic worst case and had no ground truth on real tracks.
+
+## Visualizer 120 Hz pacing
+
+Only on a ProMotion Mac. See [120 Hz frame pacing](decisions/visualizer-120hz-pacing.md).
+
+- [ ] In the app on that display, open **Particles** and read the log line `visualizer: Particles goes to ... at 120 frames a second`. It should settle at 120 frames a second at a quality step the eye can't tell from full. Check the motion looks smooth and the picture doesn't pump as the step changes.
+- [ ] Switch to another app with cmd+tab and straight back within a second, several times, while a visualizer runs. wgpu issue 11001 says Metal can freeze for about a second: note whether the visualizer stutters.
+
+## Shader hot reload
+
+- [ ] Run `cargo run -p overtone-visualizer --features hot-reload --example particles -- <track> --scene pulsar`, play, and edit a number in `crates/visualizer/src/pulsar/shaders/grade.wgsl`. The picture rebuilds within a few seconds with the track still playing, the visualizer keeps its look, and nothing jumps. Then break the shader (misspell a variable): the window keeps drawing the last good picture and the terminal shows the line and column of the error. Fix it and the picture comes back. (The `capture --watch` path was run and works; the window was not.)
+
+## Visualizer per-pass timing
+
+- [ ] Open Xcode, attach it to the `particles` example (see [per-pass timing](decisions/visualizer-pass-timing.md#xcode-metal-frame-capture-for-the-big-compute-passes)), capture one frame of **Particles**, and check the debugger's times are close to the `capture --passes` table. Note the occupancy and bandwidth of the fluid and dust passes.
+
+## Visualizer HDR
+
+On a Mac whose display has EDR headroom, such as a MacBook Pro's built-in display. See [HDR output](decisions/visualizer-hdr-output.md).
+
+- [ ] In a dim room, open **Particles**, **Black Hole**, **Pulsar**, **Fractal** and **Oscilloscope** and toggle **HDR** on each. Glints and cores go past white and the rest looks the same. Judge whether it is better or only brighter, and that nothing glares or flashes on a drop.
+- [ ] Toggle **HDR** while a track plays and while a transition runs: the picture rebuilds within a few seconds and no switch afterwards looks wrong.
+- [ ] With **HDR** on, turn the screen's brightness from low to full while **Black Hole** shows its orange look. Highlights dim toward standard white as the room runs out, and no core turns yellow or flat for more than about a second.
+- [ ] Step **Black Hole** to its third look and toggle **HDR** twice. It stays in that look.
+- [ ] Leave **HDR** on, restart the app, wait a few seconds, then open the Visualizer. The first picture comes as quickly as with **HDR** off, and the log shows the selected visualizer built once.
+- [ ] With **HDR** on, drag the window to a display without HDR and back. The picture follows within a second or two, with nothing clipped flat or washed out.
+
+## Visualizer cover tint
+
+See [artwork and key tint](decisions/cover-tint.md).
+
+- [ ] Turn **Cover tint** on and play tracks whose covers are strongly red, green and blue, then one with grey artwork and no key. Each visualizer leans toward the cover within about a second, still reads as itself, and keeps its darkness. Judge whether 25 degrees is visible enough without looking wrong, especially on **Pulsar**'s lighthouse colors and **Ink**'s pigments.
+- [ ] With it on and a red, then an orange cover, watch **Black Hole**'s orange look: both pull it toward the cover, never away. Look for seams in smooth gradients on **Fractal** and **Ink**, where neighboring colors could turn opposite ways.
+- [ ] With it off, start a track and turn it on: the colors lean within about a second. With it on, skip quickly through tracks on an external drive: the visuals follow each new track at once, and the colors end on the last cover.
+- [ ] With it on, switch visualizers and tracks during a transition: the hues ease, with no jump or flash, and the frame rate holds on **Particles**.
 
 ## Folder watching (spike, not wired in)
 

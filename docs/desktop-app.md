@@ -193,6 +193,10 @@ Press `D` from the track table to load the focused or selected tracks into **Qui
 
 ### Visualizer
 
+**Cover tint** leans the colors toward the playing track's artwork, nudged by its key. It is off until you turn it on.
+
+On a Mac with an HDR display, **HDR** lets glints and bright cores go brighter than white. It is off until you turn it on.
+
 These work while the **Visualizer** is open. You can also double-click the canvas or click the fullscreen button to enter or leave fullscreen.
 
 | Keys | Action |

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-native-cover-tint"
+description = "Enables the set_native_cover_tint command without any pre-configured scope."
+commands.allow = ["set_native_cover_tint"]
+
+[[permission]]
+identifier = "deny-set-native-cover-tint"
+description = "Denies the set_native_cover_tint command without any pre-configured scope."
+commands.deny = ["set_native_cover_tint"]

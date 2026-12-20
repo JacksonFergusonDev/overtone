@@ -12,6 +12,13 @@
     target_os = "windows",
     target_os = "linux"
 ))]
+mod cover;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "linux"
+))]
 mod renderer;
 #[cfg(any(
     target_os = "macos",
@@ -46,6 +53,35 @@ pub struct Stage {
         target_os = "linux"
     ))]
     renderer: Mutex<Option<renderer::Renderer>>,
+    /// Whether the person asked for HDR highlights, kept for a renderer that
+    /// starts later.
+    hdr: std::sync::atomic::AtomicBool,
+    /// The artwork tint. Locked after `renderer` where both are.
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows",
+        target_os = "linux"
+    ))]
+    cover: Mutex<cover::Cover>,
+}
+
+/// How many times brighter than SDR white the display can go, 1 being no more.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Headroom {
+    /// The most it can ever do, which decides whether HDR is worth drawing.
+    pub potential: f32,
+    /// What it can do right now, which the picture stays within.
+    pub current: f32,
+}
+
+impl Default for Headroom {
+    fn default() -> Self {
+        Self {
+            potential: 1.0,
+            current: 1.0,
+        }
+    }
 }
 
 /// Finds the limits of the display that shows `webview` and passes them on,
@@ -53,15 +89,22 @@ pub struct Stage {
 #[cfg(target_os = "macos")]
 fn look_up_display<R: tauri::Runtime>(
     webview: &tauri::Webview<R>,
-    found: impl FnOnce(Display) + Send + 'static,
+    found: impl FnOnce(Display, Headroom) + Send + 'static,
 ) {
     // Fails only while the app is shutting down.
     let _ = webview.with_webview(move |page| {
+        let headroom = overtone_underlay::edr_headroom(&page);
         if let Some(display) = overtone_underlay::Display::showing(&page) {
-            found(Display {
-                hz: display.hz,
-                sharpness: display.sharpness,
-            });
+            found(
+                Display {
+                    hz: display.hz,
+                    sharpness: display.sharpness,
+                },
+                Headroom {
+                    potential: headroom.potential,
+                    current: headroom.current,
+                },
+            );
         }
     });
 }
@@ -69,14 +112,17 @@ fn look_up_display<R: tauri::Runtime>(
 #[cfg(target_os = "android")]
 fn look_up_display<R: tauri::Runtime>(
     webview: &tauri::Webview<R>,
-    found: impl FnOnce(Display) + Send + 'static,
+    found: impl FnOnce(Display, Headroom) + Send + 'static,
 ) {
     let _ = webview.with_webview(move |page| {
         overtone_underlay::Display::showing_async(&page, move |display| {
-            found(Display {
-                hz: display.hz,
-                sharpness: display.sharpness,
-            });
+            found(
+                Display {
+                    hz: display.hz,
+                    sharpness: display.sharpness,
+                },
+                Headroom::default(),
+            );
         });
     });
 }
@@ -84,30 +130,36 @@ fn look_up_display<R: tauri::Runtime>(
 #[cfg(target_os = "windows")]
 fn look_up_display<R: tauri::Runtime>(
     webview: &tauri::Webview<R>,
-    found: impl FnOnce(Display) + Send + 'static,
+    found: impl FnOnce(Display, Headroom) + Send + 'static,
 ) {
     let found_one = overtone_underlay::window_of(&webview.window())
         .and_then(overtone_underlay::Display::showing);
     if let Some(display) = found_one {
-        found(Display {
-            hz: display.hz,
-            sharpness: display.sharpness,
-        });
+        found(
+            Display {
+                hz: display.hz,
+                sharpness: display.sharpness,
+            },
+            Headroom::default(),
+        );
     }
 }
 
 #[cfg(target_os = "linux")]
 fn look_up_display<R: tauri::Runtime>(
     webview: &tauri::Webview<R>,
-    found: impl FnOnce(Display) + Send + 'static,
+    found: impl FnOnce(Display, Headroom) + Send + 'static,
 ) {
     // GTK needs its own thread. Fails only while the app is shutting down.
     let _ = webview.with_webview(move |page| {
         if let Some(display) = overtone_underlay::Display::showing(&page) {
-            found(Display {
-                hz: display.hz,
-                sharpness: display.sharpness,
-            });
+            found(
+                Display {
+                    hz: display.hz,
+                    sharpness: display.sharpness,
+                },
+                Headroom::default(),
+            );
         }
     });
 }
@@ -165,10 +217,52 @@ impl Stage {
             Some(running) if !running.stopped() => Ok(running.clone()),
             _ => {
                 let started = renderer::Renderer::start(webview, player)?;
+                started.set_hdr(self.hdr.load(std::sync::atomic::Ordering::Relaxed));
+                started.set_hue(self.lock_cover()?.hue());
                 *slot = Some(started.clone());
                 Ok(started)
             }
         }
+    }
+
+    /// Lets the brightest light go past white on displays that can show it.
+    pub fn set_hdr(&self, hdr: bool) -> Result<(), CommandError> {
+        self.hdr.store(hdr, std::sync::atomic::Ordering::Relaxed);
+        self.with(|renderer| renderer.set_hdr(hdr))
+    }
+
+    /// Lets the artwork and key tint the visualizers. Returns the playing
+    /// track if its hue is now needed, for [`Self::found_cover`].
+    pub fn set_cover_tint(&self, on: bool) -> Result<Option<TrackId>, CommandError> {
+        self.change_cover(|cover| cover.switch(on))
+    }
+
+    /// Whether `track` is playing and the tint is on.
+    pub fn wants_cover(&self, track: TrackId) -> bool {
+        self.lock_cover().is_ok_and(|cover| cover.wants(track))
+    }
+
+    /// Takes the hue that `track`'s artwork and key ask for.
+    pub fn found_cover(&self, track: TrackId, hue: Option<f32>) -> Result<(), CommandError> {
+        self.change_cover(|cover| cover.found(track, hue))
+    }
+
+    /// Changes the tint and shows the result, in one step, so that changes
+    /// reach the renderer in order.
+    fn change_cover<T>(&self, f: impl FnOnce(&mut cover::Cover) -> T) -> Result<T, CommandError> {
+        let renderer = self.lock()?;
+        let mut cover = self.lock_cover()?;
+        let answer = f(&mut cover);
+        if let Some(renderer) = renderer.as_ref() {
+            renderer.set_hue(cover.hue());
+        }
+        Ok(answer)
+    }
+
+    fn lock_cover(&self) -> Result<std::sync::MutexGuard<'_, cover::Cover>, CommandError> {
+        self.cover
+            .lock()
+            .map_err(|_| CommandError::internal("cover tint lock poisoned"))
     }
 
     pub fn set_area(&self, area: StageArea) -> Result<(), CommandError> {
@@ -199,6 +293,7 @@ impl Stage {
     /// track's music map and loudness until `finish_track` brings the new
     /// ones.
     pub fn begin_track(&self, track: Option<TrackId>) -> Result<(), CommandError> {
+        self.change_cover(|cover| cover.begin(track))?;
         self.with(|renderer| renderer.begin_track(track))
     }
 
@@ -271,6 +366,22 @@ impl Stage {
     }
 
     pub fn next_look(&self) -> Result<(), CommandError> {
+        Ok(())
+    }
+
+    pub fn set_hdr(&self, _hdr: bool) -> Result<(), CommandError> {
+        Ok(())
+    }
+
+    pub fn set_cover_tint(&self, _on: bool) -> Result<Option<TrackId>, CommandError> {
+        Ok(None)
+    }
+
+    pub fn wants_cover(&self, _track: TrackId) -> bool {
+        false
+    }
+
+    pub fn found_cover(&self, _track: TrackId, _hue: Option<f32>) -> Result<(), CommandError> {
         Ok(())
     }
 
