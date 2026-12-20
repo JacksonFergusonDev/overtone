@@ -28,13 +28,14 @@ pub(super) struct Platform {
 
 impl Platform {
     /// Sets where remote commands go once Now Playing is registered. Runs
-    /// on the main thread.
+    /// on the main thread on macOS and on the media worker thread on Linux.
     pub(super) fn start(&mut self, send: impl Fn(MediaCommand) -> bool + Send + Sync + 'static) {
         self.send = Some(Arc::new(send));
     }
 
     /// Publishes Now Playing, registering for remote commands first if
-    /// Overtone isn't registered. Runs on the main thread.
+    /// Overtone isn't registered. Runs on the main thread on macOS and on the
+    /// media worker thread on Linux.
     pub(super) fn publish(&mut self, track: &NowPlayingTrack, transport: NowPlayingTransport) {
         if self.controls.is_none()
             && let Some(send) = self.send.clone()
@@ -60,7 +61,8 @@ impl Platform {
 
     /// Clears Now Playing and removes every remote command handler, so the
     /// media keys go back to Music or whatever played last. Dropping the
-    /// controls detaches both. Runs on the main thread.
+    /// controls detaches both. Runs on the main thread on macOS and on the
+    /// media worker thread on Linux.
     pub(super) fn release(&mut self) {
         self.controls = None;
     }
@@ -175,23 +177,91 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn media_keys_reach_the_app_over_mpris() {
-        use std::sync::mpsc;
+        use std::sync::{Mutex, mpsc};
+        use std::time::Instant;
 
         const NAME: &str = "org.mpris.MediaPlayer2.Overtone";
+        const STEP_TIMEOUT: Duration = Duration::from_secs(15);
+
+        fn with_deadline<T: Send + 'static>(
+            step: &str,
+            timeout: Duration,
+            f: impl FnOnce() -> T + Send + 'static,
+        ) -> T {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
+            });
+            match rx.recv_timeout(timeout) {
+                Ok(Ok(value)) => value,
+                Ok(Err(payload)) => std::panic::resume_unwind(payload),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    panic!("MPRIS test stalled for more than {timeout:?} during: {step}");
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!("MPRIS test helper exited unexpectedly during: {step}");
+                }
+            }
+        }
+
+        fn run_on_worker<T: Send + 'static>(
+            step: &str,
+            dispatch: &crate::media::Dispatcher,
+            timeout: Duration,
+            f: impl FnOnce() -> T + Send + 'static,
+        ) -> T {
+            let (tx, rx) = mpsc::channel();
+            dispatch(Box::new(move || {
+                let _ = tx.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
+            }));
+            match rx.recv_timeout(timeout) {
+                Ok(Ok(value)) => value,
+                Ok(Err(payload)) => std::panic::resume_unwind(payload),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    panic!("MPRIS test stalled for more than {timeout:?} during: {step}");
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!("MPRIS media worker exited unexpectedly during: {step}");
+                }
+            }
+        }
+
         if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
             eprintln!("skipped: no D-Bus session bus");
             return;
         }
-        let bus = zbus::blocking::Connection::session().expect("session bus");
-        let registered = || {
-            zbus::blocking::fdo::DBusProxy::new(&bus)
-                .and_then(|dbus| Ok(dbus.name_has_owner(NAME.try_into()?)?))
-                .expect("name query")
+        let bus = with_deadline("connect to D-Bus session bus", STEP_TIMEOUT, || {
+            zbus::blocking::connection::Builder::session()
+                .expect("session bus builder")
+                .method_timeout(STEP_TIMEOUT)
+                .build()
+                .expect("session bus")
+        });
+        let registered = |step: &str| {
+            let bus = bus.clone();
+            with_deadline(step, STEP_TIMEOUT, move || {
+                zbus::blocking::fdo::DBusProxy::new(&bus)
+                    .and_then(|dbus| Ok(dbus.name_has_owner(NAME.try_into()?)?))
+                    .expect("name query")
+            })
         };
+
+        let dispatch = crate::media::background_dispatcher();
         let (sent, received) = mpsc::channel();
-        let mut platform = Platform::default();
-        platform.start(move |command| sent.send(command).is_ok());
-        assert!(!registered(), "nothing is published before the first track");
+        let platform = Arc::new(Mutex::new(Platform::default()));
+        {
+            let platform = Arc::clone(&platform);
+            run_on_worker("start platform", &dispatch, STEP_TIMEOUT, move || {
+                platform
+                    .lock()
+                    .expect("platform lock")
+                    .start(move |command| sent.send(command).is_ok());
+            });
+        }
+        assert!(
+            !registered("check MPRIS name before publish"),
+            "nothing is published before the first track"
+        );
 
         let track = NowPlayingTrack {
             id: TrackId(7),
@@ -205,29 +275,76 @@ mod tests {
             duration_sec: 60.0,
             playing: true,
         };
-        platform.publish(&track, transport);
-        let player = zbus::blocking::Proxy::new(
-            &bus,
-            NAME,
-            "/org/mpris/MediaPlayer2",
-            "org.mpris.MediaPlayer2.Player",
-        )
-        .expect("proxy");
-        let status: String = player.get_property("PlaybackStatus").expect("status");
+        {
+            let platform = Arc::clone(&platform);
+            run_on_worker(
+                "publish track over MPRIS",
+                &dispatch,
+                STEP_TIMEOUT,
+                move || {
+                    platform
+                        .lock()
+                        .expect("platform lock")
+                        .publish(&track, transport);
+                },
+            );
+        }
+
+        let status: String = with_deadline("query PlaybackStatus property", STEP_TIMEOUT, {
+            let bus = bus.clone();
+            move || {
+                let player = zbus::blocking::Proxy::new(
+                    &bus,
+                    NAME,
+                    "/org/mpris/MediaPlayer2",
+                    "org.mpris.MediaPlayer2.Player",
+                )
+                .expect("proxy");
+                player.get_property("PlaybackStatus").expect("status")
+            }
+        });
         assert_eq!(status, "Playing");
-        player.call_method("PlayPause", &()).expect("PlayPause");
+
+        with_deadline("call MPRIS PlayPause method", STEP_TIMEOUT, {
+            let bus = bus.clone();
+            move || {
+                let player = zbus::blocking::Proxy::new(
+                    &bus,
+                    NAME,
+                    "/org/mpris/MediaPlayer2",
+                    "org.mpris.MediaPlayer2.Player",
+                )
+                .expect("proxy");
+                player.call_method("PlayPause", &()).expect("PlayPause");
+            }
+        });
         assert_eq!(
-            received.recv_timeout(Duration::from_secs(5)),
-            Ok(MediaCommand::TogglePlayPause)
+            received
+                .recv_timeout(STEP_TIMEOUT)
+                .expect("wait for TogglePlayPause command"),
+            MediaCommand::TogglePlayPause
         );
 
         // Dropping the controls gives up the bus name on MPRIS's own thread,
         // a moment later, so wait for it rather than checking at once.
-        platform.release();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while registered() && std::time::Instant::now() < deadline {
+        {
+            let platform = Arc::clone(&platform);
+            run_on_worker(
+                "release MPRIS controls",
+                &dispatch,
+                STEP_TIMEOUT,
+                move || {
+                    platform.lock().expect("platform lock").release();
+                },
+            );
+        }
+        let deadline = Instant::now() + STEP_TIMEOUT;
+        while registered("poll MPRIS bus name release") && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(!registered(), "a finished track gives up the media keys");
+        assert!(
+            !registered("verify MPRIS bus name released"),
+            "a finished track gives up the media keys"
+        );
     }
 }
