@@ -15,15 +15,37 @@ export interface VisualizerState {
   sceneBars: SceneBars;
   /** The Visualizer fills the screen, with the sidebar and player bar hidden. */
   fullscreen: boolean;
+  /** The brightest light goes past white on displays that can show it. */
+  hdr: boolean;
   structures: ReadonlyMap<TrackId, BeatStructure>;
   analyzing: ReadonlySet<TrackId>;
   errors: ReadonlyMap<TrackId, string>;
+}
+
+const HDR_KEY = "overtone.visualizer.hdr";
+
+/** Whether a setting was left on by an earlier session. */
+function savedOn(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === "on";
+  } catch {
+    return false;
+  }
+}
+
+function saveOn(key: string, on: boolean): void {
+  try {
+    localStorage.setItem(key, on ? "on" : "off");
+  } catch {
+    // Without storage the setting just isn't remembered.
+  }
 }
 
 const initialState: VisualizerState = {
   scene: "pulsar",
   sceneBars: 8,
   fullscreen: false,
+  hdr: savedOn(HDR_KEY),
   structures: new Map(),
   analyzing: new Set(),
   errors: new Map(),
@@ -45,6 +67,11 @@ export function setVisualizerFullscreen(fullscreen: boolean): void {
 
 export function setSceneBars(sceneBars: SceneBars): void {
   useVisualizer.setState({ sceneBars });
+}
+
+export function setVisualizerHdr(hdr: boolean): void {
+  saveOn(HDR_KEY, hdr);
+  useVisualizer.setState({ hdr });
 }
 
 /** Runs `Beat This!` + structural segmentation once per track and caches it. */

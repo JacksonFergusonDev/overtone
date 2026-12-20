@@ -37,7 +37,7 @@ pub use android::{NativeSurface, SurfaceEvent, Underlay};
 #[cfg(target_os = "linux")]
 pub use linux::Underlay;
 #[cfg(target_os = "macos")]
-pub use macos::Underlay;
+pub use macos::{Headroom, Underlay, edr_headroom};
 #[cfg(target_os = "windows")]
 pub use windows::{Underlay, window_of};
 

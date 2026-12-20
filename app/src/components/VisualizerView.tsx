@@ -18,6 +18,7 @@ import {
   ShuffleScenesIcon,
   VisualizerIcon,
 } from "./icons";
+import { isMac } from "../lib/platform";
 import { gridReviewText, gridSourceTitle, trackTitle } from "../lib/format";
 import { VISUALIZER_CREDITS } from "../lib/visualizer/credits";
 import {
@@ -35,6 +36,7 @@ import { nextSection } from "../lib/visualizer/musicMap";
 import { SceneDirector } from "../lib/visualizer/sceneDirector";
 import type { SceneClock } from "../lib/visualizer/sceneMotion";
 import { musicMapOf, useMusicMap } from "../store/musicMaps";
+import { backend } from "../lib/backend";
 import { useLibrary } from "../store/library";
 import {
   keepDisplayAwake,
@@ -48,6 +50,7 @@ import {
   ensureBeatStructure,
   setSceneBars,
   setVisualizerFullscreen,
+  setVisualizerHdr,
   setVisualizerScene,
   useVisualizer,
   type VisualizerScene,
@@ -87,6 +90,7 @@ export function VisualizerView() {
   const scene = useVisualizer((s) => s.scene);
   const sceneBars = useVisualizer((s) => s.sceneBars);
   const fullscreen = useVisualizer((s) => s.fullscreen);
+  const hdr = useVisualizer((s) => s.hdr);
   const structure = useVisualizer((s) =>
     currentId === null ? undefined : s.structures.get(currentId),
   );
@@ -238,6 +242,10 @@ export function VisualizerView() {
     void nativeStage.open();
     return () => nativeStage.close();
   }, [nativeStage]);
+
+  useEffect(() => {
+    void backend.setNativeHdr(hdr).catch(() => undefined);
+  }, [hdr]);
 
   // Tell Rust where the picture goes.
   useEffect(() => {
@@ -521,6 +529,17 @@ export function VisualizerView() {
                 <Maximize2 size={14} aria-hidden="true" />
               )}
             </button>
+            {isMac() && (
+              <button
+                type="button"
+                className={`visualizer-scene-btn${hdr ? " active" : ""}`}
+                aria-pressed={hdr}
+                title="Lets the brightest light go past white on HDR displays"
+                onClick={() => setVisualizerHdr(!hdr)}
+              >
+                <span>HDR</span>
+              </button>
+            )}
             <select
               className="visualizer-bar-select"
               aria-label="Change scene every"

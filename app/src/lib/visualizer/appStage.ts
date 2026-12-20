@@ -27,6 +27,14 @@ export function onStageChange(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+async function openStage(): Promise<void> {
+  const { scene, hdr } = useVisualizer.getState();
+  // A visualizer is built for standard or HDR output, so Rust has to know
+  // which before it builds the first.
+  if (hdr) await backend.setNativeHdr(true).catch(() => undefined);
+  await appStage.open(scene === "shuffle" ? null : scene);
+}
+
 /**
  * Opens the GPU and builds the selected visualizer soon after launch, so the
  * Visualizer is ready the first time you open it. The others wait until then,
@@ -39,8 +47,7 @@ export function onStageChange(listener: () => void): () => void {
 export function openStageAfterLaunch(): () => void {
   if (!isMac()) return () => undefined;
   const timer = window.setTimeout(() => {
-    const { scene } = useVisualizer.getState();
-    void appStage.open(scene === "shuffle" ? null : scene);
+    void openStage();
   }, OPEN_AFTER_LAUNCH_MS);
   return () => window.clearTimeout(timer);
 }

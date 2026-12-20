@@ -10,6 +10,7 @@ use std::time::Instant;
 use crate::Visualizer;
 use crate::clock::GpuClock;
 use crate::frame::BeatState;
+use crate::gpu;
 use crate::music::Moment;
 use crate::pace::{self, Display, Level, Pace};
 use crate::transition::{Allow, Plan, Transitions};
@@ -202,6 +203,14 @@ pub struct Stage {
     queue: wgpu::Queue,
     failed: Arc<AtomicBool>,
     display: Display,
+    /// The 8-bit format the window is drawn in unless HDR is on.
+    standard: wgpu::TextureFormat,
+    /// Whether the window can show extended range.
+    extended: bool,
+    /// How far past SDR white the display can go right now, and how far the
+    /// picture does, which follows it.
+    available: f32,
+    headroom: f32,
     /// The pace of each visualizer seen so far. They find their own, since
     /// some cost far more than others.
     paces: HashMap<String, Pace>,
@@ -229,23 +238,25 @@ impl Stage {
         let mut config = surface
             .get_default_config(&adapter, 1, 1)
             .ok_or("this GPU cannot draw to the window")?;
+        let capabilities = surface.get_capabilities(&adapter);
+        // Only macOS has been looked at; the others stay as they are.
+        let extended = cfg!(target_os = "macos")
+            && capabilities
+                .color_spaces(gpu::HDR_OUTPUT)
+                .contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR);
         // An 8-bit sRGB format, so blending happens in linear light.
-        if let Some(format) = surface
-            .get_capabilities(&adapter)
-            .formats
-            .iter()
-            .copied()
-            .find(|format| {
-                matches!(
-                    format,
-                    wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba8UnormSrgb
-                )
-            })
-        {
+        if let Some(format) = capabilities.formats.iter().copied().find(|format| {
+            matches!(
+                format,
+                wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba8UnormSrgb
+            )
+        }) {
             config.format = format;
         }
         config.present_mode = wgpu::PresentMode::Fifo;
-        Ok(Self::new(device, queue, config, Some(surface), None))
+        let mut stage = Self::new(device, queue, config, Some(surface), None);
+        stage.extended = extended;
+        Ok(stage)
     }
 
     /// Opens the best GPU there is, to draw frames into memory and hand them
@@ -289,6 +300,10 @@ impl Stage {
             surface,
             readback,
             clock: GpuClock::new(&device, &queue),
+            standard: config.format,
+            extended: false,
+            available: 1.0,
+            headroom: 1.0,
             blitter: wgpu::util::TextureBlitter::new(&device, config.format),
             transitions: Transitions::new(&device, config.format),
             config,
@@ -466,6 +481,51 @@ impl Stage {
         }
     }
 
+    /// Draws in extended range, so the brightest light can go past white, or
+    /// goes back to 8 bits. Returns whether [`Self::format`] changed: then
+    /// every visualizer built for the old one has to be built again. Does
+    /// nothing where the window can't show extended range.
+    pub fn set_hdr(&mut self, hdr: bool) -> bool {
+        let (format, color_space) = if hdr && self.extended {
+            (gpu::HDR_OUTPUT, wgpu::SurfaceColorSpace::ExtendedSrgbLinear)
+        } else {
+            (self.standard, wgpu::SurfaceColorSpace::Auto)
+        };
+        let Some(surface) = &self.surface else {
+            return false;
+        };
+        if format == self.config.format {
+            return false;
+        }
+        self.config.format = format;
+        self.config.color_space = color_space;
+        self.headroom = 1.0;
+        surface.configure(&self.device, &self.config);
+        self.blitter = wgpu::util::TextureBlitter::new(&self.device, format);
+        self.transitions = self.transitions.rebuilt(format);
+        self.rest();
+        self.disturb();
+        true
+    }
+
+    /// How many times brighter than SDR white the display can go right now. It
+    /// moves with the display's brightness, and macOS only raises it once a
+    /// window draws in extended range.
+    pub fn set_headroom(&mut self, available: f32) {
+        self.available = available;
+    }
+
+    /// Follows the display's headroom: up over about a second, so highlights
+    /// swell, and down at once, since the display would clip them.
+    fn follow_headroom(&mut self, dt: f32) {
+        let most = if self.config.format == gpu::HDR_OUTPUT {
+            self.available.clamp(1.0, gpu::MOST_HEADROOM)
+        } else {
+            1.0
+        };
+        self.headroom = (self.headroom + (most - self.headroom) * (dt * 3.0).min(1.0)).min(most);
+    }
+
     /// Restarts the measuring of the current visualizer's pace, if it has one.
     fn disturb(&mut self) {
         if let Some(pace) = self.paces.get_mut(&self.current) {
@@ -585,10 +645,12 @@ impl Stage {
             Ok(acquired) => acquired,
             Err(why) => return why,
         };
-        let (level, rate, every) = {
+        self.follow_headroom(dt);
+        let (mut level, rate, every) = {
             let pace = self.pace();
             (pace.level(dt), pace.rate(), pace.every())
         };
+        level.headroom = self.headroom;
         visualizer.set_level(&self.device, level, rate);
         self.hold(every - 1);
 
@@ -614,6 +676,7 @@ impl Stage {
                 // pops, and the upscaling blurs it.
                 level.pixels = level.pixels.min(lowest.pixels);
             }
+            level.headroom = self.headroom;
             leaving.set_level(&self.device, level, rate);
             leaving.render(&self.queue, &mut encoder, picture);
         }
@@ -1597,6 +1660,107 @@ mod tests {
     /// Writes a contact sheet of each transition to the folder in
     /// `TRANSITION_SHEETS`, to look at: `TRANSITION_SHEETS=/tmp/x cargo test
     /// -p overtone-visualizer --lib sheets -- --ignored`.
+    #[test]
+    fn highlights_stay_within_what_the_display_can_show() {
+        let Some((mut stage, _shared, _instance)) = stage_of(8) else {
+            return;
+        };
+        let after = |stage: &mut Stage, available: f32, seconds: u32| {
+            stage.set_headroom(available);
+            for _ in 0..seconds * 60 {
+                stage.follow_headroom(1.0 / 60.0);
+            }
+            stage.headroom
+        };
+        // Standard output ignores the display's headroom.
+        assert_eq!(after(&mut stage, 2.0, 5), 1.0);
+        stage.config.format = gpu::HDR_OUTPUT;
+        // It swells, rather than jumping.
+        stage.follow_headroom(1.0 / 60.0);
+        assert!(stage.headroom > 1.0 && stage.headroom < 1.1);
+        let close = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} is not {b}");
+        close(after(&mut stage, 1.3, 5), 1.3);
+        close(after(&mut stage, 16.0, 5), gpu::MOST_HEADROOM);
+        // A brighter screen leaves less room, at once.
+        stage.set_headroom(1.2);
+        stage.follow_headroom(1.0 / 60.0);
+        assert_eq!(stage.headroom, 1.2);
+        // Nothing reported counts as none.
+        assert_eq!(after(&mut stage, 0.0, 1), 1.0);
+    }
+
+    #[test]
+    fn every_visualizer_and_transition_draws_in_extended_range() {
+        use crate::music::Conductor;
+        let Some((stage, _shared, _instance)) = stage_of(8) else {
+            return;
+        };
+        let (device, queue, format) = (stage.device(), stage.queue(), gpu::HDR_OUTPUT);
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        Transitions::new(device, format).build_now();
+        let visualizers: [Box<dyn Visualizer>; 6] = [
+            Box::new(crate::particles::Particles::new(
+                device,
+                queue,
+                format,
+                crate::particles::Quality::default(),
+            )),
+            Box::new(crate::black_hole::BlackHole::new(
+                device,
+                queue,
+                format,
+                crate::black_hole::Quality::default(),
+            )),
+            Box::new(crate::ink::Ink::new(
+                device,
+                queue,
+                format,
+                crate::ink::Quality::default(),
+            )),
+            Box::new(crate::oscilloscope::Oscilloscope::new(
+                device,
+                queue,
+                format,
+                crate::oscilloscope::Quality::default(),
+            )),
+            Box::new(crate::fractal::Fractal::new(device, queue, format)),
+            Box::new(crate::pulsar::Pulsar::new(
+                device,
+                queue,
+                format,
+                crate::pulsar::Quality::default(),
+            )),
+        ];
+        let target = view_of(&device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("extended"),
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        }));
+        let frame = Frame::default();
+        let mut conductor = Conductor::default();
+        for mut visualizer in visualizers {
+            visualizer.resize(device, 64, 64);
+            let beat = conductor.step(1.0 / 60.0, &frame);
+            visualizer.update(1.0 / 60.0, &conductor.moment(&frame, &beat));
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            visualizer.render(queue, &mut encoder, &target);
+            queue.submit([encoder.finish()]);
+        }
+        let error = pollster::block_on(scope.pop());
+        assert!(error.is_none(), "{error:?}");
+    }
+
     #[test]
     #[ignore = "writes pictures for a person to look at"]
     #[allow(

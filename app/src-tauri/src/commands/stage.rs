@@ -47,6 +47,17 @@ pub async fn show_native_visualizer<R: Runtime>(
     .map_err(|err| join_error(&err))?
 }
 
+/// Turns HDR highlights in the native visualizers on or off.
+#[tauri::command]
+pub async fn set_native_hdr<R: Runtime>(
+    app: AppHandle<R>,
+    enabled: bool,
+) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().stage().set_hdr(enabled))
+        .await
+        .map_err(|err| join_error(&err))?
+}
+
 /// Builds `visualizer` ahead of time, so that showing it is instant.
 #[tauri::command]
 pub async fn prepare_native_visualizer<R: Runtime>(

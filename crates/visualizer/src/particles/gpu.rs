@@ -536,6 +536,7 @@ impl Gpu {
         let mut params = params(motion, picture, self.count, self.frame, dt);
         params.pattern.w = self.fluid.step;
         params.drop.w = had as f32;
+        params.frame_x.w = self.level.headroom;
         params.frame_z.w = f32::from(std::mem::take(&mut picture.first));
         write_uniform(queue, &self.params, &params);
         encoder.clear_buffer(&self.crowd, 0, None);
@@ -743,7 +744,7 @@ mod tests {
             let level = Level {
                 pixels: 1.0 - 0.4 * cut,
                 detail: 1.0 - 0.8 * cut,
-                sharpness: 1.0,
+                ..Level::default()
             };
             gpu.set_level(&device, level, 60.0);
             motion.update(1.0 / 60.0, &events, &Levels::default());
