@@ -10,6 +10,7 @@
 
 - [Architecture, data model, and UI stack](decisions/architecture-and-ui.md)
 - [Golden-image tests for the visualizers](decisions/golden-images.md)
+- [Timing each pass of a visualizer frame](decisions/visualizer-pass-timing.md)
 - [WESL for shared shader code](decisions/wesl.md)
 - [120 Hz frame pacing for the visualizers](decisions/visualizer-120hz-pacing.md)
 - [MilkDrop presets through Lactea](decisions/lactea-milkdrop-spike.md)

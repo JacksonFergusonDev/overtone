@@ -20,6 +20,7 @@ mod noise;
 pub mod oscilloscope;
 pub mod pace;
 pub mod particles;
+pub mod probe;
 pub mod pulsar;
 #[cfg(feature = "hot-reload")]
 pub mod reload;

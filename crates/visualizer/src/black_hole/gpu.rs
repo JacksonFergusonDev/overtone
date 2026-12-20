@@ -606,7 +606,7 @@ impl Gpu {
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("black hole gas"),
-                timestamp_writes: None,
+                timestamp_writes: crate::probe::compute("black hole gas"),
             });
             pass.set_bind_group(0, &self.shared, &[]);
             pass.set_pipeline(&picture.gas.pipeline);
@@ -647,32 +647,36 @@ impl Gpu {
                 }
             }
         }
+        crate::probe::after(encoder, "black hole picture", &picture.light);
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("black hole glow"),
-                timestamp_writes: None,
+                timestamp_writes: crate::probe::compute("black hole glow"),
             });
             for step in &picture.bloom.steps[0] {
                 step.run(&mut pass);
             }
         }
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("black hole grade"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        pass.set_pipeline(&self.grade);
-        pass.set_bind_group(0, &self.shared, &[]);
-        pass.set_bind_group(1, &picture.grade, &[]);
-        pass.draw(0..3, 0..1);
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("black hole grade"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.grade);
+            pass.set_bind_group(0, &self.shared, &[]);
+            pass.set_bind_group(1, &picture.grade, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        crate::probe::after(encoder, "black hole grade", target);
         self.frame = self.frame.wrapping_add(1);
     }
 }

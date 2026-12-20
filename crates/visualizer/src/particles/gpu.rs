@@ -100,6 +100,16 @@ const GRADE: &str = shader!(
     "shaders/grade.wgsl"
 );
 
+/// Begins a compute pass of the frame, timed when the probe is on.
+fn stage(encoder: &mut wgpu::CommandEncoder, label: &str) -> wgpu::ComputePass<'static> {
+    encoder
+        .begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some(label),
+            timestamp_writes: crate::probe::compute(label),
+        })
+        .forget_lifetime()
+}
+
 /// What stays the size of a full quality picture when the picture shrinks.
 /// The glow then spreads as far as before, and there is little to allocate.
 #[derive(Debug, Clone)]
@@ -536,10 +546,9 @@ impl Gpu {
         let before = picture.before.take();
         let parity = (self.frame % 2) as usize;
         {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("particles"),
-                timestamp_writes: None,
-            });
+            // One pass for all of it, unless the passes are being timed
+            // (`probe.rs`), when each stage is a pass of its own.
+            let mut pass = stage(encoder, "particles fluid");
             let rounds = (0..PRESSURE_ROUNDS).flat_map(|_| &self.pressure);
             let steps = self.stir.iter().chain(rounds).chain([&self.settle]);
             let total: f32 = FLUID_COSTS.iter().sum();
@@ -550,37 +559,49 @@ impl Gpu {
                 }
                 done += cost;
             }
-            for step in [
-                &self.dust,
-                &self.lighting,
-                &picture.splat,
-                &picture.haze,
-                before
-                    .as_ref()
-                    .map_or(&picture.resolve[parity], |(_, blend)| blend),
+            let resolve = before
+                .as_ref()
+                .map_or(&picture.resolve[parity], |(_, blend)| blend);
+            for (label, step) in [
+                ("particles dust", &self.dust),
+                ("particles light", &self.lighting),
+                ("particles splat", &picture.splat),
+                ("particles haze", &picture.haze),
+                ("particles resolve", resolve),
             ] {
+                if crate::probe::on() {
+                    drop(pass);
+                    pass = stage(encoder, label);
+                }
                 step.run(&mut pass);
+            }
+            if crate::probe::on() {
+                drop(pass);
+                pass = stage(encoder, "particles bloom");
             }
             for step in &picture.bloom.steps[parity] {
                 step.run(&mut pass);
             }
         }
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("particles grade"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        pass.set_pipeline(&self.grade);
-        pass.set_bind_group(0, &picture.grade[parity], &[]);
-        pass.draw(0..3, 0..1);
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("particles grade"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.grade);
+            pass.set_bind_group(0, &picture.grade[parity], &[]);
+            pass.draw(0..3, 0..1);
+        }
+        crate::probe::after(encoder, "particles grade", target);
         self.frame = self.frame.wrapping_add(1);
     }
 }
