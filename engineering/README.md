@@ -36,6 +36,7 @@
 - [Writing Comment tags safely](decisions/tag-writing.md)
 - [Key and BPM from tags and DJ app libraries](decisions/key-and-bpm.md)
 - [Test runner and dependency checks](decisions/test-runner-and-dependency-checks.md)
+- [Benchmarks and property tests](decisions/benchmarks-and-property-tests.md)
 - [System media integration: Now Playing, media keys, and display sleep](decisions/system-media-integration.md)
 - [GPU visualizers in Rust with wgpu](decisions/gpu-visualizers.md)
 - [Playback output: resampling, downmixing, and device choice](decisions/playback-resampling.md)

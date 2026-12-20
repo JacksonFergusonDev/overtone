@@ -664,3 +664,10 @@ Only on a ProMotion Mac. See [120 Hz frame pacing](decisions/visualizer-120hz-pa
 
 - [ ] In the app on that display, open **Particles** and read the log line `visualizer: Particles goes to ... at 120 frames a second`. It should settle at 120 frames a second at a quality step the eye can't tell from full. Check the motion looks smooth and the picture doesn't pump as the step changes.
 - [ ] Switch to another app with cmd+tab and straight back within a second, several times, while a visualizer runs. wgpu issue 11001 says Metal can freeze for about a second: note whether the visualizer stutters.
+
+## Folder watching (spike, not wired in)
+
+[Crate evaluations](spikes/crate-evaluations/README.md) measured `notify` on the internal APFS volume only. Before wiring a watcher into the server or the app, check the cases the spike couldn't:
+
+- [ ] Run `WATCH_DIR=/Volumes/<drive>/scratch cargo run --release --bin watch_spike` in `engineering/spikes/crate-evaluations` (the folder must exist) for an external APFS drive, an exFAT USB stick, and an SMB share. Note which of them deliver events, how late, and whether the storm loses paths.
+- [ ] Unplug the external drive while a storm of files is arriving and confirm the watcher reports an error or a rescan request rather than going quiet.
