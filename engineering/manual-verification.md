@@ -687,3 +687,10 @@ See [artwork and key tint](decisions/cover-tint.md).
 
 - [ ] Turn **Cover tint** on and play tracks whose covers are strongly red, green and blue, then one with grey artwork and no key. Each visualizer leans toward the cover within about a second, still reads as itself, and keeps its darkness. Judge whether 25 degrees is visible enough without looking wrong, especially on **Pulsar**'s lighthouse colors and **Ink**'s pigments.
 - [ ] With it on, switch visualizers and tracks during a transition: the hues ease, with no jump or flash, and the frame rate holds on **Particles**.
+
+## Folder watching (spike, not wired in)
+
+[Crate evaluations](spikes/crate-evaluations/README.md) measured `notify` on the internal APFS volume only. Before wiring a watcher into the server or the app, check the cases the spike couldn't:
+
+- [ ] Run `WATCH_DIR=/Volumes/<drive>/scratch cargo run --release --bin watch_spike` in `engineering/spikes/crate-evaluations` (the folder must exist) for an external APFS drive, an exFAT USB stick, and an SMB share. Note which of them deliver events, how late, and whether the storm loses paths.
+- [ ] Unplug the external drive while a storm of files is arriving and confirm the watcher reports an error or a rescan request rather than going quiet.

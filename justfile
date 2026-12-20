@@ -68,6 +68,10 @@ test: sync
 release version *flags:
     uv run https://raw.githubusercontent.com/JacksonFergusonDev/ci-cd-release-infrastructure/9191e6cfc82f70ee77878546e7600bfb52978efc/scripts/tauri_release.py release --name Overtone {{ version }} {{ flags }}
 
+# Run the benchmarks on a quiet machine (-- --save-baseline NAME, then -- --baseline NAME to compare)
+bench *args:
+    cargo bench --locked -p overtone-audio --bench hot_paths {{ args }}
+
 # Check dependency licenses, RustSec advisories, and sources (deny.toml); the advisory database needs the network
 deny:
     printf "\n{{ blue }}=== Checking Dependencies ==={{ nc }}\n"
