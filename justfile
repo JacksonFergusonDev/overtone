@@ -6,6 +6,7 @@ set quiet
 export PATH := if os() == "macos" { "/opt/homebrew/opt/rustup/bin:" + env_var("PATH") } else { env_var("PATH") }
 
 script_tools := "uv run --directory scripts --locked"
+tauri_release := "https://raw.githubusercontent.com/JacksonFergusonDev/ci-cd-release-infrastructure/9191e6cfc82f70ee77878546e7600bfb52978efc/scripts/tauri_release.py"
 
 # --- ANSI Colors ---
 
@@ -64,9 +65,38 @@ test: sync
     pnpm --dir app test
     {{ script_tools }} pytest -q
 
-# Release VERSION (e.g. 0.1.0 or minor/patch): check main is clean and current, bump, commit, tag and push both (--dry-run, --no-push)
+# Move the notes in changelog.d/ into CHANGELOG.md and push that to main (--dry-run prints all unreleased notes)
+gather-notes *flags:
+    {{ script_tools }} python changelog_notes.py {{ if flags == "--dry-run" { "gather --dry-run" } else { "land " + flags } }}
+
+# Release VERSION (e.g. 0.1.0 or minor/patch): check main is clean and current, gather changelog notes, bump, commit, tag and push (--dry-run, --no-push)
 release version *flags:
-    uv run https://raw.githubusercontent.com/JacksonFergusonDev/ci-cd-release-infrastructure/9191e6cfc82f70ee77878546e7600bfb52978efc/scripts/tauri_release.py release --name Overtone {{ version }} {{ flags }}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dry_run=false no_push=false
+    for flag in {{ flags }}; do
+        case "$flag" in
+            --dry-run) dry_run=true ;;
+            --no-push) no_push=true ;;
+            # The release script takes short forms, which this would miss.
+            --d* | --no*) echo "error: spell out --dry-run or --no-push, not $flag" >&2; exit 2 ;;
+        esac
+    done
+    # The release script needs the notes in CHANGELOG.md on main. Check that a
+    # release can go ahead with them before pushing anything
+    # (engineering/decisions/changelog-notes.md).
+    preview="$(mktemp -d)"
+    trap 'rm -rf "$preview"' EXIT
+    {{ script_tools }} python changelog_notes.py gather --output "$preview/CHANGELOG.md"
+    uv run {{ tauri_release }} --changelog "$preview/CHANGELOG.md" release --name Overtone {{ version }} {{ flags }} --dry-run
+    if $dry_run; then
+        printf '\nRelease notes:\n\n'
+        uv run {{ tauri_release }} --changelog "$preview/CHANGELOG.md" notes Unreleased
+        exit
+    fi
+    if $no_push; then {{ script_tools }} python changelog_notes.py check --none-left; fi
+    {{ script_tools }} python changelog_notes.py land
+    uv run {{ tauri_release }} release --name Overtone {{ version }} {{ flags }}
 
 # Run the benchmarks on a quiet machine (-- --save-baseline NAME, then -- --baseline NAME to compare)
 bench *args:

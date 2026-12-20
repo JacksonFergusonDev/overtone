@@ -1,6 +1,6 @@
 # Implementation roadmap
 
-Phased delivery plan for Overtone. Complete and test each phase with fixtures and `tempfile::TempDir` before moving to the next. Record user-visible changes under **Unreleased** in [CHANGELOG.md](../../CHANGELOG.md) and update [PROGRESS.md](../../PROGRESS.md) at each milestone.
+Phased delivery plan for Overtone. Complete and test each phase with fixtures and `tempfile::TempDir` before moving to the next. Record each user-visible change in a note file in [changelog.d/](../../changelog.d/README.md) and update [PROGRESS.md](../../PROGRESS.md) at each milestone.
 
 ## Phase 1: Core library, metadata tagging, and CLI foundation
 

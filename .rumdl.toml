@@ -10,3 +10,5 @@ reflow-mode = "normalize"
 # AGENTS.md starts at a second-level section.
 "CLAUDE.md" = ["MD041"]
 "AGENTS.md" = ["MD041"]
+# A changelog note is only bullets: its heading is in CHANGELOG.md.
+"changelog.d/[a-z0-9]*.md" = ["MD041"]

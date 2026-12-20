@@ -18,7 +18,7 @@ The order matters. Provenance comes before any lookup so fetched values never mi
 | 8a | Lossless conversion: audio, verification, tags, Serato tags | 1, 3 | Done Nov 27: `overtone-cli convert` ([decision](../decisions/lossless-conversion.md)); 52 of 64 `local/` files converted, all Serato data identical |
 | 8b | Conversion relocation in DJ apps, one app at a time, Serato first | 8a, the manual verification pass | Not started |
 
-Each step follows the usual process from [AGENTS.md](../../AGENTS.md): survey crates first, spike and benchmark contested choices on the M3, record decisions in `engineering/decisions/`, add a CHANGELOG line for user-visible changes, and add human-only checks to the [manual verification checklist](../manual-verification.md).
+Each step follows the usual process from [AGENTS.md](../../AGENTS.md): survey crates first, spike and benchmark contested choices on the M3, record decisions in `engineering/decisions/`, add a [changelog note](../../changelog.d/README.md) for user-visible changes, and add human-only checks to the [manual verification checklist](../manual-verification.md).
 
 ## Step 1: surgical ID3v2 COMM patcher
 
