@@ -9,7 +9,9 @@
 
 ## How it ships
 
-`agx_look` in `screen.wgsl` has a `headroom` override, 1 everywhere except on a 16-bit float target, where it is 2 and only light past 1 reaches into it. `Stage::set_hdr` changes the surface and the renderer rebuilds its visualizers. The renderer turns it on only when the person asked and the display under the window reports headroom. **Ink** uses its own tone mapper, which keeps pigments' hues, and stays in standard range.
+`agx_look` in `screen.wgsl` takes the `headroom` as a value that can change every frame: 1 on a standard surface, and on a 16-bit float one whatever the display can do right now, at most 2. Only light past 1 reaches into it. `Stage::set_hdr` changes the surface and the renderer rebuilds its visualizers, each with the look it had. The renderer turns it on only when the person asked and the display under the window has potential headroom.
+
+**The picture follows the display's current headroom**, which shrinks as the screen gets brighter. Scaling to a fixed 2 would let the display clip red and green separately, which turns an orange core yellow. The renderer asks for the current headroom with the refresh rate, once a second while it draws, and the stage carries it to the grades in `pace::Level`. The picture goes up to a new value over about a second and down to it at once. **Ink** uses its own tone mapper, which keeps pigments' hues, and stays in standard range.
 
 The spike's measurements follow. The tools it names (`present`, `CAPTURE_FORMAT`, `OVERTONE_SPIKE_GRADE`) are not committed.
 

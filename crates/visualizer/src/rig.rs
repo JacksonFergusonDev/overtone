@@ -61,6 +61,7 @@ struct Globals {
     resolution: Vec2,
     time: f32,
     dt: f32,
+    headroom: f32,
 }
 
 #[derive(ShaderType)]
@@ -85,6 +86,7 @@ pub struct Rig {
     up: wgpu::RenderPipeline,
     draw_dots: wgpu::RenderPipeline,
     sized: Option<Sized>,
+    headroom: f32,
 }
 
 /// Everything that depends on the picture's size.
@@ -219,16 +221,8 @@ impl Rig {
 
         let bloom_layout = pipeline_layout(device, &[Some(&shared_layout), Some(&step_layout)]);
         let bloom = gpu::module(device, "bloom", BLOOM);
-        let down = screen_pipeline(
-            device,
-            &bloom_layout,
-            "bloom down",
-            &bloom,
-            "down",
-            HDR,
-            &[],
-        );
-        let up = screen_pipeline(device, &bloom_layout, "bloom up", &bloom, "up", HDR, &[]);
+        let down = screen_pipeline(device, &bloom_layout, "bloom down", &bloom, "down", HDR);
+        let up = screen_pipeline(device, &bloom_layout, "bloom up", &bloom, "up", HDR);
         let draw_dots = dots_pipeline(
             device,
             &pipeline_layout(device, &[Some(&shared_layout), Some(&placed_layout)]),
@@ -245,6 +239,7 @@ impl Rig {
             up,
             draw_dots,
             sized: None,
+            headroom: 1.0,
         }
     }
 
@@ -338,7 +333,7 @@ impl Rig {
     ) -> wgpu::RenderPipeline {
         let module = gpu::module(device, label, &light_source(source));
         let layout = self.layout(device, scene, false, inputs);
-        screen_pipeline(device, &layout, label, &module, entry, HDR, &[])
+        screen_pipeline(device, &layout, label, &module, entry, HDR)
     }
 
     /// The scene's grade: fragment shader `entry` reads the picture and its
@@ -354,8 +349,7 @@ impl Rig {
     ) -> wgpu::RenderPipeline {
         let module = gpu::module(device, "grade", &grade_source(source));
         let layout = self.layout(device, scene, true, inputs);
-        let constants = gpu::headroom(format);
-        screen_pipeline(device, &layout, "grade", &module, entry, format, constants)
+        screen_pipeline(device, &layout, "grade", &module, entry, format)
     }
 
     /// Lets go of the picture until the next `resize`.
@@ -460,6 +454,11 @@ impl Rig {
         self.sized.as_ref().map_or((2, 2), |sized| sized.size)
     }
 
+    /// How far past SDR white the grade may go, from the next `set_time` on.
+    pub fn set_headroom(&mut self, headroom: f32) {
+        self.headroom = headroom;
+    }
+
     /// Sets the clock for this frame, in seconds: the time and the time
     /// since the last frame.
     pub fn set_time(&self, queue: &wgpu::Queue, time: f32, dt: f32) {
@@ -473,6 +472,7 @@ impl Rig {
                 resolution,
                 time,
                 dt,
+                headroom: self.headroom,
             },
         );
     }
@@ -633,7 +633,6 @@ fn screen_pipeline(
     module: &wgpu::ShaderModule,
     entry: &str,
     format: wgpu::TextureFormat,
-    constants: &[(&str, f64)],
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
@@ -650,10 +649,7 @@ fn screen_pipeline(
         fragment: Some(wgpu::FragmentState {
             module,
             entry_point: Some(entry),
-            compilation_options: wgpu::PipelineCompilationOptions {
-                constants,
-                ..Default::default()
-            },
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(format.into())],
         }),
         multiview_mask: None,

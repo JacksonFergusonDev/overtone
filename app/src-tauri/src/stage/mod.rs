@@ -55,12 +55,30 @@ pub struct Stage {
     turn: std::sync::atomic::AtomicU32,
 }
 
+/// How many times brighter than SDR white the display can go, 1 being no more.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Headroom {
+    /// The most it can ever do, which decides whether HDR is worth drawing.
+    pub potential: f32,
+    /// What it can do right now, which the picture stays within.
+    pub current: f32,
+}
+
+impl Default for Headroom {
+    fn default() -> Self {
+        Self {
+            potential: 1.0,
+            current: 1.0,
+        }
+    }
+}
+
 /// Finds the limits of the display that shows `webview` and passes them on,
 /// from the main thread.
 #[cfg(target_os = "macos")]
 fn look_up_display<R: tauri::Runtime>(
     webview: &tauri::Webview<R>,
-    found: impl FnOnce(Display, f32) + Send + 'static,
+    found: impl FnOnce(Display, Headroom) + Send + 'static,
 ) {
     // Fails only while the app is shutting down.
     let _ = webview.with_webview(move |page| {
@@ -71,7 +89,10 @@ fn look_up_display<R: tauri::Runtime>(
                     hz: display.hz,
                     sharpness: display.sharpness,
                 },
-                headroom,
+                Headroom {
+                    potential: headroom.potential,
+                    current: headroom.current,
+                },
             );
         }
     });
@@ -80,7 +101,7 @@ fn look_up_display<R: tauri::Runtime>(
 #[cfg(target_os = "android")]
 fn look_up_display<R: tauri::Runtime>(
     webview: &tauri::Webview<R>,
-    found: impl FnOnce(Display, f32) + Send + 'static,
+    found: impl FnOnce(Display, Headroom) + Send + 'static,
 ) {
     let _ = webview.with_webview(move |page| {
         overtone_underlay::Display::showing_async(&page, move |display| {
@@ -89,7 +110,7 @@ fn look_up_display<R: tauri::Runtime>(
                     hz: display.hz,
                     sharpness: display.sharpness,
                 },
-                1.0,
+                Headroom::default(),
             );
         });
     });
@@ -98,7 +119,7 @@ fn look_up_display<R: tauri::Runtime>(
 #[cfg(target_os = "windows")]
 fn look_up_display<R: tauri::Runtime>(
     webview: &tauri::Webview<R>,
-    found: impl FnOnce(Display, f32) + Send + 'static,
+    found: impl FnOnce(Display, Headroom) + Send + 'static,
 ) {
     let found_one = overtone_underlay::window_of(&webview.window())
         .and_then(overtone_underlay::Display::showing);
@@ -108,7 +129,7 @@ fn look_up_display<R: tauri::Runtime>(
                 hz: display.hz,
                 sharpness: display.sharpness,
             },
-            1.0,
+            Headroom::default(),
         );
     }
 }
@@ -116,7 +137,7 @@ fn look_up_display<R: tauri::Runtime>(
 #[cfg(target_os = "linux")]
 fn look_up_display<R: tauri::Runtime>(
     webview: &tauri::Webview<R>,
-    found: impl FnOnce(Display, f32) + Send + 'static,
+    found: impl FnOnce(Display, Headroom) + Send + 'static,
 ) {
     // GTK needs its own thread. Fails only while the app is shutting down.
     let _ = webview.with_webview(move |page| {
@@ -126,7 +147,7 @@ fn look_up_display<R: tauri::Runtime>(
                     hz: display.hz,
                     sharpness: display.sharpness,
                 },
-                1.0,
+                Headroom::default(),
             );
         }
     });

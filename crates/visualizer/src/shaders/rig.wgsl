@@ -10,6 +10,8 @@ struct Rig {
   time: f32,
   // Seconds since the last frame.
   dt: f32,
+  // How far past SDR white the display can go right now.
+  headroom: f32,
 }
 
 @group(0) @binding(0) var<storage, read> seeds: array<vec4f>;

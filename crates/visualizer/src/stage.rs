@@ -208,6 +208,10 @@ pub struct Stage {
     standard: wgpu::TextureFormat,
     /// Whether the window can show extended range.
     extended: bool,
+    /// How far past SDR white the display can go right now, and how far the
+    /// picture does, which follows it.
+    available: f32,
+    headroom: f32,
     /// The pace of each visualizer seen so far. They find their own, since
     /// some cost far more than others.
     paces: HashMap<String, Pace>,
@@ -304,6 +308,8 @@ impl Stage {
             clock: GpuClock::new(&device, &queue),
             standard: config.format,
             extended: false,
+            available: 1.0,
+            headroom: 1.0,
             blitter: wgpu::util::TextureBlitter::new(&device, config.format),
             transitions: Transitions::new(&device, config.format),
             config,
@@ -505,6 +511,7 @@ impl Stage {
         }
         self.config.format = format;
         self.config.color_space = color_space;
+        self.headroom = 1.0;
         surface.configure(&self.device, &self.config);
         self.blitter = wgpu::util::TextureBlitter::new(&self.device, format);
         self.transitions = self.transitions.rebuilt(format);
@@ -518,6 +525,24 @@ impl Stage {
     /// a second. See [`crate::tint`].
     pub fn set_turn(&mut self, angle: f32) {
         self.wanted_turn = angle;
+    }
+
+    /// How many times brighter than SDR white the display can go right now. It
+    /// moves with the display's brightness, and macOS only raises it once a
+    /// window draws in extended range.
+    pub fn set_headroom(&mut self, available: f32) {
+        self.available = available;
+    }
+
+    /// Follows the display's headroom: up over about a second, so highlights
+    /// swell, and down at once, since the display would clip them.
+    fn follow_headroom(&mut self, dt: f32) {
+        let most = if self.config.format == gpu::HDR_OUTPUT {
+            self.available.clamp(1.0, gpu::MOST_HEADROOM)
+        } else {
+            1.0
+        };
+        self.headroom = (self.headroom + (most - self.headroom) * (dt * 3.0).min(1.0)).min(most);
     }
 
     /// Restarts the measuring of the current visualizer's pace, if it has one.
@@ -639,10 +664,12 @@ impl Stage {
             Ok(acquired) => acquired,
             Err(why) => return why,
         };
-        let (level, rate, every) = {
+        self.follow_headroom(dt);
+        let (mut level, rate, every) = {
             let pace = self.pace();
             (pace.level(dt), pace.rate(), pace.every())
         };
+        level.headroom = self.headroom;
         visualizer.set_level(&self.device, level, rate);
         self.hold(every - 1);
 
@@ -681,6 +708,7 @@ impl Stage {
                 // pops, and the upscaling blurs it.
                 level.pixels = level.pixels.min(lowest.pixels);
             }
+            level.headroom = self.headroom;
             leaving.set_level(&self.device, level, rate);
             leaving.render(&self.queue, &mut encoder, picture);
         }
@@ -1702,6 +1730,35 @@ mod tests {
         assert!(turned[1] > plain[1], "{plain:?} {turned:?}");
         stage.set_turn(0.0);
         assert_eq!(last(&mut stage), plain);
+    }
+
+    #[test]
+    fn highlights_stay_within_what_the_display_can_show() {
+        let Some((mut stage, _shared, _instance)) = stage_of(8) else {
+            return;
+        };
+        let after = |stage: &mut Stage, available: f32, seconds: u32| {
+            stage.set_headroom(available);
+            for _ in 0..seconds * 60 {
+                stage.follow_headroom(1.0 / 60.0);
+            }
+            stage.headroom
+        };
+        // Standard output ignores the display's headroom.
+        assert_eq!(after(&mut stage, 2.0, 5), 1.0);
+        stage.config.format = gpu::HDR_OUTPUT;
+        // It swells, rather than jumping.
+        stage.follow_headroom(1.0 / 60.0);
+        assert!(stage.headroom > 1.0 && stage.headroom < 1.1);
+        let close = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} is not {b}");
+        close(after(&mut stage, 1.3, 5), 1.3);
+        close(after(&mut stage, 16.0, 5), gpu::MOST_HEADROOM);
+        // A brighter screen leaves less room, at once.
+        stage.set_headroom(1.2);
+        stage.follow_headroom(1.0 / 60.0);
+        assert_eq!(stage.headroom, 1.2);
+        // Nothing reported counts as none.
+        assert_eq!(after(&mut stage, 0.0, 1), 1.0);
     }
 
     #[test]

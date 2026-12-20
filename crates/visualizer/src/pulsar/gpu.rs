@@ -200,6 +200,7 @@ impl Gpu {
 
     pub fn set_level(&mut self, device: &wgpu::Device, level: Level) {
         self.level = level;
+        self.rig.set_headroom(level.headroom);
         if self.fog.is_some() {
             self.fit(device);
         }

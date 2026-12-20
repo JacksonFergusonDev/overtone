@@ -14,7 +14,7 @@ struct Params {
   axis: vec4f,         // the disk's axis, flow
   mood: vec4f,         // infall, zoom, drive, tension
   glow: vec4f,         // drain, swell, jet, jet age
-  drop: vec4f,         // age, strength, seed
+  drop: vec4f,         // age, strength, seed, the display's headroom
   waves: array<vec4f, 6>,   // radius, brightness, height, youth
   flares: array<vec4f, 3>,  // seed, age, brightness
   glints: array<vec4f, 4>,  // seed, brightness
