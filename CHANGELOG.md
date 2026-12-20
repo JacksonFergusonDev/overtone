@@ -4,6 +4,7 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- The Visualizer has a **Cover tint** button that leans every visualizer's colors toward the playing track's artwork, nudged by its key. It is off until you turn it on.
 - On a Mac with an HDR display, the Visualizer has an **HDR** button that lets glints and bright cores go brighter than white. It is off until you turn it on. **Ink** looks the same either way.
 - On Linux, media keys, desktop media controls, and keeping the display awake while the Visualizer plays now run on a background thread so a slow D-Bus session can't freeze the app.
 - The visualizers use much less memory. Only the one on screen keeps its full-size pictures, which cuts what all six hold by up to two thirds, and a minute after you leave the Visualizer, Overtone keeps only the last one you watched ready. On a Mac, only that one is prepared at launch; the others get ready when you open the Visualizer.

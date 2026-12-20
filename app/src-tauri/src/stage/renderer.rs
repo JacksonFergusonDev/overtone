@@ -95,6 +95,8 @@ enum Message {
     Display(Display, Headroom),
     /// Whether the person asked for HDR highlights.
     Hdr(bool),
+    /// The hue to pull the picture's colors toward, in radians.
+    Hue(Option<f32>),
     #[cfg(target_os = "android")]
     Surface(overtone_underlay::SurfaceEvent),
     /// Asks which visualizers are built and whether each holds pictures.
@@ -304,6 +306,7 @@ impl Renderer {
             display: None,
             hdr: false,
             headroom: Headroom::default(),
+            hue: None,
             building: HashSet::new(),
             prepare: VecDeque::new(),
             shelf: Shelf::default(),
@@ -440,6 +443,10 @@ impl Renderer {
         let _ = self.messages.send(Message::Hdr(hdr));
     }
 
+    pub fn set_hue(&self, hue: Option<f32>) {
+        let _ = self.messages.send(Message::Hue(hue));
+    }
+
     pub fn set_beats(&self, beats: Option<BeatStructure>) {
         let _ = self.messages.send(Message::Beats(beats.map(Box::new)));
     }
@@ -512,6 +519,8 @@ struct Thread {
     hdr: bool,
     /// How far past white the display can go.
     headroom: Headroom,
+    /// The hue to pull the picture's colors toward.
+    hue: Option<f32>,
     /// Visualizers being built.
     building: HashSet<String>,
     /// Visualizers to build before anyone asks for them.
@@ -771,6 +780,13 @@ impl Thread {
                     }
                     continue;
                 }
+                Ok(Message::Hue(hue)) => {
+                    self.hue = hue;
+                    if let Some(stage) = &mut stage {
+                        stage.set_hue(hue);
+                    }
+                    continue;
+                }
                 Ok(Message::Beats(beats)) => {
                     self.conductor.set_beats(beats);
                     continue;
@@ -817,6 +833,7 @@ impl Thread {
                                 match pollster::block_on(Stage::open(instance, surface)) {
                                     Ok(mut opened) => {
                                         opened.warm();
+                                        opened.set_hue(self.hue);
                                         if let Some(display) = self.display {
                                             opened.set_display(display);
                                         }
@@ -1161,6 +1178,7 @@ mod tests {
             display: None,
             hdr: false,
             headroom: Headroom::default(),
+            hue: None,
             building: HashSet::new(),
             prepare: VecDeque::new(),
             shelf: Shelf::lingering(Duration::from_secs(2)),

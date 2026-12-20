@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use overtone_core::model::{BeatStructure, MusicMap, TrackId};
+use overtone_audio::tags::read_cover_art;
+use overtone_core::model::{BeatStructure, MusicMap, MusicalKey, TrackId};
 use overtone_visualizer::levels::LoudnessReference;
 use tauri::{AppHandle, Manager, Runtime, State, Webview};
 
@@ -56,6 +57,23 @@ pub async fn set_native_hdr<R: Runtime>(
     tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().stage().set_hdr(enabled))
         .await
         .map_err(|err| join_error(&err))?
+}
+
+/// Turns the artwork tint of the native visualizers on or off.
+#[tauri::command]
+pub async fn set_native_cover_tint<R: Runtime>(
+    app: AppHandle<R>,
+    enabled: bool,
+) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let playing = app.state::<AppState>().stage().set_cover_tint(enabled)?;
+        if let Some(track) = playing {
+            look_up_cover(app, track);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|err| join_error(&err))?
 }
 
 /// Builds `visualizer` ahead of time, so that showing it is instant.
@@ -117,7 +135,12 @@ pub async fn set_native_track<R: Runtime>(
 ) -> Result<(), CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        follow_track(state.stage(), &state, track_id, reload)
+        let followed = follow_track(state.stage(), &state, track_id, reload);
+        // A track that was left alone has its hue, or is being looked up.
+        if let Some(track) = track_id.filter(|_| !matches!(followed, Ok(false))) {
+            look_up_cover(app.clone(), track);
+        }
+        followed.map(drop)
     })
     .await
     .map_err(|err| join_error(&err))?
@@ -157,27 +180,72 @@ impl TrackSink for crate::stage::Stage {
 /// Names `track` to the renderer, which forgets any other track's map and
 /// loudness at once, then loads and sends this one's. A load error sends
 /// none, so the renderer never keeps an old track's data, and then returns
-/// the error.
+/// the error. Returns whether it loaded anything.
 pub(crate) fn follow_track(
     sink: &impl TrackSink,
     state: &AppState,
     track: Option<TrackId>,
     reload: bool,
-) -> Result<(), CommandError> {
+) -> Result<bool, CommandError> {
     if !reload && track.is_some_and(|track| sink.holds(track)) {
-        return Ok(());
+        return Ok(false);
     }
     sink.begin(track)?;
     let Some(id) = track else {
-        return Ok(());
+        return Ok(true);
     };
     match stored_track_data(state, id) {
-        Ok((map, reference)) => sink.finish(track, map, reference),
+        Ok((map, reference)) => sink.finish(track, map, reference).map(|()| true),
         Err(err) => {
             sink.finish(track, None, None)?;
             Err(err)
         }
     }
+}
+
+/// Finds the hue to tint the visualizers with while `track` plays. Nothing
+/// waits for it, since reading the artwork from a slow or sleeping drive can
+/// take seconds. Reads nothing while the tint is off or once another track
+/// plays.
+fn look_up_cover<R: Runtime>(app: AppHandle<R>, track: TrackId) {
+    drop(tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let stage = state.stage();
+        if !stage.wants_cover(track) {
+            return;
+        }
+        let hue = track_hue(&state, track).unwrap_or_else(|err| {
+            log::warn!("visualizer: no cover tint: {err:?}");
+            None
+        });
+        if let Err(err) = stage.found_cover(track, hue) {
+            log::warn!("visualizer: no cover tint: {err:?}");
+        }
+    }));
+}
+
+/// The hue that the track's artwork and key ask for.
+fn track_hue(state: &AppState, track_id: TrackId) -> Result<Option<f32>, CommandError> {
+    let (path, key) = state.with_library(|library| {
+        let track = library.track(track_id)?;
+        Ok((
+            std::path::PathBuf::from(&track.path),
+            track.tags.key.clone(),
+        ))
+    })?;
+    // Read outside the library's lock: the file may be on a slow drive.
+    let art = read_cover_art(&path)
+        .and_then(|bytes| image::load_from_memory(&bytes).ok())
+        .and_then(|cover| {
+            let small = cover.thumbnail(64, 64).to_rgb8();
+            let pixels: Vec<[u8; 3]> = small.pixels().map(|pixel| pixel.0).collect();
+            overtone_visualizer::tint::dominant_hue(&pixels)
+        });
+    let camelot = key
+        .as_deref()
+        .and_then(MusicalKey::parse)
+        .map(MusicalKey::camelot_number);
+    Ok(overtone_visualizer::tint::leaning(art, camelot))
 }
 
 /// The track's stored music map, from Music Understanding or Overtone's own
@@ -379,10 +447,10 @@ mod tests {
             holding: Some(id),
             ..Recorder::default()
         };
-        follow_track(&holding, &state, Some(id), false).expect("held");
+        assert!(!follow_track(&holding, &state, Some(id), false).expect("held"));
         assert!(holding.told.borrow().is_empty());
         // The page asks again after a refresh, and then it loads.
-        follow_track(&holding, &state, Some(id), true).expect("reload");
+        assert!(follow_track(&holding, &state, Some(id), true).expect("reload"));
         assert_eq!(holding.told.borrow().len(), 2);
     }
 }

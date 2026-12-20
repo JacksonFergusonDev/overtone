@@ -684,6 +684,15 @@ On a Mac whose display has EDR headroom, such as a MacBook Pro's built-in displa
 - [ ] Leave **HDR** on, restart the app, wait a few seconds, then open the Visualizer. The first picture comes as quickly as with **HDR** off, and the log shows the selected visualizer built once.
 - [ ] With **HDR** on, drag the window to a display without HDR and back. The picture follows within a second or two, with nothing clipped flat or washed out.
 
+## Visualizer cover tint
+
+See [artwork and key tint](decisions/cover-tint.md).
+
+- [ ] Turn **Cover tint** on and play tracks whose covers are strongly red, green and blue, then one with grey artwork and no key. Each visualizer leans toward the cover within about a second, still reads as itself, and keeps its darkness. Judge whether 25 degrees is visible enough without looking wrong, especially on **Pulsar**'s lighthouse colors and **Ink**'s pigments.
+- [ ] With it on and a red, then an orange cover, watch **Black Hole**'s orange look: both pull it toward the cover, never away. Look for seams in smooth gradients on **Fractal** and **Ink**, where neighboring colors could turn opposite ways.
+- [ ] With it off, start a track and turn it on: the colors lean within about a second. With it on, skip quickly through tracks on an external drive: the visuals follow each new track at once, and the colors end on the last cover.
+- [ ] With it on, switch visualizers and tracks during a transition: the hues ease, with no jump or flash, and the frame rate holds on **Particles**.
+
 ## Folder watching (spike, not wired in)
 
 [Crate evaluations](spikes/crate-evaluations/README.md) measured `notify` on the internal APFS volume only. Before wiring a watcher into the server or the app, check the cases the spike couldn't:

@@ -100,6 +100,7 @@ const COMMANDS: &[&str] = &[
     "set_native_beats",
     "set_native_track",
     "set_native_hdr",
+    "set_native_cover_tint",
     "apple_features",
     "track_music_map",
     "music_summaries",

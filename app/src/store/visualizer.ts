@@ -17,12 +17,15 @@ export interface VisualizerState {
   fullscreen: boolean;
   /** The brightest light goes past white on displays that can show it. */
   hdr: boolean;
+  /** The artwork and key of the playing track tint the visualizers. */
+  coverTint: boolean;
   structures: ReadonlyMap<TrackId, BeatStructure>;
   analyzing: ReadonlySet<TrackId>;
   errors: ReadonlyMap<TrackId, string>;
 }
 
 const HDR_KEY = "overtone.visualizer.hdr";
+const COVER_TINT_KEY = "overtone.visualizer.coverTint";
 
 /** Whether a setting was left on by an earlier session. */
 function savedOn(key: string): boolean {
@@ -46,6 +49,7 @@ const initialState: VisualizerState = {
   sceneBars: 8,
   fullscreen: false,
   hdr: savedOn(HDR_KEY),
+  coverTint: savedOn(COVER_TINT_KEY),
   structures: new Map(),
   analyzing: new Set(),
   errors: new Map(),
@@ -72,6 +76,11 @@ export function setSceneBars(sceneBars: SceneBars): void {
 export function setVisualizerHdr(hdr: boolean): void {
   saveOn(HDR_KEY, hdr);
   useVisualizer.setState({ hdr });
+}
+
+export function setVisualizerCoverTint(coverTint: boolean): void {
+  saveOn(COVER_TINT_KEY, coverTint);
+  useVisualizer.setState({ coverTint });
 }
 
 /** Runs `Beat This!` + structural segmentation once per track and caches it. */

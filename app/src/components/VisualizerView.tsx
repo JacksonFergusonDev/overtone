@@ -49,6 +49,7 @@ import { useUi } from "../store/ui";
 import {
   ensureBeatStructure,
   setSceneBars,
+  setVisualizerCoverTint,
   setVisualizerFullscreen,
   setVisualizerHdr,
   setVisualizerScene,
@@ -91,6 +92,7 @@ export function VisualizerView() {
   const sceneBars = useVisualizer((s) => s.sceneBars);
   const fullscreen = useVisualizer((s) => s.fullscreen);
   const hdr = useVisualizer((s) => s.hdr);
+  const coverTint = useVisualizer((s) => s.coverTint);
   const structure = useVisualizer((s) =>
     currentId === null ? undefined : s.structures.get(currentId),
   );
@@ -246,6 +248,10 @@ export function VisualizerView() {
   useEffect(() => {
     void backend.setNativeHdr(hdr).catch(() => undefined);
   }, [hdr]);
+
+  useEffect(() => {
+    void backend.setNativeCoverTint(coverTint).catch(() => undefined);
+  }, [coverTint]);
 
   // Tell Rust where the picture goes.
   useEffect(() => {
@@ -528,6 +534,15 @@ export function VisualizerView() {
               ) : (
                 <Maximize2 size={14} aria-hidden="true" />
               )}
+            </button>
+            <button
+              type="button"
+              className={`visualizer-scene-btn${coverTint ? " active" : ""}`}
+              aria-pressed={coverTint}
+              title="Leans the colors toward the track's artwork and key"
+              onClick={() => setVisualizerCoverTint(!coverTint)}
+            >
+              <span>Cover tint</span>
             </button>
             {isMac() && (
               <button

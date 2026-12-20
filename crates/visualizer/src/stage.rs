@@ -13,6 +13,7 @@ use crate::frame::BeatState;
 use crate::gpu;
 use crate::music::Moment;
 use crate::pace::{self, Display, Level, Pace};
+use crate::tint::Tinter;
 use crate::transition::{Allow, Plan, Transitions};
 
 /// What became of a frame.
@@ -219,6 +220,12 @@ pub struct Stage {
     drawn_at: Instant,
     blitter: wgpu::util::TextureBlitter,
     held: Option<Held>,
+    /// Built the first time there is a tint.
+    tinter: Option<Tinter>,
+    /// The direction in `OKLab` that hues are pulled in and, as its length, how
+    /// much; and where that is heading.
+    lean: glam::Vec2,
+    wanted_lean: glam::Vec2,
     transitions: Transitions,
     /// The time tests see, so a transition's progress is never left to chance.
     #[cfg(test)]
@@ -315,6 +322,9 @@ impl Stage {
             current: String::new(),
             drawn_at: Instant::now(),
             held: None,
+            tinter: None,
+            lean: glam::Vec2::ZERO,
+            wanted_lean: glam::Vec2::ZERO,
             #[cfg(test)]
             frozen: None,
             #[cfg(test)]
@@ -453,6 +463,9 @@ impl Stage {
     pub fn rest(&mut self) {
         self.held = None;
         self.transitions.stop();
+        if let Some(tinter) = &mut self.tinter {
+            tinter.rest();
+        }
     }
 
     #[cfg_attr(not(test), allow(clippy::unused_self))]
@@ -503,9 +516,16 @@ impl Stage {
         surface.configure(&self.device, &self.config);
         self.blitter = wgpu::util::TextureBlitter::new(&self.device, format);
         self.transitions = self.transitions.rebuilt(format);
+        self.tinter = None;
         self.rest();
         self.disturb();
         true
+    }
+
+    /// Pulls the hues of everything shown toward `hue` in radians, or lets go of
+    /// them, over about a second. See [`crate::tint`].
+    pub fn set_hue(&mut self, hue: Option<f32>) {
+        self.wanted_lean = hue.map_or(glam::Vec2::ZERO, glam::Vec2::from_angle);
     }
 
     /// How many times brighter than SDR white the display can go right now. It
@@ -659,7 +679,21 @@ impl Stage {
             clock.start(&mut encoder);
         }
         let held = self.held.as_ref().map(|held| view_of(&held.texture));
-        let target = held.as_ref().unwrap_or(&view);
+        let shown_in = held.as_ref().unwrap_or(&view);
+        // With a tint, everything is drawn aside first and tinted into place.
+        // Easing the direction itself fades between hues without a spin.
+        self.lean += (self.wanted_lean - self.lean) * (dt * 3.0).min(1.0);
+        let tinted = self.lean.length() > 0.01;
+        let aside = tinted.then(|| {
+            let (device, format) = (&self.device, self.config.format);
+            self.tinter
+                .get_or_insert_with(|| Tinter::new(device, format))
+                .target(device, (self.config.width, self.config.height), format)
+        });
+        if !tinted && let Some(tinter) = &mut self.tinter {
+            tinter.rest();
+        }
+        let target = aside.as_ref().unwrap_or(shown_in);
         // While a switch lasts, the new picture goes to the transition first.
         let now = self.now();
         let arriving = self.transitions.target(now);
@@ -689,8 +723,18 @@ impl Stage {
             self.transitions
                 .draw(&self.queue, &mut encoder, target, now);
         }
+        if let (Some(aside), Some(tinter)) = (&aside, &self.tinter) {
+            tinter.draw(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                aside,
+                shown_in,
+                self.lean,
+            );
+        }
         if let Some(clock) = &mut self.clock {
-            clock.stop(&mut encoder, target);
+            clock.stop(&mut encoder, shown_in);
         }
         if let Some(held) = &held {
             self.blitter.copy(&self.device, &mut encoder, held, &view);
@@ -1661,6 +1705,69 @@ mod tests {
     /// `TRANSITION_SHEETS`, to look at: `TRANSITION_SHEETS=/tmp/x cargo test
     /// -p overtone-visualizer --lib sheets -- --ignored`.
     #[test]
+    fn a_tint_brings_every_color_closer_to_the_artwork() {
+        use crate::tint::{arc, dominant_hue};
+        let Some((mut stage, shared, _instance)) = stage_of(8) else {
+            return;
+        };
+        let last = |stage: &mut Stage, [r, g, b]: [f64; 3]| {
+            let mut fill = Fill(wgpu::Color { r, g, b, a: 1.0 });
+            let frame = Frame::default();
+            let mut conductor = crate::music::Conductor::default();
+            let beat = conductor.step(1.0, &frame);
+            stage.draw(&mut fill, 1.0, &conductor.moment(&frame, &beat));
+            let frames = shared.frames.lock().unwrap();
+            let pixel = &frames.last().expect("a frame").0;
+            [pixel[2], pixel[1], pixel[0]]
+        };
+        let hue = |pixel: [u8; 3]| dominant_hue(&[pixel]).expect("a color");
+        let pictures = [
+            [0.6, 0.05, 0.05],
+            [0.6, 0.2, 0.05],
+            [0.5, 0.5, 0.05],
+            [0.05, 0.5, 0.1],
+            [0.05, 0.4, 0.5],
+            [0.1, 0.1, 0.6],
+            [0.5, 0.1, 0.5],
+        ];
+        // Red and orange covers once turned an orange picture opposite ways,
+        // both away from the cover.
+        let covers = [
+            [224, 32, 32],
+            [224, 128, 32],
+            [40, 180, 60],
+            [40, 90, 220],
+            [180, 60, 200],
+        ];
+        for picture in pictures {
+            stage.set_hue(None);
+            let plain = last(&mut stage, picture);
+            for cover in covers.map(hue) {
+                stage.set_hue(Some(cover));
+                let tinted = last(&mut stage, picture);
+                let (from, to) = (arc(hue(plain), cover), arc(hue(tinted), cover));
+                // 8 bits blur a hue by about a degree.
+                let slack = 0.03;
+                assert!(
+                    to.abs() <= from.abs() + slack,
+                    "{plain:?} went from {from} to {to} away in {tinted:?}"
+                );
+                assert!(
+                    arc(hue(plain), hue(tinted)).abs() < 0.436 + slack,
+                    "{plain:?} turned too far, to {tinted:?}"
+                );
+                // A quarter of the wheel away, it is plain to see.
+                if (0.8..2.3).contains(&from.abs()) {
+                    assert!(from.abs() - to.abs() > 0.2, "{plain:?} stayed {tinted:?}");
+                }
+            }
+            stage.set_hue(None);
+            assert_eq!(last(&mut stage, picture), plain);
+        }
+        assert!(!stage.failed.load(Ordering::Acquire), "a GPU error");
+    }
+
+    #[test]
     fn highlights_stay_within_what_the_display_can_show() {
         let Some((mut stage, _shared, _instance)) = stage_of(8) else {
             return;
@@ -1698,6 +1805,7 @@ mod tests {
         let (device, queue, format) = (stage.device(), stage.queue(), gpu::HDR_OUTPUT);
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         Transitions::new(device, format).build_now();
+        let _ = Tinter::new(device, format);
         let visualizers: [Box<dyn Visualizer>; 6] = [
             Box::new(crate::particles::Particles::new(
                 device,
