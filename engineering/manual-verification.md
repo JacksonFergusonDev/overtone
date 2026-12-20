@@ -679,6 +679,9 @@ On a Mac whose display has EDR headroom, such as a MacBook Pro's built-in displa
 
 - [ ] In a dim room, open **Particles**, **Black Hole**, **Pulsar**, **Fractal** and **Oscilloscope** and toggle **HDR** on each. Glints and cores go past white and the rest looks the same. Judge whether it is better or only brighter, and that nothing glares or flashes on a drop.
 - [ ] Toggle **HDR** while a track plays and while a transition runs: the picture rebuilds within a few seconds and no switch afterwards looks wrong.
+- [ ] With **HDR** on, turn the screen's brightness from low to full while **Black Hole** shows its orange look. Highlights dim toward standard white as the room runs out, and no core turns yellow or flat for more than about a second.
+- [ ] Step **Black Hole** to its third look and toggle **HDR** twice. It stays in that look.
+- [ ] Leave **HDR** on, restart the app, wait a few seconds, then open the Visualizer. The first picture comes as quickly as with **HDR** off, and the log shows the selected visualizer built once.
 - [ ] With **HDR** on, drag the window to a display without HDR and back. The picture follows within a second or two, with nothing clipped flat or washed out.
 
 ## Folder watching (spike, not wired in)

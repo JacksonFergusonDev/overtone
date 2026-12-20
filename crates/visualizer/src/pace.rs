@@ -359,6 +359,9 @@ pub struct Level {
     pub detail: f32,
     /// See [`Display`].
     pub sharpness: f32,
+    /// How far past SDR white the brightest light may go: 1 unless the stage
+    /// draws in extended range.
+    pub headroom: f32,
 }
 
 impl Default for Level {
@@ -367,6 +370,7 @@ impl Default for Level {
             pixels: 1.0,
             detail: 1.0,
             sharpness: 1.0,
+            headroom: 1.0,
         }
     }
 }
@@ -383,6 +387,7 @@ impl Level {
             pixels: step.pixels,
             detail: step.detail,
             sharpness: display.sharpness,
+            headroom: 1.0,
         }
     }
 

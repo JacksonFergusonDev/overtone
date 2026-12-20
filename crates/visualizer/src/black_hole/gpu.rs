@@ -600,7 +600,8 @@ impl Gpu {
             return;
         };
         let layers = self.layers(motion);
-        let params = params(motion, picture, self.level.detail, self.frame, dt, layers);
+        let mut params = params(motion, picture, self.level.detail, self.frame, dt, layers);
+        params.drop.w = self.level.headroom;
         write_uniform(queue, &self.params, &params);
         queue.write_buffer(&self.signals, 0, bytemuck::cast_slice(&signals(motion)));
         {

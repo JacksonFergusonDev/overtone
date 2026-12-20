@@ -5,6 +5,7 @@
 //! memory. Once it has been closed for a while, one is left, so that opening
 //! it again is quick.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use overtone_visualizer::Visualizer;
@@ -59,6 +60,8 @@ enum Hours {
 pub struct Shelf {
     /// Least recently shown first, so the last is the one on screen.
     pub ready: Vec<Ready>,
+    /// The looks of those taken down, for when each is built again.
+    looks: HashMap<String, usize>,
     /// The visualizer asked for most recently, to keep while closed.
     favorite: Option<String>,
     hours: Hours,
@@ -70,6 +73,7 @@ impl Default for Shelf {
     fn default() -> Self {
         Self {
             ready: Vec::new(),
+            looks: HashMap::new(),
             favorite: None,
             hours: Hours::Closed,
             linger: LINGER,
@@ -102,8 +106,26 @@ impl Shelf {
 
     /// Adds one that was just built, behind those that have been shown.
     pub fn add(&mut self, name: String, visualizer: Box<dyn Visualizer>) {
-        self.ready.insert(0, Ready::new(name, visualizer));
+        let look = self.looks.remove(&name);
+        let mut ready = Ready::new(name, visualizer);
+        if let Some(look) = look {
+            ready.look = look;
+            ready.visualizer.set_look(look, true);
+        }
+        self.ready.insert(0, ready);
         self.trim();
+    }
+
+    /// Drops every visualizer, to be built again for another format, and
+    /// returns their names. Each gets its look back when it is added again.
+    pub fn take_down(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.ready)
+            .into_iter()
+            .map(|ready| {
+                self.looks.insert(ready.name.clone(), ready.look);
+                ready.name
+            })
+            .collect()
     }
 
     /// Notes that `name` is the one to keep while closed.
@@ -181,14 +203,17 @@ mod tests {
 
     use super::*;
 
-    /// Counts how often it was told to rest.
-    struct Fake(Arc<AtomicUsize>);
+    /// Counts how often it was told to rest, and notes jumps to a look.
+    struct Fake(Arc<AtomicUsize>, Arc<AtomicUsize>);
 
     impl Visualizer for Fake {
         fn looks(&self) -> usize {
             1
         }
-        fn set_look(&mut self, _index: usize, _jump: bool) {}
+        fn set_look(&mut self, index: usize, jump: bool) {
+            assert!(jump, "a rebuilt visualizer starts in its look");
+            self.1.store(index, Ordering::Relaxed);
+        }
         fn rest(&mut self) {
             self.0.fetch_add(1, Ordering::Relaxed);
         }
@@ -205,7 +230,10 @@ mod tests {
 
     fn add(shelf: &mut Shelf, name: &str) -> Arc<AtomicUsize> {
         let rests = Arc::new(AtomicUsize::new(0));
-        shelf.add(name.to_owned(), Box::new(Fake(Arc::clone(&rests))));
+        shelf.add(
+            name.to_owned(),
+            Box::new(Fake(Arc::clone(&rests), Arc::default())),
+        );
         rests
     }
 
@@ -279,6 +307,25 @@ mod tests {
         // It arrives, and is the one that opens next.
         add(&mut shelf, "slow");
         assert_eq!(names(&shelf), ["slow"]);
+    }
+
+    #[test]
+    fn visualizers_built_again_keep_their_looks() {
+        let mut shelf = Shelf::default();
+        shelf.open();
+        add(&mut shelf, "ink");
+        add(&mut shelf, "pulsar");
+        shelf.ready.last_mut().unwrap().look = 2;
+        assert_eq!(shelf.take_down(), ["pulsar", "ink"]);
+        // Switched back before either was built again.
+        assert!(shelf.take_down().is_empty());
+        let look = Arc::new(AtomicUsize::new(0));
+        let ink = Fake(Arc::default(), Arc::clone(&look));
+        shelf.add("ink".to_owned(), Box::new(ink));
+        assert_eq!(shelf.ready[0].look, 2);
+        assert_eq!(look.load(Ordering::Relaxed), 2);
+        add(&mut shelf, "pulsar");
+        assert_eq!(shelf.ready[0].look, 0);
     }
 
     #[test]

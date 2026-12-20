@@ -211,17 +211,8 @@ pub fn view(texture: &wgpu::TextureView) -> wgpu::BindingResource<'_> {
 
 /// What an extended range surface is drawn in.
 pub const HDR_OUTPUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-/// How bright the brightest light gets there, against SDR white.
-const HEADROOM: f64 = 2.0;
-
-/// The pipeline constants of a grade drawing into `output`.
-pub(crate) fn headroom(output: wgpu::TextureFormat) -> &'static [(&'static str, f64)] {
-    if output == HDR_OUTPUT {
-        &[("headroom", HEADROOM)]
-    } else {
-        &[]
-    }
-}
+/// How bright the brightest light gets there at most, against SDR white.
+pub const MOST_HEADROOM: f32 = 2.0;
 
 /// Develops the finished picture onto the screen, with a full-screen triangle.
 pub fn grade_pipeline(
@@ -245,10 +236,7 @@ pub fn grade_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: &module,
             entry_point: Some("develop"),
-            compilation_options: wgpu::PipelineCompilationOptions {
-                constants: headroom(output),
-                ..Default::default()
-            },
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(output.into())],
         }),
         multiview_mask: None,
@@ -390,5 +378,82 @@ pub mod testing {
             eprintln!("skipped: the GPU can't run this visualizer");
         }
         opened.ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CURVE: &str = "
+@group(0) @binding(0) var<storage, read_write> cells: array<vec4f>;
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let cell = cells[id.x];
+  cells[id.x] = vec4f(agx(cell.rgb, cell.w), 0.0);
+}";
+
+    /// The film curve's answer to each light, given the display's headroom.
+    fn developed(lights: &[[f32; 4]]) -> Option<Vec<[f32; 4]>> {
+        use wgpu::util::DeviceExt;
+        let (device, queue) = testing::test_device()?;
+        let source = format!("{}\n{CURVE}", include_str!("shaders/screen.wgsl"));
+        let pipeline = kernel(&device, "curve", &source, "main", &[]);
+        let cells = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(lights),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+        let answer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: cells.size(),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let layout = pipeline.get_bind_group_layout(0);
+        let bindings = bind(&device, &layout, 0, &[cells.as_entire_binding()]);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bindings, &[]);
+            pass.dispatch_workgroups(u32::try_from(lights.len()).unwrap(), 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&cells, 0, &answer, 0, None);
+        queue.submit([encoder.finish()]);
+        answer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, Result::unwrap);
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let bytes = answer.slice(..).get_mapped_range().unwrap().to_vec();
+        Some(bytemuck::pod_collect_to_vec(&bytes))
+    }
+
+    #[test]
+    fn highlights_keep_their_color_within_the_headroom() {
+        // An orange core, a dimmer one, and white, all brighter than 1.
+        let lights = [[40.0, 8.0, 0.5], [4.0, 1.5, 0.2], [60.0, 60.0, 60.0]];
+        let rooms = [1.0, 1.3, 2.0];
+        let cells: Vec<_> = lights
+            .iter()
+            .flat_map(|&[r, g, b]| rooms.map(|room| [r, g, b, room]))
+            .collect();
+        let Some(shown) = developed(&cells) else {
+            return;
+        };
+        for of_light in shown.chunks(rooms.len()) {
+            let standard = of_light[0];
+            for (color, room) in of_light.iter().zip(rooms) {
+                let peak = color[0].max(color[1]).max(color[2]);
+                assert!(peak <= room + 1e-4, "{color:?} is past {room}");
+                // Every channel grows alike, so the hue stays.
+                let grown = color[0] / standard[0];
+                assert!(grown >= 1.0 - 1e-4, "{color:?} is dimmer than {standard:?}");
+                for i in 1..3 {
+                    let off = (color[i] - standard[i] * grown).abs();
+                    assert!(off < 1e-3, "{color:?} isn't {standard:?} made brighter");
+                }
+            }
+        }
     }
 }
