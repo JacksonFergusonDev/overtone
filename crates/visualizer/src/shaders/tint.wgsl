@@ -1,7 +1,7 @@
-// Turns every hue of a finished picture by one angle in OKLab, keeping
+// Turns each hue of a finished picture toward one hue in OKLab, keeping
 // lightness and chroma. OKLab is by Björn Ottosson (public domain).
 
-@group(0) @binding(0) var<uniform> turn: vec4f;
+@group(0) @binding(0) var<uniform> lean: vec4f;
 @group(0) @binding(1) var picture: texture_2d<f32>;
 
 @fragment
@@ -15,7 +15,10 @@ fn develop(corner: Corner) -> @location(0) vec4f {
   let lightness = dot(root, vec3f(0.21045426, 0.79361780, -0.00407205));
   let a = dot(root, vec3f(1.97799850, -2.42859220, 0.45059370));
   let b = dot(root, vec3f(0.02590404, 0.78277177, -0.80867577));
-  let turned = vec2f(a * turn.x - b * turn.y, a * turn.y + b * turn.x);
+  // The cross product is the sine of the arc, so nothing turns past the hue
+  // and nothing jumps at the one opposite.
+  let angle = (a * lean.y - b * lean.x) / max(length(vec2f(a, b)), 1e-6);
+  let turned = vec2f(a * cos(angle) - b * sin(angle), a * sin(angle) + b * cos(angle));
   let back = vec3f(
     lightness + 0.39633778 * turned.x + 0.21580376 * turned.y,
     lightness - 0.10556135 * turned.x - 0.06385417 * turned.y,

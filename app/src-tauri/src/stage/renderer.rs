@@ -95,8 +95,8 @@ enum Message {
     Display(Display, Headroom),
     /// Whether the person asked for HDR highlights.
     Hdr(bool),
-    /// How far to turn the picture's hues, in radians.
-    Turn(f32),
+    /// The hue to pull the picture's colors toward, in radians.
+    Hue(Option<f32>),
     #[cfg(target_os = "android")]
     Surface(overtone_underlay::SurfaceEvent),
     /// Asks which visualizers are built and whether each holds pictures.
@@ -306,7 +306,7 @@ impl Renderer {
             display: None,
             hdr: false,
             headroom: Headroom::default(),
-            turn: 0.0,
+            hue: None,
             building: HashSet::new(),
             prepare: VecDeque::new(),
             shelf: Shelf::default(),
@@ -443,8 +443,8 @@ impl Renderer {
         let _ = self.messages.send(Message::Hdr(hdr));
     }
 
-    pub fn set_turn(&self, angle: f32) {
-        let _ = self.messages.send(Message::Turn(angle));
+    pub fn set_hue(&self, hue: Option<f32>) {
+        let _ = self.messages.send(Message::Hue(hue));
     }
 
     pub fn set_beats(&self, beats: Option<BeatStructure>) {
@@ -519,8 +519,8 @@ struct Thread {
     hdr: bool,
     /// How far past white the display can go.
     headroom: Headroom,
-    /// How far to turn the picture's hues.
-    turn: f32,
+    /// The hue to pull the picture's colors toward.
+    hue: Option<f32>,
     /// Visualizers being built.
     building: HashSet<String>,
     /// Visualizers to build before anyone asks for them.
@@ -780,10 +780,10 @@ impl Thread {
                     }
                     continue;
                 }
-                Ok(Message::Turn(turn)) => {
-                    self.turn = turn;
+                Ok(Message::Hue(hue)) => {
+                    self.hue = hue;
                     if let Some(stage) = &mut stage {
-                        stage.set_turn(turn);
+                        stage.set_hue(hue);
                     }
                     continue;
                 }
@@ -833,7 +833,7 @@ impl Thread {
                                 match pollster::block_on(Stage::open(instance, surface)) {
                                     Ok(mut opened) => {
                                         opened.warm();
-                                        opened.set_turn(self.turn);
+                                        opened.set_hue(self.hue);
                                         if let Some(display) = self.display {
                                             opened.set_display(display);
                                         }
@@ -1178,7 +1178,7 @@ mod tests {
             display: None,
             hdr: false,
             headroom: Headroom::default(),
-            turn: 0.0,
+            hue: None,
             building: HashSet::new(),
             prepare: VecDeque::new(),
             shelf: Shelf::lingering(Duration::from_secs(2)),

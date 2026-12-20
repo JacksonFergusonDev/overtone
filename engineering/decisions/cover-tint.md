@@ -5,9 +5,11 @@
 ## Design
 
 - **Only technical facts.** The inputs are the artwork and the key. Nothing reads vibes or tags.
-- **The whole picture turns.** A spike tinted the section palette, but only **Pulsar** reads it, at 6 and 10 percent, so nothing visible changed. Instead the stage draws the visualizer aside and turns every hue by one angle in OKLab, keeping lightness and chroma. Each look keeps its own palette and leans a little one way, and every visualizer gets it with no change of its own.
-- **Quiet.** The turn is a quarter of the way from a cyan blue reference to the artwork's dominant hue, at most 25 degrees. The key pulls a fifth of the way toward its own hue, and alone sets the direction. Grey artwork with no key gives no turn.
-- **Cost.** With the button off, or no turn for the track, there is no extra pass or texture. With it on, one full-screen pass and one full-size picture (about 17 MB at 2560x1720). The pass's GPU time was not measured.
+- **Every pixel leans the same way.** A spike tinted the section palette, but only **Pulsar** reads it, at 6 and 10 percent, so nothing visible changed. Instead the stage draws the visualizer aside and turns each pixel's hue in OKLab the short way round toward the target, keeping lightness and chroma. Every visualizer gets it with no change of its own.
+- **Not one angle for the whole picture.** The first version measured the angle from a fixed cyan blue and turned every hue by it, so only colors near cyan blue moved toward the cover. An orange look moved away from both a red and an orange cover, in opposite directions. A test now checks that no color ends farther from the target than it started.
+- **Quiet.** A hue turns by 25 degrees times the sine of its distance to the target. That is the most at a quarter of the wheel, and nothing at the target and at the hue opposite it, where the two ways round meet and a jump would show as a seam. The target is the artwork's dominant hue, which the key pulls a fifth of the way toward its own. Without a colored cover the key is the target. Grey artwork with no key gives no tint.
+- **Nothing waits for the cover.** Reading and decoding it can take seconds on a sleeping drive, so it happens after the music map is sent, on its own, and only while the tint is on. Turning the tint on looks up the track that is playing. An answer for a track that has since ended is dropped.
+- **Cost.** With the button off, or no hue for the track, there is no extra pass or texture. With it on, one full-screen pass and one full-size picture (about 17 MB at 2560x1720). The pass's GPU time was not measured.
 
 ## Crates against hand-written
 

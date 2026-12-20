@@ -689,6 +689,8 @@ On a Mac whose display has EDR headroom, such as a MacBook Pro's built-in displa
 See [artwork and key tint](decisions/cover-tint.md).
 
 - [ ] Turn **Cover tint** on and play tracks whose covers are strongly red, green and blue, then one with grey artwork and no key. Each visualizer leans toward the cover within about a second, still reads as itself, and keeps its darkness. Judge whether 25 degrees is visible enough without looking wrong, especially on **Pulsar**'s lighthouse colors and **Ink**'s pigments.
+- [ ] With it on and a red, then an orange cover, watch **Black Hole**'s orange look: both pull it toward the cover, never away. Look for seams in smooth gradients on **Fractal** and **Ink**, where neighboring colors could turn opposite ways.
+- [ ] With it off, start a track and turn it on: the colors lean within about a second. With it on, skip quickly through tracks on an external drive: the visuals follow each new track at once, and the colors end on the last cover.
 - [ ] With it on, switch visualizers and tracks during a transition: the hues ease, with no jump or flash, and the frame rate holds on **Particles**.
 
 ## Folder watching (spike, not wired in)

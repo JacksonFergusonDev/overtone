@@ -220,11 +220,12 @@ pub struct Stage {
     drawn_at: Instant,
     blitter: wgpu::util::TextureBlitter,
     held: Option<Held>,
-    /// Built the first time there is a turn.
+    /// Built the first time there is a tint.
     tinter: Option<Tinter>,
-    /// How far the picture's hues are turned, and where that is heading.
-    turn: f32,
-    wanted_turn: f32,
+    /// The direction in `OKLab` that hues are pulled in and, as its length, how
+    /// much; and where that is heading.
+    lean: glam::Vec2,
+    wanted_lean: glam::Vec2,
     transitions: Transitions,
     /// The time tests see, so a transition's progress is never left to chance.
     #[cfg(test)]
@@ -322,8 +323,8 @@ impl Stage {
             drawn_at: Instant::now(),
             held: None,
             tinter: None,
-            turn: 0.0,
-            wanted_turn: 0.0,
+            lean: glam::Vec2::ZERO,
+            wanted_lean: glam::Vec2::ZERO,
             #[cfg(test)]
             frozen: None,
             #[cfg(test)]
@@ -521,10 +522,10 @@ impl Stage {
         true
     }
 
-    /// Turns the hues of everything shown toward `angle` radians, over about
-    /// a second. See [`crate::tint`].
-    pub fn set_turn(&mut self, angle: f32) {
-        self.wanted_turn = angle;
+    /// Pulls the hues of everything shown toward `hue` in radians, or lets go of
+    /// them, over about a second. See [`crate::tint`].
+    pub fn set_hue(&mut self, hue: Option<f32>) {
+        self.wanted_lean = hue.map_or(glam::Vec2::ZERO, glam::Vec2::from_angle);
     }
 
     /// How many times brighter than SDR white the display can go right now. It
@@ -679,16 +680,17 @@ impl Stage {
         }
         let held = self.held.as_ref().map(|held| view_of(&held.texture));
         let shown_in = held.as_ref().unwrap_or(&view);
-        // With a turn, everything is drawn aside first and turned into place.
-        self.turn += (self.wanted_turn - self.turn) * (dt * 3.0).min(1.0);
-        let turned = self.turn.abs() > 0.005;
-        let aside = turned.then(|| {
+        // With a tint, everything is drawn aside first and tinted into place.
+        // Easing the direction itself fades between hues without a spin.
+        self.lean += (self.wanted_lean - self.lean) * (dt * 3.0).min(1.0);
+        let tinted = self.lean.length() > 0.01;
+        let aside = tinted.then(|| {
             let (device, format) = (&self.device, self.config.format);
             self.tinter
                 .get_or_insert_with(|| Tinter::new(device, format))
                 .target(device, (self.config.width, self.config.height), format)
         });
-        if !turned && let Some(tinter) = &mut self.tinter {
+        if !tinted && let Some(tinter) = &mut self.tinter {
             tinter.rest();
         }
         let target = aside.as_ref().unwrap_or(shown_in);
@@ -728,7 +730,7 @@ impl Stage {
                 &mut encoder,
                 aside,
                 shown_in,
-                self.turn,
+                self.lean,
             );
         }
         if let Some(clock) = &mut self.clock {
@@ -1703,33 +1705,66 @@ mod tests {
     /// `TRANSITION_SHEETS`, to look at: `TRANSITION_SHEETS=/tmp/x cargo test
     /// -p overtone-visualizer --lib sheets -- --ignored`.
     #[test]
-    fn a_turn_of_hues_changes_the_picture_and_its_absence_does_not() {
+    fn a_tint_brings_every_color_closer_to_the_artwork() {
+        use crate::tint::{arc, dominant_hue};
         let Some((mut stage, shared, _instance)) = stage_of(8) else {
             return;
         };
-        let mut red = Fill(wgpu::Color {
-            r: 0.6,
-            g: 0.05,
-            b: 0.05,
-            a: 1.0,
-        });
-        let mut last = |stage: &mut Stage| {
+        let last = |stage: &mut Stage, [r, g, b]: [f64; 3]| {
+            let mut fill = Fill(wgpu::Color { r, g, b, a: 1.0 });
             let frame = Frame::default();
             let mut conductor = crate::music::Conductor::default();
             let beat = conductor.step(1.0, &frame);
-            stage.draw(&mut red, 1.0, &conductor.moment(&frame, &beat));
+            stage.draw(&mut fill, 1.0, &conductor.moment(&frame, &beat));
             let frames = shared.frames.lock().unwrap();
-            frames.last().expect("a frame").0[..4].to_vec()
+            let pixel = &frames.last().expect("a frame").0;
+            [pixel[2], pixel[1], pixel[0]]
         };
-        let plain = last(&mut stage);
-        stage.set_turn(0.4);
-        let turned = last(&mut stage);
+        let hue = |pixel: [u8; 3]| dominant_hue(&[pixel]).expect("a color");
+        let pictures = [
+            [0.6, 0.05, 0.05],
+            [0.6, 0.2, 0.05],
+            [0.5, 0.5, 0.05],
+            [0.05, 0.5, 0.1],
+            [0.05, 0.4, 0.5],
+            [0.1, 0.1, 0.6],
+            [0.5, 0.1, 0.5],
+        ];
+        // Red and orange covers once turned an orange picture opposite ways,
+        // both away from the cover.
+        let covers = [
+            [224, 32, 32],
+            [224, 128, 32],
+            [40, 180, 60],
+            [40, 90, 220],
+            [180, 60, 200],
+        ];
+        for picture in pictures {
+            stage.set_hue(None);
+            let plain = last(&mut stage, picture);
+            for cover in covers.map(hue) {
+                stage.set_hue(Some(cover));
+                let tinted = last(&mut stage, picture);
+                let (from, to) = (arc(hue(plain), cover), arc(hue(tinted), cover));
+                // 8 bits blur a hue by about a degree.
+                let slack = 0.03;
+                assert!(
+                    to.abs() <= from.abs() + slack,
+                    "{plain:?} went from {from} to {to} away in {tinted:?}"
+                );
+                assert!(
+                    arc(hue(plain), hue(tinted)).abs() < 0.436 + slack,
+                    "{plain:?} turned too far, to {tinted:?}"
+                );
+                // A quarter of the wheel away, it is plain to see.
+                if (0.8..2.3).contains(&from.abs()) {
+                    assert!(from.abs() - to.abs() > 0.2, "{plain:?} stayed {tinted:?}");
+                }
+            }
+            stage.set_hue(None);
+            assert_eq!(last(&mut stage, picture), plain);
+        }
         assert!(!stage.failed.load(Ordering::Acquire), "a GPU error");
-        assert_ne!(plain, turned);
-        // BGRA: red turned one way gains green, toward orange.
-        assert!(turned[1] > plain[1], "{plain:?} {turned:?}");
-        stage.set_turn(0.0);
-        assert_eq!(last(&mut stage), plain);
     }
 
     #[test]
