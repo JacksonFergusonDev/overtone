@@ -157,6 +157,16 @@ repos:
         always_run: true
         stages: [pre-push]
 
+  # Unreleased changelog notes, one file per change (changelog.d/README.md).
+  - repo: local
+    hooks:
+      - id: changelog-notes
+        name: changelog notes
+        entry: uv run --directory scripts --locked python changelog_notes.py check
+        language: system
+        files: ^(changelog\.d/|scripts/changelog_notes\.py$)
+        pass_filenames: false
+
   # Python scripts (tools pinned by scripts/uv.lock). The converters keep
   # opt-in dependency groups, which these hooks never install.
   - repo: local

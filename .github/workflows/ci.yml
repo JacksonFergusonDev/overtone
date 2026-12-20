@@ -108,6 +108,9 @@ jobs:
       - name: Check dependency licenses, advisories, and sources
         run: cargo deny --locked check
 
+      - name: Check changelog notes
+        run: uv run --directory scripts --locked python changelog_notes.py check
+
       - name: Check Python formatting
         run: uv run --directory scripts --locked ruff format --check .
 

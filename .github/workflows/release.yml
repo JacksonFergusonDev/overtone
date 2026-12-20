@@ -9,7 +9,8 @@
 # agree, reruns CI, builds and signs the apps, the CLIs and the server
 # archives, writes latest.json and the Homebrew formula, and uploads them all as workflow artifacts, but
 # creates no release and pushes nothing to the tap. It builds the version the
-# manifests say, with the changelog's Unreleased notes.
+# manifests say, with the changelog's Unreleased notes and the ones waiting in
+# changelog.d/.
 #
 # Pull requests don't start a dry run: one holds most of the account's macOS
 # runners for a long time, and a real release publishes nothing until every
@@ -58,6 +59,40 @@ jobs:
       dry_run: ${{ github.event_name != 'push' }}
       # The CLI's targets; the matrix picks their runners.
       targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-unknown-linux-gnu,x86_64-unknown-linux-gnu
+
+  # verify reads only CHANGELOG.md. A dry run usually has notes still waiting in
+  # changelog.d/, so this replaces verify's notes with ones that include them. A
+  # release must have none left (`just release` gathers them), or its notes would
+  # miss them (engineering/decisions/changelog-notes.md).
+  notes:
+    name: Check the changelog notes
+    needs: verify
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check that a release has no notes left to gather
+        if: env.DRY_RUN != 'true'
+        run: python3 scripts/changelog_notes.py check --none-left
+
+      - name: Add the waiting notes to the dry run's
+        if: env.DRY_RUN == 'true'
+        run: |
+          python3 scripts/changelog_notes.py gather --dry-run > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: env.DRY_RUN == 'true'
+        with:
+          name: notes
+          path: ${{ runner.temp }}/notes.md
+          if-no-files-found: error
+          overwrite: true
 
   ci:
     name: CI
@@ -448,7 +483,7 @@ jobs:
   # until every file is up, so nobody sees a release half there.
   publish:
     name: Publish the GitHub release
-    needs: [ verify, ci, app, intel-ffmpeg, app-linux, cli, server ]
+    needs: [ verify, notes, ci, app, intel-ffmpeg, app-linux, cli, server ]
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     permissions:

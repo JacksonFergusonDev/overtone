@@ -1,6 +1,6 @@
 # Changelog
 
-What changed in each release of Overtone, for people using it. Add entries under Unreleased as user-visible changes land.
+What changed in each release of Overtone, for people using it. New entries go in [changelog.d](changelog.d/README.md), one file per change, and move here at release.
 
 ## Unreleased
 

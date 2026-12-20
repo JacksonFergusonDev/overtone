@@ -50,6 +50,10 @@ In order, it installs any missing Homebrew packages (rustup, just, pnpm, uv, pre
 - **PATH.** It puts Homebrew's `bin` and keg-only rustup ahead of your PATH for its own run, and warns if your shell would pick a different pnpm (a Volta or npm copy that can't switch to the pinned version). It prints the line to add to `~/.zshrc` and never edits your shell configuration.
 - **What a new dependency needs.** When you add a tool contributors must have, add it to `REQUIRED_FORMULAE` in the script, and mention it in the README's manual list.
 
+## Changelog notes
+
+`changelog_notes.py` checks the note files in `changelog.d/` and gathers them into `CHANGELOG.md`. `just release` and `just gather-notes` run it, and so do the commit hook and CI (`check`). It uses only Python's standard library. [Changelog notes](decisions/changelog-notes.md) has the reasons and how it fits into a release.
+
 ## Worktree build folders
 
 `worktree_target.py` gives each Git worktree its own Cargo `target/`, starting with the third-party crates already compiled elsewhere in the clone, and removes the build folders of idle worktrees. Hooks run it, so you rarely need to. `--status` lists the build folders and when they were last used, and `--all` fills every worktree that has none. It runs with the Command Line Tools' Python 3.9, outside uv. [Worktree build folders](decisions/worktree-build-folders.md) has the reasons and measurements.
