@@ -1781,7 +1781,7 @@ export function createMockBackend(): (
             commit_sha: "9876543210fed",
             built_at: new Date().toISOString(),
             apk_url:
-              "https://github.com/JacksonFergusonDev/overtone/releases/download/android-latest/overtone-aarch64.apk",
+              "https://github.com/JacksonFergusonDev/overtone/releases/download/android-10042/overtone-aarch64-10042.apk",
             apk_sha256: "a".repeat(64),
             apk_size: 42_000_000,
           },
@@ -1795,7 +1795,7 @@ export function createMockBackend(): (
             commit_sha: "9876543210fed",
             built_at: new Date().toISOString(),
             apk_url:
-              "https://github.com/JacksonFergusonDev/overtone/releases/download/android-latest/overtone-aarch64.apk",
+              "https://github.com/JacksonFergusonDev/overtone/releases/download/android-10042/overtone-aarch64-10042.apk",
             apk_sha256: "a".repeat(64),
             apk_size: 42_000_000,
           },

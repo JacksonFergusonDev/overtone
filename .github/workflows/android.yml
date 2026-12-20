@@ -3,7 +3,39 @@ name: Android APK
 on:
   push:
     branches: [ "main" ]
+    paths:
+      - "app/**"
+      - "crates/audio/**"
+      - "crates/companion/**"
+      - "crates/core/**"
+      - "crates/fs/**"
+      - "crates/library/**"
+      - "crates/metadata/**"
+      - "crates/model/**"
+      - "crates/underlay/**"
+      - "crates/visualizer/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/android.sh"
+      - "scripts/gradle/**"
+      - ".github/workflows/android.yml"
   pull_request:
+    paths:
+      - "app/**"
+      - "crates/audio/**"
+      - "crates/companion/**"
+      - "crates/core/**"
+      - "crates/fs/**"
+      - "crates/library/**"
+      - "crates/metadata/**"
+      - "crates/model/**"
+      - "crates/underlay/**"
+      - "crates/visualizer/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/android.sh"
+      - "scripts/gradle/**"
+      - ".github/workflows/android.yml"
   workflow_dispatch:
 
 permissions: {}
@@ -113,7 +145,7 @@ jobs:
             echo "::error::Only ${present} of the 4 Android signing secrets are set (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)."
             exit 1
           else
-            echo "::warning::Android signing secrets are not set; this APK uses a throwaway debug key and will not be published to android-latest."
+            echo "::warning::Android signing secrets are not set; this APK uses a throwaway debug key and will not be published."
           fi
           {
             echo "version_code=${VERSION_CODE}"
@@ -159,16 +191,17 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish rolling android-latest prerelease
+    name: Publish Android prerelease
     needs: [android]
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' &&
       needs.android.outputs.signed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # One publish at a time, so parallel main builds can't interleave uploads.
+    # One publish at a time, so parallel main builds can't race on pruning.
     concurrency:
-      group: android-latest-publish
+      group: android-prerelease-publish
       cancel-in-progress: false
     permissions:
       contents: write
@@ -179,27 +212,26 @@ jobs:
           name: overtone-android-aarch64-debug-apk
           path: dist-apk
 
-      - name: Publish APK and latest.json to android-latest prerelease
+      - name: Publish immutable android-<versionCode> prerelease and prune old ones
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           COMMIT_SHA: ${{ github.sha }}
           VERSION_CODE: ${{ needs.android.outputs.version_code }}
         run: |
-          release_exists=false
-          if gh release view android-latest >/dev/null 2>&1; then
-            release_exists=true
-          fi
-
-          # Never roll the release back: an older run that finishes late, or a
-          # re-run of an old run, must not replace a newer build.
-          if [ "$release_exists" = true ] &&
-            gh release download android-latest --pattern latest.json --output current.json 2>/dev/null; then
-            published="$(jq -r '.version_code // 0' current.json)"
-            if [ "$published" -ge "$VERSION_CODE" ]; then
-              echo "android-latest already has versionCode ${published} (this run: ${VERSION_CODE}); skipping."
-              exit 0
-            fi
+          # Never publish an older or duplicate build if a newer android-<versionCode>
+          # prerelease already exists (e.g. a late-finishing or re-run job).
+          existing_codes="$(
+            gh api "repos/${GH_REPO}/releases?per_page=30" --jq '
+              .[] | select(.draft == false) | .tag_name |
+              select(test("^android-[0-9]+$")) |
+              sub("^android-"; "")
+            '
+          )"
+          highest="$(printf '%s\n' "$existing_codes" | grep -E '^[0-9]+$' | sort -rn | head -n 1 || true)"
+          if [ -n "$highest" ] && [ "$highest" -ge "$VERSION_CODE" ]; then
+            echo "Android prerelease android-${highest} already published (this run: ${VERSION_CODE}); skipping."
+            exit 0
           fi
 
           apk="$(find dist-apk -name 'app-arm64-debug.apk' | head -n 1)"
@@ -208,15 +240,14 @@ jobs:
           fi
           test -f "$apk"
 
-          # Each build gets its own asset name, so the APK a client downloads
-          # always matches the latest.json it read, even mid-publish.
+          tag="android-${VERSION_CODE}"
           versioned_apk="overtone-aarch64-${VERSION_CODE}.apk"
           cp "$apk" "$versioned_apk"
           cp "$apk" overtone-aarch64.apk
           apk_sha256="$(sha256sum "$versioned_apk" | awk '{print $1}')"
           apk_size="$(stat -c%s "$versioned_apk")"
           built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          apk_url="https://github.com/${GH_REPO}/releases/download/android-latest/${versioned_apk}"
+          apk_url="https://github.com/${GH_REPO}/releases/download/${tag}/${versioned_apk}"
 
           jq -n \
             --argjson version_code "$VERSION_CODE" \
@@ -234,37 +265,23 @@ jobs:
               apk_size: $apk_size
             }' > latest.json
 
-          notes="Rolling main build for Android (aarch64). Commit: ${COMMIT_SHA} (versionCode ${VERSION_CODE})."
-          if [ "$release_exists" = false ]; then
-            gh release create android-latest "$versioned_apk" latest.json overtone-aarch64.apk \
-              --prerelease \
-              --title "Android (latest main)" \
-              --target "$COMMIT_SHA" \
-              --notes "$notes"
-            exit 0
-          fi
-
-          # Upload the new APK first, then switch latest.json to it, then
-          # refresh the stable-name copy for people downloading by hand.
-          gh release upload android-latest "$versioned_apk" --clobber
-          gh release upload android-latest latest.json --clobber
-          gh release upload android-latest overtone-aarch64.apk --clobber
-
-          # --target is ignored once the tag exists, so move the tag directly.
-          gh api --method PATCH "repos/${GH_REPO}/git/refs/tags/android-latest" \
-            -f sha="$COMMIT_SHA" -F force=true >/dev/null
-          gh release edit android-latest \
+          notes="Main build for Android (aarch64). Commit: ${COMMIT_SHA} (versionCode ${VERSION_CODE})."
+          gh release create "$tag" "$versioned_apk" latest.json overtone-aarch64.apk \
             --prerelease \
-            --title "Android (latest main)" \
+            --title "Android (build ${VERSION_CODE})" \
+            --target "$COMMIT_SHA" \
             --notes "$notes"
 
-          # Keep this build and the one before it, so a client that read the
-          # previous latest.json can still finish its download.
-          gh release view android-latest --json assets --jq '.assets[].name' |
-            { grep -E '^overtone-aarch64-[0-9]+\.apk$' || true; } |
-            sed -E 's/^overtone-aarch64-([0-9]+)\.apk$/\1 &/' |
+          # Keep this build and the one before it so an in-flight download still
+          # finishes, and delete older android-* prereleases and their tags.
+          gh api "repos/${GH_REPO}/releases?per_page=30" --jq '
+            .[] | select(.draft == false) | .tag_name |
+            select(test("^android-[0-9]+$"))
+          ' |
+            sed -E 's/^android-([0-9]+)$/\1 &/' |
             sort -rn |
             tail -n +3 |
-            while read -r _ name; do
-              gh release delete-asset android-latest "$name" --yes
+            while read -r _ old_tag; do
+              gh release delete "$old_tag" --yes
+              gh api --method DELETE "repos/${GH_REPO}/git/refs/tags/${old_tag}" >/dev/null 2>&1 || true
             done
