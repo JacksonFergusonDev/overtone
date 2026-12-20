@@ -40,15 +40,17 @@ repos:
         exclude: (^|/)tsconfig.*\.json$
       - id: check-toml
 
-  # New worktrees (git worktree add) build into the main checkout's target/
-  # instead of a fresh multi-GB one. See scripts/shared-cargo-target.sh.
+  # New worktrees (git worktree add) start with copies of the third-party
+  # crates already compiled elsewhere in this clone, and idle worktrees lose
+  # their target/. On push, this runs before the checks that build. See
+  # scripts/worktree_target.py.
   - repo: local
     hooks:
-      - id: shared-cargo-target
-        name: share the Cargo build folder across worktrees
-        entry: scripts/shared-cargo-target.sh
+      - id: worktree-target
+        name: fill this worktree's Cargo build folder
+        entry: scripts/worktree_target.py
         language: system
-        stages: [post-checkout]
+        stages: [post-checkout, pre-push]
         always_run: true
         pass_filenames: false
 
@@ -105,11 +107,20 @@ repos:
         stages: [pre-push]
 
       - id: cargo-test
-        name: cargo test
-        entry: bash -c 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo test --locked --workspace --no-fail-fast'
+        name: cargo nextest and doctests
+        entry: bash -c 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo nextest run --locked --workspace && PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo test --locked --workspace --doc'
         language: system
         pass_filenames: false
         always_run: true
+        stages: [pre-push]
+
+      # Licenses, bans, and sources need no network. CI also checks advisories.
+      - id: cargo-deny
+        name: cargo deny (licenses, bans, sources)
+        entry: bash -c 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo deny --locked check licenses bans sources'
+        language: system
+        pass_filenames: false
+        files: (^|/)(Cargo\.(toml|lock)|deny\.toml)$
         stages: [pre-push]
 
       - id: apple-helper-test

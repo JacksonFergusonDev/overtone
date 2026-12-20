@@ -55,9 +55,9 @@ fn build_folder(exe: &Path) -> Option<&Path> {
 fn config() -> HelperConfig {
     let mut dev_paths = Vec::new();
     if cfg!(debug_assertions) {
-        // The build folder this runs from comes first. Worktrees share the
-        // main checkout's, so Cargo may reuse this crate as another worktree
-        // compiled it, whose path has no helper or no longer exists.
+        // The build folder this runs from comes first: the path compiled in
+        // is wrong when another checkout compiled this crate into the same
+        // build folder, or when the checkout has moved since.
         let running = std::env::current_exe()
             .ok()
             .and_then(|exe| build_folder(&exe).map(Path::to_path_buf));

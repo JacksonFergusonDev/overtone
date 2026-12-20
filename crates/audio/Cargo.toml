@@ -12,6 +12,10 @@ license.workspace = true
 default = ["playback"]
 playback = ["dep:cpal", "dep:rtrb"]
 
+[[bench]]
+name = "hot_paths"
+harness = false
+
 [[example]]
 name = "quick_double"
 required-features = ["playback"]
@@ -53,7 +57,9 @@ overtone-coreml.workspace = true
 [dev-dependencies]
 anyhow = "1"
 blake3 = { workspace = true, features = ["mmap", "rayon"] }
+criterion.workspace = true
 overtone-testkit.workspace = true
+proptest.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 walkdir.workspace = true

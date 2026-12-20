@@ -30,8 +30,9 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 # Formulas the build, the hooks, and the tests need. cmake and nasm build the
 # ffmpeg the app bundles (scripts/build-ffmpeg.sh); the ffmpeg formula is what
-# the CLI and the tests use until then.
-REQUIRED_FORMULAE="rustup just pnpm uv prek ffmpeg cmake nasm"
+# the CLI and the tests use until then. cargo-nextest runs the Rust tests and
+# cargo-deny checks dependency licenses and advisories.
+REQUIRED_FORMULAE="rustup just pnpm uv prek ffmpeg cmake nasm cargo-nextest cargo-deny"
 # Spek is for comparing spectrograms by eye (engineering/manual-verification.md).
 OPTIONAL_PACKAGES="spek"
 
@@ -298,19 +299,17 @@ install_hooks() {
   fi
 }
 
-# --- Shared Cargo build folder ---
+# --- Worktree build folders ---
 
-shared_target() {
-  heading "Shared Cargo build folder"
-  local helper="$REPO_ROOT/scripts/shared-cargo-target.sh"
-  if (cd "$REPO_ROOT" && "$helper" --check); then
-    ok "Worktrees under .claude/worktrees/ share the main checkout's target/"
-  elif [ "$CHECK_ONLY" -eq 1 ]; then
-    warn "Worktrees would each build their own target/; setup writes .claude/.cargo/config.toml to share one"
-  elif (cd "$REPO_ROOT" && "$helper"); then
-    ok "Worktrees under .claude/worktrees/ now share the main checkout's target/"
+worktree_targets() {
+  heading "Worktree build folders"
+  if [ "$CHECK_ONLY" -eq 1 ]; then
+    say "Build folders in .claude/worktrees/:"
+    (cd "$REPO_ROOT" && scripts/worktree_target.py --status) || warn "scripts/worktree_target.py --status failed"
+  elif (cd "$REPO_ROOT" && scripts/worktree_target.py); then
+    ok "Each worktree has its own target/, filled from compiled crates in this clone"
   else
-    warn "Could not write .claude/.cargo/config.toml; run scripts/shared-cargo-target.sh to see why"
+    warn "scripts/worktree_target.py failed; worktrees will compile every crate themselves"
   fi
 }
 
@@ -419,7 +418,7 @@ main() {
   install_rust
   install_frontend
   install_hooks
-  shared_target
+  worktree_targets
   install_music
   install_android
   summary

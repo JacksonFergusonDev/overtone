@@ -468,9 +468,11 @@ See [Quick Double decision](decisions/quick-double.md) and [Quick Double plan](p
 
 ## Cross-platform Track maps (`umxhq` + YAMNet on `rten`)
 
-- [ ] Before shipping, run the **Track map models** workflow (`gh workflow run models.yml`): confirm it passes the hash check and publishes `umxhq_vocals.onnx`, `umxhq_drums.onnx`, `umxhq_bass.onnx`, and `umxhq_other.onnx` (35.6 MB each) to the `models-umxhq-v1` prerelease, and that the repository's latest release is still the newest `v*` release.
+- [x] Before shipping, run the **Track map models** workflow (`gh workflow run models.yml`): confirm it passes the hash check and publishes `umxhq_vocals.onnx`, `umxhq_drums.onnx`, `umxhq_bass.onnx`, and `umxhq_other.onnx` (35.6 MB each) to the `models-umxhq-v1` prerelease, and that the repository's latest release is still the newest `v*` release. Done December 19, 2026: the run passed, all four public downloads match the pinned BLAKE3 hashes, and the release is a prerelease. No `v*` release existed yet, so there was no latest release to compare.
 - [ ] On Linux, Windows, or a Mac before macOS 27, open **Settings > Track maps** and run **Map new tracks** on a small scratch library: confirm the ~158 MB model download completes cleanly once, progress advances, and playback stays responsive.
 - [ ] Play a mapped vocal track and an instrumental drum and bass track on a non-macOS-27 machine: verify the player bar and Track inspector show **Vocals / Drums / Bass / Other** stem lanes, `⌥ →` jumps on phrase starts, the vocal lane stays quiet on instrumental synths, and the Visualizer stays on the Beat This! grid without showing **CHECK GRID** or claiming Apple Music Understanding fusion.
+- [ ] On a physical Android phone with no desktop pairing, open a track and map it on demand: confirm the ~158 MB model download completes once, the map appears, and note peak memory, CPU, and how warm the phone gets during `umxhq` + YAMNet inference on a full-length track. Record the numbers in [phone Track maps](decisions/phone-track-maps.md); if the phone is too slow or hot, gate the local path as that decision describes.
+- [ ] Pair the phone with a Mac on macOS 27 that has mapped a track, sync, and play that track on the phone: confirm it shows the Mac's map (Music Understanding sections and instruments) without running local stem separation or downloading the models, and that the Visualizer uses it.
 
 ## Standalone quality check
 
@@ -648,3 +650,10 @@ The Mac side is checked (see [platform boundary](platform-boundary.md#checked-on
 - [ ] In **Pulsar**, step through the three looks (lighthouse, disk, magnetar) and check each changes the shape and not only the color, and that a change of look bends one into the next with no jump. Play a track with a vocal and check the dust sings with it, and a track without a map and check the dust still follows the mids.
 - [ ] In **Pulsar** on a 120 Hz display, and on a slow computer or a busy one, check the picture stays smooth and about as bright when it draws fewer particles, with no flicker as the pace changes.
 - [ ] Switch between **Pulsar** and the other visualizers by hand and in **Shuffle**: each switch uses one of the transitions, Pulsar opens in the middle of a drop if one is playing, and it starts fresh with no leftover rings or flash.
+
+## Folder watching (spike, not wired in)
+
+[Crate evaluations](spikes/crate-evaluations/README.md) measured `notify` on the internal APFS volume only. Before wiring a watcher into the server or the app, check the cases the spike couldn't:
+
+- [ ] Run `WATCH_DIR=/Volumes/<drive>/scratch cargo run --release --bin watch_spike` in `engineering/spikes/crate-evaluations` (the folder must exist) for an external APFS drive, an exFAT USB stick, and an SMB share. Note which of them deliver events, how late, and whether the storm loses paths.
+- [ ] Unplug the external drive while a storm of files is arriving and confirm the watcher reports an error or a rescan request rather than going quiet.

@@ -21,6 +21,7 @@
 
 - In a new checkout, or when a tool is missing, run `just setup` (or `scripts/setup-dev.sh` before `just` is installed). It installs the Homebrew tools, the pinned Rust toolchain, the frontend dependencies, and the Git hooks, and it is safe to rerun. `just setup --check` reports what is missing without changing anything. Do not install these by hand first.
 - If `local/` has no audio files, run `just setup` (or only the download: `uv run --directory scripts --locked python fetch_free_music.py`) to fetch free, openly licensed test tracks into `local/free-music/`. The download only adds files and skips anything that already exists, so it is safe when `local/` holds a user's own clones. Use `local/music/` clones of the real library instead when they exist, and never commit downloaded audio.
+- Each Git worktree has its own `target/`, filled by a hook with the third-party crates already compiled in this clone. If a worktree has none, run `scripts/worktree_target.py` before building. Never point two checkouts at one `target/`: Cargo then runs and tests the wrong checkout's code (see [worktree build folders](engineering/decisions/worktree-build-folders.md)).
 
 ### Which setup to run
 
@@ -33,7 +34,7 @@
 - Let normal `git commit` and `git push` run the checks selected by `.pre-commit-config.yaml`. Pre-commit runs formatters and quick checks, commit-msg validates the message, and pre-push runs builds, linters, type checks, and tests.
 - Do not run `just ci`, its alias `just check`, or the hook checks manually as a routine step before committing or pushing. Use `just ci` for diagnosing CI discrepancies or when explicitly requested.
 - If a hook fails, fix the cause and retry the Git command. If a hook edits files, review and stage the intended edits before retrying the commit. If a push failure requires a code change, commit the fix and retry the push.
-- Run focused checks during development or debugging. For example, use `cargo test --locked -p overtone-sync-serato` for Serato changes, `pnpm --dir app test src/App.test.tsx` for frontend changes, or `uv run --directory scripts --locked pytest -q` for the Python scripts. `uv` is a development dependency; run `uv lock --project scripts` after changing `scripts/pyproject.toml` and commit `scripts/uv.lock`.
+- Run focused checks during development or debugging. For example, use `cargo nextest run --locked -p overtone-sync-serato` for Serato changes, `pnpm --dir app test src/App.test.tsx` for frontend changes, or `uv run --directory scripts --locked pytest -q` for the Python scripts. `uv` is a development dependency; run `uv lock --project scripts` after changing `scripts/pyproject.toml` and commit `scripts/uv.lock`.
 
 ## Autonomous execution
 
