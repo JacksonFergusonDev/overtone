@@ -11,7 +11,7 @@ Draw each visualizer and each transition from a scripted piece of music, headles
 - **The script** is a made-up 128 BPM track with no audio in it, only the numbers a frame carries (`frame_at`): a groove, a build that goes quiet half a second before the drop, and the drop at 8 s. It runs through the app's own `Conductor`, so events, levels, the beat grid, and the section state are the real ones.
 - **Visualizers** are drawn directly into an `Rgba8UnormSrgb` texture at 160 x 96, one fixed 1/60 s step at a time (720 steps), at reduced particle and grid counts so a run is quick. A sheet of four moments is kept for each: the groove, the top of the build, the first moments of the drop, and its tail.
 - **Transitions** go through a real offscreen `Stage` with its clock frozen (the stage already has test hooks for this), switching between live Pulsar and Oscilloscope. Each of the nine ways (`WAYS` in `stage.rs`) is captured at a quarter, half, and three quarters of its length, on a 80 x 48 sheet.
-- **Skipping:** a test returns early with a note when there is no GPU, the backend isn't Metal, or the adapter is a software renderer. `OVERTONE_GOLDEN=skip` skips it by hand.
+- **Skipping:** a test returns early with a note when there is no GPU, the backend isn't Metal, or the adapter is a software renderer. `OVERTONE_GOLDEN=skip` skips it by hand. On a virtual machine's GPU (`Apple Paravirtual device`, as on CI's macOS runners) everything is drawn and the distances are printed, but not judged.
 - **Regenerating:** `OVERTONE_GOLDEN=update cargo test -p overtone-visualizer golden`, then look at the pictures before committing. A failing comparison writes what it drew and a diff (8 times amplified) to `$TMPDIR/overtone-golden/`.
 - **Locking:** the tests take the same turn lock as the stage tests, because Metal loses devices when many run at once.
 
@@ -25,7 +25,7 @@ Apple M3 (8 cores), debug build. Run times were measured again on a quiet machin
 | Run time, quiet machine | 6.1 s for both tests together, median of 7 runs (6.1 to 7.3 s, the first being cold): 0.24 to 0.78 s per visualizer and 2.3 s for the transitions. |
 | Run time, busy machine | 42 s to 214 s for the same work with other builds running (load average up to about 200), so it follows how busy the GPU and CPU are. |
 | Run-to-run determinism | 18 full runs of both tests, in separate processes, 11 of them while the GPU was shared with other builds: every one of 126 comparisons was bit for bit identical (0 values changed, PSNR infinite). No flakiness seen. |
-| Different adapter | Not measured. This Mac has one GPU, no Vulkan or MoltenVK was available, and Metal has no software adapter. Whether the pictures survive a macOS update, a different Apple GPU (M1, M4), or an Intel Mac is the open question. |
+| Different adapter | On a GitHub macOS runner (CI run of 2026-12-20) four visualizers passed, **Particles** read 32 dB and SSIM 0.955 and **Pulsar** 42 dB and SSIM 0.979 (under 0.97 would fail; the particle picture is under both limits), the same on a retry. The transitions read 38.7 dB once and passed on the retry, so that GPU does not repeat itself. Other physical Apple GPUs and macOS updates are still not measured. |
 
 ### Choosing the tolerance
 
@@ -50,5 +50,5 @@ The thresholds are 40 dB and SSIM 0.97. Rounding noise of 2/255 on every value p
 ## Cost and risk
 
 - **Cost:** about 750 KB of PNG in the repository and about 6 s of tests on a quiet machine (part of pre-push if the hook runs the crate's tests). Regenerating is one command.
-- **Risk:** goldens are tied to Apple Silicon Metal. Another Mac model or a macOS update might need them regenerated or the tolerance loosened. CI on a Mac runner should be tried before relying on it there (a GitHub Actions macOS runner has a different GPU, or none, so the tests may skip or need a looser tolerance).
+- **Risk:** goldens are tied to Apple Silicon Metal, so the comparison runs on a person's Mac (the pre-push hook), not in CI. Another Mac model or a macOS update might need them regenerated or the tolerance loosened. Judging them in CI would need a set recorded on the runner, and its transitions did not repeat.
 - **What it doesn't catch:** whether a picture looks good. It catches that a picture changed. Every intended visual change means regenerating and looking at the sheets.
