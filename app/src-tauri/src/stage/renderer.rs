@@ -74,6 +74,8 @@ enum Message {
     Built {
         name: String,
         made: Option<Box<dyn Visualizer>>,
+        /// What it was built to draw in.
+        format: wgpu::TextureFormat,
     },
     /// Android reports sizes with its surface events instead.
     #[cfg(not(target_os = "android"))]
@@ -89,7 +91,10 @@ enum Message {
         map: Option<Arc<MusicMap>>,
         reference: Option<LoudnessReference>,
     },
-    Display(Display),
+    /// The display's limits, and how far past white it can go.
+    Display(Display, f32),
+    /// Whether the person asked for HDR highlights.
+    Hdr(bool),
     #[cfg(target_os = "android")]
     Surface(overtone_underlay::SurfaceEvent),
     /// Asks which visualizers are built and whether each holds pictures.
@@ -281,8 +286,8 @@ impl Renderer {
         let found = messages.clone();
         let look_up: LookUp = Box::new(move || {
             let found = found.clone();
-            look_up_display(&page, move |display| {
-                let _ = found.send(Message::Display(display));
+            look_up_display(&page, move |display, headroom| {
+                let _ = found.send(Message::Display(display, headroom));
             });
         });
         look_up();
@@ -297,6 +302,8 @@ impl Renderer {
             visible: false,
             wanted: None,
             display: None,
+            hdr: false,
+            headroom: 1.0,
             building: HashSet::new(),
             prepare: VecDeque::new(),
             shelf: Shelf::default(),
@@ -429,6 +436,10 @@ impl Renderer {
         let _ = self.messages.send(Message::NextLook);
     }
 
+    pub fn set_hdr(&self, hdr: bool) {
+        let _ = self.messages.send(Message::Hdr(hdr));
+    }
+
     pub fn set_beats(&self, beats: Option<BeatStructure>) {
         let _ = self.messages.send(Message::Beats(beats.map(Box::new)));
     }
@@ -497,6 +508,10 @@ struct Thread {
     wanted: Option<String>,
     /// Most recent display info, re-applied if `Stage` opens lazily on Android.
     display: Option<Display>,
+    /// Whether the person asked for HDR highlights.
+    hdr: bool,
+    /// How far past white the display can go.
+    headroom: f32,
     /// Visualizers being built.
     building: HashSet<String>,
     /// Visualizers to build before anyone asks for them.
@@ -533,6 +548,23 @@ impl Thread {
         for (_, page) in self.waiting.drain(..) {
             let _ = page.send(Err(reason.to_owned()));
         }
+    }
+
+    /// Draws in HDR if it was asked for and the display can show it. A change
+    /// drops every visualizer built for the old format; the one on screen is
+    /// asked for again.
+    fn apply_hdr(&mut self, stage: &mut Stage) {
+        if !stage.set_hdr(self.hdr && self.headroom > 1.0) {
+            return;
+        }
+        if self.on && self.wanted.is_none() {
+            self.wanted = self.shelf.ready.last().map(|ready| ready.name.clone());
+        }
+        self.on = false;
+        self.wait = None;
+        self.prepare.clear();
+        self.shelf.ready.clear();
+        release(stage);
     }
 
     /// Stops drawing, and frees the memory that only drawing needs.
@@ -576,6 +608,7 @@ impl Thread {
             let build = Build {
                 name: name.clone(),
                 made: None,
+                format: stage.format(),
                 messages: self.messages.clone(),
             };
             let (device, queue) = (stage.device().clone(), stage.queue().clone());
@@ -676,9 +709,11 @@ impl Thread {
                     }
                     continue;
                 }
-                Ok(Message::Built { name, made }) => {
+                Ok(Message::Built { name, made, format }) => {
                     self.building.remove(&name);
-                    if let Some(made) = made {
+                    if stage.as_ref().is_some_and(|stage| stage.format() != format) {
+                        // HDR was switched while it was being built.
+                    } else if let Some(made) = made {
                         // It gets its pictures when it is first drawn.
                         self.shelf.add(name, made);
                     } else if self.wanted.as_deref() == Some(name.as_str()) {
@@ -717,6 +752,13 @@ impl Thread {
                     }
                     continue;
                 }
+                Ok(Message::Hdr(hdr)) => {
+                    self.hdr = hdr;
+                    if let Some(stage) = &mut stage {
+                        self.apply_hdr(stage);
+                    }
+                    continue;
+                }
                 Ok(Message::Beats(beats)) => {
                     self.conductor.set_beats(beats);
                     continue;
@@ -733,10 +775,12 @@ impl Thread {
                     self.conductor.set_track_data(track, map, reference);
                     continue;
                 }
-                Ok(Message::Display(display)) => {
+                Ok(Message::Display(display, headroom)) => {
                     self.display = Some(display);
+                    self.headroom = headroom;
                     if let Some(stage) = &mut stage {
                         stage.set_display(display);
+                        self.apply_hdr(stage);
                     }
                     continue;
                 }
@@ -975,6 +1019,7 @@ fn release(stage: &Stage) {
 /// instead of leaving the page waiting.
 struct Build {
     name: String,
+    format: wgpu::TextureFormat,
     made: Option<Box<dyn Visualizer>>,
     messages: Sender<Message>,
 }
@@ -984,6 +1029,7 @@ impl Drop for Build {
         let _ = self.messages.send(Message::Built {
             name: std::mem::take(&mut self.name),
             made: self.made.take(),
+            format: self.format,
         });
     }
 }
@@ -1100,6 +1146,8 @@ mod tests {
             visible: false,
             wanted: None,
             display: None,
+            hdr: false,
+            headroom: 1.0,
             building: HashSet::new(),
             prepare: VecDeque::new(),
             shelf: Shelf::lingering(Duration::from_secs(2)),

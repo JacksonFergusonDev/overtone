@@ -17,7 +17,7 @@ fn develop(light: vec3f, pixel: vec2f) -> vec3f {
   // A little flatter than the native visualizers, as WebGL had it.
   var graded = agx_look(light, 1.55, 1.62);
   let noise = grain(pixel + 5.588 * modulo(floor(rig.time * 24.0), 64.0)) - 0.5;
-  graded += noise * (0.0025 + 0.02 * sqrt(graded) * (1.0 - graded));
+  graded += noise * (0.0025 + 0.02 * sqrt(graded) * (1.0 - min(graded, vec3f(1.0))));
   return max(graded, vec3f(0.0));
 }
 

@@ -10,6 +10,7 @@ use std::time::Instant;
 use crate::Visualizer;
 use crate::clock::GpuClock;
 use crate::frame::BeatState;
+use crate::gpu;
 use crate::music::Moment;
 use crate::pace::{self, Display, Level, Pace};
 use crate::transition::{Allow, Plan, Transitions};
@@ -202,6 +203,10 @@ pub struct Stage {
     queue: wgpu::Queue,
     failed: Arc<AtomicBool>,
     display: Display,
+    /// The 8-bit format the window is drawn in unless HDR is on.
+    standard: wgpu::TextureFormat,
+    /// Whether the window can show extended range.
+    extended: bool,
     /// The pace of each visualizer seen so far. They find their own, since
     /// some cost far more than others.
     paces: HashMap<String, Pace>,
@@ -229,23 +234,25 @@ impl Stage {
         let mut config = surface
             .get_default_config(&adapter, 1, 1)
             .ok_or("this GPU cannot draw to the window")?;
+        let capabilities = surface.get_capabilities(&adapter);
+        // Only macOS has been looked at; the others stay as they are.
+        let extended = cfg!(target_os = "macos")
+            && capabilities
+                .color_spaces(gpu::HDR_OUTPUT)
+                .contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR);
         // An 8-bit sRGB format, so blending happens in linear light.
-        if let Some(format) = surface
-            .get_capabilities(&adapter)
-            .formats
-            .iter()
-            .copied()
-            .find(|format| {
-                matches!(
-                    format,
-                    wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba8UnormSrgb
-                )
-            })
-        {
+        if let Some(format) = capabilities.formats.iter().copied().find(|format| {
+            matches!(
+                format,
+                wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba8UnormSrgb
+            )
+        }) {
             config.format = format;
         }
         config.present_mode = wgpu::PresentMode::Fifo;
-        Ok(Self::new(device, queue, config, Some(surface), None))
+        let mut stage = Self::new(device, queue, config, Some(surface), None);
+        stage.extended = extended;
+        Ok(stage)
     }
 
     /// Opens the best GPU there is, to draw frames into memory and hand them
@@ -289,6 +296,8 @@ impl Stage {
             surface,
             readback,
             clock: GpuClock::new(&device, &queue),
+            standard: config.format,
+            extended: false,
             blitter: wgpu::util::TextureBlitter::new(&device, config.format),
             transitions: Transitions::new(&device, config.format),
             config,
@@ -464,6 +473,32 @@ impl Stage {
         for pace in self.paces.values_mut() {
             pace.set_display(display);
         }
+    }
+
+    /// Draws in extended range, so the brightest light can go past white, or
+    /// goes back to 8 bits. Returns whether [`Self::format`] changed: then
+    /// every visualizer built for the old one has to be built again. Does
+    /// nothing where the window can't show extended range.
+    pub fn set_hdr(&mut self, hdr: bool) -> bool {
+        let (format, color_space) = if hdr && self.extended {
+            (gpu::HDR_OUTPUT, wgpu::SurfaceColorSpace::ExtendedSrgbLinear)
+        } else {
+            (self.standard, wgpu::SurfaceColorSpace::Auto)
+        };
+        let Some(surface) = &self.surface else {
+            return false;
+        };
+        if format == self.config.format {
+            return false;
+        }
+        self.config.format = format;
+        self.config.color_space = color_space;
+        surface.configure(&self.device, &self.config);
+        self.blitter = wgpu::util::TextureBlitter::new(&self.device, format);
+        self.transitions = self.transitions.rebuilt(format);
+        self.rest();
+        self.disturb();
+        true
     }
 
     /// Restarts the measuring of the current visualizer's pace, if it has one.
@@ -1597,6 +1632,78 @@ mod tests {
     /// Writes a contact sheet of each transition to the folder in
     /// `TRANSITION_SHEETS`, to look at: `TRANSITION_SHEETS=/tmp/x cargo test
     /// -p overtone-visualizer --lib sheets -- --ignored`.
+    #[test]
+    fn every_visualizer_and_transition_draws_in_extended_range() {
+        use crate::music::Conductor;
+        let Some((stage, _shared, _instance)) = stage_of(8) else {
+            return;
+        };
+        let (device, queue, format) = (stage.device(), stage.queue(), gpu::HDR_OUTPUT);
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        Transitions::new(device, format).build_now();
+        let visualizers: [Box<dyn Visualizer>; 6] = [
+            Box::new(crate::particles::Particles::new(
+                device,
+                queue,
+                format,
+                crate::particles::Quality::default(),
+            )),
+            Box::new(crate::black_hole::BlackHole::new(
+                device,
+                queue,
+                format,
+                crate::black_hole::Quality::default(),
+            )),
+            Box::new(crate::ink::Ink::new(
+                device,
+                queue,
+                format,
+                crate::ink::Quality::default(),
+            )),
+            Box::new(crate::oscilloscope::Oscilloscope::new(
+                device,
+                queue,
+                format,
+                crate::oscilloscope::Quality::default(),
+            )),
+            Box::new(crate::fractal::Fractal::new(device, queue, format)),
+            Box::new(crate::pulsar::Pulsar::new(
+                device,
+                queue,
+                format,
+                crate::pulsar::Quality::default(),
+            )),
+        ];
+        let target = view_of(&device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("extended"),
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        }));
+        let frame = Frame::default();
+        let mut conductor = Conductor::default();
+        for mut visualizer in visualizers {
+            visualizer.resize(device, 64, 64);
+            let beat = conductor.step(1.0 / 60.0, &frame);
+            visualizer.update(1.0 / 60.0, &conductor.moment(&frame, &beat));
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            visualizer.render(queue, &mut encoder, &target);
+            queue.submit([encoder.finish()]);
+        }
+        let error = pollster::block_on(scope.pop());
+        assert!(error.is_none(), "{error:?}");
+    }
+
     #[test]
     #[ignore = "writes pictures for a person to look at"]
     #[allow(

@@ -12,6 +12,10 @@ fn corners(@builtin(vertex_index) i: u32) -> Corner {
   return Corner(vec4f(at * 2.0 - 1.0, 0.0, 1.0), vec2f(at.x, 1.0 - at.y));
 }
 
+// How far past SDR white the brightest light may go: 1 on an ordinary
+// surface, more on an extended range one (see `gpu::headroom`).
+override headroom: f32 = 1.0;
+
 // AgX by Troy Sobotka, in Benjamin Wrensch's polynomial fit (MIT). Bright
 // colors lose saturation the way film does instead of clipping to neon.
 fn agx(light: vec3f) -> vec3f {
@@ -36,5 +40,9 @@ fn agx_look(light: vec3f, contrast: f32, saturation: f32) -> vec3f {
   v = pow(max(v, vec3f(0.0)), vec3f(contrast));
   let grey = dot(v, vec3f(0.2126, 0.7152, 0.0722));
   v = mix(vec3f(grey), v, saturation);
-  return pow(max(outset * v, vec3f(0.0)), vec3f(2.2));
+  let shown = pow(max(outset * v, vec3f(0.0)), vec3f(2.2));
+  // Only light past 1 reaches into the headroom, so glints and cores go past
+  // white and everything else is as it was.
+  let peak = max(light.r, max(light.g, light.b));
+  return shown * (1.0 + (headroom - 1.0) * smoothstep(1.0, 6.0, peak));
 }

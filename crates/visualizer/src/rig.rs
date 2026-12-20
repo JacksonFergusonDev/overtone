@@ -219,8 +219,16 @@ impl Rig {
 
         let bloom_layout = pipeline_layout(device, &[Some(&shared_layout), Some(&step_layout)]);
         let bloom = gpu::module(device, "bloom", BLOOM);
-        let down = screen_pipeline(device, &bloom_layout, "bloom down", &bloom, "down", HDR);
-        let up = screen_pipeline(device, &bloom_layout, "bloom up", &bloom, "up", HDR);
+        let down = screen_pipeline(
+            device,
+            &bloom_layout,
+            "bloom down",
+            &bloom,
+            "down",
+            HDR,
+            &[],
+        );
+        let up = screen_pipeline(device, &bloom_layout, "bloom up", &bloom, "up", HDR, &[]);
         let draw_dots = dots_pipeline(
             device,
             &pipeline_layout(device, &[Some(&shared_layout), Some(&placed_layout)]),
@@ -330,7 +338,7 @@ impl Rig {
     ) -> wgpu::RenderPipeline {
         let module = gpu::module(device, label, &light_source(source));
         let layout = self.layout(device, scene, false, inputs);
-        screen_pipeline(device, &layout, label, &module, entry, HDR)
+        screen_pipeline(device, &layout, label, &module, entry, HDR, &[])
     }
 
     /// The scene's grade: fragment shader `entry` reads the picture and its
@@ -346,7 +354,8 @@ impl Rig {
     ) -> wgpu::RenderPipeline {
         let module = gpu::module(device, "grade", &grade_source(source));
         let layout = self.layout(device, scene, true, inputs);
-        screen_pipeline(device, &layout, "grade", &module, entry, format)
+        let constants = gpu::headroom(format);
+        screen_pipeline(device, &layout, "grade", &module, entry, format, constants)
     }
 
     /// Lets go of the picture until the next `resize`.
@@ -624,6 +633,7 @@ fn screen_pipeline(
     module: &wgpu::ShaderModule,
     entry: &str,
     format: wgpu::TextureFormat,
+    constants: &[(&str, f64)],
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
@@ -640,7 +650,10 @@ fn screen_pipeline(
         fragment: Some(wgpu::FragmentState {
             module,
             entry_point: Some(entry),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants,
+                ..Default::default()
+            },
             targets: &[Some(format.into())],
         }),
         multiview_mask: None,

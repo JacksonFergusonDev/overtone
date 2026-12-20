@@ -46,6 +46,9 @@ pub struct Stage {
         target_os = "linux"
     ))]
     renderer: Mutex<Option<renderer::Renderer>>,
+    /// Whether the person asked for HDR highlights, kept for a renderer that
+    /// starts later.
+    hdr: std::sync::atomic::AtomicBool,
 }
 
 /// Finds the limits of the display that shows `webview` and passes them on,
@@ -53,15 +56,19 @@ pub struct Stage {
 #[cfg(target_os = "macos")]
 fn look_up_display<R: tauri::Runtime>(
     webview: &tauri::Webview<R>,
-    found: impl FnOnce(Display) + Send + 'static,
+    found: impl FnOnce(Display, f32) + Send + 'static,
 ) {
     // Fails only while the app is shutting down.
     let _ = webview.with_webview(move |page| {
+        let headroom = overtone_underlay::edr_headroom(&page);
         if let Some(display) = overtone_underlay::Display::showing(&page) {
-            found(Display {
-                hz: display.hz,
-                sharpness: display.sharpness,
-            });
+            found(
+                Display {
+                    hz: display.hz,
+                    sharpness: display.sharpness,
+                },
+                headroom,
+            );
         }
     });
 }
@@ -69,14 +76,17 @@ fn look_up_display<R: tauri::Runtime>(
 #[cfg(target_os = "android")]
 fn look_up_display<R: tauri::Runtime>(
     webview: &tauri::Webview<R>,
-    found: impl FnOnce(Display) + Send + 'static,
+    found: impl FnOnce(Display, f32) + Send + 'static,
 ) {
     let _ = webview.with_webview(move |page| {
         overtone_underlay::Display::showing_async(&page, move |display| {
-            found(Display {
-                hz: display.hz,
-                sharpness: display.sharpness,
-            });
+            found(
+                Display {
+                    hz: display.hz,
+                    sharpness: display.sharpness,
+                },
+                1.0,
+            );
         });
     });
 }
@@ -84,30 +94,36 @@ fn look_up_display<R: tauri::Runtime>(
 #[cfg(target_os = "windows")]
 fn look_up_display<R: tauri::Runtime>(
     webview: &tauri::Webview<R>,
-    found: impl FnOnce(Display) + Send + 'static,
+    found: impl FnOnce(Display, f32) + Send + 'static,
 ) {
     let found_one = overtone_underlay::window_of(&webview.window())
         .and_then(overtone_underlay::Display::showing);
     if let Some(display) = found_one {
-        found(Display {
-            hz: display.hz,
-            sharpness: display.sharpness,
-        });
+        found(
+            Display {
+                hz: display.hz,
+                sharpness: display.sharpness,
+            },
+            1.0,
+        );
     }
 }
 
 #[cfg(target_os = "linux")]
 fn look_up_display<R: tauri::Runtime>(
     webview: &tauri::Webview<R>,
-    found: impl FnOnce(Display) + Send + 'static,
+    found: impl FnOnce(Display, f32) + Send + 'static,
 ) {
     // GTK needs its own thread. Fails only while the app is shutting down.
     let _ = webview.with_webview(move |page| {
         if let Some(display) = overtone_underlay::Display::showing(&page) {
-            found(Display {
-                hz: display.hz,
-                sharpness: display.sharpness,
-            });
+            found(
+                Display {
+                    hz: display.hz,
+                    sharpness: display.sharpness,
+                },
+                1.0,
+            );
         }
     });
 }
@@ -165,10 +181,17 @@ impl Stage {
             Some(running) if !running.stopped() => Ok(running.clone()),
             _ => {
                 let started = renderer::Renderer::start(webview, player)?;
+                started.set_hdr(self.hdr.load(std::sync::atomic::Ordering::Relaxed));
                 *slot = Some(started.clone());
                 Ok(started)
             }
         }
+    }
+
+    /// Lets the brightest light go past white on displays that can show it.
+    pub fn set_hdr(&self, hdr: bool) -> Result<(), CommandError> {
+        self.hdr.store(hdr, std::sync::atomic::Ordering::Relaxed);
+        self.with(|renderer| renderer.set_hdr(hdr))
     }
 
     pub fn set_area(&self, area: StageArea) -> Result<(), CommandError> {
@@ -271,6 +294,10 @@ impl Stage {
     }
 
     pub fn next_look(&self) -> Result<(), CommandError> {
+        Ok(())
+    }
+
+    pub fn set_hdr(&self, _hdr: bool) -> Result<(), CommandError> {
         Ok(())
     }
 

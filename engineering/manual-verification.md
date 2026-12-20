@@ -672,3 +672,11 @@ Only on a ProMotion Mac. See [120 Hz frame pacing](decisions/visualizer-120hz-pa
 ## Visualizer per-pass timing
 
 - [ ] Open Xcode, attach it to the `particles` example (see [per-pass timing](decisions/visualizer-pass-timing.md#xcode-metal-frame-capture-for-the-big-compute-passes)), capture one frame of **Particles**, and check the debugger's times are close to the `capture --passes` table. Note the occupancy and bandwidth of the fluid and dust passes.
+
+## Visualizer HDR
+
+On a Mac whose display has EDR headroom, such as a MacBook Pro's built-in display. See [HDR output](decisions/visualizer-hdr-output.md).
+
+- [ ] In a dim room, open **Particles**, **Black Hole**, **Pulsar**, **Fractal** and **Oscilloscope** and toggle **HDR** on each. Glints and cores go past white and the rest looks the same. Judge whether it is better or only brighter, and that nothing glares or flashes on a drop.
+- [ ] Toggle **HDR** while a track plays and while a transition runs: the picture rebuilds within a few seconds and no switch afterwards looks wrong.
+- [ ] With **HDR** on, drag the window to a display without HDR and back. The picture follows within a second or two, with nothing clipped flat or washed out.

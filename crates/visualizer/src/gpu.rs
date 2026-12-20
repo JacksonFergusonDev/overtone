@@ -209,6 +209,20 @@ pub fn view(texture: &wgpu::TextureView) -> wgpu::BindingResource<'_> {
     wgpu::BindingResource::TextureView(texture)
 }
 
+/// What an extended range surface is drawn in.
+pub const HDR_OUTPUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// How bright the brightest light gets there, against SDR white.
+const HEADROOM: f64 = 2.0;
+
+/// The pipeline constants of a grade drawing into `output`.
+pub(crate) fn headroom(output: wgpu::TextureFormat) -> &'static [(&'static str, f64)] {
+    if output == HDR_OUTPUT {
+        &[("headroom", HEADROOM)]
+    } else {
+        &[]
+    }
+}
+
 /// Develops the finished picture onto the screen, with a full-screen triangle.
 pub fn grade_pipeline(
     device: &wgpu::Device,
@@ -231,7 +245,10 @@ pub fn grade_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: &module,
             entry_point: Some("develop"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: headroom(output),
+                ..Default::default()
+            },
             targets: &[Some(output.into())],
         }),
         multiview_mask: None,

@@ -38,6 +38,6 @@ fn develop(corner: Corner) -> @location(0) vec4f {
   light *= 1.0 - 0.32 * smoothstep(0.3, 1.0, length(off));
   var graded = agx(light);
   let noise = fract(52.9829189 * fract(dot(corner.place.xy + 5.588 * (floor(params.time.x * 24.0) % 64.0), vec2f(0.06711056, 0.00583715)))) - 0.5;
-  graded += noise * (0.0025 + 0.02 * sqrt(graded) * (1.0 - graded));
+  graded += noise * (0.0025 + 0.02 * sqrt(graded) * (1.0 - min(graded, vec3f(1.0))));
   return vec4f(max(graded, vec3f(0.0)), 1.0);
 }

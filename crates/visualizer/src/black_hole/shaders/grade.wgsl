@@ -32,6 +32,6 @@ fn develop(corner: Corner) -> @location(0) vec4f {
   light *= 1.0 - 0.45 * smoothstep(0.35, 1.15, r);
   var graded = agx(light * 1.4);
   let grain = fract(52.9829189 * fract(dot(corner.place.xy + 5.588 * (floor(params.time.x * 24.0) % 64.0), vec2f(0.06711056, 0.00583715)))) - 0.5;
-  graded += grain * (0.0025 + 0.02 * sqrt(graded) * (1.0 - graded));
+  graded += grain * (0.0025 + 0.02 * sqrt(graded) * (1.0 - min(graded, vec3f(1.0))));
   return vec4f(max(graded, vec3f(0.0)), 1.0);
 }
