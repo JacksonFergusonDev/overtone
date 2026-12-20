@@ -1,5 +1,5 @@
 //! In-app Android APK update check and SHA-256-verified downloader against
-//! the rolling `android-latest` GitHub prerelease.
+//! immutable `android-<versionCode>` GitHub prereleases.
 
 use std::fmt::Write as _;
 use std::io::{Read, Write};
@@ -16,16 +16,19 @@ use super::join_error;
 use crate::error::CommandError;
 use crate::state::AppState;
 
-const RELEASE_BASE_URL: &str =
-    "https://github.com/JacksonFergusonDev/overtone/releases/download/android-latest/";
-const LATEST_MANIFEST_URL: &str =
-    "https://github.com/JacksonFergusonDev/overtone/releases/download/android-latest/latest.json";
+const RELEASES_API_URL: &str =
+    "https://api.github.com/repos/JacksonFergusonDev/overtone/releases?per_page=10";
+const RELEASE_DOWNLOAD_PREFIX: &str =
+    "https://github.com/JacksonFergusonDev/overtone/releases/download/";
+const ANDROID_TAG_PREFIX: &str = "android-";
+const MANIFEST_FILENAME: &str = "latest.json";
 const APK_FILENAME: &str = "overtone-aarch64.apk";
+const USER_AGENT: &str = concat!("overtone/", env!("CARGO_PKG_VERSION"));
 /// How long the APK download may go without receiving any bytes before it
 /// gives up. There is no total limit, so slow connections still finish.
 const DOWNLOAD_STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Metadata published alongside the APK in the `android-latest` prerelease.
+/// Metadata published alongside the APK in each `android-<versionCode>` prerelease.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct AndroidUpdateManifest {
@@ -95,17 +98,65 @@ fn is_update_available(
     false
 }
 
+#[derive(Debug, Deserialize)]
+struct GitHubRelease {
+    tag_name: String,
+    draft: bool,
+    #[serde(default)]
+    assets: Vec<GitHubReleaseAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubReleaseAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+fn parse_android_release_tag(tag: &str) -> Option<u32> {
+    let digits = tag.strip_prefix(ANDROID_TAG_PREFIX)?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u32>().ok()
+}
+
+fn latest_manifest_url_from_releases(releases: &[GitHubRelease]) -> Option<&str> {
+    releases
+        .iter()
+        .filter(|release| !release.draft)
+        .filter_map(|release| {
+            let version_code = parse_android_release_tag(&release.tag_name)?;
+            let expected_prefix = format!("{RELEASE_DOWNLOAD_PREFIX}{}/", release.tag_name);
+            let url = release.assets.iter().find_map(|asset| {
+                (asset.name == MANIFEST_FILENAME
+                    && asset.browser_download_url.starts_with(&expected_prefix))
+                .then_some(asset.browser_download_url.as_str())
+            })?;
+            Some((version_code, url))
+        })
+        .max_by_key(|(version_code, _)| *version_code)
+        .map(|(_, url)| url)
+}
+
 fn validate_manifest(manifest: &AndroidUpdateManifest) -> Result<(), CommandError> {
-    let apk_name = manifest.apk_url.strip_prefix(RELEASE_BASE_URL);
-    if !apk_name.is_some_and(|name| {
-        Path::new(name).extension().is_some_and(|ext| ext == "apk")
-            && name.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b'.'
-            })
-            && !name.contains("..")
-    }) {
+    let valid_url = manifest
+        .apk_url
+        .strip_prefix(RELEASE_DOWNLOAD_PREFIX)
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(tag, apk_name)| {
+            parse_android_release_tag(tag).is_some()
+                && !apk_name.contains('/')
+                && Path::new(apk_name)
+                    .extension()
+                    .is_some_and(|ext| ext == "apk")
+                && apk_name.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b'.'
+                })
+                && !apk_name.contains("..")
+        });
+    if !valid_url {
         return Err(CommandError::io(
-            "update manifest APK URL does not point to the Overtone android-latest release",
+            "update manifest APK URL does not point to an Overtone android-* release",
         ));
     }
     if manifest.apk_sha256.len() != 64
@@ -142,11 +193,41 @@ fn download_agent() -> ureq::Agent {
 
 fn fetch_manifest() -> Result<AndroidUpdateManifest, CommandError> {
     let agent = manifest_agent();
-    let mut response = agent
-        .get(LATEST_MANIFEST_URL)
-        .header("Accept", "application/json")
+    let mut releases_response = agent
+        .get(RELEASES_API_URL)
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", USER_AGENT)
         .call()
         .map_err(|err| CommandError::io(format!("couldn't check for updates: {err}")))?;
+    let releases_status = releases_response.status().as_u16();
+    let releases_body = releases_response
+        .body_mut()
+        .read_to_string()
+        .map_err(|err| CommandError::io(format!("couldn't read releases list: {err}")))?;
+    if releases_status == 403 || releases_status == 429 {
+        return Err(CommandError::io(
+            "GitHub API rate limit reached while checking for updates; try again in a few minutes",
+        ));
+    }
+    if releases_status != 200 {
+        return Err(CommandError::io(format!(
+            "update check failed with HTTP {releases_status}"
+        )));
+    }
+    let releases: Vec<GitHubRelease> = serde_json::from_str(&releases_body)
+        .map_err(|err| CommandError::io(format!("invalid releases response: {err}")))?;
+    let manifest_url = latest_manifest_url_from_releases(&releases).ok_or_else(|| {
+        CommandError::io(
+            "no Android update release is available right now; if a build was just published, try again in a minute",
+        )
+    })?;
+
+    let mut response = agent
+        .get(manifest_url)
+        .header("Accept", "application/json")
+        .header("User-Agent", USER_AGENT)
+        .call()
+        .map_err(|err| CommandError::io(format!("couldn't fetch update manifest: {err}")))?;
     let status = response.status().as_u16();
     let body = response
         .body_mut()
@@ -310,7 +391,9 @@ mod tests {
             version_code,
             commit_sha: sha.to_string(),
             built_at: "2026-12-16T18:00:00Z".to_string(),
-            apk_url: format!("{RELEASE_BASE_URL}{APK_FILENAME}"),
+            apk_url: format!(
+                "{RELEASE_DOWNLOAD_PREFIX}android-{version_code}/overtone-aarch64-{version_code}.apk"
+            ),
             apk_sha256: "a".repeat(64),
             apk_size: 12_345_678,
         }
@@ -331,16 +414,78 @@ mod tests {
         bad_url.apk_url = "https://evil.example/overtone.apk".to_string();
         assert!(validate_manifest(&bad_url).is_err());
 
+        let mut legacy_rolling = sample_manifest(10042, "bbbb");
+        legacy_rolling.apk_url = format!("{RELEASE_DOWNLOAD_PREFIX}android-latest/{APK_FILENAME}");
+        assert!(validate_manifest(&legacy_rolling).is_err());
+
         let mut traversal = sample_manifest(10042, "bbbb");
-        traversal.apk_url = format!("{RELEASE_BASE_URL}../v1.0.0/other.apk");
+        traversal.apk_url = format!("{RELEASE_DOWNLOAD_PREFIX}android-10042/../v1.0.0/other.apk");
         assert!(validate_manifest(&traversal).is_err());
 
-        let mut versioned = sample_manifest(10042, "bbbb");
-        versioned.apk_url = format!("{RELEASE_BASE_URL}overtone-aarch64-10042.apk");
+        let versioned = sample_manifest(10042, "bbbb");
         assert!(validate_manifest(&versioned).is_ok());
 
         let mut bad_sha = sample_manifest(10042, "bbbb");
         bad_sha.apk_sha256 = "not-a-sha".to_string();
         assert!(validate_manifest(&bad_sha).is_err());
+    }
+
+    #[test]
+    fn selects_highest_android_prerelease_manifest_url() {
+        let releases = vec![
+            GitHubRelease {
+                tag_name: "v0.1.0".to_string(),
+                draft: false,
+                assets: vec![GitHubReleaseAsset {
+                    name: MANIFEST_FILENAME.to_string(),
+                    browser_download_url: format!("{RELEASE_DOWNLOAD_PREFIX}v0.1.0/latest.json"),
+                }],
+            },
+            GitHubRelease {
+                tag_name: "android-10199".to_string(),
+                draft: true,
+                assets: vec![GitHubReleaseAsset {
+                    name: MANIFEST_FILENAME.to_string(),
+                    browser_download_url: format!(
+                        "{RELEASE_DOWNLOAD_PREFIX}android-10199/latest.json"
+                    ),
+                }],
+            },
+            GitHubRelease {
+                tag_name: "android-10182".to_string(),
+                draft: false,
+                assets: vec![GitHubReleaseAsset {
+                    name: MANIFEST_FILENAME.to_string(),
+                    browser_download_url: format!(
+                        "{RELEASE_DOWNLOAD_PREFIX}android-10182/latest.json"
+                    ),
+                }],
+            },
+            GitHubRelease {
+                tag_name: "android-10192".to_string(),
+                draft: false,
+                assets: vec![GitHubReleaseAsset {
+                    name: MANIFEST_FILENAME.to_string(),
+                    browser_download_url: format!(
+                        "{RELEASE_DOWNLOAD_PREFIX}android-10192/latest.json"
+                    ),
+                }],
+            },
+            GitHubRelease {
+                tag_name: "android-10200".to_string(),
+                draft: false,
+                assets: vec![GitHubReleaseAsset {
+                    name: MANIFEST_FILENAME.to_string(),
+                    browser_download_url: "https://evil.example/latest.json".to_string(),
+                }],
+            },
+        ];
+
+        assert_eq!(
+            latest_manifest_url_from_releases(&releases),
+            Some(
+                "https://github.com/JacksonFergusonDev/overtone/releases/download/android-10192/latest.json"
+            )
+        );
     }
 }
