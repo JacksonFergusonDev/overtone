@@ -116,11 +116,25 @@ Per track on the M3 (8 cores, median track length 4 minutes). Another agent's bu
 
 stratum-dsp's README claims 150 to 350 ms per track; here it takes 9 to 13 seconds. Beat This! is the costliest step, but Overtone already runs it for the visualizer and caches the result, so a BPM derived from it adds nothing once a track's beat grid exists. A library-wide pass costs about four tracks per minute per core.
 
+### stratum-dsp 2.2.0, rerun on 2026-12-18
+
+stratum-dsp had moved from 1.1.0 to 2.2.0 (new key templates, a new beat tracker, and a half-tempo correction for drum and bass). The same harness, tracks, and Serato reference gave these results on the 264-track subset (Beat This! left out, `SKIP_BEAT=1`). Method, speed ratios, and the changelog summary are in [crate evaluations](../spikes/crate-evaluations/README.md#stratum-dsp-220).
+
+| | stratum-dsp 1.1.0 | stratum-dsp 2.2.0 | libkeyfinder |
+|---|---|---|---|
+| Key exact | 32.6% | 58.0% | 68.6% |
+| Key Camelot-adjacent | 63.3% | 81.8% | 90.2% |
+| Key MIREX | 49.7 | 69.4 | 79.4 |
+| BPM within 0.5 | 40.5% | 77.7% | Beat This! 80.3% |
+| BPM octave error | 50.0% | 13.3% | Beat This! 3.8% |
+
+The key decision stands. libkeyfinder (now ported) still leads in every folder (house 79.6% against 64.8%, garage 56.6% against 43.4%), and stratum-dsp took 8 to 9 times as long in the same run (17 times at 1.1.0), and 6 times as long on a quiet machine (1.7 s against 0.27 s a track). For BPM, 2.2.0 is no longer a failure, and it is the one result that could change a plan: the [BPM follow-up](#follow-ups) says a library-wide BPM needs Beat This! in the audit at about 16 s per track. stratum-dsp 2.x gives 77.7% within 0.5 BPM, with drum and bass at the right octave 69.4% of the time, for a few seconds a track. Adopt it later, as the audit-time BPM estimator for tracks with no beat grid, only if that cost blocks the BPM backfill.
+
 ### Recommendation
 
 - **Key: port libkeyfinder to Rust in `crates/audio/src/analysis/key.rs`.** It is the most accurate candidate by a wide margin and fast. The library is small (spectrum analysis, chromagram, tone profiles, and a classifier), and its only dependency, FFTW, maps onto the `realfft` Overtone already uses. A port avoids a C++ toolchain, a bundled FFTW dylib, and the `unsafe_code = "forbid"` exception an FFI would need (`libkeyfinder-sys` exists, but it has 4 stars and one release). Check the port against the C++ library on the testing ground through this spike's shim, and require identical keys on at least 99% of tracks.
 - **BPM: derive it from the Beat This! beats.** Use a robust fit instead of the median interval, keep the raw tempo, and never fold octaves silently. Offer half and double as alternatives, because drum and bass at 87 or 174 is the DJ's choice. qm-dsp's tempo tracker is a reasonable fallback when the Beat This! models aren't downloaded (1 to 1.5 seconds per track, 83.7% allowing octave errors) and could be ported later. Never report the 124 BPM placeholder grid from `dsp_fallback_beats` as a BPM.
-- **Don't adopt stratum-dsp.** Its key accuracy is half of libkeyfinder's, it halves drum and bass tempos, and it takes about 16 times as long as libkeyfinder. Revisit only if a later release fixes the key detector.
+- **Don't adopt stratum-dsp.** Its key accuracy is half of libkeyfinder's, it halves drum and bass tempos, and it takes about 16 times as long as libkeyfinder. Revisit only if a later release fixes the key detector. It did not: 2.2.0 reaches 58.0% exact (see the rerun above), 10.6 points behind.
 - **Don't use aubio** for tempo: 23.5% within 0.5 BPM.
 
 ### Licensing
