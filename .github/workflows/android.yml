@@ -198,6 +198,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       needs.android.outputs.signed == 'true'
     runs-on: ubuntu-24.04
+    environment: android-prerelease
     timeout-minutes: 10
     # One publish at a time, so parallel main builds can't race on pruning.
     concurrency:
@@ -218,6 +219,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           COMMIT_SHA: ${{ github.sha }}
           VERSION_CODE: ${{ needs.android.outputs.version_code }}
+          ANDROID_TAG_DEPLOY_KEY: ${{ secrets.ANDROID_TAG_DEPLOY_KEY }}
         run: |
           # Never publish an older or duplicate build if a newer android-<versionCode>
           # prerelease already exists (e.g. a late-finishing or re-run job).
@@ -266,10 +268,43 @@ jobs:
             }' > latest.json
 
           notes="Main build for Android (aarch64). Commit: ${COMMIT_SHA} (versionCode ${VERSION_CODE})."
+
+          # The workflow token can be denied when creating a tag at an older
+          # commit whose workflow files differ from the current default branch.
+          # Push the exact build SHA over SSH and publish against that tag.
+          ref="refs/tags/${tag}"
+          repo_url="https://github.com/${GH_REPO}.git"
+          tag_refs="$(git ls-remote "$repo_url" "$ref" "${ref}^{}")"
+          if [ -z "$tag_refs" ]; then
+            : "${ANDROID_TAG_DEPLOY_KEY:?Configure ANDROID_TAG_DEPLOY_KEY in the android-prerelease environment}"
+            tag_repo="$(mktemp -d)"
+            trap 'rm -rf -- "$tag_repo"' EXIT
+            umask 077
+            printf '%s\n' "$ANDROID_TAG_DEPLOY_KEY" > "$tag_repo/deploy_key"
+            # GitHub's published Ed25519 SSH host key.
+            printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$tag_repo/known_hosts"
+            git init --quiet "$tag_repo"
+            git -C "$tag_repo" fetch --no-tags --depth=1 "$repo_url" "$COMMIT_SHA"
+            GIT_SSH_COMMAND="ssh -i '${tag_repo}/deploy_key' -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='${tag_repo}/known_hosts'" \
+              git -C "$tag_repo" push "git@github.com:${GH_REPO}.git" "${COMMIT_SHA}:${ref}"
+            rm -f -- "$tag_repo/deploy_key"
+            tag_refs="$(git ls-remote "$repo_url" "$ref" "${ref}^{}")"
+          fi
+          unset ANDROID_TAG_DEPLOY_KEY
+          tag_commit="$(printf '%s\n' "$tag_refs" | awk -v ref="$ref" '
+            $2 == ref { direct = $1 }
+            $2 == ref "^{}" { peeled = $1 }
+            END { print (peeled ? peeled : direct) }
+          ')"
+          if [ "$tag_commit" != "$COMMIT_SHA" ]; then
+            echo "::error::Tag ${tag} resolves to ${tag_commit:-no commit}, expected ${COMMIT_SHA}."
+            exit 1
+          fi
+
           gh release create "$tag" "$versioned_apk" latest.json overtone-aarch64.apk \
+            --verify-tag \
             --prerelease \
             --title "Android (build ${VERSION_CODE})" \
-            --target "$COMMIT_SHA" \
             --notes "$notes"
 
           # Keep this build and the one before it so an in-flight download still
