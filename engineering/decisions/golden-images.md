@@ -17,14 +17,14 @@ Draw each visualizer and each transition from a scripted piece of music, headles
 
 ## Measurements
 
-Apple M3, debug build, a busy machine (other builds were running; load average near 200 for part of it).
+Apple M3 (8 cores), debug build. Run times were measured again on a quiet machine (load average about 2).
 
 | What | Result |
 | --- | --- |
 | Size on disk | 7 PNGs, 744 KB in all (film grain keeps them from compressing better). The repo's large-file limit is 2,000 KB per file. |
-| Run time, quiet machine | about 27 s for both tests together: about 2.3 to 3.6 s per visualizer, 9.5 s for the transitions. |
-| Run time, busy machine | 42 s to 214 s for the same work. Most of it is `queue.submit` and shader building, so it follows how busy the GPU and CPU are. |
-| Run-to-run determinism | 11 full runs of both tests, in separate processes, some while the GPU was shared with other builds: every one of 77 comparisons was bit for bit identical (0 values changed, PSNR infinite). No flakiness seen. |
+| Run time, quiet machine | 6.1 s for both tests together, median of 7 runs (6.1 to 7.3 s, the first being cold): 0.24 to 0.78 s per visualizer and 2.3 s for the transitions. |
+| Run time, busy machine | 42 s to 214 s for the same work with other builds running (load average up to about 200), so it follows how busy the GPU and CPU are. |
+| Run-to-run determinism | 18 full runs of both tests, in separate processes, 11 of them while the GPU was shared with other builds: every one of 126 comparisons was bit for bit identical (0 values changed, PSNR infinite). No flakiness seen. |
 | Different adapter | Not measured. This Mac has one GPU, no Vulkan or MoltenVK was available, and Metal has no software adapter. Whether the pictures survive a macOS update, a different Apple GPU (M1, M4), or an Intel Mac is the open question. |
 
 ### Choosing the tolerance
@@ -45,10 +45,10 @@ The thresholds are 40 dB and SSIM 0.97. Rounding noise of 2/255 on every value p
 
 ### `image-compare` against hand-written metrics
 
-[`image-compare`](https://crates.io/crates/image-compare) 0.5.0 (August 2025, MIT, about 2.6 million downloads, depends on `image`, `rayon`, and `itertools`) was run on the same pairs. Its hybrid score and MSSIM both rank the changes the same way as PSNR and SSIM, and cost the same (tens of milliseconds a picture on this machine, noisy). Its MSSIM is harsher on noise (0.64 to 0.97 for the 2/255 case) and gives negative values for a few three-step shifts. It saves no real code, because the comparison, diff image, and thresholds are ours either way, and it adds a dependency. Rejected for now; the hand-written PSNR is 15 lines and the SSIM 35.
+[`image-compare`](https://crates.io/crates/image-compare) 0.5.0 (August 2025, MIT, about 2.6 million downloads, depends on `image`, `rayon`, and `itertools`) was run on the same pairs. Its hybrid score and MSSIM both rank the changes the same way as PSNR and SSIM, and cost about the same (tens of milliseconds a picture, timed only on a busy machine and not timed again). Its MSSIM is harsher on noise (0.64 to 0.97 for the 2/255 case) and gives negative values for a few three-step shifts. It saves no real code, because the comparison, diff image, and thresholds are ours either way, and it adds a dependency. Rejected for now; the hand-written PSNR is 15 lines and the SSIM 35.
 
 ## Cost and risk
 
-- **Cost:** about 750 KB of PNG in the repository and 30 to 60 s on a quiet machine (an extra step in pre-push if the hook runs the crate's tests). Regenerating is one command.
+- **Cost:** about 750 KB of PNG in the repository and about 6 s of tests on a quiet machine (part of pre-push if the hook runs the crate's tests). Regenerating is one command.
 - **Risk:** goldens are tied to Apple Silicon Metal. Another Mac model or a macOS update might need them regenerated or the tolerance loosened. CI on a Mac runner should be tried before relying on it there (a GitHub Actions macOS runner has a different GPU, or none, so the tests may skip or need a looser tolerance).
 - **What it doesn't catch:** whether a picture looks good. It catches that a picture changed. Every intended visual change means regenerating and looking at the sheets.
