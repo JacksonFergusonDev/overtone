@@ -669,6 +669,10 @@ Only on a ProMotion Mac. See [120 Hz frame pacing](decisions/visualizer-120hz-pa
 
 - [ ] Run `cargo run -p overtone-visualizer --features hot-reload --example particles -- <track> --scene pulsar`, play, and edit a number in `crates/visualizer/src/pulsar/shaders/grade.wgsl`. The picture rebuilds within a few seconds with the track still playing, the visualizer keeps its look, and nothing jumps. Then break the shader (misspell a variable): the window keeps drawing the last good picture and the terminal shows the line and column of the error. Fix it and the picture comes back. (The `capture --watch` path was run and works; the window was not.)
 
+## Visualizer per-pass timing
+
+- [ ] Open Xcode, attach it to the `particles` example (see [per-pass timing](decisions/visualizer-pass-timing.md#xcode-metal-frame-capture-for-the-big-compute-passes)), capture one frame of **Particles**, and check the debugger's times are close to the `capture --passes` table. Note the occupancy and bandwidth of the fluid and dust passes.
+
 ## Folder watching (spike, not wired in)
 
 [Crate evaluations](spikes/crate-evaluations/README.md) measured `notify` on the internal APFS volume only. Before wiring a watcher into the server or the app, check the cases the spike couldn't:

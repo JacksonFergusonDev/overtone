@@ -478,7 +478,7 @@ impl Rig {
     pub fn place(&self, encoder: &mut wgpu::CommandEncoder, layers: &[(&Dots, &wgpu::BindGroup)]) {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("place particles"),
-            timestamp_writes: None,
+            timestamp_writes: crate::probe::compute("place particles"),
         });
         pass.set_bind_group(0, &self.shared, &[]);
         for (dots, scene) in layers {
