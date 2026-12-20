@@ -256,11 +256,16 @@ pub fn run() {
             let state = AppState::open(library_path.as_deref(), cache);
             library::allow_startup_directories(app.handle(), &state);
             player::restore_output_device(&state);
-            let handle = app.handle().clone();
-            state.media().attach(Box::new(move |f| {
-                // Fails only while the app is shutting down.
-                let _ = handle.run_on_main_thread(f);
-            }));
+            #[cfg(target_os = "linux")]
+            state.media().attach(media::background_dispatcher());
+            #[cfg(not(target_os = "linux"))]
+            {
+                let handle = app.handle().clone();
+                state.media().attach(Box::new(move |f| {
+                    // Fails only while the app is shutting down.
+                    let _ = handle.run_on_main_thread(f);
+                }));
+            }
             app.manage(state);
             #[cfg(desktop)]
             {

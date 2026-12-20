@@ -17,7 +17,7 @@ Pre-commit runs `uv lock --check`, ruff format, and ruff check on commit, and my
 
 ## The Core ML converters
 
-`convert-lossprint-coreml.py` and `convert-beat-this-coreml.py` each have an opt-in uv dependency group in `scripts/pyproject.toml`, `lossprint` and `beat-this`, locked in `scripts/uv.lock`. They carry the converters' exact pins (torch 2.15.0 and numpy 2.5.5 against torch 2.7.0 and numpy 2.2.6; the Beat This! converter documents why it needs the older stack in its header), so the groups conflict and are declared as such under `[tool.uv] conflicts`. `default-groups = ["dev"]` keeps the ML stacks out of a plain `uv sync` and out of the hooks and CI, which only install ruff, mypy, and pytest. The groups apply to Python 3.12 on Apple silicon macOS, which is where Core ML conversion runs.
+`convert-lossprint-coreml.py` and `convert-beat-this-coreml.py` each have an opt-in uv dependency group in `scripts/pyproject.toml`, `lossprint` and `beat-this`, locked in `scripts/uv.lock`. They carry the converters' exact pins (both use torch 2.15.0, but numpy 2.5.5 against 2.2.6; the Beat This! converter documents why it needs the older NumPy in its header), so the groups conflict and are declared as such under `[tool.uv] conflicts`. `default-groups = ["dev"]` keeps the ML stacks out of a plain `uv sync` and out of the hooks and CI, which only install ruff, mypy, and pytest. The groups apply to Python 3.12 on Apple silicon macOS, which is where Core ML conversion runs.
 
 ```bash
 uv run --directory scripts --locked --group lossprint python convert-lossprint-coreml.py [path/to/model.onnx]
