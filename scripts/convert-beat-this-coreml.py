@@ -11,7 +11,8 @@ crates/audio/models/SHA256SUMS. The macOS (Apple silicon) build embeds it.
 Based on `scripts/convert_beatthis_coreml.py` from tillt/BeatIt (MIT).
 
 Why the pins: coremltools 9.0 fails on NumPy 2.5 (`int()` of a one-element
-array) and is untested with Torch 2.15. The model is fp16 because an fp16
+array). Torch matches the other converters; coremltools 9.0 was not released
+against it, so rerun Overtone's tests after changing it. The model is fp16 because an fp16
 ML Program plans every op on the Neural Engine, while the fp32 one runs on
 the GPU only (engineering/decisions/apple-on-device-ai.md).
 
