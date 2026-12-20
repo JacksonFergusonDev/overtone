@@ -8,9 +8,19 @@ pub const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const BLOOM_LEVELS: usize = 6;
 
 /// Joins WGSL files into one shader, each path relative to the caller's file.
+#[cfg(not(feature = "hot-reload"))]
 macro_rules! shader {
     ($($file:literal),+) => {
         concat!($(include_str!($file), "\n"),+)
+    };
+}
+
+/// With `hot-reload`, each file starts with a comment that says where it came
+/// from, so `reload::apply` can read it from disk again. WGSL ignores it.
+#[cfg(feature = "hot-reload")]
+macro_rules! shader {
+    ($($file:literal),+) => {
+        concat!($("//@wgsl ", file!(), " ", $file, "\n", include_str!($file), "\n"),+)
     };
 }
 pub(crate) use shader;
@@ -52,6 +62,10 @@ impl Pass {
 pub type Constants<'a> = &'a [(&'a str, f64)];
 
 pub fn module(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
+    #[cfg(feature = "hot-reload")]
+    let source = &*crate::reload::apply(source);
+    #[cfg(feature = "hot-reload")]
+    crate::reload::explain(label, source);
     device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(source.into()),

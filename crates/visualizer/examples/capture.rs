@@ -3,6 +3,10 @@
 //!
 //! `capture <track> --at 41.3,41.8,42.4 [--scene particles|blackHole|ink|oscilloscope|fractal|pulsar] [--look 0] [--then LOOK@SECONDS,...] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--music FILE.json] [--bench | --govern HZ]`
 //!
+//! `--watch` (needs `--features hot-reload`) draws again, and rewrites the
+//! sheet, each time a `.wgsl` file changes. A shader that doesn't compile is
+//! reported and the last sheet stays.
+//!
 //! `--steps 0,3@57.5` starts at quality step 0 and heads for step 3 at 57.5 s,
 //! the way the app does when frames run late. `--govern HZ` draws as if for a
 //! display with that refresh rate for a while and prints what the governor
@@ -77,6 +81,8 @@ struct Args {
     govern: Option<f32>,
     /// A serialized `MusicMap` for the track.
     music: Option<PathBuf>,
+    /// Draw again whenever a shader file changes.
+    watch: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -94,10 +100,15 @@ fn parse_args() -> Result<Args, String> {
     let mut steps = Vec::new();
     let mut govern = None;
     let mut music = None;
+    let mut watch = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--bench" {
             bench = true;
+            continue;
+        }
+        if arg == "--watch" {
+            watch = true;
             continue;
         }
         if arg == "-h" || arg == "--help" {
@@ -217,6 +228,7 @@ fn parse_args() -> Result<Args, String> {
         bench,
         govern,
         music,
+        watch,
     })
 }
 
@@ -554,7 +566,7 @@ fn run(args: &Args) -> Result<(), String> {
     let (_adapter, device, queue) = shared::gpu(None, &instance);
     let target = Target::new(&device, args.size.0, args.size.1);
     let started = Instant::now();
-    let mut scene = args.scene.open(&device, &queue, FORMAT);
+    let mut scene = args.scene.try_open(&device, &queue, FORMAT)?;
     eprintln!("built the shaders in {:.0?}", started.elapsed());
     scene.resize(&device, args.size.0, args.size.1);
     scene.set_look(args.look, true);
@@ -796,7 +808,45 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if let Err(message) = run(&args) {
+    let first = run(&args);
+    if args.watch {
+        watch(&args, first);
+    }
+    if let Err(message) = first {
         fail(&message);
     }
+}
+
+#[cfg(feature = "hot-reload")]
+fn watch(args: &Args, first: Result<(), String>) -> ! {
+    let watcher = overtone_visualizer::reload::watch()
+        .unwrap_or_else(|err| fail(&format!("cannot watch the shaders: {err}")));
+    if let Err(message) = first {
+        eprintln!("error: {message}");
+    }
+    eprintln!("watching the shaders; edit a .wgsl file (Ctrl-C to stop)");
+    loop {
+        let changed = watcher.wait(Duration::from_secs(3600));
+        if changed.is_empty() {
+            continue;
+        }
+        let started = Instant::now();
+        let names: Vec<_> = changed
+            .iter()
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect();
+        eprintln!("changed: {}", names.join(", "));
+        match run(args) {
+            Ok(()) => eprintln!("reloaded in {:.0?}", started.elapsed()),
+            Err(message) => eprintln!(
+                "error after {:.0?}, keeping the last sheet: {message}",
+                started.elapsed()
+            ),
+        }
+    }
+}
+
+#[cfg(not(feature = "hot-reload"))]
+fn watch(_: &Args, _: Result<(), String>) -> ! {
+    fail("--watch needs --features hot-reload");
 }

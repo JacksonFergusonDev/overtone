@@ -14,6 +14,7 @@
 - [120 Hz frame pacing for the visualizers](decisions/visualizer-120hz-pacing.md)
 - [MilkDrop presets through Lactea](decisions/lactea-milkdrop-spike.md)
 - [Percussive and harmonic split for kick detection](decisions/hpss-kick-detection-spike.md)
+- [Shader hot reload in the visualizer examples](decisions/shader-hot-reload.md)
 - [Audio quality analysis and spectral forensics](decisions/audio-quality-analysis.md)
 - [Audio-only content hashing](decisions/content-hashing.md)
 - [Library duplicate detection](decisions/duplicate-detection.md)
