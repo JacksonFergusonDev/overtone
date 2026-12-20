@@ -648,6 +648,23 @@ The Mac side is checked (see [platform boundary](platform-boundary.md#checked-on
 - [ ] In **Pulsar** on a 120 Hz display, and on a slow computer or a busy one, check the picture stays smooth and about as bright when it draws fewer particles, with no flicker as the pace changes.
 - [ ] Switch between **Pulsar** and the other visualizers by hand and in **Shuffle**: each switch uses one of the transitions, Pulsar opens in the middle of a drop if one is playing, and it starts fresh with no leftover rings or flash.
 
+## Golden images for the visualizers
+
+- [ ] Look at the seven pictures in `crates/visualizer/golden/` (the six `visualizer-*.png` sheets, four moments each, and `transitions.png`, nine rows of quarter, half, and three quarters) and say whether each is a fair picture of its visualizer or transition. They are small (160 x 96 and 80 x 48) and drawn from a made-up track, so they only need to look like the thing. If one looks wrong, fix the visualizer or the script, then regenerate with `OVERTONE_GOLDEN=update cargo test -p overtone-visualizer golden`.
+- [ ] Run `cargo test -p overtone-visualizer golden` on another Apple Silicon Mac (an M1 or M4, or after a macOS update) and say whether it passes. It was only measured on one M3, where 77 comparisons over 11 runs were bit for bit identical. A failure on a second machine is a decision to make: regenerate the pictures, loosen the tolerance in `golden.rs`, or run the tests only on the maintainer's machine.
+
+## Visualizer research spikes
+
+- [ ] Decide whether a MilkDrop-style kind (Lactea presets) is wanted at all. The [Lactea spike](decisions/lactea-milkdrop-spike.md) measured 3 to 7 ms a frame at 2560x1720, but its stills fill the frame with saturated color, which the guidelines rule out. If wanted, follow the guidelines' request for a new kind and audit each preset's license first.
+- [ ] Play a bass-heavy garage or drum and bass track with sustained, sharp-attack bass notes and watch the kick-driven parts of Pulsar and Particles: do kicks flash on bass notes with no drum under them? The [HPSS spike](decisions/hpss-kick-detection-spike.md) found about 100 false kicks a minute on a synthetic worst case and had no ground truth on real tracks.
+
+## Visualizer 120 Hz pacing
+
+Only on a ProMotion Mac. See [120 Hz frame pacing](decisions/visualizer-120hz-pacing.md).
+
+- [ ] In the app on that display, open **Particles** and read the log line `visualizer: Particles goes to ... at 120 frames a second`. It should settle at 120 frames a second at a quality step the eye can't tell from full. Check the motion looks smooth and the picture doesn't pump as the step changes.
+- [ ] Switch to another app with cmd+tab and straight back within a second, several times, while a visualizer runs. wgpu issue 11001 says Metal can freeze for about a second: note whether the visualizer stutters.
+
 ## Folder watching (spike, not wired in)
 
 [Crate evaluations](spikes/crate-evaluations/README.md) measured `notify` on the internal APFS volume only. Before wiring a watcher into the server or the app, check the cases the spike couldn't:

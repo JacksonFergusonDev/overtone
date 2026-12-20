@@ -819,6 +819,9 @@ fn view_of(texture: &wgpu::Texture) -> wgpu::TextureView {
 }
 
 #[cfg(test)]
+mod golden;
+
+#[cfg(test)]
 mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::AtomicBool;
@@ -982,7 +985,7 @@ mod tests {
     /// probe of 120 switches in one stage found no leak (the hal counters were
     /// unchanged); the losses come from many concurrent Metal devices in one
     /// test process, and a process of its own is fine.
-    fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    pub(super) fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
         static TURN: Mutex<()> = Mutex::new(());
         TURN.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
