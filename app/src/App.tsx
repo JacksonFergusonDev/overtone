@@ -6,6 +6,7 @@ import { DuplicatesView } from "./components/DuplicatesView";
 import { FileDropZone } from "./components/FileDropZone";
 import { InfoPopover } from "./components/InfoButton";
 import { Inspector } from "./components/Inspector";
+import { PHONE_LAYOUT, useMediaQuery } from "./hooks/useMediaQuery";
 import { handleAndroidBack } from "./lib/androidBack";
 import { LibraryView } from "./components/LibraryView";
 import {
@@ -18,7 +19,7 @@ import { PlayerBar } from "./components/PlayerBar";
 import { QuickDoubleView } from "./components/QuickDoubleView";
 import { QuickTagPalette } from "./components/QuickTagPalette";
 import { SettingsView } from "./components/SettingsView";
-import { Sidebar } from "./components/Sidebar";
+import { Sidebar, VibesView, ToolsView } from "./components/Sidebar";
 import { SyncView } from "./components/SyncView";
 import { TrackInspectView } from "./components/TrackInspectView";
 import { VisualizerView } from "./components/VisualizerView";
@@ -43,16 +44,18 @@ import "./details.css";
 import "./themes/instrument.css";
 import "./themes/sleeve.css";
 
-const VIEWS: { view: View; render: () => React.ReactNode }[] = [
-  { view: "library", render: () => <LibraryView tableKey="library" /> },
-  { view: "review", render: () => <LibraryView tableKey="review" /> },
-  { view: "check", render: () => <CheckView /> },
-  { view: "inspect", render: () => <TrackInspectView /> },
-  { view: "double", render: () => <QuickDoubleView /> },
-  { view: "duplicates", render: () => <DuplicatesView /> },
-  { view: "visualizer", render: () => <VisualizerView /> },
-  { view: "sync", render: () => <SyncView /> },
-  { view: "settings", render: () => <SettingsView /> },
+const VIEWS: { view: View; content: React.ReactNode }[] = [
+  { view: "vibes", content: <VibesView /> },
+  { view: "tools", content: <ToolsView /> },
+  { view: "library", content: <LibraryView tableKey="library" /> },
+  { view: "review", content: <LibraryView tableKey="review" /> },
+  { view: "check", content: <CheckView /> },
+  { view: "inspect", content: <TrackInspectView /> },
+  { view: "double", content: <QuickDoubleView /> },
+  { view: "duplicates", content: <DuplicatesView /> },
+  { view: "visualizer", content: <VisualizerView /> },
+  { view: "sync", content: <SyncView /> },
+  { view: "settings", content: <SettingsView /> },
 ];
 
 function Shell() {
@@ -66,6 +69,7 @@ function Shell() {
   useGlobalHotkeys();
   useEffect(() => openStageAfterLaunch(), []);
   const view = useUi((s) => s.view);
+  const phone = useMediaQuery(PHONE_LAYOUT);
   const visited = useUi((s) => s.visited);
   const modal = useUi((s) => s.modal);
   const inspectorOpen = useUi((s) => s.inspectorOpen);
@@ -94,18 +98,19 @@ function Shell() {
       <Sidebar />
       <main className="main">
         {/* Views stay mounted once shown, so scroll and selection survive. */}
-        {VIEWS.filter(({ view: v }) => visited.has(v)).map(
-          ({ view: v, render }) => (
-            <section
-              key={v}
-              className="view-slot"
-              hidden={v !== view}
-              aria-label={v}
-            >
-              {render()}
-            </section>
-          ),
-        )}
+        {VIEWS.filter(
+          ({ view: v }) =>
+            visited.has(v) && (phone || (v !== "vibes" && v !== "tools")),
+        ).map(({ view: v, content }) => (
+          <section
+            key={v}
+            className="view-slot"
+            hidden={v !== view}
+            aria-label={v}
+          >
+            {content}
+          </section>
+        ))}
       </main>
       {showInspector && <Inspector />}
       <PlayerBar />

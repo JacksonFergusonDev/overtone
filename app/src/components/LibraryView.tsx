@@ -63,7 +63,7 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
   const importCount = useLibrary((s) => s.importProblems.size);
   const gridCount = useGridReviewCount();
   const hasMusic = useLibrary((s) => s.music.size > 0);
-  const view = useUi((s) => s.view);
+  const active = useUi((s) => s.view === tableKey);
   const vibeFilter = useUi((s) => s.vibeFilter);
   const vibes = useVibeMap();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -74,7 +74,7 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
       inputRef.current?.focus();
       inputRef.current?.select();
     },
-    { scopes: "global", enabled: view === tableKey, preventDefault: true },
+    { scopes: "global", enabled: active, preventDefault: true },
   );
 
   const toggleVerdict = (verdict: QualityVerdict) => {

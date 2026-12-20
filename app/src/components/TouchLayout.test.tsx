@@ -71,6 +71,53 @@ describe("Touch layout", () => {
     expect(backend.playerLoad).toHaveBeenCalledOnce();
   });
 
+  it("keeps the scrubber behind the compact player and collapses on Back", async () => {
+    const { user } = await renderApp();
+    await user.click(rows()[0]);
+    const player = within(screen.getByLabelText("Player"));
+    expect(player.queryByLabelText("Position")).toBeNull();
+    await user.click(player.getByRole("button", { name: /Pause/ }));
+    expect(usePlayer.getState().playing).toBe(false);
+    await user.click(player.getByLabelText("Expand player"));
+    expect(screen.getByLabelText("Position")).toBeVisible();
+    expect(screen.getByLabelText("Volume")).toBeVisible();
+    act(() => {
+      expect(handleAndroidBack()).toBe(true);
+    });
+    expect(screen.getByLabelText("Expand player")).toBeVisible();
+    expect(screen.queryByLabelText("Position")).toBeNull();
+  });
+
+  it("skips in either direction without opening the player on swipe", async () => {
+    const { user } = await renderApp();
+    // Delta is missing, so transport skips it.
+    const [first, , second] = rows();
+    await user.click(first);
+    const pill = screen.getByLabelText("Expand player");
+    const swipe = (x: number, y: number) => {
+      fireEvent.pointerDown(pill, {
+        pointerId: 1,
+        isPrimary: true,
+        button: 0,
+        clientX: 120,
+        clientY: 120,
+      });
+      fireEvent.pointerUp(pill, {
+        pointerId: 1,
+        clientX: 120 + x,
+        clientY: 120 + y,
+      });
+      fireEvent.click(pill, { detail: 1 });
+    };
+    swipe(-90, 2);
+    expect(usePlayer.getState().currentId).toBe(Number(second.dataset.id));
+    swipe(65, 95);
+    expect(usePlayer.getState().currentId).toBe(Number(second.dataset.id));
+    swipe(80, 5);
+    expect(usePlayer.getState().currentId).toBe(Number(first.dataset.id));
+    expect(useUi.getState().playerExpanded).toBe(false);
+  });
+
   it("selects several tracks from the long-press menu", async () => {
     const { user } = await renderApp();
     const [first, second] = rows();
@@ -83,16 +130,20 @@ describe("Touch layout", () => {
     expect(useUi.getState().selecting).toBeNull();
   });
 
-  it("opens vibes in a drawer that closes once one is chosen", async () => {
+  it("opens a dedicated Vibes page and returns to it from a filtered library", async () => {
     const { user } = await renderApp();
     const toggle = screen.getByRole("button", { name: "Vibes" });
     await user.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveAttribute("aria-current", "page");
     const tree = screen.getByRole("list", { name: "Vibes" });
     const vibe = tree.querySelector<HTMLElement>(".vibe-button");
     await user.click(vibe!);
     expect(useUi.getState().vibeFilter).not.toBeNull();
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("list", { name: "Vibes" })).toBeNull();
+    act(() => {
+      handleAndroidBack();
+    });
+    expect(screen.getByRole("list", { name: "Vibes" })).toBeVisible();
   });
 
   it("shows the review queue instead of covering it, and hides desktop views", async () => {
@@ -100,6 +151,13 @@ describe("Touch layout", () => {
     expect(
       screen.queryByRole("button", { name: "Sync" }),
     ).not.toBeInTheDocument();
+    const nav = within(screen.getByRole("navigation", { name: "Main" }));
+    expect(
+      nav
+        .getAllByRole("button")
+        .map((button) => button.querySelector(".nav-label")?.textContent),
+    ).toEqual(["Library", "Double", "Vibes", "Tools", "Settings"]);
+    await user.click(nav.getByRole("button", { name: "Tools" }));
     expect(screen.getByRole("button", { name: "Check" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Needs review/ }));
     expect(useUi.getState().inspectorOpen).toBe(false);
@@ -111,6 +169,10 @@ describe("Touch layout", () => {
       });
     });
     expect(useUi.getState().view).toBe("review");
+    act(() => {
+      handleAndroidBack();
+    });
+    expect(useUi.getState().view).toBe("tools");
   });
 });
 

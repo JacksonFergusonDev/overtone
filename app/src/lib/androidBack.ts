@@ -1,9 +1,12 @@
+import { matchesMedia, PHONE_LAYOUT } from "../hooks/useMediaQuery";
 import { closeContextMenu, useContextMenu } from "../store/contextMenu";
 import { settleConfirm } from "../store/confirm";
 import { closeInfo, useInfo } from "../store/info";
 import { setDoubleSheetOpen, useQuickDouble } from "../store/quickDouble";
 import {
   closeModal,
+  isTool,
+  showVibe,
   closeTrackInspect,
   setInspectorOpen,
   setView,
@@ -36,6 +39,10 @@ export function handleAndroidBack(): boolean {
     closeModal();
     return true;
   }
+  if (ui.playerExpanded) {
+    useUi.setState({ playerExpanded: false });
+    return true;
+  }
   if (ui.view === "visualizer" && useVisualizer.getState().fullscreen) {
     setVisualizerFullscreen(false);
     return true;
@@ -51,6 +58,20 @@ export function handleAndroidBack(): boolean {
   if (ui.view === "inspect") {
     closeTrackInspect();
     return true;
+  }
+  if (matchesMedia(PHONE_LAYOUT)) {
+    if (isTool(ui.view)) {
+      setView("tools");
+      return true;
+    }
+    if (ui.view === "library" && ui.vibeFilter !== null) {
+      setView("vibes");
+      return true;
+    }
+    if (ui.view !== "library") {
+      showVibe(null);
+      return true;
+    }
   }
   if (ui.view !== "library") {
     setView("library");

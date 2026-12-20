@@ -193,6 +193,21 @@ describe("CompanionCard", () => {
     );
   });
 
+  it("prefills an editable Android device name", async () => {
+    vi.spyOn(platform, "isAndroid").mockReturnValue(true);
+    vi.spyOn(backend, "companionStatus").mockResolvedValue({ hosts: [] });
+    vi.stubGlobal("OvertoneAndroid", { deviceName: () => " Jackson's S25 " });
+    try {
+      render(<CompanionCard />);
+      const input = await screen.findByLabelText("Phone name");
+      expect(input).toHaveValue("Jackson's S25");
+      fireEvent.change(input, { target: { value: "DJ phone" } });
+      expect(input).toHaveValue("DJ phone");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("pairs by scanning the Mac's QR code", async () => {
     vi.spyOn(platform, "isAndroid").mockReturnValue(true);
     vi.spyOn(backend, "companionStatus").mockResolvedValue({ hosts: [] });

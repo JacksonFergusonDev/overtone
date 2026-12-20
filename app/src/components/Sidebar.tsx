@@ -1,7 +1,7 @@
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2, Wrench } from "lucide-react";
 import {
-  useEffect,
   useMemo,
+  useEffect,
   useState,
   type DragEvent,
   type ReactNode,
@@ -32,7 +32,7 @@ import {
 import { useNeedsReviewCount, useVibeCounts } from "../store/selectors";
 import { notify, notifyError } from "../store/toasts";
 import { useTrackDrag } from "../store/trackDrag";
-import { showVibe, useUi, type View } from "../store/ui";
+import { isTool, showVibe, useUi, type View } from "../store/ui";
 import { TRACK_DRAG_TYPE } from "./TrackTable";
 import {
   CheckIcon,
@@ -50,33 +50,31 @@ function NavItem({
   view,
   icon,
   label,
-  shortLabel,
   count,
   highlight,
 }: {
   view: View;
   icon: ReactNode;
   label: string;
-  /** What the phone's navigation bar shows, where there's little room. */
-  shortLabel?: string;
   count?: number;
   highlight?: boolean;
 }) {
   const current = useUi(
-    (s) => s.view === view && (view !== "library" || s.vibeFilter === null),
+    (s) =>
+      (s.view === view && (view !== "library" || s.vibeFilter === null)) ||
+      (view === "tools" && isTool(s.view)) ||
+      (view === "vibes" && s.view === "library" && s.vibeFilter !== null),
   );
-  const phone = useMediaQuery(PHONE_LAYOUT);
-  const short = phone && shortLabel !== undefined;
   return (
     <button
       type="button"
       className="nav-item"
       aria-current={current ? "page" : undefined}
-      aria-label={short ? label : undefined}
+
       onClick={() => goTo(view)}
     >
       {icon}
-      <span className="nav-label">{short ? shortLabel : label}</span>
+      <span className="nav-label">{label}</span>
       {count !== undefined && (
         <span
           className={`nav-count num${highlight && count > 0 ? " attention" : ""}`}
@@ -324,9 +322,73 @@ function QuickDoubleNavItem() {
   );
 }
 
-export function Sidebar() {
+export function VibesView() {
   const vibes = useLibrary((s) => s.vibes);
-  const total = useLibrary((s) => s.order.length);
+  const counts = useVibeCounts();
+  const tree = useMemo(() => vibeTree(vibes), [vibes]);
+  const [creating, setCreating] = useState(false);
+  const [renaming, setRenaming] = useState<number | null>(null);
+  return (
+    <div className="sidebar-vibes">
+      <div className="sidebar-section">
+        <h2 className="sidebar-heading">Vibes</h2>
+        <button
+          type="button"
+          className="icon-button small"
+          aria-label="New vibe"
+          onClick={() => setCreating(true)}
+        >
+          <Plus size={14} aria-hidden="true" />
+        </button>
+      </div>
+      {creating && (
+        <VibeNameInput
+          initial=""
+          label="New vibe name"
+          onCancel={() => setCreating(false)}
+          onSubmit={async (path) => {
+            await createVibe(path);
+            setCreating(false);
+          }}
+        />
+      )}
+      <ul className="vibe-tree" aria-label="Vibes">
+        {tree.map((node) =>
+          renaming === node.vibe.id ? (
+            <li key={node.vibe.id} style={{ paddingLeft: 8 + node.depth * 14 }}>
+              <VibeNameInput
+                initial={node.vibe.path}
+                label={`New name for ${node.vibe.path}`}
+                onCancel={() => setRenaming(null)}
+                onSubmit={async (path) => {
+                  await renameVibe(node.vibe.id, path);
+                  setRenaming(null);
+                }}
+              />
+            </li>
+          ) : (
+            <VibeRow
+              key={node.vibe.id}
+              vibe={node.vibe}
+              depth={node.depth}
+              count={counts.get(node.vibe.id) ?? 0}
+              onRename={() => setRenaming(node.vibe.id)}
+            />
+          ),
+        )}
+        {tree.length === 0 && !creating && (
+          <li className="dim small sidebar-empty">
+            {isAndroid()
+              ? "No vibes yet. Add one with +, or hold a track and choose Tag Vibes."
+              : "No vibes yet. Select tracks and press T."}
+          </li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
+function ToolItems({ page = false }: { page?: boolean }) {
   const reviewCount = useNeedsReviewCount();
   const checkFlagged = useCheck((s) =>
     s.items.reduce(
@@ -334,23 +396,63 @@ export function Sidebar() {
       0,
     ),
   );
-  const counts = useVibeCounts();
-  const tree = useMemo(() => vibeTree(vibes), [vibes]);
-  const [creating, setCreating] = useState(false);
-  const [renaming, setRenaming] = useState<number | null>(null);
-  const phone = useMediaQuery(PHONE_LAYOUT);
-  const [vibesOpen, setVibesOpen] = useState(false);
+  return (
+    <>
+      <NavItem
+        view="review"
+        icon={<ReviewIcon size={16} aria-hidden="true" />}
+        label="Needs review"
 
-  // Choosing a vibe or another view puts the phone's vibes drawer away.
-  useEffect(
-    () =>
-      useUi.subscribe((now, before) => {
-        if (now.view !== before.view || now.vibeFilter !== before.vibeFilter)
-          setVibesOpen(false);
-      }),
-    [],
+        count={reviewCount}
+        highlight
+      />
+      <NavItem
+        view="check"
+        icon={<CheckIcon size={16} aria-hidden="true" />}
+        label="Check"
+        count={checkFlagged > 0 ? checkFlagged : undefined}
+        highlight
+      />
+      {!page && <QuickDoubleNavItem />}
+      <NavItem
+        view="duplicates"
+        icon={<DuplicatesIcon size={16} aria-hidden="true" />}
+        label="Duplicates"
+      />
+      <NavItem
+        view="visualizer"
+        icon={<VisualizerIcon size={16} aria-hidden="true" />}
+        label="Visualizer"
+      />
+    </>
   );
+}
 
+export function ToolsView() {
+  return (
+    <div className="view scroll-view phone-tools">
+      <header className="view-header">
+        <h1 className="view-title">Tools</h1>
+      </header>
+      <ToolItems page />
+      {!isAndroid() && (
+        <NavItem
+          view="sync"
+          icon={<SyncIcon size={16} aria-hidden="true" />}
+          label="Sync"
+        />
+      )}
+    </div>
+  );
+}
+
+export function Sidebar() {
+  const phone = useMediaQuery(PHONE_LAYOUT);
+  useEffect(() => {
+    const { view } = useUi.getState();
+    if (!phone && (view === "vibes" || view === "tools")) goTo("library");
+  }, [phone]);
+  const total = useLibrary((s) => s.order.length);
   return (
     <nav className="sidebar" aria-label="Main">
       <div className="brand" aria-label="Overtone">
@@ -363,120 +465,28 @@ export function Sidebar() {
         label="Library"
         count={total}
       />
-      <NavItem
-        view="review"
-        icon={<ReviewIcon size={16} aria-hidden="true" />}
-        label="Needs review"
-        shortLabel="Review"
-        count={reviewCount}
-        highlight
-      />
-      <NavItem
-        view="check"
-        icon={<CheckIcon size={16} aria-hidden="true" />}
-        label="Check"
-        count={checkFlagged > 0 ? checkFlagged : undefined}
-        highlight
-      />
-      <QuickDoubleNavItem />
-      <NavItem
-        view="duplicates"
-        icon={<DuplicatesIcon size={16} aria-hidden="true" />}
-        label="Duplicates"
-        shortLabel="Dupes"
-      />
-      {/* The player has a button for it, and a phone's bar is short. */}
-      {!phone && (
-        <NavItem
-          view="visualizer"
-          icon={<VisualizerIcon size={16} aria-hidden="true" />}
-          label="Visualizer"
-        />
-      )}
-      {phone && (
-        <button
-          type="button"
-          className="nav-item"
-          aria-expanded={vibesOpen}
-          aria-controls="sidebar-vibes"
-          onClick={() => setVibesOpen((open) => !open)}
-        >
-          <VibeIcon size={16} aria-hidden="true" />
-          <span className="nav-label">Vibes</span>
-        </button>
-      )}
-      {phone && vibesOpen && (
-        <div
-          className="sheet-backdrop"
-          aria-hidden="true"
-          onClick={() => setVibesOpen(false)}
-        />
-      )}
-      <div
-        id="sidebar-vibes"
-        className={`sidebar-vibes${vibesOpen ? " open" : ""}`}
-      >
-        {phone && <div className="sheet-handle" aria-hidden="true" />}
-        <div className="sidebar-section">
-          <h2 className="sidebar-heading">Vibes</h2>
-          <button
-            type="button"
-            className="icon-button small"
-            aria-label="New vibe"
-            onClick={() => setCreating(true)}
-          >
-            <Plus size={14} aria-hidden="true" />
-          </button>
-        </div>
-        {creating && (
-          <VibeNameInput
-            initial=""
-            label="New vibe name"
-            onCancel={() => setCreating(false)}
-            onSubmit={async (path) => {
-              await createVibe(path);
-              setCreating(false);
-            }}
+      {phone ? (
+        <>
+          <QuickDoubleNavItem />
+          <NavItem
+            view="vibes"
+            icon={<VibeIcon size={24} aria-hidden="true" />}
+            label="Vibes"
           />
-        )}
-        <ul className="vibe-tree" aria-label="Vibes">
-          {tree.map((node) =>
-            renaming === node.vibe.id ? (
-              <li
-                key={node.vibe.id}
-                style={{ paddingLeft: 8 + node.depth * 14 }}
-              >
-                <VibeNameInput
-                  initial={node.vibe.path}
-                  label={`New name for ${node.vibe.path}`}
-                  onCancel={() => setRenaming(null)}
-                  onSubmit={async (path) => {
-                    await renameVibe(node.vibe.id, path);
-                    setRenaming(null);
-                  }}
-                />
-              </li>
-            ) : (
-              <VibeRow
-                key={node.vibe.id}
-                vibe={node.vibe}
-                depth={node.depth}
-                count={counts.get(node.vibe.id) ?? 0}
-                onRename={() => setRenaming(node.vibe.id)}
-              />
-            ),
-          )}
-          {tree.length === 0 && !creating && (
-            <li className="dim small sidebar-empty">
-              {isAndroid()
-                ? "No vibes yet. Add one with +, or hold a track and choose Tag Vibes."
-                : "No vibes yet. Select tracks and press T."}
-            </li>
-          )}
-        </ul>
-      </div>
+          <NavItem
+            view="tools"
+            icon={<Wrench size={24} aria-hidden="true" />}
+            label="Tools"
+          />
+        </>
+      ) : (
+        <>
+          <ToolItems />
+          <VibesView />
+        </>
+      )}
       <div className="sidebar-bottom">
-        {!isAndroid() && (
+        {!phone && !isAndroid() && (
           <NavItem
             view="sync"
             icon={<SyncIcon size={16} aria-hidden="true" />}

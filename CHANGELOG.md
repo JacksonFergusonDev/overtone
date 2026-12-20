@@ -4,6 +4,9 @@ What changed in each release of Overtone, for people using it. Add entries under
 
 ## Unreleased
 
+- On phones, tap the compact player to open the waveform, cover art and playback controls. Swipe left for the next track or right for the previous one.
+- On phones, five larger tabs respond without a fade. **Vibes** has its own page. Open **Tools** for **Needs review**, **Check**, **Duplicates** and **Visualizer**.
+- When you pair your phone, Overtone fills in its Android device name. You can edit it before pairing.
 - The Visualizer has a **Cover tint** button that leans every visualizer's colors toward the playing track's artwork, nudged by its key. It is off until you turn it on.
 - On a Mac with an HDR display, the Visualizer has an **HDR** button that lets glints and bright cores go brighter than white. It is off until you turn it on. **Ink** looks the same either way.
 - On Linux, media keys, desktop media controls, and keeping the display awake while the Visualizer plays now run on a background thread so a slow D-Bus session can't freeze the app.
