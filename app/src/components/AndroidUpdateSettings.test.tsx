@@ -11,7 +11,7 @@ function manifest(version_code: number, sha: string): AndroidUpdateManifest {
     version_code,
     commit_sha: sha,
     built_at: "2026-12-16T18:00:00Z",
-    apk_url: `https://github.com/JacksonFergusonDev/overtone/releases/download/android-latest/overtone-aarch64-${version_code}.apk`,
+    apk_url: `https://github.com/JacksonFergusonDev/overtone/releases/download/android-${version_code}/overtone-aarch64-${version_code}.apk`,
     apk_sha256: sha.padEnd(64, "0"),
     apk_size: 40 * 1024 * 1024,
   };
@@ -49,7 +49,7 @@ describe("AndroidUpdateCard", () => {
         commit_sha: "abcdef1234567",
         built_at: "2026-12-16T18:00:00Z",
         apk_url:
-          "https://github.com/JacksonFergusonDev/overtone/releases/download/android-latest/overtone-aarch64.apk",
+          "https://github.com/JacksonFergusonDev/overtone/releases/download/android-10042/overtone-aarch64-10042.apk",
         apk_sha256: "a".repeat(64),
         apk_size: 40 * 1024 * 1024,
       },
@@ -87,7 +87,7 @@ describe("AndroidUpdateCard", () => {
         commit_sha: "abcdef1234567",
         built_at: "2026-12-16T18:00:00Z",
         apk_url:
-          "https://github.com/JacksonFergusonDev/overtone/releases/download/android-latest/overtone-aarch64.apk",
+          "https://github.com/JacksonFergusonDev/overtone/releases/download/android-10042/overtone-aarch64-10042.apk",
         apk_sha256: "a".repeat(64),
         apk_size: 40 * 1024 * 1024,
       },

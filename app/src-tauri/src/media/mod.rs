@@ -15,12 +15,11 @@
 //! gives it up when the track ends or fails, as IINA does (its issue #4331).
 //! A player that stays registered keeps the play key from Music and Spotify.
 //!
-//! Now Playing calls run on the main thread through the dispatcher
-//! [`MediaSession::attach`] receives. Before that (in tests) the session
-//! publishes nothing.
-//!
-//! On Linux the same calls go to MPRIS over D-Bus, which is what media keys
-//! and the GNOME and KDE media controls talk to.
+//! On macOS, Now Playing calls run on the main thread through the dispatcher
+//! [`MediaSession::attach`] receives. On Linux, they go to MPRIS and
+//! `org.freedesktop.ScreenSaver` over D-Bus on a dedicated background thread
+//! ([`background_dispatcher`]) so a slow or stalled session bus can never
+//! freeze the UI. Before `attach` (in tests) the session publishes nothing.
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod system;
@@ -34,8 +33,36 @@ use tauri::ipc::Channel;
 
 use crate::ipc::MediaCommand;
 
-/// Runs a closure on the app's main thread.
-pub type MainThread = Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
+/// Runs a closure on the platform's media thread (the main thread on macOS,
+/// or a dedicated background thread on Linux).
+pub type Dispatcher = Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
+
+/// Spawns a single background thread that runs media closures in order.
+///
+/// Used on Linux so blocking D-Bus calls in `playwire` (MPRIS) and
+/// `keepawake` (`org.freedesktop.ScreenSaver`) never stall the GTK main
+/// thread, while keeping every `zbus` call on one thread.
+#[cfg(any(target_os = "linux", test))]
+pub fn background_dispatcher() -> Dispatcher {
+    use std::sync::mpsc;
+
+    let (tx, rx) = mpsc::channel::<Box<dyn FnOnce() + Send>>();
+    if let Err(err) = std::thread::Builder::new()
+        .name("overtone-media".into())
+        .spawn(move || {
+            while let Ok(task) = rx.recv() {
+                task();
+            }
+        })
+    {
+        log::warn!("failed to spawn media worker thread: {err}");
+    }
+    let tx = Mutex::new(tx);
+    Box::new(move |task| {
+        // Fails only if the worker thread couldn't start or already exited.
+        let _ = lock(&tx).send(task);
+    })
+}
 
 /// Where remote commands go: the webview's subscription, if it has one.
 type Listener = Arc<Mutex<Option<Channel<MediaCommand>>>>;
@@ -107,7 +134,7 @@ impl Action {
 /// The app's connection to the system's media controls.
 #[derive(Default)]
 pub struct MediaSession {
-    main: OnceLock<MainThread>,
+    dispatcher: OnceLock<Dispatcher>,
     listener: Listener,
     published: Mutex<Published>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -115,7 +142,7 @@ pub struct MediaSession {
 }
 
 impl MediaSession {
-    /// Connects the session to the main thread and sets where remote
+    /// Connects the session to its platform dispatcher and sets where remote
     /// commands go. Registering for them waits for the first track. Call
     /// once, from setup.
     #[cfg_attr(
@@ -125,15 +152,15 @@ impl MediaSession {
             reason = "only macOS and Linux register for commands after this"
         )
     )]
-    pub fn attach(&self, main: MainThread) {
-        if self.main.set(main).is_err() {
+    pub fn attach(&self, dispatcher: Dispatcher) {
+        if self.dispatcher.set(dispatcher).is_err() {
             return;
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let listener = Arc::clone(&self.listener);
             let platform = Arc::clone(&self.platform);
-            self.on_main(move || {
+            self.dispatch_task(move || {
                 lock(&platform).start(move |command| dispatch(&listener, command));
             });
         }
@@ -167,7 +194,7 @@ impl MediaSession {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let platform = Arc::clone(&self.platform);
-            self.on_main(move || {
+            self.dispatch_task(move || {
                 let mut platform = lock(&platform);
                 match action {
                     Action::Publish => platform.publish(&track, transport),
@@ -176,7 +203,7 @@ impl MediaSession {
             });
         }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        self.on_main(move || drop((track, transport, action)));
+        self.dispatch_task(move || drop((track, transport, action)));
     }
 
     /// Publishes polled state only if it stopped or started playing on its
@@ -199,14 +226,17 @@ impl MediaSession {
     )]
     pub fn keep_display_awake(&self, awake: bool) {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        lock(&self.platform).keep_display_awake(awake);
+        {
+            let platform = Arc::clone(&self.platform);
+            self.dispatch_task(move || lock(&platform).keep_display_awake(awake));
+        }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let _ = awake;
     }
 
-    fn on_main(&self, f: impl FnOnce() + Send + 'static) {
-        if let Some(main) = self.main.get() {
-            main(Box::new(f));
+    fn dispatch_task(&self, f: impl FnOnce() + Send + 'static) {
+        if let Some(dispatcher) = self.dispatcher.get() {
+            dispatcher(Box::new(f));
         }
     }
 }
@@ -489,6 +519,39 @@ mod tests {
         assert_eq!(
             file_url(Path::new("/Users/dj/Library/Caches/Over tone/1é.jpg")),
             "file:///Users/dj/Library/Caches/Over%20tone/1%C3%A9.jpg"
+        );
+    }
+
+    #[test]
+    fn background_dispatcher_runs_tasks_in_order_off_calling_thread() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let caller = std::thread::current().id();
+        let dispatch = background_dispatcher();
+        let (tx, rx) = mpsc::channel();
+        for step in 0..3 {
+            let tx = tx.clone();
+            dispatch(Box::new(move || {
+                let _ = tx.send((step, std::thread::current().id()));
+            }));
+        }
+        let mut results = Vec::new();
+        for _ in 0..3 {
+            results.push(
+                rx.recv_timeout(Duration::from_secs(5))
+                    .expect("worker ran task"),
+            );
+        }
+        assert_eq!(
+            results.iter().map(|(step, _)| *step).collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        let worker = results[0].1;
+        assert_ne!(worker, caller, "tasks must not run on the calling thread");
+        assert!(
+            results.iter().all(|(_, id)| *id == worker),
+            "every task should share one worker thread"
         );
     }
 }
