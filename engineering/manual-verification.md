@@ -672,3 +672,10 @@ Only on a ProMotion Mac. See [120 Hz frame pacing](decisions/visualizer-120hz-pa
 ## Visualizer per-pass timing
 
 - [ ] Open Xcode, attach it to the `particles` example (see [per-pass timing](decisions/visualizer-pass-timing.md#xcode-metal-frame-capture-for-the-big-compute-passes)), capture one frame of **Particles**, and check the debugger's times are close to the `capture --passes` table. Note the occupancy and bandwidth of the fluid and dust passes.
+
+## Folder watching (spike, not wired in)
+
+[Crate evaluations](spikes/crate-evaluations/README.md) measured `notify` on the internal APFS volume only. Before wiring a watcher into the server or the app, check the cases the spike couldn't:
+
+- [ ] Run `WATCH_DIR=/Volumes/<drive>/scratch cargo run --release --bin watch_spike` in `engineering/spikes/crate-evaluations` (the folder must exist) for an external APFS drive, an exFAT USB stick, and an SMB share. Note which of them deliver events, how late, and whether the storm loses paths.
+- [ ] Unplug the external drive while a storm of files is arriving and confirm the watcher reports an error or a rescan request rather than going quiet.

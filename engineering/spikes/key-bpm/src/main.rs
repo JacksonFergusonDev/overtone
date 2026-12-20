@@ -240,12 +240,13 @@ fn analyze_one(root: &Path, models: &Path, p: &Path) -> Value {
         if !slow {
             return None;
         }
-        stratum_dsp::analyze_audio(&x, SR, stratum_dsp::AnalysisConfig::default()).ok()
+        stratum_dsp::analyze_audio(&x, SR, &stratum_dsp::AnalysisConfig::default()).ok()
     });
     let stratum = stratum.map(|r| {
         let key = match r.key {
-            stratum_dsp::Key::Major(pc) => json!({"pc": pc % 12, "minor": false}),
-            stratum_dsp::Key::Minor(pc) => json!({"pc": pc % 12, "minor": true}),
+            Some(stratum_dsp::Key::Major(pc)) => json!({"pc": pc % 12, "minor": false}),
+            Some(stratum_dsp::Key::Minor(pc)) => json!({"pc": pc % 12, "minor": true}),
+            _ => serde_json::Value::Null,
         };
         json!({"bpm": r.bpm, "bpm_conf": r.bpm_confidence, "key": key, "key_conf": r.key_confidence})
     });
@@ -271,8 +272,10 @@ fn analyze_one(root: &Path, models: &Path, p: &Path) -> Value {
         };
         median_bpm(&buf[..m])
     });
+    // SKIP_BEAT=1 leaves out Beat This! (the slowest step) but keeps stratum-dsp.
+    let skip_beat = std::env::var_os("SKIP_BEAT").is_some();
     let (bt, bt_ms) = timed(|| {
-        if !slow {
+        if !slow || skip_beat {
             return None;
         }
         // Take the model out of the slot while it runs: rten's own rayon work
