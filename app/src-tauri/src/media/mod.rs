@@ -179,7 +179,7 @@ impl MediaSession {
             self.dispatch_task(move || {
                 platform.start(move |command| {
                     dispatch(&listener, command);
-                })
+                });
             });
         }
     }
