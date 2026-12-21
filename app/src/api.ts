@@ -642,7 +642,7 @@ export const commands = {
   ) =>
     invoke<TrackMusicMap | null>("track_music_map", {
       trackId,
-      onProgress: onProgress ? channel(onProgress) : null,
+      onProgress: channel(onProgress),
     }),
   /** Summaries of every track with a current music map. */
   musicSummaries: () => invoke<TrackMusicSummary[]>("music_summaries"),

@@ -58,14 +58,12 @@ pub(crate) fn features(state: &AppState, refresh: bool) -> AppleFeatures {
 pub async fn track_music_map<R: Runtime>(
     app: AppHandle<R>,
     track_id: TrackId,
-    on_progress: Option<Channel<music_map::TrackMapProgress>>,
+    on_progress: Channel<music_map::TrackMapProgress>,
 ) -> Result<Option<TrackMusicMap>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let map = music_map_for(&state, track_id, &|progress| {
-            if let Some(channel) = &on_progress {
-                let _ = channel.send(progress);
-            }
+            let _ = on_progress.send(progress);
         })?;
         // This answer has whatever map a paired desktop just sent.
         state.forget_changed_music_map(track_id);
