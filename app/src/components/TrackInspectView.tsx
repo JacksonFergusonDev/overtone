@@ -49,11 +49,13 @@ import {
   useLibrary,
 } from "../store/library";
 import {
+  describeTrackMapProgress,
   ensureMusicMap,
   useMusicMap,
   useMusicMapChecked,
   useMusicMapLoading,
   useMusicMapsReady,
+  useTrackMapProgress,
 } from "../store/musicMaps";
 import { playTrack, togglePlay, usePlayer } from "../store/player";
 import { useVisibleIds } from "../store/selectors";
@@ -136,6 +138,10 @@ function TrackInspectBody({
   const details = useDetails((s) => s.details.get(track.id));
   const map = useMusicMap(track.id);
   const mapLoading = useMusicMapLoading(track.id);
+  const mapProgress = useTrackMapProgress(track.id);
+  const trackMapStatus = mapProgress
+    ? describeTrackMapProgress(mapProgress)
+    : undefined;
   const mapChecked = useMusicMapChecked(track.id);
   const mapsReady = useMusicMapsReady();
   const specKey = spectrogramKey(track.id, prefs.log);
@@ -275,7 +281,7 @@ function TrackInspectBody({
   const completedSteps =
     (specImage && analyzed ? 1 : 0) +
     (totalSteps === 2 && (map !== undefined || mapChecked) ? 1 : 0);
-  const analysisLabel =
+  const otherAnalysisLabel =
     qualityAnalyzing && mapAnalyzing
       ? "Analyzing track quality and mapping sections & lanes…"
       : qualityAnalyzing
@@ -285,6 +291,12 @@ function TrackInspectBody({
           : mapAnalyzing
             ? "Mapping sections, beat grid, and instrument lanes…"
             : "Rendering spectrogram…";
+  const analysisLabel = trackMapStatus?.label ?? otherAnalysisLabel;
+  const analysisPercent = trackMapStatus
+    ? trackMapStatus.percent
+    : totalSteps > 1 && completedSteps > 0
+      ? Math.round((completedSteps / totalSteps) * 100)
+      : undefined;
 
   return (
     <div className="view inspect-view">
@@ -604,9 +616,11 @@ function TrackInspectBody({
               <div className="inspect-analysis-row">
                 <span className="inspect-analysis-label">{analysisLabel}</span>
                 <span className="dim small num">
-                  {totalSteps > 1
-                    ? `${Math.min(completedSteps + 1, totalSteps)} of ${totalSteps} · usually a few seconds`
-                    : "Usually a few seconds"}
+                  {trackMapStatus
+                    ? trackMapStatus.estimate
+                    : totalSteps > 1
+                      ? `${Math.min(completedSteps + 1, totalSteps)} of ${totalSteps}`
+                      : undefined}
                 </span>
               </div>
               <div
@@ -615,24 +629,18 @@ function TrackInspectBody({
                 aria-label={analysisLabel}
                 aria-valuemin={0}
                 aria-valuemax={100}
-                aria-valuenow={
-                  totalSteps > 1 && completedSteps > 0
-                    ? Math.round((completedSteps / totalSteps) * 100)
-                    : undefined
-                }
+                aria-valuenow={analysisPercent}
               >
                 <div
                   className={`progress-fill${
-                    totalSteps > 1 && completedSteps > 0
-                      ? " progress-partial"
-                      : " progress-indeterminate"
+                    analysisPercent === undefined
+                      ? " progress-indeterminate"
+                      : " progress-partial"
                   }`}
                   style={
-                    totalSteps > 1 && completedSteps > 0
-                      ? {
-                          width: `${Math.round((completedSteps / totalSteps) * 100)}%`,
-                        }
-                      : undefined
+                    analysisPercent === undefined
+                      ? undefined
+                      : { width: `${analysisPercent}%` }
                   }
                 />
               </div>

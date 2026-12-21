@@ -233,7 +233,7 @@ pub async fn analyze_track_beats<R: Runtime>(
 
     let is_model_result_flag = is_model_result(&beats);
     let map = tauri::async_runtime::spawn_blocking(move || {
-        super::apple::music_map_for(&app.state::<AppState>(), track_id)
+        super::apple::music_map_for(&app.state::<AppState>(), track_id, &|_| {})
     })
     .await
     .map_err(|err| join_error(&err))??;

@@ -1,11 +1,16 @@
 /**
- * Music Understanding maps of the tracks played this session, shared by the
- * scrubber, track details, and the Visualizer. Loaded only on Macs where
- * the feature is ready; elsewhere every lookup is simply absent.
+ * Track maps shared by the scrubber, track details, and the Visualizer.
  */
 import { create } from "zustand";
 import { backend } from "../lib/backend";
-import type { MapSource, MusicMap, TrackId, TrackMusicMap } from "../lib/types";
+import { formatClock } from "../lib/format";
+import type {
+  MapSource,
+  MusicMap,
+  TrackId,
+  TrackMapProgress,
+  TrackMusicMap,
+} from "../lib/types";
 import { useApple } from "./apple";
 import { loadMusicSummaries, useLibrary } from "./library";
 
@@ -16,12 +21,14 @@ interface MusicMapsState {
   sources: ReadonlyMap<TrackId, MapSource>;
   /** Tracks whose music map is currently being fetched or analyzed. */
   loading: ReadonlySet<TrackId>;
+  progress: ReadonlyMap<TrackId, TrackMapProgress>;
 }
 
 export const useMusicMaps = create<MusicMapsState>(() => ({
   maps: new Map(),
   sources: new Map(),
   loading: new Set(),
+  progress: new Map(),
 }));
 
 const inFlight = new Map<TrackId, Promise<void>>();
@@ -29,7 +36,12 @@ const inFlight = new Map<TrackId, Promise<void>>();
 export function resetMusicMaps(): void {
   inFlight.clear();
   useMusicMaps.setState(
-    { maps: new Map(), sources: new Map(), loading: new Set() },
+    {
+      maps: new Map(),
+      sources: new Map(),
+      loading: new Set(),
+      progress: new Map(),
+    },
     true,
   );
 }
@@ -45,9 +57,8 @@ export function useMusicMapsReady(): boolean {
 }
 
 /**
- * Loads `trackId`'s map once: the stored one, or a new analysis (a few
- * seconds) when there is none. Does nothing until Music Understanding is
- * known to be ready.
+ * Loads `trackId`'s map once, analyzing the track when there is no stored
+ * map. Waits for the capability check to finish.
  */
 export function ensureMusicMap(trackId: TrackId): Promise<void> {
   if (useMusicMaps.getState().maps.has(trackId) || !ready()) {
@@ -61,7 +72,14 @@ export function ensureMusicMap(trackId: TrackId): Promise<void> {
     return { loading };
   });
   const request = backend
-    .trackMusicMap(trackId)
+    .trackMusicMap(trackId, (update) => {
+      useMusicMaps.setState((state) => {
+        if (!state.loading.has(trackId)) return state;
+        const progress = new Map(state.progress);
+        progress.set(trackId, update);
+        return { progress };
+      });
+    })
     .then((found) => {
       const map = storeMap(trackId, found);
       // A first analysis also stored the track's summary for the library.
@@ -78,7 +96,9 @@ export function ensureMusicMap(trackId: TrackId): Promise<void> {
         if (!state.loading.has(trackId)) return state;
         const loading = new Set(state.loading);
         loading.delete(trackId);
-        return { loading };
+        const progress = new Map(state.progress);
+        progress.delete(trackId);
+        return { loading, progress };
       });
     });
   inFlight.set(trackId, request);
@@ -151,6 +171,44 @@ export function useMusicMapSource(
 /** Whether `trackId`'s music map is currently being fetched or analyzed. */
 export function useMusicMapLoading(trackId: TrackId | null): boolean {
   return useMusicMaps((s) => trackId !== null && s.loading.has(trackId));
+}
+
+/** The current stage of local track mapping, once started. */
+export function useTrackMapProgress(trackId: TrackId | null) {
+  return useMusicMaps((s) =>
+    trackId === null ? undefined : s.progress.get(trackId),
+  );
+}
+
+export function describeTrackMapProgress(progress: TrackMapProgress) {
+  switch (progress.stage) {
+    case "preparing":
+      return { label: "Preparing track analysis…" };
+    case "finishing":
+      return { label: "Finishing track map…" };
+    case "downloading":
+    case "analyzing": {
+      const seconds = progress.seconds_left;
+      const remaining =
+        seconds === null
+          ? undefined
+          : seconds < 60
+            ? `${seconds} ${seconds === 1 ? "second" : "seconds"}`
+            : formatClock(seconds);
+      return {
+        label:
+          progress.stage === "downloading"
+            ? "Downloading track map models…"
+            : "Analyzing track map…",
+        percent: progress.percent,
+        estimate: remaining
+          ? `About ${remaining} left`
+          : progress.percent < 100
+            ? "Estimating time…"
+            : undefined,
+      };
+    }
+  }
 }
 
 /** Whether `trackId`'s music map has already been fetched (even if null). */

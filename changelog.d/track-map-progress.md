@@ -1,0 +1,1 @@
+- When Overtone makes a track map on demand, the track inspector shows download and analysis progress with estimated time remaining. The phone player shows the current step and estimate while you listen.

@@ -20,7 +20,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use beat_this::{Model, RtenRuntime, Runtime, Tensor};
 use overtone_model::TimeRange;
@@ -77,22 +77,27 @@ const YAMNET_URL: &str = "https://huggingface.co/andrelgomes/yamnet-onnx/resolve
 struct ModelSpec {
     name: &'static str,
     blake3: &'static str,
+    bytes: usize,
 }
 
 const UMX_MODELS: [ModelSpec; 4] = [
     ModelSpec {
+        bytes: 35_637_594,
         name: "umxhq_vocals.onnx",
         blake3: "c50faa191e692e8b8cfd4fc33d66e6f43ff3775ec9b1e453b0dc90f5c877b6bf",
     },
     ModelSpec {
+        bytes: 35_637_594,
         name: "umxhq_drums.onnx",
         blake3: "8b1827cece4dec5838b034dd35b535113daff74834d671aa6e31f12a670404a3",
     },
     ModelSpec {
+        bytes: 35_637_594,
         name: "umxhq_bass.onnx",
         blake3: "4ec17850b69ce293fd11cbb55a04f1e28091ed197e949ce3f35586550d539e78",
     },
     ModelSpec {
+        bytes: 35_637_594,
         name: "umxhq_other.onnx",
         blake3: "136e971cc067abf113d21b61927929991193a75459e03a3614d5d5af0dcac2e9",
     },
@@ -100,6 +105,7 @@ const UMX_MODELS: [ModelSpec; 4] = [
 
 const YAMNET_MODEL: ModelSpec = ModelSpec {
     name: "yamnet.onnx",
+    bytes: 16_093_603,
     blake3: "4be85fafeb70c4c97e9f8075f463864ea26905f95e6aa2a924a64167a17b2c55",
 };
 
@@ -137,6 +143,14 @@ pub struct ActivityResult {
 /// `model_dir` (or `OVERTONE_ACTIVITY_MODELS_DIR` if set), downloading any
 /// missing or corrupted file and verifying its BLAKE3 hash.
 pub fn ensure_activity_models(model_dir: &Path) -> Result<ActivityModelPaths, String> {
+    ensure_activity_models_with_progress(model_dir, &|_, _| {})
+}
+
+/// Reports the bytes downloaded and the total for the missing models.
+pub fn ensure_activity_models_with_progress(
+    model_dir: &Path,
+    on_download: &dyn Fn(usize, usize),
+) -> Result<ActivityModelPaths, String> {
     let _guard = MODEL_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -156,26 +170,34 @@ pub fn ensure_activity_models(model_dir: &Path) -> Result<ActivityModelPaths, St
         .unwrap_or_else(|| DEFAULT_UMX_BASE_URL.to_owned());
     let umx_base = umx_base.trim_end_matches('/');
 
-    let mut umx_paths = Vec::with_capacity(4);
-    for spec in &UMX_MODELS {
-        let dest = root.join(spec.name);
-        if !has_hash(&dest, spec.blake3) {
-            let url = format!("{umx_base}/{}", spec.name);
-            download_verified(&url, spec.blake3, &dest)?;
-        }
-        umx_paths.push(dest);
-    }
-
+    let stems = UMX_MODELS.map(|spec| root.join(spec.name));
     let yamnet = root.join(YAMNET_MODEL.name);
-    if !has_hash(&yamnet, YAMNET_MODEL.blake3) {
-        download_verified(YAMNET_URL, YAMNET_MODEL.blake3, &yamnet)?;
+    let missing: Vec<_> = UMX_MODELS
+        .iter()
+        .zip(&stems)
+        .map(|(spec, path)| (spec, path, format!("{umx_base}/{}", spec.name)))
+        .chain([(&YAMNET_MODEL, &yamnet, YAMNET_URL.to_owned())])
+        .filter(|(spec, path, _)| !has_hash(path, spec.blake3))
+        .collect();
+    let total = missing.iter().map(|(spec, _, _)| spec.bytes).sum();
+    let mut downloaded = 0;
+    if total > 0 {
+        on_download(0, total);
+    }
+    for (spec, path, url) in missing {
+        download_verified(&url, spec.blake3, path, &|bytes| {
+            on_download(downloaded + bytes, total);
+        })?;
+        downloaded += spec.bytes;
+        on_download(downloaded, total);
     }
 
+    let [vocals, drums, bass, other] = stems;
     Ok(ActivityModelPaths {
-        vocals: umx_paths[0].clone(),
-        drums: umx_paths[1].clone(),
-        bass: umx_paths[2].clone(),
-        other: umx_paths[3].clone(),
+        vocals,
+        drums,
+        bass,
+        other,
         yamnet,
     })
 }
@@ -209,7 +231,12 @@ fn has_hash(path: &Path, expected_hex: &str) -> bool {
     hasher.finalize().to_hex().as_str() == expected_hex
 }
 
-fn download_verified(url: &str, blake3_hex: &str, dest: &Path) -> Result<(), String> {
+fn download_verified(
+    url: &str,
+    blake3_hex: &str,
+    dest: &Path,
+    on_bytes: &dyn Fn(usize),
+) -> Result<(), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(DOWNLOAD_TIMEOUT))
         .build()
@@ -225,6 +252,8 @@ fn download_verified(url: &str, blake3_hex: &str, dest: &Path) -> Result<(), Str
             .map_err(|err| format!("failed to create {}: {err}", tmp.display()))?;
         let mut hasher = blake3::Hasher::new();
         let mut chunk = vec![0_u8; 64 * 1024];
+        let mut bytes = 0;
+        let mut last_update = Instant::now();
         loop {
             let n = reader
                 .read(&mut chunk)
@@ -235,6 +264,11 @@ fn download_verified(url: &str, blake3_hex: &str, dest: &Path) -> Result<(), Str
             hasher.update(&chunk[..n]);
             file.write_all(&chunk[..n])
                 .map_err(|err| format!("failed to write {}: {err}", tmp.display()))?;
+            bytes += n;
+            if last_update.elapsed() >= Duration::from_millis(250) {
+                on_bytes(bytes);
+                last_update = Instant::now();
+            }
         }
         file.sync_all()
             .map_err(|err| format!("failed to flush {}: {err}", tmp.display()))?;
@@ -266,6 +300,15 @@ pub fn analyze_activity_with_models(
     path: &Path,
     models: &ActivityModelPaths,
 ) -> Result<ActivityResult, AudioError> {
+    analyze_activity_with_progress(path, models, &|_, _| {})
+}
+
+/// Reports the completed and total Open-Unmix inference chunks.
+pub fn analyze_activity_with_progress(
+    path: &Path,
+    models: &ActivityModelPaths,
+    on_chunk: &dyn Fn(usize, usize),
+) -> Result<ActivityResult, AudioError> {
     let DecodedActivityAudio {
         left,
         right,
@@ -283,7 +326,7 @@ pub fn analyze_activity_with_models(
     let duration_sec = dur_sec as f32;
     let (short_term_lufs, integrated_lufs) = measure_loudness(&left, &right);
 
-    let (mix_db, stem_dbs) = run_umxhq_stems(&left, &right, dur_sec, models, path)?;
+    let (mix_db, stem_dbs) = run_umxhq_stems(&left, &right, dur_sec, models, path, on_chunk)?;
     let yamnet_db = run_yamnet_vocals(&mono16, dur_sec, &models.yamnet, path)?;
 
     let n_out = stem_dbs[0].len();
@@ -472,6 +515,7 @@ fn run_umxhq_stems(
     dur_sec: f64,
     models: &ActivityModelPaths,
     audio_path: &Path,
+    on_chunk: &dyn Fn(usize, usize),
 ) -> Result<(f32, [Vec<f32>; 4]), AudioError> {
     let n_frames = 1 + left.len() / HOP;
     let mut planner = RealFftPlanner::<f32>::new();
@@ -490,6 +534,9 @@ fn run_umxhq_stems(
 
     let paths = [&models.vocals, &models.drums, &models.bass, &models.other];
     let mut stem_dbs: [Vec<f32>; 4] = std::array::from_fn(|_| Vec::new());
+    let total = paths.len() * n_frames.div_ceil(step);
+    let mut completed = 0;
+    on_chunk(completed, total);
 
     for (ti, model_path) in paths.iter().enumerate() {
         let mut model = RtenRuntime
@@ -543,6 +590,8 @@ fn run_umxhq_stems(
             stem_power[start..start + keep_len].copy_from_slice(&sp);
 
             start += step;
+            completed += 1;
+            on_chunk(completed, total);
         }
 
         stem_dbs[ti] = resample_power_to_db(&stem_power, dur_sec);

@@ -13,7 +13,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
 import { imageSrc } from "../lib/backend";
 import { formatClock, trackTitle } from "../lib/format";
-import { ensureMusicMap, useMusicMapsReady } from "../store/musicMaps";
+import {
+  describeTrackMapProgress,
+  ensureMusicMap,
+  useMusicMapsReady,
+  useTrackMapProgress,
+} from "../store/musicMaps";
 import { goTo } from "../store/actions";
 import { useLibrary } from "../store/library";
 import {
@@ -124,6 +129,9 @@ export function PlayerBar() {
     if (!phone && expanded) collapsePlayer();
   }, [phone, expanded]);
   const mapsReady = useMusicMapsReady();
+  const mapProgress = useTrackMapProgress(currentId);
+  const mapStatus =
+    phone && mapProgress ? describeTrackMapProgress(mapProgress) : undefined;
 
   // The scrubber's sections and lanes, and the phrase and section jumps,
   // come from the playing track's map (analyzed now if it has none).
@@ -153,11 +161,16 @@ export function PlayerBar() {
           <span className="np-title truncate" title={trackTitle(track)}>
             {trackTitle(track)}
           </span>
-          <span className="np-artist truncate" title={track.tags.artist ?? ""}>
+          <span
+            className={mapStatus ? "np-artist" : "np-artist truncate"}
+            title={mapStatus ? undefined : (track.tags.artist ?? "")}
+          >
             {error ? (
               <span className="error-text">{error}</span>
             ) : downloading ? (
               "Downloading from your Mac…"
+            ) : mapStatus ? (
+              [mapStatus.label, mapStatus.estimate].filter(Boolean).join(" ")
             ) : (
               (track.tags.artist ?? "")
             )}

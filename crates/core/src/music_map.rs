@@ -10,7 +10,9 @@
 // map's f32, which holds them to well under a millisecond and 0.01 LU.
 #![allow(clippy::cast_possible_truncation)]
 
+use std::cell::Cell;
 use std::path::Path;
+use std::time::Instant;
 
 use overtone_audio::analysis::activity::{self, ACTIVITY_MODEL, ActivityResult};
 use overtone_audio::analysis::beats::analyze_beat_structure;
@@ -19,6 +21,9 @@ use overtone_model::{
     BeatStructure, Instrument, InstrumentLane, MusicMap, SectionKind, TimeRange, TrackId,
     TrackSection, activity_byte, activity_level, loudness_byte, loudness_lufs,
 };
+
+use serde::Serialize;
+use ts_rs::TS;
 
 use crate::CoreError;
 use crate::apple::MusicAnalyzer;
@@ -248,6 +253,33 @@ pub fn build_local(beats: &BeatStructure, activity: &ActivityResult) -> Option<M
     Some(map)
 }
 
+/// Progress for a track that needs local analysis.
+#[derive(Debug, Clone, Copy, Serialize, TS)]
+#[ts(export)]
+#[serde(tag = "stage", rename_all = "snake_case")]
+pub enum TrackMapProgress {
+    Preparing,
+    Downloading {
+        percent: u32,
+        seconds_left: Option<u32>,
+    },
+    Analyzing {
+        percent: u32,
+        seconds_left: Option<u32>,
+    },
+    Finishing,
+}
+
+#[allow(clippy::cast_sign_loss)]
+fn progress_estimate(done: usize, total: usize, start: Instant) -> (u32, Option<u32>) {
+    let elapsed = start.elapsed().as_secs_f64();
+    let fraction = done.min(total) as f64 / total as f64;
+    let percent = (fraction * 100.0).floor() as u32;
+    let seconds_left = (elapsed >= 1.0 && fraction > 0.0 && fraction < 1.0)
+        .then(|| (elapsed * (1.0 - fraction) / fraction).ceil() as u32);
+    (percent, seconds_left)
+}
+
 /// Runs cross-platform analysis (`Beat This!` + `umxhq` + `yamnet.onnx`) on
 /// `path` and builds its [`MusicMap`]. Reuses the cached Beat This! structure
 /// when `beat_dirs` is set.
@@ -256,7 +288,25 @@ pub fn analyze_local(
     beat_dirs: Option<&BeatDirs>,
     model_dir: &Path,
     audio_hash: Option<&str>,
+    on_progress: &dyn Fn(TrackMapProgress),
 ) -> Result<Option<(MusicMap, String)>, CoreError> {
+    let download_start = Cell::new(Instant::now());
+    let models = activity::ensure_activity_models_with_progress(model_dir, &|done, total| {
+        if done == 0 {
+            download_start.set(Instant::now());
+        }
+        let (percent, seconds_left) = progress_estimate(done, total, download_start.get());
+        on_progress(TrackMapProgress::Downloading {
+            percent,
+            seconds_left,
+        });
+    })
+    .map_err(|message| overtone_audio::AudioError::Decode {
+        path: path.to_path_buf(),
+        message,
+    })?;
+
+    on_progress(TrackMapProgress::Preparing);
     let beats = match beat_dirs {
         Some(dirs) => beat_cache::beats(dirs, path, audio_hash).map_err(|message| {
             overtone_audio::AudioError::Decode {
@@ -266,7 +316,21 @@ pub fn analyze_local(
         })?,
         None => analyze_beat_structure(path, model_dir)?,
     };
-    let activity = activity::analyze_activity(path, model_dir)?;
+    let inference_start = Cell::new(Instant::now());
+    let activity = activity::analyze_activity_with_progress(path, &models, &|done, total| {
+        if done == total {
+            on_progress(TrackMapProgress::Finishing);
+        } else {
+            if done == 0 {
+                inference_start.set(Instant::now());
+            }
+            let (percent, seconds_left) = progress_estimate(done, total, inference_start.get());
+            on_progress(TrackMapProgress::Analyzing {
+                percent,
+                seconds_left,
+            });
+        }
+    })?;
     let label = format!("{}+{ACTIVITY_MODEL}", beats.model_used);
     Ok(build_local(&beats, &activity).map(|map| (map, label)))
 }

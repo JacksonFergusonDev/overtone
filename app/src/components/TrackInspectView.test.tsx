@@ -285,12 +285,14 @@ describe("Dedicated track inspection page", () => {
 
     let resolveSpec!: (image: SpectrogramImage) => void;
     let resolveMap!: (map: TrackMusicMap | null) => void;
+    let reportMapProgress: Parameters<typeof backend.trackMusicMap>[1];
     backend.renderSpectrogram.mockImplementation(
       () => new Promise<SpectrogramImage>((r) => (resolveSpec = r)),
     );
-    backend.trackMusicMap.mockImplementation(
-      () => new Promise<TrackMusicMap | null>((r) => (resolveMap = r)),
-    );
+    backend.trackMusicMap.mockImplementation((_id, onProgress) => {
+      reportMapProgress = onProgress;
+      return new Promise<TrackMusicMap | null>((r) => (resolveMap = r));
+    });
 
     const { user } = await renderApp();
     await user.click(screen.getByRole("row", { name: /Bravo/ }));
@@ -321,6 +323,31 @@ describe("Dedicated track inspection page", () => {
       ),
     );
     expect(within(page).getByText(/2 of 2/)).toBeInTheDocument();
+
+    expect(reportMapProgress).toBeDefined();
+    reportMapProgress?.({
+      stage: "downloading",
+      percent: 25,
+      seconds_left: 45,
+    });
+    expect(
+      await within(page).findByRole("progressbar", {
+        name: /Downloading track map models/,
+      }),
+    ).toHaveAttribute("aria-valuenow", "25");
+    expect(within(page).getByText("About 45 seconds left")).toBeInTheDocument();
+
+    reportMapProgress?.({
+      stage: "analyzing",
+      percent: 60,
+      seconds_left: 8,
+    });
+    expect(
+      await within(page).findByRole("progressbar", {
+        name: /Analyzing track map/,
+      }),
+    ).toHaveAttribute("aria-valuenow", "60");
+    expect(within(page).getByText("About 8 seconds left")).toBeInTheDocument();
 
     // Once the music map arrives, the progress bar disappears and layer toggles show.
     resolveMap({ source: "music_understanding", map: SAMPLE_MAP });

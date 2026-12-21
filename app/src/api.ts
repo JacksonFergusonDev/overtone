@@ -1,3 +1,4 @@
+import type { TrackMapProgress } from "./bindings/TrackMapProgress";
 import type { DuplicateProgress } from "./bindings/DuplicateProgress";
 import type { DuplicateReport } from "./bindings/DuplicateReport";
 import type { TrackMusicMap } from "./bindings/TrackMusicMap";
@@ -635,8 +636,14 @@ export const commands = {
    * activity) and what made it: Music Understanding or Overtone's own
    * analysis. Analyzes the track first if needed. Null when nothing could
    * map it or the analysis found nothing. */
-  trackMusicMap: (trackId: TrackId) =>
-    invoke<TrackMusicMap | null>("track_music_map", { trackId }),
+  trackMusicMap: (
+    trackId: TrackId,
+    onProgress?: (progress: TrackMapProgress) => void,
+  ) =>
+    invoke<TrackMusicMap | null>("track_music_map", {
+      trackId,
+      onProgress: onProgress ? channel(onProgress) : null,
+    }),
   /** Summaries of every track with a current music map. */
   musicSummaries: () => invoke<TrackMusicSummary[]>("music_summaries"),
   /**

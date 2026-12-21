@@ -58,10 +58,15 @@ pub(crate) fn features(state: &AppState, refresh: bool) -> AppleFeatures {
 pub async fn track_music_map<R: Runtime>(
     app: AppHandle<R>,
     track_id: TrackId,
+    on_progress: Option<Channel<music_map::TrackMapProgress>>,
 ) -> Result<Option<TrackMusicMap>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let map = music_map_for(&state, track_id)?;
+        let map = music_map_for(&state, track_id, &|progress| {
+            if let Some(channel) = &on_progress {
+                let _ = channel.send(progress);
+            }
+        })?;
         // This answer has whatever map a paired desktop just sent.
         state.forget_changed_music_map(track_id);
         let Some(map) = map else {
@@ -107,6 +112,7 @@ pub struct TrackMusicMap {
 pub(crate) fn music_map_for(
     state: &AppState,
     track_id: TrackId,
+    on_progress: &dyn Fn(music_map::TrackMapProgress),
 ) -> Result<Option<MusicMap>, CommandError> {
     let apple_ready = features(state, false).music_understanding.state == AppleFeatureState::Ready;
     super::companion::fetch_desktop_music_map(state, track_id);
@@ -119,6 +125,7 @@ pub(crate) fn music_map_for(
         return Ok(stored);
     }
     if !apple_ready {
+        on_progress(music_map::TrackMapProgress::Preparing);
         let _guard = state
             .local_music_analyzer()
             .lock()
@@ -144,7 +151,13 @@ pub(crate) fn music_map_for(
             }
         };
         let beats = state.beat_dirs();
-        match music_map::analyze_local(&path, Some(&beats), &beats.models, audio_hash.as_deref()) {
+        match music_map::analyze_local(
+            &path,
+            Some(&beats),
+            &beats.models,
+            audio_hash.as_deref(),
+            on_progress,
+        ) {
             Ok(Some((map, label))) => {
                 state.with_library(|library| {
                     music_map::save_with_version(
