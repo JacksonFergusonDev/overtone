@@ -515,11 +515,13 @@ export function VibesView() {
   );
   const visibleTree = useMemo(() => {
     let hiddenBelow: number | null = null;
-    return tree.filter((node) => {
-      if (hiddenBelow !== null && node.depth > hiddenBelow) return false;
+    const visible = [];
+    for (const node of tree) {
+      if (hiddenBelow !== null && node.depth > hiddenBelow) continue;
+      visible.push(node);
       hiddenBelow = collapsed.has(node.vibe.id) ? node.depth : null;
-      return true;
-    });
+    }
+    return visible;
   }, [collapsed, tree]);
 
   const dropVibe = (parentId: VibeId | null) => {
