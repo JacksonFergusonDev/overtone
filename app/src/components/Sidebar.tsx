@@ -1,4 +1,12 @@
-import { Pencil, Plus, Trash2, Wrench } from "lucide-react";
+import {
+  ArrowRight,
+  ChevronDown,
+  ChevronRight,
+  Pencil,
+  Plus,
+  Trash2,
+  Wrench,
+} from "lucide-react";
 import {
   useMemo,
   useEffect,
@@ -8,11 +16,13 @@ import {
 } from "react";
 import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
 import { errorMessage } from "../lib/backend";
+import { fuzzyRank } from "../lib/fuzzy";
 import { isAndroid } from "../lib/platform";
-import type { Vibe } from "../lib/types";
+import type { Vibe, VibeId } from "../lib/types";
 import {
   parseVibePath,
   vibeName,
+  vibeSlug,
   vibeTree,
   vibeWithDescendants,
 } from "../lib/vibes";
@@ -26,6 +36,7 @@ import { isFlaggedVerdict, useCheck } from "../store/check";
 import {
   createVibe,
   deleteVibe,
+  moveVibe,
   renameVibe,
   useLibrary,
 } from "../store/library";
@@ -142,16 +153,34 @@ function VibeNameInput({
   );
 }
 
+const VIBE_DRAG_TYPE = "application/x-overtone-vibe";
+
 function VibeRow({
   vibe,
   depth,
   count,
+  directCount,
+  hasChildren,
+  collapsed,
+  canDropVibe,
+  onCollapse,
   onRename,
+  onMove,
+  onDragVibe,
+  onDropVibe,
 }: {
   vibe: Vibe;
   depth: number;
   count: number;
+  directCount: number;
+  hasChildren: boolean;
+  collapsed: boolean;
+  canDropVibe: boolean;
+  onCollapse: () => void;
   onRename: () => void;
+  onMove: () => void;
+  onDragVibe: (id: VibeId | null) => void;
+  onDropVibe: (parentId: VibeId) => void;
 }) {
   const selected = useUi(
     (s) => s.view === "library" && s.vibeFilter === vibe.id,
@@ -159,8 +188,8 @@ function VibeRow({
   const [dropping, setDropping] = useState(false);
 
   const remove = async () => {
-    const nested =
-      vibeWithDescendants(useLibrary.getState().vibes, vibe.id).size - 1;
+    const removed = vibeWithDescendants(useLibrary.getState().vibes, vibe.id);
+    const nested = removed.size - 1;
     const ok = await confirmAction({
       title: `Delete “${vibe.path}”?`,
       body:
@@ -174,7 +203,8 @@ function VibeRow({
     if (!ok) return;
     try {
       await deleteVibe(vibe.id);
-      if (useUi.getState().vibeFilter === vibe.id) showVibe(null);
+      const selectedId = useUi.getState().vibeFilter;
+      if (selectedId !== null && removed.has(selectedId)) showVibe(null);
     } catch (error) {
       notifyError(`Couldn't delete the vibe: ${errorMessage(error)}`);
     }
@@ -185,6 +215,11 @@ function VibeRow({
 
   const onDrop = (event: DragEvent) => {
     setDropping(false);
+    if (event.dataTransfer.types.includes(VIBE_DRAG_TYPE)) {
+      event.preventDefault();
+      if (canDropVibe) onDropVibe(vibe.id);
+      return;
+    }
     const data = event.dataTransfer.getData(TRACK_DRAG_TYPE);
     if (!data) return;
     event.preventDefault();
@@ -206,24 +241,68 @@ function VibeRow({
           event.preventDefault();
           event.dataTransfer.dropEffect = "copy";
           setDropping(true);
+        } else if (
+          canDropVibe &&
+          event.dataTransfer.types.includes(VIBE_DRAG_TYPE)
+        ) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          setDropping(true);
         }
       }}
       onDragLeave={() => setDropping(false)}
       onDrop={onDrop}
     >
+      {hasChildren ? (
+        <button
+          type="button"
+          className="icon-button small vibe-toggle"
+          aria-expanded={!collapsed}
+          aria-label={`${collapsed ? "Expand" : "Collapse"} ${vibe.path}`}
+          onClick={onCollapse}
+        >
+          {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+        </button>
+      ) : (
+        <span className="vibe-toggle" />
+      )}
       <button
         type="button"
         className="vibe-button"
+        draggable
+        onDragStart={(event) => {
+          event.dataTransfer.setData(VIBE_DRAG_TYPE, String(vibe.id));
+          event.dataTransfer.effectAllowed = "move";
+          onDragVibe(vibe.id);
+        }}
+        onDragEnd={() => onDragVibe(null)}
         aria-current={selected ? "page" : undefined}
         title={vibe.path}
         onClick={() => showVibe(vibe.id)}
       >
         <span className="truncate">{vibeName(vibe.path)}</span>
-        <span className="nav-count num" aria-label={`${count} tracks`}>
+        <span
+          className="nav-count num"
+          aria-label={`${count} tracks`}
+          title={
+            hasChildren
+              ? `${directCount} direct · ${count} in branch`
+              : undefined
+          }
+        >
           {count.toLocaleString()}
         </span>
       </button>
       <span className="vibe-actions">
+        <button
+          type="button"
+          className="icon-button small"
+          aria-label={`Move ${vibe.path}`}
+          title="Move to…"
+          onClick={onMove}
+        >
+          <ArrowRight size={12} aria-hidden="true" />
+        </button>
         <button
           type="button"
           className="icon-button small"
@@ -322,12 +401,137 @@ function QuickDoubleNavItem() {
   );
 }
 
+function MoveVibePicker({
+  vibe,
+  destinations,
+  onMove,
+  onCancel,
+}: {
+  vibe: Vibe;
+  destinations: readonly Vibe[];
+  onMove: (parentId: VibeId | null) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const options = query.trim()
+    ? fuzzyRank(query, destinations, (v) => v.path)
+    : destinations;
+  const move = async (id: VibeId | null) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onMove(id);
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="vibe-move-picker"
+      role="group"
+      aria-label={`Move ${vibe.path} to…`}
+    >
+      <input
+        type="search"
+        autoFocus
+        aria-label="Search vibe destinations"
+        placeholder="Search destinations"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !busy) onCancel();
+          if (
+            event.key === "Enter" &&
+            !busy &&
+            query.trim() &&
+            options.length === 1
+          )
+            void move(options[0].id);
+        }}
+      />
+      {error && (
+        <p className="error-text small" role="alert">
+          {error} Choose another destination, or cancel and rename the vibe.
+        </p>
+      )}
+      <div className="vibe-move-options">
+        {!query.trim() && (
+          <button
+            type="button"
+            className="btn btn-small"
+            disabled={busy}
+            onClick={() => void move(null)}
+          >
+            Top level
+          </button>
+        )}
+        {options.map(({ id, path }) => (
+          <button
+            type="button"
+            className="btn btn-small"
+            key={id}
+            disabled={busy}
+            onClick={() => void move(id)}
+          >
+            {path}
+          </button>
+        ))}
+        {query.trim() && options.length === 0 && (
+          <p className="dim small">No matching destinations.</p>
+        )}
+      </div>
+      <button
+        type="button"
+        className="btn btn-small"
+        disabled={busy}
+        onClick={onCancel}
+      >
+        Cancel
+      </button>
+    </div>
+  );
+}
+
 export function VibesView() {
   const vibes = useLibrary((s) => s.vibes);
   const counts = useVibeCounts();
   const tree = useMemo(() => vibeTree(vibes), [vibes]);
   const [creating, setCreating] = useState(false);
-  const [renaming, setRenaming] = useState<number | null>(null);
+  const [renaming, setRenaming] = useState<VibeId | null>(null);
+  const [moving, setMoving] = useState<VibeId | null>(null);
+  const [draggedVibe, setDraggedVibe] = useState<VibeId | null>(null);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<VibeId>>(new Set());
+  const movingVibe = vibes.find((vibe) => vibe.id === moving);
+  const draggingVibeIds = useMemo(
+    () =>
+      draggedVibe === null
+        ? new Set<VibeId>()
+        : vibeWithDescendants(vibes, draggedVibe),
+    [vibes, draggedVibe],
+  );
+  const visibleTree = useMemo(() => {
+    let hiddenBelow: number | null = null;
+    const visible = [];
+    for (const node of tree) {
+      if (hiddenBelow !== null && node.depth > hiddenBelow) continue;
+      visible.push(node);
+      hiddenBelow = collapsed.has(node.vibe.id) ? node.depth : null;
+    }
+    return visible;
+  }, [collapsed, tree]);
+
+  const dropVibe = (parentId: VibeId | null) => {
+    if (draggedVibe === null) return;
+    setDraggedVibe(null);
+    void moveVibe(draggedVibe, parentId).catch((error) =>
+      notifyError(`Couldn't move the vibe. ${errorMessage(error)}`),
+    );
+  };
+
   return (
     <div className="sidebar-vibes">
       <div className="sidebar-section">
@@ -352,8 +556,43 @@ export function VibesView() {
           }}
         />
       )}
+      {movingVibe && (
+        <MoveVibePicker
+          key={movingVibe.id}
+          vibe={movingVibe}
+          destinations={tree
+            .filter(({ vibe }) => {
+              const source = vibeSlug(movingVibe.path);
+              const target = vibeSlug(vibe.path);
+              return target !== source && !target.startsWith(`${source}/`);
+            })
+            .map(({ vibe }) => vibe)}
+          onCancel={() => setMoving(null)}
+          onMove={async (parentId) => {
+            await moveVibe(movingVibe.id, parentId);
+            setMoving(null);
+          }}
+        />
+      )}
+      {draggedVibe !== null && (
+        <div
+          className="vibe-root-drop"
+          onDragOver={(event) => {
+            if (!event.dataTransfer.types.includes(VIBE_DRAG_TYPE)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+          }}
+          onDrop={(event) => {
+            if (!event.dataTransfer.types.includes(VIBE_DRAG_TYPE)) return;
+            event.preventDefault();
+            dropVibe(null);
+          }}
+        >
+          Move to top level
+        </div>
+      )}
       <ul className="vibe-tree" aria-label="Vibes">
-        {tree.map((node) =>
+        {visibleTree.map((node) =>
           renaming === node.vibe.id ? (
             <li key={node.vibe.id} style={{ paddingLeft: 8 + node.depth * 14 }}>
               <VibeNameInput
@@ -371,8 +610,25 @@ export function VibesView() {
               key={node.vibe.id}
               vibe={node.vibe}
               depth={node.depth}
-              count={counts.get(node.vibe.id) ?? 0}
+              count={counts.branch.get(node.vibe.id) ?? 0}
+              directCount={counts.direct.get(node.vibe.id) ?? 0}
+              hasChildren={node.hasChildren}
+              collapsed={collapsed.has(node.vibe.id)}
+              canDropVibe={
+                draggedVibe !== null && !draggingVibeIds.has(node.vibe.id)
+              }
+              onCollapse={() =>
+                setCollapsed((previous) => {
+                  const next = new Set(previous);
+                  if (next.has(node.vibe.id)) next.delete(node.vibe.id);
+                  else next.add(node.vibe.id);
+                  return next;
+                })
+              }
               onRename={() => setRenaming(node.vibe.id)}
+              onMove={() => setMoving(node.vibe.id)}
+              onDragVibe={setDraggedVibe}
+              onDropVibe={dropVibe}
             />
           ),
         )}

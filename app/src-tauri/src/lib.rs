@@ -59,6 +59,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         vibes::list_vibes,
         vibes::create_vibe,
         vibes::rename_vibe,
+        vibes::move_vibe,
         vibes::delete_vibe,
         vibes::assign_vibe,
         vibes::unassign_vibe,
@@ -395,6 +396,19 @@ mod tests {
             .deserialize::<Vec<serde_json::Value>>()
             .expect("json");
         assert_eq!(vibes.len(), 2, "parent and child vibe");
+        let moved = get_ipc_response(
+            &window,
+            request(
+                &key,
+                "move_vibe",
+                serde_json::json!({ "vibeId": vibes[1]["id"], "parentId": null }),
+            ),
+        )
+        .expect("move through IPC")
+        .deserialize::<serde_json::Value>()
+        .expect("json");
+        assert_eq!(moved["id"], vibes[1]["id"]);
+        assert_eq!(moved["path"], "Deep");
 
         // A chosen output device is remembered even while it isn't connected.
         let chosen = serde_json::json!({ "id": "coreaudio:gone", "name": "DJ controller" });

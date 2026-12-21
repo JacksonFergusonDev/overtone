@@ -609,6 +609,21 @@ export function createMockBackend(): (
       .map((s) => s.trim())
       .join("/");
   };
+  const renameMockVibe = (vibe: Vibe, newPath: unknown): Vibe => {
+    const next = checkPath(newPath);
+    const old = vibe.path;
+    if (
+      next.startsWith(`${old}/`) ||
+      state.vibes.some((v) => v.id !== vibe.id && v.path === next)
+    ) {
+      fail("vibe_exists", `Can't move “${old}” to “${next}”`);
+    }
+    for (const v of state.vibes) {
+      if (v.path === old || v.path.startsWith(`${old}/`))
+        v.path = next + v.path.slice(old.length);
+    }
+    return vibe;
+  };
   const rekordboxSignature = () =>
     JSON.stringify(
       state.vibes.map((v) => [
@@ -892,19 +907,17 @@ export function createMockBackend(): (
       state.vibes.push(vibe);
       return vibe;
     },
-    rename_vibe: ({ vibeId, newPath }) => {
+    move_vibe: ({ vibeId, parentId }) => {
       const vibe = vibeById(vibeId);
-      const next = checkPath(newPath);
-      if (state.vibes.some((v) => v.id !== vibe.id && v.path === next)) {
-        fail("vibe_exists", `vibe ${next} already exists`);
-      }
-      const old = vibe.path;
-      for (const v of state.vibes) {
-        if (v.path === old || v.path.startsWith(`${old}/`))
-          v.path = next + v.path.slice(old.length);
-      }
-      return vibe;
+      const name = vibe.path.split("/").at(-1);
+      const parent = parentId == null ? null : vibeById(parentId);
+      return renameMockVibe(
+        vibe,
+        parent ? `${parent.path}/${name}` : String(name),
+      );
     },
+    rename_vibe: ({ vibeId, newPath }) =>
+      renameMockVibe(vibeById(vibeId), newPath),
     delete_vibe: ({ vibeId }) => {
       const vibe = vibeById(vibeId);
       const doomed = new Set(

@@ -384,6 +384,8 @@ export const commands = {
   createVibe: (path: string) => invoke<Vibe>("create_vibe", { path }),
   renameVibe: (vibeId: VibeId, newPath: string) =>
     invoke<Vibe>("rename_vibe", { vibeId, newPath }),
+  moveVibe: (vibeId: VibeId, parentId: VibeId | null) =>
+    invoke<Vibe>("move_vibe", { vibeId, parentId }),
   deleteVibe: (vibeId: VibeId) => invoke<null>("delete_vibe", { vibeId }),
   assignVibe: (trackIds: TrackId[], vibeId: VibeId) =>
     invoke<null>("assign_vibe", { trackIds, vibeId }),

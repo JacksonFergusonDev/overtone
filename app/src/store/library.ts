@@ -265,6 +265,15 @@ export async function renameVibe(
   return vibe;
 }
 
+export async function moveVibe(
+  vibeId: VibeId,
+  parentId: VibeId | null,
+): Promise<Vibe> {
+  const vibe = await backend.moveVibe(vibeId, parentId);
+  await reloadVibes();
+  return vibe;
+}
+
 /** Deletes a vibe and the vibes nested below it. Tracks are not touched. */
 export async function deleteVibe(vibeId: VibeId): Promise<void> {
   const removed = vibeWithDescendants(useLibrary.getState().vibes, vibeId);

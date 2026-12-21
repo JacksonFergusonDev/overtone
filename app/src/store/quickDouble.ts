@@ -243,6 +243,7 @@ export function currentCandidatesForDeckA(
     lib.music,
     filters,
     resolvedBpmA,
+    lib.vibes,
   );
 }
 

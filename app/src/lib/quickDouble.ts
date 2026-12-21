@@ -9,7 +9,10 @@ import type {
   TrackId,
   TransitionAnchor,
   TransitionCurve,
+  Vibe,
+  VibeId,
 } from "./types";
+import { vibeWithDescendants } from "./vibes";
 
 export const STRETCH_WARNING_PCT = 6.0;
 
@@ -782,7 +785,12 @@ export function foldTempo(bpmA: number, bpmB: number): FoldedTempo {
   return { foldedBpm, octaveFactor: bestFactor, stretchPct };
 }
 
+export type CandidateVibeScope =
+  | { kind: "shared" }
+  | { kind: "branch"; vibeId: VibeId; includeDescendants: boolean };
+
 export interface CandidateFilters {
+  vibeScope?: CandidateVibeScope | null;
   harmonicOnly: boolean;
   withinSixPct: boolean;
   query: string;
@@ -817,7 +825,15 @@ export function rankDeckBCandidates(
   music: ReadonlyMap<TrackId, MusicSummary>,
   filters: CandidateFilters,
   resolvedBpmA: number | null = null,
+  vibes: readonly Vibe[] = [],
 ): CandidateMatch[] {
+  const scope = filters.vibeScope;
+  const vibeIds =
+    scope?.kind === "shared"
+      ? new Set(deckA.vibes)
+      : scope?.kind === "branch"
+        ? vibeWithDescendants(vibes, scope.vibeId, scope.includeDescendants)
+        : null;
   const bpmA =
     deckA.key_bpm.bpm !== null && deckA.key_bpm.bpm > 0
       ? deckA.key_bpm.bpm
@@ -834,6 +850,7 @@ export function rankDeckBCandidates(
     if (id === deckA.id) continue;
     const track = tracks.get(id);
     if (!track || track.missing_since !== null) continue;
+    if (vibeIds && !track.vibes.some((id) => vibeIds.has(id))) continue;
 
     if (q) {
       const title = trackTitle(track).toLowerCase();

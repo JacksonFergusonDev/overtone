@@ -65,6 +65,7 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
   const hasMusic = useLibrary((s) => s.music.size > 0);
   const active = useUi((s) => s.view === tableKey);
   const vibeFilter = useUi((s) => s.vibeFilter);
+  const directOnly = useUi((s) => s.vibeDirectOnly);
   const vibes = useVibeMap();
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -204,6 +205,16 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
               </button>
             ))}
           </div>
+        )}
+        {vibe && (
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={directOnly}
+            onClick={() => useUi.setState({ vibeDirectOnly: !directOnly })}
+          >
+            Direct tracks only
+          </button>
         )}
         {vibe && (
           <span className="chip chip-vibe">

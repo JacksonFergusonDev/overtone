@@ -1,0 +1,1 @@
+- Move a vibe and its sub-vibes together, browse direct tracks or the whole branch, and filter **Quick Double** candidates by a shared vibe or a selected branch.

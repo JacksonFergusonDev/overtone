@@ -45,6 +45,7 @@
     "allow-check-reveal-file",
     "allow-create-vibe",
     "allow-rename-vibe",
+    "allow-move-vibe",
     "allow-delete-vibe",
     "allow-assign-vibe",
     "allow-unassign-vibe",

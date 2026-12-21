@@ -28,6 +28,7 @@ import { keyRank, nextSort, sortTracks } from "./sort";
 import type { Track } from "./types";
 import {
   parseVibePath,
+  vibeCounts,
   vibeSlug,
   vibeTree,
   vibeWithDescendants,
@@ -154,6 +155,13 @@ describe("filterTracks", () => {
     const ids1 = vibeWithDescendants(vibes, 1);
     expect([...ids1].sort()).toEqual([1, 2]);
     expect(run({ vibeIds: ids1 })).toEqual([1, 2]);
+  });
+
+  it("counts overlapping tracks once per branch and can browse direct tracks", () => {
+    const counts = vibeCounts([...tracks, track(7, { vibes: [1, 2] })], vibes);
+    expect(counts.direct.get(1)).toBe(2);
+    expect(counts.branch.get(1)).toBe(3);
+    expect(run({ vibeIds: vibeWithDescendants(vibes, 1, false) })).toEqual([1]);
   });
 
   it("filters by verdict, missing, and needs review", () => {
