@@ -314,7 +314,7 @@ export function CollectionImportView() {
         </p>
       )}
       {preview && rules && (
-        <div className="collection-workspace">
+        <div className="collection-workspace" inert={busy !== null}>
           <p className="collection-source" title={preview.root}>
             {preview.root}
           </p>
