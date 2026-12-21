@@ -25,11 +25,13 @@ overtone-model.workspace = true
 overtone-sync-rekordbox = { workspace = true, optional = true }
 overtone-sync-serato = { workspace = true, optional = true }
 overtone-sync-traktor = { workspace = true, optional = true }
+caseless.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sevenz-rust2.workspace = true
 tempfile.workspace = true
+strsim.workspace = true
 thiserror.workspace = true
 ts-rs.workspace = true
 unicode-normalization.workspace = true

@@ -37,6 +37,7 @@
 - [Home server: packaging](decisions/home-server-packaging.md)
 - [Track maps on phones](decisions/phone-track-maps.md)
 - [Vibe tags in audio files and DJ software](decisions/vibe-tags.md)
+- [Collection label matching](decisions/collection-label-matching.md)
 - [Writing Comment tags safely](decisions/tag-writing.md)
 - [Key and BPM from tags and DJ app libraries](decisions/key-and-bpm.md)
 - [Test runner and dependency checks](decisions/test-runner-and-dependency-checks.md)

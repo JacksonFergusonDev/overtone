@@ -930,6 +930,7 @@ export function createMockBackend(): (
         indexed: new_tracks,
         assigned: assignments,
         saved_rules: true,
+        warnings: [],
         backup: null,
       };
     },

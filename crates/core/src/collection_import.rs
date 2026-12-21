@@ -8,12 +8,14 @@ use overtone_model::{TrackId, Vibe, VibeId, VibePath};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use tempfile::Builder;
-use unicode_normalization::UnicodeNormalization;
 
 use crate::CoreError;
-use crate::scan::{CollectionFiles, FoundFile, read_file, walk_collection};
+use crate::scan::{CollectionFiles, FoundFile, is_readable, read_file, walk_collection};
 
+mod matching;
 mod types;
+
+use matching::{LabelCandidate, comparison_label, parent_key, suggest};
 pub use types::*;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -147,16 +149,6 @@ fn source_folders(discovery: &CollectionFiles) -> BTreeMap<String, SourceFolder>
     result
 }
 
-fn comparison_label(label: &str) -> String {
-    label
-        .nfc()
-        .collect::<String>()
-        .to_lowercase()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// Finds equal sets of sibling labels under parents at the same depth.
 fn repeated_patterns(folders: &BTreeMap<String, SourceFolder>) -> Vec<CollectionPattern> {
     let mut children = BTreeMap::<&str, BTreeMap<String, &str>>::new();
@@ -189,8 +181,9 @@ fn repeated_patterns(folders: &BTreeMap<String, SourceFolder>) -> Vec<Collection
                 .filter(|(parent, siblings)| {
                     !parent.is_empty()
                         && parent.split('/').count() == depth
-                        && siblings.len() < labels.len()
-                        && siblings.keys().all(|label| labels.contains(label))
+                        && siblings.keys().any(|label| labels.contains(label))
+                        && (siblings.len() != labels.len()
+                            || siblings.keys().any(|label| !labels.contains(label)))
                 })
                 .map(|(&parent, _)| parent.to_owned())
                 .collect();
@@ -201,6 +194,113 @@ fn repeated_patterns(folders: &BTreeMap<String, SourceFolder>) -> Vec<Collection
             }
         })
         .collect()
+}
+
+fn source_parent(relative: &str) -> &str {
+    relative.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+fn numbered_disc(label: &str) -> bool {
+    let key = comparison_label(label);
+    ["cd", "disc", "disk"].iter().any(|prefix| {
+        key.strip_prefix(prefix)
+            .map(str::trim)
+            .is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.chars().all(|character| character.is_ascii_digit())
+            })
+    })
+}
+
+fn indexed_album(folder: &SourceFolder, tags: &HashMap<String, (String, String)>) -> bool {
+    if folder.files.len() < 3 {
+        return false;
+    }
+    let label = comparison_label(&folder.label);
+    let mut counts = HashMap::<(String, String), usize>::new();
+    for file in &folder.files {
+        let Some((album, artist)) = tags.get(&file.path) else {
+            continue;
+        };
+        let album = comparison_label(album);
+        if album.chars().count() < 4
+            || !label.match_indices(&album).any(|(start, matched)| {
+                let before = label[..start].chars().next_back();
+                let after = label[start + matched.len()..].chars().next();
+                before.is_none_or(|ch| !ch.is_alphanumeric())
+                    && after.is_none_or(|ch| !ch.is_alphanumeric())
+            })
+        {
+            continue;
+        }
+        *counts.entry((album, comparison_label(artist))).or_default() += 1;
+    }
+    counts.into_values().any(|count| {
+        count >= 3 && count >= folder.files.len().saturating_sub(folder.files.len() / 5)
+    })
+}
+
+fn suggest_labels(
+    folders: &mut [CollectionFolder],
+    rules: &CollectionRules,
+    profile: &Profile,
+    mappings: &BTreeMap<String, ParentContext>,
+    vibes: &HashMap<VibeId, Vibe>,
+) {
+    let mut source = HashMap::<String, Vec<LabelCandidate>>::new();
+    let mut existing = HashMap::<String, Vec<LabelCandidate>>::new();
+    let mut discs = HashMap::<String, usize>::new();
+    for folder in folders
+        .iter()
+        .filter(|folder| !folder.relative.is_empty() && folder.total > 0)
+    {
+        let parent = source_parent(&folder.relative).to_owned();
+        if numbered_disc(&folder.label) {
+            *discs.entry(parent.clone()).or_default() += 1;
+        }
+        source.entry(parent).or_default().push(LabelCandidate::new(
+            &folder.label,
+            None,
+            folder.total,
+        ));
+    }
+    for vibe in vibes.values() {
+        existing
+            .entry(parent_key(&vibe.path))
+            .or_default()
+            .push(LabelCandidate::for_vibe(vibe));
+    }
+    for folder in folders {
+        if rules.folders.contains_key(&folder.relative)
+            || profile.destinations.contains_key(&folder.relative)
+        {
+            continue;
+        }
+        if folder.index_only_hint.is_none()
+            && discs.get(&folder.relative).is_some_and(|&count| count >= 2)
+        {
+            folder.index_only_hint = Some(CollectionFolderHint::NumberedDiscs);
+        }
+        if folder.relative.is_empty() || folder.total == 0 || folder.action == FolderAction::Skip {
+            continue;
+        }
+        let parent = source_parent(&folder.relative);
+        let destination_parent = mappings
+            .get(parent)
+            .and_then(|context| {
+                context
+                    .destination
+                    .as_ref()
+                    .map(|vibe| vibe.path.slug())
+                    .or_else(|| (context.branch == Branch::Vibes).then(String::new))
+            })
+            .or_else(|| VibePath::parse(parent).ok().map(|path| path.slug()))
+            .unwrap_or_default();
+        let mut candidates: Vec<_> = source.get(parent).into_iter().flatten().collect();
+        candidates.extend(existing.get(&destination_parent).into_iter().flatten());
+        let genre_context = parent.is_empty()
+            || comparison_label(parent.rsplit('/').next().unwrap_or_default()) == "genres";
+        folder.label_matches = suggest(&folder.label, &candidates, folder.total, genre_context);
+    }
 }
 
 fn under(folder: &str, ancestor: &str) -> bool {
@@ -353,6 +453,7 @@ fn plan_from(
         .map(|state| (state.path.clone(), state))
         .collect();
     let memberships = library.collection_memberships(&source)?;
+    let album_tags = library.collection_album_tags(&source)?;
     let removed: HashSet<_> = library
         .collection_removed_pairs(&source)?
         .into_iter()
@@ -434,6 +535,10 @@ fn plan_from(
             }
         };
         let count = folder.files.len();
+        let index_only_hint = (prior.is_none()
+            && !preview.rules.folders.contains_key(&relative)
+            && indexed_album(&folder, &album_tags))
+        .then_some(CollectionFolderHint::SameAlbum);
         if mapping.context.branch == Branch::Skip {
             preview.skipped += count;
         } else {
@@ -502,9 +607,18 @@ fn plan_from(
             destination: mapping.direct.as_ref().map(|dest| dest.path.clone()),
             existing: mapping.direct.as_ref().and_then(|dest| dest.id),
             also: mapping.context.also,
+            label_matches: Vec::new(),
+            index_only_hint,
         });
         mappings.insert(relative, mapping.context);
     }
+    suggest_labels(
+        &mut preview.folders,
+        &preview.rules,
+        &profile,
+        &mappings,
+        &vibes,
+    );
     preview.blocked_paths = preview
         .unreadable
         .iter()
@@ -626,6 +740,7 @@ pub fn apply_collection(
             assigned: 0,
             saved_rules: false,
             backup: None,
+            warnings: Vec::new(),
         });
     }
 
@@ -633,22 +748,19 @@ pub fn apply_collection(
         .par_iter()
         .map(|file| read_file(&file.source))
         .collect::<Vec<_>>();
-    let failed = reads
+    let (ready, findings): (Vec<_>, Vec<_>) = reads.into_iter().unzip();
+    let warnings: Vec<_> = findings.into_iter().flatten().collect();
+    let unreadable: Vec<_> = warnings
         .iter()
-        .filter_map(|(_, failure)| failure.as_ref())
-        .collect::<Vec<_>>();
-    if let Some(first) = failed.first() {
+        .filter(|failure| !is_readable(Path::new(&failure.path)))
+        .map(|failure| format!("{} · {}", failure.path, failure.reason))
+        .collect();
+    if !unreadable.is_empty() {
         return Err(fail(format!(
-            "Couldn't read {} file(s). {} · {}",
-            failed.len(),
-            first.path,
-            first.reason
+            "Some files could not be opened. Refresh the preview or skip their branches.\n{}",
+            unreadable.join("\n")
         )));
     }
-    let ready = reads
-        .into_iter()
-        .map(|(track, _)| track)
-        .collect::<Vec<_>>();
     let discovery = walk_collection(root)?;
     std::fs::create_dir_all(backup_folder)
         .map_err(|err| fail(format!("Couldn't prepare a library backup. {err}")))?;
@@ -740,6 +852,7 @@ pub fn apply_collection(
                 assigned: assignments.len(),
                 saved_rules,
                 backup: None,
+                warnings,
             },
             backup,
         ))

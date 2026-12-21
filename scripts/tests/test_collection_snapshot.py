@@ -150,7 +150,9 @@ def test_refuses_writes_into_source_and_over_existing_file(tmp_path: Path) -> No
     assert not (tmp_path / "empty.json").exists()
 
 
-@pytest.mark.parametrize("case", ["repeated-tiers", "flat-downloads", "genre-aliases"])
+@pytest.mark.parametrize(
+    "case", ["repeated-tiers", "flat-downloads", "genre-aliases", "era-and-gig"]
+)
 def test_synthetic_snapshot_round_trip(tmp_path: Path, case: str) -> None:
     fixture = cast(Snapshot, json.loads((FIXTURES / f"{case}.json").read_text()))
 

@@ -13,6 +13,12 @@ import type { Vibe } from "../lib/types";
 import { goTo } from "../store/actions";
 import { reloadTracks, reloadVibes, useLibrary } from "../store/library";
 
+const matchLabels = {
+  same_name: "Same normalized name",
+  genre_alias: "Known genre alias",
+  possible_typo: "Possible typo",
+};
+
 const ruleNames = [
   ["vibe", "Create or reuse a vibe"],
   ["existing", "Use an existing vibe"],
@@ -308,7 +314,7 @@ export function CollectionImportView() {
         </p>
       )}
       {preview && rules && (
-        <div className="collection-workspace">
+        <div className="collection-workspace" inert={busy !== null}>
           <p className="collection-source" title={preview.root}>
             {preview.root}
           </p>
@@ -318,6 +324,20 @@ export function CollectionImportView() {
                 {result.indexed} tracks indexed · {result.assigned} vibe
                 assignments added
               </p>
+              {result.warnings.length > 0 && (
+                <details>
+                  <summary>
+                    {result.warnings.length} files indexed with read warnings
+                  </summary>
+                  <ul>
+                    {result.warnings.map(({ path, reason }) => (
+                      <li key={path}>
+                        {path} · {reason}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
               {result.indexed === 0 &&
                 result.assigned === 0 &&
                 !result.saved_rules && <p>No changes to apply.</p>}
@@ -529,6 +549,66 @@ export function CollectionImportView() {
                         : ruleNames.find(
                             ([kind]) => kind === folder.action.kind,
                           )?.[1]}
+                      {folder.index_only_hint &&
+                        !Object.hasOwn(rules.folders, folder.relative) && (
+                          <span className="collection-hint">
+                            {folder.index_only_hint === "numbered_discs"
+                              ? "Numbered disc folders suggest an album."
+                              : "Indexed tracks share the album in this folder name."}
+                            <button
+                              type="button"
+                              className="btn btn-small"
+                              onClick={() =>
+                                setFolder(folder.relative, {
+                                  action: { kind: "index_only" },
+                                  also: null,
+                                })
+                              }
+                            >
+                              Index only
+                            </button>
+                          </span>
+                        )}
+                      {!Object.hasOwn(rules.folders, folder.relative) &&
+                        folder.label_matches.length > 0 && (
+                          <span className="collection-hint">
+                            {folder.label_matches.map(
+                              ({ kind, label, target }) => (
+                                <button
+                                  type="button"
+                                  className="btn btn-small"
+                                  key={`${kind}-${target ?? label}`}
+                                  onClick={() =>
+                                    setFolder(folder.relative, {
+                                      action:
+                                        target === null
+                                          ? { kind: "vibe", name: label }
+                                          : {
+                                              kind: "existing",
+                                              vibe_id: target,
+                                            },
+                                      also: null,
+                                    })
+                                  }
+                                >
+                                  {matchLabels[kind]} · Use {label}
+                                </button>
+                              ),
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-small"
+                              onClick={() =>
+                                setFolder(folder.relative, {
+                                  action: folder.action,
+                                  also: null,
+                                })
+                              }
+                            >
+                              Keep current mapping
+                            </button>
+                          </span>
+                        )}
                       {folder.also !== null && (
                         <>
                           <br />

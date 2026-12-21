@@ -5705,3 +5705,15 @@ fieldset.companion-prefs legend {
   min-width: 0;
   max-width: 100%;
 }
+
+.collection-hint {
+  display: grid;
+  gap: 4px;
+  margin-block: 6px;
+}
+
+.collection-hint button {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+}

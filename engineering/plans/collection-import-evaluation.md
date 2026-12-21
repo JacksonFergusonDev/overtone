@@ -35,3 +35,14 @@ Record source folder roles, acceptable mappings or abstentions, indexed and skip
 - Unchanged re-import is a no-op. Re-import follows moved destination IDs, preserves manual changes, detects deleted destinations, and asks before applying new branch decisions. One unavailable or incomplete branch cannot erase existing membership. Fuzzy matches and collisions require review.
 - Branch aggregate counts and Double candidate sets equal the expected unique track-ID sets. Test a multi-vibe track, a direct parent track, siblings, an untagged Deck A, and a moved or deleted selected scope.
 - During implementation, record human checks in the [manual verification checklist](../manual-verification.md) in the feature commit. Check preview explanations, bulk override workflow, keyboard tree moves, layout at default and minimum sizes, and Double behavior while playing. If an export projection changes, verify it with a throwaway library in the affected DJ app.
+
+## Run a private snapshot
+
+Use the exact-label mode of the [snapshot exporter](../scripts.md#collection-snapshot) to check the planner against real folder conventions. The test constructs discovery records from the JSON in memory, uses a scratch database, and prints aggregate counts. Run it from the repository root.
+
+```bash
+OVERTONE_COLLECTION_SNAPSHOT="$PWD/local/collection-snapshot-real-labels.json" \
+  cargo nextest run --locked --workspace -E 'test(evaluates_local_snapshot_without_opening_audio)' --run-ignored ignored-only --no-capture
+```
+
+Use the actual app preview to label which proposals you would accept, change, or skip. The count-only test checks execution and scale. It needs owner-supplied acceptance decisions to measure match quality.

@@ -21,6 +21,7 @@ it("requires a fresh preview after a batch edit and applies the approved revisio
     indexed: 11,
     assigned: 6,
     saved_rules: true,
+    warnings: [],
     backup: null,
   });
 
@@ -61,4 +62,30 @@ it("requires a fresh preview after a batch edit and applies the approved revisio
   expect(
     await screen.findByText("11 tracks indexed · 6 vibe assignments added"),
   ).toBeInTheDocument();
+});
+
+it("treats alias suggestions as edits that need a reviewed preview", async () => {
+  backend.previewCollection.mockImplementation(
+    async (source: string, rules: CollectionRules | null) =>
+      mockCollectionReview(source, rules ?? undefined, rules ? 2 : 1),
+  );
+  const { user } = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Import Collection" }));
+  await user.click(screen.getByRole("button", { name: "Choose folder" }));
+  const alias = await screen.findByRole("button", {
+    name: "Known genre alias · Use Drum and Bass",
+  });
+  await user.click(alias);
+  expect(screen.getByRole("button", { name: "Apply import" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Refresh preview" }));
+  expect(backend.previewCollection).toHaveBeenLastCalledWith(
+    "/mock/Collection",
+    expect.objectContaining({
+      folders: {
+        DnB: { action: { kind: "vibe", name: "Drum and Bass" }, also: null },
+      },
+    }),
+  );
+  expect(await screen.findByText("Create Drum and Bass")).toBeInTheDocument();
+  expect(backend.importCollection).not.toHaveBeenCalled();
 });
