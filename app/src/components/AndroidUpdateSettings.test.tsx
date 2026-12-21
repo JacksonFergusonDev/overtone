@@ -1,9 +1,10 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../lib/backend";
 import * as platform from "../lib/platform";
 import type { AndroidUpdateManifest } from "../lib/types";
+import { useToasts } from "../store/toasts";
 import { AndroidUpdateCard } from "./AndroidUpdateSettings";
 
 function manifest(version_code: number, sha: string): AndroidUpdateManifest {
@@ -31,6 +32,11 @@ const APK_PATH = "/data/cache/updates/overtone-aarch64.apk";
 describe("AndroidUpdateCard", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    useToasts.setState({ toasts: [] });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("renders nothing on desktop", () => {
@@ -59,9 +65,9 @@ describe("AndroidUpdateCard", () => {
       path: APK_PATH,
       manifest: manifest(10042, "abcdef1234567"),
     });
-    const installSpy = vi
-      .spyOn(platform, "installAndroidApk")
-      .mockReturnValue({ status: "launched" });
+    const installSpy = vi.fn(() => "launched");
+    const bridge = { installApk: installSpy };
+    vi.stubGlobal("OvertoneAndroid", bridge);
 
     const user = userEvent.setup();
     render(<AndroidUpdateCard />);
@@ -75,6 +81,7 @@ describe("AndroidUpdateCard", () => {
       screen.getByRole("button", { name: /Download & install/i }),
     );
     await waitFor(() => expect(installSpy).toHaveBeenCalledWith(APK_PATH));
+    expect(installSpy.mock.contexts[0]).toBe(bridge);
   });
 
   it("prompts for install permission without re-downloading on retry", async () => {
@@ -117,6 +124,40 @@ describe("AndroidUpdateCard", () => {
 
     await user.click(screen.getByRole("button", { name: /Install update/i }));
     expect(downloadSpy).toHaveBeenCalledTimes(1);
+    expect(installSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports bridge errors as installer failures and retries the downloaded APK", async () => {
+    vi.spyOn(platform, "isAndroid").mockReturnValue(true);
+    const latest = manifest(10042, "aaaa");
+    vi.spyOn(backend, "androidUpdateCheck").mockResolvedValue(status(latest));
+    const downloadSpy = vi
+      .spyOn(backend, "androidUpdateDownload")
+      .mockResolvedValue({
+        path: APK_PATH,
+        manifest: latest,
+      });
+    const installSpy = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw new Error("Java bridge unavailable");
+      })
+      .mockReturnValueOnce("launched");
+    vi.stubGlobal("OvertoneAndroid", { installApk: installSpy });
+
+    const user = userEvent.setup();
+    render(<AndroidUpdateCard />);
+
+    await user.click(screen.getByRole("button", { name: /Check for update/i }));
+    await user.click(
+      await screen.findByRole("button", { name: /Download & install/i }),
+    );
+    expect(useToasts.getState().toasts.at(-1)?.message).toBe(
+      "Couldn't open installer: Java bridge unavailable",
+    );
+
+    await user.click(screen.getByRole("button", { name: /Install update/i }));
+    expect(downloadSpy).toHaveBeenCalledOnce();
     expect(installSpy).toHaveBeenCalledTimes(2);
   });
 

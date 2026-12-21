@@ -1,0 +1,1 @@
+- **App updates** on Android now opens the system installer after downloading an update. If the installer fails to open, you can retry with the APK already downloaded.

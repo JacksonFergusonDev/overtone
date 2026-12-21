@@ -195,9 +195,19 @@ export function canInstallAndroidPackages(): boolean {
 
 /** Triggers Android's package installer for a downloaded APK inside cacheDir/updates. */
 export function installAndroidApk(path: string): AndroidInstallResult {
-  const fn = window.OvertoneAndroid?.installApk;
-  if (typeof fn !== "function") return { status: "unavailable" };
-  const raw = fn(path);
+  const bridge = window.OvertoneAndroid;
+  if (typeof bridge?.installApk !== "function")
+    return { status: "unavailable" };
+  let raw: string;
+  try {
+    // Android's WebView requires the injected object as the method receiver.
+    raw = bridge.installApk(path);
+  } catch (error) {
+    return {
+      status: "error",
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
   if (raw === "launched") return { status: "launched" };
   if (raw === "needs_permission") return { status: "needs_permission" };
   if (raw.startsWith("error:")) {
