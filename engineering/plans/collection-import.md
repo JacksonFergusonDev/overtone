@@ -1,0 +1,76 @@
+# Import Collection
+
+Import a DJ's existing organization into Overtone. Start with a local folder tree, detect patterns that can be handled together, and let the DJ approve which groups become vibes or crates. Keep the source paths intact. A DJ should be able to move an imported vibe, use it in Quick Double, and import new tracks into it later.
+
+This is a proposed implementation contract. [Matching](collection-import-matching.md) defines how the preview finds similarities. [Evaluation](collection-import-evaluation.md) defines how to measure whether those proposals help across different libraries.
+
+## Vibe behavior
+
+- A vibe has a stable `VibeId`, a display name, and a place in one tree. A vibe at any depth can have direct track assignments and child vibes. A track can be assigned to several vibes. Branch queries return the union of direct assignments across the branch and count each track once. Keep direct assignment and branch inclusion available as separate queries. Deriving a branch's membership adds no assignments.
+- Preserve existing IDs, assignments, and path/slug behavior. The current path model and transactional subtree rename already support moving an entire branch. Use them as the starting point. A schema change for storage or ordering needs its own evidence. Treat paths as display and export projections when saving new references that must follow a move.
+- Show branch counts in the tree and include sub-vibes when browsing a parent by default. Offer **Direct tracks only** and make the active scope visible. Show both counts when needed to explain a difference. Use segment ancestry and track-ID deduplication, including for overlapping assignments.
+- Offer drag-and-drop reparenting and a searchable **Move to…** action available by keyboard. Choose an existing parent or the top level. Reject self, descendant, missing destination, and sibling-name collisions. The move keeps the subtree and its IDs together. Resolve the displayed path from IDs after the move. Preserve selection and expansion for moved nodes. A collision offers rename or another destination.
+- Keep physical folders, explicit membership, and saved filters distinct. An orthogonal label can be represented in the first release by an explicit assignment to an existing vibe elsewhere in the tree, such as `Selection/My Favourite`. A new facet system and persisted rule-driven crates can use the same scope semantics later.
+
+Overtone already uses [vibe paths and slugs](../../crates/model/src/vibe.rs), [subtree moves](../../crates/library/src/vibes.rs), and [host-side vibe IDs](../decisions/home-server-conflicts.md). Changes to direct membership continue through the existing sync conflict rules. Exports continue to use their target-specific name and membership rules. The import preview previews the Overtone result. A later explicit export can preview target limitations. [Vibe tags and DJ export mappings](../decisions/vibe-tags.md)
+
+## Folder import preview
+
+1. Choose an accessible folder, including one already indexed. Walk it in place using the library scanner's eligibility, traversal and path identity rules. Show unsupported or unreadable entries and unscanned branches. Use indexed metadata where available. Preview can inspect tags for selected evidence without indexing, decoding audio, or writing to the catalog. Counts must identify any incomplete branches. Cancel closes the preview without applying it.
+2. Show the source tree and proposed vibe tree together. Surface recurring patterns with concrete examples, affected branches and track counts. When multiple roles could fit, show the choice or leave the branch unresolved. An exact mirror is always available as an explicit option. The root is the source selection and can optionally become a vibe.
+3. Choose a policy for each branch or apply a rule to multiple matching branches. Show rule exceptions, direct and descendant counts, tracks indexed only or skipped, existing vibes to be reused, and proposed new assignments. Expanding a proposal should reveal the actual affected folders. Keep the same preview available after editing a rule. A folder label used as part of an album or disc is still available as a source label.
+4. Review the diff and apply once. Show completion counts and actionable errors. On repeat import, start from the saved rules and exceptions. A summary should highlight new tracks, new branches, unresolved destinations, and changes from the previous preview.
+
+| Folder action | What happens |
+| --- | --- |
+| Create a vibe or use an existing vibe | Assign direct tracks there and evaluate child folders beneath that destination. The existing destination is identified by ID. |
+| Skip this level | Evaluate children under the nearest mapped parent or at the top level. For tracks directly in the skipped folder, preview the choice to assign to the parent or index only. At the top level they default to index only. |
+| Index only | Include eligible tracks in the branch in the catalog. Create no vibe assignments for that branch. |
+| Skip branch | Omit the branch from this operation. Tracks already cataloged stay available and other library roots retain their scan scope. |
+| Add a second assignment | Assign included tracks to another chosen vibe, such as a selection tier, in addition to their primary destination. Show the combined result without double-counting tracks. |
+
+A branch rule applies recursively until overridden. An explicit exception wins over a batch rule for the relevant subtree. Conflicting batch rules require resolution in the preview. A repeated pattern can be restricted to a specific depth and a set of source branches. A rule learned from a confirmed import can propose actions on future matching branches in the next preview.
+
+### Example with a selection tier
+
+Given `DnB/My Favourite/Rollers` and `DnB/Everything Else/Rollers`, plus the same tier pair under several other genres, show a single proposal for those branches. Offer these outcomes:
+
+- **Keep both branches.** Import `DnB/My Favourite/Rollers` and `DnB/Everything Else/Rollers` as distinct vibes.
+- **Build a favourites-only tree.** Skip the `My Favourite` level to make `DnB/Rollers`. Mark `Everything Else` as **Index only** if it should stay browsable, or **Skip branch** to omit it from the operation. Tracks directly in `My Favourite` can be assigned to `DnB` or indexed only.
+- **Flatten the tiers and keep them filterable.** Map the two branches beneath `DnB` and add an explicit `Selection/My Favourite` or `Selection/Everything Else` assignment. If both branches converge on `DnB/Rollers`, show both source branches and ask whether to combine them. Filter by `DnB` including descendants and `Selection/My Favourite` to recover the DJ selection, or export the selection vibe on its own.
+
+A genre with only one tier gets a separate proposal. A folder of album rips can be indexed without making the disc or album titles into vibes. The initial release should support selecting multiple source branches for a shared rule, previewing direct tracks, and handling these exceptions.
+
+### Apply and re-import
+
+- Use shared Rust types and logic in core and library. Keep the folder snapshot and mapping inputs independent of the desktop controls. A future read-only playlist adapter can supply stable external source keys and explicit membership, including one track in several groups. Preserve ordered playlist and smart-rule information in such an adapter's input contract when available. Filesystem import delivers track sets. DJ application imports, playlist order editing, and smart-rule translation are subsequent work.
+- Keep source identity as the selected canonical root plus literal relative path segments. Source comparison keys are for detection only. Use the existing indexed path and track ID to reconcile files, including overlapping roots. Keep separate files as separate catalog tracks even when duplicate review could match their audio. Surface unsupported filenames, permission failures, and disconnected roots using scanner conventions.
+- Store approved mapping rules and exceptions per import source. Map resolved groups to destination vibe IDs and record the source decision that created each import contribution. If a destination ID was deleted, ask for a destination again. A rename or move follows the stored ID. A source rename is a new source path until the DJ confirms a remap.
+- Separate the read and planning phase from the database commit. Prepare eligible scan updates before taking a write transaction. Revalidate the approved preview against source changes, tracks, destinations, relevant memberships, and mapping revisions. Show a refreshed diff when inputs changed materially. Use one transaction for the approved catalog updates, vibe creation and assignments, and import records. Reuse existing scanner read/index primitives rather than calling the ordinary multi-commit scan as the apply step. Skip missing-state reconciliation in a collection import. Report per-entry failures before requesting approval of any reduced result.
+- Initial apply and repeat import are additive. An unchanged re-import is a no-op. Track which pairs the import added versus pairs already present, and use the existing assignment removal history or an import suppression record to honor a deliberate unassignment on later imports. Multiple source folders can support the same assignment. Removing a source file, moving an assignment, changing a rule, or losing a mount produces a reviewable difference without automatically undoing existing curation. Explicit removals and an ownership-aware undo can be added after the additive flow. Use the project's existing bulk-edit snapshot policy.
+- **Skip branch** applies to this import profile. Ordinary scans of already registered roots may index those tracks separately but create no vibe assignments. Explain that in the preview. The first slice can index selected tracks without registering the entire source as a new scan root. Only register a full scan root with a separate explicit choice.
+- Keep the workflow local. Import approvals write catalog data only. Deliberate exports and tag mirroring use their existing entry points. Test all filesystem behavior against fixtures and scratch directories.
+
+## Quick Double scope
+
+Filter eligible Deck B tracks before [compatibility ranking](../../app/src/lib/quickDouble.ts) and the visible result limit. Keep the existing musical and text filters composable with these options:
+
+- **All tracks** uses the current pool.
+- **Shares a vibe with Deck A** requires at least one shared direct vibe ID. An assignment to a parent and one to a child are separate. A track with several vibes matches if any direct membership overlaps. When Deck A has no vibes, show an empty scope and offer **All tracks**.
+- **Within a selected vibe** uses a stable vibe ID with **Include sub-vibes** on by default. Turning it off limits results to direct assignments. Show the selected path, update it after a move, and ask for another vibe if it was deleted. Keep Deck A-relative sharing up to date when Deck A changes.
+
+Choose Deck B without changing Deck A's selection. If a filter excludes the current Deck B, leave the active decks playing and apply the scope to subsequent choices. Keep next/previous navigation within the filtered pool. A selected parent can include sibling sub-vibes, while shared direct membership can restrict the search to a leaf such as `DnB/Rollers`.
+
+## Delivery order
+
+1. Land common direct/branch queries and stable tree moves through the desktop and existing library APIs. Verify overlapping counts, clashes, saved references, and legacy paths. Connect the same scope semantics to Quick Double.
+2. Ship the first end-to-end folder workflow with explicit actions, one repeated-tier proposal, editable exceptions, and transactional additive apply and re-import. Exercise preview → apply → move → Double → re-import against fixtures. Verify the dark desktop workflow at the default and minimum sizes, with keyboard and pointer, and record any manual checks in the feature commits.
+3. Improve proposals using the alias and fuzzy matcher and the labeled evaluation corpus. Compare against exact mirroring and manual mapping before widening defaults.
+4. Consider read-only DJ playlist adapters, saved rule-driven views, and selection-aware export after the folder workflow is proven. Reuse the existing target adapters and test target-specific projections in scratch libraries.
+
+## Reference workflows
+
+- Lexicon distinguishes dropping a folder into the track browser from turning it into playlists. Its import settings remember selected playlists, and its handling of direct tracks in a parent illustrates why each export target needs its own projection. [Playlists](https://www.lexicondj.com/manual/playlists) · [Import options](https://www.lexicondj.com/manual/import-options)
+- Rekordbox My Tag filters cut across the playlist tree. Combine branch membership with explicit tier labels using the same filtering approach. [Rekordbox manual](https://cdn.rekordbox.com/files/20250923135156/rekordbox7.2.3_streaming_service_usage_guide_EN.pdf#page=31)
+- Picard and Mp3tag extract values from path segments. Borrow editable path examples and preview results. [Picard](https://picard-docs.musicbrainz.org/en/latest/usage/tags_from_file_names.html) · [Mp3tag](https://docs.mp3tag.de/converters/import-tags-from-filenames/)
+- Eagle separates folders, tags, and stored filters. Lightroom catalogs in place and separates manual collections from smart collections. digiKam combines hierarchical keyword browsing with overlapping assignments and moves whole keyword subtrees. [Eagle](https://en.eagle.cool/blog/post/folders-or-tags) · [Lightroom import](https://helpx.adobe.com/lightroom-classic/desktop/import-photos/import-photos-video-catalog.html) · [Lightroom collections](https://helpx.adobe.com/lightroom-classic/desktop/organize-photos-in-lightroom-classic/photo-collections.html) · [digiKam](https://docs.digikam.org/en/asset_management/organize_find.html#tagging-and-keywords)

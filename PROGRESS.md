@@ -37,6 +37,8 @@ The maintainer handoff: where things stand, what's open, and what's next. Update
 
 ## Next
 
+The proposed [Import Collection plan](engineering/plans/collection-import.md) covers filesystem imports, nested vibe browsing and moves, and scoped Quick Double candidates. Its first milestone is a reviewed folder import that can be moved, used in Double, and imported again.
+
 How the work runs: before each feature, a research subagent surveys crates; contested choices get spikes and benchmarks on the M3 (recorded in `engineering/decisions/`). Implementation packages run in parallel git worktrees under `.claude/worktrees/` with written contracts (owned files, API, tests, spikes), Opus for risky or subtle work and Sonnet for well-specified work. The main session reviews each diff, merges with `--no-ff`, integrates into core and the CLI, verifies against `local/`, and adds manual checks to the checklist.
 
 Phase 6 is the current work. Follow the [Phase 6 plan](engineering/plans/metadata-and-conversion.md) in order and mark each step done there and here as it lands. Its key rules: provenance (step 2) lands before any lookup (step 5) so fetched values never mix with the DJ's own; OneTagger is a source of ported ideas and code, not a dependency; ffmpeg runs as a bundled child process and Symphonia verifies its output.

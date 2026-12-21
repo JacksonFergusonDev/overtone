@@ -59,6 +59,7 @@
 - [Platform boundary: what Linux can verify and what needs Apple Silicon](platform-boundary.md)
 - [Implementation roadmap](plans/implementation-roadmap.md)
 - [Desktop UI plan](plans/desktop-ui.md)
+- [Import Collection and nested vibes](plans/collection-import.md)
 - [Phase 6 plan: metadata provenance, lookup, ffmpeg, and format conversion](plans/metadata-and-conversion.md)
 - [Music Understanding integration plan](plans/music-understanding.md)
 - [Quick Double plan](plans/quick-double.md)
