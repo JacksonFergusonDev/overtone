@@ -13,6 +13,7 @@ use crate::error::CommandError;
 
 pub mod apple;
 pub mod check;
+pub mod collection;
 pub mod companion;
 pub mod double;
 pub mod files;

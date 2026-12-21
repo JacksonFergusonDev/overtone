@@ -14,6 +14,7 @@ export type View =
   | "vibes"
   | "tools"
   | "library"
+  | "collection"
   | "review"
   | "check"
   | "inspect"

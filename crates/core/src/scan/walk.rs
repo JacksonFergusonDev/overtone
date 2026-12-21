@@ -20,7 +20,7 @@ const SKIPPED_NAMES: &[&str] = &["$RECYCLE.BIN", "System Volume Information"];
 /// An audio file found on disk, with the facts that decide whether it
 /// needs reading.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct FoundFile {
+pub(crate) struct FoundFile {
     pub path: String,
     pub file_size: u64,
     pub modified_at: UnixMillis,
@@ -41,6 +41,14 @@ pub(super) struct RootWalk {
 /// Walks `root` without following symlinks. Returns `None` when the root
 /// itself is unreachable, such as an unplugged drive.
 pub(super) fn walk_root(root: &Path, on_found: &mut dyn FnMut(usize)) -> Option<RootWalk> {
+    walk_root_with_folders(root, on_found, &mut |_| {})
+}
+
+pub(super) fn walk_root_with_folders(
+    root: &Path,
+    on_found: &mut dyn FnMut(usize),
+    on_folder: &mut dyn FnMut(&Path),
+) -> Option<RootWalk> {
     let canonical = std::fs::canonicalize(root).ok().filter(|p| p.is_dir())?;
     let Some(root_str) = canonical.to_str() else {
         return Some(RootWalk {
@@ -66,7 +74,12 @@ pub(super) fn walk_root(root: &Path, on_found: &mut dyn FnMut(usize)) -> Option<
     let mut reported = 0;
     for entry in entries {
         match entry {
-            Ok(entry) => record_entry(&entry, &mut walk),
+            Ok(entry) => {
+                if entry.file_type().is_dir() {
+                    on_folder(entry.path());
+                }
+                record_entry(&entry, &mut walk);
+            }
             Err(err) => {
                 let path = err
                     .path()

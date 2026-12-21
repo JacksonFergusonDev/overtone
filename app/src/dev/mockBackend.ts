@@ -1,3 +1,6 @@
+import type { CollectionReview } from "../bindings/CollectionReview";
+import type { CollectionRules } from "../bindings/CollectionRules";
+import { mockCollectionReview } from "./collectionMock";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { mockKeyBpm } from "./keyBpm";
 import { createMetadataMock } from "./mockMetadata";
@@ -564,6 +567,8 @@ export function createMockBackend(): (
   args?: Args,
 ) => Promise<unknown> {
   const state = generate();
+  let collectionReview: CollectionReview | null = null;
+  let collectionRevision = 0;
   const find = (id: unknown): Track => {
     const track = state.tracks.find((t) => t.id === id);
     return track ?? fail("not_found", `no track with id ${String(id)}`);
@@ -906,6 +911,27 @@ export function createMockBackend(): (
       state.nextVibeId += 1;
       state.vibes.push(vibe);
       return vibe;
+    },
+    preview_collection: ({ source, rules }) => {
+      collectionReview = mockCollectionReview(
+        String(source),
+        (rules ?? undefined) as CollectionRules | undefined,
+        ++collectionRevision,
+      );
+      return collectionReview;
+    },
+    import_collection: ({ revision }) => {
+      if (!collectionReview || collectionReview.revision !== revision) {
+        return fail("collection_changed", "Refresh the collection preview.");
+      }
+      const { new_tracks, assignments } = collectionReview.preview;
+      collectionReview = null;
+      return {
+        indexed: new_tracks,
+        assigned: assignments,
+        saved_rules: true,
+        backup: null,
+      };
     },
     move_vibe: ({ vibeId, parentId }) => {
       const vibe = vibeById(vibeId);

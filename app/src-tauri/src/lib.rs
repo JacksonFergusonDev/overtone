@@ -18,8 +18,8 @@ use tauri::Manager;
 #[cfg(desktop)]
 use commands::mirror;
 use commands::{
-    apple, check, companion, double, files, library, metadata, player, quality, stage as native,
-    sync, tags, update, vibes,
+    apple, check, collection, companion, double, files, library, metadata, player, quality,
+    stage as native, sync, tags, update, vibes,
 };
 pub use error::CommandError;
 pub use state::AppState;
@@ -27,7 +27,8 @@ pub use state::AppState;
 /// A builder with every command registered. Each command also needs an
 /// entry in `build.rs` and a grant in `capabilities/default.json`.
 fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
-    tauri::Builder::<R>::new().invoke_handler(tauri::generate_handler![
+    let builder = tauri::Builder::<R>::new().manage(collection::CollectionSession::default());
+    builder.invoke_handler(tauri::generate_handler![
         library::app_status,
         apple::apple_features,
         apple::track_music_map,
@@ -42,6 +43,8 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         library::scan_library,
         library::import_key_bpm,
         library::import_paths,
+        collection::preview_collection,
+        collection::import_collection,
         quality::audit_tracks,
         quality::cancel_audit,
         quality::set_review,
@@ -409,6 +412,33 @@ mod tests {
         .expect("json");
         assert_eq!(moved["id"], vibes[1]["id"]);
         assert_eq!(moved["path"], "Deep");
+
+        let source = dir.path().join("collection");
+        std::fs::create_dir(&source).expect("scratch collection");
+        let review = get_ipc_response(
+            &window,
+            request(
+                &key,
+                "preview_collection",
+                serde_json::json!({ "source": source, "rules": null }),
+            ),
+        )
+        .expect("plan collection IPC")
+        .deserialize::<serde_json::Value>()
+        .expect("json");
+        assert_eq!(review["preview"]["new_tracks"], 0);
+        let result = get_ipc_response(
+            &window,
+            request(
+                &key,
+                "import_collection",
+                serde_json::json!({ "revision": review["revision"] }),
+            ),
+        )
+        .expect("apply collection IPC")
+        .deserialize::<serde_json::Value>()
+        .expect("json");
+        assert_eq!(result["saved_rules"], true);
 
         // A chosen output device is remembered even while it isn't connected.
         let chosen = serde_json::json!({ "id": "coreaudio:gone", "name": "DJ controller" });

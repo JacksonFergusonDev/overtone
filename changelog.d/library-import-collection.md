@@ -1,0 +1,1 @@
+- **Import Collection** previews how folders can become nested vibes, applies shared rules to repeated layouts, and remembers confirmed mappings for later imports.
