@@ -43,3 +43,12 @@ Writing the bindings ourselves on `objc2-media-player` would take about 250 line
 If `playwire` stalls, replacing it means either `souvlaki` with the scrubber limitation, or a small audited module on `objc2-media-player` with a reviewed exception to the `unsafe` lint.
 
 `NSProcessInfo.beginActivity(.idleDisplaySleepDisabled)`, which the first plan named, needs `unsafe` to end the activity in `objc2-foundation`. The IOKit assertion `keepawake` takes is what IINA's `SleepPreventer` used before it moved to `ProcessInfo.beginActivity` (IINA issues #3842 and #3478 found macOS power management unreliable either way). It shows up the same way in `pmset -g assertions`, and IOKit at least returns a status code.
+
+## Android background playback
+
+Android publishes the shared Rust playback metadata and transport to a platform `MediaSession` owned by a `mediaPlayback` foreground service. The platform session wraps the existing Oboe engine and uses Android's `MediaStyle` notification. This keeps the existing queue, Check preview, and Quick Double on the same transport and requires no second playback engine or Android player adapter. The Tauri mobile plugin publishes from a worker so it can wait on Android's main thread.
+
+While playing, the service holds audio focus and a partial wake lock. A pause releases the wake lock, keeps the controls available for up to five minutes, and gives up foreground priority after a short grace period. Track transitions use the same grace period so the existing queue can advance while the app is in the background. Home, screen lock, and backing out of the root screen leave the activity available to handle system commands and queue advancement. Removing the task from Recents stops the service.
+
+- [Android background playback](https://developer.android.com/media/media3/session/background-playback)
+- [Android media controls](https://developer.android.com/media/implement/surfaces/mobile)

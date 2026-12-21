@@ -21,6 +21,8 @@
 //! ([`background_dispatcher`]) so a slow or stalled session bus can never
 //! freeze the UI. Before `attach` (in tests) the session publishes nothing.
 
+#[cfg(target_os = "android")]
+pub mod android;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod system;
 
@@ -39,10 +41,11 @@ pub type Dispatcher = Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
 
 /// Spawns a single background thread that runs media closures in order.
 ///
-/// Used on Linux so blocking D-Bus calls in `playwire` (MPRIS) and
+/// On Android, plugin calls run here so they can wait for the main thread.
+/// On Linux, blocking D-Bus calls in `playwire` (MPRIS) and
 /// `keepawake` (`org.freedesktop.ScreenSaver`) never stall the GTK main
 /// thread, while keeping every `zbus` call on one thread.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "android", test))]
 pub fn background_dispatcher() -> Dispatcher {
     use std::sync::mpsc;
 
@@ -139,6 +142,8 @@ pub struct MediaSession {
     published: Mutex<Published>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     platform: Arc<Mutex<system::Platform>>,
+    #[cfg(target_os = "android")]
+    android: OnceLock<android::Platform>,
 }
 
 impl MediaSession {
@@ -162,6 +167,19 @@ impl MediaSession {
             let platform = Arc::clone(&self.platform);
             self.dispatch_task(move || {
                 lock(&platform).start(move |command| dispatch(&listener, command));
+            });
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn attach_android(&self, platform: android::Platform) {
+        if self.android.set(platform.clone()).is_ok() {
+            self.attach(background_dispatcher());
+            let listener = Arc::clone(&self.listener);
+            self.dispatch_task(move || {
+                platform.start(move |command| {
+                    dispatch(&listener, command);
+                });
             });
         }
     }
@@ -202,7 +220,14 @@ impl MediaSession {
                 }
             });
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(target_os = "android")]
+        if let Some(platform) = self.android.get().cloned() {
+            self.dispatch_task(move || match action {
+                Action::Publish => platform.publish(&track, transport),
+                Action::Release => platform.release(),
+            });
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
         self.dispatch_task(move || drop((track, transport, action)));
     }
 
@@ -246,7 +271,10 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Sends `command` to the webview. Returns whether anyone was listening.
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "linux", target_os = "android")),
+    allow(dead_code)
+)]
 fn dispatch(listener: &Listener, command: MediaCommand) -> bool {
     lock(listener)
         .as_ref()
@@ -344,7 +372,7 @@ fn image_extension(bytes: &[u8]) -> Option<&'static str> {
 
 /// A `file://` URL for `path`, percent-encoding everything but unreserved
 /// characters and separators, so paths with spaces survive `NSURL`.
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn file_url(path: &Path) -> String {
     let mut url = String::from("file://");
     for &byte in path.as_os_str().as_encoded_bytes() {

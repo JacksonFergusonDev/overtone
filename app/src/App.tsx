@@ -30,11 +30,7 @@ import {
 } from "./hooks/useAppHotkeys";
 import { loadAppleFeatures } from "./store/apple";
 import { loadLibrary, useLibrary } from "./store/library";
-import {
-  restoreVolume,
-  shareAudioFocus,
-  subscribeMediaCommands,
-} from "./store/player";
+import { restoreVolume, subscribeMediaCommands } from "./store/player";
 import { useUi, type View } from "./store/ui";
 import { useVisualizer } from "./store/visualizer";
 import { openStageAfterLaunch } from "./lib/visualizer/appStage";
@@ -135,7 +131,6 @@ export default function App() {
     void loadAppleFeatures();
     subscribeMediaCommands();
     restoreVolume();
-    return shareAudioFocus();
   }, []);
 
   if (load === "error") {

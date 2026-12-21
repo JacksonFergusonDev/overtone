@@ -14,3 +14,8 @@
 -keepclassmembers class com.jacksonferguson.overtone.** {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+# Tauri looks up the media plugin and Jackson reads its arguments by name.
+-keep class com.jacksonferguson.overtone.PlaybackPlugin { *; }
+-keep class com.jacksonferguson.overtone.PlaybackUpdate { *; }
+-keep class com.jacksonferguson.overtone.PlaybackSubscription { *; }

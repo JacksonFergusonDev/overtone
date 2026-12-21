@@ -1,0 +1,1 @@
+- On Android, Overtone keeps playing when you switch apps, go Home, or lock your phone. The media card in Quick Settings and on the lock screen shows the current track and cover art. Use it to pause, resume, seek, or skip. Swipe Overtone out of Recents to stop playback.

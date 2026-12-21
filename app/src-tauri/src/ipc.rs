@@ -70,7 +70,7 @@ pub struct LookupSettings {
 
 /// A command from the system's media controls (media keys, Control Center,
 /// AirPods), for the player store to carry out like its own buttons.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize, TS)]
 #[ts(export)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MediaCommand {

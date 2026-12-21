@@ -100,21 +100,17 @@ let loadRevision = 0;
 let lentToDouble = false;
 
 /**
- * Quick Double's transport, which media keys, Control Center, and Android
- * audio focus drive while its screen is open. Quick Double registers it, so
- * this store doesn't import that one.
+ * Quick Double registers its transport so system media controls can drive it
+ * while its screen is open.
  */
 export interface DoubleTransport {
   /** Whether the Quick Double screen is open. */
   active(): boolean;
-  /** Whether a double is loaded that play could resume. */
-  loaded(): boolean;
   playing(): boolean;
   togglePlay(): void;
   seek(seconds: number): void;
   /** Steps to the next (1) or previous (-1) Deck B candidate. */
   step(direction: 1 | -1): void;
-  subscribe(listener: () => void): () => void;
 }
 
 let doubleTransport: DoubleTransport | null = null;
@@ -616,7 +612,7 @@ export function handleMediaCommand(command: MediaCommand): void {
     handleDoubleMediaCommand(doubleTransport, command);
     return;
   }
-  const { currentId, playing } = usePlayer.getState();
+  const { currentId, currentCheckId, playing } = usePlayer.getState();
   switch (command.kind) {
     case "play":
       if (!playing) togglePlay();
@@ -634,7 +630,8 @@ export function handleMediaCommand(command: MediaCommand): void {
       skip(-1);
       break;
     case "seek":
-      if (currentId !== null) seek(command.position_sec);
+      if (currentId !== null || currentCheckId !== null)
+        seek(command.position_sec);
       break;
   }
 }
@@ -666,75 +663,11 @@ function handleDoubleMediaCommand(
   }
 }
 
-/** Whether either the library player or Quick Double is playing. */
-function anyPlaying(): boolean {
-  return usePlayer.getState().playing || (doubleTransport?.playing() ?? false);
-}
-
 /** Starts receiving system media commands. Call once at startup. */
 export function subscribeMediaCommands(): void {
   void backend.mediaSubscribe(handleMediaCommand).catch(() => {
     // Media keys are a convenience; playback works without them.
   });
-}
-
-/** How long playback must stay stopped before Overtone gives up audio focus. */
-const FOCUS_RELEASE_MS = 300;
-
-/**
- * Shares audio with other apps on Android: playing takes audio focus, which
- * pauses SoundCloud or Spotify, and another app taking it pauses Overtone.
- * Call once at startup. Returns a function that stops.
- */
-export function shareAudioFocus(): () => void {
-  const bridge = window.OvertoneAndroid;
-  const setPlaying = bridge?.setPlaying;
-  if (typeof setPlaying !== "function") return () => {};
-  const report = (playing: boolean) => setPlaying.call(bridge, playing);
-  let release: ReturnType<typeof setTimeout> | null = null;
-  const cancelRelease = () => {
-    if (release !== null) clearTimeout(release);
-    release = null;
-  };
-  let wasPlaying = anyPlaying();
-  const onChange = () => {
-    const playing = anyPlaying();
-    if (playing === wasPlaying) return;
-    wasPlaying = playing;
-    cancelRelease();
-    if (playing) {
-      report(true);
-    } else {
-      // Moving on to the next track stops for a moment: keep focus over it.
-      release = setTimeout(() => {
-        release = null;
-        report(false);
-      }, FOCUS_RELEASE_MS);
-    }
-  };
-  const unsubscribePlayer = usePlayer.subscribe(onChange);
-  const unsubscribeDouble = doubleTransport?.subscribe(onChange) ?? (() => {});
-  window.__overtoneAudioFocus = (command) => {
-    const { currentId, currentCheckId } = usePlayer.getState();
-    const double = doubleTransport?.active() ? doubleTransport : null;
-    if (command === "pause") {
-      handleMediaCommand({ kind: "pause" });
-      // The shell waits for this, even if playback had already stopped.
-      cancelRelease();
-      report(false);
-    } else if (
-      double ? double.loaded() : currentId !== null || currentCheckId !== null
-    ) {
-      // Resume what was playing; never start a track nobody chose.
-      handleMediaCommand({ kind: "play" });
-    }
-  };
-  return () => {
-    cancelRelease();
-    unsubscribePlayer();
-    unsubscribeDouble();
-    delete window.__overtoneAudioFocus;
-  };
 }
 
 /** Whether a call to keep the display awake is in effect. */
