@@ -1,4 +1,4 @@
-"""Export a pseudonymized folder tree and direct audio candidate counts."""
+"""Export folder structure and direct audio counts without song information."""
 
 from __future__ import annotations
 
@@ -46,11 +46,12 @@ class Snapshot(TypedDict):
 @dataclass
 class FolderLabels:
     keep: frozenset[str]
+    keep_folder_names: bool = False
     pseudonyms: dict[str, str] = field(default_factory=dict, init=False)
     next_number: int = field(default=1, init=False)
 
     def for_name(self, name: str) -> str:
-        if name in self.keep:
+        if self.keep_folder_names or name in self.keep:
             return name
         if name not in self.pseudonyms:
             while True:
@@ -112,7 +113,13 @@ def main() -> None:
     parser.add_argument(
         "--output", type=Path, required=True, help="new JSON file outside the source"
     )
-    parser.add_argument(
+    label_options = parser.add_mutually_exclusive_group()
+    label_options.add_argument(
+        "--keep-folder-names",
+        action="store_true",
+        help="retain all folder labels in a private snapshot",
+    )
+    label_options.add_argument(
         "--keep-label",
         action="append",
         default=[],
@@ -134,7 +141,9 @@ def main() -> None:
             parser.error("each --keep-label must be a single folder name")
         snapshot: Snapshot = {
             "schema_version": 1,
-            "root": describe_folder(source, FolderLabels(keep)),
+            "root": describe_folder(
+                source, FolderLabels(keep, keep_folder_names=args.keep_folder_names)
+            ),
         }
         write_snapshot(snapshot, output)
     except OSError as exc:

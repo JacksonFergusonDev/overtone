@@ -109,6 +109,23 @@ def test_snapshot_hides_names_and_preserves_repeated_labels(tmp_path: Path) -> N
     assert approved.count('"label": "My Favourite"') == 2
     assert "Artist Private" not in approved
 
+    local_output = tmp_path / "local.json"
+    result = run_snapshot(source, local_output, "--keep-folder-names")
+    assert result.returncode == 0, result.stdout + result.stderr
+    local = local_output.read_text()
+    assert '"label": "Artist Private"' in local
+    assert '"label": "Unreleased Album"' in local
+    assert local.count('"label": "My Favourite"') == 2
+    for private in (
+        "Private Library",
+        "Private Song",
+        "Private Artist and Title",
+        "Exclusive",
+        "B-side",
+        str(tmp_path),
+    ):
+        assert private not in local
+
 
 def test_refuses_writes_into_source_and_over_existing_file(tmp_path: Path) -> None:
     source = tmp_path / "source"
@@ -136,20 +153,17 @@ def test_refuses_writes_into_source_and_over_existing_file(tmp_path: Path) -> No
 @pytest.mark.parametrize("case", ["repeated-tiers", "flat-downloads", "genre-aliases"])
 def test_synthetic_snapshot_round_trip(tmp_path: Path, case: str) -> None:
     fixture = cast(Snapshot, json.loads((FIXTURES / f"{case}.json").read_text()))
-    labels: set[str] = set()
 
     def create_tree(directory: Path, contents: FolderContents) -> None:
         directory.mkdir()
         for index in range(contents["audio_files"]):
             (directory / f"track-{index}.wav").touch()
         for folder in contents["folders"]:
-            labels.add(folder["label"])
             create_tree(directory / folder["label"], folder)
 
     source = tmp_path / "source"
     create_tree(source, fixture["root"])
     output = tmp_path / "snapshot.json"
-    keep_args = [arg for label in sorted(labels) for arg in ("--keep-label", label)]
-    result = run_snapshot(source, output, *keep_args)
+    result = run_snapshot(source, output, "--keep-folder-names")
     assert result.returncode == 0, result.stdout + result.stderr
     assert json.loads(output.read_text()) == fixture
