@@ -13,6 +13,12 @@ import type { Vibe } from "../lib/types";
 import { goTo } from "../store/actions";
 import { reloadTracks, reloadVibes, useLibrary } from "../store/library";
 
+const matchLabels = {
+  same_name: "Same normalized name",
+  genre_alias: "Known genre alias",
+  possible_typo: "Possible typo",
+};
+
 const ruleNames = [
   ["vibe", "Create or reuse a vibe"],
   ["existing", "Use an existing vibe"],
@@ -529,6 +535,63 @@ export function CollectionImportView() {
                         : ruleNames.find(
                             ([kind]) => kind === folder.action.kind,
                           )?.[1]}
+                      {folder.disc_folder_hint && (
+                        <span className="collection-hint">
+                          Numbered disc folders suggest an album.
+                          <button
+                            type="button"
+                            className="btn btn-small"
+                            onClick={() =>
+                              setFolder(folder.relative, {
+                                action: { kind: "index_only" },
+                                also: null,
+                              })
+                            }
+                          >
+                            Index only
+                          </button>
+                        </span>
+                      )}
+                      {!Object.hasOwn(rules.folders, folder.relative) &&
+                        folder.label_matches.length > 0 && (
+                          <span className="collection-hint">
+                            {folder.label_matches.map(
+                              ({ kind, label, target }) => (
+                                <button
+                                  type="button"
+                                  className="btn btn-small"
+                                  key={`${kind}-${target ?? label}`}
+                                  onClick={() =>
+                                    setFolder(folder.relative, {
+                                      action:
+                                        target === null
+                                          ? { kind: "vibe", name: label }
+                                          : {
+                                              kind: "existing",
+                                              vibe_id: target,
+                                            },
+                                      also: null,
+                                    })
+                                  }
+                                >
+                                  {matchLabels[kind]} · Use {label}
+                                </button>
+                              ),
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-small"
+                              onClick={() =>
+                                setFolder(folder.relative, {
+                                  action: folder.action,
+                                  also: null,
+                                })
+                              }
+                            >
+                              Keep current mapping
+                            </button>
+                          </span>
+                        )}
                       {folder.also !== null && (
                         <>
                           <br />

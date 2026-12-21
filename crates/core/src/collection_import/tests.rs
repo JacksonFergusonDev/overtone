@@ -163,3 +163,144 @@ fn stale_and_failed_import_leave_no_catalog_changes() {
             .previously_imported
     );
 }
+
+#[test]
+fn known_genre_aliases_and_typos_require_distinct_review_choices() {
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path().join("aliases");
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../scripts/tests/fixtures/collection-import/genre-aliases.json"
+    ))
+    .expect("fixture");
+    materialize(&root, &fixture["root"]);
+    let library = Library::open_in_memory().expect("library");
+    let dnb = library
+        .create_vibe(&VibePath::parse("DnB").expect("name"))
+        .expect("DnB");
+    let garage = library
+        .create_vibe(&VibePath::parse("UK Garage").expect("name"))
+        .expect("garage");
+    let mut rules = CollectionRules {
+        mirror: true,
+        ..CollectionRules::default()
+    };
+    let plan = plan_collection(&library, &root, Some(rules.clone())).expect("preview");
+    let row = |relative| {
+        plan.preview
+            .folders
+            .iter()
+            .find(|folder| folder.relative == relative)
+            .expect("folder")
+    };
+    for label in ["D&B", "Drum n Bass", "Drum and Bass"] {
+        assert_eq!(row(label).label_matches[0].target, Some(dnb.id));
+        assert_eq!(row(label).label_matches[0].kind, LabelMatchKind::GenreAlias);
+        assert_ne!(
+            row(label).existing,
+            Some(dnb.id),
+            "suggestions never alter a rule"
+        );
+    }
+    assert_eq!(
+        row("Drmu and Bass").label_matches[0].kind,
+        LabelMatchKind::PossibleTypo
+    );
+    for label in ["Garage", "Liquid DnB", "Garage/Rollers"] {
+        assert!(row(label).label_matches.is_empty());
+    }
+    assert_eq!(row("UK Garage").existing, Some(garage.id));
+
+    rules.folders.insert(
+        "D&B".to_owned(),
+        FolderRule {
+            action: FolderAction::Existing { vibe_id: dnb.id },
+            also: None,
+        },
+    );
+    let plan = plan_collection(&library, &root, Some(rules)).expect("prepare merge");
+    assert!(plan.preview.collisions.contains(&dnb.path));
+    assert!(apply_collection(&library, &plan, dir.path(), |_, _, _| Ok(())).is_err());
+    assert!(library.tracks().expect("catalog").is_empty());
+}
+
+#[derive(Deserialize)]
+struct SnapshotFolder {
+    label: Option<String>,
+    audio_files: usize,
+    folders: Vec<SnapshotFolder>,
+}
+
+fn describe_snapshot(discovery: &mut CollectionFiles, parent: &Path, folder: SnapshotFolder) {
+    let directory = folder
+        .label
+        .map_or_else(|| parent.to_path_buf(), |label| parent.join(label));
+    discovery.folders.push(directory.clone());
+    for index in 0..folder.audio_files {
+        discovery.files.push(FoundFile {
+            path: directory
+                .join(format!("{index}.wav"))
+                .to_string_lossy()
+                .into_owned(),
+            file_size: 0,
+            modified_at: 0,
+        });
+    }
+    for child in folder.folders {
+        describe_snapshot(discovery, &directory, child);
+    }
+}
+
+#[test]
+#[ignore = "set OVERTONE_COLLECTION_SNAPSHOT to a private structure-only snapshot"]
+fn evaluates_local_snapshot_without_opening_audio() {
+    #[derive(Deserialize)]
+    struct Snapshot {
+        schema_version: u32,
+        root: SnapshotFolder,
+    }
+
+    let input = std::env::var_os("OVERTONE_COLLECTION_SNAPSHOT").expect("snapshot path");
+    let snapshot: Snapshot = serde_json::from_reader(std::fs::File::open(input).expect("snapshot"))
+        .expect("snapshot JSON");
+    assert_eq!(snapshot.schema_version, 1);
+    let scratch = TempDir::new().expect("tempdir");
+    let root = scratch.path().canonicalize().expect("canonical");
+    let mut discovery = CollectionFiles {
+        root: root.to_string_lossy().into_owned(),
+        folders: Vec::new(),
+        files: Vec::new(),
+        failures: Vec::new(),
+    };
+    describe_snapshot(&mut discovery, &root, snapshot.root);
+    let count = discovery.files.len();
+    let library = Library::open_in_memory().expect("catalog");
+    let start = std::time::Instant::now();
+    let plan = plan_from(&library, discovery, None).expect("plan");
+    assert_eq!(plan.preview.new_tracks, count);
+    assert!(library.tracks().expect("catalog").is_empty());
+    let most_matches = plan
+        .preview
+        .patterns
+        .iter()
+        .map(|pattern| pattern.matches.len())
+        .max()
+        .unwrap_or(0);
+    let matches = plan
+        .preview
+        .folders
+        .iter()
+        .map(|folder| folder.label_matches.len())
+        .sum::<usize>();
+    let disc_groups = plan
+        .preview
+        .folders
+        .iter()
+        .filter(|folder| folder.disc_folder_hint)
+        .count();
+    println!(
+        "{} folders, {count} file candidates, {} repeated patterns (largest group {most_matches}), {matches} label suggestions, {disc_groups} disc hints, {} ms to plan",
+        plan.preview.folders.len().saturating_sub(1),
+        plan.preview.patterns.len(),
+        start.elapsed().as_millis()
+    );
+}

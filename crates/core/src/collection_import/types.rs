@@ -42,6 +42,23 @@ pub struct CollectionRules {
     pub combine: Vec<VibePath>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum LabelMatchKind {
+    SameName,
+    GenreAlias,
+    PossibleTypo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct CollectionLabelMatch {
+    pub label: String,
+    pub target: Option<VibeId>,
+    pub kind: LabelMatchKind,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct CollectionFolder {
@@ -53,6 +70,8 @@ pub struct CollectionFolder {
     pub destination: Option<VibePath>,
     pub existing: Option<VibeId>,
     pub also: Option<VibeId>,
+    pub label_matches: Vec<CollectionLabelMatch>,
+    pub disc_folder_hint: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

@@ -1,0 +1,1 @@
+- **Import Collection** explains folder name matches, including common genre aliases and likely typos, and lets you review each suggestion before applying it.

@@ -64,6 +64,18 @@ export function mockCollectionReview(
     return {
       ...folder,
       action,
+      label_matches:
+        folder.relative === "DnB" &&
+        !Object.hasOwn(rules.folders, folder.relative)
+          ? [
+              {
+                label: "Drum and Bass",
+                target: null,
+                kind: "genre_alias" as const,
+              },
+            ]
+          : [],
+      disc_folder_hint: false,
       destination:
         action.kind === "vibe"
           ? next

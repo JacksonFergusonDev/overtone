@@ -8,12 +8,14 @@ use overtone_model::{TrackId, Vibe, VibeId, VibePath};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use tempfile::Builder;
-use unicode_normalization::UnicodeNormalization;
 
 use crate::CoreError;
 use crate::scan::{CollectionFiles, FoundFile, read_file, walk_collection};
 
+mod matching;
 mod types;
+
+use matching::{LabelCandidate, comparison_label, parent_key, suggest};
 pub use types::*;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -147,16 +149,6 @@ fn source_folders(discovery: &CollectionFiles) -> BTreeMap<String, SourceFolder>
     result
 }
 
-fn comparison_label(label: &str) -> String {
-    label
-        .nfc()
-        .collect::<String>()
-        .to_lowercase()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// Finds equal sets of sibling labels under parents at the same depth.
 fn repeated_patterns(folders: &BTreeMap<String, SourceFolder>) -> Vec<CollectionPattern> {
     let mut children = BTreeMap::<&str, BTreeMap<String, &str>>::new();
@@ -189,8 +181,9 @@ fn repeated_patterns(folders: &BTreeMap<String, SourceFolder>) -> Vec<Collection
                 .filter(|(parent, siblings)| {
                     !parent.is_empty()
                         && parent.split('/').count() == depth
-                        && siblings.len() < labels.len()
-                        && siblings.keys().all(|label| labels.contains(label))
+                        && siblings.keys().any(|label| labels.contains(label))
+                        && (siblings.len() != labels.len()
+                            || siblings.keys().any(|label| !labels.contains(label)))
                 })
                 .map(|(&parent, _)| parent.to_owned())
                 .collect();
@@ -201,6 +194,81 @@ fn repeated_patterns(folders: &BTreeMap<String, SourceFolder>) -> Vec<Collection
             }
         })
         .collect()
+}
+
+fn source_parent(relative: &str) -> &str {
+    relative.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+fn numbered_disc(label: &str) -> bool {
+    let key = comparison_label(label);
+    ["cd", "disc", "disk"].iter().any(|prefix| {
+        key.strip_prefix(prefix)
+            .map(str::trim)
+            .is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.chars().all(|character| character.is_ascii_digit())
+            })
+    })
+}
+
+fn suggest_labels(
+    folders: &mut [CollectionFolder],
+    rules: &CollectionRules,
+    profile: &Profile,
+    mappings: &BTreeMap<String, ParentContext>,
+    vibes: &HashMap<VibeId, Vibe>,
+) {
+    let mut source = HashMap::<String, Vec<LabelCandidate>>::new();
+    let mut existing = HashMap::<String, Vec<LabelCandidate>>::new();
+    let mut discs = HashMap::<String, usize>::new();
+    for folder in folders
+        .iter()
+        .filter(|folder| !folder.relative.is_empty() && folder.total > 0)
+    {
+        let parent = source_parent(&folder.relative).to_owned();
+        if numbered_disc(&folder.label) {
+            *discs.entry(parent.clone()).or_default() += 1;
+        }
+        source.entry(parent).or_default().push(LabelCandidate::new(
+            &folder.label,
+            None,
+            folder.total,
+        ));
+    }
+    for vibe in vibes.values() {
+        existing
+            .entry(parent_key(&vibe.path))
+            .or_default()
+            .push(LabelCandidate::for_vibe(vibe));
+    }
+    for folder in folders {
+        if rules.folders.contains_key(&folder.relative)
+            || profile.destinations.contains_key(&folder.relative)
+        {
+            continue;
+        }
+        folder.disc_folder_hint = discs.get(&folder.relative).is_some_and(|&count| count >= 2);
+        if folder.relative.is_empty() || folder.total == 0 || folder.action == FolderAction::Skip {
+            continue;
+        }
+        let parent = source_parent(&folder.relative);
+        let destination_parent = mappings
+            .get(parent)
+            .and_then(|context| {
+                context
+                    .destination
+                    .as_ref()
+                    .map(|vibe| vibe.path.slug())
+                    .or_else(|| (context.branch == Branch::Vibes).then(String::new))
+            })
+            .or_else(|| VibePath::parse(parent).ok().map(|path| path.slug()))
+            .unwrap_or_default();
+        let mut candidates: Vec<_> = source.get(parent).into_iter().flatten().collect();
+        candidates.extend(existing.get(&destination_parent).into_iter().flatten());
+        let genre_context = parent.is_empty()
+            || comparison_label(parent.rsplit('/').next().unwrap_or_default()) == "genres";
+        folder.label_matches = suggest(&folder.label, &candidates, folder.total, genre_context);
+    }
 }
 
 fn under(folder: &str, ancestor: &str) -> bool {
@@ -502,9 +570,18 @@ fn plan_from(
             destination: mapping.direct.as_ref().map(|dest| dest.path.clone()),
             existing: mapping.direct.as_ref().and_then(|dest| dest.id),
             also: mapping.context.also,
+            label_matches: Vec::new(),
+            disc_folder_hint: false,
         });
         mappings.insert(relative, mapping.context);
     }
+    suggest_labels(
+        &mut preview.folders,
+        &preview.rules,
+        &profile,
+        &mappings,
+        &vibes,
+    );
     preview.blocked_paths = preview
         .unreadable
         .iter()
