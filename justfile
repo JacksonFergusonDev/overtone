@@ -50,6 +50,7 @@ lint: sync
     cargo clippy --locked --workspace --all-targets -- -D warnings
     pnpm --dir app lint
     {{ script_tools }} ruff check .
+    uv run --project scripts --locked shellcheck $(git ls-files '*.sh')
 
 # Check TypeScript and Python types
 typecheck: sync

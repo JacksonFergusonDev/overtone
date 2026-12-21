@@ -10,6 +10,7 @@ dev = [
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "ruff>=0.17.4",
+    "shellcheck-py>=0.12.0.1",
 ]
 
 # convert-lossprint-coreml.py: uv run --group lossprint
