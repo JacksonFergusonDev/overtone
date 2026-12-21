@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "root": {
+    "audio_files": 0,
+    "folders": [
+      {
+        "label": "Bass",
+        "audio_files": 0,
+        "folders": [
+          {
+            "label": "Everything Else",
+            "audio_files": 0,
+            "folders": [
+              {
+                "label": "Rollers",
+                "audio_files": 1,
+                "folders": []
+              }
+            ]
+          },
+          {
+            "label": "My Favourite",
+            "audio_files": 0,
+            "folders": [
+              {
+                "label": "Rollers",
+                "audio_files": 2,
+                "folders": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "DnB",
+        "audio_files": 0,
+        "folders": [
+          {
+            "label": "Everything Else",
+            "audio_files": 0,
+            "folders": [
+              {
+                "label": "Rollers",
+                "audio_files": 2,
+                "folders": []
+              }
+            ]
+          },
+          {
+            "label": "My Favourite",
+            "audio_files": 1,
+            "folders": [
+              {
+                "label": "Rollers",
+                "audio_files": 3,
+                "folders": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "Techno",
+        "audio_files": 0,
+        "folders": [
+          {
+            "label": "My Favourite",
+            "audio_files": 0,
+            "folders": [
+              {
+                "label": "Peak Time",
+                "audio_files": 1,
+                "folders": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "folder-0001",
+        "audio_files": 0,
+        "folders": [
+          {
+            "label": "Artwork",
+            "audio_files": 0,
+            "folders": []
+          },
+          {
+            "label": "CD1",
+            "audio_files": 2,
+            "folders": []
+          },
+          {
+            "label": "CD2",
+            "audio_files": 1,
+            "folders": []
+          }
+        ]
+      }
+    ]
+  }
+}

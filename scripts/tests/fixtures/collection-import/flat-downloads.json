@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "root": {
+    "audio_files": 3,
+    "folders": [
+      {
+        "label": "Inbox",
+        "audio_files": 5,
+        "folders": []
+      },
+      {
+        "label": "Samples",
+        "audio_files": 2,
+        "folders": []
+      }
+    ]
+  }
+}
