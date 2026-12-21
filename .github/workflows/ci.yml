@@ -133,8 +133,29 @@ jobs:
       - name: Build frontend
         run: pnpm --dir app build
 
+  # A pull request that only changes Android packaging skips the jobs that
+  # need this one; android.yml checks it. They still run if this job fails.
+  changes:
+    name: Find affected jobs
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.changes.outputs.native }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and its base, to list what the pull request changes.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check which files changed
+        id: changes
+        run: python3 scripts/ci_changes.py
+
   macos:
     name: macOS
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
     uses: ./.github/workflows/native.yml # zizmor: ignore[self-repository] actionlint resolves the local workflow with this syntax.
     with:
       # Intel runners take 25 to 60 minutes, so pull requests skip them. Pushes
@@ -150,6 +171,8 @@ jobs:
   # The desktop app and CLI on Linux, on the oldest Ubuntu they support.
   linux:
     name: Linux
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
     uses: ./.github/workflows/native.yml # zizmor: ignore[self-repository] actionlint resolves the local workflow with this syntax.
     with:
       targets: >-
@@ -164,6 +187,8 @@ jobs:
   # is valid. It is a debug build: the release archives are built in release.yml.
   server:
     name: Home server (${{ matrix.target }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -232,6 +257,8 @@ jobs:
   # code behind the Music Understanding guard with Xcode 27.2, as a release does.
   apple-helper:
     name: Apple helper (Xcode 27)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
