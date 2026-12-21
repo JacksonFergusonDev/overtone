@@ -57,6 +57,7 @@ export interface UiState {
   visited: ReadonlySet<View>;
   /** Vibe chosen in the sidebar; filters the library to it and its children. */
   vibeFilter: VibeId | null;
+  vibeDirectOnly: boolean;
   tables: Record<TableKey, TableState>;
   /** Table where a tap selects rather than plays, on touch screens. */
   selecting: TableKey | null;
@@ -89,6 +90,7 @@ const initialState: UiState = {
   playerExpanded: false,
   visited: new Set<View>(["library"]),
   vibeFilter: null,
+  vibeDirectOnly: false,
   tables: {
     library: table({ key: "artist", dir: "asc" }),
     review: table({ key: "quality", dir: "asc" }),
@@ -125,7 +127,10 @@ export function setView(view: View): void {
 /** Shows the library filtered to a vibe (or every track for null). */
 export function showVibe(vibeId: VibeId | null): void {
   setView("library");
-  useUi.setState({ vibeFilter: vibeId });
+  useUi.setState((state) => ({
+    vibeFilter: vibeId,
+    vibeDirectOnly: state.vibeFilter === vibeId && state.vibeDirectOnly,
+  }));
 }
 
 /** The table the keyboard acts on, if a table view is showing. */

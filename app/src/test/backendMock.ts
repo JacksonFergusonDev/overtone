@@ -88,6 +88,7 @@ function createBackend(): Mocked<Backend> {
     })),
     createVibe: vi.fn(),
     renameVibe: vi.fn(),
+    moveVibe: vi.fn(),
     deleteVibe: vi.fn(async () => null),
     assignVibe: vi.fn(async () => null),
     unassignVibe: vi.fn(async () => null),

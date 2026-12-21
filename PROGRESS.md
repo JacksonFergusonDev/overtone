@@ -32,12 +32,12 @@ The maintainer handoff: where things stand, what's open, and what's next. Update
 - **Integrity check findings:** on `local/`, 16 files have decode errors inside the music, 14 of them MP3s with `bits_left` warnings whose audibility is unknown (listening check on the checklist).
 - DJ app running detection uses `sysinfo` process matching. The Rekordbox, `rekordboxAgent`, and Traktor Pro 3 process names are unverified against real installs.
 - **Unverified sync assumptions:** how Rekordbox Cloud Library Sync treats rows Overtone adds, and Traktor's mapping of `/Volumes/<Drive>` paths to `VOLUME`. Both are on the checklist.
-- **Desktop app rough edges:** playback stops at the end of a track instead of continuing; sidebar vibe counts are direct only; Serato sync and Comment mirroring always use the default target (no folder or vibe picker); a removed library folder stays playable until restart.
+- **Desktop app rough edges:** playback stops at the end of a track instead of continuing; Serato sync and Comment mirroring always use the default target (no folder or vibe picker); a removed library folder stays playable until restart.
 - `rbox` (`0.3.1`) macOS SQLCipher build flags need verification when Phase 5 (`master.db` write support) begins.
 
 ## Next
 
-The proposed [Import Collection plan](engineering/plans/collection-import.md) covers filesystem imports, nested vibe browsing and moves, and scoped Quick Double candidates. Its first milestone is a reviewed folder import that can be moved, used in Double, and imported again.
+The proposed [Import Collection plan](engineering/plans/collection-import.md) covers filesystem imports, nested vibe browsing and moves, and scoped Quick Double candidates. Nested vibe moves, branch counts, and Quick Double scopes are implemented. Next is a reviewed folder import that can be moved, used in Double, and imported again.
 
 How the work runs: before each feature, a research subagent surveys crates; contested choices get spikes and benchmarks on the M3 (recorded in `engineering/decisions/`). Implementation packages run in parallel git worktrees under `.claude/worktrees/` with written contracts (owned files, API, tests, spikes), Opus for risky or subtle work and Sonnet for well-specified work. The main session reviews each diff, merges with `--no-ff`, integrates into core and the CLI, verifies against `local/`, and adds manual checks to the checklist.
 

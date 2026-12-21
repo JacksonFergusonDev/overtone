@@ -18,6 +18,7 @@ interface FilterCache {
   tracks: ReadonlyMap<TrackId, Track>;
   vibes: readonly Vibe[];
   vibeFilter: VibeId | null;
+  vibeDirectOnly: boolean;
   damaged: ReadonlySet<TrackId>;
   importProblems: ReadonlySet<TrackId>;
   music: ReadonlyMap<TrackId, MusicSummary>;
@@ -62,6 +63,7 @@ export interface VisibleInputs {
   vibes: readonly Vibe[];
   table: UiState["tables"][TableKey];
   vibeFilter: VibeId | null;
+  vibeDirectOnly: boolean;
   damaged: ReadonlySet<TrackId>;
   importProblems: ReadonlySet<TrackId>;
   music: ReadonlyMap<TrackId, MusicSummary>;
@@ -99,6 +101,7 @@ export function tableFilter(
   table: UiState["tables"][TableKey],
   vibes: readonly Vibe[],
   vibeFilter: VibeId | null,
+  vibeDirectOnly: boolean,
   damaged: ReadonlySet<TrackId> = new Set(),
   importProblems: ReadonlySet<TrackId> = new Set(),
   music: ReadonlyMap<TrackId, MusicSummary> = new Map(),
@@ -109,7 +112,7 @@ export function tableFilter(
     missing: table.missing,
     vibeIds:
       key === "library" && vibeFilter !== null
-        ? vibeWithDescendants(vibes, vibeFilter)
+        ? vibeWithDescendants(vibes, vibeFilter, !vibeDirectOnly)
         : null,
     needsReview: key === "review",
     damagedIds: table.damaged ? damaged : null,
@@ -136,6 +139,7 @@ export function visibleIds(key: TableKey, input: VisibleInputs): TrackId[] {
     cached.tracks === library.tracks &&
     cached.vibes === library.vibes &&
     cached.vibeFilter === ui.vibeFilter &&
+    cached.vibeDirectOnly === ui.vibeDirectOnly &&
     cached.table.query === table.query &&
     cached.table.verdicts === table.verdicts &&
     cached.table.missing === table.missing &&
@@ -157,6 +161,7 @@ export function visibleIds(key: TableKey, input: VisibleInputs): TrackId[] {
       table,
       library.vibes,
       ui.vibeFilter,
+      ui.vibeDirectOnly,
       library.damaged,
       library.importProblems,
       library.music,
@@ -167,6 +172,7 @@ export function visibleIds(key: TableKey, input: VisibleInputs): TrackId[] {
     tracks: library.tracks,
     vibes: library.vibes,
     vibeFilter: ui.vibeFilter,
+    vibeDirectOnly: ui.vibeDirectOnly,
     damaged: library.damaged,
     importProblems: library.importProblems,
     music: library.music,
@@ -187,6 +193,7 @@ function inputsFrom(
     vibes: library.vibes,
     table: ui.tables[key],
     vibeFilter: ui.vibeFilter,
+    vibeDirectOnly: ui.vibeDirectOnly,
     damaged: library.damaged,
     importProblems: library.importProblems,
     music: library.music,
@@ -207,6 +214,7 @@ export function useVisibleIds(key: TableKey): TrackId[] {
   const vibes = useLibrary((s) => s.vibes);
   const table = useUi((s) => s.tables[key]);
   const vibeFilter = useUi((s) => s.vibeFilter);
+  const vibeDirectOnly = useUi((s) => s.vibeDirectOnly);
   const damaged = useLibrary((s) => s.damaged);
   const importProblems = useLibrary((s) => s.importProblems);
   const music = useLibrary((s) => s.music);
@@ -218,6 +226,7 @@ export function useVisibleIds(key: TableKey): TrackId[] {
         vibes,
         table,
         vibeFilter,
+        vibeDirectOnly,
         damaged,
         importProblems,
         music,
@@ -229,6 +238,7 @@ export function useVisibleIds(key: TableKey): TrackId[] {
       vibes,
       table,
       vibeFilter,
+      vibeDirectOnly,
       damaged,
       importProblems,
       music,
@@ -256,9 +266,10 @@ export function useGridReviewCount(): number {
   }, [tracks]);
 }
 
-export function useVibeCounts(): Map<VibeId, number> {
+export function useVibeCounts(): ReturnType<typeof vibeCounts> {
   const tracks = useLibrary((s) => s.tracks);
-  return useMemo(() => vibeCounts(tracks.values()), [tracks]);
+  const vibes = useLibrary((s) => s.vibes);
+  return useMemo(() => vibeCounts(tracks.values(), vibes), [tracks, vibes]);
 }
 
 export function useVibeMap(): Map<VibeId, Vibe> {

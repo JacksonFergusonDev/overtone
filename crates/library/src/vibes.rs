@@ -117,6 +117,22 @@ impl Library {
         self.vibe(id)
     }
 
+    /// Moves the subtree under an existing parent, or to the top level.
+    pub fn move_vibe(&self, id: VibeId, parent_id: Option<VibeId>) -> Result<Vibe, LibraryError> {
+        self.transaction(|library| {
+            let vibe = library.vibe(id)?;
+            let name = vibe.path.segments().last().expect("vibe path has a name");
+            let destination = match parent_id {
+                Some(parent_id) => library.vibe(parent_id)?.path.join(name)?,
+                None => VibePath::parse(name)?,
+            };
+            if destination == vibe.path {
+                return Ok(vibe);
+            }
+            library.rename_vibe(id, &destination)
+        })
+    }
+
     /// Deletes a vibe and every vibe nested inside it. Tracks are untouched.
     pub fn delete_vibe(&self, id: VibeId) -> Result<(), LibraryError> {
         let vibe = self.vibe(id)?;
@@ -184,6 +200,22 @@ impl Library {
         let mut stmt = self.conn.prepare(
             "SELECT t.id FROM track_vibes tv JOIN tracks t ON t.id = tv.track_id \
              WHERE tv.vibe_id = ?1 ORDER BY t.path",
+        )?;
+        let ids = stmt
+            .query_map([vibe.0], |row| Ok(TrackId(row.get(0)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    }
+
+    /// Unique tracks assigned anywhere in the vibe's subtree, ordered by path.
+    pub fn tracks_in_vibe_branch(&self, vibe: VibeId) -> Result<Vec<TrackId>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT t.id FROM vibes AS root
+             JOIN vibes AS branch ON branch.id = root.id
+                OR substr(branch.slug, 1, length(root.slug) + 1) = root.slug || '/'
+             JOIN track_vibes tv ON tv.vibe_id = branch.id
+             JOIN tracks t ON t.id = tv.track_id
+             WHERE root.id = ?1 ORDER BY t.path",
         )?;
         let ids = stmt
             .query_map([vibe.0], |row| Ok(TrackId(row.get(0)?)))?
@@ -367,6 +399,46 @@ mod tests {
             .collect();
         assert_eq!(names, ["Bass", "Bass/Dub", "Bass/Dub/Deep"]);
         assert_eq!(lib.vibe(deep.id).expect("deep").track_count, 1);
+    }
+
+    #[test]
+    fn branch_membership_is_unique_and_follows_a_subtree_move() {
+        let mut lib = Library::open_in_memory().expect("open");
+        let (direct, _) = lib.upsert_scanned(&scanned("/m/1.flac")).expect("direct");
+        let (nested, _) = lib.upsert_scanned(&scanned("/m/2.flac")).expect("nested");
+        let root = lib.create_vibe(&path("Dubs")).expect("root");
+        let child = lib.create_vibe(&path("Dubs/Deep")).expect("child");
+        let target = lib.create_vibe(&path("Bass")).expect("target");
+        let lookalike = lib.create_vibe(&path("Dubstep")).expect("lookalike");
+        lib.assign_vibe(&[direct], root.id).expect("direct");
+        lib.assign_vibe(&[direct, nested], child.id)
+            .expect("nested");
+        lib.assign_vibe(&[nested], lookalike.id).expect("lookalike");
+
+        assert_eq!(lib.tracks_in_vibe(root.id).expect("direct"), vec![direct]);
+        assert_eq!(
+            lib.tracks_in_vibe_branch(root.id).expect("branch"),
+            vec![direct, nested]
+        );
+        assert!(lib.move_vibe(root.id, Some(child.id)).is_err());
+        assert!(lib.move_vibe(root.id, Some(VibeId(999))).is_err());
+        let moved = lib.move_vibe(root.id, Some(target.id)).expect("move");
+        assert_eq!(moved.id, root.id);
+        assert_eq!(moved.path, path("Bass/Dubs"));
+        assert_eq!(
+            lib.vibe(child.id).expect("same child").path,
+            path("Bass/Dubs/Deep")
+        );
+        assert_eq!(
+            lib.tracks_in_vibe_branch(target.id).expect("branch"),
+            vec![direct, nested]
+        );
+        lib.move_vibe(root.id, None).expect("move to root");
+        assert!(
+            lib.tracks_in_vibe_branch(target.id)
+                .expect("empty")
+                .is_empty()
+        );
     }
 
     #[test]

@@ -65,10 +65,12 @@ export function vibeDepth(path: string): number {
 export function vibeWithDescendants(
   vibes: readonly Vibe[],
   id: VibeId,
+  includeDescendants = true,
 ): Set<VibeId> {
   const root = vibes.find((vibe) => vibe.id === id);
   const ids = new Set<VibeId>([id]);
-  if (!root) return ids;
+  if (!root) return new Set();
+  if (!includeDescendants) return ids;
   const prefix = `${vibeSlug(root.path)}/`;
   for (const vibe of vibes) {
     if (vibeSlug(vibe.path).startsWith(prefix)) ids.add(vibe.id);
@@ -88,6 +90,9 @@ export function comparePaths(a: string, b: string): number {
   for (let i = 0; i < Math.min(left.length, right.length); i += 1) {
     const order = collator.compare(left[i].trim(), right[i].trim());
     if (order !== 0) return order;
+    const leftSlug = vibeSlug(left[i]);
+    const rightSlug = vibeSlug(right[i]);
+    if (leftSlug !== rightSlug) return leftSlug < rightSlug ? -1 : 1;
   }
   return left.length - right.length;
 }
@@ -122,13 +127,33 @@ export function vibeTree(vibes: readonly Vibe[]): VibeNode[] {
   });
 }
 
-/** Direct track counts per vibe, from the tracks in memory. */
+/** Direct and unique branch track counts for each vibe in the tree. */
 export function vibeCounts(
   tracks: Iterable<{ vibes: readonly VibeId[] }>,
-): Map<VibeId, number> {
-  const counts = new Map<VibeId, number>();
+  vibes: readonly Vibe[],
+): { direct: Map<VibeId, number>; branch: Map<VibeId, number> } {
+  const direct = new Map<VibeId, number>();
+  const branch = new Map<VibeId, number>();
+  const bySlug = new Map(vibes.map(({ id, path }) => [vibeSlug(path), id]));
+  const ancestors = new Map(
+    vibes.map(({ id, path }) => {
+      const segments = vibeSlug(path).split("/");
+      const chain = [id];
+      for (let level = 1; level < segments.length; level += 1) {
+        const parent = bySlug.get(segments.slice(0, level).join("/"));
+        if (parent !== undefined) chain.push(parent);
+      }
+      return [id, chain] as const;
+    }),
+  );
+
   for (const track of tracks) {
-    for (const id of track.vibes) counts.set(id, (counts.get(id) ?? 0) + 1);
+    const branches = new Set<VibeId>();
+    for (const id of new Set(track.vibes)) {
+      direct.set(id, (direct.get(id) ?? 0) + 1);
+      for (const ancestor of ancestors.get(id) ?? []) branches.add(ancestor);
+    }
+    for (const id of branches) branch.set(id, (branch.get(id) ?? 0) + 1);
   }
-  return counts;
+  return { direct, branch };
 }

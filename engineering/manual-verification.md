@@ -733,3 +733,9 @@ See [artwork and key tint](decisions/cover-tint.md).
 
 - [ ] Run `WATCH_DIR=/Volumes/<drive>/scratch cargo run --release --bin watch_spike` in `engineering/spikes/crate-evaluations` (the folder must exist) for an external APFS drive, an exFAT USB stick, and an SMB share. Note which of them deliver events, how late, and whether the storm loses paths.
 - [ ] Unplug the external drive while a storm of files is arriving and confirm the watcher reports an error or a rescan request rather than going quiet.
+
+## Nested vibes and Quick Double scope
+
+- In the desktop app at default and minimum window sizes, create a parent and two sub-vibes. Assign one track to both the parent and a child. Check that the parent counts it once and **Direct tracks only** limits the library to direct assignments.
+- Collapse a nested vibe, then move it by dragging and by using **Move to…** with the keyboard. Check the new path, selection, collapsed state, and assignments. Try a destination that already has a vibe with the same name.
+- In **Quick Double**, play a pair and switch among **All tracks**, **Shares a vibe with Deck A**, and a selected branch with **Include sub-vibes** on and off. Check that playback continues and that **Next** and **Prev** stay within the results. Rename or move the selected vibe and check that the selected scope follows it. Delete it and check that the app asks for a new scope.

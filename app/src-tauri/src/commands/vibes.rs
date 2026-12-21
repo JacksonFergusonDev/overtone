@@ -1,5 +1,6 @@
 //! Vibe tree editing and track assignment.
 
+use overtone_core::library::{Library, LibraryError};
 use overtone_core::model::{TrackId, Vibe, VibeId};
 use tauri::State;
 
@@ -29,11 +30,23 @@ pub fn create(state: &AppState, path: &str) -> Result<Vibe, CommandError> {
 
 pub fn rename(state: &AppState, id: VibeId, new_path: &str) -> Result<Vibe, CommandError> {
     let new_path = parse_vibe(new_path)?;
+    edit_path(state, id, |library| library.rename_vibe(id, &new_path))
+}
+
+fn edit_path(
+    state: &AppState,
+    id: VibeId,
+    edit: impl FnOnce(&Library) -> Result<Vibe, LibraryError>,
+) -> Result<Vibe, CommandError> {
     state.with_library(|library| {
         library.transaction(|library| {
-            let old_slug = library.vibe(id)?.path.slug();
+            let old = library.vibe(id)?;
+            let vibe = edit(library)?;
+            if old.path == vibe.path {
+                return Ok(vibe);
+            }
             let remote_ids = super::companion::remote_vibe_ids(library, id)?;
-            let vibe = library.rename_vibe(id, &new_path)?;
+            let old_slug = old.path.slug();
             super::companion::record_global_vibe_op(
                 library,
                 &overtone_companion::CompanionOp::VibeRename {
@@ -133,6 +146,17 @@ pub fn rename_vibe(
     new_path: String,
 ) -> Result<Vibe, CommandError> {
     rename(&state, vibe_id, &new_path)
+}
+
+#[tauri::command(async)]
+pub fn move_vibe(
+    state: State<'_, AppState>,
+    vibe_id: VibeId,
+    parent_id: Option<VibeId>,
+) -> Result<Vibe, CommandError> {
+    edit_path(&state, vibe_id, |library| {
+        library.move_vibe(vibe_id, parent_id)
+    })
 }
 
 #[tauri::command(async)]

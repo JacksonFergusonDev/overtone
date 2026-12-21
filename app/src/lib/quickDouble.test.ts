@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { track as fixtureTrack } from "../test/fixtures";
+import { track as fixtureTrack, vibe } from "../test/fixtures";
 import {
   TRANSITION_PRESET_ORDER,
   checkCamelotCompatibility,
@@ -343,4 +343,59 @@ describe("quickDouble helpers", () => {
     );
     expect(filtered.map((c) => c.track.id)).toEqual([11]);
   });
+});
+
+it("scopes Deck B to direct shared membership or a selected subtree", () => {
+  const deckA = { ...makeTrack(1, "A", 174, "8A"), vibes: [2, 4] };
+  const sameLeaf = { ...makeTrack(2, "Same leaf", 174, "8A"), vibes: [2] };
+  const sibling = { ...makeTrack(3, "Sibling", 174, "8A"), vibes: [3] };
+  const direct = { ...makeTrack(4, "Parent only", 174, "8A"), vibes: [1] };
+  const otherShared = {
+    ...makeTrack(5, "Other shared vibe", 174, "8A"),
+    vibes: [4],
+  };
+  const library = [deckA, sameLeaf, sibling, direct, otherShared];
+  const tracks = new Map(library.map((track) => [track.id, track]));
+  const order = library.map((track) => track.id);
+  const vibes = [
+    vibe(1, "DnB"),
+    vibe(2, "DnB/Rollers"),
+    vibe(3, "DnB/Liquid"),
+    vibe(4, "Warmup"),
+  ];
+  const filters = { query: "", withinSixPct: false, harmonicOnly: false };
+  const rank = (
+    scope: Parameters<typeof rankDeckBCandidates>[4]["vibeScope"],
+    a = deckA,
+  ) =>
+    rankDeckBCandidates(
+      a,
+      tracks,
+      order,
+      new Map(),
+      { ...filters, vibeScope: scope },
+      null,
+      vibes,
+    )
+      .map(({ track }) => track.id)
+      .sort();
+
+  expect(rank({ kind: "shared" })).toEqual([2, 5]);
+  expect(rank({ kind: "shared" }, { ...deckA, vibes: [] })).toEqual([]);
+  expect(rank({ kind: "branch", vibeId: 1, includeDescendants: true })).toEqual(
+    [2, 3, 4],
+  );
+  expect(
+    rank({ kind: "branch", vibeId: 1, includeDescendants: false }),
+  ).toEqual([4]);
+  vibes[1] = vibe(2, "Warmup/Rollers");
+  expect(rank({ kind: "branch", vibeId: 1, includeDescendants: true })).toEqual(
+    [3, 4],
+  );
+  expect(rank({ kind: "branch", vibeId: 2, includeDescendants: true })).toEqual(
+    [2],
+  );
+  expect(
+    rank({ kind: "branch", vibeId: 99, includeDescendants: true }),
+  ).toEqual([]);
 });

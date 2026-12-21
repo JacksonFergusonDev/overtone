@@ -52,6 +52,7 @@ import type {
 } from "../lib/types";
 import { SECTION_COLORS_CSS } from "../lib/visualizer/beatState";
 import { curveLevel } from "../lib/visualizer/musicMap";
+import { comparePaths } from "../lib/vibes";
 import { canvasSize, clampTime, timeToX, xToTime } from "../lib/waveform";
 import { openTracksInQuickDouble } from "../store/actions";
 import { openContextMenu } from "../store/contextMenu";
@@ -1014,6 +1015,7 @@ export function QuickDoubleView() {
   const tracks = useLibrary((s) => s.tracks);
   const order = useLibrary((s) => s.order);
   const music = useLibrary((s) => s.music);
+  const vibes = useLibrary((s) => s.vibes);
 
   const trackAId = useQuickDouble((s) => s.trackAId);
   const trackBId = useQuickDouble((s) => s.trackBId);
@@ -1119,8 +1121,18 @@ export function QuickDoubleView() {
       music,
       filters,
       resolvedBpmA,
+      vibes,
     );
-  }, [trackA, tracks, order, music, filters, resolvedBpmA]);
+  }, [trackA, tracks, order, music, filters, resolvedBpmA, vibes]);
+  const vibeOptions = useMemo(
+    () => [...vibes].sort((a, b) => comparePaths(a.path, b.path)),
+    [vibes],
+  );
+  const vibeScope = filters.vibeScope;
+  const selectedVibe =
+    vibeScope?.kind === "branch"
+      ? vibes.find((vibe) => vibe.id === vibeScope.vibeId)
+      : undefined;
 
   const pickerTracks = useMemo(() => {
     if (trackA) return [];
@@ -1797,6 +1809,62 @@ export function QuickDoubleView() {
             >
               Within ±6% BPM
             </button>
+            <select
+              className="qd-vibe-scope"
+              aria-label="Deck B vibe scope"
+              value={
+                vibeScope?.kind === "branch"
+                  ? vibeScope.vibeId
+                  : (vibeScope?.kind ?? "all")
+              }
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                setCandidateFilters({
+                  vibeScope:
+                    value === "all"
+                      ? null
+                      : value === "shared"
+                        ? { kind: "shared" }
+                        : {
+                            kind: "branch",
+                            vibeId: Number(value),
+                            includeDescendants: true,
+                          },
+                });
+              }}
+            >
+              <option value="all">All tracks</option>
+              <option value="shared">Shares a vibe with Deck A</option>
+              {vibeScope?.kind === "branch" && !selectedVibe && (
+                <option value={vibeScope.vibeId} disabled>
+                  Choose another vibe
+                </option>
+              )}
+              <optgroup label="Within a vibe">
+                {vibeOptions.map(({ id, path }) => (
+                  <option value={id} key={id}>
+                    {path}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+            {vibeScope?.kind === "branch" && selectedVibe && (
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={vibeScope.includeDescendants}
+                onClick={() =>
+                  setCandidateFilters({
+                    vibeScope: {
+                      ...vibeScope,
+                      includeDescendants: !vibeScope.includeDescendants,
+                    },
+                  })
+                }
+              >
+                Include sub-vibes
+              </button>
+            )}
             <span
               className="dim small num"
               title="Sorted by best BPM and key match first"
@@ -1987,7 +2055,11 @@ export function QuickDoubleView() {
             )}
             {candidates.length === 0 && (
               <p className="empty small">
-                No compatible tracks match these filters.
+                {vibeScope?.kind === "shared" && trackA.vibes.length === 0
+                  ? "Deck A has no vibes. Choose All tracks to widen the search."
+                  : vibeScope?.kind === "branch" && !selectedVibe
+                    ? "This vibe was deleted. Choose another vibe or All tracks."
+                    : "No compatible tracks match these filters."}
               </p>
             )}
           </div>

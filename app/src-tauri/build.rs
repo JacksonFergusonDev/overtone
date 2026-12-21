@@ -30,6 +30,7 @@ const COMMANDS: &[&str] = &[
     "check_reveal_file",
     "create_vibe",
     "rename_vibe",
+    "move_vibe",
     "delete_vibe",
     "assign_vibe",
     "unassign_vibe",
