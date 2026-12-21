@@ -47,8 +47,8 @@ pub struct CollectionRules {
 pub struct CollectionFolder {
     pub relative: String,
     pub label: String,
-    pub direct: u32,
-    pub total: u32,
+    pub direct: usize,
+    pub total: usize,
     pub action: FolderAction,
     pub destination: Option<VibePath>,
     pub existing: Option<VibeId>,
@@ -71,22 +71,22 @@ pub struct CollectionPreview {
     pub patterns: Vec<CollectionPattern>,
     pub rules: CollectionRules,
     pub previously_imported: bool,
-    pub new_tracks: u32,
-    pub assignments: u32,
-    pub index_only: u32,
-    pub skipped: u32,
+    pub new_tracks: usize,
+    pub assignments: usize,
+    pub index_only: usize,
+    pub skipped: usize,
     pub previously_present: Vec<String>,
     pub collisions: Vec<VibePath>,
     pub issues: Vec<String>,
     pub unreadable: Vec<ScanFailure>,
-    pub blocked_paths: u32,
+    pub blocked_paths: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct CollectionImportResult {
-    pub indexed: u32,
-    pub assigned: u32,
+    pub indexed: usize,
+    pub assigned: usize,
     pub saved_rules: bool,
     pub backup: Option<String>,
 }

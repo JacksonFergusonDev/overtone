@@ -75,7 +75,7 @@ fn repeated_tiers_are_reviewed_then_applied_in_place() {
     assert_eq!(plan.preview.skipped, 1);
     assert!(library.tracks().expect("read").is_empty());
     assert!(library.vibes().expect("vibes").is_empty());
-    let outcome = apply_collection(&library, plan, dir.path(), |_, _, _| Ok(())).expect("apply");
+    let outcome = apply_collection(&library, &plan, dir.path(), |_, _, _| Ok(())).expect("apply");
     assert_eq!(outcome.indexed, 12);
     assert_eq!(outcome.assigned, 6);
     assert!(Path::new(outcome.backup.as_deref().expect("backup")).is_file());
@@ -120,7 +120,7 @@ fn repeated_tiers_are_reviewed_then_applied_in_place() {
         Some(rollers.id)
     );
     let repeat =
-        apply_collection(&library, repeat, dir.path(), |_, _, _| Ok(())).expect("apply repeat");
+        apply_collection(&library, &repeat, dir.path(), |_, _, _| Ok(())).expect("apply repeat");
     assert_eq!(
         (repeat.indexed, repeat.assigned, repeat.backup),
         (0, 0, None)
@@ -132,7 +132,7 @@ fn repeated_tiers_are_reviewed_then_applied_in_place() {
         .expect("manual edit");
     let repeat = plan_collection(&library, &root, None).expect("re-import");
     assert_eq!(repeat.preview.assignments, 0);
-    apply_collection(&library, repeat, dir.path(), |_, _, _| Ok(())).expect("apply");
+    apply_collection(&library, &repeat, dir.path(), |_, _, _| Ok(())).expect("apply");
     assert_eq!(library.tracks_in_vibe(rollers.id).expect("tracks").len(), 2);
 }
 
@@ -144,12 +144,12 @@ fn stale_and_failed_import_leave_no_catalog_changes() {
     let plan = plan_collection(&library, &root, Some(rules())).expect("preview");
     std::fs::remove_file(root.join("Bass/My Favourite/Rollers/track-0.wav")).expect("change");
     assert!(matches!(
-        apply_collection(&library, plan, dir.path(), |_, _, _| Ok(())),
+        apply_collection(&library, &plan, dir.path(), |_, _, _| Ok(())),
         Err(CoreError::CollectionChanged)
     ));
     let plan = plan_collection(&library, &root, Some(rules())).expect("preview");
     assert!(
-        apply_collection(&library, plan, dir.path(), |_, _, _| Err(fail(
+        apply_collection(&library, &plan, dir.path(), |_, _, _| Err(fail(
             "test rollback"
         )))
         .is_err()

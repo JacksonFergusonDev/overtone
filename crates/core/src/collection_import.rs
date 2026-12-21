@@ -28,7 +28,7 @@ struct Profile {
 struct SourceFolder {
     label: String,
     parent: Option<String>,
-    total: u32,
+    total: usize,
     files: Vec<FoundFile>,
 }
 
@@ -260,16 +260,17 @@ fn folder_mapping(
     vibes: &HashMap<VibeId, Vibe>,
     existing: &HashMap<String, VibeId>,
 ) -> Result<FolderMapping, String> {
-    let action = rule
-        .map(|rule| rule.action.clone())
-        .unwrap_or_else(|| match parent.branch {
+    let action = rule.map_or_else(
+        || match parent.branch {
             Branch::Vibes if folder.parent.is_some() => FolderAction::Vibe { name: None },
             Branch::Vibes => FolderAction::Flatten {
                 assign_direct: false,
             },
             Branch::Index => FolderAction::IndexOnly,
             Branch::Skip => FolderAction::Skip,
-        });
+        },
+        |rule| rule.action.clone(),
+    );
     let mut context = parent.clone();
     if let Some(also) = rule.and_then(|rule| rule.also) {
         by_id(vibes, also)?;
@@ -392,7 +393,7 @@ fn plan_from(
         blocked_paths: 0,
     };
     let mut files = Vec::<PlannedFile>::new();
-    let mut targets = BTreeMap::<String, (VibePath, u32)>::new();
+    let mut targets = BTreeMap::<String, (VibePath, usize)>::new();
     for (relative, folder) in folders {
         let parent = folder
             .parent
@@ -426,12 +427,13 @@ fn plan_from(
                         .rules
                         .folders
                         .get(&relative)
-                        .map(|rule| rule.action.clone())
-                        .unwrap_or(FolderAction::Vibe { name: None }),
+                        .map_or(FolderAction::Vibe { name: None }, |rule| {
+                            rule.action.clone()
+                        }),
                 }
             }
         };
-        let count = folder.files.len() as u32;
+        let count = folder.files.len();
         if mapping.context.branch == Branch::Skip {
             preview.skipped += count;
         } else {
@@ -454,7 +456,7 @@ fn plan_from(
             }
             for source in folder.files {
                 let stored = stored.get(&source.path).cloned();
-                preview.new_tracks += u32::from(stored.is_none());
+                preview.new_tracks += usize::from(stored.is_none());
                 let id = stored.as_ref().map(|file| file.id);
                 let assigned = id
                     .and_then(|id| memberships.get(&id).cloned())
@@ -476,7 +478,7 @@ fn plan_from(
                     .destinations
                     .iter()
                     .filter(|dest| file.needs_assignment(dest))
-                    .count() as u32;
+                    .count();
                 files.push(file);
             }
         }
@@ -517,7 +519,7 @@ fn plan_from(
                 .find(|(parent, _)| under(&relative, parent))
                 .is_none_or(|(_, context)| context.branch != Branch::Skip)
         })
-        .count() as u32;
+        .count();
     let approved: HashSet<_> = preview.rules.combine.iter().map(VibePath::slug).collect();
     preview.collisions = targets
         .into_iter()
@@ -546,7 +548,7 @@ fn plan_from(
 /// write lock, then verify both the folder inventory and relevant catalog state.
 pub fn apply_collection(
     library: &Library,
-    plan: CollectionPlan,
+    plan: &CollectionPlan,
     backup_folder: &Path,
     on_commit: impl FnOnce(&Library, &[Vibe], &[(TrackId, VibeId)]) -> Result<(), CoreError>,
 ) -> Result<CollectionImportResult, CoreError> {
@@ -567,7 +569,7 @@ pub fn apply_collection(
             "Choose a collection outside the library backup folder's parent tree.",
         ));
     }
-    if plan_collection(library, root, Some(rules.clone()))? != plan {
+    if plan_collection(library, root, Some(rules.clone()))? != *plan {
         return Err(CoreError::CollectionChanged);
     }
     let previous = decode_profile(plan.raw_profile.as_deref())?;
@@ -658,7 +660,7 @@ pub fn apply_collection(
     library.backup_to(backup.path())?;
 
     let (mut result, backup) = library.transaction(|library| {
-        if plan_from(library, discovery, Some(rules.clone()))? != plan {
+        if plan_from(library, discovery, Some(rules.clone()))? != *plan {
             return Err(CoreError::CollectionChanged);
         }
         let saved =
@@ -675,14 +677,14 @@ pub fn apply_collection(
         for folder in chosen {
             let path = folder.destination.as_ref().expect("filtered destination");
             let slug = path.slug();
-            let id = match folder.existing.or_else(|| destinations.get(&slug).copied()) {
-                Some(id) => id,
-                None => {
-                    let vibe = library.create_vibe(path)?;
-                    let id = vibe.id;
-                    created.push(vibe);
-                    id
-                }
+            let id = if let Some(id) = folder.existing.or_else(|| destinations.get(&slug).copied())
+            {
+                id
+            } else {
+                let vibe = library.create_vibe(path)?;
+                let id = vibe.id;
+                created.push(vibe);
+                id
             };
             profile.destinations.insert(folder.relative.clone(), id);
             destinations.insert(slug, id);
@@ -734,8 +736,8 @@ pub fn apply_collection(
                 indexed: saved
                     .iter()
                     .filter(|(_, outcome)| *outcome != UpsertOutcome::Unchanged)
-                    .count() as u32,
-                assigned: assignments.len() as u32,
+                    .count(),
+                assigned: assignments.len(),
                 saved_rules,
                 backup: None,
             },

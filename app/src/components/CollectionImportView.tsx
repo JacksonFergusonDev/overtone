@@ -242,10 +242,10 @@ export function CollectionImportView() {
   const setFolder = (relative: string, rule: FolderRule | null) => {
     setRules((previous) => {
       if (!previous) return previous;
-      const folders = { ...previous.folders };
-      if (rule) folders[relative] = rule;
-      else delete folders[relative];
-      return { ...previous, folders };
+      const folders = new Map(Object.entries(previous.folders));
+      if (rule) folders.set(relative, rule);
+      else folders.delete(relative);
+      return { ...previous, folders: Object.fromEntries(folders) };
     });
   };
 
@@ -256,15 +256,15 @@ export function CollectionImportView() {
   ) => {
     setRules((previous) => {
       if (!previous) return previous;
-      const folders = { ...previous.folders };
+      const folders = new Map(Object.entries(previous.folders));
       for (const match of matches) {
         const key = match[column];
-        folders[key] = {
+        folders.set(key, {
           action: makeAction(kind, undefined),
-          also: folders[key]?.also ?? null,
-        };
+          also: folders.get(key)?.also ?? null,
+        });
       }
-      return { ...previous, folders };
+      return { ...previous, folders: Object.fromEntries(folders) };
     });
   };
 
@@ -515,7 +515,11 @@ export function CollectionImportView() {
                     </div>
                     <FolderRuleEditor
                       folder={folder}
-                      rule={rules.folders[folder.relative]}
+                      rule={
+                        Object.hasOwn(rules.folders, folder.relative)
+                          ? rules.folders[folder.relative]
+                          : undefined
+                      }
                       vibes={vibes}
                       change={(rule) => setFolder(folder.relative, rule)}
                     />

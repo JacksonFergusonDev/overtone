@@ -93,31 +93,36 @@ pub async fn import_collection(
     tauri::async_runtime::spawn_blocking(move || {
         let library = Library::open(&library_path).map_err(CoreError::from)?;
         let backup = library_path.with_extension("collection-backups");
-        apply_collection(&library, approved, &backup, |library, created, assigned| {
-            for vibe in created {
-                companion::record_global_op(
-                    library,
-                    &CompanionOp::VibeCreate {
-                        path: vibe.path.to_string(),
-                    },
-                )?;
-            }
-            for &(track_id, vibe_id) in assigned {
-                let path = library.vibe(vibe_id)?.path;
-                companion::record_vibe_unknown_to_hosts(library, &[track_id], vibe_id, &path)?;
-                companion::record_track_vibe_op(
-                    library,
-                    track_id,
-                    Some(vibe_id),
-                    |remote_track_id| CompanionOp::VibeAssign {
-                        remote_track_id,
-                        vibe_slug: path.slug(),
-                        vibe_id: None,
-                    },
-                )?;
-            }
-            Ok(())
-        })
+        apply_collection(
+            &library,
+            &approved,
+            &backup,
+            |library, created, assigned| {
+                for vibe in created {
+                    companion::record_global_op(
+                        library,
+                        &CompanionOp::VibeCreate {
+                            path: vibe.path.to_string(),
+                        },
+                    )?;
+                }
+                for &(track_id, vibe_id) in assigned {
+                    let path = library.vibe(vibe_id)?.path;
+                    companion::record_vibe_unknown_to_hosts(library, &[track_id], vibe_id, &path)?;
+                    companion::record_track_vibe_op(
+                        library,
+                        track_id,
+                        Some(vibe_id),
+                        |remote_track_id| CompanionOp::VibeAssign {
+                            remote_track_id,
+                            vibe_slug: path.slug(),
+                            vibe_id: None,
+                        },
+                    )?;
+                }
+                Ok(())
+            },
+        )
         .map_err(CommandError::from)
     })
     .await
