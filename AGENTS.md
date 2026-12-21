@@ -13,8 +13,9 @@
 ### When to use a pull request
 
 - Open pull requests ready for review by default. Use a draft when the work is incomplete, verification is blocked, or the maintainer requests one.
-- Use a PR when the change needs verification on a GitHub Actions runner beyond what the local hooks cover. Run the relevant workflows against the PR branch, trigger any manual workflows it needs, and confirm the checks passed for the latest revision before merging to `main`.
-- Prefer a PR when you expect several rounds of iteration, such as debugging a tricky issue or refining a UI. Keep the intermediate commits on the branch and squash-merge the finished work into `main` as one conventional commit.
+- Merge a PR only when the maintainer explicitly authorizes the merge for that PR. This also applies to enabling auto-merge or adding it to a merge queue.
+- Use a PR when the change needs verification on a GitHub Actions runner beyond what the local hooks cover. Run the relevant workflows against the PR branch, trigger any manual workflows it needs, and confirm the checks passed for the latest revision before any authorized merge.
+- Prefer a PR when you expect several rounds of iteration, such as debugging a tricky issue or refining a UI. Keep the intermediate commits on the branch. When authorized to merge, squash-merge the finished work into `main` as one conventional commit.
 - Use a PR when the change needs a lasting explanation beyond a commit message. Record the problem, why you chose the approach, and how you verified it. Document any architectural boundaries or invariants the change affects.
 - Use a PR when the diff is large or the work is complex, even if it has a single goal.
 
