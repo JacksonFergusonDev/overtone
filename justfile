@@ -50,6 +50,7 @@ lint: sync
     cargo clippy --locked --workspace --all-targets -- -D warnings
     pnpm --dir app lint
     {{ script_tools }} ruff check .
+    uv run --project scripts --locked shellcheck $(git ls-files '*.sh')
 
 # Check TypeScript and Python types
 typecheck: sync
@@ -131,14 +132,14 @@ apple-helper-test:
 
 # Run the desktop app with hot reload (offers another port if a dev server is in the way)
 dev: sync apple-helper
-    port="$(scripts/clear-conflicts.sh --port 1420 --vite app --binary target/debug/Overtone --offer-port)" && \
+    port="$(scripts/clear_conflicts.py --port 1420 --vite app --binary target/debug/Overtone --offer-port)" && \
         OVERTONE_DEV_PORT="$port" pnpm --dir app tauri dev --config "{\"build\":{\"devUrl\":\"http://localhost:$port\"}}"
 
 # Build and run the app as a release behaves, without hot reload
 dev-optimized: sync apple-helper ffmpeg
     {{ if os() == "linux" { "scripts/fetch-beat-model.sh" } else { "true" } }}
     pnpm --dir app tauri build --no-bundle --config {{ bundle_config }}
-    scripts/clear-conflicts.sh --binary target/release/Overtone
+    scripts/clear_conflicts.py --binary target/release/Overtone
     target/release/Overtone
 
 # Build the app: a .app on macOS, a .deb and an AppImage on Linux (target/release/bundle/)
@@ -152,14 +153,14 @@ android-setup *args:
 
 # Preview the Android app in the local emulator with hot reload (offers to stop a dev server already in the way)
 android-emu: sync
-    scripts/clear-conflicts.sh --port 1420 --port 1421
+    scripts/clear_conflicts.py --port 1420 --port 1421
     scripts/android.sh emu
 
 alias android-preview := android-emu
 
 # Run the Android app on a connected phone with hot reload (offers to stop a dev server already in the way)
 android-dev: sync
-    scripts/clear-conflicts.sh --port 1420 --port 1421
+    scripts/clear_conflicts.py --port 1420 --port 1421
     scripts/android.sh dev
 
 # Lint the Android Rust crates with clippy (-D warnings)

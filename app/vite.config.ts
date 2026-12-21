@@ -7,7 +7,7 @@ const host = process.env.TAURI_DEV_HOST;
 
 // `just dev` moves to another port when 1420 is taken. Vite allows one dev
 // server per cache folder, so a server on another port gets its own.
-// scripts/clear-conflicts.sh tries a fixed list of ports and deletes the
+// scripts/clear_conflicts.py tries a fixed list of ports and deletes the
 // folders of any others, so there are at most a few of them.
 const DEFAULT_PORT = 1420;
 const port = Number(process.env.OVERTONE_DEV_PORT) || DEFAULT_PORT;

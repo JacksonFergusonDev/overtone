@@ -110,7 +110,8 @@ export_env() {
         exit 1
     fi
     export JAVA_HOME="$java_home"
-    export ANDROID_HOME="$(resolve_android_home)"
+    ANDROID_HOME="$(resolve_android_home)"
+    export ANDROID_HOME
 
     local ndk_dir="${NDK_HOME:-${ANDROID_NDK_HOME:-}}"
     if [[ -z "$ndk_dir" && -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]]; then
@@ -164,7 +165,8 @@ cmd_setup() {
             echo "Installing OpenJDK 21 via Homebrew..."
             brew install openjdk@21
         fi
-        export ANDROID_HOME="$(resolve_android_home)"
+        ANDROID_HOME="$(resolve_android_home)"
+        export ANDROID_HOME
         if ! find_cmdline_tool sdkmanager >/dev/null 2>&1; then
             echo "Installing Android command-line tools via Homebrew..."
             brew install --cask android-commandlinetools
@@ -209,7 +211,7 @@ cmd_setup() {
     avdmanager="$(find_cmdline_tool avdmanager)"
     local avd_opts="-Dcom.android.sdkmanager.toolsdir=${ANDROID_HOME}/cmdline-tools/latest"
 
-    if AVDMANAGER_OPTS="${avd_opts} ${AVDMANAGER_OPTS:-}" "$avdmanager" list avd -c | grep -qx "$AVD_NAME"; then
+    if grep -qx "$AVD_NAME" < <(AVDMANAGER_OPTS="${avd_opts} ${AVDMANAGER_OPTS:-}" "$avdmanager" list avd -c); then
         echo "AVD '${AVD_NAME}' already exists."
     else
         echo "Creating AVD '${AVD_NAME}' (${EMU_ABI}, Pixel 7)..."
@@ -227,7 +229,8 @@ cmd_setup() {
 # Fails if anything is missing.
 cmd_check() {
     local missing=""
-    export ANDROID_HOME="$(resolve_android_home)"
+    ANDROID_HOME="$(resolve_android_home)"
+    export ANDROID_HOME
 
     [[ -n "$(resolve_java_home)" ]] || missing+="JDK 17 or 21"$'\n'
     # Without RUSTUP_AUTO_INSTALL=0, rustup may download a missing toolchain.
@@ -280,7 +283,7 @@ wait_for_boot() {
 }
 
 boot_emulator() {
-    if ! emulator -list-avds | grep -qx "$AVD_NAME"; then
+    if ! grep -qx "$AVD_NAME" < <(emulator -list-avds); then
         echo "error: AVD '${AVD_NAME}' not found. Run 'just android-setup' first." >&2
         exit 1
     fi

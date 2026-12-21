@@ -111,6 +111,10 @@ jobs:
       - name: Check changelog notes
         run: uv run --directory scripts --locked python changelog_notes.py check
 
+      - name: Lint shell scripts
+        run: |
+          git ls-files -z '*.sh' | xargs -0 uv run --project scripts --locked shellcheck
+
       - name: Check Python formatting
         run: uv run --directory scripts --locked ruff format --check .
 
