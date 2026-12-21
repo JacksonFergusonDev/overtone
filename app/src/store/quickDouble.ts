@@ -783,13 +783,8 @@ useUi.subscribe((state, prev) => {
 
 registerDoubleTransport({
   active: () => useUi.getState().view === "double",
-  loaded: () => useQuickDouble.getState().plan !== null,
   playing: () => useQuickDouble.getState().playing,
   togglePlay: toggleDoublePlay,
   seek: seekDouble,
   step: stepCandidateB,
-  subscribe: (listener) =>
-    useQuickDouble.subscribe((state, prev) => {
-      if (state.playing !== prev.playing) listener();
-    }),
 });

@@ -234,6 +234,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         // Only for the addresses listed in `capabilities/default.json`.
         .plugin(tauri_plugin_opener::init());
+    #[cfg(target_os = "android")]
+    let app_builder = app_builder.plugin(media::android::plugin());
     #[cfg(desktop)]
     let app_builder = app_builder.plugin(tauri_plugin_updater::Builder::new().build());
     app_builder
@@ -259,7 +261,11 @@ pub fn run() {
             player::restore_output_device(&state);
             #[cfg(target_os = "linux")]
             state.media().attach(media::background_dispatcher());
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "android")]
+            state
+                .media()
+                .attach_android(app.state::<media::android::Platform>().inner().clone());
+            #[cfg(not(any(target_os = "linux", target_os = "android")))]
             {
                 let handle = app.handle().clone();
                 state.media().attach(Box::new(move |f| {

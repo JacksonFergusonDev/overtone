@@ -9,8 +9,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.os.Handler
-import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.DocumentsContract
@@ -80,15 +78,6 @@ class MainActivity : TauriActivity() {
       checkFilesDir().deleteRecursively()
     }
     super.onCreate(savedInstanceState)
-    if (audioFocus == null) {
-      // Outlives the activity, as playback does.
-      audioFocus = AudioFocus(applicationContext) { command ->
-        runOnMain {
-          currentWebView?.get()
-            ?.evaluateJavascript("window.__overtoneAudioFocus?.('$command')", null)
-        }
-      }
-    }
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
         handleBack()
@@ -103,7 +92,7 @@ class MainActivity : TauriActivity() {
 
   /**
    * Lets the page close whatever is open first. At the root, the first back
-   * shows a hint and a second within two seconds exits.
+   * shows a hint and a second within two seconds backgrounds the app.
    */
   private fun handleBack() {
     val page = webView
@@ -118,12 +107,13 @@ class MainActivity : TauriActivity() {
 
   private fun confirmExit() {
     val now = SystemClock.elapsedRealtime()
-    if (now - lastBackPress <= BACK_EXIT_WINDOW_MS) {
-      finish()
+    if (lastBackPress != 0L && now - lastBackPress <= BACK_EXIT_WINDOW_MS) {
+      lastBackPress = 0L
+      moveTaskToBack(true)
       return
     }
     lastBackPress = now
-    Toast.makeText(this, "Swipe back again to exit", Toast.LENGTH_SHORT).show()
+    Toast.makeText(this, "Swipe back again to go home", Toast.LENGTH_SHORT).show()
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -491,12 +481,6 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun hasStorageAccess(): Boolean = this@MainActivity.hasStorageAccess()
 
-    /** Takes audio focus while playing, so other apps pause, and gives it up after. */
-    @JavascriptInterface
-    fun setPlaying(playing: Boolean) {
-      audioFocus?.setPlaying(playing)
-    }
-
     @JavascriptInterface
     fun requestStorageAccess() {
       runOnUiThread { this@MainActivity.requestStorageAccess() }
@@ -564,13 +548,6 @@ class MainActivity : TauriActivity() {
     private val pickedCheckFolder = AtomicReference<String?>(null)
     private val pickedCheckFiles = AtomicReference<String?>(null)
     private var checkFilesCleaned = false
-    private var audioFocus: AudioFocus? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
-
-    private fun runOnMain(block: () -> Unit) {
-      mainHandler.post(block)
-    }
-
     /** The page on screen, which may belong to a newer activity. */
     @Volatile
     private var currentWebView: WeakReference<WebView>? = null
