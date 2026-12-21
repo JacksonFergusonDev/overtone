@@ -372,10 +372,7 @@ fn image_extension(bytes: &[u8]) -> Option<&'static str> {
 
 /// A `file://` URL for `path`, percent-encoding everything but unreserved
 /// characters and separators, so paths with spaces survive `NSURL`.
-#[cfg_attr(
-    not(any(target_os = "macos", target_os = "linux", target_os = "android")),
-    allow(dead_code)
-)]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn file_url(path: &Path) -> String {
     let mut url = String::from("file://");
     for &byte in path.as_os_str().as_encoded_bytes() {

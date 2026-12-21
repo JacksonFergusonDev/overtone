@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -163,37 +164,37 @@ class PlaybackService : Service() {
       .setContentText(state.artist)
       .setLargeIcon(artwork)
       .setContentIntent(openApp)
-      .setDeleteIntent(serviceIntent(ACTION_DISMISS, 4))
+      .setDeleteIntent(serviceIntent(ACTION_DISMISS))
       .setVisibility(Notification.VISIBILITY_PUBLIC)
       .setOnlyAlertOnce(true)
 
     // Android 13+ derives its buttons from PlaybackState. These actions
     // also provide the controls on older releases.
     val transport = if (state.playing) {
-      Notification.Action.Builder(android.R.drawable.ic_media_pause, "Pause", serviceIntent(ACTION_PAUSE, 1))
+      action(android.R.drawable.ic_media_pause, "Pause", ACTION_PAUSE)
     } else {
-      Notification.Action.Builder(android.R.drawable.ic_media_play, "Play", serviceIntent(ACTION_PLAY, 1))
+      action(android.R.drawable.ic_media_play, "Play", ACTION_PLAY)
     }
     val style = Notification.MediaStyle().setMediaSession(session.sessionToken)
     if (state.canSkip) {
-      builder.addAction(Notification.Action.Builder(
-        android.R.drawable.ic_media_previous, "Previous", serviceIntent(ACTION_PREVIOUS, 2),
-      ).build())
-      builder.addAction(transport.build())
-      builder.addAction(Notification.Action.Builder(
-        android.R.drawable.ic_media_next, "Next", serviceIntent(ACTION_NEXT, 3),
-      ).build())
+      builder.addAction(action(android.R.drawable.ic_media_previous, "Previous", ACTION_PREVIOUS))
+      builder.addAction(transport)
+      builder.addAction(action(android.R.drawable.ic_media_next, "Next", ACTION_NEXT))
       style.setShowActionsInCompactView(0, 1, 2)
     } else {
-      builder.addAction(transport.build())
+      builder.addAction(transport)
       style.setShowActionsInCompactView(0)
     }
     return builder.setStyle(style).build()
   }
 
-  private fun serviceIntent(action: String, requestCode: Int): PendingIntent =
+  private fun action(icon: Int, title: String, action: String): Notification.Action =
+    Notification.Action.Builder(Icon.createWithResource("android", icon), title, serviceIntent(action))
+      .build()
+
+  private fun serviceIntent(action: String): PendingIntent =
     PendingIntent.getService(
-      this, requestCode, Intent(this, PlaybackService::class.java).setAction(action),
+      this, 0, Intent(this, PlaybackService::class.java).setAction(action),
       PendingIntent.FLAG_IMMUTABLE,
     )
 
