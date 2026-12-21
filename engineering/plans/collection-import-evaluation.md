@@ -4,7 +4,7 @@ Test whether the importer reduces the work of carrying a DJ's existing organizat
 
 ## Library corpus
 
-Commit synthetic manifests using opaque track IDs, relative source segments, and only the metadata necessary for a test. Generate tiny audio fixtures and separate working directories for scanner integration. Use real layouts as inspiration and have each consenting DJ define acceptable outcomes for their own collection.
+Commit synthetic manifests using opaque track IDs, relative source segments, and only the metadata necessary for a test. The [collection snapshot exporter](../scripts.md#collection-snapshot) produces structure-only JSON for local evaluation. The synthetic folder fixtures include labeled decisions for the matcher. Generate tiny audio fixtures and separate working directories for scanner integration. Use real layouts as inspiration and have each consenting DJ define acceptable outcomes for their own collection.
 
 | Fixture | What it should exercise |
 | --- | --- |

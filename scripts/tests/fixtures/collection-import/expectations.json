@@ -1,0 +1,56 @@
+{
+  "repeated-tiers": {
+    "repeated_pair_parents": [
+      "Bass",
+      "DnB"
+    ],
+    "review_separately": [
+      "Techno/My Favourite"
+    ],
+    "approved_destinations": {
+      "Bass/My Favourite/Rollers": "Bass/Rollers",
+      "DnB/My Favourite": "DnB",
+      "DnB/My Favourite/Rollers": "DnB/Rollers"
+    },
+    "index_only_branches": [
+      "Bass/Everything Else",
+      "DnB/Everything Else",
+      "folder-0001"
+    ],
+    "expected_dj_selection_count": 6
+  },
+  "flat-downloads": {
+    "index_only_folders": [
+      "",
+      "Inbox"
+    ],
+    "skip_branches": [
+      "Samples"
+    ],
+    "expected_indexed_count": 8,
+    "expected_dj_selection_count": 0
+  },
+  "genre-aliases": {
+    "known_alias_groups": [
+      [
+        "D&B",
+        "DnB",
+        "Drum and Bass",
+        "Drum n Bass"
+      ]
+    ],
+    "review_only_typo_candidates": {
+      "Drmu and Bass": "Drum and Bass"
+    },
+    "keep_separate": [
+      [
+        "DnB",
+        "Liquid DnB"
+      ],
+      [
+        "Garage",
+        "UK Garage"
+      ]
+    ]
+  }
+}

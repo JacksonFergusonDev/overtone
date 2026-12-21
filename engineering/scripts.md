@@ -96,3 +96,16 @@ The default set works as a test corpus. Scanned and audited on December 15, 2026
 - `build-apple-helper.sh`, `build-ffmpeg.sh`, and `build-readme-logos.sh` stay bash: they are short sequences of `swift`, `xcrun`, `configure`, `cmake`, `make`, `lipo`, and `inkscape` commands with almost no logic of their own.
 - `setup-dev.sh`, `setup-linux.sh`, and `android.sh` are bash because they install or launch other tools, and `setup-dev.sh` runs before uv exists. See [contributor setup](#contributor-setup) and the [Android emulator preview](plans/android-port.md#local-emulator-preview-on-apple-silicon).
 - `ane-watch.c` stays C: it polls IOKit registry properties every 20 ms.
+
+## Collection snapshot
+
+Use the snapshot exporter to capture folder depth, repeated labels, and direct audio file counts for [collection import evaluation](plans/collection-import-evaluation.md). Pass the folder itself as the source. Choose a new output file outside that folder. Run this from the repository root.
+
+```bash
+mkdir -p local
+uv run --project scripts --locked python scripts/collection_snapshot.py "$HOME/Music/High Quality" --output local/collection-snapshot.json
+```
+
+The exporter lists directories and counts files by extension using Overtone's scanner list. It skips hidden items, system folders, and symlinks inside the source. It never opens the audio or reads the DJ application's database. An unreadable directory stops the export. The output contains a schema version, an unnamed root, and nested folders with a label and the number of audio candidates directly in that folder.
+
+By default, the exporter uses a fresh set of sequential labels for each snapshot. Every occurrence of the same exact folder name gets the same label within that snapshot. Pass `--keep-label 'My Favourite'` once for each exact label you approve retaining. The manifest contains neither a lookup table nor file-level information. Directory shape and counts can still identify a collection, so keep real snapshots in ignored `local/` unless the owner approves sharing them. The [synthetic fixtures](../scripts/tests/fixtures/collection-import/) include expected decisions for repeated selection tiers, flat downloads, and genre aliases.

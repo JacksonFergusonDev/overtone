@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "root": {
+    "audio_files": 0,
+    "folders": [
+      {
+        "label": "D&B",
+        "audio_files": 0,
+        "folders": [
+          {
+            "label": "Rollers",
+            "audio_files": 1,
+            "folders": []
+          }
+        ]
+      },
+      {
+        "label": "DnB",
+        "audio_files": 0,
+        "folders": [
+          {
+            "label": "Rollers",
+            "audio_files": 2,
+            "folders": []
+          }
+        ]
+      },
+      {
+        "label": "Drmu and Bass",
+        "audio_files": 0,
+        "folders": [
+          {
+            "label": "Rollers",
+            "audio_files": 1,
+            "folders": []
+          }
+        ]
+      },
+      {
+        "label": "Drum and Bass",
+        "audio_files": 0,
+        "folders": [
+          {
+            "label": "Peak Time",
+            "audio_files": 2,
+            "folders": []
+          }
+        ]
+      },
+      {
+        "label": "Drum n Bass",
+        "audio_files": 0,
+        "folders": [
+          {
+            "label": "Peak Time",
+            "audio_files": 1,
+            "folders": []
+          }
+        ]
+      },
+      {
+        "label": "Garage",
+        "audio_files": 0,
+        "folders": [
+          {
+            "label": "Rollers",
+            "audio_files": 2,
+            "folders": []
+          }
+        ]
+      },
+      {
+        "label": "Liquid DnB",
+        "audio_files": 3,
+        "folders": []
+      },
+      {
+        "label": "UK Garage",
+        "audio_files": 0,
+        "folders": [
+          {
+            "label": "Rollers",
+            "audio_files": 1,
+            "folders": []
+          }
+        ]
+      }
+    ]
+  }
+}
