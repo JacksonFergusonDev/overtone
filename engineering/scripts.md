@@ -91,8 +91,11 @@ The default set works as a test corpus. Scanned and audited on December 15, 2026
 
 ## What is Python and what is not
 
+[AGENTS.md](../AGENTS.md#scripting-languages) has the rule for new scripts.
+
 - `export_umxhq_onnx.py` is Python because torch exports the ONNX models.
 - `compute_unit_power.py` is Python because it parses `powermetrics` output and averages samples, which the old awk one-liner made hard to test. `tests/` runs it against a captured sample. The `sudo powermetrics` run itself is manual (see [manual verification](manual-verification.md)).
 - `build-apple-helper.sh`, `build-ffmpeg.sh`, and `build-readme-logos.sh` stay bash: they are short sequences of `swift`, `xcrun`, `configure`, `cmake`, `make`, `lipo`, and `inkscape` commands with almost no logic of their own.
+- `clear_conflicts.py` is Python because it reads Vite's lock files and decides which processes to stop and which cache folders to delete, which needs tests. `just dev` and the other recipes that start servers run it with the system `python3`.
 - `setup-dev.sh`, `setup-linux.sh`, and `android.sh` are bash because they install or launch other tools, and `setup-dev.sh` runs before uv exists. See [contributor setup](#contributor-setup) and the [Android emulator preview](plans/android-port.md#local-emulator-preview-on-apple-silicon).
 - `ane-watch.c` stays C: it polls IOKit registry properties every 20 ms.
