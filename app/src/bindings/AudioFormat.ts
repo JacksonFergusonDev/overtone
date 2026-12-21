@@ -3,4 +3,4 @@
 /**
  * Audio codec family of a file, as decoded rather than as named.
  */
-export type AudioFormat = "flac" | "wav" | "aiff" | "alac" | "mp3" | "aac" | "other";
+export type AudioFormat = "flac" | "wav" | "aiff" | "alac" | "mp3" | "aac" | "opus" | "vorbis" | "other";

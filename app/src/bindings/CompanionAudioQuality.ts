@@ -3,4 +3,4 @@
 /**
  * Preferred audio transfer quality for companion downloads and streaming.
  */
-export type CompanionAudioQuality = "original" | "aac256" | "aac192";
+export type CompanionAudioQuality = "original" | "opus160" | "opus128" | "aac256" | "aac192";

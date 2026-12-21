@@ -178,6 +178,8 @@ fn copy_container(format: AudioFormat) -> Option<(&'static str, &'static str)> {
         AudioFormat::Flac => ("flac", "flac"),
         AudioFormat::Wav => ("wav", "wav"),
         AudioFormat::Aiff => ("aiff", "aiff"),
+        AudioFormat::Opus => ("opus", "opus"),
+        AudioFormat::Vorbis => ("ogg", "ogg"),
         AudioFormat::Other => return None,
     })
 }
@@ -392,11 +394,7 @@ fn verify(job: &Job, temp: &Path) -> Result<(), String> {
             settings.sample_rate_hz,
             settings.format.is_lossless(),
         ),
-        Mode::Copy(format) => (
-            *format,
-            job.source_rate,
-            !matches!(format, AudioFormat::Mp3 | AudioFormat::Aac),
-        ),
+        Mode::Copy(format) => (*format, job.source_rate, format.is_lossless()),
     };
     if info.format != format {
         return Err(format!("the copy decodes as {:?}", info.format));

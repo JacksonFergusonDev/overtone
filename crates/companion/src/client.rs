@@ -612,6 +612,7 @@ pub fn ensure_track_cached(
                 .unwrap_or("audio")
                 .to_string()
         }
+        CompanionAudioQuality::Opus160 | CompanionAudioQuality::Opus128 => "opus".to_string(),
         CompanionAudioQuality::Aac256 | CompanionAudioQuality::Aac192 => "m4a".to_string(),
     };
 

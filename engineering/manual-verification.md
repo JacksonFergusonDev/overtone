@@ -739,3 +739,8 @@ See [artwork and key tint](decisions/cover-tint.md).
 - In the desktop app at default and minimum window sizes, create a parent and two sub-vibes. Assign one track to both the parent and a child. Check that the parent counts it once and **Direct tracks only** limits the library to direct assignments.
 - Collapse a nested vibe, then move it by dragging and by using **Move to…** with the keyboard. Check the new path, selection, collapsed state, and assignments. Try a destination that already has a vibe with the same name.
 - In **Quick Double**, play a pair and switch among **All tracks**, **Shares a vibe with Deck A**, and a selected branch with **Include sub-vibes** on and off. Check that playback continues and that **Next** and **Prev** stay within the results. Rename or move the selected vibe and check that the selected scope follows it. Delete it and check that the app asks for a new scope.
+
+## Opus and Vorbis playback and companion transcoding
+
+- [ ] On an Android phone, scan a local folder containing a long `.opus` DJ set (1+ hour) and an `.ogg` Vorbis track: confirm both appear with their duration and tags, play cleanly by ear with no clicks or glitches, seek quickly across the full length of the DJ set without hanging, and drive the visualizer cleanly.
+- [ ] On a Mac, run `just ffmpeg` (or verify CI's macOS build) to confirm `scripts/build-ffmpeg.sh` builds `libopus` statically for Apple Silicon and Intel, then pair an Android phone, set **Audio quality** to **Compact Opus 160 kbps (Recommended)** and **Compact Opus 128 kbps**, and stream/pin a lossless FLAC: confirm the Mac transcodes to `.opus`, the phone caches and plays it cleanly by ear, and already-lossy `.opus` or `.mp3` files are served as-is without re-encoding.

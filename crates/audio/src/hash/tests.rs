@@ -847,3 +847,116 @@ fn random_corruption_never_panics() {
         }
     }
 }
+
+fn ogg_page(header_type: u8, serial: u32, seq: u32, crc: u32, packets: &[&[u8]]) -> Vec<u8> {
+    let mut lacing = Vec::new();
+    let mut payload = Vec::new();
+    for pkt in packets {
+        let mut remaining = pkt.len();
+        while remaining >= 255 {
+            lacing.push(255_u8);
+            remaining -= 255;
+        }
+        lacing.push(u8::try_from(remaining).expect("u8"));
+        payload.extend_from_slice(pkt);
+    }
+    let mut page = Vec::with_capacity(27 + lacing.len() + payload.len());
+    page.extend_from_slice(b"OggS");
+    page.push(0); // version
+    page.push(header_type);
+    page.extend_from_slice(&0_u64.to_le_bytes()); // granule
+    page.extend_from_slice(&serial.to_le_bytes());
+    page.extend_from_slice(&seq.to_le_bytes());
+    page.extend_from_slice(&crc.to_le_bytes());
+    page.push(u8::try_from(lacing.len()).expect("u8"));
+    page.extend_from_slice(&lacing);
+    page.extend_from_slice(&payload);
+    page
+}
+
+#[test]
+fn ogg_opus_hash_ignores_tags_page_numbers_and_crcs() {
+    let scratch = Scratch::new();
+    let opus_head = b"OpusHead\x01\x02\x38\x01\x80\xbb\x00\x00\x00\x00\x00";
+    let audio1 = b"\xfc\xff\xfe\x01\x02\x03\x04\x05";
+    let audio2 = b"\xfc\xff\xfe\x06\x07\x08\x09\x0a";
+
+    let small_tags = [
+        ogg_page(0x02, 1, 0, 0x1111, &[opus_head]),
+        ogg_page(
+            0x00,
+            1,
+            1,
+            0x2222,
+            &[b"OpusTags\x04\x00\x00\x00test\x00\x00\x00\x00"],
+        ),
+        ogg_page(0x04, 1, 2, 0x3333, &[audio1, audio2]),
+    ]
+    .concat();
+
+    // Simulate a tagger rewriting OpusTags across two pages (continued packet)
+    // and changing serial, page sequence numbers, and CRCs on audio pages.
+    let mut big_tag_p1 = ogg_page(0x00, 99, 1, 0xaaaa, &[]);
+    // Replace lacing/payload of page 1 with a 255-byte incomplete segment (no packet terminator).
+    big_tag_p1.truncate(26);
+    big_tag_p1.push(1);
+    big_tag_p1.push(255);
+    big_tag_p1.extend_from_slice(b"OpusTags");
+    big_tag_p1.resize(big_tag_p1.len() + 255 - 8, b'X');
+    let big_tag_p2 = ogg_page(0x01, 99, 2, 0xbbbb, &[b"end-of-tags"]);
+    let big_tags = [
+        ogg_page(0x02, 99, 0, 0x9999, &[opus_head]),
+        big_tag_p1,
+        big_tag_p2,
+        ogg_page(0x00, 99, 3, 0xcccc, &[audio1]),
+        ogg_page(0x04, 99, 4, 0xdddd, &[audio2]),
+    ]
+    .concat();
+
+    let payload = hash_payload(&scratch.file(&small_tags)).expect("hash opus");
+    assert_eq!(payload.format, Some(AudioFormat::Opus));
+    assert!(is_hash(&payload.hash));
+    assert_eq!(payload.hash, scratch.hash(&big_tags));
+    assert_ne!(
+        payload.hash,
+        scratch.hash(&flip_payload_byte(&scratch, &small_tags))
+    );
+    assert_no_panic_on_truncation(&scratch, &small_tags, 1);
+}
+
+#[test]
+fn ogg_vorbis_hash_ignores_comment_packet_and_detects_audio_changes() {
+    let scratch = Scratch::new();
+    let ident = b"\x01vorbis\x00\x00\x00\x00\x02\x44\xac\x00\x00";
+    let setup = b"\x05vorbis-setup-bytes";
+    let audio = b"vorbis-audio-packet-bytes";
+
+    let v1 = [
+        ogg_page(0x02, 7, 0, 0x10, &[ident]),
+        ogg_page(0x00, 7, 1, 0x20, &[b"\x03vorbis-short", setup]),
+        ogg_page(0x04, 7, 2, 0x30, &[audio]),
+    ]
+    .concat();
+    let v2 = [
+        ogg_page(0x02, 7, 0, 0x10, &[ident]),
+        ogg_page(
+            0x00,
+            7,
+            1,
+            0x99,
+            &[b"\x03vorbis-much-longer-comment-with-cover-art", setup],
+        ),
+        ogg_page(0x04, 7, 2, 0x88, &[audio]),
+    ]
+    .concat();
+
+    let payload = hash_payload(&scratch.file(&v1)).expect("hash vorbis");
+    assert_eq!(payload.format, Some(AudioFormat::Vorbis));
+    assert!(is_hash(&payload.hash));
+    assert_eq!(payload.hash, scratch.hash(&v2));
+    assert_ne!(
+        payload.hash,
+        scratch.hash(&flip_payload_byte(&scratch, &v1))
+    );
+    assert_no_panic_on_truncation(&scratch, &v1, 1);
+}

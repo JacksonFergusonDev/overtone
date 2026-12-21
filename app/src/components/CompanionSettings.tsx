@@ -37,6 +37,8 @@ import { RejectedEdits } from "./RejectedEdits";
 
 const QUALITY_OPTIONS: { value: CompanionAudioQuality; label: string }[] = [
   { value: "original", label: "Original (lossless / source)" },
+  { value: "opus160", label: "Compact Opus 160 kbps (Recommended)" },
+  { value: "opus128", label: "Compact Opus 128 kbps" },
   { value: "aac256", label: "Compact AAC 256 kbps" },
   { value: "aac192", label: "Compact AAC 192 kbps" },
 ];

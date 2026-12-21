@@ -21,7 +21,7 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
-use symphonia::default::{get_codecs, get_probe};
+use symphonia::default::get_probe;
 
 const MIN_SECONDS: usize = 2;
 const MIN_SAMPLE_RATE: u32 = 8_000;
@@ -108,7 +108,7 @@ pub fn decode_file(file: File) -> Result<Vec<Clip>, Unreadable> {
         .num_frames
         .filter(|&frames| frames > 0)
         .map(|frames| usize::try_from(frames).unwrap_or(usize::MAX));
-    let mut decoder = get_codecs()
+    let mut decoder = crate::analysis::decode::codecs()
         .make_audio_decoder(codec, &AudioDecoderOptions::default())
         .map_err(|_| Unreadable)?;
 

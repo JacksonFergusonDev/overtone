@@ -13,6 +13,7 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use overtone_model::AudioFormat;
 use symphonia::core::codecs::audio::well_known::profiles::{
@@ -20,16 +21,33 @@ use symphonia::core::codecs::audio::well_known::profiles::{
 };
 use symphonia::core::codecs::audio::well_known::{
     CODEC_ID_AAC, CODEC_ID_ALAC, CODEC_ID_FLAC, CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3,
+    CODEC_ID_OPUS, CODEC_ID_VORBIS,
 };
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::registry::CodecRegistry;
+use symphonia::core::common::Tier;
 use symphonia::core::errors::{Error as SymphoniaError, SeekErrorKind};
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase, Timestamp};
+use symphonia_opus::OpusDecoder;
 
 use crate::AudioError;
+
+/// Shared Symphonia codec registry with all enabled built-in decoders plus
+/// `symphonia-opus` registered at [`Tier::Fallback`] (so a future first-party
+/// Symphonia Opus decoder supersedes it automatically).
+pub(crate) fn codecs() -> &'static CodecRegistry {
+    static REGISTRY: OnceLock<CodecRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut registry = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut registry);
+        registry.register_audio_decoder_at_tier::<OpusDecoder>(Tier::Fallback);
+        registry
+    })
+}
 
 /// Read buffer for the media source. Larger than symphonia's default to cut
 /// syscalls on big lossless files.
@@ -40,10 +58,14 @@ const READ_BUFFER_BYTES: usize = 1 << 20;
 const MAX_CONSECUTIVE_DECODE_ERRORS: u32 = 100_000;
 
 /// Frames decoded and dropped before a lossy seek target. MDCT codecs
-/// (AAC, MP3) build each frame from overlap with the previous one, so the
-/// first packet after a seek is wrong until the decoder has warmed up; two
+/// (AAC, MP3, Vorbis) build each frame from overlap with the previous one, so
+/// the first packet after a seek is wrong until the decoder has warmed up; two
 /// AAC frames cover it, like mpv's audio preroll.
 const LOSSY_SEEK_PREROLL_FRAMES: u64 = 2_048;
+
+/// RFC 7845 Section 4.6 recommends 80 ms of pre-roll (3,840 samples at 48 kHz)
+/// after seeking in an Opus stream so both SILK and CELT states converge.
+const OPUS_SEEK_PREROLL_FRAMES: u64 = 3_840;
 
 /// What the container and codec headers declare about a stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,7 +197,7 @@ impl Decoder {
             });
         }
 
-        let decoder = symphonia::default::get_codecs()
+        let decoder = codecs()
             .make_audio_decoder(&params, &AudioDecoderOptions::default())
             .map_err(|err| AudioError::UnsupportedCodec {
                 path: path.to_path_buf(),
@@ -243,6 +265,8 @@ impl Decoder {
         self.at_end = false;
         let preroll = if self.info.format.is_lossless() {
             0
+        } else if self.info.format == AudioFormat::Opus {
+            OPUS_SEEK_PREROLL_FRAMES.min(frame)
         } else {
             LOSSY_SEEK_PREROLL_FRAMES.min(frame)
         };
@@ -406,6 +430,10 @@ fn classify(codec: symphonia::core::codecs::audio::AudioCodecId, container: &str
         AudioFormat::Mp3
     } else if codec == CODEC_ID_AAC {
         AudioFormat::Aac
+    } else if codec == CODEC_ID_OPUS {
+        AudioFormat::Opus
+    } else if codec == CODEC_ID_VORBIS {
+        AudioFormat::Vorbis
     } else {
         // Every other codec symphonia is built with here is PCM, so the
         // container decides.

@@ -39,7 +39,7 @@ impl PayloadError {
                 reason,
             },
             Self::Unrecognized => AudioError::UnsupportedFormat(format!(
-                "{}: no FLAC, MP3, ADTS, MP4, WAV, or AIFF structure found",
+                "{}: no FLAC, MP3, ADTS, MP4, Ogg, WAV, or AIFF structure found",
                 path.display()
             )),
         }

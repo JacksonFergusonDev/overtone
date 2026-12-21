@@ -198,6 +198,9 @@ const TOP_GUARD_HZ: f32 = 150.0;
 /// LAME 3.100's lowpass table and common AAC encoders, less tolerance for
 /// other encoders. `None` below 112 kbps, where cutoffs vary too widely.
 pub fn expected_lossy_cutoff_hz(format: AudioFormat, bitrate_kbps: u32) -> Option<f32> {
+    if matches!(format, AudioFormat::Opus | AudioFormat::Vorbis) {
+        return None;
+    }
     let mp3 = match bitrate_kbps {
         288.. => 19_500.0,
         224..=287 => 18_800.0,
@@ -304,7 +307,7 @@ pub(crate) fn expected_ceiling(
                 Some((PASS_MIN_HZ, format!("{khz:.1} kHz lossless")))
             }
         }
-        AudioFormat::Other => None,
+        AudioFormat::Opus | AudioFormat::Vorbis | AudioFormat::Other => None,
     }
 }
 
@@ -647,6 +650,8 @@ fn container_name(format: AudioFormat) -> &'static str {
         AudioFormat::Alac => "ALAC",
         AudioFormat::Mp3 => "MP3",
         AudioFormat::Aac => "AAC",
+        AudioFormat::Opus => "Opus",
+        AudioFormat::Vorbis => "Vorbis",
         AudioFormat::Other => "lossless",
     }
 }
@@ -701,7 +706,10 @@ pub(crate) fn judge(summary: &Summary, context: &Context) -> Judgement {
             "Only {:.1} s of audible audio, too little to judge",
             features.active_seconds
         ))
-    } else if matches!(context.format, AudioFormat::Mp3 | AudioFormat::Aac) {
+    } else if matches!(
+        context.format,
+        AudioFormat::Mp3 | AudioFormat::Aac | AudioFormat::Opus | AudioFormat::Vorbis
+    ) {
         judge_lossy(&features, context)
     } else if context.sample_rate >= HIRES_MIN_RATE_HZ {
         judge_hires(&grid, &features, context)

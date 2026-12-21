@@ -16,6 +16,7 @@ use lofty::iff::wav::WavFile;
 use lofty::mp4::{AtomData, AtomIdent, Ilst, Mp4Codec, Mp4File};
 use lofty::mpeg::MpegFile;
 use lofty::ogg::tag::VorbisComments;
+use lofty::ogg::{OpusFile, VorbisFile};
 use lofty::probe::Probe;
 use lofty::tag::Accessor;
 use overtone_model::{AudioFormat, AudioProperties, EmbeddedKeyBpm, TrackTags};
@@ -408,6 +409,40 @@ pub(crate) fn read_as(
                 },
                 tags: id3_tags(file.id3v2(), file.id3v1()),
                 embedded: id3_embedded(file.id3v2()),
+            }
+        }
+        FileType::Opus => {
+            let file = OpusFile::read_from(&mut reader, options).map_err(|e| tag_error(path, e))?;
+            let p = file.properties();
+            FileMetadata {
+                properties: AudioProperties {
+                    format: Some(AudioFormat::Opus),
+                    // Opus always decodes at 48 kHz (RFC 7845); input_sample_rate is only the pre-encode rate.
+                    sample_rate_hz: Some(48_000),
+                    bit_depth: None,
+                    channels: nonzero_u8(p.channels()),
+                    bitrate_kbps: nonzero(p.audio_bitrate()),
+                    duration_ms: duration_ms(p.duration()),
+                },
+                tags: vorbis_tags(file.vorbis_comments()),
+                embedded: vorbis_embedded(Some(file.vorbis_comments())),
+            }
+        }
+        FileType::Vorbis => {
+            let file =
+                VorbisFile::read_from(&mut reader, options).map_err(|e| tag_error(path, e))?;
+            let p = file.properties();
+            FileMetadata {
+                properties: AudioProperties {
+                    format: Some(AudioFormat::Vorbis),
+                    sample_rate_hz: nonzero(p.sample_rate()),
+                    bit_depth: None,
+                    channels: nonzero_u8(p.channels()),
+                    bitrate_kbps: nonzero(p.audio_bitrate()),
+                    duration_ms: duration_ms(p.duration()),
+                },
+                tags: vorbis_tags(file.vorbis_comments()),
+                embedded: vorbis_embedded(Some(file.vorbis_comments())),
             }
         }
         other => {

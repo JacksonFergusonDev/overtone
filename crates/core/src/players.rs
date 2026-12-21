@@ -400,6 +400,8 @@ fn format_name(format: Option<AudioFormat>) -> &'static str {
         Some(AudioFormat::Alac) => "Apple Lossless",
         Some(AudioFormat::Mp3) => "MP3",
         Some(AudioFormat::Aac) => "AAC",
+        Some(AudioFormat::Opus) => "Opus",
+        Some(AudioFormat::Vorbis) => "Vorbis",
         Some(AudioFormat::Other) | None => "this format",
     }
 }
@@ -434,6 +436,9 @@ fn plan_track(track: &Track, reads: Reads, damaged: bool, fat: bool) -> PlannedT
 
     match props.format {
         Some(AudioFormat::Flac | AudioFormat::Alac) if !reads.flac_alac => {
+            reasons.push(format!("These players don't read {name}."));
+        }
+        Some(AudioFormat::Opus | AudioFormat::Vorbis) => {
             reasons.push(format!("These players don't read {name}."));
         }
         Some(AudioFormat::Other) | None => {

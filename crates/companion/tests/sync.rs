@@ -773,6 +773,40 @@ fn hi_res_files_transcode_to_compact_aac() {
     assert_eq!(&audio[4..8], b"ftyp", "an MP4 file");
 }
 
+#[test]
+fn hi_res_files_transcode_to_compact_opus() {
+    let Ok(ffmpeg) = overtone_ffmpeg::Ffmpeg::locate() else {
+        eprintln!("skipped: ffmpeg isn't installed");
+        return;
+    };
+    if !ffmpeg.has_encoder("libopus").unwrap_or(false) {
+        eprintln!("skipped: ffmpeg has no libopus encoder");
+        return;
+    }
+    let mut pair = Pair::new();
+    let file = pair.dir.path().join("hires.wav");
+    write_wav(&file, 96_000);
+    let mut track = scanned(&file, 1, Some("hires-opus"));
+    track.properties.format = Some(AudioFormat::Wav);
+    track.properties.sample_rate_hz = Some(96_000);
+    let (track, _) = pair.desktop.upsert_scanned(&track).expect("scan");
+    pair.sync();
+    pair.phone
+        .update_companion_host_prefs(HOST, CompanionAudioQuality::Opus160, 4096)
+        .expect("prefs");
+    let cached_path = pair.download(pair.phone_id(track));
+    assert_eq!(
+        cached_path.extension().and_then(|e| e.to_str()),
+        Some("opus")
+    );
+    let audio = std::fs::read(&cached_path).expect("read");
+    assert_eq!(&audio[..4], b"OggS", "an Ogg container");
+    assert!(
+        audio.windows(8).any(|w| w == b"OpusHead"),
+        "contains an OpusHead header"
+    );
+}
+
 /// One plain HTTP request, so the test sees the headers `ureq` hides: the
 /// response's `Content-Encoding` and its raw body.
 fn raw_get(port: u16, path: &str, token: &str, gzip: bool) -> (String, Vec<u8>) {
