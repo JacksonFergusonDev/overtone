@@ -1,6 +1,6 @@
 # Manual verification checklist
 
-Use the section for the feature and platform you changed. This checklist collects checks that need a person, including real DJ app behavior, listening by ear, and visual judgment. For release verification, group the relevant checks by device or DJ app so you can reuse the same setup. Mark each check when it passes and record the build, device, and what you saw.
+Use [the short pass](#short-verification-pass) to choose what to test. The sections below hold detailed scenarios, past results, and research questions. Record the build, device, and what you saw when marking a check complete.
 
 Use copies, never your real library. The `local/` testing ground (see [AGENTS.md](../AGENTS.md#audio-files-and-dj-database-safety)) holds APFS clones of the DnB, Garage, and House `My Favourite` folders and copies of your Serato data. Debug builds refuse to write under `~/Music` and the DJ apps' data folders, so run write tests against `local/` or a scratch copy.
 
@@ -9,6 +9,28 @@ Commands below assume a scratch library so your default one stays clean:
 ```bash
 alias ot='cargo run -q --release -p overtone-cli -- --library /tmp/overtone-verify.sqlite'
 ```
+
+## Short verification pass
+
+For a feature or fix, run the row that covers your change and the detailed cases it affects. For a release, use the rows for the builds and workflows the release includes, then check the applicable [milestones](#checks-tied-to-a-milestone). Use the same scratch tracks across sessions.
+
+| Setup | Start here |
+| --- | --- |
+| Desktop app on each platform you ship | Open the packaged app, scan a scratch folder, play and scrub a track, then open its inspector at the default and minimum window sizes. See [desktop interface](#desktop-app-interface), [playback quality](#playback-quality-listen), and [Linux desktop](#linux-desktop-app). |
+| Scratch audio files or a USB stick | Audit a known good and flagged file. If the change writes tags, converts audio, or exports to a player, run that operation on a copy and listen to or reopen the output. See [quality analysis](#quality-analysis-listen-and-look), [field writes](#field-writes-meta-apply), [conversion](#lossless-conversion), and [USB export](#usb-export-for-players). |
+| Real DJ app with a throwaway library | Export one test crate or playlist and open it in the target app. Play a track and check that its cue points and other existing DJ data survive. For database writes, verify the backup and the final result. See [Serato](#serato-crate-sync), [Rekordbox XML](#rekordbox-xml-export), [Rekordbox My Tags](#rekordbox-my-tags-masterdb), and [Traktor](#traktor-collection-sync). |
+| Android phone and scratch Mac | Play a local track, pair with the Mac, sync, and play a synced track. For an updater change, run the signed-to-signed test. See [Android APK](#android-apk), [companion sync](#desktop-to-mobile-companion-sync), and [Android updater](#android-in-app-apk-updater). |
+| Linux home server and phone | Start the service, scan a scratch folder, then pair and play one track. For server or sync changes, run the matching cases in [home server](#home-server-overtone-server). |
+| Listening and visual checks | Pick one track with clear vocals and one instrumental. For a change to Track maps, check the vocal lane and phrase or section boundaries. For a visualizer change, check the affected scene during playback, pause, and resize. See [Track maps](#cross-platform-track-maps-umxhq--yamnet-on-rten), [music data on the native stage](#music-data-on-the-native-stage), and [visualizer playback](#visualizer-playback-and-appearance). |
+| Distribution and updates | Launch the packaged app on the affected platform and test install or upgrade when packaging, signing, or the updater changed. See [release packaging and updater](#release-packaging-and-updater) and [releasing](releasing.md). |
+
+### Checks tied to a milestone
+
+- **Before relocation step 8b**, run the [relocation groundwork](#relocation-groundwork-before-step-8b) and the real-app round trip for the DJ target you plan to support. These checks determine which files must be updated together.
+- **Before shipping cross-platform Track maps**, resolve the instrumental vocal false positive and complete the desktop fallback verification in [#134](https://github.com/JacksonFergusonDev/overtone/issues/134).
+- **Before the first signed desktop release**, follow [the release setup](releasing.md#secrets) and verify [packaging and the updater](#release-packaging-and-updater) on the supported builds.
+
+Use the detailed cases when the change affects that behavior, a bug needs reproducing, or a release depends on that coverage. Revisit benchmark and research sections when changing the subsystem they describe.
 
 ## Setup
 

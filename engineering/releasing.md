@@ -4,6 +4,8 @@ A release is one pushed tag. [`.github/workflows/release.yml`](../.github/workfl
 
 ## Cutting a release
 
+Before tagging, use the [short verification pass](manual-verification.md#short-verification-pass) to select the manual checks for the builds and workflows in this release.
+
 1. Each user-visible change adds a note file to [`changelog.d/`](../changelog.d/README.md) in the same commit. Before releasing, read them all with `just gather-notes --dry-run`, compare them with `git log --oneline $(git describe --tags --abbrev=0)..` (once a first tag exists) and add a note file for any missing `feat` or `fix`. To reword or reorder the notes as a whole, run `just gather-notes`, which moves them under **Unreleased** in [`CHANGELOG.md`](../CHANGELOG.md) and pushes that to `main`, then edit them there.
 2. On `main`, run `just release 0.1.0` (or `patch`, `minor`, `major`) with Git hooks installed (`prek install`). Preflight checks that the checkout is clean and matches `origin/main`, the manifests agree, there are unreleased notes, and the requested version is unused in the changelog and in local and remote tags.
 3. If note files are waiting, it gathers them into `CHANGELOG.md`, deletes them, and pushes that to `main` as its own commit, because the release script starts only from a checkout that matches `origin/main`. If that push fails, `main` goes back to where it was ([why it works this way](decisions/changelog-notes.md)).
