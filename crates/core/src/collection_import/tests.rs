@@ -134,6 +134,38 @@ fn repeated_tiers_are_reviewed_then_applied_in_place() {
     assert_eq!(repeat.preview.assignments, 0);
     apply_collection(&library, &repeat, dir.path(), |_, _, _| Ok(())).expect("apply");
     assert_eq!(library.tracks_in_vibe(rollers.id).expect("tracks").len(), 2);
+
+    let added = root.join("DnB/My Favourite/Rollers/new.wav");
+    write_fixture(
+        &added,
+        &Signal {
+            seconds: 0.05,
+            ..Signal::cd(18_000.0)
+        },
+        Fixture::Wav { bits: 16 },
+    )
+    .expect("new track");
+    let plan = plan_collection(&library, &root, None).expect("preview new track");
+    assert_eq!((plan.preview.new_tracks, plan.preview.assignments), (1, 1));
+    apply_collection(&library, &plan, dir.path(), |_, _, _| Ok(())).expect("apply new track");
+    let imported = library
+        .track_by_path(
+            added
+                .canonicalize()
+                .expect("canonical")
+                .to_str()
+                .expect("UTF-8"),
+        )
+        .expect("lookup")
+        .expect("new track");
+    assert_eq!(imported.vibes, [rollers.id]);
+    assert!(
+        !library
+            .track(track)
+            .expect("manual edit")
+            .vibes
+            .contains(&rollers.id)
+    );
 }
 
 #[test]
@@ -302,5 +334,93 @@ fn evaluates_local_snapshot_without_opening_audio() {
         plan.preview.folders.len().saturating_sub(1),
         plan.preview.patterns.len(),
         start.elapsed().as_millis()
+    );
+}
+
+#[test]
+fn flat_storage_stays_index_only_and_samples_can_be_skipped() {
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path().join("flat");
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../scripts/tests/fixtures/collection-import/flat-downloads.json"
+    ))
+    .expect("fixture");
+    materialize(&root, &fixture["root"]);
+    let library = Library::open_in_memory().expect("catalog");
+    let mut rules = CollectionRules::default();
+    rules.folders.insert(
+        "Samples".to_owned(),
+        FolderRule {
+            action: FolderAction::Skip,
+            also: None,
+        },
+    );
+    let plan = plan_collection(&library, &root, Some(rules)).expect("plan");
+    assert_eq!(
+        (
+            plan.preview.new_tracks,
+            plan.preview.assignments,
+            plan.preview.skipped
+        ),
+        (8, 0, 2)
+    );
+    let imported = apply_collection(&library, &plan, dir.path(), |_, _, _| Ok(())).expect("import");
+    assert_eq!((imported.indexed, imported.assigned), (8, 0));
+    assert!(library.vibes().expect("vibes").is_empty());
+}
+
+#[test]
+fn era_branches_stay_separate_and_an_event_can_add_a_second_assignment() {
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path().join("mixed");
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../scripts/tests/fixtures/collection-import/era-and-gig.json"
+    ))
+    .expect("fixture");
+    materialize(&root, &fixture["root"]);
+    let library = Library::open_in_memory().expect("catalog");
+    let ready = library
+        .create_vibe(&VibePath::parse("Selection/Ready").expect("name"))
+        .expect("ready");
+    let mut rules = CollectionRules {
+        mirror: true,
+        ..CollectionRules::default()
+    };
+    rules.folders.insert(
+        "Purchase Batches".to_owned(),
+        FolderRule {
+            action: FolderAction::IndexOnly,
+            also: None,
+        },
+    );
+    rules.folders.insert(
+        "Gig History/Friday".to_owned(),
+        FolderRule {
+            action: FolderAction::Vibe { name: None },
+            also: Some(ready.id),
+        },
+    );
+    let plan = plan_collection(&library, &root, Some(rules)).expect("plan");
+    assert_eq!(plan.preview.patterns[0].matches.len(), 2);
+    assert!(plan.preview.collisions.is_empty());
+    let outcome = apply_collection(&library, &plan, dir.path(), |_, _, _| Ok(())).expect("apply");
+    assert_eq!((outcome.indexed, outcome.assigned), (8, 7));
+
+    let members = |name: &str| {
+        let vibe = library
+            .vibe_by_path(&VibePath::parse(name).expect("name"))
+            .expect("find")
+            .expect("vibe");
+        library.tracks_in_vibe_branch(vibe.id).expect("membership")
+    };
+    let ready = library.tracks_in_vibe(ready.id).expect("selection");
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready, members("Gig History/Friday"));
+    assert_ne!(members("2010s/House"), members("2020s/House"));
+    assert!(
+        library
+            .vibe_by_path(&VibePath::parse("Purchase Batches").expect("name"))
+            .expect("find")
+            .is_none()
     );
 }

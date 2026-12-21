@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "root": {
+    "audio_files": 0,
+    "folders": [
+      {
+        "label": "2010s",
+        "audio_files": 0,
+        "folders": [
+          {
+            "label": "House",
+            "audio_files": 1,
+            "folders": []
+          },
+          {
+            "label": "Techno",
+            "audio_files": 1,
+            "folders": []
+          }
+        ]
+      },
+      {
+        "label": "2020s",
+        "audio_files": 0,
+        "folders": [
+          {
+            "label": "House",
+            "audio_files": 1,
+            "folders": []
+          },
+          {
+            "label": "Techno",
+            "audio_files": 2,
+            "folders": []
+          }
+        ]
+      },
+      {
+        "label": "Gig History",
+        "audio_files": 0,
+        "folders": [
+          {
+            "label": "Friday",
+            "audio_files": 0,
+            "folders": [
+              {
+                "label": "Warmup",
+                "audio_files": 1,
+                "folders": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "Purchase Batches",
+        "audio_files": 0,
+        "folders": [
+          {
+            "label": "Label Pack",
+            "audio_files": 2,
+            "folders": []
+          }
+        ]
+      }
+    ]
+  }
+}
