@@ -41,6 +41,8 @@ function createBackend(): Mocked<Backend> {
   };
 
   return {
+    previewCollection: vi.fn(),
+    importCollection: vi.fn(),
     appStatus: vi.fn(async () => STATUS),
     findDuplicates: vi.fn(async () => ({
       pairs: [],

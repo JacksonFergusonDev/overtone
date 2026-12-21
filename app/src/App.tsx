@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { HotkeysProvider } from "react-hotkeys-hook";
 import { CheckView } from "./components/CheckView";
+import { CollectionImportView } from "./components/CollectionImportView";
 import { ContextMenu } from "./components/ContextMenu";
 import { DuplicatesView } from "./components/DuplicatesView";
 import { FileDropZone } from "./components/FileDropZone";
@@ -44,6 +45,7 @@ const VIEWS: { view: View; content: React.ReactNode }[] = [
   { view: "vibes", content: <VibesView /> },
   { view: "tools", content: <ToolsView /> },
   { view: "library", content: <LibraryView tableKey="library" /> },
+  { view: "collection", content: <CollectionImportView /> },
   { view: "review", content: <LibraryView tableKey="review" /> },
   { view: "check", content: <CheckView /> },
   { view: "inspect", content: <TrackInspectView /> },

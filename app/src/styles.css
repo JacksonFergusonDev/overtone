@@ -5629,3 +5629,79 @@ fieldset.companion-prefs legend {
   max-width: min(230px, 100%);
   min-width: 0;
 }
+
+.collection-view > p,
+.collection-workspace {
+  margin: 0;
+  padding: 8px 16px;
+}
+
+.collection-workspace {
+  display: grid;
+  gap: 10px;
+}
+
+.collection-source,
+.collection-folder strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.collection-toolbar,
+.collection-checkbox,
+.collection-pattern-rule {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.collection-patterns,
+.collection-folders {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.collection-patterns {
+  padding: 10px;
+  display: grid;
+  gap: 6px;
+}
+
+.collection-patterns details,
+.collection-workspace > details {
+  overflow-wrap: anywhere;
+}
+
+.collection-pattern-rule {
+  margin-block: 6px;
+}
+
+.collection-folder {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+
+.collection-folder + .collection-folder {
+  border-top: 1px solid var(--line);
+}
+
+.collection-folder p {
+  margin: 3px 0 0;
+}
+
+.collection-rule {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.collection-rule > input,
+.collection-rule > select {
+  min-width: 0;
+  max-width: 100%;
+}

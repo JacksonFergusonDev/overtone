@@ -48,7 +48,7 @@ pub fn run_pass(
 /// Only for a server starting up: a single `scan` of one folder says nothing
 /// about the others.
 pub fn drop_unconfigured_roots(prepared: &Prepared) -> Result<(), ServerError> {
-    let mut library = Library::open(&prepared.library_path)?;
+    let library = Library::open(&prepared.library_path)?;
     for root in library.roots()? {
         if prepared
             .music_roots

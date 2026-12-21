@@ -1,3 +1,4 @@
+import { isAndroid } from "../lib/platform";
 import { Maximize2, Search, X } from "lucide-react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useRef } from "react";
@@ -9,7 +10,7 @@ import {
 import { VERDICT_LABEL } from "../lib/format";
 import type { QualityVerdict } from "../lib/types";
 import { useLibrary } from "../store/library";
-import { auditionQuickDouble, openPalette } from "../store/actions";
+import { auditionQuickDouble, goTo, openPalette } from "../store/actions";
 import {
   useGridReviewCount,
   useVibeMap,
@@ -273,6 +274,15 @@ export function LibraryView({ tableKey }: { tableKey: TableKey }) {
           {ids.length.toLocaleString()} {ids.length === 1 ? "track" : "tracks"}
           {selectedCount > 0 && ` · ${selectedCount.toLocaleString()} selected`}
         </span>
+        {tableKey === "library" && !isAndroid() && !selecting && (
+          <button
+            type="button"
+            className="btn btn-small view-header-action"
+            onClick={() => goTo("collection")}
+          >
+            Import Collection
+          </button>
+        )}
         {selecting && (
           <>
             <button
