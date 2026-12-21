@@ -75,7 +75,7 @@ export function mockCollectionReview(
               },
             ]
           : [],
-      disc_folder_hint: false,
+      index_only_hint: null,
       destination:
         action.kind === "vibe"
           ? next

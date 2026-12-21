@@ -59,6 +59,14 @@ pub struct CollectionLabelMatch {
     pub kind: LabelMatchKind,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum CollectionFolderHint {
+    NumberedDiscs,
+    SameAlbum,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct CollectionFolder {
@@ -71,7 +79,7 @@ pub struct CollectionFolder {
     pub existing: Option<VibeId>,
     pub also: Option<VibeId>,
     pub label_matches: Vec<CollectionLabelMatch>,
-    pub disc_folder_hint: bool,
+    pub index_only_hint: Option<CollectionFolderHint>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -108,4 +116,5 @@ pub struct CollectionImportResult {
     pub assigned: usize,
     pub saved_rules: bool,
     pub backup: Option<String>,
+    pub warnings: Vec<ScanFailure>,
 }

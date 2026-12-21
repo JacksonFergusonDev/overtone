@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use tempfile::Builder;
 
 use crate::CoreError;
-use crate::scan::{CollectionFiles, FoundFile, read_file, walk_collection};
+use crate::scan::{CollectionFiles, FoundFile, is_readable, read_file, walk_collection};
 
 mod matching;
 mod types;
@@ -211,6 +211,34 @@ fn numbered_disc(label: &str) -> bool {
     })
 }
 
+fn indexed_album(folder: &SourceFolder, tags: &HashMap<String, (String, String)>) -> bool {
+    if folder.files.len() < 3 {
+        return false;
+    }
+    let label = comparison_label(&folder.label);
+    let mut counts = HashMap::<(String, String), usize>::new();
+    for file in &folder.files {
+        let Some((album, artist)) = tags.get(&file.path) else {
+            continue;
+        };
+        let album = comparison_label(album);
+        if album.chars().count() < 4
+            || !label.match_indices(&album).any(|(start, matched)| {
+                let before = label[..start].chars().next_back();
+                let after = label[start + matched.len()..].chars().next();
+                before.is_none_or(|ch| !ch.is_alphanumeric())
+                    && after.is_none_or(|ch| !ch.is_alphanumeric())
+            })
+        {
+            continue;
+        }
+        *counts.entry((album, comparison_label(artist))).or_default() += 1;
+    }
+    counts.into_values().any(|count| {
+        count >= 3 && count >= folder.files.len().saturating_sub(folder.files.len() / 5)
+    })
+}
+
 fn suggest_labels(
     folders: &mut [CollectionFolder],
     rules: &CollectionRules,
@@ -247,7 +275,11 @@ fn suggest_labels(
         {
             continue;
         }
-        folder.disc_folder_hint = discs.get(&folder.relative).is_some_and(|&count| count >= 2);
+        if folder.index_only_hint.is_none()
+            && discs.get(&folder.relative).is_some_and(|&count| count >= 2)
+        {
+            folder.index_only_hint = Some(CollectionFolderHint::NumberedDiscs);
+        }
         if folder.relative.is_empty() || folder.total == 0 || folder.action == FolderAction::Skip {
             continue;
         }
@@ -421,6 +453,7 @@ fn plan_from(
         .map(|state| (state.path.clone(), state))
         .collect();
     let memberships = library.collection_memberships(&source)?;
+    let album_tags = library.collection_album_tags(&source)?;
     let removed: HashSet<_> = library
         .collection_removed_pairs(&source)?
         .into_iter()
@@ -502,6 +535,10 @@ fn plan_from(
             }
         };
         let count = folder.files.len();
+        let index_only_hint = (prior.is_none()
+            && !preview.rules.folders.contains_key(&relative)
+            && indexed_album(&folder, &album_tags))
+        .then_some(CollectionFolderHint::SameAlbum);
         if mapping.context.branch == Branch::Skip {
             preview.skipped += count;
         } else {
@@ -571,7 +608,7 @@ fn plan_from(
             existing: mapping.direct.as_ref().and_then(|dest| dest.id),
             also: mapping.context.also,
             label_matches: Vec::new(),
-            disc_folder_hint: false,
+            index_only_hint,
         });
         mappings.insert(relative, mapping.context);
     }
@@ -703,6 +740,7 @@ pub fn apply_collection(
             assigned: 0,
             saved_rules: false,
             backup: None,
+            warnings: Vec::new(),
         });
     }
 
@@ -710,22 +748,19 @@ pub fn apply_collection(
         .par_iter()
         .map(|file| read_file(&file.source))
         .collect::<Vec<_>>();
-    let failed = reads
+    let (ready, findings): (Vec<_>, Vec<_>) = reads.into_iter().unzip();
+    let warnings: Vec<_> = findings.into_iter().flatten().collect();
+    let unreadable: Vec<_> = warnings
         .iter()
-        .filter_map(|(_, failure)| failure.as_ref())
-        .collect::<Vec<_>>();
-    if let Some(first) = failed.first() {
+        .filter(|failure| !is_readable(Path::new(&failure.path)))
+        .map(|failure| format!("{} · {}", failure.path, failure.reason))
+        .collect();
+    if !unreadable.is_empty() {
         return Err(fail(format!(
-            "Couldn't read {} file(s). {} · {}",
-            failed.len(),
-            first.path,
-            first.reason
+            "Some files could not be opened. Refresh the preview or skip their branches.\n{}",
+            unreadable.join("\n")
         )));
     }
-    let ready = reads
-        .into_iter()
-        .map(|(track, _)| track)
-        .collect::<Vec<_>>();
     let discovery = walk_collection(root)?;
     std::fs::create_dir_all(backup_folder)
         .map_err(|err| fail(format!("Couldn't prepare a library backup. {err}")))?;
@@ -817,6 +852,7 @@ pub fn apply_collection(
                 assigned: assignments.len(),
                 saved_rules,
                 backup: None,
+                warnings,
             },
             backup,
         ))

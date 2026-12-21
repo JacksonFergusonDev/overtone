@@ -21,6 +21,7 @@ it("requires a fresh preview after a batch edit and applies the approved revisio
     indexed: 11,
     assigned: 6,
     saved_rules: true,
+    warnings: [],
     backup: null,
   });
 

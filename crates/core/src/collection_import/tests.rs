@@ -327,10 +327,10 @@ fn evaluates_local_snapshot_without_opening_audio() {
         .preview
         .folders
         .iter()
-        .filter(|folder| folder.disc_folder_hint)
+        .filter(|folder| folder.index_only_hint.is_some())
         .count();
     println!(
-        "{} folders, {count} file candidates, {} repeated patterns (largest group {most_matches}), {matches} label suggestions, {disc_groups} disc hints, {} ms to plan",
+        "{} folders, {count} file candidates, {} repeated patterns (largest group {most_matches}), {matches} label suggestions, {disc_groups} album hints, {} ms to plan",
         plan.preview.folders.len().saturating_sub(1),
         plan.preview.patterns.len(),
         start.elapsed().as_millis()
@@ -422,5 +422,68 @@ fn era_branches_stay_separate_and_an_event_can_add_a_second_assignment() {
             .vibe_by_path(&VibePath::parse("Purchase Batches").expect("name"))
             .expect("find")
             .is_none()
+    );
+}
+
+#[test]
+fn album_hint_requires_indexed_agreement_and_a_matching_folder_label() {
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path().join("source");
+    let library = Library::open_in_memory().expect("catalog");
+    for folder in ["Artist - Deep Cuts (2025)", "Deep Cuts Warmup", "House"] {
+        let location = root.join(folder);
+        std::fs::create_dir_all(&location).expect("folder");
+        let mut scans = Vec::new();
+        for index in 0..4 {
+            let file = location.join(format!("{index}.wav"));
+            std::fs::write(&file, []).expect("placeholder");
+            let mut scan = overtone_library::ScannedTrack {
+                path: file
+                    .canonicalize()
+                    .expect("canonical")
+                    .to_string_lossy()
+                    .into_owned(),
+                ..overtone_library::ScannedTrack::default()
+            };
+            scan.tags.album = Some(if folder == "Deep Cuts Warmup" && index != 0 {
+                "Other".to_owned()
+            } else {
+                "Deep Cuts".to_owned()
+            });
+            scan.tags.album_artist = Some("Artist".to_owned());
+            scans.push(scan);
+        }
+        library
+            .upsert_read_batch(&scans, false, overtone_audio::tags::READER_VERSION)
+            .expect("indexed metadata");
+    }
+    let plan = plan_collection(&library, &root, None).expect("preview");
+    let hinted: Vec<_> = plan
+        .preview
+        .folders
+        .iter()
+        .filter(|folder| folder.index_only_hint == Some(CollectionFolderHint::SameAlbum))
+        .map(|folder| folder.label.as_str())
+        .collect();
+    assert_eq!(hinted, ["Artist - Deep Cuts (2025)"]);
+}
+
+#[test]
+fn readable_candidates_with_bad_tags_are_indexed_with_warnings() {
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path().join("source");
+    std::fs::create_dir_all(root.join("Rollers")).expect("folder");
+    std::fs::write(root.join("Rollers/unsupported.wav"), b"not a WAV stream").expect("bad fixture");
+    let lib = Library::open_in_memory().expect("catalog");
+    let rules = CollectionRules {
+        mirror: true,
+        ..CollectionRules::default()
+    };
+    let plan = plan_collection(&lib, &root, Some(rules)).expect("plan");
+    let result =
+        apply_collection(&lib, &plan, dir.path(), |_, _, _| Ok(())).expect("index candidate");
+    assert_eq!(
+        (result.indexed, result.assigned, result.warnings.len()),
+        (1, 1, 1)
     );
 }

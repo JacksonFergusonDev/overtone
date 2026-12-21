@@ -69,6 +69,24 @@ impl Library {
         Ok(memberships)
     }
 
+    /// Album evidence already indexed under this root.
+    pub fn collection_album_tags(
+        &self,
+        source: &str,
+    ) -> Result<HashMap<String, (String, String)>, LibraryError> {
+        let prefix = source.trim_end_matches(std::path::is_separator);
+        let mut stmt = self.conn.prepare(
+            "SELECT path, album, coalesce(nullif(album_artist, ''), artist) FROM tracks
+             WHERE album <> '' AND coalesce(nullif(album_artist, ''), artist) <> ''
+             AND missing_since IS NULL AND (?1 = '' OR (substr(path, 1, length(?1)) = ?1
+             AND substr(path, length(?1) + 1, 1) IN ('/', ?2)))",
+        )?;
+        let rows = stmt.query_map([prefix, std::path::MAIN_SEPARATOR_STR], |row| {
+            Ok((row.get(0)?, (row.get(1)?, row.get(2)?)))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Returns the pairs an editor explicitly removed, scoped to candidate vibes.
     pub fn collection_removed_pairs(
         &self,
