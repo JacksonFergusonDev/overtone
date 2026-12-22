@@ -15,7 +15,7 @@ use axum::{Json, Router};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use overtone_library::Library;
-use overtone_model::TrackId;
+use overtone_model::{AudioFormat, TrackId};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::net::TcpListener;
@@ -26,8 +26,8 @@ use uuid::Uuid;
 use crate::CompanionError;
 use crate::catalog::{apply_ops, export_catalog};
 use crate::protocol::{
-    AudioQuery, HealthResponse, IdentityResponse, MusicMapResponse, OpsBatchRequest,
-    PROTOCOL_VERSION, PairRequest, PairResponse, PairingPayload,
+    AudioQuery, CATALOG_FORMATS, CatalogResponse, HealthResponse, IdentityResponse,
+    MusicMapResponse, OpsBatchRequest, PROTOCOL_VERSION, PairRequest, PairResponse, PairingPayload,
 };
 use crate::token::{
     MAX_PAIRING_ATTEMPTS, generate_pairing_code, generate_token, hash_token, now_millis,
@@ -70,12 +70,38 @@ struct CachedCatalog {
     epoch: String,
     json: Bytes,
     gzip: OnceLock<Bytes>,
+    /// The same catalog for apps from before [`CATALOG_FORMATS`], made when
+    /// one asks.
+    legacy: OnceLock<Arc<CachedCatalog>>,
 }
 
 impl CachedCatalog {
     /// Shares the cached bytes: a response costs no copy of the catalog.
     fn gzipped(&self) -> Bytes {
         self.gzip.get_or_init(|| gzip(&self.json)).clone()
+    }
+
+    /// The catalog with only the formats every version of the app can read.
+    fn legacy(&self) -> Result<Arc<Self>, serde_json::Error> {
+        if let Some(legacy) = self.legacy.get() {
+            return Ok(Arc::clone(legacy));
+        }
+        let mut catalog: CatalogResponse = serde_json::from_slice(&self.json)?;
+        for track in &mut catalog.tracks {
+            if let Some(format @ (AudioFormat::Opus | AudioFormat::Vorbis)) =
+                &mut track.properties.format
+            {
+                *format = AudioFormat::Other;
+            }
+        }
+        let legacy = Arc::new(Self {
+            rev: self.rev,
+            epoch: self.epoch.clone(),
+            json: serde_json::to_vec(&catalog)?.into(),
+            gzip: OnceLock::new(),
+            legacy: OnceLock::new(),
+        });
+        Ok(Arc::clone(self.legacy.get_or_init(|| legacy)))
     }
 }
 
@@ -436,6 +462,8 @@ struct CatalogQuery {
     since_rev: u64,
     /// The catalog epoch `since_rev` belongs to, from a client that has one.
     epoch: Option<String>,
+    /// See [`CATALOG_FORMATS`]. Missing from apps that predate it.
+    formats: Option<String>,
 }
 
 async fn handle_catalog(
@@ -516,6 +544,7 @@ async fn handle_catalog(
                             .map_err(|e| internal(&e))?
                             .into(),
                         gzip: OnceLock::new(),
+                        legacy: OnceLock::new(),
                     });
                     *slot = Some(Arc::clone(&built));
                     built
@@ -530,6 +559,15 @@ async fn handle_catalog(
         };
         // The catalog can be newer than `rev`: a write may have landed since.
         record_served(&cached.epoch, cached.rev);
+        let knows = |format: &str| {
+            let formats = query.formats.as_deref().unwrap_or_default();
+            formats.split(',').any(|known| known == format)
+        };
+        let cached = if CATALOG_FORMATS.split(',').all(knows) {
+            cached
+        } else {
+            cached.legacy().map_err(|e| internal(&e))?
+        };
         Ok(if wants_gzip {
             json_response(cached.gzipped(), true)
         } else {

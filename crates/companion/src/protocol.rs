@@ -173,6 +173,12 @@ pub struct MusicMapResponse {
     pub map: serde_json::Value,
 }
 
+/// Audio formats added to the catalog since its first version, comma-separated,
+/// as a client sends them in `formats` to say that it knows them. An app from
+/// before a format fails to read a catalog that names it, so the host calls
+/// those tracks `other` for a client that doesn't list them.
+pub const CATALOG_FORMATS: &str = "opus,vorbis";
+
 /// Response body from `GET /v1/catalog`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CatalogResponse {

@@ -70,7 +70,7 @@ pub fn kind_for(format: AudioFormat) -> Option<&'static str> {
         AudioFormat::Wav => Some("WAV File"),
         AudioFormat::Aiff => Some("AIFF File"),
         AudioFormat::Alac | AudioFormat::Aac => Some("M4A File"),
-        AudioFormat::Other => None,
+        AudioFormat::Opus | AudioFormat::Vorbis | AudioFormat::Other => None,
     }
 }
 

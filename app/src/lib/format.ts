@@ -98,7 +98,7 @@ export function keyBpmTitle(keyBpm: KeyBpm, field: "key" | "bpm"): string {
   return lines.join("\n");
 }
 
-const LOSSY = new Set(["mp3", "aac"]);
+const LOSSY = new Set(["mp3", "aac", "opus", "vorbis"]);
 
 /** Codec label plus the detail a DJ cares about: bitrate for lossy, rate and depth for lossless. */
 export function formatAudio(props: AudioProperties): {

@@ -773,6 +773,40 @@ fn hi_res_files_transcode_to_compact_aac() {
     assert_eq!(&audio[4..8], b"ftyp", "an MP4 file");
 }
 
+#[test]
+fn hi_res_files_transcode_to_compact_opus() {
+    let Ok(ffmpeg) = overtone_ffmpeg::Ffmpeg::locate() else {
+        eprintln!("skipped: ffmpeg isn't installed");
+        return;
+    };
+    if !ffmpeg.has_encoder("libopus").unwrap_or(false) {
+        eprintln!("skipped: ffmpeg has no libopus encoder");
+        return;
+    }
+    let mut pair = Pair::new();
+    let file = pair.dir.path().join("hires.wav");
+    write_wav(&file, 96_000);
+    let mut track = scanned(&file, 1, Some("hires-opus"));
+    track.properties.format = Some(AudioFormat::Wav);
+    track.properties.sample_rate_hz = Some(96_000);
+    let (track, _) = pair.desktop.upsert_scanned(&track).expect("scan");
+    pair.sync();
+    pair.phone
+        .update_companion_host_prefs(HOST, CompanionAudioQuality::Opus160, 4096)
+        .expect("prefs");
+    let cached_path = pair.download(pair.phone_id(track));
+    assert_eq!(
+        cached_path.extension().and_then(|e| e.to_str()),
+        Some("opus")
+    );
+    let audio = std::fs::read(&cached_path).expect("read");
+    assert_eq!(&audio[..4], b"OggS", "an Ogg container");
+    assert!(
+        audio.windows(8).any(|w| w == b"OpusHead"),
+        "contains an OpusHead header"
+    );
+}
+
 /// One plain HTTP request, so the test sees the headers `ureq` hides: the
 /// response's `Content-Encoding` and its raw body.
 fn raw_get(port: u16, path: &str, token: &str, gzip: bool) -> (String, Vec<u8>) {
@@ -846,6 +880,91 @@ fn the_catalog_is_built_once_per_revision_and_compressed_on_request() {
         pair.sync().import.vibes_synced >= 1,
         "the phone reads the compressed catalog"
     );
+}
+
+#[test]
+fn an_app_that_does_not_know_opus_still_reads_the_catalog() {
+    let mut pair = Pair::new();
+    let file = pair.dir.path().join("a.opus");
+    let mut track = scanned(&file, 1, Some("opus"));
+    track.properties.format = Some(AudioFormat::Opus);
+    pair.desktop.upsert_scanned(&track).expect("scan");
+    let token = pair.host().token;
+    let port = pair.server.port();
+    let body = |query: &str, gzip: bool| {
+        let (headers, body) = raw_get(
+            port,
+            &format!("/v1/catalog?since_rev=0{query}"),
+            &token,
+            gzip,
+        );
+        assert!(headers.contains(" 200 "), "{headers}");
+        if !gzip {
+            return String::from_utf8(body).expect("json");
+        }
+        let mut json = String::new();
+        flate2::read::GzDecoder::new(body.as_slice())
+            .read_to_string(&mut json)
+            .expect("gunzip");
+        json
+    };
+    for gzip in [false, true] {
+        let old = body("", gzip);
+        assert!(old.contains(r#""format":"other""#), "{old}");
+        assert!(!old.contains(r#""format":"opus""#), "{old}");
+        let new = body("&formats=opus,vorbis", gzip);
+        assert!(new.contains(r#""format":"opus""#), "{new}");
+    }
+    assert_eq!(pair.server.catalog_builds(), 1, "one build serves both");
+
+    pair.sync();
+    let synced = pair.phone.tracks().expect("tracks");
+    assert_eq!(synced[0].properties.format, Some(AudioFormat::Opus));
+}
+
+#[test]
+fn a_desktop_from_before_opus_sends_aac_instead() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"audio", Some("a"));
+    pair.sync();
+    // Answers as such a desktop does: 400 to a quality it can't name.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    let desktop = std::thread::spawn(move || {
+        let mut asked = Vec::new();
+        for answer in ["400 Bad Request", "200 OK"] {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = Vec::new();
+            let mut byte = [0];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).expect("read");
+                request.push(byte[0]);
+            }
+            let request = String::from_utf8_lossy(&request).into_owned();
+            asked.push(request.lines().next().unwrap_or_default().to_owned());
+            write!(
+                stream,
+                "HTTP/1.1 {answer}\r\nContent-Length: 3\r\nConnection: close\r\n\r\naac"
+            )
+            .expect("answer");
+        }
+        asked
+    });
+    pair.phone
+        .update_companion_host_prefs(HOST, CompanionAudioQuality::Opus160, 4096)
+        .expect("prefs");
+    let mut host = pair.host();
+    host.base_url = url;
+    let phone_track = pair.phone_id(track);
+    let get = || ensure_track_cached(&pair.phone, &host, phone_track, &pair.cache_dir());
+    let path = get().expect("download");
+    assert_eq!(path.extension().and_then(|e| e.to_str()), Some("m4a"));
+    assert_eq!(std::fs::read(&path).expect("read"), b"aac");
+    let asked = desktop.join().expect("desktop");
+    assert!(asked[0].contains("quality=opus160"), "{asked:?}");
+    assert!(asked[1].contains("quality=aac256"), "{asked:?}");
+    // Kept: nothing listens there now, so another download would fail.
+    assert_eq!(get().expect("cached"), path);
 }
 
 #[test]

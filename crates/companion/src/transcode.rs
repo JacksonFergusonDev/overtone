@@ -1,4 +1,4 @@
-//! On-demand AAC M4A transcode cache for serving compact audio to mobile
+//! On-demand Opus and AAC transcode cache for serving compact audio to mobile
 //! companions without re-encoding already-lossy files.
 
 use std::path::{Path, PathBuf};
@@ -18,12 +18,13 @@ pub const fn content_type_for_format(format: Option<AudioFormat>) -> &'static st
         Some(AudioFormat::Aiff) => "audio/aiff",
         Some(AudioFormat::Alac | AudioFormat::Aac) => "audio/mp4",
         Some(AudioFormat::Mp3) => "audio/mpeg",
+        Some(AudioFormat::Opus | AudioFormat::Vorbis) => "audio/ogg",
         Some(AudioFormat::Other) | None => "application/octet-stream",
     }
 }
 
 /// Default size the transcode cache is trimmed to (4 GiB, about 37 hours at
-/// 256 kbps).
+/// 256 kbps or 59 hours at 160 kbps).
 pub const DEFAULT_CACHE_LIMIT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 /// The desktop track to serve.
@@ -110,7 +111,7 @@ impl TranscodeCache {
 
 /// Apple's AAC encoder refuses sample rates above 48 kHz, so hi-res sources
 /// are brought down to the rate in their own family (88.2 to 44.1, 96 to 48).
-const fn output_sample_rate(source_hz: Option<u32>) -> Option<u32> {
+const fn aac_output_sample_rate(source_hz: Option<u32>) -> Option<u32> {
     match source_hz {
         Some(hz) if hz <= 48_000 => None,
         Some(hz) if hz % 44_100 == 0 => Some(44_100),
@@ -118,18 +119,58 @@ const fn output_sample_rate(source_hz: Option<u32>) -> Option<u32> {
     }
 }
 
-impl TranscodeCache {
-    fn path_for(&self, source: &AudioSource<'_>, bitrate_kbps: u32) -> PathBuf {
-        self.dir
-            .join(format!("{}-{bitrate_kbps}k.m4a", source.cache_key()))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TranscodeCodec {
+    Opus,
+    Aac,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TranscodeSpec {
+    codec: TranscodeCodec,
+    bitrate_kbps: u32,
+    extension: &'static str,
+    mime: &'static str,
+}
+
+const fn transcode_spec(quality: CompanionAudioQuality) -> Option<TranscodeSpec> {
+    match quality {
+        CompanionAudioQuality::Original => None,
+        CompanionAudioQuality::Opus160 => Some(TranscodeSpec {
+            codec: TranscodeCodec::Opus,
+            bitrate_kbps: 160,
+            extension: "opus",
+            mime: "audio/ogg",
+        }),
+        CompanionAudioQuality::Opus128 => Some(TranscodeSpec {
+            codec: TranscodeCodec::Opus,
+            bitrate_kbps: 128,
+            extension: "opus",
+            mime: "audio/ogg",
+        }),
+        CompanionAudioQuality::Aac256 => Some(TranscodeSpec {
+            codec: TranscodeCodec::Aac,
+            bitrate_kbps: 256,
+            extension: "m4a",
+            mime: "audio/mp4",
+        }),
+        CompanionAudioQuality::Aac192 => Some(TranscodeSpec {
+            codec: TranscodeCodec::Aac,
+            bitrate_kbps: 192,
+            extension: "m4a",
+            mime: "audio/mp4",
+        }),
     }
 }
 
-const fn bitrate_for(quality: CompanionAudioQuality) -> Option<u32> {
-    match quality {
-        CompanionAudioQuality::Original => None,
-        CompanionAudioQuality::Aac256 => Some(256),
-        CompanionAudioQuality::Aac192 => Some(192),
+impl TranscodeCache {
+    fn path_for(&self, source: &AudioSource<'_>, spec: TranscodeSpec) -> PathBuf {
+        self.dir.join(format!(
+            "{}-{}k.{}",
+            source.cache_key(),
+            spec.bitrate_kbps,
+            spec.extension
+        ))
     }
 }
 
@@ -142,18 +183,19 @@ pub fn needs_transcode(
     quality: CompanionAudioQuality,
     cache: &TranscodeCache,
 ) -> bool {
-    bitrate_for(quality).is_some_and(|kbps| {
+    transcode_spec(quality).is_some_and(|spec| {
         source.format.is_some_and(AudioFormat::is_lossless)
-            && !cache.path_for(source, kbps).exists()
+            && !cache.path_for(source, spec).exists()
     })
 }
 
 /// Resolves the file path and MIME type to serve for a track at `quality`.
 ///
-/// Lossy files (`Mp3`, `Aac`) and `Original` requests always return the
-/// original file directly. Lossless tracks requested at `Aac256` or `Aac192`
-/// are transcoded once into `cache` using `overtone-ffmpeg` (`aac_at` on
-/// macOS, `aac` elsewhere) and reused for subsequent requests.
+/// Lossy files (`Mp3`, `Aac`, `Opus`, `Vorbis`) and `Original` requests always
+/// return the original file directly. Lossless tracks requested at a compact
+/// quality are transcoded once into `cache` using `overtone-ffmpeg` (`libopus`
+/// for Opus, `aac_at` on macOS / `aac` elsewhere for AAC) and reused for
+/// subsequent requests.
 pub fn resolve_audio_file(
     source: &AudioSource<'_>,
     quality: CompanionAudioQuality,
@@ -165,7 +207,7 @@ pub fn resolve_audio_file(
             content_type_for_format(source.format),
         )
     };
-    let Some(bitrate_kbps) = bitrate_for(quality) else {
+    let Some(spec) = transcode_spec(quality) else {
         return Ok(original());
     };
     if !source.format.is_some_and(AudioFormat::is_lossless) {
@@ -173,14 +215,14 @@ pub fn resolve_audio_file(
     }
 
     let key = source.cache_key();
-    let cached_path = cache.path_for(source, bitrate_kbps);
+    let cached_path = cache.path_for(source, spec);
     if cached_path.is_file() {
         // The modification time records the last use, for `trim`. Windows only
         // changes it through a handle opened for writing.
         if let Ok(file) = std::fs::File::options().write(true).open(&cached_path) {
             let _ = file.set_modified(std::time::SystemTime::now());
         }
-        return Ok((cached_path, "audio/mp4"));
+        return Ok((cached_path, spec.mime));
     }
 
     std::fs::create_dir_all(&cache.dir).map_err(|err| CompanionError::Io {
@@ -192,26 +234,48 @@ pub fn resolve_audio_file(
         .map_err(|err| CompanionError::Transcode(err.to_string()))?;
 
     let tmp_path = cache.dir.join(format!(
-        "{TEMP_PREFIX}{key}-{bitrate_kbps}k-{}.m4a",
-        uuid::Uuid::new_v4().simple()
+        "{TEMP_PREFIX}{key}-{}k-{}.{}",
+        spec.bitrate_kbps,
+        uuid::Uuid::new_v4().simple(),
+        spec.extension
     ));
-
-    let codec = if cfg!(target_os = "macos") {
-        "aac_at"
-    } else {
-        "aac"
-    };
 
     let mut command = Command::new(ffmpeg.path());
     command
         .args(["-nostdin", "-y", "-v", "error", "-i"])
         .arg(source.path)
-        .args(["-vn", "-c:a", codec, "-b:a", &format!("{bitrate_kbps}k")]);
-    if let Some(rate) = output_sample_rate(source.sample_rate_hz) {
-        command.args(["-ar", &rate.to_string()]);
+        .arg("-vn");
+    match spec.codec {
+        TranscodeCodec::Opus => {
+            command.args([
+                "-c:a",
+                "libopus",
+                "-b:a",
+                &format!("{}k", spec.bitrate_kbps),
+                "-vbr",
+                "on",
+                "-compression_level",
+                "10",
+                "-ar",
+                "48000",
+                "-f",
+                "opus",
+            ]);
+        }
+        TranscodeCodec::Aac => {
+            let codec = if cfg!(target_os = "macos") {
+                "aac_at"
+            } else {
+                "aac"
+            };
+            command.args(["-c:a", codec, "-b:a", &format!("{}k", spec.bitrate_kbps)]);
+            if let Some(rate) = aac_output_sample_rate(source.sample_rate_hz) {
+                command.args(["-ar", &rate.to_string()]);
+            }
+            command.args(["-movflags", "+faststart"]);
+        }
     }
     let output = command
-        .args(["-movflags", "+faststart"])
         .arg(&tmp_path)
         .output()
         .map_err(|err| CompanionError::Io {
@@ -239,7 +303,7 @@ pub fn resolve_audio_file(
     // The transcode is ready either way; a failed trim is retried next time.
     let _ = cache.trim(&cached_path);
 
-    Ok((cached_path, "audio/mp4"))
+    Ok((cached_path, spec.mime))
 }
 
 #[cfg(test)]
@@ -250,12 +314,12 @@ mod tests {
 
     #[test]
     fn hi_res_sources_are_resampled_within_their_family() {
-        assert_eq!(output_sample_rate(Some(44_100)), None);
-        assert_eq!(output_sample_rate(Some(48_000)), None);
-        assert_eq!(output_sample_rate(Some(88_200)), Some(44_100));
-        assert_eq!(output_sample_rate(Some(96_000)), Some(48_000));
-        assert_eq!(output_sample_rate(Some(176_400)), Some(44_100));
-        assert_eq!(output_sample_rate(None), Some(48_000));
+        assert_eq!(aac_output_sample_rate(Some(44_100)), None);
+        assert_eq!(aac_output_sample_rate(Some(48_000)), None);
+        assert_eq!(aac_output_sample_rate(Some(88_200)), Some(44_100));
+        assert_eq!(aac_output_sample_rate(Some(96_000)), Some(48_000));
+        assert_eq!(aac_output_sample_rate(Some(176_400)), Some(44_100));
+        assert_eq!(aac_output_sample_rate(None), Some(48_000));
     }
 
     #[test]
@@ -299,6 +363,16 @@ mod tests {
         let source = flac_source(path);
         assert!(needs_transcode(
             &source,
+            CompanionAudioQuality::Opus160,
+            &cache
+        ));
+        assert!(needs_transcode(
+            &source,
+            CompanionAudioQuality::Opus128,
+            &cache
+        ));
+        assert!(needs_transcode(
+            &source,
             CompanionAudioQuality::Aac256,
             &cache
         ));
@@ -312,19 +386,47 @@ mod tests {
             CompanionAudioQuality::Original,
             &cache
         ));
-        let mp3 = AudioSource {
-            format: Some(AudioFormat::Mp3),
-            ..source
-        };
+        for lossy in [AudioFormat::Mp3, AudioFormat::Opus, AudioFormat::Vorbis] {
+            let lossy_source = AudioSource {
+                format: Some(lossy),
+                ..source
+            };
+            assert!(!needs_transcode(
+                &lossy_source,
+                CompanionAudioQuality::Opus160,
+                &cache
+            ));
+            assert!(!needs_transcode(
+                &lossy_source,
+                CompanionAudioQuality::Aac256,
+                &cache
+            ));
+        }
+
+        // Once the Opus 160 transcode exists, asking again needs no encode (but
+        // Opus 128 and AAC 256 still do).
+        let opus160_spec = transcode_spec(CompanionAudioQuality::Opus160).expect("spec");
+        std::fs::write(cache.path_for(&source, opus160_spec), b"opus").expect("cached");
         assert!(!needs_transcode(
-            &mp3,
+            &source,
+            CompanionAudioQuality::Opus160,
+            &cache
+        ));
+        assert!(needs_transcode(
+            &source,
+            CompanionAudioQuality::Opus128,
+            &cache
+        ));
+        assert!(needs_transcode(
+            &source,
             CompanionAudioQuality::Aac256,
             &cache
         ));
 
-        // Once the 256 transcode exists, asking again needs no encode (but the
-        // 192 one still does).
-        std::fs::write(cache.path_for(&source, 256), b"m4a").expect("cached");
+        // Once the AAC 256 transcode exists, asking again needs no encode (but
+        // the 192 one still does).
+        let aac256_spec = transcode_spec(CompanionAudioQuality::Aac256).expect("spec");
+        std::fs::write(cache.path_for(&source, aac256_spec), b"m4a").expect("cached");
         assert!(!needs_transcode(
             &source,
             CompanionAudioQuality::Aac256,

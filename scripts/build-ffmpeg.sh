@@ -37,6 +37,8 @@ lame_version=3.100
 lame_sha256=ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
 soxr_version=0.1.3
 soxr_sha256=b111c15fdc8c029989330ff559184198c161100a59312f5dc19ddeb9b5a15889
+opus_version=1.6.1
+opus_sha256=6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
 
 arch=$(uname -m)
 force=0
@@ -84,6 +86,8 @@ fi
 for tool in cmake nasm; do
     command -v "$tool" >/dev/null || { echo "error: $tool is missing. Install it with Homebrew or apt." >&2; exit 1; }
 done
+# ffmpeg's configure finds libopus through it.
+command -v pkg-config >/dev/null || { echo "error: pkg-config is missing. Install pkgconf with Homebrew or pkg-config with apt." >&2; exit 1; }
 
 # fetch URL SHA256: downloads into $sources unless a verified copy is there.
 fetch() {
@@ -99,10 +103,12 @@ fetch() {
 fetch "https://ffmpeg.org/releases/ffmpeg-$ffmpeg_version.tar.xz" "$ffmpeg_sha256"
 fetch "https://downloads.sourceforge.net/project/lame/lame/$lame_version/lame-$lame_version.tar.gz" "$lame_sha256"
 fetch "https://downloads.sourceforge.net/project/soxr/soxr-$soxr_version-Source.tar.xz" "$soxr_sha256"
+fetch "https://downloads.xiph.org/releases/opus/opus-$opus_version.tar.gz" "$opus_sha256"
 
 if [[ -n "$sources_out" ]]; then
     tar -cf "$sources_out" -C "$sources" "ffmpeg-$ffmpeg_version.tar.xz" \
         "lame-$lame_version.tar.gz" "soxr-$soxr_version-Source.tar.xz" \
+        "opus-$opus_version.tar.gz" \
         -C "$PWD/scripts" build-ffmpeg.sh
     exit 0
 fi
@@ -113,10 +119,10 @@ components=(
     --disable-everything --disable-autodetect --disable-network --disable-doc
     --disable-ffplay --disable-ffprobe --enable-ffmpeg --enable-static --disable-shared
     --disable-debug
-    --enable-libmp3lame --enable-libsoxr --enable-zlib
+    --enable-libmp3lame --enable-libopus --enable-libsoxr --enable-zlib
     --enable-protocol=file,pipe
     --enable-demuxer=aac,aiff,asf,caf,flac,mov,mp3,ogg,w64,wav
-    --enable-muxer=adts,aiff,flac,ipod,mp3,mp4,null,wav
+    --enable-muxer=adts,aiff,flac,ipod,mp3,mp4,null,ogg,opus,wav
     --enable-parser=aac,ac3,flac,mpegaudio,opus,vorbis
     --enable-decoder=aac,aac_fixed,alac,flac,mp3,mp3float,opus,vorbis,wmalossless,wmapro,wmav1,wmav2
     --enable-decoder=pcm_alaw,pcm_f32be,pcm_f32le,pcm_f64be,pcm_f64le,pcm_mulaw,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s24le,pcm_s32be,pcm_s32le,pcm_s8,pcm_u8
@@ -126,7 +132,7 @@ components=(
     # Cover art is only ever copied, but ffmpeg decodes it to learn its size,
     # and refuses to write a picture whose size it doesn't know. PNG needs zlib.
     --enable-decoder=bmp,gif,mjpeg,png,tiff,webp
-    --enable-encoder=alac,flac,libmp3lame,pcm_f32le,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s24le
+    --enable-encoder=alac,flac,libmp3lame,libopus,pcm_f32le,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s24le
     --enable-filter=aformat,anull,aresample,astats,ebur128,silencedetect,volumedetect
 )
 # Apple's AAC encoder is the better one, and Linux doesn't have it.
@@ -139,19 +145,20 @@ fi
 # build ARCH: leaves the stripped binary at $root/ARCH/ffmpeg.
 build() {
     local arch=$1 work=$root/$1 prefix=$root/$1/prefix
-    local cc=cc flags="-O3 -fPIC" archflag="" cross=() soxr_platform=()
+    local cc=cc flags="-O3 -fPIC" archflag="" cross=() cmake_platform=()
     if [[ $os == Darwin ]]; then
         cc=clang archflag="-arch $arch" flags="-arch $arch -O3"
-        soxr_platform=(-DCMAKE_OSX_ARCHITECTURES="$arch"
+        cmake_platform=(-DCMAKE_OSX_ARCHITECTURES="$arch"
             -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR="$arch")
         if [[ "$arch" != "$(uname -m)" ]]; then
             cross=(--enable-cross-compile --target-os=darwin)
         fi
     fi
     rm -rf "$work"
-    mkdir -p "$work/lame" "$work/soxr" "$work/ffmpeg" "$prefix"
+    mkdir -p "$work/lame" "$work/soxr" "$work/opus" "$work/ffmpeg" "$prefix"
     tar -xf "$sources/lame-$lame_version.tar.gz" -C "$work/lame" --strip-components 1
     tar -xf "$sources/soxr-$soxr_version-Source.tar.xz" -C "$work/soxr" --strip-components 1
+    tar -xf "$sources/opus-$opus_version.tar.gz" -C "$work/opus" --strip-components 1
     tar -xf "$sources/ffmpeg-$ffmpeg_version.tar.xz" -C "$work/ffmpeg" --strip-components 1
 
     (cd "$work/lame" && ./configure --prefix="$prefix" --host="$triple" \
@@ -164,13 +171,25 @@ build() {
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_INSTALL_PREFIX="$prefix" \
         -DCMAKE_INSTALL_LIBDIR=lib -DLIB_INSTALL_DIR="$prefix/lib" \
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-        ${soxr_platform[@]+"${soxr_platform[@]}"} \
+        ${cmake_platform[@]+"${cmake_platform[@]}"} \
         -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DWITH_OPENMP=OFF &&
         cmake --build "$work/soxr/build" -j "$jobs" &&
         cmake --install "$work/soxr/build") >"$work/soxr.log" 2>&1 ||
         { tail -40 "$work/soxr.log" >&2; return 1; }
 
-    (cd "$work/ffmpeg" && ./configure --prefix="$prefix" --arch="$arch" --cc="$cc" \
+    (cmake -S "$work/opus" -B "$work/opus/build" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        ${cmake_platform[@]+"${cmake_platform[@]}"} \
+        -DBUILD_SHARED_LIBS=OFF -DOPUS_BUILD_SHARED_LIBRARY=OFF \
+        -DOPUS_BUILD_TESTING=OFF -DOPUS_BUILD_PROGRAMS=OFF \
+        -DOPUS_INSTALL_PKG_CONFIG_MODULE=ON &&
+        cmake --build "$work/opus/build" -j "$jobs" &&
+        cmake --install "$work/opus/build") >"$work/opus.log" 2>&1 ||
+        { tail -40 "$work/opus.log" >&2; return 1; }
+
+    (cd "$work/ffmpeg" && PKG_CONFIG_PATH="$prefix/lib/pkgconfig" ./configure \
+        --prefix="$prefix" --arch="$arch" --cc="$cc" \
         --extra-cflags="$archflag -I$prefix/include" \
         --extra-ldflags="$archflag -L$prefix/lib" \
         ${cross[@]+"${cross[@]}"} "${components[@]}" &&
@@ -200,6 +219,7 @@ mkdir -p "$licenses"
 cp "$root/$arch/ffmpeg/COPYING.LGPLv2.1" "$licenses/FFmpeg-COPYING.LGPLv2.1"
 cp "$root/$arch/ffmpeg/LICENSE.md" "$licenses/FFmpeg-LICENSE.md"
 cp "$root/$arch/lame/COPYING" "$licenses/LAME-COPYING"
+cp "$root/$arch/opus/COPYING" "$licenses/opus-COPYING"
 cp "$root/$arch/soxr/LICENCE" "$licenses/soxr-LICENCE"
 cp "$root/$arch/soxr/COPYING.LGPL" "$licenses/soxr-COPYING.LGPL"
 # The FFT that soxr uses with SIMD has its own license, in its first comments.

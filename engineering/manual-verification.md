@@ -747,3 +747,11 @@ See [artwork and key tint](decisions/cover-tint.md).
 - Check cancel and stale preview behavior with the scratch library. Compare the local audio files and DJ software data before and after the workflow.
 - Preview a scratch collection with spelling variants, `DnB` and `Drum and Bass`, a likely typo, and unrelated labels with similar words. Verify that each explanation is legible at minimum window size, decisions can be accepted or kept separate, and converging folders require explicit approval.
 - Include a readable audio candidate with invalid tags in the scratch folder. Check that the import finishes and lists the warning. Check the album hint with an indexed release folder whose name contains its album title.
+
+## Opus and Vorbis playback and companion transcoding
+
+- [ ] On an Android phone, scan a local folder containing a long `.opus` DJ set (1+ hour) and an `.ogg` Vorbis track: confirm both appear with their duration and tags, play cleanly by ear with no clicks or glitches, seek quickly across the full length of the DJ set without hanging, and drive the visualizer cleanly.
+- [ ] On a Mac, run `just ffmpeg` (or verify CI's macOS build) to confirm `scripts/build-ffmpeg.sh` builds `libopus` statically for Apple Silicon and Intel, then pair an Android phone, set **Audio quality** to **Compact Opus 160 kbps (Recommended)** and **Compact Opus 128 kbps**, and stream/pin a lossless FLAC: confirm the Mac transcodes to `.opus`, the phone caches and plays it cleanly by ear, and already-lossy `.opus` or `.mp3` files are served as-is without re-encoding.
+- [ ] On an Android phone, play a recorded internet radio stream saved as one `.ogg` file made of several joined recordings: confirm that it plays past each join with no error or gap, and that you can seek to a point after a join.
+- [ ] Pair a phone that runs the previous Overtone release with this version, with an `.opus` file in the desktop library: confirm that the catalog still syncs. Update the phone's app and confirm that the track then shows as Opus after the next sync.
+- [ ] Open a copy of a library made by the previous release: confirm that tracks, Vibes, edits, and quality reports are all still there, then add a folder with `.opus` and `.ogg` files.

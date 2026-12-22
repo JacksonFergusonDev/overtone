@@ -678,11 +678,15 @@ fn analyze_source(
     })
 }
 
-/// MP3 and AAC files carry their own frame grid, so it says nothing there.
+/// Lossy files carry their own codec framing, so the lossless frame-grid
+/// detector skips them.
 fn info_is_lossy(format: overtone_model::AudioFormat) -> bool {
     matches!(
         format,
-        overtone_model::AudioFormat::Mp3 | overtone_model::AudioFormat::Aac
+        overtone_model::AudioFormat::Mp3
+            | overtone_model::AudioFormat::Aac
+            | overtone_model::AudioFormat::Opus
+            | overtone_model::AudioFormat::Vorbis
     )
 }
 

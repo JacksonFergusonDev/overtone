@@ -21,7 +21,7 @@ fn same_audio_matches_across_formats_and_different_audio_does_not() {
 }
 
 #[test]
-fn ffmpeg_fallback_fingerprints_the_same_audio() {
+fn opus_fingerprints_natively_without_ffmpeg() {
     let Ok(ffmpeg) = overtone_ffmpeg::Ffmpeg::locate() else {
         eprintln!("skipping: needs ffmpeg");
         return;
@@ -33,7 +33,9 @@ fn ffmpeg_fallback_fingerprints_the_same_audio() {
         .command()
         .arg("-i")
         .arg(&flac)
-        .args(["-c:a", "libopus", "-b:a", "128k"])
+        .args([
+            "-c:a", "libopus", "-b:a", "128k", "-ar", "48000", "-f", "opus",
+        ])
         .arg(&opus)
         .status()
         .expect("encode");
@@ -41,9 +43,35 @@ fn ffmpeg_fallback_fingerprints_the_same_audio() {
         eprintln!("skipping: needs ffmpeg with libopus");
         return;
     }
-    // Symphonia has no Opus decoder, so this goes through ffmpeg.
-    assert!(fingerprint(&opus, None).is_err());
-    let from_opus = fingerprint(&opus, Some(&ffmpeg)).expect("opus via ffmpeg");
+    let from_opus = fingerprint(&opus, None).expect("opus natively via symphonia-opus");
     let from_flac = fingerprint(&flac, None).expect("flac");
     assert!(similarity(&from_flac.raw, &from_opus.raw) > 0.85);
+}
+
+#[test]
+fn ffmpeg_fallback_fingerprints_the_same_audio() {
+    let Ok(ffmpeg) = overtone_ffmpeg::Ffmpeg::locate() else {
+        eprintln!("skipping: needs ffmpeg");
+        return;
+    };
+    let temp = TempLibrary::new();
+    let flac = temp.add_fixture("a", &Signal::noise(16_000.0), Fixture::Flac { bits: 16 });
+    let flac32 = temp.dir.path().join("a32.flac");
+    let status = ffmpeg
+        .command()
+        .arg("-i")
+        .arg(&flac)
+        .args(["-c:a", "flac", "-strict", "-2", "-sample_fmt", "s32"])
+        .arg(&flac32)
+        .status()
+        .expect("encode");
+    if !status.success() {
+        eprintln!("skipping: needs ffmpeg with 32-bit flac");
+        return;
+    }
+    // Symphonia refuses 32-bit FLAC, so this goes through ffmpeg.
+    assert!(fingerprint(&flac32, None).is_err());
+    let from_ffmpeg = fingerprint(&flac32, Some(&ffmpeg)).expect("32-bit flac via ffmpeg");
+    let from_flac = fingerprint(&flac, None).expect("flac");
+    assert!(similarity(&from_flac.raw, &from_ffmpeg.raw) > 0.85);
 }

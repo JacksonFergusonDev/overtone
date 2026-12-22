@@ -43,6 +43,7 @@ serde.workspace = true
 serde_json.workspace = true
 signalsmith-stretch.workspace = true
 symphonia.workspace = true
+symphonia-opus.workspace = true
 thiserror.workspace = true
 ureq.workspace = true
 

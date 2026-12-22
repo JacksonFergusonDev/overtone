@@ -195,9 +195,26 @@ pub const SPORADIC_OVER_FLOOR_DB: f32 = 12.0;
 const TOP_GUARD_HZ: f32 = 150.0;
 
 /// The lowest cutoff a lossy encoder normally leaves at a bitrate, from
-/// LAME 3.100's lowpass table and common AAC encoders, less tolerance for
-/// other encoders. `None` below 112 kbps, where cutoffs vary too widely.
+/// LAME 3.100's lowpass table, common AAC encoders, libopus's band edges and
+/// libvorbis's lowpass table, less tolerance for other encoders and for
+/// variable bitrates. `None` below 112 kbps (96 for Opus), where cutoffs vary
+/// too widely.
 pub fn expected_lossy_cutoff_hz(format: AudioFormat, bitrate_kbps: u32) -> Option<f32> {
+    match format {
+        // Opus codes music up to its last band edge, 20 kHz, at these rates.
+        AudioFormat::Opus => return (bitrate_kbps >= 96).then_some(19_500.0),
+        // libvorbis low-passes at 17.2 kHz (q3, about 112 kbps), 18.9 kHz
+        // (q4, 128) and 20.1 kHz (q5, 160), and not at all from q6 (192).
+        AudioFormat::Vorbis => {
+            return match bitrate_kbps {
+                192.. => Some(19_800.0),
+                160..=191 => Some(18_800.0),
+                112..=159 => Some(17_000.0),
+                _ => None,
+            };
+        }
+        _ => {}
+    }
     let mp3 = match bitrate_kbps {
         288.. => 19_500.0,
         224..=287 => 18_800.0,
@@ -285,14 +302,10 @@ pub(crate) fn expected_ceiling(
     bitrate_kbps: Option<u32>,
 ) -> Option<(f32, String)> {
     match format {
-        AudioFormat::Mp3 | AudioFormat::Aac => {
+        AudioFormat::Mp3 | AudioFormat::Aac | AudioFormat::Opus | AudioFormat::Vorbis => {
             let kbps = bitrate_kbps?;
             let hz = expected_lossy_cutoff_hz(format, kbps)?;
-            let codec = if format == AudioFormat::Mp3 {
-                "MP3"
-            } else {
-                "AAC"
-            };
+            let codec = container_name(format);
             Some((hz, format!("{kbps} kbps {codec}")))
         }
         AudioFormat::Flac | AudioFormat::Wav | AudioFormat::Aiff | AudioFormat::Alac => {
@@ -647,6 +660,8 @@ fn container_name(format: AudioFormat) -> &'static str {
         AudioFormat::Alac => "ALAC",
         AudioFormat::Mp3 => "MP3",
         AudioFormat::Aac => "AAC",
+        AudioFormat::Opus => "Opus",
+        AudioFormat::Vorbis => "Vorbis",
         AudioFormat::Other => "lossless",
     }
 }
@@ -701,7 +716,10 @@ pub(crate) fn judge(summary: &Summary, context: &Context) -> Judgement {
             "Only {:.1} s of audible audio, too little to judge",
             features.active_seconds
         ))
-    } else if matches!(context.format, AudioFormat::Mp3 | AudioFormat::Aac) {
+    } else if matches!(
+        context.format,
+        AudioFormat::Mp3 | AudioFormat::Aac | AudioFormat::Opus | AudioFormat::Vorbis
+    ) {
         judge_lossy(&features, context)
     } else if context.sample_rate >= HIRES_MIN_RATE_HZ {
         judge_hires(&grid, &features, context)
@@ -1197,5 +1215,34 @@ mod tests {
             _ => -70.0,
         });
         assert!(wall.cutoff_hz >= 16_800.0, "{wall:?}");
+    }
+
+    #[test]
+    fn a_low_wall_in_a_high_bitrate_opus_or_vorbis_file_is_suspect() {
+        let judged = |format, kbps, wall_hz: f32| {
+            judge(
+                &summary(|f| if f < wall_hz { 10.0 } else { -60.0 }),
+                &Context {
+                    format,
+                    sample_rate: 44_100,
+                    bitrate_kbps: Some(kbps),
+                    frame_grid: FrameGridCheck::NotRun,
+                },
+            )
+            .verdict
+        };
+        for (format, kbps) in [(AudioFormat::Opus, 160), (AudioFormat::Vorbis, 192)] {
+            assert_eq!(judged(format, kbps, 16_000.0), QualityVerdict::Suspect);
+            assert_eq!(judged(format, kbps, 20_000.0), QualityVerdict::Pass);
+        }
+        // Where the encoder itself stops this low, it says nothing.
+        assert_eq!(
+            judged(AudioFormat::Vorbis, 112, 17_200.0),
+            QualityVerdict::Pass
+        );
+        assert_eq!(
+            judged(AudioFormat::Opus, 64, 16_000.0),
+            QualityVerdict::Pass
+        );
     }
 }

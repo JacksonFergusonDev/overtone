@@ -18,6 +18,8 @@ use crate::{Library, LibraryError, SteadyTime, now_millis};
 #[ts(export)]
 pub enum CompanionAudioQuality {
     Original,
+    Opus160,
+    Opus128,
     Aac256,
     Aac192,
 }
@@ -26,6 +28,8 @@ impl CompanionAudioQuality {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Original => "original",
+            Self::Opus160 => "opus160",
+            Self::Opus128 => "opus128",
             Self::Aac256 => "aac256",
             Self::Aac192 => "aac192",
         }
@@ -34,6 +38,8 @@ impl CompanionAudioQuality {
     pub fn parse(raw: &str) -> Result<Self, LibraryError> {
         match raw {
             "original" => Ok(Self::Original),
+            "opus160" => Ok(Self::Opus160),
+            "opus128" => Ok(Self::Opus128),
             "aac256" => Ok(Self::Aac256),
             "aac192" => Ok(Self::Aac192),
             other => Err(LibraryError::Corrupt {

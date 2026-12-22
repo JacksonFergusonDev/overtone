@@ -19,6 +19,7 @@ mod aiff;
 mod flac;
 mod mp4;
 pub(crate) mod mpeg;
+mod ogg;
 mod riff;
 pub(crate) mod source;
 pub(crate) mod tag_blocks;
@@ -135,6 +136,8 @@ fn find_layout<R: Read + Seek>(src: &mut Source<R>) -> Result<PayloadLayout, Pay
         aiff::layout(src)?
     } else if mp4::is_mp4(&head) {
         mp4::layout(src)?
+    } else if ogg::is_ogg(&head) {
+        ogg::layout(src)?
     } else if tag_blocks::id3v2_len(&head).is_some() {
         // Taggers prepend ID3v2 to MP3 and ADTS streams, and some to FLAC.
         let after = tag_blocks::skip_id3v2_tags(src, 0)?;

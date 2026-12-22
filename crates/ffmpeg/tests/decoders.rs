@@ -54,6 +54,13 @@ fn encodes_what_exports_need() {
     if ffmpeg.has_encoder("libmp3lame").expect("encoders") {
         outputs.push(("out.mp3", "libmp3lame", vec!["-b:a", "320k"]));
     }
+    if ffmpeg.has_encoder("libopus").expect("encoders") {
+        outputs.push((
+            "out.opus",
+            "libopus",
+            vec!["-b:a", "160k", "-ar", "48000", "-f", "opus"],
+        ));
+    }
     if ffmpeg.has_encoder("aac_at").expect("encoders") {
         outputs.push(("out.m4a", "aac_at", vec!["-b:a", "256k"]));
     }

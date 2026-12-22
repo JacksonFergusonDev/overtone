@@ -13,6 +13,7 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use overtone_model::AudioFormat;
 use symphonia::core::codecs::audio::well_known::profiles::{
@@ -20,16 +21,33 @@ use symphonia::core::codecs::audio::well_known::profiles::{
 };
 use symphonia::core::codecs::audio::well_known::{
     CODEC_ID_AAC, CODEC_ID_ALAC, CODEC_ID_FLAC, CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3,
+    CODEC_ID_OPUS, CODEC_ID_VORBIS,
 };
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::registry::CodecRegistry;
+use symphonia::core::common::Tier;
 use symphonia::core::errors::{Error as SymphoniaError, SeekErrorKind};
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Track, TrackType};
 use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase, Timestamp};
+use symphonia_opus::OpusDecoder;
 
 use crate::AudioError;
+
+/// Shared Symphonia codec registry with all enabled built-in decoders plus
+/// `symphonia-opus` registered at [`Tier::Fallback`] (so a future first-party
+/// Symphonia Opus decoder supersedes it automatically).
+pub(crate) fn codecs() -> &'static CodecRegistry {
+    static REGISTRY: OnceLock<CodecRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut registry = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut registry);
+        registry.register_audio_decoder_at_tier::<OpusDecoder>(Tier::Fallback);
+        registry
+    })
+}
 
 /// Read buffer for the media source. Larger than symphonia's default to cut
 /// syscalls on big lossless files.
@@ -40,10 +58,88 @@ const READ_BUFFER_BYTES: usize = 1 << 20;
 const MAX_CONSECUTIVE_DECODE_ERRORS: u32 = 100_000;
 
 /// Frames decoded and dropped before a lossy seek target. MDCT codecs
-/// (AAC, MP3) build each frame from overlap with the previous one, so the
-/// first packet after a seek is wrong until the decoder has warmed up; two
+/// (AAC, MP3) build each frame from overlap with the previous one, so
+/// the first packet after a seek is wrong until the decoder has warmed up; two
 /// AAC frames cover it, like mpv's audio preroll.
 const LOSSY_SEEK_PREROLL_FRAMES: u64 = 2_048;
+
+/// Frames of Opus decoded before a seek target, 240 ms, so the decoder's
+/// state converges on that of one that read from the start. RFC 7845 asks for
+/// at least 80 ms, after which a steady tone is still up to 16% off; after
+/// 240 ms no difference is left to hear (see `tests/ogg_timeline.rs`).
+const OPUS_SEEK_PREROLL_FRAMES: u64 = 11_520;
+
+/// Frames of Vorbis decoded before a seek target: the longest block. The
+/// decoder emits nothing for the first packet after a reset.
+const VORBIS_SEEK_PREROLL_FRAMES: u64 = 8_192;
+
+/// Symphonia's Ogg reader works out a page's start from its end, which is
+/// wrong for a stream's last page when it holds encoder padding, unless the
+/// page before it was read too. Seeks this close to the end start this much
+/// earlier, so that page is read.
+const OGG_TAIL_SECONDS: u64 = 6;
+
+/// Where an Ogg stream is on the file's timeline.
+///
+/// Ogg packets carry sample-exact timestamps, so what to drop (encoder
+/// priming, seek preroll) follows from them. A chained file, such as recorded
+/// internet radio, is several streams ("links") back to back, each with its
+/// own timestamps and its own priming.
+#[derive(Debug, Clone, Copy)]
+struct OggPosition {
+    /// Timestamp of the first sample to play in this link, after priming.
+    origin_ts: i64,
+    /// Timestamp of the link's first packet.
+    start_ts: i64,
+    /// Timestamp of the end of the link, if known.
+    end_ts: Option<i64>,
+    /// End of the last packet read from the link.
+    read_ts: i64,
+    /// Frame of the file's timeline at which this link starts.
+    link_start: i64,
+    /// Whether this is a link after the first.
+    chained: bool,
+    /// Samples before this frame of the timeline are dropped.
+    target: i64,
+}
+
+impl OggPosition {
+    fn new(track: &Track) -> Self {
+        let start_ts = track.start_ts.get();
+        let origin_ts = start_ts.saturating_add(i64::from(track.delay.unwrap_or(0)));
+        Self {
+            origin_ts,
+            start_ts,
+            end_ts: track.num_frames.and_then(|n| i64::try_from(n).ok()),
+            read_ts: origin_ts,
+            link_start: 0,
+            chained: false,
+            target: 0,
+        }
+    }
+
+    /// The position at the start of `track`, the link after this one.
+    fn next_link(&self, track: &Track) -> Self {
+        Self {
+            link_start: self.frame_at(self.read_ts).max(self.link_start),
+            chained: true,
+            target: self.target,
+            ..Self::new(track)
+        }
+    }
+
+    /// The frame of the file's timeline at timestamp `ts` of this link.
+    fn frame_at(&self, ts: i64) -> i64 {
+        ts.saturating_sub(self.origin_ts)
+            .saturating_add(self.link_start)
+    }
+
+    /// Playable frames in this link, if known.
+    fn frames(&self) -> Option<u64> {
+        self.end_ts
+            .map(|end| u64::try_from(end.saturating_sub(self.origin_ts)).unwrap_or(0))
+    }
+}
 
 /// What the container and codec headers declare about a stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +179,8 @@ pub struct Decoder {
     skip_frames: u64,
     /// Set when a seek lands past the end of the stream.
     at_end: bool,
+    /// Position in an Ogg file; `None` for every other container.
+    ogg: Option<OggPosition>,
     packet_bytes: u64,
     decoded_frames: u64,
     skipped_packets: u64,
@@ -132,7 +230,8 @@ impl Decoder {
             })?;
         let track_id = track.id;
         let time_base = track.time_base;
-        let frames_hint = track.num_frames;
+        let ogg = (container == "ogg").then(|| OggPosition::new(track));
+        let frames_hint = ogg.map_or(track.num_frames, |ogg| ogg.frames());
         let params = track
             .codec_params
             .as_ref()
@@ -175,7 +274,7 @@ impl Decoder {
             });
         }
 
-        let decoder = symphonia::default::get_codecs()
+        let decoder = codecs()
             .make_audio_decoder(&params, &AudioDecoderOptions::default())
             .map_err(|err| AudioError::UnsupportedCodec {
                 path: path.to_path_buf(),
@@ -208,6 +307,7 @@ impl Decoder {
             samples: Vec::new(),
             skip_frames: 0,
             at_end: false,
+            ogg,
             packet_bytes: 0,
             decoded_frames: 0,
             skipped_packets: 0,
@@ -240,6 +340,9 @@ impl Decoder {
     /// in between are decoded and dropped, like mpv's precise seeks. A
     /// stream that can't seek is reopened and decoded forward from the start.
     pub fn seek_to_frame(&mut self, frame: u64) -> Result<(), AudioError> {
+        if self.ogg.is_some() {
+            return self.seek_ogg(frame);
+        }
         self.at_end = false;
         let preroll = if self.info.format.is_lossless() {
             0
@@ -266,6 +369,90 @@ impl Decoder {
             }
             Err(_) => self.reopen_and_skip(frame),
         }
+    }
+
+    /// Frames to decode and drop before a seek target in an Ogg file.
+    fn ogg_preroll(&self) -> u64 {
+        match self.info.format {
+            AudioFormat::Opus => OPUS_SEEK_PREROLL_FRAMES,
+            AudioFormat::Vorbis => VORBIS_SEEK_PREROLL_FRAMES,
+            _ => 0,
+        }
+    }
+
+    /// [`Self::seek_to_frame`] for Ogg. Seeks inside the first link use the
+    /// container's own seek. The reader can't seek to a later link, so those
+    /// walk the packets from the start, which only reads them.
+    fn seek_ogg(&mut self, frame: u64) -> Result<(), AudioError> {
+        if self.ogg.is_some_and(|ogg| ogg.chained) {
+            *self = Self::open(&self.path)?;
+        }
+        let Some(ogg) = self.ogg else {
+            return self.reopen_and_skip(frame);
+        };
+        let target = i64::try_from(frame).unwrap_or(i64::MAX);
+        let mut preroll = self.ogg_preroll();
+        if let Some(frames) = ogg.frames() {
+            if frame >= frames {
+                *self = Self::open(&self.path)?;
+                self.set_ogg_target(target);
+                return Ok(());
+            }
+            let tail = OGG_TAIL_SECONDS * u64::from(self.info.sample_rate_hz);
+            if frames - frame < tail {
+                preroll = preroll.max(tail);
+            }
+        }
+        let ts = ogg
+            .origin_ts
+            .saturating_add(target)
+            .saturating_sub_unsigned(preroll)
+            .max(ogg.start_ts);
+        let to = SeekTo::Timestamp {
+            ts: Timestamp::new(ts),
+            track_id: self.track_id,
+        };
+        if self.reader.seek(SeekMode::Accurate, to).is_ok() {
+            self.codec.reset();
+        } else {
+            *self = Self::open(&self.path)?;
+        }
+        self.set_ogg_target(target);
+        Ok(())
+    }
+
+    fn set_ogg_target(&mut self, target: i64) {
+        if let Some(ogg) = &mut self.ogg {
+            ogg.target = target;
+        }
+    }
+
+    /// Continues with the next link of a chained Ogg file, which the reader
+    /// has already moved to.
+    fn start_next_link(&mut self) -> Result<(), AudioError> {
+        let Some(track) = self.reader.default_track(TrackType::Audio) else {
+            return Err(self.corrupt("a later part of the file has no audio track"));
+        };
+        let params = track.codec_params.as_ref().and_then(|p| p.audio());
+        let Some(params) = params else {
+            return Err(self.corrupt("a later part of the file has no codec parameters"));
+        };
+        let channels = params
+            .channels
+            .as_ref()
+            .and_then(|c| u16::try_from(c.count()).ok());
+        // Callers read the rate and channels once, at the start.
+        if params.sample_rate != Some(self.info.sample_rate_hz)
+            || channels != Some(self.info.channels)
+        {
+            return Err(self.corrupt("the sample rate or channels change partway through"));
+        }
+        self.codec = codecs()
+            .make_audio_decoder(params, &AudioDecoderOptions::default())
+            .map_err(|err| decode_error(&self.path, &err))?;
+        self.track_id = track.id;
+        self.ogg = self.ogg.map(|ogg| ogg.next_link(track));
+        Ok(())
     }
 
     /// `frame` as a seek target in the track's own timebase, rounded down,
@@ -333,6 +520,10 @@ impl Decoder {
                 {
                     return Ok(None);
                 }
+                Err(SymphoniaError::ResetRequired) if self.ogg.is_some() => {
+                    self.start_next_link()?;
+                    continue;
+                }
                 Err(SymphoniaError::DecodeError(_)) => {
                     consecutive_errors += 1;
                     self.skipped_packets += 1;
@@ -345,6 +536,18 @@ impl Decoder {
             };
             if packet.track_id != self.track_id {
                 continue;
+            }
+            let ogg_preroll = i64::try_from(self.ogg_preroll()).unwrap_or(0);
+            if let Some(ogg) = &mut self.ogg {
+                ogg.read_ts = packet
+                    .pts
+                    .saturating_add(packet.trim_start)
+                    .saturating_add(packet.dur)
+                    .get();
+                // Far before a seek target: read past it without decoding.
+                if ogg.frame_at(ogg.read_ts).saturating_add(ogg_preroll) < ogg.target {
+                    continue;
+                }
             }
             self.packet_bytes += packet.data.len() as u64;
             match self.codec.decode(&packet) {
@@ -360,6 +563,36 @@ impl Decoder {
                         self.info.channels = u16::try_from(channels).unwrap_or(u16::MAX);
                     }
                     buffer.copy_to_vec_interleaved(&mut self.samples);
+                    if let Some(ogg) = self.ogg {
+                        // The Vorbis decoder trims its padding; Opus leaves it.
+                        if self.info.format == AudioFormat::Opus {
+                            let padding = usize::try_from(packet.trim_end.get())
+                                .unwrap_or(usize::MAX)
+                                .min(buffer.frames());
+                            self.samples
+                                .truncate((buffer.frames() - padding) * channels);
+                        }
+                        let frames = self.samples.len() / channels;
+                        let end = ogg.frame_at(ogg.read_ts);
+                        let start = end.saturating_sub_unsigned(frames as u64);
+                        let before = |frame: i64| {
+                            usize::try_from(frame.saturating_sub(start))
+                                .unwrap_or(0)
+                                .min(frames)
+                        };
+                        let priming = before(ogg.link_start);
+                        self.decoded_frames += (frames - priming) as u64;
+                        self.samples
+                            .drain(..priming.max(before(ogg.target)) * channels);
+                        if self.samples.is_empty() {
+                            continue;
+                        }
+                        return Ok(Some(Block {
+                            samples: &self.samples,
+                            channels,
+                            sample_rate: self.info.sample_rate_hz,
+                        }));
+                    }
                     let frames = buffer.frames() as u64;
                     self.decoded_frames += frames;
                     if self.skip_frames > 0 {
@@ -406,6 +639,10 @@ fn classify(codec: symphonia::core::codecs::audio::AudioCodecId, container: &str
         AudioFormat::Mp3
     } else if codec == CODEC_ID_AAC {
         AudioFormat::Aac
+    } else if codec == CODEC_ID_OPUS {
+        AudioFormat::Opus
+    } else if codec == CODEC_ID_VORBIS {
+        AudioFormat::Vorbis
     } else {
         // Every other codec symphonia is built with here is PCM, so the
         // container decides.

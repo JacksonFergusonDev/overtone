@@ -22,6 +22,11 @@ pub enum AudioFormat {
     Mp3,
     /// AAC in an MP4 container.
     Aac,
+    Opus,
+    Vorbis,
+    /// Anything else, including a format that a newer version of the app on the
+    /// other side of a companion sync knows and this one doesn't.
+    #[serde(other)]
     Other,
 }
 
@@ -34,6 +39,8 @@ impl AudioFormat {
             Self::Alac => "alac",
             Self::Mp3 => "mp3",
             Self::Aac => "aac",
+            Self::Opus => "opus",
+            Self::Vorbis => "vorbis",
             Self::Other => "other",
         }
     }
@@ -46,6 +53,8 @@ impl AudioFormat {
             "alac" => Self::Alac,
             "mp3" => Self::Mp3,
             "aac" => Self::Aac,
+            "opus" => Self::Opus,
+            "vorbis" => Self::Vorbis,
             "other" => Self::Other,
             _ => return None,
         })
@@ -57,7 +66,8 @@ impl AudioFormat {
     }
 
     /// Guesses the format from a file extension, before decoding confirms it.
-    /// `.m4a` returns `None` because it can hold either AAC or ALAC.
+    /// `.m4a` returns `None` because it can hold either AAC or ALAC, and
+    /// `.ogg`/`.oga` return `None` because Ogg can hold Vorbis, Opus, or FLAC.
     pub fn from_extension(extension: &str) -> Option<Self> {
         Some(match extension.to_ascii_lowercase().as_str() {
             "flac" => Self::Flac,
@@ -65,6 +75,7 @@ impl AudioFormat {
             "aif" | "aiff" | "aifc" => Self::Aiff,
             "mp3" => Self::Mp3,
             "aac" => Self::Aac,
+            "opus" => Self::Opus,
             _ => return None,
         })
     }
@@ -72,7 +83,8 @@ impl AudioFormat {
 
 /// File extensions Overtone scans as audio.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
-    "flac", "wav", "wave", "aif", "aiff", "aifc", "mp3", "m4a", "aac", "alac", "mp4",
+    "flac", "wav", "wave", "aif", "aiff", "aifc", "mp3", "m4a", "aac", "alac", "mp4", "opus",
+    "ogg", "oga",
 ];
 
 /// Whether `extension` (without the dot, any case) is one Overtone scans.
@@ -164,6 +176,8 @@ mod tests {
             AudioFormat::Alac,
             AudioFormat::Mp3,
             AudioFormat::Aac,
+            AudioFormat::Opus,
+            AudioFormat::Vorbis,
             AudioFormat::Other,
         ] {
             assert_eq!(AudioFormat::parse(format.as_str()), Some(format));
@@ -174,10 +188,15 @@ mod tests {
     fn recognizes_audio_extensions_case_insensitively() {
         assert!(is_audio_extension("FLAC"));
         assert!(is_audio_extension("m4a"));
+        assert!(is_audio_extension("OPUS"));
+        assert!(is_audio_extension("ogg"));
+        assert!(is_audio_extension("oga"));
         assert!(!is_audio_extension("jpg"));
         assert!(!is_audio_extension("nfo"));
         assert_eq!(AudioFormat::from_extension("AIF"), Some(AudioFormat::Aiff));
+        assert_eq!(AudioFormat::from_extension("opus"), Some(AudioFormat::Opus));
         assert_eq!(AudioFormat::from_extension("m4a"), None);
+        assert_eq!(AudioFormat::from_extension("ogg"), None);
     }
 
     #[test]
@@ -185,6 +204,17 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&TrackId(42)).expect("serialize"),
             "42"
+        );
+    }
+
+    #[test]
+    fn a_format_from_a_newer_version_reads_as_other() {
+        let read = |json: &str| serde_json::from_str::<AudioFormat>(json).expect("format");
+        assert_eq!(read(r#""musepack""#), AudioFormat::Other);
+        assert_eq!(read(r#""opus""#), AudioFormat::Opus);
+        assert_eq!(
+            serde_json::to_string(&AudioFormat::Other).expect("json"),
+            r#""other""#
         );
     }
 }
