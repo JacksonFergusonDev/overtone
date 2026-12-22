@@ -165,6 +165,9 @@ struct Job {
     /// MP3, AAC, or unknown: decoders trim encoder padding, so lengths
     /// differ by more than a lossless round trip.
     source_lossy: bool,
+    /// Opus or Vorbis in Ogg, where ffmpeg finds the tags on the audio stream
+    /// rather than on the file.
+    source_tags_on_stream: bool,
     duration_ms: Option<u64>,
     tags: Vec<(String, String)>,
     mode: Mode,
@@ -279,7 +282,12 @@ fn ffmpeg_args(job: &Job, ffmpeg_caps: &Caps, temp: &Path) -> Vec<OsString> {
             .map(OsString::from),
         );
     }
-    args.extend(["-map_metadata", "0"].map(OsString::from));
+    // Naming a stream here stops ffmpeg from copying stream tags to stream
+    // tags, which is what an Ogg copy of an Ogg file needs.
+    let stream_to_file =
+        job.source_tags_on_stream && !matches!(container, AudioFormat::Opus | AudioFormat::Vorbis);
+    let tags_from = if stream_to_file { "0:s:a:0" } else { "0" };
+    args.extend(["-map_metadata", tags_from].map(OsString::from));
     for (key, value) in &job.tags {
         args.push("-metadata".into());
         args.push(format!("{key}={value}").into());
@@ -533,6 +541,10 @@ fn job(
         source_lossy: !matches!(
             track.properties.format,
             Some(AudioFormat::Flac | AudioFormat::Wav | AudioFormat::Aiff | AudioFormat::Alac)
+        ),
+        source_tags_on_stream: matches!(
+            track.properties.format,
+            Some(AudioFormat::Opus | AudioFormat::Vorbis)
         ),
         duration_ms: track.properties.duration_ms,
         tags: tags_for(library, id, container)?,
@@ -890,6 +902,76 @@ mod tests {
         )
         .expect_err("no players");
         assert_eq!(err.code(), "export_refused");
+    }
+
+    /// ffmpeg reads the tags of an Ogg file as the audio stream's, so an
+    /// export that copies only the file's own tags loses them.
+    #[test]
+    fn exports_from_opus_and_vorbis_keep_tags_the_library_does_not_hold() {
+        let Ok(ffmpeg) = Ffmpeg::locate() else {
+            eprintln!("skipping: needs ffmpeg");
+            return;
+        };
+        let mut temp = TempLibrary::new();
+        for (name, format) in [
+            ("opus.ogg", AudioFormat::Opus),
+            ("vorbis.ogg", AudioFormat::Vorbis),
+        ] {
+            let source = temp.dir.path().join(name);
+            let status = std::process::Command::new(ffmpeg.path())
+                .args(["-nostdin", "-v", "error", "-i"])
+                .arg(
+                    Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../ffmpeg/tests/fixtures")
+                        .join(name),
+                )
+                .args(["-c", "copy", "-metadata:s:a:0", "REMIXER=The Remixer"])
+                .args(["-metadata:s:a:0", "title=Old Title"])
+                .arg(&source)
+                .status()
+                .expect("run ffmpeg");
+            assert!(status.success());
+            let (id, _) = temp
+                .library
+                .upsert_scanned(&ScannedTrack {
+                    path: source.display().to_string(),
+                    file_size: 1,
+                    modified_at: 1,
+                    audio_hash: None,
+                    properties: AudioProperties {
+                        format: Some(format),
+                        ..AudioProperties::default()
+                    },
+                    tags: TrackTags {
+                        title: Some("Library Title".into()),
+                        ..TrackTags::default()
+                    },
+                    embedded: overtone_model::EmbeddedKeyBpm::default(),
+                })
+                .expect("insert");
+            for export in [ExportFormat::Flac, ExportFormat::Aiff] {
+                let report = export_tracks(
+                    &temp.library,
+                    &[id],
+                    &temp.dir.path().join("out"),
+                    &ExportSettings {
+                        format: export,
+                        bitrate_kbps: None,
+                        sample_rate_hz: None,
+                        bit_depth: None,
+                    },
+                    &ExportOptions::default(),
+                    &|_| {},
+                )
+                .expect("export");
+                assert!(report.failures.is_empty(), "{report:?}");
+                let bytes = std::fs::read(&report.exported[0].path).expect("read");
+                let has = |text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+                assert!(has("The Remixer"), "{name} as {export:?}");
+                assert!(has("Library Title"), "{name} as {export:?}");
+                assert!(!has("Old Title"), "{name} as {export:?}");
+            }
+        }
     }
 
     #[test]
