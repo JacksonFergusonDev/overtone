@@ -35,6 +35,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0025_companion_music_maps.sql"),
     include_str!("../migrations/0026_collection_import.sql"),
     include_str!("../migrations/0027_companion_opus.sql"),
+    include_str!("../migrations/0028_opus_vorbis_tracks.sql"),
 ];
 
 /// Schema version this build creates and understands.
@@ -271,8 +272,8 @@ mod tests {
         conn.execute_batch(
             "INSERT INTO tracks (id, path, file_size, modified_at, added_at, updated_at)
                  VALUES (1, '/m/a.flac', 100, 1, 1, 1);
-             INSERT INTO companion_hosts (host_id, name, base_url, token, audio_quality, created_at, catalog_epoch)
-                 VALUES ('mac', 'Mac', 'http://mac', 't', 'aac256', 1, 'ep-1');
+             INSERT INTO companion_hosts (host_id, name, base_url, token, audio_quality, created_at, catalog_epoch, last_rev)
+                 VALUES ('mac', 'Mac', 'http://mac', 't', 'aac256', 1, 'ep-1', 7);
              INSERT INTO companion_tracks (track_id, host_id, remote_track_id, cache_quality, remote_waveform_at, remote_music_map_at)
                  VALUES (1, 'mac', 42, 'aac256', 10, 20);
              INSERT INTO companion_pinned_vibes (host_id, vibe_slug, pinned_at)
@@ -280,7 +281,7 @@ mod tests {
         )
         .expect("seed v26");
 
-        apply(&mut conn).expect("migrate to v27");
+        apply(&mut conn).expect("migrate");
 
         let fk_still_on: bool = conn
             .pragma_query_value(None, "foreign_keys", |row| row.get(0))
@@ -289,7 +290,9 @@ mod tests {
 
         let one = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).expect("query") };
         assert_eq!(
-            one("SELECT COUNT(*) FROM companion_hosts WHERE catalog_epoch = 'ep-1'"),
+            one(
+                "SELECT COUNT(*) FROM companion_hosts WHERE catalog_epoch = 'ep-1' AND last_rev = 0"
+            ),
             1
         );
         assert_eq!(
@@ -313,5 +316,70 @@ mod tests {
             [],
         )
         .expect("opus128 track cache quality");
+    }
+
+    #[test]
+    fn tracks_accept_opus_and_vorbis_and_keep_everything_attached_to_them() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("fk on");
+        apply_up_to(&mut conn, 27).expect("v27 schema");
+        conn.execute_batch(
+            "INSERT INTO tracks (id, path, file_size, modified_at, audio_hash, format, title,
+                                 added_at, updated_at, isrc, embedded_key, reader_version)
+                 VALUES (7, '/m/a.flac', 100, 2, 'hash', 'flac', 'A', 3, 4, 'ISRC', '8A', 5);
+             INSERT INTO track_field_overrides (track_id, field, value, source, set_at)
+                 VALUES (7, 'title', 'Mine', 'user', 1);",
+        )
+        .expect("seed v27");
+        // Everything attached to the table, by name and with its text.
+        let attached = |conn: &Connection| -> Vec<(String, String)> {
+            conn.prepare(
+                "SELECT name, sql FROM sqlite_master
+                 WHERE tbl_name = 'tracks' AND type != 'table' AND sql IS NOT NULL ORDER BY name",
+            )
+            .and_then(|mut stmt| {
+                stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect()
+            })
+            .expect("schema")
+        };
+        let columns = |conn: &Connection| -> Vec<String> {
+            conn.prepare("SELECT name FROM pragma_table_info('tracks')")
+                .and_then(|mut stmt| stmt.query_map([], |row| row.get(0))?.collect())
+                .expect("columns")
+        };
+        let one = |conn: &Connection, sql: &str| -> i64 {
+            conn.query_row(sql, [], |row| row.get(0)).expect("query")
+        };
+        let before = (attached(&conn), columns(&conn));
+        let rev = one(&conn, "SELECT rev FROM companion_revision");
+
+        apply_up_to(&mut conn, 28).expect("migrate to v28");
+
+        assert_eq!((attached(&conn), columns(&conn)), before);
+        assert_eq!(one(&conn, "SELECT rev FROM companion_revision"), rev);
+        assert_eq!(
+            one(
+                &conn,
+                "SELECT COUNT(*) FROM tracks WHERE id = 7 AND path = '/m/a.flac'
+                 AND file_size = 100 AND modified_at = 2 AND audio_hash = 'hash'
+                 AND format = 'flac' AND title = 'A' AND added_at = 3 AND updated_at = 4
+                 AND isrc = 'ISRC' AND embedded_key = '8A' AND reader_version = 5"
+            ),
+            1
+        );
+        assert_eq!(one(&conn, "SELECT COUNT(*) FROM track_field_overrides"), 1);
+        conn.execute_batch(
+            "INSERT INTO tracks (path, file_size, modified_at, format, added_at, updated_at)
+                 VALUES ('/m/b.opus', 1, 1, 'opus', 1, 1), ('/m/c.ogg', 1, 1, 'vorbis', 1, 1);
+             DELETE FROM tracks WHERE id = 7;",
+        )
+        .expect("new formats");
+        assert_eq!(
+            one(&conn, "SELECT COUNT(*) FROM track_field_overrides"),
+            0,
+            "deleting a track still deletes what belongs to it"
+        );
     }
 }

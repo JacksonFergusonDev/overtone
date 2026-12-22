@@ -24,6 +24,9 @@ pub enum AudioFormat {
     Aac,
     Opus,
     Vorbis,
+    /// Anything else, including a format that a newer version of the app on the
+    /// other side of a companion sync knows and this one doesn't.
+    #[serde(other)]
     Other,
 }
 
@@ -201,6 +204,17 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&TrackId(42)).expect("serialize"),
             "42"
+        );
+    }
+
+    #[test]
+    fn a_format_from_a_newer_version_reads_as_other() {
+        let read = |json: &str| serde_json::from_str::<AudioFormat>(json).expect("format");
+        assert_eq!(read(r#""musepack""#), AudioFormat::Other);
+        assert_eq!(read(r#""opus""#), AudioFormat::Opus);
+        assert_eq!(
+            serde_json::to_string(&AudioFormat::Other).expect("json"),
+            r#""other""#
         );
     }
 }

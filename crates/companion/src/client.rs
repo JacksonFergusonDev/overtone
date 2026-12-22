@@ -18,8 +18,9 @@ use ts_rs::TS;
 use crate::CompanionError;
 use crate::catalog::{SyncImportStats, drop_cached_audio, import_catalog};
 use crate::protocol::{
-    CatalogResponse, CompanionOp, CompanionOpEnvelope, HealthResponse, IdentityResponse,
-    MusicMapResponse, OpsBatchRequest, OpsBatchResponse, PairRequest, PairResponse,
+    CATALOG_FORMATS, CatalogResponse, CompanionOp, CompanionOpEnvelope, HealthResponse,
+    IdentityResponse, MusicMapResponse, OpsBatchRequest, OpsBatchResponse, PairRequest,
+    PairResponse,
 };
 use crate::token::now_millis;
 
@@ -197,7 +198,10 @@ impl CompanionClient {
         since_rev: u64,
         epoch: Option<&str>,
     ) -> Result<CatalogResponse, CompanionError> {
-        let mut url = format!("{}/v1/catalog?since_rev={since_rev}", self.base_url);
+        let mut url = format!(
+            "{}/v1/catalog?since_rev={since_rev}&formats={CATALOG_FORMATS}",
+            self.base_url
+        );
         // Hosts name epochs with hex digits. Anything else is not sent, rather
         // than put into the address as it is.
         if let Some(epoch) = epoch.filter(|e| is_plain_epoch(e)) {
@@ -603,6 +607,14 @@ pub fn ensure_track_cached(
         return Ok(existing.clone());
     }
 
+    let client = CompanionClient::new(&host.base_url, &host.token);
+    let folder = cache_dir.join(&host.host_id);
+    let download = |quality: CompanionAudioQuality, ext: &str| {
+        let dest = folder.join(format!("{}-{}.{ext}", ct.remote_track_id, quality.as_str()));
+        client
+            .download_audio(ct.remote_track_id, quality, &dest)
+            .map(|bytes| (dest, bytes))
+    };
     let ext = match host.audio_quality {
         CompanionAudioQuality::Original => {
             let track = lib.track(track_id)?;
@@ -616,14 +628,20 @@ pub fn ensure_track_cached(
         CompanionAudioQuality::Aac256 | CompanionAudioQuality::Aac192 => "m4a".to_string(),
     };
 
-    let dest_path = cache_dir.join(&host.host_id).join(format!(
-        "{}-{}.{ext}",
-        ct.remote_track_id,
-        host.audio_quality.as_str()
-    ));
-
-    let client = CompanionClient::new(&host.base_url, &host.token);
-    let bytes = client.download_audio(ct.remote_track_id, host.audio_quality, &dest_path)?;
+    let (dest_path, bytes) = match download(host.audio_quality, &ext) {
+        // A desktop from before Opus refuses the quality by name. Its best
+        // compact copy stands in, stored as the quality that was asked for so
+        // that it isn't downloaded again on every play.
+        Err(CompanionError::HttpStatus { status: 400, .. })
+            if matches!(
+                host.audio_quality,
+                CompanionAudioQuality::Opus160 | CompanionAudioQuality::Opus128
+            ) =>
+        {
+            download(CompanionAudioQuality::Aac256, "m4a")?
+        }
+        other => other?,
+    };
 
     if let Some(old) = ct.cache_path
         && old != dest_path

@@ -4,6 +4,9 @@
 -- disables foreign_keys outside the transaction and runs foreign_key_check
 -- afterward so child rows in companion_tracks, companion_pinned_vibes,
 -- companion_outbox, companion_vibes, mirror_hosts, and mirror_tracks survive.
+--
+-- last_rev goes back to 0, so the next sync takes the whole catalog: until now
+-- this device was told that Opus and Vorbis tracks are of an unknown format.
 
 CREATE TABLE companion_hosts_new (
     host_id        TEXT PRIMARY KEY,
@@ -23,7 +26,7 @@ INSERT INTO companion_hosts_new (
     audio_quality, cache_limit_mb, created_at, catalog_epoch
 )
 SELECT
-    host_id, name, base_url, token, last_rev, last_synced_at,
+    host_id, name, base_url, token, 0, last_synced_at,
     audio_quality, cache_limit_mb, created_at, catalog_epoch
 FROM companion_hosts;
 DROP TABLE companion_hosts;
