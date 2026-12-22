@@ -65,10 +65,9 @@ fn span(kind: Kind) -> (f32, f32, f32) {
     }
 }
 
-/// How long a transition lasts. A switch you click takes a beat, or the
-/// fewest beats that reach the shortest length. One made by Shuffle takes a
-/// bar if that fits. Where nothing fits, or there is no beat grid, it takes
-/// the kind's usual length.
+/// Manual switches last 400 ms. Shuffle takes a bar if that fits, or the
+/// fewest beats that reach the shortest length. Without a usable grid or a
+/// matching length it takes the kind's usual length.
 pub fn length(kind: Kind, shuffled: bool, beat: &BeatState) -> Duration {
     if !shuffled {
         return Duration::from_millis(400);
