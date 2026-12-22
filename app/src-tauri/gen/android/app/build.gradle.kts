@@ -100,3 +100,5 @@ dependencies {
 }
 
 apply(from = file("tauri.build.gradle.kts"))
+
+// Demonstrates that a Gradle-only pull request skips the native jobs.
