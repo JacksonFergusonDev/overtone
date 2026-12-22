@@ -7,7 +7,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -19,14 +19,16 @@ DEADLINE = 60.0
 
 
 @pytest.fixture(autouse=True)
-def repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+def repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
     # A push hook exports GIT_DIR, and runs these tests with a turn of its own.
     for name in [name for name in os.environ if name.startswith("GIT_")]:
         monkeypatch.delenv(name)
     monkeypatch.delenv(one_at_a_time.HELD, raising=False)
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     monkeypatch.chdir(tmp_path)
-    return tmp_path
+    yield tmp_path
+    # Ends any command that a failed test left running.
+    (tmp_path / "go").touch()
 
 
 def start(code: str, *args: str) -> subprocess.Popen[str]:
