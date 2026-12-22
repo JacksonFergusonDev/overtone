@@ -19,6 +19,7 @@ engineering/decisions/test-runner-and-dependency-checks.md.
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
 import shutil
@@ -92,19 +93,20 @@ def run(command: list[str], env: dict[str, str]) -> int:
     """Runs the command, passing on signals, and returns its exit status."""
     try:
         # Python doesn't pass the lock's file on, so a process that the command
-        # leaves behind can't keep the turn.
-        child = subprocess.Popen(command, env=env)
+        # leaves behind can't keep the turn. A new session lets forwarded signals
+        # reach grandchildren (such as cargo inside `bash -c`).
+        child = subprocess.Popen(command, env=env, start_new_session=True)
     except OSError as error:
         say(f"Couldn't run {command[0]}: {error}")
         return 127
 
     def forward(number: int, _frame: object) -> None:
-        child.send_signal(number)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child.pid, number)
 
     signal.signal(signal.SIGTERM, forward)
     signal.signal(signal.SIGHUP, forward)
-    # Ctrl-C reaches the command by itself. Keep the turn until it has stopped.
-    signal.signal(signal.SIGINT, lambda _number, _frame: None)
+    signal.signal(signal.SIGINT, forward)
     status = child.wait()
     return 128 - status if status < 0 else status
 
@@ -117,7 +119,10 @@ def main(command: list[str]) -> int:
     if path is None:
         return run(low_priority(command), dict(os.environ))
     with path.open("a+", encoding="utf-8") as lock:
-        wait_for_turn(lock)
+        try:
+            wait_for_turn(lock)
+        except KeyboardInterrupt:
+            return 128 + signal.SIGINT
         text = " ".join(" ".join(command).split())
         lock.write(f"{Path.cwd()} to finish `{text[:120]}`\n")
         lock.flush()

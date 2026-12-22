@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+import selectors
 import signal
 import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import IO
 
 import pytest
 
@@ -47,6 +49,16 @@ def wait_for(what: str, ready: Callable[[], bool]) -> None:
         time.sleep(0.02)
 
 
+def read_line(stream: IO[str], what: str) -> str:
+    selector = selectors.DefaultSelector()
+    try:
+        selector.register(stream, selectors.EVENT_READ)
+        assert selector.select(DEADLINE), f"timed out waiting for {what}"
+    finally:
+        selector.close()
+    return stream.readline()
+
+
 # Creates the file it is given, then runs until a file called `go` exists.
 HOLD = """
 import pathlib, sys, time
@@ -62,7 +74,7 @@ def test_a_second_command_waits_for_the_first(repo: Path) -> None:
     second = start(HOLD, "second")
     assert second.stderr is not None
     # It says so only after finding the lock taken.
-    waiting = second.stderr.readline()
+    waiting = read_line(second.stderr, "waiting message")
     assert "Waiting for" in waiting, waiting
     assert str(repo.resolve()) in waiting, waiting
     assert not (repo / "second").exists()
@@ -89,6 +101,60 @@ def test_stopping_it_stops_the_command(repo: Path) -> None:
     wait_for("the command", (repo / "first").exists)
     held.terminate()
     assert held.wait(DEADLINE) == 128 + signal.SIGTERM
+
+
+def test_stopping_it_stops_a_shell_commands_child(repo: Path) -> None:
+    record_pid = """
+import os, pathlib, time
+tmp = pathlib.Path("child.pid.tmp")
+tmp.write_text(str(os.getpid()))
+tmp.replace("child.pid")
+while not pathlib.Path("go").exists():
+    time.sleep(0.02)
+"""
+    held = subprocess.Popen(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "bash",
+            "-c",
+            f'"{sys.executable}" -c "$1" && true',
+            "_",
+            record_pid,
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    pid_file = repo / "child.pid"
+    wait_for("the inner child", pid_file.exists)
+    child_pid = int(pid_file.read_text())
+    held.terminate()
+    assert held.wait(DEADLINE) == 128 + signal.SIGTERM
+
+    def child_gone() -> bool:
+        try:
+            os.kill(child_pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+
+    wait_for("the inner child to exit", child_gone)
+
+
+def test_interrupting_a_waiter_exits_quietly(repo: Path) -> None:
+    first = start(HOLD, "first")
+    wait_for("the first command", (repo / "first").exists)
+    second = start(HOLD, "second")
+    assert second.stderr is not None
+    waiting = read_line(second.stderr, "waiting message")
+    assert "Waiting for" in waiting, waiting
+    second.send_signal(signal.SIGINT)
+    _, err = second.communicate(timeout=DEADLINE)
+    (repo / "go").touch()
+    assert first.wait(DEADLINE) == 0
+    assert second.returncode == 128 + signal.SIGINT, err
+    assert "Traceback" not in err, err
 
 
 def test_a_nested_call_keeps_the_turn() -> None:
