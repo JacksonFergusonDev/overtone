@@ -124,6 +124,13 @@ export_env() {
         export ANDROID_NDK_HOME="$ndk_dir"
     fi
 
+    # On a Mac, Android gets a build folder of its own, which
+    # scripts/worktree_target.py copies whole into worktrees. Elsewhere, such as
+    # in CI, it stays in target/.
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+        export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/android}"
+    fi
+
     export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 }
 

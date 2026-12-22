@@ -357,3 +357,56 @@ def test_cloned_files_dont_count_as_unshared(tmp_path: Path) -> None:
     wt.clone(original, tmp_path / "copy")
     os.sync()
     assert wt.unshared_bytes(original) == 0
+
+
+def android_build(target: Path, *units: str) -> Path:
+    """An Android build folder: the same units for the host and the phone."""
+    folder = target / "android"
+    build(folder, *units)
+    build(folder / "aarch64-linux-android", *units)
+    return folder
+
+
+def fill_android(worktree: Path, sources: list[Path], work: Path) -> Path | None:
+    return wt.fill(worktree, sources, work, wt.ANDROID_FOLDER, wt.ANDROID_PROFILES)
+
+
+def test_android_crates_all_come_from_one_folder_and_leave_target_alone(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "Cargo.lock").write_text(LOCK)
+    main = android_build(tmp_path / "target", "serde/aa", "serde/ab", "overtone-core/c")
+    # More host units, but none for the phone, so no use to Android.
+    host_only = build(tmp_path / "other", "serde/x", "serde/y", "serde/z", "serde/w")
+    seed, work = tmp_path / "seed", tmp_path / "work"
+    wt.update_seed(seed, [host_only, main], "1.0", work, wt.ANDROID_PROFILES)
+    phone = "aarch64-linux-android"
+    assert built(seed) == built(seed / phone) == {"serde/aa", "serde/ab"}
+
+    worktree = checkout(tmp_path, "one")
+    mine = build(worktree / "target", "forked/bb")
+    build(mine / "android", "serde/zz")
+    assert fill_android(worktree, [host_only, seed], work) == seed
+    android = mine / "android"
+    assert built(android) == built(android / phone) == {"serde/aa", "serde/ab"}
+    assert built(mine) == {"forked/bb"}
+    assert fill_android(worktree, [seed], work) is None
+
+
+def test_android_folder_is_created_without_a_target_folder(tmp_path: Path) -> None:
+    main = android_build(tmp_path / "target", "serde/aa")
+    worktree = checkout(tmp_path, "one")
+    assert fill_android(worktree, [main], tmp_path / "work") == main
+    assert built(worktree / "target" / "android") == {"serde/aa"}
+
+
+def test_prune_reaches_android_builds_and_waits_for_them(tmp_path: Path) -> None:
+    (tmp_path / "Cargo.lock").write_text(LOCK)
+    target, work = tmp_path / "target", tmp_path / "work"
+    deep = target / "android" / "aarch64-linux-android"
+    old = big_build(deep, "overtone-core/a", 5)
+    with (deep / "debug" / ".cargo-lock").open() as building:
+        fcntl.flock(building, fcntl.LOCK_EX)
+        assert wt.prune(target, 0, time.time(), work) == 0
+    assert wt.prune(target, 0, time.time(), work) > 0
+    assert not old.exists()

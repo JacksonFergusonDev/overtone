@@ -157,23 +157,23 @@ android-setup *args:
     scripts/android.sh setup {{ args }}
 
 # Preview the Android app in the local emulator with hot reload (offers to stop a dev server already in the way)
-android-emu: sync
+android-emu: build-cache sync
     scripts/clear_conflicts.py --port 1420 --port 1421
     scripts/android.sh emu
 
 alias android-preview := android-emu
 
 # Run the Android app on a connected phone with hot reload (offers to stop a dev server already in the way)
-android-dev: sync
+android-dev: build-cache sync
     scripts/clear_conflicts.py --port 1420 --port 1421
     scripts/android.sh dev
 
 # Lint the Android Rust crates with clippy (-D warnings)
-android-lint:
+android-lint: build-cache
     scripts/android.sh lint
 
 # Build a local aarch64 debug APK
-android-build: sync
+android-build: build-cache sync
     scripts/android.sh build
 
 # Copy a test music folder (default: local/music, or the free test music) into /sdcard/Music on the emulator or phone in use

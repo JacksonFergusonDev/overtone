@@ -67,6 +67,11 @@ SEED_FOLDER = "worktree-seed"
 # Where agents put worktrees, inside the main checkout.
 AGENT_FOLDERS = (".claude", ".codex", ".antigravity")
 PROFILES = ("debug", "release")
+# On a Mac, scripts/android.sh builds into target/android/. It is copied and
+# kept in a seed of its own, apart from target/.
+ANDROID_FOLDER = Path("target", "android")
+ANDROID_PROFILES = ("debug", "aarch64-linux-android/debug")
+ANDROID_SEED_FOLDER = "worktree-seed-android"
 # Inside the main checkout's target/, so it is on the same volume, ignored by
 # Git, and removed by `cargo clean`.
 WORK_FOLDER = "worktree-targets"
@@ -99,14 +104,16 @@ def third_party(cargo_lock: str) -> set[str]:
     return remote - local
 
 
-def packages(target: Path, allowed: set[str]) -> list[tuple[Path, int]]:
+def packages(
+    target: Path, allowed: set[str], profiles: tuple[str, ...] = PROFILES
+) -> list[tuple[Path, int]]:
     """Each allowed package's folder, relative to `target`, and its unit count.
 
     Cargo keeps a package's compiled units in <profile>/build/<package>/<hash>/.
     Anything laid out another way isn't recognized, and so isn't copied.
     """
     found = []
-    for profile in PROFILES:
+    for profile in profiles:
         with contextlib.suppress(OSError):
             for entry in os.scandir(target / profile / "build"):
                 if entry.name in allowed and entry.is_dir(follow_symlinks=False):
@@ -121,7 +128,12 @@ def unused(target: Path) -> Iterator[bool]:
     files = []
     try:
         # The second pattern is for --target builds, such as Android's.
-        locks = [*target.glob("*/.cargo*lock"), *target.glob("*/*/.cargo*lock")]
+        # The third is for those in target/android/.
+        locks = [
+            lock
+            for depth in ("*", "*/*", "*/*/*")
+            for lock in target.glob(f"{depth}/.cargo*lock")
+        ]
         for path in sorted(locks):
             try:
                 file = path.open()
@@ -151,7 +163,7 @@ def drop_unfinished(copy: Path, started: float) -> None:
     it again at the end, so a unit whose fingerprint is older than the copy was
     complete, or Cargo will see that it wasn't and compile it.
     """
-    for unit in copy.glob("*/build/*/*"):
+    for unit in [*copy.glob("*/build/*/*"), *copy.glob("*/*/build/*/*")]:
         try:
             times = [f.stat().st_mtime for f in (unit / "fingerprint").iterdir()]
         except OSError:
@@ -161,13 +173,57 @@ def drop_unfinished(copy: Path, started: float) -> None:
             shutil.rmtree(unit)
 
 
-def units_of(target: Path, allowed: set[str]) -> list[Path]:
+def units_of(
+    target: Path, allowed: set[str], profiles: tuple[str, ...] = PROFILES
+) -> list[Path]:
     """The allowed packages' units in `target`, relative to it."""
     return [
         package / name
-        for package, _ in packages(target, allowed)
+        for package, _ in packages(target, allowed, profiles)
         for name in os.listdir(target / package)
     ]
+
+
+def profile_of(unit: Path) -> str:
+    """The profile folder of <profile>/build/<package>/<hash>."""
+    return unit.parents[2].as_posix()
+
+
+def lock_of(folder: Path) -> Path | None:
+    """The Cargo.lock of the checkout that a build folder is in."""
+    for parent in folder.parents:
+        if (parent / "Cargo.lock").is_file():
+            return parent / "Cargo.lock"
+    return None
+
+
+def most_complete(
+    candidates: list[Path], profiles: tuple[str, ...], allowed: set[str] | None = None
+) -> tuple[Path | None, list[Path]]:
+    """The candidate with the most third-party units, and those units.
+
+    With `allowed` unset, each candidate's own Cargo.lock says what those are.
+    A --target build needs its host and target units from the same folder, so
+    a folder without units for the last of `profiles` doesn't count there.
+    """
+    best: Path | None = None
+    units: list[Path] = []
+    for candidate in candidates:
+        if candidate.is_symlink():
+            continue
+        names = allowed
+        if names is None:
+            cargo_lock = lock_of(candidate)
+            if cargo_lock is None:
+                continue
+            names = third_party(cargo_lock.read_text())
+        found = units_of(candidate, names, profiles)
+        needed = profiles is ANDROID_PROFILES
+        if needed and not any(profile_of(u) == profiles[-1] for u in found):
+            continue
+        if len(found) > len(units):
+            best, units = candidate, found
+    return best, units
 
 
 def clone_units(source: Path, units: list[Path], partial: Path) -> None:
@@ -190,50 +246,55 @@ def clone_units(source: Path, units: list[Path], partial: Path) -> None:
     drop_unfinished(partial, started)
 
 
-def fill(worktree: Path, sources: list[Path], work: Path) -> Path | None:
-    """Gives `worktree`'s target/ the most complete of `sources`' crates.
+def fill(
+    worktree: Path,
+    sources: list[Path],
+    work: Path,
+    folder: Path = Path("target"),
+    profiles: tuple[str, ...] = PROFILES,
+) -> Path | None:
+    """Gives `worktree`'s `folder` the most complete of `sources`' crates.
 
     A profile that already has at least half as many is left alone. One with
-    fewer is replaced, not added to, unless Cargo is building there. Returns the
-    folder it copied from, or None if nothing was copied. It doesn't wait for
-    builds that are using that folder.
+    fewer is replaced, not added to, unless Cargo is building there. Android's
+    profiles are replaced together. Returns the folder it copied from, or None
+    if nothing was copied. It doesn't wait for builds that are using that
+    folder.
     """
-    destination = worktree / "target"
+    destination = worktree / folder
     cargo_lock = worktree / "Cargo.lock"
     if sys.platform != "darwin" or destination.is_symlink():
         return None
     if not cargo_lock.is_file():
         return None
     allowed = third_party(cargo_lock.read_text())
-    most, source = 0, None
-    for candidate in sources:
-        if candidate != destination and not candidate.is_symlink():
-            units = sum(count for _, count in packages(candidate, allowed))
-            if units > most:
-                most, source = units, candidate
+    others = [source for source in sources if source != destination]
+    source, theirs = most_complete(others, profiles, allowed)
     if source is None:
         return None
 
-    theirs = units_of(source, allowed)
-    mine = units_of(destination, allowed)
+    mine = units_of(destination, allowed, profiles)
     cold = [
         profile
-        for profile in PROFILES
-        if sum(u.parts[0] == profile for u in mine) * 2
-        < sum(u.parts[0] == profile for u in theirs)
+        for profile in profiles
+        if sum(profile_of(u) == profile for u in mine) * 2
+        < sum(profile_of(u) == profile for u in theirs)
     ]
-    wanted = [unit for unit in theirs if unit.parts[0] in cold]
+    if cold and profiles is ANDROID_PROFILES:
+        cold = [p for p in profiles if any(profile_of(u) == p for u in theirs)]
+    wanted = [unit for unit in theirs if profile_of(unit) in cold]
     if not wanted:
         return None
 
     work.mkdir(parents=True, exist_ok=True)
-    partial = work / f"{worktree.name}-{os.getpid()}.partial"
+    partial = work / f"{worktree.name}-{folder.name}-{os.getpid()}.partial"
     try:
         clone_units(source, wanted, partial)
         (partial / "CACHEDIR.TAG").write_text(CACHEDIR_TAG)
         if not os.path.lexists(destination):
-            # Cargo may create target/ meanwhile; then this fails and that
-            # one stays.
+            destination.parent.mkdir(exist_ok=True)
+            # Cargo may create it meanwhile; then this fails and that one
+            # stays.
             partial.rename(destination)
             return source
         with unused(destination) as free:
@@ -241,8 +302,9 @@ def fill(worktree: Path, sources: list[Path], work: Path) -> Path | None:
                 return None
             for profile in cold:
                 if (destination / profile).exists():
-                    name = f"{profile}-{time.time_ns()}.removed"
+                    name = f"{Path(profile).name}-{time.time_ns()}.removed"
                     (destination / profile).rename(work / name)
+                (destination / profile).parent.mkdir(parents=True, exist_ok=True)
                 (partial / profile).rename(destination / profile)
     except OSError as error:
         print(f"Couldn't copy {source}: {error}", file=sys.stderr)
@@ -320,14 +382,15 @@ def describe_size(folder: Path) -> str:
     return f"{size}, {unshared / 1024**3:.1f} GB not shared"
 
 
-def print_status(main: Path, seed: Path, now: float) -> None:
+def print_status(main: Path, seeds: list[Path], now: float) -> None:
     for target in [main / "target", *worktree_targets(main)]:
         if target.is_dir():
             name = "main checkout" if target.parent == main else target.parent.name
             idle = (now - last_used(target)) / 3600
             print(f"{name}: {describe_size(target)}, last used {idle:.1f} h ago")
-    if seed.is_dir():
-        print(f"seed: {describe_size(seed)}")
+    for seed in seeds:
+        if seed.is_dir():
+            print(f"{seed.name}: {describe_size(seed)}")
 
 
 def built_at(folder: Path) -> float:
@@ -349,7 +412,7 @@ def prunable(target: Path, third: set[str]) -> list[Path]:
     """Builds of anything that isn't a third-party crate, and incremental data."""
     found: list[Path] = []
     # A --target build has one more folder level than a native one.
-    for depth in ("*", "*/*"):
+    for depth in ("*", "*/*", "*/*/*"):
         found += target.glob(f"{depth}/incremental/*")
         found += [
             unit
@@ -394,7 +457,13 @@ def prune(target: Path, limit: int, now: float, work: Path) -> int:
     return moved
 
 
-def update_seed(seed: Path, sources: list[Path], toolchain: str, work: Path) -> None:
+def update_seed(
+    seed: Path,
+    sources: list[Path],
+    toolchain: str,
+    work: Path,
+    profiles: tuple[str, ...] = PROFILES,
+) -> None:
     """Keeps `seed` a copy of one build folder's third-party crates.
 
     It is replaced by the most complete folder when that one was built more
@@ -402,15 +471,7 @@ def update_seed(seed: Path, sources: list[Path], toolchain: str, work: Path) -> 
     """
     if sys.platform != "darwin":
         return
-    best: Path | None = None
-    units: list[Path] = []
-    for source in sources:
-        cargo_lock = source.parent / "Cargo.lock"
-        if source.is_symlink() or not cargo_lock.is_file():
-            continue
-        found = units_of(source, third_party(cargo_lock.read_text()))
-        if len(found) > len(units):
-            best, units = source, found
+    best, units = most_complete(sources, profiles)
 
     # A new compiler can't use any of it.
     stamp = seed / "toolchain"
@@ -419,7 +480,12 @@ def update_seed(seed: Path, sources: list[Path], toolchain: str, work: Path) -> 
         seed.rename(work / f"seed-{time.time_ns()}.removed")
     if best is None:
         return
-    kept = [unit for unit in seed.glob("*/build/*/*") if unit.is_dir()]
+    kept = [
+        unit
+        for profile in profiles
+        for unit in seed.glob(f"{profile}/build/*/*")
+        if unit.is_dir()
+    ]
     if kept and (
         len(units) * 2 < len(kept)
         or max(built_at(best / u) for u in units) <= max(map(built_at, kept))
@@ -427,7 +493,7 @@ def update_seed(seed: Path, sources: list[Path], toolchain: str, work: Path) -> 
         return
 
     work.mkdir(parents=True, exist_ok=True)
-    partial = work / f"seed-{os.getpid()}.partial"
+    partial = work / f"{seed.name}-{os.getpid()}.partial"
     try:
         clone_units(best, units, partial)
         (partial / "toolchain").write_text(toolchain)
@@ -464,7 +530,7 @@ def registered_worktrees(main: Path) -> list[Path]:
 
 def last_used(target: Path) -> float:
     """When something last built in `target` or used its worktree."""
-    places = [target, *target.glob("*"), *target.glob("*/*")]
+    places = [target, *target.glob("*"), *target.glob("*/*"), *target.glob("*/*/*")]
     places += target.glob("*/incremental/*")
     worktree = target.parent
     with contextlib.suppress(OSError):
@@ -590,14 +656,19 @@ def main() -> int:
     now = time.time()
 
     if options.status:
-        print_status(root, common / SEED_FOLDER, now)
+        seeds = [common / SEED_FOLDER, common / ANDROID_SEED_FOLDER]
+        print_status(root, seeds, now)
         return 0
 
     # Before anything is removed, so the seed keeps what it can.
     seed = common / SEED_FOLDER
     toolchain_file = root / "rust-toolchain.toml"
     toolchain = toolchain_file.read_text() if toolchain_file.is_file() else ""
-    update_seed(seed, [root / "target", *worktree_targets(root)], toolchain, work)
+    android_seed = common / ANDROID_SEED_FOLDER
+    targets = [root / "target", *worktree_targets(root)]
+    update_seed(seed, targets, toolchain, work)
+    android = [target / ANDROID_FOLDER.name for target in targets]
+    update_seed(android_seed, android, toolchain, work, ANDROID_PROFILES)
 
     # Before filling, so a nearly full disk has room for what comes next.
     free = shutil.disk_usage(root).free
@@ -619,10 +690,15 @@ def main() -> int:
     if options.all or sharing:
         worktrees = registered_worktrees(root)
     for worktree in worktrees:
-        sources = [seed, root / "target", *worktree_targets(root)]
-        source = fill(worktree, sources, work)
-        if source:
-            print(f"Filled {worktree / 'target'} from {source}")
+        targets = [root / "target", *worktree_targets(root)]
+        android = [target / ANDROID_FOLDER.name for target in targets]
+        for folder, sources, profiles in (
+            (Path("target"), [seed, *targets], PROFILES),
+            (ANDROID_FOLDER, [android_seed, *android], ANDROID_PROFILES),
+        ):
+            source = fill(worktree, sources, work, folder, profiles)
+            if source:
+                print(f"Filled {worktree / folder} from {source}")
 
     if sharing:
         retired.write_text(RETIRED_CONFIG)
