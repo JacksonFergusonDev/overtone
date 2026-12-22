@@ -237,7 +237,7 @@ def built_at(folder: Path) -> float:
 
 def prunable(target: Path, third: set[str]) -> list[Path]:
     """Builds of anything that isn't a third-party crate, and incremental data."""
-    found = []
+    found: list[Path] = []
     # A --target build has one more folder level than a native one.
     for depth in ("*", "*/*"):
         found += target.glob(f"{depth}/incremental/*")
@@ -297,8 +297,8 @@ def update_seed(seed: Path, sources: list[Path], toolchain: str, work: Path) -> 
     for source in sources:
         lock = (source.parent / "Cargo.lock").read_text()
         for package, _ in packages(source, third_party(lock)):
-            for unit in os.listdir(source / package):
-                wanted.setdefault(package / unit, source)
+            for name in os.listdir(source / package):
+                wanted.setdefault(package / name, source)
 
     # A new compiler can't use any of it. An oversized seed is only dropped
     # when there is something to replace it with.
