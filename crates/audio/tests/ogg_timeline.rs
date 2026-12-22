@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use overtone_audio::analysis::Decoder;
-use overtone_ffmpeg::Ffmpeg;
+use overtone_ffmpeg::{DecodeOptions, Ffmpeg};
 use tempfile::TempDir;
 
 const SECONDS: u32 = 20;
@@ -46,7 +46,7 @@ fn write_wav(path: &Path, rate: u32, seconds: u32, start_hz: f64, same_channels:
     std::fs::write(path, wav).expect("write wav");
 }
 
-fn run(ffmpeg: &Ffmpeg, args: &[OsString]) -> Vec<u8> {
+fn run(ffmpeg: &Ffmpeg, args: &[OsString]) {
     let output = Command::new(ffmpeg.path())
         .args(["-nostdin", "-v", "error"])
         .args(args)
@@ -57,7 +57,6 @@ fn run(ffmpeg: &Ffmpeg, args: &[OsString]) -> Vec<u8> {
         "{args:?}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    output.stdout
 }
 
 /// Encodes a test signal, or `None` when this ffmpeg can't.
@@ -87,15 +86,15 @@ fn encode(
     Some(path)
 }
 
+/// Goes through the app's own reader, so it only needs what the bundled
+/// ffmpeg has.
 fn decode_ffmpeg(ffmpeg: &Ffmpeg, path: &Path) -> Vec<f32> {
-    let mut args: Vec<OsString> = vec!["-i".into(), path.into()];
-    args.extend(["-map", "0:a:0", "-f", "f32le", "-"].map(OsString::from));
-    run(ffmpeg, &args)
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|bytes| f32::from_le_bytes(*bytes))
-        .collect()
+    let mut reader = ffmpeg
+        .decode(path, &DecodeOptions::default())
+        .expect("start ffmpeg");
+    let samples = reader.read_to_end().expect("read from ffmpeg");
+    reader.finish().expect("ffmpeg decode");
+    samples
 }
 
 fn read_all(decoder: &mut Decoder) -> Vec<f32> {
