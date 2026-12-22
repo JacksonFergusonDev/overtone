@@ -45,6 +45,8 @@ class Target:
     # The job's name in the API. A called workflow's jobs are listed as
     # "<caller job> / <job name>", so this is matched as the end of the name.
     job: str
+    # Anything else that running the workflow does.
+    rebuild_note: str = ""
 
 
 def native(platform: str, triple: str, job_os: str) -> Target:
@@ -66,6 +68,7 @@ TARGETS = (
         prefix="v0-rust-aarch64-linux-android-android-Linux-x64-",
         workflow="android.yml",
         job="Android APK (aarch64 debug)",
+        rebuild_note=", which also publishes an Android prerelease",
     ),
 )
 
@@ -196,7 +199,8 @@ def check(fetch: Fetch, branch: str, threshold_gb: float, now: datetime) -> Repo
             errors.append(
                 f"No {target.name} cache on {branch}, though its job passed there on "
                 f"{succeeded:%Y-%m-%d %H:%M} UTC: GitHub evicted it, or it was never saved. "
-                f"Save it again with `gh workflow run {target.workflow} --ref {branch}`."
+                f"Save it again with `gh workflow run {target.workflow} --ref {branch}`"
+                f"{target.rebuild_note}."
             )
         rows.append(f"| {target.name} | none | 0 | {status} |")
 
