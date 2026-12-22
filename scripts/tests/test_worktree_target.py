@@ -38,6 +38,17 @@ HOUR = 3600.0
 
 
 @pytest.fixture(autouse=True)
+def nothing_of_the_real_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Git sets these for hooks; they would point the tests' Git commands at
+    # this repository.
+    for name in [name for name in os.environ if name.startswith("GIT_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+
+
+@pytest.fixture(autouse=True)
 def copy_where_cloning_is_unsupported(monkeypatch: pytest.MonkeyPatch) -> None:
     if sys.platform != "darwin":
         monkeypatch.setattr(wt, "clone", shutil.copytree)
@@ -177,9 +188,6 @@ def test_worktrees_that_shared_a_folder_are_filled_before_they_stop(
 ) -> None:
     root = tmp_path / "repo"
     root.mkdir()
-    # Git sets these for hooks; they would point these commands elsewhere.
-    for name in [name for name in os.environ if name.startswith("GIT_")]:
-        monkeypatch.delenv(name)
 
     def git(*args: str) -> None:
         identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
@@ -208,3 +216,122 @@ def test_worktrees_that_shared_a_folder_are_filled_before_they_stop(
         target = root / ".claude" / "worktrees" / name / "target"
         assert built(target) == {"serde/aa"}
     assert config.read_text() == wt.RETIRED_CONFIG
+
+
+def test_the_seed_outlives_the_folders_it_came_from(tmp_path: Path) -> None:
+    main = build(tmp_path / "target", "serde/aa", "overtone-core/cc")
+    other = build(checkout(tmp_path, "other") / "target", "serde/aa", "forked/bb")
+    (tmp_path / "Cargo.lock").write_text(LOCK)
+    seed, work = tmp_path / "seed", tmp_path / "work"
+    wt.update_seed(seed, [main, other], "1.0", work)
+    assert built(seed) == {"serde/aa", "forked/bb"}
+    shutil.rmtree(main)
+    shutil.rmtree(other)
+    worktree = checkout(tmp_path, "one")
+    assert wt.fill(worktree, [seed, main], work) == seed
+    assert built(worktree / "target") == {"serde/aa", "forked/bb"}
+
+
+def test_the_seed_starts_again_for_a_new_compiler_or_when_too_big(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main = build(tmp_path / "target", "serde/aa")
+    (tmp_path / "Cargo.lock").write_text(LOCK)
+    seed, work = tmp_path / "seed", tmp_path / "work"
+    wt.update_seed(seed, [main], "1.0", work)
+
+    shutil.rmtree(main / "debug/build/serde/aa")
+    build(main, "serde/bb")
+    wt.update_seed(seed, [main], "1.0", work)
+    assert built(seed) == {"serde/aa", "serde/bb"}
+    wt.update_seed(seed, [main], "2.0", work)
+    assert built(seed) == {"serde/bb"}
+
+    monkeypatch.setattr(wt, "SEED_LIMIT_BYTES", 0)
+    wt.update_seed(seed, [], "2.0", work)
+    assert built(seed) == {"serde/bb"}
+    shutil.rmtree(main / "debug/build/serde/bb")
+    build(main, "serde/cc")
+    wt.update_seed(seed, [main], "2.0", work)
+    assert built(seed) == {"serde/cc"}
+
+
+def big_build(target: Path, unit: str, hours_old: float) -> Path:
+    folder = build(target, unit) / "debug" / "build" / unit
+    (folder / "out.rlib").write_bytes(b"x" * 1_000_000)
+    age(folder, hours_old)
+    return folder
+
+
+def test_prune_removes_the_oldest_builds_of_this_repository(tmp_path: Path) -> None:
+    (tmp_path / "Cargo.lock").write_text(LOCK)
+    target, work = tmp_path / "target", tmp_path / "work"
+    third = big_build(target, "serde/aa", 90)
+    oldest = big_build(target, "overtone-core/a", 30)
+    older = big_build(target, "overtone-core/b", 20)
+    newest = big_build(target, "overtone-core/c", 10)
+    cross = big_build(target / "aarch64-linux-android", "overtone-core/d", 40)
+    data = target / "debug" / "incremental" / "overtone_core-x"
+    data.mkdir(parents=True)
+    (data / "o.o").write_bytes(b"x" * 1_000_000)
+    age(data, 50)
+    # A hard link is one file, so it doesn't count twice.
+    os.link(newest / "out.rlib", newest / "again.rlib")
+
+    now = time.time()
+    assert wt.prune(target, 10_000_000, now, work) == 0
+    assert wt.prune(target, 3_500_000, now, work) > 0
+    assert newest.exists()
+    assert older.exists()
+    assert third.exists()
+    assert not oldest.exists()
+    assert not data.exists()
+    assert not cross.exists()
+
+
+def test_prune_spares_recent_builds_and_busy_folders(tmp_path: Path) -> None:
+    (tmp_path / "Cargo.lock").write_text(LOCK)
+    target, work = tmp_path / "target", tmp_path / "work"
+    recent = big_build(target, "overtone-core/a", 0.1)
+    old = big_build(target, "overtone-core/b", 5)
+    with (target / "debug" / ".cargo-lock").open() as building:
+        fcntl.flock(building, fcntl.LOCK_EX)
+        assert wt.prune(target, 0, time.time(), work) == 0
+    assert wt.prune(target, 0, time.time(), work) > 0
+    assert recent.exists()
+    assert not old.exists()
+
+
+@pytest.mark.parametrize(
+    ("folder", "previous", "status"),
+    [
+        ("elsewhere", "0" * 40, 1),
+        ("elsewhere", "1" * 40, 0),
+        ("repo/.claude/worktrees/one", "0" * 40, 0),
+        ("repo/.codex/worktrees/one", "0" * 40, 0),
+        ("repo/.antigravity/worktrees/one", "0" * 40, 0),
+        ("codex/worktrees/ab/repo", "0" * 40, 0),
+    ],
+)
+def test_only_creating_a_worktree_in_an_unexpected_place_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    folder: str,
+    previous: str,
+    status: int,
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    git = ["git", "-c", "core.hooksPath=/dev/null", *identity]
+    for args in (
+        ["init", "-q"],
+        ["commit", "-qm", "test", "--allow-empty"],
+        ["worktree", "add", "-q", "--detach", str(tmp_path / folder)],
+    ):
+        subprocess.run([*git, *args], cwd=root, check=True, capture_output=True)
+    monkeypatch.setenv("PRE_COMMIT_FROM_REF", previous)
+    monkeypatch.delenv("OVERTONE_ANY_WORKTREE", raising=False)
+    monkeypatch.chdir(tmp_path / folder)
+    monkeypatch.setattr(sys, "argv", ["worktree_target.py"])
+    assert wt.main() == status

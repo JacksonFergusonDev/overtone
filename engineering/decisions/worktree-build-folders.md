@@ -1,6 +1,6 @@
 # Worktree build folders
 
-Decided December 18, 2026. This records why each Git worktree has its own Cargo `target/`, and how that stays fast and small. The code is [`scripts/worktree_target.py`](../../scripts/worktree_target.py).
+Decided December 18, 2026, and extended December 21 with the seed, pruning, and the location check. This records why each Git worktree has its own Cargo `target/`, and how that stays fast and small. The code is [`scripts/worktree_target.py`](../../scripts/worktree_target.py).
 
 ## The problem
 
@@ -21,7 +21,10 @@ CI was never affected: each job builds in its own checkout.
 - **Each worktree builds into its own `target/`**, so Cargo only compares a worktree's files with its own builds, and worktrees can build at the same time.
 - **A new `target/` starts with compiled third-party crates**, copied as APFS clones from the most complete build folder in the clone. Clones share disk blocks until one side changes them. Third-party crates come from a registry or a Git commit, so their builds are the same for every worktree.
 - **Overtone's own crates are never copied.** Cargo has nothing of another checkout's to reuse, whatever the file times are. Copying them and marking the sources as changed would also be correct, but they are 87% of the files, and they get recompiled anyway.
-- **Idle build folders are removed** after 12 hours without a build or Git activity, or 2 hours when less than 20 GB is free. Only folders in `.claude/worktrees/` are removed, never the main checkout's or one that Cargo has locked. The folder is renamed first, and deleted in the background.
+- **A seed keeps the third-party crates.** Every run clones the units that `.git/worktree-seed/` lacks into it. Without it there was nothing to copy once `cargo clean` had emptied the main checkout and idle worktrees had lost their folders, and worktrees built in that state share no disk, ever. The seed is started again when `rust-toolchain.toml` changes or it passes 8 GB.
+- **Old builds are pruned.** Cargo never deletes them. When Overtone's own builds and incremental data in a folder pass 15 GB (6 GB when less than 20 GB is free), the ones compiled longest ago are removed until two thirds of the limit is left, sparing the last hour's. Third-party crates stay. A pruned unit that was still current is compiled again.
+- **Worktrees have fixed places:** `.claude/`, `.codex/` and `.antigravity/` in the main checkout, and the Codex app's `~/.codex/worktrees/`. Git can't forbid a location, so the `post-checkout` hook fails when a worktree is created elsewhere. The worktree still exists; the error tells the agent to move it.
+- **Idle build folders are removed** after 12 hours without a build or Git activity, or 2 hours when less than 20 GB is free. Only worktrees' folders in those places are removed, never the main checkout's or one that Cargo has locked. The folder is renamed first, and deleted in the background.
 - **Hooks run the script**: Claude Code's `SessionStart`, and Git's `post-checkout` (which `git worktree add` fires) and `pre-push`.
 
 ## Measurements
@@ -52,6 +55,8 @@ On an M3 with macOS 27.2.1, while other agents were building (load average 30 to
 ## Limits
 
 - Only macOS clones. On Linux, or when the worktree is on another volume, a new `target/` starts empty.
-- If every build folder is gone, for example after `cargo clean` with no other worktree, the next build compiles everything once.
+- The seed only holds what existed at a run. A build followed by `cargo clean` with no run in between leaves nothing behind.
+- Third-party crates of old dependency versions stay in a build folder until it is deleted.
+- The location check doesn't see separate clones of the repository, or a new clone, which has no hooks. `AGENTS.md` tells agents not to make them.
 - The copy only recognizes the `build/<package>/<hash>/` layout of the pinned Cargo. If a later version changes it, worktrees compile everything rather than reuse something wrong.
 - Android and other `--target` builds aren't copied.

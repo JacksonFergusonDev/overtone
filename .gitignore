@@ -5,6 +5,8 @@
 tests/fixtures/private/
 /local/
 /.claude/worktrees/
+/.codex/worktrees/
+/.antigravity/worktrees/
 /app/src-tauri/binaries/
 
 # Python tooling in scripts/

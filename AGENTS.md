@@ -23,6 +23,7 @@
 
 - In a new checkout, or when a tool is missing, run `just setup` (or `scripts/setup-dev.sh` before `just` is installed). It installs the Homebrew tools, the pinned Rust toolchain, the frontend dependencies, and the Git hooks, and it is safe to rerun. `just setup --check` reports what is missing without changing anything. Do not install these by hand first.
 - If `local/` has no audio files, run `just setup` (or only the download: `uv run --directory scripts --locked python fetch_free_music.py`) to fetch free, openly licensed test tracks into `local/free-music/`. The download only adds files and skips anything that already exists, so it is safe when `local/` holds a user's own clones. Use `local/music/` clones of the real library instead when they exist, and never commit downloaded audio.
+- Create worktrees only in `.claude/worktrees/`, `.codex/worktrees/` or `.antigravity/worktrees/` (or where the Codex app puts them), and don't clone this repository to work on it. Build folders anywhere else are never cleaned up.
 - Each Git worktree has its own `target/`, filled by a hook with the third-party crates already compiled in this clone. If a worktree has none, run `scripts/worktree_target.py` before building. Never point two checkouts at one `target/`: Cargo then runs and tests the wrong checkout's code (see [worktree build folders](engineering/decisions/worktree-build-folders.md)).
 
 ### Which setup to run

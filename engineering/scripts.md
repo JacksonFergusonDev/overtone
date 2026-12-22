@@ -59,7 +59,7 @@ In order, it installs any missing Homebrew packages (rustup, just, pnpm, uv, pre
 
 ## Worktree build folders
 
-`worktree_target.py` gives each Git worktree its own Cargo `target/`, starting with the third-party crates already compiled elsewhere in the clone, and removes the build folders of idle worktrees. Hooks run it, so you rarely need to. `--status` lists the build folders and when they were last used, and `--all` fills every worktree that has none. It runs with the Command Line Tools' Python 3.9, outside uv. [Worktree build folders](decisions/worktree-build-folders.md) has the reasons and measurements.
+`worktree_target.py` gives each Git worktree its own Cargo `target/`, starting with the third-party crates already compiled elsewhere in the clone, removes the build folders of idle worktrees, prunes old builds from large ones, and reports worktrees created outside the agent folders. Hooks run it, so you rarely need to. `--status` lists the build folders and when they were last used, and `--all` fills every worktree that has none. It runs with the Command Line Tools' Python 3.9, outside uv. [Worktree build folders](decisions/worktree-build-folders.md) has the reasons and measurements.
 
 ## Linux setup
 

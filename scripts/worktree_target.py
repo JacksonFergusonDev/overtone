@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Give each Git worktree its own Cargo build folder, quickly and for little disk.
 
-    scripts/worktree_target.py            # fill this worktree's target/, remove idle ones
+    scripts/worktree_target.py            # fill this worktree's target/, free disk space
     scripts/worktree_target.py --all      # the same, filling every worktree's target/
     scripts/worktree_target.py --status   # list the build folders and when they were used
 
@@ -11,6 +11,10 @@ with the original until one side changes, and take about a second. Overtone's
 own crates are never copied, so Cargo always compiles them from the worktree's
 own files.
 
+The third-party crates are also cloned into a seed in .git/worktree-seed/, so
+there is still something to copy after `cargo clean` or once idle folders are
+gone.
+
 Worktrees must not share one target/. Cargo gives a workspace crate the same
 name in every worktree and only compares file times, so it can run, test, and
 lint code that another worktree compiled. See
@@ -19,6 +23,14 @@ engineering/decisions/worktree-build-folders.md.
 A build folder in .claude/worktrees/ that has been idle for IDLE_HOURS is
 removed, or for LOW_DISK_IDLE_HOURS when the disk is nearly full. The next
 session there fills it again. The main checkout's target/ is never removed.
+
+Cargo never deletes old builds, so when Overtone's own builds and incremental
+data in any build folder pass BUILD_LIMIT_BYTES, the ones built longest ago
+are removed. Third-party crates are kept.
+
+Worktrees belong in .claude/, .codex/ or .antigravity/, where they are cleaned
+up. Creating one anywhere else makes `git worktree add` report an error; set
+OVERTONE_ANY_WORKTREE=1 to create it anyway.
 
 The Claude Code SessionStart hook (.claude/settings.json) and the post-checkout
 and pre-push Git hooks (.pre-commit-config.yaml) run this. It sticks to what
@@ -45,6 +57,16 @@ from pathlib import Path
 IDLE_HOURS = 12.0
 LOW_DISK_IDLE_HOURS = 2.0
 LOW_DISK_BYTES = 20 * 1024**3
+# How much a build folder may hold of what can be pruned, and on a nearly full
+# disk. Pruning goes down to two thirds of it, and spares recent builds.
+BUILD_LIMIT_BYTES = 15 * 1024**3
+LOW_DISK_BUILD_LIMIT_BYTES = 6 * 1024**3
+PRUNE_MIN_AGE_HOURS = 1.0
+# The seed gathers old dependency versions; past this it is started again.
+SEED_LIMIT_BYTES = 8 * 1024**3
+SEED_FOLDER = "worktree-seed"
+# Where agents put worktrees, inside the main checkout.
+AGENT_FOLDERS = (".claude", ".codex", ".antigravity")
 PROFILES = ("debug", "release")
 # Inside the main checkout's target/, so it is on the same volume, ignored by
 # Git, and removed by `cargo clean`.
@@ -99,7 +121,9 @@ def unused(target: Path) -> Iterator[bool]:
     """Holds Cargo's own locks on `target`, or yields False if it's building."""
     files = []
     try:
-        for path in sorted(target.glob("*/.cargo*lock")):
+        # The second pattern is for --target builds, such as Android's.
+        locks = [*target.glob("*/.cargo*lock"), *target.glob("*/*/.cargo*lock")]
+        for path in sorted(locks):
             try:
                 file = path.open()
                 files.append(file)
@@ -181,6 +205,158 @@ def fill(worktree: Path, sources: list[Path], work: Path) -> Path | None:
     return source
 
 
+def disk_bytes(folder: Path, seen: set[int]) -> int:
+    """The disk space of `folder`'s files, counting each file once.
+
+    Cargo hard-links object files between incremental/ and build/, so `seen`
+    carries the files already counted from one folder to the next.
+    """
+    total = 0
+    pending = [os.fspath(folder)]
+    while pending:
+        with contextlib.suppress(OSError), os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(entry.path)
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                if info.st_ino not in seen:
+                    seen.add(info.st_ino)
+                    total += info.st_blocks * 512
+    return total
+
+
+def built_at(folder: Path) -> float:
+    """When a unit or an incremental folder was last compiled."""
+    times = [0.0]
+    for place in (folder, *folder.glob("fingerprint/*")):
+        with contextlib.suppress(OSError):
+            times.append(place.stat().st_mtime)
+    return max(times)
+
+
+def prunable(target: Path, third: set[str]) -> list[Path]:
+    """Builds of anything that isn't a third-party crate, and incremental data."""
+    found = []
+    # A --target build has one more folder level than a native one.
+    for depth in ("*", "*/*"):
+        found += target.glob(f"{depth}/incremental/*")
+        found += [
+            unit
+            for unit in target.glob(f"{depth}/build/*/*")
+            if unit.parent.name not in third
+        ]
+    return found
+
+
+def prune(target: Path, limit: int, now: float, work: Path) -> int:
+    """Moves a build folder's oldest builds into `work` once they pass `limit`.
+
+    Returns the bytes moved. Does nothing while Cargo is building there.
+    """
+    cargo_lock = target.parent / "Cargo.lock"
+    if target.is_symlink() or not target.is_dir() or not cargo_lock.is_file():
+        return 0
+    with unused(target) as free:
+        if not free:
+            return 0
+        seen: set[int] = set()
+        newest_first = sorted(
+            (
+                (built_at(path), path)
+                for path in prunable(target, third_party(cargo_lock.read_text()))
+            ),
+            reverse=True,
+        )
+        sized = [(when, path, disk_bytes(path, seen)) for when, path in newest_first]
+        if sum(size for _, _, size in sized) <= limit:
+            return 0
+        kept = moved = 0
+        for when, path, size in sized:
+            recent = now - when < PRUNE_MIN_AGE_HOURS * 3600
+            if recent or kept + size <= limit * 2 // 3:
+                kept += size
+                continue
+            work.mkdir(parents=True, exist_ok=True)
+            with contextlib.suppress(OSError):
+                path.rename(work / f"{path.name}-{time.time_ns()}.removed")
+                moved += size
+    return moved
+
+
+def update_seed(seed: Path, sources: list[Path], toolchain: str, work: Path) -> None:
+    """Clones third-party units that `seed` lacks from the build folders."""
+    if sys.platform != "darwin":
+        return
+    sources = [
+        source
+        for source in sources
+        if not source.is_symlink() and (source.parent / "Cargo.lock").is_file()
+    ]
+    wanted: dict[Path, Path] = {}
+    for source in sources:
+        lock = (source.parent / "Cargo.lock").read_text()
+        for package, _ in packages(source, third_party(lock)):
+            for unit in os.listdir(source / package):
+                wanted.setdefault(package / unit, source)
+
+    # A new compiler can't use any of it. An oversized seed is only dropped
+    # when there is something to replace it with.
+    stamp = seed / "toolchain"
+    stale = stamp.is_file() and stamp.read_text() != toolchain
+    too_big = bool(wanted) and disk_bytes(seed, set()) > SEED_LIMIT_BYTES
+    if stale or too_big:
+        work.mkdir(parents=True, exist_ok=True)
+        seed.rename(work / f"seed-{time.time_ns()}.removed")
+
+    missing = [unit for unit in wanted if not (seed / unit).exists()]
+    if not missing:
+        return
+    partial = work / f"seed-{os.getpid()}.partial"
+    started = time.time()
+    try:
+        for unit in missing:
+            (partial / unit).parent.mkdir(parents=True, exist_ok=True)
+            # A unit can vanish while we look, to a `cargo clean` for example.
+            with contextlib.suppress(FileNotFoundError):
+                clone(wanted[unit] / unit, partial / unit)
+        drop_unfinished(partial, started)
+        for unit in missing:
+            if (partial / unit).is_dir():
+                (seed / unit).parent.mkdir(parents=True, exist_ok=True)
+                # Another run may have added it meanwhile.
+                with contextlib.suppress(OSError):
+                    (partial / unit).rename(seed / unit)
+        seed.mkdir(parents=True, exist_ok=True)
+        stamp.write_text(toolchain)
+    except OSError as error:
+        print(f"Couldn't update {seed}: {error}", file=sys.stderr)
+    finally:
+        shutil.rmtree(partial, ignore_errors=True)
+
+
+def codex_home() -> Path:
+    """Where the Codex app keeps its worktrees, outside the repository."""
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "worktrees"
+
+
+def expected_location(worktree: Path, main: Path) -> bool:
+    folders = [main / name for name in AGENT_FOLDERS] + [codex_home()]
+    return any(worktree.resolve().is_relative_to(f.resolve()) for f in folders)
+
+
+def registered_worktrees(main: Path) -> list[Path]:
+    try:
+        listing = git("-C", str(main), "worktree", "list", "--porcelain")
+    except (OSError, subprocess.CalledProcessError):
+        return []
+    return [
+        Path(line[len("worktree ") :])
+        for line in listing.splitlines()
+        if line.startswith("worktree ")
+    ]
+
+
 def last_used(target: Path) -> float:
     """When something last built in `target` or used its worktree."""
     places = [target, *target.glob("*"), *target.glob("*/*")]
@@ -198,10 +374,21 @@ def last_used(target: Path) -> float:
 
 
 def worktree_targets(main: Path) -> list[Path]:
-    """The build folders in .claude/worktrees/, Cargo's and not links."""
+    """The build folders of agents' worktrees, Cargo's and not links."""
+    found = {
+        target
+        for name in AGENT_FOLDERS
+        for target in (main / name / "worktrees").glob("*/target")
+    }
+    codex = codex_home()
+    found |= {
+        worktree / "target"
+        for worktree in registered_worktrees(main)
+        if worktree.is_relative_to(codex)
+    }
     return [
         target
-        for target in sorted((main / ".claude" / "worktrees").glob("*/target"))
+        for target in sorted(found)
         if not target.is_symlink() and (target / "CACHEDIR.TAG").is_file()
     ]
 
@@ -245,8 +432,13 @@ def empty_trash(work: Path) -> None:
 
 
 def git(*args: str) -> str:
+    env = dict(os.environ)
+    # Hooks set GIT_DIR, which would override -C.
+    if args[0] == "-C":
+        env.pop("GIT_DIR", None)
+        env.pop("GIT_WORK_TREE", None)
     return subprocess.run(
-        ["git", *args], check=True, capture_output=True, text=True
+        ["git", *args], check=True, capture_output=True, text=True, env=env
     ).stdout.strip()
 
 
@@ -270,6 +462,25 @@ def main() -> int:
     if common.name != ".git":
         return 0
     root = common.parent
+    # prek sets this to all zeros for the checkout that creates a worktree.
+    previous = os.environ.get("PRE_COMMIT_FROM_REF", "")
+    if (
+        here != root
+        and previous
+        and not previous.strip("0")
+        and not options.status
+        and not os.environ.get("OVERTONE_ANY_WORKTREE")
+        and not expected_location(here, root)
+    ):
+        print(
+            f"Don't create worktrees here: {here}\n"
+            "Put them in .claude/worktrees/, .codex/worktrees/ or "
+            ".antigravity/worktrees/, where their build folders are cleaned up.\n"
+            f"Remove this one with `git worktree remove {here}` and create it "
+            "again there. To keep it, ignore this message.",
+            file=sys.stderr,
+        )
+        return 1
     work = root / "target" / WORK_FOLDER
     now = time.time()
 
@@ -279,10 +490,21 @@ def main() -> int:
             print(f"{target.parent.name}: last used {idle:.1f} h ago")
         return 0
 
-    # First, so a nearly full disk has room for what comes next.
+    # Before anything is removed, so the seed keeps what it can.
+    seed = common / SEED_FOLDER
+    toolchain_file = root / "rust-toolchain.toml"
+    toolchain = toolchain_file.read_text() if toolchain_file.is_file() else ""
+    update_seed(seed, [root / "target", *worktree_targets(root)], toolchain, work)
+
+    # Before filling, so a nearly full disk has room for what comes next.
     free = shutil.disk_usage(root).free
     for target in remove_idle(root, here, free, now, work):
         print(f"Removed the idle build folder {target}")
+    limit = LOW_DISK_BUILD_LIMIT_BYTES if free < LOW_DISK_BYTES else BUILD_LIMIT_BYTES
+    for target in [root / "target", *worktree_targets(root)]:
+        moved = prune(target, limit, now, work)
+        if moved:
+            print(f"Removed {moved / 1024**3:.1f} GB of old builds from {target}")
     empty_trash(work)
 
     retired = root / ".claude" / ".cargo" / "config.toml"
@@ -292,14 +514,10 @@ def main() -> int:
     # Worktrees that were sharing have no target/ yet; fill them all before
     # they stop, so none has to compile everything.
     if options.all or sharing:
-        worktrees = [
-            Path(line[len("worktree ") :])
-            for line in git("worktree", "list", "--porcelain").splitlines()
-            if line.startswith("worktree ")
-        ]
+        worktrees = registered_worktrees(root)
     for worktree in worktrees:
         if worktree != root:
-            sources = [root / "target", *worktree_targets(root)]
+            sources = [seed, root / "target", *worktree_targets(root)]
             source = fill(worktree, sources, work)
             if source:
                 print(f"Filled {worktree / 'target'} from {source}")
