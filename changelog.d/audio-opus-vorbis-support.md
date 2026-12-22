@@ -1,2 +1,2 @@
-- Overtone now scans, hashes, reads tags from, and natively plays Ogg Opus (`.opus`, `.ogg`) and Ogg Vorbis (`.ogg`, `.oga`) files on both desktop and Android, including long DJ sets with accurate seeking.
+- Overtone now scans, hashes, reads tags from, and natively plays Ogg Opus (`.opus`, `.ogg`) and Ogg Vorbis (`.ogg`, `.oga`) files on both desktop and Android, including long DJ sets with accurate seeking and recordings joined into one file.
 - **Companion sync** now supports **Compact Opus 160 kbps** and **Compact Opus 128 kbps** transcoding on desktop (via bundled `libopus`), letting you sync lossless tracks to your phone at smaller file sizes without sacrificing quality.

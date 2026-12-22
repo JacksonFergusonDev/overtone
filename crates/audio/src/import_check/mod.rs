@@ -117,6 +117,7 @@ impl Content {
             Self::Mp4 => matches!(extension, "m4a" | "mp4" | "alac"),
             Self::Mp3 { .. } => extension == "mp3",
             Self::Adts => extension == "aac",
+            Self::Ogg => matches!(extension, "ogg" | "oga" | "opus"),
             _ => false,
         }
     }

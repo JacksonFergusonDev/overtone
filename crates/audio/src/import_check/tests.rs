@@ -124,6 +124,22 @@ fn clean_files_have_no_findings() {
     for name in ["noise-128k.mp3", "noise-aac-128k.m4a"] {
         assert_eq!(issues(&Path::new(FIXTURES).join(name)), [], "{name}");
     }
+    for (name, extensions) in [
+        ("opus.ogg", ["opus", "ogg", "oga"]),
+        ("vorbis.ogg", ["ogg", "oga", "OGG"]),
+    ] {
+        let source = Path::new(FIXTURES)
+            .join("../../../ffmpeg/tests/fixtures")
+            .join(name);
+        for extension in extensions {
+            let path = dir.path().join(format!("{name}.{extension}"));
+            std::fs::copy(&source, &path).expect("copy");
+            assert_eq!(issues(&path), [], "{name} as .{extension}");
+        }
+        let as_mp3 = dir.path().join(format!("{name}.mp3"));
+        std::fs::copy(&source, &as_mp3).expect("copy");
+        assert_eq!(issues(&as_mp3), [ImportIssue::WrongExtension], "{name}");
+    }
 }
 
 #[test]

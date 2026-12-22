@@ -960,3 +960,43 @@ fn ogg_vorbis_hash_ignores_comment_packet_and_detects_audio_changes() {
     );
     assert_no_panic_on_truncation(&scratch, &v1, 1);
 }
+
+#[test]
+fn ogg_hash_skips_streams_that_are_not_audio_wherever_they_start() {
+    let scratch = Scratch::new();
+    let head = ogg_page(
+        0x02,
+        1,
+        0,
+        0,
+        &[b"OpusHead\x01\x02\x38\x01\x80\xbb\x00\x00\x00\x00\x00"],
+    );
+    let rest = [
+        ogg_page(
+            0x00,
+            1,
+            1,
+            0,
+            &[b"OpusTags\x00\x00\x00\x00\x00\x00\x00\x00"],
+        ),
+        ogg_page(0x04, 1, 2, 0, &[b"\xfc\xff\xfe\x01\x02\x03"]),
+    ]
+    .concat();
+    let skeleton = ogg_page(0x02, 7, 0, 0, &[b"fishead\x00\x03\x00\x00\x00"]);
+    let skeleton_end = ogg_page(0x04, 7, 1, 0, &[b""]);
+
+    let plain = scratch.hash(&[head.clone(), rest.clone()].concat());
+    let leading = [
+        skeleton.clone(),
+        head.clone(),
+        skeleton_end.clone(),
+        rest.clone(),
+    ]
+    .concat();
+    let trailing = [head, skeleton.clone(), skeleton_end.clone(), rest].concat();
+    assert_eq!(scratch.hash(&leading), plain);
+    assert_eq!(scratch.hash(&trailing), plain);
+
+    let no_audio = [skeleton, skeleton_end].concat();
+    assert!(hash_payload(&scratch.file(&no_audio)).is_err());
+}

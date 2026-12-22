@@ -73,7 +73,7 @@ pub(super) fn layout<R: Read + Seek>(src: &mut Source<R>) -> Result<PayloadLayou
         }
 
         let is_bos = header_type & FLAG_BOS != 0;
-        if is_bos && (audio_serial.is_none() || audio_serial != Some(serial)) {
+        if is_bos {
             // Identify the codec from the BOS page's first packet.
             let id_len = usize::try_from(payload_len.min(8)).unwrap_or(8);
             let mut id_buf = [0_u8; 8];
@@ -93,10 +93,9 @@ pub(super) fn layout<R: Read + Seek>(src: &mut Source<R>) -> Result<PayloadLayou
                 audio_serial = Some(serial);
                 audio_start_packet = 3; // ident (0), comment (1), setup (2), audio (3+)
                 packet_index = 0;
-            } else if audio_serial.is_none() {
-                return Err(PayloadError::Unrecognized);
             } else {
-                // Secondary logical stream (e.g. skeleton/text) in a multiplexed Ogg.
+                // Another logical stream, such as Skeleton metadata or video.
+                // It can come before or after the audio one.
                 pos = next_pos;
                 continue;
             }
