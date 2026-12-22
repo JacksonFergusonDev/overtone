@@ -1,4 +1,6 @@
 import type { CollectionReview } from "../bindings/CollectionReview";
+import type { CollectionPreview } from "../bindings/CollectionPreview";
+import type { CollectionSource } from "../bindings/CollectionSource";
 import type { CollectionRules } from "../bindings/CollectionRules";
 import type { FolderAction } from "../bindings/FolderAction";
 
@@ -34,11 +36,10 @@ const sources = [
   },
 ];
 
-export function mockCollectionReview(
+function mockFolderPreview(
   root: string,
   rules: CollectionRules = { mirror: false, folders: {}, combine: [] },
-  revision = 1,
-): CollectionReview {
+): CollectionPreview {
   const actions = new Map<string, FolderAction["kind"]>();
   const destinations = new Map<string, string>();
   const folders = sources.map((folder) => {
@@ -88,41 +89,105 @@ export function mockCollectionReview(
   });
 
   return {
-    revision,
-    preview: {
-      root,
-      folders,
-      rules,
-      previously_imported: false,
-      patterns: [
+    root,
+    folders,
+    rules,
+    previously_imported: false,
+    patterns: [
+      {
+        labels: ["everything else", "my favourite"],
+        partial: [],
+        matches: [
+          ["Bass/Everything Else", "Bass/My Favourite"],
+          ["DnB/Everything Else", "DnB/My Favourite"],
+        ],
+      },
+    ],
+    new_tracks: folders
+      .filter((folder) => folder.action.kind !== "skip")
+      .reduce((sum, folder) => sum + folder.direct, 0),
+    assignments: folders
+      .filter((folder) => folder.destination)
+      .reduce((sum, folder) => sum + folder.direct, 0),
+    index_only: folders
+      .filter((folder) => !folder.destination && folder.action.kind !== "skip")
+      .reduce((sum, folder) => sum + folder.direct, 0),
+    skipped: folders
+      .filter((folder) => folder.action.kind === "skip")
+      .reduce((sum, folder) => sum + folder.direct, 0),
+    previously_present: [],
+    collisions: [],
+    issues: [],
+    unreadable: [],
+    blocked_paths: 0,
+  };
+}
+
+export function mockCollectionReview(
+  requested: CollectionSource[],
+  combine_folders: string[] = [],
+  revision = 1,
+): CollectionReview {
+  const folders: CollectionPreview[] = [];
+  const playlists: CollectionReview["preview"]["playlists"] = [];
+  const sources = requested.map((source) => {
+    if (source.kind === "folder") {
+      const folder = mockFolderPreview(source.path, source.rules ?? undefined);
+      folders.push(folder);
+      playlists.push(null);
+      return { ...source, rules: folder.rules };
+    }
+    const key = "After Hours";
+    const rules = source.rules ?? { groups: {} };
+    const action = rules.groups[key];
+    const folder = folders
+      .flatMap(({ root, folders }) =>
+        folders.map((folder) => ({ root, ...folder })),
+      )
+      .find((folder) => folder.destination && folder.direct >= 2);
+    const suggestion =
+      folder?.destination && !action
+        ? {
+            root: folder.root,
+            relative: folder.relative,
+            destination: folder.destination,
+            shared: 2,
+            folder_tracks: folder.direct,
+          }
+        : null;
+    playlists.push({
+      issues: [],
+      notices: [],
+      groups: [
         {
-          labels: ["everything else", "my favourite"],
-          partial: [],
-          matches: [
-            ["Bass/Everything Else", "Bass/My Favourite"],
-            ["DnB/Everything Else", "DnB/My Favourite"],
-          ],
+          key,
+          label: key,
+          tracks: 3,
+          unavailable: [],
+          removed: [],
+          suggestion,
+          destination:
+            action?.kind === "new"
+              ? action.path
+              : action?.kind === "folder"
+                ? (folder?.destination ?? null)
+                : null,
         },
       ],
-      new_tracks: folders
-        .filter((folder) => folder.action.kind !== "skip")
-        .reduce((sum, folder) => sum + folder.direct, 0),
-      assignments: folders
-        .filter((folder) => folder.destination)
-        .reduce((sum, folder) => sum + folder.direct, 0),
-      index_only: folders
-        .filter(
-          (folder) => !folder.destination && folder.action.kind !== "skip",
-        )
-        .reduce((sum, folder) => sum + folder.direct, 0),
-      skipped: folders
-        .filter((folder) => folder.action.kind === "skip")
-        .reduce((sum, folder) => sum + folder.direct, 0),
-      previously_present: [],
-      collisions: [],
-      issues: [],
-      unreadable: [],
-      blocked_paths: 0,
+    });
+    return { ...source, rules };
+  });
+  return {
+    revision,
+    preview: {
+      sources,
+      folders,
+      playlists,
+      combine_folders,
+      folder_collisions: [],
+      new_tracks: folders.reduce((sum, folder) => sum + folder.new_tracks, 0),
+      assignments: folders.reduce((sum, folder) => sum + folder.assignments, 0),
+      index_only: folders.reduce((sum, folder) => sum + folder.index_only, 0),
     },
   };
 }

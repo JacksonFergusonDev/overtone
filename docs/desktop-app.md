@@ -21,6 +21,15 @@ On Linux you need glibc 2.39 or newer, as in Ubuntu 24.04 or Debian 13. If the w
 
 Scans and audits run in the background. Their progress shows in the status bar at the bottom of the window, and the track table updates when they finish.
 
+## Import an existing collection
+
+1. Open **Import Collection** in the sidebar. Add your music folders, your Serato `Subcrates` folders, and any Rekordbox XML exports you want to review together.
+2. For each music folder, choose which branches should become vibes. Use **Mirror the folder tree by default** to start with its full structure, then adjust exceptions. Choose **Refresh preview** to see how many tracks the mapped folders share with crates and playlists.
+3. Review the suggested matches. Choose **Accept all suggested matches** or decide one group at a time. Map a crate or playlist to a folder's vibe, choose an existing vibe, create a new one, or leave the group out.
+4. Refresh to review the combined counts and any unavailable files, then choose **Apply import**. A track can receive multiple vibes when you approve several groups that include it.
+
+Overtone matches local file paths and indexes the audio in place. Serato import reads static crates. Rekordbox import reads exported XML playlists. Repeat imports remember your mappings and keep existing assignments.
+
 ## Choose a theme
 
 Open **Settings > Appearance** and pick **Overtone** (navy panels, the default), **Instrument** (near-black with fine lines, a faint grid, and monospaced readouts), or **Sleeve** (a light theme: off-white paper, black ink, and serif headings, like a record sleeve). The change applies right away, and Overtone remembers it on this device. Verdict, deck, and section colors mean the same in every theme; Sleeve uses darker shades of them so they read on paper. The visualizer and spectrograms stay dark in every theme.

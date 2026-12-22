@@ -1,11 +1,13 @@
 //! Saved collection rules and the sources of additive vibe assignments.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use overtone_model::{TrackId, VibeId};
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Library, LibraryError};
+
+type CollectionContributions = HashMap<String, HashSet<(TrackId, VibeId)>>;
 
 impl Library {
     pub fn collection_profile(&self, source: &str) -> Result<Option<String>, LibraryError> {
@@ -38,13 +40,31 @@ impl Library {
         track: TrackId,
         vibe: VibeId,
         added: bool,
-    ) -> Result<(), LibraryError> {
-        self.conn.execute(
+    ) -> Result<bool, LibraryError> {
+        Ok(self.conn.execute(
             "INSERT OR IGNORE INTO collection_assignments
              (source, folder, track_id, vibe_id, added) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![source, folder, track.0, vibe.0, added],
+        )? > 0)
+    }
+
+    /// Recorded contributions let an unchanged import skip the backup and writes.
+    pub fn collection_contributions(
+        &self,
+        source: &str,
+    ) -> Result<CollectionContributions, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT folder, track_id, vibe_id FROM collection_assignments WHERE source = ?1",
         )?;
-        Ok(())
+        let rows = stmt.query_map([source], |row| {
+            Ok((row.get(0)?, TrackId(row.get(1)?), VibeId(row.get(2)?)))
+        })?;
+        let mut groups = CollectionContributions::new();
+        for row in rows {
+            let (group, track, vibe) = row?;
+            groups.entry(group).or_default().insert((track, vibe));
+        }
+        Ok(groups)
     }
 
     /// The direct assignments for tracks under this source.
@@ -85,6 +105,17 @@ impl Library {
             Ok((row.get(0)?, (row.get(1)?, row.get(2)?)))
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Explicit removals of imported pairs also apply to later import sources.
+    pub fn collection_suppressed_pairs(&self) -> Result<Vec<(TrackId, VibeId)>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.track_id, t.vibe_id FROM track_vibe_tombstones t
+             WHERE EXISTS (SELECT 1 FROM collection_assignments c
+             WHERE c.track_id = t.track_id AND c.vibe_id = t.vibe_id)",
+        )?;
+        let rows = stmt.query_map([], |row| Ok((TrackId(row.get(0)?), VibeId(row.get(1)?))))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     /// Returns the pairs an editor explicitly removed, scoped to candidate vibes.

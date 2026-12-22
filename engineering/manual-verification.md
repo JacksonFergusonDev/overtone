@@ -747,6 +747,8 @@ See [artwork and key tint](decisions/cover-tint.md).
 - Check cancel and stale preview behavior with the scratch library. Compare the local audio files and DJ software data before and after the workflow.
 - Preview a scratch collection with spelling variants, `DnB` and `Drum and Bass`, a likely typo, and unrelated labels with similar words. Verify that each explanation is legible at minimum window size, decisions can be accepted or kept separate, and converging folders require explicit approval.
 - Include a readable audio candidate with invalid tags in the scratch folder. Check that the import finishes and lists the warning. Check the album hint with an indexed release folder whose name contains its album title.
+- At default and minimum desktop window sizes, use the keyboard and pointer to add two scratch music folders, a Serato `Subcrates` directory, and a Rekordbox XML export. Confirm a suggested match individually and in bulk, choose a different folder for another group, and make a separate vibe for one unmatched playlist. Leave a gig crate out. Verify the combined counts, missing-reference details, and that the library shows a track in both confirmed vibes.
+- In Serato, make static and smart crates against scratch audio, including an external drive. In Rekordbox, export a scratch collection with nested playlists and a track in several playlists. Verify the imported groups and file paths against the original memberships and compare the selected source files before and after import.
 
 ## Opus and Vorbis playback and companion transcoding
 

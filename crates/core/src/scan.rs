@@ -82,7 +82,7 @@ pub struct ScanFailure {
 }
 
 impl ScanFailure {
-    fn new(path: &Path, reason: &str) -> Self {
+    pub(crate) fn new(path: &Path, reason: &str) -> Self {
         Self {
             path: path.to_string_lossy().into_owned(),
             reason: reason.to_owned(),
@@ -269,6 +269,7 @@ pub fn scan_roots_with(
     Ok(report)
 }
 
+#[derive(Clone)]
 pub(crate) struct CollectionFiles {
     pub root: String,
     pub folders: Vec<PathBuf>,
@@ -297,6 +298,36 @@ pub(crate) fn walk_collection(path: &Path) -> Result<CollectionFiles, CoreError>
         folders,
         files: walk.files,
         failures: walk.failures,
+    })
+}
+
+fn audio_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(overtone_model::is_audio_extension)
+}
+
+pub(crate) fn inspect_audio_file(path: &Path) -> Result<FoundFile, ScanFailure> {
+    let canonical =
+        std::fs::canonicalize(path).map_err(|err| ScanFailure::new(path, &err.to_string()))?;
+    if !audio_path(&canonical) {
+        return Err(ScanFailure::new(path, "unsupported audio file type"));
+    }
+    inspect_canonical_audio(&canonical)
+}
+
+fn inspect_canonical_audio(path: &Path) -> Result<FoundFile, ScanFailure> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| ScanFailure::new(path, "path is not valid UTF-8"))?;
+    let meta = std::fs::metadata(path).map_err(|err| ScanFailure::new(path, &err.to_string()))?;
+    if !meta.is_file() {
+        return Err(ScanFailure::new(path, "expected a regular audio file"));
+    }
+    Ok(FoundFile {
+        path: text.to_owned(),
+        file_size: meta.len(),
+        modified_at: meta.modified().ok().map_or(0, unix_millis),
     })
 }
 
@@ -344,33 +375,13 @@ pub fn import_paths(library: &mut Library, paths: &[PathBuf]) -> Result<ScanRepo
                 }
             }
         } else if canonical.is_file() {
-            let ext = canonical.extension().and_then(|e| e.to_str()).unwrap_or("");
-            if !overtone_model::is_audio_extension(ext) {
+            if !audio_path(&canonical) {
                 continue;
             }
-            let Some(path_str) = canonical.to_str().map(ToOwned::to_owned) else {
-                report
-                    .failed
-                    .push(ScanFailure::new(&canonical, "path is not valid UTF-8"));
-                continue;
-            };
-            if !seen.insert(path_str.clone()) {
-                continue;
-            }
-            match std::fs::metadata(&canonical) {
-                Ok(meta) => {
-                    let modified_at = meta.modified().ok().map_or(0, unix_millis);
-                    found.push(FoundFile {
-                        path: path_str,
-                        file_size: meta.len(),
-                        modified_at,
-                    });
-                }
-                Err(err) => {
-                    report
-                        .failed
-                        .push(ScanFailure::new(&canonical, &err.to_string()));
-                }
+            match inspect_canonical_audio(&canonical) {
+                Ok(file) if seen.insert(file.path.clone()) => found.push(file),
+                Ok(_) => {}
+                Err(failure) => report.failed.push(failure),
             }
         }
     }

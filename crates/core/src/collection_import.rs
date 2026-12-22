@@ -3,18 +3,19 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use overtone_library::{Library, StoredFileState, UpsertOutcome};
+use overtone_library::{Library, StoredFileState};
 use overtone_model::{TrackId, Vibe, VibeId, VibePath};
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use tempfile::Builder;
 
 use crate::CoreError;
-use crate::scan::{CollectionFiles, FoundFile, is_readable, read_file, walk_collection};
+use crate::scan::{CollectionFiles, FoundFile, walk_collection};
 
+mod batch;
+mod dj_sources;
 mod matching;
 mod types;
 
+pub use batch::{CollectionBatchPlan, apply_collection_batch, plan_collection_batch};
 use matching::{LabelCandidate, comparison_label, parent_key, suggest};
 pub use types::*;
 
@@ -59,18 +60,18 @@ pub struct CollectionPlan {
 }
 
 impl PlannedFile {
-    fn needs_read(&self) -> bool {
-        self.stored.as_ref().is_none_or(|stored| {
-            stored.file_size != self.source.file_size
-                || stored.modified_at != self.source.modified_at
-                || stored.reader_version != overtone_audio::tags::READER_VERSION
-        })
-    }
-
     fn needs_assignment(&self, dest: &Destination) -> bool {
         dest.id
             .is_none_or(|id| !self.assigned.contains(&id) && !self.removed.contains(&id))
     }
+}
+
+fn needs_read(file: &FoundFile, stored: Option<&StoredFileState>) -> bool {
+    stored.is_none_or(|stored| {
+        stored.file_size != file.file_size
+            || stored.modified_at != file.modified_at
+            || stored.reader_version != overtone_audio::tags::READER_VERSION
+    })
 }
 
 fn fail(reason: impl Into<String>) -> CoreError {
@@ -658,207 +659,15 @@ fn plan_from(
     })
 }
 
-/// Apply the exact preview. Read and hash eligible files before taking the
-/// write lock, then verify both the folder inventory and relevant catalog state.
+/// Apply the exact preview of a single folder through the batch transaction.
 pub fn apply_collection(
     library: &Library,
     plan: &CollectionPlan,
     backup_folder: &Path,
     on_commit: impl FnOnce(&Library, &[Vibe], &[(TrackId, VibeId)]) -> Result<(), CoreError>,
 ) -> Result<CollectionImportResult, CoreError> {
-    if !plan.preview.issues.is_empty() || !plan.preview.collisions.is_empty() {
-        return Err(fail(
-            "Resolve the folder mappings in the preview before importing.",
-        ));
-    }
-    if plan.preview.blocked_paths > 0 {
-        return Err(fail(
-            "Some source paths couldn't be read. Review the files and refresh the preview.",
-        ));
-    }
-    let root = Path::new(&plan.preview.root);
-    let rules = &plan.preview.rules;
-    if backup_folder.starts_with(root) {
-        return Err(fail(
-            "Choose a collection outside the library backup folder's parent tree.",
-        ));
-    }
-    if plan_collection(library, root, Some(rules.clone()))? != *plan {
-        return Err(CoreError::CollectionChanged);
-    }
-    let previous = decode_profile(plan.raw_profile.as_deref())?;
-    let mut profile = Profile {
-        rules: rules.clone(),
-        paths: plan
-            .files
-            .iter()
-            .map(|entry| entry.source.path.clone())
-            .collect(),
-        destinations: BTreeMap::new(),
-    };
-    let chosen = plan
-        .preview
-        .folders
-        .iter()
-        .filter(|folder| {
-            folder.destination.is_some()
-                && matches!(
-                    folder.action,
-                    FolderAction::Vibe { .. } | FolderAction::Existing { .. }
-                )
-        })
-        .collect::<Vec<_>>();
-    for folder in &chosen {
-        if let Some(id) = folder.existing {
-            profile.destinations.insert(folder.relative.clone(), id);
-        }
-    }
-    let needs_read = plan
-        .files
-        .iter()
-        .filter(|file| file.needs_read())
-        .collect::<Vec<_>>();
-    let recovered = plan
-        .files
-        .iter()
-        .filter_map(|file| {
-            file.stored
-                .as_ref()
-                .filter(|stored| stored.missing_since.is_some())
-                .map(|stored| stored.id)
-        })
-        .collect::<Vec<_>>();
-    if plan.raw_profile.is_some()
-        && previous == profile
-        && chosen.iter().all(|folder| folder.existing.is_some())
-        && needs_read.is_empty()
-        && recovered.is_empty()
-        && plan.preview.assignments == 0
-    {
-        return Ok(CollectionImportResult {
-            indexed: 0,
-            assigned: 0,
-            saved_rules: false,
-            backup: None,
-            warnings: Vec::new(),
-        });
-    }
-
-    let reads = needs_read
-        .par_iter()
-        .map(|file| read_file(&file.source))
-        .collect::<Vec<_>>();
-    let (ready, findings): (Vec<_>, Vec<_>) = reads.into_iter().unzip();
-    let warnings: Vec<_> = findings.into_iter().flatten().collect();
-    let unreadable: Vec<_> = warnings
-        .iter()
-        .filter(|failure| !is_readable(Path::new(&failure.path)))
-        .map(|failure| format!("{} · {}", failure.path, failure.reason))
-        .collect();
-    if !unreadable.is_empty() {
-        return Err(fail(format!(
-            "Some files could not be opened. Refresh the preview or skip their branches.\n{}",
-            unreadable.join("\n")
-        )));
-    }
-    let discovery = walk_collection(root)?;
-    std::fs::create_dir_all(backup_folder)
-        .map_err(|err| fail(format!("Couldn't prepare a library backup. {err}")))?;
-    let backup = Builder::new()
-        .prefix("collection-")
-        .suffix(".sqlite")
-        .tempfile_in(backup_folder)
-        .map_err(|err| fail(format!("Couldn't prepare a library backup. {err}")))?;
-    library.backup_to(backup.path())?;
-
-    let (mut result, backup) = library.transaction(|library| {
-        if plan_from(library, discovery, Some(rules.clone()))? != *plan {
-            return Err(CoreError::CollectionChanged);
-        }
-        let saved =
-            library.upsert_read_batch(&ready, true, overtone_audio::tags::READER_VERSION)?;
-        library.set_missing(&recovered, None)?;
-        let recorded: HashMap<_, _> = ready
-            .iter()
-            .zip(&saved)
-            .map(|(track, (id, _))| (track.path.as_str(), *id))
-            .collect();
-
-        let mut destinations = HashMap::<String, VibeId>::new();
-        let mut created = Vec::new();
-        for folder in chosen {
-            let path = folder.destination.as_ref().expect("filtered destination");
-            let slug = path.slug();
-            let id = if let Some(id) = folder.existing.or_else(|| destinations.get(&slug).copied())
-            {
-                id
-            } else {
-                let vibe = library.create_vibe(path)?;
-                let id = vibe.id;
-                created.push(vibe);
-                id
-            };
-            profile.destinations.insert(folder.relative.clone(), id);
-            destinations.insert(slug, id);
-        }
-        let saved_rules = plan.raw_profile.is_none() || previous != profile;
-        let encoded = serde_json::to_string(&profile)
-            .map_err(|err| fail(format!("Couldn't save the collection rules. {err}")))?;
-        library.save_collection_profile(&plan.preview.root, &encoded)?;
-        let mut assignments = Vec::new();
-        let mut groups = BTreeMap::<VibeId, Vec<TrackId>>::new();
-        for file in &plan.files {
-            let id = recorded
-                .get(file.source.path.as_str())
-                .copied()
-                .or_else(|| file.stored.as_ref().map(|file| file.id))
-                .ok_or_else(|| fail("An approved track could not be indexed."))?;
-            for dest in &file.destinations {
-                let vibe = dest
-                    .id
-                    .or_else(|| destinations.get(&dest.path.slug()).copied())
-                    .ok_or_else(|| fail("An approved destination could not be created."))?;
-                if file.removed.contains(&vibe) {
-                    continue;
-                }
-                let add = file.needs_assignment(dest);
-                if add {
-                    groups.entry(vibe).or_default().push(id);
-                    assignments.push((id, vibe));
-                }
-                library.record_collection_assignment(
-                    &plan.preview.root,
-                    &file.folder,
-                    id,
-                    vibe,
-                    add,
-                )?;
-            }
-        }
-        for (vibe, tracks) in groups {
-            library.assign_vibe(&tracks, vibe)?;
-        }
-        on_commit(library, &created, &assignments)?;
-        // Keep the backup before committing, so a backup failure rolls back all writes.
-        let (_, backup) = backup
-            .keep()
-            .map_err(|err| fail(format!("Couldn't keep the library backup. {err}")))?;
-        Ok((
-            CollectionImportResult {
-                indexed: saved
-                    .iter()
-                    .filter(|(_, outcome)| *outcome != UpsertOutcome::Unchanged)
-                    .count(),
-                assigned: assignments.len(),
-                saved_rules,
-                backup: None,
-                warnings,
-            },
-            backup,
-        ))
-    })?;
-    result.backup = Some(backup.to_string_lossy().into_owned());
-    Ok(result)
+    let batch = batch::single_folder_batch(library, plan)?;
+    apply_collection_batch(library, &batch, backup_folder, on_commit)
 }
 
 #[cfg(test)]

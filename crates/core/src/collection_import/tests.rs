@@ -487,3 +487,238 @@ fn readable_candidates_with_bad_tags_are_indexed_with_warnings() {
         (1, 1, 1)
     );
 }
+
+#[cfg(feature = "dj-sync")]
+mod multi_source {
+    use overtone_sync_rekordbox::{PlaylistNode, RekordboxXml, XmlTrack, to_xml};
+    use overtone_sync_serato::CrateFile;
+
+    use super::*;
+
+    fn audio(path: &Path) -> String {
+        write_fixture(
+            path,
+            &Signal {
+                seconds: 0.05,
+                ..Signal::cd(4_000.0)
+            },
+            Fixture::Wav { bits: 16 },
+        )
+        .expect("audio fixture");
+        path.canonicalize()
+            .expect("path")
+            .to_str()
+            .expect("UTF-8")
+            .to_owned()
+    }
+
+    fn crate_file(path: &Path, tracks: &[&str]) {
+        let mut crate_file = CrateFile::new();
+        crate_file.set_track_paths(tracks);
+        std::fs::write(path, crate_file.to_bytes().expect("encode crate")).expect("write crate");
+    }
+
+    #[test]
+    fn reconciles_three_sources_in_one_additive_transaction() {
+        let tmp = TempDir::new().expect("temp");
+        let root = tmp.path().join("Music");
+        let late_night = root.join("Late Night");
+        let serato = tmp.path().join("_Serato_/Subcrates");
+        for folder in [&late_night, &serato] {
+            std::fs::create_dir_all(folder).expect("folder");
+        }
+        let a = audio(&late_night.join("A.wav"));
+        let b = audio(&late_night.join("B.wav"));
+        let c = audio(&late_night.join("C.wav"));
+        let d = audio(&tmp.path().join("D.wav"));
+        let e = audio(&tmp.path().join("E.wav"));
+        let ignored = audio(&tmp.path().join("set-only.wav"));
+        let matched = serato.join("After Hours.crate");
+        crate_file(&matched, &[&a, &b, &c, &d]);
+        crate_file(&serato.join("Saturday Set.crate"), &[&a, &b, &c, &ignored]);
+        crate_file(&serato.join("Odd Set.crate"), &[&a, &ignored]);
+        let rekordbox = tmp.path().join("rekordbox.xml");
+        let document = RekordboxXml {
+            tracks: vec![
+                XmlTrack {
+                    track_id: 1,
+                    location: b.clone().into(),
+                    ..XmlTrack::default()
+                },
+                XmlTrack {
+                    track_id: 2,
+                    location: e.clone().into(),
+                    ..XmlTrack::default()
+                },
+            ],
+            playlists: vec![PlaylistNode::Folder {
+                name: "Sets".into(),
+                children: vec![PlaylistNode::Playlist {
+                    name: "Warm Up".into(),
+                    track_ids: vec![1, 1, 2, 3],
+                }],
+            }],
+            ..RekordboxXml::default()
+        };
+        std::fs::write(&rekordbox, to_xml(&document)).expect("write XML");
+        let library = Library::open_in_memory().expect("library");
+        let folder = CollectionSource::Folder {
+            path: root.to_string_lossy().into_owned(),
+            rules: Some(CollectionRules {
+                mirror: true,
+                ..CollectionRules::default()
+            }),
+        };
+        let serato_source = CollectionSource::Serato {
+            path: serato.to_string_lossy().into_owned(),
+            rules: None,
+        };
+        let rekordbox_source = CollectionSource::Rekordbox {
+            path: rekordbox.to_string_lossy().into_owned(),
+            rules: None,
+        };
+        let sources = vec![folder, serato_source.clone(), rekordbox_source.clone()];
+        let guessed =
+            plan_collection_batch(&library, sources.clone(), Vec::new()).expect("preview");
+        assert_eq!(guessed.preview.new_tracks, 3);
+        assert_eq!(guessed.preview.assignments, 3);
+        let crates = &guessed.preview.playlists[1]
+            .as_ref()
+            .expect("crates")
+            .groups;
+        let suggestion = crates[0].suggestion.as_ref().expect("match");
+        assert_eq!((suggestion.shared, suggestion.folder_tracks), (3, 3));
+        assert_eq!(suggestion.destination.to_string(), "Late Night");
+        assert!(crates[1].suggestion.is_none());
+        assert!(
+            crates[2].suggestion.is_some(),
+            "a gig crate can look like a vibe"
+        );
+        let warm = &guessed.preview.playlists[2]
+            .as_ref()
+            .expect("playlists")
+            .groups[0];
+        assert_eq!(warm.tracks, 3);
+        assert_eq!(warm.unavailable.len(), 1);
+        assert!(warm.suggestion.is_none());
+        assert!(library.vibes().expect("vibes").is_empty());
+
+        let mut approved = guessed.preview.sources.clone();
+        if let CollectionSource::Serato { rules, .. } = &mut approved[1] {
+            *rules = Some(PlaylistRules {
+                groups: [
+                    (
+                        crates[0].key.clone(),
+                        PlaylistAction::Folder {
+                            root: suggestion.root.clone(),
+                            relative: suggestion.relative.clone(),
+                        },
+                    ),
+                    (crates[2].key.clone(), PlaylistAction::Ignore),
+                ]
+                .into(),
+            });
+        }
+        if let CollectionSource::Rekordbox { rules, .. } = &mut approved[2] {
+            *rules = Some(PlaylistRules {
+                groups: [(
+                    warm.key.clone(),
+                    PlaylistAction::New {
+                        path: "Warm Up".into(),
+                    },
+                )]
+                .into(),
+            });
+        }
+        let plan = plan_collection_batch(&library, approved, Vec::new()).expect("approved preview");
+        assert_eq!(plan.preview.new_tracks, 5);
+        assert_eq!(plan.preview.assignments, 6);
+        assert!(
+            plan.preview.playlists[1].as_ref().expect("crates").groups[2]
+                .suggestion
+                .is_none()
+        );
+        let failed = apply_collection_batch(&library, &plan, tmp.path(), |_, _, _| {
+            Err(fail("test rollback"))
+        });
+        assert!(failed.is_err());
+        assert!(library.tracks().expect("tracks").is_empty());
+        assert!(library.vibes().expect("vibes").is_empty());
+        let result =
+            apply_collection_batch(&library, &plan, tmp.path(), |_, _, _| Ok(())).expect("apply");
+        assert_eq!((result.indexed, result.assigned), (5, 6));
+        let tracks = library.tracks().expect("tracks");
+        assert_eq!(
+            tracks
+                .iter()
+                .find(|track| track.path == b)
+                .expect("track B")
+                .vibes
+                .len(),
+            2
+        );
+        assert!(!tracks.iter().any(|track| track.path == ignored));
+
+        let repeat =
+            plan_collection_batch(&library, sources.clone(), Vec::new()).expect("saved rules");
+        assert_eq!(
+            (repeat.preview.new_tracks, repeat.preview.assignments),
+            (0, 0)
+        );
+        let backup_file = tmp.path().join("not-a-directory");
+        std::fs::write(&backup_file, "unchanged").expect("create an unusable backup path");
+        let result = apply_collection_batch(&library, &repeat, &backup_file, |_, _, _| Ok(()))
+            .expect("repeat must not need a backup");
+        assert_eq!(
+            (result.indexed, result.assigned, result.backup),
+            (0, 0, None)
+        );
+
+        let late = library
+            .vibe_by_path(&VibePath::parse("Late Night").expect("path"))
+            .expect("lookup")
+            .expect("vibe");
+        library
+            .rename_vibe(late.id, &VibePath::parse("Renamed").expect("path"))
+            .expect("rename");
+        let track_b = tracks
+            .iter()
+            .find(|track| track.path == b)
+            .expect("track B");
+        library
+            .unassign_vibe(&[track_b.id], late.id)
+            .expect("manual edit");
+        let repeat = plan_collection_batch(&library, vec![serato_source], Vec::new())
+            .expect("DJ-only repeat");
+        assert_eq!(repeat.preview.assignments, 0);
+        assert_eq!(
+            repeat.preview.playlists[0]
+                .as_ref()
+                .expect("playlist")
+                .groups[0]
+                .destination
+                .as_ref()
+                .expect("vibe")
+                .to_string(),
+            "Renamed"
+        );
+
+        crate_file(&matched, &[&a, &b, &c]);
+        assert!(matches!(
+            apply_collection_batch(&library, &repeat, tmp.path(), |_, _, _| Ok(())),
+            Err(CoreError::CollectionChanged)
+        ));
+        let changed = plan_collection_batch(&library, sources, Vec::new()).expect("refresh");
+        assert_eq!(
+            changed.preview.playlists[1]
+                .as_ref()
+                .expect("crates")
+                .groups[0]
+                .removed,
+            [d]
+        );
+        apply_collection_batch(&library, &changed, tmp.path(), |_, _, _| Ok(()))
+            .expect("additive refresh");
+        assert_eq!(library.tracks_in_vibe(late.id).expect("members").len(), 3);
+    }
+}

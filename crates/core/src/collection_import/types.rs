@@ -118,3 +118,81 @@ pub struct CollectionImportResult {
     pub backup: Option<String>,
     pub warnings: Vec<ScanFailure>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export)]
+pub enum CollectionSource {
+    Folder {
+        path: String,
+        rules: Option<CollectionRules>,
+    },
+    Serato {
+        path: String,
+        rules: Option<PlaylistRules>,
+    },
+    Rekordbox {
+        path: String,
+        rules: Option<PlaylistRules>,
+    },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PlaylistRules {
+    pub groups: BTreeMap<String, PlaylistAction>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export)]
+pub enum PlaylistAction {
+    Ignore,
+    IndexOnly,
+    Folder { root: String, relative: String },
+    Existing { vibe_id: VibeId },
+    New { path: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PlaylistMatch {
+    pub root: String,
+    pub relative: String,
+    pub destination: VibePath,
+    pub shared: usize,
+    pub folder_tracks: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PlaylistGroup {
+    pub key: String,
+    pub label: String,
+    pub tracks: usize,
+    pub unavailable: Vec<ScanFailure>,
+    pub destination: Option<VibePath>,
+    pub suggestion: Option<PlaylistMatch>,
+    pub removed: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PlaylistPreview {
+    pub groups: Vec<PlaylistGroup>,
+    pub issues: Vec<String>,
+    pub notices: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct CollectionBatchPreview {
+    pub sources: Vec<CollectionSource>,
+    pub folders: Vec<CollectionPreview>,
+    pub playlists: Vec<Option<PlaylistPreview>>,
+    pub folder_collisions: Vec<VibePath>,
+    pub combine_folders: Vec<VibePath>,
+    pub new_tracks: usize,
+    pub assignments: usize,
+    pub index_only: usize,
+}

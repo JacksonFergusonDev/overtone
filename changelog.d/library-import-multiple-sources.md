@@ -1,0 +1,1 @@
+- **Import Collection** lets you review music folders, Serato crates, and Rekordbox XML playlists together. Confirm suggested matches to combine their tracks into one vibe, or map a crate or playlist to another vibe.

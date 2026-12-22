@@ -5717,3 +5717,8 @@ fieldset.companion-prefs legend {
   white-space: normal;
   text-align: left;
 }
+
+.collection-toolbar select {
+  max-width: 100%;
+  min-width: 0;
+}

@@ -1,6 +1,6 @@
 # Import Collection
 
-Import a DJ's existing organization into Overtone. Start with a local folder tree, detect patterns that can be handled together, and let the DJ approve which groups become vibes or crates. Keep the source paths intact. A DJ should be able to move an imported vibe, use it in Quick Double, and import new tracks into it later.
+Import a DJ's existing organization into Overtone. Select local folders, Serato crates, and Rekordbox playlists together. Detect recurring folder patterns and likely equivalents across sources, and let the DJ approve which groups become vibes. Keep the source paths intact. A DJ should be able to move an imported vibe, use it in Quick Double, and import new tracks into it later.
 
 This is a proposed implementation contract. [Matching](collection-import-matching.md) defines how the preview finds similarities. [Evaluation](collection-import-evaluation.md) defines how to measure whether those proposals help across different libraries.
 
@@ -41,9 +41,18 @@ Given `DnB/My Favourite/Rollers` and `DnB/Everything Else/Rollers`, plus the sam
 
 A genre with only one tier gets a separate proposal. A folder of album rips can be indexed without making the disc or album titles into vibes. The initial release should support selecting multiple source branches for a shared rule, previewing direct tracks, and handling these exceptions.
 
+## Import from multiple sources
+
+1. Add one or more local folders, Serato `Subcrates` directories, or Rekordbox XML exports to one preview. Read explicit memberships from Serato's static crates and Rekordbox's exported playlists. Preserve literal group paths, including nesting. Show missing, unsupported, and unreadable references and identify the groups they affect. Import works in place and reads the selected sources without modifying them.
+2. Match file references by the scanner's canonical path and existing catalog identity. Separate copies remain separate tracks. Compare each crate or playlist with the direct tracks of proposed folder vibes. Rank candidates by shared membership relative to the union. Show the overlap counts and leave weak or ambiguous candidates unchecked. A proposed match is a choice about groups the DJ already curated.
+3. Let the DJ accept suggestions in bulk, choose another folder mapping or existing vibe, create a new vibe, index the group's tracks only, or leave the group out. A crate with no confirmed mapping stays out until the DJ chooses an action. An explicitly ignored group stays out of later suggestions and bulk approval. Preserve multiple direct vibe assignments when a track belongs to several approved groups. If a folder and a playlist map to one vibe, take their union, including eligible tracks unique to each source.
+4. Show one diff with unique tracks and unique track–vibe pairs across the selected sources. Apply the approved diff once, with source-specific rules and provenance. Repeat imports follow the saved vibe IDs after renames and moves. A deleted destination requires a new decision. Membership that disappears from a source remains assigned in Overtone and is surfaced for review.
+
+For example, `Late Night` on disk and `After Hours` in Serato may share most tracks. Confirm that they feed the same vibe, then create a separate `Warm Up` vibe from another crate. Tracks in both groups receive both approved vibes. A gig crate can stay out even if it overlaps heavily with either group.
+
 ### Apply and re-import
 
-- Use shared Rust types and logic in core and library. Keep the folder snapshot and mapping inputs independent of the desktop controls. A future read-only playlist adapter can supply stable external source keys and explicit membership, including one track in several groups. Preserve ordered playlist and smart-rule information in such an adapter's input contract when available. Filesystem import delivers track sets. DJ application imports, playlist order editing, and smart-rule translation are subsequent work.
+- Use shared Rust types and logic in core and library. Keep source snapshots and mapping inputs independent of the desktop controls. DJ adapters supply explicit membership and source keys. Vibe import delivers track sets. Live Rekordbox database import, playlist order editing, and smart-rule translation are subsequent work.
 - Keep source identity as the selected canonical root plus literal relative path segments. Source comparison keys are for detection only. Use the existing indexed path and track ID to reconcile files, including overlapping roots. Keep separate files as separate catalog tracks even when duplicate review could match their audio. Surface unsupported filenames, permission failures, and disconnected roots using scanner conventions.
 - Store approved mapping rules and exceptions per import source. Map resolved groups to destination vibe IDs and record the source decision that created each import contribution. If a destination ID was deleted, ask for a destination again. A rename or move follows the stored ID. A source rename is a new source path until the DJ confirms a remap.
 - Separate the read and planning phase from the database commit. Prepare eligible scan updates before taking a write transaction. Revalidate the approved preview against source changes, tracks, destinations, relevant memberships, and mapping revisions. Show a refreshed diff when inputs changed materially. Use one transaction for the approved catalog updates, vibe creation and assignments, and import records. Reuse existing scanner read/index primitives rather than calling the ordinary multi-commit scan as the apply step. Skip missing-state reconciliation in a collection import. Report per-entry failures before requesting approval of any reduced result.
@@ -66,7 +75,7 @@ Choose Deck B without changing Deck A's selection. If a filter excludes the curr
 1. Land common direct/branch queries and stable tree moves through the desktop and existing library APIs. Verify overlapping counts, clashes, saved references, and legacy paths. Connect the same scope semantics to Quick Double.
 2. Ship the first end-to-end folder workflow with explicit actions, one repeated-tier proposal, editable exceptions, and transactional additive apply and re-import. Exercise preview → apply → move → Double → re-import against fixtures. Verify the dark desktop workflow at the default and minimum sizes, with keyboard and pointer, and record any manual checks in the feature commits.
 3. Improve proposals using the alias and fuzzy matcher and the labeled evaluation corpus. Compare against exact mirroring and manual mapping before widening defaults.
-4. Consider read-only DJ playlist adapters, saved rule-driven views, and selection-aware export after the folder workflow is proven. Reuse the existing target adapters and test target-specific projections in scratch libraries.
+4. Add read-only Serato and Rekordbox XML adapters and review cross-source mappings in a single import. Saved rule-driven views and selection-aware export can follow.
 
 ## Reference workflows
 

@@ -1,15 +1,15 @@
 //! Preview a selected collection and apply the exact approved plan.
 
-use std::path::Path;
 use std::sync::Mutex;
 
 use overtone_companion::CompanionOp;
 use overtone_core::CoreError;
 use overtone_core::collection_import::{
-    CollectionImportResult, CollectionPlan, CollectionPreview, CollectionRules, apply_collection,
-    plan_collection,
+    CollectionBatchPlan, CollectionBatchPreview, CollectionImportResult, CollectionSource,
+    apply_collection_batch, plan_collection_batch,
 };
 use overtone_core::library::Library;
+use overtone_core::model::VibePath;
 use serde::Serialize;
 use tauri::State;
 use ts_rs::TS;
@@ -24,14 +24,14 @@ pub struct CollectionSession(Mutex<Pending>);
 #[derive(Default)]
 struct Pending {
     revision: u32,
-    plan: Option<CollectionPlan>,
+    plan: Option<CollectionBatchPlan>,
 }
 
 #[derive(Serialize, TS)]
 #[ts(export)]
 pub struct CollectionReview {
     pub revision: u32,
-    pub preview: CollectionPreview,
+    pub preview: CollectionBatchPreview,
 }
 
 fn poisoned<T>(_: std::sync::PoisonError<T>) -> CommandError {
@@ -42,8 +42,8 @@ fn poisoned<T>(_: std::sync::PoisonError<T>) -> CommandError {
 pub async fn preview_collection(
     state: State<'_, AppState>,
     session: State<'_, CollectionSession>,
-    source: String,
-    rules: Option<CollectionRules>,
+    sources: Vec<CollectionSource>,
+    combine_folders: Vec<VibePath>,
 ) -> Result<CollectionReview, CommandError> {
     let revision = {
         let mut pending = session.0.lock().map_err(poisoned)?;
@@ -54,11 +54,13 @@ pub async fn preview_collection(
     let library_path = state.library_path().to_path_buf();
     let plan = tauri::async_runtime::spawn_blocking(move || {
         let library = Library::open(&library_path).map_err(CoreError::from)?;
-        let plan = plan_collection(&library, Path::new(&source), rules)?;
-        if library_path
-            .canonicalize()
-            .is_ok_and(|path| path.starts_with(&plan.preview.root))
-        {
+        let plan = plan_collection_batch(&library, sources, combine_folders)?;
+        if library_path.canonicalize().is_ok_and(|path| {
+            plan.preview
+                .folders
+                .iter()
+                .any(|folder| path.starts_with(&folder.root))
+        }) {
             return Err(CoreError::Collection(
                 "Choose a source outside Overtone’s library database folder.".to_owned(),
             ));
@@ -93,7 +95,7 @@ pub async fn import_collection(
     tauri::async_runtime::spawn_blocking(move || {
         let library = Library::open(&library_path).map_err(CoreError::from)?;
         let backup = library_path.with_extension("collection-backups");
-        apply_collection(
+        apply_collection_batch(
             &library,
             &approved,
             &backup,
