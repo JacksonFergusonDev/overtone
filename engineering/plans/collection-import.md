@@ -1,8 +1,14 @@
 # Import Collection
 
-Import a DJ's existing organization into Overtone. Select local folders, Serato crates, and Rekordbox playlists together. Detect recurring folder patterns and likely equivalents across sources, and let the DJ approve which groups become vibes. Keep the source paths intact. A DJ should be able to move an imported vibe, use it in Quick Double, and import new tracks into it later.
+Import a DJ's existing organization into Overtone. Select local folders, Serato crates, and Rekordbox playlists together. Detect recurring folder patterns and likely equivalents across sources, and let the DJ approve which groups become vibes. Use the approved organization as the starting point for managing library membership in Overtone. A DJ should be able to move an imported vibe, use it in Quick Double, and sync it to connected DJ libraries.
 
 This is a proposed implementation contract. [Matching](collection-import-matching.md) defines how the preview finds similarities. [Evaluation](collection-import-evaluation.md) defines how to measure whether those proposals help across different libraries.
+
+## Scope after import
+
+Import establishes the starting catalog. After setup, the DJ organizes tracks in Overtone. A planned sync workflow will keep linked DJ groups up to date from Overtone vibe assignments without another import. The DJ chooses which groups to link. If a linked group also changed in the DJ app, show the difference and let the DJ decide which changes to apply.
+
+Local folders provide audio paths and evidence of existing organization. Import, vibe edits, and linked DJ sync keep the original audio files at their existing paths. Moving or renaming audio files to reorganize the filesystem is out of scope. Revisit it once in-place organization and linked DJ sync are complete.
 
 ## Vibe behavior
 
@@ -12,7 +18,7 @@ This is a proposed implementation contract. [Matching](collection-import-matchin
 - Offer drag-and-drop reparenting and a searchable **Move to…** action available by keyboard. Choose an existing parent or the top level. Reject self, descendant, missing destination, and sibling-name collisions. The move keeps the subtree and its IDs together. Resolve the displayed path from IDs after the move. Preserve selection and expansion for moved nodes. A collision offers rename or another destination.
 - Keep physical folders, explicit membership, and saved filters distinct. An orthogonal label can be represented in the first release by an explicit assignment to an existing vibe elsewhere in the tree, such as `Selection/My Favourite`. A new facet system and persisted rule-driven crates can use the same scope semantics later.
 
-Overtone already uses [vibe paths and slugs](../../crates/model/src/vibe.rs), [subtree moves](../../crates/library/src/vibes.rs), and [host-side vibe IDs](../decisions/home-server-conflicts.md). Changes to direct membership continue through the existing sync conflict rules. Exports continue to use their target-specific name and membership rules. The import preview previews the Overtone result. A later explicit export can preview target limitations. [Vibe tags and DJ export mappings](../decisions/vibe-tags.md)
+Overtone already uses [vibe paths and slugs](../../crates/model/src/vibe.rs), [subtree moves](../../crates/library/src/vibes.rs), and [host-side vibe IDs](../decisions/home-server-conflicts.md). Changes to direct membership continue through the existing sync conflict rules. Exports continue to use their target-specific name and membership rules. The import preview previews the Overtone result. Export and linked sync previews should show target limitations. [Vibe tags and DJ export mappings](../decisions/vibe-tags.md)
 
 ## Folder import preview
 
@@ -75,7 +81,8 @@ Choose Deck B without changing Deck A's selection. If a filter excludes the curr
 1. Land common direct/branch queries and stable tree moves through the desktop and existing library APIs. Verify overlapping counts, clashes, saved references, and legacy paths. Connect the same scope semantics to Quick Double.
 2. Ship the first end-to-end folder workflow with explicit actions, one repeated-tier proposal, editable exceptions, and transactional additive apply and re-import. Exercise preview → apply → move → Double → re-import against fixtures. Verify the dark desktop workflow at the default and minimum sizes, with keyboard and pointer, and record any manual checks in the feature commits.
 3. Improve proposals using the alias and fuzzy matcher and the labeled evaluation corpus. Compare against exact mirroring and manual mapping before widening defaults.
-4. Add read-only Serato and Rekordbox XML adapters and review cross-source mappings in a single import. Saved rule-driven views and selection-aware export can follow.
+4. Add read-only Serato and Rekordbox XML adapters and review cross-source mappings in a single import.
+5. Verify that a vibe membership edit in Overtone can update a linked DJ group without another import. Start with one supported target, preview the changes, and review external edits before applying.
 
 ## Reference workflows
 
