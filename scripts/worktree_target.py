@@ -3,7 +3,7 @@
 
     scripts/worktree_target.py            # fill this checkout's target/, free disk space
     scripts/worktree_target.py --all      # the same, filling every worktree's target/
-    scripts/worktree_target.py --status   # list the build folders and when they were used
+    scripts/worktree_target.py --status   # list the build folders' sizes and last use
 
 A checkout with no target/, or one with few crates in it, gets the compiled third-party crates of the most
 complete build folder in this clone, as APFS clones: they share disk blocks
@@ -252,13 +252,12 @@ def fill(worktree: Path, sources: list[Path], work: Path) -> Path | None:
     return source
 
 
-def disk_bytes(folder: Path, seen: set[int]) -> int:
-    """The disk space of `folder`'s files, counting each file once.
+def files_in(folder: Path, seen: set[int]) -> Iterator[tuple[str, os.stat_result]]:
+    """Each of `folder`'s files that isn't in `seen`, and adds it.
 
     Cargo hard-links object files between incremental/ and build/, so `seen`
     carries the files already counted from one folder to the next.
     """
-    total = 0
     pending = [os.fspath(folder)]
     while pending:
         with contextlib.suppress(OSError), os.scandir(pending.pop()) as entries:
@@ -269,8 +268,66 @@ def disk_bytes(folder: Path, seen: set[int]) -> int:
                 info = entry.stat(follow_symlinks=False)
                 if info.st_ino not in seen:
                     seen.add(info.st_ino)
-                    total += info.st_blocks * 512
+                    yield entry.path, info
+
+
+def disk_bytes(folder: Path, seen: set[int]) -> int:
+    """The disk space of `folder`'s files, counting each file once."""
+    return sum(info.st_blocks * 512 for _, info in files_in(folder, seen))
+
+
+class AttributeList(ctypes.Structure):
+    """getattrlist(2)'s `struct attrlist`."""
+
+    _fields_ = [
+        ("bitmapcount", ctypes.c_ushort),
+        ("reserved", ctypes.c_ushort),
+        ("commonattr", ctypes.c_uint32),
+        ("volattr", ctypes.c_uint32),
+        ("dirattr", ctypes.c_uint32),
+        ("fileattr", ctypes.c_uint32),
+        ("forkattr", ctypes.c_uint32),
+    ]
+
+
+def unshared_bytes(folder: Path) -> int | None:
+    """The disk space of `folder`'s files that no clone shares, from APFS.
+
+    None where that can't be asked. Deleting the folder frees at least this.
+    """
+    if sys.platform != "darwin":
+        return None
+    libc = ctypes.CDLL(None, use_errno=True)
+    # Five attribute groups, of which only ATTR_CMNEXT_PRIVATESIZE.
+    wanted = AttributeList(5, 0, 0, 0, 0, 0, 0x8)
+    reply = ctypes.create_string_buffer(12)  # a u32 length, then an i64
+    total = 0
+    for path, _ in files_in(folder, set()):
+        # FSOPT_NOFOLLOW and FSOPT_ATTR_CMN_EXTENDED.
+        failed = libc.getattrlist(
+            os.fsencode(path), ctypes.byref(wanted), reply, len(reply), 0x21
+        )
+        if not failed:
+            total += int.from_bytes(reply.raw[4:12], sys.byteorder)
     return total
+
+
+def describe_size(folder: Path) -> str:
+    size = f"{disk_bytes(folder, set()) / 1024**3:.1f} GB"
+    unshared = unshared_bytes(folder)
+    if unshared is None:
+        return size
+    return f"{size}, {unshared / 1024**3:.1f} GB not shared"
+
+
+def print_status(main: Path, seed: Path, now: float) -> None:
+    for target in [main / "target", *worktree_targets(main)]:
+        if target.is_dir():
+            name = "main checkout" if target.parent == main else target.parent.name
+            idle = (now - last_used(target)) / 3600
+            print(f"{name}: {describe_size(target)}, last used {idle:.1f} h ago")
+    if seed.is_dir():
+        print(f"seed: {describe_size(seed)}")
 
 
 def built_at(folder: Path) -> float:
@@ -498,7 +555,7 @@ def main() -> int:
     parser.add_argument(
         "--status",
         action="store_true",
-        help="list the build folders and change nothing",
+        help="list the build folders, their sizes and use, and change nothing",
     )
     options = parser.parse_args()
     try:
@@ -533,9 +590,7 @@ def main() -> int:
     now = time.time()
 
     if options.status:
-        for target in worktree_targets(root):
-            idle = (now - last_used(target)) / 3600
-            print(f"{target.parent.name}: last used {idle:.1f} h ago")
+        print_status(root, common / SEED_FOLDER, now)
         return 0
 
     # Before anything is removed, so the seed keeps what it can.

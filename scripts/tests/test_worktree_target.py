@@ -343,3 +343,17 @@ def test_only_creating_a_worktree_in_an_unexpected_place_fails(
     monkeypatch.chdir(tmp_path / folder)
     monkeypatch.setattr(sys, "argv", ["worktree_target.py"])
     assert wt.main() == status
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="APFS clones are macOS only")
+def test_cloned_files_dont_count_as_unshared(tmp_path: Path) -> None:
+    original = tmp_path / "original"
+    original.mkdir()
+    (original / "big").write_bytes(os.urandom(4_000_000))
+    os.sync()
+    before = wt.unshared_bytes(original)
+    assert before is not None
+    assert before >= 4_000_000
+    wt.clone(original, tmp_path / "copy")
+    os.sync()
+    assert wt.unshared_bytes(original) == 0
