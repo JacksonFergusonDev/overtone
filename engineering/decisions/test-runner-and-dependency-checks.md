@@ -35,11 +35,11 @@ Each of them also uses all eight cores, so two pushes at once finish no sooner t
 
 ## CI on main
 
-Pushes to `main` queue instead of each getting a run: the one in progress finishes, and only the newest waiting one starts. On December 21, 2026, nine pushes within 47 minutes held the macOS runners until jobs waited up to 62 minutes. Overlapping runs also each save a 3.5 GB macOS cache. The cost is that a commit in the middle of a burst has no run of its own. To check one, push it to a branch and run `gh workflow run ci.yml --ref BRANCH`. Releases still run every check on the tagged commit.
+Pushes to `main` queue instead of each getting a run: the one in progress finishes, and only the newest waiting one starts. On December 21, 2026, nine pushes within 47 minutes held the macOS runners until jobs waited up to 62 minutes. The cost is that a commit in the middle of a burst has no run of its own. To check one, push it to a branch and run `gh workflow run ci.yml --ref BRANCH`. Releases still run every check on the tagged commit.
 
 The native jobs cache the ffmpeg they test with, keyed by a hash of `build-ffmpeg.sh`. Building it took 1 to 5 minutes of every job. Releases build their own.
 
-**Open problem: the caches still don't fit.** Each run on `main` saves its new macOS cache before the old one is pruned. Both together with the other caches come to about 10.9 GB, over GitHub's 10 GB, so GitHub evicts one, usually Linux x64's. The next run then compiles everything there and takes 20 to 23 minutes instead of 7. Queuing the runs doesn't fix this.
+Every native job caches only its dependencies, about 1 GB each, and saves them only when the toolchain or `Cargo.lock` changes ([PR 189](https://github.com/JacksonFergusonDev/overtone/pull/189)). macOS arm64 used to cache its whole `target/`, 3.5 to 4.9 GB, on every push to `main`. The new copy was saved before the old one was pruned, which passed GitHub's 10 GB limit, so GitHub evicted other caches, usually Linux x64's, and that job then took 20 to 23 minutes instead of 7. The cost is that macOS arm64 compiles Overtone's own crates on each run, about 4 minutes more.
 
 ## cargo-deny
 
