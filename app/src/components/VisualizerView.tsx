@@ -47,6 +47,7 @@ import {
 } from "../store/player";
 import { useUi } from "../store/ui";
 import {
+  VISUALIZER_ORDER,
   ensureBeatStructure,
   setSceneBars,
   setVisualizerCoverTint,
@@ -60,18 +61,18 @@ import { VisualizerCreditLink } from "./VisualizerCreditLink";
 import { InfoButton } from "./InfoButton";
 import { StrobeLoader } from "./StrobeLoader";
 
-const SCENES: {
-  id: VisualizerScene;
-  label: string;
-  icon: (props: IconProps) => ReactElement;
-}[] = [
-  { id: "particles", label: "Particles", icon: ParticlesIcon },
-  { id: "blackHole", label: "Black Hole", icon: BlackHoleIcon },
-  { id: "pulsar", label: "Pulsar", icon: PulsarIcon },
-  { id: "ink", label: "Ink", icon: InkIcon },
-  { id: "fractal", label: "Fractal", icon: FractalIcon },
-  { id: "oscilloscope", label: "Oscilloscope", icon: OscilloscopeIcon },
-];
+const SCENE_DETAILS: Record<
+  VisualizerScene,
+  { label: string; icon: (props: IconProps) => ReactElement }
+> = {
+  particles: { label: "Particles", icon: ParticlesIcon },
+  blackHole: { label: "Black Hole", icon: BlackHoleIcon },
+  pulsar: { label: "Pulsar", icon: PulsarIcon },
+  ink: { label: "Ink", icon: InkIcon },
+  fractal: { label: "Fractal", icon: FractalIcon },
+  oscilloscope: { label: "Oscilloscope", icon: OscilloscopeIcon },
+};
+const SCENES = VISUALIZER_ORDER.map((id) => ({ id, ...SCENE_DETAILS[id] }));
 
 /** Seconds without mouse or keyboard input before fullscreen hides the controls. */
 const HUD_IDLE_MS = 2500;

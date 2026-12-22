@@ -760,6 +760,7 @@ fn draw_transitions(instance: &wgpu::Instance) -> Option<Picture> {
             names[to],
             Switch {
                 shuffled: false,
+                downbeat: false,
                 beat,
                 live: true,
             },

@@ -44,6 +44,8 @@ pub struct Switch {
     /// Made by Shuffle rather than by a click. A transition then takes a bar
     /// where one fits instead of a beat.
     pub shuffled: bool,
+    /// Shuffle reached a downbeat while playing.
+    pub downbeat: bool,
     /// Where the music is. Without a beat grid, transitions have a fixed length.
     pub beat: BeatState,
     /// The caller passes the visualizer being left to `draw_with` every frame
@@ -353,7 +355,7 @@ impl Stage {
         if self.has_surface() && self.transitions.ready() {
             let now = self.now();
             let size = (self.config.width, self.config.height);
-            let (choice, soft) = self.choose(name, size, now);
+            let (choice, soft) = self.choose(name, size, now, how.shuffled, how.downbeat);
             let plan = Plan::new(choice, how.shuffled, &how.beat, soft);
             log::info!(
                 "visualizer: {} to {name} by {:?} for {:.2} s{}",
@@ -395,8 +397,14 @@ impl Stage {
         arriving: &str,
         size: (u32, u32),
         now: Instant,
+        shuffled: bool,
+        downbeat: bool,
     ) -> (crate::transition::Choice, bool) {
-        let allow = self.transitions.allowed(now);
+        let allow = Allow {
+            manual: !shuffled,
+            downbeat: shuffled && downbeat,
+            ..self.transitions.allowed(now)
+        };
         let choice = self.transitions.pick(allow);
         #[cfg(test)]
         if let Some(crowded) = self.crowded {
@@ -1137,6 +1145,7 @@ mod tests {
     fn click() -> Switch {
         Switch {
             shuffled: false,
+            downbeat: false,
             beat: music(),
             live: false,
         }
@@ -1348,7 +1357,15 @@ mod tests {
             } else {
                 (&mut blue, "red")
             };
-            stage.switch(from, to, Switch::default());
+            stage.switch(
+                from,
+                to,
+                Switch {
+                    shuffled: true,
+                    downbeat: true,
+                    ..Switch::default()
+                },
+            );
             let kind = stage.transitions.kind().expect("a transition");
             assert_ne!(Some(kind), last, "switch {i}");
             last = Some(kind);
@@ -1455,20 +1472,20 @@ mod tests {
         stage.draw(&mut Fill(wgpu::Color::RED), 0.016, &moment);
         let now = Instant::now();
         stage.pace().note(Some(0.012));
-        let (choice, soft) = stage.choose("blue", (8, 8), now);
+        let (choice, soft) = stage.choose("blue", (8, 8), now, false, false);
         assert!(soft, "twice 12 ms does not fit in 16.7 ms");
         assert!(
             Transitions::cost(&choice, (8, 8)) < 0.5,
             "and the transition is a cheap one: {choice:?}"
         );
         stage.pace().note(Some(0.004));
-        assert!(!stage.choose("blue", (8, 8), now).1);
+        assert!(!stage.choose("blue", (8, 8), now, false, false).1);
         // A big arriving visualizer takes room too.
         stage
             .paces
             .insert("blue".into(), Pace::new(pace::NATIVE, Display::default()));
         stage.paces.get_mut("blue").unwrap().note(Some(0.014));
-        assert!(stage.choose("blue", (8, 8), now).1);
+        assert!(stage.choose("blue", (8, 8), now, false, false).1);
     }
 
     #[test]
