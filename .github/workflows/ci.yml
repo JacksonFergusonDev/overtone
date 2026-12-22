@@ -13,9 +13,15 @@ on:
 permissions:
   contents: read
 
-# Replace stale PR runs, and keep a separate run for each push to main.
+# Replace stale PR runs. Pushes to main queue: the run in progress finishes, and
+# of those waiting only the newest starts, which covers the commits before it.
+# A burst of merges would otherwise hold every macOS runner for an hour. A
+# release has its own group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number
+    || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main')
+    || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -133,8 +139,8 @@ jobs:
       - name: Build frontend
         run: pnpm --dir app build
 
-  # A pull request that only changes Android packaging skips the jobs that
-  # need this one; android.yml checks it. They still run if this job fails.
+  # A pull request that only changes Android packaging or documentation skips
+  # the jobs that need this one; android.yml and the job above check those. They still run if this job fails.
   changes:
     name: Find affected jobs
     runs-on: ubuntu-26.04-arm

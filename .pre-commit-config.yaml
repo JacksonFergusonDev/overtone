@@ -87,7 +87,9 @@ repos:
         pass_filenames: false
         stages: [pre-push]
 
-  # Project-wide checks use the same commands as CI.
+  # Project-wide checks use the same commands as CI. The heavy ones go through
+  # scripts/one_at_a_time.py, so pushes from several worktrees take turns.
+  # CI runs every check whatever changed.
   - repo: local
     hooks:
       - id: app-build
@@ -100,18 +102,21 @@ repos:
 
       - id: cargo-clippy
         name: cargo clippy
-        entry: bash -c 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo clippy --locked --workspace --all-targets -- -D warnings'
+        entry: scripts/one_at_a_time.py bash -c 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo clippy --locked --workspace --all-targets -- -D warnings'
         language: system
         pass_filenames: false
-        always_run: true
+        # Skipped only when every pushed file is one that no Rust build or test
+        # reads, so a new folder counts until it is listed here. The bindings
+        # stay in: the hook below checks them after the tests rewrite them.
+        exclude: &not_rust ^(app/(?!src-tauri/|src/bindings/)|docs/|engineering/|changelog\.d/|\.github/|\.claude/|scripts/[^/]+\.py$|scripts/tests/[^/]+\.py$|[^/]+\.md$)
         stages: [pre-push]
 
       - id: cargo-test
         name: cargo nextest and doctests
-        entry: bash -c 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo nextest run --locked --workspace && PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo test --locked --workspace --doc'
+        entry: scripts/one_at_a_time.py bash -c 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo nextest run --locked --workspace && PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo test --locked --workspace --doc'
         language: system
         pass_filenames: false
-        always_run: true
+        exclude: *not_rust
         stages: [pre-push]
 
       # Licenses, bans, and sources need no network. CI also checks advisories.
@@ -125,7 +130,7 @@ repos:
 
       - id: apple-helper-test
         name: swift test (Apple helper)
-        entry: bash -c 'if [[ "$(uname -s)" == Darwin ]]; then swift test --package-path native/apple-helper --scratch-path target/apple-helper; fi'
+        entry: scripts/one_at_a_time.py bash -c 'if [[ "$(uname -s)" == Darwin ]]; then swift test --package-path native/apple-helper --scratch-path target/apple-helper; fi'
         language: system
         pass_filenames: false
         files: ^native/apple-helper/
@@ -151,10 +156,10 @@ repos:
 
       - id: vitest
         name: vitest
-        entry: pnpm --dir app test
+        entry: scripts/one_at_a_time.py pnpm --dir app test
         language: system
+        files: ^(app/|CHANGELOG\.md$)
         pass_filenames: false
-        always_run: true
         stages: [pre-push]
 
   # Unreleased changelog notes, one file per change (changelog.d/README.md).

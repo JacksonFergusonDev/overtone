@@ -8,6 +8,19 @@ fail-fast = false
 # Flag a test that runs longer than a minute, and stop one that hangs for ten.
 slow-timeout = { period = "60s", terminate-after = 10 }
 
+# Start the longest tests first, so that none is left running alone at the end.
+[[profile.default.overrides]]
+filter = '''
+test(=a_scan_asked_for_during_an_audit_does_not_wait_for_it)
+  | test(=a_locked_desktop_library_keeps_phone_edits_queued)
+  | test(=stopping_does_not_wait_for_every_queued_transcode)
+  | test(=coreml_matches_tract)
+  | test(/::coreml_matches_rten$/)
+  | test(/::reads_every_common_sevenz_compression_method$/)
+  | test(/^stage::golden::/)
+'''
+priority = 100
+
 [profile.ci]
 # Slow shared runners (especially macOS x64) fail the odd timing-sensitive test.
 # A retry that passes is reported as flaky, so it shows up instead of hiding.

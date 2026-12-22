@@ -80,16 +80,34 @@ jobs:
 
       # Tests that need ffmpeg run against the one the app bundles, on every
       # platform it ships for, instead of skipping.
-      - name: Build the bundled ffmpeg
+      # Its sources are pinned in the script, so the same script gives the same
+      # ffmpeg. Only tests use this copy: release.yml always builds its own.
+      - name: Restore the bundled ffmpeg
+        id: ffmpeg
         if: runner.os != 'Windows'
-        env:
-          TARGET: ${{ matrix.target }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            app/src-tauri/binaries/overtone-ffmpeg-${{ matrix.target }}
+            app/src-tauri/binaries/ffmpeg-licenses
+          key: bundled-ffmpeg-${{ matrix.os }}-${{ matrix.target }}-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+
+      - name: Build the bundled ffmpeg
+        if: runner.os != 'Windows' && steps.ffmpeg.outputs.cache-hit != 'true'
         run: |
           for tool in cmake nasm; do command -v "$tool" || brew install "$tool"; done
           command -v pkg-config || brew install pkgconf
           scripts/build-ffmpeg.sh
           rm -rf target/ffmpeg # Keep the build tree out of the saved Rust cache.
-          echo "OVERTONE_FFMPEG=$PWD/app/src-tauri/binaries/overtone-ffmpeg-$TARGET" >> "$GITHUB_ENV"
+
+      - name: Use the bundled ffmpeg in the tests
+        if: runner.os != 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          ffmpeg="$PWD/app/src-tauri/binaries/overtone-ffmpeg-$TARGET"
+          "$ffmpeg" -hide_banner -version
+          echo "OVERTONE_FFMPEG=$ffmpeg" >> "$GITHUB_ENV"
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4

@@ -566,7 +566,13 @@ fn a_scan_asked_for_during_an_audit_does_not_wait_for_it() {
     let first = env.music.join("00.flac");
     write_fixture(&first, &signal, Fixture::Flac { bits: 16 }).expect("fixture");
     set_mtime(&first, old);
-    for copy in 1..12 {
+    // Auditing one takes about 0.6 s with Core ML, and 7 s in CI without it.
+    let copies = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        12
+    } else {
+        4
+    };
+    for copy in 1..copies {
         let path = env.music.join(format!("{copy:02}.flac"));
         std::fs::copy(&first, &path).expect("copy");
         set_mtime(&path, old);
@@ -585,14 +591,14 @@ fn a_scan_asked_for_during_an_audit_does_not_wait_for_it() {
             .filter(|track| track.quality.is_some())
             .count()
     };
-    wait_for("the first scan", || tracks(&env).len() == 12);
+    wait_for("the first scan", || tracks(&env).len() == copies);
     let late = env.music.join("late.flac");
     write_track(&late, 99, Fixture::Flac { bits: 16 });
     set_mtime(&late, old);
     server.scan_now();
-    wait_for("the new file", || tracks(&env).len() == 13);
-    assert!(audited() < 12, "the audit was still going");
-    wait_for("the audit to go on and finish", || audited() == 13);
+    wait_for("the new file", || tracks(&env).len() == copies + 1);
+    assert!(audited() < copies, "the audit was still going");
+    wait_for("the audit to go on and finish", || audited() == copies + 1);
     runtime.block_on(server.shutdown());
 }
 
