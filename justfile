@@ -5,6 +5,8 @@ set quiet
 # Homebrew installs rustup as keg-only. Use the system PATH elsewhere.
 export PATH := if os() == "macos" { "/opt/homebrew/opt/rustup/bin:" + env_var("PATH") } else { env_var("PATH") }
 
+# Heavy commands take turns with the ones in other worktrees.
+in_turn := "python3 scripts/one_at_a_time.py"
 script_tools := "uv run --directory scripts --locked"
 tauri_release := "https://raw.githubusercontent.com/JacksonFergusonDev/ci-cd-release-infrastructure/9191e6cfc82f70ee77878546e7600bfb52978efc/scripts/tauri_release.py"
 
@@ -47,7 +49,7 @@ fmt-check: sync
 # Run Rust and frontend linters
 lint: build-cache sync
     printf "\n{{ blue }}=== Running Linters ==={{ nc }}\n"
-    cargo clippy --locked --workspace --all-targets -- -D warnings
+    {{ in_turn }} cargo clippy --locked --workspace --all-targets -- -D warnings
     pnpm --dir app lint
     {{ script_tools }} ruff check .
     uv run --project scripts --locked shellcheck $(git ls-files '*.sh')
@@ -61,9 +63,9 @@ typecheck: sync
 # Run Rust workspace and frontend tests
 test: build-cache sync
     printf "\n{{ blue }}=== Running Tests ==={{ nc }}\n"
-    cargo nextest run --locked --workspace
-    cargo test --locked --workspace --doc
-    pnpm --dir app test
+    {{ in_turn }} cargo nextest run --locked --workspace
+    {{ in_turn }} cargo test --locked --workspace --doc
+    {{ in_turn }} pnpm --dir app test
     {{ script_tools }} pytest -q
 
 # Move the notes in changelog.d/ into CHANGELOG.md and push that to main (--dry-run prints all unreleased notes)

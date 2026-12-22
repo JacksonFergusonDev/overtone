@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Say whether a CI run needs the macOS, Linux and home server jobs.
 
-A pull request that changes only Android packaging can't affect them, and
-android.yml checks it. Every other event runs every job.
+A pull request that changes only Android packaging or documentation can't affect
+them: android.yml checks the first, and the repository checks job the second.
+Every other event runs every job.
 
 Run it in a pull request's merge commit, checked out with its first parent
 (`fetch-depth: 2`). It writes `native=true` or `native=false` to the file
@@ -15,20 +16,29 @@ import os
 import subprocess
 from pathlib import Path
 
-# Paths that only the Android build reads. A name ending in "/" is a folder.
+# Paths that no macOS, Linux or server job reads. A name ending in "/" is a folder.
 # Anything not listed here runs every job, so add a path only when no macOS,
 # Linux or server build or test can read it.
-ANDROID_ONLY = (
+NOT_NATIVE = (
+    # Android packaging
     "app/src-tauri/gen/android/",
     "scripts/gradle/",
     ".github/workflows/android.yml",
+    # Documentation
+    "docs/",
+    "engineering/",
+    "changelog.d/",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "PROGRESS.md",
+    "README.md",
 )
 
 
-def is_android_only(path: str) -> bool:
+def is_not_native(path: str) -> bool:
     return any(
         path.startswith(entry) if entry.endswith("/") else path == entry
-        for entry in ANDROID_ONLY
+        for entry in NOT_NATIVE
     )
 
 
@@ -49,14 +59,15 @@ def needs_native(event: str) -> bool:
         return True
     paths = changed_paths()
     for path in paths:
-        if not is_android_only(path):
+        if not is_not_native(path):
             print(f"Running every job: the pull request changes {path}")
             return True
     # An empty diff says nothing about what changed, so it skips nothing.
     if not paths:
         return True
     print(
-        "Skipping the macOS, Linux and server jobs: every changed file is Android only."
+        "Skipping the macOS, Linux and server jobs: "
+        "only Android packaging or documentation changed."
     )
     return False
 

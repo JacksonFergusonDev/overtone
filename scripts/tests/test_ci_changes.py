@@ -73,9 +73,13 @@ def output_of(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, event: str) -> st
         GRADLE,
         "scripts/gradle/maven-mirror.init.gradle",
         ".github/workflows/android.yml",
+        "docs/guide.md",
+        "engineering/decisions/ffmpeg.md",
+        "changelog.d/note.md",
+        "README.md",
     ],
 )
-def test_android_only_pull_request_skips(
+def test_android_or_documentation_pull_request_skips(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str
 ) -> None:
     merge_pull_request({path: "changed\n"})
@@ -89,6 +93,7 @@ def test_android_only_pull_request_skips(
         "app/package.json",
         "app/src-tauri/tauri.conf.json",
         "scripts/android.sh",
+        "crates/audio/README.md",
         ".github/workflows/ci.yml",
         ".github/workflows/android.yml.bak",
     ],

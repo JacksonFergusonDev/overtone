@@ -89,7 +89,7 @@ done
 fetch() {
     local file=$sources/${1##*/}
     if ! echo "$2  $file" | shasum -a 256 --check --status 2>/dev/null; then
-        curl --fail --silent --show-error --location --retry 3 --output "$file.part" "$1"
+        curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output "$file.part" "$1"
         echo "$2  $file.part" | shasum -a 256 --check --status ||
             { rm -f "$file.part"; echo "error: $1 doesn't match its pinned checksum" >&2; exit 1; }
         mv "$file.part" "$file"

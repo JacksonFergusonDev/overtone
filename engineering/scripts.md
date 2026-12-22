@@ -61,6 +61,10 @@ In order, it installs any missing Homebrew packages (rustup, just, pnpm, uv, pre
 
 `worktree_target.py` gives each Git worktree its own Cargo `target/`, starting with the third-party crates already compiled elsewhere in the clone, removes the build folders of idle worktrees, prunes old builds from large ones, and reports worktrees created outside the agent folders. Hooks run it, so you rarely need to. `--status` lists the build folders and when they were last used, and `--all` fills every worktree that has none. It runs with the Command Line Tools' Python 3.9, outside uv. [Worktree build folders](decisions/worktree-build-folders.md) has the reasons and measurements.
 
+## Taking turns with heavy checks
+
+`one_at_a_time.py COMMAND` runs a command under `nice`, after waiting for any other command started the same way in this clone. The pre-push hooks that build or test, `just lint`, and `just test` use it, so pushes from several worktrees don't run the whole suite at once. It runs with the Command Line Tools' Python 3.9. [Test runner and dependency checks](decisions/test-runner-and-dependency-checks.md#taking-turns) has the measurements.
+
 ## Linux setup
 
 `setup-linux.sh` is the Linux counterpart of `setup-dev.sh`, for agents in Linux containers and contributors on Debian or Ubuntu: `just setup-linux`, or `scripts/setup-linux.sh` before `just` is installed. It uses root or passwordless sudo for apt only. What a Linux machine can and can't verify is in [platform boundary](platform-boundary.md).
