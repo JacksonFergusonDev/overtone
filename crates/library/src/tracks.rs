@@ -98,13 +98,13 @@ impl Library {
     /// `reader_version` of the metadata reader, which is remembered for every
     /// record written (see [`StoredFileState::reader_version`]).
     pub fn upsert_read_batch(
-        &mut self,
+        &self,
         scanned: &[ScannedTrack],
         refresh: bool,
         reader_version: u32,
     ) -> Result<Vec<(TrackId, UpsertOutcome)>, LibraryError> {
         let now = now_millis();
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let results = scanned
             .iter()
             .map(|track| {
@@ -244,11 +244,11 @@ impl Library {
     /// Marks tracks as missing (or found again with `None`). Records and their
     /// vibes are kept.
     pub fn set_missing(
-        &mut self,
+        &self,
         ids: &[TrackId],
         missing_since: Option<UnixMillis>,
     ) -> Result<(), LibraryError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         {
             let mut stmt = tx.prepare(
                 "UPDATE tracks SET missing_since = ?2, updated_at = ?3 WHERE id = ?1 \
@@ -292,7 +292,7 @@ impl Library {
 }
 
 fn upsert_in(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     scanned: &ScannedTrack,
     now: UnixMillis,
     refresh: bool,

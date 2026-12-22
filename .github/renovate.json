@@ -3,7 +3,27 @@
   "extends": [
     "github>JacksonFergusonDev/ci-cd-release-infrastructure:tauri-rust"
   ],
+  "schedule": [
+    "* 22-23 * * 0",
+    "* 0-5 * * 1"
+  ],
+  "prHourlyLimit": 0,
   "packageRules": [
+    {
+      "description": "Group Android library updates into one PR.",
+      "matchManagers": [
+        "gradle"
+      ],
+      "matchPackageNames": [
+        "androidx.**",
+        "com.google.android.material:**"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "android-libraries"
+    },
     {
       "description": "Group Python dev tooling updates verified by CI into one PR.",
       "matchManagers": [

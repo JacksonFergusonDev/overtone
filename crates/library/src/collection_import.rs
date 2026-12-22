@@ -1,0 +1,108 @@
+//! Saved collection rules and the sources of additive vibe assignments.
+
+use std::collections::{BTreeSet, HashMap};
+
+use overtone_model::{TrackId, VibeId};
+use rusqlite::{OptionalExtension, params};
+
+use crate::{Library, LibraryError};
+
+impl Library {
+    pub fn collection_profile(&self, source: &str) -> Result<Option<String>, LibraryError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT profile FROM collection_profiles WHERE source = ?1",
+                [source],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn save_collection_profile(&self, source: &str, profile: &str) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "INSERT INTO collection_profiles (source, profile) VALUES (?1, ?2)
+             ON CONFLICT(source) DO UPDATE SET profile = excluded.profile
+             WHERE profile <> excluded.profile",
+            params![source, profile],
+        )?;
+        Ok(())
+    }
+
+    /// Records every source of an assignment, including already-curated pairs.
+    /// The first record for a source and pair preserves how it was created.
+    pub fn record_collection_assignment(
+        &self,
+        source: &str,
+        folder: &str,
+        track: TrackId,
+        vibe: VibeId,
+        added: bool,
+    ) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO collection_assignments
+             (source, folder, track_id, vibe_id, added) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![source, folder, track.0, vibe.0, added],
+        )?;
+        Ok(())
+    }
+
+    /// The direct assignments for tracks under this source.
+    pub fn collection_memberships(
+        &self,
+        source: &str,
+    ) -> Result<HashMap<TrackId, BTreeSet<VibeId>>, LibraryError> {
+        let prefix = source.trim_end_matches(std::path::is_separator);
+        let mut stmt = self.conn.prepare(
+            "SELECT tv.track_id, tv.vibe_id FROM track_vibes tv JOIN tracks t ON t.id = tv.track_id
+             WHERE ?1 = '' OR (substr(t.path, 1, length(?1)) = ?1
+             AND substr(t.path, length(?1) + 1, 1) IN ('/', ?2))",
+        )?;
+        let rows = stmt.query_map([prefix, std::path::MAIN_SEPARATOR_STR], |row| {
+            Ok((TrackId(row.get(0)?), VibeId(row.get(1)?)))
+        })?;
+        let mut memberships = HashMap::<TrackId, BTreeSet<VibeId>>::new();
+        for row in rows {
+            let (track, vibe) = row?;
+            memberships.entry(track).or_default().insert(vibe);
+        }
+        Ok(memberships)
+    }
+
+    /// Album evidence already indexed under this root.
+    pub fn collection_album_tags(
+        &self,
+        source: &str,
+    ) -> Result<HashMap<String, (String, String)>, LibraryError> {
+        let prefix = source.trim_end_matches(std::path::is_separator);
+        let mut stmt = self.conn.prepare(
+            "SELECT path, album, coalesce(nullif(album_artist, ''), artist) FROM tracks
+             WHERE album <> '' AND coalesce(nullif(album_artist, ''), artist) <> ''
+             AND missing_since IS NULL AND (?1 = '' OR (substr(path, 1, length(?1)) = ?1
+             AND substr(path, length(?1) + 1, 1) IN ('/', ?2)))",
+        )?;
+        let rows = stmt.query_map([prefix, std::path::MAIN_SEPARATOR_STR], |row| {
+            Ok((row.get(0)?, (row.get(1)?, row.get(2)?)))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Returns the pairs an editor explicitly removed, scoped to candidate vibes.
+    pub fn collection_removed_pairs(
+        &self,
+        source: &str,
+    ) -> Result<Vec<(TrackId, VibeId)>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT c.track_id, c.vibe_id FROM collection_assignments c
+             JOIN track_vibe_tombstones t
+               ON t.track_id = c.track_id AND t.vibe_id = c.vibe_id
+             WHERE c.source = ?1",
+        )?;
+        let removed = stmt
+            .query_map([source], |row| {
+                Ok((TrackId(row.get(0)?), VibeId(row.get(1)?)))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(removed)
+    }
+}

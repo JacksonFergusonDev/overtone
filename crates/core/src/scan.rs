@@ -31,8 +31,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
+pub(crate) use walk::FoundFile;
 pub(crate) use walk::unix_millis;
-use walk::{FoundFile, RootWalk, is_at_or_under, walk_root};
+use walk::{RootWalk, is_at_or_under, walk_root};
 
 /// Files read and hashed between database saves. Large enough that the
 /// per-transaction cost vanishes, small enough that an interrupted scan
@@ -266,6 +267,37 @@ pub fn scan_roots_with(
 
     report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(report)
+}
+
+pub(crate) struct CollectionFiles {
+    pub root: String,
+    pub folders: Vec<PathBuf>,
+    pub files: Vec<FoundFile>,
+    pub failures: Vec<ScanFailure>,
+}
+
+pub(crate) fn walk_collection(path: &Path) -> Result<CollectionFiles, CoreError> {
+    let canonical = walk::canonical_dir(path).map_err(CoreError::Collection)?;
+    let root = canonical
+        .to_str()
+        .ok_or_else(|| CoreError::Collection("The source path is not valid UTF-8.".to_owned()))?
+        .to_owned();
+    let mut folders = Vec::new();
+    let Some(mut walk) = walk::walk_root_with_folders(&canonical, &mut |_| {}, &mut |folder| {
+        folders.push(folder.to_path_buf());
+    }) else {
+        return Err(CoreError::Collection(
+            "Choose an accessible collection folder.".to_owned(),
+        ));
+    };
+    walk.files.sort_by(|a, b| a.path.cmp(&b.path));
+    walk.failures.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(CollectionFiles {
+        root,
+        folders,
+        files: walk.files,
+        failures: walk.failures,
+    })
 }
 
 /// How far ahead of the clock a modification time can be before it stops
@@ -504,7 +536,7 @@ pub(crate) fn is_readable(path: &Path) -> bool {
 /// Reads tags and hashes the audio of one file. Problems are reported, not
 /// fatal: the track is stored with whatever could be read, so it shows up in
 /// the library and can be reviewed.
-fn read_file(file: &FoundFile) -> (ScannedTrack, Option<ScanFailure>) {
+pub(crate) fn read_file(file: &FoundFile) -> (ScannedTrack, Option<ScanFailure>) {
     let path = Path::new(&file.path);
     let mut problems = Vec::new();
     let FileMetadata {

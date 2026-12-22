@@ -4,20 +4,23 @@
 
 ## Python toolchain
 
-`scripts/pyproject.toml` and `scripts/uv.lock` pin ruff, mypy, and pytest for the Python files. Run them with [uv](https://docs.astral.sh/uv/), from the repository root:
+`scripts/pyproject.toml` and `scripts/uv.lock` pin ruff, mypy, and pytest for the Python files, and ShellCheck (through `shellcheck-py`) for the shell scripts. Run them with [uv](https://docs.astral.sh/uv/), from the repository root:
 
 ```bash
 uv run --directory scripts --locked ruff format --check .
 uv run --directory scripts --locked ruff check .
 uv run --directory scripts --locked --exact mypy
 uv run --directory scripts --locked pytest -q
+uv run --project scripts --locked shellcheck $(git ls-files '*.sh')
 ```
 
-Pre-commit runs `uv lock --check`, ruff format, and ruff check on commit, and mypy and pytest on push. CI runs the same four commands in the repository checks job. `just fmt-check`, `just lint`, `just typecheck`, and `just test` include them.
+The last command uses `--project` so that the file names stay relative to the repository root.
+
+Pre-commit runs `uv lock --check`, ruff format, ruff check, and ShellCheck on commit, and mypy and pytest on push. CI runs ShellCheck and the four Python commands in the repository checks job. `just fmt-check`, `just lint`, `just typecheck`, and `just test` include them.
 
 ## The Core ML converters
 
-`convert-lossprint-coreml.py` and `convert-beat-this-coreml.py` each have an opt-in uv dependency group in `scripts/pyproject.toml`, `lossprint` and `beat-this`, locked in `scripts/uv.lock`. They carry the converters' exact pins (both use torch 2.15.0, but numpy 2.5.5 against 2.2.6; the Beat This! converter documents why it needs the older NumPy in its header), so the groups conflict and are declared as such under `[tool.uv] conflicts`. `default-groups = ["dev"]` keeps the ML stacks out of a plain `uv sync` and out of the hooks and CI, which only install ruff, mypy, and pytest. The groups apply to Python 3.12 on Apple silicon macOS, which is where Core ML conversion runs.
+`convert-lossprint-coreml.py` and `convert-beat-this-coreml.py` each have an opt-in uv dependency group in `scripts/pyproject.toml`, `lossprint` and `beat-this`, locked in `scripts/uv.lock`. They carry the converters' exact pins (both use torch 2.15.0, but numpy 2.5.5 against 2.2.6; the Beat This! converter documents why it needs the older NumPy in its header), so the groups conflict and are declared as such under `[tool.uv] conflicts`. `default-groups = ["dev"]` keeps the ML stacks out of a plain `uv sync` and out of the hooks and CI, which only install ruff, mypy, pytest, and ShellCheck. The groups apply to Python 3.12 on Apple silicon macOS, which is where Core ML conversion runs.
 
 ```bash
 uv run --directory scripts --locked --group lossprint python convert-lossprint-coreml.py [path/to/model.onnx]
@@ -91,9 +94,12 @@ The default set works as a test corpus. Scanned and audited on December 15, 2026
 
 ## What is Python and what is not
 
+[AGENTS.md](../AGENTS.md#scripting-languages) has the rule for new scripts.
+
 - `export_umxhq_onnx.py` is Python because torch exports the ONNX models.
 - `compute_unit_power.py` is Python because it parses `powermetrics` output and averages samples, which the old awk one-liner made hard to test. `tests/` runs it against a captured sample. The `sudo powermetrics` run itself is manual (see [manual verification](manual-verification.md)).
 - `build-apple-helper.sh`, `build-ffmpeg.sh`, and `build-readme-logos.sh` stay bash: they are short sequences of `swift`, `xcrun`, `configure`, `cmake`, `make`, `lipo`, and `inkscape` commands with almost no logic of their own.
+- `clear_conflicts.py` is Python because it reads Vite's lock files and decides which processes to stop and which cache folders to delete, which needs tests. `just dev` and the other recipes that start servers run it with the system `python3`.
 - `setup-dev.sh`, `setup-linux.sh`, and `android.sh` are bash because they install or launch other tools, and `setup-dev.sh` runs before uv exists. See [contributor setup](#contributor-setup) and the [Android emulator preview](plans/android-port.md#local-emulator-preview-on-apple-silicon).
 - `ane-watch.c` stays C: it polls IOKit registry properties every 20 ms.
 
@@ -108,4 +114,4 @@ uv run --project scripts --locked python scripts/collection_snapshot.py "$HOME/M
 
 The exporter lists directories and counts files by extension using Overtone's scanner list. It skips hidden items, system folders, and symlinks inside the source. It never opens the audio or reads the DJ application's database. An unreadable directory stops the export. The output contains a schema version, an unnamed root, and nested folders with a label and the number of audio candidates directly in that folder.
 
-Use `--keep-folder-names` for private evaluation of real spellings, abbreviations, and aliases. The output still contains only folder labels, hierarchy, and counts. Store it in ignored `local/` because a folder label can itself contain an artist or release name. The default uses a fresh set of sequential labels for each snapshot. Every occurrence of the same exact folder name gets the same label within that snapshot. Pass `--keep-label 'My Favourite'` once for each exact label you approve retaining. The manifest contains neither a lookup table nor file-level information. Directory shape and counts can still identify a collection, so keep real snapshots in ignored `local/` unless the owner approves sharing them. The [synthetic fixtures](../scripts/tests/fixtures/collection-import/) include expected decisions for repeated selection tiers, flat downloads, and genre aliases.
+Use `--keep-folder-names` for private evaluation of real spellings, abbreviations, and aliases. The output still contains only folder labels, hierarchy, and counts. Store it in ignored `local/` because a folder label can itself contain an artist or release name. The default uses a fresh set of sequential labels for each snapshot. Every occurrence of the same exact folder name gets the same label within that snapshot. Pass `--keep-label 'My Favourite'` once for each exact label you approve retaining. The manifest contains neither a lookup table nor file-level information. Directory shape and counts can still identify a collection, so keep real snapshots in ignored `local/` unless the owner approves sharing them. The [synthetic fixtures](../scripts/tests/fixtures/collection-import/) include expected decisions for repeated selection tiers, flat downloads, genre aliases, and era and event branches.

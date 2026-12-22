@@ -212,7 +212,7 @@ install_rust() {
   }
   local pinned
   pinned=$(pinned_rust)
-  if (cd "$REPO_ROOT" && rustup toolchain list 2>/dev/null | grep -q "^$pinned"); then
+  if grep -q "^$pinned" < <(cd "$REPO_ROOT" && rustup toolchain list 2>/dev/null); then
     ok "Rust $pinned"
     return 0
   fi
@@ -240,10 +240,10 @@ install_frontend() {
     fi
     return 0
   fi
-  command -v just >/dev/null 2>&1 && command -v pnpm >/dev/null 2>&1 || {
+  if ! command -v just >/dev/null 2>&1 || ! command -v pnpm >/dev/null 2>&1; then
     fail "just or pnpm is missing, so frontend dependencies were not installed"
     return 0
-  }
+  fi
   local log rc=0
   log=$(mktemp -t overtone-setup)
   (cd "$REPO_ROOT" && just sync 2>&1 | tee "$log") || rc=$?
@@ -268,7 +268,7 @@ install_frontend() {
 # the hooks folder (older ones); accept either.
 hook_registered() {
   local name=$1 hooks_dir
-  if git -C "$REPO_ROOT" config --get-all prek.managedhook 2>/dev/null | grep -qx "$name"; then
+  if grep -qx "$name" < <(git -C "$REPO_ROOT" config --get-all prek.managedhook 2>/dev/null); then
     return 0
   fi
   hooks_dir=$(git -C "$REPO_ROOT" rev-parse --git-path hooks)

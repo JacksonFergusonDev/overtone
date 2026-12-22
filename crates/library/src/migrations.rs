@@ -33,7 +33,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0023_review_fixes.sql"),
     include_str!("../migrations/0024_clear_edit_authors.sql"),
     include_str!("../migrations/0025_companion_music_maps.sql"),
-    include_str!("../migrations/0026_companion_opus.sql"),
+    include_str!("../migrations/0026_collection_import.sql"),
+    include_str!("../migrations/0027_companion_opus.sql"),
 ];
 
 /// Schema version this build creates and understands.
@@ -266,7 +267,7 @@ mod tests {
         let mut conn = Connection::open_in_memory().expect("open");
         conn.pragma_update(None, "foreign_keys", "ON")
             .expect("fk on");
-        apply_up_to(&mut conn, 25).expect("v25 schema");
+        apply_up_to(&mut conn, 26).expect("v26 schema");
         conn.execute_batch(
             "INSERT INTO tracks (id, path, file_size, modified_at, added_at, updated_at)
                  VALUES (1, '/m/a.flac', 100, 1, 1, 1);
@@ -277,9 +278,9 @@ mod tests {
              INSERT INTO companion_pinned_vibes (host_id, vibe_slug, pinned_at)
                  VALUES ('mac', 'dubs', 5);",
         )
-        .expect("seed v25");
+        .expect("seed v26");
 
-        apply(&mut conn).expect("migrate to v26");
+        apply(&mut conn).expect("migrate to v27");
 
         let fk_still_on: bool = conn
             .pragma_query_value(None, "foreign_keys", |row| row.get(0))

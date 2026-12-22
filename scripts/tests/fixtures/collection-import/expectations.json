@@ -52,5 +52,25 @@
         "UK Garage"
       ]
     ]
+  },
+  "era-and-gig": {
+    "repeated_pair_parents": [
+      "2010s",
+      "2020s"
+    ],
+    "keep_separate": [
+      [
+        "2010s/House",
+        "2020s/House"
+      ]
+    ],
+    "index_only_branches": [
+      "Purchase Batches"
+    ],
+    "second_assignment": {
+      "Gig History/Friday": "Selection/Ready"
+    },
+    "expected_indexed_count": 8,
+    "expected_unique_dj_selection_count": 6
   }
 }

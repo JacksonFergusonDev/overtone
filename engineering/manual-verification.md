@@ -740,6 +740,14 @@ See [artwork and key tint](decisions/cover-tint.md).
 - Collapse a nested vibe, then move it by dragging and by using **Move to…** with the keyboard. Check the new path, selection, collapsed state, and assignments. Try a destination that already has a vibe with the same name.
 - In **Quick Double**, play a pair and switch among **All tracks**, **Shares a vibe with Deck A**, and a selected branch with **Include sub-vibes** on and off. Check that playback continues and that **Next** and **Prev** stay within the results. Rename or move the selected vibe and check that the selected scope follows it. Delete it and check that the app asks for a new scope.
 
+## Import Collection
+
+- On desktop, open **Import Collection** and choose a throwaway collection with repeated selection tiers, direct tracks in a tier, and an album branch. At the default and minimum window sizes, set one tier to skip its level, leave another index only, and override an exception. Refresh the preview and check each destination, count, and skipped branch before applying.
+- Reopen the same folder after moving an imported vibe, manually removing one assignment, and adding a track to the scratch folder. Check that the moved ID remains the target, the removed assignment stays removed, and the preview shows the new track. Check that the new track is available in the corresponding Quick Double scope.
+- Check cancel and stale preview behavior with the scratch library. Compare the local audio files and DJ software data before and after the workflow.
+- Preview a scratch collection with spelling variants, `DnB` and `Drum and Bass`, a likely typo, and unrelated labels with similar words. Verify that each explanation is legible at minimum window size, decisions can be accepted or kept separate, and converging folders require explicit approval.
+- Include a readable audio candidate with invalid tags in the scratch folder. Check that the import finishes and lists the warning. Check the album hint with an indexed release folder whose name contains its album title.
+
 ## Opus and Vorbis playback and companion transcoding
 
 - [ ] On an Android phone, scan a local folder containing a long `.opus` DJ set (1+ hour) and an `.ogg` Vorbis track: confirm both appear with their duration and tags, play cleanly by ear with no clicks or glitches, seek quickly across the full length of the DJ set without hanging, and drive the visualizer cleanly.

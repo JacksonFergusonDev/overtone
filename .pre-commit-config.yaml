@@ -208,6 +208,16 @@ repos:
         pass_filenames: false
         stages: [pre-push]
 
+  # Shell scripts, with the ShellCheck pinned in scripts/uv.lock.
+  - repo: local
+    hooks:
+      - id: shellcheck
+        name: shellcheck
+        entry: bash -c 'uv run --project scripts --locked shellcheck $(git ls-files "*.sh")'
+        language: system
+        files: (\.sh$|^scripts/(pyproject\.toml|uv\.lock)$)
+        pass_filenames: false
+
   # Markdown and GitHub Actions
   - repo: https://github.com/rvben/rumdl-pre-commit
     rev: v0.3.2

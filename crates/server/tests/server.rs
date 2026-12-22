@@ -788,6 +788,8 @@ fn restoring_an_older_backup_of_the_same_library_starts_a_new_catalog_epoch() {
 /// previous version of the server had written it.
 fn downgrade(env: &Env) -> i64 {
     let raw = rusqlite::Connection::open(env.state.join("library.sqlite")).expect("raw");
+    raw.execute_batch("DROP TABLE collection_assignments; DROP TABLE collection_profiles;")
+        .expect("undo migration 26");
     raw.execute_batch(
         "DROP TRIGGER companion_rev_music_maps_insert;
          DROP TRIGGER companion_rev_music_maps_update;

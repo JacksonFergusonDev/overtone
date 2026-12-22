@@ -13,8 +13,9 @@
 ### When to use a pull request
 
 - Open pull requests ready for review by default. Use a draft when the work is incomplete, verification is blocked, or the maintainer requests one.
-- Use a PR when the change needs verification on a GitHub Actions runner beyond what the local hooks cover. Run the relevant workflows against the PR branch, trigger any manual workflows it needs, and confirm the checks passed for the latest revision before merging to `main`.
-- Prefer a PR when you expect several rounds of iteration, such as debugging a tricky issue or refining a UI. Keep the intermediate commits on the branch and squash-merge the finished work into `main` as one conventional commit.
+- Merge a PR only when the maintainer explicitly authorizes the merge for that PR. This also applies to enabling auto-merge or adding it to a merge queue.
+- Use a PR when the change needs verification on a GitHub Actions runner beyond what the local hooks cover. Run the relevant workflows against the PR branch, trigger any manual workflows it needs, and confirm the checks passed for the latest revision before any authorized merge.
+- Prefer a PR when you expect several rounds of iteration, such as debugging a tricky issue or refining a UI. Keep the intermediate commits on the branch. When authorized to merge, squash-merge the finished work into `main` as one conventional commit.
 - Use a PR when the change needs a lasting explanation beyond a commit message. Record the problem, why you chose the approach, and how you verified it. Document any architectural boundaries or invariants the change affects.
 - Use a PR when the diff is large or the work is complex, even if it has a single goal.
 
@@ -57,6 +58,15 @@
 - Keep library, audio analysis, tagging, and DJ sync behavior shared by the desktop app and CLI in the Rust crates under `crates/`. Keep Tauri commands and CLI presentation in their respective entry points. When changing a CLI command that supports `--json`, keep stdout limited to the JSON payload and suppress progress output in JSON mode.
 - Use fixtures and temporary directories for automated tests that write files, including `tempfile::TempDir` in Rust. Isolate test libraries, audio fixtures, and DJ databases from real user data. Never touch `~/Music`, `_Serato_`, Rekordbox `master.db`, or Traktor `collection.nml` during automated tests.
 - Keep automated tests deterministic on slow, contended CI runners (especially macOS x64): pass explicit timestamps or use wide gaps (tens of seconds) instead of tight wall-clock margins against `SystemTime::now()`, synchronize threads and subprocesses with channels, barriers, or bounded polling with generous deadlines instead of fixed `sleep` calls, bind ephemeral `127.0.0.1:0` ports instead of probing a free port ahead of time, avoid sub-second wall-clock latency assertions in debug tests, use `vi.useFakeTimers()` for timer-driven frontend tests and clear store timers in teardown, and include `stdout` and `stderr` in assertion messages when subprocess checks fail.
+
+## Scripting languages
+
+- Put behavior that the app or CLI ships in the Rust crates, not in a script.
+- Use bash for a script that mainly runs other commands in order, or that must run before the toolchain is installed. Start it with `set -euo pipefail`, keep it compatible with bash 3.2 if it runs on macOS, and keep it clean under ShellCheck.
+- Use Python when a script parses structured data such as JSON or TOML, does more than simple arithmetic or list handling, decides what to delete or kill, or needs tests. Put it in `scripts/` with tests in `scripts/tests/`. A script that hooks or `just` recipes run with the system `python3` must work on Python 3.9.
+- Test a bash script from pytest in `scripts/tests/`; don't add a separate shell test framework.
+- Apply the same rules to inline `run:` steps in GitHub Actions workflows.
+- Don't rewrite a working script only to change its language. Port it when you're already changing its logic in a way these rules cover.
 
 ## Writing conventions
 

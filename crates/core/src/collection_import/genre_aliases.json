@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "genres": [
+    {
+      "key": "drum-and-bass",
+      "label": "Drum and Bass",
+      "aliases": ["DnB", "D&B", "D'n'B", "D’n’B", "Drum n Bass", "Drum & Bass", "Drum 'n' Bass", "Drum n' Bass"],
+      "source": "https://www.wikidata.org/w/index.php?oldid=2555574022&title=Q188994#labels"
+    },
+    {
+      "key": "uk-garage",
+      "label": "UK Garage",
+      "aliases": ["UKG", "British Garage"],
+      "source": "https://www.wikidata.org/w/index.php?oldid=2575445498&title=Q1165777#labels"
+    }
+  ]
+}

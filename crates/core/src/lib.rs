@@ -20,6 +20,7 @@ pub mod audit;
 pub mod beat_cache;
 pub mod beat_fusion;
 pub mod check;
+pub mod collection_import;
 pub mod convert;
 pub mod duplicates;
 pub mod export;
@@ -78,6 +79,10 @@ pub enum CoreError {
     /// A player export whose check found problems with the drive or folder.
     #[error("{0}")]
     ExportRefused(String),
+    #[error("{0}")]
+    Collection(String),
+    #[error("The collection or library changed. Refresh the preview and review it again.")]
+    CollectionChanged,
 }
 
 impl CoreError {
@@ -85,6 +90,8 @@ impl CoreError {
     /// the desktop app.
     pub fn code(&self) -> &'static str {
         match self {
+            Self::Collection(_) => "collection_import",
+            Self::CollectionChanged => "collection_changed",
             Self::Audio(_) => "audio",
             Self::Fs(FsError::Protected { .. }) => "protected_path",
             #[cfg(feature = "dj-sync")]

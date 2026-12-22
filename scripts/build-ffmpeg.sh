@@ -111,6 +111,8 @@ if [[ -n "$sources_out" ]]; then
     exit 0
 fi
 
+# The commas are part of ffmpeg's own list syntax.
+# shellcheck disable=SC2054
 components=(
     --disable-everything --disable-autodetect --disable-network --disable-doc
     --disable-ffplay --disable-ffprobe --enable-ffmpeg --enable-static --disable-shared
