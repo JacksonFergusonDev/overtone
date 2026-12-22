@@ -527,27 +527,33 @@ mod multi_source {
         for folder in [&late_night, &serato] {
             std::fs::create_dir_all(folder).expect("folder");
         }
-        let a = audio(&late_night.join("A.wav"));
-        let b = audio(&late_night.join("B.wav"));
-        let c = audio(&late_night.join("C.wav"));
-        let d = audio(&tmp.path().join("D.wav"));
-        let e = audio(&tmp.path().join("E.wav"));
+        let folder_first = audio(&late_night.join("A.wav"));
+        let folder_shared = audio(&late_night.join("B.wav"));
+        let folder_third = audio(&late_night.join("C.wav"));
+        let crate_only = audio(&tmp.path().join("D.wav"));
+        let playlist_only = audio(&tmp.path().join("E.wav"));
         let ignored = audio(&tmp.path().join("set-only.wav"));
         let matched = serato.join("After Hours.crate");
-        crate_file(&matched, &[&a, &b, &c, &d]);
-        crate_file(&serato.join("Saturday Set.crate"), &[&a, &b, &c, &ignored]);
-        crate_file(&serato.join("Odd Set.crate"), &[&a, &ignored]);
+        crate_file(
+            &matched,
+            &[&folder_first, &folder_shared, &folder_third, &crate_only],
+        );
+        crate_file(
+            &serato.join("Saturday Set.crate"),
+            &[&folder_first, &folder_shared, &folder_third, &ignored],
+        );
+        crate_file(&serato.join("Odd Set.crate"), &[&folder_first, &ignored]);
         let rekordbox = tmp.path().join("rekordbox.xml");
         let document = RekordboxXml {
             tracks: vec![
                 XmlTrack {
                     track_id: 1,
-                    location: b.clone().into(),
+                    location: folder_shared.clone().into(),
                     ..XmlTrack::default()
                 },
                 XmlTrack {
                     track_id: 2,
-                    location: e.clone().into(),
+                    location: playlist_only.clone().into(),
                     ..XmlTrack::default()
                 },
             ],
@@ -651,7 +657,7 @@ mod multi_source {
         assert_eq!(
             tracks
                 .iter()
-                .find(|track| track.path == b)
+                .find(|track| track.path == folder_shared)
                 .expect("track B")
                 .vibes
                 .len(),
@@ -683,7 +689,7 @@ mod multi_source {
             .expect("rename");
         let track_b = tracks
             .iter()
-            .find(|track| track.path == b)
+            .find(|track| track.path == folder_shared)
             .expect("track B");
         library
             .unassign_vibe(&[track_b.id], late.id)
@@ -703,7 +709,7 @@ mod multi_source {
             "Renamed"
         );
 
-        crate_file(&matched, &[&a, &b, &c]);
+        crate_file(&matched, &[&folder_first, &folder_shared, &folder_third]);
         assert!(matches!(
             apply_collection_batch(&library, &repeat, tmp.path(), |_, _, _| Ok(())),
             Err(CoreError::CollectionChanged)
@@ -715,7 +721,7 @@ mod multi_source {
                 .expect("crates")
                 .groups[0]
                 .removed,
-            [d]
+            [crate_only]
         );
         apply_collection_batch(&library, &changed, tmp.path(), |_, _, _| Ok(()))
             .expect("additive refresh");
