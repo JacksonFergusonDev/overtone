@@ -45,7 +45,7 @@ fmt-check: sync
     {{ script_tools }} ruff format --check .
 
 # Run Rust and frontend linters
-lint: sync
+lint: build-cache sync
     printf "\n{{ blue }}=== Running Linters ==={{ nc }}\n"
     cargo clippy --locked --workspace --all-targets -- -D warnings
     pnpm --dir app lint
@@ -59,7 +59,7 @@ typecheck: sync
     {{ script_tools }} --exact mypy
 
 # Run Rust workspace and frontend tests
-test: sync
+test: build-cache sync
     printf "\n{{ blue }}=== Running Tests ==={{ nc }}\n"
     cargo nextest run --locked --workspace
     cargo test --locked --workspace --doc
@@ -115,6 +115,11 @@ ci: fmt-check lint typecheck deny test
 alias fmt := format
 alias check := ci
 
+# Copy compiled third-party crates into an empty target/ (after `cargo clean`), and prune old builds
+[private]
+build-cache:
+    python3 scripts/worktree_target.py
+
 # Build the Swift helper for Apple's on-device frameworks (macOS only)
 apple-helper:
     scripts/build-apple-helper.sh
@@ -131,19 +136,19 @@ apple-helper-test:
     swift test --package-path native/apple-helper --scratch-path target/apple-helper
 
 # Run the desktop app with hot reload (offers another port if a dev server is in the way)
-dev: sync apple-helper
+dev: build-cache sync apple-helper
     port="$(scripts/clear_conflicts.py --port 1420 --vite app --binary target/debug/Overtone --offer-port)" && \
         OVERTONE_DEV_PORT="$port" pnpm --dir app tauri dev --config "{\"build\":{\"devUrl\":\"http://localhost:$port\"}}"
 
 # Build and run the app as a release behaves, without hot reload
-dev-optimized: sync apple-helper ffmpeg
+dev-optimized: build-cache sync apple-helper ffmpeg
     {{ if os() == "linux" { "scripts/fetch-beat-model.sh" } else { "true" } }}
     pnpm --dir app tauri build --no-bundle --config {{ bundle_config }}
     scripts/clear_conflicts.py --binary target/release/Overtone
     target/release/Overtone
 
 # Build the app: a .app on macOS, a .deb and an AppImage on Linux (target/release/bundle/)
-build: sync apple-helper ffmpeg
+build: build-cache sync apple-helper ffmpeg
     {{ if os() == "linux" { "scripts/fetch-beat-model.sh" } else { "true" } }}
     pnpm --dir app tauri build --bundles {{ if os() == "linux" { "deb,appimage" } else { "app" } }} --config {{ bundle_config }}
 

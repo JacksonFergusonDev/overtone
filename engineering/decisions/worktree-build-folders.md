@@ -19,13 +19,12 @@ CI was never affected: each job builds in its own checkout.
 ## Decision
 
 - **Each worktree builds into its own `target/`**, so Cargo only compares a worktree's files with its own builds, and worktrees can build at the same time.
-- **A new `target/` starts with compiled third-party crates**, copied as APFS clones from the most complete build folder in the clone. Clones share disk blocks until one side changes them. Third-party crates come from a registry or a Git commit, so their builds are the same for every worktree.
+- **A new `target/`, in any checkout, starts with compiled third-party crates**, and a profile with less than half of them is replaced, copied as APFS clones from the most complete build folder in the clone. Clones share disk blocks until one side changes them. Third-party crates come from a registry or a Git commit, so their builds are the same for every worktree.
 - **Overtone's own crates are never copied.** Cargo has nothing of another checkout's to reuse, whatever the file times are. Copying them and marking the sources as changed would also be correct, but they are 87% of the files, and they get recompiled anyway.
-- **A seed keeps the third-party crates.** Every run clones the units that `.git/worktree-seed/` lacks into it. Without it there was nothing to copy once `cargo clean` had emptied the main checkout and idle worktrees had lost their folders, and worktrees built in that state share no disk, ever. The seed is started again when `rust-toolchain.toml` changes or it passes 8 GB.
-- **Old builds are pruned.** Cargo never deletes them. When Overtone's own builds and incremental data in a folder pass 15 GB (6 GB when less than 20 GB is free), the ones compiled longest ago are removed until two thirds of the limit is left, sparing the last hour's. Third-party crates stay. A pruned unit that was still current is compiled again.
+- **A seed keeps one build folder's third-party crates** in `.git/worktree-seed/`, replaced when the most complete folder has been built since and has at least half as many, and dropped when `rust-toolchain.toml` changes. Without it there was nothing to copy once `cargo clean` had emptied the main checkout and idle worktrees had lost their folders.\n- **Builds are never merged.** Two builds of a crate can have the same folder name and different contents, and mixing folders failed with `E0460` (found possibly newer version of crate). A new or mostly empty profile gets one folder's copy.\n- **Old builds are pruned.** Cargo never deletes them. When Overtone's own builds and incremental data in a folder pass 15 GB (6 GB when less than 20 GB is free), the ones compiled longest ago are removed until two thirds of the limit is left, sparing the last hour's. Third-party crates stay. A pruned unit that was still current is compiled again.
 - **Worktrees have fixed places:** `.claude/`, `.codex/` and `.antigravity/` in the main checkout, and the Codex app's `~/.codex/worktrees/`. Git can't forbid a location, so the `post-checkout` hook fails when a worktree is created elsewhere. The worktree still exists; the error tells the agent to move it.
 - **Idle build folders are removed** after 12 hours without a build or Git activity, or 2 hours when less than 20 GB is free. Only worktrees' folders in those places are removed, never the main checkout's or one that Cargo has locked. The folder is renamed first, and deleted in the background.
-- **Hooks run the script**: Claude Code's `SessionStart`, and Git's `post-checkout` (which `git worktree add` fires) and `pre-push`.
+- **Hooks run the script**: Claude Code's `SessionStart`, and Git's `post-checkout` (which `git worktree add` fires) and `pre-push`, and the `just` recipes that build, which covers a build right after `cargo clean`.
 
 ## Measurements
 
@@ -55,6 +54,7 @@ On an M3 with macOS 27.2.1, while other agents were building (load average 30 to
 ## Limits
 
 - Only macOS clones. On Linux, or when the worktree is on another volume, a new `target/` starts empty.
+- `just dev` builds the app alone, which resolves different features than a workspace build, so it only reuses crates if the copied folder has run it.
 - The seed only holds what existed at a run. A build followed by `cargo clean` with no run in between leaves nothing behind.
 - Third-party crates of old dependency versions stay in a build folder until it is deleted.
 - The location check doesn't see separate clones of the repository, or a new clone, which has no hooks. `AGENTS.md` tells agents not to make them.

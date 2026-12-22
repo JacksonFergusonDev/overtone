@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Give each Git worktree its own Cargo build folder, quickly and for little disk.
 
-    scripts/worktree_target.py            # fill this worktree's target/, free disk space
+    scripts/worktree_target.py            # fill this checkout's target/, free disk space
     scripts/worktree_target.py --all      # the same, filling every worktree's target/
     scripts/worktree_target.py --status   # list the build folders and when they were used
 
-A worktree without a target/ gets the compiled third-party crates of the most
+A checkout with no target/, or one with few crates in it, gets the compiled third-party crates of the most
 complete build folder in this clone, as APFS clones: they share disk blocks
 with the original until one side changes, and take about a second. Overtone's
 own crates are never copied, so Cargo always compiles them from the worktree's
 own files.
 
-The third-party crates are also cloned into a seed in .git/worktree-seed/, so
+The crates of one build folder are also cloned into a seed in .git/worktree-seed/, so
 there is still something to copy after `cargo clean` or once idle folders are
 gone.
 
@@ -32,8 +32,9 @@ Worktrees belong in .claude/, .codex/ or .antigravity/, where they are cleaned
 up. Creating one anywhere else makes `git worktree add` report an error; set
 OVERTONE_ANY_WORKTREE=1 to create it anyway.
 
-The Claude Code SessionStart hook (.claude/settings.json) and the post-checkout
-and pre-push Git hooks (.pre-commit-config.yaml) run this. It sticks to what
+The Claude Code SessionStart hook (.claude/settings.json), the post-checkout
+and pre-push Git hooks (.pre-commit-config.yaml), and the `just` recipes that
+build run this. It sticks to what
 the Command Line Tools' Python 3.9 supports. Where files can't be cloned
 (Linux, or another volume), a worktree starts with an empty target/.
 """
@@ -62,8 +63,6 @@ LOW_DISK_BYTES = 20 * 1024**3
 BUILD_LIMIT_BYTES = 15 * 1024**3
 LOW_DISK_BUILD_LIMIT_BYTES = 6 * 1024**3
 PRUNE_MIN_AGE_HOURS = 1.0
-# The seed gathers old dependency versions; past this it is started again.
-SEED_LIMIT_BYTES = 8 * 1024**3
 SEED_FOLDER = "worktree-seed"
 # Where agents put worktrees, inside the main checkout.
 AGENT_FOLDERS = (".claude", ".codex", ".antigravity")
@@ -162,46 +161,94 @@ def drop_unfinished(copy: Path, started: float) -> None:
             shutil.rmtree(unit)
 
 
-def fill(worktree: Path, sources: list[Path], work: Path) -> Path | None:
-    """Creates `worktree`'s target/ from the most complete of `sources`.
+def units_of(target: Path, allowed: set[str]) -> list[Path]:
+    """The allowed packages' units in `target`, relative to it."""
+    return [
+        package / name
+        for package, _ in packages(target, allowed)
+        for name in os.listdir(target / package)
+    ]
 
-    Returns the folder it copied, or None if there was nothing to copy. It
-    doesn't wait for builds that are using that folder.
+
+def clone_units(source: Path, units: list[Path], partial: Path) -> None:
+    """Clones `units` from `source` into `partial`, keeping only finished ones.
+
+    Units must come from a single build folder. Two builds of a crate can have
+    the same name and different contents, and Cargo can't link a mix of them.
+    """
+    started = time.time()
+
+    def copy(unit: Path) -> None:
+        # A unit can vanish while we look, to a `cargo clean` for example.
+        with contextlib.suppress(FileNotFoundError):
+            clone(source / unit, partial / unit)
+
+    for parent in {unit.parent for unit in units}:
+        (partial / parent).mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(copy, units))
+    drop_unfinished(partial, started)
+
+
+def fill(worktree: Path, sources: list[Path], work: Path) -> Path | None:
+    """Gives `worktree`'s target/ the most complete of `sources`' crates.
+
+    A profile that already has at least half as many is left alone. One with
+    fewer is replaced, not added to, unless Cargo is building there. Returns the
+    folder it copied from, or None if nothing was copied. It doesn't wait for
+    builds that are using that folder.
     """
     destination = worktree / "target"
     cargo_lock = worktree / "Cargo.lock"
-    if sys.platform != "darwin" or os.path.lexists(destination):
+    if sys.platform != "darwin" or destination.is_symlink():
         return None
     if not cargo_lock.is_file():
         return None
     allowed = third_party(cargo_lock.read_text())
-    most, source, jobs = 0, None, []
+    most, source = 0, None
     for candidate in sources:
         if candidate != destination and not candidate.is_symlink():
-            found = packages(candidate, allowed)
-            units = sum(count for _, count in found)
+            units = sum(count for _, count in packages(candidate, allowed))
             if units > most:
-                most, source, jobs = units, candidate, [path for path, _ in found]
+                most, source = units, candidate
     if source is None:
+        return None
+
+    theirs = units_of(source, allowed)
+    mine = units_of(destination, allowed)
+    cold = [
+        profile
+        for profile in PROFILES
+        if sum(u.parts[0] == profile for u in mine) * 2
+        < sum(u.parts[0] == profile for u in theirs)
+    ]
+    wanted = [unit for unit in theirs if unit.parts[0] in cold]
+    if not wanted:
         return None
 
     work.mkdir(parents=True, exist_ok=True)
     partial = work / f"{worktree.name}-{os.getpid()}.partial"
-    started = time.time()
     try:
-        for parent in {path.parent for path in jobs}:
-            (partial / parent).mkdir(parents=True)
-        with ThreadPoolExecutor(4) as pool:
-            list(pool.map(lambda path: clone(source / path, partial / path), jobs))
-        drop_unfinished(partial, started)
+        clone_units(source, wanted, partial)
         (partial / "CACHEDIR.TAG").write_text(CACHEDIR_TAG)
-        # Cargo may have created target/ meanwhile; then this fails and that
-        # one stays.
-        partial.rename(destination)
+        if not os.path.lexists(destination):
+            # Cargo may create target/ meanwhile; then this fails and that
+            # one stays.
+            partial.rename(destination)
+            return source
+        with unused(destination) as free:
+            if not free:
+                return None
+            for profile in cold:
+                if (destination / profile).exists():
+                    name = f"{profile}-{time.time_ns()}.removed"
+                    (destination / profile).rename(work / name)
+                (partial / profile).rename(destination / profile)
     except OSError as error:
-        shutil.rmtree(partial, ignore_errors=True)
         print(f"Couldn't copy {source}: {error}", file=sys.stderr)
         return None
+    finally:
+        shutil.rmtree(partial, ignore_errors=True)
     return source
 
 
@@ -227,12 +274,18 @@ def disk_bytes(folder: Path, seen: set[int]) -> int:
 
 
 def built_at(folder: Path) -> float:
-    """When a unit or an incremental folder was last compiled."""
-    times = [0.0]
-    for place in (folder, *folder.glob("fingerprint/*")):
-        with contextlib.suppress(OSError):
-            times.append(place.stat().st_mtime)
-    return max(times)
+    """When a unit or an incremental folder was last compiled.
+
+    A unit's fingerprint files keep their times when cloned; folders don't.
+    """
+    for places in (folder.glob("fingerprint/*"), [folder]):
+        times = []
+        for place in places:
+            with contextlib.suppress(OSError):
+                times.append(place.stat().st_mtime)
+        if times:
+            return max(times)
+    return 0.0
 
 
 def prunable(target: Path, third: set[str]) -> list[Path]:
@@ -285,50 +338,45 @@ def prune(target: Path, limit: int, now: float, work: Path) -> int:
 
 
 def update_seed(seed: Path, sources: list[Path], toolchain: str, work: Path) -> None:
-    """Clones third-party units that `seed` lacks from the build folders."""
+    """Keeps `seed` a copy of one build folder's third-party crates.
+
+    It is replaced by the most complete folder when that one was built more
+    recently and has at least half as many crates.
+    """
     if sys.platform != "darwin":
         return
-    sources = [
-        source
-        for source in sources
-        if not source.is_symlink() and (source.parent / "Cargo.lock").is_file()
-    ]
-    wanted: dict[Path, Path] = {}
+    best: Path | None = None
+    units: list[Path] = []
     for source in sources:
-        lock = (source.parent / "Cargo.lock").read_text()
-        for package, _ in packages(source, third_party(lock)):
-            for name in os.listdir(source / package):
-                wanted.setdefault(package / name, source)
+        cargo_lock = source.parent / "Cargo.lock"
+        if source.is_symlink() or not cargo_lock.is_file():
+            continue
+        found = units_of(source, third_party(cargo_lock.read_text()))
+        if len(found) > len(units):
+            best, units = source, found
 
-    # A new compiler can't use any of it. An oversized seed is only dropped
-    # when there is something to replace it with.
+    # A new compiler can't use any of it.
     stamp = seed / "toolchain"
-    stale = stamp.is_file() and stamp.read_text() != toolchain
-    too_big = bool(wanted) and disk_bytes(seed, set()) > SEED_LIMIT_BYTES
-    if stale or too_big:
+    if stamp.is_file() and stamp.read_text() != toolchain:
         work.mkdir(parents=True, exist_ok=True)
         seed.rename(work / f"seed-{time.time_ns()}.removed")
-
-    missing = [unit for unit in wanted if not (seed / unit).exists()]
-    if not missing:
+    if best is None:
         return
+    kept = [unit for unit in seed.glob("*/build/*/*") if unit.is_dir()]
+    if kept and (
+        len(units) * 2 < len(kept)
+        or max(built_at(best / u) for u in units) <= max(map(built_at, kept))
+    ):
+        return
+
+    work.mkdir(parents=True, exist_ok=True)
     partial = work / f"seed-{os.getpid()}.partial"
-    started = time.time()
     try:
-        for unit in missing:
-            (partial / unit).parent.mkdir(parents=True, exist_ok=True)
-            # A unit can vanish while we look, to a `cargo clean` for example.
-            with contextlib.suppress(FileNotFoundError):
-                clone(wanted[unit] / unit, partial / unit)
-        drop_unfinished(partial, started)
-        for unit in missing:
-            if (partial / unit).is_dir():
-                (seed / unit).parent.mkdir(parents=True, exist_ok=True)
-                # Another run may have added it meanwhile.
-                with contextlib.suppress(OSError):
-                    (partial / unit).rename(seed / unit)
-        seed.mkdir(parents=True, exist_ok=True)
-        stamp.write_text(toolchain)
+        clone_units(best, units, partial)
+        (partial / "toolchain").write_text(toolchain)
+        if seed.exists():
+            seed.rename(work / f"seed-{time.time_ns()}.removed")
+        partial.rename(seed)
     except OSError as error:
         print(f"Couldn't update {seed}: {error}", file=sys.stderr)
     finally:
@@ -516,11 +564,10 @@ def main() -> int:
     if options.all or sharing:
         worktrees = registered_worktrees(root)
     for worktree in worktrees:
-        if worktree != root:
-            sources = [seed, root / "target", *worktree_targets(root)]
-            source = fill(worktree, sources, work)
-            if source:
-                print(f"Filled {worktree / 'target'} from {source}")
+        sources = [seed, root / "target", *worktree_targets(root)]
+        source = fill(worktree, sources, work)
+        if source:
+            print(f"Filled {worktree / 'target'} from {source}")
 
     if sharing:
         retired.write_text(RETIRED_CONFIG)

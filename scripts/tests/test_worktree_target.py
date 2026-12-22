@@ -121,12 +121,25 @@ def test_fill_uses_the_most_complete_folder(tmp_path: Path) -> None:
     assert wt.fill(worktree, [main, other], main / wt.WORK_FOLDER) == other
 
 
-def test_fill_leaves_an_existing_folder_alone(tmp_path: Path) -> None:
-    main = build(tmp_path / "target", "serde/aa")
+def test_fill_replaces_a_profile_with_few_crates(tmp_path: Path) -> None:
+    main = build(tmp_path / "target", "serde/aa", "serde/ab", "forked/bb")
     worktree = checkout(tmp_path, "one")
-    build(worktree / "target", "serde/zz")
+    mine = build(worktree / "target", "serde/aa", "overtone-core/cc")
+    with (mine / "debug" / ".cargo-lock").open() as building:
+        fcntl.flock(building, fcntl.LOCK_EX)
+        assert wt.fill(worktree, [main], main / wt.WORK_FOLDER) is None
+    assert wt.fill(worktree, [main], main / wt.WORK_FOLDER) == main
+    # Nothing built separately is left to mix with the copy.
+    assert built(mine) == {"serde/aa", "serde/ab", "forked/bb"}
+    assert (mine / "debug/build/serde/aa/out.rlib").read_text() == f"{main} serde/aa"
+
+
+def test_fill_leaves_a_folder_with_most_crates_alone(tmp_path: Path) -> None:
+    main = build(tmp_path / "target", "serde/aa", "serde/ab", "forked/bb")
+    worktree = checkout(tmp_path, "one")
+    build(worktree / "target", "serde/aa", "serde/zz")
     assert wt.fill(worktree, [main], main / wt.WORK_FOLDER) is None
-    assert built(worktree / "target") == {"serde/zz"}
+    assert built(worktree / "target") == {"serde/aa", "serde/zz"}
 
 
 def test_fill_drops_units_a_build_is_still_writing(tmp_path: Path) -> None:
@@ -218,42 +231,37 @@ def test_worktrees_that_shared_a_folder_are_filled_before_they_stop(
     assert config.read_text() == wt.RETIRED_CONFIG
 
 
-def test_the_seed_outlives_the_folders_it_came_from(tmp_path: Path) -> None:
+def test_the_seed_is_one_folders_crates_and_outlives_it(tmp_path: Path) -> None:
     main = build(tmp_path / "target", "serde/aa", "overtone-core/cc")
-    other = build(checkout(tmp_path, "other") / "target", "serde/aa", "forked/bb")
+    other = build(checkout(tmp_path, "other") / "target", "serde/ab", "forked/bb")
     (tmp_path / "Cargo.lock").write_text(LOCK)
     seed, work = tmp_path / "seed", tmp_path / "work"
     wt.update_seed(seed, [main, other], "1.0", work)
-    assert built(seed) == {"serde/aa", "forked/bb"}
+    assert built(seed) == {"serde/ab", "forked/bb"}
     shutil.rmtree(main)
     shutil.rmtree(other)
     worktree = checkout(tmp_path, "one")
     assert wt.fill(worktree, [seed, main], work) == seed
-    assert built(worktree / "target") == {"serde/aa", "forked/bb"}
+    assert built(worktree / "target") == {"serde/ab", "forked/bb"}
 
 
-def test_the_seed_starts_again_for_a_new_compiler_or_when_too_big(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    main = build(tmp_path / "target", "serde/aa")
+def test_the_seed_follows_newer_builds_and_a_new_compiler(tmp_path: Path) -> None:
+    main = build(tmp_path / "target", "serde/aa", "serde/ab")
+    age(main, 5)
     (tmp_path / "Cargo.lock").write_text(LOCK)
     seed, work = tmp_path / "seed", tmp_path / "work"
     wt.update_seed(seed, [main], "1.0", work)
 
-    shutil.rmtree(main / "debug/build/serde/aa")
-    build(main, "serde/bb")
-    wt.update_seed(seed, [main], "1.0", work)
-    assert built(seed) == {"serde/aa", "serde/bb"}
-    wt.update_seed(seed, [main], "2.0", work)
-    assert built(seed) == {"serde/bb"}
+    other = build(checkout(tmp_path, "other") / "target", "forked/bb", "serde/ac")
+    age(other, 9)
+    wt.update_seed(seed, [other], "1.0", work)
+    assert built(seed) == {"serde/aa", "serde/ab"}
+    age(other, 1)
+    wt.update_seed(seed, [other], "1.0", work)
+    assert built(seed) == {"forked/bb", "serde/ac"}
 
-    monkeypatch.setattr(wt, "SEED_LIMIT_BYTES", 0)
     wt.update_seed(seed, [], "2.0", work)
-    assert built(seed) == {"serde/bb"}
-    shutil.rmtree(main / "debug/build/serde/bb")
-    build(main, "serde/cc")
-    wt.update_seed(seed, [main], "2.0", work)
-    assert built(seed) == {"serde/cc"}
+    assert not seed.exists()
 
 
 def big_build(target: Path, unit: str, hours_old: float) -> Path:
