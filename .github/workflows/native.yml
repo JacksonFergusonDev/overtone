@@ -63,7 +63,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libclang-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev mesa-vulkan-drivers \
-            cmake nasm zlib1g-dev dbus
+            cmake nasm pkg-config zlib1g-dev dbus
 
       - name: Use Strawberry Perl for the vendored OpenSSL build
         if: runner.os == 'Windows'
@@ -96,6 +96,7 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           for tool in cmake nasm; do command -v "$tool" || brew install "$tool"; done
+          command -v pkg-config || brew install pkgconf
           scripts/build-ffmpeg.sh
           rm -rf target/ffmpeg # Keep the build tree out of the saved Rust cache.
           echo "OVERTONE_FFMPEG=$PWD/app/src-tauri/binaries/overtone-ffmpeg-$TARGET" >> "$GITHUB_ENV"

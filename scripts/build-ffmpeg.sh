@@ -86,6 +86,8 @@ fi
 for tool in cmake nasm; do
     command -v "$tool" >/dev/null || { echo "error: $tool is missing. Install it with Homebrew or apt." >&2; exit 1; }
 done
+# ffmpeg's configure finds libopus through it.
+command -v pkg-config >/dev/null || { echo "error: pkg-config is missing. Install pkgconf with Homebrew or pkg-config with apt." >&2; exit 1; }
 
 # fetch URL SHA256: downloads into $sources unless a verified copy is there.
 fetch() {

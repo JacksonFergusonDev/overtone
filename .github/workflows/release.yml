@@ -163,6 +163,7 @@ jobs:
       - name: Build the bundled ffmpeg
         run: |
           for tool in cmake nasm; do command -v "$tool" || brew install "$tool"; done
+          command -v pkg-config || brew install pkgconf
           scripts/build-ffmpeg.sh --arch "$ARCH"
 
       - name: Fetch the Beat This! model for Intel
@@ -330,7 +331,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libclang-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
-            cmake nasm zlib1g-dev xdg-utils file xvfb dbus
+            cmake nasm pkg-config zlib1g-dev xdg-utils file xvfb dbus
 
       - name: Install Rust
         uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
