@@ -8,8 +8,6 @@ on:
     # GitHub sends a scheduled run's notifications to whoever last changed this.
     - cron: "23 14 * * *"
   workflow_dispatch:
-  push:
-    branches: [ "claude/sweet-ishizaka-d59b0d" ]
 
 permissions: {}
 
