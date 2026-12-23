@@ -228,8 +228,13 @@ fn look_up_cover<R: Runtime>(app: AppHandle<R>, track: TrackId) {
 fn track_hue(state: &AppState, track_id: TrackId) -> Result<Option<f32>, CommandError> {
     let (path, key) = state.with_library(|library| {
         let track = library.track(track_id)?;
+        // A paired desktop's track has no path here, only the copy that was
+        // downloaded to play it.
+        let downloaded = library
+            .companion_track_by_local_id(track_id)?
+            .and_then(|track| track.cache_path);
         Ok((
-            std::path::PathBuf::from(&track.path),
+            downloaded.unwrap_or_else(|| std::path::PathBuf::from(&track.path)),
             track.tags.key.clone(),
         ))
     })?;
@@ -362,6 +367,67 @@ mod tests {
         state
             .with_library(|library| Ok(library.tracks()?[0].id))
             .expect("a track")
+    }
+
+    /// A FLAC with nothing in it but a red front cover.
+    fn write_red_cover(path: &std::path::Path) {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(8, 8, image::Rgb([220, 20, 20]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("encode");
+        let png = png.into_inner();
+        let long = |value: usize| u32::try_from(value).expect("small").to_be_bytes();
+        let mut picture = Vec::new();
+        picture.extend(long(3)); // Front cover.
+        picture.extend(long(9));
+        picture.extend(b"image/png");
+        picture.extend(long(0));
+        for value in [8, 8, 24, 0, png.len()] {
+            picture.extend(long(value));
+        }
+        picture.extend(&png);
+        let mut flac = b"fLaC\0\0\0\x22".to_vec();
+        flac.extend([
+            0x10, 0, 0x10, 0, 0, 0, 0, 0, 0, 0, 0x0a, 0xc4, 0x42, 0xf0, 0, 0, 0, 0,
+        ]);
+        flac.extend([0; 16]);
+        flac.push(0x86); // The last block, a picture.
+        flac.extend(&long(picture.len())[1..]);
+        flac.extend(&picture);
+        std::fs::write(path, flac).expect("write");
+    }
+
+    #[test]
+    fn a_paired_desktops_track_is_tinted_by_its_downloaded_copy() {
+        use overtone_core::library::{CompanionAudioQuality, ScannedTrack};
+
+        let dir = TempDir::new().expect("tempdir");
+        let state = scanned_state(&dir, 1);
+        let copy = dir.path().join("1-original.flac");
+        write_red_cover(&copy);
+        let id = state
+            .with_library(|library| {
+                let (id, _) = library.upsert_scanned(&ScannedTrack {
+                    path: "companion://mac/1/a.flac".into(),
+                    ..ScannedTrack::default()
+                })?;
+                library.upsert_companion_host("mac", "Mac", "http://127.0.0.1:9", "t")?;
+                library.upsert_companion_track(id, "mac", 1, None)?;
+                Ok(id)
+            })
+            .expect("track");
+        assert_eq!(track_hue(&state, id).expect("hue"), None);
+        state
+            .with_library(|library| {
+                Ok(library.update_companion_track_cache(
+                    id,
+                    Some(&copy),
+                    Some(CompanionAudioQuality::Original),
+                    1,
+                )?)
+            })
+            .expect("download");
+        assert!(track_hue(&state, id).expect("hue").is_some());
     }
 
     #[test]

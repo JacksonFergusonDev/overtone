@@ -1,0 +1,2 @@
+- Fixed a rare freeze when the visualizer started while the window was resized or the track changed.
+- The artwork tint now works for tracks from a paired desktop once their original file is on the phone.
