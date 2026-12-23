@@ -39,6 +39,7 @@ fn directory(path: &Path) -> bool {
     path.symlink_metadata().is_ok_and(|m| m.is_dir())
 }
 
+#[cfg(feature = "dj-sync")]
 fn probe(base: &Path, results: &mut Vec<CollectionCandidate>) {
     if !directory(base) {
         return;
@@ -57,7 +58,9 @@ fn probe(base: &Path, results: &mut Vec<CollectionCandidate>) {
             .filter(|e| {
                 e.file_name()
                     .to_str()
-                    .is_some_and(|s| !s.starts_with('.') && s.ends_with(".crate"))
+                    .filter(|s| !s.starts_with('.'))
+                    .and_then(overtone_sync_serato::parse_crate_filename)
+                    .is_some()
                     && e.file_type().is_ok_and(|t| t.is_file())
             })
             .count();
@@ -147,14 +150,17 @@ fn music(root: &Path, results: &mut Vec<CollectionCandidate>) {
 /// Check standard music and Serato locations without walking entire volumes.
 pub fn discover_collection(music_dir: &Path, volumes: &Path) -> Vec<CollectionCandidate> {
     let mut results = Vec::new();
+    #[cfg(feature = "dj-sync")]
     probe(music_dir, &mut results);
     music(music_dir, &mut results);
     if let Ok(entries) = fs::read_dir(volumes) {
         for entry in entries.take(32).flatten() {
             let root = entry.path();
             if directory(&root) && !entry.file_name().to_string_lossy().starts_with('.') {
+                #[cfg(feature = "dj-sync")]
                 probe(&root, &mut results);
                 let folder = root.join("Music");
+                #[cfg(feature = "dj-sync")]
                 probe(&folder, &mut results);
                 music(&folder, &mut results);
             }
@@ -164,7 +170,7 @@ pub fn discover_collection(music_dir: &Path, volumes: &Path) -> Vec<CollectionCa
     results
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "dj-sync"))]
 mod tests {
     use super::*;
 
