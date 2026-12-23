@@ -65,7 +65,7 @@ export interface UiState {
   tables: Record<TableKey, TableState>;
   /** Table where a tap selects rather than plays, on touch screens. */
   selecting: TableKey | null;
-  /** The queue and the inspector share a place, so at most one is open. */
+  /** Shares its place with the inspector, and covers it while both are open. */
   queueOpen: boolean;
   inspectorOpen: boolean;
   /** Track pinned in the dedicated full-page track inspector view. */
@@ -177,7 +177,8 @@ export function setSelecting(table: TableKey | null): void {
 }
 
 export function toggleInspector(): void {
-  setInspectorOpen(!useUi.getState().inspectorOpen);
+  const { inspectorOpen, queueOpen } = useUi.getState();
+  setInspectorOpen(queueOpen || !inspectorOpen);
 }
 
 export function setInspectorOpen(open: boolean): void {
@@ -188,10 +189,7 @@ export function setInspectorOpen(open: boolean): void {
 }
 
 export function setQueueOpen(open: boolean): void {
-  useUi.setState((state) => ({
-    queueOpen: open,
-    inspectorOpen: !open && state.inspectorOpen,
-  }));
+  useUi.setState({ queueOpen: open });
 }
 
 /** Opens the dedicated full-page track inspector pinned to `trackId`. */

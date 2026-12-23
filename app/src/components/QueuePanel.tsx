@@ -42,6 +42,8 @@ const TOUCH_ROW_HEIGHT = 56;
 /** How close to an edge a drag scrolls the list, and how fast. */
 const SCROLL_EDGE_PX = 40;
 const SCROLL_PX_PER_MS = 0.6;
+/** How far the pointer moves before a press on a handle is a drag. */
+const DRAG_START_PX = 4;
 
 /** A row of the panel. `slot` counts the rows of its own list. */
 interface Row {
@@ -54,12 +56,21 @@ interface Row {
 
 type Item = { kind: "heading"; id: string; text: string } | Row;
 
-/** A track on the move, in pixels from the top of the list. */
-interface Drag {
+/** A handle that is held down, in pixels from the top of the window. */
+interface Press {
   id: string;
+  startY: number;
+  y: number;
   /** Where in the row it was picked up. */
   grab: number;
-  pointer: number;
+  /** Whether it moved far enough to be a drag. */
+  moved: boolean;
+}
+
+/** A track on the move, with its top in pixels from the top of the list. */
+interface Drag {
+  id: string;
+  top: number;
 }
 
 /** The queue as rows. */
@@ -199,8 +210,7 @@ export function QueuePanel() {
   const rowHeight = useMediaQuery(TOUCH_ROWS) ? TOUCH_ROW_HEIGHT : ROW_HEIGHT;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const spacerRef = useRef<HTMLDivElement | null>(null);
-  /** The pointer's height in the window, for scrolling while it stays put. */
-  const pointerY = useRef(0);
+  const press = useRef<Press | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
 
   const queued = useMemo(() => queueRows(entries), [entries]);
@@ -223,16 +233,9 @@ export function QueuePanel() {
   const dragFrom =
     drag === null ? -1 : items.findIndex((item) => item.id === drag.id);
   const dragged = dragFrom < 0 ? undefined : (items[dragFrom] as Row);
-  const drop =
-    drag && dragged
-      ? dropAt(
-          drag.pointer - drag.grab,
-          dragged,
-          queued.length,
-          upcoming.length,
-          rowHeight,
-        )
-      : null;
+  const dropOf = (row: Row, top: number) =>
+    dropAt(top, row, queued.length, upcoming.length, rowHeight);
+  const drop = drag && dragged ? dropOf(dragged, drag.top) : null;
 
   const rangeExtractor = useCallback(
     (range: Range) => {
@@ -268,13 +271,24 @@ export function QueuePanel() {
     virtualizer.measure();
   }, [rowHeight, virtualizer]);
 
-  const followPointer = useCallback(() => {
-    const top = spacerRef.current?.getBoundingClientRect().top ?? 0;
-    setDrag((d) => d && { ...d, pointer: pointerY.current - top });
-  }, []);
+  /** Where the held row's top is, from the top of the list. */
+  const heldTop = ({ y, grab }: Press) =>
+    y - grab - (spacerRef.current?.getBoundingClientRect().top ?? 0);
+
+  const cancelDrag = () => {
+    press.current = null;
+    setDrag(null);
+  };
+
+  // A row can leave mid-drag, such as when it starts to play. Its handle goes
+  // with it, so nothing would report that you let go.
+  useEffect(() => {
+    const held = press.current;
+    if (held && !items.some((item) => item.id === held.id)) cancelDrag();
+  }, [items]);
 
   // Near an edge, the list scrolls under the row until you let go.
-  const dragging = drag !== null;
+  const dragging = dragged !== undefined;
   useEffect(() => {
     if (!dragging) return;
     let last = performance.now();
@@ -284,37 +298,63 @@ export function QueuePanel() {
       const step = Math.min(50, Math.max(0, now - last)) * SCROLL_PX_PER_MS;
       last = now;
       const list = scrollRef.current;
-      if (!list) return;
+      const held = press.current;
+      if (!list || !held) return;
       const rect = list.getBoundingClientRect();
       const before = list.scrollTop;
-      if (pointerY.current < rect.top + SCROLL_EDGE_PX) list.scrollTop -= step;
-      else if (pointerY.current > rect.bottom - SCROLL_EDGE_PX)
-        list.scrollTop += step;
-      if (list.scrollTop !== before) followPointer();
+      if (held.y < rect.top + SCROLL_EDGE_PX) list.scrollTop -= step;
+      else if (held.y > rect.bottom - SCROLL_EDGE_PX) list.scrollTop += step;
+      if (list.scrollTop !== before) {
+        setDrag({ id: held.id, top: heldTop(held) });
+      }
     });
     return () => cancelAnimationFrame(frame);
-  }, [dragging, followPointer]);
+  }, [dragging]);
 
   const startDrag = (event: PointerEvent<HTMLElement>, id: string) => {
     if (!event.isPrimary || event.button !== 0) return;
     const row = event.currentTarget.closest("li");
-    const spacer = spacerRef.current;
-    if (!row || !spacer) return;
+    if (!row) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    pointerY.current = event.clientY;
-    setDrag({
+    press.current = {
       id,
+      startY: event.clientY,
+      y: event.clientY,
       grab: event.clientY - row.getBoundingClientRect().top,
-      pointer: event.clientY - spacer.getBoundingClientRect().top,
-    });
+      moved: false,
+    };
+  };
+  /** The press on this row with the pointer's new place, if it is a drag. */
+  const heldAt = (event: PointerEvent<HTMLElement>, id: string) => {
+    const held = press.current;
+    if (held?.id !== id) return null;
+    held.y = event.clientY;
+    held.moved ||= Math.abs(held.y - held.startY) >= DRAG_START_PX;
+    return held.moved ? held : null;
   };
   const move = (row: Row, list: Place["list"], slot: number) => {
     if (list === row.place.list && slot === row.slot) return;
     moveUpcoming(row.place, placeOf(list, slot, row, upcoming));
   };
-  const endDrag = () => {
-    if (dragged && drop) move(dragged, drop.list, drop.slot);
-    setDrag(null);
+  const endDrag = (event: PointerEvent<HTMLElement>, row: Row) => {
+    // The last move may not be drawn yet, so the drop is worked out from here.
+    const held = heldAt(event, row.id);
+    if (held) {
+      const { list, slot } = dropOf(row, heldTop(held));
+      move(row, list, slot);
+    }
+    cancelDrag();
+  };
+
+  /** Focuses a row's handle once the list has been drawn again. */
+  const focusGrip = (list: Place["list"], slot: number) => {
+    requestAnimationFrame(() => {
+      scrollRef.current
+        ?.querySelector<HTMLElement>(
+          `[data-slot="${list}-${slot}"] .queue-grip`,
+        )
+        ?.focus();
+    });
   };
 
   /** Moves a row one place, on into the other list at the end of its own. */
@@ -335,25 +375,29 @@ export function QueuePanel() {
     }
     move(row, list, slot);
     // The row moved in the page, so its handle lost focus.
-    requestAnimationFrame(() => {
-      scrollRef.current
-        ?.querySelector<HTMLElement>(
-          `[data-slot="${list}-${slot}"] .queue-grip`,
-        )
-        ?.focus();
-    });
+    focusGrip(list, slot);
   };
 
-  const remove = (row: Row) => {
+  const remove = (row: Row, byKey: boolean) => {
+    const rows = [...queued, ...upcoming];
+    const index = rows.indexOf(row);
     removeUpcoming(row.place);
     // The button that had focus is gone.
     scrollRef.current?.focus();
+    if (!byKey) return;
+    // Go on from the row that took its place, or else the one before.
+    const next = rows[index + 1];
+    const neighbor = next ?? rows[index - 1];
+    if (!neighbor) return;
+    const { list } = neighbor.place;
+    const shifted = next !== undefined && list === row.place.list;
+    focusGrip(list, shifted ? row.slot : neighbor.slot);
   };
 
   const onRowKeyDown = (event: KeyboardEvent<HTMLElement>, row: Row) => {
     if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
-      remove(row);
+      remove(row, true);
     }
   };
 
@@ -406,12 +450,11 @@ export function QueuePanel() {
           title="Drag, or press ↑ or ↓, to reorder"
           onPointerDown={(event) => startDrag(event, item.id)}
           onPointerMove={(event) => {
-            if (drag === null) return;
-            pointerY.current = event.clientY;
-            followPointer();
+            const held = heldAt(event, item.id);
+            if (held) setDrag({ id: item.id, top: heldTop(held) });
           }}
-          onPointerUp={endDrag}
-          onPointerCancel={() => setDrag(null)}
+          onPointerUp={(event) => endDrag(event, item)}
+          onPointerCancel={cancelDrag}
           onKeyDown={(event) => {
             if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
             event.preventDefault();
@@ -437,7 +480,8 @@ export function QueuePanel() {
               ? "Remove from the queue"
               : "Remove from what plays next. Your library doesn't change."
           }
-          onClick={() => remove(item)}
+          // Enter gives a click with no pointer behind it.
+          onClick={(event) => remove(item, event.detail === 0)}
         >
           <X size={14} aria-hidden="true" />
         </button>

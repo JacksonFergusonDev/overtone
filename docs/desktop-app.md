@@ -45,7 +45,7 @@ To choose what comes next yourself, use the queue:
 - Queued tracks play first and leave the queue as they start. Then the list goes on where it left off. `J` also takes the next track from the queue, and `K` during a queued track returns to the list.
 - Playing a track directly keeps the queue for afterwards.
 - While a [DJ set](dj-sets.md) plays, `J` and `K` move between its chapters. The queue and the list wait until you play a track again.
-- Open the queue with its button in the player bar, or at the top right of the full-screen player on a phone. Below the queue it shows the rest of the list you are playing. Drag any track by its handle to change when it plays, also from the list into the queue or back, or focus the handle and press `↑` or `↓`. Choose **×** or press `Delete` to take a track out. Double-click a track to play it now, or tap it on a phone.
+- Open the queue with its button in the player bar, or at the top right of the full-screen player on a phone. Below the queue it shows the rest of the list you are playing. Drag any track by its handle to change when it plays, also from the list into the queue or back, or focus the handle and press `↑` or `↓`. While the queue is empty, move a track to the top of the list to play it next. Choose **×** or press `Delete` to take a track out. Double-click a track to play it now, or tap it on a phone.
 - Changes to the list last until you play from a table again. They don't touch your vibes, the table, or your files.
 
 Overtone keeps the queue when you quit. A queued track whose file is missing keeps its place and is passed over until the file is back.

@@ -26,4 +26,4 @@ The panel handles pointer events itself instead of using a drag library. Tauri's
 | `@dnd-kit/core` with `@dnd-kit/sortable` | 6.3.1, 10.0.0 | MIT | December 2024 | Works from pointer events, but had no release in two years. |
 | `@dnd-kit/react` | 0.5.4 | MIT | December 2026 | Maintained, but still before 1.0. |
 
-Neither was run. Revisit this if lists elsewhere need to be reordered, or if dragging between lists is wanted.
+Neither was run. Dragging between the queue and the source needed only more of the same arithmetic. Revisit this if lists elsewhere in the app need to be reordered.

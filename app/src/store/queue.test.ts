@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlaybackState, TrackId } from "../lib/types";
 import { backend, resetBackend } from "../test/backendMock";
-import { track, VIBES } from "../test/fixtures";
+import { quality, track, VIBES } from "../test/fixtures";
 import { resetStores } from "../test/resetStores";
-import { queueSelection, queueTracks } from "./actions";
+import { queueSelection, queueTracks, reviewTrack } from "./actions";
 import { useLibrary } from "./library";
 import {
   playCheckedItem,
@@ -365,14 +365,40 @@ describe("adding to the queue", () => {
   });
 });
 
+describe("reviewing while you listen", () => {
+  it("goes on with what is left to review", async () => {
+    const suspect = (id: TrackId) =>
+      track(id, { quality: quality({ verdict: "suspect" }) });
+    setTracks([suspect(1), suspect(2), track(3), suspect(4)]);
+    setView("review");
+    playTrack(1);
+    backend.setReview.mockResolvedValueOnce(
+      track(1, {
+        quality: quality({ verdict: "suspect", review: "verified_ok" }),
+      }),
+    );
+    await reviewTrack("review", 1, "verified_ok");
+    expect(current()).toBe(2);
+    expect(useQueue.getState().source).toEqual({
+      label: "Needs review",
+      ids: [2, 4],
+      index: 0,
+    });
+    setView("library");
+    skip(1);
+    expect(current()).toBe(4);
+  });
+});
+
 describe("the queue panel's place", () => {
   it("is shared with the inspector", () => {
-    setInspectorOpen(true);
     setQueueOpen(true);
+    setInspectorOpen(true);
     expect(useUi.getState()).toMatchObject({
-      queueOpen: true,
-      inspectorOpen: false,
+      queueOpen: false,
+      inspectorOpen: true,
     });
+    setQueueOpen(true);
     // Needs review is worked from the inspector.
     setView("review");
     expect(useUi.getState()).toMatchObject({

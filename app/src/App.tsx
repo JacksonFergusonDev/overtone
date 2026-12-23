@@ -124,12 +124,12 @@ function Shell() {
   const inspectorOpen = useUi((s) => s.inspectorOpen);
   const immersive = useVisualizer((s) => s.fullscreen) && view === "visualizer";
   const queueOpen = useUi((s) => s.queueOpen);
-  const showInspector =
-    inspectorOpen && (view === "library" || view === "review");
   // Quick Double shows its own transport. A library track keeps playing
   // under it until you press play on the double.
   const playerHidden = view === "double";
   const showQueue = queueOpen && !playerHidden && !immersive;
+  const showInspector =
+    inspectorOpen && !showQueue && (view === "library" || view === "review");
 
   return (
     <div
