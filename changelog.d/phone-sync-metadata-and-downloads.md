@@ -1,0 +1,4 @@
+- Phones now pick up corrected tags and formats from the paired desktop even when the audio file itself hasn't changed, without downloading the audio again.
+- Downloads cut off when Android closes the app no longer take up space for good. Overtone deletes them after a day.
+- A track that is replaced on the desktop while your phone downloads it is downloaded again, instead of playing the old audio with the new beat grid.
+- A phone no longer gets a cut-off compact copy of a track that another app was still writing on the desktop.

@@ -1,0 +1,1 @@
+- **Check** now deletes the files it extracted from archives when you quit, and cleans up after a crash the next time Overtone starts.

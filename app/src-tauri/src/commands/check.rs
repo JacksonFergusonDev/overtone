@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use overtone_audio::analysis::SpectrogramOptions;
 use overtone_core::audit;
@@ -29,15 +30,96 @@ fn remove_check_spectrograms(dir: &Path) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Creates the folder that archives are extracted into.
-fn create_extract_dir(files_dir: &Path) -> std::io::Result<tempfile::TempDir> {
+/// Start of the names of the folders that archives are extracted into.
+const EXTRACT_PREFIX: &str = "overtone-check-";
+const EXTRACT_LOCK: &str = "in-use";
+
+/// A folder with this check's extracted archives, deleted when dropped. An app
+/// that crashed leaves it behind, so it also holds a file that stays locked
+/// while the app runs, which tells [`remove_abandoned_extracts`] to leave it.
+pub struct ExtractDir {
+    // Dropped first: Windows can't delete a file that is open.
+    _in_use: std::fs::File,
+    dir: tempfile::TempDir,
+}
+
+impl ExtractDir {
+    fn create_in(parent: &Path) -> std::io::Result<Self> {
+        std::fs::create_dir_all(parent)?;
+        let dir = tempfile::Builder::new()
+            .prefix(EXTRACT_PREFIX)
+            .tempdir_in(parent)?;
+        std::fs::create_dir(dir.path().join("files"))?;
+        let in_use = std::fs::File::create(dir.path().join(EXTRACT_LOCK))?;
+        in_use.try_lock()?;
+        Ok(Self {
+            _in_use: in_use,
+            dir,
+        })
+    }
+
+    fn files(&self) -> PathBuf {
+        self.dir.path().join("files")
+    }
+}
+
+/// Where extracted archives go.
+fn extract_parent(files_dir: &Path) -> PathBuf {
     // Before Android 13, apps have no `TMPDIR`, and the default temp folder
     // isn't writable.
     if cfg!(target_os = "android") {
-        std::fs::create_dir_all(files_dir)?;
-        tempfile::tempdir_in(files_dir)
+        files_dir.to_path_buf()
     } else {
-        tempfile::tempdir()
+        std::env::temp_dir()
+    }
+}
+
+/// How old an extraction folder must be to count as abandoned. A new one isn't
+/// locked for its first moments.
+const EXTRACT_MIN_AGE: Duration = Duration::from_mins(10);
+
+/// Deletes what checks extracted before a crash, unless a running app still
+/// uses it.
+fn remove_abandoned_extracts(parent: &Path, min_age: Duration) {
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let ours = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(EXTRACT_PREFIX)
+            && entry.file_type().is_ok_and(|kind| kind.is_dir());
+        let old = || {
+            entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= min_age))
+        };
+        if !ours || !old() {
+            continue;
+        }
+        let Ok(in_use) = std::fs::File::open(entry.path().join(EXTRACT_LOCK)) else {
+            continue;
+        };
+        if in_use.try_lock().is_ok() {
+            drop(in_use);
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Starts deleting what earlier runs left behind, off the main thread.
+pub fn clean_up_at_start(state: &AppState) {
+    let parent = extract_parent(state.check_files_dir());
+    std::thread::spawn(move || remove_abandoned_extracts(&parent, EXTRACT_MIN_AGE));
+}
+
+/// Deletes the session's extracted files. The app exits without dropping its
+/// state, so nothing else would.
+pub fn clean_up_at_exit(state: &AppState) {
+    if let Ok(mut session) = state.check_session().lock() {
+        session.clear();
     }
 }
 
@@ -93,9 +175,9 @@ pub async fn check_paths(
     }
     remove_check_spectrograms(&spec_dir);
 
-    let temp_dir = create_extract_dir(state.check_files_dir())
+    let temp_dir = ExtractDir::create_in(&extract_parent(state.check_files_dir()))
         .map_err(|err| CommandError::io(format!("couldn't create temp folder: {err}")))?;
-    let extract_path = temp_dir.path().to_path_buf();
+    let extract_path = temp_dir.files();
 
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         let cancel = slot.cancel_flag();
@@ -262,6 +344,34 @@ mod tests {
             picked_dirs(root, &inputs),
             [root.join("pick-1"), root.join("pick-2")]
         );
+    }
+
+    #[test]
+    fn only_folders_no_running_app_uses_are_cleaned_up() {
+        let temp = TempDir::new().unwrap();
+        let running = ExtractDir::create_in(temp.path()).unwrap();
+        std::fs::write(running.files().join("a.wav"), b"audio").unwrap();
+        let crashed = temp.path().join("overtone-check-crashed");
+        std::fs::create_dir_all(crashed.join("files")).unwrap();
+        std::fs::write(crashed.join(EXTRACT_LOCK), b"").unwrap();
+        let other = temp.path().join("someone-elses");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join(EXTRACT_LOCK), b"").unwrap();
+
+        remove_abandoned_extracts(temp.path(), Duration::from_hours(1));
+        assert!(crashed.exists(), "too new to tell");
+        remove_abandoned_extracts(temp.path(), Duration::ZERO);
+        assert!(!crashed.exists());
+        assert!(other.exists());
+        assert!(running.files().join("a.wav").exists());
+
+        let path = running.files();
+        let mut session = CheckSession {
+            extract_dir: Some(running),
+            ..CheckSession::default()
+        };
+        session.clear();
+        assert!(!path.exists());
     }
 
     #[test]

@@ -27,6 +27,13 @@ mod renderer;
     target_os = "linux"
 ))]
 mod shelf;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "linux"
+))]
+mod slot;
 
 use std::sync::Mutex;
 
@@ -52,7 +59,16 @@ pub struct Stage {
         target_os = "windows",
         target_os = "linux"
     ))]
-    renderer: Mutex<Option<renderer::Renderer>>,
+    renderer: slot::Slot<renderer::Renderer>,
+    /// The last place the page asked for, which a renderer that was still
+    /// starting hasn't heard.
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows",
+        target_os = "linux"
+    ))]
+    moved: Mutex<Option<StageArea>>,
     /// Whether the person asked for HDR highlights, kept for a renderer that
     /// starts later.
     hdr: std::sync::atomic::AtomicBool,
@@ -190,8 +206,10 @@ impl Stage {
         shuffled: bool,
         reduced_motion: bool,
     ) -> Result<(), CommandError> {
-        self.renderer(webview, player)?
-            .show(visualizer, area, shuffled, reduced_motion)
+        self.move_to(None)?;
+        let renderer = self.renderer(webview, player)?;
+        let area = self.move_to(None)?.unwrap_or(area);
+        renderer.show(visualizer, area, shuffled, reduced_motion)
     }
 
     /// Gets `visualizer` ready, so that showing it later is instant.
@@ -212,17 +230,15 @@ impl Stage {
         webview: &tauri::Webview<R>,
         player: &std::sync::Arc<overtone_audio::PlaybackEngine>,
     ) -> Result<renderer::Renderer, CommandError> {
-        let mut slot = self.lock()?;
-        match slot.as_ref() {
-            Some(running) if !running.stopped() => Ok(running.clone()),
-            _ => {
-                let started = renderer::Renderer::start(webview, player)?;
+        self.renderer.get_or_start(
+            |running| !running.stopped(),
+            || renderer::Renderer::start(webview, player),
+            |started| {
                 started.set_hdr(self.hdr.load(std::sync::atomic::Ordering::Relaxed));
                 started.set_hue(self.lock_cover()?.hue());
-                *slot = Some(started.clone());
-                Ok(started)
-            }
-        }
+                Ok(())
+            },
+        )
     }
 
     /// Lets the brightest light go past white on displays that can show it.
@@ -266,7 +282,17 @@ impl Stage {
     }
 
     pub fn set_area(&self, area: StageArea) -> Result<(), CommandError> {
+        self.move_to(Some(area))?;
         self.with(|renderer| renderer.set_area(area))
+    }
+
+    /// Notes the last place asked for, and returns the one before.
+    fn move_to(&self, area: Option<StageArea>) -> Result<Option<StageArea>, CommandError> {
+        let mut moved = self
+            .moved
+            .lock()
+            .map_err(|_| CommandError::internal("visualizer area lock poisoned"))?;
+        Ok(std::mem::replace(&mut *moved, area))
     }
 
     pub fn hide(&self) -> Result<(), CommandError> {
@@ -316,9 +342,7 @@ impl Stage {
     }
 
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Option<renderer::Renderer>>, CommandError> {
-        self.renderer
-            .lock()
-            .map_err(|_| CommandError::internal("visualizer lock poisoned"))
+        self.renderer.lock()
     }
 }
 

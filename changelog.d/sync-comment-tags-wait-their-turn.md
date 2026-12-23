@@ -1,0 +1,1 @@
+- Writing or restoring Comment tags in the **Sync** view no longer runs at the same time as other jobs that rewrite files, such as **Write tags**, which could undo one of the two changes.

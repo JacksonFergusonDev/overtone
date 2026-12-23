@@ -91,7 +91,7 @@ impl Drop for MirrorGuard {
 #[derive(Default)]
 pub struct CheckSession {
     pub generation: u64,
-    pub extract_dir: Option<tempfile::TempDir>,
+    pub extract_dir: Option<crate::commands::check::ExtractDir>,
     /// Copies that Android's file picker staged for this session.
     pub picked_dirs: Vec<PathBuf>,
     pub items: HashMap<u32, CheckedSessionItem>,

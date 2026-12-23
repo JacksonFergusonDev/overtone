@@ -1,0 +1,1 @@
+- On Android, music paused by a phone call now resumes on its own after calls longer than 10 seconds, up to five minutes.

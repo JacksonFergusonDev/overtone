@@ -29,6 +29,10 @@ class AudioFocus(context: Context, private val onCommand: (String) -> Unit) {
   /** Paused for a call or a short sound, so focus returning resumes playback. */
   private var resumeOnGain = false
 
+  /** Whether playback resumes by itself once a call or a short sound ends. */
+  val awaitingFocus: Boolean
+    get() = resumeOnGain
+
   private var noisyRegistered = false
 
   private val request: AudioFocusRequest =

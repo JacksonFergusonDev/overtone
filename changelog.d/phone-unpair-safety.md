@@ -1,0 +1,1 @@
+- Pairing now refuses a desktop or server whose ID could point outside Overtone's download folder, and unpairing only ever deletes that desktop's own downloads.
