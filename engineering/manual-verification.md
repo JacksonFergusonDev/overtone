@@ -513,6 +513,7 @@ See [Quick Double decision](decisions/quick-double.md) and [Quick Double plan](p
 
 Download the `overtone-android-aarch64-debug-apk` artifact from the **Android APK** GitHub Actions workflow and sideload it onto an `arm64-v8a` Android 8.0+ phone.
 
+- [ ] With the published APK installed, run `just android-dev` on the same phone. Check that the launcher shows **Overtone** and **Overtone Dev** with different icons and that each has its own settings and storage permissions. Stop and restart the dev session and confirm the same **Overtone Dev** entry is reused.
 - [ ] Install and launch Overtone: on Android 11+, confirm the **All files access** settings screen opens on first launch and granting it returns to the app cleanly without crashing.
 - [ ] Decline file access on first launch, then reopen the app: confirm the system screen does not open again, **Settings > Library folders** shows **Allow access**, and the notice goes away after you grant it there. Repeat on an Android 10 device or emulator (legacy storage) and confirm a scan of `/storage/emulated/0/Music` finds tracks.
 - [ ] In **Settings > Library folders**, use **Choose folder** to pick a folder in internal storage, on an SD card, and under **Downloads**: confirm each path is right. Pick a cloud folder (such as Google Drive) and confirm the message says Overtone can only use folders on the device.

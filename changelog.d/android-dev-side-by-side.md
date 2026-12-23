@@ -1,0 +1,1 @@
+- Run `just android-dev` or `just android-emu` to install **Overtone Dev** alongside the published Android app. The dev build has its own launcher icon, settings, and library database.
