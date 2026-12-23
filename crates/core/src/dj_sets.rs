@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use overtone_audio::analysis::dj_set::{analyze_set, read_set_tags};
+use overtone_audio::analysis::dj_set::{analyze_set, preview_waveform, read_set_tags};
 use overtone_audio::tags::read_metadata;
 use overtone_ffmpeg::Ffmpeg;
 use overtone_library::Library;
@@ -279,15 +279,41 @@ pub fn set_path(folders: &[String], path: &str) -> Result<PathBuf, CoreError> {
     })
 }
 
+fn cached_analysis(
+    library: &Library,
+    key: &str,
+    revision: &Revision,
+) -> Result<Option<SetAnalysis>, CoreError> {
+    Ok(library
+        .setting::<CachedAnalysis>(key)?
+        .filter(|cached| cached.version == SET_ANALYZER_VERSION && cached.revision == *revision)
+        .map(|cached| cached.analysis))
+}
+
+pub fn waveform_preview(
+    library: &Library,
+    requested_path: &str,
+) -> Result<Option<Vec<[f32; 2]>>, CoreError> {
+    let source = set_path(&library.set_folders()?, requested_path)?;
+    let before = revision(&source)?;
+    let key = format!("dj_sets.analysis:{requested_path}");
+    if let Some(cached) = cached_analysis(library, &key, &before)? {
+        return Ok(Some(cached.waveform));
+    }
+    let waveform = preview_waveform(&source)?;
+    Ok(if revision(&source)? == before {
+        waveform
+    } else {
+        None
+    })
+}
+
 pub fn analysis(library: &Library, requested_path: &str) -> Result<SetAnalysis, CoreError> {
     let source = set_path(&library.set_folders()?, requested_path)?;
     let before = revision(&source)?;
     let key = format!("dj_sets.analysis:{requested_path}");
-    if let Some(cached) = library.setting::<CachedAnalysis>(&key)?
-        && cached.version == SET_ANALYZER_VERSION
-        && cached.revision == before
-    {
-        return Ok(cached.analysis);
+    if let Some(cached) = cached_analysis(library, &key, &before)? {
+        return Ok(cached);
     }
     let report = analyze_set(&source, Ffmpeg::locate().ok().as_ref())?;
     if revision(&source)? != before {
@@ -355,6 +381,10 @@ mod tests {
         assert!(analyzed.duration_sec > 0.0);
         assert!(!analyzed.waveform.is_empty());
         assert_eq!(analysis(&library, &item.path).unwrap(), analyzed);
+        assert_eq!(
+            waveform_preview(&library, &item.path).unwrap(),
+            Some(analyzed.waveform)
+        );
         assert!(set_path(&catalog.folders, track.to_str().unwrap()).is_err());
         remove_folder(&library, &item.folder).unwrap();
         assert!(recording.is_file());

@@ -344,6 +344,8 @@ export const commands = {
     invoke<void>("set_open_link", { url, preferApp }),
   setArtwork: (path: string) => invoke<string | null>("set_artwork", { path }),
   setAnalysis: (path: string) => invoke<SetAnalysis>("set_analysis", { path }),
+  setWaveformPreview: (path: string) =>
+    invoke<[number, number][] | null>("set_waveform_preview", { path }),
   setPrepareAnalysis: (path: string) =>
     invoke<null>("set_analysis", { path, prepareOnly: true }),
   setPlay: (path: string, startSec: number) =>

@@ -1,1 +1,0 @@
-- Choose **Apple Music on web** when the Music app opens to an empty Search screen.

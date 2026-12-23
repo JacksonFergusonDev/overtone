@@ -46,6 +46,22 @@ pub async fn set_analysis(
     .map_err(|err| join_error(&err))?
 }
 
+#[tauri::command]
+pub async fn set_waveform_preview(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<Option<Vec<[f32; 2]>>, CommandError> {
+    let database = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(dj_sets::waveform_preview(
+            &Library::open(&database)?,
+            &path,
+        )?)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
 fn source(state: &AppState, path: &str) -> Result<PathBuf, CommandError> {
     state.with_library(|library| dj_sets::set_path(&library.set_folders()?, path))
 }
@@ -134,7 +150,7 @@ fn web_url(url: &str) -> Option<Url> {
     })
 }
 
-fn native_search_url(url: &Url, apple_scheme: bool) -> Option<String> {
+fn native_search_url(url: &Url) -> Option<String> {
     if url.scheme() != "https" || url.port().is_some() || url.fragment().is_some() {
         return None;
     }
@@ -150,14 +166,6 @@ fn native_search_url(url: &Url, apple_scheme: bool) -> Option<String> {
             }
             Some(format!("spotify:search:{term}"))
         }
-        "music.apple.com" if apple_scheme && url.path() == "/search" => {
-            let mut pairs = url.query_pairs();
-            let (key, term) = pairs.next()?;
-            if key != "term" || term.is_empty() || pairs.next().is_some() {
-                return None;
-            }
-            Some(format!("music://music.apple.com/search?{}", url.query()?))
-        }
         _ => None,
     }
 }
@@ -171,9 +179,16 @@ pub fn set_open_link<R: Runtime>(
     let url = web_url(&url).ok_or_else(|| CommandError::io("Only web links can be opened."))?;
     let opener = app.opener();
     if prefer_app.unwrap_or(false)
-        && let Some(native) =
-            native_search_url(&url, cfg!(any(target_os = "macos", target_os = "ios")))
+        && let Some(native) = native_search_url(&url)
         && opener.open_url(native, None::<&str>).is_ok()
+    {
+        return Ok(());
+    }
+    // Android's unqualified HTTPS intent can hand this back to Apple Music.
+    if cfg!(target_os = "android")
+        && url.host_str() == Some("music.apple.com")
+        && url.path() == "/search"
+        && opener.open_url(url.as_str(), Some("inAppBrowser")).is_ok()
     {
         return Ok(());
     }
@@ -198,10 +213,9 @@ mod tests {
 
     #[test]
     fn rewrites_only_recognized_search_links() {
-        let native =
-            |url: &str, apple_scheme| native_search_url(&web_url(url).unwrap(), apple_scheme);
+        let native = |url: &str| native_search_url(&web_url(url).unwrap());
         assert_eq!(
-            native("https://open.spotify.com/search/Artist%20%26%20Track", true).as_deref(),
+            native("https://open.spotify.com/search/Artist%20%26%20Track").as_deref(),
             Some(if cfg!(target_os = "macos") {
                 "spotify:search:Artist%2520%2526%2520Track"
             } else {
@@ -209,14 +223,9 @@ mod tests {
             })
         );
         let apple = "https://music.apple.com/search?term=Artist%20%26%20Track";
-        assert_eq!(
-            native(apple, true).as_deref(),
-            Some("music://music.apple.com/search?term=Artist%20%26%20Track")
-        );
-        assert!(native(apple, false).is_none());
-        assert!(native("https://open.spotify.com/track/id", true).is_none());
-        assert!(native("https://open.spotify.com/search/artist/song", true).is_none());
-        assert!(native("https://music.apple.com/search?term=artist&url=other", true).is_none());
-        assert!(native("https://example.com/search?term=artist", true).is_none());
+        assert!(native(apple).is_none());
+        assert!(native("https://open.spotify.com/track/id").is_none());
+        assert!(native("https://open.spotify.com/search/artist/song").is_none());
+        assert!(native("https://example.com/search?term=artist").is_none());
     }
 }

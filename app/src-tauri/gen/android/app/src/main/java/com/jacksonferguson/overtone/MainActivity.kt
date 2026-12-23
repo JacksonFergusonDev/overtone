@@ -457,12 +457,12 @@ class MainActivity : TauriActivity() {
     fun takePickedFolder(): String? = pickedFolder.getAndSet(null)
 
     @JavascriptInterface
-    fun openAppleMusicSearch(term: String): Boolean {
+    fun openSoundCloudSearch(term: String): Boolean {
       if (term.isBlank()) return false
-      val url = Uri.Builder().scheme("https").authority("music.apple.com")
-        .appendPath("search").appendQueryParameter("term", term).build()
+      val url = Uri.Builder().scheme("https").authority("soundcloud.com")
+        .appendPath("search").appendPath("sounds").appendQueryParameter("q", term).build()
       return try {
-        startActivity(Intent(Intent.ACTION_VIEW, url).setPackage("com.apple.android.music"))
+        startActivity(Intent(Intent.ACTION_VIEW, url).setPackage("com.soundcloud.android"))
         true
       } catch (_: ActivityNotFoundException) {
         false

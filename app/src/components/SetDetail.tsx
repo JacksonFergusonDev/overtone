@@ -15,6 +15,7 @@ import type { DjSet } from "../bindings/DjSet";
 import type { SetAnalysis } from "../bindings/SetAnalysis";
 import { backend, imageSrc } from "../lib/backend";
 import { formatClock } from "../lib/format";
+import { isAndroid } from "../lib/platform";
 import {
   descriptionWithoutSource,
   encodingTier,
@@ -190,6 +191,10 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
   const playbackError = usePlayer((state) => (active ? state.error : null));
   const playbackPosition = usePlayer((state) => (active ? state.position : 0));
   const playbackDuration = usePlayer((state) => (active ? state.duration : 0));
+  const [preview, setPreview] = useState<{
+    revision: string;
+    waveform: [number, number][];
+  }>();
   const [artwork, setArtwork] = useState<string | null>(null);
   const [zoom, setZoom] = useState(false);
   const visible = useUi((state) => state.view === "sets");
@@ -208,6 +213,8 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
     sourceUrl,
   );
   const analysis = typeof report === "object" ? report : undefined;
+  const previewWaveform =
+    preview?.revision === set.revision ? preview.waveform : undefined;
   const duration =
     playbackDuration ||
     analysis?.duration_sec ||
@@ -236,6 +243,23 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
       current = false;
     };
   }, [set]);
+
+  useEffect(() => {
+    if (!isAndroid() || analysis) return;
+    let current = true;
+    void backend
+      .setWaveformPreview(set.path)
+      .then((waveform) => {
+        if (current && waveform?.length)
+          setPreview({ revision: set.revision, waveform });
+      })
+      .catch(() => {
+        // The full analysis still runs if sampling is unavailable.
+      });
+    return () => {
+      current = false;
+    };
+  }, [analysis, set.path, set.revision]);
 
   const jump = (time: number) => {
     const target = Math.max(0, Math.min(duration || Infinity, time));
@@ -285,7 +309,7 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
 
       <section className="sets-section sets-transport" aria-label="Set player">
         <SetWaveform
-          buckets={analysis?.waveform ?? NO_PEAKS}
+          buckets={analysis?.waveform ?? previewWaveform ?? NO_PEAKS}
           chapters={chapters}
           position={position}
           duration={duration}
@@ -295,7 +319,9 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
         />
         {report === "loading" && (
           <p className="dim small" role="status">
-            Preparing waveform…
+            {previewWaveform
+              ? "Showing waveform preview…"
+              : "Preparing waveform…"}
           </p>
         )}
         <div className="sets-clock num">
@@ -306,48 +332,52 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
               : "0:00"}
           </span>
         </div>
-        <div className="sets-controls">
-          <button
-            type="button"
-            className="btn"
-            aria-label="Back 15 seconds"
-            onClick={() => jump(position - 15)}
-          >
-            <RotateCcw size={16} aria-hidden="true" /> 15s
-          </button>
-          <button
-            type="button"
-            className="btn primary"
-            onClick={() => (active ? togglePlay() : playSet(set))}
-          >
-            {playing ? (
-              <Pause size={16} aria-hidden="true" />
-            ) : (
-              <Play size={16} aria-hidden="true" />
-            )}
-            {playing ? "Pause set" : position > 0 ? "Resume set" : "Play set"}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            aria-label="Forward 30 seconds"
-            onClick={() => jump(position + 30)}
-          >
-            30s <RotateCw size={16} aria-hidden="true" />
-          </button>
-          {duration > MINUTE && (
+        <div className="sets-controls sets-transport-controls">
+          <div className="sets-transport-row">
             <button
               type="button"
               className="btn"
-              aria-pressed={zoom}
-              onClick={() => setZoom(!zoom)}
+              aria-label="Back 15 seconds"
+              onClick={() => jump(position - 15)}
             >
-              {zoom ? "Show whole set" : "Zoom around playhead"}
+              <RotateCcw size={16} aria-hidden="true" /> 15s
             </button>
-          )}
-          <button type="button" className="btn" onClick={bookmark}>
-            <Bookmark size={16} aria-hidden="true" /> Add bookmark
-          </button>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => (active ? togglePlay() : playSet(set))}
+            >
+              {playing ? (
+                <Pause size={16} aria-hidden="true" />
+              ) : (
+                <Play size={16} aria-hidden="true" />
+              )}
+              {playing ? "Pause set" : position > 0 ? "Resume set" : "Play set"}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              aria-label="Forward 30 seconds"
+              onClick={() => jump(position + 30)}
+            >
+              30s <RotateCw size={16} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="sets-transport-row">
+            {duration > MINUTE && (
+              <button
+                type="button"
+                className="btn"
+                aria-pressed={zoom}
+                onClick={() => setZoom(!zoom)}
+              >
+                {zoom ? "Show whole set" : "Zoom around playhead"}
+              </button>
+            )}
+            <button type="button" className="btn" onClick={bookmark}>
+              <Bookmark size={16} aria-hidden="true" /> Add bookmark
+            </button>
+          </div>
         </div>
         {chapter && (
           <p className="sets-current-chapter">

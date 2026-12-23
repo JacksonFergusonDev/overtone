@@ -65,6 +65,7 @@ function createBackend(): Mocked<Backend> {
     setOpenLink: vi.fn(async () => undefined),
     setArtwork: vi.fn(async () => null),
     setAnalysis: vi.fn(),
+    setWaveformPreview: vi.fn(async () => null),
     setPrepareAnalysis: vi.fn(async () => null),
     setPlay: vi.fn(),
     listVibes: vi.fn(async () => VIBES),

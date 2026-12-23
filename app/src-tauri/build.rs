@@ -35,6 +35,7 @@ const COMMANDS: &[&str] = &[
     "set_play",
     "set_artwork",
     "set_analysis",
+    "set_waveform_preview",
     "set_open_link",
     "check_reveal_file",
     "create_vibe",

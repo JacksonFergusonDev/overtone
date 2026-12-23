@@ -109,7 +109,7 @@ it("finds a set by chapter title, seeks directly to it, and keeps it out of All 
     "https://soundcloud.com/search/sounds?q=Unreleased%20roller";
   expect(soundCloud).toHaveAttribute("href", searchUrl);
   await user.click(soundCloud);
-  expect(backend.setOpenLink).toHaveBeenCalledWith(searchUrl, false);
+  expect(backend.setOpenLink).toHaveBeenCalledWith(searchUrl, true);
   await user.click(
     within(lookup.parentElement!).getByRole("link", { name: "Spotify" }),
   );
@@ -118,12 +118,11 @@ it("finds a set by chapter title, seeks directly to it, and keeps it out of All 
     true,
   );
   const appleMusic = "https://music.apple.com/search?term=Unreleased%20roller";
-  await user.click(
-    within(lookup.parentElement!).getByRole("link", {
-      name: "Apple Music",
+  expect(
+    within(lookup.parentElement!).queryByRole("link", {
+      name: /^Apple Music$/,
     }),
-  );
-  expect(backend.setOpenLink).toHaveBeenCalledWith(appleMusic, true);
+  ).toBeNull();
   await user.click(
     within(lookup.parentElement!).getByRole("link", {
       name: "Apple Music on web",
@@ -221,4 +220,35 @@ it("shows root-relative folder labels and keeps playback separate from the selec
   await user.selectOptions(folders, "/sets/2026/Club");
   expect(row).not.toBeInTheDocument();
   expect(other).toBeVisible();
+});
+
+it("shows an Android waveform preview while full analysis is still pending", async () => {
+  const platform = vi
+    .spyOn(navigator, "userAgent", "get")
+    .mockReturnValue("Android");
+  let finish = () => {};
+  const report = await backend.setAnalysis(set.path);
+  backend.setAnalysis.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(report);
+      }),
+  );
+  backend.setWaveformPreview.mockResolvedValue([[-0.2, 0.3]]);
+  try {
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Sets" }));
+    await user.click(
+      await screen.findByRole("button", { name: /Festival recording/ }),
+    );
+    expect(await screen.findByText("Showing waveform preview…")).toBeVisible();
+    expect(backend.setWaveformPreview).toHaveBeenCalledWith(set.path);
+    finish();
+    await waitFor(() =>
+      expect(screen.queryByText("Showing waveform preview…")).toBeNull(),
+    );
+  } finally {
+    finish();
+    platform.mockRestore();
+  }
 });

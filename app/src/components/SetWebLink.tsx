@@ -1,6 +1,6 @@
 import { backend } from "../lib/backend";
 import type { ReactNode } from "react";
-import { openAndroidAppleMusicSearch } from "../lib/platform";
+import { openAndroidSoundCloudSearch } from "../lib/platform";
 import { webUrl } from "../lib/setMetadata";
 import { notifyError } from "../store/toasts";
 
@@ -23,11 +23,11 @@ export function SetWebLink({
         const url = new URL(href);
         if (
           preferApp &&
-          url.origin === "https://music.apple.com" &&
-          url.pathname === "/search"
+          url.origin === "https://soundcloud.com" &&
+          url.pathname === "/search/sounds"
         ) {
-          const term = url.searchParams.get("term");
-          if (term && openAndroidAppleMusicSearch(term)) return;
+          const term = url.searchParams.get("q");
+          if (term && openAndroidSoundCloudSearch(term)) return;
         }
         void backend
           .setOpenLink(href, preferApp)

@@ -5967,8 +5967,12 @@ fieldset.companion-prefs legend {
   opacity: 0;
 }
 
-.sets-waveform:focus-within {
+.sets-waveform:has(input:focus-visible) {
   outline: 2px solid var(--accent);
+}
+
+.sets-transport-row {
+  display: contents;
 }
 
 .sets-clock {
@@ -6038,6 +6042,26 @@ fieldset.companion-prefs legend {
   .sets-view .icon-button {
     width: 44px;
     height: 44px;
+  }
+
+  .sets-transport-controls {
+    display: grid;
+  }
+
+  .sets-transport-row {
+    display: flex;
+    gap: 8px;
+  }
+
+  .sets-transport-row .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    white-space: normal;
+  }
+
+  .sets-transport-row .btn svg {
+    flex-shrink: 0;
   }
 
   .sets-cover {

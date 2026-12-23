@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-waveform-preview"
+description = "Enables the set_waveform_preview command without any pre-configured scope."
+commands.allow = ["set_waveform_preview"]
+
+[[permission]]
+identifier = "deny-set-waveform-preview"
+description = "Denies the set_waveform_preview command without any pre-configured scope."
+commands.deny = ["set_waveform_preview"]

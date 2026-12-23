@@ -2,7 +2,7 @@ interface OvertoneAndroidBridge {
   deviceName?: () => string | null;
   pickFolder?: () => void;
   takePickedFolder?: () => string | null;
-  openAppleMusicSearch?: (term: string) => boolean;
+  openSoundCloudSearch?: (term: string) => boolean;
   pickSetsFolder?: () => void;
   takePickedSetsFolder?: () => string | null;
   pickCheckFolder?: () => void;
@@ -114,8 +114,8 @@ export function pickAndroidFolder(): Promise<string | null> {
   });
 }
 
-export function openAndroidAppleMusicSearch(term: string): boolean {
-  return window.OvertoneAndroid?.openAppleMusicSearch?.(term) ?? false;
+export function openAndroidSoundCloudSearch(term: string): boolean {
+  return window.OvertoneAndroid?.openSoundCloudSearch?.(term) ?? false;
 }
 
 export function openAndroidSetsFolder(): void {

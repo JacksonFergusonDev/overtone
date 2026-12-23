@@ -165,6 +165,7 @@ export function SetWaveform({
       onPointerDown={(event) => {
         if (duration <= 0 || event.button !== 0 || gesture.current) return;
         if (event.pointerType === "mouse") event.preventDefault();
+        slider.current?.blur();
         const at = followPlayback ? playbackClock().position : position;
         gesture.current = {
           id: event.pointerId,
@@ -174,7 +175,6 @@ export function SetWaveform({
         };
         if (zoomSpan !== undefined) setPreview(at);
         event.currentTarget.setPointerCapture?.(event.pointerId);
-        slider.current?.focus({ preventScroll: true });
       }}
       onPointerMove={(event) => {
         const drag = gesture.current;

@@ -36,9 +36,8 @@ export function trackSearches(title: string) {
   const query = encodeURIComponent(title.trim());
   const appleMusic = `https://music.apple.com/search?term=${query}`;
   return [
-    ["SoundCloud", `https://soundcloud.com/search/sounds?q=${query}`, false],
+    ["SoundCloud", `https://soundcloud.com/search/sounds?q=${query}`, true],
     ["Spotify", `https://open.spotify.com/search/${query}`, true],
-    ["Apple Music", appleMusic, true],
     ["Apple Music on web", appleMusic, false],
   ] as const;
 }

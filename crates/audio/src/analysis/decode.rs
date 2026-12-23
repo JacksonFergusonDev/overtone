@@ -345,7 +345,7 @@ impl Decoder {
     /// stream that can't seek is reopened and decoded forward from the start.
     pub fn seek_to_frame(&mut self, frame: u64) -> Result<(), AudioError> {
         if self.ogg.is_some() {
-            return self.seek_ogg(frame);
+            return self.seek_ogg(frame, true).map(|_| ());
         }
         self.at_end = false;
         let preroll = if self.info.format.is_lossless() {
@@ -375,6 +375,21 @@ impl Decoder {
         }
     }
 
+    /// Positions a short waveform sample without falling back to a linear decode.
+    pub(super) fn seek_for_preview(&mut self, frame: u64) -> Result<bool, AudioError> {
+        if self.ogg.is_some() {
+            return self.seek_ogg(frame, false);
+        }
+        let Some((seek, _)) = self.seek_target(frame) else {
+            return Ok(false);
+        };
+        if self.reader.seek(SeekMode::Coarse, seek).is_err() {
+            return Ok(false);
+        }
+        self.codec.reset();
+        Ok(true)
+    }
+
     /// Frames to decode and drop before a seek target in an Ogg file.
     fn ogg_preroll(&self) -> u64 {
         match self.info.format {
@@ -387,20 +402,26 @@ impl Decoder {
     /// [`Self::seek_to_frame`] for Ogg. Seeks inside the first link use the
     /// container's own seek. The reader can't seek to a later link, so those
     /// walk the packets from the start, which only reads them.
-    fn seek_ogg(&mut self, frame: u64) -> Result<(), AudioError> {
+    fn seek_ogg(&mut self, frame: u64, allow_linear: bool) -> Result<bool, AudioError> {
         if self.ogg.is_some_and(|ogg| ogg.chained) {
+            if !allow_linear {
+                return Ok(false);
+            }
             *self = Self::open(&self.path)?;
         }
         let Some(ogg) = self.ogg else {
-            return self.reopen_and_skip(frame);
+            return self.reopen_and_skip(frame).map(|()| true);
         };
         let target = i64::try_from(frame).unwrap_or(i64::MAX);
         let mut preroll = self.ogg_preroll();
         if let Some(frames) = ogg.frames() {
             if frame >= frames {
+                if !allow_linear {
+                    return Ok(false);
+                }
                 *self = Self::open(&self.path)?;
                 self.set_ogg_target(target);
-                return Ok(());
+                return Ok(true);
             }
             let tail = OGG_TAIL_SECONDS * u64::from(self.info.sample_rate_hz);
             if frames - frame < tail {
@@ -418,11 +439,13 @@ impl Decoder {
         };
         if self.reader.seek(SeekMode::Accurate, to).is_ok() {
             self.codec.reset();
-        } else {
+        } else if allow_linear {
             *self = Self::open(&self.path)?;
+        } else {
+            return Ok(false);
         }
         self.set_ogg_target(target);
-        Ok(())
+        Ok(true)
     }
 
     fn set_ogg_target(&mut self, target: i64) {

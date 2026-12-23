@@ -1,1 +1,1 @@
-- Drag a set waveform in either direction without selecting nearby text. Tracklist search buttons stay in place when opened, and Spotify and Apple Music searches try the installed app first.
+- Drag a set waveform in either direction without selecting nearby text. Tracklist search buttons stay in place when opened, and Spotify searches try the installed app first.

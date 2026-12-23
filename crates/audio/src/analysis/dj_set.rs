@@ -92,6 +92,49 @@ fn collect_chapters(group: &ChapterGroup, chapters: &mut Vec<SetChapter>) {
 
 mod mp4;
 
+/// Sample a small part of each bucket for a fast overview of an uncached set.
+pub fn preview_waveform(path: &Path) -> Result<Option<Vec<[f32; 2]>>, AudioError> {
+    const BUCKETS: u64 = 120;
+
+    let mut decoder = Decoder::open(path)?;
+    let rate = decoder.info().sample_rate_hz;
+    if rate < 20 {
+        return Ok(None);
+    }
+    let Some(frames) = decoder
+        .info()
+        .frames_hint
+        .filter(|&frames| frames > 60 * u64::from(rate))
+    else {
+        return Ok(None);
+    };
+    let sample_frames = rate / 20;
+    let mut waveform = Vec::with_capacity(BUCKETS as usize);
+    for bucket in 0..BUCKETS {
+        let middle = (frames / (2 * BUCKETS)) * (2 * bucket + 1);
+        if !decoder.seek_for_preview(middle.saturating_sub(u64::from(sample_frames / 2)))? {
+            return Ok(None);
+        }
+
+        let mut remaining = sample_frames as usize;
+        let mut low = 0.0_f32;
+        let mut high = 0.0_f32;
+        while remaining > 0 {
+            let Some(block) = decoder.next_block()? else {
+                return Ok(None);
+            };
+            let count = remaining.min(block.samples.len() / block.channels);
+            for &sample in &block.samples[..count * block.channels] {
+                low = low.min(sample);
+                high = high.max(sample);
+            }
+            remaining -= count;
+        }
+        waveform.push([low.max(-1.0), high.min(1.0)]);
+    }
+    Ok(Some(waveform))
+}
+
 /// Decode once, keeping bounded waveform peaks and accumulated signal
 /// measurements. These describe the recording, without assuming its origin.
 pub fn analyze_set(path: &Path, fallback: Option<&Ffmpeg>) -> Result<SetAnalysis, AudioError> {
@@ -198,6 +241,43 @@ mod tests {
                 start_sec: 3923.25,
                 title: title.to_owned()
             }]
+        );
+    }
+
+    #[test]
+    fn samples_peaks_across_a_long_recording() {
+        use overtone_testkit::{Fixture, Signal, write_samples};
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("long.wav");
+        let signal = Signal {
+            sample_rate: 8000,
+            channels: 1,
+            seconds: 61.0,
+            ..Signal::cd(3000.0)
+        };
+        let samples: Vec<f32> = (0..8000 * 61)
+            .map(|frame| {
+                let amplitude = if frame < 8000 * 30 { 0.125 } else { 0.5 };
+                if frame % 32 < 16 {
+                    amplitude
+                } else {
+                    -amplitude
+                }
+            })
+            .collect();
+        write_samples(&path, &samples, &signal, Fixture::Wav { bits: 16 }).unwrap();
+        let preview = preview_waveform(&path).unwrap().unwrap();
+        assert_eq!(preview.len(), 120);
+        assert!(
+            preview[..55]
+                .iter()
+                .all(|[low, high]| *low > -0.15 && *high < 0.15)
+        );
+        assert!(
+            preview[65..]
+                .iter()
+                .all(|[low, high]| *low < -0.45 && *high > 0.45)
         );
     }
 
