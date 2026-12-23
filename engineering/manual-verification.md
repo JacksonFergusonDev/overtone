@@ -323,6 +323,8 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 
 - [ ] Connect a controller or audio interface. In **Settings** > **Playback**, choose it while a track plays: playback moves to it at once at the same spot, and other apps keep playing on the system output. Quit and reopen: it's still chosen and playback goes there.
 - [ ] Unplug the chosen device while playing: playback pauses with a disconnected message, Settings shows the device as "(disconnected)", and play continues on the system default. Plug it back in, pause for a minute, and play: playback is back on the device.
+- [ ] Choose a device in Settings, play a track, and change that device's sample rate in Audio MIDI Setup: playback continues at the same position and pitch, with no disconnected message. Change it again while paused, then play: playback resumes at the same spot.
+- [ ] Pause and resume several times in a bass-heavy passage, through headphones: each pause fades out without a click, and no music is skipped or repeated.
 - [ ] Choose **System default**, then change the output in Control Center while playing: playback follows.
 
 ## System media controls (Now Playing, media keys, AirPods)
