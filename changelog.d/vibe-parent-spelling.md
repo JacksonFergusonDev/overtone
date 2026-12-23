@@ -1,0 +1,1 @@
+- **Vibes:** a new vibe inside an existing one now uses the existing vibe's spelling, so adding `Dubs/Deep` when you have `dubs` gives `dubs/Deep`.

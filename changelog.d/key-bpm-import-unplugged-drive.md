@@ -1,0 +1,1 @@
+- **Key and BPM import:** with an older Serato version, importing while a drive is unplugged no longer removes the Serato key and BPM of the tracks on it.

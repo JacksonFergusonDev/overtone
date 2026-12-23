@@ -259,6 +259,12 @@ fn integrity(library: &mut Library, args: &AuditArgs, out: &Output) -> Result<()
                 report.unsupported
             );
         }
+        if report.skipped > 0 {
+            println!(
+                "{} couldn't be opened, such as files on an unplugged drive. The next check tries them again",
+                report.skipped
+            );
+        }
         if !report.damaged.is_empty() {
             println!("List them with `overtone-cli ls --damaged`; `show <track>` has the details.");
         }

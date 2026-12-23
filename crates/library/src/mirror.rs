@@ -130,10 +130,10 @@ impl Library {
 
     /// Stops mirroring `host_id`. Links go with it; no track or file does.
     pub fn remove_mirror_config(&self, host_id: &str) -> Result<(), LibraryError> {
-        self.conn
-            .execute("DELETE FROM mirror_hosts WHERE host_id = ?1", [host_id])?;
-        self.conn
-            .execute("DELETE FROM mirror_tracks WHERE host_id = ?1", [host_id])?;
+        let tx = self.write_tx()?;
+        tx.execute("DELETE FROM mirror_hosts WHERE host_id = ?1", [host_id])?;
+        tx.execute("DELETE FROM mirror_tracks WHERE host_id = ?1", [host_id])?;
+        tx.commit()?;
         Ok(())
     }
 

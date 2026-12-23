@@ -164,6 +164,9 @@ struct Finished {
     /// decoded. Both are stored, so neither is retried until the analyzer
     /// or the audio changes.
     key: Option<MusicalKey>,
+    /// The track's audio hash when the audit started. If a scan replaces it
+    /// before the result is saved, the track is due for another audit.
+    audio_hash: Option<String>,
 }
 
 /// Analyzes `ids` in parallel and saves each report, waveform, and analyzed
@@ -176,9 +179,12 @@ pub fn audit_tracks_with(
     on_progress: &(dyn Fn(AuditProgress) + Sync),
 ) -> Result<AuditReport, CoreError> {
     let started = Instant::now();
-    let jobs: Vec<(TrackId, PathBuf)> = ids
+    let jobs: Vec<(TrackId, PathBuf, Option<String>)> = ids
         .iter()
-        .map(|&id| Ok((id, PathBuf::from(library.track(id)?.path))))
+        .map(|&id| {
+            let track = library.track(id)?;
+            Ok((id, PathBuf::from(track.path), track.audio_hash))
+        })
         .collect::<Result<_, CoreError>>()?;
     let total = u32::try_from(jobs.len()).unwrap_or(u32::MAX);
     let pool = rayon::ThreadPoolBuilder::new()
@@ -219,39 +225,42 @@ pub fn audit_tracks_with(
     std::thread::scope(|scope| -> Result<(), CoreError> {
         scope.spawn(move || {
             pool.install(|| {
-                jobs.par_iter().for_each_with(sender, |sender, (id, path)| {
-                    if is_cancelled() {
-                        return;
-                    }
-                    let finished = match analyze(path, analysis_options) {
-                        Ok(analysis) => Finished {
-                            record: AnalysisRecord {
-                                track: *id,
-                                report: analysis.report,
-                                waveform: Some(analysis.waveform.encode()),
-                                loudness: Some(analysis.loudness),
-                            },
-                            by_ffmpeg: analysis.decoded_by_ffmpeg,
-                            key: analysis.key.flatten(),
-                        },
-                        Err(_) if skip_unreadable && !crate::scan::is_readable(path) => {
-                            unreadable_ref.fetch_add(1, Ordering::Relaxed);
+                jobs.par_iter()
+                    .for_each_with(sender, |sender, (id, path, audio_hash)| {
+                        if is_cancelled() {
                             return;
                         }
-                        Err(err) => Finished {
-                            record: AnalysisRecord {
-                                track: *id,
-                                report: unchecked_report(err.to_string()),
-                                waveform: None,
-                                loudness: None,
+                        let finished = match analyze(path, analysis_options) {
+                            Ok(analysis) => Finished {
+                                record: AnalysisRecord {
+                                    track: *id,
+                                    report: analysis.report,
+                                    waveform: Some(analysis.waveform.encode()),
+                                    loudness: Some(analysis.loudness),
+                                },
+                                by_ffmpeg: analysis.decoded_by_ffmpeg,
+                                key: analysis.key.flatten(),
+                                audio_hash: audio_hash.clone(),
                             },
-                            by_ffmpeg: false,
-                            key: None,
-                        },
-                    };
-                    // The receiver only hangs up after a save error.
-                    let _ = sender.send(finished);
-                });
+                            Err(_) if skip_unreadable && !crate::scan::is_readable(path) => {
+                                unreadable_ref.fetch_add(1, Ordering::Relaxed);
+                                return;
+                            }
+                            Err(err) => Finished {
+                                record: AnalysisRecord {
+                                    track: *id,
+                                    report: unchecked_report(err.to_string()),
+                                    waveform: None,
+                                    loudness: None,
+                                },
+                                by_ffmpeg: false,
+                                key: None,
+                                audio_hash: audio_hash.clone(),
+                            },
+                        };
+                        // The receiver only hangs up after a save error.
+                        let _ = sender.send(finished);
+                    });
             });
         });
 
@@ -261,12 +270,14 @@ pub fn audit_tracks_with(
             record,
             by_ffmpeg,
             key,
+            audio_hash,
         } in receiver
         {
             report.decoded_with_ffmpeg += u32::from(by_ffmpeg);
             keys.push(Analyzed {
                 track_id: record.track,
                 value: key.map(|k| k.name().to_string()),
+                audio_hash,
             });
             let verdict = record.report.verdict;
             report.analyzed += 1;

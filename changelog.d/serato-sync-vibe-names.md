@@ -1,0 +1,1 @@
+- **Serato sync:** a vibe name Serato can't hold, such as `100%`, no longer stops the whole sync. Overtone replaces the characters Serato can't hold, and skips a name that is too long with a warning.
