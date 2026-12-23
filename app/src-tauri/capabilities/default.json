@@ -14,10 +14,7 @@
       "identifier": "opener:allow-open-url",
       "allow": [
         {
-          "url": "https://**"
-        },
-        {
-          "url": "http://**"
+          "url": "https://www.shadertoy.com/user/kishimisu"
         }
       ]
     },
@@ -53,6 +50,7 @@
     "allow-set-play",
     "allow-set-artwork",
     "allow-set-analysis",
+    "allow-set-open-link",
     "allow-check-reveal-file",
     "allow-create-vibe",
     "allow-rename-vibe",

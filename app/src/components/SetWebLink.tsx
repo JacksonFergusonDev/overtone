@@ -1,4 +1,4 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { backend } from "../lib/backend";
 import type { ReactNode } from "react";
 import { webUrl } from "../lib/setMetadata";
 import { notifyError } from "../store/toasts";
@@ -17,7 +17,9 @@ export function SetWebLink({
       rel="noreferrer"
       onClick={(event) => {
         event.preventDefault();
-        void openUrl(href).catch(() => notifyError("Couldn't open the link."));
+        void backend
+          .setOpenLink(href)
+          .catch(() => notifyError("Couldn't open the link."));
       }}
     >
       {children}

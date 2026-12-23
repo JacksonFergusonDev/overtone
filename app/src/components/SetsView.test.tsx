@@ -102,12 +102,14 @@ it("finds a set by chapter title, seeks directly to it, and keeps it out of All 
   ).toHaveAttribute("href", "https://example.net/details");
   const lookup = within(detail).getByLabelText("Look up Unreleased roller");
   await user.click(lookup);
-  expect(
-    within(lookup.parentElement!).getByRole("link", { name: "SoundCloud" }),
-  ).toHaveAttribute(
-    "href",
-    "https://soundcloud.com/search/sounds?q=Unreleased%20roller",
-  );
+  const soundCloud = within(lookup.parentElement!).getByRole("link", {
+    name: "SoundCloud",
+  });
+  const searchUrl =
+    "https://soundcloud.com/search/sounds?q=Unreleased%20roller";
+  expect(soundCloud).toHaveAttribute("href", searchUrl);
+  await user.click(soundCloud);
+  expect(backend.setOpenLink).toHaveBeenCalledWith(searchUrl);
   await user.click(screen.getByRole("button", { name: /^All Tracks/ }));
   expect(screen.getByRole("grid", { name: "All Tracks" })).toBeVisible();
   expect(screen.queryByRole("row", { name: /Festival recording/ })).toBeNull();

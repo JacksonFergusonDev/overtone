@@ -340,6 +340,7 @@ export const commands = {
   setAddFolder: (path: string) => invoke<void>("set_add_folder", { path }),
   setRemoveFolder: (path: string) =>
     invoke<void>("set_remove_folder", { path }),
+  setOpenLink: (url: string) => invoke<void>("set_open_link", { url }),
   setArtwork: (path: string) => invoke<string | null>("set_artwork", { path }),
   setAnalysis: (path: string) => invoke<SetAnalysis>("set_analysis", { path }),
   setPrepareAnalysis: (path: string) =>

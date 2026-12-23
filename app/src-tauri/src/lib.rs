@@ -64,6 +64,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         sets::set_play,
         sets::set_artwork,
         sets::set_analysis,
+        sets::set_open_link,
         check::check_reveal_file,
         vibes::list_vibes,
         vibes::create_vibe,

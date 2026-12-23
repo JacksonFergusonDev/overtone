@@ -787,6 +787,9 @@ export function createMockBackend(): (
     app_status: summary,
     set_catalog: () => ({ folders: [], recordings: [], unavailable: [] }),
     set_analysis: () => null,
+    set_open_link: (args) => {
+      window.open(String(args?.url), "_blank", "noopener,noreferrer");
+    },
     list_tracks: () => state.tracks,
     get_track: ({ trackId }) => find(trackId),
     find_duplicates: () => ({

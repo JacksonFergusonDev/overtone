@@ -5,7 +5,8 @@ use overtone_audio::tags::{read_cover_art, read_metadata};
 use overtone_core::dj_sets::{self, SetCatalog};
 use overtone_core::library::Library;
 use overtone_core::model::{SetAnalysis, TrackId};
-use tauri::State;
+use tauri::{AppHandle, Runtime, State, Url};
+use tauri_plugin_opener::OpenerExt;
 
 use super::{join_error, player::LoadedTrack};
 use crate::error::CommandError;
@@ -122,4 +123,36 @@ pub async fn set_play(
     let artwork = track.artwork.clone();
     state.media().set_track(track, &playback);
     Ok(LoadedTrack { playback, artwork })
+}
+
+fn web_url(url: &str) -> Option<Url> {
+    Url::parse(url).ok().filter(|url| {
+        matches!(url.scheme(), "https" | "http")
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+    })
+}
+
+#[tauri::command]
+pub fn set_open_link<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), CommandError> {
+    let url = web_url(&url).ok_or_else(|| CommandError::io("Only web links can be opened."))?;
+    app.opener()
+        .open_url(url.as_str(), None::<&str>)
+        .map_err(|error| CommandError::io(format!("Couldn't open the link: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::web_url;
+
+    #[test]
+    fn sets_links_accept_web_urls_only() {
+        assert!(web_url("https://soundcloud.com/search?q=A%20track").is_some());
+        assert!(web_url("http://example.com").is_some());
+        assert!(web_url("https://user:secret@example.com").is_none());
+        assert!(web_url("file:///etc/hosts").is_none());
+        assert!(web_url("spotify:search:track").is_none());
+        assert!(web_url("javascript:alert(0)").is_none());
+    }
 }
