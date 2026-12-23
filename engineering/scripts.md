@@ -111,6 +111,7 @@ The default set works as a test corpus. Scanned and audited on December 15, 2026
 - `setup-dev.sh`, `setup-linux.sh`, and `android.sh` are bash because they install or launch other tools, and `setup-dev.sh` runs before uv exists. See [contributor setup](#contributor-setup) and the [Android emulator preview](plans/android-port.md#local-emulator-preview-on-apple-silicon).
 - `ci_changes.py` is Python because it decides from a pull request's changed files whether CI's macOS, Linux, and home server jobs can be skipped, and it has tests.
 - `fetch-beat-model.sh` is bash because it only downloads the Beat This! network for the Intel Mac and Linux apps and checks its hash.
+- `ci-apt-install.sh` is bash because it only runs `apt-get`, with a timeout and retries for stalled mirrors. The Linux jobs in GitHub Actions install their packages with it.
 - `ane-watch.c` stays C: it polls IOKit registry properties every 20 ms.
 
 ## Collection snapshot
