@@ -16,8 +16,9 @@ import { setVisualizerFullscreen, useVisualizer } from "../store/visualizer";
 
 /**
  * Steps back one level: the topmost menu, explanation, or dialog, the
- * queue, the expanded player, fullscreen Visualizer, Quick Double's controls sheet, the Inspector, the track inspector, then
- * any other tab back to Vibes.
+ * queue, the expanded player, fullscreen Visualizer, Quick Double's controls
+ * sheet, the Inspector, the track inspector, then any other tab back to
+ * Vibes.
  * Returns false when already at Vibes with nothing to dismiss, so the
  * Android shell can ask for a second back to exit.
  */
