@@ -194,6 +194,7 @@ Test on a throwaway Serato library: a spare macOS user account, or temporarily s
 - [ ] Renaming a vibe (`ot vibe rename`), syncing again, and relaunching moves the crate; deleting a vibe removes its crate. Backups of replaced crate files appear under `~/Library/Application Support/com.jacksonferguson.overtone/backups/serato/`.
 - [ ] `ot sync serato` refuses while Serato DJ is running.
 - [ ] Tracks on an external drive sync into that drive's `/Volumes/<Drive>/_Serato_` folder and appear in Serato (no external-drive sample has been tested yet).
+- [ ] After syncing a drive, take its tracks out of all their vibes and preview the sync with the drive connected. The preview lists only Overtone's crates on that drive for removal; after applying, Serato shows them gone and your own crates unchanged. Unplug the drive and preview again: a warning names it, and the rest still syncs.
 - [ ] Serato DJ 3.x, if you still use it, also picks up the crates.
 
 ### Serato smart crates
