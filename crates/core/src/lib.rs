@@ -22,6 +22,7 @@ pub mod beat_fusion;
 pub mod check;
 pub mod collection_import;
 pub mod convert;
+pub mod dj_sets;
 pub mod duplicates;
 pub mod export;
 pub mod import_check;
@@ -81,6 +82,8 @@ pub enum CoreError {
     ExportRefused(String),
     #[error("{0}")]
     Collection(String),
+    #[error("{0}")]
+    Sets(String),
     #[error("The collection or library changed. Refresh the preview and review it again.")]
     CollectionChanged,
 }
@@ -91,6 +94,7 @@ impl CoreError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Collection(_) => "collection_import",
+            Self::Sets(_) => "sets",
             Self::CollectionChanged => "collection_changed",
             Self::Audio(_) => "audio",
             Self::Fs(FsError::Protected { .. }) => "protected_path",

@@ -66,6 +66,7 @@ enum EngineCmd {
     Load {
         path: PathBuf,
         autoplay: bool,
+        start_sec: f64,
     },
     LoadDouble {
         session: Box<DoubleSession>,
@@ -355,6 +356,16 @@ impl PlaybackEngine {
     }
 
     pub fn load(&self, path: PathBuf, autoplay: bool, duration_hint_sec: f64) -> PlaybackState {
+        self.load_at(path, autoplay, duration_hint_sec, 0.0)
+    }
+
+    pub fn load_at(
+        &self,
+        path: PathBuf,
+        autoplay: bool,
+        duration_hint_sec: f64,
+        start_sec: f64,
+    ) -> PlaybackState {
         self.shared.set_error(None);
         self.shared.ended.store(false, Ordering::Relaxed);
         if duration_hint_sec.is_finite() && duration_hint_sec > 0.0 {
@@ -362,7 +373,11 @@ impl PlaybackEngine {
             let ms = (duration_hint_sec * 1000.0).round() as u64;
             self.shared.duration_ms.store(ms, Ordering::Relaxed);
         }
-        self.request_state(EngineCmd::Load { path, autoplay })
+        self.request_state(EngineCmd::Load {
+            path,
+            autoplay,
+            start_sec,
+        })
     }
 
     pub fn play(&self) -> PlaybackState {
@@ -1017,7 +1032,11 @@ fn handle_cmd(
             }
             false
         }
-        EngineCmd::Load { path, autoplay } => {
+        EngineCmd::Load {
+            path,
+            autoplay,
+            start_sec,
+        } => {
             *transport = Transport {
                 device: transport.device.take(),
                 ..Transport::default()
@@ -1040,8 +1059,12 @@ fn handle_cmd(
                 }
             }
 
+            let sample_rate = f64::from(shared.sample_rate.load(Ordering::Relaxed));
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let start_frame = (start_sec * sample_rate).round().max(0.0) as u64;
+            shared.played_frames.store(start_frame, Ordering::Relaxed);
             transport.track = Some(path);
-            transport.pending_start = Some(0);
+            transport.pending_start = Some(start_frame);
             if autoplay {
                 shared.playing.store(true, Ordering::Relaxed);
             }

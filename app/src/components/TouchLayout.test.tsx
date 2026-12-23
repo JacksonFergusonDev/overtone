@@ -163,7 +163,7 @@ describe("Touch layout", () => {
       nav
         .getAllByRole("button")
         .map((button) => button.querySelector(".nav-label")?.textContent),
-    ).toEqual(["Vibes", "Double", "Tools", "Settings"]);
+    ).toEqual(["Vibes", "Sets", "Double", "Tools", "Settings"]);
     await user.click(nav.getByRole("button", { name: "Tools" }));
     expect(screen.getByRole("button", { name: "Check" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Needs review/ }));

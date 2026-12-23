@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-artwork"
+description = "Enables the set_artwork command without any pre-configured scope."
+commands.allow = ["set_artwork"]
+
+[[permission]]
+identifier = "deny-set-artwork"
+description = "Denies the set_artwork command without any pre-configured scope."
+commands.deny = ["set_artwork"]

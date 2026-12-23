@@ -1,0 +1,2 @@
+- On Android, Sets can show a sampled waveform while the full analysis runs. The playback buttons fill two rows on phones, and dragging the waveform no longer shows a focus outline.
+- Chapter searches try SoundCloud on Android and open Apple Music searches on the web.

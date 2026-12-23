@@ -2,6 +2,7 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronRight,
+  Headphones,
   Pencil,
   Plus,
   Trash2,
@@ -741,6 +742,11 @@ export function Sidebar() {
             label="Vibes"
             section="library"
           />
+          <NavItem
+            view="sets"
+            icon={<Headphones size={24} aria-hidden="true" />}
+            label="Sets"
+          />
           <QuickDoubleNavItem />
           <NavItem
             view="tools"
@@ -751,6 +757,11 @@ export function Sidebar() {
       ) : (
         <>
           <VibesView />
+          <NavItem
+            view="sets"
+            icon={<Headphones size={16} aria-hidden="true" />}
+            label="Sets"
+          />
           <ToolItems />
         </>
       )}

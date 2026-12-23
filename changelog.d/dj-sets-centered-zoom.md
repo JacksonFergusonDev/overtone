@@ -1,0 +1,1 @@
+- Zoomed set waveforms scroll under a centered playhead. Drag to move through the recording or click to seek. The set in the player stays highlighted while you browse, and the folder filter uses paths relative to your Sets folder.
