@@ -415,6 +415,22 @@ struct DecodedActivityAudio {
     mono16: Vec<f32>,
 }
 
+impl DecodedActivityAudio {
+    /// Moves interleaved stereo at both rates into the outputs, leaving the
+    /// buffers empty.
+    fn take(&mut self, stereo_44k: &mut Vec<f32>, stereo_16k: &mut Vec<f32>) {
+        for &[l, r] in stereo_44k.as_chunks::<2>().0 {
+            self.left.push(l);
+            self.right.push(r);
+        }
+        for &[l, r] in stereo_16k.as_chunks::<2>().0 {
+            self.mono16.push(f32::midpoint(l, r));
+        }
+        stereo_44k.clear();
+        stereo_16k.clear();
+    }
+}
+
 fn decode_for_activity(path: &Path) -> Result<DecodedActivityAudio, AudioError> {
     let mut source = match Decoder::open(path) {
         Ok(d) => Source::Symphonia(d),
@@ -428,12 +444,23 @@ fn decode_for_activity(path: &Path) -> Result<DecodedActivityAudio, AudioError> 
         Err(err) => return Err(err),
     };
 
+    split_for_activity(&mut source)
+}
+
+/// Resamples block by block into the three outputs, so a long recording is
+/// never held in a second, interleaved copy.
+fn split_for_activity(source: &mut Source) -> Result<DecodedActivityAudio, AudioError> {
     let src_rate = source.info().sample_rate_hz.max(1);
     let mut to_44k = StereoResampler::new(src_rate, UMX_SR);
     let mut to_16k = StereoResampler::new(src_rate, YAMNET_SR);
     let mut stereo_raw = Vec::with_capacity(8192);
     let mut stereo_44k = Vec::new();
     let mut stereo_16k = Vec::new();
+    let mut audio = DecodedActivityAudio {
+        left: Vec::new(),
+        right: Vec::new(),
+        mono16: Vec::new(),
+    };
 
     while let Some(block) = source.next_block()? {
         if block.sample_rate > 0 {
@@ -444,29 +471,12 @@ fn decode_for_activity(path: &Path) -> Result<DecodedActivityAudio, AudioError> 
         downmix_to_stereo(block.samples, block.channels, &mut stereo_raw);
         to_44k.push(&stereo_raw, &mut stereo_44k);
         to_16k.push(&stereo_raw, &mut stereo_16k);
+        audio.take(&mut stereo_44k, &mut stereo_16k);
     }
     to_44k.finish(&mut stereo_44k);
     to_16k.finish(&mut stereo_16k);
-
-    let frames_44k = stereo_44k.len() / 2;
-    let mut left = Vec::with_capacity(frames_44k);
-    let mut right = Vec::with_capacity(frames_44k);
-    for &[l, r] in stereo_44k.as_chunks::<2>().0 {
-        left.push(l);
-        right.push(r);
-    }
-    drop(stereo_44k);
-
-    let mut mono16 = Vec::with_capacity(stereo_16k.len() / 2);
-    for &[l, r] in stereo_16k.as_chunks::<2>().0 {
-        mono16.push(f32::midpoint(l, r));
-    }
-
-    Ok(DecodedActivityAudio {
-        left,
-        right,
-        mono16,
-    })
+    audio.take(&mut stereo_44k, &mut stereo_16k);
+    Ok(audio)
 }
 
 /// Computes integrated LUFS and 0.1 s-stepped 3 s short-term LUFS from 44.1 kHz
@@ -856,6 +866,48 @@ mod tests {
         assert!((db_to_activity(-12.0, -22.0) - 1.0).abs() < 1e-6);
         assert!(db_to_activity(-90.0, -22.0).abs() < 1e-6);
         assert!((db_to_activity(0.0, -22.0) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn splitting_by_block_matches_resampling_the_whole_track() {
+        use overtone_testkit::{Fixture, Signal, write_fixture};
+
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let path = dir.path().join("mix.wav");
+        let signal = Signal {
+            sample_rate: 48_000,
+            ..Signal::noise(15_000.0)
+        };
+        write_fixture(&path, &signal, Fixture::Wav { bits: 16 }).expect("fixture");
+        let audio = decode_for_activity(&path).expect("decode");
+
+        let mut decoder = Decoder::open(&path).expect("open");
+        let mut stereo = Vec::new();
+        while let Some(block) = decoder.next_block().expect("block") {
+            downmix_to_stereo(block.samples, block.channels, &mut stereo);
+        }
+        let whole = |rate| {
+            let mut resampler = StereoResampler::new(48_000, rate);
+            let mut out = Vec::new();
+            resampler.push(&stereo, &mut out);
+            resampler.finish(&mut out);
+            out
+        };
+        let at_44k = whole(UMX_SR);
+        let left: Vec<f32> = at_44k.iter().step_by(2).copied().collect();
+        let right: Vec<f32> = at_44k.iter().skip(1).step_by(2).copied().collect();
+        let mono: Vec<f32> = whole(YAMNET_SR)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[l, r]| f32::midpoint(l, r))
+            .collect();
+        assert!(!left.is_empty());
+        assert!(
+            audio.left == left && audio.right == right,
+            "44.1 kHz stereo"
+        );
+        assert!(audio.mono16 == mono, "16 kHz mono");
     }
 
     #[test]
