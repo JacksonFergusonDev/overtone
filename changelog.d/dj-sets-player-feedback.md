@@ -1,0 +1,1 @@
+- Seek across the full height of a set waveform, double-click a set to play it, and look up tracklist entries on SoundCloud, Spotify, or Apple Music. Sets now refreshes in the background, prepares waveforms before playback, and supports filtering by your own genre labels.

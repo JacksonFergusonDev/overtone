@@ -43,6 +43,7 @@ Use the detailed cases when the change affects that behavior, a bug needs reprod
 
 ## DJ sets
 
+- [ ] On desktop and Android, seek using the top, middle and bottom of the set waveform. Double-click a set on desktop. Open chapter searches and source and description links, and check where the OS opens each service. Add a genre and filter by it. Replace a file without renaming it and check that Sets refreshes its waveform and metadata.
 - [ ] In a scratch library, add a dedicated Sets folder nested in a library root and scan the library. Check that its recordings appear only in **Sets** and that removing the Sets folder leaves the recordings on disk. Verify a folder whose recordings are already in All Tracks gives an actionable message.
 - [ ] At 1280x860 and 840x560, open a chaptered recording from the scratch Sets folder. Check that the cover and metadata match the file and that search by chapter title opens the right set and timestamp. Check zoom, both time skips, the active chapter, and bookmarks after restarting the app. Try an unchaptered recording with a matching cue sheet and a pasted tracklist.
 - [ ] On Android, select the same folder Seal writes to, switch apps during the system folder picker, then verify that the result goes to **Sets**. In airplane mode, play a long Opus set, seek deep into it, use screen-off playback and lock-screen controls, and check resume after reopening. Play a Library track and then return to a set to check the two share transport without sharing a collection.

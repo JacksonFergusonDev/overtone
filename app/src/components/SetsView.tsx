@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { Play } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { DjSet } from "../bindings/DjSet";
 import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
 import { backend, errorMessage } from "../lib/backend";
@@ -17,10 +17,10 @@ import {
   chaptersOf,
   notesFor,
   refreshSets,
+  setGenreOptions,
   selectSet,
   useSets,
 } from "../store/sets";
-import { useUi } from "../store/ui";
 import { SetDetail } from "./SetDetail";
 
 function FolderSettings({
@@ -42,7 +42,7 @@ function FolderSettings({
     try {
       if (remove) await backend.setRemoveFolder(source);
       else await backend.setAddFolder(source.trim());
-      await refreshSets();
+      await refreshSets(true);
       setPath("");
     } catch (err) {
       setError(errorMessage(err));
@@ -131,10 +131,9 @@ function FolderSettings({
 }
 
 export function SetsView() {
-  const active = useUi((state) => state.view === "sets");
   const phone = useMediaQuery(PHONE_LAYOUT);
   const { catalog, selected, notes, error } = useSets();
-  const playingSet = usePlayer((state) => state.currentSet?.path);
+  const playingSet = usePlayer((state) => state.currentSet);
   const [query, setQuery] = useState("");
   const [folder, setFolder] = useState("");
   const current = catalog?.recordings.find((set) => set.path === selected);
@@ -148,28 +147,16 @@ export function SetsView() {
     return [...options].sort((a, b) => a.localeCompare(b));
   }, [catalog]);
 
-  useEffect(() => {
-    if (!active) return;
-    const refresh = () => void refreshSets();
-    refresh();
-    const onVisible = () => {
-      if (!document.hidden) refresh();
-    };
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", onVisible);
-    const timer = window.setInterval(onVisible, 15_000);
-    return () => {
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", onVisible);
-      window.clearInterval(timer);
-    };
-  }, [active]);
+  const [genre, setGenre] = useState("");
+  const genres = setGenreOptions(notes);
+  const genreFilter = genres.includes(genre) ? genre : "";
 
   const search = query.trim().toLocaleLowerCase();
   const matches = (value: string) => value.toLocaleLowerCase().includes(search);
   const items = (catalog?.recordings ?? []).flatMap((set) => {
     if (folder && set.path !== folder && !set.path.startsWith(folder + "/"))
       return [];
+    if (genreFilter && notes.get(set.path)?.genre !== genreFilter) return [];
     const chapters = search
       ? chaptersOf(set, notes.get(set.path)).filter((entry) =>
           matches(entry.title),
@@ -184,7 +171,7 @@ export function SetsView() {
     return [{ set, chapters }];
   });
   const continueSet =
-    !search && !folder && catalog
+    !search && !folder && !genreFilter && catalog
       ? catalog.recordings
           .filter((set) => (notes.get(set.path)?.position ?? 0) > 0)
           .sort(
@@ -231,6 +218,18 @@ export function SetsView() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
+            {genres.length > 0 && (
+              <select
+                aria-label="Filter sets by genre"
+                value={genreFilter}
+                onChange={(event) => setGenre(event.target.value)}
+              >
+                <option value="">All genres</option>
+                {genres.map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+              </select>
+            )}
             {subfolders.length > 1 && (
               <select
                 aria-label="Browse sets folder"
@@ -273,14 +272,23 @@ export function SetsView() {
                     className="sets-list-item"
                     aria-current={selected === set.path ? "page" : undefined}
                     onClick={() => openSet(set)}
+                    onDoubleClick={() => {
+                      if (
+                        playingSet?.path !== set.path ||
+                        playingSet.revision !== set.revision ||
+                        !usePlayer.getState().playing
+                      )
+                        playSet(set);
+                    }}
                   >
                     <strong>{set.title}</strong>
                     <span className="dim">
                       {set.tags.artist || set.relative_path}
                     </span>
-                    {playingSet === set.path && (
-                      <span className="small">In player</span>
-                    )}
+                    {playingSet?.path === set.path &&
+                      playingSet.revision === set.revision && (
+                        <span className="small">In player</span>
+                      )}
                   </button>
                   {chapters.map((chapter) => (
                     <button

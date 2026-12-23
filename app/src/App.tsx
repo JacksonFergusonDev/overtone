@@ -35,7 +35,7 @@ import {
 import { loadAppleFeatures } from "./store/apple";
 import { loadLibrary, useLibrary } from "./store/library";
 import { restoreVolume, subscribeMediaCommands } from "./store/player";
-import { refreshSets } from "./store/sets";
+import { refreshSets, useSets } from "./store/sets";
 import { notifyError } from "./store/toasts";
 import { setView, useUi, type View } from "./store/ui";
 import { useVisualizer } from "./store/visualizer";
@@ -92,11 +92,27 @@ function Shell() {
       void backend
         .setAddFolder(path)
         .then(async () => {
-          await refreshSets();
+          await refreshSets(true);
           setView("sets");
         })
         .catch(fail);
     }, fail);
+  }, []);
+  useEffect(() => {
+    const refresh = () => {
+      if (!document.hidden) void refreshSets();
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    const timer = window.setInterval(() => {
+      if (useSets.getState().catalog?.folders.length) refresh();
+    }, 15_000);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      window.clearInterval(timer);
+    };
   }, []);
   useGlobalHotkeys();
   useEffect(() => openStageAfterLaunch(), []);

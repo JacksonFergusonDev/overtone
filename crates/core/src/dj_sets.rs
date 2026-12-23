@@ -18,7 +18,7 @@ use crate::CoreError;
 use crate::scan::{unix_millis, walk_collection};
 
 const SET_ANALYZER_VERSION: u32 = 3;
-const CATALOG_CACHE: &str = "dj_sets.catalog.v2";
+const CATALOG_CACHE: &str = "dj_sets.catalog.v3";
 
 mod cue;
 
@@ -33,6 +33,7 @@ pub struct DjSet {
     pub tags: TrackTags,
     pub added_at: UnixMillis,
     pub modified_at: UnixMillis,
+    pub revision: String,
     pub chapters: Vec<SetChapter>,
     pub chapters_from_cue: bool,
     pub source_url: Option<String>,
@@ -47,10 +48,12 @@ pub struct SetCatalog {
     pub unavailable: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 struct Revision {
     bytes: u64,
     modified_at: UnixMillis,
+    #[cfg(unix)]
+    file_change: (u64, i64, i64),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -63,10 +66,31 @@ struct CachedAnalysis {
 fn revision(path: &Path) -> Result<Revision, CoreError> {
     let meta = std::fs::metadata(path)
         .map_err(|err| CoreError::Sets(format!("Couldn't read {}: {err}", path.display())))?;
-    Ok(Revision {
+    Ok(file_revision(&meta))
+}
+
+fn file_revision(meta: &std::fs::Metadata) -> Revision {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    Revision {
         bytes: meta.len(),
         modified_at: meta.modified().map_or(0, unix_millis),
-    })
+        #[cfg(unix)]
+        file_change: (meta.ino(), meta.ctime(), meta.ctime_nsec()),
+    }
+}
+
+impl Revision {
+    fn key(&self) -> String {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        self.hash(&mut hash);
+        format!("{:016x}", hash.finish())
+    }
+}
+
+pub fn revision_key(path: &Path) -> Result<String, CoreError> {
+    Ok(revision(path)?.key())
 }
 
 pub fn add_folder(library: &Library, path: &Path) -> Result<(), CoreError> {
@@ -133,22 +157,24 @@ pub fn catalog(library: &Library) -> Result<SetCatalog, CoreError> {
         for file in walk.files {
             let changed = file.modified_at >= unix_millis(now - Duration::from_secs(5))
                 && file.modified_at <= unix_millis(now + Duration::from_secs(3600));
-            if file.file_size == 0 || changed || !seen.insert(file.path.clone()) {
+            if !seen.insert(file.path.clone()) {
                 continue;
             }
-            let revision = Revision {
-                bytes: file.file_size,
-                modified_at: file.modified_at,
+            if file.file_size == 0 || changed {
+                if let Some(entry) = cached.get(&file.path) {
+                    catalog.recordings.push(entry.recording.clone());
+                }
+                continue;
+            }
+            let Ok(revision) = revision(Path::new(&file.path)) else {
+                continue;
             };
             let cue_path = Path::new(&file.path).with_extension("cue");
             let cue_revision = cue_path
                 .symlink_metadata()
                 .ok()
                 .filter(std::fs::Metadata::is_file)
-                .map(|meta| Revision {
-                    bytes: meta.len(),
-                    modified_at: meta.modified().map_or(0, unix_millis),
-                });
+                .map(|meta| file_revision(&meta));
             let entry = cached.get(&file.path);
             let set = if let Some(entry) = entry.filter(|entry| {
                 entry.revision == revision
@@ -159,13 +185,7 @@ pub fn catalog(library: &Library) -> Result<SetCatalog, CoreError> {
             } else {
                 let added_at =
                     entry.map_or_else(|| unix_millis(now), |entry| entry.recording.added_at);
-                let set = recording(
-                    root,
-                    file.path.clone(),
-                    added_at,
-                    file.modified_at,
-                    &cue_path,
-                );
+                let set = recording(root, file.path.clone(), added_at, &revision, &cue_path);
                 cached.insert(
                     file.path,
                     CatalogEntry {
@@ -203,7 +223,7 @@ fn recording(
     root: &str,
     path: String,
     added_at: UnixMillis,
-    modified_at: UnixMillis,
+    revision: &Revision,
     cue_path: &Path,
 ) -> DjSet {
     let file = Path::new(&path);
@@ -233,7 +253,8 @@ fn recording(
         properties: meta.properties,
         tags: meta.tags,
         added_at,
-        modified_at,
+        modified_at: revision.modified_at,
+        revision: revision.key(),
         chapters: embedded.chapters,
         chapters_from_cue,
         source_url: embedded.source_url,
@@ -338,5 +359,34 @@ mod tests {
         remove_folder(&library, &item.folder).unwrap();
         assert!(recording.is_file());
         assert!(set_path(&library.set_folders().unwrap(), &item.path).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recognizes_same_size_replacement_with_preserved_mtime() {
+        let dir = TempDir::new().unwrap();
+        let library = Library::open_in_memory().unwrap();
+        add_folder(&library, dir.path()).unwrap();
+        let path = dir.path().join("Set.wav");
+        let replacement = dir.path().join(".replacement");
+        let signal = Signal {
+            seconds: 0.05,
+            ..Signal::cd(18_000.0)
+        };
+        for file in [&path, &replacement] {
+            write_fixture(file, &signal, Fixture::Wav { bits: 16 }).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(file)
+                .unwrap()
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000))
+                .unwrap();
+        }
+        let before = catalog(&library).unwrap().recordings.pop().unwrap();
+        std::fs::rename(replacement, &path).unwrap();
+        let after = catalog(&library).unwrap().recordings.pop().unwrap();
+        assert_eq!(before.path, after.path);
+        assert_eq!(before.modified_at, after.modified_at);
+        assert_ne!(before.revision, after.revision);
     }
 }

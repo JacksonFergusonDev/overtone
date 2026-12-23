@@ -5795,8 +5795,7 @@ fieldset.companion-prefs legend {
   margin-top: 10px;
 }
 
-.sets-folders summary,
-.sets-info summary {
+.sets-folders summary {
   cursor: pointer;
   font-weight: 600;
 }
@@ -5924,6 +5923,8 @@ fieldset.companion-prefs legend {
 .sets-waveform {
   position: relative;
   height: 64px;
+  touch-action: pan-y;
+  cursor: ew-resize;
   background: var(--panel);
   border-radius: var(--radius);
 }
@@ -5938,9 +5939,13 @@ fieldset.companion-prefs legend {
   margin: 0;
 }
 
+.sets-waveform canvas,
+.sets-waveform input {
+  pointer-events: none;
+}
+
 .sets-waveform input {
   opacity: 0;
-  cursor: ew-resize;
 }
 
 .sets-waveform:focus-within {
@@ -6018,5 +6023,57 @@ fieldset.companion-prefs legend {
   .sets-cover {
     width: 66px;
     height: 66px;
+  }
+}
+
+.sets-chapters li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.sets-chapters .sets-jump {
+  flex: 1;
+  min-width: 0;
+}
+
+.sets-lookup summary {
+  display: grid;
+  place-items: center;
+  min-width: 38px;
+  min-height: 38px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.sets-lookup summary::-webkit-details-marker {
+  display: none;
+}
+
+.sets-lookup > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px;
+}
+
+.sets-description a,
+.sets-metadata a,
+.sets-lookup a {
+  color: var(--accent);
+}
+
+.sets-encoding {
+  display: inline-block;
+  margin-inline-start: 8px;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+@media (max-width: 720px) {
+  .sets-lookup summary {
+    min-width: 44px;
+    min-height: 44px;
   }
 }

@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { DjSet } from "../bindings/DjSet";
 import { resetStores, renderApp } from "../test/render";
@@ -24,13 +24,15 @@ const set: DjSet = {
   tags: { artist: "Test DJ" } as TrackTags,
   added_at: 1,
   modified_at: 1,
+  revision: "v1",
   chapters: [
     { start_sec: 0, title: "Intro" },
     { start_sec: 754, title: "Unreleased roller" },
   ],
   chapters_from_cue: false,
   source_url: "https://example.com/set",
-  description: "Recorded live",
+  description:
+    "Recorded live;https://example.com/set\nMore at https://example.net/details",
 };
 
 beforeEach(() => {
@@ -89,10 +91,23 @@ it("finds a set by chapter title, seeks directly to it, and keeps it out of All 
     name: /12:34 Unreleased roller/,
   });
   expect(chapter).toHaveAttribute("aria-current", "true");
-  await user.click(within(detail).getByText("Recording information"));
   expect(
     within(detail).getByText("Nearly mono despite two channels"),
   ).toBeVisible();
+  expect(
+    within(detail).getAllByRole("link", { name: "https://example.com/set" }),
+  ).toHaveLength(1);
+  expect(
+    within(detail).getByRole("link", { name: "https://example.net/details" }),
+  ).toHaveAttribute("href", "https://example.net/details");
+  const lookup = within(detail).getByLabelText("Look up Unreleased roller");
+  await user.click(lookup);
+  expect(
+    within(lookup.parentElement!).getByRole("link", { name: "SoundCloud" }),
+  ).toHaveAttribute(
+    "href",
+    "https://soundcloud.com/search/sounds?q=Unreleased%20roller",
+  );
   await user.click(screen.getByRole("button", { name: /^All Tracks/ }));
   expect(screen.getByRole("grid", { name: "All Tracks" })).toBeVisible();
   expect(screen.queryByRole("row", { name: /Festival recording/ })).toBeNull();
@@ -123,4 +138,31 @@ it("keeps a named bookmark and a pasted tracklist in local listening notes", asy
   );
   expect(saved.bookmarks[0].title).toBe("Check transition");
   expect(saved.tracklist[0].start_sec).toBe(1335);
+});
+
+it("prepares sets on startup, plays a double-clicked recording, and filters personal genres", async () => {
+  backend.setCatalog.mockResolvedValue({
+    folders: [set.folder],
+    recordings: [{ ...set, revision: "v2" }],
+    unavailable: [],
+  });
+  const { user } = await renderApp();
+  expect(backend.setCatalog).toHaveBeenCalled();
+  await waitFor(() =>
+    expect(backend.setPrepareAnalysis).toHaveBeenCalledWith(set.path),
+  );
+  await user.click(screen.getByRole("button", { name: "Sets" }));
+  await user.dblClick(
+    await screen.findByRole("button", { name: /Festival recording/ }),
+  );
+  expect(backend.setPlay).toHaveBeenCalledWith(set.path, 0);
+  await user.type(screen.getByRole("combobox", { name: "Genre" }), "UKG");
+  await user.click(screen.getByRole("button", { name: "Save genre" }));
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Filter sets by genre" }),
+    "UKG",
+  );
+  expect(
+    screen.getByRole("button", { name: /Festival recording/ }),
+  ).toBeVisible();
 });

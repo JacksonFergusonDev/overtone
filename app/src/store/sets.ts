@@ -16,6 +16,7 @@ interface SetNotes {
   playedAt: number;
   bookmarks: SetBookmark[];
   source: RecordingSource;
+  genre: string;
   tracklist: SetChapter[];
 }
 
@@ -24,6 +25,7 @@ const emptyNotes: SetNotes = {
   playedAt: 0,
   bookmarks: [],
   source: "",
+  genre: "",
   tracklist: [],
 };
 
@@ -74,8 +76,11 @@ export function selectSet(path: string | null): void {
 
 let refreshJob: Promise<void> | null = null;
 
-export function refreshSets(): Promise<void> {
-  if (refreshJob) return refreshJob;
+export function refreshSets(afterFolderChange = false): Promise<void> {
+  if (refreshJob)
+    return afterFolderChange
+      ? refreshJob.then(() => refreshSets())
+      : refreshJob;
   refreshJob = backend
     .setCatalog()
     .then(
@@ -86,7 +91,7 @@ export function refreshSets(): Promise<void> {
           );
           const recordings = catalog.recordings.map((set) => {
             const old = before.get(set.path);
-            return old?.modified_at === set.modified_at &&
+            return old?.revision === set.revision &&
               old.folder === set.folder &&
               old.chapters_from_cue === set.chapters_from_cue &&
               JSON.stringify(old.chapters) === JSON.stringify(set.chapters)
@@ -101,7 +106,7 @@ export function refreshSets(): Promise<void> {
             [...state.analyses].filter(([path]) => {
               const old = before.get(path);
               const current = files.get(path);
-              return old && current && old.modified_at === current.modified_at;
+              return old && current && old.revision === current.revision;
             }),
           );
           return {
@@ -115,6 +120,7 @@ export function refreshSets(): Promise<void> {
                 : null,
           };
         });
+        warmNextSet();
       },
       (error: unknown) => useSets.setState({ error: errorMessage(error) }),
     )
@@ -131,48 +137,98 @@ export function chaptersOf(
   return notes.tracklist.length > 0 ? notes.tracklist : set.chapters;
 }
 
-let analysisJob = Promise.resolve();
-const requests = new Map<string, symbol>();
+let warming: string | null = null;
+const prepared = new Map<string, string>();
+const loading = new Map<string, string>();
+
+// Warm one file at a time. Selection can interrupt the queue between files.
+function warmNextSet(): void {
+  const { catalog, selected } = useSets.getState();
+  if (!catalog || warming || loading.size || document.hidden) return;
+  const recordings = catalog.recordings;
+  const set =
+    recordings.find(
+      (item) =>
+        item.path === selected && prepared.get(item.path) !== item.revision,
+    ) ?? recordings.find((item) => prepared.get(item.path) !== item.revision);
+  if (!set) return;
+  warming = set.path;
+  prepared.set(set.path, set.revision);
+  void backend
+    .setPrepareAnalysis(set.path)
+    .catch(() => {
+      // Opening the set surfaces errors and gives the user a retry.
+    })
+    .finally(() => {
+      warming = null;
+      const current = useSets
+        .getState()
+        .catalog?.recordings.find(
+          (item) => item.path === useSets.getState().selected,
+        );
+      if (
+        current &&
+        useSets.getState().analyses.get(current.path) === "loading"
+      ) {
+        loadSelectedSet(current);
+      }
+      warmNextSet();
+    });
+}
+
+function setReport(path: string, report: SetAnalysis | string): void {
+  useSets.setState((state) => ({
+    analyses: new Map(state.analyses).set(path, report),
+  }));
+}
+
+function loadSelectedSet(set: DjSet): void {
+  if (warming === set.path || loading.size > 0) return;
+  loading.set(set.path, set.revision);
+  prepared.set(set.path, set.revision);
+  const publish = (result: SetAnalysis | string) => {
+    if (
+      useSets
+        .getState()
+        .catalog?.recordings.some(
+          (file) => file.path === set.path && file.revision === set.revision,
+        )
+    ) {
+      setReport(set.path, result);
+    }
+  };
+  void backend
+    .setAnalysis(set.path)
+    .then(publish, (error: unknown) => publish(errorMessage(error)))
+    .finally(() => {
+      loading.delete(set.path);
+      const current = useSets
+        .getState()
+        .catalog?.recordings.find(
+          (item) => item.path === useSets.getState().selected,
+        );
+      if (
+        current &&
+        useSets.getState().analyses.get(current.path) === "loading"
+      )
+        loadSelectedSet(current);
+      warmNextSet();
+    });
+}
 
 export function requestSetAnalysis(set: DjSet): void {
   const saved = useSets.getState().analyses.get(set.path);
-  if (saved === "loading" || typeof saved === "object") return;
-  const request = Symbol();
-  requests.set(set.path, request);
-  const put = (entry: SetAnalysis | "loading" | string) =>
-    useSets.setState((state) => ({
-      analyses: new Map(state.analyses).set(set.path, entry),
-    }));
-  put("loading");
-  analysisJob = analysisJob.then(async () => {
-    if (requests.get(set.path) !== request) return;
-    const state = useSets.getState();
-    if (state.selected !== set.path) {
-      const analyses = new Map(state.analyses);
-      analyses.delete(set.path);
-      useSets.setState({ analyses });
-      requests.delete(set.path);
-      return;
-    }
-    try {
-      const result = await backend.setAnalysis(set.path);
-      if (
-        requests.get(set.path) === request &&
-        useSets.getState().analyses.get(set.path) === "loading"
-      ) {
-        put(result);
-      }
-    } catch (error) {
-      if (
-        requests.get(set.path) === request &&
-        useSets.getState().analyses.get(set.path) === "loading"
-      ) {
-        put(errorMessage(error));
-      }
-    } finally {
-      if (requests.get(set.path) === request) requests.delete(set.path);
-    }
-  });
+  if (typeof saved === "object") return;
+  setReport(set.path, "loading");
+  loadSelectedSet(set);
+}
+
+export function setGenreOptions(
+  notes: ReadonlyMap<string, SetNotes>,
+): string[] {
+  return [
+    ...new Set([...notes.values()].map((item) => item.genre).filter(Boolean)),
+  ].sort((a, b) => a.localeCompare(b));
 }
 
 /** Plain timestamped lines in H:MM:SS or M:SS notation. */

@@ -64,6 +64,7 @@ function createBackend(): Mocked<Backend> {
     setRemoveFolder: vi.fn(),
     setArtwork: vi.fn(async () => null),
     setAnalysis: vi.fn(),
+    setPrepareAnalysis: vi.fn(async () => null),
     setPlay: vi.fn(),
     listVibes: vi.fn(async () => VIBES),
     damagedTracks: vi.fn(async () => []),

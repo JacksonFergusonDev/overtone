@@ -1,4 +1,3 @@
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -35,10 +34,12 @@ pub fn set_remove_folder(state: State<'_, AppState>, path: String) -> Result<(),
 pub async fn set_analysis(
     state: State<'_, AppState>,
     path: String,
-) -> Result<SetAnalysis, CommandError> {
+    prepare_only: Option<bool>,
+) -> Result<Option<SetAnalysis>, CommandError> {
     let database = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
-        Ok(dj_sets::analysis(&Library::open(&database)?, &path)?)
+        let analysis = dj_sets::analysis(&Library::open(&database)?, &path)?;
+        Ok((!prepare_only.unwrap_or(false)).then_some(analysis))
     })
     .await
     .map_err(|err| join_error(&err))?
@@ -50,13 +51,10 @@ fn source(state: &AppState, path: &str) -> Result<PathBuf, CommandError> {
 
 /// Keep set covers separate from the transient now-playing track thumbnail.
 fn cover(cache: &Path, path: &Path) -> Option<PathBuf> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hash = DefaultHasher::new();
     path.hash(&mut hash);
-    std::fs::metadata(path)
-        .ok()?
-        .modified()
-        .ok()?
-        .hash(&mut hash);
+    dj_sets::revision_key(path).ok()?.hash(&mut hash);
     let dir = cache.join("sets").join(format!("{:016x}", hash.finish()));
     if let Ok(mut entries) = dir.read_dir()
         && let Some(entry) = entries.find_map(|entry| {

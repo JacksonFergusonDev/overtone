@@ -342,6 +342,8 @@ export const commands = {
     invoke<void>("set_remove_folder", { path }),
   setArtwork: (path: string) => invoke<string | null>("set_artwork", { path }),
   setAnalysis: (path: string) => invoke<SetAnalysis>("set_analysis", { path }),
+  setPrepareAnalysis: (path: string) =>
+    invoke<null>("set_analysis", { path, prepareOnly: true }),
   setPlay: (path: string, startSec: number) =>
     invoke<PlaybackState & { artwork: string | null }>("set_play", {
       path,

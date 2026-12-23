@@ -6,6 +6,7 @@ import {
   Play,
   RotateCcw,
   RotateCw,
+  Search,
   SkipBack,
   SkipForward,
 } from "lucide-react";
@@ -14,6 +15,13 @@ import type { DjSet } from "../bindings/DjSet";
 import type { SetAnalysis } from "../bindings/SetAnalysis";
 import { backend, imageSrc } from "../lib/backend";
 import { formatClock } from "../lib/format";
+import {
+  descriptionWithoutSource,
+  encodingTier,
+  trackSearches,
+  webUrl,
+} from "../lib/setMetadata";
+import { SetDescription, SetWebLink } from "./SetWebLink";
 import {
   playSet,
   playbackClock,
@@ -27,6 +35,7 @@ import {
   parseSetTracklist,
   requestSetAnalysis,
   selectSet,
+  setGenreOptions,
   updateSetNotes,
   useSets,
   type RecordingSource,
@@ -76,7 +85,7 @@ function RecordingQuality({
       </label>
       {report === "loading" && (
         <p role="status" className="dim">
-          Analyzing audio for the waveform and recording measurements…
+          Preparing recording measurements…
         </p>
       )}
       {typeof report === "string" && report !== "loading" && (
@@ -124,11 +133,58 @@ function RecordingQuality({
   );
 }
 
+function SetGenre({ path }: { path: string }) {
+  const notes = useSets((state) => state.notes);
+  const current = notes.get(path)?.genre ?? "";
+  const [value, setValue] = useState(current);
+  const options = setGenreOptions(notes);
+  return (
+    <form
+      className="sets-bookmark"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const label = value.trim();
+        const genre =
+          options.find(
+            (option) =>
+              option.toLocaleLowerCase() === label.toLocaleLowerCase(),
+          ) ?? label;
+        updateSetNotes(path, { genre });
+        setValue(genre);
+      }}
+    >
+      <label htmlFor="set-genre">Genre</label>
+      <input
+        id="set-genre"
+        list="set-genres"
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+      />
+      <datalist id="set-genres">
+        {options.map((option) => (
+          <option key={option} value={option} />
+        ))}
+      </datalist>
+      <button
+        type="submit"
+        className="btn btn-small"
+        disabled={value.trim() === current}
+      >
+        Save genre
+      </button>
+    </form>
+  );
+}
+
 export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
   const report = useSets((state) => state.analyses.get(set.path));
   const notes =
     useSets((state) => state.notes.get(set.path)) ?? notesFor(set.path);
-  const active = usePlayer((state) => state.currentSet?.path === set.path);
+  const active = usePlayer(
+    (state) =>
+      state.currentSet?.path === set.path &&
+      state.currentSet.revision === set.revision,
+  );
   const playing = usePlayer((state) => active && state.playing);
   const playbackError = usePlayer((state) => (active ? state.error : null));
   const playbackPosition = usePlayer((state) => (active ? state.position : 0));
@@ -140,6 +196,13 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
   const [tracklist, setTracklist] = useState("");
   const [tracklistError, setTracklistError] = useState(false);
 
+  const bitrate = set.properties.bitrate_kbps;
+  const tier = encodingTier(set.properties);
+  const sourceUrl = set.source_url ? webUrl(set.source_url) : undefined;
+  const description = descriptionWithoutSource(
+    set.description || set.tags.comment || "",
+    sourceUrl,
+  );
   const analysis = typeof report === "object" ? report : undefined;
   const duration =
     playbackDuration ||
@@ -223,7 +286,8 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
           <h2>{set.title}</h2>
           {set.tags.artist && <p className="dim">{set.tags.artist}</p>}
           <p className="dim small">
-            {set.properties.format ?? "Audio"}
+            {set.properties.format?.toUpperCase() ?? "Audio"}
+            {bitrate ? ` · ${bitrate} kbps` : ""}
             {duration > 0 ? ` · ${formatClock(duration)}` : ""}
           </p>
         </div>
@@ -244,6 +308,11 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
             } else jump(at);
           }}
         />
+        {report === "loading" && (
+          <p className="dim small" role="status">
+            Preparing waveform…
+          </p>
+        )}
         <div className="sets-clock num">
           <span>{formatClock(position)}</span>
           <span>
@@ -351,10 +420,27 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
                   className="sets-jump"
                   aria-current={index === chapterIndex ? "true" : undefined}
                   onClick={() => jump(entry.start_sec)}
+                  onDoubleClick={() => {
+                    if (active && !playing) togglePlay();
+                  }}
                 >
                   <span className="num">{formatClock(entry.start_sec)}</span>{" "}
                   <span>{entry.title || `Chapter ${index + 1}`}</span>
                 </button>
+                {entry.title.trim() && (
+                  <details className="sets-lookup">
+                    <summary aria-label={`Look up ${entry.title}`}>
+                      <Search size={16} aria-hidden="true" />
+                    </summary>
+                    <div>
+                      {trackSearches(entry.title).map(([service, url]) => (
+                        <SetWebLink key={service} href={url}>
+                          {service}
+                        </SetWebLink>
+                      ))}
+                    </div>
+                  </details>
+                )}
               </li>
             ))}
           </ol>
@@ -486,20 +572,14 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
         ))}
       </section>
 
-      <details className="card sets-info">
-        <summary>Recording information</summary>
+      <div className="card sets-info">
         <RecordingQuality set={set} report={report} />
+        <SetGenre path={set.path} />
         <dl className="sets-metadata">
           {set.tags.album && (
             <>
               <dt>Album</dt>
               <dd>{set.tags.album}</dd>
-            </>
-          )}
-          {set.tags.genre && (
-            <>
-              <dt>Genre</dt>
-              <dd>{set.tags.genre}</dd>
             </>
           )}
           {set.tags.release_date && (
@@ -514,27 +594,39 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
               <dd>{set.properties.sample_rate_hz.toLocaleString()} Hz</dd>
             </>
           )}
-          {set.properties.bitrate_kbps && (
+          {bitrate !== null && (
             <>
               <dt>Bitrate</dt>
-              <dd>{set.properties.bitrate_kbps} kbps</dd>
+              <dd>
+                {bitrate} kbps
+                {tier && (
+                  <span
+                    className="sets-encoding"
+                    title="Encoding bitrate for this codec and channel count"
+                  >
+                    {tier}
+                  </span>
+                )}
+              </dd>
             </>
           )}
           {set.source_url && (
             <>
               <dt>Source</dt>
-              <dd>{set.source_url}</dd>
+              <dd>
+                {sourceUrl ? (
+                  <SetWebLink href={sourceUrl}>{set.source_url}</SetWebLink>
+                ) : (
+                  set.source_url
+                )}
+              </dd>
             </>
           )}
           <dt>File</dt>
           <dd>{set.relative_path}</dd>
         </dl>
-        {(set.description || set.tags.comment) && (
-          <p className="sets-description">
-            {set.description || set.tags.comment}
-          </p>
-        )}
-      </details>
+        {description && <SetDescription text={description} />}
+      </div>
     </article>
   );
 }

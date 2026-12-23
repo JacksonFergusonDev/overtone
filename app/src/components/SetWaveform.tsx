@@ -23,6 +23,8 @@ export function SetWaveform({
   onSeek: (at: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const slider = useRef<HTMLInputElement>(null);
+  const pointerOrigin = useRef(0);
   const theme = useTheme((state) => state.theme);
   const span = end - start;
 
@@ -80,9 +82,44 @@ export function SetWaveform({
   }, [buckets, chapters, position, duration, start, end, span, theme]);
 
   return (
-    <div className="sets-waveform">
+    <div
+      className="sets-waveform"
+      onPointerDown={(event) => {
+        if (duration <= 0 || event.button !== 0) return;
+        pointerOrigin.current = event.clientX;
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        slider.current?.focus({ preventScroll: true });
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (rect.width > 0)
+          onSeek(
+            start +
+              span *
+                Math.max(
+                  0,
+                  Math.min(1, (event.clientX - rect.left) / rect.width),
+                ),
+          );
+      }}
+      onPointerUp={(event) => {
+        if (!event.currentTarget.hasPointerCapture?.(event.pointerId)) return;
+        event.currentTarget.releasePointerCapture(event.pointerId);
+        if (Math.abs(event.clientX - pointerOrigin.current) < 3) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (rect.width > 0) {
+          const target =
+            start +
+            span *
+              Math.max(
+                0,
+                Math.min(1, (event.clientX - rect.left) / rect.width),
+              );
+          if (Math.abs(target - position) > 0.1) onSeek(target);
+        }
+      }}
+    >
       <canvas ref={canvas} aria-hidden="true" />
       <input
+        ref={slider}
         type="range"
         aria-label="Seek in set"
         aria-valuetext={formatClock(position)}

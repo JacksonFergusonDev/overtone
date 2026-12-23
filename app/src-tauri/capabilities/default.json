@@ -14,7 +14,10 @@
       "identifier": "opener:allow-open-url",
       "allow": [
         {
-          "url": "https://www.shadertoy.com/user/kishimisu"
+          "url": "https://**"
+        },
+        {
+          "url": "http://**"
         }
       ]
     },
