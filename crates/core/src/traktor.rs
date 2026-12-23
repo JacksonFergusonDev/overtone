@@ -140,7 +140,7 @@ fn convert(
 
 fn prepare(library: &Library, collection: Option<&Path>) -> Result<Prepared, CoreError> {
     let documents = overtone_fs::paths::documents_dir();
-    let path = resolve_collection(collection, documents.as_deref())?;
+    let path = crate::sync::link_target(&resolve_collection(collection, documents.as_deref())?);
     let bytes = std::fs::read(&path).map_err(|err| FsError::io(&path, err))?;
     let scan = traktor::scan(&bytes)?;
 
@@ -228,7 +228,7 @@ pub fn apply_traktor_sync_with_backups(
         collection,
         backups_dir,
         roots,
-        traktor::traktor_running(),
+        &traktor::traktor_running,
     )
 }
 
@@ -246,13 +246,13 @@ fn apply_checked(
     collection: Option<&Path>,
     backups_dir: &Path,
     roots: &ProtectedRoots,
-    traktor_running: bool,
+    traktor_running: &dyn Fn() -> bool,
 ) -> Result<TraktorSyncReport, CoreError> {
-    ensure_closed(traktor_running)?;
+    ensure_closed(traktor_running())?;
     let prepared = prepare(library, collection)?;
     let target = prepared.path.display().to_string();
     let run = library.start_sync_run(DjApp::Traktor, &target, false)?;
-    match write(&prepared, backups_dir, roots) {
+    match write(&prepared, backups_dir, roots, traktor_running) {
         Ok(backup_path) => {
             let plan = &prepared.plan;
             let report = TraktorSyncReport {
@@ -286,6 +286,7 @@ fn write(
     prepared: &Prepared,
     backups_dir: &Path,
     roots: &ProtectedRoots,
+    traktor_running: &dyn Fn() -> bool,
 ) -> Result<Option<PathBuf>, CoreError> {
     if !prepared.plan.changed {
         return Ok(None);
@@ -298,6 +299,9 @@ fn write(
         prepared.plan.has_existing_folder
     );
     roots.check(&prepared.path)?;
+    // Again, since preparing a large collection takes a while: a Traktor
+    // started meanwhile has read the file but not changed it yet.
+    ensure_closed(traktor_running())?;
     let current = std::fs::read(&prepared.path).map_err(|err| FsError::io(&prepared.path, err))?;
     if current != prepared.bytes {
         return Err(TraktorError::ChangedDuringSync.into());
@@ -435,7 +439,7 @@ mod tests {
         let original = std::fs::read(&s.nml).expect("read");
 
         let first =
-            apply_checked(&s.library, Some(&s.nml), &backups, &roots, false).expect("apply");
+            apply_checked(&s.library, Some(&s.nml), &backups, &roots, &|| false).expect("apply");
         assert!(first.changed);
         assert_eq!(first.playlist_count, 3);
         let backup = first.backup_path.expect("backup");
@@ -451,8 +455,8 @@ mod tests {
         let scan = traktor::scan(written.as_bytes()).expect("scan");
         assert_eq!(scan.root_child_count, 2);
 
-        let second =
-            apply_checked(&s.library, Some(&s.nml), &backups, &roots, false).expect("apply again");
+        let second = apply_checked(&s.library, Some(&s.nml), &backups, &roots, &|| false)
+            .expect("apply again");
         assert!(!second.changed);
         assert_eq!(second.backup_path, None);
         assert_eq!(std::fs::read_to_string(&s.nml).expect("read"), written);
@@ -473,13 +477,13 @@ mod tests {
         let backups = s.dir.path().join("backups");
         let roots = ProtectedRoots::none();
         let original = std::fs::read(&s.nml).expect("read");
-        apply_checked(&s.library, Some(&s.nml), &backups, &roots, false).expect("apply");
+        apply_checked(&s.library, Some(&s.nml), &backups, &roots, &|| false).expect("apply");
         for vibe in s.library.vibes().expect("vibes").into_iter().rev() {
             s.library.delete_vibe(vibe.id).expect("delete");
         }
         let plan = plan_traktor_sync(&s.library, Some(&s.nml)).expect("plan");
         assert!(plan.changed && plan.has_existing_folder && plan.playlists.is_empty());
-        apply_checked(&s.library, Some(&s.nml), &backups, &roots, false).expect("remove");
+        apply_checked(&s.library, Some(&s.nml), &backups, &roots, &|| false).expect("remove");
         assert_eq!(std::fs::read(&s.nml).expect("read"), original);
     }
 
@@ -493,13 +497,13 @@ mod tests {
             Some(&s.nml),
             &backups,
             &ProtectedRoots::none(),
-            true,
+            &|| true,
         )
         .expect_err("running");
         assert_eq!(err.code(), "dj_app_running");
 
         let roots = ProtectedRoots::new([s.dir.path().join("Traktor 4.1.0")]);
-        let err = apply_checked(&s.library, Some(&s.nml), &backups, &roots, false)
+        let err = apply_checked(&s.library, Some(&s.nml), &backups, &roots, &|| false)
             .expect_err("protected");
         assert_eq!(err.code(), "protected_path");
         assert_eq!(std::fs::read(&s.nml).expect("read"), original);
@@ -530,5 +534,46 @@ mod tests {
         }
         let err = resolve_collection(None, Some(dir.path())).expect_err("several");
         assert_eq!(err.code(), "traktor_collection");
+    }
+
+    #[test]
+    fn refuses_when_traktor_starts_during_the_sync() {
+        let s = setup();
+        let backups = s.dir.path().join("backups");
+        let original = std::fs::read(&s.nml).expect("read");
+        let checks = std::cell::Cell::new(0);
+        let err = apply_checked(
+            &s.library,
+            Some(&s.nml),
+            &backups,
+            &ProtectedRoots::none(),
+            &|| {
+                checks.set(checks.get() + 1);
+                checks.get() > 1
+            },
+        )
+        .expect_err("started meanwhile");
+        assert_eq!(err.code(), "dj_app_running");
+        assert_eq!(std::fs::read(&s.nml).expect("read"), original);
+        assert!(!backups.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_collection_stays_a_link() {
+        let s = setup();
+        let link = s.dir.path().join("collection.nml");
+        std::os::unix::fs::symlink(&s.nml, &link).expect("link");
+        let original = std::fs::read(&s.nml).expect("read");
+        apply_checked(
+            &s.library,
+            Some(&link),
+            &s.dir.path().join("backups"),
+            &ProtectedRoots::none(),
+            &|| false,
+        )
+        .expect("apply");
+        assert!(link.is_symlink());
+        assert_ne!(std::fs::read(&s.nml).expect("read"), original);
     }
 }

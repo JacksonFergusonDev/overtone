@@ -41,6 +41,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::CoreError;
+use crate::sync::link_target;
 
 /// Where Rekordbox 6 and 7 keep `master.db`, relative to the home folder.
 pub const MASTER_DB_RELATIVE: &str = "Library/Pioneer/rekordbox/master.db";
@@ -55,10 +56,12 @@ pub fn default_master_db_path() -> Option<PathBuf> {
 }
 
 fn master_db_path(explicit: Option<&Path>) -> Result<PathBuf, CoreError> {
-    match explicit {
-        Some(path) => Ok(path.to_path_buf()),
-        None => default_master_db_path().ok_or(CoreError::NoDataDir),
-    }
+    let path = match explicit {
+        Some(path) => path.to_path_buf(),
+        None => default_master_db_path().ok_or(CoreError::NoDataDir)?,
+    };
+    // SQLite keeps `-wal` and `-shm` beside the file itself, not a link to it.
+    Ok(link_target(&path))
 }
 
 /// One tag per vibe, named by its full path such as `Dubs/Deep`, holding
@@ -212,6 +215,7 @@ impl Fingerprint {
 /// folder, only reading the originals. Returns the folder and the copy's
 /// path.
 pub(crate) fn working_copy(live: &Path) -> Result<(tempfile::TempDir, PathBuf), CoreError> {
+    let live = &link_target(live);
     let dir = tempfile::Builder::new()
         .prefix("overtone-db-")
         .tempdir()
@@ -751,5 +755,27 @@ mod tests {
         if let Some(path) = default_master_db_path() {
             assert!(path.ends_with("Library/Pioneer/rekordbox/master.db"));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_database_stays_a_link_and_keeps_its_wal_changes() {
+        let mut setup = setup();
+        let real = setup.db.clone();
+        let link = setup.dir.path().join("master.db");
+        std::os::unix::fs::symlink(&real, &link).expect("link");
+        setup.db = link.clone();
+        let backups = setup.dir.path().join("backups");
+        let report = apply(&setup, &backups).expect("apply");
+        assert!(report.changed);
+        assert!(link.is_symlink());
+        assert_eq!(tag_names(&real), ["Dubs", "Dubs/Deep"]);
+
+        let dir = TempDir::new().expect("tempdir");
+        let copy = dir.path().join("master.db");
+        std::fs::copy(&real, &copy).expect("copy");
+        let db = MasterDb::open(&copy).expect("open");
+        let from_wal = db.my_tags_named(fixture::WAL_ONLY_TAG).expect("query");
+        assert_eq!(from_wal.len(), 1, "changes only in the WAL are kept");
     }
 }
