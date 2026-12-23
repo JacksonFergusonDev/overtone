@@ -285,6 +285,20 @@ impl Decoder {
                 reason: err.to_string(),
             })?;
 
+        // Apple's HE-AAC declares the full rate beside an AAC-LC core at half
+        // of it. The decoder outputs only that core, which would play at
+        // twice the speed.
+        if params.codec == CODEC_ID_AAC
+            && let (Some(declared), Some(core)) =
+                (params.sample_rate, decoder.codec_params().sample_rate)
+            && core.saturating_mul(2) == declared
+        {
+            return Err(AudioError::UnsupportedCodec {
+                path: path.to_path_buf(),
+                reason: "HE-AAC isn't supported by the decoder yet".into(),
+            });
+        }
+
         let info = StreamInfo {
             format,
             container,

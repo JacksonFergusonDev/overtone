@@ -1,0 +1,1 @@
+- HE-AAC files made with Apple's encoder no longer play at double speed, and their BPM, beat grid, fingerprint, and set length are now right. Cached beat results from these files are analyzed again the next time they're needed.
