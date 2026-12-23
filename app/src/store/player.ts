@@ -44,6 +44,9 @@ export interface PlayerState {
   error: string | null;
 }
 
+/** `currentCheckId` of a file whose check was cleared or replaced. */
+const PAST_CHECK_ID = -1;
+
 const DEFAULT_VOLUME = 0.8;
 const VOLUME_KEY = "overtone.volume";
 const UNMUTED_VOLUME_KEY = "overtone.volume.unmuted";
@@ -107,11 +110,13 @@ let transportPending = false;
 /** Counts track changes, so a download knows if its track is still wanted. */
 let loadRevision = 0;
 /**
- * Whether Quick Double holds the audio engine. The engine plays one source
- * at a time, so loading a double drops the library track. The store keeps
- * that track and its position, and loads it again when you press play.
+ * Whether the engine doesn't hold the current item, because Quick Double took
+ * the engine or because the item failed to load. The engine then holds
+ * something else, so its state and transport aren't the current item's. The
+ * store keeps the item and its position, and loads it again when you press
+ * play.
  */
-let lentToDouble = false;
+let needsLoad = false;
 /**
  * The set the engine holds, or null while `currentSet` is still loading or
  * failed to load. Until then the engine reports the previous source, whose
@@ -212,6 +217,40 @@ function applyNativeState(native: PlaybackState): void {
   }
 }
 
+/** Puts the player at rest on the current item, which has to load again. */
+function stopUnloaded(error: unknown): void {
+  const { position, duration } = usePlayer.getState();
+  needsLoad = true;
+  stopPolling();
+  setClockAnchor(position, duration, false);
+  usePlayer.setState({
+    downloading: false,
+    playing: false,
+    error: errorMessage(error),
+  });
+}
+
+/** Queues loading the current item, whose failure leaves another one loaded. */
+function queueLoad(load: () => Promise<PlaybackState>): void {
+  const revision = loadRevision;
+  queueTransport(async () => {
+    try {
+      return await load();
+    } catch (error) {
+      if (revision !== loadRevision) return null;
+      stopUnloaded(error);
+      // The previous item may still be playing.
+      await backend.playerPause().catch(() => null);
+      return null;
+    }
+  });
+}
+
+/** Queues a command meant for the current item, unless it failed to load. */
+function queueForCurrent(command: () => Promise<PlaybackState>): void {
+  queueTransport(async () => (needsLoad ? null : command()));
+}
+
 function queueTransport(command: () => Promise<PlaybackState | null>): void {
   const revision = ++transportRevision;
   transportPending = true;
@@ -219,11 +258,13 @@ function queueTransport(command: () => Promise<PlaybackState | null>): void {
   transport = transport.then(async () => {
     try {
       const native = await command();
-      if (revision === transportRevision && native) applyNativeState(native);
+      if (revision === transportRevision && native && !needsLoad) {
+        applyNativeState(native);
+      }
     } catch (error) {
-      if (revision !== transportRevision) return;
+      if (revision !== transportRevision || needsLoad) return;
       const native = await backend.playerState().catch(() => null);
-      if (revision !== transportRevision) return;
+      if (revision !== transportRevision || needsLoad) return;
       if (native) applyNativeState(native);
       usePlayer.setState({ error: errorMessage(error) });
     } finally {
@@ -246,12 +287,12 @@ function abandonDownload(): void {
  * queue, so pausing, seeking, or picking another track doesn't wait for it.
  */
 function loadCurrentTrack(track: Track): void {
-  lentToDouble = false;
+  needsLoad = false;
   abandonDownload();
   const revision = loadRevision;
   const load = () => {
     const { playing, position } = usePlayer.getState();
-    queueTransport(async () => {
+    queueLoad(async () => {
       const loaded = await backend.playerLoad(track.id, playing);
       if (
         revision === loadRevision &&
@@ -281,14 +322,7 @@ function loadCurrentTrack(track: Track): void {
       load();
     },
     (error: unknown) => {
-      if (revision !== loadRevision) return;
-      const { position, duration } = usePlayer.getState();
-      setClockAnchor(position, duration, false);
-      usePlayer.setState({
-        downloading: false,
-        playing: false,
-        error: errorMessage(error),
-      });
+      if (revision === loadRevision) stopUnloaded(error);
     },
   );
 }
@@ -321,7 +355,7 @@ function stopPolling(): void {
 }
 
 export function resetPlayer(): void {
-  lentToDouble = false;
+  needsLoad = false;
   loadedSet = null;
   loadRevision += 1;
   transportRevision += 1;
@@ -340,7 +374,7 @@ export function resetPlayer(): void {
  * Resolves once the engine has paused.
  */
 export function pauseForQuickDouble(): Promise<void> {
-  lentToDouble = true;
+  needsLoad = true;
   abandonDownload();
   const { playing, duration } = usePlayer.getState();
   const pos = playbackClock().position;
@@ -391,7 +425,7 @@ export function playSet(
 ): void {
   saveCurrentSetPosition();
   loadedSet = null;
-  lentToDouble = false;
+  needsLoad = false;
   abandonDownload();
   const revision = loadRevision;
   const duration = (set.properties.duration_ms ?? 0) / 1000;
@@ -411,7 +445,7 @@ export function playSet(
     position,
     error: null,
   });
-  queueTransport(async () => {
+  queueLoad(async () => {
     const native = await backend.setPlay(set.path, position);
     if (revision === loadRevision) {
       loadedSet = { path: set.path, ended: native.ended };
@@ -429,6 +463,15 @@ useSets.subscribe((state, before) => {
     (set) => set.path === currentSet.path,
   );
   if (fresh && fresh !== currentSet) usePlayer.setState({ currentSet: fresh });
+});
+
+// Every check numbers its files from 1, so a file still playing from an
+// earlier check must not match a new one.
+useCheck.subscribe((state, before) => {
+  if (state.session === before.session) return;
+  if (usePlayer.getState().currentCheckId !== null) {
+    usePlayer.setState({ currentCheckId: PAST_CHECK_ID });
+  }
 });
 
 /** The track, if it can be played. Shows why if it can't. */
@@ -498,7 +541,7 @@ export function playFromSource(index: number): void {
 }
 
 export function playCheckedItem(item: CheckedFile): void {
-  lentToDouble = false;
+  needsLoad = false;
   abandonDownload();
   const duration = (item.duration_ms ?? 0) / 1000;
   saveCurrentSetPosition();
@@ -517,7 +560,7 @@ export function playCheckedItem(item: CheckedFile): void {
     duration,
     error: null,
   });
-  queueTransport(() => backend.checkPlay(item.id, true));
+  queueLoad(() => backend.checkPlay(item.id, true));
 }
 
 export function playCheckedItemAt(item: CheckedFile, seconds: number): void {
@@ -525,7 +568,7 @@ export function playCheckedItemAt(item: CheckedFile, seconds: number): void {
     seek(seconds);
     return;
   }
-  lentToDouble = false;
+  needsLoad = false;
   abandonDownload();
   const duration = (item.duration_ms ?? 0) / 1000;
   const target =
@@ -546,7 +589,7 @@ export function playCheckedItemAt(item: CheckedFile, seconds: number): void {
     duration,
     error: null,
   });
-  queueTransport(async () => {
+  queueLoad(async () => {
     const loaded = await backend.checkPlay(item.id, true);
     if (target > 0) {
       return backend.playerSeek(target);
@@ -621,24 +664,16 @@ export function togglePlay(): void {
   } else {
     setClockAnchor(position, duration, true);
     usePlayer.setState({ playing: true, error: null });
-    if (lentToDouble) {
-      reclaimFromDouble(position);
+    if (needsLoad) {
+      loadAgain(position);
       return;
     }
-    if (currentSet && !loadedSet && !transportPending) {
-      // It failed to load, so the engine still holds something else.
-      playSet(currentSet);
-      return;
-    }
-    queueTransport(() => backend.playerPlay());
+    queueForCurrent(() => backend.playerPlay());
   }
 }
 
-/**
- * Loads the library track or checked file again after Quick Double had the
- * engine, and plays it from where it was paused.
- */
-function reclaimFromDouble(position: number): void {
+/** Loads the current item again and plays it from where it was paused. */
+function loadAgain(position: number): void {
   const { currentId, currentCheckId, currentSet } = usePlayer.getState();
   if (currentSet) {
     playSet(currentSet, position);
@@ -650,8 +685,13 @@ function reclaimFromDouble(position: number): void {
     return;
   }
   if (currentCheckId !== null) {
-    lentToDouble = false;
-    queueTransport(async () => {
+    if (currentCheckId === PAST_CHECK_ID) {
+      stopUnloaded("Check this file again to play it.");
+      return;
+    }
+    needsLoad = false;
+    loadRevision += 1;
+    queueLoad(async () => {
       const loaded = await backend.checkPlay(currentCheckId, true);
       return position > 0 ? backend.playerSeek(position) : loaded;
     });
@@ -664,10 +704,9 @@ export function seek(seconds: number): void {
   const target = clampTime(seconds, length);
   setClockAnchor(target, length, playing);
   usePlayer.setState({ position: target });
-  // It starts from there once it has arrived, or once Quick Double gives
-  // the engine back.
-  if (downloading || lentToDouble) return;
-  queueTransport(() => backend.playerSeek(target));
+  // It starts from there once it has arrived or loaded again.
+  if (downloading || needsLoad) return;
+  queueForCurrent(() => backend.playerSeek(target));
 }
 
 export function seekBy(delta: number): void {
