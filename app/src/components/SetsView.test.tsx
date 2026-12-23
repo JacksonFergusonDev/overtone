@@ -121,7 +121,6 @@ it("finds a set by chapter title, seeks directly to it, and keeps it out of All 
   await user.click(
     within(lookup.parentElement!).getByRole("link", {
       name: "Apple Music",
-      exact: true,
     }),
   );
   expect(backend.setOpenLink).toHaveBeenCalledWith(appleMusic, true);
