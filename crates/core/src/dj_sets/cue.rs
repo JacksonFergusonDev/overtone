@@ -88,7 +88,7 @@ fn parse(input: &str, name: &str) -> Vec<SetChapter> {
         }
     }
     chapters.sort_by(|a, b| a.start_sec.total_cmp(&b.start_sec));
-    chapters.dedup_by(|a, b| a.start_sec == b.start_sec);
+    chapters.dedup_by(|a, b| a.start_sec.total_cmp(&b.start_sec).is_eq());
     chapters
 }
 

@@ -51,7 +51,8 @@ pub fn read_set_tags(path: &Path) -> SetTags {
         .retain(|chapter| chapter.start_sec.is_finite() && chapter.start_sec >= 0.0);
     tags.chapters
         .sort_by(|a, b| a.start_sec.total_cmp(&b.start_sec));
-    tags.chapters.dedup_by(|a, b| a.start_sec == b.start_sec);
+    tags.chapters
+        .dedup_by(|a, b| a.start_sec.total_cmp(&b.start_sec).is_eq());
     tags
 }
 

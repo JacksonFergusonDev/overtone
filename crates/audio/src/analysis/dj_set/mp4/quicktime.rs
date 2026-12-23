@@ -19,11 +19,11 @@ fn read_u32(reader: &mut impl Read) -> io::Result<u32> {
     Ok(u32::from_be_bytes(bytes))
 }
 
-fn child(atoms: &[Atom], kind: &[u8; 4]) -> io::Result<Atom> {
+fn child(atoms: &[Atom], kind: [u8; 4]) -> io::Result<Atom> {
     atoms
         .iter()
         .copied()
-        .find(|atom| &atom.kind == kind)
+        .find(|atom| atom.kind == kind)
         .ok_or_else(bad_table)
 }
 
@@ -91,9 +91,9 @@ pub(super) fn chapters(file: &mut File, movie: &[Atom]) -> io::Result<Vec<SetCha
 
     let mut target = None;
     for track in &tracks {
-        if let Ok(reference) = child(track, b"tref")
+        if let Ok(reference) = child(track, *b"tref")
             && let Ok(references) = inside(file, reference)
-            && let Ok(chapter) = child(&references, b"chap")
+            && let Ok(chapter) = child(&references, *b"chap")
         {
             target = Some(read_u32(&mut data(file, chapter, 0)?)?);
             break;
@@ -103,7 +103,7 @@ pub(super) fn chapters(file: &mut File, movie: &[Atom]) -> io::Result<Vec<SetCha
         return Ok(Vec::new());
     };
     for track in &tracks {
-        let Ok(header) = child(track, b"tkhd") else {
+        let Ok(header) = child(track, *b"tkhd") else {
             continue;
         };
         if time_field(file, header).ok() == Some(target) {
@@ -114,23 +114,23 @@ pub(super) fn chapters(file: &mut File, movie: &[Atom]) -> io::Result<Vec<SetCha
 }
 
 fn track_chapters(file: &mut File, track: &[Atom]) -> io::Result<Vec<SetChapter>> {
-    let media = inside(file, child(track, b"mdia")?)?;
-    let scale = time_field(file, child(&media, b"mdhd")?)?;
+    let media = inside(file, child(track, *b"mdia")?)?;
+    let scale = time_field(file, child(&media, *b"mdhd")?)?;
     if scale == 0 {
         return Err(bad_table());
     }
-    let info = inside(file, child(&media, b"minf")?)?;
-    let table = inside(file, child(&info, b"stbl")?)?;
-    let timings = entries(data(file, child(&table, b"stts")?, 4)?, timing)?;
-    let runs = entries(data(file, child(&table, b"stsc")?, 4)?, chunk_run)?;
-    let offsets = if let Ok(atom) = child(&table, b"co64") {
+    let info = inside(file, child(&media, *b"minf")?)?;
+    let table = inside(file, child(&info, *b"stbl")?)?;
+    let timings = entries(data(file, child(&table, *b"stts")?, 4)?, timing)?;
+    let runs = entries(data(file, child(&table, *b"stsc")?, 4)?, chunk_run)?;
+    let offsets = if let Ok(atom) = child(&table, *b"co64") {
         entries(data(file, atom, 4)?, |mut reader| read_u64(&mut reader))?
     } else {
-        entries(data(file, child(&table, b"stco")?, 4)?, |reader| {
+        entries(data(file, child(&table, *b"stco")?, 4)?, |reader| {
             word(reader).map(u64::from)
         })?
     };
-    let mut sizes = data(file, child(&table, b"stsz")?, 4)?;
+    let mut sizes = data(file, child(&table, *b"stsz")?, 4)?;
     let uniform = read_u32(&mut sizes)?;
     let sizes = if uniform == 0 {
         entries(sizes, word)?
@@ -201,14 +201,20 @@ fn decode_text(text: &[u8]) -> io::Result<String> {
     let decoded = match text {
         [0xfe, 0xff, rest @ ..] => String::from_utf16_lossy(
             &rest
-                .chunks_exact(2)
-                .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(u16::from_be_bytes)
                 .collect::<Vec<_>>(),
         ),
         [0xff, 0xfe, rest @ ..] => String::from_utf16_lossy(
             &rest
-                .chunks_exact(2)
-                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(u16::from_le_bytes)
                 .collect::<Vec<_>>(),
         ),
         _ => std::str::from_utf8(text)
