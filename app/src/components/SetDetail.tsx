@@ -456,15 +456,17 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
                 )}
                 {openLookups.has(entry.start_sec) && (
                   <div className="sets-lookup" id={`set-lookup-${index}`}>
-                    {trackSearches(entry.title).map(([service, url]) => (
-                      <SetWebLink
-                        key={service}
-                        href={url}
-                        preferApp={service !== "SoundCloud"}
-                      >
-                        {service}
-                      </SetWebLink>
-                    ))}
+                    {trackSearches(entry.title).map(
+                      ([service, url, preferApp]) => (
+                        <SetWebLink
+                          key={service}
+                          href={url}
+                          preferApp={preferApp}
+                        >
+                          {service}
+                        </SetWebLink>
+                      ),
+                    )}
                   </div>
                 )}
               </li>

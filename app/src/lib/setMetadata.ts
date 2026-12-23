@@ -34,10 +34,12 @@ export function webUrl(value: string): string | undefined {
 
 export function trackSearches(title: string) {
   const query = encodeURIComponent(title.trim());
+  const appleMusic = `https://music.apple.com/search?term=${query}`;
   return [
-    ["SoundCloud", `https://soundcloud.com/search/sounds?q=${query}`],
-    ["Spotify", `https://open.spotify.com/search/${query}`],
-    ["Apple Music", `https://music.apple.com/search?term=${query}`],
+    ["SoundCloud", `https://soundcloud.com/search/sounds?q=${query}`, false],
+    ["Spotify", `https://open.spotify.com/search/${query}`, true],
+    ["Apple Music", appleMusic, true],
+    ["Apple Music on web", appleMusic, false],
   ] as const;
 }
 

@@ -141,7 +141,14 @@ fn native_search_url(url: &Url, apple_scheme: bool) -> Option<String> {
     match url.host_str()? {
         "open.spotify.com" if url.query().is_none() => {
             let term = url.path().strip_prefix("/search/")?;
-            (!term.is_empty() && !term.contains('/')).then(|| format!("spotify:search:{term}"))
+            if term.is_empty() || term.contains('/') {
+                return None;
+            }
+            // Launch Services decodes one layer before Spotify receives the URI.
+            if cfg!(target_os = "macos") {
+                return Some(format!("spotify:search:{}", term.replace('%', "%25")));
+            }
+            Some(format!("spotify:search:{term}"))
         }
         "music.apple.com" if apple_scheme && url.path() == "/search" => {
             let mut pairs = url.query_pairs();
@@ -195,7 +202,11 @@ mod tests {
             |url: &str, apple_scheme| native_search_url(&web_url(url).unwrap(), apple_scheme);
         assert_eq!(
             native("https://open.spotify.com/search/Artist%20%26%20Track", true).as_deref(),
-            Some("spotify:search:Artist%20%26%20Track")
+            Some(if cfg!(target_os = "macos") {
+                "spotify:search:Artist%2520%2526%2520Track"
+            } else {
+                "spotify:search:Artist%20%26%20Track"
+            })
         );
         let apple = "https://music.apple.com/search?term=Artist%20%26%20Track";
         assert_eq!(

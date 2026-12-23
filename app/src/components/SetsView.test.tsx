@@ -117,6 +117,20 @@ it("finds a set by chapter title, seeks directly to it, and keeps it out of All 
     "https://open.spotify.com/search/Unreleased%20roller",
     true,
   );
+  const appleMusic = "https://music.apple.com/search?term=Unreleased%20roller";
+  await user.click(
+    within(lookup.parentElement!).getByRole("link", {
+      name: "Apple Music",
+      exact: true,
+    }),
+  );
+  expect(backend.setOpenLink).toHaveBeenCalledWith(appleMusic, true);
+  await user.click(
+    within(lookup.parentElement!).getByRole("link", {
+      name: "Apple Music on web",
+    }),
+  );
+  expect(backend.setOpenLink).toHaveBeenLastCalledWith(appleMusic, false);
   await user.click(screen.getByRole("button", { name: /^All Tracks/ }));
   expect(screen.getByRole("grid", { name: "All Tracks" })).toBeVisible();
   expect(screen.queryByRole("row", { name: /Festival recording/ })).toBeNull();
