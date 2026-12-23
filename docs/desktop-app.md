@@ -23,7 +23,7 @@ Scans and audits run in the background. Their progress shows in the status bar a
 
 ## Choose a theme
 
-Open **Settings > Appearance** and pick **Overtone** (navy panels, the default), **Instrument** (near-black with fine lines, a faint grid, and monospaced readouts), or **Sleeve** (a light theme: off-white paper, black ink, and serif headings, like a record sleeve). The change applies right away, and Overtone remembers it on this device. Verdict, deck, and section colors mean the same in every theme; Sleeve uses darker shades of them so they read on paper. The visualizer and spectrograms stay dark in every theme.
+Open **Settings > Appearance** and pick **Overtone** (navy panels, the default), **Instrument** (pure black for OLED screens, with fine lines, a faint grid, and monospaced readouts), or **Sleeve** (a light theme: off-white paper, black ink, and serif headings, like a record sleeve). The change applies right away, and Overtone remembers it on this device. Verdict, deck, and section colors mean the same in every theme; Sleeve uses darker shades of them so they read on paper. The visualizer and spectrograms stay dark in every theme.
 
 ## Browse and play
 

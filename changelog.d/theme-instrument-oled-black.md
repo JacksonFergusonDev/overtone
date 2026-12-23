@@ -1,0 +1,1 @@
+- The **Instrument** theme now has a pure black background, so those pixels stay off on an OLED screen. Panels and controls stay near-black.

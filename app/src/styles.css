@@ -1471,7 +1471,7 @@ kbd {
     linear-gradient(#252c31, #252c31) 18px 0 / 1px 100% no-repeat,
     repeating-linear-gradient(to right, #14202570 0 1px, transparent 1px 8px),
     repeating-linear-gradient(#14202570 0 1px, transparent 1px 8px),
-    #0a0c0e;
+    #000;
 }
 
 .theme-swatch.sleeve {

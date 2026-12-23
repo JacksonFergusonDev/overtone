@@ -11,7 +11,7 @@ export const WINDOW_COLORS: Record<
   { background: string; scheme: "light" | "dark" }
 > = {
   overtone: { background: "#0b1120", scheme: "dark" },
-  instrument: { background: "#0a0c0e", scheme: "dark" },
+  instrument: { background: "#000000", scheme: "dark" },
   sleeve: { background: "#f4f0e6", scheme: "light" },
 };
 

@@ -10,8 +10,9 @@
  */
 
 :root[data-theme="instrument"] {
-  --bg: #0a0c0e;
-  --bg-rgb: 10, 12, 14;
+  /* Pure black, so an OLED screen's pixels stay off behind the pages. */
+  --bg: #000000;
+  --bg-rgb: 0, 0, 0;
   --panel: #0e1114;
   --panel-2: #12161a;
   --raised: #171c20;
@@ -434,7 +435,7 @@
 }
 
 :where(:root[data-theme="instrument"]) .visualizer-view {
-  background: #050607;
+  background: var(--bg);
 }
 
 :where(:root[data-theme="instrument"]) .visualizer-meta,
