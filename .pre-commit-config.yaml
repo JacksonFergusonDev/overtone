@@ -270,7 +270,7 @@ repos:
 
   # Route Rust caches through the shared actions and pin actions to versions
   - repo: https://github.com/JacksonFergusonDev/ci-cd-release-infrastructure
-    rev: v1.2.0
+    rev: v1.4.0
     hooks:
       - id: check-rust-cache
       - id: check-version-pins

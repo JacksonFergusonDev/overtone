@@ -4,3 +4,10 @@ self-hosted-runner:
     - ubuntu-26.04-arm
     # macOS 27 with Xcode 27, for the Apple helper's Music Understanding.
     - xcode-27
+
+# GitHub added `queue` to `concurrency` after actionlint 1.7.12. Remove this when
+# actionlint recognizes it.
+paths:
+  .github/workflows/android.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

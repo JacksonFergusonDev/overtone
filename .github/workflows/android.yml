@@ -5,9 +5,11 @@ on:
     branches: [ "main" ]
     paths:
       - "app/**"
+      - "crates/apple-helper/**"
       - "crates/audio/**"
       - "crates/companion/**"
       - "crates/core/**"
+      - "crates/ffmpeg/**"
       - "crates/fs/**"
       - "crates/library/**"
       - "crates/metadata/**"
@@ -16,15 +18,19 @@ on:
       - "crates/visualizer/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
       - "scripts/android.sh"
       - "scripts/gradle/**"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
       - "app/**"
+      - "crates/apple-helper/**"
       - "crates/audio/**"
       - "crates/companion/**"
       - "crates/core/**"
+      - "crates/ffmpeg/**"
       - "crates/fs/**"
       - "crates/library/**"
       - "crates/metadata/**"
@@ -33,6 +39,8 @@ on:
       - "crates/visualizer/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
       - "scripts/android.sh"
       - "scripts/gradle/**"
       - ".github/workflows/android.yml"
@@ -54,6 +62,9 @@ jobs:
     name: Android APK (aarch64 debug)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    # Only main gets the signing key. A pull request build runs new dependency
+    # code before anyone has reviewed it, so it signs with a throwaway key.
+    environment: ${{ github.ref == 'refs/heads/main' && 'android-signing' || '' }}
     permissions:
       contents: read
     outputs:
@@ -120,10 +131,10 @@ jobs:
         env:
           RUN_NUMBER: ${{ github.run_number }}
           COMMIT_SHA: ${{ github.sha }}
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ github.ref == 'refs/heads/main' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ github.ref == 'refs/heads/main' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
           VERSION_CODE=$((10000 + RUN_NUMBER))
           {
@@ -149,8 +160,10 @@ jobs:
           elif [ "$present" -gt 0 ]; then
             echo "::error::Only ${present} of the 4 Android signing secrets are set (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)."
             exit 1
-          else
+          elif [ "$GITHUB_REF" = refs/heads/main ]; then
             echo "::warning::Android signing secrets are not set; this APK uses a throwaway debug key and will not be published."
+          else
+            echo "Only main builds get the signing key; this APK uses a throwaway debug key."
           fi
           {
             echo "version_code=${VERSION_CODE}"
@@ -162,9 +175,9 @@ jobs:
 
       - name: Build Android APK (aarch64 debug)
         env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ github.ref == 'refs/heads/main' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
           for attempt in 1 2 3; do
             if pnpm --dir app tauri android build --apk --debug --target aarch64 --ci; then
@@ -206,9 +219,12 @@ jobs:
     runs-on: ubuntu-24.04
     environment: android-prerelease
     timeout-minutes: 10
-    # One publish at a time, so parallel main builds can't race on pruning.
+    # One publish at a time, so parallel main builds can't race on pruning. Every
+    # build waits its turn: by default a waiting one is cancelled when another
+    # arrives, which could drop a newer build for an older one that ran late.
     concurrency:
       group: android-prerelease-publish
+      queue: max
       cancel-in-progress: false
     permissions:
       contents: write

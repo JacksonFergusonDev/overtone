@@ -21,8 +21,9 @@ export interface PlaySource {
   ids: readonly TrackId[];
   /**
    * Where in `ids` the track that played last is, or -1 before the first. A
-   * queued track or a checked file is a detour: it plays without moving this.
-   * It is a position because a track can be moved in from the queue twice.
+   * queued track, a checked file or a DJ set is a detour: it plays without
+   * moving this. It is a position because a track can be moved in from the
+   * queue twice.
    */
   index: number;
 }

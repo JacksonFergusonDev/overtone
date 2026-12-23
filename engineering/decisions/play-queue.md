@@ -8,7 +8,7 @@ Overtone had no notion of the list it was playing. When a track ended, it looked
 
 ## Decision
 
-- **Two layers.** The queue plays first, then the source: a snapshot of the table's visible IDs at the moment you play from it, with the track of it that played last. A queued track or a checked file doesn't move the source, so the list goes on where it left off and previous returns to it. The snapshot is the memoized array the table already holds, so it costs no copy until you edit it.
+- **Two layers.** The queue plays first, then the source: a snapshot of the table's visible IDs at the moment you play from it, with the track of it that played last. A queued track, a checked file or a DJ set doesn't move the source, so the list goes on where it left off and previous returns to it. The snapshot is the memoized array the table already holds, so it costs no copy until you edit it.
 - **Everything still to come can be moved or removed,** in the queue, in the source, and from one to the other. Editing the source changes the snapshot only, never the table, a vibe, or a file, and playing from a table again replaces it. Because a queued track can be moved into a source that already holds it, the source keeps its position as an index, not as a track ID.
 - **The source stays until you play from another list.** Browsing, searching, and sorting don't change it. The cost: after filtering a table, `J` goes on with the old list until you play something from the new one.
 - **A track played from outside a table** (Duplicates, a Quick Double candidate, a file dropped on the Visualizer) goes on through All Tracks in the library's sort order.

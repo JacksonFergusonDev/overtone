@@ -1,0 +1,1 @@
+- On Android, pass the chapter title to SoundCloud’s native search. If the app can’t accept the search, open the populated results in the browser.

@@ -20,6 +20,7 @@ import {
   useMusicMapsReady,
   useTrackMapProgress,
 } from "../store/musicMaps";
+import { selectSet } from "../store/sets";
 import { goTo } from "../store/actions";
 import { useLibrary } from "../store/library";
 import {
@@ -145,6 +146,7 @@ export function PlayerBar() {
   const artwork = usePlayer((s) => s.artwork);
   const mini = phone && !expanded;
   const currentId = usePlayer((s) => s.currentId);
+  const currentSet = usePlayer((s) => s.currentSet);
   const currentCheckId = usePlayer((s) => s.currentCheckId);
   const currentCheckTitle = usePlayer((s) => s.currentCheckTitle);
   const currentCheckSubtitle = usePlayer((s) => s.currentCheckSubtitle);
@@ -210,6 +212,15 @@ export function PlayerBar() {
             )}
           </span>
         </>
+      ) : currentSet ? (
+        <>
+          <span className="np-title truncate" title={currentSet.title}>
+            {currentSet.title}
+          </span>
+          <span className="np-artist truncate">
+            {error ?? currentSet.tags.artist ?? "DJ set"}
+          </span>
+        </>
       ) : currentCheckId !== null && currentCheckTitle ? (
         <>
           <span className="np-title truncate" title={currentCheckTitle}>
@@ -256,7 +267,9 @@ export function PlayerBar() {
         <button
           type="button"
           className="icon-button"
-          aria-label="Previous track (K)"
+          aria-label={
+            currentSet ? "Previous set chapter (K)" : "Previous track (K)"
+          }
           onClick={() => skip(-1)}
         >
           <SkipBack size={16} aria-hidden="true" />
@@ -265,7 +278,7 @@ export function PlayerBar() {
         <button
           type="button"
           className="icon-button"
-          aria-label="Next track (J)"
+          aria-label={currentSet ? "Next set chapter (J)" : "Next track (J)"}
           onClick={() => skip(1)}
         >
           <SkipForward size={16} aria-hidden="true" />
@@ -280,17 +293,28 @@ export function PlayerBar() {
       <span className="clock num" aria-label="Position">
         {formatClock(position)}
       </span>
-      <Waveform trackId={currentId} checkId={currentCheckId} />
+      <Waveform
+        trackId={currentId}
+        checkId={currentCheckId}
+        setPath={currentSet?.path}
+      />
       <span className="clock num" aria-label="Duration">
         {formatClock(duration)}
       </span>
       <button
         type="button"
         className={`icon-button${view === "inspect" && currentId !== null && inspectedTrackId === currentId ? " active" : ""}`}
-        aria-label="Inspect playing track"
-        title="Inspect playing track (Shift+I)"
-        disabled={currentId === null}
+        aria-label={currentSet ? "Open playing set" : "Inspect playing track"}
+        title={
+          currentSet ? "Open playing set" : "Inspect playing track (Shift+I)"
+        }
+        disabled={currentId === null && !currentSet}
         onClick={() => {
+          if (currentSet) {
+            selectSet(currentSet.path);
+            goTo("sets");
+            return;
+          }
           if (currentId === null) return;
           if (phone) collapsePlayer();
           if (view === "inspect" && inspectedTrackId === currentId) {

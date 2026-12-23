@@ -87,8 +87,9 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["A", "B"], action: "Solo Deck A or Deck B" },
       {
         keys: ["E"],
-        action: "Cycle Auto-EQ preset (Bass Swap, Vocal-Aware, Drop Swap)",
+        action: "Next transition preset",
       },
+      { keys: ["T"], action: "Show or hide Tune" },
       { keys: ["M"], action: "Switch between Master Tempo and Repitch" },
       { keys: ["R", "Shift R"], action: "Jump 8 or 16 bars before the drop" },
       { keys: ["0"], action: "Jump straight to the drop downbeat" },

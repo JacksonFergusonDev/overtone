@@ -1,4 +1,5 @@
 import { matchesMedia, PHONE_LAYOUT } from "../hooks/useMediaQuery";
+import { selectSet, useSets } from "../store/sets";
 import { closeContextMenu, useContextMenu } from "../store/contextMenu";
 import { settleConfirm } from "../store/confirm";
 import { closeInfo, useInfo } from "../store/info";
@@ -66,7 +67,12 @@ export function handleAndroidBack(): boolean {
     closeTrackInspect();
     return true;
   }
-  if (matchesMedia(PHONE_LAYOUT) && isTool(ui.view)) {
+  const phone = matchesMedia(PHONE_LAYOUT);
+  if (phone && ui.view === "sets" && useSets.getState().selected !== null) {
+    selectSet(null);
+    return true;
+  }
+  if (phone && isTool(ui.view)) {
     setView("tools");
     return true;
   }

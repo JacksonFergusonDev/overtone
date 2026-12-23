@@ -1,6 +1,6 @@
 # Run Overtone on a home server
 
-`overtone-server` keeps your music library on a machine that stays on, such as a Raspberry Pi or a mini PC, and serves it to the Overtone app on your Android phone. Your phone can browse the library, stream tracks, and download Vibes for offline use while your Mac is asleep. It does the same job as the **Mobile companion** in the desktop app, without a Mac.
+`overtone-server` keeps your music library on a machine that stays on, such as a Raspberry Pi or a mini PC, and serves it to the [Overtone app on your Android phone](android.md). Your phone can browse the library, stream tracks, and download Vibes for offline use while your Mac is asleep. It does the same job as the **Mobile companion** in the desktop app, without a Mac.
 
 The server reads your music and never changes it. It does not modify, move, rename, or delete audio files. It writes only to its own data folder, which must be separate from your music.
 

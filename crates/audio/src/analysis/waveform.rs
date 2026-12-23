@@ -19,7 +19,6 @@ pub const WAVEFORM_BUCKETS: usize = 1200;
 pub const WAVEFORM_ENCODING_VERSION: u8 = 1;
 
 const INITIAL_BLOCK_FRAMES: u64 = 16;
-const MAX_BLOCKS: usize = WAVEFORM_BUCKETS * 8;
 
 /// Min/max amplitude pairs across the track, each in -1.0..=1.0.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -70,6 +69,7 @@ fn quantize(value: f32) -> i8 {
 }
 
 pub(crate) struct WaveformBuilder {
+    bucket_limit: usize,
     block_frames: u64,
     blocks: Vec<[f32; 2]>,
     current: [f32; 2],
@@ -78,9 +78,14 @@ pub(crate) struct WaveformBuilder {
 
 impl WaveformBuilder {
     pub fn new() -> Self {
+        Self::with_bucket_limit(WAVEFORM_BUCKETS)
+    }
+
+    pub fn with_bucket_limit(bucket_limit: usize) -> Self {
         Self {
+            bucket_limit,
             block_frames: INITIAL_BLOCK_FRAMES,
-            blocks: Vec::with_capacity(MAX_BLOCKS),
+            blocks: Vec::with_capacity(bucket_limit * 8),
             current: [f32::INFINITY, f32::NEG_INFINITY],
             current_frames: 0,
         }
@@ -100,7 +105,7 @@ impl WaveformBuilder {
         self.blocks.push(self.current);
         self.current = [f32::INFINITY, f32::NEG_INFINITY];
         self.current_frames = 0;
-        if self.blocks.len() >= MAX_BLOCKS {
+        if self.blocks.len() >= self.bucket_limit * 8 {
             self.blocks = self
                 .blocks
                 .chunks(2)
@@ -115,15 +120,15 @@ impl WaveformBuilder {
             self.blocks.push(self.current);
         }
         let count = self.blocks.len();
-        if count <= WAVEFORM_BUCKETS {
+        if count <= self.bucket_limit {
             return Waveform {
                 buckets: self.blocks,
             };
         }
-        let buckets = (0..WAVEFORM_BUCKETS)
+        let buckets = (0..self.bucket_limit)
             .map(|b| {
-                let lo = b * count / WAVEFORM_BUCKETS;
-                let hi = ((b + 1) * count / WAVEFORM_BUCKETS).max(lo + 1);
+                let lo = b * count / self.bucket_limit;
+                let hi = ((b + 1) * count / self.bucket_limit).max(lo + 1);
                 merge(self.blocks[lo..hi].iter().copied())
             })
             .collect();
