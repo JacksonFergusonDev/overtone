@@ -1,5 +1,7 @@
 # Desktop UI plan (Phase 4)
 
+**Status: built. Kept as a record of the original plan, not a current reference.** The app has many more commands now: `app/src-tauri/build.rs` lists them, and `app/src/api.ts` has their TypeScript wrappers.
+
 How the Phase 4 desktop app is split into packages, and the IPC contract between the Tauri backend and the React frontend. The roadmap's [Phase 4](implementation-roadmap.md#phase-4-tauri-desktop-listening-and-triage-app) lists the goals; [architecture and UI](../decisions/architecture-and-ui.md) records the stack decisions.
 
 ## Packages
@@ -8,7 +10,7 @@ How the Phase 4 desktop app is split into packages, and the IPC contract between
 2. **Frontend** (`app/src/`): the library view, player and waveform scrubber, quality inspector, vibe tagging, sync panel, and settings. Built against the mock backend first, so it runs in a browser with `pnpm dev` and in vitest.
 3. **Rekordbox XML export** (Phase 3, `crates/sync-rekordbox` and `crates/core/src/sync.rs`), with its Tauri commands added after it merged.
 
-## IPC contract
+## Original IPC contract
 
 Every command returns `Result<T, CommandError>`. Types in `app/src/bindings/` come from ts-rs. Long-running work runs on a blocking thread with its own library connection (SQLite WAL lets the UI keep reading), and streams progress over a `tauri::ipc::Channel`.
 
@@ -43,4 +45,4 @@ Every command returns `Result<T, CommandError>`. Types in `app/src/bindings/` co
 
 Argument names are camelCase on the frontend; Tauri maps them to the Rust snake_case parameters.
 
-Playback uses `convertFileSrc(track.path)` with an `<audio>` element. At startup and in `add_root`, the backend allows each library folder in the asset-protocol scope, so the webview can only read audio inside library folders and the spectrogram cache.
+The first version played audio with `convertFileSrc(track.path)` and an `<audio>` element. A native Rust engine replaced it ([playback](../decisions/architecture-and-ui.md#playback-and-3d-visualizer)).

@@ -1,6 +1,6 @@
 # Shader hot reload in the visualizer examples
 
-**Status:** spiked and working in `capture`, built but not run in the `particles` window, on a branch. Development only: nothing in it reaches the app.
+**Status:** adopted. Working in `capture`; built but not run in the `particles` window. Development only: nothing in it reaches the app.
 
 ## Decision
 

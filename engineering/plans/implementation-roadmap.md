@@ -2,6 +2,8 @@
 
 Phased delivery plan for Overtone. Complete and test each phase with fixtures and `tempfile::TempDir` before moving to the next. Record each user-visible change in a note file in [changelog.d/](../../changelog.d/README.md) and update [PROGRESS.md](../../PROGRESS.md) at each milestone.
 
+Phases 1 to 5 are built, and their sections below are the original plan. Where the code took another route, the [decisions](../README.md#decisions) are current. Phase 6 is in progress.
+
 ## Phase 1: Core library, metadata tagging, and CLI foundation
 
 Goal: scan audio folders, store tracks and overlapping vibe tags in SQLite, optionally mirror tags into audio files, and drive everything from `overtone-cli`.
@@ -25,7 +27,7 @@ Goal: catch fake lossless files, upscaled lossy files, and fake hi-res container
 Goal: compile Overtone's vibe groupings out to Serato and Rekordbox safely without duplicating audio files.
 
 - **`crates/sync-serato`:** implement full big-endian TLV reader and writer for `_Serato_/Subcrates/*.crate` (`vrsn`, `otrk`, `ptrk`, `%%` subcrate hierarchy, macOS root-volume and external-volume relative path conversion, preserving existing `osrt`/`ovct` sort columns when updating).
-- **`crates/sync-rekordbox`:** integrate `rbox` (`default-features = false, features = ["xml"]`) to generate `rekordbox.xml` with full track metadata and nested playlist folders.
+- **`crates/sync-rekordbox`:** generate `rekordbox.xml` (with `quick-xml`, [not `rbox` as first planned](../decisions/dj-software-sync.md#rekordbox-xml-written-with-quick-xml-not-rbox)) with full track metadata and nested playlist folders.
 - **`crates/core` & `crates/cli`:** implement dry-run diff previews (`overtone-cli sync serato --dry-run`), timestamped backups before every overwrite, and atomic temp-file writes.
 
 ## Phase 4: Tauri desktop listening and triage app
@@ -44,7 +46,7 @@ Goal: build a fast, dark-first desktop UI for auditioning tracks, verifying flag
 
 Goal: add seamless native database syncing for Rekordbox 6/7 and Traktor Pro 3/4.
 
-- **`crates/sync-rekordbox`:** enable `rbox`'s `master-db` feature behind process-closed detection (`rekordbox` not running), automatic `master.db` + WAL/SHM backups, and verified macOS SQLCipher build configuration.
+- **`crates/sync-rekordbox`:** write `master.db` with Overtone's own SQLCipher code ([not `rbox` as first planned](../decisions/dj-software-sync.md#rekordbox-masterdb-own-my-tag-writer-over-rusqlite-with-sqlcipher-not-rbox)) behind process-closed detection (`rekordbox` not running), automatic `master.db` + WAL/SHM backups, and verified macOS SQLCipher build configuration.
 - **`crates/sync-traktor`:** implement the `quick-xml` streaming `Reader` -> `Writer` passthrough patcher for `collection.nml` (Traktor Pro 3 and 4, `/:` path encoding, nested `<NODE>` playlist folders, preserving all unmodeled TP3/TP4 attributes, `<GRID>`, `<STEMS>`, and multiline `KEY_LYRICS`), with Traktor-closed checks, backups, and atomic writes.
 - **Optional follow-ups:** read-only Serato DJ 4.x `master.sqlite` import, embedded Serato/Rekordbox cue/beatgrid inspection, and Homebrew/GitHub release automation.
 
