@@ -1,0 +1,2 @@
+- `Esc` closes an open dialog wherever you last clicked in it.
+- Shortcuts in **Check** no longer act on the inspected file while a dialog is open.

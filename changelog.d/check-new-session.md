@@ -1,0 +1,1 @@
+- Starting another **Check** while a file from the last one plays no longer marks a different file as playing or shows it the old file's spectrogram.

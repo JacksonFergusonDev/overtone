@@ -1,0 +1,1 @@
+- When a track, set, or checked file can't be loaded, pressing play now tries it again. Before, play could resume the previous track under the new one's title.

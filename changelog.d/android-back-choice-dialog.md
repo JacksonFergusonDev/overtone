@@ -1,0 +1,1 @@
+- On Android, **Back** closes a dialog that offers several choices. It used to stay open.

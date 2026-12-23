@@ -1,6 +1,8 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SERATO_PLAN } from "../test/fixtures";
+import { toggleVibe } from "../store/library";
+import { useJobs } from "../store/jobs";
 import { backend, resetBackend } from "../test/backendMock";
 import { renderApp, resetStores } from "../test/render";
 
@@ -25,6 +27,22 @@ async function openSync(
   );
   return app;
 }
+
+const TRAKTOR_PLAN = {
+  collection: "/Docs/Traktor 4.1.0/collection.nml",
+  traktor_version: "20",
+  playlists: [{ path: ["Warmup"], track_count: 2 }],
+  track_count: 2,
+  skipped_tracks: [
+    {
+      track_id: 9,
+      path: "/music/New One.flac",
+      reason: "not in Traktor's collection",
+    },
+  ],
+  changed: true,
+  has_existing_folder: false,
+};
 
 describe("Sync view", () => {
   it("previews per-folder crate changes", async () => {
@@ -171,22 +189,6 @@ describe("Sync view", () => {
     expect(backend.exportRekordboxXml).toHaveBeenCalledWith(null);
   });
 
-  const TRAKTOR_PLAN = {
-    collection: "/Docs/Traktor 4.1.0/collection.nml",
-    traktor_version: "20",
-    playlists: [{ path: ["Warmup"], track_count: 2 }],
-    track_count: 2,
-    skipped_tracks: [
-      {
-        track_id: 9,
-        path: "/music/New One.flac",
-        reason: "not in Traktor's collection",
-      },
-    ],
-    changed: true,
-    has_existing_folder: false,
-  };
-
   it("lists Traktor tracks left out and blocks Apply while Traktor runs", async () => {
     backend.planTraktorSync.mockResolvedValue(TRAKTOR_PLAN);
     const { user } = await openSync({
@@ -276,5 +278,115 @@ describe("Sync view", () => {
       within(tags).getByText(/rekordboxAgent is running/),
     ).toBeInTheDocument();
     expect(within(tags).getByRole("button", { name: "Apply" })).toBeDisabled();
+  });
+});
+
+describe("applying after the library changed", () => {
+  const change = (id: number) => ({
+    track_id: id,
+    path: `/music/${id}.flac`,
+    before: null,
+    after: `#vibe-${id}`,
+  });
+
+  it("shows the new Comment changes and waits for another click", async () => {
+    backend.planTagMirror.mockResolvedValue([change(1)]);
+    backend.applyTagMirror.mockResolvedValue({
+      written: [1, 2],
+      unchanged: [],
+      failed: [],
+    });
+    const { user } = await openSync();
+    const tags = card("Comment tags");
+    await user.click(within(tags).getByRole("button", { name: "Preview" }));
+    await within(tags).findByText("#vibe-1");
+
+    backend.planTagMirror.mockResolvedValue([change(1), change(2)]);
+    await user.click(within(tags).getByRole("button", { name: "Apply" }));
+    expect(await within(tags).findByText("#vibe-2")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(backend.applyTagMirror).not.toHaveBeenCalled();
+
+    await user.click(within(tags).getByRole("button", { name: "Apply" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("in 2 audio files");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Write tags" }),
+    );
+    await waitFor(() => expect(backend.applyTagMirror).toHaveBeenCalledOnce());
+  });
+
+  it.each([
+    ["Serato", "planSeratoSync", "applySeratoSync", "Apply"],
+    ["Traktor", "planTraktorSync", "applyTraktorSync", "Apply"],
+  ] as const)(
+    "previews %s again before writing",
+    async (name, plan, apply, label) => {
+      const { user } = await openSync();
+      const [before, after] =
+        name === "Serato"
+          ? [[SERATO_PLAN], [{ ...SERATO_PLAN, warnings: ["New warning"] }]]
+          : [TRAKTOR_PLAN, { ...TRAKTOR_PLAN, track_count: 99 }];
+      backend[plan].mockResolvedValue(before);
+      const target = card(name);
+      await user.click(within(target).getByRole("button", { name: "Preview" }));
+      const button = within(target).getByRole("button", { name: label });
+      await waitFor(() => expect(button).toBeEnabled());
+      backend[plan].mockResolvedValue(after);
+      await user.click(button);
+      expect(
+        await within(target).findByText(/New warning|99 tracks/),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(backend[apply]).not.toHaveBeenCalled();
+    },
+  );
+
+  it("forgets that Comments were up to date once a vibe changes", async () => {
+    const { user } = await openSync();
+    const tags = card("Comment tags");
+    await user.click(within(tags).getByRole("button", { name: "Preview" }));
+    await within(tags).findByText("Every Comment already matches your vibes.");
+    await act(async () => {
+      await toggleVibe([1], 1);
+    });
+    expect(
+      within(tags).queryByText("Every Comment already matches your vibes."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("waits for a background job before writing Comments", async () => {
+    backend.planTagMirror.mockResolvedValue([change(1)]);
+    const { user } = await openSync();
+    const tags = card("Comment tags");
+    await user.click(within(tags).getByRole("button", { name: "Preview" }));
+    await within(tags).findByText("#vibe-1");
+    const background = useJobs.getState().background;
+    act(() =>
+      useJobs.setState({
+        background: { ...background, kind: "write", running: true },
+      }),
+    );
+    expect(within(tags).getByRole("button", { name: "Apply" })).toBeDisabled();
+    expect(
+      within(tags).getByRole("button", { name: "Restore originals" }),
+    ).toBeDisabled();
+  });
+
+  it("explains a job it didn't know about", async () => {
+    backend.restoreComments.mockRejectedValue({
+      code: "busy",
+      message: "an audit is already running",
+    });
+    const { user } = await openSync();
+    await user.click(
+      within(card("Comment tags")).getByRole("button", {
+        name: "Restore originals",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Restore" }));
+    expect(
+      await screen.findByText(/Another background job is using your files/),
+    ).toBeInTheDocument();
   });
 });

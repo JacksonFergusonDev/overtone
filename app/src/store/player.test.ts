@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PlaybackState } from "../lib/types";
+import type { CheckedFile, PlaybackState } from "../lib/types";
 import { backend } from "../test/backendMock";
 import { TRACKS } from "../test/fixtures";
+import { resetCheck } from "./check";
 import { useLibrary } from "./library";
 import { resetMusicMaps, useMusicMaps } from "./musicMaps";
 import { currentVisibleIds } from "./selectors";
@@ -12,6 +13,9 @@ import {
   keepDisplayAwake,
   playbackClock,
   playbackReadRevision,
+  pauseForQuickDouble,
+  playCheckedItem,
+  playCheckedItemAt,
   playTrack,
   resetPlayer,
   seek,
@@ -189,6 +193,142 @@ describe("tracks from a paired desktop", () => {
       playing: false,
       downloading: false,
       error: "Mac is asleep",
+    });
+  });
+});
+
+describe("a track that fails to load", () => {
+  const [first, second] = TRACKS;
+  const remote = { ...second, path: "companion://mac/7/a.flac" };
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    useLibrary.setState({
+      tracks: new Map([
+        [first.id, first],
+        [remote.id, remote],
+      ]),
+    });
+  });
+
+  it("downloads again on play instead of resuming the previous track", async () => {
+    playTrack(first.id);
+    await settle();
+    backend.companionPrepareTrack.mockRejectedValueOnce(new Error("asleep"));
+    playTrack(remote.id);
+    await settle();
+    backend.playerLoad.mockClear();
+
+    seek(42);
+    await settle();
+    expect(backend.playerSeek).not.toHaveBeenCalled();
+
+    backend.companionPrepareTrack.mockResolvedValueOnce(undefined);
+    togglePlay();
+    await settle();
+    expect(backend.playerPlay).not.toHaveBeenCalled();
+    expect(backend.playerLoad).toHaveBeenCalledExactlyOnceWith(remote.id, true);
+    expect(backend.playerSeek).toHaveBeenCalledExactlyOnceWith(42);
+    expect(usePlayer.getState().error).toBeNull();
+  });
+
+  it("silences the previous track and keeps the error", async () => {
+    useLibrary.setState({
+      tracks: new Map([
+        [first.id, first],
+        [second.id, second],
+      ]),
+    });
+    playTrack(first.id);
+    await settle();
+    backend.playerLoad.mockRejectedValueOnce(new Error("no such file"));
+    playTrack(second.id);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(usePlayer.getState()).toMatchObject({
+      currentId: second.id,
+      playing: false,
+      position: 0,
+      error: "no such file",
+    });
+    expect(backend.playerPause).toHaveBeenCalled();
+
+    togglePlay();
+    await settle();
+    expect(backend.playerPlay).not.toHaveBeenCalled();
+    expect(backend.playerLoad).toHaveBeenLastCalledWith(second.id, true);
+  });
+
+  it("doesn't resume the previous track from clicks made during the load", async () => {
+    useLibrary.setState({
+      tracks: new Map([
+        [first.id, first],
+        [second.id, second],
+      ]),
+    });
+    playTrack(first.id);
+    await settle();
+    let fail!: (error: Error) => void;
+    backend.playerLoad.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+    );
+    playTrack(second.id);
+    await settle();
+    togglePlay();
+    togglePlay();
+    seek(30);
+    fail(new Error("no such file"));
+    await settle();
+    expect(backend.playerPlay).not.toHaveBeenCalled();
+    expect(backend.playerSeek).not.toHaveBeenCalled();
+    expect(usePlayer.getState()).toMatchObject({
+      playing: false,
+      position: 30,
+      error: "no such file",
+    });
+  });
+});
+
+describe("a file playing from Check", () => {
+  const item = {
+    id: 1,
+    display_path: "old.flac",
+    duration_ms: 60_000,
+  } as CheckedFile;
+
+  it("isn't mistaken for the same number in the next check", async () => {
+    vi.useFakeTimers();
+    backend.checkPlay.mockResolvedValue({ ...playing, position_sec: 0 });
+    playCheckedItem(item);
+    await vi.advanceTimersByTimeAsync(0);
+    resetCheck();
+    expect(usePlayer.getState().currentCheckTitle).toBe("old.flac");
+    expect(usePlayer.getState().currentCheckId).not.toBe(1);
+
+    backend.checkPlay.mockClear();
+    playCheckedItemAt({ ...item, display_path: "new.flac" }, 12);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(backend.checkPlay).toHaveBeenCalledExactlyOnceWith(1, true);
+    expect(usePlayer.getState().currentCheckTitle).toBe("new.flac");
+  });
+
+  it("says so when Quick Double had the engine and the check is gone", async () => {
+    vi.useFakeTimers();
+    backend.checkPlay.mockResolvedValue({ ...playing, position_sec: 0 });
+    playCheckedItem(item);
+    await vi.advanceTimersByTimeAsync(0);
+    await pauseForQuickDouble();
+    resetCheck();
+    backend.checkPlay.mockClear();
+    togglePlay();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(backend.checkPlay).not.toHaveBeenCalled();
+    expect(usePlayer.getState()).toMatchObject({
+      playing: false,
+      error: "Check this file again to play it.",
     });
   });
 });

@@ -1,0 +1,2 @@
+- **Sync** now checks its preview again when you apply. If your library changed since, it shows you the new changes and waits for another click instead of writing something you haven't seen.
+- **Comment tags** in **Sync** now wait for a running background job instead of writing to the same files at the same time.

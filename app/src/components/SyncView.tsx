@@ -20,8 +20,14 @@ import type {
   TraktorSyncPlan,
   TraktorSyncReport,
 } from "../lib/types";
+import {
+  notifySyncError,
+  useSyncPlan,
+  type SyncTarget,
+} from "../hooks/useSyncPlan";
 import { confirmAction } from "../store/confirm";
 import { reloadTracks } from "../store/library";
+import { useJobs } from "../store/jobs";
 import { notify, notifyError } from "../store/toasts";
 import { setView, updateTable, useUi } from "../store/ui";
 import { UsbExportSection } from "./UsbExportSection";
@@ -249,6 +255,31 @@ function SeratoReportView({ report }: { report: SeratoSyncReport }) {
   );
 }
 
+const SERATO: SyncTarget<SeratoSyncPlan[], SeratoSyncReport> = {
+  plan: () => backend.planSeratoSync(null),
+  upToDate: (plans) =>
+    plans.every(
+      (plan) =>
+        plan.files.every((file) => file.action.action === "unchanged") &&
+        plan.neworder.added.length === 0 &&
+        plan.neworder.removed.length === 0,
+    ),
+  confirm: (plans) => ({
+    title: "Write Serato crates?",
+    body: `Overtone backs up each _Serato_ folder first, then writes ${plans.length} ${
+      plans.length === 1 ? "folder" : "folders"
+    } as previewed. Keep Serato closed until it finishes.`,
+    confirmLabel: "Apply to Serato",
+  }),
+  write: async () => {
+    const report = await backend.applySeratoSync(null);
+    notify("Serato crates written.");
+    return report;
+  },
+  previewError: "Couldn't preview the Serato sync",
+  writeError: "Serato sync failed",
+};
+
 function SeratoSection({
   running,
   onApplied,
@@ -256,54 +287,15 @@ function SeratoSection({
   running: RunningApps | null;
   onApplied: () => void;
 }) {
-  const [plans, setPlans] = useState<SeratoSyncPlan[] | null>(null);
-  const [report, setReport] = useState<SeratoSyncReport | null>(null);
-  const [busy, setBusy] = useState<"plan" | "apply" | null>(null);
+  const {
+    plan: plans,
+    report,
+    busy,
+    preview,
+    apply,
+  } = useSyncPlan(SERATO, onApplied);
   const seratoRunning = running?.serato ?? false;
-
-  const preview = async () => {
-    setBusy("plan");
-    try {
-      setPlans(await backend.planSeratoSync(null));
-      setReport(null);
-    } catch (error) {
-      notifyError(`Couldn't preview the Serato sync: ${errorMessage(error)}`);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const apply = async () => {
-    if (!plans) return;
-    const ok = await confirmAction({
-      title: "Write Serato crates?",
-      body: `Overtone backs up each _Serato_ folder first, then writes ${plans.length} ${
-        plans.length === 1 ? "folder" : "folders"
-      } as previewed. Keep Serato closed until it finishes.`,
-      confirmLabel: "Apply to Serato",
-    });
-    if (!ok) return;
-    setBusy("apply");
-    try {
-      setReport(await backend.applySeratoSync(null));
-      setPlans(null);
-      notify("Serato crates written.");
-      onApplied();
-    } catch (error) {
-      notifyError(`Serato sync failed: ${errorMessage(error)}`);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const noChanges =
-    plans !== null &&
-    plans.every(
-      (plan) =>
-        plan.files.every((file) => file.action.action === "unchanged") &&
-        plan.neworder.added.length === 0 &&
-        plan.neworder.removed.length === 0,
-    );
+  const noChanges = plans !== null && SERATO.upToDate(plans);
 
   return (
     <SyncTargetCard
@@ -337,7 +329,7 @@ function SeratoSection({
             }
             onClick={() => void apply()}
           >
-            {busy === "apply" ? "Applying…" : "Apply"}
+            {busy === "write" ? "Applying…" : "Apply"}
           </button>
         </>
       }
@@ -379,54 +371,61 @@ function MirrorReportView({ report }: { report: MirrorReport }) {
   );
 }
 
+const COMMENT_TAGS: SyncTarget<CommentChange[], MirrorReport> = {
+  plan: () => backend.planTagMirror(null),
+  upToDate: (changes) => changes.length === 0,
+  confirm: (changes) => ({
+    title: "Write Comment tags?",
+    body: `This rewrites the Comment tag in ${changes.length} audio files. Overtone keeps each original Comment so you can restore it.`,
+    confirmLabel: "Write tags",
+    danger: true,
+  }),
+  write: () => backend.applyTagMirror(null),
+  previewError: "Couldn't preview Comment tags",
+  writeError: "Couldn't write Comment tags",
+};
+
 function TagMirrorSection({ onApplied }: { onApplied: () => void }) {
-  const [changes, setChanges] = useState<CommentChange[] | null>(null);
-  const [report, setReport] = useState<MirrorReport | null>(null);
-  const [busy, setBusy] = useState<"plan" | "apply" | "restore" | null>(null);
+  const {
+    plan: changes,
+    setPlan: setChanges,
+    report,
+    setReport,
+    busy,
+    setBusy,
+    preview,
+    apply,
+  } = useSyncPlan(COMMENT_TAGS, () => {
+    onApplied();
+    void reloadTracks();
+  });
+  const [restoring, setRestoring] = useState(false);
+  // The backend writes files for one job at a time.
+  const jobRunning = useJobs((s) => s.background.running || s.audit.running);
+  const jobNote = jobRunning
+    ? "Wait for the background job to finish"
+    : undefined;
 
-  const preview = async () => {
-    setBusy("plan");
-    try {
-      setChanges(await backend.planTagMirror(null));
-      setReport(null);
-    } catch (error) {
-      notifyError(`Couldn't preview Comment tags: ${errorMessage(error)}`);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const write = async (kind: "apply" | "restore") => {
-    const ok = await confirmAction(
-      kind === "apply"
-        ? {
-            title: "Write Comment tags?",
-            body: `This rewrites the Comment tag in ${changes?.length ?? 0} audio files. Overtone keeps each original Comment so you can restore it.`,
-            confirmLabel: "Write tags",
-            danger: true,
-          }
-        : {
-            title: "Restore original Comments?",
-            body: "This writes back the Comment each file had before Overtone first changed it.",
-            confirmLabel: "Restore",
-            danger: true,
-          },
-    );
+  const restore = async () => {
+    const ok = await confirmAction({
+      title: "Restore original Comments?",
+      body: "This writes back the Comment each file had before Overtone first changed it.",
+      confirmLabel: "Restore",
+      danger: true,
+    });
     if (!ok) return;
-    setBusy(kind);
+    setBusy("write");
+    setRestoring(true);
     try {
-      const result =
-        kind === "apply"
-          ? await backend.applyTagMirror(null)
-          : await backend.restoreComments();
-      setReport(result);
+      setReport(await backend.restoreComments());
       setChanges(null);
       onApplied();
       await reloadTracks();
     } catch (error) {
-      notifyError(`Couldn't write Comment tags: ${errorMessage(error)}`);
+      notifySyncError(COMMENT_TAGS.writeError, error);
     } finally {
       setBusy(null);
+      setRestoring(false);
     }
   };
 
@@ -448,18 +447,22 @@ function TagMirrorSection({ onApplied }: { onApplied: () => void }) {
           <button
             type="button"
             className="btn btn-danger"
-            disabled={busy !== null || !changes || changes.length === 0}
-            onClick={() => void write("apply")}
+            disabled={
+              busy !== null || jobRunning || !changes || changes.length === 0
+            }
+            title={jobNote}
+            onClick={() => void apply()}
           >
-            {busy === "apply" ? "Writing…" : "Apply"}
+            {busy === "write" && !restoring ? "Writing…" : "Apply"}
           </button>
           <button
             type="button"
             className="btn"
-            disabled={busy !== null}
-            onClick={() => void write("restore")}
+            disabled={busy !== null || jobRunning}
+            title={jobNote}
+            onClick={() => void restore()}
           >
-            {busy === "restore" ? "Restoring…" : "Restore originals"}
+            {restoring ? "Restoring…" : "Restore originals"}
           </button>
         </>
       }
@@ -505,6 +508,21 @@ function TagMirrorSection({ onApplied }: { onApplied: () => void }) {
   );
 }
 
+const REKORDBOX_XML: SyncTarget<RekordboxExportPlan, RekordboxExportReport> = {
+  plan: () => backend.planRekordboxExport(null),
+  upToDate: (plan) => !plan.changed,
+  confirm: (plan) => ({
+    title: "Write rekordbox.xml?",
+    body: `Overtone writes ${plan.playlist_count} playlists with ${plan.track_count} tracks to\n${plan.path}${
+      plan.exists ? "\n\nThe current file is backed up first." : ""
+    }`,
+    confirmLabel: "Export",
+  }),
+  write: () => backend.exportRekordboxXml(null),
+  previewError: "Couldn't preview the Rekordbox export",
+  writeError: "Rekordbox export failed",
+};
+
 /** Writes vibes as playlists into a rekordbox.xml that Rekordbox imports. */
 export function RekordboxSection({
   running,
@@ -513,45 +531,10 @@ export function RekordboxSection({
   running: RunningApps | null;
   onApplied: () => void;
 }) {
-  const [plan, setPlan] = useState<RekordboxExportPlan | null>(null);
-  const [report, setReport] = useState<RekordboxExportReport | null>(null);
-  const [busy, setBusy] = useState<"plan" | "export" | null>(null);
-
-  const preview = async () => {
-    setBusy("plan");
-    try {
-      setPlan(await backend.planRekordboxExport(null));
-      setReport(null);
-    } catch (error) {
-      notifyError(
-        `Couldn't preview the Rekordbox export: ${errorMessage(error)}`,
-      );
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const exportXml = async () => {
-    if (!plan) return;
-    const ok = await confirmAction({
-      title: "Write rekordbox.xml?",
-      body: `Overtone writes ${plan.playlist_count} playlists with ${plan.track_count} tracks to\n${plan.path}${
-        plan.exists ? "\n\nThe current file is backed up first." : ""
-      }`,
-      confirmLabel: "Export",
-    });
-    if (!ok) return;
-    setBusy("export");
-    try {
-      setReport(await backend.exportRekordboxXml(null));
-      setPlan(null);
-      onApplied();
-    } catch (error) {
-      notifyError(`Rekordbox export failed: ${errorMessage(error)}`);
-    } finally {
-      setBusy(null);
-    }
-  };
+  const { plan, report, busy, preview, apply } = useSyncPlan(
+    REKORDBOX_XML,
+    onApplied,
+  );
 
   return (
     <SyncTargetCard
@@ -576,9 +559,9 @@ export function RekordboxSection({
             className="btn btn-primary"
             disabled={busy !== null || plan === null || !plan.changed}
             title={plan === null ? "Preview the export first" : undefined}
-            onClick={() => void exportXml()}
+            onClick={() => void apply()}
           >
-            {busy === "export" ? "Exporting…" : "Export"}
+            {busy === "write" ? "Exporting…" : "Export"}
           </button>
         </>
       }
@@ -658,6 +641,19 @@ const TAG_ACTION_LABELS: Record<RekordboxTagChange["action"], string> = {
   delete: "Remove tag",
 };
 
+const REKORDBOX_TAGS: SyncTarget<RekordboxTagPlan, RekordboxTagReport> = {
+  plan: () => backend.planRekordboxTags(null),
+  upToDate: (plan) => !plan.changed,
+  confirm: (plan) => ({
+    title: "Update Rekordbox's database?",
+    body: `Overtone writes ${plan.tags.length} My Tags into the Overtone category of\n${plan.db_path}\n\nIt backs up the database first, edits and checks a copy, then replaces the original. Your own My Tags stay as they are.`,
+    confirmLabel: "Apply",
+  }),
+  write: () => backend.applyRekordboxTags(null),
+  previewError: "Couldn't preview the My Tag sync",
+  writeError: "My Tag sync failed",
+};
+
 /** Writes vibes as My Tags in Rekordbox's own database. */
 export function RekordboxTagsSection({
   running,
@@ -666,45 +662,13 @@ export function RekordboxTagsSection({
   running: RunningApps | null;
   onApplied: () => void;
 }) {
-  const [plan, setPlan] = useState<RekordboxTagPlan | null>(null);
-  const [report, setReport] = useState<RekordboxTagReport | null>(null);
-  const [busy, setBusy] = useState<"plan" | "apply" | null>(null);
+  const { plan, report, busy, preview, apply } = useSyncPlan(
+    REKORDBOX_TAGS,
+    onApplied,
+  );
   const blocked =
     (running?.rekordbox ?? false) ||
     (plan !== null && (plan.rekordbox_running || plan.agent_running));
-
-  const preview = async () => {
-    setBusy("plan");
-    try {
-      setPlan(await backend.planRekordboxTags(null));
-      setReport(null);
-    } catch (error) {
-      notifyError(`Couldn't preview the My Tag sync: ${errorMessage(error)}`);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const apply = async () => {
-    if (!plan) return;
-    const ok = await confirmAction({
-      title: "Update Rekordbox's database?",
-      body: `Overtone writes ${plan.tags.length} My Tags into the Overtone category of\n${plan.db_path}\n\nIt backs up the database first, edits and checks a copy, then replaces the original. Your own My Tags stay as they are.`,
-      confirmLabel: "Apply",
-    });
-    if (!ok) return;
-    setBusy("apply");
-    try {
-      setReport(await backend.applyRekordboxTags(null));
-      setPlan(null);
-      onApplied();
-    } catch (error) {
-      notifyError(`My Tag sync failed: ${errorMessage(error)}`);
-    } finally {
-      setBusy(null);
-    }
-  };
-
   const tagRows = plan?.tags.filter((tag) => tag.action !== "unchanged") ?? [];
 
   return (
@@ -740,7 +704,7 @@ export function RekordboxTagsSection({
             }
             onClick={() => void apply()}
           >
-            {busy === "apply" ? "Applying…" : "Apply"}
+            {busy === "write" ? "Applying…" : "Apply"}
           </button>
         </>
       }
@@ -825,6 +789,19 @@ export function RekordboxTagsSection({
   );
 }
 
+const TRAKTOR: SyncTarget<TraktorSyncPlan, TraktorSyncReport> = {
+  plan: () => backend.planTraktorSync(null),
+  upToDate: (plan) => !plan.changed,
+  confirm: (plan) => ({
+    title: "Update Traktor's collection?",
+    body: `Overtone writes ${plan.playlists.length} playlists with ${plan.track_count} tracks into the Overtone folder of\n${plan.collection}\n\nNothing else in the collection changes, and the file is backed up first.`,
+    confirmLabel: "Apply",
+  }),
+  write: () => backend.applyTraktorSync(null),
+  previewError: "Couldn't preview the Traktor sync",
+  writeError: "Traktor sync failed",
+};
+
 /** Writes vibes as playlists into Traktor's collection.nml. */
 export function TraktorSection({
   running,
@@ -833,42 +810,11 @@ export function TraktorSection({
   running: RunningApps | null;
   onApplied: () => void;
 }) {
-  const [plan, setPlan] = useState<TraktorSyncPlan | null>(null);
-  const [report, setReport] = useState<TraktorSyncReport | null>(null);
-  const [busy, setBusy] = useState<"plan" | "apply" | null>(null);
+  const { plan, report, busy, preview, apply } = useSyncPlan(
+    TRAKTOR,
+    onApplied,
+  );
   const traktorRunning = running?.traktor ?? false;
-
-  const preview = async () => {
-    setBusy("plan");
-    try {
-      setPlan(await backend.planTraktorSync(null));
-      setReport(null);
-    } catch (error) {
-      notifyError(`Couldn't preview the Traktor sync: ${errorMessage(error)}`);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const apply = async () => {
-    if (!plan) return;
-    const ok = await confirmAction({
-      title: "Update Traktor's collection?",
-      body: `Overtone writes ${plan.playlists.length} playlists with ${plan.track_count} tracks into the Overtone folder of\n${plan.collection}\n\nNothing else in the collection changes, and the file is backed up first.`,
-      confirmLabel: "Apply",
-    });
-    if (!ok) return;
-    setBusy("apply");
-    try {
-      setReport(await backend.applyTraktorSync(null));
-      setPlan(null);
-      onApplied();
-    } catch (error) {
-      notifyError(`Traktor sync failed: ${errorMessage(error)}`);
-    } finally {
-      setBusy(null);
-    }
-  };
 
   return (
     <SyncTargetCard
@@ -903,7 +849,7 @@ export function TraktorSection({
             }
             onClick={() => void apply()}
           >
-            {busy === "apply" ? "Applying…" : "Apply"}
+            {busy === "write" ? "Applying…" : "Apply"}
           </button>
         </>
       }

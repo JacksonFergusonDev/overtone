@@ -1,0 +1,2 @@
+- A half-typed metadata edit no longer carries over to the next track you select, where saving it would have changed the wrong track.
+- **Discard the copy** now asks before it deletes a converted FLAC, and says so if it fails.

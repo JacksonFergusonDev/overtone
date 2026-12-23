@@ -1,0 +1,3 @@
+- **Quick Double** goes back to the pair you were hearing when another pair can't be loaded, instead of showing it as stopped while it plays on.
+- Pausing while a **Quick Double** pair loads now keeps the new pair paused, and a library track you pause while a pair loads plays again when you press play.
+- A library track that changes while a **Quick Double** pair loads no longer stops the pair from loading.

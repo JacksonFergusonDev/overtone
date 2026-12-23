@@ -1,7 +1,7 @@
 import { matchesMedia, PHONE_LAYOUT } from "../hooks/useMediaQuery";
 import { selectSet, useSets } from "../store/sets";
 import { closeContextMenu, useContextMenu } from "../store/contextMenu";
-import { settleConfirm } from "../store/confirm";
+import { settleChoice, settleConfirm, useConfirm } from "../store/confirm";
 import { closeInfo, useInfo } from "../store/info";
 import { setDoubleSheetOpen, useQuickDouble } from "../store/quickDouble";
 import {
@@ -34,7 +34,8 @@ export function handleAndroidBack(): boolean {
   }
   const ui = useUi.getState();
   if (ui.modal === "confirm") {
-    settleConfirm(false);
+    if (useConfirm.getState().choiceRequest) settleChoice(null);
+    else settleConfirm(false);
     return true;
   }
   if (ui.modal !== null) {

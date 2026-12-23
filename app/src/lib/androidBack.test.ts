@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleAndroidBack } from "./androidBack";
+import { chooseAction, useConfirm } from "../store/confirm";
 import {
   openModal,
   resetUi,
@@ -25,6 +26,19 @@ describe("handleAndroidBack", () => {
     expect(handleAndroidBack()).toBe(true);
     expect(useUi.getState().modal).toBeNull();
     expect(useUi.getState().view).toBe("sync");
+  });
+
+  it("dismisses a dialog that offers several actions", async () => {
+    const chosen = chooseAction({
+      title: "Remove folder?",
+      body: "",
+      choices: [],
+      dismissLabel: "Cancel",
+    });
+    expect(handleAndroidBack()).toBe(true);
+    expect(useConfirm.getState().choiceRequest).toBeNull();
+    expect(useUi.getState().modal).toBeNull();
+    await expect(chosen).resolves.toBeNull();
   });
 
   it("leaves fullscreen Visualizer before the tab", () => {

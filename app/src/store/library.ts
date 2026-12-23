@@ -60,6 +60,7 @@ export const useLibrary = create<LibraryState>(() => initialState);
 
 /** Test helper: back to an empty, unloaded library. */
 export function resetLibrary(): void {
+  pendingChanges.clear();
   waveformRequests.clear();
   spectrogramRequests.clear();
   useLibrary.setState(initialState, true);
@@ -145,25 +146,62 @@ export async function importKeyBpm(): Promise<void> {
   }
 }
 
+/** Counts edits to tracks and vibes, so a reload knows if it read around one. */
+let changes = 0;
+const pendingChanges = new Set<Promise<unknown>>();
+
+/** Runs an edit, making a reload that overlaps it read the library again. */
+async function changing<T>(edit: () => Promise<T>): Promise<T> {
+  changes += 1;
+  const running = edit();
+  pendingChanges.add(running);
+  try {
+    return await running;
+  } finally {
+    changes += 1;
+    pendingChanges.delete(running);
+  }
+}
+
+let reloadsStarted = 0;
+let reloadShown = 0;
+
 /** Re-reads every track and the status, for example after a scan or audit. */
 export async function reloadTracks(): Promise<void> {
+  const reload = ++reloadsStarted;
   try {
-    const [status, tracks, vibes, damaged, importProblems] = await Promise.all([
-      backend.appStatus(),
-      backend.listTracks(),
-      backend.listVibes(),
-      backend.damagedTracks(),
-      backend.importProblemTracks(),
-    ]);
-    // An audit may have produced new reports, so drop cached spectrograms.
-    useLibrary.setState({
-      status,
-      vibes,
-      ...indexTracks(tracks),
-      damaged: new Set(damaged),
-      importProblems: new Set(importProblems),
-      spectrograms: new Map(),
-    });
+    for (;;) {
+      const before = changes;
+      const [status, tracks, vibes, damaged, importProblems] =
+        await Promise.all([
+          backend.appStatus(),
+          backend.listTracks(),
+          backend.listVibes(),
+          backend.damagedTracks(),
+          backend.importProblemTracks(),
+        ]);
+      // A reload that started later already showed something newer.
+      if (reload < reloadShown) break;
+      if (changes !== before || pendingChanges.size > 0) {
+        await Promise.allSettled(pendingChanges);
+        continue;
+      }
+      reloadShown = reload;
+      // An audit may have produced new reports, so drop cached spectrograms
+      // and ask again for waveforms that weren't there yet.
+      useLibrary.setState((state) => ({
+        status,
+        vibes,
+        ...indexTracks(tracks),
+        damaged: new Set(damaged),
+        importProblems: new Set(importProblems),
+        spectrograms: new Map(),
+        waveforms: new Map(
+          [...state.waveforms].filter(([, peaks]) => peaks !== null),
+        ),
+      }));
+      break;
+    }
   } catch (error) {
     notifyError(`Couldn't reload the library: ${errorMessage(error)}`);
   }
@@ -176,6 +214,7 @@ export async function reloadVibes(): Promise<void> {
 }
 
 export function replaceTrack(track: Track): void {
+  changes += 1;
   useLibrary.setState((state) => {
     const tracks = new Map(state.tracks);
     tracks.set(track.id, track);
@@ -220,8 +259,11 @@ export async function toggleVibe(
       : track.vibes.filter((id) => id !== vibeId),
   }));
   try {
-    if (assign) await backend.assignVibe(targets, vibeId);
-    else await backend.unassignVibe(targets, vibeId);
+    await changing(() =>
+      assign
+        ? backend.assignVibe(targets, vibeId)
+        : backend.unassignVibe(targets, vibeId),
+    );
   } catch (error) {
     // Put back the exact previous objects, unless something newer replaced them.
     useLibrary.setState((state) => {
@@ -242,7 +284,7 @@ export async function toggleVibe(
 
 /** Creates a vibe (and any missing parents) and returns it. */
 export async function createVibe(path: string): Promise<Vibe> {
-  const vibe = await backend.createVibe(path);
+  const vibe = await changing(() => backend.createVibe(path));
   // Parents may have been created too, so re-list.
   try {
     await reloadVibes();
@@ -260,7 +302,7 @@ export async function renameVibe(
   vibeId: VibeId,
   newPath: string,
 ): Promise<Vibe> {
-  const vibe = await backend.renameVibe(vibeId, newPath);
+  const vibe = await changing(() => backend.renameVibe(vibeId, newPath));
   await reloadVibes();
   return vibe;
 }
@@ -269,7 +311,7 @@ export async function moveVibe(
   vibeId: VibeId,
   parentId: VibeId | null,
 ): Promise<Vibe> {
-  const vibe = await backend.moveVibe(vibeId, parentId);
+  const vibe = await changing(() => backend.moveVibe(vibeId, parentId));
   await reloadVibes();
   return vibe;
 }
@@ -277,7 +319,7 @@ export async function moveVibe(
 /** Deletes a vibe and the vibes nested below it. Tracks are not touched. */
 export async function deleteVibe(vibeId: VibeId): Promise<void> {
   const removed = vibeWithDescendants(useLibrary.getState().vibes, vibeId);
-  await backend.deleteVibe(vibeId);
+  await changing(() => backend.deleteVibe(vibeId));
   useLibrary.setState((state) => {
     const tracks = new Map(state.tracks);
     for (const [id, track] of state.tracks) {
@@ -297,14 +339,17 @@ export async function setReview(
   trackId: TrackId,
   review: ReviewStatus,
 ): Promise<Track> {
-  const track = await backend.setReview(trackId, review);
+  const track = await changing(() => backend.setReview(trackId, review));
   replaceTrack(track);
   return track;
 }
 
 const waveformRequests = new Map<TrackId, Promise<WaveformPeaks | null>>();
 
-/** Fetches a track's waveform once and caches it, including a null result. */
+/**
+ * Fetches a track's waveform once and caches it. A null result is kept until
+ * the next reload, and a failure isn't kept.
+ */
 export function loadWaveform(trackId: TrackId): Promise<WaveformPeaks | null> {
   const cached = useLibrary.getState().waveforms;
   if (cached.has(trackId)) return Promise.resolve(cached.get(trackId) ?? null);
@@ -312,16 +357,18 @@ export function loadWaveform(trackId: TrackId): Promise<WaveformPeaks | null> {
   if (!request) {
     request = backend
       .trackWaveform(trackId)
-      .catch(() => null)
-      .then((peaks) => {
-        waveformRequests.delete(trackId);
-        useLibrary.setState((state) => {
-          const waveforms = new Map(state.waveforms);
-          waveforms.set(trackId, peaks);
-          return { waveforms };
-        });
-        return peaks;
-      });
+      .then(
+        (peaks) => {
+          useLibrary.setState((state) => {
+            const waveforms = new Map(state.waveforms);
+            waveforms.set(trackId, peaks);
+            return { waveforms };
+          });
+          return peaks;
+        },
+        () => null,
+      )
+      .finally(() => waveformRequests.delete(trackId));
     waveformRequests.set(trackId, request);
   }
   return request;
