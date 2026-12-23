@@ -1,0 +1,1 @@
+- When one Apple on-device feature stops responding during its availability check, only that feature is marked as failed, not all of them.
