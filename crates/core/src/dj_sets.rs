@@ -531,7 +531,10 @@ mod tests {
             saved.revision.file_change
         );
 
-        assert_eq!(catalog(&library).unwrap().recordings, [before.clone()]);
+        assert_eq!(
+            catalog(&library).unwrap().recordings,
+            std::slice::from_ref(&before)
+        );
         assert_eq!(analysis(&library, &before.path).unwrap(), saved.analysis);
     }
 
