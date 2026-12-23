@@ -70,11 +70,12 @@ use super::spectrum::{FLOOR_DB, Summary};
 // | VERY_STEEP_DB_PER_OCT       | 600 dB/oct | Slope needed to call a 17.2-19.6 kHz wall Suspect           |
 // | SOFT_STEEPNESS_DB_PER_OCT   | 80 dB/oct  | Below this a drop is a roll-off, not a wall                 |
 // | FLOOR_MAX_SPREAD_DB         | 8 dB       | Std dev of the floor 0.5-1.5 kHz above a hard wall          |
-// | SHELF_MIN_HZ..SHELF_MAX_HZ  | 0.4-1.3 k  | Width of a faint shelf between a sharp step and the floor   |
+// | SHELF_MIN_HZ..SHELF_MAX_HZ  | 0.4-2.5 k  | Width of a faint shelf between a sharp step and the floor   |
 // | SHELF_STEP_MAX_HZ           | 17 kHz     | Highest step treated as a two-step edge (sfb21 boundary)    |
-// | SHELF_BELOW_DB              | 12 dB      | A shelf sits at least this far under the music              |
-// | STEP_MIN_DB                 | 12 dB      | Fall across 400 Hz at the top of a shelf: a step, not a fade |
-// | SHELF_OVER_FLOOR_DB         | 10 dB      | A shelf sits at least this far over the floor               |
+// | SHELF_BELOW_DB              | 12 dB      | A shelf averages at least this far under the music          |
+// | SHELF_PEAK_BELOW_DB         | 8 dB       | Nothing on the shelf rises closer than this to the music    |
+// | STEP_MIN_DB                 | 12 dB      | Fall across 500 Hz at the top of a shelf: a step, not a fade |
+// | SHELF_OVER_FLOOR_DB         | 6 dB       | A shelf sits at least this far over the floor               |
 // | OPUS_EDGE_HZ                | 20 kHz     | Opus's last band edge; nothing is coded above it            |
 // | OPUS_MIN/MAX_STEP_DB        | 15.5-40 dB | Step at that edge onto a flat floor of codec leakage        |
 // | OPUS_FLOOR_MAX_SPREAD_DB    | 1.2 dB     | Std dev of that floor from 20.25 kHz to the top             |
@@ -123,21 +124,27 @@ pub const VERY_STEEP_DB_PER_OCT: f32 = 600.0;
 /// Below this slope a drop is a roll-off, not a wall.
 pub const SOFT_STEEPNESS_DB_PER_OCT: f32 = 80.0;
 /// Width of the faint shelf in a LAME-style two-step edge: a sharp step at
-/// the encoder's sfb21 boundary, sparse content for a few hundred hertz,
-/// then the floor. The cutoff is the step, not the end of the shelf.
+/// the encoder's sfb21 boundary, sparse content for a few hundred hertz to
+/// about two kilohertz, then the floor. The cutoff is the step, not the end
+/// of the shelf. Covers the full span over which `find_wall`'s +/-1 kHz drop
+/// window can merge the two steps into one cluster.
 pub const SHELF_MIN_HZ: f32 = 400.0;
-pub const SHELF_MAX_HZ: f32 = 1300.0;
-/// The step of a two-step edge sits at the MP3 sfb21 boundary, about
-/// 16 kHz at 44.1 kHz. Higher up, a "shelf" is the transition band of an
-/// encoder's or a master's own low-pass, and its end is the cutoff.
+pub const SHELF_MAX_HZ: f32 = 2500.0;
+/// The step of a two-step edge sits at or below the MP3 sfb21 boundary,
+/// about 16 kHz at 44.1 kHz. Higher up, a "shelf" is the transition band of
+/// an encoder's or a master's own low-pass, and its end is the cutoff.
 pub const SHELF_STEP_MAX_HZ: f32 = 17_000.0;
-/// A shelf sits at least this far under the music below the step.
+/// A shelf averages at least this far under the music just below the step.
 pub const SHELF_BELOW_DB: f32 = 12.0;
-/// Fall across 400 Hz at the top of a shelf. A gentle fade into a wall
+/// No point on the shelf may rise closer than this to the music below it.
+/// Tolerates small ripples in the shelf while rejecting a second band of
+/// real treble.
+pub const SHELF_PEAK_BELOW_DB: f32 = 8.0;
+/// Fall across 500 Hz at the top of a shelf. A gentle fade into a wall
 /// falls a few dB here; an encoder step falls 20 or more.
 pub const STEP_MIN_DB: f32 = 12.0;
 /// A shelf sits at least this far over the floor past the wall.
-pub const SHELF_OVER_FLOOR_DB: f32 = 10.0;
+pub const SHELF_OVER_FLOOR_DB: f32 = 6.0;
 /// Opus codes nothing above its last band edge, 20 kHz, whatever the
 /// bitrate. Decoded, the band above holds only a flat wash of leakage from
 /// the codec's short-overlap windows, 13-30 dB under the music: far louder
@@ -523,29 +530,60 @@ impl Grid {
 
     /// The sharp step above a faint shelf that ends at `end`, the halfway
     /// point of a wall whose floor sits at `floor`. With a LAME-style
-    /// two-step edge, halfway down the whole fall lands at the end of the
-    /// shelf, which overstates the low-pass by up to a kilohertz. The wall's
-    /// shape (steepness, floor) is still measured at `end`, so only the
-    /// reported frequency moves.
+    /// two-step edge, `find_wall` can merge both steps and land halfway down
+    /// the shelf-to-floor drop, overstating the low-pass by up to two
+    /// kilohertz. The wall's shape (steepness, floor) is still measured at
+    /// `end`, so only the reported frequency moves.
     fn step_above_shelf(&self, end: f32, floor: f32) -> Option<f32> {
-        let music = self.mean(end - SHELF_MAX_HZ - 900.0, end - SHELF_MAX_HZ)?;
-        let shelf_level = music - SHELF_BELOW_DB;
-        // Walk down from the end of the shelf while the curve stays under
-        // the music; `start` ends on the lowest point of the shelf.
-        let mut start = end;
-        while self.at(start - GRID_HZ) < shelf_level {
-            start -= GRID_HZ;
-            if start - GRID_HZ < end - SHELF_MAX_HZ {
-                // No step within reach: a long fade, not a shelf.
-                return None;
-            }
-        }
-        if end - start < SHELF_MIN_HZ || start > SHELF_STEP_MAX_HZ {
+        let lo = (end - SHELF_MAX_HZ).max(SCAN_MIN_HZ);
+        let hi = (end - SHELF_MIN_HZ).min(SHELF_STEP_MAX_HZ);
+        if lo > hi {
             return None;
         }
-        let step = self.at(start - 200.0) - self.at(start + 200.0);
-        let shelf = self.mean(start + 100.0, end - 150.0)?;
-        (step >= STEP_MIN_DB && shelf - floor >= SHELF_OVER_FLOOR_DB).then_some(start)
+        let mut best: Option<(f32, f32, f32, f32)> = None;
+        let mut s = (lo / GRID_HZ).ceil() * GRID_HZ;
+        while s <= hi {
+            let Some(upper) = self.mean(s - 350.0, s - 150.0) else {
+                s += GRID_HZ;
+                continue;
+            };
+            let lower_hi = (s + 350.0).min(end - 150.0);
+            let Some(lower) = self.mean(s + 150.0, lower_hi) else {
+                s += GRID_HZ;
+                continue;
+            };
+            let step = upper - lower;
+            if step >= STEP_MIN_DB {
+                let valid = (|| {
+                    let music = self.mean(s - 900.0, s - 200.0)?;
+                    let shelf = self.mean(s + 150.0, end - 150.0)?;
+                    let shelf_max = Self::max(self.smooth.get(self.range(s + 200.0, end - 150.0)))?;
+                    Some(
+                        music - shelf >= SHELF_BELOW_DB
+                            && music - shelf_max >= SHELF_PEAK_BELOW_DB
+                            && shelf - floor >= SHELF_OVER_FLOOR_DB,
+                    )
+                })()
+                .unwrap_or(false);
+                if valid && best.is_none_or(|(_, best_step, _, _)| step > best_step) {
+                    best = Some((s, step, upper, lower));
+                }
+            }
+            s += GRID_HZ;
+        }
+        let (peak, _, upper, lower) = best?;
+        let mid = f32::midpoint(upper, lower);
+        let mut cutoff = peak;
+        if self.at(cutoff) >= mid {
+            while cutoff + GRID_HZ <= (peak + 250.0).min(hi) && self.at(cutoff + GRID_HZ) >= mid {
+                cutoff += GRID_HZ;
+            }
+        } else {
+            while cutoff - GRID_HZ >= (peak - 250.0).max(lo) && self.at(cutoff) < mid {
+                cutoff -= GRID_HZ;
+            }
+        }
+        Some(cutoff)
     }
 
     /// The Opus fingerprint: a sharp step at 20 kHz onto a floor that stays
@@ -1155,6 +1193,49 @@ mod tests {
         assert!((wall.cutoff_hz - 15_500.0).abs() <= 100.0, "{wall:?}");
         assert!(wall.shelf_end_hz >= 16_500.0, "{wall:?}");
         assert_eq!(wall.kind, WallKind::Hard);
+    }
+
+    #[test]
+    fn wide_two_step_shelf_is_placed_at_the_sharp_step() {
+        // Music to 15.0 kHz, a 1.6 kHz faint shelf to 16.6 kHz (30 dB under
+        // music), then a 36 dB drop to the floor. `find_wall` merges both
+        // steps and lands at 16.6 kHz; `step_above_shelf` moves the cutoff
+        // back to 15.0 kHz.
+        let wall = wall_of(|f| match f {
+            f if f < 15_000.0 => -55.0,
+            f if f < 16_600.0 => -85.0,
+            _ => -121.0,
+        });
+        assert!((wall.cutoff_hz - 15_000.0).abs() <= 100.0, "{wall:?}");
+        assert!((wall.shelf_end_hz - 16_600.0).abs() <= 100.0, "{wall:?}");
+        assert_eq!(wall.kind, WallKind::Hard);
+    }
+
+    #[test]
+    fn faint_shelf_with_ripple_is_still_placed_at_the_sharp_step() {
+        // Shelf sits only 8 dB over the floor and has a small 3 dB bump in
+        // the middle.
+        let wall = wall_of(|f| match f {
+            f if f < 15_000.0 => -55.0,
+            f if (15_700.0..15_900.0).contains(&f) => -89.0,
+            f if f < 16_600.0 => -92.0,
+            _ => -100.0,
+        });
+        assert!((wall.cutoff_hz - 15_000.0).abs() <= 100.0, "{wall:?}");
+        assert_eq!(wall.kind, WallKind::Hard);
+    }
+
+    #[test]
+    fn dip_that_returns_to_music_before_wall_keeps_the_wall() {
+        // A notch around 15.0 kHz followed by real treble returning to music
+        // level at 15.7-16.6 kHz is not a shelf.
+        let wall = wall_of(|f| match f {
+            f if f < 15_000.0 => 10.0,
+            f if f < 15_600.0 => -10.0,
+            f if f < 16_600.0 => 8.0,
+            _ => -60.0,
+        });
+        assert!((wall.cutoff_hz - 16_600.0).abs() <= 100.0, "{wall:?}");
     }
 
     #[test]

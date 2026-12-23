@@ -176,6 +176,12 @@ Version 4 keeps finding and measuring the wall the same way (steepness, floor, a
 
 The 17 kHz limit came from the first calibration run, which had no limit: it read the transition band of 320 kbps MP3 low-passes (20.5 to 20.1 kHz) and of a WAV master's own roll-off (20.95 to 20.35 kHz, turning a Pass into a Warning) as shelves, and measuring the sporadic test from the step turned one Suspect into a Warning. Results on `local/` are under [Measurements](#measurements).
 
+## Analyzer version 7: wider and fainter two-step shelves
+
+Decided December 23, 2026, after re-auditing with version 6 still placed the cutoff at 16.6 kHz on tracks whose spectrogram dropped around 15.0 kHz with a faint shelf to 16.6 kHz (for example `Oppidan & Cutty Ranks - Armed & Dangerous (Extended Mix) Clean`). `find_wall`'s `drop_at` uses a +/-1 kHz window, so two steps up to about 2.2 kHz apart merge into one cluster and land on the larger shelf-to-floor drop, while version 4's `SHELF_MAX_HZ` stopped looking back at 1.3 kHz and anchored its music reference at a fixed offset below the wall end.
+
+Version 7 widens `SHELF_MAX_HZ` to 2.5 kHz, lowers `SHELF_OVER_FLOOR_DB` to 6 dB, and scans `[end - SHELF_MAX_HZ, end - SHELF_MIN_HZ]` (clamped to `SCAN_MIN_HZ..=SHELF_STEP_MAX_HZ`) directly for the sharpest 500 Hz step (`STEP_MIN_DB = 12 dB`) where the shelf averages at least `SHELF_BELOW_DB` (12 dB) under the local music just below the step and never peaks within `SHELF_PEAK_BELOW_DB` (8 dB) of it, then places the cutoff at the halfway crossing of that step. That closes the 1.3 to 2.2 kHz blind spot, handles faint shelves and small ripples in the shelf, and keeps rejecting gradual roll-offs and dips where real treble returns before the wall.
+
 ## Analyzer version 6: trained model second opinion
 
 Decided December 10, 2026, after the [lossprint benchmark](../spikes/quality-detection-survey.md#lossprint-benchmark) and the maintainer's review of the files it flagged.
