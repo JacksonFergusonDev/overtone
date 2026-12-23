@@ -509,7 +509,7 @@ export function VisualizerView() {
           <div
             className="visualizer-controls visualizer-subcontrols"
             role="group"
-            aria-label="Auto-change"
+            aria-label="Scene options"
           >
             <button
               type="button"
@@ -520,22 +520,18 @@ export function VisualizerView() {
               <ShuffleScenesIcon size={14} aria-hidden="true" />
               <span>Shuffle</span>
             </button>
-            <button
-              type="button"
-              className="visualizer-scene-btn icon-only"
-              aria-pressed={fullscreen}
-              aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-              title={
-                fullscreen ? "Exit fullscreen (F or Esc)" : "Fullscreen (F)"
+            <select
+              className="visualizer-bar-select"
+              aria-label="Change scene every"
+              title="Changes start with each section of the track and follow its beat grid"
+              value={sceneBars}
+              onChange={(event) =>
+                setSceneBars(event.currentTarget.value === "16" ? 16 : 8)
               }
-              onClick={() => toggleFullscreen()}
             >
-              {fullscreen ? (
-                <Minimize2 size={14} aria-hidden="true" />
-              ) : (
-                <Maximize2 size={14} aria-hidden="true" />
-              )}
-            </button>
+              <option value="8">Every 8 bars</option>
+              <option value="16">Every 16 bars</option>
+            </select>
             <button
               type="button"
               className={`visualizer-scene-btn${coverTint ? " active" : ""}`}
@@ -556,18 +552,22 @@ export function VisualizerView() {
                 <span>HDR</span>
               </button>
             )}
-            <select
-              className="visualizer-bar-select"
-              aria-label="Change scene every"
-              title="Changes start with each section of the track and follow its beat grid"
-              value={sceneBars}
-              onChange={(event) =>
-                setSceneBars(event.currentTarget.value === "16" ? 16 : 8)
+            <button
+              type="button"
+              className="visualizer-scene-btn icon-only"
+              aria-pressed={fullscreen}
+              aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
+              title={
+                fullscreen ? "Exit fullscreen (F or Esc)" : "Fullscreen (F)"
               }
+              onClick={() => toggleFullscreen()}
             >
-              <option value="8">Every 8 bars</option>
-              <option value="16">Every 16 bars</option>
-            </select>
+              {fullscreen ? (
+                <Minimize2 size={14} aria-hidden="true" />
+              ) : (
+                <Maximize2 size={14} aria-hidden="true" />
+              )}
+            </button>
           </div>
           {credit && <VisualizerCreditLink credit={credit} />}
         </div>

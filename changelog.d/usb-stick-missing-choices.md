@@ -1,0 +1,1 @@
+- The **USB stick** card says what you still need to choose before you can check or export.

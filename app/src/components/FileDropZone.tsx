@@ -1,3 +1,4 @@
+import { plural } from "../lib/format";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Upload } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -141,7 +142,7 @@ async function handleDroppedPaths(paths: string[]): Promise<void> {
       notify("Dropped tracks are already in your library");
     } else if (report.failed.length > 0) {
       notifyError(
-        `Couldn't import ${report.failed.length} item(s): ${report.failed[0]?.reason ?? "unknown error"}`,
+        `Couldn't import ${plural(report.failed.length, "item")}: ${report.failed[0]?.reason ?? "unknown error"}`,
       );
       return;
     } else {

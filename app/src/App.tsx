@@ -6,6 +6,7 @@ import { ContextMenu } from "./components/ContextMenu";
 import { DuplicatesView } from "./components/DuplicatesView";
 import { FileDropZone } from "./components/FileDropZone";
 import { InfoPopover } from "./components/InfoButton";
+import { HomeView } from "./components/HomeView";
 import { Inspector } from "./components/Inspector";
 import { PHONE_LAYOUT, useMediaQuery } from "./hooks/useMediaQuery";
 import { handleAndroidBack } from "./lib/androidBack";
@@ -38,7 +39,7 @@ import { loadLibrary, useLibrary } from "./store/library";
 import { restoreVolume, subscribeMediaCommands } from "./store/player";
 import { refreshSets, useSets } from "./store/sets";
 import { notifyError } from "./store/toasts";
-import { setView, useUi, type View } from "./store/ui";
+import { setView, useUi, VIEW_NAMES, type View } from "./store/ui";
 import { useVisualizer } from "./store/visualizer";
 import { openStageAfterLaunch } from "./lib/visualizer/appStage";
 import "./fonts.css";
@@ -49,17 +50,7 @@ import "./themes/sleeve.css";
 
 function VibesHome() {
   const phone = useMediaQuery(PHONE_LAYOUT);
-  if (phone) return <VibesView phone />;
-  return (
-    <div className="view scroll-view">
-      <header className="view-header">
-        <h1 className="view-title">Vibes</h1>
-      </header>
-      <p className="dim">
-        Choose a vibe or open All Tracks to browse your music.
-      </p>
-    </div>
-  );
+  return phone ? <VibesView phone /> : <HomeView />;
 }
 
 const VIEWS: { view: View; content: React.ReactNode }[] = [
@@ -156,7 +147,7 @@ function Shell() {
             key={v}
             className="view-slot"
             hidden={v !== view}
-            aria-label={v}
+            aria-label={VIEW_NAMES[v]}
           >
             {content}
           </section>

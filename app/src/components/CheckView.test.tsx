@@ -123,7 +123,7 @@ describe("CheckView", () => {
     ).toBeInTheDocument();
 
     fireEvent.click(
-      screen.getByRole("button", { name: /Check files \/ archives/i }),
+      screen.getByRole("button", { name: /Choose files \/ archives/i }),
     );
 
     await waitFor(() => {
@@ -197,9 +197,9 @@ describe("CheckView", () => {
     });
 
     const filesButton = () =>
-      screen.getByRole("button", { name: /Check files \/ archives/i });
+      screen.getByRole("button", { name: /(Check|Choose) files \/ archives/i });
     const folderButton = () =>
-      screen.getByRole("button", { name: /Check folder/i });
+      screen.getByRole("button", { name: /(Check|Choose) folder/i });
 
     it("checks files and folders from the native pickers", async () => {
       render(<CheckView />);

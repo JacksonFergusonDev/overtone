@@ -22,7 +22,9 @@ export function AppearanceCard() {
   const current = useTheme((s) => s.theme);
   return (
     <section className="card" aria-labelledby="settings-appearance">
-      <h2 id="settings-appearance">Appearance</h2>
+      <header className="card-header">
+        <h2 id="settings-appearance">Appearance</h2>
+      </header>
       <fieldset className="theme-picker">
         <legend className="visually-hidden">Theme</legend>
         {OPTIONS.map(({ theme, label, description }) => (

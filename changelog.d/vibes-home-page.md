@@ -1,0 +1,1 @@
+- On a computer, **Vibes** shows every vibe with its track count and length, links to the tracks waiting for review, and says how to start when your library is empty or has no vibes.

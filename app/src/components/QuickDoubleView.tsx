@@ -52,6 +52,7 @@ import type {
 } from "../lib/types";
 import { SECTION_COLORS_CSS } from "../lib/visualizer/beatState";
 import { curveLevel } from "../lib/visualizer/musicMap";
+import { sortTracks } from "../lib/sort";
 import { comparePaths } from "../lib/vibes";
 import { canvasSize, clampTime, timeToX, xToTime } from "../lib/waveform";
 import { openTracksInQuickDouble, queueTracks } from "../store/actions";
@@ -1134,11 +1135,13 @@ export function QuickDoubleView() {
       ? vibes.find((vibe) => vibe.id === vibeScope.vibeId)
       : undefined;
 
+  // In the order All Tracks is sorted, so a track is where you expect it.
+  const librarySort = useUi((s) => s.tables.library.sort);
   const pickerTracks = useMemo(() => {
     if (trackA) return [];
     const q = pickerQuery.trim().toLowerCase();
     const result: Track[] = [];
-    for (const id of order) {
+    for (const id of sortTracks(order, tracks, librarySort)) {
       const t = tracks.get(id);
       if (!t || t.missing_since !== null) continue;
       if (q) {
@@ -1152,7 +1155,7 @@ export function QuickDoubleView() {
       result.push(t);
     }
     return result;
-  }, [trackA, order, tracks, pickerQuery]);
+  }, [trackA, order, tracks, librarySort, pickerQuery]);
 
   const comp = plan?.compatibility;
 
@@ -1684,9 +1687,9 @@ export function QuickDoubleView() {
             <span className="qd-cand-heading">
               Pick a track for <strong>Deck A</strong>
               <span className="dim small">
-                {" "}
-                · Click a song to pair it with its best match, or drag 1–2
-                tracks from Library
+                {phone
+                  ? " · Tap one to pair it with its best match"
+                  : " · Click one to pair it with its best match, or drag one or two tracks here from a list"}
               </span>
             </span>
             <label className="search qd-cand-search">
@@ -1705,18 +1708,24 @@ export function QuickDoubleView() {
               {pickerTracks.length === 1 ? "track" : "tracks"}
             </span>
           </div>
+          <div className="qd-cand-row pick qd-cand-head" aria-hidden="true">
+            <span>Title</span>
+            <span>Artist</span>
+            <span className="qd-cand-bpm">BPM</span>
+            <span>Key</span>
+          </div>
           <div
             className="qd-candidate-list"
             role="listbox"
             aria-label="Library tracks for Deck A"
           >
-            {pickerTracks.slice(0, 150).map((t) => (
+            {pickerTracks.slice(0, candidateLimit).map((t) => (
               <div
                 key={t.id}
                 role="option"
                 tabIndex={0}
                 aria-selected={false}
-                className="qd-cand-row"
+                className="qd-cand-row pick"
                 onClick={() => openTracksInQuickDouble([t.id], true)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
@@ -1726,7 +1735,6 @@ export function QuickDoubleView() {
                   }
                 }}
               >
-                <span className="qd-cand-score dim num">A</span>
                 <span className="qd-cand-title truncate">{trackTitle(t)}</span>
                 <span className="qd-cand-artist dim truncate">
                   {t.tags.artist ?? ""}
@@ -1734,14 +1742,22 @@ export function QuickDoubleView() {
                 <span className="qd-cand-bpm num">
                   {formatBpm(t.key_bpm.bpm)}
                 </span>
-                <span className="qd-cand-stretch dim num">—</span>
                 <span className="qd-cand-key dim">
                   {t.key_bpm.key?.camelot ?? "—"}
                 </span>
-                <span className="qd-cand-intro dim num" />
-                <span className="qd-cand-deck-btns" />
               </div>
             ))}
+            {pickerTracks.length > candidateLimit && (
+              <button
+                type="button"
+                className="btn btn-small qd-show-more"
+                onClick={() => setCandidateLimit((n) => n + 150)}
+              >
+                Show more (
+                {(pickerTracks.length - candidateLimit).toLocaleString()}{" "}
+                remaining)
+              </button>
+            )}
             {pickerTracks.length === 0 && (
               <p className="empty small">
                 No playable tracks match your search.
@@ -1810,7 +1826,7 @@ export function QuickDoubleView() {
               Within ±6% BPM
             </button>
             <select
-              className="qd-vibe-scope"
+              className="qd-select qd-vibe-scope"
               aria-label="Deck B vibe scope"
               value={
                 vibeScope?.kind === "branch"
@@ -1895,6 +1911,16 @@ export function QuickDoubleView() {
             </div>
           </div>
 
+          <div className="qd-cand-row qd-cand-head" aria-hidden="true">
+            <span>Match</span>
+            <span>Title</span>
+            <span>Artist</span>
+            <span className="qd-cand-bpm">BPM</span>
+            <span className="qd-cand-stretch">Stretch</span>
+            <span className="qd-cand-key">Key</span>
+            <span className="qd-cand-intro">Intro</span>
+            <span>Load</span>
+          </div>
           <div
             className="qd-candidate-list"
             role="listbox"

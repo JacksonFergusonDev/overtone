@@ -245,23 +245,33 @@ function CheckInspectBody({
     );
   };
 
-  useHotkeys("l", () => setLogScale(!log), { enabled: isActive });
-  useHotkeys("0", () => setViewport(FULL_VIEWPORT), { enabled: isActive });
+  useHotkeys("l", () => setLogScale(!log), {
+    scopes: "inspector",
+    enabled: isActive,
+  });
+  useHotkeys("0", () => setViewport(FULL_VIEWPORT), {
+    scopes: "inspector",
+    enabled: isActive,
+  });
   useHotkeys(["+", "="], () => zoomBy(1.5), {
+    scopes: "inspector",
     enabled: isActive,
     useKey: true,
     preventDefault: true,
   });
   useHotkeys("-", () => zoomBy(1 / 1.5), {
+    scopes: "inspector",
     enabled: isActive,
     useKey: true,
     preventDefault: true,
   });
   useHotkeys("[", () => stepCheckInspect(-1), {
+    scopes: "inspector",
     enabled: isActive && hasPrev,
     useKey: true,
   });
   useHotkeys("]", () => stepCheckInspect(1), {
+    scopes: "inspector",
     enabled: isActive && hasNext,
     useKey: true,
   });
@@ -271,7 +281,7 @@ function CheckInspectBody({
       if (isViewportZoomed(viewport)) setViewport(FULL_VIEWPORT);
       else closeCheckInspect();
     },
-    { enabled: isActive },
+    { scopes: "inspector", enabled: isActive },
   );
 
   const syntheticTrack = useMemo(() => asSyntheticTrack(item), [item]);
@@ -693,7 +703,7 @@ export function CheckView() {
       : phase === "discovering"
         ? `Discovering files${current ? `: ${current}` : "…"}`
         : total > 0
-          ? `Checking ${done} / ${total}${current ? ` — ${current}` : ""}`
+          ? `Checking ${done} of ${total}${current ? `: ${current}` : ""}`
           : "Checking…";
 
   const filterButtons: { id: CheckFilter; label: string; count: number }[] = [
@@ -712,31 +722,36 @@ export function CheckView() {
     <div className="view check-view">
       <header className="view-header">
         <div>
-          <h1>Check</h1>
+          <h1 className="view-title">Check</h1>
           <p className="dim small">
             Check audio quality of files, folders, or archives (.zip, .7z)
             without importing into your library.
           </p>
         </div>
         <div className="toolbar-actions">
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={busy}
-            onClick={() => void pickFilesOrArchives()}
-          >
-            <FileAudio size={15} aria-hidden="true" />
-            Check files / archives…
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy}
-            onClick={() => void pickFolders()}
-          >
-            <FolderSearch size={15} aria-hidden="true" />
-            Check folder…
-          </button>
+          {/* Before the first check, the drop area has these buttons. */}
+          {(running || hasResults) && (
+            <>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => void pickFilesOrArchives()}
+              >
+                <FileAudio size={15} aria-hidden="true" />
+                Check files / archives…
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() => void pickFolders()}
+              >
+                <FolderSearch size={15} aria-hidden="true" />
+                Check folder…
+              </button>
+            </>
+          )}
           {running && (
             <button
               type="button"
@@ -818,7 +833,7 @@ export function CheckView() {
               onClick={() => void pickFilesOrArchives()}
             >
               <FileAudio size={15} aria-hidden="true" />
-              Choose files / archives
+              Choose files / archives…
             </button>
             <button
               type="button"
@@ -827,7 +842,7 @@ export function CheckView() {
               onClick={() => void pickFolders()}
             >
               <FolderSearch size={15} aria-hidden="true" />
-              Choose folder
+              Choose folder…
             </button>
           </div>
         </div>
@@ -891,6 +906,7 @@ export function CheckView() {
                       onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === " ") {
                           event.preventDefault();
+                          event.stopPropagation();
                           openCheckInspect(item.id);
                         }
                       }}

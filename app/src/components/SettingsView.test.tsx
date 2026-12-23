@@ -331,7 +331,7 @@ describe("Metadata lookup settings", () => {
     expect(backend.setLookupSettings).toHaveBeenCalledWith("secret", null, "");
     await waitFor(() =>
       expect(
-        within(card).getByText("Using: acoustid, musicbrainz"),
+        within(card).getByText("Searches AcoustID, MusicBrainz"),
       ).toBeInTheDocument(),
     );
     expect(within(card).getByLabelText(/AcoustID key/)).toHaveValue("");

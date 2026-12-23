@@ -1,11 +1,9 @@
 import {
-  ArrowRight,
   ChevronDown,
   ChevronRight,
   Headphones,
-  Pencil,
+  MoreHorizontal,
   Plus,
-  Trash2,
   Wrench,
 } from "lucide-react";
 import {
@@ -18,7 +16,7 @@ import {
 import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
 import { errorMessage } from "../lib/backend";
 import { fuzzyRank } from "../lib/fuzzy";
-import { isAndroid } from "../lib/platform";
+import { isAndroid, keyLabel } from "../lib/platform";
 import type { Vibe, VibeId } from "../lib/types";
 import {
   parseVibePath,
@@ -33,6 +31,7 @@ import {
   openTracksInQuickDouble,
 } from "../store/actions";
 import { confirmAction } from "../store/confirm";
+import { openContextMenu } from "../store/contextMenu";
 import { isFlaggedVerdict, useCheck } from "../store/check";
 import {
   createVibe,
@@ -44,7 +43,7 @@ import {
 import { useNeedsReviewCount, useVibeCounts } from "../store/selectors";
 import { notify, notifyError } from "../store/toasts";
 import { useTrackDrag } from "../store/trackDrag";
-import { isTool, showVibe, useUi, type View } from "../store/ui";
+import { isTool, navView, showVibe, useUi, type View } from "../store/ui";
 import { TRACK_DRAG_TYPE } from "./TrackTable";
 import {
   CheckIcon,
@@ -57,6 +56,19 @@ import {
   VibeIcon,
   VisualizerIcon,
 } from "./icons";
+
+/** Shown when the pointer rests on a view. Keep in step with useAppHotkeys. */
+const VIEW_SHORTCUTS: Partial<Record<View, string>> = {
+  library: "⌘ 1",
+  review: "⌘ 2",
+  sync: "⌘ 3",
+  settings: "⌘ 4",
+  double: "⌘ 5",
+  sets: "⌘ 6",
+  check: "⌘ 7",
+  duplicates: "⌘ 8",
+  visualizer: "⌘ 9",
+};
 
 function NavItem({
   view,
@@ -73,18 +85,24 @@ function NavItem({
   highlight?: boolean;
   section?: "library";
 }) {
-  const current = useUi(
-    (s) =>
-      (s.view === view && (view !== "library" || s.vibeFilter === null)) ||
-      (view === "tools" && isTool(s.view)) ||
-      s.view === section,
-  );
+  const current = useUi((s) => {
+    const shown = navView(s);
+    return (
+      (shown === view &&
+        (view !== "library" ||
+          s.vibeFilter === null ||
+          s.view === "collection")) ||
+      (view === "tools" && isTool(shown)) ||
+      shown === section
+    );
+  });
+  const shortcut = VIEW_SHORTCUTS[view];
   return (
     <button
       type="button"
       className="nav-item"
       aria-current={current ? "page" : undefined}
-
+      title={shortcut && !isAndroid() ? keyLabel(shortcut) : undefined}
       onClick={() => goTo(view)}
     >
       {icon}
@@ -169,6 +187,7 @@ function VibeRow({
   onCollapse,
   onRename,
   onMove,
+  onNest,
   onDragVibe,
   onDropVibe,
 }: {
@@ -182,11 +201,16 @@ function VibeRow({
   onCollapse: () => void;
   onRename: () => void;
   onMove: () => void;
+  /** Starts a new vibe below this one. */
+  onNest: () => void;
   onDragVibe: (id: VibeId | null) => void;
   onDropVibe: (parentId: VibeId) => void;
 }) {
   const selected = useUi(
-    (s) => s.view === "library" && s.vibeFilter === vibe.id,
+    (s) =>
+      s.view !== "collection" &&
+      navView(s) === "library" &&
+      s.vibeFilter === vibe.id,
   );
   const [dropping, setDropping] = useState(false);
 
@@ -212,6 +236,15 @@ function VibeRow({
       notifyError(`Couldn't delete the vibe: ${errorMessage(error)}`);
     }
   };
+
+  const openMenu = (x: number, y: number) =>
+    openContextMenu(x, y, [
+      { label: "New Vibe Inside…", onSelect: onNest },
+      { label: "Rename…", onSelect: onRename },
+      { label: "Move To…", onSelect: onMove },
+      { type: "separator" },
+      { label: "Delete…", danger: true, onSelect: () => void remove() },
+    ]);
 
   // Native drags report the vibe under the pointer through the store.
   const nativeOver = useTrackDrag((s) => s.overVibe === vibe.id);
@@ -255,6 +288,11 @@ function VibeRow({
       }}
       onDragLeave={() => setDropping(false)}
       onDrop={onDrop}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openMenu(event.clientX, event.clientY);
+      }}
     >
       {hasChildren ? (
         <button
@@ -300,27 +338,16 @@ function VibeRow({
         <button
           type="button"
           className="icon-button small"
-          aria-label={`Move ${vibe.path}`}
-          title="Move to…"
-          onClick={onMove}
+          aria-label={`Actions for ${vibe.path}`}
+          aria-haspopup="menu"
+          title="Rename, move, or delete"
+          onClick={(event) => {
+            const { left, bottom } =
+              event.currentTarget.getBoundingClientRect();
+            openMenu(left, bottom + 2);
+          }}
         >
-          <ArrowRight size={12} aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          className="icon-button small"
-          aria-label={`Rename ${vibe.path}`}
-          onClick={onRename}
-        >
-          <Pencil size={12} aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          className="icon-button small"
-          aria-label={`Delete ${vibe.path}`}
-          onClick={() => void remove()}
-        >
-          <Trash2 size={12} aria-hidden="true" />
+          <MoreHorizontal size={14} aria-hidden="true" />
         </button>
       </span>
     </li>
@@ -363,6 +390,7 @@ function QuickDoubleNavItem() {
       data-drop-target="quick-double"
       aria-current={current ? "page" : undefined}
       aria-label={phone ? "Quick Double" : undefined}
+      title={isAndroid() ? undefined : keyLabel("⌘ 5")}
       onClick={() => goTo("double")}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes(TRACK_DRAG_TYPE)) return;
@@ -504,7 +532,8 @@ export function VibesView({ phone = false }: { phone?: boolean }) {
   const vibes = useLibrary((s) => s.vibes);
   const counts = useVibeCounts();
   const tree = useMemo(() => vibeTree(vibes), [vibes]);
-  const [creating, setCreating] = useState(false);
+  /** The start of the new vibe's path, or null while none is being made. */
+  const [creating, setCreating] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<VibeId | null>(null);
   const [moving, setMoving] = useState<VibeId | null>(null);
   const [draggedVibe, setDraggedVibe] = useState<VibeId | null>(null);
@@ -552,7 +581,8 @@ export function VibesView({ phone = false }: { phone?: boolean }) {
           type="button"
           className="icon-button small"
           aria-label="New vibe"
-          onClick={() => setCreating(true)}
+          title="New vibe"
+          onClick={() => setCreating("")}
         >
           <Plus size={14} aria-hidden="true" />
         </button>
@@ -565,14 +595,15 @@ export function VibesView({ phone = false }: { phone?: boolean }) {
           count={total}
         />
       </div>
-      {creating && (
+      {creating !== null && (
         <VibeNameInput
-          initial=""
+          key={creating}
+          initial={creating}
           label="New vibe name"
-          onCancel={() => setCreating(false)}
+          onCancel={() => setCreating(null)}
           onSubmit={async (path) => {
             await createVibe(path);
-            setCreating(false);
+            setCreating(null);
           }}
         />
       )}
@@ -647,12 +678,13 @@ export function VibesView({ phone = false }: { phone?: boolean }) {
               }
               onRename={() => setRenaming(node.vibe.id)}
               onMove={() => setMoving(node.vibe.id)}
+              onNest={() => setCreating(`${node.vibe.path}/`)}
               onDragVibe={setDraggedVibe}
               onDropVibe={dropVibe}
             />
           ),
         )}
-        {tree.length === 0 && !creating && (
+        {tree.length === 0 && creating === null && (
           <li className="dim small sidebar-empty">
             {isAndroid()
               ? "No vibes yet. Add one with +, or hold a track and choose Tag Vibes."

@@ -1,4 +1,4 @@
-import { FolderOpen } from "lucide-react";
+import { ArrowLeft, FolderOpen } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useState } from "react";
@@ -278,21 +278,23 @@ export function CollectionImportView() {
     <div className="view collection-view scroll-view">
       <header className="view-header">
         <h1 className="view-title">Import Collection</h1>
+        {preview && (
+          <button
+            type="button"
+            className="btn btn-small view-header-action"
+            disabled={busy !== null}
+            onClick={() => void pick()}
+          >
+            <FolderOpen size={14} aria-hidden="true" /> Choose folder
+          </button>
+        )}
         <button
           type="button"
-          className="btn btn-small view-header-action"
-          disabled={busy !== null}
-          onClick={() => void pick()}
-        >
-          <FolderOpen size={14} aria-hidden="true" /> Choose folder
-        </button>
-        <button
-          type="button"
-          className="btn btn-small"
+          className={`btn btn-small${preview ? "" : " view-header-action"}`}
           disabled={busy === "apply"}
           onClick={() => goTo("library")}
         >
-          Library
+          <ArrowLeft size={14} aria-hidden="true" /> All Tracks
         </button>
       </header>
       {busy && (
@@ -308,10 +310,20 @@ export function CollectionImportView() {
         </p>
       )}
       {!preview && !busy && (
-        <p className="dim">
-          Choose a folder to preview how its tracks and subfolders could map to
-          vibes.
-        </p>
+        <div className="empty">
+          <p>
+            Choose a folder that is already sorted into subfolders. You see the
+            vibe each one would become before anything is imported, and your
+            files stay where they are.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void pick()}
+          >
+            <FolderOpen size={14} aria-hidden="true" /> Choose folder
+          </button>
+        </div>
       )}
       {preview && rules && (
         <div className="collection-workspace" inert={busy !== null}>

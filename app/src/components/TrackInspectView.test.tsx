@@ -65,7 +65,8 @@ beforeEach(() => {
   resetStores();
 });
 
-const inspectRegion = () => screen.getByRole("region", { name: "inspect" });
+const inspectRegion = () =>
+  screen.getByRole("region", { name: "Track inspector" });
 
 describe("Dedicated track inspection page", () => {
   it("opens from the sidebar inspector, stays pinned if another track plays, and returns to library", async () => {

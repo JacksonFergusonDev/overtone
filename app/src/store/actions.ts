@@ -1,5 +1,5 @@
 import { errorMessage } from "../lib/backend";
-import { trackTitle } from "../lib/format";
+import { plural, REVIEW_LABEL, trackTitle } from "../lib/format";
 import { selectedInOrder } from "../lib/selection";
 import type { ReviewStatus, TrackId, VibeId } from "../lib/types";
 import { setReview, toggleVibe, useLibrary } from "./library";
@@ -296,6 +296,23 @@ export function queueSelection(where: "next" | "last"): void {
   queueTracks(ids, where);
 }
 
+/** Takes a vibe off the tracks that still have it, to undo a drop. */
+async function removeVibeFromTracks(
+  trackIds: readonly TrackId[],
+  vibeId: VibeId,
+): Promise<void> {
+  const { tracks } = useLibrary.getState();
+  const tagged = trackIds.filter((id) =>
+    tracks.get(id)?.vibes.includes(vibeId),
+  );
+  if (tagged.length === 0) return;
+  try {
+    await toggleVibe(tagged, vibeId);
+  } catch {
+    // toggleVibe already rolled back and showed the error.
+  }
+}
+
 /** Adds a vibe to tracks that lack it, for drag and drop. */
 export async function addVibeToTracks(
   trackIds: readonly TrackId[],
@@ -310,12 +327,31 @@ export async function addVibeToTracks(
     await toggleVibe(missing, vibeId);
     rememberVibe(vibeId);
     const name = vibes.find((vibe) => vibe.id === vibeId)?.path ?? "vibe";
-    notify(
-      `Added “${name}” to ${missing.length} ${missing.length === 1 ? "track" : "tracks"}`,
-    );
+    notify(`Added “${name}” to ${plural(missing.length, "track")}`, {
+      label: "Undo",
+      onSelect: () => void removeVibeFromTracks(missing, vibeId),
+    });
   } catch {
     // toggleVibe already rolled back and showed the error.
   }
+}
+
+/** Puts a track's earlier review back and returns to it in Needs review. */
+async function undoReview(
+  trackId: TrackId,
+  previous: ReviewStatus,
+): Promise<void> {
+  try {
+    await setReview(trackId, previous);
+  } catch (error) {
+    notifyError(`Couldn't undo the review: ${errorMessage(error)}`);
+    return;
+  }
+  if (!currentVisibleIds("review").includes(trackId)) return;
+  dispatchSelection("review", { type: "select", id: trackId });
+  const ui = useUi.getState();
+  if (ui.view === "inspect" && ui.inspectSourceTable === "review")
+    setInspectedTrackId(trackId);
 }
 
 /**
@@ -330,6 +366,8 @@ export async function reviewTrack(
 ): Promise<void> {
   const before = currentVisibleIds(key);
   const index = before.indexOf(trackId);
+  const reviewed = useLibrary.getState().tracks.get(trackId);
+  const previous = reviewed?.quality?.review ?? "unreviewed";
   try {
     await setReview(trackId, review);
   } catch (error) {
@@ -339,6 +377,13 @@ export async function reviewTrack(
   if (key !== "review") return;
   const after = new Set(currentVisibleIds(key));
   if (after.has(trackId)) return;
+  // The track has left the list, so a slip of the finger needs a way back.
+  if (reviewed) {
+    notify(`“${trackTitle(reviewed)}” marked ${REVIEW_LABEL[review]}`, {
+      label: "Undo",
+      onSelect: () => void undoReview(trackId, previous),
+    });
+  }
   const next =
     before.slice(index + 1).find((id) => after.has(id)) ??
     before

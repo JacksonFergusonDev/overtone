@@ -1,0 +1,1 @@
+- The track table fits its columns to the space it has, so opening the inspector or the queue no longer cuts off **Quality** and **Vibes**. **Key** stays visible in small windows.

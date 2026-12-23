@@ -364,7 +364,9 @@ export function SetsView() {
       {current && <SetDetail key={current.path} set={current} phone={phone} />}
       {!phone && !current && (
         <div className="sets-detail sets-empty dim">
-          Choose a set to see its tracklist and play it.
+          {catalog?.recordings.length === 0
+            ? "Your recordings appear here once you add the folder that holds them."
+            : "Choose a set to see its tracklist and play it."}
         </div>
       )}
     </div>

@@ -31,7 +31,7 @@ Open **Settings > Appearance** and pick **Overtone** (navy panels, the default),
 
 ## Browse and play
 
-Overtone opens to **Vibes**. Choose **All Tracks** in the sidebar to list every track. Click a column header to sort by it, and click it again to reverse the order. Use the search field (`/` or `⌘ F`) to find tracks by title, artist, album, or comment, and the chips next to it to show only certain verdicts or missing files. Once **Check files** finds decode errors inside the music of any track, a **Damaged** chip appears with their count; choose it to list only those tracks. Likewise, **May not import** lists tracks DJ apps are likely to refuse ([Find files DJ apps may refuse](import-check.md)).
+Overtone opens to **Vibes**, which shows each vibe with its track count and length, and how many flagged tracks are waiting for review. Click a vibe to open it. Choose **All Tracks** in the sidebar to list every track. Click a column header to sort by it, and click it again to reverse the order. Use the search field (`/` or `⌘ F`) to find tracks by title, artist, album, or comment, and the chips next to it to show only certain verdicts or missing files. Once **Check files** finds decode errors inside the music of any track, a **Damaged** chip appears with their count; choose it to list only those tracks. Likewise, **May not import** lists tracks DJ apps are likely to refuse ([Find files DJ apps may refuse](import-check.md)).
 
 Click a vibe in the sidebar to show only its tracks, including tracks in vibes nested below it. Choose **Direct tracks only** to leave the nested ones out. Choose **All Tracks** to show everything again.
 
@@ -69,9 +69,9 @@ For long recordings, open **Sets** and [listen to your DJ sets](dj-sets.md).
 5. If nothing matches, choose **Create vibe** to make a new one. Use `/` to nest vibes, for example `Dubs/Deep`. Vibe names can't contain `#`, `:`, `\`, or `%%`.
 6. Press `Esc` to close the palette.
 
-Your nine most recent vibes are listed first when the search is empty; press `⌥ 1` to `⌥ 9` to toggle one directly. You can also drag selected tracks onto a vibe in the sidebar.
+Your nine most recent vibes are listed first when the search is empty; press `⌥ 1` to `⌥ 9` to toggle one directly. You can also drag selected tracks onto a vibe in the sidebar; choose **Undo** in the message that follows, or press `⌘ Z` while it shows, to take that back.
 
-To rename, move, or delete a vibe, hover over it in the sidebar and use the pencil, arrow (**Move to…**), or trash button. You can also drag a vibe onto another one to nest it. Moving a vibe takes the vibes below it along, and every track keeps its tags. Deleting a vibe also deletes the vibes nested below it. Your tracks stay in the library.
+To rename, move, or delete a vibe, right-click it in the sidebar, or hover over it and click the **⋯** button. **New Vibe Inside…** in the same menu makes a vibe nested below it. You can also drag a vibe onto another one to nest it. Moving a vibe takes the vibes below it along, and every track keeps its tags. Deleting a vibe also deletes the vibes nested below it. Your tracks stay in the library.
 
 ## Import folders as vibes
 
@@ -109,7 +109,7 @@ The audit flags tracks whose spectrum suggests a lossy source, such as an MP3 re
 
 1. Open **Needs review** in the sidebar. It lists flagged tracks you haven't reviewed yet, worst first, and opens the quality inspector.
 2. The inspector shows the verdict, the reason, the estimated cutoff frequency, and a spectrogram with a dashed line at the cutoff. Press `L` to switch the spectrogram between a linear and a logarithmic frequency scale.
-3. Press `O` for **Verify OK** if the track sounds fine, or `R` for **Replace wanted** if you want to find a better copy. Press `U` to clear your decision.
+3. Press `O` for **Verify OK** if the track sounds fine, or `R` for **Replace wanted** if you want to find a better copy. Press `U` to clear your decision, or `⌘ Z` to undo it while its message shows.
 4. The next flagged track is selected automatically, and playback follows if you were listening.
 
 In **All Tracks** or a vibe, press `I` to show or hide the sidebar inspector for the focused track. Press `Shift I`, click **Inspect** in the header, click the expand button in the sidebar inspector, or click the inspect button in the player bar to open the full-page **Track inspector**. It stays pinned to the track you opened, pairs a synced expanded timeline (overview minimap, labeled sections, beat and bar grid, labeled instrument lanes, and optional short-term loudness curve with layer toggles) with a larger pan-and-zoom spectrogram in both time and frequency, and puts all analysis and metadata cards below. Use `[` and `]` to step through the list without leaving the page.
@@ -182,7 +182,7 @@ Shortcuts don't fire while you're typing in a text field.
 
 ### Track table
 
-These work when the table has focus (click a row, or press `Tab` to reach it).
+These work when the table has focus (open it with `⌘ 1` or `⌘ 2`, click a row, or press `Tab` to reach it).
 
 | Keys | Action |
 | --- | --- |
@@ -194,6 +194,7 @@ These work when the table has focus (click a row, or press `Tab` to reach it).
 | `⌘ A` | Select every track shown |
 | `Esc` | Clear the selection |
 | `/` or `⌘ F` | Search the table |
+| `Shift F10` | Open the menu for the focused track |
 
 ### Tagging
 
@@ -213,6 +214,7 @@ These work when the table has focus (click a row, or press `Tab` to reach it).
 | `O` | Mark Verify OK |
 | `R` | Mark Replace wanted |
 | `U` | Clear the review |
+| `⌘ Z` | Undo a review or a vibe drop, while its message shows |
 | `L` | Switch the spectrogram between linear and log |
 
 ### Track inspector
@@ -269,4 +271,8 @@ These work while the **Visualizer** is open. You can also double-click the canva
 | `⌘ 3` | Sync |
 | `⌘ 4` | Settings |
 | `⌘ 5` | Quick Double |
+| `⌘ 6` | Sets |
+| `⌘ 7` | Check |
+| `⌘ 8` | Duplicates |
+| `⌘ 9` | Visualizer |
 | `?` | Show all shortcuts |
