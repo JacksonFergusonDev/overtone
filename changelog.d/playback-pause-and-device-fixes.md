@@ -1,0 +1,3 @@
+- Pausing no longer clicks: the music fades out over a few milliseconds instead of stopping mid-wave.
+- On a Mac, changing the sample rate of the output device you chose in **Settings** no longer pauses playback with a disconnected message.
+- Playback keeps its position when an output device fails to open and you press play again, a track of unknown length no longer shows the previous track's length, and a file that crashes the decoder now shows an error instead of playing silence.

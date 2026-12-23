@@ -130,7 +130,12 @@ mod mp4;
 pub fn preview_waveform(path: &Path) -> Result<Option<Vec<[f32; 2]>>, AudioError> {
     const BUCKETS: u16 = 120;
 
-    let mut decoder = Decoder::open(path)?;
+    let mut decoder = match Decoder::open(path) {
+        Ok(decoder) => decoder,
+        // Needs ffmpeg, which only the full analysis uses.
+        Err(AudioError::UnsupportedCodec { .. }) => return Ok(None),
+        Err(err) => return Err(err),
+    };
     let rate = decoder.info().sample_rate_hz;
     if rate < 20 {
         return Ok(None);

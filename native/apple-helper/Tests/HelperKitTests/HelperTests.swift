@@ -53,6 +53,65 @@ private func object(_ data: Data) throws -> [String: Any] {
     #expect(report.features["slow"]?.state == .failed)
 }
 
+/// Records what happened, for tests that must not wait on a stuck task.
+private actor Log {
+    private(set) var entries: [String] = []
+    func add(_ entry: String) { entries.append(entry) }
+
+    /// Whether `entry` turns up within 30 seconds.
+    func sees(_ entry: String) async -> Bool {
+        for _ in 0..<3_000 {
+            if entries.contains(entry) { return true }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return false
+    }
+}
+
+@Test func timeoutFiresWhenTheWorkIgnoresCancellation() async {
+    let log = Log()
+    // Not awaited, so a regression fails here instead of hanging the suite.
+    Task {
+        do {
+            try await withTimeout(seconds: 0.1) {
+                await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
+            }
+        } catch {
+            await log.add((error as? HelperError)?.code ?? "other")
+        }
+    }
+    #expect(await log.sees("timedOut"))
+}
+
+@Test func cancellingTheCallerCancelsTheWork() async {
+    let log = Log()
+    let caller = Task {
+        do {
+            try await withTimeout(seconds: 600) {
+                await log.add("started")
+                do {
+                    try await Task.sleep(nanoseconds: 600_000_000_000)
+                } catch {
+                    await log.add("work cancelled")
+                }
+            }
+        } catch is CancellationError {
+            await log.add("caller cancelled")
+        }
+    }
+    #expect(await log.sees("started"))
+    caller.cancel()
+    #expect(await log.sees("work cancelled"))
+    #expect(await log.sees("caller cancelled"))
+}
+
+@Test func timeoutPassesOnTheResultAndErrors() async throws {
+    #expect(try await withTimeout(seconds: 60) { 7 } == 7)
+    await #expect(throws: HelperError(code: "nope", message: "no")) {
+        try await withTimeout(seconds: 60) { throw HelperError(code: "nope", message: "no") }
+    }
+}
+
 @Test func commandResultCarriesTheRequestId() async throws {
     let helper = Helper(name: "t", version: "0", features: [Fake(name: "a", capability: .ready)])
     let line = #"{"id": 7, "command": "a.echo", "params": {"text": "hi"}}"#

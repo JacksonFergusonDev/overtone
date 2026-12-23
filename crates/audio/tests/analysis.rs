@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use overtone_audio::AudioError;
+use overtone_audio::analysis::dj_set::preview_waveform;
 use overtone_audio::analysis::frame_grid::{FrameGridCheck, LossyCodec};
 use overtone_audio::analysis::{
     ANALYZER_VERSION, Analysis, AnalysisOptions, Decoder, SpectrogramOptions, WAVEFORM_BUCKETS,
@@ -492,6 +493,28 @@ fn he_aac(temp: &TempLibrary) -> Option<(overtone_ffmpeg::Ffmpeg, PathBuf)> {
         .status()
         .ok()?;
     status.success().then_some((ffmpeg, out))
+}
+
+/// Apple's encoder declares the full rate, so without this check the decoder
+/// plays the half-rate core at twice the speed.
+#[test]
+fn he_aac_declaring_its_full_rate_is_refused_on_open() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ffmpeg/tests/fixtures/he-aac.m4a");
+    match Decoder::open(&path) {
+        Err(AudioError::UnsupportedCodec { .. }) => {}
+        Err(err) => panic!("{err}"),
+        Ok(mut decoder) => {
+            while decoder.next_block().expect("block").is_some() {}
+            panic!(
+                "opened: {} frames at {} Hz, {:?} declared",
+                decoder.decoded_frames(),
+                decoder.info().sample_rate_hz,
+                decoder.info().frames_hint
+            );
+        }
+    }
+    // The sets preview has no ffmpeg fallback, so it waits for the analysis.
+    assert_eq!(preview_waveform(&path).expect("preview"), None);
 }
 
 #[test]
