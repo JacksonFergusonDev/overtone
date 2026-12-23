@@ -918,6 +918,16 @@ export function createMockBackend(): (
       state.vibes.push(vibe);
       return vibe;
     },
+    discover_collection: () => [
+      { kind: "folder", path: "/mock/Collection", count: 11, limited: false },
+      {
+        kind: "serato",
+        path: "/mock/_Serato_/Subcrates",
+        count: 2,
+        limited: false,
+      },
+      { kind: "rekordbox", path: "/mock/rekordbox.xml" },
+    ],
     preview_collection: ({ sources, combineFolders }) => {
       collectionReview = mockCollectionReview(
         sources as CollectionSource[],

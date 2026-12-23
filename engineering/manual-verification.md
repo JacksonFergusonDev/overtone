@@ -749,6 +749,8 @@ See [artwork and key tint](decisions/cover-tint.md).
 
 ## Import Collection
 
+- In a scratch account, open **Import Collection** with a test Music folder, a mounted test volume containing `_Serato_/Subcrates`, and a Rekordbox XML export. Verify the suggestions and counts, then check manual selection with missing sources or denied access. Confirm that only selected sources enter the preview.
+- At 1280 × 860 and 840 × 560 in the desktop app, drag and zoom a deep folder tree, edit a node, switch to the list, and check destinations after refreshing. Confirm repeated layouts start expanded, retain a batch choice, and show individual rules after one exception.
 - On desktop, open **Import Collection** and choose a throwaway collection with repeated selection tiers, direct tracks in a tier, and an album branch. At the default and minimum window sizes, set one tier to skip its level, leave another index only, and override an exception. Refresh the preview and check each destination, count, and skipped branch before applying.
 - Reopen the same folder after moving an imported vibe, manually removing one assignment, and adding a track to the scratch folder. Check that the moved ID remains the target, the removed assignment stays removed, and the preview shows the new track. Check that the new track is available in the corresponding Quick Double scope.
 - Check cancel and stale preview behavior with the scratch library. Compare the local audio files and DJ software data before and after the workflow.

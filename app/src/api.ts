@@ -17,6 +17,7 @@ import type { CheckReport } from "./bindings/CheckReport";
 import type { CommandError } from "./bindings/CommandError";
 import type { CollectionImportResult } from "./bindings/CollectionImportResult";
 import type { CollectionReview } from "./bindings/CollectionReview";
+import type { CollectionCandidate } from "./bindings/CollectionCandidate";
 import type { CollectionSource } from "./bindings/CollectionSource";
 import type { CommentChange } from "./bindings/CommentChange";
 import type { CompanionAudioQuality } from "./bindings/CompanionAudioQuality";
@@ -685,6 +686,8 @@ export const commands = {
       trackIds,
       onProgress: channel(onProgress),
     }),
+  discoverCollection: () =>
+    invoke<CollectionCandidate[]>("discover_collection"),
   previewCollection: (sources: CollectionSource[], combineFolders: string[]) =>
     invoke<CollectionReview>("preview_collection", { sources, combineFolders }),
   importCollection: (revision: number) =>

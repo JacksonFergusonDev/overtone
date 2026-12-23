@@ -43,6 +43,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         library::scan_library,
         library::import_key_bpm,
         library::import_paths,
+        collection::discover_collection,
         collection::preview_collection,
         collection::import_collection,
         quality::audit_tracks,

@@ -1,3 +1,4 @@
+import { CollectionTree, pendingActions } from "./CollectionTree";
 import { useState } from "react";
 import type { CollectionFolder } from "../bindings/CollectionFolder";
 import type { CollectionPreview } from "../bindings/CollectionPreview";
@@ -164,22 +165,31 @@ function FolderRuleEditor({
 }
 
 export function CollectionFolderEditor({
+  pending,
   preview,
   rules,
   vibes,
   setRules,
 }: {
+  pending: boolean;
   preview: CollectionPreview;
   rules: CollectionRules;
   vibes: readonly Vibe[];
   setRules: (rules: CollectionRules) => void;
 }) {
+  const [tree, setTree] = useState(true);
+  const [selected, select] = useState("");
+  const actions = pendingActions(preview.folders, rules);
+
   const [query, setQuery] = useState("");
   const filtered = preview.folders.filter((folder) =>
     (folder.relative || folder.label)
       .toLowerCase()
       .includes(query.trim().toLowerCase()),
   );
+  const focus =
+    filtered.find((folder) => folder.relative === selected) ?? filtered[0];
+  const visible = tree && focus ? [focus] : filtered;
   const updateRules = (edit: (rules: CollectionRules) => CollectionRules) =>
     setRules(edit(rules));
 
@@ -191,6 +201,18 @@ export function CollectionFolderEditor({
       return { ...previous, folders: Object.fromEntries(folders) };
     });
   };
+
+  function batchValue(matches: string[][], column: number) {
+    const kinds = new Set(
+      matches.map((match) => {
+        const key = match[column];
+        return Object.hasOwn(rules.folders, key)
+          ? rules.folders[key].action.kind
+          : "";
+      }),
+    );
+    return kinds.size === 1 && !kinds.has("existing") ? [...kinds][0] : "mixed";
+  }
 
   const setPattern = (
     matches: readonly string[][],
@@ -227,7 +249,7 @@ export function CollectionFolderEditor({
         registered folders can still index them.
       </p>
       <p className="dim small">
-        {preview.skipped} files skipped in this source.
+        {preview.skipped} files skipped in the last preview.
       </p>
       {preview.previously_present.length > 0 && (
         <details>
@@ -289,11 +311,11 @@ export function CollectionFolderEditor({
         >
           <h2>Repeated folder layouts</h2>
           {preview.patterns.map(({ labels, matches, partial }) => (
-            <details key={matches[0].join("/")}>
+            <details open key={matches[0].join("/")}>
               <summary>
                 {labels.join(" / ")} under {matches.length} folders
               </summary>
-              <ul>
+              <ul className="collection-examples">
                 {matches.map((match) => (
                   <li key={match[0]}>{match.join(" · ")}</li>
                 ))}
@@ -308,7 +330,7 @@ export function CollectionFolderEditor({
                   <span>{label}</span>
                   <select
                     aria-label={`Batch action for ${label}`}
-                    value=""
+                    value={batchValue(matches, column)}
                     onChange={(event) =>
                       setPattern(
                         matches,
@@ -317,7 +339,12 @@ export function CollectionFolderEditor({
                       )
                     }
                   >
-                    <option value="">Apply a rule to all matches…</option>
+                    <option value="" disabled>
+                      Apply a rule to all matches…
+                    </option>
+                    <option value="mixed" disabled>
+                      Individual rules
+                    </option>
                     {ruleNames
                       .filter(([kind]) => kind !== "existing")
                       .map(([kind, title]) => (
@@ -332,19 +359,45 @@ export function CollectionFolderEditor({
           ))}
         </section>
       )}
-      <input
-        type="search"
-        aria-label="Filter source folders"
-        placeholder="Filter source folders"
-        value={query}
-        onChange={(event) => setQuery(event.currentTarget.value)}
-      />
+      <div className="collection-toolbar">
+        <button
+          className="btn btn-small"
+          type="button"
+          aria-pressed={tree}
+          onClick={() => setTree(true)}
+        >
+          Tree
+        </button>
+        <button
+          className="btn btn-small"
+          type="button"
+          aria-pressed={!tree}
+          onClick={() => setTree(false)}
+        >
+          List
+        </button>
+        <input
+          type="search"
+          aria-label="Filter source folders"
+          placeholder="Filter source folders"
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+        />
+      </div>
+      {tree && focus && (
+        <CollectionTree
+          folders={filtered}
+          actions={actions}
+          selected={focus.relative}
+          select={select}
+        />
+      )}
       <div
         className="collection-folders"
         role="region"
         aria-label="Folder mappings"
       >
-        {filtered?.map((folder) => (
+        {visible.map((folder) => (
           <section
             className="collection-folder"
             key={folder.relative}
@@ -369,9 +422,15 @@ export function CollectionFolderEditor({
               change={(rule) => setFolder(folder.relative, rule)}
             />
             <p className="small">
-              {folder.destination
-                ? `${folder.existing === null ? "Create" : "Use"} ${folder.destination}`
-                : ruleNames.find(([kind]) => kind === folder.action.kind)?.[1]}
+              {pending
+                ? ruleNames.find(
+                    ([kind]) => kind === actions.get(folder.relative),
+                  )?.[1]
+                : folder.destination
+                  ? `${folder.existing === null ? "Create" : "Use"} ${folder.destination}`
+                  : ruleNames.find(
+                      ([kind]) => kind === folder.action.kind,
+                    )?.[1]}
               {folder.index_only_hint &&
                 !Object.hasOwn(rules.folders, folder.relative) && (
                   <span className="collection-hint">
@@ -430,7 +489,7 @@ export function CollectionFolderEditor({
                     </button>
                   </span>
                 )}
-              {folder.also !== null && (
+              {!pending && folder.also !== null && (
                 <>
                   <br />
                   Also assign to{" "}

@@ -1,7 +1,14 @@
-import { ArrowLeft, FolderOpen } from "lucide-react";
+import {
+  ArrowLeft,
+  LoaderCircle,
+  FolderOpen,
+  ListMusic,
+  FileCode2,
+} from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { useState } from "react";
+import type { CollectionCandidate } from "../bindings/CollectionCandidate";
+import { useState, useEffect } from "react";
 import type { CollectionImportResult } from "../bindings/CollectionImportResult";
 import type { CollectionReview } from "../bindings/CollectionReview";
 import type { CollectionSource } from "../bindings/CollectionSource";
@@ -14,16 +21,31 @@ import { CollectionPlaylistEditor } from "./CollectionPlaylistEditor";
 
 const sourceOptions = {
   folder: {
+    name: "Music folders",
+    icon: FolderOpen,
+    found: "Possible music collection",
+    missing: "No likely collection found",
+    hint: "Choose the top folder containing your tracks and subfolders.",
     button: "Add music folders",
     title: "Choose music folders",
     mock: "/mock/Collection",
   },
   serato: {
+    name: "Serato crates",
+    icon: ListMusic,
+    found: "Serato crates found!",
+    missing: "No Serato crates found",
+    hint: "Choose Music/_Serato_/Subcrates, or _Serato_/Subcrates on your DJ drive.",
     button: "Add Serato crates",
     title: "Choose Serato Subcrates folders",
     mock: "/mock/_Serato_/Subcrates",
   },
   rekordbox: {
+    name: "Rekordbox XML",
+    icon: FileCode2,
+    found: "Possible Rekordbox export",
+    missing: "No likely XML export found",
+    hint: "Export your collection as XML from Rekordbox, then choose the saved .xml file.",
     button: "Add Rekordbox XML",
     title: "Choose Rekordbox XML exports",
     mock: "/mock/rekordbox.xml",
@@ -31,6 +53,25 @@ const sourceOptions = {
 };
 
 export function CollectionImportView() {
+  const [found, setFound] = useState<CollectionCandidate[] | null>(null);
+  const [searchFailed, setSearchFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void backend.discoverCollection().then(
+      (items) => {
+        if (live) setFound(items);
+      },
+      () => {
+        if (live) {
+          setSearchFailed(true);
+          setFound([]);
+        }
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
   const vibes = useLibrary((state) => state.vibes);
   const [sources, setSources] = useState<CollectionSource[]>([]);
   const [active, setActive] = useState(0);
@@ -94,21 +135,23 @@ export function CollectionImportView() {
     }
   };
 
-  const pick = async (kind: CollectionSource["kind"]) => {
+  const pick = async (kind: CollectionSource["kind"], candidate?: string) => {
     const option = sourceOptions[kind];
     setBusy("preview");
     try {
-      const selected = isTauri()
-        ? await open({
-            directory: kind !== "rekordbox",
-            multiple: true,
-            title: option.title,
-            filters:
-              kind === "rekordbox"
-                ? [{ name: "Rekordbox XML", extensions: ["xml"] }]
-                : undefined,
-          })
-        : [option.mock];
+      const selected = candidate
+        ? [candidate]
+        : isTauri()
+          ? await open({
+              directory: kind !== "rekordbox",
+              multiple: true,
+              title: option.title,
+              filters:
+                kind === "rekordbox"
+                  ? [{ name: "Rekordbox XML", extensions: ["xml"] }]
+                  : undefined,
+            })
+          : [option.mock];
       if (selected === null) return;
       const paths = typeof selected === "string" ? [selected] : selected;
       const next = [...sources];
@@ -202,48 +245,107 @@ export function CollectionImportView() {
           {error}
         </p>
       )}
-      {sources.length === 0 && !busy && (
-        <div className="empty">
+      <div className="collection-workspace" inert={busy !== null}>
+        {sources.length === 0 && (
           <p>
-            Add music folders, Serato crates, or Rekordbox XML playlists to
-            review how they map to vibes together. Your files stay where they
-            are.
+            Choose sources to preview together. Your files stay in place and
+            nothing is imported until you choose <strong>Apply import</strong>.
           </p>
-          <div className="collection-toolbar">
+        )}
+        {searchFailed && (
+          <p role="alert">
+            Couldn’t search for sources. Choose them manually below.
+          </p>
+        )}
+        <details
+          key={sources.length}
+          open={sources.length === 0}
+          className="collection-picker"
+        >
+          <summary>
+            {sources.length ? "Add another source" : "Collection sources"}
+          </summary>
+          <div className="collection-sources">
             {(Object.keys(sourceOptions) as CollectionSource["kind"][]).map(
-              (kind) => (
-                <button
-                  type="button"
-                  className={kind === "folder" ? "btn btn-primary" : "btn"}
-                  key={kind}
-                  onClick={() => void pick(kind)}
-                >
-                  {kind === "folder" && (
-                    <FolderOpen size={14} aria-hidden="true" />
-                  )}{" "}
-                  {sourceOptions[kind].button}
-                </button>
-              ),
+              (kind) => {
+                const option = sourceOptions[kind];
+                const Icon = option.icon;
+                const matches = found?.filter((item) => item.kind === kind);
+                const searching = !found && kind === "serato";
+                return (
+                  <section key={kind} aria-label={option.name}>
+                    <strong className="collection-toolbar">
+                      <Icon size={16} />
+                      {option.name}
+                    </strong>
+                    {matches && !searchFailed && (
+                      <span
+                        className={
+                          matches.length ? "collection-found" : "dim small"
+                        }
+                        role="status"
+                      >
+                        {matches.length ? option.found : option.missing}
+                      </span>
+                    )}
+                    {matches?.map((item) => {
+                      const added = sources.some(
+                        (s) => s.path === item.path && s.kind === item.kind,
+                      );
+                      return (
+                        <div key={item.path} className="collection-candidate">
+                          <span className="collection-source small">
+                            {item.path}
+                          </span>
+                          {item.kind !== "rekordbox" && (
+                            <span className="small">
+                              {item.limited ? "At least " : ""}
+                              {item.count.toLocaleString()}{" "}
+                              {item.kind === "folder" ? "audio file" : "crate"}
+                              {item.count === 1 ? "" : "s"}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-small btn-primary"
+                            disabled={added}
+                            onClick={() => void pick(kind, item.path)}
+                          >
+                            {added ? "Added" : "Review"}{" "}
+                            {item.kind === "folder"
+                              ? "folder"
+                              : item.kind === "serato"
+                                ? "crates"
+                                : "XML"}
+                          </button>
+                        </div>
+                      );
+                    })}
+                    <p className="dim small">{option.hint}</p>
+                    <button
+                      type="button"
+                      disabled={searching}
+                      className="btn btn-small"
+                      onClick={() => void pick(kind)}
+                    >
+                      {searching ? (
+                        <>
+                          <LoaderCircle className="collection-spin" size={14} />{" "}
+                          Searching for your Serato crates…
+                        </>
+                      ) : (
+                        option.button
+                      )}
+                    </button>
+                  </section>
+                );
+              },
             )}
           </div>
-        </div>
-      )}
+        </details>
+      </div>
       {sources.length > 0 && (
         <div className="collection-workspace" inert={busy !== null}>
-          <div className="collection-toolbar">
-            {(Object.keys(sourceOptions) as CollectionSource["kind"][]).map(
-              (kind) => (
-                <button
-                  type="button"
-                  className="btn btn-small"
-                  key={kind}
-                  onClick={() => void pick(kind)}
-                >
-                  {sourceOptions[kind].button}
-                </button>
-              ),
-            )}
-          </div>
           {sources.length > 0 && (
             <div className="collection-toolbar">
               <label className="collection-toolbar">
@@ -377,6 +479,7 @@ export function CollectionImportView() {
                 {folder && source.kind === "folder" && source.rules && (
                   <CollectionFolderEditor
                     key={folder.root}
+                    pending={source.rules !== reviewedSource?.rules}
                     preview={folder}
                     rules={source.rules}
                     vibes={vibes}

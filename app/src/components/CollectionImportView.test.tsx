@@ -1,5 +1,6 @@
 import { screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import type { CollectionCandidate } from "../bindings/CollectionCandidate";
 import type { CollectionSource } from "../bindings/CollectionSource";
 import { mockCollectionReview } from "../dev/collectionMock";
 import { backend, resetBackend } from "../test/backendMock";
@@ -31,13 +32,21 @@ it("requires a fresh preview after a batch edit and applies the approved revisio
   const apply = await screen.findByRole("button", { name: "Apply import" });
   expect(apply).toBeEnabled();
 
-  await user.click(
-    screen.getByText("everything else / my favourite under 2 folders"),
-  );
+  expect(
+    screen
+      .getByText("everything else / my favourite under 2 folders")
+      .closest("details"),
+  ).toHaveAttribute("open");
   await user.selectOptions(
     screen.getByRole("combobox", { name: "Batch action for my favourite" }),
     "flatten",
   );
+  expect(
+    screen.getByRole("combobox", { name: "Batch action for my favourite" }),
+  ).toHaveValue("flatten");
+  expect(
+    screen.getAllByRole("button", { name: /My Favourite Skip level/ }),
+  ).toHaveLength(2);
   expect(apply).toBeDisabled();
   expect(backend.importCollection).not.toHaveBeenCalled();
 
@@ -77,6 +86,7 @@ it("treats alias suggestions as edits that need a reviewed preview", async () =>
   const { user } = await renderApp();
   await user.click(screen.getByRole("button", { name: "Import Collection" }));
   await user.click(screen.getByRole("button", { name: "Add music folders" }));
+  await user.click(await screen.findByRole("button", { name: "List" }));
   const alias = await screen.findByRole("button", {
     name: "Known genre alias · Use Drum and Bass",
   });
@@ -115,6 +125,7 @@ it("reviews a bulk match before applying a joint folder and crate import", async
       name: "Mirror the folder tree by default",
     }),
   );
+  await user.click(screen.getByText("Add another source"));
   await user.click(screen.getByRole("button", { name: "Add Serato crates" }));
   const accept = await screen.findByRole("button", {
     name: "Accept all suggested matches",
@@ -144,4 +155,66 @@ it("reviews a bulk match before applying a joint folder and crate import", async
   );
   expect(await screen.findByText(/^Assign to /)).toBeVisible();
   expect(screen.getByRole("button", { name: "Apply import" })).toBeEnabled();
+});
+
+it("waits for discovery and previews only the selected suggestion", async () => {
+  let resolve!: (items: CollectionCandidate[]) => void;
+  backend.discoverCollection.mockReturnValue(
+    new Promise<CollectionCandidate[]>((done) => {
+      resolve = done;
+    }),
+  );
+  backend.previewCollection.mockImplementation(async (sources, combine) =>
+    mockCollectionReview(sources, combine),
+  );
+  const { user } = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Import Collection" }));
+  expect(
+    screen.getByRole("button", { name: /Searching for your Serato crates/ }),
+  ).toBeDisabled();
+  const path = "/scratch/_Serato_/Subcrates";
+  resolve([
+    { kind: "serato", path, count: 25, limited: false },
+    { kind: "folder", path: "/scratch/Music", count: 1000, limited: true },
+  ]);
+  expect(await screen.findByText("Serato crates found!")).toBeVisible();
+  expect(screen.getByText("25 crates")).toBeVisible();
+  expect(screen.getByText(/At least .* audio files/)).toBeVisible();
+  expect(backend.previewCollection).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Review crates" }));
+  expect(backend.previewCollection).toHaveBeenCalledWith(
+    [{ kind: "serato", path, rules: null }],
+    [],
+  );
+  expect(backend.importCollection).not.toHaveBeenCalled();
+});
+
+it("shows a mixed batch after overriding one node and retains edits in the list", async () => {
+  backend.previewCollection.mockImplementation(async (sources, combine) =>
+    mockCollectionReview(sources, combine),
+  );
+  const { user } = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Import Collection" }));
+  expect(await screen.findByText("No Serato crates found")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Add music folders" }));
+  const batch = await screen.findByLabelText(
+    "Batch action for everything else",
+  );
+  await user.selectOptions(batch, "skip");
+  expect(batch).toHaveValue("skip");
+  await user.click(screen.getByRole("button", { name: "Zoom out" }));
+  expect(screen.getByText("80%")).toBeVisible();
+  await user.click(screen.getByTitle("Bass/Everything Else"));
+  await user.selectOptions(
+    screen.getByLabelText("Import action for Bass/Everything Else"),
+    "index_only",
+  );
+  expect(batch).toHaveValue("mixed");
+  await user.click(screen.getByRole("button", { name: "List" }));
+  expect(
+    screen.getByLabelText("Import action for DnB/Everything Else"),
+  ).toHaveValue("skip");
+  expect(
+    screen.getByLabelText("Import action for Bass/Everything Else"),
+  ).toHaveValue("index_only");
 });
