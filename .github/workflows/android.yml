@@ -37,6 +37,11 @@ on:
       - "scripts/gradle/**"
       - ".github/workflows/android.yml"
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish an Android prerelease from main
+        type: boolean
+        default: true
 
 permissions: {}
 
@@ -194,7 +199,8 @@ jobs:
     name: Publish Android prerelease
     needs: [android]
     if: >-
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish)) &&
       github.ref == 'refs/heads/main' &&
       needs.android.outputs.signed == 'true'
     runs-on: ubuntu-24.04

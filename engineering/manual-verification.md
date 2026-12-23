@@ -760,3 +760,4 @@ See [artwork and key tint](decisions/cover-tint.md).
 ## Cache health alerts
 
 - [ ] After the **Cache health** workflow is on `main`, run `gh workflow run cache-health.yml` and confirm it runs. Check that your GitHub notification settings send you failed Actions runs, and that the first failed scheduled run reaches you (GitHub notifies whoever last changed the `cron` line).
+- [ ] The next time **Cache health** finds a missing cache, check that it starts the rebuild, that the run saves the cache, and that an Android rebuild publishes no prerelease.

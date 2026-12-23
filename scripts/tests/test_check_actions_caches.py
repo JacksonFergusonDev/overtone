@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -36,8 +37,20 @@ def all_caches(*missing: str) -> list[dict[str, Any]]:
     ]
 
 
-def run(run_id: int, event: str = "push", status: str = "completed") -> dict[str, Any]:
-    return {"id": run_id, "event": event, "status": status}
+def run(
+    run_id: int,
+    event: str = "push",
+    status: str = "completed",
+    actor: str = "someone",
+    age: timedelta = timedelta(days=1),
+) -> dict[str, Any]:
+    return {
+        "id": run_id,
+        "event": event,
+        "status": status,
+        "actor": {"login": actor},
+        "created_at": stamp(age),
+    }
 
 
 def job(
@@ -198,6 +211,81 @@ def test_usage_over_the_threshold_waits_for_running_builds(status: str) -> None:
     assert "have not finished" in report.warnings[0]
 
 
+def repair(api: Api) -> tuple[checker.Report, list[tuple[str, tuple[str, ...]]]]:
+    started: list[tuple[str, tuple[str, ...]]] = []
+    report = checker.check(
+        api,
+        "main",
+        9.5,
+        NOW,
+        lambda workflow, inputs: started.append((workflow, inputs)),
+    )
+    return report, started
+
+
+def missing(*names: str, runs: list[dict[str, Any]] | None = None) -> Api:
+    targets = [t for t in checker.TARGETS if t.name in names]
+    return Api(
+        all_caches(*names),
+        runs={t.workflow: [run(1), *(runs or [])] for t in targets},
+        jobs={1: [job(t.job) for t in targets]},
+    )
+
+
+def test_repair_starts_each_workflow_once() -> None:
+    report, started = repair(missing("Linux x64", "Linux arm64", "Android"))
+
+    assert started == [("ci.yml", ()), ("android.yml", ("publish=false",))]
+    # Repairing doesn't hide the failure that sends the alert.
+    assert len(report.errors) == 3
+    assert all("Started" in error for error in report.errors)
+
+
+def test_repair_leaves_present_caches_alone() -> None:
+    assert repair(Api(all_caches()))[1] == []
+
+
+@pytest.mark.parametrize(
+    "earlier",
+    [
+        run(2, status="in_progress"),
+        run(2, event="workflow_dispatch", actor=checker.REPAIR_ACTOR),
+    ],
+    ids=["already running", "rebuilt recently"],
+)
+def test_repair_does_not_start_again(earlier: dict[str, Any]) -> None:
+    report, started = repair(missing("Linux x64", runs=[earlier]))
+
+    assert started == []
+    assert "Not rebuilding" in report.errors[0]
+
+
+@pytest.mark.parametrize(
+    "earlier",
+    [
+        run(2, event="workflow_dispatch"),
+        run(
+            2,
+            event="workflow_dispatch",
+            actor=checker.REPAIR_ACTOR,
+            age=timedelta(days=4),
+        ),
+    ],
+    ids=["started by a person", "old repair"],
+)
+def test_other_dispatched_runs_do_not_block_a_repair(earlier: dict[str, Any]) -> None:
+    assert len(repair(missing("Linux x64", runs=[earlier]))[1]) == 1
+
+
+def test_a_failed_start_is_reported() -> None:
+    def fail(workflow: str, inputs: tuple[str, ...]) -> None:
+        raise subprocess.CalledProcessError(1, "gh")
+
+    report = checker.check(missing("Linux x64"), "main", 9.5, NOW, fail)
+
+    assert "failed" in report.errors[0]
+
+
 def test_targets_match_the_workflows() -> None:
     """A renamed job or target would otherwise never be expected again."""
     ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
@@ -215,3 +303,8 @@ def test_targets_match_the_workflows() -> None:
         r"^  android:\n    name: Android APK \(aarch64 debug\)$", android, re.M
     )
     assert "key: aarch64-linux-android" in android
+    # A repair dispatches with these, which GitHub rejects if undeclared.
+    for target in checker.TARGETS:
+        workflow = (WORKFLOWS / target.workflow).read_text(encoding="utf-8")
+        for value in target.inputs:
+            assert f"      {value.split('=')[0]}:\n" in workflow
