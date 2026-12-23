@@ -179,7 +179,7 @@ impl Stage {
 
     /// Shows `visualizer` at `area` and waits until its first frame is up. A
     /// switch that `shuffled` made waits for a downbeat first. With
-    /// `reduced_motion`, the switch uses no transition that flashes. Blocks,
+    /// `reduced_motion`, the light stays in place during the switch. Blocks,
     /// so call it off the main thread.
     pub fn show<R: tauri::Runtime>(
         &self,

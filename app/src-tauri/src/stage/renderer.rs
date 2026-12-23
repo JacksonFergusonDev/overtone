@@ -914,11 +914,6 @@ impl Thread {
                     stage.set_reduced_motion(self.reduced_motion);
                     let how = Switch {
                         shuffled: self.shuffled,
-                        downbeat: state.playing
-                            && in_music
-                                .clock
-                                .zip(in_music.bar_seconds)
-                                .is_some_and(|(clock, bar)| bar - clock.to_downbeat <= 0.1),
                         beat: in_music,
                         // The visualizer being left goes on being drawn.
                         live: true,

@@ -39,7 +39,6 @@ use crate::Visualizer;
 use crate::frame::{DECON_BANDS, Frame, PARTIALS, SPECTRUM_BINS, WAVEFORM_SAMPLES};
 use crate::music::Conductor;
 use crate::pace::Level;
-use crate::transition::Kind;
 
 const FPS: f64 = 60.0;
 const STEP: f32 = 1.0 / 60.0;
@@ -691,7 +690,7 @@ impl Latest {
     }
 }
 
-/// Every transition drawn at a quarter, half, and three quarters of its way
+/// A clicked transition and one of Shuffle's, drawn at a quarter, half, and three quarters of its way
 /// between two live visualizers.
 fn draw_transitions(instance: &wgpu::Instance) -> Option<Picture> {
     let latest = Arc::new(Latest::default());
@@ -703,7 +702,6 @@ fn draw_transitions(instance: &wgpu::Instance) -> Option<Picture> {
     };
     stage.resize(SMALL.0, SMALL.1);
     stage.transitions.build_now();
-    stage.transitions.reseed(1);
     stage.crowded = Some(false);
     let format = stage.format();
     let (device, queue) = (stage.device().clone(), stage.queue().clone());
@@ -731,22 +729,10 @@ fn draw_transitions(instance: &wgpu::Instance) -> Option<Picture> {
         now += Duration::from_secs_f64(1.0 / FPS);
         stage.frozen = Some(now);
     }
-    let ways: [(Kind, u32); 9] = [
-        (Kind::Wipe, 0),
-        (Kind::Wipe, 1),
-        (Kind::Wipe, 2),
-        (Kind::Match, 0),
-        (Kind::Match, 1),
-        (Kind::Dust, 0),
-        (Kind::Burn, 0),
-        (Kind::Cut, 0),
-        (Kind::Mosh, 0),
-    ];
     let mut cells = Vec::new();
-    for (kind, variant) in ways {
+    for shuffled in [false, true] {
         let (from, to) = (on, 1 - on);
         let beat = script.conductor.beat_at(script.step as f32 / FPS as f32);
-        stage.transitions.force(kind, variant);
         // A `leaving` visualizer and the arriving one are two entries of one
         // array, so split it.
         let (first, second) = visualizers.split_at_mut(1);
@@ -759,9 +745,7 @@ fn draw_transitions(instance: &wgpu::Instance) -> Option<Picture> {
             old.as_mut(),
             names[to],
             Switch {
-                // Wipes, burns, and beat cuts only run in Shuffle.
-                shuffled: matches!(kind, Kind::Wipe | Kind::Burn | Kind::Cut),
-                downbeat: matches!(kind, Kind::Cut),
+                shuffled,
                 beat,
                 live: true,
             },
@@ -782,7 +766,7 @@ fn draw_transitions(instance: &wgpu::Instance) -> Option<Picture> {
             }
         }
         on = to;
-        eprintln!("golden: {kind:?} {variant} lasted {duration:?}");
+        eprintln!("golden: a transition lasted {duration:?}");
     }
     Some(sheet(&cells, 3))
 }
@@ -828,7 +812,7 @@ fn every_visualizer_matches_its_golden_picture() {
 }
 
 #[test]
-fn every_transition_matches_its_golden_picture() {
+fn the_transition_matches_its_golden_picture() {
     let _turn = super::tests::one_at_a_time();
     let Some((instance, device, _queue)) = gpu() else {
         return;
@@ -910,4 +894,133 @@ fn sensitivity_report() {
     show("pulsar against black_hole", &a, &b);
     let c = read_png(&golden_dir().join("visualizer-ink.png")).unwrap();
     show("pulsar against ink", &a, &c);
+}
+
+/// Not a check: writes every frame of switches between real visualizers, for a
+/// person to look at. Each switch goes to `$TRANSITION_REEL/<n>-<from>-<to>/`
+/// as raw RGB frames in one file, with its size in the name:
+/// `TRANSITION_REEL=/tmp/reel cargo test --release -p overtone-visualizer reel -- --ignored`.
+/// `TRANSITION_PAIRS=pulsar-ink,ink-fractal` picks the switches, and
+/// `TRANSITION_SHUFFLE=1` makes them Shuffle's.
+#[test]
+#[ignore = "writes pictures for a person to look at"]
+fn reel() {
+    use std::io::Write;
+    let Ok(folder) = std::env::var("TRANSITION_REEL") else {
+        return;
+    };
+    let _turn = super::tests::one_at_a_time();
+    // With this feature, shaders come from the files on disk, so a change to
+    // one needs no build.
+    #[cfg(feature = "hot-reload")]
+    let _watcher = crate::reload::watch().unwrap();
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let latest = Arc::new(Latest::default());
+    let mut stage = pollster::block_on(Stage::open_offscreen(
+        &instance,
+        Box::new(Take(Arc::clone(&latest))),
+    ))
+    .unwrap();
+    let size = (1280, 860);
+    stage.resize(size.0, size.1);
+    stage.transitions.build_now();
+    stage.crowded = Some(false);
+    let (device, queue, format) = (
+        stage.device().clone(),
+        stage.queue().clone(),
+        stage.format(),
+    );
+    let shuffled = std::env::var("TRANSITION_SHUFFLE").is_ok();
+    let pairs = std::env::var("TRANSITION_PAIRS").unwrap_or_else(|_| {
+        "particles-black_hole,black_hole-pulsar,pulsar-ink,ink-fractal,fractal-oscilloscope,\
+         oscilloscope-particles"
+            .to_owned()
+    });
+    for (n, pair) in pairs.split(',').enumerate() {
+        let (from, to) = pair.split_once('-').unwrap();
+        let make = |name: &str| -> Box<dyn Visualizer> {
+            use crate::{black_hole, ink, oscilloscope, particles, pulsar};
+            let (device, queue) = (&device, &queue);
+            let mut made: Box<dyn Visualizer> = match name {
+                "particles" => Box::new(particles::Particles::new(
+                    device,
+                    queue,
+                    format,
+                    particles::Quality::default(),
+                )),
+                "black_hole" => Box::new(black_hole::BlackHole::new(
+                    device,
+                    queue,
+                    format,
+                    black_hole::Quality::default(),
+                )),
+                "ink" => Box::new(ink::Ink::new(
+                    device,
+                    queue,
+                    format,
+                    ink::Quality::default(),
+                )),
+                "oscilloscope" => Box::new(oscilloscope::Oscilloscope::new(
+                    device,
+                    queue,
+                    format,
+                    oscilloscope::Quality::default(),
+                )),
+                "pulsar" => Box::new(pulsar::Pulsar::new(
+                    device,
+                    queue,
+                    format,
+                    pulsar::Quality::default(),
+                )),
+                other => build(other, device, queue, format),
+            };
+            made.resize(device, size.0, size.1);
+            made.set_look(n % made.looks(), true);
+            made.show();
+            made
+        };
+        let (mut old, mut new) = (make(from), make(to));
+        let mut script = Script::new();
+        let mut now = Instant::now();
+        stage.frozen = Some(now);
+        stage.follow(from);
+        let mut out = std::io::BufWriter::new(
+            std::fs::File::create(format!("{folder}/{n}-{from}-{to}.rgb")).unwrap(),
+        );
+        let mut keep = |latest: &Latest| out.write_all(&latest.picture().rgb).unwrap();
+        let mut tick = |stage: &mut Stage| {
+            now += Duration::from_secs_f64(1.0 / FPS);
+            stage.frozen = Some(now);
+        };
+        // The new one has run before, as one you come back to has.
+        for _ in 0..90 {
+            stage.follow(to);
+            script.next(|moment| stage.draw(new.as_mut(), STEP, moment));
+        }
+        stage.follow(from);
+        for step in 0..150 {
+            tick(&mut stage);
+            script.next(|moment| stage.draw(old.as_mut(), STEP, moment));
+            if step >= 120 {
+                keep(&latest);
+            }
+        }
+        let beat = script.conductor.beat_at(script.step as f32 / FPS as f32);
+        let how = Switch {
+            shuffled,
+            beat,
+            live: true,
+        };
+        stage.switch(old.as_mut(), to, how);
+        new.show();
+        let duration = stage.transitions.duration().unwrap();
+        for _ in 0..(duration.as_secs_f64() * FPS) as usize + 40 {
+            script.next(|moment| {
+                stage.draw_with(new.as_mut(), Some(old.as_mut()), STEP, moment);
+            });
+            keep(&latest);
+            tick(&mut stage);
+        }
+        eprintln!("reel: {pair} lasted {duration:?}");
+    }
 }

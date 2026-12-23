@@ -1,1 +1,2 @@
-- **Visualizer** starts on the first visualizer in the picker. Manual switches use quick morphing transitions, while Shuffle keeps its slower transitions, including wipes. Beat cuts only appear in Shuffle on a downbeat.
+- **Visualizer** now switches by moving light: the picture you leave flows into the shape of the one you chose. This replaces the wipes, film burns, dust, and other effects. A click takes less than half a second, and **Shuffle** takes about a bar.
+- **Visualizer** starts on the first visualizer in the picker.

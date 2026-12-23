@@ -2,16 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use super::Kind;
 use crate::frame::BeatState;
 
 /// Bars a switch made by Shuffle waits for a downbeat at most.
 const MOST_BARS: f32 = 2.0;
-/// How long a beat cut's flash takes to die away.
-pub const FLASH: Duration = Duration::from_millis(500);
-/// A clicked beat cut waits for a downbeat or a beat only if one is this
-/// close, in seconds, and otherwise cuts at once, as a click should answer.
-const BEAT_WITHIN: f32 = 0.25;
 
 /// A switch made by Shuffle waits for the next downbeat, so the change lands
 /// with the music. The page asks for one on the first frame after a downbeat,
@@ -52,52 +46,26 @@ impl Wait {
     }
 }
 
-/// How long `kind` lasts: shortest, usual, and longest, in seconds. The usual
-/// length is for music without a beat grid.
-fn span(kind: Kind) -> (f32, f32, f32) {
-    match kind {
-        Kind::Wipe => (0.6, 0.9, 1.5),
-        Kind::Match => (0.8, 1.2, 1.8),
-        Kind::Dust | Kind::Burn => (1.0, 1.4, 2.0),
-        Kind::Mosh => (1.0, 1.5, 2.2),
-        // Set by the cut.
-        Kind::Cut => (0.0, 0.0, 0.0),
-    }
-}
+/// How long a clicked switch lasts.
+const CLICKED: f32 = 0.45;
+/// How long one made by Shuffle lasts: shortest, usual, and longest, in
+/// seconds. The usual length is for music without a beat grid.
+const SHUFFLED: (f32, f32, f32) = (1.2, 1.8, 3.0);
 
-/// Manual switches last 400 ms. Shuffle takes a bar if that fits, or the
-/// fewest beats that reach the shortest length. Without a usable grid or a
-/// matching length it takes the kind's usual length.
-pub fn length(kind: Kind, shuffled: bool, beat: &BeatState) -> Duration {
+/// A clicked switch is quick, as a click should answer. One made by Shuffle
+/// takes a bar if that fits, or half of one or two, so that it ends on a beat.
+pub fn length(shuffled: bool, beat: &BeatState) -> Duration {
     if !shuffled {
-        return Duration::from_millis(400);
+        return Duration::from_secs_f32(CLICKED);
     }
-    let (shortest, usual, longest) = span(kind);
-    let fits = |seconds: f32| (shortest..=longest).contains(&seconds).then_some(seconds);
-    let by_grid = beat.clock.and_then(|clock| {
-        let bar = shuffled.then(|| beat.bar_seconds.and_then(fits)).flatten();
-        bar.or_else(|| fits(clock.beat * (shortest / clock.beat).ceil().max(1.0)))
+    let (shortest, usual, longest) = SHUFFLED;
+    let bar = beat.clock.and(beat.bar_seconds);
+    let fits = bar.and_then(|bar| {
+        [bar, bar * 2.0, bar * 0.5]
+            .into_iter()
+            .find(|seconds| (shortest..=longest).contains(seconds))
     });
-    Duration::from_secs_f32(by_grid.unwrap_or(usual))
-}
-
-/// How long until a beat cut cuts. Shuffle has waited for the downbeat
-/// already, so it cuts at once. A click cuts on the next downbeat or beat if
-/// one is within a quarter of a second, and otherwise at once.
-pub fn cut_after(shuffled: bool, beat: &BeatState) -> Duration {
-    let seconds = match beat.clock {
-        Some(clock) if !shuffled => {
-            if clock.to_downbeat <= BEAT_WITHIN {
-                clock.to_downbeat
-            } else if clock.to_beat <= BEAT_WITHIN {
-                clock.to_beat
-            } else {
-                0.0
-            }
-        }
-        _ => 0.0,
-    };
-    Duration::from_secs_f32(seconds.max(0.0))
+    Duration::from_secs_f32(fits.unwrap_or(usual))
 }
 
 #[cfg(test)]
@@ -174,44 +142,19 @@ mod tests {
     }
 
     #[test]
-    fn lengths_follow_the_grid_and_stay_in_range() {
-        let click = |kind, beat_s| length(kind, false, &beat(1, beat_s, 0.1, 0.5));
-        let secs = |d: Duration| d.as_secs_f32();
-        // Manual switches respond at once, independently of the beat grid.
-        assert!((secs(click(Kind::Match, 0.5)) - 0.4).abs() < 1e-6);
-        assert!((secs(click(Kind::Mosh, 0.8)) - 0.4).abs() < 1e-6);
-        // Shuffle takes a bar where it fits: 0.4 s beats make 1.6 s bars,
-        // too long for a wipe but fine for dust.
-        let shuffle = |kind| length(kind, true, &beat(1, 0.4, 0.1, 0.5));
-        assert!((secs(shuffle(Kind::Dust)) - 1.6).abs() < 1e-6);
-        assert!((secs(shuffle(Kind::Wipe)) - 0.8).abs() < 1e-6);
-        // No grid: the usual length.
-        let usual = length(Kind::Burn, true, &BeatState::default());
-        assert!((secs(usual) - 1.4).abs() < 1e-6);
-        for kind in Kind::ALL {
-            for beat_s in [0.2, 0.35, 0.5, 0.9, 1.5] {
-                let (shortest, _, longest) = span(kind);
-                for shuffled in [false, true] {
-                    let seconds = secs(length(kind, shuffled, &beat(1, beat_s, 0.1, 0.5)));
-                    if shuffled {
-                        assert!(
-                            (shortest..=longest).contains(&seconds),
-                            "{kind:?} {shuffled} {beat_s}: {seconds}"
-                        );
-                    }
-                }
-            }
+    fn a_click_is_quick_and_shuffle_takes_a_bar() {
+        let secs = |shuffled, beat_s| length(shuffled, &beat(1, beat_s, 0.1, 0.5)).as_secs_f32();
+        for beat_s in [0.2, 0.35, 0.5, 0.9, 1.5] {
+            assert!((secs(false, beat_s) - CLICKED).abs() < 1e-6);
+            let shuffled = secs(true, beat_s);
+            assert!((SHUFFLED.0..=SHUFFLED.2).contains(&shuffled), "{shuffled}");
         }
-    }
-
-    #[test]
-    fn a_cut_lands_on_the_downbeat_or_the_next_beat() {
-        let secs = |d: Duration| d.as_secs_f32();
-        assert!((secs(cut_after(false, &beat(1, 0.5, 0.2, 0.2))) - 0.2).abs() < 1e-6);
-        assert!((secs(cut_after(false, &beat(1, 0.5, 0.1, 1.7))) - 0.1).abs() < 1e-6);
-        // Too far from either: at once.
-        assert!(secs(cut_after(false, &beat(1, 0.5, 0.4, 1.7))).abs() < 1e-6);
-        assert!(secs(cut_after(true, &beat(1, 0.5, 0.2, 1.7))).abs() < 1e-6);
-        assert!(secs(cut_after(false, &BeatState::default())).abs() < 1e-6);
+        // 120 BPM: one bar. 250 BPM: two. 60 BPM: half of one.
+        assert!((secs(true, 0.5) - 2.0).abs() < 1e-6);
+        assert!((secs(true, 0.24) - 1.92).abs() < 1e-6);
+        assert!((secs(true, 1.0) - 2.0).abs() < 1e-6);
+        // No grid: the usual length.
+        let usual = length(true, &BeatState::default()).as_secs_f32();
+        assert!((usual - SHUFFLED.1).abs() < 1e-6);
     }
 }
