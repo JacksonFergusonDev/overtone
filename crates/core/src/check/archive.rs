@@ -70,14 +70,24 @@ pub struct ExtractedEntry {
     pub file_size: u64,
 }
 
+/// What came out of an archive.
+#[derive(Debug, Default)]
+pub struct Extracted {
+    /// The extracted files, in archive order.
+    pub entries: Vec<ExtractedEntry>,
+    /// Audio entries that couldn't be read, by name, with the reason. Only a
+    /// ZIP gives these: a damaged 7z entry spoils the ones after it.
+    pub failures: Vec<(String, String)>,
+}
+
 /// Extracts supported audio files from `archive_path` into subdirectories of
-/// `dest_dir`. Returns the extracted entries in archive order.
+/// `dest_dir`.
 pub fn extract_audio_entries(
     archive_path: &Path,
     dest_dir: &Path,
     cancel: Option<&AtomicBool>,
     on_entry: &mut dyn FnMut(&str),
-) -> io::Result<Vec<ExtractedEntry>> {
+) -> io::Result<Extracted> {
     if !fs::metadata(archive_path)?.is_file() {
         return Err(io::Error::other("Choose a ZIP or 7z archive."));
     }
@@ -99,7 +109,8 @@ pub fn extract_audio_entries(
         dest_dir,
         cancel,
         on_entry,
-        entries: Vec::new(),
+        extracted: Extracted::default(),
+        slots: 0,
         bytes: 0,
     };
     match format {
@@ -107,7 +118,7 @@ pub fn extract_audio_entries(
         ArchiveFormat::SevenZip => extract_sevenz(source, &mut staging)?,
         ArchiveFormat::Rar => unreachable!("handled above"),
     }
-    Ok(staging.entries)
+    Ok(staging.extracted)
 }
 
 fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
@@ -162,7 +173,7 @@ fn extract_zip(source: BufReader<File>, staging: &mut Staging<'_>) -> io::Result
         let declared_size = entry.size();
         drop(entry);
         if let Some((normalized, base)) = audio_entry_name(&name) {
-            staging.write_entry(&normalized, &base, declared_size, |out, limit| {
+            let result = staging.write_entry(&normalized, &base, declared_size, |out, limit| {
                 let mut entry = zip.by_index(i).map_err(io::Error::other)?;
                 let bytes = io::copy(&mut entry.by_ref().take(limit), out)?;
                 // At the limit, check for EOF to verify the CRC and size.
@@ -172,7 +183,15 @@ fn extract_zip(source: BufReader<File>, staging: &mut Staging<'_>) -> io::Result
                     0
                 };
                 Ok(bytes + extra)
-            })?;
+            });
+            match result {
+                Ok(()) => {}
+                Err(EntryError::Entry(err)) => {
+                    let failure = (normalized, err.to_string());
+                    staging.extracted.failures.push(failure);
+                }
+                Err(EntryError::Archive(err)) => return Err(err),
+            }
         }
     }
     Ok(())
@@ -201,7 +220,7 @@ fn extract_sevenz(source: BufReader<File>, staging: &mut Staging<'_>) -> io::Res
                 };
                 Ok(bytes + extra)
             });
-            if let Err(err) = result {
+            if let Err(EntryError::Entry(err) | EntryError::Archive(err)) = result {
                 stage_error = Some(err);
                 return Ok(EntryDecision::Stop);
             }
@@ -238,11 +257,22 @@ fn map_sevenz_error(err: sevenz_rust2::Error) -> io::Error {
     }
 }
 
+/// Why an entry wasn't extracted.
+enum EntryError {
+    /// This entry is damaged or too large; others may be fine.
+    Entry(io::Error),
+    /// Nothing more can be extracted.
+    Archive(io::Error),
+}
+
 struct Staging<'a> {
     dest_dir: &'a Path,
     cancel: Option<&'a AtomicBool>,
     on_entry: &'a mut dyn FnMut(&str),
-    entries: Vec<ExtractedEntry>,
+    extracted: Extracted,
+    /// Numbered folders used so far.
+    slots: u32,
+    /// Bytes written, including those of entries that failed.
     bytes: u64,
 }
 
@@ -253,7 +283,7 @@ impl Staging<'_> {
         base: &str,
         declared_size: u64,
         extract: impl FnOnce(&mut File, u64) -> io::Result<u64>,
-    ) -> io::Result<()> {
+    ) -> Result<(), EntryError> {
         check_expansion(
             base,
             declared_size,
@@ -261,21 +291,40 @@ impl Staging<'_> {
         )?;
         (self.on_entry)(entry_name);
 
-        let slot = self.dest_dir.join(format!("{:06}", self.entries.len()));
-        fs::create_dir(&slot)?;
+        let slot = self.dest_dir.join(format!("{:06}", self.slots));
+        self.slots += 1;
+        fs::create_dir(&slot).map_err(EntryError::Archive)?;
         let staged = slot.join(base);
-        let mut out = File::create_new(&staged)?;
+        let mut out = File::create_new(&staged).map_err(EntryError::Archive)?;
         let limit = MAX_FILE_BYTES.min(MAX_ARCHIVE_BYTES.saturating_sub(self.bytes));
-        let bytes = extract(&mut out, limit)
-            .map_err(|error| io::Error::other(format!("Couldn't extract {entry_name}: {error}")))?;
-        check_expansion(base, bytes, self.bytes.saturating_add(bytes))?;
+        let result = extract(&mut out, limit);
+        let written = match &result {
+            Ok(bytes) => *bytes,
+            Err(_) => out.metadata().map_or(limit, |file| file.len()),
+        };
         drop(out);
+        self.bytes = self.bytes.saturating_add(written);
+        let checked = match result {
+            Ok(bytes) => check_expansion(base, bytes, self.bytes),
+            Err(error) => {
+                let full = error.kind() == io::ErrorKind::StorageFull;
+                let error = io::Error::other(format!("Couldn't extract {entry_name}: {error}"));
+                Err(if full {
+                    EntryError::Archive(error)
+                } else {
+                    EntryError::Entry(error)
+                })
+            }
+        };
+        if let Err(error) = checked {
+            let _ = fs::remove_dir_all(&slot);
+            return Err(error);
+        }
 
-        self.bytes = self.bytes.saturating_add(bytes);
-        self.entries.push(ExtractedEntry {
+        self.extracted.entries.push(ExtractedEntry {
             entry_name: entry_name.to_owned(),
             path: staged,
-            file_size: bytes,
+            file_size: written,
         });
         Ok(())
     }
@@ -290,14 +339,16 @@ fn check_entry_count(count: usize) -> io::Result<()> {
     Ok(())
 }
 
-fn check_expansion(name: &str, file_bytes: u64, total_bytes: u64) -> io::Result<()> {
-    if file_bytes > MAX_FILE_BYTES {
-        return Err(io::Error::other(format!("{name} expands beyond 2 GiB.")));
-    }
+fn check_expansion(name: &str, file_bytes: u64, total_bytes: u64) -> Result<(), EntryError> {
     if total_bytes > MAX_ARCHIVE_BYTES {
-        return Err(io::Error::other(
+        return Err(EntryError::Archive(io::Error::other(
             "Audio files in this archive expand beyond 16 GiB.",
-        ));
+        )));
+    }
+    if file_bytes > MAX_FILE_BYTES {
+        return Err(EntryError::Entry(io::Error::other(format!(
+            "{name} expands beyond 2 GiB."
+        ))));
     }
     Ok(())
 }
