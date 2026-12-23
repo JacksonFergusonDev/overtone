@@ -120,4 +120,5 @@ pub(crate) fn print_report(out: &Output, report: &MirrorReport, verb: &str) {
             println!("Files that weren't written are unchanged.");
         }
     });
+    out.finish_batch(report.written.len(), report.failed.len());
 }

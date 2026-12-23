@@ -61,5 +61,6 @@ pub fn run(library: &mut Library, args: &RepairArgs, out: &Output) -> Result<(),
             );
         }
     });
+    out.finish_batch(report.repaired.len(), report.failures.len());
     Ok(())
 }

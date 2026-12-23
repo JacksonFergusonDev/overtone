@@ -132,6 +132,11 @@ pub fn run(args: &CheckArgs, out: &Output) -> Result<(), CoreError> {
             eprintln!("Skipped {}: {}", failure.path, failure.reason);
         }
     });
+    let unreadable = report.verdicts.unchecked as usize;
+    out.finish_batch(
+        report.items.len() - unreadable,
+        report.failures.len() + unreadable,
+    );
     Ok(())
 }
 

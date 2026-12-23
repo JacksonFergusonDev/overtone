@@ -592,3 +592,114 @@ fn check_command_analyzes_files_and_zip_without_creating_library() {
         "pack.zip › 01 Fullband.wav"
     );
 }
+
+/// A batch exits nonzero only when it tried something and nothing worked,
+/// and prints its one report either way.
+#[test]
+fn a_batch_fails_only_when_nothing_succeeded() {
+    let dir = TempDir::new().expect("tempdir");
+    let music = dir.path().join("music");
+    std::fs::create_dir_all(&music).expect("mkdir");
+    let signal = overtone_testkit::Signal {
+        seconds: 0.2,
+        ..overtone_testkit::Signal::cd(20_000.0)
+    };
+    let paths: Vec<String> = ["a.flac", "b.flac"]
+        .iter()
+        .map(|name| {
+            let path = music.join(name);
+            overtone_testkit::write_fixture(
+                &path,
+                &signal,
+                overtone_testkit::Fixture::Flac { bits: 16 },
+            )
+            .expect("fixture");
+            path.display().to_string()
+        })
+        .collect();
+    let (a, b) = (paths[0].as_str(), paths[1].as_str());
+    let (ok, report) = run_json(&dir, &["scan", music.to_str().expect("utf8")]);
+    assert!(ok, "{report}");
+    let (ok, _) = run_json(&dir, &["vibe", "add", "Dubs", a, b]);
+    assert!(ok);
+    for track in [a, b] {
+        let (ok, set) = run_json(&dir, &["meta", "set", track, "label", "Hospital"]);
+        assert!(ok, "{set}");
+    }
+    let count = |report: &serde_json::Value, key: &str| report[key].as_array().map(Vec::len);
+    let out = dir.path().join("usb");
+    let export = |tracks: &[&str]| {
+        let mut args = vec!["export", "--to", out.to_str().expect("utf8")];
+        args.extend(tracks);
+        run_json(&dir, &args)
+    };
+    let has_ffmpeg = overtone_core::ffmpeg::Ffmpeg::locate().is_ok();
+
+    // One damaged file: the other still counts.
+    let intact = std::fs::read(a).expect("read");
+    std::fs::write(a, b"not audio").expect("damage");
+    let (ok, report) = run_json(&dir, &["tag", "mirror", a, "--write"]);
+    assert!(!ok, "{report}");
+    assert_eq!(count(&report, "failed"), Some(1));
+    let (ok, report) = run_json(&dir, &["tag", "mirror", "--write"]);
+    assert!(ok, "{report}");
+    assert_eq!(count(&report, "written"), Some(1));
+    assert_eq!(count(&report, "failed"), Some(1));
+    let (ok, report) = run_json(&dir, &["check", a, b]);
+    assert!(ok, "{report}");
+    let (ok, report) = run_json(&dir, &["check", a]);
+    assert!(!ok, "{report}");
+    assert_eq!(report["analyzed"], 1);
+    if has_ffmpeg {
+        let (ok, report) = export(&[a, b]);
+        assert!(ok, "{report}");
+        assert_eq!(count(&report, "exported"), Some(1));
+        let (ok, report) = export(&[a]);
+        assert!(!ok, "{report}");
+        assert_eq!(count(&report, "failures"), Some(1));
+    }
+    // Fingerprinting fails before anything is sent.
+    let (ok, config) = run_json(&dir, &["meta", "config", "--acoustid-key", "test"]);
+    assert!(ok, "{config}");
+    let (ok, report) = run_json(&dir, &["meta", "lookup", a, "--provider", "acoustid"]);
+    assert!(!ok, "{report}");
+    assert_eq!(report["looked_up"], 1);
+    assert_eq!(count(&report, "failures"), Some(1));
+    std::fs::write(a, intact).expect("repair");
+
+    // Both files are read when the preview is made, but can't be replaced.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let lock = |mode| {
+            std::fs::set_permissions(&music, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        };
+        lock(0o555);
+        // Root writes anyway, so there is nothing to see.
+        let locked = std::fs::write(music.join("probe"), b"").is_err();
+        if locked {
+            let preview = run_json(&dir, &["meta", "apply"]);
+            let written = run_json(&dir, &["meta", "apply", "--write"]);
+            let restored = run_json(&dir, &["tag", "restore", b, "--write"]);
+            lock(0o755);
+            assert!(preview.0, "a preview attempts nothing: {}", preview.1);
+            assert!(!written.0, "{}", written.1);
+            assert_eq!(count(&written.1, "failed"), Some(2));
+            assert!(!restored.0, "{}", restored.1);
+            assert_eq!(count(&restored.1, "failed"), Some(1));
+        }
+        lock(0o755);
+        let _ = std::fs::remove_file(music.join("probe"));
+    }
+
+    let (ok, report) = run_json(&dir, &["meta", "apply", "--write"]);
+    assert!(ok, "{report}");
+    let (ok, report) = run_json(&dir, &["meta", "apply", "--write"]);
+    assert!(ok, "nothing left to do isn't a failure: {report}");
+    // FLACs can't be converted to FLAC: skipped, not failed.
+    let (ok, report) = run_json(&dir, &["convert", a, b, "--write"]);
+    assert!(ok, "{report}");
+    assert_eq!(count(&report, "skipped"), Some(2));
+    let (ok, report) = run_json(&dir, &["repair", "--write"]);
+    assert!(ok, "{report}");
+}
