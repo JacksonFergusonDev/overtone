@@ -347,6 +347,9 @@ fn flat_storage_stays_index_only_and_samples_can_be_skipped() {
     .expect("fixture");
     materialize(&root, &fixture["root"]);
     let library = Library::open_in_memory().expect("catalog");
+    let initial = plan_collection(&library, &root, None).expect("default preview");
+    assert!(initial.preview.rules.mirror);
+    assert!(initial.preview.assignments > 0);
     let mut rules = CollectionRules::default();
     rules.folders.insert(
         "Samples".to_owned(),
@@ -367,6 +370,9 @@ fn flat_storage_stays_index_only_and_samples_can_be_skipped() {
     let imported = apply_collection(&library, &plan, dir.path(), |_, _, _| Ok(())).expect("import");
     assert_eq!((imported.indexed, imported.assigned), (8, 0));
     assert!(library.vibes().expect("vibes").is_empty());
+    let repeat = plan_collection(&library, &root, None).expect("saved preview");
+    assert!(!repeat.preview.rules.mirror);
+    assert_eq!(repeat.preview.skipped, 2);
 }
 
 #[test]

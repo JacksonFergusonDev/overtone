@@ -446,7 +446,16 @@ fn plan_from(
     let source = discovery.root.clone();
     let raw_profile = library.collection_profile(&source)?;
     let profile = decode_profile(raw_profile.as_deref())?;
-    let rules = rules.unwrap_or_else(|| profile.rules.clone());
+    let rules = rules.unwrap_or_else(|| {
+        if raw_profile.is_some() {
+            profile.rules.clone()
+        } else {
+            CollectionRules {
+                mirror: true,
+                ..CollectionRules::default()
+            }
+        }
+    });
     let waiting = library.pending_conversion_outputs()?;
     discovery.files.retain(|file| !waiting.contains(&file.path));
     let folders = source_folders(&discovery);

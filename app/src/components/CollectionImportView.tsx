@@ -257,121 +257,120 @@ export function CollectionImportView() {
             Couldn’t search for sources. Choose them manually below.
           </p>
         )}
-        <details
-          key={sources.length}
-          open={sources.length === 0}
-          className="collection-picker"
-        >
-          <summary>
-            {sources.length ? "Add another source" : "Collection sources"}
-          </summary>
-          <div className="collection-sources">
-            {(Object.keys(sourceOptions) as CollectionSource["kind"][]).map(
-              (kind) => {
-                const option = sourceOptions[kind];
-                const Icon = option.icon;
-                const matches = found?.filter((item) => item.kind === kind);
-                const searching = !found && kind === "serato";
-                return (
-                  <section key={kind} aria-label={option.name}>
-                    <strong className="collection-toolbar">
-                      <Icon size={16} />
-                      {option.name}
-                    </strong>
-                    {matches && !searchFailed && (
-                      <span
-                        className={
-                          matches.length ? "collection-found" : "dim small"
-                        }
-                        role="status"
-                      >
-                        {matches.length ? option.found : option.missing}
-                      </span>
-                    )}
-                    {matches?.map((item) => {
-                      const added = sources.some(
-                        (s) => s.path === item.path && s.kind === item.kind,
-                      );
-                      return (
-                        <div key={item.path} className="collection-candidate">
-                          <span className="collection-source small">
-                            {item.path}
-                          </span>
-                          {item.kind !== "rekordbox" && (
-                            <span className="small">
-                              {item.limited ? "At least " : ""}
-                              {item.count.toLocaleString()}{" "}
-                              {item.kind === "folder" ? "audio file" : "crate"}
-                              {item.count === 1 ? "" : "s"}
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            className="btn btn-small btn-primary"
-                            disabled={added}
-                            onClick={() => void pick(kind, item.path)}
-                          >
-                            {added ? "Added" : "Review"}{" "}
-                            {item.kind === "folder"
-                              ? "folder"
-                              : item.kind === "serato"
-                                ? "crates"
-                                : "XML"}
-                          </button>
-                        </div>
-                      );
-                    })}
-                    <p className="dim small">{option.hint}</p>
-                    <button
-                      type="button"
-                      disabled={searching}
-                      className="btn btn-small"
-                      onClick={() => void pick(kind)}
+        <div className="collection-sources">
+          {(Object.keys(sourceOptions) as CollectionSource["kind"][]).map(
+            (kind) => {
+              const option = sourceOptions[kind];
+              const Icon = option.icon;
+              const matches = found?.filter((item) => item.kind === kind);
+              const searching = !found && kind === "serato";
+              return (
+                <section key={kind} aria-label={option.name}>
+                  <strong className="collection-toolbar">
+                    <Icon size={16} />
+                    {option.name}
+                  </strong>
+                  {matches && !searchFailed && (
+                    <span
+                      className={
+                        matches.length ? "collection-found" : "dim small"
+                      }
+                      role="status"
                     >
-                      {searching ? (
-                        <>
-                          <LoaderCircle className="collection-spin" size={14} />{" "}
-                          Searching for your Serato crates…
-                        </>
-                      ) : (
-                        option.button
-                      )}
-                    </button>
-                  </section>
-                );
-              },
-            )}
-          </div>
-        </details>
+                      {matches.length ? option.found : option.missing}
+                    </span>
+                  )}
+                  {matches?.map((item) => {
+                    const added = sources.some(
+                      (s) => s.path === item.path && s.kind === item.kind,
+                    );
+                    return (
+                      <div key={item.path} className="collection-candidate">
+                        <span className="collection-source small">
+                          {item.path}
+                        </span>
+                        {item.kind !== "rekordbox" && (
+                          <span className="small">
+                            {item.limited ? "At least " : ""}
+                            {item.count.toLocaleString()}{" "}
+                            {item.kind === "folder" ? "audio file" : "crate"}
+                            {item.count === 1 ? "" : "s"}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-small btn-primary"
+                          disabled={added}
+                          onClick={() => void pick(kind, item.path)}
+                        >
+                          {added ? "Added" : "Review"}{" "}
+                          {item.kind === "folder"
+                            ? "folder"
+                            : item.kind === "serato"
+                              ? "crates"
+                              : "XML"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <p className="dim small">{option.hint}</p>
+                  <button
+                    type="button"
+                    disabled={searching}
+                    className="btn btn-small"
+                    onClick={() => void pick(kind)}
+                  >
+                    {searching ? (
+                      <>
+                        <LoaderCircle className="collection-spin" size={14} />{" "}
+                        Searching for your Serato crates…
+                      </>
+                    ) : (
+                      option.button
+                    )}
+                  </button>
+                </section>
+              );
+            },
+          )}
+        </div>
       </div>
       {sources.length > 0 && (
         <div className="collection-workspace" inert={busy !== null}>
-          {sources.length > 0 && (
-            <div className="collection-toolbar">
-              <label className="collection-toolbar">
-                Source
-                <select
-                  value={active}
-                  onChange={(event) =>
-                    setActive(Number(event.currentTarget.value))
-                  }
+          <div
+            className="collection-sources"
+            role="group"
+            aria-label="Selected sources"
+          >
+            {sources.map(({ kind, path }, index) => {
+              const option = sourceOptions[kind];
+              const Icon = option.icon;
+              return (
+                <button
+                  type="button"
+                  className="collection-source-card"
+                  key={`${kind}:${path}`}
+                  aria-pressed={active === index}
+                  onClick={() => setActive(index)}
                 >
-                  {sources.map(({ kind, path }, index) => (
-                    <option key={`${kind}:${path}`} value={index}>
-                      {path}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                className="btn btn-small"
-                onClick={() => void remove()}
-              >
-                Remove source
-              </button>
-            </div>
-          )}
+                  <strong className="collection-toolbar">
+                    <Icon size={16} aria-hidden="true" />
+                    {option.name}
+                  </strong>
+                  <span>{path}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="collection-toolbar">
+            <button
+              type="button"
+              className="btn btn-small"
+              onClick={() => void remove()}
+            >
+              Remove source
+            </button>
+          </div>
           {result ? (
             <div role="status">
               <p>

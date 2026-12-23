@@ -1,0 +1,1 @@
+- **Import Collection** lets you edit rules inside the tree and marks skipped levels with dashed borders and crossed-out names. Source cards and add controls stay visible, and new music folders default to mirroring their subfolders as vibes. Open it from the bottom of the sidebar.

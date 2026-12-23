@@ -166,7 +166,7 @@ export function setView(view: View): void {
  */
 export function navView(state: UiState): View {
   const view = state.view === "inspect" ? state.inspectReturnView : state.view;
-  return view === "collection" || view === "inspect" ? "library" : view;
+  return view === "inspect" ? "library" : view;
 }
 
 /** Opens the Visualizer, or goes back to the view it was opened from. */

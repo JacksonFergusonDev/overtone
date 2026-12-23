@@ -38,7 +38,7 @@ const sources = [
 
 function mockFolderPreview(
   root: string,
-  rules: CollectionRules = { mirror: false, folders: {}, combine: [] },
+  rules: CollectionRules = { mirror: true, folders: {}, combine: [] },
 ): CollectionPreview {
   const actions = new Map<string, FolderAction["kind"]>();
   const destinations = new Map<string, string>();

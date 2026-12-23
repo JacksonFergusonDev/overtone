@@ -184,7 +184,7 @@ export function CollectionFolderEditor({
   setRules: (rules: CollectionRules) => void;
 }) {
   const [tree, setTree] = useState(true);
-  const [selected, select] = useState("");
+  const [selected, select] = useState<string>();
   const actions = pendingActions(preview.folders, rules);
 
   const [hideSkipped, setHideSkipped] = useState(false);
@@ -196,9 +196,7 @@ export function CollectionFolderEditor({
       (!hideSkipped || actions.get(folder.relative) !== "skip") &&
       folder.relative.toLowerCase().includes(query.trim().toLowerCase()),
   );
-  const focus =
-    filtered.find((folder) => folder.relative === selected) ?? filtered[0];
-  const visible = tree && focus ? [focus] : filtered;
+  const focus = filtered.find((folder) => folder.relative === selected);
   const visiblePaths = new Set(filtered.map((folder) => folder.relative));
   const updateRules = (edit: (rules: CollectionRules) => CollectionRules) =>
     setRules(edit(rules));
@@ -241,6 +239,96 @@ export function CollectionFolderEditor({
       return { ...previous, folders: Object.fromEntries(folders) };
     });
   };
+
+  const folderEditor = (folder: CollectionFolder) => (
+    <>
+      <FolderRuleEditor
+        folder={folder}
+        rule={
+          Object.hasOwn(rules.folders, folder.relative)
+            ? rules.folders[folder.relative]
+            : undefined
+        }
+        vibes={vibes}
+        change={(rule) => setFolder(folder.relative, rule)}
+      />
+      <p className="small">
+        {pending
+          ? ruleNames.find(
+              ([kind]) => kind === actions.get(folder.relative),
+            )?.[1]
+          : folder.destination
+            ? `${folder.existing === null ? "Create" : "Use"} ${folder.destination}`
+            : ruleNames.find(([kind]) => kind === folder.action.kind)?.[1]}
+        {folder.index_only_hint &&
+          !Object.hasOwn(rules.folders, folder.relative) && (
+            <span className="collection-hint">
+              {folder.index_only_hint === "numbered_discs"
+                ? "Numbered disc folders suggest an album."
+                : "Indexed tracks share the album in this folder name."}
+              <button
+                type="button"
+                className="btn btn-small"
+                onClick={() =>
+                  setFolder(folder.relative, {
+                    action: { kind: "index_only" },
+                    also: null,
+                  })
+                }
+              >
+                Index only
+              </button>
+            </span>
+          )}
+        {!Object.hasOwn(rules.folders, folder.relative) &&
+          folder.label_matches.length > 0 && (
+            <span className="collection-hint">
+              {folder.label_matches.map(({ kind, label, target }) => (
+                <button
+                  type="button"
+                  className="btn btn-small"
+                  key={`${kind}-${target ?? label}`}
+                  onClick={() =>
+                    setFolder(folder.relative, {
+                      action:
+                        target === null
+                          ? { kind: "vibe", name: label }
+                          : {
+                              kind: "existing",
+                              vibe_id: target,
+                            },
+                      also: null,
+                    })
+                  }
+                >
+                  {matchLabels[kind]} · Use {label}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="btn btn-small"
+                onClick={() =>
+                  setFolder(folder.relative, {
+                    action: folder.action,
+                    also: null,
+                  })
+                }
+              >
+                Keep current mapping
+              </button>
+            </span>
+          )}
+        {!pending && folder.also !== null && (
+          <>
+            <br />
+            Also assign to{" "}
+            {vibes.find((vibe) => vibe.id === folder.also)?.path ??
+              "deleted vibe"}
+          </>
+        )}
+      </p>
+    </>
+  );
 
   return (
     <div className="collection-workspace">
@@ -408,7 +496,7 @@ export function CollectionFolderEditor({
             />
           </details>
         )}
-      <div hidden={!tree || !focus}>
+      <div hidden={!tree || filtered.length === 0}>
         <CollectionTree
           item="folder"
           nodes={filtered.map((folder) => {
@@ -428,120 +516,37 @@ export function CollectionFolderEditor({
           })}
           selected={focus?.relative}
           select={select}
+          editor={tree && focus && folderEditor(focus)}
         />
       </div>
-      <div
-        className="collection-folders"
-        role="region"
-        aria-label="Folder mappings"
-      >
-        {visible.map((folder) => (
-          <section
-            className="collection-folder"
-            key={folder.relative}
-            aria-label={folder.relative || folder.label}
-          >
-            <div>
-              <strong title={folder.relative}>
-                {folder.relative || folder.label}
-              </strong>
-              <p className="dim small">
-                {folder.direct} direct · {folder.total} in branch
-              </p>
-            </div>
-            <FolderRuleEditor
-              folder={folder}
-              rule={
-                Object.hasOwn(rules.folders, folder.relative)
-                  ? rules.folders[folder.relative]
-                  : undefined
-              }
-              vibes={vibes}
-              change={(rule) => setFolder(folder.relative, rule)}
-            />
-            <p className="small">
-              {pending
-                ? ruleNames.find(
-                    ([kind]) => kind === actions.get(folder.relative),
-                  )?.[1]
-                : folder.destination
-                  ? `${folder.existing === null ? "Create" : "Use"} ${folder.destination}`
-                  : ruleNames.find(
-                      ([kind]) => kind === folder.action.kind,
-                    )?.[1]}
-              {folder.index_only_hint &&
-                !Object.hasOwn(rules.folders, folder.relative) && (
-                  <span className="collection-hint">
-                    {folder.index_only_hint === "numbered_discs"
-                      ? "Numbered disc folders suggest an album."
-                      : "Indexed tracks share the album in this folder name."}
-                    <button
-                      type="button"
-                      className="btn btn-small"
-                      onClick={() =>
-                        setFolder(folder.relative, {
-                          action: { kind: "index_only" },
-                          also: null,
-                        })
-                      }
-                    >
-                      Index only
-                    </button>
-                  </span>
-                )}
-              {!Object.hasOwn(rules.folders, folder.relative) &&
-                folder.label_matches.length > 0 && (
-                  <span className="collection-hint">
-                    {folder.label_matches.map(({ kind, label, target }) => (
-                      <button
-                        type="button"
-                        className="btn btn-small"
-                        key={`${kind}-${target ?? label}`}
-                        onClick={() =>
-                          setFolder(folder.relative, {
-                            action:
-                              target === null
-                                ? { kind: "vibe", name: label }
-                                : {
-                                    kind: "existing",
-                                    vibe_id: target,
-                                  },
-                            also: null,
-                          })
-                        }
-                      >
-                        {matchLabels[kind]} · Use {label}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      className="btn btn-small"
-                      onClick={() =>
-                        setFolder(folder.relative, {
-                          action: folder.action,
-                          also: null,
-                        })
-                      }
-                    >
-                      Keep current mapping
-                    </button>
-                  </span>
-                )}
-              {!pending && folder.also !== null && (
-                <>
-                  <br />
-                  Also assign to{" "}
-                  {vibes.find((vibe) => vibe.id === folder.also)?.path ??
-                    "deleted vibe"}
-                </>
-              )}
-            </p>
-          </section>
-        ))}
-        {filtered?.length === 0 && (
-          <p className="dim small">No subfolders match these filters.</p>
-        )}
-      </div>
+      {!tree && filtered.length > 0 && (
+        <div
+          className="collection-folders"
+          role="region"
+          aria-label="Folder mappings"
+        >
+          {filtered.map((folder) => (
+            <section
+              className="collection-folder"
+              key={folder.relative}
+              aria-label={folder.relative || folder.label}
+            >
+              <div>
+                <strong title={folder.relative}>
+                  {folder.relative || folder.label}
+                </strong>
+                <p className="dim small">
+                  {folder.direct} direct · {folder.total} in branch
+                </p>
+              </div>
+              {folderEditor(folder)}
+            </section>
+          ))}
+        </div>
+      )}
+      {filtered.length === 0 && (
+        <p className="dim small">No subfolders match these filters.</p>
+      )}
     </div>
   );
 }

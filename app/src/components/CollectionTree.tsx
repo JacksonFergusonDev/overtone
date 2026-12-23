@@ -1,4 +1,5 @@
-import { useRef, useState, type ReactNode } from "react";
+import { FolderMinus, FolderX } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { CollectionFolder } from "../bindings/CollectionFolder";
 import type { CollectionRules } from "../bindings/CollectionRules";
 import type { FolderAction } from "../bindings/FolderAction";
@@ -84,14 +85,29 @@ export function CollectionTree({
   item,
   selected,
   select,
+  editor,
 }: {
   nodes: CollectionNode[];
   item: "folder" | "crate" | "playlist";
   selected: string | undefined;
-  select: (path: string) => void;
+  select: (path: string | undefined) => void;
+  editor: ReactNode;
 }) {
   const [zoom, setZoom] = useState(100);
   const viewport = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!viewport.current || !panel.current) return;
+    const bounds = viewport.current.getBoundingClientRect();
+    const editorBounds = panel.current.getBoundingClientRect();
+    const clipped = editorBounds.bottom - bounds.bottom + 8;
+    if (clipped > 0) {
+      viewport.current.scrollTop += Math.max(
+        0,
+        Math.min(clipped, editorBounds.top - bounds.top - 8),
+      );
+    }
+  }, [selected]);
   const drag = useRef<{
     x: number;
     y: number;
@@ -113,7 +129,14 @@ export function CollectionTree({
     const group = children.get(node.id);
     const content = (
       <>
-        <strong>{node.label}</strong> <span>{node.status}</span>
+        <strong>
+          {node.tone === "flatten" && (
+            <FolderMinus size={14} aria-hidden="true" />
+          )}
+          {node.tone === "skip" && <FolderX size={14} aria-hidden="true" />}
+          {node.label}
+        </strong>{" "}
+        <span>{node.status}</span>
         {node.tracks === undefined
           ? null
           : ` · ${node.tracks} ${node.tracks === 1 ? "track" : "tracks"}`}
@@ -129,18 +152,25 @@ export function CollectionTree({
             {content}
           </div>
         ) : (
-          <button
-            type="button"
-            className="collection-node"
-            data-kind={node.tone}
-            aria-pressed={selected === node.id}
-            title={node.title}
-            onClick={() => select(node.id)}
-          >
-            {content}
-          </button>
+          <div className="collection-node-column">
+            <button
+              type="button"
+              className="collection-node"
+              data-kind={node.tone}
+              aria-expanded={selected === node.id}
+              title={node.title}
+              onClick={() => select(selected === node.id ? undefined : node.id)}
+            >
+              {content}
+            </button>
+            {selected === node.id && editor && (
+              <div className="collection-node-editor" ref={panel}>
+                {editor}
+              </div>
+            )}
+          </div>
         )}
-        {group && <ul>{group.map(branch)}</ul>}
+        {group && <ul className="collection-branches">{group.map(branch)}</ul>}
       </li>
     );
   }
@@ -177,7 +207,7 @@ export function CollectionTree({
           +
         </button>
         <span className="small dim">
-          Drag the background to pan. Select a {item} to edit it below.
+          Drag the background to pan. Select a {item} to edit its rule.
         </span>
       </div>
       <div
@@ -186,7 +216,11 @@ export function CollectionTree({
         aria-label={`${item[0].toUpperCase()}${item.slice(1)} tree`}
         ref={viewport}
         onPointerDown={(e) => {
-          if (e.button !== 0 || (e.target as Element).closest("button")) return;
+          if (
+            e.button !== 0 ||
+            (e.target as Element).closest("button, .collection-node-editor")
+          )
+            return;
           e.preventDefault();
           const el = e.currentTarget;
           el.setPointerCapture(e.pointerId);
@@ -208,7 +242,9 @@ export function CollectionTree({
           drag.current = null;
         }}
       >
-        <ul style={{ zoom: zoom / 100 }}>{roots.map(branch)}</ul>
+        <ul className="collection-branches" style={{ zoom: zoom / 100 }}>
+          {roots.map(branch)}
+        </ul>
       </div>
     </>
   );

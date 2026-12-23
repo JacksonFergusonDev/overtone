@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { CollectionCandidate } from "../bindings/CollectionCandidate";
 import type { CollectionSource } from "../bindings/CollectionSource";
@@ -27,7 +27,12 @@ it("requires a fresh preview after a batch edit and applies the approved revisio
   });
 
   const { user } = await renderApp();
-  await user.click(screen.getByRole("button", { name: "Import Collection" }));
+  const sidebar = screen.getByRole("navigation", { name: "Main" });
+  const importButton = within(sidebar).getByRole("button", {
+    name: "Import Collection",
+  });
+  await user.click(importButton);
+  expect(importButton).toHaveAttribute("aria-current", "page");
   await user.click(screen.getByRole("button", { name: "Add music folders" }));
   const apply = await screen.findByRole("button", { name: "Apply import" });
   expect(apply).toBeEnabled();
@@ -120,18 +125,29 @@ it("reviews a bulk match before applying a joint folder and crate import", async
   const { user } = await renderApp();
   await user.click(screen.getByRole("button", { name: "Import Collection" }));
   await user.click(screen.getByRole("button", { name: "Add music folders" }));
-  await user.click(
+  expect(
     await screen.findByRole("checkbox", {
       name: "Mirror the folder tree by default",
     }),
-  );
-  await user.click(screen.getByText("Add another source"));
+  ).toBeChecked();
   await user.click(screen.getByRole("button", { name: "Add Serato crates" }));
   const accept = await screen.findByRole("button", {
     name: "Accept all suggested matches",
   });
+  const sources = screen.getByRole("group", { name: "Selected sources" });
+  await user.click(
+    within(sources).getByRole("button", { name: /Music folders/ }),
+  );
+  expect(screen.getByRole("region", { name: "Folder tree" })).toBeVisible();
+  await user.click(
+    within(sources).getByRole("button", { name: /Serato crates/ }),
+  );
+  await user.click(screen.getByTitle("After Hours"));
+  const crateTree = screen.getByRole("region", { name: "Crate tree" });
   expect(
-    screen.getByRole("combobox", { name: "Import action for After Hours" }),
+    within(crateTree).getByRole("combobox", {
+      name: "Import action for After Hours",
+    }),
   ).toHaveValue("pending");
   await user.click(accept);
   expect(screen.getByRole("button", { name: "Apply import" })).toBeDisabled();
@@ -260,6 +276,8 @@ it.each([
   const rule = screen.getByLabelText(`Import action for ${label}`);
   await user.selectOptions(rule, "index_only");
   await user.click(screen.getByRole("button", { name: "List" }));
-  expect(rule).toHaveValue("index_only");
+  expect(screen.getByLabelText(`Import action for ${label}`)).toHaveValue(
+    "index_only",
+  );
   expect(screen.queryByRole("region", { name: tree })).not.toBeInTheDocument();
 });
