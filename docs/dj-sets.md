@@ -2,7 +2,7 @@
 
 Open **Sets**, expand **Sets folders**, and choose **Add folder**. On Android, choose the same folder you use for Seal downloads. Overtone reads the recordings where they are and checks for changes at startup and while the app is in the foreground. Use **Refresh** to check immediately after a download finishes. Removing a Sets folder leaves its files on disk.
 
-Choose a folder before scanning it into **All Tracks**. You can put a Sets folder inside a broader library folder, and library scans skip that subtree. Overtone keeps recordings out of the DJ Library, vibes, and sync. If the DJ Library already has tracks in that folder, choose a dedicated Sets folder.
+Choose a folder before scanning it into **All Tracks**. You can put a Sets folder inside a broader library folder, and library scans skip that subtree. Overtone keeps recordings out of the DJ Library, vibes, and sync. If the DJ Library already has tracks in that folder, choose a dedicated Sets folder. Tracks the DJ Library marks as missing don't count.
 
 ## Play and find a moment
 

@@ -140,7 +140,7 @@ export function SetsView() {
   const playingSet = usePlayer((state) => state.currentSet);
   const playing = usePlayer((state) => state.playing);
   const [query, setQuery] = useState("");
-  const [folder, setFolder] = useState("");
+  const [chosenFolder, setFolder] = useState("");
   const current = catalog?.recordings.find((set) => set.path === selected);
   const subfolders = useMemo(() => {
     const roots = new Map<string, Map<string, string>>();
@@ -163,6 +163,12 @@ export function SetsView() {
         options: [...options].sort(([a], [b]) => a.localeCompare(b)),
       }));
   }, [catalog]);
+  // The chosen folder can be removed from Sets while it's the filter.
+  const folder = subfolders.some(({ options }) =>
+    options.some(([path]) => path === chosenFolder),
+  )
+    ? chosenFolder
+    : "";
 
   const [genre, setGenre] = useState("");
   const genres = setGenreOptions(notes);

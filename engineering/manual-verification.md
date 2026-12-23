@@ -53,6 +53,7 @@ The maintainer verified these checks in [PR #194](https://github.com/JacksonFerg
 - [x] At 1280x860 and 840x560, open a chaptered recording from the scratch Sets folder. Check that the cover and metadata match the file and that search by chapter title opens the right set and timestamp. Check zoom, both time skips, the active chapter, and bookmarks after restarting the app. Try an unchaptered recording with a matching cue sheet and a pasted tracklist.
 - [x] On Android, select the same folder Seal writes to, switch apps during the system folder picker, then verify that the result goes to **Sets**. In airplane mode, play a long Opus set, seek deep into it, use screen-off playback and lock-screen controls, and check resume after reopening. Play a Library track and then return to a set to check the two share transport without sharing a collection.
 - [x] Listen to a nearly mono recording, a narrow stereo recording and a wider stereo recording from the example set folder. Compare the labels with the measured stereo difference, review full-scale peaks by ear, and check that you can label the recording source yourself.
+- [ ] With a Sets folder on an exFAT or FAT drive, open a set and wait for its measurements. Eject and reconnect the drive, choose **Refresh**, and check that the waveform and measurements appear at once instead of being analyzed again. Play a set, pause it, eject the drive, play a different set from the drive so it fails, and check that both sets still resume where you left them.
 
 ## Quality analysis (listen and look)
 

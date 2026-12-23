@@ -1,10 +1,16 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { DjSet } from "../bindings/DjSet";
 import { resetStores, renderApp } from "../test/render";
 import { backend, resetBackend } from "../test/backendMock";
 import { type TrackTags } from "../bindings/TrackTags";
-import { useSets } from "../store/sets";
+import { refreshSets, useSets } from "../store/sets";
 
 vi.mock("../lib/backend", () => import("../test/backendMock"));
 
@@ -251,4 +257,38 @@ it("shows an Android waveform preview while full analysis is still pending", asy
     finish();
     platform.mockRestore();
   }
+});
+
+it("shows every set again when the filtered folder is removed", async () => {
+  const other = {
+    ...set,
+    path: "/other/Second.opus",
+    folder: "/other",
+    relative_path: "Second.opus",
+    title: "Second recording",
+  };
+  backend.setCatalog.mockResolvedValue({
+    folders: [set.folder, other.folder],
+    recordings: [set, other],
+    unavailable: [],
+  });
+  const { user } = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Sets" }));
+  await user.selectOptions(
+    await screen.findByRole("combobox", { name: "Browse sets folder" }),
+    other.folder,
+  );
+  expect(
+    screen.queryByRole("button", { name: /Festival recording/ }),
+  ).toBeNull();
+  backend.setCatalog.mockResolvedValue({
+    folders: [set.folder],
+    recordings: [set],
+    unavailable: [],
+  });
+  await act(() => refreshSets());
+  expect(
+    screen.getByRole("button", { name: /Festival recording/ }),
+  ).toBeVisible();
+  expect(screen.queryByText("No sets match.")).toBeNull();
 });

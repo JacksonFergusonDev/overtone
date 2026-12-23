@@ -11,7 +11,7 @@ import { useCheck } from "./check";
 import { useLibrary } from "./library";
 import { musicMapOf } from "./musicMaps";
 import { currentVisibleIds } from "./selectors";
-import { chaptersOf, notesFor, updateSetNotes } from "./sets";
+import { chaptersOf, notesFor, updateSetNotes, useSets } from "./sets";
 import { notifyError } from "./toasts";
 import { activeTable, useUi } from "./ui";
 
@@ -102,6 +102,12 @@ let loadRevision = 0;
  * that track and its position, and loads it again when you press play.
  */
 let lentToDouble = false;
+/**
+ * The set the engine holds, or null while `currentSet` is still loading or
+ * failed to load. Until then the engine reports the previous source, whose
+ * position must not be saved as the set's.
+ */
+let loadedSet: { path: string; ended: boolean } | null = null;
 
 /**
  * Quick Double registers its transport so system media controls can drive it
@@ -175,8 +181,13 @@ function applyNativeState(native: PlaybackState): void {
     duration,
     error: native.error,
   });
-  if (prev.currentSet && !native.error) {
+  if (
+    prev.currentSet &&
+    loadedSet?.path === prev.currentSet.path &&
+    !native.error
+  ) {
     const path = prev.currentSet.path;
+    loadedSet.ended = native.ended;
     const last = notesFor(path).position;
     if (native.ended || !playing || Math.abs(last - native.position_sec) >= 5) {
       updateSetNotes(path, {
@@ -301,6 +312,7 @@ function stopPolling(): void {
 
 export function resetPlayer(): void {
   lentToDouble = false;
+  loadedSet = null;
   loadRevision += 1;
   transportRevision += 1;
   transportPending = false;
@@ -346,6 +358,9 @@ function saveCurrentSetPosition(): void {
   if (
     !player.currentSet ||
     player.error ||
+    // Loading again or finished: the saved position is already right.
+    loadedSet?.path !== player.currentSet.path ||
+    loadedSet.ended ||
     (player.position >= player.duration && player.duration > 0)
   )
     return;
@@ -359,6 +374,7 @@ export function playSet(
   seconds = notesFor(set.path).position,
 ): void {
   saveCurrentSetPosition();
+  loadedSet = null;
   lentToDouble = false;
   abandonDownload();
   const revision = loadRevision;
@@ -382,11 +398,22 @@ export function playSet(
   queueTransport(async () => {
     const native = await backend.setPlay(set.path, position);
     if (revision === loadRevision) {
+      loadedSet = { path: set.path, ended: native.ended };
       usePlayer.setState({ artwork: native.artwork ?? null });
     }
     return native;
   });
 }
+
+// A refresh can replace the playing set's record, such as after its tags change.
+useSets.subscribe((state, before) => {
+  const { currentSet } = usePlayer.getState();
+  if (!currentSet || state.catalog === before.catalog) return;
+  const fresh = state.catalog?.recordings.find(
+    (set) => set.path === currentSet.path,
+  );
+  if (fresh && fresh !== currentSet) usePlayer.setState({ currentSet: fresh });
+});
 
 export function playTrack(trackId: TrackId): void {
   const reason = unplayableReason(trackId);
@@ -555,6 +582,11 @@ export function togglePlay(): void {
     usePlayer.setState({ playing: true, error: null });
     if (lentToDouble) {
       reclaimFromDouble(position);
+      return;
+    }
+    if (currentSet && !loadedSet && !transportPending) {
+      // It failed to load, so the engine still holds something else.
+      playSet(currentSet);
       return;
     }
     queueTransport(() => backend.playerPlay());

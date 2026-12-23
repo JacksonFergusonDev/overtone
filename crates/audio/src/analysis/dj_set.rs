@@ -6,10 +6,11 @@ use overtone_ffmpeg::Ffmpeg;
 use overtone_model::{SetAnalysis, SetChapter, SetStereo};
 use symphonia::core::meta::{ChapterGroup, ChapterGroupItem, RawValue, StandardTag, Tag};
 
-use super::decode::{Decoder, probe};
+use super::decode::{Decoder, StreamInfo, probe};
 use super::source::Source;
 use super::waveform::WaveformBuilder;
 use crate::AudioError;
+use crate::tags::read_metadata;
 
 #[derive(Debug, Default)]
 pub struct SetTags {
@@ -30,22 +31,34 @@ pub fn read_set_tags(path: &Path) -> SetTags {
         tags.chapters = mp4::chapters(path).unwrap_or_default();
     }
     if let Some(revision) = reader.metadata().current() {
+        let mut comment_url = None;
         for tag in revision.media.tags.iter().chain(
             revision
                 .per_track
                 .iter()
                 .flat_map(|track| &track.metadata.tags),
         ) {
-            if let Some(value) = text(tag) {
-                if tag.raw.key.eq_ignore_ascii_case("purl") && safe_source_url(value) {
-                    tags.source_url = Some(value.to_owned());
-                } else if tag.raw.key.eq_ignore_ascii_case("synopsis")
-                    || tag.raw.key.eq_ignore_ascii_case("description")
+            let Some(value) = text(tag) else { continue };
+            match tag_name(tag).to_ascii_lowercase().as_str() {
+                "purl" if safe_source_url(value) => tags.source_url = Some(value.to_owned()),
+                // `desc` is cut short in some M4A files that hold it all in `ldes`.
+                "synopsis" | "description" | "desc" | "ldes"
+                    if tags
+                        .description
+                        .as_ref()
+                        .is_none_or(|known| known.len() < value.len()) =>
                 {
                     tags.description = Some(value.to_owned());
                 }
+                _ if matches!(tag.std, Some(StandardTag::Comment(_))) && safe_source_url(value) => {
+                    comment_url = Some(value.to_owned());
+                }
+                _ => {}
             }
         }
+        // Downloaders put the page address in the comment too, and M4A files
+        // often have only that copy.
+        tags.source_url = tags.source_url.or(comment_url);
     }
     tags.chapters
         .retain(|chapter| chapter.start_sec.is_finite() && chapter.start_sec >= 0.0);
@@ -58,6 +71,27 @@ pub fn read_set_tags(path: &Path) -> SetTags {
 
 fn safe_source_url(url: &str) -> bool {
     url.starts_with("https://") && !url.contains(char::is_whitespace)
+}
+
+/// The field a tag holds. MP3 keeps custom names in the description of a
+/// `TXXX` frame, and M4A puts a namespace before them.
+fn tag_name(tag: &Tag) -> &str {
+    if tag.raw.key.eq_ignore_ascii_case("TXXX") {
+        return tag
+            .raw
+            .sub_fields
+            .iter()
+            .flatten()
+            .find_map(|sub| match &sub.value {
+                RawValue::String(name) if sub.field == "DESCRIPTION" => Some(name.trim()),
+                _ => None,
+            })
+            .unwrap_or_default();
+    }
+    tag.raw
+        .key
+        .strip_prefix("com.apple.iTunes:")
+        .unwrap_or(&tag.raw.key)
 }
 
 fn text(tag: &Tag) -> Option<&str> {
@@ -152,6 +186,7 @@ pub fn analyze_set(path: &Path, fallback: Option<&Ffmpeg>) -> Result<SetAnalysis
     let mut bass_power = 0.0;
     let mut side_power = 0.0;
     let mut full_scale = 0_u64;
+    let full_scale_level = full_scale_level(path, source.info());
     while let Some(block) = source.next_block()? {
         for frame in block.samples.chunks_exact(channels) {
             let mut min = 0.0_f32;
@@ -163,7 +198,7 @@ pub fn analyze_set(path: &Path, fallback: Option<&Ffmpeg>) -> Result<SetAnalysis
                 *previous += lowpass * (s - *previous);
                 power += s * s;
                 bass_power += *previous * *previous;
-                full_scale += u64::from(s.abs() >= 1.0);
+                full_scale += u64::from(s.abs() >= full_scale_level);
             }
             if let [left, right] = frame {
                 side_power += 0.5 * (f64::from(*left) - f64::from(*right)).powi(2);
@@ -193,6 +228,25 @@ pub fn analyze_set(path: &Path, fallback: Option<&Ffmpeg>) -> Result<SetAnalysis
         stereo_difference_db,
         skipped_packets: source.skipped_packets(),
     })
+}
+
+/// The level of a full-scale sample. The largest positive integer sample
+/// decodes to just under 1.0, by one step of the file's bit depth.
+fn full_scale_level(path: &Path, info: &StreamInfo) -> f64 {
+    if !info.format.is_lossless() {
+        return 1.0;
+    }
+    info.bits_per_sample
+        .or_else(|| {
+            // The decoder doesn't report a depth for Apple Lossless.
+            read_metadata(path)
+                .ok()?
+                .properties
+                .bit_depth
+                .map(u32::from)
+        })
+        .filter(|bits| (2..=64).contains(bits))
+        .map_or(1.0, |bits| 1.0 - (-(f64::from(bits) - 1.0)).exp2())
 }
 
 fn stereo_class(channels: usize, side_db: Option<f64>) -> SetStereo {
@@ -280,6 +334,39 @@ mod tests {
                 .iter()
                 .all(|[low, high]| *low < -0.45 && *high > 0.45)
         );
+    }
+
+    #[test]
+    fn counts_the_largest_integer_samples_as_full_scale() {
+        use overtone_testkit::{Fixture, Signal, write_samples};
+
+        let temp = tempfile::tempdir().unwrap();
+        let signal = Signal {
+            channels: 1,
+            seconds: 1.0,
+            ..Signal::cd(3000.0)
+        };
+        // A quarter of the samples sit at each peak, the rest just below.
+        let samples: Vec<f32> = [1.0, 0.99, -1.0, -0.99]
+            .into_iter()
+            .cycle()
+            .take(44_100)
+            .collect();
+        for (name, fixture) in [
+            ("16.wav", Fixture::Wav { bits: 16 }),
+            ("24.wav", Fixture::Wav { bits: 24 }),
+            ("float.wav", Fixture::Wav { bits: 32 }),
+            ("16.flac", Fixture::Flac { bits: 16 }),
+        ] {
+            let path = temp.path().join(name);
+            write_samples(&path, &samples, &signal, fixture).unwrap();
+            let report = analyze_set(&path, None).unwrap();
+            assert!(
+                (report.full_scale_percent - 50.0).abs() < 0.01,
+                "{name}: {}",
+                report.full_scale_percent
+            );
+        }
     }
 
     #[test]

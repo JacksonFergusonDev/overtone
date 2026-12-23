@@ -1,0 +1,4 @@
+- **Sets** keeps your place when a recording can't be loaded, no longer lists a finished set under **Continue listening**, and shows every set again after you remove the folder you were filtering by.
+- Changing a recording's Finder tags or permissions no longer repeats its analysis or stops the set showing as playing.
+- Full-scale measurements now count positive peaks in lossless recordings, and source links and descriptions are read from MP3 and M4A files.
+- You can add a folder to **Sets** when the DJ Library's only tracks in it are missing.
