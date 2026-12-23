@@ -109,6 +109,7 @@ The default set works as a test corpus. Scanned and audited on December 15, 2026
 - `build-apple-helper.sh`, `build-ffmpeg.sh`, and `build-readme-logos.sh` stay bash: they are short sequences of `swift`, `xcrun`, `configure`, `cmake`, `make`, `lipo`, and `inkscape` commands with almost no logic of their own.
 - `clear_conflicts.py` is Python because it reads Vite's lock files and decides which processes to stop and which cache folders to delete, which needs tests. `just dev` and the other recipes that start servers run it with the system `python3`.
 - `setup-dev.sh`, `setup-linux.sh`, and `android.sh` are bash because they install or launch other tools, and `setup-dev.sh` runs before uv exists. See [contributor setup](#contributor-setup) and the [Android emulator preview](plans/android-port.md#local-emulator-preview-on-apple-silicon).
+- `ci-apt-install.sh` is bash because it only runs `apt-get`, with a timeout and retries for stalled mirrors. The Linux jobs in GitHub Actions install their packages with it.
 - `ane-watch.c` stays C: it polls IOKit registry properties every 20 ms.
 
 ## Collection snapshot

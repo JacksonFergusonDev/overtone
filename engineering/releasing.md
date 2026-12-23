@@ -13,7 +13,7 @@ Before tagging, use the [short verification pass](manual-verification.md#short-v
 
 Add `--dry-run` to run preflight, print the release notes including the waiting note files, and change nothing. Add `--no-push` to stop after committing and tagging. `--no-push` refuses to start while note files are waiting, because gathering them pushes to `main`: run `just gather-notes` first.
 
-To test a release build without publishing, run the **Release** workflow manually from the Actions tab (`gh workflow run release.yml --ref BRANCH`). Dry runs check that manifests agree, rerun CI, build and sign the app and CLIs, take the release notes from **Unreleased** plus the waiting note files, write `latest.json` and the rendered Homebrew formula, and upload them as workflow artifacts without publishing or pushing to the tap. Pull requests don't start one automatically, because a dry run holds most of the account's macOS runners for a long time and a real release publishes nothing until every build has passed. Run one by hand before merging a change to how releases are built.
+To test a release build without publishing, run the **Release** workflow manually from the Actions tab (`gh workflow run release.yml --ref BRANCH`). Dry runs check that manifests agree, rerun CI, build the app and CLIs without the real signing keys, take the release notes from **Unreleased** plus the waiting note files, write `latest.json` and the rendered Homebrew formula, and upload them as workflow artifacts without publishing or pushing to the tap. Pull requests don't start one automatically, because a dry run holds most of the account's macOS runners for a long time and a real release publishes nothing until every build has passed. Run one by hand before merging a change to how releases are built.
 
 A version with a hyphen, such as `0.2.0-beta.1`, is published as a prerelease. Prereleases are never marked latest and do not update Homebrew, so the in-app updater keeps offering the newest stable version.
 
@@ -38,7 +38,9 @@ To change the models, export them, pin the new hashes in `activity.rs`, and publ
 
 ## Secrets
 
-Configure these under **Settings > Secrets and variables > Actions**:
+### Desktop and CLI releases
+
+Add these to the `release` environment, under **Settings > Environments**, except `TAP_GITHUB_TOKEN`, which is a repository secret under **Settings > Secrets and variables > Actions** because a called workflow uses it. Only `v*` tags can use the environment, so other branches can't read the keys, and a dry run signs the app ad hoc and its updates with a throwaway key.
 
 | Secret | Needed for | Without it |
 | --- | --- | --- |
@@ -53,8 +55,17 @@ Configure these under **Settings > Secrets and variables > Actions**:
 Before cutting the first release (`v0.1.0`):
 
 1. Generate the keypair locally: `pnpm --dir app exec tauri signer generate -w ~/.tauri/overtone-updater.key`.
-2. Store the contents of `~/.tauri/overtone-updater.key` in GitHub Actions secret `TAURI_SIGNING_PRIVATE_KEY` (and its password in `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, if you set one).
+2. Store the contents of `~/.tauri/overtone-updater.key` in the `release` environment as the secret `TAURI_SIGNING_PRIVATE_KEY` (and its password in `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, if you set one).
 3. Copy the contents of `~/.tauri/overtone-updater.key.pub` into `plugins.updater.pubkey` in [`app/src-tauri/tauri.conf.json`](../app/src-tauri/tauri.conf.json).
+
+### Android prereleases
+
+[`android.yml`](../.github/workflows/android.yml) publishes a prerelease for each `main` build that changes the Android app. Only `main` can use its two environments. Pull request builds sign with a throwaway key, because they run new dependency code before anyone reviews it, so their APK can't be installed over a published build.
+
+| Secret | Environment | Needed for |
+| --- | --- | --- |
+| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | `android-signing` | Signing the APK. Without all four, nothing is published. Back up the keystore: an APK signed with another key can't update an installed copy. |
+| `ANDROID_TAG_DEPLOY_KEY` | `android-prerelease` | Pushing the `android-<versionCode>` tag. It is the private half of a deploy key with write access. |
 
 ## Installing the CLI
 

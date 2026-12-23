@@ -211,7 +211,8 @@ jobs:
           persist-credentials: false
 
       - name: Install the build tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libclang-dev cmake pkg-config
+        timeout-minutes: 5
+        run: scripts/ci-apt-install.sh clang libclang-dev cmake pkg-config
 
       - name: Install Rust
         uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
@@ -223,6 +224,7 @@ jobs:
 
       - name: Check what the binary links
         run: |
+          set -o pipefail
           ldd target/debug/overtone-server | tee ldd.txt
           if grep -Ei 'libasound|libssl|libcrypto' ldd.txt; then
             echo "The server must not need ALSA or OpenSSL." >&2
