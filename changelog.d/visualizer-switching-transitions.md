@@ -1,0 +1,1 @@
+- **Visualizer** starts on the first visualizer in the picker. Manual switches use quick morphing transitions, while Shuffle keeps its slower transitions, including wipes. Beat cuts only appear in Shuffle on a downbeat.

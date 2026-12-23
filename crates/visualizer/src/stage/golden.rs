@@ -759,7 +759,9 @@ fn draw_transitions(instance: &wgpu::Instance) -> Option<Picture> {
             old.as_mut(),
             names[to],
             Switch {
-                shuffled: false,
+                // Wipes, burns, and beat cuts only run in Shuffle.
+                shuffled: matches!(kind, Kind::Wipe | Kind::Burn | Kind::Cut),
+                downbeat: matches!(kind, Kind::Cut),
                 beat,
                 live: true,
             },

@@ -16,9 +16,9 @@ import {
 export class SceneDirector {
   private readonly cadence = new BarCadence();
   private readonly shuffle: SceneShuffle<VisualizerScene>;
-  private selection: VisualizerSelection = "pulsar";
+  private selection: VisualizerSelection;
   private bars: SceneBars = 8;
-  private scene: VisualizerScene = "pulsar";
+  private scene: VisualizerScene;
   private chosenByShuffle = false;
 
   /** Shuffle goes through `scenes`, skipping any that `usable` rejects. */
@@ -26,6 +26,8 @@ export class SceneDirector {
     scenes: readonly VisualizerScene[],
     private readonly usable: (scene: VisualizerScene) => boolean = () => true,
   ) {
+    this.scene = scenes[0];
+    this.selection = this.scene;
     this.shuffle = new SceneShuffle(scenes);
   }
 

@@ -65,11 +65,13 @@ fn span(kind: Kind) -> (f32, f32, f32) {
     }
 }
 
-/// How long a transition lasts. A switch you click takes a beat, or the
-/// fewest beats that reach the shortest length. One made by Shuffle takes a
-/// bar if that fits. Where nothing fits, or there is no beat grid, it takes
-/// the kind's usual length.
+/// Manual switches last 400 ms. Shuffle takes a bar if that fits, or the
+/// fewest beats that reach the shortest length. Without a usable grid or a
+/// matching length it takes the kind's usual length.
 pub fn length(kind: Kind, shuffled: bool, beat: &BeatState) -> Duration {
+    if !shuffled {
+        return Duration::from_millis(400);
+    }
     let (shortest, usual, longest) = span(kind);
     let fits = |seconds: f32| (shortest..=longest).contains(&seconds).then_some(seconds);
     let by_grid = beat.clock.and_then(|clock| {
@@ -175,25 +177,23 @@ mod tests {
     fn lengths_follow_the_grid_and_stay_in_range() {
         let click = |kind, beat_s| length(kind, false, &beat(1, beat_s, 0.1, 0.5));
         let secs = |d: Duration| d.as_secs_f32();
-        // 120 BPM: a beat is 0.5 s, so a wipe, which lasts at least 0.6 s,
-        // takes two.
-        assert!((secs(click(Kind::Wipe, 0.5)) - 1.0).abs() < 1e-6);
-        // At 75 BPM, one beat of 0.8 s is long enough.
-        assert!((secs(click(Kind::Wipe, 0.8)) - 0.8).abs() < 1e-6);
+        // Manual switches respond at once, independently of the beat grid.
+        assert!((secs(click(Kind::Match, 0.5)) - 0.4).abs() < 1e-6);
+        assert!((secs(click(Kind::Mosh, 0.8)) - 0.4).abs() < 1e-6);
         // Shuffle takes a bar where it fits: 0.4 s beats make 1.6 s bars,
         // too long for a wipe but fine for dust.
         let shuffle = |kind| length(kind, true, &beat(1, 0.4, 0.1, 0.5));
         assert!((secs(shuffle(Kind::Dust)) - 1.6).abs() < 1e-6);
         assert!((secs(shuffle(Kind::Wipe)) - 0.8).abs() < 1e-6);
         // No grid: the usual length.
-        let usual = length(Kind::Burn, false, &BeatState::default());
+        let usual = length(Kind::Burn, true, &BeatState::default());
         assert!((secs(usual) - 1.4).abs() < 1e-6);
         for kind in Kind::ALL {
             for beat_s in [0.2, 0.35, 0.5, 0.9, 1.5] {
                 let (shortest, _, longest) = span(kind);
                 for shuffled in [false, true] {
                     let seconds = secs(length(kind, shuffled, &beat(1, beat_s, 0.1, 0.5)));
-                    if kind != Kind::Cut {
+                    if shuffled {
                         assert!(
                             (shortest..=longest).contains(&seconds),
                             "{kind:?} {shuffled} {beat_s}: {seconds}"

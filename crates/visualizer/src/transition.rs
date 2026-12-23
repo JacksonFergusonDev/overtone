@@ -1,7 +1,7 @@
 //! The transitions from one visualizer to the next when you switch.
 //!
-//! Each switch picks one of six at random, never the same twice in a row:
-//! a wipe, a match transition, dust, a film burn, a beat cut, or a datamosh.
+//! Shuffle picks a wipe, match transition, dust, film burn, datamosh, or a beat cut on a downbeat.
+//! Manual switches pick a match transition, dust, or datamosh.
 //! They work on the final graded pictures of the two visualizers, so every
 //! visualizer gets them, whatever its own grade. Both pictures stay live
 //! while a transition lasts: the stage draws the visualizer you left into
@@ -107,11 +107,18 @@ pub struct Allow {
     pub no_flashes: bool,
     /// Leaves out those that cost more than a few tenths of a millisecond.
     pub cheap: bool,
+    /// Manual switches use morphing effects, not wipes or burns.
+    pub manual: bool,
+    /// Only allow a beat cut when Shuffle reaches a downbeat.
+    pub downbeat: bool,
 }
 
 impl Allow {
     fn permits(self, kind: Kind, variant: u32) -> bool {
-        !(self.no_flashes && flashes(kind, variant) || self.cheap && kind.cost(variant) > 0.5)
+        !(self.no_flashes && flashes(kind, variant)
+            || self.cheap && kind.cost(variant) > 0.5
+            || self.manual && matches!(kind, Kind::Wipe | Kind::Burn | Kind::Cut)
+            || kind == Kind::Cut && !self.downbeat)
     }
 }
 
@@ -179,10 +186,13 @@ impl Picker {
             .filter(|kind| Some(*kind) != self.last)
             .filter(|kind| (0..kind.variants()).any(|v| allow.permits(*kind, v)))
             .collect();
-        // Wipe and the match transition always have a way that is allowed, so
-        // asking for too much still leaves something.
+        // On a busy GPU, Match may be the only permitted manual effect.
         let kinds = if kinds.is_empty() {
-            vec![Kind::Wipe]
+            vec![if allow.manual {
+                Kind::Match
+            } else {
+                Kind::Wipe
+            }]
         } else {
             kinds
         };
@@ -596,6 +606,8 @@ impl Transitions {
         Allow {
             no_flashes: self.reduced_motion || interrupts || recent,
             cheap: false,
+            manual: false,
+            downbeat: false,
         }
     }
 
@@ -1130,7 +1142,10 @@ mod tests {
             let mut last = None;
             let mut seen = std::collections::HashSet::new();
             for _ in 0..200 {
-                let choice = picker.pick(Allow::default());
+                let choice = picker.pick(Allow {
+                    downbeat: true,
+                    ..Allow::default()
+                });
                 picker.accept(&choice);
                 assert_ne!(Some(choice.kind), last, "seed {seed}");
                 assert!(choice.variant < choice.kind.variants());
@@ -1144,15 +1159,59 @@ mod tests {
     }
 
     #[test]
+    fn manual_switches_only_pick_morphing_effects_even_under_load() {
+        for cheap in [false, true] {
+            for no_flashes in [false, true] {
+                let mut picker = Picker::seeded(42);
+                for _ in 0..200 {
+                    let choice = picker.pick(Allow {
+                        manual: true,
+                        cheap,
+                        no_flashes,
+                        downbeat: false,
+                    });
+                    assert!(matches!(choice.kind, Kind::Match | Kind::Dust | Kind::Mosh));
+                    assert!(!no_flashes || !flashes(choice.kind, choice.variant));
+                    assert!(!cheap || choice.kind.cost(choice.variant) <= 0.5);
+                    picker.accept(&choice);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn beat_cuts_require_a_shuffle_downbeat() {
+        for downbeat in [false, true] {
+            let mut picker = Picker::seeded(27);
+            let mut saw_cut = false;
+            for _ in 0..300 {
+                let choice = picker.pick(Allow {
+                    downbeat,
+                    ..Allow::default()
+                });
+                if choice.kind == Kind::Cut {
+                    saw_cut = true;
+                }
+                picker.accept(&choice);
+            }
+            assert_eq!(saw_cut, downbeat);
+        }
+    }
+
+    #[test]
     fn what_is_not_allowed_is_never_picked() {
         let mut picker = Picker::seeded(3);
         let calm = Allow {
             no_flashes: true,
             cheap: false,
+            manual: false,
+            downbeat: false,
         };
         let cheap = Allow {
             no_flashes: false,
             cheap: true,
+            manual: false,
+            downbeat: false,
         };
         for _ in 0..300 {
             let choice = picker.pick(calm);

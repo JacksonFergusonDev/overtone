@@ -33,8 +33,8 @@ describe("openStageAfterLaunch", () => {
     openStageAfterLaunch();
     expect(open).not.toHaveBeenCalled();
     vi.advanceTimersByTime(OPEN_AFTER_LAUNCH_MS);
-    // Only the selected visualizer, which is Pulsar at launch.
-    expect(open.mock.calls).toEqual([["pulsar"]]);
+    // Only the selected visualizer, which is Particles at launch.
+    expect(open.mock.calls).toEqual([["particles"]]);
     expect(setNativeHdr).not.toHaveBeenCalled();
   });
 
@@ -43,7 +43,7 @@ describe("openStageAfterLaunch", () => {
     openStageAfterLaunch();
     await vi.advanceTimersByTimeAsync(OPEN_AFTER_LAUNCH_MS);
     expect(setNativeHdr.mock.calls).toEqual([[true]]);
-    expect(open.mock.calls).toEqual([["pulsar"]]);
+    expect(open.mock.calls).toEqual([["particles"]]);
     expect(setNativeHdr.mock.invocationCallOrder[0]).toBeLessThan(
       open.mock.invocationCallOrder[0],
     );
