@@ -1,6 +1,7 @@
 package com.jacksonferguson.overtone
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -454,6 +455,21 @@ class MainActivity : TauriActivity() {
     /** The library folder picker's result as JSON, once, or null if there is none. */
     @JavascriptInterface
     fun takePickedFolder(): String? = pickedFolder.getAndSet(null)
+
+    @JavascriptInterface
+    fun openAppleMusicSearch(term: String): Boolean {
+      if (term.isBlank()) return false
+      val url = Uri.Builder().scheme("https").authority("music.apple.com")
+        .appendPath("search").appendQueryParameter("term", term).build()
+      return try {
+        startActivity(Intent(Intent.ACTION_VIEW, url).setPackage("com.apple.android.music"))
+        true
+      } catch (_: ActivityNotFoundException) {
+        false
+      } catch (_: SecurityException) {
+        false
+      }
+    }
 
     @JavascriptInterface
     fun pickSetsFolder() {

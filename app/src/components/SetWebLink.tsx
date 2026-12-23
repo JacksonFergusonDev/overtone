@@ -1,14 +1,17 @@
 import { backend } from "../lib/backend";
 import type { ReactNode } from "react";
+import { openAndroidAppleMusicSearch } from "../lib/platform";
 import { webUrl } from "../lib/setMetadata";
 import { notifyError } from "../store/toasts";
 
 export function SetWebLink({
   href,
   children,
+  preferApp = false,
 }: {
   href: string;
   children: ReactNode;
+  preferApp?: boolean;
 }) {
   return (
     <a
@@ -17,8 +20,17 @@ export function SetWebLink({
       rel="noreferrer"
       onClick={(event) => {
         event.preventDefault();
+        const url = new URL(href);
+        if (
+          preferApp &&
+          url.origin === "https://music.apple.com" &&
+          url.pathname === "/search"
+        ) {
+          const term = url.searchParams.get("term");
+          if (term && openAndroidAppleMusicSearch(term)) return;
+        }
         void backend
-          .setOpenLink(href)
+          .setOpenLink(href, preferApp)
           .catch(() => notifyError("Couldn't open the link."));
       }}
     >

@@ -24,7 +24,7 @@ export function SetWaveform({
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const slider = useRef<HTMLInputElement>(null);
-  const pointerOrigin = useRef(0);
+  const pointer = useRef<number | null>(null);
   const theme = useTheme((state) => state.theme);
   const span = end - start;
 
@@ -85,36 +85,30 @@ export function SetWaveform({
     <div
       className="sets-waveform"
       onPointerDown={(event) => {
-        if (duration <= 0 || event.button !== 0) return;
-        pointerOrigin.current = event.clientX;
+        if (duration <= 0 || event.button !== 0 || pointer.current !== null)
+          return;
+        if (event.pointerType === "mouse") event.preventDefault();
+        pointer.current = event.pointerId;
         event.currentTarget.setPointerCapture?.(event.pointerId);
         slider.current?.focus({ preventScroll: true });
-        const rect = event.currentTarget.getBoundingClientRect();
-        if (rect.width > 0)
-          onSeek(
-            start +
-              span *
-                Math.max(
-                  0,
-                  Math.min(1, (event.clientX - rect.left) / rect.width),
-                ),
-          );
       }}
       onPointerUp={(event) => {
-        if (!event.currentTarget.hasPointerCapture?.(event.pointerId)) return;
-        event.currentTarget.releasePointerCapture(event.pointerId);
-        if (Math.abs(event.clientX - pointerOrigin.current) < 3) return;
+        if (pointer.current !== event.pointerId) return;
+        pointer.current = null;
         const rect = event.currentTarget.getBoundingClientRect();
         if (rect.width > 0) {
-          const target =
-            start +
-            span *
-              Math.max(
-                0,
-                Math.min(1, (event.clientX - rect.left) / rect.width),
-              );
-          if (Math.abs(target - position) > 0.1) onSeek(target);
+          const fraction = Math.max(
+            0,
+            Math.min(1, (event.clientX - rect.left) / rect.width),
+          );
+          onSeek(start + span * fraction);
         }
+      }}
+      onLostPointerCapture={(event) => {
+        if (pointer.current === event.pointerId) pointer.current = null;
+      }}
+      onPointerCancel={(event) => {
+        if (pointer.current === event.pointerId) pointer.current = null;
       }}
     >
       <canvas ref={canvas} aria-hidden="true" />

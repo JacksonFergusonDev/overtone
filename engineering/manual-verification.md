@@ -43,6 +43,7 @@ Use the detailed cases when the change affects that behavior, a bug needs reprod
 
 ## DJ sets
 
+- [ ] Drag left on the set waveform, including past its left edge, and check that nearby text stays unselected. Open and close a chapter's lookup menu and check that the button stays in place. On macOS and Android, check Spotify and Apple Music with and without their apps installed. Confirm the search term arrives in the app or browser and that opening a regular metadata link still uses the browser.
 - [ ] On desktop and Android, seek using the top, middle and bottom of the set waveform. Double-click a set on desktop. Open chapter searches and source and description links, and check where the OS opens each service. Add a genre and filter by it. Replace a file without renaming it and check that Sets refreshes its waveform and metadata.
 - [ ] In a scratch library, add a dedicated Sets folder nested in a library root and scan the library. Check that its recordings appear only in **Sets** and that removing the Sets folder leaves the recordings on disk. Verify a folder whose recordings are already in All Tracks gives an actionable message.
 - [ ] At 1280x860 and 840x560, open a chaptered recording from the scratch Sets folder. Check that the cover and metadata match the file and that search by chapter title opens the right set and timestamp. Check zoom, both time skips, the active chapter, and bookmarks after restarting the app. Try an unchaptered recording with a matching cue sheet and a pasted tracklist.

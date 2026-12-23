@@ -195,6 +195,9 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
   const [editing, setEditing] = useState(false);
   const [tracklist, setTracklist] = useState("");
   const [tracklistError, setTracklistError] = useState(false);
+  const [openLookups, setOpenLookups] = useState<ReadonlySet<number>>(
+    new Set(),
+  );
 
   const bitrate = set.properties.bitrate_kbps;
   const tier = encodingTier(set.properties);
@@ -428,18 +431,41 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
                   <span>{entry.title || `Chapter ${index + 1}`}</span>
                 </button>
                 {entry.title.trim() && (
-                  <details className="sets-lookup">
-                    <summary aria-label={`Look up ${entry.title}`}>
-                      <Search size={16} aria-hidden="true" />
-                    </summary>
-                    <div>
-                      {trackSearches(entry.title).map(([service, url]) => (
-                        <SetWebLink key={service} href={url}>
-                          {service}
-                        </SetWebLink>
-                      ))}
-                    </div>
-                  </details>
+                  <button
+                    type="button"
+                    className="icon-button sets-lookup-button"
+                    aria-label={`Look up ${entry.title}`}
+                    aria-expanded={openLookups.has(entry.start_sec)}
+                    aria-controls={
+                      openLookups.has(entry.start_sec)
+                        ? `set-lookup-${index}`
+                        : undefined
+                    }
+                    onClick={() =>
+                      setOpenLookups((previous) => {
+                        const next = new Set(previous);
+                        if (next.has(entry.start_sec))
+                          next.delete(entry.start_sec);
+                        else next.add(entry.start_sec);
+                        return next;
+                      })
+                    }
+                  >
+                    <Search size={16} aria-hidden="true" />
+                  </button>
+                )}
+                {openLookups.has(entry.start_sec) && (
+                  <div className="sets-lookup" id={`set-lookup-${index}`}>
+                    {trackSearches(entry.title).map(([service, url]) => (
+                      <SetWebLink
+                        key={service}
+                        href={url}
+                        preferApp={service !== "SoundCloud"}
+                      >
+                        {service}
+                      </SetWebLink>
+                    ))}
+                  </div>
                 )}
               </li>
             ))}

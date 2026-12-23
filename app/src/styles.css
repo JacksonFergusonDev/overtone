@@ -5924,6 +5924,8 @@ fieldset.companion-prefs legend {
   position: relative;
   height: 64px;
   touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
   cursor: ew-resize;
   background: var(--panel);
   border-radius: var(--radius);
@@ -5964,6 +5966,7 @@ fieldset.companion-prefs legend {
 .sets-chapters {
   max-height: min(38vh, 350px);
   overflow: auto;
+  scrollbar-gutter: stable;
   margin-bottom: 8px;
 }
 
@@ -6027,30 +6030,24 @@ fieldset.companion-prefs legend {
 }
 
 .sets-chapters li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
 }
 
 .sets-chapters .sets-jump {
-  flex: 1;
+  grid-column: 1;
   min-width: 0;
 }
 
-.sets-lookup summary {
-  display: grid;
-  place-items: center;
+.sets-lookup-button {
+  grid-column: 2;
   min-width: 38px;
   min-height: 38px;
-  list-style: none;
-  cursor: pointer;
 }
 
-.sets-lookup summary::-webkit-details-marker {
-  display: none;
-}
-
-.sets-lookup > div {
+.sets-lookup {
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   gap: 8px 14px;
@@ -6072,7 +6069,7 @@ fieldset.companion-prefs legend {
 }
 
 @media (max-width: 720px) {
-  .sets-lookup summary {
+  .sets-lookup-button {
     min-width: 44px;
     min-height: 44px;
   }
