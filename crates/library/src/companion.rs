@@ -1214,6 +1214,7 @@ mod tests {
             let row = crate::Analyzed {
                 track_id: track,
                 value: Some("Am".to_string()),
+                audio_hash: None,
             };
             lib.save_analyzed_keys(analyzer, &[row]).expect("key");
         });
