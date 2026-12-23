@@ -6,7 +6,7 @@
 //! their own table with the algorithm, version, and audio hash behind
 //! them. Rows go with their track.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use overtone_model::{GridReview, KeyBpmReading, KeyBpmSource, TrackId};
 use rusqlite::{OptionalExtension, params};
@@ -273,12 +273,31 @@ impl Library {
         source: KeyBpmSource,
         rows: &[DjKeyBpm],
     ) -> Result<usize, LibraryError> {
+        self.replace_dj_key_bpm_except(source, rows, &HashSet::new())
+    }
+
+    /// [`Self::replace_dj_key_bpm`], but the tracks in `keep` hold on to what
+    /// is stored for them unless `rows` has something newer. For an import
+    /// that couldn't read everything `source` covers.
+    pub fn replace_dj_key_bpm_except(
+        &mut self,
+        source: KeyBpmSource,
+        rows: &[DjKeyBpm],
+        keep: &HashSet<TrackId>,
+    ) -> Result<usize, LibraryError> {
         let now = now_millis();
         let tx = self.conn.transaction()?;
-        tx.execute(
-            "DELETE FROM dj_key_bpm WHERE source = ?1",
-            [source.as_str()],
-        )?;
+        {
+            let stored = tx
+                .prepare("SELECT track_id FROM dj_key_bpm WHERE source = ?1")?
+                .query_map([source.as_str()], |row| Ok(TrackId(row.get(0)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut delete =
+                tx.prepare("DELETE FROM dj_key_bpm WHERE track_id = ?1 AND source = ?2")?;
+            for track in stored.iter().filter(|track| !keep.contains(track)) {
+                delete.execute(params![track.0, source.as_str()])?;
+            }
+        }
         let mut stored = 0;
         {
             let mut insert = tx.prepare(
