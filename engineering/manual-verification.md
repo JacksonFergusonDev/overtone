@@ -755,3 +755,7 @@ See [artwork and key tint](decisions/cover-tint.md).
 - [ ] On an Android phone, play a recorded internet radio stream saved as one `.ogg` file made of several joined recordings: confirm that it plays past each join with no error or gap, and that you can seek to a point after a join.
 - [ ] Pair a phone that runs the previous Overtone release with this version, with an `.opus` file in the desktop library: confirm that the catalog still syncs. Update the phone's app and confirm that the track then shows as Opus after the next sync.
 - [ ] Open a copy of a library made by the previous release: confirm that tracks, Vibes, edits, and quality reports are all still there, then add a folder with `.opus` and `.ogg` files.
+
+## Cache health alerts
+
+- [ ] After the **Cache health** workflow is on `main`, run `gh workflow run cache-health.yml` and confirm it runs. Check that your GitHub notification settings send you failed Actions runs, and that the first failed scheduled run reaches you (GitHub notifies whoever last changed the `cron` line).

@@ -57,6 +57,10 @@ In order, it installs any missing Homebrew packages (rustup, just, pnpm, uv, pre
 
 `changelog_notes.py` checks the note files in `changelog.d/` and gathers them into `CHANGELOG.md`. `just release` and `just gather-notes` run it, and so do the commit hook and CI (`check`). It uses only Python's standard library. [Changelog notes](decisions/changelog-notes.md) has the reasons and how it fits into a release.
 
+## Actions cache check
+
+`check_actions_caches.py` fails when a Rust cache that should be on `main` is missing, or when the repository's caches pass 8 GB of GitHub's 10 GB. The **Cache health** workflow runs it daily and on demand, and the failed run's notification is the alert. A missing cache only fails when the job that saves it passed on `main` in the last 7 days, the time GitHub keeps an unused cache, and high usage only warns while CI or Android runs on `main` are unfinished. It checks once a day, so it misses a cache that was evicted and saved again in between. Add a target to `TARGETS` when you add a cached build job. To run it from your machine: `python3 scripts/check_actions_caches.py --repo JacksonFergusonDev/overtone`.
+
 ## Worktree build folders
 
 `worktree_target.py` gives each Git worktree its own Cargo `target/`, starting with the third-party crates already compiled elsewhere in the clone, removes the build folders of idle worktrees, prunes old builds from large ones, and reports worktrees created outside the agent folders. Hooks run it, so you rarely need to. `--status` lists the build folders with when they were last used and two sizes (what `du` would report, and the part no APFS clone shares, which is the least that deleting the folder frees), and `--all` fills every worktree that has none. It runs with the Command Line Tools' Python 3.9, outside uv. [Worktree build folders](decisions/worktree-build-folders.md) has the reasons and measurements.
