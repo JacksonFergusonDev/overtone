@@ -9,15 +9,17 @@ import {
   isTool,
   closeTrackInspect,
   setInspectorOpen,
+  setQueueOpen,
   setView,
   useUi,
 } from "../store/ui";
 import { setVisualizerFullscreen, useVisualizer } from "../store/visualizer";
 
 /**
- * Steps back one level: the topmost menu, explanation, or dialog, fullscreen Visualizer,
- * Quick Double's controls sheet, the Inspector, the track inspector, then
- * any other tab back to Vibes.
+ * Steps back one level: the topmost menu, explanation, or dialog, the
+ * queue, the expanded player, fullscreen Visualizer, Quick Double's controls
+ * sheet, the Inspector, the track inspector, then any other tab back to
+ * Vibes.
  * Returns false when already at Vibes with nothing to dismiss, so the
  * Android shell can ask for a second back to exit.
  */
@@ -39,11 +41,17 @@ export function handleAndroidBack(): boolean {
     closeModal();
     return true;
   }
+  const immersive =
+    ui.view === "visualizer" && useVisualizer.getState().fullscreen;
+  if (ui.queueOpen && ui.view !== "double" && !immersive) {
+    setQueueOpen(false);
+    return true;
+  }
   if (ui.playerExpanded) {
     useUi.setState({ playerExpanded: false });
     return true;
   }
-  if (ui.view === "visualizer" && useVisualizer.getState().fullscreen) {
+  if (immersive) {
     setVisualizerFullscreen(false);
     return true;
   }

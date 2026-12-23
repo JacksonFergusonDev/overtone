@@ -19,6 +19,7 @@ import {
   Toasts,
 } from "./components/Overlays";
 import { PlayerBar } from "./components/PlayerBar";
+import { QueuePanel } from "./components/QueuePanel";
 import { QuickDoubleView } from "./components/QuickDoubleView";
 import { QuickTagPalette } from "./components/QuickTagPalette";
 import { SetsView } from "./components/SetsView";
@@ -122,15 +123,17 @@ function Shell() {
   const modal = useUi((s) => s.modal);
   const inspectorOpen = useUi((s) => s.inspectorOpen);
   const immersive = useVisualizer((s) => s.fullscreen) && view === "visualizer";
-  const showInspector =
-    inspectorOpen && (view === "library" || view === "review");
+  const queueOpen = useUi((s) => s.queueOpen);
   // Quick Double shows its own transport. A library track keeps playing
   // under it until you press play on the double.
   const playerHidden = view === "double";
+  const showQueue = queueOpen && !playerHidden && !immersive;
+  const showInspector =
+    inspectorOpen && !showQueue && (view === "library" || view === "review");
 
   return (
     <div
-      className={`app${showInspector ? " with-inspector" : ""}${immersive ? " immersive" : ""}${playerHidden ? " player-hidden" : ""}`}
+      className={`app${showInspector || showQueue ? " with-inspector" : ""}${immersive ? " immersive" : ""}${playerHidden ? " player-hidden" : ""}`}
       onContextMenu={(event) => {
         const target = event.target as HTMLElement | null;
         if (
@@ -160,6 +163,7 @@ function Shell() {
         ))}
       </main>
       {showInspector && <Inspector />}
+      {showQueue && <QueuePanel />}
       <PlayerBar />
       <StatusBar />
       <Toasts />

@@ -1,5 +1,6 @@
 import {
   ChevronDown,
+  ListMusic,
   Music2,
   Pause,
   Play,
@@ -29,7 +30,13 @@ import {
   togglePlay,
   usePlayer,
 } from "../store/player";
-import { closeTrackInspect, openTrackInspect, useUi } from "../store/ui";
+import { useQueue } from "../store/queue";
+import {
+  closeTrackInspect,
+  openTrackInspect,
+  setQueueOpen,
+  useUi,
+} from "../store/ui";
 import { Waveform } from "./Waveform";
 import { VisualizerIcon } from "./icons";
 
@@ -102,6 +109,33 @@ function Cover({ path }: { path: string | null }) {
         <Music2 size="34%" aria-hidden="true" />
       )}
     </div>
+  );
+}
+
+/** Opens or closes the queue, and counts the tracks in it. */
+function QueueButton() {
+  const open = useUi((s) => s.queueOpen);
+  const count = useQueue((s) => s.entries.length);
+  return (
+    <button
+      type="button"
+      className={`icon-button queue-button${open ? " active" : ""}`}
+      aria-label={
+        count === 0
+          ? "Queue"
+          : `Queue, ${count.toLocaleString()} ${count === 1 ? "track" : "tracks"}`
+      }
+      aria-pressed={open}
+      title="Queue"
+      onClick={() => setQueueOpen(!open)}
+    >
+      <ListMusic size={16} aria-hidden="true" />
+      {count > 0 && (
+        <span className="queue-badge num" aria-hidden="true">
+          {count > 99 ? "99+" : count}
+        </span>
+      )}
+    </button>
   );
 }
 
@@ -224,6 +258,7 @@ export function PlayerBar() {
               <ChevronDown aria-hidden="true" />
             </button>
             <strong>Now playing</strong>
+            <QueueButton />
           </div>
           <Cover key={artwork ?? currentId} path={artwork} />
         </>
@@ -300,6 +335,7 @@ export function PlayerBar() {
       >
         <VisualizerIcon size={16} aria-hidden="true" />
       </button>
+      {!phone && <QueueButton />}
       <div className="volume">
         <button
           type="button"

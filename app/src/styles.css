@@ -1869,6 +1869,144 @@ details summary {
   margin: 0;
 }
 
+/* Queue */
+
+.queue-button {
+  position: relative;
+}
+
+.queue-badge {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent-strong);
+  color: #0f172a;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+}
+
+.queue-panel {
+  overflow: hidden;
+}
+
+.queue-empty {
+  margin: 0;
+  padding: 8px 16px 12px;
+}
+
+.queue-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  outline: none;
+}
+
+.queue-spacer {
+  position: relative;
+}
+
+.queue-spacer ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.queue-heading,
+.queue-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+
+.queue-heading {
+  height: 36px;
+  margin: 0;
+  padding: 14px 16px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.queue-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 0 4px;
+}
+
+.queue-row:hover,
+.queue-row:focus-within {
+  background: var(--raised);
+}
+
+/* The others slide aside for the row being dragged, which follows at once. */
+.queue-spacer.reordering :is(.queue-row, .queue-heading) {
+  transition: transform 120ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .queue-spacer.reordering :is(.queue-row, .queue-heading) {
+    transition: none;
+  }
+}
+
+.queue-spacer.reordering .queue-row.dragging {
+  z-index: 1;
+  background: var(--raised);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  transition: none;
+}
+
+.queue-grip {
+  width: 24px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.queue-row.dragging .queue-grip {
+  cursor: grabbing;
+}
+
+.queue-track {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+
+.queue-title,
+.queue-artist {
+  width: 100%;
+}
+
+.queue-artist,
+.queue-time {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.queue-time {
+  flex: none;
+  padding: 0 4px;
+}
+
 /* Smaller windows: hide low-priority columns, then float the inspector. */
 
 @media (max-width: 1180px) {
@@ -5123,6 +5261,24 @@ details summary {
     min-width: 0;
     width: 100%;
     max-width: 160px;
+  }
+  .full-player .queue-badge {
+    top: 4px;
+    right: 2px;
+  }
+
+  /* Opens from the full-screen player, and covers it. */
+  .app > .queue-panel {
+    grid-area: 1 / 1 / -1 / -1;
+    inset: 0;
+    z-index: 11;
+  }
+  .app:has(> .full-player) > .queue-panel {
+    visibility: visible;
+  }
+  .queue-panel .icon-button {
+    width: 44px;
+    height: 44px;
   }
 
   /* Navigation bar: an indicator behind the icon, as Android's own apps do. */

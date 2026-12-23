@@ -6,12 +6,15 @@ import { backend, resetBackend } from "../test/backendMock";
 import { TRACKS } from "../test/fixtures";
 import { useLibrary } from "./library";
 import {
+  playQueued,
   playSet,
   playTrack,
   resetPlayer,
+  skip,
   togglePlay,
   usePlayer,
 } from "./player";
+import { enqueue, resetQueue, useQueue } from "./queue";
 import { notesFor, updateSetNotes, useSets } from "./sets";
 
 vi.mock("../lib/backend", () => import("../test/backendMock"));
@@ -62,6 +65,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetPlayer();
+  resetQueue();
   vi.useRealTimers();
   vi.clearAllMocks();
 });
@@ -119,4 +123,32 @@ it("follows the playing set when a refresh changes its record", async () => {
     catalog: { folders: ["/sets"], recordings: [fresh], unavailable: [] },
   });
   expect(usePlayer.getState().currentSet).toBe(fresh);
+});
+
+it("moves by chapter in a set and leaves the queue for later", async () => {
+  playTrack(TRACKS[0].id);
+  const { source } = useQueue.getState();
+  enqueue([TRACKS[1].id], "last");
+  backend.setPlay.mockResolvedValueOnce(state({}));
+  const chapters = [
+    { start_sec: 0, title: "One" },
+    { start_sec: 600, title: "Two" },
+  ];
+  playSet({ ...set, chapters } as DjSet, 0);
+  await vi.advanceTimersByTimeAsync(0);
+  backend.playerSeek.mockResolvedValueOnce(state({ position_sec: 600 }));
+  skip(1);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(backend.playerSeek).toHaveBeenLastCalledWith(600);
+  expect(usePlayer.getState().currentSet?.path).toBe(set.path);
+  expect(useQueue.getState().entries).toHaveLength(1);
+  expect(useQueue.getState().source).toBe(source);
+
+  playQueued(useQueue.getState().entries[0].key);
+  expect(usePlayer.getState()).toMatchObject({
+    currentId: TRACKS[1].id,
+    currentSet: null,
+  });
+  expect(notesFor(set.path).position).toBeCloseTo(600);
+  expect(useQueue.getState().entries).toHaveLength(0);
 });

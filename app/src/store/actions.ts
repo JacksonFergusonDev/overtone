@@ -1,8 +1,10 @@
 import { errorMessage } from "../lib/backend";
+import { trackTitle } from "../lib/format";
 import { selectedInOrder } from "../lib/selection";
 import type { ReviewStatus, TrackId, VibeId } from "../lib/types";
 import { setReview, toggleVibe, useLibrary } from "./library";
-import { playTrack, usePlayer } from "./player";
+import { playTrack, unplayableReason, usePlayer } from "./player";
+import { enqueue, isPlayable } from "./queue";
 import {
   currentCandidatesForDeckA,
   loadDoublePair,
@@ -255,6 +257,45 @@ export function openPalette(): void {
   openModal("palette");
 }
 
+/** Queues tracks to play next, or after everything else in the queue. */
+export function queueTracks(
+  trackIds: readonly TrackId[],
+  where: "next" | "last",
+): void {
+  if (trackIds.length === 0) return;
+  const ids = trackIds.filter(isPlayable);
+  if (ids.length === 0) {
+    notifyError(
+      (trackIds.length === 1 ? unplayableReason(trackIds[0]) : null) ??
+        "The files for these tracks are missing. Reconnect their drive or rescan.",
+    );
+    return;
+  }
+  enqueue(ids, where);
+  const only =
+    ids.length === 1 ? useLibrary.getState().tracks.get(ids[0]) : undefined;
+  const what = only
+    ? `“${trackTitle(only)}”`
+    : `${ids.length.toLocaleString()} tracks`;
+  const missing = trackIds.length - ids.length;
+  notify(
+    (where === "next" ? `Playing ${what} next` : `Added ${what} to the queue`) +
+      (missing > 0
+        ? `. Left out ${missing.toLocaleString()} with ${missing === 1 ? "a missing file" : "missing files"}.`
+        : ""),
+  );
+}
+
+/** Queues the selected tracks, or the one in the track inspector. */
+export function queueSelection(where: "next" | "last"): void {
+  const ids = selectedTrackIds();
+  if (ids.length === 0) {
+    notify("Select one or more tracks to queue them.");
+    return;
+  }
+  queueTracks(ids, where);
+}
+
 /** Adds a vibe to tracks that lack it, for drag and drop. */
 export async function addVibeToTracks(
   trackIds: readonly TrackId[],
@@ -324,5 +365,5 @@ export async function reviewTrack(
     setInspectedTrackId(next);
   }
   const player = usePlayer.getState();
-  if (player.currentId === trackId && player.playing) playTrack(next);
+  if (player.currentId === trackId && player.playing) playTrack(next, key);
 }

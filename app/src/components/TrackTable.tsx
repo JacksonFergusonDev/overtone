@@ -29,7 +29,11 @@ import {
 import { isAndroid } from "../lib/platform";
 import { nextSort, type SortKey } from "../lib/sort";
 import type { MusicSummary, Track, TrackId, Vibe, VibeId } from "../lib/types";
-import { openPalette, openTracksInQuickDouble } from "../store/actions";
+import {
+  openPalette,
+  openTracksInQuickDouble,
+  queueTracks,
+} from "../store/actions";
 import { openContextMenu, type ContextMenuItem } from "../store/contextMenu";
 import { useLibrary } from "../store/library";
 import { playTrack, togglePlay, usePlayer } from "../store/player";
@@ -428,6 +432,18 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
         targetIds = [id];
       }
 
+      const queueItems: ContextMenuItem[] = [
+        {
+          label: "Play Next",
+          shortcut: "Shift+Q",
+          onSelect: () => queueTracks(targetIds, "next"),
+        },
+        {
+          label: "Add to Queue",
+          shortcut: "Q",
+          onSelect: () => queueTracks(targetIds, "last"),
+        },
+      ];
       const items: ContextMenuItem[] = [];
       if (targetIds.length === 1) {
         const trackId = targetIds[0];
@@ -437,6 +453,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
             shortcut: "Enter",
             onSelect: () => playTrack(trackId),
           },
+          ...queueItems,
           {
             label: "Open in Quick Double (Deck A)",
             shortcut: "D",
@@ -456,6 +473,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
         );
       } else if (targetIds.length === 2) {
         items.push(
+          ...queueItems,
           {
             label: "Quick Double Selected Pair (A + B)",
             shortcut: "D",
@@ -470,6 +488,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
         );
       } else {
         items.push(
+          ...queueItems,
           {
             label: "Quick Double (select at most 2 tracks)",
             disabled: true,
