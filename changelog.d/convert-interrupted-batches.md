@@ -1,0 +1,1 @@
+- Stopping a **FLAC conversion** partway, or scanning while one runs, no longer adds the finished FLACs as duplicate tracks.

@@ -5,7 +5,7 @@ Decided November 27, 2026. Phase 6 step 8a ([plan](../plans/metadata-and-convers
 ## Decision
 
 - WAV and AIFF tracks holding integer PCM up to 24 bits are converted to FLAC beside the original (`Track.wav` becomes `Track.flac` in the same folder). 32-bit float WAV is refused, because FLAC stores integers and the conversion would round. Files with two ID3 chunks are refused, as for tag writes.
-- The original is never touched. It stays the track in Overtone and in the DJ apps, and the FLAC is recorded in `conversions` as waiting for relocation. Scans skip waiting FLACs so they don't appear as duplicate tracks. Relocation (step 8b) will point Overtone and each DJ app at the FLAC and only then offer to archive the original.
+- The original is never touched. It stays the track in Overtone and in the DJ apps, and the FLAC is recorded in `conversions` as waiting for relocation. Scans skip waiting FLACs so they don't appear as duplicate tracks. Each FLAC is recorded as soon as it is in place, not after the batch, and is deleted again if recording fails, so an interrupted batch leaves no unrecorded ones apart from a crash in the moment between the two. Relocation (step 8b) will point Overtone and each DJ app at the FLAC and only then offer to archive the original.
 - `convert` previews by default and lists, per track, the Serato data carried over and every frame that has no FLAC equivalent. `--write` converts; `--discard` deletes the FLACs Overtone wrote (never an original).
 
 ## The pipeline
