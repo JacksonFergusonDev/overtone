@@ -188,3 +188,37 @@ it("prepares sets on startup, plays a double-clicked recording, and filters pers
     screen.getByRole("button", { name: /Festival recording/ }),
   ).toBeVisible();
 });
+
+it("shows root-relative folder labels and keeps playback separate from the selected row", async () => {
+  const nested = {
+    ...set,
+    title: "Club recording",
+    path: "/sets/2026/Club/Mix.opus",
+    relative_path: "2026/Club/Mix.opus",
+  };
+  backend.setCatalog.mockResolvedValue({
+    folders: [set.folder],
+    recordings: [set, nested],
+    unavailable: [],
+  });
+  const { user } = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Sets" }));
+  const list = await screen.findByRole("list", { name: "Recently added" });
+  const row = within(list).getByRole("button", { name: /Festival recording/ });
+  const other = within(list).getByRole("button", { name: /Club recording/ });
+  const folders = screen.getByRole("combobox", { name: "Browse sets folder" });
+  expect(
+    within(folders).getByRole("option", { name: "2026/Club" }),
+  ).toHaveValue("/sets/2026/Club");
+
+  await user.dblClick(row);
+  await user.click(other);
+  expect(row).toHaveAttribute("data-in-player", "true");
+  expect(row).not.toHaveAttribute("aria-current");
+  expect(other).toHaveAttribute("aria-current", "page");
+  expect(other).not.toHaveAttribute("data-in-player");
+
+  await user.selectOptions(folders, "/sets/2026/Club");
+  expect(row).not.toBeInTheDocument();
+  expect(other).toBeVisible();
+});

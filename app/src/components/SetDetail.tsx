@@ -40,6 +40,7 @@ import {
   useSets,
   type RecordingSource,
 } from "../store/sets";
+import { useUi } from "../store/ui";
 import { SetWaveform } from "./SetWaveform";
 
 const NO_PEAKS: [number, number][] = [];
@@ -191,7 +192,7 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
   const playbackDuration = usePlayer((state) => (active ? state.duration : 0));
   const [artwork, setArtwork] = useState<string | null>(null);
   const [zoom, setZoom] = useState(false);
-  const [zoomAnchor, setZoomAnchor] = useState<number | null>(null);
+  const visible = useUi((state) => state.view === "sets");
   const [editing, setEditing] = useState(false);
   const [tracklist, setTracklist] = useState("");
   const [tracklistError, setTracklistError] = useState(false);
@@ -221,19 +222,6 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
   );
   const chapterIndex = (nextChapter === -1 ? chapters.length : nextChapter) - 1;
   const chapter = chapters[chapterIndex];
-  const visibleSpan = zoom && duration > MINUTE ? MINUTE : duration;
-  const anchor = zoomAnchor ?? position;
-  const viewStart =
-    zoom && visibleSpan > 0
-      ? Math.max(
-          0,
-          Math.min(
-            duration - visibleSpan,
-            Math.floor(anchor / (visibleSpan / 2)) * (visibleSpan / 2) -
-              visibleSpan / 2,
-          ),
-        )
-      : 0;
 
   useEffect(() => {
     requestSetAnalysis(set);
@@ -251,7 +239,6 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
 
   const jump = (time: number) => {
     const target = Math.max(0, Math.min(duration || Infinity, time));
-    setZoomAnchor(null);
     if (active) seek(target);
     else playSet(set, target);
   };
@@ -302,14 +289,9 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
           chapters={chapters}
           position={position}
           duration={duration}
-          start={viewStart}
-          end={viewStart + visibleSpan}
-          onSeek={(at) => {
-            if (active) {
-              setZoomAnchor(zoom ? anchor : null);
-              seek(at);
-            } else jump(at);
-          }}
+          zoomSpan={zoom && duration > MINUTE ? MINUTE : undefined}
+          followPlayback={playing && visible}
+          onSeek={jump}
         />
         {report === "loading" && (
           <p className="dim small" role="status">
@@ -358,10 +340,7 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
               type="button"
               className="btn"
               aria-pressed={zoom}
-              onClick={() => {
-                setZoom(!zoom);
-                setZoomAnchor(null);
-              }}
+              onClick={() => setZoom(!zoom)}
             >
               {zoom ? "Show whole set" : "Zoom around playhead"}
             </button>

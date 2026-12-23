@@ -5858,6 +5858,11 @@ fieldset.companion-prefs legend {
   background: var(--raised);
 }
 
+.sets-list-item[data-in-player] {
+  background: var(--selected);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
 .sets-list-item[aria-current],
 .sets-jump[aria-current] {
   background: var(--selected-strong);
@@ -5905,6 +5910,10 @@ fieldset.companion-prefs legend {
   margin-top: 18px;
 }
 
+.sets-info > .sets-section {
+  margin-top: 0;
+}
+
 .sets-section-header,
 .sets-clock {
   justify-content: space-between;
@@ -5929,6 +5938,14 @@ fieldset.companion-prefs legend {
   cursor: ew-resize;
   background: var(--panel);
   border-radius: var(--radius);
+}
+
+.sets-waveform[data-zoomed] {
+  cursor: grab;
+}
+
+.sets-waveform[data-zoomed]:active {
+  cursor: grabbing;
 }
 
 .sets-waveform canvas,

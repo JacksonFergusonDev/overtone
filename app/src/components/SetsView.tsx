@@ -23,6 +23,10 @@ import {
 } from "../store/sets";
 import { SetDetail } from "./SetDetail";
 
+function folderName(path: string): string {
+  return path.split("/").filter(Boolean).at(-1) ?? path;
+}
+
 function FolderSettings({
   folders,
   unavailable,
@@ -134,17 +138,30 @@ export function SetsView() {
   const phone = useMediaQuery(PHONE_LAYOUT);
   const { catalog, selected, notes, error } = useSets();
   const playingSet = usePlayer((state) => state.currentSet);
+  const playing = usePlayer((state) => state.playing);
   const [query, setQuery] = useState("");
   const [folder, setFolder] = useState("");
   const current = catalog?.recordings.find((set) => set.path === selected);
   const subfolders = useMemo(() => {
-    const options = new Set<string>();
+    const roots = new Map<string, Map<string, string>>();
     for (const set of catalog?.recordings ?? []) {
-      options.add(set.folder);
-      const slash = set.path.lastIndexOf("/");
-      if (slash >= 0) options.add(set.path.slice(0, slash));
+      const options = roots.get(set.folder) ?? new Map<string, string>();
+      roots.set(set.folder, options);
+      options.set(set.folder, folderName(set.folder));
+      const slash = set.relative_path.lastIndexOf("/");
+      if (slash >= 0) {
+        options.set(
+          set.path.slice(0, set.path.lastIndexOf("/")),
+          set.relative_path.slice(0, slash),
+        );
+      }
     }
-    return [...options].sort((a, b) => a.localeCompare(b));
+    return [...roots]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([root, options]) => ({
+        root,
+        options: [...options].sort(([a], [b]) => a.localeCompare(b)),
+      }));
   }, [catalog]);
 
   const [genre, setGenre] = useState("");
@@ -154,7 +171,10 @@ export function SetsView() {
   const search = query.trim().toLocaleLowerCase();
   const matches = (value: string) => value.toLocaleLowerCase().includes(search);
   const items = (catalog?.recordings ?? []).flatMap((set) => {
-    if (folder && set.path !== folder && !set.path.startsWith(folder + "/"))
+    if (
+      folder &&
+      !set.path.startsWith(folder.endsWith("/") ? folder : folder + "/")
+    )
       return [];
     if (genreFilter && notes.get(set.path)?.genre !== genreFilter) return [];
     const chapters = search
@@ -230,18 +250,29 @@ export function SetsView() {
                 ))}
               </select>
             )}
-            {subfolders.length > 1 && (
+            {(subfolders.length > 1 || subfolders[0]?.options.length > 1) && (
               <select
                 aria-label="Browse sets folder"
                 value={folder}
                 onChange={(event) => setFolder(event.target.value)}
               >
                 <option value="">All folders</option>
-                {subfolders.map((path) => (
-                  <option key={path} value={path}>
-                    {path}
-                  </option>
-                ))}
+                {subfolders.map(({ root, options }) => {
+                  const entries = options.map(([path, label]) => (
+                    <option key={path} value={path}>
+                      {path === root && subfolders.length > 1
+                        ? "Entire folder"
+                        : label}
+                    </option>
+                  ));
+                  return subfolders.length > 1 ? (
+                    <optgroup key={root} label={folderName(root)}>
+                      {entries}
+                    </optgroup>
+                  ) : (
+                    entries
+                  );
+                })}
               </select>
             )}
             {continueSet && (
@@ -262,52 +293,57 @@ export function SetsView() {
                 </button>
               </section>
             )}
-            <h2>{search ? "Results" : "Recently added"}</h2>
+            <h2 id="sets-list-heading">
+              {search ? "Results" : "Recently added"}
+            </h2>
             {!items.length && <p className="dim">No sets match.</p>}
-            <ul className="sets-list">
-              {items.map(({ set, chapters }) => (
-                <li key={set.path}>
-                  <button
-                    type="button"
-                    className="sets-list-item"
-                    aria-current={selected === set.path ? "page" : undefined}
-                    onClick={() => openSet(set)}
-                    onDoubleClick={() => {
-                      if (
-                        playingSet?.path !== set.path ||
-                        playingSet.revision !== set.revision ||
-                        !usePlayer.getState().playing
-                      )
-                        playSet(set);
-                    }}
-                  >
-                    <strong>{set.title}</strong>
-                    <span className="dim">
-                      {set.tags.artist || set.relative_path}
-                    </span>
-                    {playingSet?.path === set.path &&
-                      playingSet.revision === set.revision && (
-                        <span className="small">In player</span>
-                      )}
-                  </button>
-                  {chapters.map((chapter) => (
+            <ul className="sets-list" aria-labelledby="sets-list-heading">
+              {items.map(({ set, chapters }) => {
+                const inPlayer =
+                  playingSet?.path === set.path &&
+                  playingSet.revision === set.revision;
+                return (
+                  <li key={set.path}>
                     <button
-                      key={chapter.start_sec}
                       type="button"
-                      className="sets-jump"
-                      onClick={() => {
-                        openSet(set);
-                        playSet(set, chapter.start_sec);
+                      className="sets-list-item"
+                      data-in-player={inPlayer || undefined}
+                      aria-current={selected === set.path ? "page" : undefined}
+                      onClick={() => openSet(set)}
+                      onDoubleClick={() => {
+                        if (!inPlayer || !usePlayer.getState().playing)
+                          playSet(set);
                       }}
                     >
-                      <span className="num">
-                        {formatClock(chapter.start_sec)}
-                      </span>{" "}
-                      <span>{chapter.title}</span>
+                      <strong>{set.title}</strong>
+                      <span className="dim">
+                        {set.tags.artist || set.relative_path}
+                      </span>
+                      {inPlayer && (
+                        <span className="small">
+                          {playing ? "Now playing" : "In player"}
+                        </span>
+                      )}
                     </button>
-                  ))}
-                </li>
-              ))}
+                    {chapters.map((chapter) => (
+                      <button
+                        key={chapter.start_sec}
+                        type="button"
+                        className="sets-jump"
+                        onClick={() => {
+                          openSet(set);
+                          playSet(set, chapter.start_sec);
+                        }}
+                      >
+                        <span className="num">
+                          {formatClock(chapter.start_sec)}
+                        </span>{" "}
+                        <span>{chapter.title}</span>
+                      </button>
+                    ))}
+                  </li>
+                );
+              })}
             </ul>
           </>
         )}
