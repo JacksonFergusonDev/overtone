@@ -41,7 +41,7 @@ export function QuickTagPalette() {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  useDialogFocus(dialogRef, inputRef);
+  useDialogFocus(dialogRef, inputRef, closeModal);
 
   const coverage = useMemo(() => {
     const counts = new Map<number, number>();
@@ -136,9 +136,6 @@ export function QuickTagPalette() {
     } else if (event.key === "Enter") {
       event.preventDefault();
       void choose(options[activeIndex]);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      closeModal();
     } else if (event.altKey && /^Digit[1-9]$/.test(event.code)) {
       event.preventDefault();
       const id = recent[Number(event.code.slice(5)) - 1];

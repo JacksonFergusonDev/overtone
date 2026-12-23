@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useDialogFocus } from "../hooks/useDialogFocus";
 import { errorMessage } from "../lib/backend";
 
 /** Pause between reads, so the camera preview stays smooth. */
@@ -50,6 +51,7 @@ export function QrScanner({
   onClose: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const handlers = useRef({ onScan, onClose });
   const [problem, setProblem] = useState<string | null>(null);
@@ -58,11 +60,7 @@ export function QrScanner({
     handlers.current = { onScan, onClose };
   });
 
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    cancelRef.current?.focus();
-    return () => previous?.focus?.();
-  }, []);
+  useDialogFocus(dialogRef, cancelRef, onClose);
 
   useEffect(() => {
     let stopped = false;
@@ -143,16 +141,11 @@ export function QrScanner({
       onMouseDown={(event) => event.target === event.currentTarget && onClose()}
     >
       <div
+        ref={dialogRef}
         className="dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="qr-title"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            onClose();
-          }
-        }}
       >
         <h2 id="qr-title">{title}</h2>
         <p className="dim">{hint}</p>

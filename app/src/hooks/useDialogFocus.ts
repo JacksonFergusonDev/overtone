@@ -1,23 +1,47 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 const FOCUSABLE =
   'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
 
 /**
- * Focus for a modal dialog: moves it to `initial` when the dialog opens, keeps
- * Tab inside `dialog`, and gives it back to what had it when the dialog closes.
- * `open` is false while a dialog component is mounted with nothing to show.
+ * Focus and keys for a modal dialog: moves focus to `initial` when the dialog
+ * opens, keeps Tab inside `dialog`, calls `onClose` for Escape, and gives focus
+ * back to what had it when the dialog closes.
  */
 export function useDialogFocus(
   dialog: RefObject<HTMLElement | null>,
   initial: RefObject<HTMLElement | null>,
-  open = true,
+  onClose: () => void,
+  {
+    open = true,
+    closeKey,
+  }: {
+    /** False while a dialog component is mounted with nothing to show. */
+    open?: boolean;
+    /** Another key that closes it, beside Escape. */
+    closeKey?: string;
+  } = {},
 ): void {
+  const close = useRef(onClose);
+  useLayoutEffect(() => {
+    close.current = onClose;
+  });
+
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement as HTMLElement | null;
     initial.current?.focus();
+    // On the document, since a click on the dialog's text moves focus out of it.
     const onKeyDown = (event: KeyboardEvent) => {
+      // Escape and Tab belong to an input method while it composes text.
+      if (event.isComposing) return;
+      if (event.key === "Escape" || event.key === closeKey) {
+        event.preventDefault();
+        // The same key must not also reach the app behind the dialog.
+        event.stopPropagation();
+        close.current();
+        return;
+      }
       if (event.key !== "Tab" || !dialog.current) return;
       const items = [
         ...dialog.current.querySelectorAll<HTMLElement>(FOCUSABLE),
@@ -30,10 +54,10 @@ export function useDialogFocus(
       event.preventDefault();
       items[event.shiftKey ? items.length - 1 : 0].focus();
     };
-    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown, true);
     return () => {
-      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keydown", onKeyDown, true);
       previous?.focus?.();
     };
-  }, [dialog, initial, open]);
+  }, [dialog, initial, open, closeKey]);
 }
