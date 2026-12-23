@@ -19,6 +19,9 @@ android {
     namespace = "com.jacksonferguson.overtone"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
+        manifestPlaceholders["launcherLabel"] = "@string/app_name"
+        manifestPlaceholders["launcherIcon"] = "@mipmap/ic_launcher"
+        manifestPlaceholders["launcherRoundIcon"] = "@mipmap/ic_launcher_round"
         applicationId = "com.jacksonferguson.overtone"
         minSdk = 26
         targetSdk = 37
@@ -47,6 +50,12 @@ android {
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
+            // Tauri fills in the suffix from the local dev command's config.
+            if (applicationIdSuffix == ".dev") {
+                manifestPlaceholders["launcherLabel"] = "@string/app_name_dev"
+                manifestPlaceholders["launcherIcon"] = "@mipmap/ic_launcher_dev"
+                manifestPlaceholders["launcherRoundIcon"] = "@mipmap/ic_launcher_dev"
+            }
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false

@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">"Overtone"</string>
-    <string name="main_activity_title">"Overtone"</string>
+    <string name="app_name_dev">"Overtone Dev"</string>
 </resources>

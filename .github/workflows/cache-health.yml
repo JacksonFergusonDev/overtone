@@ -2,7 +2,8 @@ name: Cache health
 
 # GitHub evicts caches without saying so once the repository passes 10 GB. This
 # fails when an expected cache is gone or usage is close to the limit, and the
-# failed run's notification is the alert.
+# failed run's notification is the alert. For a missing cache it also starts the
+# workflow that saves it again.
 on:
   schedule:
     # GitHub sends a scheduled run's notifications to whoever last changed this.
@@ -17,7 +18,8 @@ jobs:
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 5
     permissions:
-      actions: read
+      # To start the workflow that rebuilds a missing cache.
+      actions: write
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,4 +29,4 @@ jobs:
       - name: Check for missing caches and high usage
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/check_actions_caches.py
+        run: python3 scripts/check_actions_caches.py --repair
