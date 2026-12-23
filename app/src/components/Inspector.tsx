@@ -436,7 +436,7 @@ export function Inspector() {
               </p>
             </>
           )}
-          <TrackDetailsPanel track={track} />
+          <TrackDetailsPanel key={track.id} track={track} />
         </div>
       )}
     </aside>
