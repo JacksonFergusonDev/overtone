@@ -94,7 +94,7 @@ mod mp4;
 
 /// Sample a small part of each bucket for a fast overview of an uncached set.
 pub fn preview_waveform(path: &Path) -> Result<Option<Vec<[f32; 2]>>, AudioError> {
-    const BUCKETS: u64 = 120;
+    const BUCKETS: u16 = 120;
 
     let mut decoder = Decoder::open(path)?;
     let rate = decoder.info().sample_rate_hz;
@@ -109,9 +109,10 @@ pub fn preview_waveform(path: &Path) -> Result<Option<Vec<[f32; 2]>>, AudioError
         return Ok(None);
     };
     let sample_frames = rate / 20;
-    let mut waveform = Vec::with_capacity(BUCKETS as usize);
+    let mut waveform = Vec::with_capacity(usize::from(BUCKETS));
+    let half_bucket = frames / u64::from(2 * BUCKETS);
     for bucket in 0..BUCKETS {
-        let middle = (frames / (2 * BUCKETS)) * (2 * bucket + 1);
+        let middle = half_bucket * u64::from(2 * bucket + 1);
         if !decoder.seek_for_preview(middle.saturating_sub(u64::from(sample_frames / 2)))? {
             return Ok(None);
         }
