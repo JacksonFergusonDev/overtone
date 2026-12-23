@@ -1,0 +1,2 @@
+- A damaged M4A file can no longer make a scan run forever, and a damaged WAV or AIFF file no longer stops a whole conversion to FLAC.
+- Serato cues and beatgrids now show for MP3 files whose ID3v2.4 tag uses unsynchronisation.
