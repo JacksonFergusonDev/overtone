@@ -1,22 +1,80 @@
+import { useState } from "react";
+import {
+  CollectionTree,
+  CollectionViewToggle,
+  type CollectionNode,
+} from "./CollectionTree";
 import type { CollectionPreview } from "../bindings/CollectionPreview";
 import type { PlaylistAction } from "../bindings/PlaylistAction";
 import type { PlaylistPreview } from "../bindings/PlaylistPreview";
 import type { PlaylistRules } from "../bindings/PlaylistRules";
 import type { Vibe } from "../lib/types";
 
+const playlistActionLabels = {
+  pending: "Left out",
+  ignore: "Ignored",
+  index_only: "Index only",
+  new: "Make vibe",
+  folder: "Use folder mapping",
+  existing: "Use vibe",
+};
+
 export function CollectionPlaylistEditor({
+  kind,
   preview,
   rules,
   folders,
   vibes,
   setRules,
 }: {
+  kind: "serato" | "rekordbox";
   preview: PlaylistPreview;
   rules: PlaylistRules;
   folders: readonly CollectionPreview[];
   vibes: readonly Vibe[];
   setRules: (rules: PlaylistRules) => void;
 }) {
+  const [tree, setTree] = useState(true);
+  const [selectedGroup, selectGroup] = useState<string>();
+  const pathNodes = new Map<string, CollectionNode>();
+  const rows = preview.groups.map((group) => {
+    const parts: string[] =
+      kind === "serato"
+        ? group.key.replace(/\.crate$/, "").split("%%")
+        : JSON.parse(group.key);
+    const action = Object.hasOwn(rules.groups, group.key)
+      ? rules.groups[group.key]
+      : undefined;
+    let parent: string | null = null;
+    for (let index = 0; index < parts.length; index++) {
+      const id = JSON.stringify(parts.slice(0, index + 1));
+      const leaf = index === parts.length - 1;
+      if (leaf || !pathNodes.has(id)) {
+        pathNodes.set(id, {
+          id,
+          parent,
+          label: parts[index],
+          title: parts.slice(0, index + 1).join(" / "),
+          status: leaf
+            ? playlistActionLabels[action?.kind ?? "pending"]
+            : "Folder",
+          tone: leaf
+            ? action?.kind === "ignore" || !action
+              ? "skip"
+              : action.kind === "index_only"
+                ? "index_only"
+                : "vibe"
+            : undefined,
+          tracks: leaf ? group.tracks : undefined,
+        });
+      }
+      parent = id;
+    }
+    return { group, action, id: JSON.stringify(parts) };
+  });
+  const focused = rows.find((row) => row.id === selectedGroup) ?? rows[0];
+  const visible = tree && focused ? [focused] : rows;
+
   const folderOptions = new Map<
     string,
     { action: PlaylistAction; label: string }
@@ -63,11 +121,23 @@ export function CollectionPlaylistEditor({
           here.
         </p>
       )}
+      {focused && (
+        <>
+          <div className="collection-toolbar">
+            <CollectionViewToggle tree={tree} setTree={setTree} />
+          </div>
+          <div hidden={!tree}>
+            <CollectionTree
+              nodes={[...pathNodes.values()]}
+              item={kind === "serato" ? "crate" : "playlist"}
+              selected={focused.id}
+              select={selectGroup}
+            />
+          </div>
+        </>
+      )}
       <div className="collection-folders">
-        {preview.groups.map((group) => {
-          const action = Object.hasOwn(rules.groups, group.key)
-            ? rules.groups[group.key]
-            : undefined;
+        {visible.map(({ group, action }) => {
           const selected =
             action?.kind === "folder"
               ? JSON.stringify({

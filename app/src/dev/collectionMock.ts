@@ -137,7 +137,10 @@ export function mockCollectionReview(
       playlists.push(null);
       return { ...source, rules: folder.rules };
     }
-    const key = "After Hours";
+    const key =
+      source.kind === "serato"
+        ? "After Hours.crate"
+        : JSON.stringify(["Dance", "After Hours"]);
     const rules = source.rules ?? { groups: {} };
     const action = rules.groups[key];
     const folder = folders
@@ -161,7 +164,8 @@ export function mockCollectionReview(
       groups: [
         {
           key,
-          label: key,
+          label:
+            source.kind === "serato" ? "After Hours" : "Dance / After Hours",
           tracks: 3,
           unavailable: [],
           removed: [],

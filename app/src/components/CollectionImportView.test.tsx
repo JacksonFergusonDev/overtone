@@ -143,7 +143,7 @@ it("reviews a bulk match before applying a joint folder and crate import", async
         kind: "serato",
         rules: {
           groups: {
-            "After Hours": expect.objectContaining({
+            "After Hours.crate": expect.objectContaining({
               kind: "folder",
               root: "/mock/Collection",
             }),
@@ -217,4 +217,49 @@ it("shows a mixed batch after overriding one node and retains edits in the list"
   expect(
     screen.getByLabelText("Import action for Bass/Everything Else"),
   ).toHaveValue("index_only");
+});
+
+it("hides skipped folders in both views and keeps the source rule separate", async () => {
+  backend.previewCollection.mockImplementation(async (sources, combine) =>
+    mockCollectionReview(sources, combine),
+  );
+  const { user } = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Import Collection" }));
+  await user.click(screen.getByRole("button", { name: "Add music folders" }));
+  const batch = await screen.findByLabelText(
+    "Batch action for everything else",
+  );
+  expect(screen.queryByTitle("Collection")).not.toBeInTheDocument();
+  expect(screen.getByText(/Source folder rule/)).toBeVisible();
+  await user.selectOptions(batch, "skip");
+  const hide = screen.getByRole("checkbox", { name: "Hide skipped branches" });
+  await user.click(hide);
+  expect(screen.queryByTitle("Bass/Everything Else")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "List" }));
+  expect(
+    screen.queryByLabelText("Import action for Bass/Everything Else"),
+  ).not.toBeInTheDocument();
+  await user.click(hide);
+  expect(
+    screen.getByLabelText("Import action for Bass/Everything Else"),
+  ).toHaveValue("skip");
+});
+
+it.each([
+  ["Add Serato crates", "Crate tree", "After Hours"],
+  ["Add Rekordbox XML", "Playlist tree", "Dance / After Hours"],
+])("shows a tree and a list after choosing %s", async (button, tree, label) => {
+  backend.previewCollection.mockImplementation(async (sources, combine) =>
+    mockCollectionReview(sources, combine),
+  );
+  const { user } = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Import Collection" }));
+  await user.click(await screen.findByRole("button", { name: button }));
+  expect(await screen.findByRole("region", { name: tree })).toBeVisible();
+  await user.click(screen.getByTitle(label));
+  const rule = screen.getByLabelText(`Import action for ${label}`);
+  await user.selectOptions(rule, "index_only");
+  await user.click(screen.getByRole("button", { name: "List" }));
+  expect(rule).toHaveValue("index_only");
+  expect(screen.queryByRole("region", { name: tree })).not.toBeInTheDocument();
 });

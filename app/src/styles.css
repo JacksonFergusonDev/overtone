@@ -6558,12 +6558,13 @@ fieldset.companion-prefs legend {
 }
 .collection-tree {
   overflow: auto;
-  max-height: clamp(220px, 40vh, 480px);
+  height: clamp(320px, 65vh, 680px);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: radial-gradient(var(--line) 1px, transparent 1px) 0 0/18px 18px
     var(--bg);
   cursor: grab;
+  -webkit-user-select: none;
   user-select: none;
   touch-action: none;
 }
@@ -6655,4 +6656,8 @@ fieldset.companion-prefs legend {
 .collection-toolbar {
   min-width: 0;
   max-width: 100%;
+}
+
+.collection-node-folder {
+  cursor: inherit;
 }

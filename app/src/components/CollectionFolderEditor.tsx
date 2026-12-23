@@ -1,4 +1,10 @@
-import { CollectionTree, pendingActions } from "./CollectionTree";
+import {
+  CollectionTree,
+  CollectionViewToggle,
+  folderActionLabels,
+  folderParent,
+  pendingActions,
+} from "./CollectionTree";
 import { useState } from "react";
 import type { CollectionFolder } from "../bindings/CollectionFolder";
 import type { CollectionPreview } from "../bindings/CollectionPreview";
@@ -181,15 +187,19 @@ export function CollectionFolderEditor({
   const [selected, select] = useState("");
   const actions = pendingActions(preview.folders, rules);
 
+  const [hideSkipped, setHideSkipped] = useState(false);
+  const root = preview.folders.find((folder) => !folder.relative);
   const [query, setQuery] = useState("");
-  const filtered = preview.folders.filter((folder) =>
-    (folder.relative || folder.label)
-      .toLowerCase()
-      .includes(query.trim().toLowerCase()),
+  const filtered = preview.folders.filter(
+    (folder) =>
+      folder.relative &&
+      (!hideSkipped || actions.get(folder.relative) !== "skip") &&
+      folder.relative.toLowerCase().includes(query.trim().toLowerCase()),
   );
   const focus =
     filtered.find((folder) => folder.relative === selected) ?? filtered[0];
   const visible = tree && focus ? [focus] : filtered;
+  const visiblePaths = new Set(filtered.map((folder) => folder.relative));
   const updateRules = (edit: (rules: CollectionRules) => CollectionRules) =>
     setRules(edit(rules));
 
@@ -244,6 +254,10 @@ export function CollectionFolderEditor({
         />
         Mirror the folder tree by default
       </label>
+      <p className="dim small">
+        Index only adds tracks to your library without a vibe. Turn on mirroring
+        to make vibes from subfolders, or choose a rule for each folder.
+      </p>
       <p className="dim small">
         Skipped branches are omitted from this import. Ordinary scans of already
         registered folders can still index them.
@@ -360,22 +374,15 @@ export function CollectionFolderEditor({
         </section>
       )}
       <div className="collection-toolbar">
-        <button
-          className="btn btn-small"
-          type="button"
-          aria-pressed={tree}
-          onClick={() => setTree(true)}
-        >
-          Tree
-        </button>
-        <button
-          className="btn btn-small"
-          type="button"
-          aria-pressed={!tree}
-          onClick={() => setTree(false)}
-        >
-          List
-        </button>
+        <CollectionViewToggle tree={tree} setTree={setTree} />
+        <label className="collection-checkbox">
+          <input
+            type="checkbox"
+            checked={hideSkipped}
+            onChange={(event) => setHideSkipped(event.currentTarget.checked)}
+          />
+          Hide skipped branches
+        </label>
         <input
           type="search"
           aria-label="Filter source folders"
@@ -384,14 +391,45 @@ export function CollectionFolderEditor({
           onChange={(event) => setQuery(event.currentTarget.value)}
         />
       </div>
-      {tree && focus && (
+      {root &&
+        (root.direct > 0 || Object.hasOwn(rules.folders, "")) &&
+        (!hideSkipped || actions.get("") !== "skip") && (
+          <details>
+            <summary>
+              Source folder rule · {root.direct} tracks directly in the source
+            </summary>
+            <FolderRuleEditor
+              folder={root}
+              rule={
+                Object.hasOwn(rules.folders, "") ? rules.folders[""] : undefined
+              }
+              vibes={vibes}
+              change={(rule) => setFolder("", rule)}
+            />
+          </details>
+        )}
+      <div hidden={!tree || !focus}>
         <CollectionTree
-          folders={filtered}
-          actions={actions}
-          selected={focus.relative}
+          item="folder"
+          nodes={filtered.map((folder) => {
+            let parent = folderParent(folder.relative);
+            while (parent && !visiblePaths.has(parent))
+              parent = folderParent(parent);
+            const action = actions.get(folder.relative) ?? folder.action.kind;
+            return {
+              id: folder.relative,
+              parent: parent || null,
+              label: folder.label,
+              title: folder.relative,
+              status: folderActionLabels[action],
+              tone: action,
+              tracks: folder.total,
+            };
+          })}
+          selected={focus?.relative}
           select={select}
         />
-      )}
+      </div>
       <div
         className="collection-folders"
         role="region"
@@ -501,7 +539,7 @@ export function CollectionFolderEditor({
           </section>
         ))}
         {filtered?.length === 0 && (
-          <p className="dim small">No folders match this search.</p>
+          <p className="dim small">No subfolders match these filters.</p>
         )}
       </div>
     </div>

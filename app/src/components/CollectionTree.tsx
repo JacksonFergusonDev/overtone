@@ -11,7 +11,7 @@ const labels = {
   flatten: "Skip level",
 };
 
-function parent(path: string) {
+export function folderParent(path: string) {
   return path.slice(0, Math.max(0, path.lastIndexOf("/")));
 }
 
@@ -24,7 +24,7 @@ export function pendingActions(
   const actions = new Map<string, FolderAction["kind"]>();
   for (const { relative } of folders) {
     const inherited =
-      actions.get(parent(relative)) ??
+      actions.get(folderParent(relative)) ??
       (rules.mirror ? "flatten" : "index_only");
     actions.set(
       relative,
@@ -38,15 +38,56 @@ export function pendingActions(
   return actions;
 }
 
+export const folderActionLabels = labels;
+
+export type CollectionNode = {
+  id: string;
+  parent: string | null;
+  label: string;
+  title: string;
+  status: string;
+  tone?: string;
+  tracks?: number;
+};
+
+export function CollectionViewToggle({
+  tree,
+  setTree,
+}: {
+  tree: boolean;
+  setTree: (tree: boolean) => void;
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        className="btn btn-small"
+        aria-pressed={tree}
+        onClick={() => setTree(true)}
+      >
+        Tree
+      </button>
+      <button
+        type="button"
+        className="btn btn-small"
+        aria-pressed={!tree}
+        onClick={() => setTree(false)}
+      >
+        List
+      </button>
+    </>
+  );
+}
+
 export function CollectionTree({
-  folders,
-  actions,
+  nodes,
+  item,
   selected,
   select,
 }: {
-  folders: CollectionFolder[];
-  actions: Map<string, FolderAction["kind"]>;
-  selected: string;
+  nodes: CollectionNode[];
+  item: "folder" | "crate" | "playlist";
+  selected: string | undefined;
   select: (path: string) => void;
 }) {
   const [zoom, setZoom] = useState(100);
@@ -57,35 +98,48 @@ export function CollectionTree({
     left: number;
     top: number;
   } | null>(null);
-  const children = new Map<string, CollectionFolder[]>();
-  const paths = new Set(folders.map((folder) => folder.relative));
-  const roots = [];
-  for (const folder of folders) {
-    const key = parent(folder.relative);
-    if (!folder.relative || !paths.has(key)) roots.push(folder);
+  const children = new Map<string, CollectionNode[]>();
+  const paths = new Set(nodes.map((node) => node.id));
+  const roots: CollectionNode[] = [];
+  for (const node of nodes) {
+    if (node.parent === null || !paths.has(node.parent)) roots.push(node);
     else {
-      const group = children.get(key) ?? [];
-      group.push(folder);
-      children.set(key, group);
+      const siblings = children.get(node.parent) ?? [];
+      siblings.push(node);
+      children.set(node.parent, siblings);
     }
   }
-  function branch(folder: CollectionFolder): ReactNode {
-    const path = folder.relative;
-    const kind = actions.get(path) ?? folder.action.kind;
-    const group = children.get(path);
+  function branch(node: CollectionNode): ReactNode {
+    const group = children.get(node.id);
+    const content = (
+      <>
+        <strong>{node.label}</strong> <span>{node.status}</span>
+        {node.tracks === undefined
+          ? null
+          : ` · ${node.tracks} ${node.tracks === 1 ? "track" : "tracks"}`}
+      </>
+    );
     return (
-      <li key={path}>
-        <button
-          type="button"
-          className="collection-node"
-          data-kind={kind}
-          aria-pressed={selected === path}
-          title={path || folder.label}
-          onClick={() => select(path)}
-        >
-          <strong>{folder.label}</strong> <span>{labels[kind]}</span> ·{" "}
-          {folder.total} {folder.total === 1 ? "track" : "tracks"}
-        </button>
+      <li key={node.id}>
+        {node.tracks === undefined ? (
+          <div
+            className="collection-node collection-node-folder"
+            title={node.title}
+          >
+            {content}
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="collection-node"
+            data-kind={node.tone}
+            aria-pressed={selected === node.id}
+            title={node.title}
+            onClick={() => select(node.id)}
+          >
+            {content}
+          </button>
+        )}
         {group && <ul>{group.map(branch)}</ul>}
       </li>
     );
@@ -123,16 +177,17 @@ export function CollectionTree({
           +
         </button>
         <span className="small dim">
-          Drag the background to pan. Select a folder to edit it below.
+          Drag the background to pan. Select a {item} to edit it below.
         </span>
       </div>
       <div
         className="collection-tree"
         role="region"
-        aria-label="Folder tree"
+        aria-label={`${item[0].toUpperCase()}${item.slice(1)} tree`}
         ref={viewport}
         onPointerDown={(e) => {
           if (e.button !== 0 || (e.target as Element).closest("button")) return;
+          e.preventDefault();
           const el = e.currentTarget;
           el.setPointerCapture(e.pointerId);
           drag.current = {
@@ -142,6 +197,7 @@ export function CollectionTree({
             top: el.scrollTop,
           };
         }}
+        onDragStart={(event) => event.preventDefault()}
         onPointerMove={(e) => {
           const start = drag.current;
           if (!start || !e.currentTarget.hasPointerCapture(e.pointerId)) return;

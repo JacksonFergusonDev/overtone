@@ -495,6 +495,8 @@ export function CollectionImportView() {
                 )}
                 {playlist && source.kind !== "folder" && source.rules && (
                   <CollectionPlaylistEditor
+                    key={source.path}
+                    kind={source.kind}
                     preview={playlist}
                     rules={source.rules}
                     folders={preview?.folders ?? []}
