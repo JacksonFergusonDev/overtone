@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
-use crate::tags::{Done, Failure, MirrorReport, core, record, refresh};
+use crate::tags::{Done, Failure, MirrorReport, core, is_as_scanned, record, refresh};
 
 /// One field a write would change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS, Deserialize)]
@@ -180,6 +180,7 @@ fn apply_one(
             value: change.after.clone(),
         })
         .collect();
+    let as_scanned = is_as_scanned(&track);
     let outcome = write_fields(roots, path, &edits);
     if !matches!(outcome, Ok(WriteOutcome::Written(_))) {
         for field in &recorded {
@@ -189,7 +190,7 @@ fn apply_one(
         }
     }
     let outcome = outcome.map_err(core)?;
-    refresh(library, &track)?;
+    refresh(library, &track, as_scanned)?;
     Ok(match outcome {
         WriteOutcome::Written(_) => Done::Written,
         WriteOutcome::Unchanged => Done::Unchanged,
@@ -254,12 +255,13 @@ fn restore_one(
         .filter(|e| !reads_as(e.field, &tags, e.value.as_deref()))
         .cloned()
         .collect();
+    let as_scanned = is_as_scanned(&track);
     let outcome = if changed.is_empty() {
         WriteOutcome::Unchanged
     } else {
         write_fields(roots, path, &changed).map_err(core)?
     };
-    refresh(library, &track)?;
+    refresh(library, &track, as_scanned)?;
     for edit in &edits {
         library
             .clear_tag_snapshot(id, edit.field.as_str())
@@ -386,5 +388,27 @@ mod tests {
 
         let report = apply_tag_writes(lib, &plan, &ProtectedRoots::none(), None, &|_| {});
         assert_eq!(report.written, vec![id]);
+    }
+
+    #[test]
+    fn writing_to_a_file_replaced_since_the_scan_stores_the_new_audio_hash() {
+        let (mut temp, id, path) = setup();
+        let lib = &mut temp.library;
+        lib.set_user_field(id, MetadataField::Label, Some("Hospital"))
+            .expect("set");
+        let plan = plan_tag_writes(lib, &[id]).expect("plan");
+        let longer = Signal {
+            seconds: 0.4,
+            ..Signal::cd(12_000.0)
+        };
+        overtone_testkit::write_fixture(&path, &longer, Fixture::Flac { bits: 16 })
+            .expect("replace");
+        let hash = overtone_audio::hash::hash_payload(&path)
+            .expect("hash")
+            .hash;
+
+        let report = apply_tag_writes(lib, &plan, &ProtectedRoots::none(), None, &|_| {});
+        assert_eq!(report.written, vec![id], "{:?}", report.failed);
+        assert_eq!(lib.track(id).expect("track").audio_hash, Some(hash));
     }
 }

@@ -1,0 +1,2 @@
+- Writing tags to a file you replaced since the last scan no longer keeps the old file's audio quality verdict, key, and beat grid.
+- A Comment that couldn't be written is no longer offered for restoring.
