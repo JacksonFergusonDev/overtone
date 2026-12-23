@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use overtone_fs::{FsError, ProtectedRoots};
+use overtone_fs::{FileStamp, FsError, ProtectedRoots};
 use overtone_model::{AudioProperties, MetadataField, TrackTags};
 
 use super::embedded::is_mik_payload;
@@ -673,6 +673,7 @@ pub fn write_fields(
         normalized.push((edit.field, spec, value));
     }
     roots.check(path)?;
+    let read = FileStamp::of(path)?;
     let (layout, tags) = prepare(path)?;
     let values: Vec<(MetadataField, Option<String>)> = normalized
         .iter()
@@ -710,7 +711,7 @@ pub fn write_fields(
 
     let mut failure: Option<AudioError> = None;
     let mut report = None;
-    let result = overtone_fs::edit_via_copy(roots, path, |temp| {
+    let result = overtone_fs::edit_via_copy(roots, path, &read, |temp| {
         match edit_and_verify(path, &layout, &expected, &properties, temp, &plan) {
             Ok(r) => {
                 report = Some(r);
