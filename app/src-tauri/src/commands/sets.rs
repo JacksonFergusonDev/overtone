@@ -184,10 +184,13 @@ pub fn set_open_link<R: Runtime>(
     {
         return Ok(());
     }
-    // Android's unqualified HTTPS intent can hand this back to Apple Music.
+    // Keep web searches in the browser even if Android has associated
+    // the domain with a native app that would drop the search query.
     if cfg!(target_os = "android")
-        && url.host_str() == Some("music.apple.com")
-        && url.path() == "/search"
+        && matches!(
+            (url.host_str(), url.path()),
+            (Some("music.apple.com"), "/search") | (Some("soundcloud.com"), "/search/sounds")
+        )
         && opener.open_url(url.as_str(), Some("inAppBrowser")).is_ok()
     {
         return Ok(());

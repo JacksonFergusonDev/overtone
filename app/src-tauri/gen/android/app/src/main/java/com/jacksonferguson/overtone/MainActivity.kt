@@ -1,6 +1,7 @@
 package com.jacksonferguson.overtone
 
 import android.Manifest
+import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -459,10 +460,15 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun openSoundCloudSearch(term: String): Boolean {
       if (term.isBlank()) return false
-      val url = Uri.Builder().scheme("https").authority("soundcloud.com")
-        .appendPath("search").appendPath("sounds").appendQueryParameter("q", term).build()
+      val search = Intent(Intent.ACTION_SEARCH)
+        .setPackage("com.soundcloud.android")
+        .putExtra(SearchManager.QUERY, term)
       return try {
-        startActivity(Intent(Intent.ACTION_VIEW, url).setPackage("com.soundcloud.android"))
+        // Android search activities can omit CATEGORY_DEFAULT, so find the
+        // registered handler and address it explicitly.
+        val target = packageManager.queryIntentActivities(search, 0)
+          .firstOrNull { it.activityInfo.exported }?.activityInfo ?: return false
+        startActivity(search.setClassName(target.packageName, target.name))
         true
       } catch (_: ActivityNotFoundException) {
         false
