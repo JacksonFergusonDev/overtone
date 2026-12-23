@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use overtone_library::{CompanionTrack, Library, LibraryError, ScannedTrack, UpsertOutcome};
+use overtone_library::{CompanionTrack, Library, LibraryError, ScannedTrack};
 use overtone_model::{
     EmbeddedKeyBpm, FieldSource, MetadataField, TrackId, UnixMillis, VibeId, VibePath,
 };
@@ -188,6 +188,13 @@ pub fn import_catalog(
     // Whether any track was left as the user has it because of a queued edit.
     let mut skipped_any = false;
 
+    // What each track's file looked like at the last sync.
+    let files: HashMap<TrackId, (u64, UnixMillis)> = lib
+        .file_states_under(&format!("companion://{host_id}"))?
+        .into_iter()
+        .map(|file| (file.id, (file.file_size, file.modified_at)))
+        .collect();
+
     for ct in &catalog.tracks {
         seen_remote_ids.insert(ct.remote_track_id);
         let synthetic_path = companion_track_path(host_id, ct.remote_track_id, &ct.file_name);
@@ -201,24 +208,35 @@ pub fn import_catalog(
             // Sent as readings below, where each source is kept.
             embedded: EmbeddedKeyBpm::default(),
         };
-        let previous = lib.companion_track_by_remote_id(host_id, ct.remote_track_id)?;
-        if let Some(previous) = &previous {
-            // The path holds the file name, which the desktop may have changed
-            // (for example by converting a WAV to FLAC).
-            lib.set_companion_track_path(previous.track_id, &scanned.path)?;
-        }
-        let (local_id, outcome) = lib.upsert_scanned(&scanned)?;
-        if let Some(previous) = &previous
-            && audio_changed(previous, ct.audio_hash.as_deref(), outcome)
-        {
-            drop_cached_audio(lib, previous)?;
-        }
-        lib.upsert_companion_track(
-            local_id,
-            host_id,
-            ct.remote_track_id,
-            ct.audio_hash.as_deref(),
-        )?;
+        // One step, so that a download that finishes meanwhile is either
+        // dropped here or sees the new hash.
+        let (local_id, previous) = lib.transaction(|lib| {
+            let previous = lib.companion_track_by_remote_id(host_id, ct.remote_track_id)?;
+            if let Some(previous) = &previous {
+                // The path holds the file name, which the desktop may have
+                // changed (for example by converting a WAV to FLAC).
+                lib.set_companion_track_path(previous.track_id, &scanned.path)?;
+            }
+            // Always rewritten: a newer desktop reads more from a file that
+            // hasn't changed.
+            let stored = lib.upsert_read_batch(std::slice::from_ref(&scanned), true, 0)?;
+            let Some(&(local_id, _)) = stored.first() else {
+                return Err(CompanionError::TrackNotFound(ct.remote_track_id));
+            };
+            if let Some(previous) = &previous {
+                let same_file = files.get(&local_id) == Some(&(ct.file_size, ct.modified_at));
+                if audio_changed(previous, ct.audio_hash.as_deref(), same_file) {
+                    drop_cached_audio(lib, previous)?;
+                }
+            }
+            lib.upsert_companion_track(
+                local_id,
+                host_id,
+                ct.remote_track_id,
+                ct.audio_hash.as_deref(),
+            )?;
+            Ok::<_, CompanionError>((local_id, previous))
+        })?;
         if previous.as_ref().and_then(|p| p.remote_waveform_at) != ct.waveform_at {
             lib.delete_waveform(local_id)?;
             lib.set_companion_waveform_time(local_id, ct.waveform_at)?;
@@ -481,15 +499,12 @@ fn rename_if_free(lib: &Library, id: VibeId, path: &VibePath) -> Result<bool, Li
 }
 
 /// Whether the desktop's audio for a track differs from what this phone last
-/// saw. A tag edit changes the file but not the audio hash.
-fn audio_changed(
-    previous: &CompanionTrack,
-    audio_hash: Option<&str>,
-    outcome: UpsertOutcome,
-) -> bool {
+/// saw. A tag edit changes the file but not the audio hash. Without both
+/// hashes, `same_file` (size and modification time) decides.
+fn audio_changed(previous: &CompanionTrack, audio_hash: Option<&str>, same_file: bool) -> bool {
     match (previous.remote_audio_hash.as_deref(), audio_hash) {
         (Some(before), Some(now)) => before != now,
-        _ => outcome != UpsertOutcome::Unchanged,
+        _ => !same_file,
     }
 }
 

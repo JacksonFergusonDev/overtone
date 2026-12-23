@@ -15,7 +15,6 @@ use overtone_model::TrackId;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::CompanionError;
 use crate::catalog::{SyncImportStats, drop_cached_audio, import_catalog};
 use crate::protocol::{
     CATALOG_FORMATS, CatalogResponse, CompanionOp, CompanionOpEnvelope, HealthResponse,
@@ -23,6 +22,7 @@ use crate::protocol::{
     PairResponse,
 };
 use crate::token::now_millis;
+use crate::{CompanionError, is_plain_host_id};
 
 /// Time allowed to reach the desktop, so an offline Mac fails quickly.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -41,6 +41,13 @@ const MAX_JSON_BYTES: u64 = 512 * 1024 * 1024;
 
 /// How long an edit the host turned down stays in the list (30 days).
 const REJECTED_OP_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+/// Start of the extension of a download that hasn't finished.
+const PARTIAL_PREFIX: &str = "part-";
+
+/// A partial download untouched for this long was left by an app that was
+/// killed, not one still running (a day).
+const ABANDONED_AFTER: Duration = Duration::from_hours(24);
 
 /// Ops sent per request, well under the server's 2 MB request limit.
 const OPS_PER_REQUEST: usize = 500;
@@ -171,7 +178,11 @@ impl CompanionClient {
         if status != 200 {
             return Err(CompanionError::HttpStatus { status, body });
         }
-        Ok(serde_json::from_str(&body)?)
+        let answer: PairResponse = serde_json::from_str(&body)?;
+        if !is_plain_host_id(&answer.host_id) {
+            return Err(CompanionError::BadHostId);
+        }
+        Ok(answer)
     }
 
     fn auth_header(&self) -> String {
@@ -300,7 +311,8 @@ impl CompanionClient {
             })?;
         }
 
-        let tmp_path = dest_path.with_extension(format!("part-{}", uuid::Uuid::new_v4().simple()));
+        let tmp_path =
+            dest_path.with_extension(format!("{PARTIAL_PREFIX}{}", uuid::Uuid::new_v4().simple()));
         let mut file = std::fs::File::create(&tmp_path).map_err(|source| CompanionError::Io {
             path: tmp_path.clone(),
             source,
@@ -593,8 +605,29 @@ pub fn ensure_track_cached(
     track_id: TrackId,
     cache_dir: &Path,
 ) -> Result<PathBuf, CompanionError> {
+    if !is_plain_host_id(&host.host_id) {
+        return Err(CompanionError::BadHostId);
+    }
     let lock = download_lock(cache_dir, track_id);
     let _downloading = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    // A sync can learn of new audio while the old audio downloads. Once more is
+    // enough: a desktop file doesn't change every few minutes.
+    if let Some(path) = download_track(lib, host, track_id, cache_dir)? {
+        return Ok(path);
+    }
+    download_track(lib, host, track_id, cache_dir)?.ok_or_else(|| {
+        CompanionError::Http("the track kept changing on the desktop while it downloaded".into())
+    })
+}
+
+/// Downloads the track unless it is cached. `None` if a sync brought in other
+/// audio for it meanwhile, in which case nothing is kept.
+fn download_track(
+    lib: &Library,
+    host: &CompanionHost,
+    track_id: TrackId,
+    cache_dir: &Path,
+) -> Result<Option<PathBuf>, CompanionError> {
     let ct = lib
         .companion_track_by_local_id(track_id)?
         .ok_or(CompanionError::TrackNotFound(track_id.0))?;
@@ -604,11 +637,12 @@ pub fn ensure_track_cached(
         && ct.cache_quality == Some(host.audio_quality)
     {
         lib.touch_companion_track_played(track_id)?;
-        return Ok(existing.clone());
+        return Ok(Some(existing.clone()));
     }
 
     let client = CompanionClient::new(&host.base_url, &host.token);
     let folder = cache_dir.join(&host.host_id);
+    remove_abandoned_downloads(&folder);
     let download = |quality: CompanionAudioQuality, ext: &str| {
         let dest = folder.join(format!("{}-{}.{ext}", ct.remote_track_id, quality.as_str()));
         client
@@ -643,17 +677,57 @@ pub fn ensure_track_cached(
         other => other?,
     };
 
+    // One step, so that a sync either sees this file and drops it, or has
+    // already stored the new hash.
+    let kept = lib.transaction(|lib| {
+        let now = lib.companion_track_by_local_id(track_id)?;
+        if now.is_none_or(|now| now.remote_audio_hash != ct.remote_audio_hash) {
+            return Ok::<_, CompanionError>(false);
+        }
+        lib.update_companion_track_cache(
+            track_id,
+            Some(&dest_path),
+            Some(host.audio_quality),
+            bytes,
+        )?;
+        Ok(true)
+    })?;
+    if !kept {
+        let _ = std::fs::remove_file(&dest_path);
+        return Ok(None);
+    }
     if let Some(old) = ct.cache_path
         && old != dest_path
     {
         let _ = std::fs::remove_file(old);
     }
-
-    lib.update_companion_track_cache(track_id, Some(&dest_path), Some(host.audio_quality), bytes)?;
     lib.touch_companion_track_played(track_id)?;
     let _ = evict_cache_if_needed(lib, host, Some(track_id));
 
-    Ok(dest_path)
+    Ok(Some(dest_path))
+}
+
+/// Deletes what downloads left in `folder` when the app was killed. The cache
+/// limit only counts finished files, so nothing else would.
+fn remove_abandoned_downloads(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let partial = path
+            .extension()
+            .is_some_and(|ext| ext.to_string_lossy().starts_with(PARTIAL_PREFIX));
+        let abandoned = || {
+            entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > ABANDONED_AFTER))
+        };
+        if partial && abandoned() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// The lock held while one track downloads into `cache_dir`.

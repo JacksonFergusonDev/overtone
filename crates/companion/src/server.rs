@@ -731,6 +731,19 @@ async fn handle_audio(
             file_size: track.file_size,
             modified_at: track.modified_at,
         };
+        let refuse = |err: CompanionError| {
+            let status = match err {
+                CompanionError::SourceChanging(_) => StatusCode::SERVICE_UNAVAILABLE,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            (status, err.to_string())
+        };
+        // A transcode kept from the scanned audio is still that audio.
+        let audio = if needs_transcode(&audio, query.quality, &cache) {
+            audio.on_disk().map_err(refuse)?
+        } else {
+            audio
+        };
         // Hold a permit while ffmpeg runs, so a burst of first-time requests
         // on a small machine queues instead of starting one encode each.
         // `resolve_audio_file` checks the cache again, so a request that waited
@@ -746,8 +759,7 @@ async fn handle_audio(
         } else {
             None
         };
-        resolve_audio_file(&audio, query.quality, &cache)
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+        resolve_audio_file(&audio, query.quality, &cache).map_err(refuse)
     })
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
