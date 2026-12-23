@@ -525,6 +525,133 @@ mod multi_source {
     }
 
     #[test]
+    fn matched_and_additional_crates_survive_flattening_and_reimport() {
+        let tmp = TempDir::new().expect("temp");
+        let root = tmp.path().join("High Quality");
+        let favourites = root.join("DnB/My Favourite");
+        let rollers = favourites.join("Rollers");
+        let skipped = root.join("DnB/Everything Else");
+        let serato = tmp.path().join("_Serato_/Subcrates");
+        for folder in [&rollers, &skipped, &serato] {
+            std::fs::create_dir_all(folder).expect("folder");
+        }
+        let direct = audio(&favourites.join("A.wav"));
+        let first = audio(&rollers.join("B.wav"));
+        let second = audio(&rollers.join("C.wav"));
+        let excluded = audio(&skipped.join("D.wav"));
+        crate_file(
+            &serato.join("Drum & Bass.crate"),
+            &[&direct, &first, &second],
+        );
+        crate_file(&serato.join("D&B%%Rollers.crate"), &[&first, &second]);
+        crate_file(&serato.join("DnB%%My Favourite%%Rollers.crate"), &[&first]);
+        crate_file(&serato.join("Saturday Set.crate"), &[&first, &second]);
+        crate_file(&serato.join("Late Night.crate"), &[&first]);
+        crate_file(&serato.join("Skipped.crate"), &[&excluded]);
+        crate_file(&serato.join("Liquid DnB.crate"), &[&direct]);
+        let mut layout = CollectionRules {
+            mirror: true,
+            ..CollectionRules::default()
+        };
+        for (key, action) in [
+            (
+                "DnB/My Favourite",
+                FolderAction::Flatten {
+                    assign_direct: false,
+                },
+            ),
+            ("DnB/Everything Else", FolderAction::Skip),
+        ] {
+            layout
+                .folders
+                .insert(key.to_owned(), FolderRule { action, also: None });
+        }
+        let library = Library::open_in_memory().expect("library");
+        let sources = vec![
+            CollectionSource::Folder {
+                path: root.to_string_lossy().into_owned(),
+                rules: Some(layout),
+            },
+            CollectionSource::Serato {
+                path: serato.to_string_lossy().into_owned(),
+                rules: None,
+            },
+        ];
+        let initial =
+            plan_collection_batch(&library, sources.clone(), Vec::new()).expect("preview");
+        let groups = &initial.preview.playlists[1].as_ref().unwrap().groups;
+        let group = |key: &str| groups.iter().find(|g| g.key == key).unwrap();
+        let alias = group("Drum & Bass.crate").suggestion.as_ref().unwrap();
+        assert_eq!(alias.basis, PlaylistMatchBasis::GenreAlias);
+        assert_eq!((alias.shared, alias.folder_tracks), (3, 3));
+        assert_eq!(alias.destination.to_string(), "DnB");
+        for key in ["D&B%%Rollers.crate", "DnB%%My Favourite%%Rollers.crate"] {
+            assert_eq!(
+                group(key)
+                    .suggestion
+                    .as_ref()
+                    .unwrap()
+                    .destination
+                    .to_string(),
+                "DnB/Rollers"
+            );
+        }
+        let gig = group("Saturday Set.crate");
+        assert_eq!(
+            gig.suggestion.as_ref().unwrap().basis,
+            PlaylistMatchBasis::Tracks
+        );
+        assert!(gig.can_create);
+        assert!(group("Liquid DnB.crate").suggestion.is_none());
+        assert_eq!(group("Skipped.crate").skipped, 1);
+        assert!(!group("Skipped.crate").can_create);
+        let mut approved = initial.preview.sources;
+        let CollectionSource::Serato {
+            rules: Some(rules), ..
+        } = &mut approved[1]
+        else {
+            panic!("expected Serato rules")
+        };
+        for item in groups {
+            let action = match &item.suggestion {
+                Some(found) if found.basis != PlaylistMatchBasis::Tracks => {
+                    PlaylistAction::Folder {
+                        root: found.root.clone(),
+                        relative: found.relative.clone(),
+                    }
+                }
+                _ if item.can_create && item.key != "Liquid DnB.crate" => PlaylistAction::New {
+                    path: item.suggested_path.clone(),
+                },
+                _ => PlaylistAction::Ignore,
+            };
+            rules.groups.insert(item.key.clone(), action);
+        }
+        let plan = plan_collection_batch(&library, approved, Vec::new()).unwrap();
+        let result = apply_collection_batch(&library, &plan, tmp.path(), |_, _, _| Ok(())).unwrap();
+        assert_eq!((result.indexed, result.assigned), (3, 8));
+        let tracks = library.tracks().unwrap();
+        assert_eq!(
+            tracks.iter().find(|t| t.path == first).unwrap().vibes.len(),
+            4
+        );
+        assert!(!tracks.iter().any(|t| t.path == excluded));
+        let again = plan_collection_batch(&library, sources, Vec::new()).unwrap();
+        assert_eq!(
+            (again.preview.new_tracks, again.preview.assignments),
+            (0, 0)
+        );
+        assert!(
+            again.preview.playlists[1]
+                .as_ref()
+                .unwrap()
+                .groups
+                .iter()
+                .all(|g| g.suggestion.is_none())
+        );
+    }
+
+    #[test]
     fn reconciles_three_sources_in_one_additive_transaction() {
         let tmp = TempDir::new().expect("temp");
         let root = tmp.path().join("Music");

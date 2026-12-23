@@ -47,6 +47,7 @@ export type CollectionNode = {
   label: string;
   title: string;
   status: string;
+  detail?: string;
   tone?: string;
   tracks?: number;
 };
@@ -140,6 +141,11 @@ export function CollectionTree({
         {node.tracks === undefined
           ? null
           : ` · ${node.tracks} ${node.tracks === 1 ? "track" : "tracks"}`}
+        {node.detail && (
+          <small className="collection-match-target" title={node.detail}>
+            → {node.detail}
+          </small>
+        )}
       </>
     );
     return (

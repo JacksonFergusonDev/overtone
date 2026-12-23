@@ -1,55 +1,10 @@
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
 
-use caseless::Caseless;
 use overtone_model::{Vibe, VibeId, VibePath};
-use serde::Deserialize;
 use strsim::damerau_levenshtein;
-use unicode_normalization::UnicodeNormalization;
 
 use super::types::{CollectionLabelMatch, LabelMatchKind};
-
-pub(super) fn comparison_label(label: &str) -> String {
-    label
-        .nfd()
-        .default_case_fold()
-        .nfc()
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-#[derive(Deserialize)]
-struct GenreDictionary {
-    genres: Vec<Genre>,
-}
-
-#[derive(Deserialize)]
-struct Genre {
-    key: String,
-    label: String,
-    aliases: Vec<String>,
-}
-
-static ALIASES: LazyLock<BTreeMap<String, (&'static str, &'static str)>> = LazyLock::new(|| {
-    static DATA: LazyLock<GenreDictionary> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("genre_aliases.json")).expect("bundled genre aliases")
-    });
-    DATA.genres
-        .iter()
-        .flat_map(|genre| {
-            std::iter::once(&genre.label)
-                .chain(&genre.aliases)
-                .map(|label| {
-                    (
-                        comparison_label(label),
-                        (genre.key.as_str(), genre.label.as_str()),
-                    )
-                })
-        })
-        .collect()
-});
+use crate::genre::{comparison_label, genre_alias};
 
 #[derive(Clone, Debug)]
 pub(super) struct LabelCandidate {
@@ -139,14 +94,12 @@ pub(super) fn suggest(
         return prefer_existing(exact);
     }
 
-    if genre_context && let Some(&(genre, canonical)) = ALIASES.get(&key) {
+    if genre_context && let Some((genre, canonical)) = genre_alias(&key) {
         let aliases: Vec<_> = candidates
             .iter()
             .filter(|candidate| {
                 candidate.key != key
-                    && ALIASES
-                        .get(&candidate.key)
-                        .is_some_and(|&(id, _)| id == genre)
+                    && genre_alias(&candidate.key).is_some_and(|(id, _)| id == genre)
             })
             .map(|candidate| candidate.suggestion(LabelMatchKind::GenreAlias))
             .collect();
@@ -174,7 +127,7 @@ pub(super) fn suggest(
     let mut ranked = BTreeMap::<String, (f64, &LabelCandidate)>::new();
     for &candidate in candidates.iter().filter(|candidate| candidate.key != key) {
         if candidate.target.is_none()
-            && (!genre_context || !ALIASES.contains_key(&candidate.key))
+            && (!genre_context || genre_alias(&candidate.key).is_none())
             && candidate.track_count < source_count.saturating_mul(2).max(3)
         {
             continue;
@@ -183,9 +136,7 @@ pub(super) fn suggest(
             continue;
         };
         let concept = if genre_context {
-            ALIASES
-                .get(&candidate.key)
-                .map_or(candidate.key.as_str(), |&(id, _)| id)
+            genre_alias(&candidate.key).map_or(candidate.key.as_str(), |(id, _)| id)
         } else {
             candidate.key.as_str()
         };

@@ -15,10 +15,12 @@ mod discovery;
 mod dj_sources;
 pub use discovery::{CollectionCandidate, discover_collection};
 mod matching;
+mod playlist_matching;
 mod types;
 
+use crate::genre::comparison_label;
 pub use batch::{CollectionBatchPlan, apply_collection_batch, plan_collection_batch};
-use matching::{LabelCandidate, comparison_label, parent_key, suggest};
+use matching::{LabelCandidate, parent_key, suggest};
 pub use types::*;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]

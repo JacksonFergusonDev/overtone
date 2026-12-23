@@ -6735,3 +6735,51 @@ fieldset.companion-prefs legend {
 .collection-node[data-kind="skip"] svg {
   color: var(--warn);
 }
+
+.collection-proposals {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  line-height: 1.5;
+}
+
+.collection-choice {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  margin-block: 4px;
+}
+
+.collection-caution {
+  color: var(--warn);
+}
+
+.collection-node[data-kind="ignore"] {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.collection-node:is([data-kind="new"], [data-kind="folder"]) span {
+  color: var(--ok);
+}
+.collection-node[data-kind="match"] {
+  border-color: var(--info);
+}
+.collection-node[data-kind="pending"] span {
+  color: var(--warn);
+}
+
+.collection-node[data-kind="match"] {
+  height: 78px;
+}
+.collection-match-target {
+  display: block;
+  margin-top: 3px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+}

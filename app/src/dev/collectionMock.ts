@@ -138,49 +138,53 @@ export function mockCollectionReview(
       playlists.push(null);
       return { ...source, rules: folder.rules };
     }
-    const key =
-      source.kind === "serato"
-        ? "After Hours.crate"
-        : JSON.stringify(["Dance", "After Hours"]);
     const rules = source.rules ?? { groups: {} };
-    const action = rules.groups[key];
     const folder = folders
-      .flatMap(({ root, folders }) =>
-        folders.map((folder) => ({ root, ...folder })),
+      .flatMap(({ root, folders: rows }) =>
+        rows.map((row) => ({ root, ...row })),
       )
-      .find((folder) => folder.destination && folder.direct >= 2);
-    const suggestion =
-      folder?.destination && !action
-        ? {
-            root: folder.root,
-            relative: folder.relative,
-            destination: folder.destination,
-            shared: 2,
-            folder_tracks: folder.direct,
-          }
-        : null;
+      .find((row) => row.relative === "DnB" && row.destination);
+    const labels =
+      source.kind === "serato"
+        ? ["D&B", "After Hours"]
+        : ["Dance / After Hours"];
     playlists.push({
       issues: [],
       notices: [],
-      groups: [
-        {
+      groups: labels.map((label) => {
+        const key =
+          source.kind === "serato"
+            ? `${label}.crate`
+            : JSON.stringify(label.split(" / "));
+        const action = rules.groups[key];
+        return {
           key,
-          label:
-            source.kind === "serato" ? "After Hours" : "Dance / After Hours",
+          label,
           tracks: 3,
-          suggested_path:
-            source.kind === "serato" ? "After Hours" : "Dance/After Hours",
+          skipped: 0,
+          can_create: true,
+          suggested_path: label.replaceAll(" / ", "/"),
           unavailable: [],
           removed: [],
-          suggestion,
+          suggestion:
+            folder?.destination && !action && label === "D&B"
+              ? {
+                  basis: "genre_alias",
+                  root: folder.root,
+                  relative: folder.relative,
+                  destination: folder.destination,
+                  shared: 3,
+                  folder_tracks: folder.total,
+                }
+              : null,
           destination:
             action?.kind === "new"
               ? action.path
               : action?.kind === "folder"
                 ? (folder?.destination ?? null)
                 : null,
-        },
-      ],
+        };
+      }),
     });
     return { ...source, rules };
   });

@@ -131,9 +131,9 @@ it("reviews a bulk match before applying a joint folder and crate import", async
     }),
   ).toBeChecked();
   await user.click(screen.getByRole("button", { name: "Add Serato crates" }));
-  const accept = await screen.findByRole("button", {
-    name: "Accept all suggested matches",
-  });
+  expect(
+    await screen.findByRole("button", { name: "Use 1 folder match" }),
+  ).toBeVisible();
   const sources = screen.getByRole("group", { name: "Selected sources" });
   await user.click(
     within(sources).getByRole("button", { name: /Music folders/ }),
@@ -142,14 +142,22 @@ it("reviews a bulk match before applying a joint folder and crate import", async
   await user.click(
     within(sources).getByRole("button", { name: /Serato crates/ }),
   );
-  await user.click(screen.getByTitle("After Hours"));
+  expect(screen.getByTitle("D&B")).toHaveTextContent("Folder match");
+  expect(screen.getByTitle("After Hours")).toHaveTextContent("Separate vibe");
+  await user.click(screen.getByTitle("D&B"));
+  expect(
+    screen.getByText(/Genre alias · 3 of 3 tracks shared with DnB/),
+  ).toBeVisible();
   const crateTree = screen.getByRole("region", { name: "Crate tree" });
   expect(
     within(crateTree).getByRole("combobox", {
-      name: "Import action for After Hours",
+      name: "Import action for D&B",
     }),
   ).toHaveValue("pending");
-  await user.click(accept);
+  await user.click(screen.getByRole("button", { name: "Use 1 folder match" }));
+  await user.click(
+    screen.getByRole("button", { name: "Create 1 separate vibe" }),
+  );
   expect(screen.getByRole("button", { name: "Apply import" })).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "Refresh preview" }));
   expect(backend.previewCollection).toHaveBeenLastCalledWith(
@@ -159,7 +167,8 @@ it("reviews a bulk match before applying a joint folder and crate import", async
         kind: "serato",
         rules: {
           groups: {
-            "After Hours.crate": expect.objectContaining({
+            "After Hours.crate": { kind: "new", path: "After Hours" },
+            "D&B.crate": expect.objectContaining({
               kind: "folder",
               root: "/mock/Collection",
             }),

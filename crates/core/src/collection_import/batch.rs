@@ -15,10 +15,11 @@ use crate::scan::{
 };
 
 use super::dj_sources::{self, Groups, Reference};
+use super::playlist_matching::FolderEvidence;
 use super::{
     CollectionBatchPreview, CollectionImportResult, CollectionPlan, CollectionSource, Destination,
-    FolderAction, PlaylistAction, PlaylistGroup, PlaylistMatch, PlaylistPreview, PlaylistRules,
-    Profile, by_id, fail, needs_read, plan_from,
+    FolderAction, PlaylistAction, PlaylistGroup, PlaylistPreview, PlaylistRules, Profile, by_id,
+    fail, needs_read, plan_from,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -261,82 +262,6 @@ fn folder_profile(plan: &CollectionPlan) -> SourceProfile {
     }
 }
 
-struct FolderTarget {
-    root: String,
-    relative: String,
-    destination: Destination,
-    count: usize,
-}
-
-/// Inverted index of direct folder tracks. Compare playlists only with
-/// folders that actually contain one of their referenced tracks.
-#[derive(Default)]
-struct FolderEvidence<'a> {
-    targets: Vec<FolderTarget>,
-    by_track: HashMap<&'a str, Vec<usize>>,
-}
-
-impl<'a> FolderEvidence<'a> {
-    fn add(&mut self, plan: &'a CollectionPlan) {
-        let mut by_group = HashMap::new();
-        for folder in &plan.preview.folders {
-            if let Some(path) = &folder.destination {
-                by_group.insert(folder.relative.as_str(), self.targets.len());
-                self.targets.push(FolderTarget {
-                    root: plan.preview.root.clone(),
-                    relative: folder.relative.clone(),
-                    destination: Destination {
-                        path: path.clone(),
-                        id: folder.existing,
-                    },
-                    count: folder.direct,
-                });
-            }
-        }
-        for file in &plan.files {
-            if let Some(&target) = by_group.get(file.folder.as_str()) {
-                self.by_track
-                    .entry(file.source.path.as_str())
-                    .or_default()
-                    .push(target);
-            }
-        }
-    }
-
-    fn suggest(&self, paths: &BTreeSet<String>, unavailable: usize) -> Option<PlaylistMatch> {
-        let mut counts = HashMap::<usize, usize>::new();
-        for path in paths {
-            for &target in self.by_track.get(path.as_str()).into_iter().flatten() {
-                *counts.entry(target).or_default() += 1;
-            }
-        }
-        let mut scores = counts
-            .into_iter()
-            .map(|(index, shared)| {
-                let folder = &self.targets[index];
-                let union = paths.len() + unavailable + folder.count - shared;
-                (100 * shared / union, index, shared)
-            })
-            .collect::<Vec<_>>();
-        scores.sort_unstable_by(|left, right| right.cmp(left));
-        let &(score, index, shared) = scores.first()?;
-        let folder = &self.targets[index];
-        let distinct = scores.iter().skip(1).find(|&&(_, other, _)| {
-            self.targets[other].destination.path.slug() != folder.destination.path.slug()
-        });
-        if shared < 2 || score < 60 || distinct.is_some_and(|&(next, _, _)| score - next < 10) {
-            return None;
-        }
-        Some(PlaylistMatch {
-            root: folder.root.clone(),
-            relative: folder.relative.clone(),
-            destination: folder.destination.path.clone(),
-            shared,
-            folder_tracks: folder.count,
-        })
-    }
-}
-
 fn playlist_destination(
     action: Option<&PlaylistAction>,
     saved: Option<VibeId>,
@@ -351,10 +276,8 @@ fn playlist_destination(
         None | Some(PlaylistAction::Ignore | PlaylistAction::IndexOnly) => Ok(None),
         Some(PlaylistAction::Existing { vibe_id }) => by_id(vibes, *vibe_id).map(Some),
         Some(PlaylistAction::Folder { root, relative }) => folders
-            .targets
-            .iter()
-            .find(|target| target.root == *root && target.relative == *relative)
-            .map(|target| Some(target.destination.clone()))
+            .destination(root, relative)
+            .map(Some)
             .ok_or_else(|| "Choose a folder that maps to a vibe.".to_owned()),
         Some(PlaylistAction::New { path }) => {
             let path = VibePath::parse(path).map_err(|err| err.to_string())?;
@@ -451,17 +374,27 @@ impl PlaylistPlanner<'_, '_> {
                 .collect();
             let suggestion = action
                 .is_none()
-                .then(|| self.folders.suggest(&paths, unavailable.len()))
+                .then(|| {
+                    self.folders
+                        .suggest(&group.labels, &paths, unavailable.len())
+                })
                 .flatten();
+            let skipped = paths
+                .iter()
+                .filter(|path| self.folders.skipped(path))
+                .count();
+            let suggested_path = group
+                .labels
+                .iter()
+                .map(|label| VibePath::normalize_import_label(label))
+                .collect::<Vec<_>>()
+                .join("/");
             preview.groups.push(PlaylistGroup {
                 key: key.clone(),
                 label,
-                suggested_path: group
-                    .labels
-                    .iter()
-                    .map(|label| VibePath::normalize_import_label(label))
-                    .collect::<Vec<_>>()
-                    .join("/"),
+                suggested_path,
+                skipped,
+                can_create: false,
                 tracks: paths.len() + unavailable.len(),
                 unavailable,
                 destination: destination.as_ref().map(|dest| dest.path.clone()),
@@ -623,6 +556,27 @@ fn plan_batch(
                 },
             );
             playlist_previews[index] = Some(preview);
+        }
+        // Only offer one-click creation for unique, valid destinations across
+        // the whole preview, including explicit choices in later sources.
+        let mut counts = HashMap::new();
+        for group in playlist_previews.iter().flatten().flat_map(|p| &p.groups) {
+            if let Ok(path) = VibePath::parse(&group.suggested_path) {
+                *counts.entry(path.slug()).or_insert(0_usize) += 1;
+            }
+        }
+        for group in playlist_previews
+            .iter_mut()
+            .flatten()
+            .flat_map(|p| &mut p.groups)
+        {
+            group.can_create = group.tracks > 0
+                && group.skipped == 0
+                && group.unavailable.is_empty()
+                && VibePath::parse(&group.suggested_path).is_ok_and(|path| {
+                    let slug = path.slug();
+                    counts.get(&slug) == Some(&1) && !planner.reserved.contains(&slug)
+                });
         }
     }
 

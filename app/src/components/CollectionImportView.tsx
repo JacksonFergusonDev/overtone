@@ -12,7 +12,6 @@ import { useState, useEffect } from "react";
 import type { CollectionImportResult } from "../bindings/CollectionImportResult";
 import type { CollectionReview } from "../bindings/CollectionReview";
 import type { CollectionSource } from "../bindings/CollectionSource";
-import type { PlaylistAction } from "../bindings/PlaylistAction";
 import { backend, errorMessage } from "../lib/backend";
 import { goTo } from "../store/actions";
 import { reloadTracks, reloadVibes, useLibrary } from "../store/library";
@@ -196,28 +195,6 @@ export function CollectionImportView() {
     } finally {
       setBusy(null);
     }
-  };
-
-  const acceptSuggestions = () => {
-    if (!preview || changed) return;
-    setSources(
-      sources.map((source, index) => {
-        if (source.kind === "folder") return source;
-        const groups = new Map<string, PlaylistAction>(
-          Object.entries(source.rules?.groups ?? {}),
-        );
-        for (const group of preview.playlists[index]?.groups ?? []) {
-          if (group.suggestion && !groups.has(group.key)) {
-            groups.set(group.key, {
-              kind: "folder",
-              root: group.suggestion.root,
-              relative: group.suggestion.relative,
-            });
-          }
-        }
-        return { ...source, rules: { groups: Object.fromEntries(groups) } };
-      }),
-    );
   };
 
   return (
@@ -428,18 +405,6 @@ export function CollectionImportView() {
                   >
                     Apply import
                   </button>
-                  {!changed &&
-                    preview?.playlists.some((playlist) =>
-                      playlist?.groups.some((group) => group.suggestion),
-                    ) && (
-                      <button
-                        type="button"
-                        className="btn btn-small"
-                        onClick={acceptSuggestions}
-                      >
-                        Accept all suggested matches
-                      </button>
-                    )}
                 </div>
                 {preview?.folder_collisions.map((path) => (
                   <label className="collection-checkbox" key={path}>
@@ -497,6 +462,11 @@ export function CollectionImportView() {
                     key={source.path}
                     kind={source.kind}
                     preview={playlist}
+                    foldersChanged={sources.some(
+                      (entry, index) =>
+                        entry.kind === "folder" &&
+                        entry !== preview?.sources[index],
+                    )}
                     rules={source.rules}
                     folders={preview?.folders ?? []}
                     vibes={vibes}

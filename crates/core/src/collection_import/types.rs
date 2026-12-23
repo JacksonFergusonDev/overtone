@@ -155,9 +155,19 @@ pub enum PlaylistAction {
     New { path: String },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PlaylistMatchBasis {
+    Name,
+    GenreAlias,
+    Tracks,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct PlaylistMatch {
+    pub basis: PlaylistMatchBasis,
     pub root: String,
     pub relative: String,
     pub destination: VibePath,
@@ -171,6 +181,8 @@ pub struct PlaylistGroup {
     pub key: String,
     pub label: String,
     pub suggested_path: String,
+    pub skipped: usize,
+    pub can_create: bool,
     pub tracks: usize,
     pub unavailable: Vec<ScanFailure>,
     pub destination: Option<VibePath>,

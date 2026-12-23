@@ -1,0 +1,1 @@
+- **Import Collection** now finds Serato crates and Rekordbox playlists that mirror folder branches, including known genre aliases and tracks under skipped levels. Review shared track counts, approve folder matches together and keep extra crates as separate vibes.

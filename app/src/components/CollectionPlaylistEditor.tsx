@@ -5,25 +5,51 @@ import {
   type CollectionNode,
 } from "./CollectionTree";
 import type { CollectionPreview } from "../bindings/CollectionPreview";
+import type { PlaylistGroup } from "../bindings/PlaylistGroup";
 import type { PlaylistAction } from "../bindings/PlaylistAction";
 import type { PlaylistPreview } from "../bindings/PlaylistPreview";
 import type { PlaylistRules } from "../bindings/PlaylistRules";
 import type { Vibe } from "../lib/types";
 
 const playlistActionLabels = {
-  pending: "Left out",
   ignore: "Ignored",
   index_only: "Index only",
   new: "Make vibe",
-  folder: "Use folder mapping",
+  folder: "Folder vibe",
   existing: "Use vibe",
 };
+
+const reasons = {
+  name: "Matching name",
+  genre_alias: "Genre alias",
+  tracks: "Track overlap only",
+};
+
+function proposal(group: PlaylistGroup): PlaylistAction | undefined {
+  if (group.skipped || group.unavailable.length) return;
+  const match = group.suggestion;
+  if (match && match.basis !== "tracks") {
+    return { kind: "folder", root: match.root, relative: match.relative };
+  }
+  if (group.can_create) return { kind: "new", path: group.suggested_path };
+}
+
+function pendingLabel(group: PlaylistGroup, proposed?: PlaylistAction) {
+  if (proposed?.kind === "folder") return "Folder match";
+  if (group.skipped) return "Skipped tracks";
+  if (group.unavailable.length) return "Unavailable";
+  if (group.suggestion?.basis === "tracks")
+    return proposed ? "Separate vibe" : "Overlap only";
+  if (proposed) return "Separate vibe";
+  return group.tracks ? "Review" : "Empty";
+}
 
 export function CollectionPlaylistEditor({
   kind,
   preview,
   rules,
   folders,
+  foldersChanged,
   vibes,
   setRules,
 }: {
@@ -31,6 +57,7 @@ export function CollectionPlaylistEditor({
   preview: PlaylistPreview;
   rules: PlaylistRules;
   folders: readonly CollectionPreview[];
+  foldersChanged: boolean;
   vibes: readonly Vibe[];
   setRules: (rules: PlaylistRules) => void;
 }) {
@@ -45,6 +72,12 @@ export function CollectionPlaylistEditor({
     const action = Object.hasOwn(rules.groups, group.key)
       ? rules.groups[group.key]
       : undefined;
+    const proposed = action || foldersChanged ? undefined : proposal(group);
+    const status = action
+      ? playlistActionLabels[action.kind]
+      : foldersChanged
+        ? "Refresh preview"
+        : pendingLabel(group, proposed);
     let parent: string | null = null;
     for (let index = 0; index < parts.length; index++) {
       const id = JSON.stringify(parts.slice(0, index + 1));
@@ -55,23 +88,34 @@ export function CollectionPlaylistEditor({
           parent,
           label: parts[index],
           title: parts.slice(0, index + 1).join(" / "),
-          status: leaf
-            ? playlistActionLabels[action?.kind ?? "pending"]
-            : "Folder",
+          status: leaf ? status : "Folder",
+          detail:
+            leaf && proposed?.kind === "folder"
+              ? group.suggestion?.destination
+              : undefined,
           tone: leaf
-            ? action?.kind === "ignore" || !action
-              ? "skip"
-              : action.kind === "index_only"
-                ? "index_only"
-                : "vibe"
+            ? (action?.kind ??
+              (proposed?.kind === "folder" ? "match" : "pending"))
             : undefined,
           tracks: leaf ? group.tracks : undefined,
         });
       }
       parent = id;
     }
-    return { group, action, id: JSON.stringify(parts) };
+    return { group, action, proposed, status, id: JSON.stringify(parts) };
   });
+  const matches = rows.filter((row) => row.proposed?.kind === "folder");
+  const separate = rows.filter((row) => row.proposed?.kind === "new");
+  const pending = rows.filter((row) => !row.action && row.group.tracks > 0);
+  const individual = pending.length - matches.length - separate.length;
+  const noun = kind === "serato" ? "crate" : "playlist";
+  const accept = (choices: typeof rows) => {
+    const groups = new Map(Object.entries(rules.groups));
+    for (const { group, proposed } of choices) {
+      if (proposed && !groups.has(group.key)) groups.set(group.key, proposed);
+    }
+    setRules({ groups: Object.fromEntries(groups) });
+  };
   const focused = rows.find((row) => row.id === selectedGroup);
 
   const folderOptions = new Map<
@@ -100,7 +144,7 @@ export function CollectionPlaylistEditor({
   };
 
   const groupEditor = (
-    { group, action }: (typeof rows)[number],
+    { group, action, status, proposed }: (typeof rows)[number],
     inTree: boolean,
   ) => {
     const selected =
@@ -113,7 +157,7 @@ export function CollectionPlaylistEditor({
         : action?.kind === "existing"
           ? `vibe:${action.vibe_id}`
           : (action?.kind ?? "pending");
-    const suggestion = group.suggestion;
+    const suggestion = foldersChanged ? null : group.suggestion;
     return (
       <section
         className={inTree ? undefined : "collection-folder"}
@@ -123,6 +167,12 @@ export function CollectionPlaylistEditor({
         <div>
           {!inTree && <strong>{group.label}</strong>}
           {!inTree && <p className="dim small">{group.tracks} tracks</p>}
+          {group.skipped > 0 && (
+            <p className="small collection-caution">
+              {group.skipped} in skipped folders. Including this group imports
+              those tracks too.
+            </p>
+          )}
           {group.unavailable.length > 0 && (
             <details>
               <summary>{group.unavailable.length} unavailable</summary>
@@ -172,7 +222,7 @@ export function CollectionPlaylistEditor({
               else edit(group.key, null);
             }}
           >
-            <option value="pending">Leave out for now</option>
+            <option value="pending">Choose a mapping…</option>
             <option value="ignore">Ignore this group</option>
             <option value="index_only">Index tracks only</option>
             <option value="new">Create a new vibe</option>
@@ -220,15 +270,39 @@ export function CollectionPlaylistEditor({
           )}
         </div>
         <div className="small">
-          {action && group.destination && <p>Assign to {group.destination}</p>}
+          {!action && !inTree && <strong>{status}</strong>}
+          {action?.kind === "folder" && (
+            <p>
+              Assign to{" "}
+              {folderOptions.get(selected)?.label ?? group.destination}
+            </p>
+          )}
+          {action?.kind === "existing" && (
+            <p>
+              Assign to{" "}
+              {vibes.find((v) => v.id === action.vibe_id)?.path ??
+                group.destination}
+            </p>
+          )}
+          {!action && proposed?.kind === "new" && (
+            <button
+              type="button"
+              className="btn btn-small collection-choice"
+              onClick={() => edit(group.key, proposed)}
+            >
+              Create {proposed.path}
+            </button>
+          )}
           {!action && suggestion && (
             <>
               <p>
-                {suggestion.shared} shared tracks · {suggestion.folder_tracks}{" "}
-                in folder · {group.tracks} in group
+                {reasons[suggestion.basis]} · {suggestion.shared} of{" "}
+                {group.tracks} tracks shared with {suggestion.destination} (
+                {suggestion.folder_tracks} in{" "}
+                {suggestion.basis === "tracks" ? "folder" : "branch"})
               </p>
               <button
-                className="btn btn-small"
+                className="btn btn-small collection-choice"
                 type="button"
                 onClick={() =>
                   edit(group.key, {
@@ -267,6 +341,56 @@ export function CollectionPlaylistEditor({
           Map a music folder to a vibe and refresh the preview to find matches
           here.
         </p>
+      )}
+      {foldersChanged && (
+        <p className="dim small">
+          Refresh the preview to compare the updated folder rules.
+        </p>
+      )}
+      {pending.length > 0 && !foldersChanged && (
+        <section
+          className="collection-proposals"
+          aria-label="Suggested mappings"
+        >
+          <strong>
+            {pending.length} {noun}
+            {pending.length === 1 ? "" : "s"} awaiting a decision
+          </strong>
+          <p className="small">
+            Folder matches share tracks and a name or genre alias. Create
+            separate vibes to keep additional memberships. Unconfirmed {noun}s
+            stay out of this import.
+          </p>
+          <div className="collection-toolbar">
+            {matches.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-small btn-primary"
+                onClick={() => accept(matches)}
+              >
+                Use {matches.length} folder{" "}
+                {matches.length === 1 ? "match" : "matches"}
+              </button>
+            )}
+            {separate.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-small"
+                onClick={() => accept(separate)}
+              >
+                Create {separate.length} separate{" "}
+                {separate.length === 1 ? "vibe" : "vibes"}
+              </button>
+            )}
+          </div>
+          {individual > 0 && (
+            <p className="small dim">
+              Review {individual} {noun}
+              {individual === 1 ? "" : "s"} individually for skipped tracks,
+              unavailable files or naming conflicts.
+            </p>
+          )}
+        </section>
       )}
       {rows.length > 0 && (
         <>
