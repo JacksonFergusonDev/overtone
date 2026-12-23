@@ -52,6 +52,15 @@ pub fn sanitize_segment(segment: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// `segment` as it is when Serato can hold it, else [`sanitize_segment`]'s
+/// version, so names that already work never change.
+pub(crate) fn usable_segment(segment: &str) -> Option<String> {
+    if problem(segment).is_none() {
+        return Some(segment.to_owned());
+    }
+    sanitize_segment(segment)
+}
+
 /// Builds `A%%B%%C.crate` from segments, or says which segment is unusable.
 pub fn crate_filename<S: AsRef<str>>(segments: &[S]) -> Result<String, SeratoError> {
     if segments.is_empty() {
