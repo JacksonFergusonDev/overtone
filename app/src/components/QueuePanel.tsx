@@ -26,9 +26,10 @@ import { useLibrary } from "../store/library";
 import { playFromSource, playQueued } from "../store/player";
 import {
   clearQueue,
-  moveQueued,
-  removeQueued,
+  moveUpcoming,
+  removeUpcoming,
   useQueue,
+  type Place,
   type PlaySource,
   type QueueEntry,
 } from "../store/queue";
@@ -38,38 +39,120 @@ import { TableRectContext } from "./TrackTable";
 const HEADING_HEIGHT = 36;
 const ROW_HEIGHT = 44;
 const TOUCH_ROW_HEIGHT = 56;
-/** How much of the list that plays after the queue is shown. */
-const UPCOMING_LIMIT = 50;
 /** How close to an edge a drag scrolls the list, and how fast. */
 const SCROLL_EDGE_PX = 40;
 const SCROLL_PX_PER_MS = 0.6;
 
-type Item =
-  | { kind: "heading"; id: string; text: string }
-  | { kind: "queued"; id: string; entry: QueueEntry; position: number }
-  | { kind: "upcoming"; id: string; trackId: TrackId; position: number };
+/** A row of the panel. `slot` counts the rows of its own list. */
+interface Row {
+  kind: "row";
+  id: string;
+  place: Place;
+  slot: number;
+  trackId: TrackId;
+}
 
-/** A queued track on the move, in pixels from the top of the list. */
+type Item = { kind: "heading"; id: string; text: string } | Row;
+
+/** A track on the move, in pixels from the top of the list. */
 interface Drag {
-  key: number;
+  id: string;
   /** Where in the row it was picked up. */
   grab: number;
   pointer: number;
 }
 
-function upcomingIds(
+/** The queue as rows. */
+function queueRows(entries: readonly QueueEntry[]): Row[] {
+  return entries.map((entry, slot) => ({
+    kind: "row",
+    id: `q${entry.key}`,
+    place: { list: "queue", index: slot },
+    slot,
+    trackId: entry.trackId,
+  }));
+}
+
+/** What the source plays after its current track, leaving out missing files. */
+function sourceRows(
   source: PlaySource | null,
   tracks: ReadonlyMap<TrackId, Track>,
-): TrackId[] {
-  if (source === null) return [];
-  const ids: TrackId[] = [];
-  const start = source.at === null ? 0 : source.ids.indexOf(source.at) + 1;
-  for (let i = start; i < source.ids.length; i += 1) {
-    if (ids.length === UPCOMING_LIMIT) break;
-    if (tracks.get(source.ids[i])?.missing_since === null)
-      ids.push(source.ids[i]);
+): Row[] {
+  const rows: Row[] = [];
+  if (source === null) return rows;
+  const seen = new Map<TrackId, number>();
+  for (let index = source.index + 1; index < source.ids.length; index += 1) {
+    const trackId = source.ids[index];
+    if (tracks.get(trackId)?.missing_since !== null) continue;
+    const nth = seen.get(trackId) ?? 0;
+    seen.set(trackId, nth + 1);
+    rows.push({
+      kind: "row",
+      id: `s${trackId}-${nth}`,
+      place: { list: "source", index },
+      slot: rows.length,
+      trackId,
+    });
   }
-  return ids;
+  return rows;
+}
+
+/**
+ * The place of slot `slot` in a list once `row` is taken out. The source's
+ * missing files have no slot, so its places come from the rows around it.
+ */
+function placeOf(
+  list: Place["list"],
+  slot: number,
+  row: Row,
+  upcoming: readonly Row[],
+): Place {
+  if (list === "queue") return { list, index: slot };
+  const own = row.place.list === "source";
+  const rest = (n: number) => upcoming[own && n >= row.slot ? n + 1 : n];
+  const indexOf = (other: Row) =>
+    other.place.index - (own && other.place.index > row.place.index ? 1 : 0);
+  const after = rest(slot);
+  if (after) return { list, index: indexOf(after) };
+  const before = rest(slot - 1);
+  return { list, index: before ? indexOf(before) + 1 : row.place.index };
+}
+
+interface Drop {
+  list: Place["list"];
+  slot: number;
+  /** The dragged row's top, kept inside the list. */
+  top: number;
+  /** Its index among the panel's items if it is dropped here. */
+  item: number;
+}
+
+/** Where a row dragged to `top` would land. */
+function dropAt(
+  top: number,
+  row: Row,
+  queued: number,
+  upcoming: number,
+  rowHeight: number,
+): Drop {
+  const inQueue = row.place.list === "queue";
+  // The slots left once the row is taken out. A list's heading stays.
+  const queueSlots = inQueue ? queued - 1 : queued;
+  const sourceSlots = inQueue ? upcoming : upcoming - 1;
+  const queueEnd = queued > 0 ? HEADING_HEIGHT + queueSlots * rowHeight : 0;
+  const sourceTop = queueEnd + HEADING_HEIGHT;
+  const lowest = upcoming > 0 ? sourceTop + sourceSlots * rowHeight : queueEnd;
+  const at = Math.min(lowest, Math.max(HEADING_HEIGHT, top));
+  if (queued > 0 && (upcoming === 0 || at < sourceTop - HEADING_HEIGHT / 2)) {
+    const slot = Math.min(
+      queueSlots,
+      Math.round((at - HEADING_HEIGHT) / rowHeight),
+    );
+    return { list: "queue", slot, top: at, item: 1 + slot };
+  }
+  const slot = Math.max(0, Math.round((at - sourceTop) / rowHeight));
+  const before = queued > 0 ? 1 + queueSlots : 0;
+  return { list: "source", slot, top: at, item: before + 1 + slot };
 }
 
 /** A track in the panel. Plays on a double click, a tap, or Enter. */
@@ -120,47 +203,43 @@ export function QueuePanel() {
   const pointerY = useRef(0);
   const [drag, setDrag] = useState<Drag | null>(null);
 
-  const upcoming = useMemo(() => upcomingIds(source, tracks), [source, tracks]);
+  const queued = useMemo(() => queueRows(entries), [entries]);
+  const upcoming = useMemo(() => sourceRows(source, tracks), [source, tracks]);
   const items = useMemo(() => {
     const list: Item[] = [];
-    if (entries.length > 0) {
-      list.push({ kind: "heading", id: "queued", text: "Next in queue" });
-      entries.forEach((entry, position) =>
-        list.push({ kind: "queued", id: `q${entry.key}`, entry, position }),
+    if (queued.length > 0) {
+      list.push(
+        { kind: "heading", id: "queue", text: "Next in queue" },
+        ...queued,
       );
     }
     if (source !== null && upcoming.length > 0) {
-      list.push({
-        kind: "heading",
-        id: "upcoming",
-        text: `Next from ${source.label}`,
-      });
-      upcoming.forEach((trackId, position) =>
-        list.push({ kind: "upcoming", id: `u${trackId}`, trackId, position }),
-      );
+      const text = `Next from ${source.label}`;
+      list.push({ kind: "heading", id: "source", text }, ...upcoming);
     }
     return list;
-  }, [entries, source, upcoming]);
+  }, [queued, source, upcoming]);
 
   const dragFrom =
-    drag === null ? -1 : entries.findIndex((entry) => entry.key === drag.key);
-  const dragTop =
-    drag === null || dragFrom < 0
-      ? 0
-      : Math.min(
-          HEADING_HEIGHT + (entries.length - 1) * rowHeight,
-          Math.max(HEADING_HEIGHT, drag.pointer - drag.grab),
-        );
-  const dragTo =
-    dragFrom < 0 ? -1 : Math.round((dragTop - HEADING_HEIGHT) / rowHeight);
+    drag === null ? -1 : items.findIndex((item) => item.id === drag.id);
+  const dragged = dragFrom < 0 ? undefined : (items[dragFrom] as Row);
+  const drop =
+    drag && dragged
+      ? dropAt(
+          drag.pointer - drag.grab,
+          dragged,
+          queued.length,
+          upcoming.length,
+          rowHeight,
+        )
+      : null;
 
   const rangeExtractor = useCallback(
     (range: Range) => {
       const shown = defaultRangeExtractor(range);
       // The row being dragged holds the pointer, so it has to stay mounted.
-      const dragged = dragFrom + 1;
-      if (dragFrom < 0 || shown.includes(dragged)) return shown;
-      return [...shown, dragged].sort((a, b) => a - b);
+      if (dragFrom < 0 || shown.includes(dragFrom)) return shown;
+      return [...shown, dragFrom].sort((a, b) => a - b);
     },
     [dragFrom],
   );
@@ -216,7 +295,7 @@ export function QueuePanel() {
     return () => cancelAnimationFrame(frame);
   }, [dragging, followPointer]);
 
-  const startDrag = (event: PointerEvent<HTMLElement>, key: number) => {
+  const startDrag = (event: PointerEvent<HTMLElement>, id: string) => {
     if (!event.isPrimary || event.button !== 0) return;
     const row = event.currentTarget.closest("li");
     const spacer = spacerRef.current;
@@ -224,103 +303,108 @@ export function QueuePanel() {
     event.currentTarget.setPointerCapture?.(event.pointerId);
     pointerY.current = event.clientY;
     setDrag({
-      key,
+      id,
       grab: event.clientY - row.getBoundingClientRect().top,
       pointer: event.clientY - spacer.getBoundingClientRect().top,
     });
   };
+  const move = (row: Row, list: Place["list"], slot: number) => {
+    if (list === row.place.list && slot === row.slot) return;
+    moveUpcoming(row.place, placeOf(list, slot, row, upcoming));
+  };
   const endDrag = () => {
-    if (drag === null) return;
-    if (dragTo >= 0) moveQueued(drag.key, dragTo);
+    if (dragged && drop) move(dragged, drop.list, drop.slot);
     setDrag(null);
   };
 
-  const moveByKey = (
-    event: KeyboardEvent<HTMLElement>,
-    entry: QueueEntry,
-    position: number,
-  ) => {
-    const delta =
-      event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
-    if (delta === 0) return;
-    event.preventDefault();
-    const grip = event.currentTarget;
-    moveQueued(entry.key, position + delta);
-    // Reordering moves the row in the page, which can drop its focus.
-    requestAnimationFrame(() => grip.focus());
+  /** Moves a row one place, on into the other list at the end of its own. */
+  const step = (row: Row, direction: 1 | -1) => {
+    let { list } = row.place;
+    let slot = row.slot + direction;
+    if (list === "queue" && slot === queued.length && upcoming.length > 0) {
+      list = "source";
+      slot = 0;
+    } else if (list === "source" && slot < 0 && queued.length > 0) {
+      list = "queue";
+      slot = queued.length;
+    } else if (
+      slot < 0 ||
+      slot === (list === "queue" ? queued : upcoming).length
+    ) {
+      return;
+    }
+    move(row, list, slot);
+    // The row moved in the page, so its handle lost focus.
+    requestAnimationFrame(() => {
+      scrollRef.current
+        ?.querySelector<HTMLElement>(
+          `[data-slot="${list}-${slot}"] .queue-grip`,
+        )
+        ?.focus();
+    });
   };
 
-  const remove = (key: number) => {
-    removeQueued(key);
+  const remove = (row: Row) => {
+    removeUpcoming(row.place);
     // The button that had focus is gone.
     scrollRef.current?.focus();
   };
 
-  /** Where a row sits, making room for the one being dragged. */
-  const topOf = (start: number, position: number): number => {
-    if (dragFrom < 0) return start;
-    if (position === dragFrom) return dragTop;
-    if (position > dragFrom && position <= dragTo) return start - rowHeight;
-    if (position < dragFrom && position >= dragTo) return start + rowHeight;
+  const onRowKeyDown = (event: KeyboardEvent<HTMLElement>, row: Row) => {
+    if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      remove(row);
+    }
+  };
+
+  /** Where an item sits, making room for the row being dragged. */
+  const topOf = (start: number, index: number): number => {
+    if (!drop) return start;
+    if (index === dragFrom) return drop.top;
+    if (index > dragFrom && index <= drop.item) return start - rowHeight;
+    if (index < dragFrom && index >= drop.item) return start + rowHeight;
     return start;
   };
 
   const headings: ReactNode[] = [];
-  const queuedRows: ReactNode[] = [];
-  const upcomingRows: ReactNode[] = [];
+  const rows = { queue: [] as ReactNode[], source: [] as ReactNode[] };
   for (const { index, start } of virtualizer.getVirtualItems()) {
     const item = items[index];
     if (!item) continue;
+    const transform = `translateY(${topOf(start, index)}px)`;
     if (item.kind === "heading") {
       headings.push(
         <h3
           key={item.id}
           className="queue-heading truncate"
           title={item.text}
-          style={{ transform: `translateY(${start}px)` }}
+          style={{ transform }}
         >
           {item.text}
         </h3>,
       );
       continue;
     }
-    if (item.kind === "upcoming") {
-      const track = tracks.get(item.trackId);
-      if (!track) continue;
-      upcomingRows.push(
-        <li
-          key={item.id}
-          className="queue-row"
-          aria-setsize={upcoming.length}
-          aria-posinset={item.position + 1}
-          style={{ height: rowHeight, transform: `translateY(${start}px)` }}
-        >
-          <RowTrack track={track} onPlay={() => playFromSource(track.id)} />
-        </li>,
-      );
-      continue;
-    }
-    const { entry, position } = item;
-    const track = tracks.get(entry.trackId);
+    const track = tracks.get(item.trackId);
     if (!track) continue;
+    const { list } = item.place;
     const title = trackTitle(track);
-    queuedRows.push(
+    rows[list].push(
       <li
         key={item.id}
-        className={`queue-row${position === dragFrom ? " dragging" : ""}`}
-        aria-setsize={entries.length}
-        aria-posinset={position + 1}
-        style={{
-          height: rowHeight,
-          transform: `translateY(${topOf(start, position)}px)`,
-        }}
+        className={`queue-row${index === dragFrom ? " dragging" : ""}`}
+        data-slot={`${list}-${item.slot}`}
+        aria-setsize={list === "queue" ? queued.length : upcoming.length}
+        aria-posinset={item.slot + 1}
+        style={{ height: rowHeight, transform }}
+        onKeyDown={(event) => onRowKeyDown(event, item)}
       >
         <button
           type="button"
           className="icon-button queue-grip"
           aria-label={`Move ${title}`}
           title="Drag, or press ↑ or ↓, to reorder"
-          onPointerDown={(event) => startDrag(event, entry.key)}
+          onPointerDown={(event) => startDrag(event, item.id)}
           onPointerMove={(event) => {
             if (drag === null) return;
             pointerY.current = event.clientY;
@@ -328,17 +412,32 @@ export function QueuePanel() {
           }}
           onPointerUp={endDrag}
           onPointerCancel={() => setDrag(null)}
-          onKeyDown={(event) => moveByKey(event, entry, position)}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+            event.preventDefault();
+            step(item, event.key === "ArrowUp" ? -1 : 1);
+          }}
         >
           <GripVertical size={14} aria-hidden="true" />
         </button>
-        <RowTrack track={track} onPlay={() => playQueued(entry.key)} />
+        <RowTrack
+          track={track}
+          onPlay={() => {
+            const entry = entries[item.slot];
+            if (list === "source") playFromSource(item.place.index);
+            else if (entry) playQueued(entry.key);
+          }}
+        />
         <button
           type="button"
           className="icon-button queue-remove"
-          aria-label={`Remove ${title} from the queue`}
-          title="Remove from the queue"
-          onClick={() => remove(entry.key)}
+          aria-label={`Remove ${title}`}
+          title={
+            list === "queue"
+              ? "Remove from the queue"
+              : "Remove from what plays next. Your library doesn't change."
+          }
+          onClick={() => remove(item)}
         >
           <X size={14} aria-hidden="true" />
         </button>
@@ -380,16 +479,16 @@ export function QueuePanel() {
       <div ref={scrollRef} className="queue-list" tabIndex={-1}>
         <div
           ref={spacerRef}
-          className={`queue-spacer${dragFrom >= 0 ? " reordering" : ""}`}
+          className={`queue-spacer${drop ? " reordering" : ""}`}
           style={{ height: virtualizer.getTotalSize() }}
         >
           {headings}
-          {queuedRows.length > 0 && (
-            <ul aria-label="Next in queue">{queuedRows}</ul>
+          {rows.queue.length > 0 && (
+            <ul aria-label="Next in queue">{rows.queue}</ul>
           )}
-          {upcomingRows.length > 0 && (
+          {rows.source.length > 0 && (
             <ul aria-label={`Next from ${source?.label ?? ""}`}>
-              {upcomingRows}
+              {rows.source}
             </ul>
           )}
         </div>

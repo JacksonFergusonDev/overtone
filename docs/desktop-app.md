@@ -40,7 +40,8 @@ To choose what comes next yourself, use the queue:
 - Select one or more tracks and press `Q` to add them to the end of the queue, or `Shift Q` to play them next. **Add to Queue** and **Play Next** in the right-click menu do the same. On a phone, hold a track to open the menu.
 - Queued tracks play first and leave the queue as they start. Then the list goes on where it left off. `J` also takes the next track from the queue, and `K` during a queued track returns to the list.
 - Playing a track directly keeps the queue for afterwards.
-- Open the queue with its button in the player bar, or at the top right of the full-screen player on a phone. It also shows what follows from the list. Drag a track by its handle to reorder it, or focus the handle and press `↑` or `↓`. Double-click a track to play it now, or tap it on a phone.
+- Open the queue with its button in the player bar, or at the top right of the full-screen player on a phone. Below the queue it shows the rest of the list you are playing. Drag any track by its handle to change when it plays, also from the list into the queue or back, or focus the handle and press `↑` or `↓`. Choose **×** or press `Delete` to take a track out. Double-click a track to play it now, or tap it on a phone.
+- Changes to the list last until you play from a table again. They don't touch your vibes, the table, or your files.
 
 Overtone keeps the queue when you quit. A queued track whose file is missing keeps its place and is passed over until the file is back.
 

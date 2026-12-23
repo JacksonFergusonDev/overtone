@@ -18,8 +18,9 @@ import {
 import {
   clearQueue,
   enqueue,
-  moveQueued,
+  moveUpcoming,
   removeQueued,
+  removeUpcoming,
   restoreQueue,
   useQueue,
 } from "./queue";
@@ -129,7 +130,7 @@ describe("the list playback goes on with", () => {
     expect(useQueue.getState().source).toMatchObject({
       label: "All Tracks",
       ids: [1, 2, 3, 4, 5, 6],
-      at: 4,
+      index: 3,
     });
   });
 
@@ -216,10 +217,10 @@ describe("the queue", () => {
   it("stays when you jump ahead in the list", () => {
     playTrack(1);
     queueTracks([2], "last");
-    playFromSource(4);
+    playFromSource(3);
     expect(current()).toBe(4);
     expect(queued()).toEqual([2]);
-    expect(useQueue.getState().source?.at).toBe(4);
+    expect(useQueue.getState().source?.index).toBe(3);
   });
 
   it("keeps an entry whose file went missing, and plays the one after", () => {
@@ -246,16 +247,6 @@ describe("the queue", () => {
     expect(queued()).toEqual([1, 2]);
   });
 
-  it("moves entries, stopping at the ends", () => {
-    enqueue([1, 2, 3], "last");
-    moveQueued(keyOf(3), 0);
-    expect(queued()).toEqual([3, 1, 2]);
-    moveQueued(keyOf(3), 9);
-    expect(queued()).toEqual([1, 2, 3]);
-    moveQueued(keyOf(1), -1);
-    expect(queued()).toEqual([1, 2, 3]);
-  });
-
   it("is there after a restart, without playing", () => {
     enqueue([3, 1], "last");
     useQueue.setState({ entries: [] });
@@ -273,6 +264,74 @@ describe("the queue", () => {
       restoreQueue();
       expect(queued()).toEqual([]);
     }
+  });
+});
+
+describe("rearranging what plays next", () => {
+  const inQueue = (index: number) => ({ list: "queue", index }) as const;
+  const inSource = (index: number) => ({ list: "source", index }) as const;
+  const sourceIds = () => useQueue.getState().source?.ids;
+
+  it("moves queued tracks, stopping at the ends", () => {
+    enqueue([1, 2, 3], "last");
+    moveUpcoming(inQueue(2), inQueue(0));
+    expect(queued()).toEqual([3, 1, 2]);
+    moveUpcoming(inQueue(0), inQueue(9));
+    expect(queued()).toEqual([1, 2, 3]);
+    moveUpcoming(inQueue(9), inQueue(0));
+    expect(queued()).toEqual([1, 2, 3]);
+  });
+
+  it("moves tracks of the list for this playback, not in the table", () => {
+    playTrack(1);
+    moveUpcoming(inSource(5), inSource(1));
+    expect(sourceIds()).toEqual([1, 6, 2, 3, 4, 5]);
+    skip(1);
+    expect(current()).toBe(6);
+    skip(1);
+    expect(current()).toBe(2);
+    skip(-1);
+    expect(current()).toBe(6);
+    playTrack(1);
+    expect(sourceIds()).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it("moves tracks between the queue and the list", () => {
+    playTrack(1);
+    enqueue([6, 6], "last");
+    moveUpcoming(inSource(2), inQueue(1));
+    expect(queued()).toEqual([6, 3, 6]);
+    expect(sourceIds()).toEqual([1, 2, 4, 5, 6]);
+    // The list can then hold a track twice, and still goes through in order.
+    moveUpcoming(inQueue(0), inSource(1));
+    clearQueue();
+    expect(sourceIds()).toEqual([1, 6, 2, 4, 5, 6]);
+    const played = [6, 2, 4, 6].map(() => {
+      skip(1);
+      return current();
+    });
+    expect(played).toEqual([6, 2, 4, 6]);
+  });
+
+  it("removes a track from either", () => {
+    playTrack(1);
+    enqueue([4, 6], "last");
+    removeUpcoming(inQueue(0));
+    removeUpcoming(inSource(1));
+    expect(queued()).toEqual([6]);
+    skip(1);
+    skip(1);
+    expect(current()).toBe(3);
+    expect(useLibrary.getState().order).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it("leaves what already played alone", () => {
+    playTrack(3);
+    removeUpcoming(inSource(2));
+    moveUpcoming(inSource(0), inSource(4));
+    expect(sourceIds()).toEqual([1, 2, 3, 4, 5, 6]);
+    moveUpcoming(inSource(5), inSource(0));
+    expect(sourceIds()).toEqual([1, 2, 3, 6, 4, 5]);
   });
 });
 

@@ -767,7 +767,7 @@ See [artwork and key tint](decisions/cover-tint.md).
 ## Play queue
 
 - [ ] On a Mac, play a track from one vibe, open another vibe, queue two tracks from it with `Q`, and put Overtone in the background. Let the track end, or seek near its end: both queued tracks play, then the first vibe goes on where it left off. Now Playing and the media keys follow each change.
-- [ ] In the packaged Mac app, open the queue with about 30 tracks in it and drag one by its handle, including past the bottom edge so the list scrolls. The row stays under the pointer, the others make room, and no drop overlay for files appears. Tauri handles drags itself on macOS, which the browser preview can't show.
+- [ ] In the packaged Mac app, open the queue with about 30 tracks in it and drag one by its handle, including past the bottom edge so the list scrolls. The row stays under the pointer, the others make room, and no drop overlay for files appears. Drag a track from **Next from** into the queue and another one back. Tauri handles drags itself on macOS, which the browser preview can't show.
 - [ ] Quit with tracks in the queue and open Overtone again: the queue is still there and nothing plays until you press play.
 - [ ] On an Android phone, hold a track and choose **Add to Queue**, then open the queue from the full-screen player. Drag a track by its handle, scroll the list by swiping elsewhere, tap a track to play it, and press Back: the queue closes and the player stays open. The header clears the status bar and camera.
 - [ ] On an Android phone, queue three tracks and lock the screen: each one starts when the last ends. Repeat with tracks that stream from a paired Mac.

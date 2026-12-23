@@ -1938,11 +1938,7 @@ details summary {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 0 8px 0 16px;
-}
-
-.queue-row:has(> .queue-grip) {
-  padding-left: 4px;
+  padding: 0 8px 0 4px;
 }
 
 .queue-row:hover,
@@ -1951,12 +1947,12 @@ details summary {
 }
 
 /* The others slide aside for the row being dragged, which follows at once. */
-.queue-spacer.reordering .queue-row {
+.queue-spacer.reordering :is(.queue-row, .queue-heading) {
   transition: transform 120ms ease;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .queue-spacer.reordering .queue-row {
+  .queue-spacer.reordering :is(.queue-row, .queue-heading) {
     transition: none;
   }
 }

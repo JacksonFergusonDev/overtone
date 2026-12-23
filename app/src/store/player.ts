@@ -387,18 +387,18 @@ export function playQueued(key: number): void {
   startTrack(track);
 }
 
-/** Plays a track of `source`, and goes on from there. */
-function playInSource(source: PlaySource, trackId: TrackId): void {
-  const track = playableTrack(trackId);
+/** Plays the track at `index` in `source`, and goes on from there. */
+function playInSource(source: PlaySource, index: number): void {
+  const track = playableTrack(source.ids[index]);
   if (!track) return;
-  useQueue.setState({ source: { ...source, at: trackId } });
+  useQueue.setState({ source: { ...source, index } });
   startTrack(track);
 }
 
-/** Jumps to a track further along the list that is playing. */
-export function playFromSource(trackId: TrackId): void {
+/** Jumps to the track at `index` in the list that is playing. */
+export function playFromSource(index: number): void {
   const { source } = useQueue.getState();
-  if (source) playInSource(source, trackId);
+  if (source) playInSource(source, index);
 }
 
 export function playCheckedItem(item: CheckedFile): void {
@@ -607,11 +607,11 @@ export function skip(direction: 1 | -1): void {
     source = tableSource(key, cursor);
   } else if (
     direction < 0 &&
-    source.at !== null &&
-    source.at !== currentId &&
-    isPlayable(source.at)
+    source.index >= 0 &&
+    source.ids[source.index] !== currentId &&
+    isPlayable(source.ids[source.index])
   ) {
-    playInSource(source, source.at);
+    playInSource(source, source.index);
     return;
   }
   const target = stepInSource(source, direction);

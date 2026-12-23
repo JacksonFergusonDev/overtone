@@ -13,16 +13,24 @@ export interface QueueEntry {
 
 /**
  * The list you started playing from, as it was at that moment. Browsing,
- * searching, or sorting the table afterwards doesn't change it.
+ * searching, or sorting the table afterwards doesn't change it. Moving and
+ * removing tracks in the queue panel does, for this playback only.
  */
 export interface PlaySource {
   label: string;
   ids: readonly TrackId[];
   /**
-   * The track of this list that played last. A queued track or a checked
-   * file is a detour: it plays without moving this.
+   * Where in `ids` the track that played last is, or -1 before the first. A
+   * queued track or a checked file is a detour: it plays without moving this.
+   * It is a position because a track can be moved in from the queue twice.
    */
-  at: TrackId | null;
+  index: number;
+}
+
+/** A place among the tracks to come: in the queue, or in the source's `ids`. */
+export interface Place {
+  list: "queue" | "source";
+  index: number;
 }
 
 export interface QueueState {
@@ -55,8 +63,11 @@ export const useQueue = create<QueueState>(() => ({
   source: null,
 }));
 
-function setEntries(entries: readonly QueueEntry[]): void {
-  useQueue.setState({ entries });
+function setEntries(
+  entries: readonly QueueEntry[],
+  source = useQueue.getState().source,
+): void {
+  useQueue.setState({ entries, source });
   try {
     localStorage.setItem(
       QUEUE_KEY,
@@ -104,15 +115,44 @@ export function removeQueued(key: number): void {
   setEntries(useQueue.getState().entries.filter((entry) => entry.key !== key));
 }
 
-/** Moves an entry to `index`, or as close as the queue's ends allow. */
-export function moveQueued(key: number, index: number): void {
-  const { entries } = useQueue.getState();
-  const from = entries.findIndex((entry) => entry.key === key);
-  const to = Math.min(entries.length - 1, Math.max(0, index));
-  if (from < 0 || from === to) return;
-  const next = [...entries];
-  next.splice(to, 0, ...next.splice(from, 1));
-  setEntries(next);
+/**
+ * Takes the track at `from` out of what plays next and, given `to`, puts it
+ * back there. `to` counts places after the track was taken out. Tracks of
+ * the source that already played stay as they are.
+ */
+function relocate(from: Place, to: Place | null): void {
+  const { entries, source } = useQueue.getState();
+  const queue = [...entries];
+  const ids = source ? [...source.ids] : [];
+  const played = source ? source.index + 1 : 0;
+  const clamp = (index: number, min: number, max: number) =>
+    Math.min(max, Math.max(min, index));
+
+  let moved: QueueEntry;
+  if (from.list === "queue") {
+    if (queue[from.index] === undefined) return;
+    [moved] = queue.splice(from.index, 1);
+  } else {
+    if (from.index < played || ids[from.index] === undefined) return;
+    [moved] = toEntries(ids.splice(from.index, 1));
+  }
+  if (to?.list === "queue") {
+    queue.splice(clamp(to.index, 0, queue.length), 0, moved);
+  } else if (to) {
+    if (!source) return;
+    ids.splice(clamp(to.index, played, ids.length), 0, moved.trackId);
+  }
+  setEntries(queue, source && { ...source, ids });
+}
+
+/** Moves a track that is still to come, within a list or to the other one. */
+export function moveUpcoming(from: Place, to: Place): void {
+  relocate(from, to);
+}
+
+/** Takes out a track that is still to come. Vibes and files don't change. */
+export function removeUpcoming(from: Place): void {
+  relocate(from, null);
 }
 
 export function clearQueue(): void {
@@ -149,9 +189,14 @@ function tableLabel(key: TableKey): string {
   return isFiltered(tables[key]) ? `${name} (filtered)` : name;
 }
 
-/** A table as it is right now, with playback at `at`. */
+/** A table as it is right now, with playback at `at` if that is in it. */
 export function tableSource(key: TableKey, at: TrackId | null): PlaySource {
-  return { label: tableLabel(key), ids: currentVisibleIds(key), at };
+  const ids = currentVisibleIds(key);
+  return {
+    label: tableLabel(key),
+    ids,
+    index: at === null ? -1 : ids.indexOf(at),
+  };
 }
 
 /**
@@ -167,26 +212,22 @@ export function sourceFor(trackId: TrackId, table?: TableKey): PlaySource {
     (ui.view === "inspect" ? ui.inspectSourceTable : null);
   if (key !== null) {
     const source = tableSource(key, trackId);
-    if (source.ids.includes(trackId)) return source;
+    if (source.index >= 0) return source;
   }
   const { order, tracks } = useLibrary.getState();
-  return {
-    label: "All Tracks",
-    ids: sortTracks(order, tracks, ui.tables.library.sort),
-    at: trackId,
-  };
+  const ids = sortTracks(order, tracks, ui.tables.library.sort);
+  return { label: "All Tracks", ids, index: ids.indexOf(trackId) };
 }
 
-/** The next (1) or previous (-1) playable track in a list, if there is one. */
+/** Where the next (1) or previous (-1) playable track is, if there is one. */
 export function stepInSource(
   source: PlaySource,
   direction: 1 | -1,
-): TrackId | null {
-  const { ids, at } = source;
-  let index = at === null ? -1 : ids.indexOf(at);
-  if (index < 0 && direction < 0) index = ids.length;
-  for (let i = index + direction; i >= 0 && i < ids.length; i += direction) {
-    if (isPlayable(ids[i])) return ids[i];
+): number | null {
+  const { ids, index } = source;
+  const from = index < 0 && direction < 0 ? ids.length : index;
+  for (let i = from + direction; i >= 0 && i < ids.length; i += direction) {
+    if (isPlayable(ids[i])) return i;
   }
   return null;
 }
