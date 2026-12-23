@@ -110,6 +110,8 @@ pub struct Motion {
     look: usize,
     next_look: usize,
     change: f32,
+    /// The weights the change started from.
+    from: Vec3,
     /// Age, strength, and seed of the last drop.
     pub drop: Vec3,
     /// Per kick: ring radius, brightness (0 when spent), ripple, and width.
@@ -179,6 +181,7 @@ impl Default for Motion {
             look: 0,
             next_look: 0,
             change: 0.0,
+            from: Vec3::X,
             drop: Vec3::new(SPENT, 0.0, 0.0),
             rings: [Vec4::ZERO; KICKS],
             shapes: [[0.5; WAVEFORM_SAMPLES]; KICKS],
@@ -221,16 +224,20 @@ impl Default for Motion {
 }
 
 impl Motion {
-    /// Glides to look `look`, with the camera at a new angle near the look's
-    /// own so that a return differs, or jumps straight to its own angle.
+    /// Glides to look `look` from whatever shows now, with the camera at a new
+    /// angle near the look's own so that a return differs, or jumps straight
+    /// to its own angle.
     pub fn set_look(&mut self, look: usize, jump: bool) {
         let look = look % LOOKS;
         if jump {
             self.look = look;
             self.change = 1.0;
         } else {
-            self.look = self.next_look;
-            self.change = 0.0;
+            if look != self.next_look {
+                self.look = self.next_look;
+                self.change = 0.0;
+                self.from = self.variants;
+            }
             self.reseed();
         }
         self.next_look = look;
@@ -254,12 +261,12 @@ impl Motion {
             }
         }
         let blend = smoothstep(0.0, 1.0, self.change);
-        self.variants = Vec3::ZERO;
         if self.next_look == self.look {
+            self.variants = Vec3::ZERO;
             self.variants[self.look] = 1.0;
         } else {
-            self.variants[self.look] = 1.0 - blend;
-            self.variants[self.next_look] = blend;
+            self.variants = self.from * (1.0 - blend);
+            self.variants[self.next_look] += blend;
         }
     }
 
@@ -906,5 +913,31 @@ mod tests {
         assert_eq!(s.motion.variants, Vec3::Z);
         s.motion.set_look(1, true);
         assert_eq!(s.motion.variants, Vec3::Y);
+    }
+
+    #[test]
+    fn a_look_picked_during_a_change_starts_from_what_shows() {
+        let mut s = Setup::new();
+        let moved = |a: Vec3, b: Vec3| a.distance(b);
+        s.motion.set_look(1, false);
+        for _ in 0..18 {
+            s.step(1);
+        }
+        let before = s.motion.variants;
+        assert!(before[0] > 0.5 && before[1] > 0.05);
+        // The same look again carries on with the change.
+        s.motion.set_look(1, false);
+        assert_eq!(s.motion.variants, before);
+        s.motion.set_look(2, false);
+        assert_eq!(s.motion.variants, before);
+        let mut last = before;
+        for _ in 0..90 {
+            s.step(1);
+            let v = s.motion.variants;
+            assert!((v.element_sum() - 1.0).abs() < 1e-5);
+            assert!(moved(v, last) < 0.05);
+            last = v;
+        }
+        assert_eq!(last, Vec3::Z);
     }
 }
