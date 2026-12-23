@@ -281,3 +281,25 @@ it.each([
   );
   expect(screen.queryByRole("region", { name: tree })).not.toBeInTheDocument();
 });
+
+it("opens the affected folder when a preview reports a rule error", async () => {
+  const issue = 'vibe names can\'t contain ":"';
+  backend.previewCollection.mockImplementation(async (sources, combine) => {
+    const review = mockCollectionReview(sources, combine);
+    const folder = review.preview.folders[0];
+    folder.issues = [`DnB · ${issue}`];
+    folder.folders.find((row) => row.relative === "DnB")!.issue = issue;
+    return review;
+  });
+  const { user } = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Import Collection" }));
+  await user.click(screen.getByRole("button", { name: "Add music folders" }));
+  await user.type(await screen.findByRole("searchbox"), "Bass");
+  await user.click(screen.getByRole("button", { name: "Edit rule" }));
+  const tree = screen.getByRole("region", { name: "Folder tree" });
+  await user.selectOptions(
+    within(tree).getByLabelText("Import action for DnB"),
+    "vibe",
+  );
+  expect(within(tree).getByLabelText("Vibe name for DnB")).toBeVisible();
+});

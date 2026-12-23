@@ -393,6 +393,7 @@ impl PlaylistPlanner<'_, '_> {
         };
         let mut destinations = BTreeMap::new();
         for (key, group) in groups {
+            let label = group.labels.join(" / ");
             let action = next.rules.groups.get(&key);
             let saved = prior
                 .destinations
@@ -408,7 +409,7 @@ impl PlaylistPlanner<'_, '_> {
             ) {
                 Ok(dest) => dest,
                 Err(issue) => {
-                    preview.issues.push(format!("{} · {issue}", group.label));
+                    preview.issues.push(format!("{label} · {issue}"));
                     None
                 }
             };
@@ -454,7 +455,13 @@ impl PlaylistPlanner<'_, '_> {
                 .flatten();
             preview.groups.push(PlaylistGroup {
                 key: key.clone(),
-                label: group.label,
+                label,
+                suggested_path: group
+                    .labels
+                    .iter()
+                    .map(|label| VibePath::normalize_import_label(label))
+                    .collect::<Vec<_>>()
+                    .join("/"),
                 tracks: paths.len() + unavailable.len(),
                 unavailable,
                 destination: destination.as_ref().map(|dest| dest.path.clone()),

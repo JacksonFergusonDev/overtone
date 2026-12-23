@@ -17,7 +17,7 @@ pub(super) enum Reference {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Group {
-    pub label: String,
+    pub labels: Vec<String>,
     pub references: BTreeSet<Reference>,
 }
 
@@ -67,13 +67,7 @@ fn read_serato(path: &Path) -> Result<(Groups, Vec<String>), CoreError> {
             .iter()
             .map(|path| Reference::Path(absolute_path_for(dir, path, Path::new(""))))
             .collect();
-        groups.insert(
-            name.to_owned(),
-            Group {
-                label: labels.join(" / "),
-                references,
-            },
-        );
+        groups.insert(name.to_owned(), Group { labels, references });
     }
     let notices = if dir.join(overtone_sync_serato::SMART_CRATES_DIR).is_dir() {
         vec!["Serato smart crate rules are outside this import.".to_owned()]
@@ -117,7 +111,7 @@ fn read_rekordbox(path: &Path) -> Result<Groups, CoreError> {
                         .insert(
                             key,
                             Group {
-                                label: label.clone(),
+                                labels: parent.clone(),
                                 references,
                             },
                         )

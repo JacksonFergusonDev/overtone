@@ -164,7 +164,7 @@ export function CollectionPlaylistEditor({
               else if (value === "new")
                 edit(group.key, {
                   kind: "new",
-                  path: group.label.replaceAll(" / ", "/"),
+                  path: group.suggested_path,
                 });
               else if (value === "index_only")
                 edit(group.key, { kind: "index_only" });

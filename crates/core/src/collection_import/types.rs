@@ -72,6 +72,7 @@ pub enum CollectionFolderHint {
 pub struct CollectionFolder {
     pub relative: String,
     pub label: String,
+    pub issue: Option<String>,
     pub direct: usize,
     pub total: usize,
     pub action: FolderAction,
@@ -169,6 +170,7 @@ pub struct PlaylistMatch {
 pub struct PlaylistGroup {
     pub key: String,
     pub label: String,
+    pub suggested_path: String,
     pub tracks: usize,
     pub unavailable: Vec<ScanFailure>,
     pub destination: Option<VibePath>,

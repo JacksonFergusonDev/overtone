@@ -65,6 +65,7 @@ function mockFolderPreview(
     return {
       ...folder,
       action,
+      issue: null,
       label_matches:
         folder.relative === "DnB" &&
         !Object.hasOwn(rules.folders, folder.relative)
@@ -167,6 +168,8 @@ export function mockCollectionReview(
           label:
             source.kind === "serato" ? "After Hours" : "Dance / After Hours",
           tracks: 3,
+          suggested_path:
+            source.kind === "serato" ? "After Hours" : "Dance/After Hours",
           unavailable: [],
           removed: [],
           suggestion,

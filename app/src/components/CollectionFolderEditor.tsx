@@ -5,7 +5,7 @@ import {
   folderParent,
   pendingActions,
 } from "./CollectionTree";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { CollectionFolder } from "../bindings/CollectionFolder";
 import type { CollectionPreview } from "../bindings/CollectionPreview";
 import type { CollectionRules } from "../bindings/CollectionRules";
@@ -185,6 +185,8 @@ export function CollectionFolderEditor({
 }) {
   const [tree, setTree] = useState(true);
   const [selected, select] = useState<string>();
+  const treeArea = useRef<HTMLDivElement>(null);
+  const rootDetails = useRef<HTMLDetailsElement>(null);
   const actions = pendingActions(preview.folders, rules);
 
   const [hideSkipped, setHideSkipped] = useState(false);
@@ -240,6 +242,23 @@ export function CollectionFolderEditor({
     });
   };
 
+  const editIssue = (relative: string) => {
+    if (!relative) {
+      if (rootDetails.current) {
+        rootDetails.current.open = true;
+        rootDetails.current.querySelector("select")?.focus();
+      }
+      return;
+    }
+    setTree(true);
+    setQuery("");
+    setHideSkipped(false);
+    select(relative);
+    requestAnimationFrame(() =>
+      treeArea.current?.querySelector("select")?.focus(),
+    );
+  };
+
   const folderEditor = (folder: CollectionFolder) => (
     <>
       <FolderRuleEditor
@@ -252,6 +271,9 @@ export function CollectionFolderEditor({
         vibes={vibes}
         change={(rule) => setFolder(folder.relative, rule)}
       />
+      {folder.issue && !pending && (
+        <p className="error-text small">{folder.issue}</p>
+      )}
       <p className="small">
         {pending
           ? ruleNames.find(
@@ -383,9 +405,20 @@ export function CollectionFolderEditor({
       )}
       {preview.issues.length > 0 && (
         <ul className="error-text small">
-          {preview.issues.map((issue, index) => (
-            <li key={`${index}-${issue}`}>{issue}</li>
-          ))}
+          {preview.folders
+            .filter((folder) => folder.issue)
+            .map((folder) => (
+              <li key={folder.relative}>
+                {folder.relative || folder.label} · {folder.issue}{" "}
+                <button
+                  type="button"
+                  className="btn btn-small"
+                  onClick={() => editIssue(folder.relative)}
+                >
+                  Edit rule
+                </button>
+              </li>
+            ))}
         </ul>
       )}
       {preview.collisions.map((path) => (
@@ -482,7 +515,7 @@ export function CollectionFolderEditor({
       {root &&
         (root.direct > 0 || Object.hasOwn(rules.folders, "")) &&
         (!hideSkipped || actions.get("") !== "skip") && (
-          <details>
+          <details ref={rootDetails}>
             <summary>
               Source folder rule · {root.direct} tracks directly in the source
             </summary>
@@ -496,7 +529,7 @@ export function CollectionFolderEditor({
             />
           </details>
         )}
-      <div hidden={!tree || filtered.length === 0}>
+      <div ref={treeArea} hidden={!tree || filtered.length === 0}>
         <CollectionTree
           item="folder"
           nodes={filtered.map((folder) => {

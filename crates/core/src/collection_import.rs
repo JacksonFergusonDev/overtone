@@ -384,7 +384,13 @@ fn folder_mapping(
             let destination = if let Some(id) = saved {
                 by_id(vibes, id)?
             } else {
-                let label = name.as_deref().unwrap_or(&folder.label);
+                let inferred;
+                let label = if let Some(name) = name {
+                    name.as_str()
+                } else {
+                    inferred = VibePath::normalize_import_label(&folder.label);
+                    &inferred
+                };
                 if label.contains('/') {
                     return Err("Use a single vibe name for this folder.".to_owned());
                 }
@@ -518,6 +524,7 @@ fn plan_from(
             .get(&relative)
             .copied()
             .filter(|_| same_rule_prefix(&relative, &preview.rules, &profile.rules));
+        let mut issue = None;
         let mapping = match folder_mapping(
             &folder,
             parent,
@@ -529,6 +536,7 @@ fn plan_from(
             Ok(mapping) => mapping,
             Err(err) => {
                 preview.issues.push(format!("{} · {err}", folder.label));
+                issue = Some(err);
                 FolderMapping {
                     context: ParentContext {
                         branch: Branch::Index,
@@ -613,6 +621,7 @@ fn plan_from(
         preview.folders.push(CollectionFolder {
             relative: relative.clone(),
             label: folder.label,
+            issue,
             direct: count,
             total: folder.total,
             action: mapping.action,

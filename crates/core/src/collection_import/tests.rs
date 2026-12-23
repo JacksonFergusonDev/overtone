@@ -804,3 +804,51 @@ mod multi_source {
         assert_eq!(tracks[0].path, track);
     }
 }
+
+#[test]
+fn inferred_vibes_normalize_folder_names_and_review_collisions() {
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path().join("music");
+    for name in ["Jungle:Breaks", "Jungle Breaks"] {
+        let folder = root.join(name);
+        std::fs::create_dir_all(&folder).expect("folder");
+        write_fixture(
+            &folder.join("track.wav"),
+            &Signal {
+                seconds: 0.05,
+                ..Signal::cd(18_000.0)
+            },
+            Fixture::Wav { bits: 16 },
+        )
+        .expect("audio fixture");
+    }
+    let library = Library::open_in_memory().expect("catalog");
+    let preview = plan_collection(&library, &root, None)
+        .expect("preview")
+        .preview;
+    assert!(preview.issues.is_empty());
+    let destination = VibePath::parse("Jungle Breaks").unwrap();
+    assert_eq!(preview.collisions, [destination.clone()]);
+    let folder = preview
+        .folders
+        .iter()
+        .find(|folder| folder.relative == "Jungle:Breaks")
+        .unwrap();
+    assert_eq!(folder.destination.as_ref(), Some(&destination));
+
+    let mut rules = preview.rules;
+    rules.folders.insert(
+        "Jungle:Breaks".to_owned(),
+        FolderRule {
+            action: FolderAction::Vibe {
+                name: Some("Jungle Breaks Archive".to_owned()),
+            },
+            also: None,
+        },
+    );
+    let preview = plan_collection(&library, &root, Some(rules))
+        .expect("revised preview")
+        .preview;
+    assert!(preview.issues.is_empty());
+    assert!(preview.collisions.is_empty());
+}

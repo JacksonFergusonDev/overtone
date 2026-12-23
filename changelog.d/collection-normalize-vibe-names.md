@@ -1,0 +1,1 @@
+- **Import Collection** replaces unsupported punctuation in suggested vibe names with spaces. Remaining folder name errors include a button to edit the rule.

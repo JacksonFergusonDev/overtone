@@ -70,6 +70,20 @@ impl VibePath {
         Ok(Self { segments })
     }
 
+    /// Turns a source label into one vibe level for collection import.
+    /// A slash inside a source label is punctuation, not a nesting boundary.
+    pub fn normalize_import_label(label: &str) -> String {
+        let label = label
+            .replace("%%", " ")
+            .replace(|c| c == VIBE_SEPARATOR || forbidden_character(c), " ");
+        let label = collapse_whitespace(&label);
+        if label.is_empty() {
+            "Untitled".to_owned()
+        } else {
+            label
+        }
+    }
+
     /// Levels from outermost to innermost, for example `["Dubs", "Deep"]`.
     pub fn segments(&self) -> &[String] {
         &self.segments
@@ -188,13 +202,26 @@ fn forbidden_text(segment: &str) -> Option<String> {
     }
     segment
         .chars()
-        .find(|c| matches!(c, '#' | ':' | '\\') || c.is_control())
+        .find(|&c| forbidden_character(c))
         .map(|c| c.to_string())
+}
+
+fn forbidden_character(c: char) -> bool {
+    matches!(c, '#' | ':' | '\\') || c.is_control()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imported_labels_stay_within_one_vibe_level() {
+        let name =
+            VibePath::normalize_import_label(" Jungle:Breaks / Old\\School#1 %% Late\u{001b} ");
+        assert_eq!(name, "Jungle Breaks Old School 1 Late");
+        assert_eq!(VibePath::parse(&name).unwrap().depth(), 1);
+        assert_eq!(VibePath::normalize_import_label("#::%%"), "Untitled");
+    }
 
     fn path(input: &str) -> VibePath {
         VibePath::parse(input).expect("valid vibe path")

@@ -3,4 +3,4 @@ import type { PlaylistMatch } from "./PlaylistMatch";
 import type { ScanFailure } from "./ScanFailure";
 import type { VibePath } from "./VibePath";
 
-export type PlaylistGroup = { key: string, label: string, tracks: number, unavailable: Array<ScanFailure>, destination: VibePath | null, suggestion: PlaylistMatch | null, removed: Array<string>, };
+export type PlaylistGroup = { key: string, label: string, suggested_path: string, tracks: number, unavailable: Array<ScanFailure>, destination: VibePath | null, suggestion: PlaylistMatch | null, removed: Array<string>, };
