@@ -1,6 +1,7 @@
 name: Portability
 
-# The initial release targets macOS. Run the Linux and Windows desktop suite on demand.
+# Windows is not supported yet. Run its desktop suite on demand to see what still
+# works there. ci.yml checks macOS and Linux on every change.
 on:
   workflow_dispatch:
 
@@ -14,8 +15,6 @@ jobs:
     with:
       targets: >-
         [
-          {"platform": "Linux x64", "os": "ubuntu-24.04", "target": "x86_64-unknown-linux-gnu"},
-          {"platform": "Linux arm64", "os": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu"},
           {"platform": "Windows x64", "os": "windows-2025", "target": "x86_64-pc-windows-msvc"},
           {"platform": "Windows arm64", "os": "windows-11-arm", "target": "aarch64-pc-windows-msvc"}
         ]

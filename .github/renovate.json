@@ -8,7 +8,47 @@
     "* 0-5 * * 1"
   ],
   "prHourlyLimit": 0,
+  "pre-commit": {
+    "enabled": true
+  },
+  "customManagers": [
+    {
+      "description": "Update the rumdl and actionlint versions that ci.yml passes to their actions.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "uses: (?<depName>rvben/rumdl)@[^\\n]+\\n\\s+with:\\n\\s+version: \"(?<currentValue>[^\"]+)\"",
+        "uses: raven-actions/(?<depName>actionlint)@[^\\n]+\\n\\s+with:\\n\\s+version: \"(?<currentValue>[^\"]+)\""
+      ],
+      "packageNameTemplate": "{{#if (equals depName 'actionlint')}}rhysd/actionlint{{else}}{{{depName}}}{{/if}}",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    }
+  ],
   "packageRules": [
+    {
+      "description": "Update the linters that run in both the Git hooks and CI together, so the two agree.",
+      "matchPackageNames": [
+        "ghcr.io/zizmorcore/zizmor",
+        "rhysd/actionlint",
+        "rvben/rumdl",
+        "rvben/rumdl-pre-commit",
+        "zizmorcore/zizmor-pre-commit"
+      ],
+      "groupName": "repository linters"
+    },
+    {
+      "description": "Update the shared hooks with the shared actions.",
+      "matchManagers": [
+        "pre-commit"
+      ],
+      "matchPackageNames": [
+        "JacksonFergusonDev/ci-cd-release-infrastructure"
+      ],
+      "groupName": "shared CI infrastructure"
+    },
     {
       "description": "Group Android library updates into one PR.",
       "matchManagers": [
@@ -54,9 +94,11 @@
         "numpy",
         "onnx",
         "onnxruntime",
+        "openunmix",
         "pyyaml",
         "rotary-embedding-torch",
-        "torch"
+        "torch",
+        "torchaudio"
       ],
       "enabled": false
     },
@@ -79,7 +121,8 @@
         "beat-this",
         "lofty",
         "lossprint",
-        "symphonia"
+        "symphonia",
+        "symphonia-opus"
       ],
       "enabled": false
     }

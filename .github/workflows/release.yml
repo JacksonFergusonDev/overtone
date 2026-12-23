@@ -17,9 +17,12 @@
 # build has passed. Run one by hand before merging a change to
 # how releases are built.
 #
-# Secrets (engineering/releasing.md says how to make each):
-# - TAURI_SIGNING_PRIVATE_KEY: signs the update archive. Required for real
-#   releases; without it installed copies couldn't verify the update.
+# Secrets (engineering/releasing.md says how to make each). All but
+# TAP_GITHUB_TOKEN belong in the `release` environment, which only v* tags can
+# use, so a dry run signs ad hoc and with a throwaway update key:
+# - TAURI_SIGNING_PRIVATE_KEY, and TAURI_SIGNING_PRIVATE_KEY_PASSWORD if it has
+#   one: signs the update archive. Required for real releases; without it
+#   installed copies couldn't verify the update.
 # - APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
 #   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID: Developer ID signing and
 #   notarization. Optional; without them the app is signed ad hoc, and macOS
@@ -113,6 +116,8 @@ jobs:
     needs: verify
     runs-on: xcode-27
     timeout-minutes: 90
+    # A dry run gets no signing secrets; only a pushed version tag does.
+    environment: ${{ github.event_name == 'push' && 'release' || '' }}
     permissions:
       contents: read
     strategy:
@@ -305,6 +310,8 @@ jobs:
     needs: verify
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    # A dry run gets no signing secrets; only a pushed version tag does.
+    environment: ${{ github.event_name == 'push' && 'release' || '' }}
     permissions:
       contents: read
     strategy:
@@ -327,9 +334,9 @@ jobs:
           persist-credentials: false
 
       - name: Install the build tools
+        timeout-minutes: 5
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          scripts/ci-apt-install.sh \
             libasound2-dev libclang-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
             cmake nasm pkg-config zlib1g-dev xdg-utils file xvfb dbus
 
@@ -422,7 +429,8 @@ jobs:
 
       - name: Install the sound library headers
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libclang-dev cmake pkg-config libasound2-dev
+        timeout-minutes: 5
+        run: scripts/ci-apt-install.sh clang libclang-dev cmake pkg-config libasound2-dev
 
       - name: Build and package the CLI
         uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/build-rust-binary@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
@@ -462,7 +470,8 @@ jobs:
           persist-credentials: false
 
       - name: Install the build tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libclang-dev cmake pkg-config
+        timeout-minutes: 5
+        run: scripts/ci-apt-install.sh clang libclang-dev cmake pkg-config
 
       - name: Build and package the server
         uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/build-rust-binary@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0

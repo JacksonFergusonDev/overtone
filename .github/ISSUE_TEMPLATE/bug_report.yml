@@ -24,6 +24,8 @@ body:
       label: Where did it happen?
       options:
         - Desktop app
+        - Android app
+        - Home server
         - Command line
         - Audio quality analysis
         - DJ sync (Serato, Rekordbox, Traktor)
