@@ -7,6 +7,6 @@ import type { TrackId } from "./TrackId";
 export type IntegrityProgress = { done: number, total: number, track_id: TrackId, 
 /**
  * Whether the track was checked and found clean. `false` for a damaged
- * track and for one this ffmpeg has no decoder for.
+ * track and for one that couldn't be checked.
  */
 clean: boolean, };

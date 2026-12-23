@@ -26,7 +26,7 @@ pub struct IntegrityProgress {
     pub total: u32,
     pub track_id: TrackId,
     /// Whether the track was checked and found clean. `false` for a damaged
-    /// track and for one this ffmpeg has no decoder for.
+    /// track and for one that couldn't be checked.
     pub clean: bool,
 }
 
@@ -35,6 +35,8 @@ pub struct IntegrityProgress {
 #[ts(export)]
 pub struct IntegrityRunReport {
     pub checked: u32,
+    /// Tracks not checked: left when the run was cancelled, or with a file
+    /// that couldn't be opened. Nothing is saved for them.
     pub skipped: u32,
     pub cancelled: bool,
     /// Tracks with errors inside the music, in the order they finished.
@@ -68,6 +70,15 @@ fn now_millis() -> UnixMillis {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// Why a track wasn't checked.
+enum Unchecked {
+    /// This ffmpeg has no decoder for it.
+    NoDecoder,
+    /// Its file couldn't be opened, such as one on an unplugged drive, or
+    /// ffmpeg didn't run. Neither says anything about the audio.
+    OutOfReach,
 }
 
 /// Skipped at the start of a file for the edge test.
@@ -131,7 +142,8 @@ pub fn check_tracks(
     };
     let cancel = options.cancel.clone();
     let is_cancelled = move || cancel.as_ref().is_some_and(|f| f.load(Ordering::Relaxed));
-    let (sender, receiver) = mpsc::channel::<Result<IntegrityCheck, TrackId>>();
+    let (sender, receiver) = mpsc::channel::<Result<IntegrityCheck, (TrackId, Unchecked)>>();
+    let mut out_of_reach = 0;
     let ffmpeg = &ffmpeg;
     std::thread::scope(|scope| -> Result<(), CoreError> {
         scope.spawn(move || {
@@ -145,11 +157,19 @@ pub fn check_tracks(
                         let (clean, errors) = match ffmpeg.check_integrity(path) {
                             Ok(found) => (found.is_clean(), found.errors),
                             Err(FfmpegError::NoDecoder { .. }) => {
-                                let _ = sender.send(Err(*id));
+                                let _ = sender.send(Err((*id, Unchecked::NoDecoder)));
+                                return;
+                            }
+                            Err(FfmpegError::Spawn { .. }) => {
+                                let _ = sender.send(Err((*id, Unchecked::OutOfReach)));
                                 return;
                             }
                             Err(err) => (false, vec![err.to_string()]),
                         };
+                        if !clean && !crate::scan::is_readable(path) {
+                            let _ = sender.send(Err((*id, Unchecked::OutOfReach)));
+                            return;
+                        }
                         let edge_only = !clean && only_at_edges(ffmpeg, path, *duration_ms);
                         let check = IntegrityCheck {
                             track_id: *id,
@@ -170,13 +190,16 @@ pub fn check_tracks(
             });
         });
         let mut batch = Vec::with_capacity(SAVE_BATCH);
-        for check in receiver {
+        for (done, check) in (1..).zip(receiver) {
             let check = match check {
                 Ok(check) => check,
-                Err(track_id) => {
-                    report.unsupported += 1;
+                Err((track_id, why)) => {
+                    match why {
+                        Unchecked::NoDecoder => report.unsupported += 1,
+                        Unchecked::OutOfReach => out_of_reach += 1,
+                    }
                     on_progress(IntegrityProgress {
-                        done: report.checked + report.unsupported,
+                        done,
                         total,
                         track_id,
                         clean: false,
@@ -191,7 +214,7 @@ pub fn check_tracks(
                 report.edge_only += 1;
             }
             on_progress(IntegrityProgress {
-                done: report.checked + report.unsupported,
+                done,
                 total,
                 track_id: check.track_id,
                 clean: !check.is_damaged(),
@@ -206,7 +229,7 @@ pub fn check_tracks(
         Ok(())
     })?;
     report.skipped = total.saturating_sub(report.checked + report.unsupported);
-    report.cancelled = report.skipped > 0;
+    report.cancelled = report.skipped > out_of_reach;
     report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(report)
 }
@@ -274,5 +297,43 @@ mod tests {
             .expect("q")
             .expect("stored");
         assert!(!stored.clean && !stored.errors.is_empty());
+    }
+
+    #[test]
+    fn a_file_out_of_reach_is_not_recorded_as_damaged() {
+        if Ffmpeg::locate().is_err() {
+            eprintln!("skipping: needs ffmpeg");
+            return;
+        }
+        let mut temp = TempLibrary::new();
+        // As on an unplugged drive: indexed, not marked missing, not there.
+        let (id, _) = temp
+            .library
+            .upsert_scanned(&ScannedTrack {
+                path: temp.music_dir().join("gone.flac").display().to_string(),
+                file_size: 1,
+                modified_at: 1,
+                ..ScannedTrack::default()
+            })
+            .expect("insert");
+        let done = std::sync::Mutex::new(Vec::new());
+        let report = check_tracks(
+            &mut temp.library,
+            &[id],
+            &IntegrityOptions::default(),
+            &|p| done.lock().expect("lock").push((p.done, p.clean)),
+        )
+        .expect("check");
+        assert_eq!((report.checked, report.skipped), (0, 1));
+        assert!(report.damaged.is_empty());
+        assert!(!report.cancelled);
+        assert_eq!(done.into_inner().expect("lock"), [(1, false)]);
+        assert_eq!(temp.library.integrity_check(id).expect("query"), None);
+        assert_eq!(
+            temp.library
+                .tracks_needing_integrity_check()
+                .expect("pending"),
+            [id]
+        );
     }
 }

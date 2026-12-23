@@ -4,7 +4,12 @@ import type { TrackId } from "./TrackId";
 /**
  * Summary of a finished run.
  */
-export type IntegrityRunReport = { checked: number, skipped: number, cancelled: boolean, 
+export type IntegrityRunReport = { checked: number, 
+/**
+ * Tracks not checked: left when the run was cancelled, or with a file
+ * that couldn't be opened. Nothing is saved for them.
+ */
+skipped: number, cancelled: boolean, 
 /**
  * Tracks with errors inside the music, in the order they finished.
  */
