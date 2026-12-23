@@ -177,11 +177,12 @@ def units_of(
     target: Path, allowed: set[str], profiles: tuple[str, ...] = PROFILES
 ) -> list[Path]:
     """The allowed packages' units in `target`, relative to it."""
-    return [
-        package / name
-        for package, _ in packages(target, allowed, profiles)
-        for name in os.listdir(target / package)
-    ]
+    units = []
+    for package, _ in packages(target, allowed, profiles):
+        # Another session can remove the folder while we look.
+        with contextlib.suppress(OSError):
+            units += [package / name for name in os.listdir(target / package)]
+    return units
 
 
 def profile_of(unit: Path) -> str:
@@ -473,11 +474,12 @@ def update_seed(
         return
     best, units = most_complete(sources, profiles)
 
-    # A new compiler can't use any of it.
+    # A new compiler can't use any of it. Another session may move it first.
     stamp = seed / "toolchain"
-    if stamp.is_file() and stamp.read_text() != toolchain:
-        work.mkdir(parents=True, exist_ok=True)
-        seed.rename(work / f"seed-{time.time_ns()}.removed")
+    with contextlib.suppress(FileNotFoundError):
+        if stamp.read_text() != toolchain:
+            work.mkdir(parents=True, exist_ok=True)
+            seed.rename(work / f"seed-{time.time_ns()}.removed")
     if best is None:
         return
     kept = [

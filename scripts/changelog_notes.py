@@ -141,6 +141,48 @@ def git(root: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
+def undo_gathering(
+    root: Path, start: str, commit: str | None, notes: list[Path], changelog: str
+) -> None:
+    """Take back what `land` did, keeping what anyone else did meanwhile.
+
+    `commit` is the gathering commit if it was made, and `changelog` the text
+    that was written to CHANGELOG.md.
+    """
+    head = git(root, "rev-parse", "HEAD")
+    branch = git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    if branch != "main" or head != (commit or start):
+        how = (
+            f"git revert {commit}"
+            if commit
+            else f"git restore --source {start} --staged --worktree -- {CHANGELOG} {FOLDER}"
+        )
+        print(
+            f"The checkout moved on meanwhile, so nothing was undone. To undo the gathering on main: {how}",
+            file=sys.stderr,
+        )
+        return
+    if commit:
+        # Moves main only if it is still at the commit. The files stay.
+        git(root, "update-ref", "refs/heads/main", start, commit)
+    path = root / CHANGELOG
+    edited = path.is_file() and path.read_text(encoding="utf-8") != changelog
+    names = [str(note.relative_to(root)) for note in notes]
+    git(root, "restore", "--source", start, "--staged", "--", CHANGELOG, *names)
+    # A note file that is there again was written by someone else.
+    files = [name for name in names if not (root / name).exists()]
+    if not edited:
+        files.append(CHANGELOG)
+    if files:
+        git(root, "restore", "--worktree", "--", *files)
+    print(f"Nothing gathered: main is back at {start[:8]}", file=sys.stderr)
+    if edited:
+        print(
+            f"{CHANGELOG} changed meanwhile, so it was left alone. Take the gathered notes out of it before you gather again",
+            file=sys.stderr,
+        )
+
+
 def land(root: Path) -> None:
     """Gather the notes in one commit on main and push it, or leave main as it was."""
     if not read_notes(root):
@@ -155,21 +197,25 @@ def land(root: Path) -> None:
     start = git(root, "rev-parse", "HEAD")
     if start != git(root, "rev-parse", "origin/main"):
         raise NotesError("main doesn't match origin/main. Pull or push first")
+    notes = read_notes(root)
+    updated, _ = gathered(read_changelog(root), notes)
+    commit = None
     try:
-        files = gather(root)
-        git(root, "add", "--all", "--", CHANGELOG, FOLDER)
+        gather(root)
+        git(root, "add", "--all", "--", CHANGELOG, *(str(note) for note in notes))
         # Both run the Git hooks, so show their output.
-        for command in (
-            ["commit", "--quiet", "-m", COMMIT_MESSAGE],
-            ["push", "origin", "HEAD:refs/heads/main"],
-        ):
-            subprocess.run(["git", *command], cwd=root, check=True)
+        subprocess.run(
+            ["git", "commit", "--quiet", "-m", COMMIT_MESSAGE], cwd=root, check=True
+        )
+        commit = git(root, "rev-parse", "HEAD")
+        subprocess.run(
+            ["git", "push", "origin", "HEAD:refs/heads/main"], cwd=root, check=True
+        )
     except BaseException:
-        # The checkout was clean, so this only undoes the gathering.
-        git(root, "reset", "--hard", "--quiet", start)
-        print(f"Nothing gathered: main is back at {start[:8]}", file=sys.stderr)
+        # The hooks can take minutes, and others may work here meanwhile.
+        undo_gathering(root, start, commit, list(notes), updated)
         raise
-    print(f"Gathered and pushed {len(files)} note file(s).")
+    print(f"Gathered and pushed {len(notes)} note file(s).")
 
 
 def main(argv: list[str] | None = None) -> int:

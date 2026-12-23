@@ -1,0 +1,1 @@
+- **Black Hole**, **Pulsar** and **Oscilloscope** no longer jump when you change the look again before the last change has finished. They now blend from what's on screen.

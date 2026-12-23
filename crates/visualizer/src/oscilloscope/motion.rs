@@ -201,6 +201,8 @@ pub struct Motion {
     look: usize,
     next_look: usize,
     change: f32,
+    /// The weights the change started from.
+    from: [f32; 3],
 }
 
 impl Default for Motion {
@@ -214,6 +216,7 @@ impl Default for Motion {
             look: 0,
             next_look: 0,
             change: 0.0,
+            from: [1.0, 0.0, 0.0],
         }
     }
 }
@@ -226,9 +229,10 @@ impl Motion {
         if jump {
             self.look = look;
             self.change = 1.0;
-        } else {
+        } else if look != self.next_look {
             self.look = self.next_look;
             self.change = 0.0;
+            self.from = self.variants;
         }
         self.next_look = look;
         self.blend_looks(0.0);
@@ -248,12 +252,12 @@ impl Motion {
             }
         }
         let blend = smoothstep(0.0, 1.0, self.change);
-        self.variants = [0.0; 3];
         if self.next_look == self.look {
+            self.variants = [0.0; 3];
             self.variants[self.look] = 1.0;
         } else {
-            self.variants[self.look] = 1.0 - blend;
-            self.variants[self.next_look] = blend;
+            self.variants = self.from.map(|weight| weight * (1.0 - blend));
+            self.variants[self.next_look] += blend;
         }
     }
 
@@ -413,5 +417,37 @@ mod tests {
         // The classic look holds the bands apart for the look after it.
         motion.update(0.1, &frame);
         assert!((motion.trace.spread - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_look_picked_during_a_change_starts_from_what_shows() {
+        let mut motion = Motion::default();
+        let frame = playing();
+        let moved = |a: [f32; 3], b: [f32; 3]| {
+            a.iter()
+                .zip(&b)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f32::max)
+        };
+        motion.set_look(1, false);
+        for _ in 0..18 {
+            motion.update(1.0 / 60.0, &frame);
+        }
+        let before = motion.variants;
+        assert!(before[0] > 0.5 && before[1] > 0.05);
+        // The same look again carries on with the change.
+        motion.set_look(1, false);
+        assert_eq!(motion.variants, before);
+        motion.set_look(2, false);
+        assert_eq!(motion.variants, before);
+        let mut last = before;
+        for _ in 0..90 {
+            motion.update(1.0 / 60.0, &frame);
+            let v = motion.variants;
+            assert!((v.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+            assert!(moved(v, last) < 0.05);
+            last = v;
+        }
+        assert_eq!(last, [0.0, 0.0, 1.0]);
     }
 }
