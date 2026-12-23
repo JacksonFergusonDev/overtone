@@ -453,3 +453,37 @@ fn flac_release_details_and_bad_dates() {
         other => panic!("expected a refusal, got {other:?}"),
     }
 }
+
+/// Mixed In Key keeps base64 JSON in `KEY`, which isn't the Key the scanner
+/// reads.
+#[test]
+fn writing_and_clearing_key_keeps_mixed_in_keys_data() {
+    // {"key":"3A","source":"mixedinkey","algorithm":94}
+    let payload = "eyJrZXkiOiIzQSIsInNvdXJjZSI6Im1peGVkaW5rZXkiLCJhbGdvcml0aG0iOjk0fQ==";
+    let mik = format!("KEY={payload}");
+    for own in [None, Some("INITIALKEY=Am"), Some("KEY=Am")] {
+        let dir = TempDir::new().expect("tempdir");
+        let mut entries = vec!["TITLE=Song", mik.as_str()];
+        entries.extend(own);
+        let path = flac_with_blocks(
+            dir.path(),
+            "a.flac",
+            &[(4, vorbis_block("reference libFLAC 1.4.3", &entries))],
+        );
+        let embedded = read_metadata(&path).expect("read").embedded;
+
+        write_fields(&roots(), &path, &[edit(MetadataField::Key, Some("8A"))]).expect("write");
+        assert!(vorbis_entries(&path).contains(&mik), "{own:?}");
+        let read = read_metadata(&path).expect("read");
+        assert_eq!(read.tags.key.as_deref(), Some("8A"), "{own:?}");
+        assert_eq!(read.embedded, embedded, "{own:?}");
+
+        write_fields(&roots(), &path, &[edit(MetadataField::Key, None)]).expect("clear");
+        assert_eq!(
+            vorbis_entries(&path),
+            ["TITLE=Song", mik.as_str()],
+            "{own:?}"
+        );
+        assert_eq!(read_metadata(&path).expect("read").tags.key, None);
+    }
+}

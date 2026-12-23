@@ -13,6 +13,7 @@ use std::path::Path;
 use overtone_fs::{FsError, ProtectedRoots};
 use overtone_model::{AudioProperties, MetadataField, TrackTags};
 
+use super::embedded::is_mik_payload;
 use super::raw::{self, Id3v2Layout, Layout, RawFrame, VorbisComment, decode_text_frame};
 use super::read::{detect, parse_year, read_as, read_with, scan_options};
 use super::splice::{self, Editor, text_body};
@@ -390,15 +391,18 @@ fn vorbis_value(entry: &[u8]) -> String {
     String::from_utf8_lossy(&entry[start..]).into_owned()
 }
 
-fn has_key(entry: &[u8], key: &str) -> bool {
+/// Whether `entry` is a value of `key`. Mixed In Key's base64 JSON in `KEY`
+/// isn't: the scanner doesn't read it as the Key, so writes leave it alone.
+fn holds_key(entry: &[u8], key: &str) -> bool {
     vorbis_key(entry).eq_ignore_ascii_case(key.as_bytes())
+        && !(key == "KEY" && is_mik_payload(&vorbis_value(entry)))
 }
 
 /// What a reader that takes the first entry of the first alias with a
 /// usable value finds. Independent of how the plan was made.
 fn read_vorbis(entries: &[Vec<u8>], aliases: &[&str], kind: Kind) -> Option<String> {
     aliases.iter().find_map(|key| {
-        let value = vorbis_value(entries.iter().find(|e| has_key(e, key))?);
+        let value = vorbis_value(entries.iter().find(|e| holds_key(e, key))?);
         accepted(kind, &value).then_some(value)
     })
 }
@@ -406,7 +410,7 @@ fn read_vorbis(entries: &[Vec<u8>], aliases: &[&str], kind: Kind) -> Option<Stri
 /// Points the first usable entry among `aliases` (else the first present,
 /// else a new `aliases[0]` entry) at `text`.
 fn set_entry(entries: &mut Vec<Vec<u8>>, aliases: &[&str], kind: Kind, text: &str) {
-    let first = |entries: &[Vec<u8>], key: &str| entries.iter().position(|e| has_key(e, key));
+    let first = |entries: &[Vec<u8>], key: &str| entries.iter().position(|e| holds_key(e, key));
     let target = aliases
         .iter()
         .find_map(|key| first(entries, key).filter(|i| accepted(kind, &vorbis_value(&entries[*i]))))
@@ -424,7 +428,7 @@ fn set_entry(entries: &mut Vec<Vec<u8>>, aliases: &[&str], kind: Kind, text: &st
 }
 
 fn remove_entries(entries: &mut Vec<Vec<u8>>, keys: &[&str]) {
-    entries.retain(|e| !keys.iter().any(|key| has_key(e, key)));
+    entries.retain(|e| !keys.iter().any(|key| holds_key(e, key)));
 }
 
 fn plan_vorbis(existing: Option<&VorbisComment>, edits: &[(Spec, Option<String>)]) -> VorbisPlan {
@@ -598,7 +602,7 @@ pub(crate) fn check_vorbis(
     let untouched = |entries: &[Vec<u8>]| {
         entries
             .iter()
-            .filter(|e| !plan.edited_keys.iter().any(|key| has_key(e, key)))
+            .filter(|e| !plan.edited_keys.iter().any(|key| holds_key(e, key)))
             .cloned()
             .collect::<Vec<_>>()
     };
