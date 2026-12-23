@@ -54,7 +54,7 @@ import { SECTION_COLORS_CSS } from "../lib/visualizer/beatState";
 import { curveLevel } from "../lib/visualizer/musicMap";
 import { comparePaths } from "../lib/vibes";
 import { canvasSize, clampTime, timeToX, xToTime } from "../lib/waveform";
-import { openTracksInQuickDouble } from "../store/actions";
+import { openTracksInQuickDouble, queueTracks } from "../store/actions";
 import { openContextMenu } from "../store/contextMenu";
 import { useLibrary } from "../store/library";
 import { useMusicMap } from "../store/musicMaps";
@@ -1960,6 +1960,14 @@ export function QuickDoubleView() {
                       {
                         label: "Play in Player",
                         onSelect: () => playTrack(cand.track.id),
+                      },
+                      {
+                        label: "Play Next",
+                        onSelect: () => queueTracks([cand.track.id], "next"),
+                      },
+                      {
+                        label: "Add to Queue",
+                        onSelect: () => queueTracks([cand.track.id], "last"),
                       },
                       {
                         label: "Inspect Track",

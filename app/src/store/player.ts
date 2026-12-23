@@ -9,9 +9,19 @@ import { clampTime } from "../lib/waveform";
 import { useCheck } from "./check";
 import { useLibrary } from "./library";
 import { musicMapOf } from "./musicMaps";
+import {
+  isPlayable,
+  nextQueued,
+  removeQueued,
+  sourceFor,
+  stepInSource,
+  tableSource,
+  useQueue,
+  type PlaySource,
+} from "./queue";
 import { currentVisibleIds } from "./selectors";
 import { notifyError } from "./toasts";
-import { activeTable, useUi } from "./ui";
+import { activeTable, useUi, type TableKey } from "./ui";
 
 export interface PlayerState {
   currentId: TrackId | null;
@@ -174,7 +184,7 @@ function applyNativeState(native: PlaybackState): void {
   if (playing) startPolling();
   else stopPolling();
   if (prev.playing && native.ended && prev.currentId !== null) {
-    skip(1);
+    advance();
   }
 }
 
@@ -327,28 +337,68 @@ export function unplayableReason(trackId: TrackId): string | null {
   return null;
 }
 
-export function playTrack(trackId: TrackId): void {
+/** The track, if it can be played. Shows why if it can't. */
+function playableTrack(trackId: TrackId): Track | undefined {
   const reason = unplayableReason(trackId);
   if (reason) {
     notifyError(reason);
-    return;
+    return undefined;
   }
-  const track = useLibrary.getState().tracks.get(trackId);
-  if (!track) return;
+  return useLibrary.getState().tracks.get(trackId);
+}
+
+/** Makes `track` the current one and plays it from `seconds`. */
+function startTrack(track: Track, seconds = 0): void {
   const duration = (track.properties.duration_ms ?? 0) / 1000;
-  setClockAnchor(0, duration, true);
+  const position =
+    duration > 0 ? clampTime(seconds, duration) : Math.max(0, seconds);
+  setClockAnchor(position, duration, true);
   usePlayer.setState({
-    currentId: trackId,
+    currentId: track.id,
     artwork: null,
     currentCheckId: null,
     currentCheckTitle: null,
     currentCheckSubtitle: null,
     playing: true,
-    position: 0,
+    position,
     duration,
     error: null,
   });
   loadCurrentTrack(track);
+}
+
+/**
+ * Plays a track now. The list it is in, `table` or else the one on screen,
+ * is what playback goes on with. The queue stays as it is.
+ */
+export function playTrack(trackId: TrackId, table?: TableKey): void {
+  const track = playableTrack(trackId);
+  if (!track) return;
+  useQueue.setState({ source: sourceFor(trackId, table) });
+  startTrack(track);
+}
+
+/** Plays a queued track now and takes it out of the queue. */
+export function playQueued(key: number): void {
+  const entry = useQueue.getState().entries.find((e) => e.key === key);
+  const track = entry && playableTrack(entry.trackId);
+  if (!track) return;
+  removeQueued(key);
+  startTrack(track);
+}
+
+/** Plays a track of `source`, and goes on from there. */
+function playInSource(source: PlaySource, trackId: TrackId): void {
+  const track = playableTrack(trackId);
+  if (!track) return;
+  useQueue.setState({ source: { ...source, at: trackId } });
+  startTrack(track);
+}
+
+/** Jumps to a track further along the list that is playing. */
+export function playFromSource(trackId: TrackId): void {
+  const { source } = useQueue.getState();
+  if (source) playInSource(source, trackId);
 }
 
 export function playCheckedItem(item: CheckedFile): void {
@@ -414,29 +464,10 @@ export function playTrackAt(trackId: TrackId, seconds: number): void {
     seek(seconds);
     return;
   }
-  const reason = unplayableReason(trackId);
-  if (reason) {
-    notifyError(reason);
-    return;
-  }
-  const track = useLibrary.getState().tracks.get(trackId);
+  const track = playableTrack(trackId);
   if (!track) return;
-  const duration = (track.properties.duration_ms ?? 0) / 1000;
-  const target =
-    duration > 0 ? clampTime(seconds, duration) : Math.max(0, seconds);
-  setClockAnchor(target, duration, true);
-  usePlayer.setState({
-    currentId: trackId,
-    artwork: null,
-    currentCheckId: null,
-    currentCheckTitle: null,
-    currentCheckSubtitle: null,
-    playing: true,
-    position: target,
-    duration,
-    error: null,
-  });
-  loadCurrentTrack(track);
+  useQueue.setState({ source: sourceFor(trackId) });
+  startTrack(track, seconds);
 }
 
 export function togglePlay(): void {
@@ -454,7 +485,8 @@ export function togglePlay(): void {
     return;
   }
   if (currentId === null && currentCheckId === null) {
-    // Nothing loaded yet: play the inspected track, or the focused row, or the first one.
+    // Nothing loaded yet: play the inspected track, or the queue, or the
+    // focused row, or the first one.
     const ui = useUi.getState();
     if (ui.view === "check") {
       const check = useCheck.getState();
@@ -465,6 +497,11 @@ export function togglePlay(): void {
     }
     if (ui.view === "inspect" && ui.inspectedTrackId !== null) {
       playTrack(ui.inspectedTrackId);
+      return;
+    }
+    const queued = nextQueued();
+    if (queued) {
+      playQueued(queued.key);
       return;
     }
     const key = activeTable();
@@ -550,25 +587,43 @@ export function seekFraction(fraction: number): void {
 }
 
 /**
- * Plays the next (+1) or previous (-1) playable track in the current table
- * order, skipping missing files. Starts from the focused row if nothing has
- * played yet.
+ * Plays the next (1) or previous (-1) track, skipping missing files. Next
+ * takes from the queue first, then goes on with the list you started from.
+ * Previous goes back through that list only. During a queued track, that
+ * means the track it came after.
  */
 export function skip(direction: 1 | -1): void {
-  const key = activeTable() ?? "library";
-  const ids = currentVisibleIds(key);
-  if (ids.length === 0) return;
-  const { currentId } = usePlayer.getState();
-  const from = currentId ?? useUi.getState().tables[key].selection.cursor;
-  let index = from === null ? -1 : ids.indexOf(from);
-  if (index < 0 && direction < 0) index = ids.length;
-  const tracks = useLibrary.getState().tracks;
-  for (let i = index + direction; i >= 0 && i < ids.length; i += direction) {
-    if (tracks.get(ids[i])?.missing_since === null) {
-      playTrack(ids[i]);
-      return;
-    }
+  const queued = direction > 0 ? nextQueued() : undefined;
+  if (queued) {
+    playQueued(queued.key);
+    return;
   }
+  const { currentId } = usePlayer.getState();
+  let { source } = useQueue.getState();
+  if (source === null) {
+    // Nothing has played from a list yet: start from the focused row.
+    const key = activeTable() ?? "library";
+    const { cursor } = useUi.getState().tables[key].selection;
+    source = tableSource(key, cursor);
+  } else if (
+    direction < 0 &&
+    source.at !== null &&
+    source.at !== currentId &&
+    isPlayable(source.at)
+  ) {
+    playInSource(source, source.at);
+    return;
+  }
+  const target = stepInSource(source, direction);
+  if (target !== null) playInSource(source, target);
+}
+
+/**
+ * Goes on after a track ends. If only queued tracks have played, there is
+ * no list to go on with, so playback stops with the queue.
+ */
+function advance(): void {
+  if (nextQueued() || useQueue.getState().source !== null) skip(1);
 }
 
 /**
@@ -605,7 +660,7 @@ export function restoreVolume(): void {
 /**
  * Carries out a command from media keys, Control Center, or AirPods the
  * same way the player bar's buttons do, so next and previous follow the
- * current table order.
+ * queue and the list you started from.
  */
 export function handleMediaCommand(command: MediaCommand): void {
   if (doubleTransport?.active()) {

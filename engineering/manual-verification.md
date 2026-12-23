@@ -323,7 +323,7 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 ## System media controls (Now Playing, media keys, AirPods)
 
 - [ ] Play a track with embedded artwork. Control Center's Now Playing and the menu bar show its title, artist, album, and cover, and the progress bar advances in real time. Pause: the bar stops at the right spot. Seek on the waveform: Now Playing jumps to the new position. Play a track without artwork: no stale cover from the previous track. Play a track with a small cover (under 300 px) and one with a non-square cover: both fill the artwork square with no grey bars, and the non-square one shows its middle.
-- [ ] Press the keyboard's play/pause key with Overtone in the background, and again with another app focused: playback toggles and the player bar's button follows. Press next and previous: playback moves through the current table's order, skipping missing files, exactly as `J` and `K` do. Press play/pause before playing anything: the focused row starts.
+- [ ] Press the keyboard's play/pause key with Overtone in the background, and again with another app focused: playback toggles and the player bar's button follows. Press next and previous: playback moves through the queue and then the list you started from, skipping missing files, exactly as `J` and `K` do. Press play/pause before playing anything: the focused row starts.
 - [ ] Drag Control Center's scrubber to the middle of a track: playback jumps there, and the waveform playhead follows. Use Control Center's play/pause, next, and previous buttons.
 - [ ] With AirPods (or other Bluetooth headphones) connected, double-tap or squeeze to pause and resume, and use the next and previous gestures. Take one AirPod out: note whether playback pauses (macOS sends a pause command) and whether Now Playing stays correct.
 - [ ] Launch Overtone without playing anything, then press the play key: Music (or whatever played last) responds, not Overtone. Play a track in Overtone and let it play to its end: Now Playing no longer shows Overtone and the play key goes back to Music. Start Apple Music, play something, then play in Overtone again: the media keys come back to Overtone. Pause in Overtone instead: the play key resumes Overtone.
@@ -763,3 +763,11 @@ See [artwork and key tint](decisions/cover-tint.md).
 
 - [ ] After the **Cache health** workflow is on `main`, run `gh workflow run cache-health.yml` and confirm it runs. Check that your GitHub notification settings send you failed Actions runs, and that the first failed scheduled run reaches you (GitHub notifies whoever last changed the `cron` line).
 - [ ] The next time **Cache health** finds a missing cache, check that it starts the rebuild, that the run saves the cache, and that an Android rebuild publishes no prerelease.
+
+## Play queue
+
+- [ ] On a Mac, play a track from one vibe, open another vibe, queue two tracks from it with `Q`, and put Overtone in the background. Let the track end, or seek near its end: both queued tracks play, then the first vibe goes on where it left off. Now Playing and the media keys follow each change.
+- [ ] In the packaged Mac app, open the queue with about 30 tracks in it and drag one by its handle, including past the bottom edge so the list scrolls. The row stays under the pointer, the others make room, and no drop overlay for files appears. Tauri handles drags itself on macOS, which the browser preview can't show.
+- [ ] Quit with tracks in the queue and open Overtone again: the queue is still there and nothing plays until you press play.
+- [ ] On an Android phone, hold a track and choose **Add to Queue**, then open the queue from the full-screen player. Drag a track by its handle, scroll the list by swiping elsewhere, tap a track to play it, and press Back: the queue closes and the player stays open. The header clears the status bar and camera.
+- [ ] On an Android phone, queue three tracks and lock the screen: each one starts when the last ends. Repeat with tracks that stream from a paired Mac.

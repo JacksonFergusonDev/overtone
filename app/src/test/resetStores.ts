@@ -7,6 +7,7 @@ import { resetJobs } from "../store/jobs";
 import { resetLibrary } from "../store/library";
 import { resetMusicMaps } from "../store/musicMaps";
 import { resetPlayer } from "../store/player";
+import { resetQueue } from "../store/queue";
 import { resetQuickDouble } from "../store/quickDouble";
 import { resetToasts } from "../store/toasts";
 import { useTrackDrag } from "../store/trackDrag";
@@ -17,6 +18,7 @@ export function resetStores(): void {
   resetLibrary();
   resetUi();
   resetPlayer();
+  resetQueue();
   resetQuickDouble();
   resetJobs();
   resetDetails();

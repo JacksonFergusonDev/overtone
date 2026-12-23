@@ -7,6 +7,7 @@ import {
   goTo,
   inspectFocusedOrPlaying,
   openPalette,
+  queueSelection,
 } from "../store/actions";
 import {
   jumpTo,
@@ -132,6 +133,14 @@ export function useGlobalHotkeys(): void {
     () => {
       if (useUi.getState().view === "double") return;
       openPalette();
+    },
+    global,
+  );
+  useHotkeys(
+    ["q", "shift+q"],
+    (event) => {
+      if (useUi.getState().view === "double") return;
+      queueSelection(event.shiftKey ? "next" : "last");
     },
     global,
   );

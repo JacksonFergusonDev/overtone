@@ -9,8 +9,10 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: "Playback",
     shortcuts: [
       { keys: ["Space"], action: "Play or pause" },
-      { keys: ["J"], action: "Next track in the table" },
-      { keys: ["K"], action: "Previous track in the table" },
+      { keys: ["J"], action: "Next track: from the queue, then the list" },
+      { keys: ["K"], action: "Previous track in the list" },
+      { keys: ["Q"], action: "Add the selected tracks to the queue" },
+      { keys: ["Shift Q"], action: "Play the selected tracks next" },
       { keys: ["←", "→"], action: "Seek back or forward 5 seconds" },
       {
         keys: ["Shift ←", "Shift →"],

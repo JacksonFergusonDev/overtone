@@ -33,6 +33,17 @@ Click a vibe in the sidebar to show only its tracks, including tracks in vibes n
 
 Double-click a track or press `Enter` to play it. Tracks whose files are missing (for example on an unplugged drive) are struck through and can't be played; reconnect the drive and scan again.
 
+When a track ends, Overtone goes on with the list you played it from. That list stays the same while you open another vibe, search, or sort, until you play a track from somewhere else.
+
+To choose what comes next yourself, use the queue:
+
+- Select one or more tracks and press `Q` to add them to the end of the queue, or `Shift Q` to play them next. **Add to Queue** and **Play Next** in the right-click menu do the same. On a phone, hold a track to open the menu.
+- Queued tracks play first and leave the queue as they start. Then the list goes on where it left off. `J` also takes the next track from the queue, and `K` during a queued track returns to the list.
+- Playing a track directly keeps the queue for afterwards.
+- Open the queue with its button in the player bar, or at the top right of the full-screen player on a phone. It also shows what follows from the list. Drag a track by its handle to reorder it, or focus the handle and press `↑` or `↓`. Double-click a track to play it now, or tap it on a phone.
+
+Overtone keeps the queue when you quit. A queued track whose file is missing keeps its place and is passed over until the file is back.
+
 The player bar shows the waveform of the playing track. Click or drag on it to seek. The part you've already heard is tinted.
 
 On Macs with macOS 27, the waveform also shows the track's arrangement from Apple's Music Understanding: a colored strip along the top for each section (intro, drop, breakdown, and so on), small ticks every 2 bars, and four lanes underneath that light up while the vocals, drums, bass, and everything else play. Hover anywhere to see the section, bar number, and what's playing there. Press `⌥ ←` or `⌥ →` to jump to the previous or next phrase, and `⌥ Shift ←` or `⌥ Shift →` for the previous or next section. The track's details show the same sections with their lengths in bars, how long the intro and outro run without vocals or drums, and where the drums drop out.
@@ -119,8 +130,10 @@ Shortcuts don't fire while you're typing in a text field.
 | Keys | Action |
 | --- | --- |
 | `Space` | Play or pause |
-| `J` | Next track in the table |
-| `K` | Previous track in the table |
+| `J` | Next track: from the queue, then the list |
+| `K` | Previous track in the list |
+| `Q` | Add the selected tracks to the queue |
+| `Shift Q` | Play the selected tracks next |
 | `←` / `→` | Seek back or forward 5 seconds |
 | `Shift ←` / `Shift →` | Seek back or forward 30 seconds |
 | `1` to `9` | Jump to 10% to 90% of the track |

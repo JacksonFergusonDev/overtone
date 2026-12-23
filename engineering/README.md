@@ -45,6 +45,7 @@
 - [Changelog notes: one file per change](decisions/changelog-notes.md)
 - [System media integration: Now Playing, media keys, and display sleep](decisions/system-media-integration.md)
 - [GPU visualizers in Rust with wgpu](decisions/gpu-visualizers.md)
+- [Play queue and what plays next](decisions/play-queue.md)
 - [Playback output: resampling, downmixing, and device choice](decisions/playback-resampling.md)
 - [Open source projects to port from or study](decisions/oss-reference-projects.md)
 - [Apple on-device AI: Music Understanding, Foundation Models, and the rest](decisions/apple-on-device-ai.md)

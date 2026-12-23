@@ -64,6 +64,8 @@ export interface UiState {
   tables: Record<TableKey, TableState>;
   /** Table where a tap selects rather than plays, on touch screens. */
   selecting: TableKey | null;
+  /** The queue and the inspector share a place, so at most one is open. */
+  queueOpen: boolean;
   inspectorOpen: boolean;
   /** Track pinned in the dedicated full-page track inspector view. */
   inspectedTrackId: TrackId | null;
@@ -100,6 +102,7 @@ const initialState: UiState = {
     review: table({ key: "quality", dir: "asc" }),
   },
   selecting: null,
+  queueOpen: false,
   inspectorOpen: false,
   inspectedTrackId: null,
   inspectReturnView: "library",
@@ -115,6 +118,7 @@ export function resetUi(): void {
 }
 
 export function setView(view: View): void {
+  const phone = matchesMedia(PHONE_LAYOUT);
   useUi.setState((state) => ({
     view,
     vibesPage: view === "vibes" || view === "library" ? view : state.vibesPage,
@@ -124,8 +128,9 @@ export function setView(view: View): void {
       : new Set([...state.visited, view]),
     // The review queue is driven from the inspector. On a phone the inspector
     // would cover the queue, so it opens from there instead.
-    inspectorOpen:
-      view === "review" ? !matchesMedia(PHONE_LAYOUT) : state.inspectorOpen,
+    inspectorOpen: view === "review" ? !phone : state.inspectorOpen,
+    // On a phone the queue covers the page.
+    queueOpen: !phone && view !== "review" && state.queueOpen,
   }));
 }
 
@@ -171,11 +176,21 @@ export function setSelecting(table: TableKey | null): void {
 }
 
 export function toggleInspector(): void {
-  useUi.setState((state) => ({ inspectorOpen: !state.inspectorOpen }));
+  setInspectorOpen(!useUi.getState().inspectorOpen);
 }
 
 export function setInspectorOpen(open: boolean): void {
-  useUi.setState({ inspectorOpen: open });
+  useUi.setState((state) => ({
+    inspectorOpen: open,
+    queueOpen: !open && state.queueOpen,
+  }));
+}
+
+export function setQueueOpen(open: boolean): void {
+  useUi.setState((state) => ({
+    queueOpen: open,
+    inspectorOpen: !open && state.inspectorOpen,
+  }));
 }
 
 /** Opens the dedicated full-page track inspector pinned to `trackId`. */

@@ -1,0 +1,2 @@
+- Queue tracks to play next. Select tracks and press `Q` to add them to the queue or `Shift Q` to play them next, or right-click them (hold on a phone). Open the queue from the player to reorder, remove, or clear tracks and to see what follows. Overtone keeps the queue when you quit.
+- When a track ends, playback now goes on with the list you started from, even if you have opened another vibe, searched, or sorted since. Before, it moved to whatever list was on screen. `J` and `K` and your media keys follow the same list.
