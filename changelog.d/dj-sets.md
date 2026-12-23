@@ -1,0 +1,1 @@
+- Use **Sets** to play DJ recordings from their own folders. Resume long sets, bookmark moments, seek to embedded chapters, and see artwork, metadata, and decoded audio measurements. [Listen to DJ sets](../docs/dj-sets.md)

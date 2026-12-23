@@ -14,7 +14,7 @@ use crate::gpu;
 use crate::music::Moment;
 use crate::pace::{self, Display, Level, Pace};
 use crate::tint::Tinter;
-use crate::transition::{Allow, Plan, Transitions};
+use crate::transition::{Plan, Transitions};
 
 /// What became of a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -346,21 +346,18 @@ impl Stage {
     }
 
     /// Hands the stage from `from`, the visualizer on it, to the one called
-    /// `name`, with a transition chosen at random. Pass `from` to `draw_with`
-    /// too, with `how.live`, so that it keeps moving while the transition
-    /// lasts.
+    /// `name`, with a transition. Pass `from` to `draw_with` too, with
+    /// `how.live`, so that it keeps moving while the transition lasts.
     pub fn switch(&mut self, from: &mut dyn Visualizer, name: &str, how: Switch) {
         if self.has_surface() && self.transitions.ready() {
             let now = self.now();
             let size = (self.config.width, self.config.height);
-            let (choice, soft) = self.choose(name, size, now);
-            let plan = Plan::new(choice, how.shuffled, &how.beat, soft);
+            let plan = Plan::new(how.shuffled, &how.beat, self.crowds(name, size));
             log::info!(
-                "visualizer: {} to {name} by {:?} for {:.2} s{}",
+                "visualizer: {} to {name} in {:.2} s{}",
                 self.current,
-                plan.kind(),
                 plan.duration().as_secs_f32(),
-                if soft {
+                if plan.soft() {
                     ", the old one drawn small"
                 } else {
                     ""
@@ -385,49 +382,24 @@ impl Stage {
         self.take(name);
     }
 
-    /// Picks a transition that the GPU has room for, and whether the old
-    /// visualizer has to be drawn small to make room. Compares the time of
-    /// the visualizer being left, the one arriving, and the transition with
-    /// the time the governor aims for, and prefers a cheaper transition to a
-    /// blurrier old picture.
-    fn choose(
-        &mut self,
-        arriving: &str,
-        size: (u32, u32),
-        now: Instant,
-    ) -> (crate::transition::Choice, bool) {
-        let allow = self.transitions.allowed(now);
-        let choice = self.transitions.pick(allow);
+    /// Whether the GPU has no room for two full pictures and a transition, so
+    /// that the old visualizer has to be drawn small. Compares the time of the
+    /// visualizer being left, the one arriving, and the transition with the
+    /// time the governor aims for.
+    fn crowds(&self, arriving: &str, size: (u32, u32)) -> bool {
         #[cfg(test)]
         if let Some(crowded) = self.crowded {
-            return (choice, crowded);
+            return crowded;
         }
         let Some(leaving) = self.paces.get(&self.current) else {
-            return (choice, false);
+            return false;
         };
         let Some(old) = leaving.work() else {
-            return (choice, false);
+            return false;
         };
         // A visualizer not seen yet is guessed to take as long as this one.
         let new = self.paces.get(arriving).and_then(Pace::work).unwrap_or(old);
-        let extra = |choice: &crate::transition::Choice| Transitions::cost(choice, size) / 1000.0;
-        let soft_share = {
-            let low = leaving.lowest();
-            low.cost
-        };
-        if leaving.fits(old + new + extra(&choice)) {
-            return (choice, false);
-        }
-        // Drawing the old one small saves most of its time; the arriving
-        // visualizer and the transition still have to fit.
-        if leaving.fits(old * soft_share + new + extra(&choice)) {
-            return (choice, true);
-        }
-        let cheap = self.transitions.pick(Allow {
-            cheap: true,
-            ..allow
-        });
-        (cheap, true)
+        !leaving.fits(old + new + Transitions::cost(size) / 1000.0)
     }
 
     /// The visualizer a transition is leaving, while one runs and is drawn
@@ -930,6 +902,8 @@ mod golden;
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use std::sync::Mutex;
     use std::sync::atomic::AtomicBool;
 
@@ -937,7 +911,6 @@ mod tests {
     use crate::events::MusicEvents;
     use crate::frame::{BeatState, Countdown, Frame};
     use crate::levels::Levels;
-    use crate::transition::Kind;
 
     /// Fills the frame with one color.
     struct Fill(wgpu::Color);
@@ -1114,7 +1087,6 @@ mod tests {
         shared.ready.store(true, Ordering::Release);
         stage.resize(size, size);
         stage.transitions.build_now();
-        stage.transitions.reseed(1);
         stage.follow("red");
         Some((stage, shared, (instance, guard)))
     }
@@ -1150,25 +1122,12 @@ mod tests {
         }
     }
 
-    /// Every way a transition can go, as the kind and its variant.
-    const WAYS: [(Kind, u32); 9] = [
-        (Kind::Wipe, 0),
-        (Kind::Wipe, 1),
-        (Kind::Wipe, 2),
-        (Kind::Match, 0),
-        (Kind::Match, 1),
-        (Kind::Dust, 0),
-        (Kind::Burn, 0),
-        (Kind::Cut, 0),
-        (Kind::Mosh, 0),
-    ];
-
     fn close(a: &[u8], b: &[u8], by: u8) -> bool {
         a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= by)
     }
 
     #[test]
-    fn every_transition_goes_from_the_old_picture_to_the_new() {
+    fn a_transition_goes_from_the_old_picture_to_the_new() {
         let Some((mut stage, shared, _instance)) = stage_of(48) else {
             return;
         };
@@ -1177,105 +1136,169 @@ mod tests {
         let quiet = Quiet::default();
         let moment = quiet.moment();
         stage.crowded = Some(false);
-        for (kind, variant) in WAYS {
+        for shuffled in [false, true] {
             let start = Instant::now();
             stage.frozen = Some(start);
             stage.draw(&mut red, 0.016, &moment);
             let red_frame = last_frame(&shared);
-            stage.transitions.force(kind, variant);
-            stage.switch(&mut red, "blue", click());
+            stage.switch(
+                &mut red,
+                "blue",
+                Switch {
+                    shuffled,
+                    ..click()
+                },
+            );
             let duration = stage.transitions.duration().expect("a transition");
-            assert_eq!(stage.transitions.kind(), Some(kind));
 
             stage.draw(&mut blue, 0.016, &moment);
-            let first = last_frame(&shared);
             assert!(
-                close(&first, &red_frame, 2),
-                "{kind:?} {variant} starts from the old picture: {:?} against {:?}",
-                &first[..4],
-                &red_frame[..4]
+                close(&last_frame(&shared), &red_frame, 2),
+                "it starts from the old picture"
             );
 
-            // Somewhere between, with nothing left to chance.
-            stage.frozen = Some(start + duration / 2);
-            let drawn = stage.draw(&mut blue, 0.016, &moment);
-            assert_eq!(drawn, Drawn::Presented, "{kind:?} {variant}");
-            let middle = last_frame(&shared);
-            if kind == Kind::Wipe && variant == 0 {
-                let red_pixels = middle.chunks(4).filter(|p| p[2] > 200 && p[0] < 50).count();
-                let blue_pixels = middle.chunks(4).filter(|p| p[0] > 200 && p[2] < 50).count();
-                assert!(
-                    red_pixels > 100 && blue_pixels > 100,
-                    "a straight wipe shows both halfway: {red_pixels} red and {blue_pixels} blue"
-                );
-            }
+            // Both are there in between.
+            stage.frozen = Some(start + stage.transitions.halfway().unwrap());
+            assert_eq!(stage.draw(&mut blue, 0.016, &moment), Drawn::Presented);
+            let middle = first_pixel(&shared);
+            assert!(middle[0] > 100 && middle[2] > 100, "{middle:?}");
 
             // Just before the end it is the new picture, or nearly.
-            stage.frozen =
-                Some(start + duration.saturating_sub(std::time::Duration::from_millis(1)));
+            stage.frozen = Some(start + duration.saturating_sub(Duration::from_millis(1)));
             stage.draw(&mut blue, 0.016, &moment);
-            let last = last_frame(&shared);
             let blue_frame: Vec<u8> = [255, 0, 0, 255].repeat(48 * 48);
-            assert!(
-                close(&last, &blue_frame, 8),
-                "{kind:?} {variant} ends on the new picture: {:?}",
-                last.chunks(4)
-                    .find(|p| p[0].abs_diff(255) > 8 || p[1] > 8 || p[2] > 8)
-                    .map(<[u8]>::to_vec)
-            );
+            assert!(close(&last_frame(&shared), &blue_frame, 8));
 
             // Then it is gone, and the new picture is the whole of it.
             stage.frozen = Some(start + duration);
             stage.draw(&mut blue, 0.016, &moment);
-            assert!(
-                !stage.transitions.running(),
-                "{kind:?} lets go of its pictures"
-            );
+            assert!(!stage.transitions.running());
             assert_eq!(first_pixel(&shared), [255, 0, 0, 255]);
             stage.follow("red");
         }
     }
 
+    /// A round light at `x` across a black picture, and how wide it is.
+    fn lamp(stage: &Stage, size: u32, at: f32, wide: f32) -> Picture {
+        Picture::new(stage, size, move |x, y| {
+            let d = (x - at).hypot(y - 0.5) / wide;
+            [(-d * d).exp(); 3]
+        })
+    }
+
+    /// A picture of any shape is drawn whole: with sides that don't divide
+    /// evenly, rounding once tore the last row of the mesh off the picture.
     #[test]
-    fn no_transition_is_brighter_than_its_pictures() {
-        let Some((mut stage, shared, _instance)) = stage_of(64) else {
+    fn a_picture_of_any_shape_starts_and_ends_whole() {
+        let Some((mut stage, shared, _instance)) = stage_of(8) else {
             return;
         };
-        let dim = wgpu::Color {
-            r: 0.05,
-            g: 0.05,
-            b: 0.05,
-            a: 1.0,
-        };
-        let (mut old, mut new) = (Fill(dim), Fill(dim));
         let quiet = Quiet::default();
         let moment = quiet.moment();
         stage.crowded = Some(false);
-        // The sum of the colours, so a few embers along an edge are fine.
-        let light = |frame: &[u8]| -> u64 {
-            frame
-                .chunks(4)
-                .flat_map(|p| &p[..3])
-                .map(|c| u64::from(*c))
-                .sum()
-        };
-        for (kind, variant) in WAYS {
+        for (width, height) in [(320, 215), (215, 320), (400, 96), (333, 333)] {
+            stage.resize(width, height);
+            let side = width.max(height);
+            let mut old = lamp(&stage, side, 0.3, 0.2);
+            let mut new = lamp(&stage, side, 0.6, 0.1);
             let start = Instant::now();
             stage.frozen = Some(start);
             stage.follow("old");
             stage.draw(&mut old, 0.016, &moment);
-            let most = light(&last_frame(&shared));
-            stage.transitions.force(kind, variant);
+            let before = last_frame(&shared);
+            stage.draw(&mut new, 0.016, &moment);
+            let after = last_frame(&shared);
             stage.switch(&mut old, "new", click());
-            let duration = stage.transitions.duration().unwrap();
-            for step in 0..40_u32 {
-                stage.frozen = Some(start + duration * step / 40);
+            stage.draw(&mut new, 0.016, &moment);
+            assert!(close(&last_frame(&shared), &before, 2), "{width}x{height}");
+            let last = stage.transitions.duration().unwrap();
+            stage.frozen = Some(start + last.saturating_sub(Duration::from_micros(10)));
+            stage.draw(&mut new, 0.016, &moment);
+            assert!(close(&last_frame(&shared), &after, 3), "{width}x{height}");
+        }
+    }
+
+    /// The light in a frame: how much, and where its middle is across.
+    #[allow(clippy::cast_precision_loss)]
+    fn weigh(frame: &[u8], width: usize) -> (f64, f64) {
+        let (mut sum, mut middle) = (0.0, 0.0);
+        for (i, pixel) in frame.chunks(4).enumerate() {
+            let light = (f64::from(pixel[1]) / 255.0).powf(2.2);
+            sum += light;
+            middle += light * ((i % width) as f64 + 0.5) / width as f64;
+        }
+        (sum, middle / sum)
+    }
+
+    #[test]
+    fn the_light_moves_from_the_old_picture_to_the_new() {
+        let Some((mut stage, shared, _instance)) = stage_of(128) else {
+            return;
+        };
+        let mut old = lamp(&stage, 128, 0.25, 0.08);
+        let mut new = lamp(&stage, 128, 0.75, 0.08);
+        let quiet = Quiet::default();
+        let moment = quiet.moment();
+        stage.crowded = Some(false);
+        let start = Instant::now();
+        let mut middles = Vec::new();
+        for reduced in [false, true] {
+            stage.set_reduced_motion(reduced);
+            stage.frozen = Some(start);
+            stage.follow("old");
+            stage.switch(&mut old, "new", click());
+            let halfway = stage.transitions.halfway().unwrap();
+            stage.draw(&mut new, 0.016, &moment);
+            stage.frozen = Some(start + halfway);
+            stage.draw(&mut new, 0.016, &moment);
+            middles.push(last_frame(&shared));
+        }
+        let lit = |frame: &[u8], x: usize| frame[(64 * 128 + x) * 4 + 1];
+        // Halfway, one light is halfway: not two lights, each half as bright.
+        let (moving, still) = (&middles[0], &middles[1]);
+        assert!(
+            lit(moving, 64) > 120 && lit(moving, 32) < 90 && lit(moving, 96) < 90,
+            "{} {} {}",
+            lit(moving, 32),
+            lit(moving, 64),
+            lit(moving, 96)
+        );
+        // With reduced motion nothing travels.
+        assert!(lit(still, 64) < 20 && lit(still, 32) > 90 && lit(still, 96) > 90);
+    }
+
+    #[test]
+    fn a_transition_never_flashes() {
+        let Some((mut stage, shared, _instance)) = stage_of(128) else {
+            return;
+        };
+        // Lights that gather, spread, cross the picture, and stay.
+        let lamps = [(0.3, 0.05), (0.7, 0.25), (0.5, 0.1)];
+        let quiet = Quiet::default();
+        let moment = quiet.moment();
+        stage.crowded = Some(false);
+        for from in lamps {
+            for to in lamps {
+                let mut old = lamp(&stage, 128, from.0, from.1);
+                let mut new = lamp(&stage, 128, to.0, to.1);
+                let start = Instant::now();
+                stage.frozen = Some(start);
+                stage.follow("old");
+                stage.draw(&mut old, 0.016, &moment);
+                let (before, _) = weigh(&last_frame(&shared), 128);
                 stage.draw(&mut new, 0.016, &moment);
-                let now = light(&last_frame(&shared));
-                assert!(
-                    now * 100 <= most * 108,
-                    "{kind:?} {variant} flashes at {step} of 40: {now} against {most}"
-                );
+                let (after, _) = weigh(&last_frame(&shared), 128);
+                stage.switch(&mut old, "new", click());
+                let duration = stage.transitions.duration().unwrap();
+                for step in 0..30_u32 {
+                    stage.frozen = Some(start + duration * step / 30);
+                    stage.draw(&mut new, 0.016, &moment);
+                    let (now, _) = weigh(&last_frame(&shared), 128);
+                    assert!(
+                        now < before.max(after) * 1.1 && now > before.min(after) * 0.6,
+                        "{from:?} to {to:?} at {step} of 30: {now} between {before} and {after}"
+                    );
+                }
             }
         }
     }
@@ -1291,25 +1314,23 @@ mod tests {
         let quiet = Quiet::default();
         let moment = quiet.moment();
         stage.crowded = Some(false);
-        for (kind, variant) in WAYS {
+        for part in [0.2, 0.5, 0.8] {
             let start = Instant::now();
             stage.frozen = Some(start);
             stage.draw(&mut red, 0.016, &moment);
-            stage.transitions.force(kind, variant);
             stage.switch(&mut red, "blue", click());
             let duration = stage.transitions.duration().unwrap();
             stage.draw(&mut blue, 0.016, &moment);
-            stage.frozen = Some(start + duration * 2 / 5);
+            stage.frozen = Some(start + duration.mul_f64(part));
             stage.draw(&mut blue, 0.016, &moment);
             let halfway = last_frame(&shared);
 
             // Part red and part blue is on screen, so the next one starts there.
-            stage.transitions.force(Kind::Wipe, 0);
             stage.switch(&mut blue, "green", click());
             stage.draw_with(&mut green, None, 0.016, &moment);
             assert!(
                 close(&last_frame(&shared), &halfway, 2),
-                "{kind:?} {variant}: no jump at the second switch"
+                "no jump at a second switch {part} of the way"
             );
             stage.follow("red");
         }
@@ -1326,35 +1347,6 @@ mod tests {
         stage.switch(&mut red, "blue", click());
         stage.resize(6, 6);
         assert!(!stage.transitions.running(), "a resize ends a transition");
-    }
-
-    #[test]
-    fn a_switch_never_uses_the_same_transition_twice_in_a_row() {
-        let Some((mut stage, _shared, _instance)) = stage_of(8) else {
-            return;
-        };
-        let mut red = Fill(wgpu::Color::RED);
-        let mut blue = Fill(wgpu::Color::BLUE);
-        let start = Instant::now();
-        stage.crowded = Some(false);
-        stage.transitions.reseed(7);
-        let mut last = None;
-        let mut seen = std::collections::HashSet::new();
-        for i in 0..24 {
-            // Far enough apart that flashing ones are allowed.
-            stage.frozen = Some(start + std::time::Duration::from_secs(10) * i);
-            let (from, to) = if i % 2 == 0 {
-                (&mut red, "blue")
-            } else {
-                (&mut blue, "red")
-            };
-            stage.switch(from, to, Switch::default());
-            let kind = stage.transitions.kind().expect("a transition");
-            assert_ne!(Some(kind), last, "switch {i}");
-            last = Some(kind);
-            seen.insert(format!("{kind:?}"));
-        }
-        assert_eq!(seen.len(), Kind::ALL.len(), "every kind comes up: {seen:?}");
     }
 
     /// Records what the stage asks of it.
@@ -1400,7 +1392,6 @@ mod tests {
         stage.crowded = Some(false);
         let start = Instant::now();
         stage.frozen = Some(start);
-        stage.transitions.force(Kind::Wipe, 0);
         stage.switch(&mut old, "blue", live());
         // The switch itself draws nothing of the old one, so its simulation
         // takes no extra step.
@@ -1453,22 +1444,19 @@ mod tests {
         let quiet = Quiet::default();
         let moment = quiet.moment();
         stage.draw(&mut Fill(wgpu::Color::RED), 0.016, &moment);
-        let now = Instant::now();
         stage.pace().note(Some(0.012));
-        let (choice, soft) = stage.choose("blue", (8, 8), now);
-        assert!(soft, "twice 12 ms does not fit in 16.7 ms");
         assert!(
-            Transitions::cost(&choice, (8, 8)) < 0.5,
-            "and the transition is a cheap one: {choice:?}"
+            stage.crowds("blue", (8, 8)),
+            "twice 12 ms does not fit in 16.7 ms"
         );
         stage.pace().note(Some(0.004));
-        assert!(!stage.choose("blue", (8, 8), now).1);
+        assert!(!stage.crowds("blue", (8, 8)));
         // A big arriving visualizer takes room too.
         stage
             .paces
             .insert("blue".into(), Pace::new(pace::NATIVE, Display::default()));
         stage.paces.get_mut("blue").unwrap().note(Some(0.014));
-        assert!(stage.choose("blue", (8, 8), now).1);
+        assert!(stage.crowds("blue", (8, 8)));
     }
 
     #[test]
@@ -1484,7 +1472,6 @@ mod tests {
         stage.crowded = Some(false);
         let start = Instant::now();
         stage.frozen = Some(start);
-        stage.transitions.force(Kind::Wipe, 0);
         stage.switch(&mut red, "blue", live());
         stage.draw_with(&mut blue, Some(&mut red), 0.016, &moment);
         stage.frozen = Some(start + stage.transitions.duration().unwrap() / 2);
@@ -1526,78 +1513,6 @@ mod tests {
     }
 
     #[test]
-    fn transitions_that_flash_are_rationed() {
-        let Some((mut stage, _shared, _instance)) = stage_of(8) else {
-            return;
-        };
-        let mut red = Fill(wgpu::Color::RED);
-        let mut blue = Fill(wgpu::Color::BLUE);
-        let quiet = Quiet::default();
-        let moment = quiet.moment();
-        stage.crowded = Some(false);
-        let start = Instant::now();
-        stage.frozen = Some(start);
-        // Switching again and again flashes at most once, the first time.
-        let mut flashes = 0;
-        for i in 0..60_u32 {
-            stage.frozen = Some(start + std::time::Duration::from_millis(100) * i);
-            let (from, to) = if i % 2 == 0 {
-                (&mut red, "blue")
-            } else {
-                (&mut blue, "red")
-            };
-            stage.switch(from, to, click());
-            let (kind, variant) = stage.transitions.way().unwrap();
-            if crate::transition::flashes(kind, variant) && i > 0 {
-                flashes += 1;
-            }
-        }
-        assert_eq!(flashes, 0, "fast switching never flashes after the first");
-
-        // After a flash is over, the next one waits until two seconds from its
-        // start.
-        stage.follow("red");
-        let begin = start + std::time::Duration::from_secs(60);
-        stage.frozen = Some(begin);
-        stage.transitions.force(Kind::Wipe, 2);
-        stage.switch(&mut red, "blue", click());
-        let after = begin + std::time::Duration::from_secs(1);
-        stage.frozen = Some(after);
-        stage.draw(&mut blue, 0.016, &moment);
-        assert!(!stage.switching());
-        assert!(stage.transitions.allowed(after).no_flashes);
-        let later = begin + std::time::Duration::from_millis(2100);
-        assert!(!stage.transitions.allowed(later).no_flashes);
-    }
-
-    #[test]
-    fn reduced_motion_never_flashes() {
-        let Some((mut stage, _shared, _instance)) = stage_of(8) else {
-            return;
-        };
-        let mut red = Fill(wgpu::Color::RED);
-        let mut blue = Fill(wgpu::Color::BLUE);
-        stage.crowded = Some(false);
-        stage.set_reduced_motion(true);
-        let start = Instant::now();
-        for i in 0..200_u32 {
-            // Far enough apart that nothing interrupts or follows closely.
-            stage.frozen = Some(start + std::time::Duration::from_secs(10) * i);
-            let (from, to) = if i % 2 == 0 {
-                (&mut red, "blue")
-            } else {
-                (&mut blue, "red")
-            };
-            stage.switch(from, to, click());
-            let (kind, variant) = stage.transitions.way().unwrap();
-            assert!(
-                !crate::transition::flashes(kind, variant),
-                "{kind:?} {variant}"
-            );
-        }
-    }
-
-    #[test]
     fn pictures_are_kept_for_the_next_transition() {
         let Some((mut stage, _shared, _instance)) = stage_of(8) else {
             return;
@@ -1609,18 +1524,14 @@ mod tests {
         stage.crowded = Some(false);
         let start = Instant::now();
         stage.frozen = Some(start);
-        stage.transitions.force(Kind::Wipe, 0);
         stage.switch(&mut red, "blue", click());
         let duration = stage.transitions.duration().unwrap();
         stage.frozen = Some(start + duration);
         stage.draw(&mut blue, 0.016, &moment);
-        let kept = stage.transitions.spare();
-        assert!(kept >= 2, "both pictures are kept: {kept}");
-        stage.frozen = Some(start + duration * 2);
-        stage.switch(&mut blue, "red", click());
-        assert_eq!(stage.transitions.spare(), kept - 2, "and used again");
+        assert!(!stage.transitions.running());
+        assert!(stage.transitions.keeps_pictures());
         stage.rest();
-        assert_eq!(stage.transitions.spare(), 0, "resting lets them go");
+        assert!(!stage.transitions.keeps_pictures(), "resting lets them go");
     }
 
     /// Draws a picture made on the CPU.
@@ -1869,88 +1780,7 @@ mod tests {
         assert!(error.is_none(), "{error:?}");
     }
 
-    #[test]
-    #[ignore = "writes pictures for a person to look at"]
-    #[allow(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::similar_names
-    )]
-    fn sheets() {
-        let Ok(folder) = std::env::var("TRANSITION_SHEETS") else {
-            return;
-        };
-        let Some((mut stage, shared, _keep)) = stage_of(640) else {
-            return;
-        };
-        stage.crowded = Some(false);
-        stage.resize(640, 400);
-        let mut old = Picture::new(&stage, 640, |x, y| {
-            // Rings of colour around two bright cores on black.
-            let d = |cx: f32, cy: f32| ((x - cx) * 1.6).hypot(y - cy);
-            let a = d(0.35, 0.5);
-            let b = d(0.7, 0.4);
-            let ring = |d: f32| (0.5 + 0.5 * (d * 40.0).sin()) * (-d * 4.0).exp();
-            let core = |d: f32| (-d * d * 900.0).exp() * 3.0;
-            [
-                ring(a) * 1.2 + core(a),
-                ring(b) * 0.6 + core(a) * 0.8 + core(b),
-                ring(a) * 0.3 + ring(b) * 1.0 + core(b),
-            ]
-        });
-        let mut new = Picture::new(&stage, 640, |x, y| {
-            // A teal grid with a gradient and a magenta bar.
-            let line = f32::from(((x * 16.0).fract() < 0.08) || ((y * 10.0).fract() < 0.08));
-            let bar = f32::from((0.3..0.45).contains(&x));
-            [
-                0.05 + 0.6 * bar + 0.1 * line,
-                0.1 + 0.5 * y + 0.5 * line,
-                0.2 + 0.5 * (1.0 - y) + 0.4 * line + 0.5 * bar,
-            ]
-        });
-        let quiet = Quiet::default();
-        let moment = quiet.moment();
-        for (kind, variant) in WAYS {
-            let start = Instant::now();
-            stage.frozen = Some(start);
-            stage.follow("old");
-            stage.draw(&mut old, 0.016, &moment);
-            stage.transitions.force(kind, variant);
-            stage.switch(&mut old, "new", click());
-            let duration = stage.transitions.duration().unwrap();
-            let steps = 8_u32;
-            let (w, h) = (160_usize, 100_usize);
-            let mut sheet = vec![0_u8; w * 4 * h * 2 * 4];
-            for step in 0..8_u32 {
-                stage.frozen = Some(start + duration.mul_f32((step as f32 + 0.5) / steps as f32));
-                stage.draw(&mut new, 0.016, &moment);
-                let frames = shared.frames.lock().unwrap();
-                let (pixels, fw, _) = frames.last().unwrap();
-                let (col, row) = (step as usize % 4, step as usize / 4);
-                for y in 0..h {
-                    for x in 0..w {
-                        let from = ((y * 4) * *fw as usize + x * 4) * 4;
-                        let to = ((row * h + y) * w * 4 + col * w + x) * 4;
-                        sheet[to] = pixels[from + 2];
-                        sheet[to + 1] = pixels[from + 1];
-                        sheet[to + 2] = pixels[from];
-                        sheet[to + 3] = 255;
-                    }
-                }
-            }
-            let file = std::fs::File::create(format!("{folder}/{kind:?}{variant}.png")).unwrap();
-            let mut encoder = png::Encoder::new(file, (w * 4) as u32, (h * 2) as u32);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            encoder
-                .write_header()
-                .unwrap()
-                .write_image_data(&sheet)
-                .unwrap();
-        }
-    }
-
-    /// Prints the GPU time of each transition at 2560 × 1720:
+    /// Prints the GPU time of a transition at 2560 × 1720:
     /// `cargo test -p overtone-visualizer --lib cost --release -- --ignored --nocapture`.
     #[test]
     #[ignore = "measures the GPU for a person to read"]
@@ -1986,34 +1816,32 @@ mod tests {
         };
         stage.follow("blue");
         measure(&mut stage, &mut new, None, "plain");
-        for (kind, variant) in WAYS {
-            let start = Instant::now();
-            for progress in [0.25_f32, 0.5, 0.75] {
+        // The first frame finds the light's way from nothing, so switch anew
+        // for each one.
+        let mut firsts = Vec::new();
+        for _ in 0..16 {
+            stage.frozen = Some(Instant::now());
+            stage.follow("red");
+            stage.switch(&mut old, "blue", click());
+            stage.draw(&mut new, 0.016, &moment);
+            firsts.extend(stage.pace().work());
+        }
+        firsts.sort_by(f32::total_cmp);
+        println!("first frame: {:.2} ms", firsts[firsts.len() / 2] * 1000.0);
+        for progress in [0.0_f32, 0.25, 0.5, 0.75] {
+            for crowded in [false, true] {
+                let start = Instant::now();
                 stage.frozen = Some(start);
                 stage.follow("red");
-                stage.transitions.force(kind, variant);
-                stage.switch(&mut old, "blue", click());
+                stage.crowded = Some(crowded);
+                stage.switch(&mut old, "blue", if crowded { live() } else { click() });
                 let duration = stage.transitions.duration().unwrap();
                 stage.frozen = Some(start + duration.mul_f32(progress));
                 measure(
                     &mut stage,
                     &mut new,
-                    None,
-                    &format!("{kind:?} {variant} at {progress}"),
-                );
-                // Both pictures live, with the old one drawn small.
-                stage.frozen = Some(start);
-                stage.follow("red");
-                stage.crowded = Some(true);
-                stage.transitions.force(kind, variant);
-                stage.switch(&mut old, "blue", live());
-                stage.crowded = Some(false);
-                stage.frozen = Some(start + duration.mul_f32(progress));
-                measure(
-                    &mut stage,
-                    &mut new,
-                    Some(&mut old),
-                    &format!("{kind:?} {variant} at {progress}, both live, old one small"),
+                    crowded.then_some(&mut old),
+                    &format!("at {progress}, both live and the old one small: {crowded}"),
                 );
             }
         }

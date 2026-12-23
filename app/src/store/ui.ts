@@ -12,6 +12,7 @@ import type { QualityVerdict, TrackId, VibeId } from "../lib/types";
 
 export type View =
   | "vibes"
+  | "sets"
   | "tools"
   | "library"
   | "collection"
@@ -32,6 +33,24 @@ export function isTool(view: View): boolean {
     view === "sync"
   );
 }
+
+/** What each view is called, for screen readers and buttons that return to it. */
+export const VIEW_NAMES: Record<View, string> = {
+  vibes: "Vibes",
+  sets: "Sets",
+  tools: "Tools",
+  library: "All Tracks",
+  collection: "Import Collection",
+  review: "Needs review",
+  check: "Check",
+  inspect: "Track inspector",
+  double: "Quick Double",
+  duplicates: "Duplicates",
+  visualizer: "Visualizer",
+  sync: "Sync",
+  settings: "Settings",
+};
+
 export type TableKey = "library" | "review";
 export type Modal = "palette" | "shortcuts" | "confirm" | "scanner" | null;
 
@@ -53,6 +72,8 @@ export interface TableState {
 
 export interface UiState {
   view: View;
+  /** The page to restore when returning to the Vibes section. */
+  vibesPage: "vibes" | "library";
   playerExpanded: boolean;
   /** Views shown at least once; they stay mounted and are hidden when inactive. */
   visited: ReadonlySet<View>;
@@ -62,11 +83,15 @@ export interface UiState {
   tables: Record<TableKey, TableState>;
   /** Table where a tap selects rather than plays, on touch screens. */
   selecting: TableKey | null;
+  /** Shares its place with the inspector, and covers it while both are open. */
+  queueOpen: boolean;
   inspectorOpen: boolean;
   /** Track pinned in the dedicated full-page track inspector view. */
   inspectedTrackId: TrackId | null;
   /** View to return to when closing the dedicated track inspector. */
   inspectReturnView: View;
+  /** View to return to when closing the Visualizer from the player bar. */
+  visualizerReturnView: View;
   /** Table whose visible order drives Prev/Next and review advance in inspect view. */
   inspectSourceTable: TableKey;
   modal: Modal;
@@ -87,9 +112,10 @@ const table = (sort: SortSpec): TableState => ({
 });
 
 const initialState: UiState = {
-  view: "library",
+  view: "vibes",
+  vibesPage: "vibes",
   playerExpanded: false,
-  visited: new Set<View>(["library"]),
+  visited: new Set<View>(["vibes"]),
   vibeFilter: null,
   vibeDirectOnly: false,
   tables: {
@@ -97,9 +123,11 @@ const initialState: UiState = {
     review: table({ key: "quality", dir: "asc" }),
   },
   selecting: null,
+  queueOpen: false,
   inspectorOpen: false,
   inspectedTrackId: null,
   inspectReturnView: "library",
+  visualizerReturnView: "library",
   inspectSourceTable: "library",
   modal: null,
   recentVibes: [],
@@ -112,17 +140,39 @@ export function resetUi(): void {
 }
 
 export function setView(view: View): void {
+  const phone = matchesMedia(PHONE_LAYOUT);
   useUi.setState((state) => ({
     view,
+    visualizerReturnView:
+      view === "visualizer" && state.view !== "visualizer"
+        ? state.view
+        : state.visualizerReturnView,
+    vibesPage: view === "vibes" || view === "library" ? view : state.vibesPage,
     playerExpanded: false,
     visited: state.visited.has(view)
       ? state.visited
       : new Set([...state.visited, view]),
     // The review queue is driven from the inspector. On a phone the inspector
     // would cover the queue, so it opens from there instead.
-    inspectorOpen:
-      view === "review" ? !matchesMedia(PHONE_LAYOUT) : state.inspectorOpen,
+    inspectorOpen: view === "review" ? !phone : state.inspectorOpen,
+    // On a phone the queue covers the page.
+    queueOpen: !phone && view !== "review" && state.queueOpen,
   }));
+}
+
+/**
+ * The sidebar entry a view belongs to: the track inspector is a page of the
+ * list it was opened from, and Import Collection of All Tracks.
+ */
+export function navView(state: UiState): View {
+  const view = state.view === "inspect" ? state.inspectReturnView : state.view;
+  return view === "collection" || view === "inspect" ? "library" : view;
+}
+
+/** Opens the Visualizer, or goes back to the view it was opened from. */
+export function toggleVisualizer(): void {
+  const { view, visualizerReturnView } = useUi.getState();
+  setView(view === "visualizer" ? visualizerReturnView : "visualizer");
 }
 
 /** Shows the library filtered to a vibe (or every track for null). */
@@ -149,6 +199,35 @@ export function updateTable(key: TableKey, patch: Partial<TableState>): void {
   }));
 }
 
+/** Shows every track again: clears a table's search and filters. */
+export function clearFilters(key: TableKey): void {
+  updateTable(key, {
+    query: "",
+    verdicts: [],
+    missing: "any",
+    damaged: false,
+    importProblems: false,
+    gridReview: false,
+    music: "any",
+  });
+  if (key === "library") useUi.setState({ vibeDirectOnly: false });
+}
+
+/** Whether a search or filter other than the chosen vibe narrows a table. */
+export function hasFilters(state: UiState, key: TableKey): boolean {
+  const table = state.tables[key];
+  return (
+    table.query.trim() !== "" ||
+    table.verdicts.length > 0 ||
+    table.missing !== "any" ||
+    table.damaged ||
+    table.importProblems ||
+    table.gridReview ||
+    table.music !== "any" ||
+    (key === "library" && state.vibeFilter !== null && state.vibeDirectOnly)
+  );
+}
+
 export function dispatchSelection(
   key: TableKey,
   action: SelectionAction,
@@ -167,11 +246,19 @@ export function setSelecting(table: TableKey | null): void {
 }
 
 export function toggleInspector(): void {
-  useUi.setState((state) => ({ inspectorOpen: !state.inspectorOpen }));
+  const { inspectorOpen, queueOpen } = useUi.getState();
+  setInspectorOpen(queueOpen || !inspectorOpen);
 }
 
 export function setInspectorOpen(open: boolean): void {
-  useUi.setState({ inspectorOpen: open });
+  useUi.setState((state) => ({
+    inspectorOpen: open,
+    queueOpen: !open && state.queueOpen,
+  }));
+}
+
+export function setQueueOpen(open: boolean): void {
+  useUi.setState({ queueOpen: open });
 }
 
 /** Opens the dedicated full-page track inspector pinned to `trackId`. */

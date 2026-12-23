@@ -1,7 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
-import { fileName } from "../lib/format";
+import { fileName, plural } from "../lib/format";
 import { comparePaths } from "../lib/vibes";
 import type {
   PlannedTrack,
@@ -106,6 +106,12 @@ function PlanView({ plan }: { plan: PlayerExportPlan }) {
   );
 }
 
+/** `a`, `a and b`, or `a, b, and c`. */
+function listOf(items: readonly string[]): string {
+  if (items.length < 3) return items.join(" and ");
+  return `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
+}
+
 /** Exports a vibe to a USB stick for the players you'll play on. */
 export function UsbExportSection() {
   const vibes = useLibrary((s) => s.vibes);
@@ -183,7 +189,7 @@ export function UsbExportSection() {
     if (!plan || !folder) return;
     const count = plan.copy_count + plan.convert_count;
     const ok = await confirmAction({
-      title: `Export ${count} track(s)?`,
+      title: `Export ${plural(count, "track")}?`,
       body: `Overtone writes new files into\n${folder}\n\nYour originals are only read, and existing files on the drive are never replaced.`,
       confirmLabel: "Export",
     });
@@ -193,6 +199,12 @@ export function UsbExportSection() {
   };
 
   const ready = players.length > 0 && trackIds.length > 0 && folder !== null;
+  const needed = [
+    vibeId === null && "a vibe",
+    vibeId !== null && trackIds.length === 0 && "a vibe with playable tracks",
+    folder === null && "a folder on the stick",
+    players.length === 0 && "at least one player",
+  ].filter((item): item is string => Boolean(item));
   const exportable =
     plan !== null &&
     plan.problems.length === 0 &&
@@ -268,6 +280,11 @@ export function UsbExportSection() {
           </label>
         ))}
       </fieldset>
+      {!ready && (
+        <p className="dim small">
+          To check the export, choose {listOf(needed)}.
+        </p>
+      )}
       {plan && <PlanView plan={plan} />}
     </SyncTargetCard>
   );

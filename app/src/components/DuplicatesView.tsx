@@ -118,24 +118,33 @@ export function DuplicatesView() {
               {cancelling ? "Stopping…" : "Stop"}
             </button>
           )}
-          <label>
+          <label className="checkbox">
             <input
               type="checkbox"
               checked={exactOnly}
               disabled={busy}
               onChange={(event) => setExactOnly(event.target.checked)}
-            />{" "}
+            />
             Matching encoded audio only
           </label>
         </div>
+        {blocked && !busy && (
+          <p className="dim small">
+            Another job is running. You can search when it finishes.
+          </p>
+        )}
         {progress && (
           <p className="dim" role="status">
             {progress.total > 0
-              ? `Compared ${progress.done} of ${progress.total} candidate groups`
+              ? `Compared ${progress.done.toLocaleString()} of ${progress.total.toLocaleString()} possible matches`
               : "Checking indexed audio hashes…"}
           </p>
         )}
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        )}
       </section>
       {report && (
         <>

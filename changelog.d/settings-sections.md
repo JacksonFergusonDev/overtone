@@ -1,0 +1,1 @@
+- **Settings** is grouped into sections with buttons at the top that jump to each one, and **Scan** sits right under **Library folders**.

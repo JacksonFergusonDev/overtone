@@ -33,7 +33,7 @@ use ts_rs::TS;
 use crate::CoreError;
 pub(crate) use walk::FoundFile;
 pub(crate) use walk::unix_millis;
-use walk::{RootWalk, is_at_or_under, walk_root};
+use walk::{RootWalk, is_at_or_under};
 
 /// Files read and hashed between database saves. Large enough that the
 /// per-transaction cost vanishes, small enough that an interrupted scan
@@ -111,6 +111,13 @@ pub fn add_root(library: &Library, path: &Path) -> Result<LibraryRoot, CoreError
         reason,
     };
     let canonical = walk::canonical_dir(path).map_err(invalid)?;
+    if library
+        .set_folders()?
+        .iter()
+        .any(|folder| canonical.starts_with(folder))
+    {
+        return Err(invalid("this folder belongs to Sets".to_owned()));
+    }
     let text = canonical
         .to_str()
         .ok_or_else(|| invalid("path is not valid UTF-8".to_owned()))?;
@@ -203,7 +210,8 @@ pub fn scan_roots_with(
     // as a mirror pass. The walk may have missed its file.
     let newest_before_walk = library.newest_track_id()?;
 
-    let mut walks = walk_all(roots, on_progress, &mut report);
+    let excluded = library.set_folders()?;
+    let mut walks = walk_all(roots, &excluded, on_progress, &mut report);
     if options.empty_root_is_unavailable {
         drop_emptied_roots(library, &mut walks, &mut report)?;
     }
@@ -277,16 +285,21 @@ pub(crate) struct CollectionFiles {
     pub failures: Vec<ScanFailure>,
 }
 
-pub(crate) fn walk_collection(path: &Path) -> Result<CollectionFiles, CoreError> {
+pub(crate) fn walk_collection(
+    path: &Path,
+    excluded: &[String],
+) -> Result<CollectionFiles, CoreError> {
     let canonical = walk::canonical_dir(path).map_err(CoreError::Collection)?;
     let root = canonical
         .to_str()
         .ok_or_else(|| CoreError::Collection("The source path is not valid UTF-8.".to_owned()))?
         .to_owned();
     let mut folders = Vec::new();
-    let Some(mut walk) = walk::walk_root_with_folders(&canonical, &mut |_| {}, &mut |folder| {
-        folders.push(folder.to_path_buf());
-    }) else {
+    let Some(mut walk) =
+        walk::walk_root_with_folders(&canonical, excluded, &mut |_| {}, &mut |folder| {
+            folders.push(folder.to_path_buf());
+        })
+    else {
         return Err(CoreError::Collection(
             "Choose an accessible collection folder.".to_owned(),
         ));
@@ -356,6 +369,7 @@ pub fn import_paths(library: &mut Library, paths: &[PathBuf]) -> Result<ScanRepo
     let mut found: Vec<FoundFile> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
+    let excluded = library.set_folders()?;
     for path in paths {
         let Ok(canonical) = std::fs::canonicalize(path) else {
             report
@@ -363,10 +377,15 @@ pub fn import_paths(library: &mut Library, paths: &[PathBuf]) -> Result<ScanRepo
                 .push(ScanFailure::new(path, "file or folder could not be found"));
             continue;
         };
+        if excluded.iter().any(|folder| canonical.starts_with(folder)) {
+            continue;
+        }
         if canonical.is_dir() {
             let _ = add_root(library, &canonical);
             let mut noop = |_: usize| {};
-            if let Some(mut walk) = walk_root(&canonical, &mut noop) {
+            if let Some(mut walk) =
+                walk::walk_root_with_folders(&canonical, &excluded, &mut noop, &mut |_| {})
+            {
                 report.failed.append(&mut walk.failures);
                 for file in walk.files {
                     if seen.insert(file.path.clone()) {
@@ -408,6 +427,7 @@ pub fn import_paths(library: &mut Library, paths: &[PathBuf]) -> Result<ScanRepo
 
 fn walk_all(
     roots: &[PathBuf],
+    excluded: &[String],
     on_progress: &(dyn Fn(ScanProgress) + Sync),
     report: &mut ScanReport,
 ) -> Vec<RootWalk> {
@@ -419,7 +439,7 @@ fn walk_all(
                 found: (found_before + n) as u64,
             });
         };
-        match walk_root(root, &mut on_found) {
+        match walk::walk_root_with_folders(root, excluded, &mut on_found, &mut |_| {}) {
             Some(mut walk) => {
                 found_before += walk.files.len();
                 report.failed.append(&mut walk.failures);

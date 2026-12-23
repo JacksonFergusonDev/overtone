@@ -23,6 +23,7 @@ pub mod metadata;
 pub mod mirror;
 pub mod player;
 pub mod quality;
+pub mod sets;
 pub mod stage;
 pub mod sync;
 pub mod tags;

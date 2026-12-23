@@ -6,6 +6,7 @@
 //! dependencies so every other crate can depend on it.
 
 mod conversion;
+mod dj_set;
 mod double;
 mod import_check;
 mod integrity;
@@ -19,6 +20,7 @@ mod vibe;
 mod visualizer;
 
 pub use conversion::{Conversion, ConversionStatus};
+pub use dj_set::{SetAnalysis, SetChapter, SetStereo};
 pub use double::{
     DeckSide, DoubleAnchor, DoubleAnchorKind, DoubleCompatibility, DoubleDeckSummary,
     DoubleLiveControls, DoublePlan, DoublePlaybackState, DoublePrepareRequest,

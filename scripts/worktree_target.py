@@ -28,7 +28,7 @@ Cargo never deletes old builds, so when Overtone's own builds and incremental
 data in any build folder pass BUILD_LIMIT_BYTES, the ones built longest ago
 are removed. Third-party crates are kept.
 
-Worktrees belong in .claude/, .codex/ or .antigravity/, where they are cleaned
+Worktrees belong in the supported agent folders, where they are cleaned
 up. Creating one anywhere else makes `git worktree add` report an error; set
 OVERTONE_ANY_WORKTREE=1 to create it anyway.
 
@@ -511,8 +511,12 @@ def codex_home() -> Path:
     return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "worktrees"
 
 
+def external_worktree_folders() -> list[Path]:
+    return [codex_home(), Path.home() / ".gemini" / "antigravity" / "worktrees"]
+
+
 def expected_location(worktree: Path, main: Path) -> bool:
-    folders = [main / name for name in AGENT_FOLDERS] + [codex_home()]
+    folders = [main / name for name in AGENT_FOLDERS] + external_worktree_folders()
     return any(worktree.resolve().is_relative_to(f.resolve()) for f in folders)
 
 
@@ -551,11 +555,11 @@ def worktree_targets(main: Path) -> list[Path]:
         for name in AGENT_FOLDERS
         for target in (main / name / "worktrees").glob("*/target")
     }
-    codex = codex_home()
+    external = [folder.resolve() for folder in external_worktree_folders()]
     found |= {
         worktree / "target"
         for worktree in registered_worktrees(main)
-        if worktree.is_relative_to(codex)
+        if any(worktree.resolve().is_relative_to(folder) for folder in external)
     }
     return [
         target
@@ -646,7 +650,8 @@ def main() -> int:
         print(
             f"Don't create worktrees here: {here}\n"
             "Put them in .claude/worktrees/, .codex/worktrees/ or "
-            ".antigravity/worktrees/, where their build folders are cleaned up.\n"
+            ".antigravity/worktrees/, the Codex app worktrees folder, or "
+            "~/.gemini/antigravity/worktrees/, where their build folders are cleaned up.\n"
             f"Remove this one with `git worktree remove {here}` and create it "
             "again there. To keep it, ignore this message.",
             file=sys.stderr,

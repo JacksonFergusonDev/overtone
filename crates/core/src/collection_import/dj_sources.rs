@@ -152,7 +152,10 @@ fn read_rekordbox(path: &Path) -> Result<Groups, CoreError> {
     Ok(groups)
 }
 
-pub(super) fn resolve(reference: &Reference) -> Result<FoundFile, ScanFailure> {
+pub(super) fn resolve(
+    reference: &Reference,
+    excluded: &[String],
+) -> Result<FoundFile, ScanFailure> {
     let path = match reference {
         Reference::Path(path) => path,
         Reference::Missing(label) => {
@@ -169,6 +172,12 @@ pub(super) fn resolve(reference: &Reference) -> Result<FoundFile, ScanFailure> {
         ));
     }
     let file = crate::scan::inspect_audio_file(path)?;
+    if excluded
+        .iter()
+        .any(|folder| Path::new(&file.path).starts_with(folder))
+    {
+        return Err(ScanFailure::new(path, "this file belongs to a Sets folder"));
+    }
     if !crate::scan::is_readable(Path::new(&file.path)) {
         return Err(ScanFailure::new(
             path,

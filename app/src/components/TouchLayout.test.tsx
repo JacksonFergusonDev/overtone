@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 const rows = () =>
-  within(screen.getByRole("grid", { name: "Library" }))
+  within(screen.getByRole("grid", { name: "All Tracks" }))
     .getAllByRole("row")
     .filter((row) => row.dataset.id);
 
@@ -131,19 +131,26 @@ describe("Touch layout", () => {
   });
 
   it("opens a dedicated Vibes page and returns to it from a filtered library", async () => {
-    const { user } = await renderApp();
+    const { user } = await renderApp({ startAtHome: true });
     const toggle = screen.getByRole("button", { name: "Vibes" });
-    await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-current", "page");
     const tree = screen.getByRole("list", { name: "Vibes" });
     const vibe = tree.querySelector<HTMLElement>(".vibe-button");
     await user.click(vibe!);
     expect(useUi.getState().vibeFilter).not.toBeNull();
     expect(screen.queryByRole("list", { name: "Vibes" })).toBeNull();
+    expect(toggle).toHaveAttribute("aria-current", "page");
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(toggle);
+    expect(useUi.getState().view).toBe("library");
+    expect(useUi.getState().vibeFilter).not.toBeNull();
     act(() => {
       handleAndroidBack();
     });
     expect(screen.getByRole("list", { name: "Vibes" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /^All Tracks/ }));
+    expect(toggle).toHaveAttribute("aria-current", "page");
+    expect(useUi.getState().vibeFilter).toBeNull();
   });
 
   it("shows the review queue instead of covering it, and hides desktop views", async () => {
@@ -156,7 +163,7 @@ describe("Touch layout", () => {
       nav
         .getAllByRole("button")
         .map((button) => button.querySelector(".nav-label")?.textContent),
-    ).toEqual(["Library", "Double", "Vibes", "Tools", "Settings"]);
+    ).toEqual(["Vibes", "Sets", "Double", "Tools", "Settings"]);
     await user.click(nav.getByRole("button", { name: "Tools" }));
     expect(screen.getByRole("button", { name: "Check" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Needs review/ }));

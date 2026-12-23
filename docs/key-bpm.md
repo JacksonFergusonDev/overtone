@@ -5,7 +5,7 @@ Overtone shows each track's key and BPM in the library, taken from the first pla
 1. **The file's tags:** the standard key and BPM tags (`TKEY` and `TBPM` in MP3, AIFF, and WAV, `INITIALKEY` and `BPM` in FLAC, and their M4A equivalents). Serato, Mixed In Key, and most taggers write these.
 2. **Other data in the file:** Mixed In Key's own key data, Serato's analysis data, and key or BPM tags that some taggers write under a nonstandard name.
 3. **Serato's library**, then **Traktor's collection**, then **Rekordbox's library**, for tracks those apps have analyzed but whose files don't carry the values. Rekordbox never writes key or BPM into files, so for tracks analyzed only in Rekordbox this is the only source.
-4. **Overtone's own analysis**, for a key no tag or DJ app has. See [Keys Overtone detects](#keys-overtone-detects).
+4. **Overtone's own analysis**, for a key or BPM no tag or DJ app has. See [Keys Overtone detects](#keys-overtone-detects) and [BPMs Overtone detects](#bpms-overtone-detects).
 
 Keys show in Camelot notation (`8A`) whatever notation the source used (`Am`, `A minor`, `1m`). Hover over a key to see its musical name, its Open Key notation, and where it came from. A key Overtone can't read shows as written.
 
@@ -26,7 +26,12 @@ When you run an audit (**Audit** in the desktop app, or `overtone-cli audit`), O
 
 Key detection is an estimate. Against Serato's keys on a test library, it agreed exactly on about two thirds of tracks and was the same or a mixable neighbour (one step round the Camelot wheel, or the relative key) on about 85%. Check a detected key by ear before you rely on it in a set.
 
-Overtone doesn't detect BPM yet.
+## BPMs Overtone detects
+
+On a Mac with macOS 27, Overtone also works out a BPM when it maps a track (**Settings > Track maps > Map new tracks**, or `overtone-cli apple map`). It compares its own beat finder with Apple's Music Understanding and saves a BPM when the two agree. When they don't, the track gets a **Check grid** mark instead, so you can check it by ear in the **Visualizer**.
+
+- Like a detected key, a detected BPM only shows for a track that has none from its tags or your DJ apps, and it is never written into your files or a DJ app's library.
+- On other computers, Overtone finds beats for the **Visualizer** and **Quick Double**, but doesn't save a BPM to the library.
 
 ## Where the DJ apps' values come from
 

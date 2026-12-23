@@ -1,0 +1,1 @@
+- **Undo** (or `⌘ Z`) in the message at the bottom takes back a review decision, or tracks you just dropped on a vibe. Messages stay up while you point at them.

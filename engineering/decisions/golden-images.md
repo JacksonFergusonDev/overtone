@@ -1,16 +1,16 @@
 # Golden-image tests for the visualizers
 
-**Status:** spiked and working on a branch, measured on an M3 Mac. Not merged.
+**Status:** adopted. Measured on an M3 Mac.
 
 ## Decision
 
-Draw each visualizer and each transition from a scripted piece of music, headless, and compare the result with a small stored PNG. The tests are `every_visualizer_matches_its_golden_picture` and `every_transition_matches_its_golden_picture` in `crates/visualizer/src/stage/golden.rs`, with the pictures in `crates/visualizer/golden/`. The comparison is a hand-written PSNR and SSIM (about 60 lines), not the `image-compare` crate.
+Draw each visualizer and the transition between two of them from a scripted piece of music, headless, and compare the result with a small stored PNG. The tests are `every_visualizer_matches_its_golden_picture` and `the_transition_matches_its_golden_picture` in `crates/visualizer/src/stage/golden.rs`, with the pictures in `crates/visualizer/golden/`. The comparison is a hand-written PSNR and SSIM (about 60 lines), not the `image-compare` crate.
 
 ## How it works
 
 - **The script** is a made-up 128 BPM track with no audio in it, only the numbers a frame carries (`frame_at`): a groove, a build that goes quiet half a second before the drop, and the drop at 8 s. It runs through the app's own `Conductor`, so events, levels, the beat grid, and the section state are the real ones.
 - **Visualizers** are drawn directly into an `Rgba8UnormSrgb` texture at 160 x 96, one fixed 1/60 s step at a time (720 steps), at reduced particle and grid counts so a run is quick. A sheet of four moments is kept for each: the groove, the top of the build, the first moments of the drop, and its tail.
-- **Transitions** go through a real offscreen `Stage` with its clock frozen (the stage already has test hooks for this), switching between live Pulsar and Oscilloscope. Each of the nine ways (`WAYS` in `stage.rs`) is captured at a quarter, half, and three quarters of its length, on a 80 x 48 sheet.
+- **Transitions** go through a real offscreen `Stage` with its clock frozen (the stage already has test hooks for this), switching between live Pulsar and Oscilloscope. A clicked switch and one of Shuffle's are each captured at a quarter, half, and three quarters of their length, in cells of 80 x 48.
 - **Skipping:** a test returns early with a note when there is no GPU, the backend isn't Metal, or the adapter is a software renderer. `OVERTONE_GOLDEN=skip` skips it by hand. On a virtual machine's GPU (`Apple Paravirtual device`, as on CI's macOS runners) everything is drawn and the distances are printed, but not judged.
 - **Regenerating:** `OVERTONE_GOLDEN=update cargo test -p overtone-visualizer golden`, then look at the pictures before committing. A failing comparison writes what it drew and a diff (8 times amplified) to `$TMPDIR/overtone-golden/`.
 - **Locking:** the tests take the same turn lock as the stage tests, because Metal loses devices when many run at once.

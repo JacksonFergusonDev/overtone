@@ -7,7 +7,7 @@ overtone-cli convert --all
 overtone-cli convert --all --write
 ```
 
-The first command previews: for each track it shows the FLAC it would write, the Serato data that moves with it (cues, loops, beatgrid, overview), and anything with no FLAC equivalent, such as volume-adjust frames. Add `--write` to convert. Pass track ids or paths, or `--vibe <vibe>`, instead of `--all`. Converting needs ffmpeg (`brew install ffmpeg`).
+The first command previews: for each track it shows the FLAC it would write, the Serato data that moves with it (cues, loops, beatgrid, overview), and anything with no FLAC equivalent, such as volume-adjust frames. Add `--write` to convert. Pass track ids or paths, or `--vibe <vibe>` for the tracks directly in a vibe, instead of `--all`. Converting needs ffmpeg (`brew install ffmpeg`).
 
 ## Your originals stay put
 

@@ -2,6 +2,9 @@ interface OvertoneAndroidBridge {
   deviceName?: () => string | null;
   pickFolder?: () => void;
   takePickedFolder?: () => string | null;
+  openSoundCloudSearch?: (term: string) => boolean;
+  pickSetsFolder?: () => void;
+  takePickedSetsFolder?: () => string | null;
   pickCheckFolder?: () => void;
   takePickedCheckFolder?: () => string | null;
   pickCheckFiles?: () => void;
@@ -16,6 +19,7 @@ declare global {
   interface Window {
     OvertoneAndroid?: OvertoneAndroidBridge;
     __overtoneFolderPicked?: () => void;
+    __overtoneSetsFolderPicked?: () => void;
     /** Called by the Android shell on back; true if the page handled it. */
     __overtoneBack?: () => boolean;
     __overtoneCheckPicked?: () => void;
@@ -108,6 +112,41 @@ export function pickAndroidFolder(): Promise<string | null> {
     };
     window.OvertoneAndroid?.pickFolder?.();
   });
+}
+
+export function openAndroidSoundCloudSearch(term: string): boolean {
+  return window.OvertoneAndroid?.openSoundCloudSearch?.(term) ?? false;
+}
+
+export function openAndroidSetsFolder(): void {
+  window.OvertoneAndroid?.pickSetsFolder?.();
+}
+
+export function hasAndroidSetsFolderPicker(): boolean {
+  return typeof window.OvertoneAndroid?.pickSetsFolder === "function";
+}
+
+/** Sets has a separate Android result so a recreated activity cannot add it to Library. */
+export function listenForAndroidSetsFolder(
+  onPick: (path: string) => void,
+  onError: (error: unknown) => void,
+): () => void {
+  const deliver = () => {
+    try {
+      const result = parseAndroidFolder(
+        window.OvertoneAndroid?.takePickedSetsFolder?.(),
+      );
+      if (result) onPick(result);
+    } catch (error) {
+      onError(error);
+    }
+  };
+  window.__overtoneSetsFolderPicked = deliver;
+  deliver();
+  return () => {
+    if (window.__overtoneSetsFolderPicked === deliver)
+      delete window.__overtoneSetsFolderPicked;
+  };
 }
 
 /** Files or a folder picked for **Check** on Android. */

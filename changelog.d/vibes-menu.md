@@ -1,0 +1,1 @@
+- Right-click a vibe in the sidebar, or click its **⋯** button, to rename, move, or delete it, or to make a new vibe inside it. On a phone, one button replaces the three beside each vibe.

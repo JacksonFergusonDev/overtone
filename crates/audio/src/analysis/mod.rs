@@ -16,6 +16,7 @@ pub mod activity;
 pub mod beats;
 pub mod bit_depth;
 pub mod decode;
+pub mod dj_set;
 pub mod duplicates;
 #[cfg(target_os = "macos")]
 mod embedded_model;

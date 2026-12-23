@@ -431,7 +431,7 @@ describe("Quick Double and the library player", () => {
     return root;
   }
 
-  it("hides the player bar and pauses the library track on the Quick Double screen", async () => {
+  it("keeps the library track playing on the Quick Double screen until you play the double", async () => {
     await renderApp();
     act(() => playTrack(1));
     await waitFor(() => expect(backend.playerLoad).toHaveBeenCalledTimes(1));
@@ -439,14 +439,23 @@ describe("Quick Double and the library player", () => {
 
     act(() => setView("double"));
     expect(appRoot()).toHaveClass("player-hidden");
-    expect(usePlayer.getState().playing).toBe(false);
-    await waitFor(() => expect(backend.playerPause).toHaveBeenCalled());
+    await act(() => loadDoublePair(2, 3));
+    expect(backend.doublePrepare).toHaveBeenLastCalledWith(
+      expect.objectContaining({ autoplay: false }),
+    );
+    expect(usePlayer.getState().playing).toBe(true);
+    expect(useQuickDouble.getState().playing).toBe(false);
+    expect(backend.playerPause).not.toHaveBeenCalled();
 
-    act(() => setView("library"));
-    expect(appRoot()).not.toHaveClass("player-hidden");
+    act(() => toggleDoublePlay());
+    expect(usePlayer.getState().playing).toBe(false);
+    await waitFor(() => expect(backend.doublePlay).toHaveBeenCalledTimes(1));
+    expect(backend.playerPause).toHaveBeenCalledTimes(1);
+    expect(backend.doublePrepare).toHaveBeenCalledTimes(2);
+    expect(useQuickDouble.getState().playing).toBe(true);
   });
 
-  it("pauses the double on leaving and plays the library track again from where it was", async () => {
+  it("keeps the double playing after you leave until you play the library track", async () => {
     await renderApp();
     vi.useFakeTimers();
     act(() => playTrack(1));
@@ -455,22 +464,50 @@ describe("Quick Double and the library player", () => {
     act(() => seek(42));
 
     act(() => setView("double"));
+    await act(async () => togglePlay());
     await act(() => loadDoublePair(1, 2));
     expect(useQuickDouble.getState().playing).toBe(true);
 
     act(() => setView("library"));
-    expect(useQuickDouble.getState().playing).toBe(false);
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(backend.doublePause).toHaveBeenCalled();
+    expect(useQuickDouble.getState().playing).toBe(true);
+    expect(backend.doublePause).not.toHaveBeenCalled();
 
     // The engine dropped the library track for the double: play loads it again.
     backend.playerSeek.mockClear();
+    backend.playerPlay.mockClear();
     act(() => togglePlay());
     await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(useQuickDouble.getState().playing).toBe(false);
+    expect(backend.doublePause).toHaveBeenCalled();
     expect(backend.playerLoad).toHaveBeenCalledTimes(2);
     expect(backend.playerLoad).toHaveBeenLastCalledWith(1, true);
     expect(backend.playerSeek).toHaveBeenCalledWith(expect.closeTo(42, 0));
     expect(backend.playerPlay).not.toHaveBeenCalled();
+  });
+
+  it("sends media keys to whichever player has the audio", async () => {
+    await renderApp();
+    act(() => playTrack(1));
+    await waitFor(() => expect(backend.playerLoad).toHaveBeenCalledTimes(1));
+
+    // The library track still plays on the Quick Double screen.
+    act(() => setView("double"));
+    await act(async () => handleMediaCommand({ kind: "pause" }));
+    expect(usePlayer.getState().playing).toBe(false);
+    await act(async () => handleMediaCommand({ kind: "play" }));
+    expect(usePlayer.getState().playing).toBe(true);
+    expect(backend.doublePlay).not.toHaveBeenCalled();
+
+    // And a double keeps the keys after you leave its screen.
+    await act(async () => togglePlay());
+    await act(() => loadDoublePair(2, 3));
+    act(() => setView("library"));
+    await act(async () => handleMediaCommand({ kind: "pause" }));
+    expect(backend.doublePause).toHaveBeenCalledTimes(1);
+    await act(async () => handleMediaCommand({ kind: "play" }));
+    expect(backend.doublePlay).toHaveBeenCalledTimes(1);
+    expect(useQuickDouble.getState().playing).toBe(true);
   });
 
   it("sends media keys to the double while its screen is open", async () => {
@@ -493,8 +530,9 @@ describe("Quick Double and the library player", () => {
     await waitFor(() => expect(backend.playerLoad).toHaveBeenCalledTimes(1));
 
     act(() => setView("double"));
-    expect(usePlayer.getState().playing).toBe(false);
+    expect(usePlayer.getState().playing).toBe(true);
     act(() => toggleDoublePlay());
+    expect(usePlayer.getState().playing).toBe(false);
     await waitFor(() => expect(backend.doublePrepare).toHaveBeenCalledTimes(2));
     expect(backend.doublePrepare).toHaveBeenLastCalledWith(
       expect.objectContaining({ track_a: 1, track_b: 2, autoplay: false }),

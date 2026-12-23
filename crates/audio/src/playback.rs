@@ -66,6 +66,7 @@ enum EngineCmd {
     Load {
         path: PathBuf,
         autoplay: bool,
+        start_sec: f64,
     },
     LoadDouble {
         session: Box<DoubleSession>,
@@ -355,6 +356,16 @@ impl PlaybackEngine {
     }
 
     pub fn load(&self, path: PathBuf, autoplay: bool, duration_hint_sec: f64) -> PlaybackState {
+        self.load_at(path, autoplay, duration_hint_sec, 0.0)
+    }
+
+    pub fn load_at(
+        &self,
+        path: PathBuf,
+        autoplay: bool,
+        duration_hint_sec: f64,
+        start_sec: f64,
+    ) -> PlaybackState {
         self.shared.set_error(None);
         self.shared.ended.store(false, Ordering::Relaxed);
         if duration_hint_sec.is_finite() && duration_hint_sec > 0.0 {
@@ -362,7 +373,11 @@ impl PlaybackEngine {
             let ms = (duration_hint_sec * 1000.0).round() as u64;
             self.shared.duration_ms.store(ms, Ordering::Relaxed);
         }
-        self.request_state(EngineCmd::Load { path, autoplay })
+        self.request_state(EngineCmd::Load {
+            path,
+            autoplay,
+            start_sec,
+        })
     }
 
     pub fn play(&self) -> PlaybackState {
@@ -400,6 +415,8 @@ impl PlaybackEngine {
     }
 
     /// Loads a prepared Quick Double two-deck session into the engine at `start_sec`.
+    /// While a single track is playing it keeps the engine, and the returned
+    /// state isn't active.
     pub fn load_double(
         &self,
         session: DoubleSession,
@@ -1015,7 +1032,11 @@ fn handle_cmd(
             }
             false
         }
-        EngineCmd::Load { path, autoplay } => {
+        EngineCmd::Load {
+            path,
+            autoplay,
+            start_sec,
+        } => {
             *transport = Transport {
                 device: transport.device.take(),
                 ..Transport::default()
@@ -1038,8 +1059,12 @@ fn handle_cmd(
                 }
             }
 
+            let sample_rate = f64::from(shared.sample_rate.load(Ordering::Relaxed));
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let start_frame = (start_sec * sample_rate).round().max(0.0) as u64;
+            shared.played_frames.store(start_frame, Ordering::Relaxed);
             transport.track = Some(path);
-            transport.pending_start = Some(0);
+            transport.pending_start = Some(start_frame);
             if autoplay {
                 shared.playing.store(true, Ordering::Relaxed);
             }
@@ -1050,6 +1075,11 @@ fn handle_cmd(
             start_sec,
             autoplay,
         } => {
+            // Preparing a double never cuts off a playing track: the caller
+            // pauses it first when you press play on the double.
+            if transport.double.is_none() && shared.playing.load(Ordering::Relaxed) {
+                return false;
+            }
             *transport = Transport {
                 device: transport.device.take(),
                 ..Transport::default()
@@ -1472,6 +1502,36 @@ mod tests {
         assert!(!idle.expired(false, start + IDLE_RELEASE));
         assert!(!idle.expired(false, start + IDLE_RELEASE * 3 / 2));
         assert!(idle.expired(false, start + IDLE_RELEASE * 2));
+    }
+
+    #[test]
+    fn preparing_a_double_leaves_a_playing_track_alone() {
+        use crate::double::{DoubleDeckAudio, DoubleSession};
+
+        let engine = PlaybackEngine::new();
+        // Stands in for a playing track, so the test needs no output device.
+        engine.shared.playing.store(true, Ordering::Relaxed);
+
+        let deck = DoubleDeckAudio {
+            samples: Arc::new(vec![0.0_f32; 96_000]),
+            anchor_frame: 0,
+            trim_gain: 1.0,
+            vocal_curve: Arc::new(Vec::new()),
+        };
+        let session = DoubleSession {
+            sample_rate: 48_000,
+            timeline_frames: 48_000,
+            drop_frame: 24_000,
+            bar_frames: 12_000,
+            curve_step_frames: 4_800,
+            deck_a: deck.clone(),
+            deck_b: deck,
+            initial_controls: DoubleLiveControls::default(),
+        };
+
+        let double = engine.load_double(session, 0.0, true);
+        assert!(!double.active);
+        assert!(engine.state().playing);
     }
 
     #[test]

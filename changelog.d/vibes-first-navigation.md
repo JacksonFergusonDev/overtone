@@ -1,0 +1,1 @@
+- Open Overtone to **Vibes**, browse nested vibes, or choose **All Tracks** for the full library. On phones, the bottom bar starts with **Vibes**, followed by **Double**, **Tools**, and **Settings**.

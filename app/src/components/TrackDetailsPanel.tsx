@@ -29,7 +29,13 @@ import { ISSUE_LABELS, IMPORT_PROBLEMS } from "../lib/importCheck";
 import { useJobs } from "../store/jobs";
 import { notifyError } from "../store/toasts";
 import { backend } from "../lib/backend";
-import { formatBpm, gridReviewText, sourceName } from "../lib/format";
+import {
+  formatBpm,
+  gridReviewText,
+  plural,
+  providerName,
+  sourceName,
+} from "../lib/format";
 import { drumBreaks, kindName, sectionRuns } from "../lib/arrangement";
 import { SECTION_COLORS_CSS } from "../lib/visualizer/beatState";
 import { useLibrary } from "../store/library";
@@ -74,7 +80,7 @@ function sourceLabel(value: FieldValue): string {
     case "user":
       return "you";
     case "lookup":
-      return `lookup: ${value.provider ?? "?"}`;
+      return value.provider ? providerName(value.provider) : "lookup";
   }
 }
 
@@ -178,7 +184,7 @@ function SuggestionRow({ suggestion }: { suggestion: MetadataSuggestion }) {
         <strong>{FIELD_LABEL[suggestion.field]}</strong>: {suggestion.value}
         <span className="dim small">
           {" "}
-          from {suggestion.provider}
+          from {providerName(suggestion.provider)}
           {suggestion.confidence !== null &&
             `, ${Math.round(suggestion.confidence * 100)}% match`}
         </span>
@@ -616,11 +622,11 @@ export function TrackDetailsPanel({ track }: { track: Track }) {
           ) : integrity.clean ? (
             "No decode errors."
           ) : integrity.edge_only ? (
-            `${integrity.error_count} error(s), all in junk at the very start or end; the music decodes cleanly.`
+            `${plural(integrity.error_count, "error")}, all in junk at the very start or end; the music decodes cleanly.`
           ) : (
             <span className="error-text">
-              {integrity.error_count} decode error(s) in the music. Listen for
-              glitches.
+              {plural(integrity.error_count, "decode error")} in the music.
+              Listen for glitches.
             </span>
           )}
         </p>

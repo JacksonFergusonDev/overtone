@@ -1,8 +1,8 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderPlus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { backend, errorMessage } from "../lib/backend";
-import { formatDateTime } from "../lib/format";
+import { formatDateTime, plural } from "../lib/format";
 import {
   hasAndroidFolderPicker,
   hasStorageAccess,
@@ -13,6 +13,7 @@ import {
 } from "../lib/platform";
 import type { LibraryRoot, OutputDevices } from "../lib/types";
 import { VISUALIZER_CREDITS } from "../lib/visualizer/credits";
+import { goTo } from "../store/actions";
 import { chooseAction, confirmAction } from "../store/confirm";
 import { useApple } from "../store/apple";
 import { refreshCached, runMusicMap } from "../store/details";
@@ -316,7 +317,7 @@ function Scan() {
           {report.failed.length > 0 && (
             <details>
               <summary>
-                {report.failed.length} files couldn't be fully read
+                {plural(report.failed.length, "file")} couldn't be fully read
               </summary>
               <ul className="small">
                 {report.failed.slice(0, 200).map((failure) => (
@@ -550,8 +551,15 @@ function Audit() {
           </p>
           {report.flagged.length > 0 && (
             <p>
-              {report.flagged.length} tracks were flagged. Open Needs review to
-              check them.
+              {plural(report.flagged.length, "track")}{" "}
+              {report.flagged.length === 1 ? "was" : "were"} flagged.{" "}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => goTo("review")}
+              >
+                Open Needs review
+              </button>
             </p>
           )}
         </div>
@@ -560,54 +568,125 @@ function Audit() {
   );
 }
 
-export function SettingsView() {
+const GROUPS = [
+  ["library", "Library"],
+  ["analysis", "Analysis"],
+  ["metadata", "Metadata and files"],
+  ["playback", "Playback"],
+  ["appearance", "Appearance"],
+  ["devices", "Devices"],
+  ["about", "About"],
+] as const;
+
+type GroupId = (typeof GROUPS)[number][0];
+
+const groupDomId = (id: GroupId) => `settings-group-${id}`;
+
+/** Jumps to a group, since the page is several windows long. */
+function SettingsNav() {
+  return (
+    <nav className="settings-nav" aria-label="Settings sections">
+      {GROUPS.map(([id, label]) => (
+        <button
+          key={id}
+          type="button"
+          className="chip"
+          onClick={() => {
+            const group = document.getElementById(groupDomId(id));
+            group?.scrollIntoView?.({ block: "start" });
+            group?.focus({ preventScroll: true });
+          }}
+        >
+          {label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+function Group({ id, children }: { id: GroupId; children: ReactNode }) {
+  return (
+    <div
+      id={groupDomId(id)}
+      className="settings-group"
+      role="group"
+      aria-label={GROUPS.find(([group]) => group === id)?.[1]}
+      tabIndex={-1}
+    >
+      {children}
+    </div>
+  );
+}
+
+function AboutCard() {
   const status = useLibrary((s) => s.status);
+  return (
+    <section className="card" aria-labelledby="settings-about">
+      <h2 id="settings-about">About</h2>
+      <dl className="facts">
+        <div>
+          <dt>Version</dt>
+          <dd className="num">{status?.version}</dd>
+        </div>
+        <div>
+          <dt>Library</dt>
+          <dd className="mono truncate" title={status?.library_path}>
+            {status?.library_path}
+          </dd>
+        </div>
+        <div>
+          <dt>Schema</dt>
+          <dd className="num">{status?.library.schema_version}</dd>
+        </div>
+        {Object.values(VISUALIZER_CREDITS).map((credit) => (
+          <div key={credit.label}>
+            <dt>{credit.label} visualizer</dt>
+            <dd>
+              <VisualizerCreditLink credit={credit} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+export function SettingsView() {
   const [mirrorChanges, setMirrorChanges] = useState(0);
   return (
-    <div className="view scroll-view">
+    <div className="view scroll-view settings-view">
       <header className="view-header">
         <h1 className="view-title">Settings</h1>
       </header>
-      <Folders />
-      <AppearanceCard />
-      <CompanionCard mirrorChanges={mirrorChanges} />
-      <MirrorCard onChanged={() => setMirrorChanges((n) => n + 1)} />
-      <AndroidUpdateCard />
-      <Scan />
-      <ImportCheckCard />
-      <PlaybackCard />
-      <Audit />
-      <MusicMapCard />
-      <LookupCard />
-      <FilesCard />
-      <AppleCard />
-      <section className="card" aria-labelledby="settings-about">
-        <h2 id="settings-about">About</h2>
-        <dl className="facts">
-          <div>
-            <dt>Version</dt>
-            <dd className="num">{status?.version}</dd>
-          </div>
-          <div>
-            <dt>Library</dt>
-            <dd className="mono truncate" title={status?.library_path}>
-              {status?.library_path}
-            </dd>
-          </div>
-          <div>
-            <dt>Schema</dt>
-            <dd className="num">{status?.library.schema_version}</dd>
-          </div>
-          {Object.values(VISUALIZER_CREDITS).map((credit) => (
-            <div key={credit.label}>
-              <dt>{credit.label} visualizer</dt>
-              <dd>
-                <VisualizerCreditLink credit={credit} />
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </section>
+      <SettingsNav />
+      <Group id="library">
+        <Folders />
+        <Scan />
+        <ImportCheckCard />
+      </Group>
+      <Group id="analysis">
+        <Audit />
+        <MusicMapCard />
+        <AppleCard />
+      </Group>
+      <Group id="metadata">
+        <LookupCard />
+        <FilesCard />
+      </Group>
+      <Group id="playback">
+        <PlaybackCard />
+      </Group>
+      <Group id="appearance">
+        <AppearanceCard />
+      </Group>
+      <Group id="devices">
+        <CompanionCard mirrorChanges={mirrorChanges} />
+        <MirrorCard onChanged={() => setMirrorChanges((n) => n + 1)} />
+      </Group>
+      <Group id="about">
+        <AndroidUpdateCard />
+        <AboutCard />
+      </Group>
     </div>
   );
 }

@@ -9,8 +9,10 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: "Playback",
     shortcuts: [
       { keys: ["Space"], action: "Play or pause" },
-      { keys: ["J"], action: "Next track in the table" },
-      { keys: ["K"], action: "Previous track in the table" },
+      { keys: ["J"], action: "Next track: from the queue, then the list" },
+      { keys: ["K"], action: "Previous track in the list" },
+      { keys: ["Q"], action: "Add the selected tracks to the queue" },
+      { keys: ["Shift Q"], action: "Play the selected tracks next" },
       { keys: ["←", "→"], action: "Seek back or forward 5 seconds" },
       {
         keys: ["Shift ←", "Shift →"],
@@ -38,6 +40,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["⌘ A"], action: "Select every track shown" },
       { keys: ["Esc"], action: "Clear the selection" },
       { keys: ["/", "⌘ F"], action: "Search the table" },
+      { keys: ["Shift F10"], action: "Open the menu for the focused track" },
     ],
   },
   {
@@ -62,6 +65,10 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["O"], action: "Mark Verify OK" },
       { keys: ["R"], action: "Mark Replace wanted" },
       { keys: ["U"], action: "Clear the review" },
+      {
+        keys: ["⌘ Z"],
+        action: "Undo a review or a vibe drop, while its message shows",
+      },
       { keys: ["L"], action: "Switch the spectrogram between linear and log" },
     ],
   },
@@ -85,8 +92,9 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["A", "B"], action: "Solo Deck A or Deck B" },
       {
         keys: ["E"],
-        action: "Cycle Auto-EQ preset (Bass Swap, Vocal-Aware, Drop Swap)",
+        action: "Next transition preset",
       },
+      { keys: ["T"], action: "Show or hide Tune" },
       { keys: ["M"], action: "Switch between Master Tempo and Repitch" },
       { keys: ["R", "Shift R"], action: "Jump 8 or 16 bars before the drop" },
       { keys: ["0"], action: "Jump straight to the drop downbeat" },
@@ -116,11 +124,15 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: "Views",
     shortcuts: [
-      { keys: ["⌘ 1"], action: "Library" },
+      { keys: ["⌘ 1"], action: "All Tracks" },
       { keys: ["⌘ 2"], action: "Needs review" },
       { keys: ["⌘ 3"], action: "Sync" },
       { keys: ["⌘ 4"], action: "Settings" },
       { keys: ["⌘ 5"], action: "Quick Double" },
+      { keys: ["⌘ 6"], action: "Sets" },
+      { keys: ["⌘ 7"], action: "Check" },
+      { keys: ["⌘ 8"], action: "Duplicates" },
+      { keys: ["⌘ 9"], action: "Visualizer" },
       { keys: ["?"], action: "Show this list" },
     ],
   },

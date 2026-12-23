@@ -23,8 +23,8 @@ use crate::state::AppState;
 #[derive(serde::Serialize)]
 pub struct LoadedTrack {
     #[serde(flatten)]
-    playback: PlaybackState,
-    artwork: Option<PathBuf>,
+    pub(super) playback: PlaybackState,
+    pub(super) artwork: Option<PathBuf>,
 }
 
 /// Loads a library track into the native Rust audio engine and optionally starts playback.

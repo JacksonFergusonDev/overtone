@@ -162,7 +162,11 @@ function SetUp({ onDone }: { onDone: () => void }) {
           <FolderOpen size={14} aria-hidden="true" />
           Choose mirror folder
         </button>
-        <span className="mono">{root || "No folder chosen"}</span>
+        {root ? (
+          <span className="mono">{root}</span>
+        ) : (
+          <span className="dim">No folder chosen</span>
+        )}
       </div>
       <div className="details-actions">
         <button

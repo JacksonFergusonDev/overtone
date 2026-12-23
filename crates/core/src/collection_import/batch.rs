@@ -129,10 +129,10 @@ enum Snapshot {
     },
 }
 
-fn snapshot(source: &mut CollectionSource) -> Result<Snapshot, CoreError> {
+fn snapshot(source: &mut CollectionSource, excluded: &[String]) -> Result<Snapshot, CoreError> {
     let (kind, path) = match source {
         CollectionSource::Folder { path, .. } => {
-            let snapshot = walk_collection(Path::new(path))?;
+            let snapshot = walk_collection(Path::new(path), excluded)?;
             path.clone_from(&snapshot.root);
             return Ok(Snapshot::Folder(snapshot));
         }
@@ -161,7 +161,7 @@ struct Discovery {
     references: HashMap<Reference, Result<FoundFile, ScanFailure>>,
 }
 
-fn discover(sources: &mut [CollectionSource]) -> Result<Discovery, CoreError> {
+fn discover(sources: &mut [CollectionSource], excluded: &[String]) -> Result<Discovery, CoreError> {
     if sources.is_empty() {
         return Err(fail("Add at least one collection source."));
     }
@@ -170,14 +170,14 @@ fn discover(sources: &mut [CollectionSource]) -> Result<Discovery, CoreError> {
     let snapshots = sources
         .iter_mut()
         .map(|source| {
-            let found = snapshot(source)?;
+            let found = snapshot(source, excluded)?;
             let key = match &found {
                 Snapshot::Folder(files) => &files.root,
                 Snapshot::Playlist { key, groups, .. } => {
                     for reference in groups.values().flat_map(|group| &group.references) {
                         references
                             .entry(reference.clone())
-                            .or_insert_with(|| dj_sources::resolve(reference));
+                            .or_insert_with(|| dj_sources::resolve(reference, excluded));
                     }
                     key
                 }
@@ -199,7 +199,8 @@ pub fn plan_collection_batch(
     mut sources: Vec<CollectionSource>,
     combine_folders: Vec<VibePath>,
 ) -> Result<CollectionBatchPlan, CoreError> {
-    let snapshots = discover(&mut sources)?;
+    let excluded = library.set_folders()?;
+    let snapshots = discover(&mut sources, &excluded)?;
     plan_batch(library, sources, snapshots, combine_folders)
 }
 
@@ -211,7 +212,8 @@ pub(super) fn single_folder_batch(
         path: original.preview.root.clone(),
         rules: Some(original.preview.rules.clone()),
     }];
-    let snapshots = discover(&mut sources)?;
+    let excluded = library.set_folders()?;
+    let snapshots = discover(&mut sources, &excluded)?;
     let [Snapshot::Folder(files)] = snapshots.snapshots.as_slice() else {
         unreachable!("single folder source")
     };
@@ -838,7 +840,8 @@ pub fn apply_collection_batch(
         )));
     }
 
-    let snapshots = discover(&mut sources)?;
+    let excluded = library.set_folders()?;
+    let snapshots = discover(&mut sources, &excluded)?;
     std::fs::create_dir_all(backup_folder)
         .map_err(|err| fail(format!("Couldn't prepare a library backup. {err}")))?;
     let backup = Builder::new()
@@ -848,7 +851,9 @@ pub fn apply_collection_batch(
         .map_err(|err| fail(format!("Couldn't prepare a library backup. {err}")))?;
     library.backup_to(backup.path())?;
     library.transaction(|library| {
-        if plan_batch(library, sources, snapshots, preview.combine_folders.clone())? != *plan {
+        if library.set_folders()? != excluded
+            || plan_batch(library, sources, snapshots, preview.combine_folders.clone())? != *plan
+        {
             return Err(CoreError::CollectionChanged);
         }
         let destinations = save_profiles(library, &plan.profiles)?;

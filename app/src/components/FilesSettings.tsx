@@ -1,3 +1,4 @@
+import { plural, providerNames } from "../lib/format";
 import { useCallback, useEffect, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import type { LookupSettings } from "../lib/types";
@@ -71,7 +72,7 @@ export function LookupCard() {
       setSettings(saved);
       setAcoustid("");
       setDiscogs("");
-      notify(`Lookups will use ${saved.providers.join(", ")}`);
+      notify(`Lookups will use ${providerNames(saved.providers)}`);
     } catch (error) {
       notifyError(`Couldn't save: ${errorMessage(error)}`);
     }
@@ -153,7 +154,9 @@ export function LookupCard() {
         </button>
       </form>
       {settings && (
-        <p className="dim small">Using: {settings.providers.join(", ")}</p>
+        <p className="dim small">
+          Searches {providerNames(settings.providers)}
+        </p>
       )}
     </section>
   );
@@ -176,12 +179,12 @@ export function FilesCard() {
     }
     const dropped = new Set(plan.planned.flatMap((p) => p.dropped));
     const lines = [
-      `${plan.planned.length} track(s) get a FLAC next to the original, checked sample for sample, with tags, artwork, and Serato cues carried over. Originals aren't touched and stay the tracks your DJ software uses until relocation.`,
+      `${plural(plan.planned.length, "track")} will get a FLAC next to the original, checked sample for sample, with tags, artwork, and Serato cues carried over. Originals aren't touched and stay the tracks your DJ software uses until relocation.`,
     ];
     if (dropped.size)
       lines.push(`Not carried over: ${[...dropped].join(", ")}.`);
     if (plan.skipped.length)
-      lines.push(`${plan.skipped.length} track(s) will be skipped.`);
+      lines.push(`${plural(plan.skipped.length, "track")} will be skipped.`);
     const ok = await confirmAction({
       title: "Convert WAV and AIFF to FLAC?",
       body: lines.join("\n\n"),

@@ -1,5 +1,6 @@
 import {
   ChevronDown,
+  ListMusic,
   Music2,
   Pause,
   Play,
@@ -19,6 +20,7 @@ import {
   useMusicMapsReady,
   useTrackMapProgress,
 } from "../store/musicMaps";
+import { selectSet } from "../store/sets";
 import { goTo } from "../store/actions";
 import { useLibrary } from "../store/library";
 import {
@@ -28,7 +30,15 @@ import {
   togglePlay,
   usePlayer,
 } from "../store/player";
-import { closeTrackInspect, openTrackInspect, useUi } from "../store/ui";
+import { useQueue } from "../store/queue";
+import {
+  closeTrackInspect,
+  openTrackInspect,
+  setQueueOpen,
+  toggleVisualizer,
+  useUi,
+  VIEW_NAMES,
+} from "../store/ui";
 import { Waveform } from "./Waveform";
 import { VisualizerIcon } from "./icons";
 
@@ -104,6 +114,33 @@ function Cover({ path }: { path: string | null }) {
   );
 }
 
+/** Opens or closes the queue, and counts the tracks in it. */
+function QueueButton() {
+  const open = useUi((s) => s.queueOpen);
+  const count = useQueue((s) => s.entries.length);
+  return (
+    <button
+      type="button"
+      className={`icon-button queue-button${open ? " active" : ""}`}
+      aria-label={
+        count === 0
+          ? "Queue"
+          : `Queue, ${count.toLocaleString()} ${count === 1 ? "track" : "tracks"}`
+      }
+      aria-pressed={open}
+      title="Queue"
+      onClick={() => setQueueOpen(!open)}
+    >
+      <ListMusic size={16} aria-hidden="true" />
+      {count > 0 && (
+        <span className="queue-badge num" aria-hidden="true">
+          {count > 99 ? "99+" : count}
+        </span>
+      )}
+    </button>
+  );
+}
+
 /** Transport controls, native Rust playback status, and waveform scrubber. */
 export function PlayerBar() {
   const phone = useMediaQuery(PHONE_LAYOUT);
@@ -111,6 +148,7 @@ export function PlayerBar() {
   const artwork = usePlayer((s) => s.artwork);
   const mini = phone && !expanded;
   const currentId = usePlayer((s) => s.currentId);
+  const currentSet = usePlayer((s) => s.currentSet);
   const currentCheckId = usePlayer((s) => s.currentCheckId);
   const currentCheckTitle = usePlayer((s) => s.currentCheckTitle);
   const currentCheckSubtitle = usePlayer((s) => s.currentCheckSubtitle);
@@ -121,6 +159,7 @@ export function PlayerBar() {
   const error = usePlayer((s) => s.error);
   const downloading = usePlayer((s) => s.downloading);
   const view = useUi((s) => s.view);
+  const returnView = useUi((s) => s.visualizerReturnView);
   const inspectedTrackId = useUi((s) => s.inspectedTrackId);
   const track = useLibrary((s) =>
     currentId === null ? undefined : s.tracks.get(currentId),
@@ -144,6 +183,7 @@ export function PlayerBar() {
       type="button"
       className="icon-button play-button"
       aria-label={playing ? "Pause (Space)" : "Play (Space)"}
+      title={phone ? undefined : playing ? "Pause (Space)" : "Play (Space)"}
       onClick={togglePlay}
     >
       {playing ? (
@@ -174,6 +214,15 @@ export function PlayerBar() {
             ) : (
               (track.tags.artist ?? "")
             )}
+          </span>
+        </>
+      ) : currentSet ? (
+        <>
+          <span className="np-title truncate" title={currentSet.title}>
+            {currentSet.title}
+          </span>
+          <span className="np-artist truncate">
+            {error ?? currentSet.tags.artist ?? "DJ set"}
           </span>
         </>
       ) : currentCheckId !== null && currentCheckTitle ? (
@@ -213,6 +262,7 @@ export function PlayerBar() {
               <ChevronDown aria-hidden="true" />
             </button>
             <strong>Now playing</strong>
+            <QueueButton />
           </div>
           <Cover key={artwork ?? currentId} path={artwork} />
         </>
@@ -221,7 +271,10 @@ export function PlayerBar() {
         <button
           type="button"
           className="icon-button"
-          aria-label="Previous track (K)"
+          aria-label={
+            currentSet ? "Previous set chapter (K)" : "Previous track (K)"
+          }
+          title={currentSet ? "Previous set chapter (K)" : "Previous track (K)"}
           onClick={() => skip(-1)}
         >
           <SkipBack size={16} aria-hidden="true" />
@@ -230,7 +283,8 @@ export function PlayerBar() {
         <button
           type="button"
           className="icon-button"
-          aria-label="Next track (J)"
+          aria-label={currentSet ? "Next set chapter (J)" : "Next track (J)"}
+          title={currentSet ? "Next set chapter (J)" : "Next track (J)"}
           onClick={() => skip(1)}
         >
           <SkipForward size={16} aria-hidden="true" />
@@ -245,17 +299,28 @@ export function PlayerBar() {
       <span className="clock num" aria-label="Position">
         {formatClock(position)}
       </span>
-      <Waveform trackId={currentId} checkId={currentCheckId} />
+      <Waveform
+        trackId={currentId}
+        checkId={currentCheckId}
+        setPath={currentSet?.path}
+      />
       <span className="clock num" aria-label="Duration">
         {formatClock(duration)}
       </span>
       <button
         type="button"
         className={`icon-button${view === "inspect" && currentId !== null && inspectedTrackId === currentId ? " active" : ""}`}
-        aria-label="Inspect playing track"
-        title="Inspect playing track (Shift+I)"
-        disabled={currentId === null}
+        aria-label={currentSet ? "Open playing set" : "Inspect playing track"}
+        title={
+          currentSet ? "Open playing set" : "Inspect playing track (Shift+I)"
+        }
+        disabled={currentId === null && !currentSet}
         onClick={() => {
+          if (currentSet) {
+            selectSet(currentSet.path);
+            goTo("sets");
+            return;
+          }
           if (currentId === null) return;
           if (phone) collapsePlayer();
           if (view === "inspect" && inspectedTrackId === currentId) {
@@ -271,16 +336,23 @@ export function PlayerBar() {
         type="button"
         className={`icon-button${view === "visualizer" ? " active" : ""}`}
         aria-label="Open 3D Visualizer"
-        title="3D Visualizer"
-        onClick={() => goTo(view === "visualizer" ? "library" : "visualizer")}
+        aria-pressed={view === "visualizer"}
+        title={
+          view === "visualizer"
+            ? `Back to ${VIEW_NAMES[returnView]}`
+            : "Visualizer"
+        }
+        onClick={toggleVisualizer}
       >
         <VisualizerIcon size={16} aria-hidden="true" />
       </button>
+      {!phone && <QueueButton />}
       <div className="volume">
         <button
           type="button"
           className="icon-button"
           aria-label={volume === 0 ? "Unmute" : "Mute"}
+          title={volume === 0 ? "Unmute" : "Mute"}
           onClick={toggleMute}
         >
           {volume === 0 ? (

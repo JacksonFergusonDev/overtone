@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
+import { plural } from "../lib/format";
 import type {
   ExportSettings,
   MetadataField,
@@ -110,10 +111,14 @@ const LABEL: Record<BackgroundKind, string> = {
 };
 
 /** The running background job's progress line, or null. */
-export function backgroundLabel(): string | null {
-  const job = useJobs.getState().background;
+export function backgroundLabel(
+  job = useJobs.getState().background,
+): string | null {
   if (!job.running || !job.kind) return null;
-  const count = job.total > 0 ? ` ${job.done} of ${job.total}` : "…";
+  const count =
+    job.total > 0
+      ? ` ${job.done.toLocaleString()} of ${job.total.toLocaleString()}`
+      : "…";
   return `${LABEL[job.kind]}${count}`;
 }
 
@@ -164,7 +169,7 @@ export const runLookup = (trackIds: TrackId[] | null) =>
     "lookup",
     (onProgress) => backend.lookupTracks(trackIds, onProgress),
     (r) =>
-      `Looked up ${r.looked_up} track(s): ${r.matched} matched, ${r.suggestions_added} suggestion(s) to review`,
+      `Looked up ${plural(r.looked_up, "track")}: ${r.matched} matched, ${plural(r.suggestions_added, "suggestion")} to review`,
   );
 
 /**
@@ -190,15 +195,17 @@ export const runMusicMap = (trackIds: TrackId[] | null) =>
       }
       const parts: string[] = [];
       if (r.analyzed > 0)
-        parts.push(`Mapped ${r.mapped} of ${r.analyzed} track(s)`);
+        parts.push(`Mapped ${r.mapped} of ${plural(r.analyzed, "track")}`);
       if (r.grids_checked > 0)
         parts.push(
-          `Checked ${r.grids_checked} beat grid(s), ${r.grids_flagged} to check by ear`,
+          `Checked ${plural(r.grids_checked, "beat grid")}, ${r.grids_flagged} to check by ear`,
         );
       if (r.failed.length > 0)
         parts.push(`${r.failed.length} couldn't be read`);
       if (r.grid_failed.length > 0)
-        parts.push(`${r.grid_failed.length} beat grid(s) couldn't be checked`);
+        parts.push(
+          `${plural(r.grid_failed.length, "beat grid")} couldn't be checked`,
+        );
       if (r.skipped > 0) parts.push(`${r.skipped} left for next time`);
       return parts.join(", ") || null;
     },
@@ -209,7 +216,7 @@ export const runIntegrity = (trackIds: TrackId[] | null) =>
     "integrity",
     (onProgress) => backend.checkIntegrity(trackIds, onProgress),
     (r) =>
-      `Checked ${r.checked} file(s): ${r.damaged.length} with errors in the music, ${r.edge_only} with harmless junk at the edges${
+      `Checked ${plural(r.checked, "file")}: ${r.damaged.length} with errors in the music, ${r.edge_only} with harmless junk at the edges${
         r.unsupported > 0
           ? `, ${r.unsupported} couldn't be checked (format not supported)`
           : ""
@@ -226,7 +233,7 @@ export const runExport = (
     (onProgress) =>
       backend.exportTracks(trackIds, folder, settings, onProgress),
     (r) =>
-      `Exported ${r.exported.length} copy(ies)${r.failures.length ? `, ${r.failures.length} failed` : ""}`,
+      `Exported ${plural(r.exported.length, "copy", "copies")}${r.failures.length ? `, ${r.failures.length} failed` : ""}`,
   );
 
 export const runPlayerExport = (
@@ -239,7 +246,7 @@ export const runPlayerExport = (
     (onProgress) =>
       backend.exportForPlayers(trackIds, folder, players, onProgress),
     (r) =>
-      `Exported ${r.exported.length} track(s)${r.skipped.length ? `, ${r.skipped.length} left out` : ""}${r.failures.length ? `, ${r.failures.length} failed` : ""}`,
+      `Exported ${plural(r.exported.length, "track")}${r.skipped.length ? `, ${r.skipped.length} left out` : ""}${r.failures.length ? `, ${r.failures.length} failed` : ""}`,
   );
 
 export const runConvert = (trackIds: TrackId[] | null) =>
@@ -247,7 +254,7 @@ export const runConvert = (trackIds: TrackId[] | null) =>
     "convert",
     (onProgress) => backend.convertTracks(trackIds, onProgress),
     (r) =>
-      `Converted and verified ${r.converted.length} track(s) to FLAC${r.failures.length ? `, ${r.failures.length} failed` : ""}`,
+      `Converted and verified ${plural(r.converted.length, "track")} to FLAC${r.failures.length ? `, ${r.failures.length} failed` : ""}`,
   );
 
 function failures(r: MirrorReport): string {
@@ -261,7 +268,7 @@ export const runRepair = (trackIds: TrackId[] | null) =>
     "repair",
     () => backend.repairTracks(trackIds),
     (r) =>
-      `Repaired and verified ${r.repaired.length} track(s); the copies wait for relocation${r.failures.length ? `, ${r.failures.length} failed` : ""}`,
+      `Repaired and verified ${plural(r.repaired.length, "track")}; the copies wait for relocation${r.failures.length ? `, ${r.failures.length} failed` : ""}`,
   );
 
 /** Shows what a repair writes and leaves out, then repairs on confirm. */
@@ -303,7 +310,7 @@ export const runWriteTags = (trackIds: TrackId[] | null) =>
     "write",
     (onProgress) => backend.writeTags(trackIds, onProgress),
     (r) =>
-      `Wrote your values into ${r.written.length} file(s)${r.unchanged.length ? `, ${r.unchanged.length} already matched` : ""}${failures(r)}`,
+      `Wrote your values into ${plural(r.written.length, "file")}${r.unchanged.length ? `, ${r.unchanged.length} already matched` : ""}${failures(r)}`,
   );
 
 const FIELD_NAME: Partial<Record<MetadataField, string>> = {
@@ -337,7 +344,9 @@ export async function writeTagsWithConfirm(
           (c) =>
             `${fieldName(c.field)}: ${c.before ?? "blank"} → ${c.after ?? "blank"}`,
         )
-      : [`${changes.length} value(s) in ${plans.length} file(s).`];
+      : [
+          `${plural(changes.length, "value")} in ${plural(plans.length, "file")}.`,
+        ];
   lines.push(
     "Each write is checked before it replaces the file: Serato cues, artwork, other tags, and the audio stay exactly as they are. Overtone keeps the original values so you can restore them.",
   );
@@ -354,7 +363,7 @@ export const runRestoreTags = (trackIds: TrackId[] | null) =>
     "write",
     () => backend.restoreOriginalTags(trackIds),
     (r) =>
-      `Restored the original values in ${r.written.length} file(s)${failures(r)}`,
+      `Restored the original values in ${plural(r.written.length, "file")}${failures(r)}`,
   );
 
 export async function cancelBackground(): Promise<void> {

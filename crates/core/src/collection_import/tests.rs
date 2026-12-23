@@ -727,4 +727,74 @@ mod multi_source {
             .expect("additive refresh");
         assert_eq!(library.tracks_in_vibe(late.id).expect("members").len(), 3);
     }
+
+    #[test]
+    fn sets_folders_are_excluded_from_batch_import() {
+        let tmp = TempDir::new().expect("tempdir");
+        let root = tmp.path().join("Music");
+        let house = root.join("House");
+        let sets_dir = root.join("Recorded Sets");
+        let subcrates = tmp.path().join("_Serato_/Subcrates");
+        for folder in [&house, &sets_dir, &subcrates] {
+            std::fs::create_dir_all(folder).expect("folder");
+        }
+        let track = audio(&house.join("track.wav"));
+        let recording = audio(&sets_dir.join("mix.wav"));
+        crate_file(&subcrates.join("Club.crate"), &[&track, &recording]);
+
+        let library = Library::open_in_memory().expect("library");
+        let canonical_sets = sets_dir
+            .canonicalize()
+            .expect("canonical")
+            .to_str()
+            .expect("UTF-8")
+            .to_owned();
+        library
+            .save_set_folders(&[canonical_sets])
+            .expect("set folder");
+
+        let folder_rules = CollectionRules {
+            mirror: true,
+            ..CollectionRules::default()
+        };
+        let mut crate_rules = PlaylistRules::default();
+        crate_rules.groups.insert(
+            "Club.crate".to_owned(),
+            PlaylistAction::New {
+                path: "Club".to_owned(),
+            },
+        );
+        let sources = vec![
+            CollectionSource::Folder {
+                path: root.to_string_lossy().into_owned(),
+                rules: Some(folder_rules),
+            },
+            CollectionSource::Serato {
+                path: subcrates.to_string_lossy().into_owned(),
+                rules: Some(crate_rules),
+            },
+        ];
+
+        let plan = plan_collection_batch(&library, sources, Vec::new()).expect("preview");
+        assert_eq!(plan.preview.new_tracks, 1);
+        assert!(
+            plan.preview.folders[0]
+                .folders
+                .iter()
+                .all(|folder| folder.relative != "Recorded Sets"),
+            "Sets folder should be excluded from folder discovery"
+        );
+        let playlist = plan.preview.playlists[1].as_ref().expect("playlist");
+        assert_eq!(playlist.groups[0].unavailable.len(), 1);
+        assert!(
+            playlist.groups[0].unavailable[0]
+                .reason
+                .contains("Sets folder")
+        );
+
+        apply_collection_batch(&library, &plan, tmp.path(), |_, _, _| Ok(())).expect("apply");
+        let tracks = library.tracks().expect("tracks");
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].path, track);
+    }
 }

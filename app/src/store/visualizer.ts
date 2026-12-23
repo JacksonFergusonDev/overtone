@@ -10,6 +10,15 @@ export type VisualizerScene =
 
 export type VisualizerSelection = VisualizerScene | "shuffle";
 
+export const VISUALIZER_ORDER: readonly VisualizerScene[] = [
+  "particles",
+  "blackHole",
+  "pulsar",
+  "ink",
+  "fractal",
+  "oscilloscope",
+];
+
 export interface VisualizerState {
   scene: VisualizerSelection;
   sceneBars: SceneBars;
@@ -45,7 +54,7 @@ function saveOn(key: string, on: boolean): void {
 }
 
 const initialState: VisualizerState = {
-  scene: "pulsar",
+  scene: VISUALIZER_ORDER[0],
   sceneBars: 8,
   fullscreen: false,
   hdr: savedOn(HDR_KEY),

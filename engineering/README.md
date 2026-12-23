@@ -45,6 +45,8 @@
 - [Changelog notes: one file per change](decisions/changelog-notes.md)
 - [System media integration: Now Playing, media keys, and display sleep](decisions/system-media-integration.md)
 - [GPU visualizers in Rust with wgpu](decisions/gpu-visualizers.md)
+- [Play queue and what plays next](decisions/play-queue.md)
+- [DJ Sets catalog and recording analysis](decisions/dj-sets.md)
 - [Playback output: resampling, downmixing, and device choice](decisions/playback-resampling.md)
 - [Open source projects to port from or study](decisions/oss-reference-projects.md)
 - [Apple on-device AI: Music Understanding, Foundation Models, and the rest](decisions/apple-on-device-ai.md)
@@ -59,8 +61,8 @@
 - [Scripts: Python toolchain and what is written in what](scripts.md)
 - [Platform boundary: what Linux can verify and what needs Apple Silicon](platform-boundary.md)
 - [Implementation roadmap](plans/implementation-roadmap.md)
-- [Desktop UI plan](plans/desktop-ui.md)
-- [Import Collection and nested vibes](plans/collection-import.md)
+- [Desktop UI plan (built, historical)](plans/desktop-ui.md)
+- [Import Collection and nested vibes](plans/collection-import.md), with its [label matching](plans/collection-import-matching.md) and [evaluation](plans/collection-import-evaluation.md)
 - [Phase 6 plan: metadata provenance, lookup, ffmpeg, and format conversion](plans/metadata-and-conversion.md)
 - [Music Understanding integration plan](plans/music-understanding.md)
 - [Quick Double plan](plans/quick-double.md)
@@ -69,3 +71,15 @@
 - [Desktop-to-mobile companion sync plan](plans/desktop-companion-sync.md)
 - [Home server sync plan](plans/home-server-sync.md)
 - [Serverless file sync + oplog plan (deferred)](plans/syncthing-oplog-sync.md)
+
+## Spikes
+
+Measurements and research behind the decisions, kept as they were written.
+
+- [Apple on-device AI programs](spikes/apple-ai/README.md)
+- [Beat tracker agreement](spikes/beat-tracker-agreement.md)
+- [Compute unit usage](spikes/compute-unit-usage.md)
+- [Crate evaluations](spikes/crate-evaluations/README.md)
+- [Music analysis alternatives](spikes/music-analysis-alternatives/research.md) and [results](spikes/music-analysis-alternatives/results.md)
+- [Quality detection survey](spikes/quality-detection-survey.md)
+- [Relocation: paths](spikes/relocation/paths.md) and [Rekordbox](spikes/relocation/rekordbox.md)

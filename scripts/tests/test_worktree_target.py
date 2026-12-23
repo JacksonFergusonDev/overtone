@@ -46,6 +46,7 @@ def nothing_of_the_real_checkout(
     for name in [name for name in os.environ if name.startswith("GIT_")]:
         monkeypatch.delenv(name)
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    monkeypatch.setenv("HOME", str(tmp_path))
 
 
 @pytest.fixture(autouse=True)
@@ -319,6 +320,8 @@ def test_prune_spares_recent_builds_and_busy_folders(tmp_path: Path) -> None:
         ("repo/.codex/worktrees/one", "0" * 40, 0),
         ("repo/.antigravity/worktrees/one", "0" * 40, 0),
         ("codex/worktrees/ab/repo", "0" * 40, 0),
+        (".gemini/antigravity/worktrees/repo/one", "0" * 40, 0),
+        (".gemini/antigravity/elsewhere/one", "0" * 40, 1),
     ],
 )
 def test_only_creating_a_worktree_in_an_unexpected_place_fails(
@@ -410,3 +413,15 @@ def test_prune_reaches_android_builds_and_waits_for_them(tmp_path: Path) -> None
         assert wt.prune(target, 0, time.time(), work) == 0
     assert wt.prune(target, 0, time.time(), work) > 0
     assert not old.exists()
+
+
+def test_discovers_registered_antigravity_build_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repo"
+    worktree = tmp_path / ".gemini" / "antigravity" / "worktrees" / "repo" / "one"
+    target = build(worktree / "target")
+    other = build(tmp_path / ".gemini" / "elsewhere" / "target")
+    monkeypatch.setattr(wt, "registered_worktrees", lambda _: [worktree, other.parent])
+
+    assert wt.worktree_targets(root) == [target]

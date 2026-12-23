@@ -14,7 +14,7 @@ overtone-cli ls --import-problems
 
 `overtone-cli show <track>` lists every finding for one track, with the specifics, such as "the header says 6:12, but the frames stop at 4:48". `ls --import-issue <issue>` lists tracks with one kind of finding, such as `ls --import-issue truncated`.
 
-In the desktop app, choose the **May not import** chip in the Library to list those tracks. The inspector's **Sound** section lists each finding for the selected track. The **Sync** view warns when tracks in your vibes may not import. Syncing still includes them, so you decide.
+In the desktop app, choose the **May not import** chip in **All Tracks** to list those tracks. The inspector's **Sound** section lists each finding for the selected track. The **Sync** view warns when tracks in your vibes may not import. Syncing still includes them, so you decide.
 
 ## What the findings mean
 

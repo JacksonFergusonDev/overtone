@@ -6,6 +6,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { useDialogFocus } from "../hooks/useDialogFocus";
 import { errorMessage } from "../lib/backend";
 import { fuzzyRank } from "../lib/fuzzy";
 import { keyLabel } from "../lib/platform";
@@ -32,16 +33,15 @@ export function QuickTagPalette() {
   const tracks = useLibrary((s) => s.tracks);
   const recent = useUi((s) => s.recentVibes);
   const [query, setQuery] = useState("");
+  // Follows the arrow keys, or the pointer once it moves. A pointer that was
+  // already resting where the list opened must not pick a vibe for Enter.
   const [active, setActive] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    inputRef.current?.focus();
-    return () => previous?.focus?.();
-  }, []);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(dialogRef, inputRef);
 
   const coverage = useMemo(() => {
     const counts = new Map<number, number>();
@@ -87,6 +87,13 @@ export function QuickTagPalette() {
   }, [query, vibes, recent, coverage, createPath]);
 
   const activeIndex = Math.min(active, Math.max(0, options.length - 1));
+
+  // The arrow keys can move past the end of what a long list shows.
+  useEffect(() => {
+    document
+      .getElementById(optionId(activeIndex))
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [activeIndex]);
 
   const choose = async (option: Option | undefined) => {
     if (!option || busy || targets.length === 0) return;
@@ -148,6 +155,7 @@ export function QuickTagPalette() {
       }
     >
       <div
+        ref={dialogRef}
         className="palette"
         role="dialog"
         aria-modal="true"
@@ -196,7 +204,7 @@ export function QuickTagPalette() {
                   role="option"
                   aria-selected={isActive}
                   className={`palette-option${isActive ? " active" : ""}`}
-                  onMouseEnter={() => setActive(index)}
+                  onMouseMove={() => setActive(index)}
                   onClick={() => void choose(option)}
                 >
                   <Plus size={14} aria-hidden="true" />
@@ -219,7 +227,7 @@ export function QuickTagPalette() {
                       : false
                 }
                 className={`palette-option${isActive ? " active" : ""}`}
-                onMouseEnter={() => setActive(index)}
+                onMouseMove={() => setActive(index)}
                 onClick={() => void choose(option)}
               >
                 <span

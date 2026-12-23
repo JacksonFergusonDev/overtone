@@ -39,7 +39,7 @@ Stills of Nebula Forge, Liquid Chrome Kaleidoscope and Event Horizon look like c
 
 - **Kind.** It is neither a World (one physical thing the music pushes on) nor an Instrument (the signal shown accurately). It is a pattern generator whose picture is chosen by preset authors, which is the "pattern that gets brighter with the volume" case the guidelines exclude. A new kind needs maintainer approval, and the four-part request would have to say what the kick, bass, build, and drop each do in a preset. Presets answer that differently each time, so the engine cannot promise it.
 - **Rules it breaks:** "Leave darkness", "Use depth", "Few colors at once", "Modern film, not early computer graphics" (no HDR, no film curve), and "Each element gets its own reaction" (presets get the raw waveform and FFT, not our kick, bass, and drop events).
-- **Transitions.** Lactea blends presets itself, which would sit beside our six transitions.
+- **Transitions.** Lactea blends presets itself, which would sit beside our own transition between visualizers.
 
 ## Alternative: port MilkDrop-style feedback into the rig
 

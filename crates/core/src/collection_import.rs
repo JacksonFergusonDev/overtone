@@ -91,7 +91,7 @@ pub fn plan_collection(
     source: &Path,
     rules: Option<CollectionRules>,
 ) -> Result<CollectionPlan, CoreError> {
-    let discovery = walk_collection(source)?;
+    let discovery = walk_collection(source, &library.set_folders()?)?;
     plan_from(library, discovery, rules)
 }
 

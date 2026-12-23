@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { DjSet } from "../bindings/DjSet";
 import { backend, errorMessage } from "../lib/backend";
 import { boundaries, nextBoundary, type Boundary } from "../lib/arrangement";
 import { trackTitle } from "../lib/format";
@@ -9,12 +10,24 @@ import { clampTime } from "../lib/waveform";
 import { useCheck } from "./check";
 import { useLibrary } from "./library";
 import { musicMapOf } from "./musicMaps";
+import {
+  isPlayable,
+  nextQueued,
+  removeQueued,
+  sourceFor,
+  stepInSource,
+  tableSource,
+  useQueue,
+  type PlaySource,
+} from "./queue";
 import { currentVisibleIds } from "./selectors";
+import { chaptersOf, notesFor, updateSetNotes, useSets } from "./sets";
 import { notifyError } from "./toasts";
-import { activeTable, useUi } from "./ui";
+import { activeTable, useUi, type TableKey } from "./ui";
 
 export interface PlayerState {
   currentId: TrackId | null;
+  currentSet: DjSet | null;
   artwork: string | null;
   /** Active ad-hoc checked item when playing a file from Check view. */
   currentCheckId: number | null;
@@ -63,6 +76,7 @@ let unmutedVolume = savedVolume(UNMUTED_VOLUME_KEY, DEFAULT_VOLUME);
 
 const initialState: PlayerState = {
   currentId: null,
+  currentSet: null,
   artwork: null,
   currentCheckId: null,
   currentCheckTitle: null,
@@ -98,13 +112,19 @@ let loadRevision = 0;
  * that track and its position, and loads it again when you press play.
  */
 let lentToDouble = false;
+/**
+ * The set the engine holds, or null while `currentSet` is still loading or
+ * failed to load. Until then the engine reports the previous source, whose
+ * position must not be saved as the set's.
+ */
+let loadedSet: { path: string; ended: boolean } | null = null;
 
 /**
  * Quick Double registers its transport so system media controls can drive it
- * while its screen is open.
+ * while it has the audio.
  */
 export interface DoubleTransport {
-  /** Whether the Quick Double screen is open. */
+  /** Whether media commands are Quick Double's, not the library player's. */
   active(): boolean;
   playing(): boolean;
   togglePlay(): void;
@@ -171,10 +191,24 @@ function applyNativeState(native: PlaybackState): void {
     duration,
     error: native.error,
   });
+  if (
+    prev.currentSet &&
+    loadedSet?.path === prev.currentSet.path &&
+    !native.error
+  ) {
+    const path = prev.currentSet.path;
+    loadedSet.ended = native.ended;
+    const last = notesFor(path).position;
+    if (native.ended || !playing || Math.abs(last - native.position_sec) >= 5) {
+      updateSetNotes(path, {
+        position: native.ended ? 0 : native.position_sec,
+      });
+    }
+  }
   if (playing) startPolling();
   else stopPolling();
   if (prev.playing && native.ended && prev.currentId !== null) {
-    skip(1);
+    advance();
   }
 }
 
@@ -288,6 +322,7 @@ function stopPolling(): void {
 
 export function resetPlayer(): void {
   lentToDouble = false;
+  loadedSet = null;
   loadRevision += 1;
   transportRevision += 1;
   transportPending = false;
@@ -302,19 +337,26 @@ export function resetPlayer(): void {
 /**
  * Pauses the library player when Quick Double takes over the shared audio
  * engine, keeping the track and its position for when you press play again.
+ * Resolves once the engine has paused.
  */
-export function pauseForQuickDouble(): void {
+export function pauseForQuickDouble(): Promise<void> {
   lentToDouble = true;
   abandonDownload();
   const { playing, duration } = usePlayer.getState();
   const pos = playbackClock().position;
+  saveCurrentSetPosition();
   transportRevision += 1;
   transportPending = false;
   stopPolling();
   setClockAnchor(pos, duration, false);
   if (playing) {
     usePlayer.setState({ playing: false, position: pos });
+    queueTransport(async () => {
+      await backend.playerPause();
+      return null; // The position is already kept.
+    });
   }
+  return transport;
 }
 
 /** Why a track can't be played, or null if it can. */
@@ -327,37 +369,143 @@ export function unplayableReason(trackId: TrackId): string | null {
   return null;
 }
 
-export function playTrack(trackId: TrackId): void {
+function saveCurrentSetPosition(): void {
+  const player = usePlayer.getState();
+  if (
+    !player.currentSet ||
+    player.error ||
+    // Loading again or finished: the saved position is already right.
+    loadedSet?.path !== player.currentSet.path ||
+    loadedSet.ended ||
+    (player.position >= player.duration && player.duration > 0)
+  )
+    return;
+  updateSetNotes(player.currentSet.path, {
+    position: playbackClock().position,
+  });
+}
+
+export function playSet(
+  set: DjSet,
+  seconds = notesFor(set.path).position,
+): void {
+  saveCurrentSetPosition();
+  loadedSet = null;
+  lentToDouble = false;
+  abandonDownload();
+  const revision = loadRevision;
+  const duration = (set.properties.duration_ms ?? 0) / 1000;
+  const position =
+    duration > 0 && seconds >= duration - 1 ? 0 : Math.max(0, seconds);
+  updateSetNotes(set.path, { playedAt: Date.now(), position });
+  setClockAnchor(position, duration, true);
+  usePlayer.setState({
+    currentId: null,
+    currentSet: set,
+    currentCheckId: null,
+    currentCheckTitle: null,
+    currentCheckSubtitle: null,
+    artwork: null,
+    playing: true,
+    duration,
+    position,
+    error: null,
+  });
+  queueTransport(async () => {
+    const native = await backend.setPlay(set.path, position);
+    if (revision === loadRevision) {
+      loadedSet = { path: set.path, ended: native.ended };
+      usePlayer.setState({ artwork: native.artwork ?? null });
+    }
+    return native;
+  });
+}
+
+// A refresh can replace the playing set's record, such as after its tags change.
+useSets.subscribe((state, before) => {
+  const { currentSet } = usePlayer.getState();
+  if (!currentSet || state.catalog === before.catalog) return;
+  const fresh = state.catalog?.recordings.find(
+    (set) => set.path === currentSet.path,
+  );
+  if (fresh && fresh !== currentSet) usePlayer.setState({ currentSet: fresh });
+});
+
+/** The track, if it can be played. Shows why if it can't. */
+function playableTrack(trackId: TrackId): Track | undefined {
   const reason = unplayableReason(trackId);
   if (reason) {
     notifyError(reason);
-    return;
+    return undefined;
   }
-  const track = useLibrary.getState().tracks.get(trackId);
-  if (!track) return;
+  return useLibrary.getState().tracks.get(trackId);
+}
+
+/** Makes `track` the current one and plays it from `seconds`. */
+function startTrack(track: Track, seconds = 0): void {
   const duration = (track.properties.duration_ms ?? 0) / 1000;
-  setClockAnchor(0, duration, true);
+  const position =
+    duration > 0 ? clampTime(seconds, duration) : Math.max(0, seconds);
+  saveCurrentSetPosition();
+  setClockAnchor(position, duration, true);
   usePlayer.setState({
-    currentId: trackId,
+    currentId: track.id,
+    currentSet: null,
     artwork: null,
     currentCheckId: null,
     currentCheckTitle: null,
     currentCheckSubtitle: null,
     playing: true,
-    position: 0,
+    position,
     duration,
     error: null,
   });
   loadCurrentTrack(track);
 }
 
+/**
+ * Plays a track now. The list it is in, `table` or else the one on screen,
+ * is what playback goes on with. The queue stays as it is.
+ */
+export function playTrack(trackId: TrackId, table?: TableKey): void {
+  const track = playableTrack(trackId);
+  if (!track) return;
+  useQueue.setState({ source: sourceFor(trackId, table) });
+  startTrack(track);
+}
+
+/** Plays a queued track now and takes it out of the queue. */
+export function playQueued(key: number): void {
+  const entry = useQueue.getState().entries.find((e) => e.key === key);
+  const track = entry && playableTrack(entry.trackId);
+  if (!track) return;
+  removeQueued(key);
+  startTrack(track);
+}
+
+/** Plays the track at `index` in `source`, and goes on from there. */
+function playInSource(source: PlaySource, index: number): void {
+  const track = playableTrack(source.ids[index]);
+  if (!track) return;
+  useQueue.setState({ source: { ...source, index } });
+  startTrack(track);
+}
+
+/** Jumps to the track at `index` in the list that is playing. */
+export function playFromSource(index: number): void {
+  const { source } = useQueue.getState();
+  if (source) playInSource(source, index);
+}
+
 export function playCheckedItem(item: CheckedFile): void {
   lentToDouble = false;
   abandonDownload();
   const duration = (item.duration_ms ?? 0) / 1000;
+  saveCurrentSetPosition();
   setClockAnchor(0, duration, true);
   usePlayer.setState({
     currentId: null,
+    currentSet: null,
     artwork: null,
     currentCheckId: item.id,
     currentCheckTitle: item.display_path,
@@ -382,9 +530,11 @@ export function playCheckedItemAt(item: CheckedFile, seconds: number): void {
   const duration = (item.duration_ms ?? 0) / 1000;
   const target =
     duration > 0 ? clampTime(seconds, duration) : Math.max(0, seconds);
+  saveCurrentSetPosition();
   setClockAnchor(target, duration, true);
   usePlayer.setState({
     currentId: null,
+    currentSet: null,
     artwork: null,
     currentCheckId: item.id,
     currentCheckTitle: item.display_path,
@@ -414,35 +564,17 @@ export function playTrackAt(trackId: TrackId, seconds: number): void {
     seek(seconds);
     return;
   }
-  const reason = unplayableReason(trackId);
-  if (reason) {
-    notifyError(reason);
-    return;
-  }
-  const track = useLibrary.getState().tracks.get(trackId);
+  const track = playableTrack(trackId);
   if (!track) return;
-  const duration = (track.properties.duration_ms ?? 0) / 1000;
-  const target =
-    duration > 0 ? clampTime(seconds, duration) : Math.max(0, seconds);
-  setClockAnchor(target, duration, true);
-  usePlayer.setState({
-    currentId: trackId,
-    artwork: null,
-    currentCheckId: null,
-    currentCheckTitle: null,
-    currentCheckSubtitle: null,
-    playing: true,
-    position: target,
-    duration,
-    error: null,
-  });
-  loadCurrentTrack(track);
+  useQueue.setState({ source: sourceFor(trackId) });
+  startTrack(track, seconds);
 }
 
 export function togglePlay(): void {
   const {
     currentId,
     currentCheckId,
+    currentSet,
     playing,
     position,
     duration,
@@ -453,8 +585,9 @@ export function togglePlay(): void {
     usePlayer.setState({ playing: !playing });
     return;
   }
-  if (currentId === null && currentCheckId === null) {
-    // Nothing loaded yet: play the inspected track, or the focused row, or the first one.
+  if (currentId === null && currentCheckId === null && currentSet === null) {
+    // Nothing loaded yet: play the inspected track, or the queue, or the
+    // focused row, or the first one.
     const ui = useUi.getState();
     if (ui.view === "check") {
       const check = useCheck.getState();
@@ -467,11 +600,16 @@ export function togglePlay(): void {
       playTrack(ui.inspectedTrackId);
       return;
     }
-    const key = activeTable();
-    if (!key) return;
+    const queued = nextQueued();
+    if (queued) {
+      playQueued(queued.key);
+      return;
+    }
+    // Views without a table, such as Vibes, play from the library.
+    const key = activeTable() ?? "library";
     const ids = currentVisibleIds(key);
     const target = ui.tables[key].selection.cursor ?? ids[0];
-    if (target !== undefined) playTrack(target);
+    if (target !== undefined) playTrack(target, key);
     return;
   }
   if (playing) {
@@ -487,6 +625,11 @@ export function togglePlay(): void {
       reclaimFromDouble(position);
       return;
     }
+    if (currentSet && !loadedSet && !transportPending) {
+      // It failed to load, so the engine still holds something else.
+      playSet(currentSet);
+      return;
+    }
     queueTransport(() => backend.playerPlay());
   }
 }
@@ -496,7 +639,11 @@ export function togglePlay(): void {
  * engine, and plays it from where it was paused.
  */
 function reclaimFromDouble(position: number): void {
-  const { currentId, currentCheckId } = usePlayer.getState();
+  const { currentId, currentCheckId, currentSet } = usePlayer.getState();
+  if (currentSet) {
+    playSet(currentSet, position);
+    return;
+  }
   if (currentId !== null) {
     const track = useLibrary.getState().tracks.get(currentId);
     if (track) loadCurrentTrack(track);
@@ -550,25 +697,59 @@ export function seekFraction(fraction: number): void {
 }
 
 /**
- * Plays the next (+1) or previous (-1) playable track in the current table
- * order, skipping missing files. Starts from the focused row if nothing has
- * played yet.
+ * Plays the next (1) or previous (-1) track, skipping missing files. Next
+ * takes from the queue first, then goes on with the list you started from.
+ * Previous goes back through that list only. During a queued track, that
+ * means the track it came after. During a DJ set, both move by chapter and the
+ * queue waits.
  */
 export function skip(direction: 1 | -1): void {
-  const key = activeTable() ?? "library";
-  const ids = currentVisibleIds(key);
-  if (ids.length === 0) return;
-  const { currentId } = usePlayer.getState();
-  const from = currentId ?? useUi.getState().tables[key].selection.cursor;
-  let index = from === null ? -1 : ids.indexOf(from);
-  if (index < 0 && direction < 0) index = ids.length;
-  const tracks = useLibrary.getState().tracks;
-  for (let i = index + direction; i >= 0 && i < ids.length; i += direction) {
-    if (tracks.get(ids[i])?.missing_since === null) {
-      playTrack(ids[i]);
-      return;
-    }
+  const set = usePlayer.getState().currentSet;
+  if (set) {
+    const chapters = chaptersOf(set);
+    const position = playbackClock().position;
+    const chapter =
+      direction === 1
+        ? chapters.find((entry) => entry.start_sec > position + 0.25)
+        : chapters
+            .slice()
+            .reverse()
+            .find((entry) => entry.start_sec < position - 2);
+    if (chapter) seek(chapter.start_sec);
+    else seekBy(direction === 1 ? 30 : -15);
+    return;
   }
+  const queued = direction > 0 ? nextQueued() : undefined;
+  if (queued) {
+    playQueued(queued.key);
+    return;
+  }
+  const { currentId } = usePlayer.getState();
+  let { source } = useQueue.getState();
+  if (source === null) {
+    // Nothing has played from a list yet: start from the focused row.
+    const key = activeTable() ?? "library";
+    const { cursor } = useUi.getState().tables[key].selection;
+    source = tableSource(key, cursor);
+  } else if (
+    direction < 0 &&
+    source.index >= 0 &&
+    source.ids[source.index] !== currentId &&
+    isPlayable(source.ids[source.index])
+  ) {
+    playInSource(source, source.index);
+    return;
+  }
+  const target = stepInSource(source, direction);
+  if (target !== null) playInSource(source, target);
+}
+
+/**
+ * Goes on after a track ends. If only queued tracks have played, there is
+ * no list to go on with, so playback stops with the queue.
+ */
+function advance(): void {
+  if (nextQueued() || useQueue.getState().source !== null) skip(1);
 }
 
 /**
@@ -605,14 +786,15 @@ export function restoreVolume(): void {
 /**
  * Carries out a command from media keys, Control Center, or AirPods the
  * same way the player bar's buttons do, so next and previous follow the
- * current table order.
+ * queue and the list you started from.
  */
 export function handleMediaCommand(command: MediaCommand): void {
   if (doubleTransport?.active()) {
     handleDoubleMediaCommand(doubleTransport, command);
     return;
   }
-  const { currentId, currentCheckId, playing } = usePlayer.getState();
+  const { currentId, currentCheckId, currentSet, playing } =
+    usePlayer.getState();
   switch (command.kind) {
     case "play":
       if (!playing) togglePlay();
@@ -630,13 +812,13 @@ export function handleMediaCommand(command: MediaCommand): void {
       skip(-1);
       break;
     case "seek":
-      if (currentId !== null || currentCheckId !== null)
+      if (currentId !== null || currentCheckId !== null || currentSet !== null)
         seek(command.position_sec);
       break;
   }
 }
 
-/** Sends a media command to Quick Double while its screen is open. */
+/** Sends a media command to Quick Double while it has the audio. */
 function handleDoubleMediaCommand(
   double: DoubleTransport,
   command: MediaCommand,
@@ -665,6 +847,7 @@ function handleDoubleMediaCommand(
 
 /** Starts receiving system media commands. Call once at startup. */
 export function subscribeMediaCommands(): void {
+  window.addEventListener("pagehide", saveCurrentSetPosition);
   void backend.mediaSubscribe(handleMediaCommand).catch(() => {
     // Media keys are a convenience; playback works without them.
   });

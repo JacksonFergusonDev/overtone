@@ -307,7 +307,7 @@ describe("system media commands", () => {
     expect(backend.playerSeek).toHaveBeenLastCalledWith(12);
   });
 
-  it("follows the table order for next and previous", async () => {
+  it("follows the list order for next and previous", async () => {
     vi.useFakeTimers();
     useLibrary.setState({
       tracks: new Map(TRACKS.map((track) => [track.id, track])),

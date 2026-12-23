@@ -85,19 +85,19 @@ describe("Visualizer fullscreen and controls", () => {
     const { user, container } = await openVisualizer();
     await user.click(screen.getByRole("button", { name: "Fullscreen" }));
     expect(container.querySelector(".app")).toHaveClass("immersive");
-    await user.click(screen.getByRole("button", { name: /^Library/ }));
+    await user.click(screen.getByRole("button", { name: /^All Tracks/ }));
     expect(useVisualizer.getState().fullscreen).toBe(false);
     expect(container.querySelector(".app")).not.toHaveClass("immersive");
   });
 
   it("steps through scenes with [ and ] and toggles Shuffle with S", async () => {
     const { user } = await openVisualizer();
-    expect(useVisualizer.getState().scene).toBe("pulsar");
+    expect(useVisualizer.getState().scene).toBe("particles");
     await user.keyboard("]");
-    expect(useVisualizer.getState().scene).toBe("ink");
+    expect(useVisualizer.getState().scene).toBe("blackHole");
     // "[[" is how user-event types one "[".
     await user.keyboard("[[[[[[[[[[");
-    expect(useVisualizer.getState().scene).toBe("fractal");
+    expect(useVisualizer.getState().scene).toBe("pulsar");
     await user.keyboard("s");
     expect(useVisualizer.getState().scene).toBe("shuffle");
     expect(screen.getByRole("button", { name: "Shuffle" })).toHaveAttribute(
@@ -112,7 +112,7 @@ describe("Visualizer fullscreen and controls", () => {
     const { user } = await renderApp();
     await user.keyboard("f]");
     expect(useVisualizer.getState().fullscreen).toBe(false);
-    expect(useVisualizer.getState().scene).toBe("pulsar");
+    expect(useVisualizer.getState().scene).toBe("particles");
   });
 
   it("selects the Oscilloscope and Fractal scenes from the scene controls", async () => {

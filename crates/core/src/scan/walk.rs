@@ -40,16 +40,19 @@ pub(super) struct RootWalk {
 
 /// Walks `root` without following symlinks. Returns `None` when the root
 /// itself is unreachable, such as an unplugged drive.
-pub(super) fn walk_root(root: &Path, on_found: &mut dyn FnMut(usize)) -> Option<RootWalk> {
-    walk_root_with_folders(root, on_found, &mut |_| {})
-}
-
 pub(super) fn walk_root_with_folders(
     root: &Path,
+    excluded: &[String],
     on_found: &mut dyn FnMut(usize),
     on_folder: &mut dyn FnMut(&Path),
 ) -> Option<RootWalk> {
     let canonical = std::fs::canonicalize(root).ok().filter(|p| p.is_dir())?;
+    if excluded.iter().any(|path| canonical.starts_with(path)) {
+        return Some(RootWalk {
+            root: canonical.to_string_lossy().into_owned(),
+            ..RootWalk::default()
+        });
+    }
     let Some(root_str) = canonical.to_str() else {
         return Some(RootWalk {
             root: root.to_string_lossy().into_owned(),
@@ -70,7 +73,11 @@ pub(super) fn walk_root_with_folders(
     let entries = WalkDir::new(&canonical)
         .follow_links(false)
         .into_iter()
-        .filter_entry(|entry| entry.depth() == 0 || !is_skipped(entry));
+        .filter_entry(|entry| {
+            entry.depth() == 0
+                || (!is_skipped(entry)
+                    && !excluded.iter().any(|path| entry.path() == Path::new(path)))
+        });
     let mut reported = 0;
     for entry in entries {
         match entry {

@@ -59,7 +59,7 @@ Particles has almost no smooth dark gradient: the background is black and the bl
 
 ## Risks and open questions
 
-- **Flashing.** Brighter peaks make a flash brighter. `visualizers.md` already says no full-screen flashes; HDR peaks in glints would need to stay small and local, and `transition::flashes` was written for SDR.
+- **Flashing.** Brighter peaks make a flash brighter. `visualizers.md` already says no full-screen flashes; HDR peaks in glints would need to stay small and local.
 - **Transitions and the held frame** blend and blit in `config.format`. They were not run on `Rgba16Float`, so how they behave there is unknown.
 - **Other platforms.** Windows (DXGI scRGB) and Android have their own paths in wgpu and weren't tried. Keep this macOS-only and opt-in until they are.
 - **The look.** What gets above 1.0 is an artistic choice (which hits, how far). The spike only proves it can be drawn.

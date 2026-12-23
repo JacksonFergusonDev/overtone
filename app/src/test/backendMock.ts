@@ -55,6 +55,19 @@ function createBackend(): Mocked<Backend> {
       async (trackId: number) =>
         TRACKS.find((t) => t.id === trackId) ?? TRACKS[0],
     ),
+    setCatalog: vi.fn(async () => ({
+      folders: [],
+      recordings: [],
+      unavailable: [],
+    })),
+    setAddFolder: vi.fn(),
+    setRemoveFolder: vi.fn(),
+    setOpenLink: vi.fn(async () => undefined),
+    setArtwork: vi.fn(async () => null),
+    setAnalysis: vi.fn(),
+    setWaveformPreview: vi.fn(async () => null),
+    setPrepareAnalysis: vi.fn(async () => null),
+    setPlay: vi.fn(),
     listVibes: vi.fn(async () => VIBES),
     damagedTracks: vi.fn(async () => []),
     importProblemTracks: vi.fn(async () => []),
@@ -228,7 +241,7 @@ function createBackend(): Mocked<Backend> {
         const totalSec =
           (request.pre_roll_bars + request.post_drop_bars) * barSec;
         const nudge = request.nudge_ms ?? -3.5;
-        doublePlayback = {
+        const loaded = {
           active: true,
           playing: request.autoplay,
           position_sec: Math.max(0, dropSec - 8 * barSec),
@@ -242,6 +255,8 @@ function createBackend(): Mocked<Backend> {
           bar_offset_b: request.bar_offset_b,
           error: null,
         };
+        // The engine keeps a playing library track.
+        if (!player.playing) doublePlayback = loaded;
         return {
           plan: {
             deck_a: {
@@ -347,7 +362,9 @@ function createBackend(): Mocked<Backend> {
             bass_owner: request.bass_owner,
             stretch_mode: request.stretch_mode,
           },
-          state: { ...doublePlayback },
+          state: player.playing
+            ? { ...loaded, active: false, playing: false }
+            : { ...loaded },
         };
       },
     ),

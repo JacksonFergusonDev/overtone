@@ -1,3 +1,4 @@
+import { ArrowLeft, FolderOpen } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useState } from "react";
@@ -186,201 +187,229 @@ export function CollectionImportView() {
           disabled={busy === "apply"}
           onClick={() => goTo("library")}
         >
-          Library
+          <ArrowLeft size={14} aria-hidden="true" /> All Tracks
         </button>
       </header>
-      <div className="collection-workspace" inert={busy !== null}>
-        <div className="collection-toolbar">
-          {(Object.keys(sourceOptions) as CollectionSource["kind"][]).map(
-            (kind) => (
-              <button
-                type="button"
-                className="btn btn-small"
-                key={kind}
-                onClick={() => void pick(kind)}
-              >
-                {sourceOptions[kind].button}
-              </button>
-            ),
-          )}
-        </div>
-        {busy && (
-          <p className="dim" role="status">
-            {busy === "preview"
-              ? "Planning collection import…"
-              : "Applying collection import…"}
+      {busy && (
+        <p className="dim" role="status">
+          {busy === "preview"
+            ? "Planning collection import…"
+            : "Indexing tracks and applying vibe assignments…"}
+        </p>
+      )}
+      {error && (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      )}
+      {sources.length === 0 && !busy && (
+        <div className="empty">
+          <p>
+            Add music folders, Serato crates, or Rekordbox XML playlists to
+            review how they map to vibes together. Your files stay where they
+            are.
           </p>
-        )}
-        {error && (
-          <p className="error-text" role="alert">
-            {error}
-          </p>
-        )}
-        {sources.length > 0 && (
           <div className="collection-toolbar">
-            <label className="collection-toolbar">
-              Source
-              <select
-                value={active}
-                onChange={(event) =>
-                  setActive(Number(event.currentTarget.value))
-                }
-              >
-                {sources.map(({ kind, path }, index) => (
-                  <option key={`${kind}:${path}`} value={index}>
-                    {path}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              className="btn btn-small"
-              onClick={() => void remove()}
-            >
-              Remove source
-            </button>
-          </div>
-        )}
-        {result ? (
-          <div role="status">
-            <p>
-              {result.indexed} tracks indexed · {result.assigned} vibe
-              assignments added
-            </p>
-            {result.warnings.length > 0 && (
-              <details>
-                <summary>
-                  {result.warnings.length} files indexed with read warnings
-                </summary>
-                <ul>
-                  {result.warnings.map(({ path, reason }) => (
-                    <li key={path}>
-                      {path} · {reason}
-                    </li>
-                  ))}
-                </ul>
-              </details>
+            {(Object.keys(sourceOptions) as CollectionSource["kind"][]).map(
+              (kind) => (
+                <button
+                  type="button"
+                  className={kind === "folder" ? "btn btn-primary" : "btn"}
+                  key={kind}
+                  onClick={() => void pick(kind)}
+                >
+                  {kind === "folder" && (
+                    <FolderOpen size={14} aria-hidden="true" />
+                  )}{" "}
+                  {sourceOptions[kind].button}
+                </button>
+              ),
             )}
-            {result.indexed === 0 &&
-              result.assigned === 0 &&
-              !result.saved_rules && <p>No changes to apply.</p>}
-            <button
-              type="button"
-              className="btn"
-              onClick={() =>
-                void refresh(
-                  sources.map((source) => ({ ...source, rules: null })),
-                  combine,
-                )
-              }
-            >
-              Preview again
-            </button>
           </div>
-        ) : (
-          sources.length > 0 && (
-            <>
-              <div className="collection-toolbar">
+        </div>
+      )}
+      {sources.length > 0 && (
+        <div className="collection-workspace" inert={busy !== null}>
+          <div className="collection-toolbar">
+            {(Object.keys(sourceOptions) as CollectionSource["kind"][]).map(
+              (kind) => (
                 <button
                   type="button"
                   className="btn btn-small"
-                  onClick={() => void refresh(sources, combine)}
+                  key={kind}
+                  onClick={() => void pick(kind)}
                 >
-                  Refresh preview
+                  {sourceOptions[kind].button}
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-small"
-                  disabled={
-                    changed || blocked || refreshRequired || busy !== null
+              ),
+            )}
+          </div>
+          {sources.length > 0 && (
+            <div className="collection-toolbar">
+              <label className="collection-toolbar">
+                Source
+                <select
+                  value={active}
+                  onChange={(event) =>
+                    setActive(Number(event.currentTarget.value))
                   }
-                  onClick={() => void apply()}
                 >
-                  Apply import
-                </button>
-                {!changed &&
-                  preview?.playlists.some((playlist) =>
-                    playlist?.groups.some((group) => group.suggestion),
-                  ) && (
-                    <button
-                      type="button"
-                      className="btn btn-small"
-                      onClick={acceptSuggestions}
-                    >
-                      Accept all suggested matches
-                    </button>
-                  )}
-              </div>
-              {preview?.folder_collisions.map((path) => (
-                <label className="collection-checkbox" key={path}>
-                  <input
-                    type="checkbox"
-                    checked={combine.includes(path)}
-                    onChange={(event) =>
-                      setCombine(
-                        event.currentTarget.checked
-                          ? [...combine, path]
-                          : combine.filter((item) => item !== path),
+                  {sources.map(({ kind, path }, index) => (
+                    <option key={`${kind}:${path}`} value={index}>
+                      {path}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="btn btn-small"
+                onClick={() => void remove()}
+              >
+                Remove source
+              </button>
+            </div>
+          )}
+          {result ? (
+            <div role="status">
+              <p>
+                {result.indexed} tracks indexed · {result.assigned} vibe
+                assignments added
+              </p>
+              {result.warnings.length > 0 && (
+                <details>
+                  <summary>
+                    {result.warnings.length} files indexed with read warnings
+                  </summary>
+                  <ul>
+                    {result.warnings.map(({ path, reason }) => (
+                      <li key={path}>
+                        {path} · {reason}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              {result.indexed === 0 &&
+                result.assigned === 0 &&
+                !result.saved_rules && <p>No changes to apply.</p>}
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  void refresh(
+                    sources.map((source) => ({ ...source, rules: null })),
+                    combine,
+                  )
+                }
+              >
+                Preview again
+              </button>
+            </div>
+          ) : (
+            sources.length > 0 && (
+              <>
+                <div className="collection-toolbar">
+                  <button
+                    type="button"
+                    className="btn btn-small"
+                    onClick={() => void refresh(sources, combine)}
+                  >
+                    Refresh preview
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-small"
+                    disabled={
+                      changed || blocked || refreshRequired || busy !== null
+                    }
+                    onClick={() => void apply()}
+                  >
+                    Apply import
+                  </button>
+                  {!changed &&
+                    preview?.playlists.some((playlist) =>
+                      playlist?.groups.some((group) => group.suggestion),
+                    ) && (
+                      <button
+                        type="button"
+                        className="btn btn-small"
+                        onClick={acceptSuggestions}
+                      >
+                        Accept all suggested matches
+                      </button>
+                    )}
+                </div>
+                {preview?.folder_collisions.map((path) => (
+                  <label className="collection-checkbox" key={path}>
+                    <input
+                      type="checkbox"
+                      checked={combine.includes(path)}
+                      onChange={(event) =>
+                        setCombine(
+                          event.currentTarget.checked
+                            ? [...combine, path]
+                            : combine.filter((item) => item !== path),
+                        )
+                      }
+                    />
+                    Combine folders across sources mapped to {path}
+                  </label>
+                ))}
+                {changed ? (
+                  <p className="dim small" role="status">
+                    Refresh the preview to review your changes.
+                  </p>
+                ) : (
+                  preview && (
+                    <p className="dim small" role="status">
+                      {preview.new_tracks} new tracks · {preview.assignments}{" "}
+                      new assignments · {preview.index_only} index only
+                    </p>
+                  )
+                )}
+                {preview && blocked && (
+                  <p className="error-text small">
+                    Review sources with unresolved mappings or unreadable
+                    folders before applying.
+                  </p>
+                )}
+                {folder && source.kind === "folder" && source.rules && (
+                  <CollectionFolderEditor
+                    key={folder.root}
+                    preview={folder}
+                    rules={source.rules}
+                    vibes={vibes}
+                    setRules={(rules) => {
+                      setCombine([]);
+                      setSources(
+                        sources.map((item, index) =>
+                          index === active ? { ...source, rules } : item,
+                        ),
+                      );
+                    }}
+                  />
+                )}
+                {playlist && source.kind !== "folder" && source.rules && (
+                  <CollectionPlaylistEditor
+                    preview={playlist}
+                    rules={source.rules}
+                    folders={preview?.folders ?? []}
+                    vibes={vibes}
+                    setRules={(rules) =>
+                      setSources(
+                        sources.map((item, index) =>
+                          index === active ? { ...source, rules } : item,
+                        ),
                       )
                     }
                   />
-                  Combine folders across sources mapped to {path}
-                </label>
-              ))}
-              {changed ? (
-                <p className="dim small" role="status">
-                  Refresh the preview to review your changes.
-                </p>
-              ) : (
-                preview && (
-                  <p className="dim small" role="status">
-                    {preview.new_tracks} new tracks · {preview.assignments} new
-                    assignments · {preview.index_only} index only
-                  </p>
-                )
-              )}
-              {preview && blocked && (
-                <p className="error-text small">
-                  Review sources with unresolved mappings or unreadable folders
-                  before applying.
-                </p>
-              )}
-              {folder && source.kind === "folder" && source.rules && (
-                <CollectionFolderEditor
-                  key={folder.root}
-                  preview={folder}
-                  rules={source.rules}
-                  vibes={vibes}
-                  setRules={(rules) => {
-                    setCombine([]);
-                    setSources(
-                      sources.map((item, index) =>
-                        index === active ? { ...source, rules } : item,
-                      ),
-                    );
-                  }}
-                />
-              )}
-              {playlist && source.kind !== "folder" && source.rules && (
-                <CollectionPlaylistEditor
-                  preview={playlist}
-                  rules={source.rules}
-                  folders={preview?.folders ?? []}
-                  vibes={vibes}
-                  setRules={(rules) =>
-                    setSources(
-                      sources.map((item, index) =>
-                        index === active ? { ...source, rules } : item,
-                      ),
-                    )
-                  }
-                />
-              )}
-            </>
-          )
-        )}
-      </div>
+                )}
+              </>
+            )
+          )}
+        </div>
+      )}
     </div>
   );
 }

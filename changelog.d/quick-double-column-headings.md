@@ -1,0 +1,1 @@
+- **Quick Double**'s track lists have column headings, and the list for Deck A shows keys on phones and follows the order of **All Tracks**.

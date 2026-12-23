@@ -6,9 +6,12 @@ import { ContextMenu } from "./components/ContextMenu";
 import { DuplicatesView } from "./components/DuplicatesView";
 import { FileDropZone } from "./components/FileDropZone";
 import { InfoPopover } from "./components/InfoButton";
+import { HomeView } from "./components/HomeView";
 import { Inspector } from "./components/Inspector";
 import { PHONE_LAYOUT, useMediaQuery } from "./hooks/useMediaQuery";
 import { handleAndroidBack } from "./lib/androidBack";
+import { backend, errorMessage } from "./lib/backend";
+import { isAndroid, listenForAndroidSetsFolder } from "./lib/platform";
 import { LibraryView } from "./components/LibraryView";
 import {
   ConfirmDialog,
@@ -17,8 +20,10 @@ import {
   Toasts,
 } from "./components/Overlays";
 import { PlayerBar } from "./components/PlayerBar";
+import { QueuePanel } from "./components/QueuePanel";
 import { QuickDoubleView } from "./components/QuickDoubleView";
 import { QuickTagPalette } from "./components/QuickTagPalette";
+import { SetsView } from "./components/SetsView";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar, VibesView, ToolsView } from "./components/Sidebar";
 import { SyncView } from "./components/SyncView";
@@ -32,7 +37,9 @@ import {
 import { loadAppleFeatures } from "./store/apple";
 import { loadLibrary, useLibrary } from "./store/library";
 import { restoreVolume, subscribeMediaCommands } from "./store/player";
-import { useUi, type View } from "./store/ui";
+import { refreshSets, useSets } from "./store/sets";
+import { notifyError } from "./store/toasts";
+import { setView, useUi, VIEW_NAMES, type View } from "./store/ui";
 import { useVisualizer } from "./store/visualizer";
 import { openStageAfterLaunch } from "./lib/visualizer/appStage";
 import "./fonts.css";
@@ -41,8 +48,14 @@ import "./details.css";
 import "./themes/instrument.css";
 import "./themes/sleeve.css";
 
+function VibesHome() {
+  const phone = useMediaQuery(PHONE_LAYOUT);
+  return phone ? <VibesView phone /> : <HomeView />;
+}
+
 const VIEWS: { view: View; content: React.ReactNode }[] = [
-  { view: "vibes", content: <VibesView /> },
+  { view: "vibes", content: <VibesHome /> },
+  { view: "sets", content: <SetsView /> },
   { view: "tools", content: <ToolsView /> },
   { view: "library", content: <LibraryView tableKey="library" /> },
   { view: "collection", content: <CollectionImportView /> },
@@ -64,6 +77,35 @@ function Shell() {
       delete window.__overtoneBack;
     };
   }, []);
+  useEffect(() => {
+    if (!isAndroid()) return;
+    const fail = (error: unknown) => notifyError(errorMessage(error));
+    return listenForAndroidSetsFolder((path) => {
+      void backend
+        .setAddFolder(path)
+        .then(async () => {
+          await refreshSets(true);
+          setView("sets");
+        })
+        .catch(fail);
+    }, fail);
+  }, []);
+  useEffect(() => {
+    const refresh = () => {
+      if (!document.hidden) void refreshSets();
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    const timer = window.setInterval(() => {
+      if (useSets.getState().catalog?.folders.length) refresh();
+    }, 15_000);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      window.clearInterval(timer);
+    };
+  }, []);
   useGlobalHotkeys();
   useEffect(() => openStageAfterLaunch(), []);
   const view = useUi((s) => s.view);
@@ -72,15 +114,17 @@ function Shell() {
   const modal = useUi((s) => s.modal);
   const inspectorOpen = useUi((s) => s.inspectorOpen);
   const immersive = useVisualizer((s) => s.fullscreen) && view === "visualizer";
-  const showInspector =
-    inspectorOpen && (view === "library" || view === "review");
-  // Quick Double has its own transport and owns the audio engine while you
-  // use it, so the library player bar would control nothing that is playing.
+  const queueOpen = useUi((s) => s.queueOpen);
+  // Quick Double shows its own transport. A library track keeps playing
+  // under it until you press play on the double.
   const playerHidden = view === "double";
+  const showQueue = queueOpen && !playerHidden && !immersive;
+  const showInspector =
+    inspectorOpen && !showQueue && (view === "library" || view === "review");
 
   return (
     <div
-      className={`app${showInspector ? " with-inspector" : ""}${immersive ? " immersive" : ""}${playerHidden ? " player-hidden" : ""}`}
+      className={`app${showInspector || showQueue ? " with-inspector" : ""}${immersive ? " immersive" : ""}${playerHidden ? " player-hidden" : ""}`}
       onContextMenu={(event) => {
         const target = event.target as HTMLElement | null;
         if (
@@ -97,20 +141,20 @@ function Shell() {
       <main className="main">
         {/* Views stay mounted once shown, so scroll and selection survive. */}
         {VIEWS.filter(
-          ({ view: v }) =>
-            visited.has(v) && (phone || (v !== "vibes" && v !== "tools")),
+          ({ view: v }) => visited.has(v) && (phone || v !== "tools"),
         ).map(({ view: v, content }) => (
           <section
             key={v}
             className="view-slot"
             hidden={v !== view}
-            aria-label={v}
+            aria-label={VIEW_NAMES[v]}
           >
             {content}
           </section>
         ))}
       </main>
       {showInspector && <Inspector />}
+      {showQueue && <QueuePanel />}
       <PlayerBar />
       <StatusBar />
       <Toasts />

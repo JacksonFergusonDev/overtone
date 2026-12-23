@@ -105,8 +105,14 @@ impl Library {
     ) -> Result<Vec<(TrackId, UpsertOutcome)>, LibraryError> {
         let now = now_millis();
         let tx = self.write_tx()?;
+        let excluded = self.set_folders()?;
         let results = scanned
             .iter()
+            .filter(|track| {
+                !excluded
+                    .iter()
+                    .any(|root| std::path::Path::new(&track.path).starts_with(root))
+            })
             .map(|track| {
                 let (id, outcome) = upsert_in(&tx, track, now, refresh)?;
                 if outcome != UpsertOutcome::Unchanged {

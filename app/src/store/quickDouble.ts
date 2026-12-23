@@ -23,7 +23,6 @@ import { ensureMusicMap, refreshChangedMusicMaps } from "./musicMaps";
 import {
   pauseForQuickDouble,
   registerDoubleTransport,
-  togglePlay,
   unplayableReason,
   usePlayer,
 } from "./player";
@@ -94,9 +93,9 @@ let pollTimer: ReturnType<typeof setInterval> | null = null;
 let prepareSeq = 0;
 let transportSeq = 0;
 /**
- * Whether the library player has taken the audio engine since the double
- * loaded. The engine plays one source at a time, so the double is gone from
- * it and play has to prepare it again.
+ * Whether the engine doesn't hold the double: the library player took it, or
+ * was playing when the double was prepared. The engine plays one source at a
+ * time, so play has to prepare the double again.
  */
 let engineLost = false;
 
@@ -140,6 +139,7 @@ function stopDoublePolling(): void {
 function applyDoublePlaybackState(native: DoublePlaybackState): void {
   if (!native.active && useQuickDouble.getState().plan !== null) {
     // The engine no longer holds the double: keep where it was paused.
+    engineLost = true;
     stopDoublePolling();
     const position = doublePlaybackClock().position;
     setDoubleClock(position, useQuickDouble.getState().duration, false);
@@ -190,8 +190,8 @@ function startDoublePolling(): void {
   }, 120);
 }
 
-// When single-track playback starts, the library player has taken the engine
-// back: stop tracking the double's clock, and prepare it again on play.
+// Playing a library track or checked file is what stops the double. The
+// engine hands over to it, so prepare the double again on the next play.
 usePlayer.subscribe((state, prev) => {
   if (!state.playing || prev.playing) return;
   if (useQuickDouble.getState().plan !== null) engineLost = true;
@@ -201,6 +201,9 @@ usePlayer.subscribe((state, prev) => {
     stopDoublePolling();
     setDoubleClock(pos, useQuickDouble.getState().duration, false);
     useQuickDouble.setState({ playing: false, position: pos });
+    // A track still downloading from a paired desktop hasn't replaced the
+    // double in the engine yet.
+    void backend.doublePause().catch(() => {});
   }
 });
 
@@ -311,11 +314,12 @@ export async function loadDoublePair(
           anchorBId === prev.anchorBId
         ? prev.nudgeMs
         : null;
-  const autoplay = overrides.autoplay ?? true;
-
-  // Loading a double replaces whatever the engine held, playing or not.
-  pauseForQuickDouble();
-  engineLost = false;
+  // Loading decks isn't pressing play: a library track that is playing
+  // carries on, and the engine keeps it until you play the double.
+  const libraryPlaying = usePlayer.getState().playing;
+  const autoplay = !libraryPlaying && (overrides.autoplay ?? true);
+  if (!libraryPlaying) void pauseForQuickDouble();
+  engineLost = libraryPlaying;
 
   // Warm waveforms and existing music maps in parallel with audio preparation.
   void loadWaveform(trackAId);
@@ -376,7 +380,20 @@ export async function loadDoublePair(
       dropSec: snapshot.plan.drop_timeline_sec,
       duration: snapshot.plan.timeline_duration_sec,
     });
-    applyDoublePlaybackState(snapshot.state);
+    engineLost = !snapshot.state.active || usePlayer.getState().playing;
+    if (engineLost) {
+      setDoubleClock(
+        snapshot.state.position_sec,
+        snapshot.plan.timeline_duration_sec,
+        false,
+      );
+      useQuickDouble.setState({
+        playing: false,
+        position: snapshot.state.position_sec,
+      });
+    } else {
+      applyDoublePlaybackState(snapshot.state);
+    }
     if (controlsChangedDuringLoad) {
       pushLiveControls({
         transition: latest.transition,
@@ -527,14 +544,17 @@ export function resetDeckBBars(): void {
 
 export function toggleDoublePlay(): void {
   const s = useQuickDouble.getState();
-  if (s.plan && engineLost && !s.playing) {
-    void resumeLostDouble(s.position);
+  if (!s.plan) {
+    const { trackAId, trackBId } = s;
+    if (trackAId !== null && trackBId !== null && !s.loading) {
+      void pauseForQuickDouble().then(() =>
+        loadDoublePair(trackAId, trackBId, { autoplay: true }),
+      );
+    }
     return;
   }
-  if (!s.plan) {
-    if (s.trackAId !== null && s.trackBId !== null && !s.loading) {
-      void loadDoublePair(s.trackAId, s.trackBId, { autoplay: true });
-    }
+  if (engineLost && !s.playing) {
+    void pauseForQuickDouble().then(() => resumeLostDouble(s.position));
     return;
   }
   const seq = ++transportSeq;
@@ -558,7 +578,7 @@ export function toggleDoublePlay(): void {
         }
       });
   } else {
-    pauseForQuickDouble();
+    void pauseForQuickDouble();
     setDoubleClock(s.position, s.duration, true);
     useQuickDouble.setState({ playing: true, error: null });
     startDoublePolling();
@@ -768,22 +788,21 @@ export function stepCandidateB(direction: 1 | -1): void {
   }
 }
 
-/**
- * Keeps the two audio sources apart as you move between screens: opening
- * Quick Double pauses the library player, and leaving it pauses the double,
- * because each screen shows only its own transport.
- */
-useUi.subscribe((state, prev) => {
-  if (state.view === prev.view) return;
-  if (state.view === "double" && usePlayer.getState().playing) {
-    togglePlay();
-  } else if (prev.view === "double" && useQuickDouble.getState().playing) {
-    toggleDoublePlay();
-  }
-});
-
 registerDoubleTransport({
-  active: () => useUi.getState().view === "double",
+  // Media keys follow what you can hear, then whatever the engine holds (as
+  // Now Playing does), then the screen you are on.
+  active: () => {
+    const double = useQuickDouble.getState();
+    const player = usePlayer.getState();
+    if (double.playing) return true;
+    if (player.playing) return false;
+    if (double.plan !== null && !engineLost) return true;
+    return (
+      useUi.getState().view === "double" &&
+      player.currentId === null &&
+      player.currentCheckId === null
+    );
+  },
   playing: () => useQuickDouble.getState().playing,
   togglePlay: toggleDoublePlay,
   seek: seekDouble,

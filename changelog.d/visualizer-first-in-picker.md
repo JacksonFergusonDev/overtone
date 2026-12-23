@@ -1,0 +1,1 @@
+- **Visualizer** starts on the first visualizer in the picker.

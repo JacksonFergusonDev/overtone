@@ -416,14 +416,26 @@ use_gradle_mirror() {
     cp scripts/gradle/maven-mirror.init.gradle "$dir/overtone-maven-mirror.gradle"
 }
 
-run_tauri_dev() {
+clear_tauri_dev_suffix() {
+    local gradle="app/src-tauri/gen/android/app/build.gradle.kts"
+    local suffix_line='            applicationIdSuffix = ".dev"'
+    # Tauri writes this line into the Gradle file while running. Remove only
+    # that generated line so an interrupted session leaves no unrelated edits.
+    if grep -Fxq "$suffix_line" "$gradle"; then
+        sed -i.overtone-dev-backup '/^            applicationIdSuffix = "\.dev"$/d' "$gradle"
+        rm -f "${gradle}.overtone-dev-backup"
+    fi
+}
+
+run_tauri_dev() (
     if [[ -z "${NDK_HOME:-}" ]]; then
         echo "error: Android NDK not found. Run 'just android-setup' first." >&2
         exit 1
     fi
     use_gradle_mirror
-    pnpm --dir app tauri android dev
-}
+    trap clear_tauri_dev_suffix EXIT
+    pnpm --dir app tauri android dev --config '{"bundle":{"android":{"debugApplicationIdSuffix":".dev"}}}'
+)
 
 cmd_emu() {
     select_emulator

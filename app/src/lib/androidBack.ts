@@ -1,4 +1,5 @@
 import { matchesMedia, PHONE_LAYOUT } from "../hooks/useMediaQuery";
+import { selectSet, useSets } from "../store/sets";
 import { closeContextMenu, useContextMenu } from "../store/contextMenu";
 import { settleConfirm } from "../store/confirm";
 import { closeInfo, useInfo } from "../store/info";
@@ -6,19 +7,20 @@ import { setDoubleSheetOpen, useQuickDouble } from "../store/quickDouble";
 import {
   closeModal,
   isTool,
-  showVibe,
   closeTrackInspect,
   setInspectorOpen,
+  setQueueOpen,
   setView,
   useUi,
 } from "../store/ui";
 import { setVisualizerFullscreen, useVisualizer } from "../store/visualizer";
 
 /**
- * Steps back one level: the topmost menu, explanation, or dialog, fullscreen Visualizer,
- * Quick Double's controls sheet, the Inspector, the track inspector, then
- * any other tab back to Library.
- * Returns false when already at the Library with nothing to dismiss, so the
+ * Steps back one level: the topmost menu, explanation, or dialog, the
+ * queue, the expanded player, fullscreen Visualizer, Quick Double's controls
+ * sheet, the Inspector, the track inspector, then any other tab back to
+ * Vibes.
+ * Returns false when already at Vibes with nothing to dismiss, so the
  * Android shell can ask for a second back to exit.
  */
 export function handleAndroidBack(): boolean {
@@ -39,11 +41,17 @@ export function handleAndroidBack(): boolean {
     closeModal();
     return true;
   }
+  const immersive =
+    ui.view === "visualizer" && useVisualizer.getState().fullscreen;
+  if (ui.queueOpen && ui.view !== "double" && !immersive) {
+    setQueueOpen(false);
+    return true;
+  }
   if (ui.playerExpanded) {
     useUi.setState({ playerExpanded: false });
     return true;
   }
-  if (ui.view === "visualizer" && useVisualizer.getState().fullscreen) {
+  if (immersive) {
     setVisualizerFullscreen(false);
     return true;
   }
@@ -59,22 +67,17 @@ export function handleAndroidBack(): boolean {
     closeTrackInspect();
     return true;
   }
-  if (matchesMedia(PHONE_LAYOUT)) {
-    if (isTool(ui.view)) {
-      setView("tools");
-      return true;
-    }
-    if (ui.view === "library" && ui.vibeFilter !== null) {
-      setView("vibes");
-      return true;
-    }
-    if (ui.view !== "library") {
-      showVibe(null);
-      return true;
-    }
+  const phone = matchesMedia(PHONE_LAYOUT);
+  if (phone && ui.view === "sets" && useSets.getState().selected !== null) {
+    selectSet(null);
+    return true;
   }
-  if (ui.view !== "library") {
-    setView("library");
+  if (phone && isTool(ui.view)) {
+    setView("tools");
+    return true;
+  }
+  if (ui.view !== "vibes") {
+    setView("vibes");
     return true;
   }
   return false;

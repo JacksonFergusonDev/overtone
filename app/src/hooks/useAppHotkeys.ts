@@ -7,6 +7,7 @@ import {
   goTo,
   inspectFocusedOrPlaying,
   openPalette,
+  queueSelection,
 } from "../store/actions";
 import {
   jumpTo,
@@ -20,7 +21,14 @@ import {
   stepCandidateB,
   toggleDoublePlay,
 } from "../store/quickDouble";
-import { openModal, toggleInspector, useUi, type Modal } from "../store/ui";
+import { undoLatest } from "../store/toasts";
+import {
+  openModal,
+  toggleInspector,
+  useUi,
+  type Modal,
+  type TableKey,
+} from "../store/ui";
 
 /** Scopes active when no modal is open. */
 export const BASE_SCOPES = ["global", "table", "inspector"];
@@ -47,7 +55,30 @@ export function useModalScopes(): void {
   }, [modal, enableScope, disableScope]);
 }
 
+/**
+ * Space belongs to a button you reached with Tab, and to playback otherwise. A
+ * button that was only clicked doesn't match, so Space still plays after it.
+ */
+function spaceBelongsToButton(): boolean {
+  return Boolean(
+    document.activeElement?.matches(
+      "button:focus-visible, a:focus-visible, summary:focus-visible",
+    ),
+  );
+}
+
 const global = { scopes: "global", preventDefault: true } as const;
+
+/** Opens a table with the keyboard already in it, ready for the arrow keys. */
+function openTable(key: TableKey): void {
+  goTo(key);
+  // The first visit mounts the table, so wait until it is there.
+  requestAnimationFrame(() =>
+    document
+      .querySelector<HTMLElement>(`[role=grid][data-table="${key}"]`)
+      ?.focus({ preventScroll: true }),
+  );
+}
 
 /** App-wide shortcuts. They never fire while you type in a field. */
 export function useGlobalHotkeys(): void {
@@ -57,7 +88,7 @@ export function useGlobalHotkeys(): void {
       if (useUi.getState().view === "double") toggleDoublePlay();
       else togglePlay();
     },
-    global,
+    { ...global, ignoreEventWhen: spaceBelongsToButton },
   );
   useHotkeys(
     "j",
@@ -135,6 +166,14 @@ export function useGlobalHotkeys(): void {
     },
     global,
   );
+  useHotkeys(
+    ["q", "shift+q"],
+    (event) => {
+      if (useUi.getState().view === "double") return;
+      queueSelection(event.shiftKey ? "next" : "last");
+    },
+    global,
+  );
   // Cmd+K also works from the search field.
   useHotkeys("mod+k", () => openPalette(), {
     ...global,
@@ -142,9 +181,10 @@ export function useGlobalHotkeys(): void {
   });
   useHotkeys("i", () => toggleInspector(), global);
   useHotkeys("shift+i", () => inspectFocusedOrPlaying(), global);
+  useHotkeys("mod+z", () => undoLatest(), global);
   useHotkeys("shift+slash", () => openModal("shortcuts"), global);
-  useHotkeys("mod+1", () => goTo("library"), global);
-  useHotkeys("mod+2", () => goTo("review"), global);
+  useHotkeys("mod+1", () => openTable("library"), global);
+  useHotkeys("mod+2", () => openTable("review"), global);
   useHotkeys("mod+3", () => goTo("sync"), {
     ...global,
     // DJ software sync is desktop-only.
@@ -152,4 +192,8 @@ export function useGlobalHotkeys(): void {
   });
   useHotkeys("mod+4", () => goTo("settings"), global);
   useHotkeys("mod+5", () => goTo("double"), global);
+  useHotkeys("mod+6", () => goTo("sets"), global);
+  useHotkeys("mod+7", () => goTo("check"), global);
+  useHotkeys("mod+8", () => goTo("duplicates"), global);
+  useHotkeys("mod+9", () => goTo("visualizer"), global);
 }

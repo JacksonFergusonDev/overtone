@@ -20,7 +20,7 @@ beforeEach(() => {
   resetBackend();
   resetStores();
   // The app's one stage asks once and keeps the answer for every test here.
-  backend.nativeVisualizers.mockResolvedValue(["pulsar", "ink"]);
+  backend.nativeVisualizers.mockResolvedValue(["particles", "pulsar", "ink"]);
   // jsdom lays nothing out, and Rust isn't asked to draw into an empty area.
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
     new DOMRect(0, 0, 800, 500),
@@ -51,7 +51,7 @@ describe("Visualizers on the native stage", () => {
     ).toEqual(["ink"]);
 
     backend.hideNativeVisualizer.mockClear();
-    await user.click(screen.getByRole("button", { name: /^Library/ }));
+    await user.click(screen.getByRole("button", { name: /^All Tracks/ }));
     await vi.waitFor(() =>
       expect(backend.hideNativeVisualizer).toHaveBeenCalled(),
     );

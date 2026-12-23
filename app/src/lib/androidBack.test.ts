@@ -35,14 +35,14 @@ describe("handleAndroidBack", () => {
     expect(useUi.getState().view).toBe("visualizer");
   });
 
-  it("closes the Inspector, then returns other tabs to Library", () => {
+  it("closes the Inspector, then returns other tabs to Vibes", () => {
     setView("review");
     setInspectorOpen(true);
     expect(handleAndroidBack()).toBe(true);
     expect(useUi.getState().inspectorOpen).toBe(false);
     expect(useUi.getState().view).toBe("review");
     expect(handleAndroidBack()).toBe(true);
-    expect(useUi.getState().view).toBe("library");
+    expect(useUi.getState().view).toBe("vibes");
     expect(handleAndroidBack()).toBe(false);
   });
 });
