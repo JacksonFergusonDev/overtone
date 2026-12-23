@@ -20,8 +20,8 @@ export interface NativeStageBackend {
   nativeVisualizers(): Promise<string[]>;
   /**
    * `shuffled` says Shuffle picked it, so the change waits for a downbeat.
-   * `reducedMotion` says the person asked for less motion, so the change uses
-   * no transition that flashes.
+   * `reducedMotion` says the person asked for less motion, so the light
+   * stays in place during the change.
    */
   showNativeVisualizer(
     visualizer: string,

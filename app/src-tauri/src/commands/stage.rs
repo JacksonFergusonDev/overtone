@@ -21,8 +21,8 @@ pub fn native_visualizers(state: State<'_, AppState>) -> Vec<String> {
 
 /// Shows `visualizer` behind the page at `area`, returning once it is up.
 /// `shuffled` says that Shuffle picked it, so the change waits for a downbeat.
-/// `reduced_motion` says the person asked for less motion, so the change uses
-/// no transition that flashes.
+/// `reduced_motion` says the person asked for less motion, so the light
+/// stays in place during the change.
 #[tauri::command]
 pub async fn show_native_visualizer<R: Runtime>(
     app: AppHandle<R>,
