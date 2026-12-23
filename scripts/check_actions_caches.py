@@ -4,14 +4,15 @@
 GitHub evicts caches without telling anyone once a repository passes 10 GB, so
 usage alone can look healthy afterwards. This fails when a Rust cache that
 should be on main is gone, or when usage is close to the limit. The scheduled
-run's failure notification is the alert.
+run's failure notification is the alert. With --repair it also starts the
+workflow that saves a missing cache again.
 
 A cache unused for 7 days expires, so one is only expected when the job that
 saves it succeeded on main within that time. Android only builds when its
 paths change, so a quiet week there is a warning, not a failure.
 
 It needs only the standard library and the gh CLI, with a token that has the
-actions: read permission.
+actions: read permission, or actions: write to repair.
 """
 
 from __future__ import annotations
@@ -31,7 +32,12 @@ from typing import Any
 EXPIRY = timedelta(days=7)
 GB = 1_000_000_000
 # The repository limit is 10 GB. The five Rust caches take about 5.6 GB.
-THRESHOLD_GB = 8.0
+THRESHOLD_GB = 9.5
+# A cache that goes missing again this soon after a repair means the repository
+# is too full to hold it, and rebuilding it would only evict another one.
+REPAIR_COOLDOWN = timedelta(days=3)
+# Who GitHub says started a run that a workflow's own token dispatched.
+REPAIR_ACTOR = "github-actions[bot]"
 
 
 @dataclass(frozen=True)
@@ -45,8 +51,8 @@ class Target:
     # The job's name in the API. A called workflow's jobs are listed as
     # "<caller job> / <job name>", so this is matched as the end of the name.
     job: str
-    # Anything else that running the workflow does.
-    rebuild_note: str = ""
+    # Workflow inputs, as name=value, that make a rebuild do nothing else.
+    inputs: tuple[str, ...] = ()
 
 
 def native(platform: str, triple: str, job_os: str) -> Target:
@@ -68,12 +74,14 @@ TARGETS = (
         prefix="v0-rust-aarch64-linux-android-android-Linux-x64-",
         workflow="android.yml",
         job="Android APK (aarch64 debug)",
-        rebuild_note=", which also publishes an Android prerelease",
+        inputs=("publish=false",),
     ),
 )
 
 # Runs GET on an API path under the repository and returns the decoded pages.
 Fetch = Callable[[str], list[dict[str, Any]]]
+# Starts a workflow on the branch with its inputs.
+Dispatch = Callable[[str, tuple[str, ...]], None]
 
 
 def gh_fetch(repo: str) -> Fetch:
@@ -88,6 +96,20 @@ def gh_fetch(repo: str) -> Fetch:
         return pages
 
     return fetch
+
+
+def dispatch_args(workflow: str, branch: str, inputs: tuple[str, ...]) -> list[str]:
+    fields = [arg for value in inputs for arg in ("-f", value)]
+    return ["gh", "workflow", "run", workflow, "--ref", branch, *fields]
+
+
+def gh_dispatch(repo: str, branch: str) -> Dispatch:
+    def dispatch(workflow: str, inputs: tuple[str, ...]) -> None:
+        subprocess.run(
+            [*dispatch_args(workflow, branch, inputs), "--repo", repo], check=True
+        )
+
+    return dispatch
 
 
 def parse_time(value: str) -> datetime:
@@ -149,13 +171,43 @@ class Runs:
                     return started
         return None
 
+    def unfinished(self, workflow: str) -> bool:
+        return any(run["status"] != "completed" for run in self.recent(workflow))
+
     def in_progress(self) -> bool:
-        workflows = sorted({target.workflow for target in TARGETS})
+        return any(self.unfinished(w) for w in sorted({t.workflow for t in TARGETS}))
+
+    def repaired_recently(self, workflow: str) -> bool:
         return any(
-            run["status"] != "completed"
-            for workflow in workflows
+            run["event"] == "workflow_dispatch"
+            and run["actor"]["login"] == REPAIR_ACTOR
+            and self.now - parse_time(run["created_at"]) < REPAIR_COOLDOWN
             for run in self.recent(workflow)
         )
+
+
+def repair(
+    target: Target, runs: Runs, dispatch: Dispatch, started: dict[str, str]
+) -> str:
+    """Start the workflow that saves a missing cache, once, and say what happened."""
+    workflow = target.workflow
+    # Every native target shares one workflow, so one run repairs them all.
+    if workflow not in started:
+        if runs.unfinished(workflow):
+            started[workflow] = f"Not rebuilding: {workflow} is already running."
+        elif runs.repaired_recently(workflow):
+            started[workflow] = (
+                f"Not rebuilding: {workflow} was rebuilt in the last "
+                f"{REPAIR_COOLDOWN.days} days, so the repository is too full to "
+                "keep every cache."
+            )
+        else:
+            try:
+                dispatch(workflow, target.inputs)
+                started[workflow] = f"Started {workflow} to save it again."
+            except subprocess.CalledProcessError as error:
+                started[workflow] = f"Starting {workflow} failed: {error}."
+    return started[workflow]
 
 
 @dataclass(frozen=True)
@@ -165,7 +217,13 @@ class Report:
     summary: str
 
 
-def check(fetch: Fetch, branch: str, threshold_gb: float, now: datetime) -> Report:
+def check(
+    fetch: Fetch,
+    branch: str,
+    threshold_gb: float,
+    now: datetime,
+    dispatch: Dispatch | None = None,
+) -> Report:
     caches = [
         cache
         for page in fetch("actions/caches?per_page=100")
@@ -177,6 +235,7 @@ def check(fetch: Fetch, branch: str, threshold_gb: float, now: datetime) -> Repo
     errors: list[str] = []
     warnings: list[str] = []
     rows: list[str] = []
+    started: dict[str, str] = {}
 
     for target in TARGETS:
         found = [c for c in on_branch if c["key"].startswith(target.prefix)]
@@ -196,11 +255,15 @@ def check(fetch: Fetch, branch: str, threshold_gb: float, now: datetime) -> Repo
             )
         else:
             status = "**Missing**"
+            if dispatch is None:
+                command = dispatch_args(target.workflow, branch, target.inputs)
+                action = f"Save it again with `{' '.join(command)}`."
+            else:
+                action = repair(target, runs, dispatch, started)
             errors.append(
                 f"No {target.name} cache on {branch}, though its job passed there on "
-                f"{succeeded:%Y-%m-%d %H:%M} UTC: GitHub evicted it, or it was never saved. "
-                f"Save it again with `gh workflow run {target.workflow} --ref {branch}`"
-                f"{target.rebuild_note}."
+                f"{succeeded:%Y-%m-%d %H:%M} UTC: GitHub evicted it, or it was never "
+                f"saved. {action}"
             )
         rows.append(f"| {target.name} | none | 0 | {status} |")
 
@@ -242,12 +305,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--branch", default="main")
     parser.add_argument("--threshold-gb", type=float, default=THRESHOLD_GB)
+    parser.add_argument(
+        "--repair",
+        action="store_true",
+        help="start the workflow that saves a missing cache",
+    )
     args = parser.parse_args(argv)
     if not args.repo:
         parser.error("--repo is required outside GitHub Actions")
 
     report = check(
-        gh_fetch(args.repo), args.branch, args.threshold_gb, datetime.now(UTC)
+        gh_fetch(args.repo),
+        args.branch,
+        args.threshold_gb,
+        datetime.now(UTC),
+        gh_dispatch(args.repo, args.branch) if args.repair else None,
     )
     print(report.summary)
     if os.environ.get("GITHUB_ACTIONS"):
