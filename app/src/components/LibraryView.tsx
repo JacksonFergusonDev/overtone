@@ -17,6 +17,8 @@ import {
   useVisibleIds,
 } from "../store/selectors";
 import {
+  clearFilters,
+  hasFilters,
   openTrackInspect,
   setSelecting,
   showVibe,
@@ -237,9 +239,69 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
   );
 }
 
+/** Why a table shows nothing, and the way out of it. */
+function EmptyTable({
+  tableKey,
+  vibe,
+}: {
+  tableKey: TableKey;
+  /** The path of the vibe the library is showing. */
+  vibe: string | undefined;
+}) {
+  const total = useLibrary((s) => s.order.length);
+  const filtered = useUi((s) => hasFilters(s, tableKey));
+  if (total === 0) {
+    return (
+      <div className="empty">
+        <p>Your library is empty. Add a folder in Settings, then scan it.</p>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => goTo("settings")}
+        >
+          Open Settings
+        </button>
+      </div>
+    );
+  }
+  if (filtered) {
+    return (
+      <div className="empty">
+        <p>No tracks match these filters.</p>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => clearFilters(tableKey)}
+        >
+          Clear search and filters
+        </button>
+      </div>
+    );
+  }
+  if (tableKey === "review") {
+    return (
+      <p className="empty">
+        Nothing needs review. Flagged tracks appear here after an audit.
+      </p>
+    );
+  }
+  return (
+    <div className="empty">
+      <p>
+        {vibe ? `No tracks in ${vibe} yet. ` : "No tracks to show. "}
+        {isAndroid()
+          ? "Hold a track in All Tracks and choose Tag Vibes."
+          : "Select tracks in All Tracks and press T, or drag them onto the vibe."}
+      </p>
+      <button type="button" className="btn" onClick={() => goTo("library")}>
+        Open All Tracks
+      </button>
+    </div>
+  );
+}
+
 export function LibraryView({ tableKey }: { tableKey: TableKey }) {
   const ids = useVisibleIds(tableKey);
-  const total = useLibrary((s) => s.order.length);
   const selectedCount = useUi(
     (s) => s.tables[tableKey].selection.selected.size,
   );
@@ -254,16 +316,6 @@ export function LibraryView({ tableKey }: { tableKey: TableKey }) {
   const title =
     tableKey === "review" ? "Needs review" : (vibe?.path ?? "All Tracks");
 
-  let empty: string | null = null;
-  if (ids.length === 0) {
-    if (total === 0)
-      empty = "Your library is empty. Add a folder in Settings, then scan it.";
-    else if (tableKey === "review")
-      empty =
-        "Nothing needs review. Flagged tracks appear here after an audit.";
-    else empty = "No tracks match these filters.";
-  }
-
   return (
     <div className="view table-view">
       <header className="view-header">
@@ -274,63 +326,66 @@ export function LibraryView({ tableKey }: { tableKey: TableKey }) {
           {ids.length.toLocaleString()} {ids.length === 1 ? "track" : "tracks"}
           {selectedCount > 0 && ` · ${selectedCount.toLocaleString()} selected`}
         </span>
-        {tableKey === "library" && !isAndroid() && !selecting && (
-          <button
-            type="button"
-            className="btn btn-small view-header-action"
-            onClick={() => goTo("collection")}
-          >
-            Import Collection
-          </button>
-        )}
-        {selecting && (
-          <>
-            <button
-              type="button"
-              className="btn btn-small view-header-action"
-              disabled={selectedCount === 0}
-              onClick={() => openPalette()}
-            >
-              <VibeIcon size={13} aria-hidden="true" />
-              Tag vibes
-            </button>
+        <div className="view-header-actions">
+          {selecting && (
+            <>
+              <button
+                type="button"
+                className="btn btn-small"
+                disabled={selectedCount === 0}
+                onClick={() => openPalette()}
+              >
+                <VibeIcon size={13} aria-hidden="true" />
+                Tag vibes
+              </button>
+              <button
+                type="button"
+                className="btn btn-small"
+                onClick={() => setSelecting(null)}
+              >
+                Done
+              </button>
+            </>
+          )}
+          {!selecting && cursor !== null && (
+            <>
+              <button
+                type="button"
+                className="btn btn-small"
+                aria-label="Double"
+                title="Audition in Quick Double (D)"
+                onClick={() => auditionQuickDouble()}
+              >
+                <QuickDoubleIcon size={13} aria-hidden="true" />
+                <span className="btn-label">Double</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-small"
+                aria-label="Inspect"
+                title="Open full track inspector (Shift I)"
+                onClick={() => openTrackInspect(cursor, tableKey)}
+              >
+                <Maximize2 size={13} aria-hidden="true" />
+                <span className="btn-label">Inspect</span>
+              </button>
+            </>
+          )}
+          {/* Last, so it stays put when a selection adds the others. */}
+          {tableKey === "library" && !isAndroid() && !selecting && (
             <button
               type="button"
               className="btn btn-small"
-              onClick={() => setSelecting(null)}
+              onClick={() => goTo("collection")}
             >
-              Done
+              Import Collection
             </button>
-          </>
-        )}
-        {!selecting && cursor !== null && (
-          <>
-            <button
-              type="button"
-              className="btn btn-small view-header-action"
-              aria-label="Double"
-              title="Audition in Quick Double (D)"
-              onClick={() => auditionQuickDouble()}
-            >
-              <QuickDoubleIcon size={13} aria-hidden="true" />
-              <span className="btn-label">Double</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-small"
-              aria-label="Inspect"
-              title="Open full track inspector (Shift+I)"
-              onClick={() => openTrackInspect(cursor, tableKey)}
-            >
-              <Maximize2 size={13} aria-hidden="true" />
-              <span className="btn-label">Inspect</span>
-            </button>
-          </>
-        )}
+          )}
+        </div>
       </header>
       <FilterBar tableKey={tableKey} />
-      {empty ? (
-        <p className="empty">{empty}</p>
+      {ids.length === 0 ? (
+        <EmptyTable tableKey={tableKey} vibe={vibe?.path} />
       ) : (
         <TrackTable tableKey={tableKey} ids={ids} label={title} />
       )}

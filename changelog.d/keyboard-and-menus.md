@@ -1,0 +1,4 @@
+- `⌘ 6` to `⌘ 9` open **Sets**, **Check**, **Duplicates**, and **Visualizer**, and `⌘ 1` and `⌘ 2` open their table ready for the arrow keys.
+- `Shift F10` opens the menu for the focused track, and the arrow keys move through any menu.
+- `Space` presses a button you reached with `Tab` instead of also starting playback, and starts your library from any view when nothing is loaded.
+- Dialogs keep `Tab` inside them, and ones that delete something start on **Cancel**.

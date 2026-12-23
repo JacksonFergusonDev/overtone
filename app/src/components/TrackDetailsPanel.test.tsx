@@ -194,7 +194,7 @@ describe("Track details", () => {
       within(sound).getByText(/1.8 s before the music/),
     ).toBeInTheDocument();
     expect(
-      within(sound).getByText(/4 decode error\(s\) in the music/),
+      within(sound).getByText(/4 decode errors in the music/),
     ).toBeInTheDocument();
   });
 });

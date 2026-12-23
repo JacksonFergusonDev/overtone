@@ -1,3 +1,4 @@
+import { plural } from "../lib/format";
 import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
 import type {
@@ -181,7 +182,7 @@ export async function runCheck(
     });
 
     if (report.cancelled) {
-      notify(`Check stopped after ${report.analyzed} file(s).`);
+      notify(`Check stopped after ${plural(report.analyzed, "file")}.`);
     } else if (report.analyzed === 0 && report.failures.length > 0) {
       notifyError(
         report.failures[0]?.reason ?? "Couldn't check selected files",
@@ -194,8 +195,8 @@ export async function runCheck(
         unread.length > 0 ? `, ${unread.length} couldn't be read` : "";
       notify(
         flagged > 0
-          ? `Checked ${report.analyzed} file(s) — ${flagged} flagged${unreadNote}`
-          : `Checked ${report.analyzed} file(s) — all clear${unreadNote}`,
+          ? `Checked ${plural(report.analyzed, "file")}: ${flagged} flagged${unreadNote}`
+          : `Checked ${plural(report.analyzed, "file")}: all clear${unreadNote}`,
       );
     }
   } catch (err) {

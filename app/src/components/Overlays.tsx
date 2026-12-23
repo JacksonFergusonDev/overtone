@@ -1,11 +1,19 @@
 import { X } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
+import { useDialogFocus } from "../hooks/useDialogFocus";
 import { keyLabel } from "../lib/platform";
 import { SHORTCUT_GROUPS } from "../lib/shortcuts";
-import { scanFraction, scanLabel, useJobs } from "../store/jobs";
+import { backgroundLabel, cancelBackground } from "../store/details";
+import { cancelAudit, scanFraction, scanLabel, useJobs } from "../store/jobs";
 import { settleChoice, settleConfirm, useConfirm } from "../store/confirm";
 import { useLibrary } from "../store/library";
-import { dismissToast, useToasts } from "../store/toasts";
+import {
+  dismissToast,
+  pauseToasts,
+  resumeToasts,
+  runToastAction,
+  useToasts,
+} from "../store/toasts";
 import { closeModal } from "../store/ui";
 import { ProgressBar } from "./SettingsView";
 
@@ -13,7 +21,13 @@ import { ProgressBar } from "./SettingsView";
 export function Toasts() {
   const toasts = useToasts((s) => s.toasts);
   return (
-    <div className="toasts">
+    <div
+      className="toasts"
+      onMouseEnter={pauseToasts}
+      onMouseLeave={resumeToasts}
+      onFocus={pauseToasts}
+      onBlur={resumeToasts}
+    >
       {toasts.map((toast) => (
         <div
           key={toast.id}
@@ -21,6 +35,15 @@ export function Toasts() {
           role={toast.kind === "error" ? "alert" : "status"}
         >
           <span>{toast.message}</span>
+          {toast.action && (
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => runToastAction(toast)}
+            >
+              {toast.action.label}
+            </button>
+          )}
           <button
             type="button"
             className="icon-button small"
@@ -47,13 +70,15 @@ export function StatusBar() {
   }, [tracks]);
   const scan = useJobs((s) => s.scan);
   const audit = useJobs((s) => s.audit);
+  const background = useJobs((s) => s.background);
+  const cancelling = audit.cancelling || background.cancelling;
   return (
     <div className="status-bar">
       <span className="num">
         {total.toLocaleString()} tracks
         {missing > 0 && ` · ${missing.toLocaleString()} missing`}
       </span>
-      <div className="status-jobs" role="status" aria-label="Background jobs">
+      <div className="status-jobs" role="group" aria-label="Background jobs">
         {scan.running && (
           <ProgressBar
             value={scanFraction(scan.progress)}
@@ -74,6 +99,27 @@ export function StatusBar() {
             }
           />
         )}
+        {background.running && (
+          <ProgressBar
+            value={
+              background.total > 0 ? background.done / background.total : null
+            }
+            label={backgroundLabel(background) ?? "Working…"}
+          />
+        )}
+        {(audit.running || background.running) && (
+          <button
+            type="button"
+            className="link-button"
+            aria-label="Cancel the background job"
+            disabled={cancelling}
+            onClick={() =>
+              void (audit.running ? cancelAudit() : cancelBackground())
+            }
+          >
+            {cancelling ? "Cancelling…" : "Cancel"}
+          </button>
+        )}
       </div>
       <span className="dim">Press ? for shortcuts</span>
     </div>
@@ -82,13 +128,9 @@ export function StatusBar() {
 
 function ChoiceDialog() {
   const request = useConfirm((s) => s.choiceRequest);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const firstRef = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => {
-    if (!request) return;
-    const previous = document.activeElement as HTMLElement | null;
-    firstRef.current?.focus();
-    return () => previous?.focus?.();
-  }, [request]);
+  useDialogFocus(dialogRef, firstRef, request !== null);
   if (!request) return null;
   return (
     <div
@@ -98,6 +140,7 @@ function ChoiceDialog() {
       }
     >
       <div
+        ref={dialogRef}
         className="dialog"
         role="dialog"
         aria-modal="true"
@@ -142,13 +185,10 @@ function ChoiceDialog() {
 export function ConfirmDialog() {
   const request = useConfirm((s) => s.request);
   const choiceRequest = useConfirm((s) => s.choiceRequest);
-  const confirmRef = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => {
-    if (!request) return;
-    const previous = document.activeElement as HTMLElement | null;
-    confirmRef.current?.focus();
-    return () => previous?.focus?.();
-  }, [request]);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  // Enter shouldn't delete anything by reflex, so Cancel has focus for that.
+  const defaultRef = useRef<HTMLButtonElement | null>(null);
+  useDialogFocus(dialogRef, defaultRef, request !== null);
   if (choiceRequest) return <ChoiceDialog />;
   if (!request) return null;
   return (
@@ -159,6 +199,7 @@ export function ConfirmDialog() {
       }
     >
       <div
+        ref={dialogRef}
         className="dialog"
         role="alertdialog"
         aria-modal="true"
@@ -177,6 +218,7 @@ export function ConfirmDialog() {
         </p>
         <div className="dialog-actions">
           <button
+            ref={request.danger ? defaultRef : undefined}
             type="button"
             className="btn"
             onClick={() => settleConfirm(false)}
@@ -184,7 +226,7 @@ export function ConfirmDialog() {
             Cancel
           </button>
           <button
-            ref={confirmRef}
+            ref={request.danger ? undefined : defaultRef}
             type="button"
             className={`btn ${request.danger ? "btn-danger" : "btn-primary"}`}
             onClick={() => settleConfirm(true)}
@@ -198,12 +240,10 @@ export function ConfirmDialog() {
 }
 
 export function ShortcutsOverlay() {
-  const closeRef = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    closeRef.current?.focus();
-    return () => previous?.focus?.();
-  }, []);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  // The list has focus, so the arrow keys and Page Down scroll it.
+  const listRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(dialogRef, listRef);
   return (
     <div
       className="overlay"
@@ -212,6 +252,7 @@ export function ShortcutsOverlay() {
       }
     >
       <div
+        ref={dialogRef}
         className="dialog shortcuts"
         role="dialog"
         aria-modal="true"
@@ -226,7 +267,6 @@ export function ShortcutsOverlay() {
         <header className="card-header">
           <h2 id="shortcuts-title">Keyboard shortcuts</h2>
           <button
-            ref={closeRef}
             type="button"
             className="icon-button"
             aria-label="Close"
@@ -235,7 +275,13 @@ export function ShortcutsOverlay() {
             <X size={16} aria-hidden="true" />
           </button>
         </header>
-        <div className="shortcut-groups">
+        <div
+          ref={listRef}
+          className="shortcut-groups"
+          tabIndex={0}
+          role="group"
+          aria-label="Shortcuts"
+        >
           {SHORTCUT_GROUPS.map((group) => (
             <section key={group.title}>
               <h3>{group.title}</h3>

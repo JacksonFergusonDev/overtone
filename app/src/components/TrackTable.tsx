@@ -10,6 +10,7 @@ import {
   useRef,
   type CSSProperties,
   type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
 } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
@@ -414,13 +415,8 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
     if (id !== null) playTrack(id);
   }, []);
 
-  const onContextMenu = useCallback(
-    (event: MouseEvent) => {
-      const id = rowIdFromEvent(event);
-      if (id === null) return;
-      event.preventDefault();
-      event.stopPropagation();
-
+  const openRowMenu = useCallback(
+    (id: TrackId, x: number, y: number) => {
       const current = useUi.getState().tables[tableKey].selection;
       let targetIds: TrackId[];
       if (current.selected.has(id)) {
@@ -435,7 +431,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
       const queueItems: ContextMenuItem[] = [
         {
           label: "Play Next",
-          shortcut: "Shift+Q",
+          shortcut: "Shift Q",
           onSelect: () => queueTracks(targetIds, "next"),
         },
         {
@@ -461,7 +457,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
           },
           {
             label: "Inspect Track",
-            shortcut: "Shift+I",
+            shortcut: "Shift I",
             onSelect: () => openTrackInspect(trackId, tableKey),
           },
           { type: "separator" },
@@ -510,10 +506,33 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
         });
       }
 
-      openContextMenu(event.clientX, event.clientY, items);
+      openContextMenu(x, y, items);
     },
     [tableKey],
   );
+
+  const onContextMenu = useCallback(
+    (event: MouseEvent) => {
+      const id = rowIdFromEvent(event);
+      if (id === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openRowMenu(id, event.clientX, event.clientY);
+    },
+    [openRowMenu],
+  );
+
+  // The keyboard's way to a right click: the menu key, or Shift F10.
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    const menuKey =
+      event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
+    if (!menuKey || cursor === null) return;
+    const row = document.getElementById(rowDomId(tableKey, cursor));
+    if (!row) return;
+    event.preventDefault();
+    const rect = row.getBoundingClientRect();
+    openRowMenu(cursor, rect.left + 36, rect.bottom);
+  };
 
   const onDragStart = useCallback(
     (event: DragEvent) => {
@@ -550,12 +569,14 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
       ref={gridRef}
       className={`table${showMusic ? " with-music" : ""}`}
       role="grid"
+      data-table={tableKey}
       aria-label={label}
       aria-rowcount={ids.length + 1}
       aria-colcount={columns.length}
       aria-multiselectable="true"
       aria-activedescendant={activeDescendant}
       tabIndex={0}
+      onKeyDown={onKeyDown}
     >
       <div role="rowgroup" className="table-head">
         <div role="row" className="track-grid head-row" aria-rowindex={1}>
@@ -593,7 +614,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
                     )}
                   </button>
                 ) : (
-                  <span className="visually-hidden-empty">{column.label}</span>
+                  column.label
                 )}
               </span>
             );

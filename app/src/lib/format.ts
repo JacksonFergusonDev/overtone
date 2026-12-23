@@ -4,6 +4,7 @@ import type {
   KeyBpm,
   KeyBpmSource,
   ModelOpinion,
+  Provider,
   QualityVerdict,
   ReviewStatus,
   Track,
@@ -20,9 +21,27 @@ export function formatDuration(ms: number | null | undefined): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
+/** A total length to the minute, such as `48 min` or `3 h 5 min`. */
+export function formatHours(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m} min`;
+  return m === 0 ? `${h} h` : `${h} h ${m} min`;
+}
+
 /** Seconds as a clock for the player, such as `2:05`. */
 export function formatClock(seconds: number): string {
   return formatDuration(Math.max(0, seconds) * 1000) || "0:00";
+}
+
+/** A count and its noun, such as `1 track` or `1,204 copies`. */
+export function plural(
+  count: number,
+  noun: string,
+  nouns = `${noun}s`,
+): string {
+  return `${count.toLocaleString()} ${count === 1 ? noun : nouns}`;
 }
 
 export function formatBpm(bpm: number | null | undefined): string {
@@ -145,6 +164,23 @@ export const VERDICT_LABEL: Record<QualityVerdict, string> = {
   suspect: "Suspect",
   inconclusive: "Inconclusive",
 };
+
+const PROVIDER_NAMES: Record<Provider, string> = {
+  acoustid: "AcoustID",
+  musicbrainz: "MusicBrainz",
+  discogs: "Discogs",
+};
+
+/** A lookup service, as it writes its own name. */
+export function providerName(provider: string): string {
+  return provider in PROVIDER_NAMES
+    ? PROVIDER_NAMES[provider as Provider]
+    : provider;
+}
+
+export function providerNames(providers: readonly Provider[]): string {
+  return providers.map(providerName).join(", ");
+}
 
 export const REVIEW_LABEL: Record<ReviewStatus, string> = {
   unreviewed: "Unreviewed",

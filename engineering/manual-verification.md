@@ -777,3 +777,14 @@ See [artwork and key tint](decisions/cover-tint.md).
 - [ ] Quit with tracks in the queue and open Overtone again: the queue is still there and nothing plays until you press play.
 - [ ] On an Android phone, hold a track and choose **Add to Queue**, then open the queue from the full-screen player. Drag a track by its handle, scroll the list by swiping elsewhere, tap a track to play it, and press Back: the queue closes and the player stays open. The header clears the status bar and camera.
 - [ ] On an Android phone, queue three tracks and lock the screen: each one starts when the last ends. Repeat with tracks that stream from a paired Mac.
+
+## Keyboard, menus, and undo
+
+The browser preview and jsdom cover the logic; these need the packaged app, where WKWebView handles focus and keys itself.
+
+- [ ] In the packaged Mac app, right-click a track, then a vibe in the sidebar: the menu takes the arrow keys, `Enter`, and `Escape`, no focus ring appears around it, and afterwards the arrow keys move through the track table again.
+- [ ] In the packaged Mac app, click **Settings** in the sidebar and press `Space`: playback starts. Then reach **Sync** with `Tab` and press `Space`: Sync opens and playback doesn't change.
+- [ ] Press `⌘ 6` to `⌘ 9` and `⌘ Z` in the packaged app: each does what the shortcut list says, and `⌘ Z` in a text field still undoes typing.
+- [ ] Drag tracks onto a vibe and choose **Undo**, then mark a flagged track **Verify OK** and press `⌘ Z`: the tags and the review go back, and the track returns to **Needs review** selected.
+- [ ] With VoiceOver on, open the menu for a track, a delete dialog, and the shortcut list: each is announced, and focus returns to where you were.
+- [ ] On an Android phone, tap **⋯** beside a vibe: the sheet opens, each action works, and Back closes it.

@@ -605,11 +605,11 @@ export function togglePlay(): void {
       playQueued(queued.key);
       return;
     }
-    const key = activeTable();
-    if (!key) return;
+    // Views without a table, such as Vibes, play from the library.
+    const key = activeTable() ?? "library";
     const ids = currentVisibleIds(key);
     const target = ui.tables[key].selection.cursor ?? ids[0];
-    if (target !== undefined) playTrack(target);
+    if (target !== undefined) playTrack(target, key);
     return;
   }
   if (playing) {

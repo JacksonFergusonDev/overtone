@@ -1,0 +1,1 @@
+- The status bar shows lookups, file checks, conversions, and track maps as they run, with a button to cancel them.

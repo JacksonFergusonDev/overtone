@@ -35,7 +35,9 @@ import {
   closeTrackInspect,
   openTrackInspect,
   setQueueOpen,
+  toggleVisualizer,
   useUi,
+  VIEW_NAMES,
 } from "../store/ui";
 import { Waveform } from "./Waveform";
 import { VisualizerIcon } from "./icons";
@@ -157,6 +159,7 @@ export function PlayerBar() {
   const error = usePlayer((s) => s.error);
   const downloading = usePlayer((s) => s.downloading);
   const view = useUi((s) => s.view);
+  const returnView = useUi((s) => s.visualizerReturnView);
   const inspectedTrackId = useUi((s) => s.inspectedTrackId);
   const track = useLibrary((s) =>
     currentId === null ? undefined : s.tracks.get(currentId),
@@ -180,6 +183,7 @@ export function PlayerBar() {
       type="button"
       className="icon-button play-button"
       aria-label={playing ? "Pause (Space)" : "Play (Space)"}
+      title={phone ? undefined : playing ? "Pause (Space)" : "Play (Space)"}
       onClick={togglePlay}
     >
       {playing ? (
@@ -270,6 +274,7 @@ export function PlayerBar() {
           aria-label={
             currentSet ? "Previous set chapter (K)" : "Previous track (K)"
           }
+          title={currentSet ? "Previous set chapter (K)" : "Previous track (K)"}
           onClick={() => skip(-1)}
         >
           <SkipBack size={16} aria-hidden="true" />
@@ -279,6 +284,7 @@ export function PlayerBar() {
           type="button"
           className="icon-button"
           aria-label={currentSet ? "Next set chapter (J)" : "Next track (J)"}
+          title={currentSet ? "Next set chapter (J)" : "Next track (J)"}
           onClick={() => skip(1)}
         >
           <SkipForward size={16} aria-hidden="true" />
@@ -330,8 +336,13 @@ export function PlayerBar() {
         type="button"
         className={`icon-button${view === "visualizer" ? " active" : ""}`}
         aria-label="Open 3D Visualizer"
-        title="3D Visualizer"
-        onClick={() => goTo(view === "visualizer" ? "library" : "visualizer")}
+        aria-pressed={view === "visualizer"}
+        title={
+          view === "visualizer"
+            ? `Back to ${VIEW_NAMES[returnView]}`
+            : "Visualizer"
+        }
+        onClick={toggleVisualizer}
       >
         <VisualizerIcon size={16} aria-hidden="true" />
       </button>
@@ -341,6 +352,7 @@ export function PlayerBar() {
           type="button"
           className="icon-button"
           aria-label={volume === 0 ? "Unmute" : "Mute"}
+          title={volume === 0 ? "Unmute" : "Mute"}
           onClick={toggleMute}
         >
           {volume === 0 ? (

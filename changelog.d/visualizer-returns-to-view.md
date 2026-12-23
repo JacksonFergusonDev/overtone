@@ -1,0 +1,1 @@
+- The visualizer button in the player bar takes you back to the view and vibe you came from, and the scene interval sits next to **Shuffle**.

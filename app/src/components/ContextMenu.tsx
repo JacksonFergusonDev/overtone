@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
+import { keyLabel } from "../lib/platform";
 import { closeContextMenu, useContextMenu } from "../store/contextMenu";
 
 const VIEWPORT_MARGIN = 8;
@@ -36,6 +37,19 @@ export function ContextMenu() {
     });
   }, [open, x, y, items]);
 
+  // The menu has the keyboard while it is open, and gives focus back after.
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement as HTMLElement | null;
+    menuRef.current?.focus({ preventScroll: true });
+    return () => {
+      // An action may have moved focus itself, such as to a dialog.
+      const active = document.activeElement;
+      if (active === null || active === document.body)
+        previous?.focus?.({ preventScroll: true });
+    };
+  }, [open, items]);
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
@@ -48,9 +62,36 @@ export function ContextMenu() {
       closeContextMenu();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeContextMenu();
+      // Space, J, and the rest of the app's shortcuts wait for the menu.
+      event.stopPropagation();
+      const entries = [
+        ...(menuRef.current?.querySelectorAll<HTMLElement>(
+          "[role=menuitem]:not(:disabled)",
+        ) ?? []),
+      ];
+      const at = entries.indexOf(document.activeElement as HTMLElement);
+      const last = entries.length - 1;
+      switch (event.key) {
+        case "Escape":
+        case "Tab":
+          event.preventDefault();
+          closeContextMenu();
+          return;
+        case "ArrowDown":
+          event.preventDefault();
+          entries[at >= last ? 0 : at + 1]?.focus();
+          return;
+        case "ArrowUp":
+          event.preventDefault();
+          entries[at <= 0 ? last : at - 1]?.focus();
+          return;
+        case "Home":
+          event.preventDefault();
+          entries[0]?.focus();
+          return;
+        case "End":
+          event.preventDefault();
+          entries[last]?.focus();
       }
     };
     const onBlur = () => closeContextMenu();
@@ -79,6 +120,7 @@ export function ContextMenu() {
       ref={menuRef}
       role="menu"
       aria-label="Context actions"
+      tabIndex={-1}
       className={`context-menu${sheet ? " sheet" : ""}`}
       style={sheet ? undefined : { left: pos.left, top: pos.top }}
       onContextMenu={(event) => event.preventDefault()}
@@ -108,7 +150,9 @@ export function ContextMenu() {
           >
             <span className="context-menu-label">{item.label}</span>
             {item.shortcut && (
-              <kbd className="context-menu-shortcut">{item.shortcut}</kbd>
+              <kbd className="context-menu-shortcut">
+                {keyLabel(item.shortcut)}
+              </kbd>
             )}
           </button>
         );
