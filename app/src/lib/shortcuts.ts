@@ -116,7 +116,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: "Views",
     shortcuts: [
-      { keys: ["⌘ 1"], action: "Library" },
+      { keys: ["⌘ 1"], action: "All Tracks" },
       { keys: ["⌘ 2"], action: "Needs review" },
       { keys: ["⌘ 3"], action: "Sync" },
       { keys: ["⌘ 4"], action: "Settings" },

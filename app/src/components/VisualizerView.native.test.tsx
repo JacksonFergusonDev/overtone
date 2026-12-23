@@ -51,7 +51,7 @@ describe("Visualizers on the native stage", () => {
     ).toEqual(["ink"]);
 
     backend.hideNativeVisualizer.mockClear();
-    await user.click(screen.getByRole("button", { name: /^Library/ }));
+    await user.click(screen.getByRole("button", { name: /^All Tracks/ }));
     await vi.waitFor(() =>
       expect(backend.hideNativeVisualizer).toHaveBeenCalled(),
     );

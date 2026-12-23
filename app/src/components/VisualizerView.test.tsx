@@ -85,7 +85,7 @@ describe("Visualizer fullscreen and controls", () => {
     const { user, container } = await openVisualizer();
     await user.click(screen.getByRole("button", { name: "Fullscreen" }));
     expect(container.querySelector(".app")).toHaveClass("immersive");
-    await user.click(screen.getByRole("button", { name: /^Library/ }));
+    await user.click(screen.getByRole("button", { name: /^All Tracks/ }));
     expect(useVisualizer.getState().fullscreen).toBe(false);
     expect(container.querySelector(".app")).not.toHaveClass("immersive");
   });

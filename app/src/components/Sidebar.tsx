@@ -63,18 +63,20 @@ function NavItem({
   label,
   count,
   highlight,
+  section,
 }: {
   view: View;
   icon: ReactNode;
   label: string;
   count?: number;
   highlight?: boolean;
+  section?: "library";
 }) {
   const current = useUi(
     (s) =>
       (s.view === view && (view !== "library" || s.vibeFilter === null)) ||
       (view === "tools" && isTool(s.view)) ||
-      (view === "vibes" && s.view === "library" && s.vibeFilter !== null),
+      s.view === section,
   );
   return (
     <button
@@ -496,7 +498,8 @@ function MoveVibePicker({
   );
 }
 
-export function VibesView() {
+export function VibesView({ phone = false }: { phone?: boolean }) {
+  const total = useLibrary((s) => s.order.length);
   const vibes = useLibrary((s) => s.vibes);
   const counts = useVibeCounts();
   const tree = useMemo(() => vibeTree(vibes), [vibes]);
@@ -535,7 +538,15 @@ export function VibesView() {
   return (
     <div className="sidebar-vibes">
       <div className="sidebar-section">
-        <h2 className="sidebar-heading">Vibes</h2>
+        {phone ? (
+          <h1 className="sidebar-heading">Vibes</h1>
+        ) : (
+          <NavItem
+            view="vibes"
+            icon={<VibeIcon size={16} aria-hidden="true" />}
+            label="Vibes"
+          />
+        )}
         <button
           type="button"
           className="icon-button small"
@@ -544,6 +555,14 @@ export function VibesView() {
         >
           <Plus size={14} aria-hidden="true" />
         </button>
+      </div>
+      <div className="vibes-all-tracks">
+        <NavItem
+          view="library"
+          icon={<LibraryIcon size={16} aria-hidden="true" />}
+          label="All Tracks"
+          count={total}
+        />
       </div>
       {creating && (
         <VibeNameInput
@@ -706,29 +725,23 @@ export function Sidebar() {
   const phone = useMediaQuery(PHONE_LAYOUT);
   useEffect(() => {
     const { view } = useUi.getState();
-    if (!phone && (view === "vibes" || view === "tools")) goTo("library");
+    if (!phone && view === "tools") goTo("vibes");
   }, [phone]);
-  const total = useLibrary((s) => s.order.length);
   return (
     <nav className="sidebar" aria-label="Main">
       <div className="brand" aria-label="Overtone">
         <img src="/overtone.svg" alt="" width={28} height={28} />
         <span>Overtone</span>
       </div>
-      <NavItem
-        view="library"
-        icon={<LibraryIcon size={16} aria-hidden="true" />}
-        label="Library"
-        count={total}
-      />
       {phone ? (
         <>
-          <QuickDoubleNavItem />
           <NavItem
             view="vibes"
             icon={<VibeIcon size={24} aria-hidden="true" />}
             label="Vibes"
+            section="library"
           />
+          <QuickDoubleNavItem />
           <NavItem
             view="tools"
             icon={<Wrench size={24} aria-hidden="true" />}
@@ -737,8 +750,8 @@ export function Sidebar() {
         </>
       ) : (
         <>
-          <ToolItems />
           <VibesView />
+          <ToolItems />
         </>
       )}
       <div className="sidebar-bottom">

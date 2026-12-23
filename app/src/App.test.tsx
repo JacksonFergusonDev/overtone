@@ -15,21 +15,25 @@ beforeEach(() => {
 
 describe("App", () => {
   it("loads status, tracks, and vibes once, in parallel", async () => {
-    await renderApp();
+    const { user } = await renderApp({ startAtHome: true });
     expect(backend.appStatus).toHaveBeenCalledTimes(1);
     expect(backend.listTracks).toHaveBeenCalledTimes(1);
     expect(backend.listVibes).toHaveBeenCalledTimes(1);
     const nav = screen.getByRole("navigation", { name: "Main" });
     // Five fixture tracks; two flagged and unreviewed.
-    expect(
-      within(nav).getByRole("button", { name: /^Library\s*5$/ }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Vibes" })).toBeVisible();
+    const allTracks = within(nav).getByRole("button", {
+      name: /^All Tracks\s*5$/,
+    });
     expect(
       within(nav).getByRole("button", { name: /^Needs review\s*2$/ }),
     ).toBeInTheDocument();
     expect(
       within(nav).getByRole("button", { name: /^Deep/ }),
     ).toBeInTheDocument();
+    await user.click(within(nav).getByRole("button", { name: /^Deep/ }));
+    expect(screen.getByRole("heading", { name: /Deep/ })).toBeVisible();
+    await user.click(allTracks);
     expect(screen.getByRole("row", { name: /Alpha/ })).toBeInTheDocument();
   });
 

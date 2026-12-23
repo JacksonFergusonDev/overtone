@@ -41,8 +41,23 @@ import "./details.css";
 import "./themes/instrument.css";
 import "./themes/sleeve.css";
 
+function VibesHome() {
+  const phone = useMediaQuery(PHONE_LAYOUT);
+  if (phone) return <VibesView phone />;
+  return (
+    <div className="view scroll-view">
+      <header className="view-header">
+        <h1 className="view-title">Vibes</h1>
+      </header>
+      <p className="dim">
+        Choose a vibe or open All Tracks to browse your music.
+      </p>
+    </div>
+  );
+}
+
 const VIEWS: { view: View; content: React.ReactNode }[] = [
-  { view: "vibes", content: <VibesView /> },
+  { view: "vibes", content: <VibesHome /> },
   { view: "tools", content: <ToolsView /> },
   { view: "library", content: <LibraryView tableKey="library" /> },
   { view: "collection", content: <CollectionImportView /> },
@@ -97,8 +112,7 @@ function Shell() {
       <main className="main">
         {/* Views stay mounted once shown, so scroll and selection survive. */}
         {VIEWS.filter(
-          ({ view: v }) =>
-            visited.has(v) && (phone || (v !== "vibes" && v !== "tools")),
+          ({ view: v }) => visited.has(v) && (phone || v !== "tools"),
         ).map(({ view: v, content }) => (
           <section
             key={v}

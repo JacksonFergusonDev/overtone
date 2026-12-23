@@ -53,6 +53,8 @@ export interface TableState {
 
 export interface UiState {
   view: View;
+  /** The page to restore when returning to the Vibes section. */
+  vibesPage: "vibes" | "library";
   playerExpanded: boolean;
   /** Views shown at least once; they stay mounted and are hidden when inactive. */
   visited: ReadonlySet<View>;
@@ -87,9 +89,10 @@ const table = (sort: SortSpec): TableState => ({
 });
 
 const initialState: UiState = {
-  view: "library",
+  view: "vibes",
+  vibesPage: "vibes",
   playerExpanded: false,
-  visited: new Set<View>(["library"]),
+  visited: new Set<View>(["vibes"]),
   vibeFilter: null,
   vibeDirectOnly: false,
   tables: {
@@ -114,6 +117,7 @@ export function resetUi(): void {
 export function setView(view: View): void {
   useUi.setState((state) => ({
     view,
+    vibesPage: view === "vibes" || view === "library" ? view : state.vibesPage,
     playerExpanded: false,
     visited: state.visited.has(view)
       ? state.visited

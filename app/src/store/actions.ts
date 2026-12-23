@@ -30,6 +30,11 @@ import {
  * review queue focuses its first track so the inspector has something to show.
  */
 export function goTo(view: View): void {
+  if (view === "vibes") {
+    const ui = useUi.getState();
+    setView(ui.view === "library" ? "vibes" : ui.vibesPage);
+    return;
+  }
   if (view === "library") {
     showVibe(null);
     return;

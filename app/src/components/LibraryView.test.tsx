@@ -13,7 +13,7 @@ beforeEach(() => {
   resetStores();
 });
 
-const grid = () => screen.getByRole("grid", { name: "Library" });
+const grid = () => screen.getByRole("grid", { name: "All Tracks" });
 const titles = () =>
   within(grid())
     .getAllByRole("row")

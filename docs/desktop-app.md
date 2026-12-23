@@ -27,9 +27,9 @@ Open **Settings > Appearance** and pick **Overtone** (navy panels, the default),
 
 ## Browse and play
 
-The **Library** view lists every track. Click a column header to sort by it, and click it again to reverse the order. Use the search field (`/` or `⌘ F`) to find tracks by title, artist, album, or comment, and the chips next to it to show only certain verdicts or missing files. Once **Check files** finds decode errors inside the music of any track, a **Damaged** chip appears with their count; choose it to list only those tracks. Likewise, **May not import** lists tracks DJ apps are likely to refuse ([Find files DJ apps may refuse](import-check.md)).
+Overtone opens to **Vibes**. Choose **All Tracks** in the sidebar to list every track. Click a column header to sort by it, and click it again to reverse the order. Use the search field (`/` or `⌘ F`) to find tracks by title, artist, album, or comment, and the chips next to it to show only certain verdicts or missing files. Once **Check files** finds decode errors inside the music of any track, a **Damaged** chip appears with their count; choose it to list only those tracks. Likewise, **May not import** lists tracks DJ apps are likely to refuse ([Find files DJ apps may refuse](import-check.md)).
 
-Click a vibe in the sidebar to show only its tracks, including tracks in vibes nested below it. Choose **Library** to show everything again.
+Click a vibe in the sidebar to show only its tracks, including tracks in vibes nested below it. Choose **All Tracks** to show everything again.
 
 Double-click a track or press `Enter` to play it. Tracks whose files are missing (for example on an unplugged drive) are struck through and can't be played; reconnect the drive and scan again.
 
@@ -210,7 +210,7 @@ These work while the **Visualizer** is open. You can also double-click the canva
 
 | Keys | Action |
 | --- | --- |
-| `⌘ 1` | Library |
+| `⌘ 1` | All Tracks |
 | `⌘ 2` | Needs review |
 | `⌘ 3` | Sync |
 | `⌘ 4` | Settings |

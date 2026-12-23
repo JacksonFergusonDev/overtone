@@ -387,6 +387,15 @@ kbd {
   color: var(--muted);
 }
 
+.sidebar .sidebar-vibes .sidebar-section {
+  gap: 4px;
+  padding: 0;
+}
+
+.sidebar .vibes-all-tracks {
+  margin-left: 14px;
+}
+
 /* A box of its own only in the phone layout. */
 .sidebar-vibes {
   display: contents;
@@ -4563,6 +4572,7 @@ details summary {
     height: 40px;
   }
 
+  .vibes-all-tracks .nav-item,
   .sidebar-vibes .vibe-button {
     min-height: 44px;
   }

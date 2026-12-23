@@ -34,6 +34,7 @@ Use the detailed cases when the change affects that behavior, a bug needs reprod
 
 ## Setup
 
+- [ ] Open the app at the default and minimum desktop window sizes and on an Android phone. Check that **Vibes** opens first, **All Tracks** is easy to reach, and nested vibes open their filtered tracks. On Android, check the bottom bar order (**Vibes**, **Double**, **Tools**, **Settings**) and that **Vibes** stays selected while browsing a nested vibe. Open Settings, return to the same vibe, and press Back to return to the vibe list.
 - [ ] On a phone, play tracks with and without covers. Check that swipes skip once in each direction, vertical drags do nothing, and Play and Pause work without expanding. Open the player, seek, change volume and collapse with Back. Check Quick Double, Check playback, the Visualizer and rotation.
 - [ ] On a phone, switch tabs rapidly in development and release builds. Check feedback on first and repeat taps, edit a nested vibe, and use Back from a filtered library and each tool. Rotate and verify that navigation stays usable.
 - [ ] On Android, check that **Phone name** matches the device name in Settings. Edit it and confirm the Mac lists your chosen name after pairing.

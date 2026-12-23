@@ -252,7 +252,7 @@ export function LibraryView({ tableKey }: { tableKey: TableKey }) {
       ? vibes.get(vibeFilter)
       : undefined;
   const title =
-    tableKey === "review" ? "Needs review" : (vibe?.path ?? "Library");
+    tableKey === "review" ? "Needs review" : (vibe?.path ?? "All Tracks");
 
   let empty: string | null = null;
   if (ids.length === 0) {
