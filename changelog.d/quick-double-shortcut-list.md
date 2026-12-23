@@ -1,0 +1,1 @@
+- The keyboard shortcut list (`?`) now describes **Quick Double**'s `E` key correctly: it moves to the next transition preset. The list also includes `T`, which opens **Tune**.
