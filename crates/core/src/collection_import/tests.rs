@@ -828,7 +828,10 @@ fn inferred_vibes_normalize_folder_names_and_review_collisions() {
         .preview;
     assert!(preview.issues.is_empty());
     let destination = VibePath::parse("Jungle Breaks").unwrap();
-    assert_eq!(preview.collisions, [destination.clone()]);
+    assert_eq!(
+        preview.collisions.as_slice(),
+        std::slice::from_ref(&destination)
+    );
     let folder = preview
         .folders
         .iter()
