@@ -198,7 +198,10 @@ fn geob_frames(tag: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         return Err(format!("ID3v2.{major} is not supported"));
     }
     let mut body: Vec<u8> = tag.get(10..).unwrap_or(&[]).to_vec();
-    if flags & 0x80 != 0 {
+    // v2.3 frame sizes don't count the bytes unsynchronisation inserted, but
+    // v2.4 sizes do, so there it is removed from each frame.
+    let tag_unsynced = flags & 0x80 != 0;
+    if tag_unsynced && major == 3 {
         body = remove_unsync(&body);
     }
     let mut pos = 0usize;
@@ -242,7 +245,7 @@ fn geob_frames(tag: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
             (
                 fflags & 0x08 != 0,
                 fflags & 0x04 != 0,
-                fflags & 0x02 != 0,
+                tag_unsynced || fflags & 0x02 != 0,
                 fflags & 0x01 != 0,
                 fflags & 0x40 != 0,
             )
@@ -530,7 +533,7 @@ fn from_mp4(file: &mut File, len: u64) -> Result<RawTags, SeratoError> {
             ),
             n => (8, n),
         };
-        if size < hdr || pos + size > len {
+        if size < hdr || size > len - pos {
             break;
         }
         if &header[4..8] == b"moov" {
@@ -833,5 +836,58 @@ pub(super) mod tests {
         assert_eq!(container, Container::Mp4);
         assert_eq!(raw.markers2.unwrap().unwrap(), b"\x01\x01QUJD");
         assert!(raw.beatgrid.is_none());
+    }
+
+    #[test]
+    fn v24_unsynchronisation_is_removed_per_frame() {
+        let unsync = |bytes: &[u8]| {
+            let mut out = Vec::new();
+            for b in bytes {
+                out.push(*b);
+                if *b == 0xff {
+                    out.push(0);
+                }
+            }
+            out
+        };
+        // v2.4 frame sizes count the inserted zeros. The frame's own flag is
+        // optional when the tag's is set.
+        for flag in [0, 0x02] {
+            let tag = id3_tag(
+                4,
+                0x80,
+                &[
+                    frame(4, "APIC", flag, &unsync(&[0xff; 40])),
+                    frame(
+                        4,
+                        "GEOB",
+                        flag,
+                        &unsync(&geob("Serato BeatGrid", &[0xff, 0, 0xe0, 0xff], 0)),
+                    ),
+                ],
+                0,
+            );
+            assert_eq!(
+                from_id3(Some(&tag)).beatgrid.unwrap().unwrap(),
+                [0xff, 0, 0xe0, 0xff],
+                "frame flags {flag:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_mp4_atom_size_that_overflows_ends_the_walk() {
+        let mut file = atom(*b"ftyp", b"M4A \0\0\0\0");
+        let at = u64::try_from(file.len()).unwrap();
+        file.extend_from_slice(&[0, 0, 0, 1]);
+        file.extend_from_slice(b"free");
+        // Ends at 2^64, which wraps to the start of the file.
+        file.extend_from_slice(&(u64::MAX - at + 1).to_be_bytes());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.m4a");
+        std::fs::write(&path, &file).unwrap();
+        let (container, raw) = read_raw(&path).unwrap();
+        assert_eq!(container, Container::Mp4);
+        assert!(raw.markers2.is_none());
     }
 }

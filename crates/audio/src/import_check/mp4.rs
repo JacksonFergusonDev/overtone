@@ -50,13 +50,13 @@ pub(super) fn check(
             b"moov" => {
                 moov = true;
                 let body = if u32_be(&header[..4]) == 1 { 16 } else { 8 };
-                moov_range = pos + body..(pos + size).min(src.len());
+                moov_range = pos + body..pos.saturating_add(size).min(src.len());
             }
             b"mdat" => mdat = true,
             b"moof" => fragmented = true,
             _ => {}
         }
-        if pos + size > src.len() {
+        if size > src.len() - pos {
             out.add(
                 ImportIssue::Truncated,
                 format!(
@@ -132,7 +132,7 @@ fn children(src: &mut Source<File>, range: Range<u64>) -> Result<Vec<Atom>, Payl
             1 => break,
             size => (u64::from(size), 8),
         };
-        if size < header || pos + size > range.end {
+        if size < header || size > range.end - pos {
             break;
         }
         atoms.push(Atom {

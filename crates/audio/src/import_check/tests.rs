@@ -1063,3 +1063,30 @@ fn checks_serato_markers_in_an_m4a() {
     let wrong = m4a_with_markers(&dir, "wrong.m4a", &wrong);
     assert_eq!(issues(&wrong), [ImportIssue::DamagedSeratoData]);
 }
+
+/// An atom header that gives its size in 64 bits.
+fn long_atom(kind: [u8; 4], size: u64) -> Vec<u8> {
+    let mut out = vec![0, 0, 0, 1];
+    out.extend_from_slice(&kind);
+    out.extend_from_slice(&size.to_be_bytes());
+    out
+}
+
+#[test]
+fn an_mp4_atom_size_that_overflows_is_truncated_not_endless() {
+    let dir = TempDir::new().expect("tempdir");
+    let mut bytes = b"\0\0\0\x10ftypM4A \0\0\0\0".to_vec();
+    // From byte 16, this size ends at 2^64, which wraps to byte 0.
+    bytes.extend(long_atom(*b"free", u64::MAX - 15));
+    let path = write(&dir, "wrap.m4a", &bytes);
+    assert!(issues(&path).contains(&ImportIssue::Truncated));
+
+    // The same inside `moov`, where the walk reads the tags.
+    let nested = long_atom(*b"udta", u64::MAX - 23);
+    let mut bytes = b"\0\0\0\x10ftypM4A \0\0\0\0".to_vec();
+    bytes.extend_from_slice(b"\0\0\0\x18moov");
+    bytes.extend(nested);
+    bytes.extend_from_slice(b"\0\0\0\x08mdat");
+    let path = write(&dir, "nested.m4a", &bytes);
+    assert!(!issues(&path).contains(&ImportIssue::Truncated));
+}

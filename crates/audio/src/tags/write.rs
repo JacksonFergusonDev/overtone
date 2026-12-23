@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use lofty::file::FileType;
-use overtone_fs::{FsError, ProtectedRoots};
+use overtone_fs::{FileStamp, FsError, ProtectedRoots};
 use overtone_model::TrackTags;
 
 use super::raw::{self, Container, Id3v2Layout, Layout};
@@ -174,6 +174,7 @@ pub fn write_comment(
         return Err(refused(path, "the new Comment contains a NUL character"));
     }
     roots.check(path)?;
+    let read = FileStamp::of(path)?;
     let (layout, tags) = prepare(path)?;
     if tags.comment.as_deref() == new_comment {
         return Ok(WriteOutcome::Unchanged);
@@ -182,7 +183,7 @@ pub fn write_comment(
 
     let mut failure: Option<AudioError> = None;
     let mut report = None;
-    let result = overtone_fs::edit_via_copy(roots, path, |temp| {
+    let result = overtone_fs::edit_via_copy(roots, path, &read, |temp| {
         match edit_and_verify(path, &layout, &tags, &properties, temp, new_comment) {
             Ok(r) => {
                 report = Some(r);

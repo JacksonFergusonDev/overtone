@@ -87,6 +87,11 @@ pub struct MusicPassReport {
     pub analyzed: u32,
     /// Tracks that got a map.
     pub mapped: u32,
+    /// Tracks analyzed without a failure, with or without a map. `analyzed`
+    /// also counts files the framework couldn't read. Not part of the JSON.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub succeeded: u32,
     /// Tracks without a result, with why. One the framework couldn't read
     /// isn't retried until the file changes. One whose file was out of reach,
     /// or whose helper stopped, also counts as skipped and is.
@@ -282,6 +287,7 @@ fn run_with_version<A>(
     let total = u32::try_from(jobs.len()).unwrap_or(u32::MAX);
     let mut report = MusicPassReport {
         analyzed: 0,
+        succeeded: 0,
         mapped: 0,
         failed: Vec::new(),
         skipped: 0,
@@ -388,6 +394,7 @@ fn run_with_version<A>(
                 finished.audio_hash.as_deref(),
             )?;
             report.analyzed += 1;
+            report.succeeded += u32::from(finished.result.is_ok());
             report.mapped += u32::from(found.is_some());
             on_progress(progress);
         }
@@ -674,6 +681,7 @@ mod tests {
         )
         .expect("pass");
         assert_eq!((report.analyzed, report.mapped, report.skipped), (4, 2, 0));
+        assert_eq!(report.succeeded, 3);
         assert_eq!(report.failed.len(), 1);
         assert_eq!(report.failed[0].track_id, ids[2]);
         assert!(!report.cancelled);
@@ -720,7 +728,7 @@ mod tests {
         )
         .expect("pass");
         assert_eq!((report.analyzed, report.skipped), (1, 1));
-        assert_eq!(report.failed.len(), 1);
+        assert_eq!((report.succeeded, report.failed.len()), (1, 1));
         assert!(!report.cancelled);
         let mut done = seen.into_inner().expect("lock");
         done.sort_unstable();

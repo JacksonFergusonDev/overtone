@@ -56,7 +56,29 @@ pub fn replace_guarded(
     Ok(())
 }
 
+/// A file's size and modification time, to tell whether another app changed it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileStamp {
+    pub fn of(path: &Path) -> Result<Self, FsError> {
+        let metadata = std::fs::metadata(path).map_err(|source| FsError::io(path, source))?;
+        Ok(Self {
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+        })
+    }
+}
+
 /// Edits a copy of `path` and swaps it in atomically.
+///
+/// `read` is the file's stamp from before the caller read what the edit is
+/// based on. If the file no longer matches it when the copy is ready, another
+/// app saved it meanwhile, and the edit fails with [`FsError::Changed`]
+/// instead of dropping that change.
 ///
 /// The original is cloned (APFS copy-on-write where available, a plain copy
 /// elsewhere) to a temporary sibling, `edit` modifies that copy in place,
@@ -66,6 +88,7 @@ pub fn replace_guarded(
 pub fn edit_via_copy(
     roots: &ProtectedRoots,
     path: &Path,
+    read: &FileStamp,
     edit: impl FnOnce(&Path) -> Result<(), FsError>,
 ) -> Result<(), FsError> {
     roots.check(path)?;
@@ -77,6 +100,11 @@ pub fn edit_via_copy(
         .map_err(|source| FsError::io(path, source))?;
     edit(temp.path())?;
     sync_file(temp.path()).map_err(|source| FsError::io(temp.path(), source))?;
+    if FileStamp::of(path)? != *read {
+        return Err(FsError::Changed {
+            path: path.to_path_buf(),
+        });
+    }
     temp.persist(path)
         .map_err(|err| FsError::io(path, err.error))?;
     sync_dir(dir);
@@ -345,7 +373,12 @@ mod tests {
             Err(FsError::Protected { .. })
         ));
         assert!(matches!(
-            edit_via_copy(&roots, &path, |_| Ok(())),
+            edit_via_copy(
+                &roots,
+                &path,
+                &FileStamp::of(&path).expect("stamp"),
+                |_| Ok(())
+            ),
             Err(FsError::Protected { .. })
         ));
         assert_eq!(std::fs::read(&path).expect("read"), b"original");
@@ -358,22 +391,54 @@ mod tests {
         std::fs::write(&path, b"original").expect("seed");
         let roots = ProtectedRoots::none();
 
-        let failed = edit_via_copy(&roots, &path, |temp| {
-            std::fs::write(temp, b"half-written").expect("write temp");
-            Err(FsError::io(
-                temp,
-                std::io::Error::other("tag writer failed"),
-            ))
-        });
+        let failed = edit_via_copy(
+            &roots,
+            &path,
+            &FileStamp::of(&path).expect("stamp"),
+            |temp| {
+                std::fs::write(temp, b"half-written").expect("write temp");
+                Err(FsError::io(
+                    temp,
+                    std::io::Error::other("tag writer failed"),
+                ))
+            },
+        );
         assert!(failed.is_err());
         assert_eq!(std::fs::read(&path).expect("read"), b"original");
 
-        edit_via_copy(&roots, &path, |temp| {
-            assert_eq!(std::fs::read(temp).expect("read temp"), b"original");
-            std::fs::write(temp, b"edited").map_err(|err| FsError::io(temp, err))
-        })
+        edit_via_copy(
+            &roots,
+            &path,
+            &FileStamp::of(&path).expect("stamp"),
+            |temp| {
+                assert_eq!(std::fs::read(temp).expect("read temp"), b"original");
+                std::fs::write(temp, b"edited").map_err(|err| FsError::io(temp, err))
+            },
+        )
         .expect("edit");
         assert_eq!(std::fs::read(&path).expect("read"), b"edited");
+        assert_eq!(std::fs::read_dir(dir.path()).expect("list").count(), 1);
+    }
+
+    #[test]
+    fn edit_via_copy_keeps_a_change_another_app_made_meanwhile() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("track.flac");
+        std::fs::write(&path, b"original").expect("seed");
+        let roots = ProtectedRoots::none();
+        let stamp = FileStamp::of(&path).expect("stamp");
+        let result = edit_via_copy(&roots, &path, &stamp, |temp| {
+            std::fs::write(&path, b"saved by Serato").expect("other app");
+            std::fs::write(temp, b"edited").map_err(|err| FsError::io(temp, err))
+        });
+        assert!(matches!(result, Err(FsError::Changed { .. })), "{result:?}");
+        assert_eq!(std::fs::read(&path).expect("read"), b"saved by Serato");
+
+        // The same when it was saved between the read and the copy.
+        assert!(matches!(
+            edit_via_copy(&roots, &path, &stamp, |_| Ok(())),
+            Err(FsError::Changed { .. })
+        ));
         assert_eq!(std::fs::read_dir(dir.path()).expect("list").count(), 1);
     }
 

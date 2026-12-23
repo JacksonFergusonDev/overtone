@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use overtone_audio::AudioError;
+use overtone_audio::hash::hash_payload;
 use overtone_audio::tags::{WriteOutcome, apply_vibes_to_comment, read_metadata, write_comment};
 use overtone_fs::ProtectedRoots;
 use overtone_library::{COMMENT_FIELD, Library, ScannedTrack};
@@ -199,11 +200,19 @@ fn apply_one(
             ),
         });
     }
-    library
+    let as_scanned = is_as_scanned(&track);
+    let recorded = library
         .record_tag_snapshot(track.id, COMMENT_FIELD, current.as_deref())
         .map_err(core)?;
-    let outcome = write_comment(roots, path, change.after.as_deref()).map_err(core)?;
-    refresh(library, &track)?;
+    let outcome = write_comment(roots, path, change.after.as_deref());
+    // Only files Overtone changed are offered for restoring.
+    if recorded && !matches!(outcome, Ok(WriteOutcome::Written(_))) {
+        library
+            .clear_tag_snapshot(track.id, COMMENT_FIELD)
+            .map_err(core)?;
+    }
+    let outcome = outcome.map_err(core)?;
+    refresh(library, &track, as_scanned)?;
     Ok(match outcome {
         WriteOutcome::Written(_) => Done::Written,
         WriteOutcome::Unchanged => Done::Unchanged,
@@ -219,13 +228,14 @@ fn restore_one(
     let Some(snapshot) = library.tag_snapshot(id, COMMENT_FIELD).map_err(core)? else {
         return Ok(Done::Unchanged);
     };
+    let as_scanned = is_as_scanned(&track);
     let outcome = write_comment(
         roots,
         Path::new(&track.path),
         snapshot.original_value.as_deref(),
     )
     .map_err(core)?;
-    refresh(library, &track)?;
+    refresh(library, &track, as_scanned)?;
     library
         .clear_tag_snapshot(id, COMMENT_FIELD)
         .map_err(core)?;
@@ -245,22 +255,42 @@ pub fn modified_millis(metadata: &std::fs::Metadata) -> UnixMillis {
         .unwrap_or(0)
 }
 
+/// Whether the file is still the one the last scan read. Ask before writing.
+pub(crate) fn is_as_scanned(track: &Track) -> bool {
+    std::fs::metadata(&track.path).is_ok_and(|stat| {
+        stat.len() == track.file_size && modified_millis(&stat) == track.modified_at
+    })
+}
+
 /// Re-reads the written file and stores its new tags, size, and
-/// modification time. The audio hash is kept: Comment writes never change
-/// the audio, which the write verified byte for byte.
-pub(crate) fn refresh(library: &mut Library, track: &Track) -> Result<(), Failure> {
+/// modification time. The audio hash is kept when the file was `as_scanned`
+/// before the write ([`is_as_scanned`]): tag writes never change the audio,
+/// which the write verified byte for byte. Otherwise the file may hold other
+/// audio, and the next scan would take it for the old one, so it is hashed
+/// again.
+pub(crate) fn refresh(
+    library: &mut Library,
+    track: &Track,
+    as_scanned: bool,
+) -> Result<(), Failure> {
     let path = Path::new(&track.path);
     let metadata = read_metadata(path).map_err(core)?;
     let stat = std::fs::metadata(path).map_err(|err| Failure {
         code: "io".into(),
         message: format!("couldn't stat {}: {err}", track.path),
     })?;
+    let audio_hash = if as_scanned {
+        track.audio_hash.clone()
+    } else {
+        // Like a scan, a failed hash just leaves it empty.
+        hash_payload(path).ok().map(|payload| payload.hash)
+    };
     library
         .upsert_scanned(&ScannedTrack {
             path: track.path.clone(),
             file_size: stat.len(),
             modified_at: modified_millis(&stat),
-            audio_hash: track.audio_hash.clone(),
+            audio_hash,
             properties: metadata.properties,
             tags: metadata.tags,
             embedded: metadata.embedded,
@@ -394,5 +424,47 @@ mod tests {
 
         let report = apply_vibe_mirroring(lib, &plan, &ProtectedRoots::none());
         assert_eq!(report.written, vec![id]);
+    }
+
+    #[test]
+    fn a_failed_first_write_leaves_nothing_to_restore() {
+        let (mut temp, id, path) = setup();
+        let lib = &mut temp.library;
+        let warmup = vibe(lib, "Warmup");
+        lib.assign_vibe(&[id], warmup).expect("assign");
+        let plan = plan_vibe_mirroring(lib, &[id]).expect("plan");
+        let protected = ProtectedRoots::new([path.parent().expect("dir").to_path_buf()]);
+        apply_vibe_mirroring(lib, &plan, &protected);
+        assert_eq!(lib.tag_snapshot(id, COMMENT_FIELD).expect("get"), None);
+
+        // An earlier successful write's original survives a later failure.
+        apply_vibe_mirroring(lib, &plan, &ProtectedRoots::none());
+        lib.unassign_vibe(&[id], warmup).expect("unassign");
+        let plan = plan_vibe_mirroring(lib, &[id]).expect("plan");
+        let report = apply_vibe_mirroring(lib, &plan, &protected);
+        assert_eq!(report.failed.len(), 1);
+        assert!(lib.tag_snapshot(id, COMMENT_FIELD).expect("get").is_some());
+    }
+
+    #[test]
+    fn writing_to_a_file_replaced_since_the_scan_stores_the_new_audio_hash() {
+        let (mut temp, id, path) = setup();
+        let lib = &mut temp.library;
+        let warmup = vibe(lib, "Warmup");
+        lib.assign_vibe(&[id], warmup).expect("assign");
+        let plan = plan_vibe_mirroring(lib, &[id]).expect("plan");
+        let longer = Signal {
+            seconds: 0.4,
+            ..Signal::cd(12_000.0)
+        };
+        overtone_testkit::write_fixture(&path, &longer, Fixture::Flac { bits: 16 })
+            .expect("replace");
+        let hash = overtone_audio::hash::hash_payload(&path)
+            .expect("hash")
+            .hash;
+
+        let report = apply_vibe_mirroring(lib, &plan, &ProtectedRoots::none());
+        assert_eq!(report.written, vec![id], "{:?}", report.failed);
+        assert_eq!(lib.track(id).expect("track").audio_hash, Some(hash));
     }
 }

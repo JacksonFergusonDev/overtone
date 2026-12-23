@@ -1,0 +1,2 @@
+- **Exports** of tracks whose names differ only in upper and lower case now both arrive, instead of the second one failing.
+- Fields you cleared in Overtone are now blank in exported copies too.

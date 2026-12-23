@@ -431,5 +431,17 @@ fn lookup(
             println!("Review them with `overtone-cli meta suggestions`.");
         }
     });
+    // No match is an answer, so a lookup fails only when no provider gave
+    // one. A provider that refused the credentials answered nothing.
+    let answered: usize = report
+        .providers
+        .iter()
+        .filter(|p| !report.disabled.contains(p))
+        .map(|p| {
+            let failed = report.failures.iter().filter(|f| f.provider == *p).count();
+            (report.looked_up as usize).saturating_sub(failed)
+        })
+        .sum();
+    out.finish_batch(report.matched as usize + answered, report.failures.len());
     Ok(())
 }

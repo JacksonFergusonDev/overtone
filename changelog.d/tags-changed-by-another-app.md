@@ -1,0 +1,1 @@
+- If another app saves a file while Overtone is writing its tags, Overtone now leaves that file alone and says so instead of overwriting the other app's changes.
