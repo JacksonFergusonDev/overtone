@@ -1,6 +1,6 @@
 # Releasing Overtone
 
-A release is one pushed tag. [`.github/workflows/release.yml`](../.github/workflows/release.yml) verifies the tag and changelog via `ci-cd-release-infrastructure`, reruns CI on the tagged commit, and builds the macOS app and the CLI for Apple silicon and Intel in parallel. Once all checks and builds pass, it publishes a GitHub release with `latest.json` and updates the Homebrew formula. Nothing about a version is edited by hand.
+A release is one pushed tag. [`.github/workflows/release.yml`](../.github/workflows/release.yml) verifies the tag and changelog via `ci-cd-release-infrastructure`, reruns CI on the tagged commit, and builds the macOS and Linux apps, the CLI, and the Linux home server in parallel, each for Arm and x86_64. Once all checks and builds pass, it publishes a GitHub release with `latest.json` and updates the Homebrew formula. Nothing about a version is edited by hand.
 
 ## Cutting a release
 
@@ -27,6 +27,13 @@ A version with a hyphen, such as `0.2.0-beta.1`, is published as a prerelease. P
 | `Overtone_<version>_linux-x86_64.deb` and `Overtone_<version>_linux-arm64.deb`, and an `.AppImage` of each | Direct Linux downloads. Each has its own ffmpeg and the Beat This! model. The `.sig` beside each is for the updater. |
 | `overtone-ffmpeg-source-<version>.tar` | The source archives and build script of the LGPL ffmpeg inside the app. The license requires offering them, so never publish the app without this file. |
 | `overtone-cli-<version>-<target>.tar.gz` and `.sha256` | Homebrew (`Formula/overtone-cli.rb`, Mac only) and manual CLI installs, for both Mac and both Linux chips. Each archive contains `overtone-cli` and `LICENSE`. |
+| `overtone-server-<version>-<target>.tar.gz` and `.sha256` | The home server for both Linux chips, with its systemd unit and example settings ([user guide](../docs/home-server.md#install), [packaging](decisions/home-server-packaging.md)). |
+
+## What an Android prerelease contains
+
+Android builds don't wait for a release. When a push to `main` changes the app or a crate it uses, the **Android APK** workflow ([`android.yml`](../.github/workflows/android.yml)) builds an arm64 APK and publishes it as a prerelease tagged `android-<versionCode>`, with `overtone-aarch64.apk`, a copy named with the version code, and a `latest.json` that the phone's **App updates** card reads. It keeps the two newest and deletes older ones with their tags. Prereleases never become the latest release, so the desktop updater ignores them.
+
+The signing keys are listed under [Android prereleases](#android-prereleases).
 
 ## Track map models
 

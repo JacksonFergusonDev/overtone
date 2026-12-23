@@ -1,6 +1,6 @@
 # Golden-image tests for the visualizers
 
-**Status:** spiked and working on a branch, measured on an M3 Mac. Not merged.
+**Status:** adopted. Measured on an M3 Mac.
 
 ## Decision
 

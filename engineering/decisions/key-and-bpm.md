@@ -1,6 +1,6 @@
 # Key and BPM from tags and DJ app libraries
 
-Overtone shows a key and BPM for every track that any of these sources has analyzed: the file's standard tags, other data in the file, and the Serato, Traktor, and Rekordbox libraries. The user guide is [Key and BPM](../../docs/key-bpm.md).
+Overtone shows a key and BPM for every track that any of these sources has analyzed: the file's standard tags, other data in the file, the Serato, Traktor, and Rekordbox libraries, and Overtone's own analysis. The user guide is [Key and BPM](../../docs/key-bpm.md).
 
 ## Sources and priority
 
@@ -200,6 +200,6 @@ A separate `key-bpm --analyze` step was the alternative. It would need its own d
 
 ### Follow-ups
 
-- **BPM.** Not wired. The table and `Library::save_analyzed_bpms` are ready. The cheap path is the app's `analyze_track_beats` saving the Beat This! trimmed-mean tempo (`estimate_bpm`) when it computes or loads a model result, as algorithm `beat-this`; but that only covers tracks opened in the visualizer, and a library-wide BPM needs Beat This! in the audit, at about 16 s per track. Decide the octave rule for the disagreement flag at the same time.
+- **BPM.** Wired on Macs with Music Understanding: `beat_fusion::save` stores a BPM when Beat This! and Music Understanding agree ([hybrid beat grid](hybrid-beat-grid.md)). Other computers don't get one yet. A library-wide BPM there needs Beat This! in the audit, at about 16 s per track.
 - Whether the analyzed key should raise the disagreement flag (above).
 - A key confidence (the margin between the best and second-best score, `key_scores`) could be stored to sort the least certain keys first for review.

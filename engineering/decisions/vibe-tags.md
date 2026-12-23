@@ -58,5 +58,5 @@ Serato and Rekordbox do not document which file frame backs each field, and seve
 - [Mp3tag: Traktor Pro 4 tag compatibility](https://community.mp3tag.de/t/native-instrument-traktor-pro-4-v4-1-1-23-tag-compatibility-with-mp3tag/67494)
 - [Digital DJ Tips: Traktor smartlists](https://www.digitaldjtips.com/2020/08/smart-playlists-smartlists-traktor-pro/)
 - [Mixxx bug: iTunes `GRP1` Grouping](https://bugs.launchpad.net/bugs/1773683)
-- [Lexicon: tags](https://rekordcloud.firebaseapp.com/blog/lexicon-tags-tags-tags)
+- Lexicon: tags (a rekordcloud blog post that is no longer online)
 - `rbox-masterdb` 0.3.1 source: `src/models/djmd_my_tag.rs` (My Tag insert models) and `src/smart_list.rs` (Grouping equality-only filter)

@@ -62,9 +62,20 @@ Shared domain logic lives in Rust library crates under `crates/`, kept independe
 - `crates/audio` (`overtone-audio`): audio decoding (`symphonia`), windowed FFT spectral quality checks (`rustfft`), waveform peak generation, spectrogram rendering, and embedded metadata read/write (`lofty`). Compiled at `opt-level = 3` even in dev builds so decoding and FFT stay fast during development.
 - `crates/library` (`overtone-library`): SQLite database (`rusqlite`), schema migrations, tracks, vibes/crates, quality audit records, and library snapshots.
 - `crates/sync-serato` (`overtone-sync-serato`): custom zero-dependency binary TLV reader/writer for Serato `.crate` and subcrate files.
-- `crates/sync-rekordbox` (`overtone-sync-rekordbox`): Rekordbox exporter starting with `rekordbox.xml` and extending to guarded `master.db` writes via `rbox`.
+- `crates/sync-rekordbox` (`overtone-sync-rekordbox`): Rekordbox exporter starting with `rekordbox.xml` and extending to guarded `master.db` writes through its own SQLCipher code ([why not `rbox`](dj-software-sync.md#rekordbox-masterdb-own-my-tag-writer-over-rusqlite-with-sqlcipher-not-rbox)).
 - `crates/sync-traktor` (`overtone-sync-traktor`): lossless `quick-xml` streaming patcher for Traktor Pro 3 and 4 `collection.nml`.
 - `crates/core` (`overtone-core`): high-level workflows combining ingest, scanning, quality auditing, tag writing, backup creation, and DJ sync.
+- `crates/model` (`overtone-model`): domain types shared by every crate and exported to TypeScript.
+- `crates/fs` (`overtone-fs`): guarded file writes: protected roots, atomic replacement, backups, and app data paths.
+- `crates/metadata` (`overtone-metadata`): lookups from MusicBrainz, Discogs, and AcoustID, and the matching behind them.
+- `crates/ffmpeg` (`overtone-ffmpeg`): runs ffmpeg as a child process ([ffmpeg](ffmpeg.md)).
+- `crates/apple-helper` (`overtone-apple-helper`): runs the Swift helper for Apple's Swift-only frameworks ([Apple on-device AI](apple-on-device-ai.md)).
+- `crates/coreml` (`overtone-coreml`): runs compiled Core ML models on macOS.
+- `crates/visualizer` (`overtone-visualizer`): the visualizers, drawn with wgpu ([GPU visualizers](gpu-visualizers.md)).
+- `crates/underlay` (`overtone-underlay`): puts a native view behind the web page for the visualizers to draw into.
+- `crates/companion` (`overtone-companion`): the sync protocol, HTTP server, and client for phones and home server mirrors.
+- `crates/server` (`overtone-server`): the headless home server ([home server](home-server.md)).
+- `crates/testkit` (`overtone-testkit`): synthetic audio fixtures and temporary libraries for tests.
 - `crates/cli` (`overtone-cli`): scriptable CLI companion (`clap`, `comfy-table`, `console`, `indicatif`, `--json` mode) sharing `overtone-core`.
 - `app/` (`overtone-app`): Tauri v2 desktop app with React 19 + TypeScript + Vite frontend and thin command wrappers over `overtone-core`.
 
@@ -78,7 +89,7 @@ Three UI approaches were evaluated against the core DJ workflow (auditioning tra
 
 ## Licensing
 
-The workspace uses `GPL-3.0-only`, matching Parallax and remaining directly compatible with `rbox` (`GPL-3.0-only`), which provides Rekordbox database and XML support.
+The workspace uses `GPL-3.0-only`, matching Parallax and compatible with the GPL-3.0 projects Overtone ports code from ([open source projects](oss-reference-projects.md)). `cargo deny` checks that every dependency's license is compatible with it.
 
 ## Frontend stack
 
@@ -88,21 +99,22 @@ Decided November 27, 2026, after a survey of current packages (versions as of th
 - **Waveform:** a canvas component drawing the 1,200 stored min/max peaks. `wavesurfer.js` wants to own decoding and rendering, which Overtone already does in Rust.
 - **Keyboard:** `react-hotkeys-hook` (5.4), which ignores keys typed into form fields by default and has scopes. The command palette and quick-tag picker are hand-written comboboxes; `cmdk` hasn't had a release since August 2025 and the tag picker needs its own ranking and create-new behavior.
 - **State:** `zustand` (5.1) stores loaded once at startup and updated by commands and progress channels. Library data is local, so a remote-cache layer such as `@tanstack/react-query` would only add loading states that AGENTS.md rules out.
-- **IPC:** long-running commands are `async` and run their blocking work through `tauri::async_runtime::spawn_blocking`, streaming progress over `tauri::ipc::Channel`. Every command that touches the library is `async` too, so none runs on the main thread, where waiting would freeze the window. Short commands share one connection behind a mutex; jobs that read or write files (scan, audit, tag mirroring, DJ software sync, exports) open their own connection, so they never hold that mutex while working. Spectrogram PNGs are written to the app cache and served over the asset protocol, so images stay out of the IPC path. Tauri's asset protocol answers `Range` requests, so seeking in large files works; FLAC and AIFF playback in WKWebView is on the [manual verification checklist](../manual-verification.md).
+- **IPC:** long-running commands are `async` and run their blocking work through `tauri::async_runtime::spawn_blocking`, streaming progress over `tauri::ipc::Channel`. Every command that touches the library is `async` too, so none runs on the main thread, where waiting would freeze the window. Short commands share one connection behind a mutex; jobs that read or write files (scan, audit, tag mirroring, DJ software sync, exports) open their own connection, so they never hold that mutex while working. Spectrogram PNGs are written to the app cache and served over the asset protocol, so images stay out of the IPC path. Tauri's asset protocol answers `Range` requests, so images load without copying them through IPC. Audio doesn't use it: playback is native (see [Playback and 3D visualizer](#playback-and-3d-visualizer)).
 
-The IPC contract and package split are in the [desktop UI plan](../plans/desktop-ui.md).
+The commands are listed in `app/src-tauri/build.rs`, with their TypeScript wrappers in `app/src/api.ts`. The [desktop UI plan](../plans/desktop-ui.md) records the original package split.
 
 ## Themes
 
-Overtone has two themes, chosen in **Settings > Appearance** and saved per device in `localStorage`. `app/src/store/theme.ts` sets `data-theme` on the root element before the first render.
+Overtone has three themes, chosen in **Settings > Appearance** and saved per device in `localStorage`. `app/src/store/theme.ts` sets `data-theme` on the root element before the first render.
 
 - **Overtone**, the default, is `app/src/styles.css` with nothing on top.
 - **Instrument** is `app/src/themes/instrument.css`, loaded after it. Apart from its font faces, every rule in it is scoped to `:root[data-theme="instrument"]`, so it can't change the default. The scope sits in `:where()`, which adds no specificity, so the focus, pressed, drop, and phone rules in `styles.css` still win over a plain restyle. Its tokens, typefaces, and labels follow [house-style](https://github.com/JacksonFergusonDev/house-style), the design system Star Ground uses. House-style gives each project its own accent, so Instrument keeps Overtone's pink, which also keeps the accent distinct from the green **Pass** verdict.
+- **Sleeve** is `app/src/themes/sleeve.css`, a light theme scoped the same way: off-white paper, black ink, and serif titles. It uses darker shades of the verdict, deck, and section colors so they read on paper. The visualizer and spectrograms stay dark.
 
 When you change the interface:
 
 - Take colors from the variables in `styles.css`, and use `rgba(var(--bg-rgb), 0.8)` and its siblings for translucent fills.
-- Keep colors that carry meaning (verdicts, decks, sections, stems) the same in both themes.
+- Keep colors that carry meaning (verdicts, decks, sections, stems) the same hue in every theme.
 - Canvases don't follow CSS. Read colors with `cssVar`, and list the theme from `useTheme` in the dependencies of whatever draws.
 - Don't set labels that can hold units or bar counts in capitals: `8b` is eight bars, and `8B` is a key.
-- Check new views in both themes.
+- Check new views in all three themes.
