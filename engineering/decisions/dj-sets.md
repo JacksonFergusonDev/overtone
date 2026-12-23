@@ -1,0 +1,11 @@
+# DJ Sets
+
+Sets is a folder-backed, read-only catalog for long recordings. Roots and derived metadata use their own settings keys in the local SQLite database. Set paths are never assigned track IDs or put in the track table. Both regular library scans and collection discovery prune configured Sets folders. The scan writer checks again in its transaction so an in-flight library scan cannot write a recording after its folder has been reserved. Reserving a folder with existing library rows fails without changing those rows.
+
+The native transport has one active source. A set loads at its saved source timestamp using the same engine and system media session as the library. Listening positions, bookmarks, pasted tracklists and source labels are keyed by local path in the WebView's persistent storage. The app keeps these per device. The catalog uses the canonical path and file size and modification time for invalidation. Only background analysis and artwork reads touch the source after discovery. They open the recording read-only.
+
+## Chapters and measurements
+
+The shared Symphonia version supplies Ogg and ID3v2 chapter timestamps and titles. MP4 has two chapter forms that the current demuxer does not expose. A bounded metadata reader reads QuickTime chapter text samples or Nero chapter lists. Embedded chapters take precedence over an adjacent cue sheet, and a pasted tracklist can override either for display.
+
+The analyzer measures stereo difference from the ratio of summed side energy to total stereo energy, with a single-channel recording reported separately. It uses the shared streaming decoder and waveform builder. While testing seven local listener-rated examples, the two recordings described as poor or off measured −63.2 and −64.8 dB of stereo difference. The middle example measured −30.2 dB. The four examples described as good to excellent measured between −17.3 and −9.3 dB. The decoding pass also measures samples at or above full scale, low-frequency energy and skipped packets. A high-rated example still had about 0.052% samples at or over full scale. Keep the raw measurements visible. The stereo labels describe the decoded signal, and the source label is user-entered because a mono board feed and an audience microphone can both produce a narrow signal.

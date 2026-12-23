@@ -5,6 +5,15 @@ use serde::de::DeserializeOwned;
 use crate::{Library, LibraryError};
 
 impl Library {
+    /// Canonical folders reserved for the separate DJ Sets catalog.
+    pub fn set_folders(&self) -> Result<Vec<String>, LibraryError> {
+        Ok(self.setting("dj_sets.folders")?.unwrap_or_default())
+    }
+
+    pub fn save_set_folders(&self, paths: &[String]) -> Result<(), LibraryError> {
+        self.set_setting("dj_sets.folders", &paths)
+    }
+
     /// Reads a setting stored as JSON. Returns `None` if it was never set or
     /// no longer matches `T`'s shape.
     pub fn setting<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>, LibraryError> {

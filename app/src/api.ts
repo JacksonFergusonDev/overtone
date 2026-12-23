@@ -1,3 +1,5 @@
+import type { SetAnalysis } from "./bindings/SetAnalysis";
+import type { SetCatalog } from "./bindings/SetCatalog";
 import type { TrackMapProgress } from "./bindings/TrackMapProgress";
 import type { DuplicateProgress } from "./bindings/DuplicateProgress";
 import type { DuplicateReport } from "./bindings/DuplicateReport";
@@ -334,6 +336,18 @@ export const commands = {
       exactOnly,
       onProgress: channel(onProgress),
     }),
+  setCatalog: () => invoke<SetCatalog>("set_catalog"),
+  setAddFolder: (path: string) => invoke<void>("set_add_folder", { path }),
+  setRemoveFolder: (path: string) =>
+    invoke<void>("set_remove_folder", { path }),
+  setArtwork: (path: string) => invoke<string | null>("set_artwork", { path }),
+  setAnalysis: (path: string) => invoke<SetAnalysis>("set_analysis", { path }),
+  setPlay: (path: string, startSec: number) =>
+    invoke<PlaybackState & { artwork: string | null }>("set_play", {
+      path,
+      startSec,
+    }),
+
   listVibes: () => invoke<Vibe[]>("list_vibes"),
   listRoots: () => invoke<LibraryRoot[]>("list_roots"),
   /** Also lets the webview read audio inside the folder. */

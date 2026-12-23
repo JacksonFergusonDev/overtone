@@ -90,7 +90,7 @@ pub fn plan_collection(
     source: &Path,
     rules: Option<CollectionRules>,
 ) -> Result<CollectionPlan, CoreError> {
-    let discovery = walk_collection(source)?;
+    let discovery = walk_collection(source, &library.set_folders()?)?;
     plan_from(library, discovery, rules)
 }
 
@@ -761,7 +761,8 @@ pub fn apply_collection(
             unreadable.join("\n")
         )));
     }
-    let discovery = walk_collection(root)?;
+    let excluded = library.set_folders()?;
+    let discovery = walk_collection(root, &excluded)?;
     std::fs::create_dir_all(backup_folder)
         .map_err(|err| fail(format!("Couldn't prepare a library backup. {err}")))?;
     let backup = Builder::new()
@@ -772,7 +773,9 @@ pub fn apply_collection(
     library.backup_to(backup.path())?;
 
     let (mut result, backup) = library.transaction(|library| {
-        if plan_from(library, discovery, Some(rules.clone()))? != *plan {
+        if library.set_folders()? != excluded
+            || plan_from(library, discovery, Some(rules.clone()))? != *plan
+        {
             return Err(CoreError::CollectionChanged);
         }
         let saved =

@@ -5727,3 +5727,296 @@ fieldset.companion-prefs legend {
   white-space: normal;
   text-align: left;
 }
+
+/* DJ Sets */
+.sets-view {
+  display: grid;
+  grid-template-columns: minmax(230px, 1fr) minmax(0, 2fr);
+}
+
+.sets-browser,
+.sets-detail {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+}
+
+.sets-browser {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-right: 1px solid var(--line);
+}
+
+.sets-browser[hidden] {
+  display: none;
+}
+
+.sets-browser h2 {
+  font-size: 14px;
+}
+
+.sets-header {
+  justify-content: space-between;
+  padding: 0;
+}
+
+.sets-folder-row,
+.sets-folder-form,
+.sets-source,
+.sets-controls,
+.sets-bookmark,
+.sets-section-header,
+.sets-clock {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sets-folder-row {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+
+.sets-folder-form input,
+.sets-bookmark input {
+  flex: 1;
+  min-width: 100px;
+}
+
+.sets-folders,
+.sets-info {
+  padding: 12px;
+}
+
+.sets-folders > :not(summary) {
+  margin-top: 10px;
+}
+
+.sets-folders summary,
+.sets-info summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.sets-continue {
+  display: grid;
+  gap: 6px;
+}
+
+.sets-continue button {
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+}
+
+.sets-view :is(input:not([type="range"]), select, textarea) {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 7px 9px;
+  color: var(--text);
+  background: var(--panel);
+  font: inherit;
+}
+
+.sets-list,
+.sets-chapters {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.sets-list li,
+.sets-chapters li {
+  border-bottom: 1px solid var(--line);
+}
+
+.sets-list-item,
+.sets-jump {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 8px;
+  text-align: left;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.sets-list-item {
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sets-list-item:hover,
+.sets-jump:hover {
+  background: var(--raised);
+}
+
+.sets-list-item[aria-current],
+.sets-jump[aria-current] {
+  background: var(--selected-strong);
+}
+
+.sets-jump .num {
+  min-width: 4em;
+  color: var(--muted);
+}
+
+.sets-recording {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.sets-recording-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sets-recording h2 {
+  font-size: 20px;
+  margin: 0 0 4px;
+}
+
+.sets-cover {
+  flex-shrink: 0;
+  width: 88px;
+  height: 88px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.sets-cover-placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: var(--panel);
+}
+
+.sets-section,
+.sets-info {
+  margin-top: 18px;
+}
+
+.sets-section-header,
+.sets-clock {
+  justify-content: space-between;
+}
+
+.sets-section h3,
+.sets-section p,
+.sets-source {
+  margin: 0 0 8px;
+}
+
+.sets-chapter-buttons {
+  display: flex;
+}
+
+.sets-waveform {
+  position: relative;
+  height: 64px;
+  background: var(--panel);
+  border-radius: var(--radius);
+}
+
+.sets-waveform canvas,
+.sets-waveform input {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+.sets-waveform input {
+  opacity: 0;
+  cursor: ew-resize;
+}
+
+.sets-waveform:focus-within {
+  outline: 2px solid var(--accent);
+}
+
+.sets-clock {
+  margin: 4px 0 10px;
+  color: var(--muted);
+}
+
+.sets-section .sets-current-chapter {
+  margin-top: 10px;
+}
+
+.sets-chapters {
+  max-height: min(38vh, 350px);
+  overflow: auto;
+  margin-bottom: 8px;
+}
+
+.sets-bookmark {
+  margin-bottom: 6px;
+}
+
+.sets-tracklist-form {
+  display: grid;
+  gap: 6px;
+}
+
+.sets-metadata {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 10px;
+  overflow-wrap: anywhere;
+}
+
+.sets-metadata dt {
+  color: var(--muted);
+}
+
+.sets-metadata dd {
+  margin: 0;
+}
+
+.sets-description {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sets-back {
+  margin-bottom: 12px;
+}
+
+@media (max-width: 720px) {
+  .sets-view {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sets-browser {
+    border-right: 0;
+  }
+
+  .sets-list-item,
+  .sets-jump,
+  .sets-view .btn {
+    min-height: 44px;
+  }
+
+  .sets-view .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .sets-cover {
+    width: 66px;
+    height: 66px;
+  }
+}

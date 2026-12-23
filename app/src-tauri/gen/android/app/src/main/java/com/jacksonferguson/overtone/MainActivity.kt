@@ -42,6 +42,7 @@ class MainActivity : TauriActivity() {
   private var webView: WebView? = null
   private var underlayView: SurfaceView? = null
   private lateinit var folderPickerLauncher: ActivityResultLauncher<Uri?>
+  private lateinit var setsFolderPickerLauncher: ActivityResultLauncher<Uri?>
   private lateinit var checkFolderPickerLauncher: ActivityResultLauncher<Uri?>
   private lateinit var checkFilesPickerLauncher: ActivityResultLauncher<Array<String>>
 
@@ -59,6 +60,12 @@ class MainActivity : TauriActivity() {
     ) { uri ->
       pickedFolder.set(folderResult(uri).toString())
       notifyPage("__overtoneFolderPicked")
+    }
+    setsFolderPickerLauncher = registerForActivityResult(
+      ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+      pickedSetsFolder.set(folderResult(uri).toString())
+      notifyPage("__overtoneSetsFolderPicked")
     }
     // Separate from the library's picker, so Android returns each result to
     // the screen that asked even after it recreated the activity.
@@ -449,6 +456,21 @@ class MainActivity : TauriActivity() {
     fun takePickedFolder(): String? = pickedFolder.getAndSet(null)
 
     @JavascriptInterface
+    fun pickSetsFolder() {
+      runOnUiThread {
+        try {
+          setsFolderPickerLauncher.launch(null)
+        } catch (_: Exception) {
+          pickedSetsFolder.set(JSONObject().put("error", "unavailable").toString())
+          notifyPage("__overtoneSetsFolderPicked")
+        }
+      }
+    }
+
+    @JavascriptInterface
+    fun takePickedSetsFolder(): String? = pickedSetsFolder.getAndSet(null)
+
+    @JavascriptInterface
     fun pickCheckFolder() {
       runOnUiThread {
         try {
@@ -545,6 +567,7 @@ class MainActivity : TauriActivity() {
 
     /** Outlives the activity, which Android may recreate behind the picker. */
     private val pickedFolder = AtomicReference<String?>(null)
+    private val pickedSetsFolder = AtomicReference<String?>(null)
     private val pickedCheckFolder = AtomicReference<String?>(null)
     private val pickedCheckFiles = AtomicReference<String?>(null)
     private var checkFilesCleaned = false

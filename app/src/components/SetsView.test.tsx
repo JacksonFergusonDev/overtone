@@ -1,0 +1,126 @@
+import { fireEvent, screen, within } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import type { DjSet } from "../bindings/DjSet";
+import { resetStores, renderApp } from "../test/render";
+import { backend, resetBackend } from "../test/backendMock";
+import { type TrackTags } from "../bindings/TrackTags";
+import { useSets } from "../store/sets";
+
+vi.mock("../lib/backend", () => import("../test/backendMock"));
+
+const set: DjSet = {
+  path: "/sets/Mix.opus",
+  folder: "/sets",
+  relative_path: "Mix.opus",
+  title: "Festival recording",
+  properties: {
+    format: "opus",
+    sample_rate_hz: 48000,
+    bit_depth: null,
+    channels: 2,
+    bitrate_kbps: 158,
+    duration_ms: 3600000,
+  },
+  tags: { artist: "Test DJ" } as TrackTags,
+  added_at: 1,
+  modified_at: 1,
+  chapters: [
+    { start_sec: 0, title: "Intro" },
+    { start_sec: 754, title: "Unreleased roller" },
+  ],
+  chapters_from_cue: false,
+  source_url: "https://example.com/set",
+  description: "Recorded live",
+};
+
+beforeEach(() => {
+  resetBackend();
+  resetStores();
+  localStorage.clear();
+  useSets.setState({
+    catalog: null,
+    selected: null,
+    notes: new Map(),
+    analyses: new Map(),
+    error: null,
+  });
+  backend.setCatalog.mockResolvedValue({
+    folders: [set.folder],
+    recordings: [set],
+    unavailable: [],
+  });
+  backend.setAnalysis.mockResolvedValue({
+    duration_sec: 3600,
+    waveform: [],
+    stereo: "near_mono",
+    full_scale_percent: 0,
+    bass_percent: 25,
+    stereo_difference_db: -50,
+    skipped_packets: 0,
+  });
+  backend.setPlay.mockImplementation(async (_path, position) => ({
+    artwork: null,
+    playing: false,
+    position_sec: position,
+    duration_sec: 3600,
+    volume: 0.8,
+    ended: false,
+    error: null,
+  }));
+});
+
+it("finds a set by chapter title, seeks directly to it, and keeps it out of All Tracks", async () => {
+  const { user } = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Sets" }));
+  await screen.findByRole("button", { name: /Festival recording/ });
+  await user.type(
+    screen.getByRole("searchbox", { name: "Find sets or chapters" }),
+    "roller",
+  );
+  await user.click(
+    screen.getByRole("button", { name: /12:34 Unreleased roller/ }),
+  );
+  const detail = screen.getByRole("article", { name: "Set details" });
+  expect(
+    await within(detail).findByRole("heading", { name: "Festival recording" }),
+  ).toBeVisible();
+  expect(backend.setPlay).toHaveBeenCalledWith(set.path, 754);
+  const chapter = within(detail).getByRole("button", {
+    name: /12:34 Unreleased roller/,
+  });
+  expect(chapter).toHaveAttribute("aria-current", "true");
+  await user.click(within(detail).getByText("Recording information"));
+  expect(
+    within(detail).getByText("Nearly mono despite two channels"),
+  ).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /^All Tracks/ }));
+  expect(screen.getByRole("grid", { name: "All Tracks" })).toBeVisible();
+  expect(screen.queryByRole("row", { name: /Festival recording/ })).toBeNull();
+});
+
+it("keeps a named bookmark and a pasted tracklist in local listening notes", async () => {
+  const { user } = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Sets" }));
+  await user.click(
+    await screen.findByRole("button", { name: /Festival recording/ }),
+  );
+  await user.click(screen.getByRole("button", { name: "Add bookmark" }));
+  await user.type(
+    screen.getByRole("textbox", { name: "Bookmark name at 0:00" }),
+    "Check transition",
+  );
+  await user.click(screen.getByRole("button", { name: "Paste tracklist" }));
+  fireEvent.change(
+    screen.getByRole("textbox", { name: /One entry per line/ }),
+    { target: { value: "22:15 Another ID" } },
+  );
+  await user.click(screen.getByRole("button", { name: "Save tracklist" }));
+  expect(
+    screen.getByRole("button", { name: /22:15 Another ID/ }),
+  ).toBeVisible();
+  const saved = JSON.parse(
+    localStorage.getItem("overtone.set.notes:" + set.path) ?? "{}",
+  );
+  expect(saved.bookmarks[0].title).toBe("Check transition");
+  expect(saved.tracklist[0].start_sec).toBe(1335);
+});

@@ -10,6 +10,7 @@ import type { Instrument, MusicMap, TrackId } from "../lib/types";
 import { SECTION_COLORS_CSS } from "../lib/visualizer/beatState";
 import { curveLevel } from "../lib/visualizer/musicMap";
 import { canvasSize, resamplePeaks, timeToX, xToTime } from "../lib/waveform";
+import { useSets } from "../store/sets";
 import { loadCheckWaveform, useCheck } from "../store/check";
 import { loadWaveform, useLibrary } from "../store/library";
 import { useMusicMap } from "../store/musicMaps";
@@ -135,9 +136,11 @@ function draw(
 export function Waveform({
   trackId,
   checkId = null,
+  setPath,
 }: {
   trackId: TrackId | null;
   checkId?: number | null;
+  setPath?: string;
 }) {
   const libraryPeaks = useLibrary((s) =>
     trackId === null ? undefined : s.waveforms.get(trackId),
@@ -145,7 +148,12 @@ export function Waveform({
   const checkPeaks = useCheck((s) =>
     checkId === null ? undefined : s.waveforms.get(checkId),
   );
-  const peaks = trackId !== null ? libraryPeaks : (checkPeaks ?? undefined);
+  const analysis = useSets((state) =>
+    setPath ? state.analyses.get(setPath) : undefined,
+  );
+  const peaks = trackId !== null ? libraryPeaks : checkPeaks;
+  const buckets =
+    typeof analysis === "object" ? analysis.waveform : peaks?.buckets;
   const map = useMusicMap(trackId);
   const theme = useTheme((s) => s.theme);
   const playing = usePlayer((s) => s.playing);
@@ -175,10 +183,10 @@ export function Waveform({
 
   const columns = useMemo(
     () =>
-      peaks && size.width > 0
-        ? resamplePeaks(peaks.buckets, Math.floor(size.width / (BAR + GAP)))
+      buckets && size.width > 0
+        ? resamplePeaks(buckets, Math.floor(size.width / (BAR + GAP)))
         : null,
-    [peaks, size.width],
+    [buckets, size.width],
   );
 
   const length = duration > 0 ? duration : (map?.duration_sec ?? 0);
@@ -209,7 +217,9 @@ export function Waveform({
     const render = () => {
       const clock = playbackClock();
       const now =
-        trackId !== null || checkId !== null ? clock.position : position;
+        trackId !== null || checkId !== null || setPath
+          ? clock.position
+          : position;
       const total = clock.duration > 0 ? clock.duration : duration;
       draw(
         canvas,
@@ -235,6 +245,7 @@ export function Waveform({
     duration,
     trackId,
     checkId,
+    setPath,
     layer,
     theme,
   ]);
@@ -249,6 +260,7 @@ export function Waveform({
     };
   };
 
+  const canSeek = trackId !== null || !!setPath;
   const section = map ? sectionAt(map, position) : null;
   const valueText = `${formatClock(position)} of ${formatClock(duration)}${
     section ? `, ${kindName(section.kind)}` : ""
@@ -257,7 +269,7 @@ export function Waveform({
   return (
     <div
       ref={wrapRef}
-      className={`waveform${trackId === null ? " disabled" : ""}${
+      className={`waveform${!canSeek ? " disabled" : ""}${
         map ? " mapped" : ""
       }`}
       role="slider"
@@ -266,9 +278,9 @@ export function Waveform({
       aria-valuemax={Math.round(duration)}
       aria-valuenow={Math.round(position)}
       aria-valuetext={valueText}
-      aria-disabled={trackId === null}
+      aria-disabled={!canSeek}
       onPointerDown={(event) => {
-        if (trackId === null) return;
+        if (!canSeek) return;
         dragging.current = true;
         event.currentTarget.setPointerCapture?.(event.pointerId);
         seek(timeAt(event).sec);

@@ -34,12 +34,19 @@ Use the detailed cases when the change affects that behavior, a bug needs reprod
 
 ## Setup
 
-- [ ] Open the app at the default and minimum desktop window sizes and on an Android phone. Check that **Vibes** opens first, **All Tracks** is easy to reach, and nested vibes open their filtered tracks. On Android, check the bottom bar order (**Vibes**, **Double**, **Tools**, **Settings**) and that **Vibes** stays selected while browsing a nested vibe. Open Settings, return to the same vibe, and press Back to return to the vibe list.
+- [ ] Open the app at the default and minimum desktop window sizes and on an Android phone. Check that **Vibes** opens first, **All Tracks** is easy to reach, and nested vibes open their filtered tracks. On Android, check the bottom bar order (**Vibes**, **Sets**, **Double**, **Tools**, **Settings**) and that **Vibes** stays selected while browsing a nested vibe. Open Settings, return to the same vibe, and press Back to return to the vibe list.
 - [ ] On a phone, play tracks with and without covers. Check that swipes skip once in each direction, vertical drags do nothing, and Play and Pause work without expanding. Open the player, seek, change volume and collapse with Back. Check Quick Double, Check playback, the Visualizer and rotation.
 - [ ] On a phone, switch tabs rapidly in development and release builds. Check feedback on first and repeat taps, edit a nested vibe, and use Back from a filtered library and each tool. Rotate and verify that navigation stays usable.
 - [ ] On Android, check that **Phone name** matches the device name in Settings. Edit it and confirm the Mac lists your chosen name after pairing.
 - [x] Scan the testing ground: `ot scan local/music`. Expect about 1,151 tracks and no tag read failures. Checked December 10, 2026: 1,151 tracks. `Tokyo Drift` now reads its tags; its empty `LIST` chunk is flagged by the import check instead ("ffmpeg refuses to open the file").
 - [ ] Run the audit: `ot audit`. Expect roughly 1,082 pass, 39 warning, 25 suspect, 5 inconclusive (analyzer version 6), taking about 4 to 5 minutes on an Apple Silicon Mac (about 12 without Core ML). Checked December 10, 2026 at version 3: 1,089 pass, 34 warning, 23 suspect, 5 inconclusive; the desktop app's audit gave the same counts. Version 4 moved one Warning to Suspect (see the analyzer version 4 measurement).
+
+## DJ sets
+
+- [ ] In a scratch library, add a dedicated Sets folder nested in a library root and scan the library. Check that its recordings appear only in **Sets** and that removing the Sets folder leaves the recordings on disk. Verify a folder whose recordings are already in All Tracks gives an actionable message.
+- [ ] At 1280x860 and 840x560, open a chaptered recording from the scratch Sets folder. Check that the cover and metadata match the file and that search by chapter title opens the right set and timestamp. Check zoom, both time skips, the active chapter, and bookmarks after restarting the app. Try an unchaptered recording with a matching cue sheet and a pasted tracklist.
+- [ ] On Android, select the same folder Seal writes to, switch apps during the system folder picker, then verify that the result goes to **Sets**. In airplane mode, play a long Opus set, seek deep into it, use screen-off playback and lock-screen controls, and check resume after reopening. Play a Library track and then return to a set to check the two share transport without sharing a collection.
+- [ ] Listen to a nearly mono recording, a narrow stereo recording and a wider stereo recording from the example set folder. Compare the labels with the measured stereo difference, review full-scale peaks by ear, and check that you can label the recording source yourself.
 
 ## Quality analysis (listen and look)
 

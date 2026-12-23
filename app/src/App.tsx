@@ -9,6 +9,8 @@ import { InfoPopover } from "./components/InfoButton";
 import { Inspector } from "./components/Inspector";
 import { PHONE_LAYOUT, useMediaQuery } from "./hooks/useMediaQuery";
 import { handleAndroidBack } from "./lib/androidBack";
+import { backend, errorMessage } from "./lib/backend";
+import { isAndroid, listenForAndroidSetsFolder } from "./lib/platform";
 import { LibraryView } from "./components/LibraryView";
 import {
   ConfirmDialog,
@@ -19,6 +21,7 @@ import {
 import { PlayerBar } from "./components/PlayerBar";
 import { QuickDoubleView } from "./components/QuickDoubleView";
 import { QuickTagPalette } from "./components/QuickTagPalette";
+import { SetsView } from "./components/SetsView";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar, VibesView, ToolsView } from "./components/Sidebar";
 import { SyncView } from "./components/SyncView";
@@ -32,7 +35,9 @@ import {
 import { loadAppleFeatures } from "./store/apple";
 import { loadLibrary, useLibrary } from "./store/library";
 import { restoreVolume, subscribeMediaCommands } from "./store/player";
-import { useUi, type View } from "./store/ui";
+import { refreshSets } from "./store/sets";
+import { notifyError } from "./store/toasts";
+import { setView, useUi, type View } from "./store/ui";
 import { useVisualizer } from "./store/visualizer";
 import { openStageAfterLaunch } from "./lib/visualizer/appStage";
 import "./fonts.css";
@@ -58,6 +63,7 @@ function VibesHome() {
 
 const VIEWS: { view: View; content: React.ReactNode }[] = [
   { view: "vibes", content: <VibesHome /> },
+  { view: "sets", content: <SetsView /> },
   { view: "tools", content: <ToolsView /> },
   { view: "library", content: <LibraryView tableKey="library" /> },
   { view: "collection", content: <CollectionImportView /> },
@@ -78,6 +84,19 @@ function Shell() {
     return () => {
       delete window.__overtoneBack;
     };
+  }, []);
+  useEffect(() => {
+    if (!isAndroid()) return;
+    const fail = (error: unknown) => notifyError(errorMessage(error));
+    return listenForAndroidSetsFolder((path) => {
+      void backend
+        .setAddFolder(path)
+        .then(async () => {
+          await refreshSets();
+          setView("sets");
+        })
+        .catch(fail);
+    }, fail);
   }, []);
   useGlobalHotkeys();
   useEffect(() => openStageAfterLaunch(), []);

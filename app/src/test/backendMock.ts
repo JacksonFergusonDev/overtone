@@ -55,6 +55,16 @@ function createBackend(): Mocked<Backend> {
       async (trackId: number) =>
         TRACKS.find((t) => t.id === trackId) ?? TRACKS[0],
     ),
+    setCatalog: vi.fn(async () => ({
+      folders: [],
+      recordings: [],
+      unavailable: [],
+    })),
+    setAddFolder: vi.fn(),
+    setRemoveFolder: vi.fn(),
+    setArtwork: vi.fn(async () => null),
+    setAnalysis: vi.fn(),
+    setPlay: vi.fn(),
     listVibes: vi.fn(async () => VIBES),
     damagedTracks: vi.fn(async () => []),
     importProblemTracks: vi.fn(async () => []),

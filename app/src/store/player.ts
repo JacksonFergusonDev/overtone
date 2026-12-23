@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { DjSet } from "../bindings/DjSet";
 import { backend, errorMessage } from "../lib/backend";
 import { boundaries, nextBoundary, type Boundary } from "../lib/arrangement";
 import { trackTitle } from "../lib/format";
@@ -10,11 +11,13 @@ import { useCheck } from "./check";
 import { useLibrary } from "./library";
 import { musicMapOf } from "./musicMaps";
 import { currentVisibleIds } from "./selectors";
+import { chaptersOf, notesFor, updateSetNotes } from "./sets";
 import { notifyError } from "./toasts";
 import { activeTable, useUi } from "./ui";
 
 export interface PlayerState {
   currentId: TrackId | null;
+  currentSet: DjSet | null;
   artwork: string | null;
   /** Active ad-hoc checked item when playing a file from Check view. */
   currentCheckId: number | null;
@@ -63,6 +66,7 @@ let unmutedVolume = savedVolume(UNMUTED_VOLUME_KEY, DEFAULT_VOLUME);
 
 const initialState: PlayerState = {
   currentId: null,
+  currentSet: null,
   artwork: null,
   currentCheckId: null,
   currentCheckTitle: null,
@@ -171,6 +175,15 @@ function applyNativeState(native: PlaybackState): void {
     duration,
     error: native.error,
   });
+  if (prev.currentSet && !native.error) {
+    const path = prev.currentSet.path;
+    const last = notesFor(path).position;
+    if (native.ended || !playing || Math.abs(last - native.position_sec) >= 5) {
+      updateSetNotes(path, {
+        position: native.ended ? 0 : native.position_sec,
+      });
+    }
+  }
   if (playing) startPolling();
   else stopPolling();
   if (prev.playing && native.ended && prev.currentId !== null) {
@@ -308,6 +321,7 @@ export function pauseForQuickDouble(): void {
   abandonDownload();
   const { playing, duration } = usePlayer.getState();
   const pos = playbackClock().position;
+  saveCurrentSetPosition();
   transportRevision += 1;
   transportPending = false;
   stopPolling();
@@ -327,6 +341,53 @@ export function unplayableReason(trackId: TrackId): string | null {
   return null;
 }
 
+function saveCurrentSetPosition(): void {
+  const player = usePlayer.getState();
+  if (
+    !player.currentSet ||
+    player.error ||
+    (player.position >= player.duration && player.duration > 0)
+  )
+    return;
+  updateSetNotes(player.currentSet.path, {
+    position: playbackClock().position,
+  });
+}
+
+export function playSet(
+  set: DjSet,
+  seconds = notesFor(set.path).position,
+): void {
+  saveCurrentSetPosition();
+  lentToDouble = false;
+  abandonDownload();
+  const revision = loadRevision;
+  const duration = (set.properties.duration_ms ?? 0) / 1000;
+  const position =
+    duration > 0 && seconds >= duration - 1 ? 0 : Math.max(0, seconds);
+  updateSetNotes(set.path, { playedAt: Date.now(), position });
+  setClockAnchor(position, duration, true);
+  usePlayer.setState({
+    currentId: null,
+    currentSet: set,
+    currentCheckId: null,
+    currentCheckTitle: null,
+    currentCheckSubtitle: null,
+    artwork: null,
+    playing: true,
+    duration,
+    position,
+    error: null,
+  });
+  queueTransport(async () => {
+    const native = await backend.setPlay(set.path, position);
+    if (revision === loadRevision) {
+      usePlayer.setState({ artwork: native.artwork ?? null });
+    }
+    return native;
+  });
+}
+
 export function playTrack(trackId: TrackId): void {
   const reason = unplayableReason(trackId);
   if (reason) {
@@ -336,9 +397,11 @@ export function playTrack(trackId: TrackId): void {
   const track = useLibrary.getState().tracks.get(trackId);
   if (!track) return;
   const duration = (track.properties.duration_ms ?? 0) / 1000;
+  saveCurrentSetPosition();
   setClockAnchor(0, duration, true);
   usePlayer.setState({
     currentId: trackId,
+    currentSet: null,
     artwork: null,
     currentCheckId: null,
     currentCheckTitle: null,
@@ -355,9 +418,11 @@ export function playCheckedItem(item: CheckedFile): void {
   lentToDouble = false;
   abandonDownload();
   const duration = (item.duration_ms ?? 0) / 1000;
+  saveCurrentSetPosition();
   setClockAnchor(0, duration, true);
   usePlayer.setState({
     currentId: null,
+    currentSet: null,
     artwork: null,
     currentCheckId: item.id,
     currentCheckTitle: item.display_path,
@@ -382,9 +447,11 @@ export function playCheckedItemAt(item: CheckedFile, seconds: number): void {
   const duration = (item.duration_ms ?? 0) / 1000;
   const target =
     duration > 0 ? clampTime(seconds, duration) : Math.max(0, seconds);
+  saveCurrentSetPosition();
   setClockAnchor(target, duration, true);
   usePlayer.setState({
     currentId: null,
+    currentSet: null,
     artwork: null,
     currentCheckId: item.id,
     currentCheckTitle: item.display_path,
@@ -424,9 +491,11 @@ export function playTrackAt(trackId: TrackId, seconds: number): void {
   const duration = (track.properties.duration_ms ?? 0) / 1000;
   const target =
     duration > 0 ? clampTime(seconds, duration) : Math.max(0, seconds);
+  saveCurrentSetPosition();
   setClockAnchor(target, duration, true);
   usePlayer.setState({
     currentId: trackId,
+    currentSet: null,
     artwork: null,
     currentCheckId: null,
     currentCheckTitle: null,
@@ -443,6 +512,7 @@ export function togglePlay(): void {
   const {
     currentId,
     currentCheckId,
+    currentSet,
     playing,
     position,
     duration,
@@ -453,7 +523,7 @@ export function togglePlay(): void {
     usePlayer.setState({ playing: !playing });
     return;
   }
-  if (currentId === null && currentCheckId === null) {
+  if (currentId === null && currentCheckId === null && currentSet === null) {
     // Nothing loaded yet: play the inspected track, or the focused row, or the first one.
     const ui = useUi.getState();
     if (ui.view === "check") {
@@ -496,7 +566,11 @@ export function togglePlay(): void {
  * engine, and plays it from where it was paused.
  */
 function reclaimFromDouble(position: number): void {
-  const { currentId, currentCheckId } = usePlayer.getState();
+  const { currentId, currentCheckId, currentSet } = usePlayer.getState();
+  if (currentSet) {
+    playSet(currentSet, position);
+    return;
+  }
   if (currentId !== null) {
     const track = useLibrary.getState().tracks.get(currentId);
     if (track) loadCurrentTrack(track);
@@ -555,6 +629,21 @@ export function seekFraction(fraction: number): void {
  * played yet.
  */
 export function skip(direction: 1 | -1): void {
+  const set = usePlayer.getState().currentSet;
+  if (set) {
+    const chapters = chaptersOf(set);
+    const position = playbackClock().position;
+    const chapter =
+      direction === 1
+        ? chapters.find((entry) => entry.start_sec > position + 0.25)
+        : chapters
+            .slice()
+            .reverse()
+            .find((entry) => entry.start_sec < position - 2);
+    if (chapter) seek(chapter.start_sec);
+    else seekBy(direction === 1 ? 30 : -15);
+    return;
+  }
   const key = activeTable() ?? "library";
   const ids = currentVisibleIds(key);
   if (ids.length === 0) return;
@@ -612,7 +701,8 @@ export function handleMediaCommand(command: MediaCommand): void {
     handleDoubleMediaCommand(doubleTransport, command);
     return;
   }
-  const { currentId, currentCheckId, playing } = usePlayer.getState();
+  const { currentId, currentCheckId, currentSet, playing } =
+    usePlayer.getState();
   switch (command.kind) {
     case "play":
       if (!playing) togglePlay();
@@ -630,7 +720,7 @@ export function handleMediaCommand(command: MediaCommand): void {
       skip(-1);
       break;
     case "seek":
-      if (currentId !== null || currentCheckId !== null)
+      if (currentId !== null || currentCheckId !== null || currentSet !== null)
         seek(command.position_sec);
       break;
   }
@@ -665,6 +755,7 @@ function handleDoubleMediaCommand(
 
 /** Starts receiving system media commands. Call once at startup. */
 export function subscribeMediaCommands(): void {
+  window.addEventListener("pagehide", saveCurrentSetPosition);
   void backend.mediaSubscribe(handleMediaCommand).catch(() => {
     // Media keys are a convenience; playback works without them.
   });

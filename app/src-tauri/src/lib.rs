@@ -18,7 +18,7 @@ use tauri::Manager;
 #[cfg(desktop)]
 use commands::mirror;
 use commands::{
-    apple, check, collection, companion, double, files, library, metadata, player, quality,
+    apple, check, collection, companion, double, files, library, metadata, player, quality, sets,
     stage as native, sync, tags, update, vibes,
 };
 pub use error::CommandError;
@@ -58,6 +58,12 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         check::check_forensics,
         check::check_waveform,
         check::check_play,
+        sets::set_catalog,
+        sets::set_add_folder,
+        sets::set_remove_folder,
+        sets::set_play,
+        sets::set_artwork,
+        sets::set_analysis,
         check::check_reveal_file,
         vibes::list_vibes,
         vibes::create_vibe,
@@ -349,6 +355,7 @@ mod tests {
             ),
             ("list_vibes", serde_json::json!({})),
             ("list_roots", serde_json::json!({})),
+            ("set_catalog", serde_json::json!({})),
             ("create_vibe", serde_json::json!({ "path": "Dubs/Deep" })),
             ("sync_history", serde_json::json!({ "limit": 5 })),
             ("dj_apps_running", serde_json::json!({})),

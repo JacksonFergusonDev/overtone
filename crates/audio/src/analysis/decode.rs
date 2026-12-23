@@ -195,31 +195,35 @@ impl std::fmt::Debug for Decoder {
     }
 }
 
+pub(crate) fn probe(path: &Path) -> Result<Box<dyn FormatReader>, AudioError> {
+    let file = File::open(path).map_err(|source| AudioError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let stream = MediaSourceStream::new(
+        Box::new(file),
+        MediaSourceStreamOptions {
+            buffer_len: READ_BUFFER_BYTES,
+        },
+    );
+    let mut hint = Hint::new();
+    if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(extension);
+    }
+    symphonia::default::get_probe()
+        .probe(
+            &hint,
+            stream,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .map_err(|err| decode_error(path, &err))
+}
+
 impl Decoder {
     /// Opens `path` read-only and prepares a decoder for its default audio track.
     pub fn open(path: &Path) -> Result<Self, AudioError> {
-        let file = File::open(path).map_err(|source| AudioError::Io {
-            path: path.to_path_buf(),
-            source,
-        })?;
-        let stream = MediaSourceStream::new(
-            Box::new(file),
-            MediaSourceStreamOptions {
-                buffer_len: READ_BUFFER_BYTES,
-            },
-        );
-        let mut hint = Hint::new();
-        if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
-            hint.with_extension(extension);
-        }
-        let reader = symphonia::default::get_probe()
-            .probe(
-                &hint,
-                stream,
-                FormatOptions::default(),
-                MetadataOptions::default(),
-            )
-            .map_err(|err| decode_error(path, &err))?;
+        let reader = probe(path)?;
 
         let container = reader.format_info().short_name;
         let track = reader

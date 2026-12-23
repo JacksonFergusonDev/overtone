@@ -39,6 +39,8 @@ On Macs with macOS 27, the waveform also shows the track's arrangement from Appl
 
 The beat grid comes from two analyses: Overtone's own beat finder and Music Understanding. **Settings > Track maps > Map new tracks** compares them for every mapped track (`ot apple map` does the same). Where they agree you get the more precise grid and BPM. Where they don't, the library highlights the BPM and the **Check grid** filter lists the track: open it in the Visualizer and listen with the beat pulses on to see whether the grid is right.
 
+For long recordings, open **Sets** and [listen to your DJ sets](dj-sets.md).
+
 ## Tag vibes
 
 1. Select one or more tracks. Click, shift-click to select a range, or `⌘`-click to add single tracks. With the keyboard, use the arrow keys and hold `Shift` to extend the selection.
