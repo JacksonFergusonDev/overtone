@@ -89,8 +89,8 @@ function Shell() {
   const immersive = useVisualizer((s) => s.fullscreen) && view === "visualizer";
   const showInspector =
     inspectorOpen && (view === "library" || view === "review");
-  // Quick Double has its own transport and owns the audio engine while you
-  // use it, so the library player bar would control nothing that is playing.
+  // Quick Double shows its own transport. A library track keeps playing
+  // under it until you press play on the double.
   const playerHidden = view === "double";
 
   return (

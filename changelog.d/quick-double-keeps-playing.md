@@ -1,0 +1,1 @@
+- Switching between **Quick Double** and the rest of Overtone no longer stops the music. A library track keeps playing until you press play on the double, and a double keeps playing until you play a track. While a library track plays, the decks you pick load paused.

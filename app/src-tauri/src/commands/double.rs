@@ -215,13 +215,21 @@ fn prepare_sync_with_gen(
     let start_sec = f64::from(
         (plan.drop_timeline_sec - entry_pre_bars as f32 * plan.bar_duration_sec).max(0.0),
     );
-    let playback = state
+    let mut playback = state
         .player()
         .load_double(session, start_sec, request.autoplay);
-    state.media().set_track(
-        double_now_playing(state, request.track_a, request.track_b),
-        &now_playing_transport(&playback),
-    );
+    if playback.active {
+        state.media().set_track(
+            double_now_playing(state, request.track_a, request.track_b),
+            &now_playing_transport(&playback),
+        );
+    } else {
+        // A playing library track kept the engine, so Now Playing stays on
+        // it. Report where the double will start.
+        playback.position_sec = start_sec;
+        playback.duration_sec = f64::from(plan.timeline_duration_sec);
+        playback.drop_sec = f64::from(plan.drop_timeline_sec);
+    }
 
     Ok(DoubleSessionSnapshot {
         plan,

@@ -101,10 +101,10 @@ let lentToDouble = false;
 
 /**
  * Quick Double registers its transport so system media controls can drive it
- * while its screen is open.
+ * while it has the audio.
  */
 export interface DoubleTransport {
-  /** Whether the Quick Double screen is open. */
+  /** Whether media commands are Quick Double's, not the library player's. */
   active(): boolean;
   playing(): boolean;
   togglePlay(): void;
@@ -302,8 +302,9 @@ export function resetPlayer(): void {
 /**
  * Pauses the library player when Quick Double takes over the shared audio
  * engine, keeping the track and its position for when you press play again.
+ * Resolves once the engine has paused.
  */
-export function pauseForQuickDouble(): void {
+export function pauseForQuickDouble(): Promise<void> {
   lentToDouble = true;
   abandonDownload();
   const { playing, duration } = usePlayer.getState();
@@ -314,7 +315,12 @@ export function pauseForQuickDouble(): void {
   setClockAnchor(pos, duration, false);
   if (playing) {
     usePlayer.setState({ playing: false, position: pos });
+    queueTransport(async () => {
+      await backend.playerPause();
+      return null; // The position is already kept.
+    });
   }
+  return transport;
 }
 
 /** Why a track can't be played, or null if it can. */
@@ -636,7 +642,7 @@ export function handleMediaCommand(command: MediaCommand): void {
   }
 }
 
-/** Sends a media command to Quick Double while its screen is open. */
+/** Sends a media command to Quick Double while it has the audio. */
 function handleDoubleMediaCommand(
   double: DoubleTransport,
   command: MediaCommand,
