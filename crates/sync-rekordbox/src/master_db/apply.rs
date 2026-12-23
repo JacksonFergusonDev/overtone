@@ -144,11 +144,19 @@ pub fn apply(db: &mut MasterDb, plan: &MyTagPlan) -> Result<ApplyOutcome, Rekord
     for removal in &plan.remove {
         delete_song_my_tag(&tx, &removal.row_id, &now)?;
     }
+    // The next `TrackNo` in each tag. Asking for the highest again on every
+    // insert would read the whole tag each time.
+    let mut next_track_no: HashMap<&str, i64> = HashMap::new();
     for assignment in &plan.add {
         let tag_id = tag_ids.get(&assignment.tag).ok_or_else(|| {
             RekordboxError::Unsupported(format!("no tag {:?} to add tracks to", assignment.tag))
         })?;
-        insert_song_my_tag(&tx, tag_id, &assignment.content_id, &now)?;
+        let track_no = match next_track_no.get(tag_id.as_str()) {
+            Some(next) => *next,
+            None => first_free_track_no(&tx, tag_id)?,
+        };
+        insert_song_my_tag(&tx, tag_id, &assignment.content_id, track_no, &now)?;
+        next_track_no.insert(tag_id, track_no + 1);
     }
     tx.commit()?;
 
@@ -400,14 +408,27 @@ fn delete_song_my_tag(tx: &Transaction<'_>, row_id: &str, now: &str) -> Result<(
     Ok(())
 }
 
+/// The `TrackNo` after a tag's live tracks.
+fn first_free_track_no(tx: &Transaction<'_>, tag_id: &str) -> Result<i64, RekordboxError> {
+    Ok(tx.query_row(
+        &format!(
+            "SELECT COALESCE(max(TrackNo), 0) + 1 FROM djmdSongMyTag WHERE MyTagID = ?1 AND {LIVE}"
+        ),
+        [tag_id],
+        |row| row.get(0),
+    )?)
+}
+
 /// Adds a track to a tag as rbox `models/djmd_my_tag.rs`
 /// `NewDjmdSongMyTag::insert` does: the content must exist and not be
-/// deleted, the row goes after the tag's live tracks, and the counter is incremented by two
+/// deleted, the row goes after the tag's live tracks (at `track_no`, from
+/// [`first_free_track_no`]), and the counter is incremented by two
 /// ("1 for creating, 1 for renaming from 'New Tag'", as rbox puts it).
 fn insert_song_my_tag(
     tx: &Transaction<'_>,
     tag_id: &str,
     content_id: &str,
+    track_no: i64,
     now: &str,
 ) -> Result<(), RekordboxError> {
     let exists = tx
@@ -424,13 +445,6 @@ fn insert_song_my_tag(
         )));
     }
     let id = random_id(tx, "djmdSongMyTag")?;
-    let track_no: i64 = tx.query_row(
-        &format!(
-            "SELECT COALESCE(max(TrackNo), 0) + 1 FROM djmdSongMyTag WHERE MyTagID = ?1 AND {LIVE}"
-        ),
-        [tag_id],
-        |row| row.get(0),
-    )?;
     let usn = increment_usn(tx, 2)?;
     tx.execute(
         "INSERT INTO djmdSongMyTag (ID, MyTagID, ContentID, TrackNo, UUID, rb_data_status, \
