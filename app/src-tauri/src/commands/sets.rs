@@ -23,12 +23,12 @@ pub async fn set_catalog(state: State<'_, AppState>) -> Result<SetCatalog, Comma
 
 #[tauri::command(async)]
 pub fn set_add_folder(state: State<'_, AppState>, path: String) -> Result<(), CommandError> {
-    state.with_library(|library| Ok(dj_sets::add_folder(library, Path::new(&path))?))
+    state.with_library(|library| dj_sets::add_folder(library, Path::new(&path)))
 }
 
 #[tauri::command(async)]
 pub fn set_remove_folder(state: State<'_, AppState>, path: String) -> Result<(), CommandError> {
-    state.with_library(|library| Ok(dj_sets::remove_folder(library, &path)?))
+    state.with_library(|library| dj_sets::remove_folder(library, &path))
 }
 
 #[tauri::command]
@@ -45,7 +45,7 @@ pub async fn set_analysis(
 }
 
 fn source(state: &AppState, path: &str) -> Result<PathBuf, CommandError> {
-    state.with_library(|library| Ok(dj_sets::set_path(&library.set_folders()?, path)?))
+    state.with_library(|library| dj_sets::set_path(&library.set_folders()?, path))
 }
 
 /// Keep set covers separate from the transient now-playing track thumbnail.
