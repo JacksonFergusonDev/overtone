@@ -1,7 +1,11 @@
 import { act, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { resetLibrary, useLibrary } from "../store/library";
 import { setTheme } from "../store/theme";
+import { backend, resetBackend } from "../test/backendMock";
 import { Waveform } from "./Waveform";
+
+vi.mock("../lib/backend", () => import("../test/backendMock"));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -51,4 +55,28 @@ it("redraws in the new colors when the theme changes", () => {
   expect(fills).toContain("gray");
   expect(fills).not.toContain("navy");
   style.remove();
+});
+
+it("loads the waveform again when a sync drops it from the cache", async () => {
+  resetBackend();
+  resetLibrary();
+  render(<Waveform trackId={1} />);
+  await act(async () => {});
+  expect(backend.trackWaveform).toHaveBeenCalledOnce();
+  await act(async () => useLibrary.setState({ waveforms: new Map() }));
+  expect(backend.trackWaveform).toHaveBeenCalledTimes(2);
+});
+
+it("tries again after a reload when the waveform couldn't be fetched", async () => {
+  resetBackend();
+  resetLibrary();
+  backend.trackWaveform.mockRejectedValueOnce(new Error("offline"));
+  render(<Waveform trackId={1} />);
+  await act(async () => {});
+  expect(backend.trackWaveform).toHaveBeenCalledOnce();
+  await act(async () => {
+    const [track] = await backend.listTracks();
+    useLibrary.setState({ tracks: new Map([[1, { ...track }]]) });
+  });
+  expect(backend.trackWaveform).toHaveBeenCalledTimes(2);
 });

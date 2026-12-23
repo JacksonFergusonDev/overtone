@@ -165,10 +165,16 @@ export function Waveform({
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [hover, setHover] = useState<{ x: number; text: string } | null>(null);
 
+  // Loads it again once the cache has dropped it, or when a reload replaces
+  // the track after a failed load.
+  const missing = trackId !== null && libraryPeaks === undefined;
+  const track = useLibrary((s) =>
+    trackId === null ? undefined : s.tracks.get(trackId),
+  );
   useEffect(() => {
     if (trackId !== null) void loadWaveform(trackId);
     else if (checkId !== null) void loadCheckWaveform(checkId);
-  }, [trackId, checkId]);
+  }, [trackId, checkId, missing, track]);
 
   useEffect(() => {
     const element = wrapRef.current;

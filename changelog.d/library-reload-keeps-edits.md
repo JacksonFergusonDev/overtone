@@ -1,0 +1,2 @@
+- A vibe or review you add while the library reloads, such as at the end of a scan, no longer disappears until the next reload.
+- Waveforms now appear after an audit or a phone sync without picking the track again, and one that failed to load is tried again.
