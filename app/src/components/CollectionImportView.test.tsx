@@ -385,3 +385,60 @@ it("reads the sources again only when asked", async () => {
   await user.click(refresh);
   expect(backend.previewCollection.mock.lastCall?.[2]).toBe(true);
 });
+
+it.each([
+  [
+    "adding",
+    "Add music folders",
+    [
+      { kind: "serato", path: "/mock/_Serato_/Subcrates", rules: null },
+      { kind: "folder", path: "/mock/Collection", rules: null },
+    ],
+  ],
+  [
+    "removing",
+    "Remove source",
+    [{ kind: "serato", path: "/mock/_Serato_/Subcrates", rules: null }],
+  ],
+])(
+  "loads the saved rules when %s a source after an import",
+  async (change, button, expected) => {
+    backend.previewCollection.mockImplementation(async (sources, combine) =>
+      mockCollectionReview(sources, combine),
+    );
+    backend.importCollection.mockResolvedValue({
+      indexed: 3,
+      assigned: 3,
+      saved_rules: true,
+      warnings: [],
+      backup: null,
+    });
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Import Collection" }));
+    await user.click(screen.getByRole("button", { name: "Add Serato crates" }));
+    await screen.findByRole("region", { name: "Crate tree" });
+    if (change === "removing") {
+      await user.click(
+        screen.getByRole("button", { name: "Add Rekordbox XML" }),
+      );
+      await screen.findByRole("region", { name: "Playlist tree" });
+    }
+    await user.click(
+      screen.getByRole("button", { name: /^Create \d+ separate vibe/ }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Apply import" }),
+      ).toBeEnabled(),
+    );
+    await user.click(screen.getByRole("button", { name: "Apply import" }));
+    await screen.findByText("3 tracks indexed · 3 vibe assignments added");
+    await user.click(screen.getByRole("button", { name: button }));
+    await screen.findByRole("button", { name: "Apply import" });
+    expect(backend.previewCollection).toHaveBeenLastCalledWith(
+      expected,
+      [],
+      false,
+    );
+  },
+);
