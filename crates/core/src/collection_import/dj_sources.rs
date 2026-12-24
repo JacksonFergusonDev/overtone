@@ -71,6 +71,8 @@ fn read_serato(path: &Path) -> Result<(Groups, Vec<String>), CoreError> {
         let filename = entry.file_name();
         let Some((name, labels)) = filename
             .to_str()
+            // macOS adds a `._` companion to each file on exFAT and FAT drives.
+            .filter(|name| !name.starts_with('.'))
             .and_then(|name| Some((name, parse_crate_filename(name)?)))
         else {
             continue;

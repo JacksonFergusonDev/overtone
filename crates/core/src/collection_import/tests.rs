@@ -1244,6 +1244,83 @@ mod multi_source {
     }
 
     #[test]
+    fn only_one_export_can_continue_from_an_earlier_one() {
+        let tmp = TempDir::new().expect("temp");
+        let a = audio(&tmp.path().join("a.wav"));
+        let [old, first, second] = ["november", "december", "january"].map(|name| {
+            let path = tmp.path().join(format!("{name}.xml"));
+            write_playlists(&path, &[("Warm Up", &[&a])]);
+            path
+        });
+        let library = Library::open_in_memory().expect("library");
+        let mut sources = plan_collection_batch(&library, vec![rekordbox_source(&old)], Vec::new())
+            .expect("preview")
+            .preview
+            .sources;
+        choose(
+            &mut sources[0],
+            r#"["Warm Up"]"#,
+            PlaylistAction::New {
+                path: "Openers".into(),
+            },
+        );
+        let plan = plan_collection_batch(&library, sources, Vec::new()).expect("approved");
+        apply_collection_batch(&library, &plan, tmp.path(), |_, _, _| Ok(())).expect("apply");
+
+        let old_path = old
+            .canonicalize()
+            .expect("canonical")
+            .to_string_lossy()
+            .into_owned();
+        let continuing = |path: &Path| {
+            let mut source = rekordbox_source(path);
+            let CollectionSource::Rekordbox { replaces, .. } = &mut source else {
+                unreachable!()
+            };
+            *replaces = Some(old_path.clone());
+            source
+        };
+        // Whichever order they were added in, a taken export isn't offered again.
+        let plan = plan_collection_batch(
+            &library,
+            vec![rekordbox_source(&first), continuing(&second)],
+            Vec::new(),
+        )
+        .expect("one successor");
+        for playlists in &plan.preview.playlists {
+            let playlists = playlists.as_ref().expect("playlists");
+            assert!(playlists.earlier_exports.is_empty());
+        }
+        let refused = plan_collection_batch(
+            &library,
+            vec![continuing(&first), continuing(&second)],
+            Vec::new(),
+        )
+        .expect_err("two successors");
+        assert!(
+            refused.to_string().contains("Only one Rekordbox export"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn hidden_companions_of_crates_are_left_out() {
+        let tmp = TempDir::new().expect("temp");
+        let a = audio(&tmp.path().join("a.wav"));
+        let crates = tmp.path().join("_Serato_/Subcrates");
+        std::fs::create_dir_all(&crates).expect("folder");
+        crate_file(&crates.join("Gig.crate"), &[&a]);
+        std::fs::write(crates.join("._Gig.crate"), b"\0\x05\x16\x07Mac OS X").expect("companion");
+        let library = Library::open_in_memory().expect("library");
+        let plan = plan_collection_batch(&library, vec![serato_source(&crates)], Vec::new())
+            .expect("preview");
+        let [gig] = groups(&plan, 0) else {
+            panic!("expected one crate");
+        };
+        assert_eq!((gig.key.as_str(), gig.tracks), ("Gig.crate", 1));
+    }
+
+    #[test]
     fn sets_folders_are_excluded_from_batch_import() {
         let tmp = TempDir::new().expect("tempdir");
         let root = tmp.path().join("Music");

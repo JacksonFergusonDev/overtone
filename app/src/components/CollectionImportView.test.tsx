@@ -203,9 +203,7 @@ it("waits for discovery and previews only the selected suggestion", async () => 
   );
   const { user } = await renderApp();
   await user.click(screen.getByRole("button", { name: "Import Collection" }));
-  expect(
-    screen.getByRole("button", { name: /Searching for your Serato crates/ }),
-  ).toBeDisabled();
+  expect(screen.getByText(/Searching for your Serato crates/)).toBeVisible();
   const path = "/scratch/_Serato_/Subcrates";
   resolve([
     { kind: "serato", path, count: 25, limited: false },
@@ -222,6 +220,20 @@ it("waits for discovery and previews only the selected suggestion", async () => 
     false,
   );
   expect(backend.importCollection).not.toHaveBeenCalled();
+});
+
+it("lets you choose crates while the search is still running", async () => {
+  backend.discoverCollection.mockReturnValue(new Promise(() => {}));
+  backend.previewCollection.mockImplementation(async (sources, combine) =>
+    mockCollectionReview(sources, combine),
+  );
+  const { user } = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Import Collection" }));
+  expect(screen.getByText(/Searching for your Serato crates/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Add Serato crates" }));
+  expect(
+    await screen.findByRole("region", { name: "Crate tree" }),
+  ).toBeVisible();
 });
 
 it("shows a mixed batch after overriding one node and retains edits in the list", async () => {
@@ -420,3 +432,60 @@ it("reads the sources again only when asked", async () => {
   await user.click(refresh);
   expect(backend.previewCollection.mock.lastCall?.[2]).toBe(true);
 });
+
+it.each([
+  [
+    "adding",
+    "Add music folders",
+    [
+      { kind: "serato", path: "/mock/_Serato_/Subcrates", rules: null },
+      { kind: "folder", path: "/mock/Collection", rules: null },
+    ],
+  ],
+  [
+    "removing",
+    "Remove source",
+    [{ kind: "serato", path: "/mock/_Serato_/Subcrates", rules: null }],
+  ],
+])(
+  "loads the saved rules when %s a source after an import",
+  async (change, button, expected) => {
+    backend.previewCollection.mockImplementation(async (sources, combine) =>
+      mockCollectionReview(sources, combine),
+    );
+    backend.importCollection.mockResolvedValue({
+      indexed: 3,
+      assigned: 3,
+      saved_rules: true,
+      warnings: [],
+      backup: null,
+    });
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Import Collection" }));
+    await user.click(screen.getByRole("button", { name: "Add Serato crates" }));
+    await screen.findByRole("region", { name: "Crate tree" });
+    if (change === "removing") {
+      await user.click(
+        screen.getByRole("button", { name: "Add Rekordbox XML" }),
+      );
+      await screen.findByRole("region", { name: "Playlist tree" });
+    }
+    await user.click(
+      screen.getByRole("button", { name: /^Create \d+ separate vibe/ }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Apply import" }),
+      ).toBeEnabled(),
+    );
+    await user.click(screen.getByRole("button", { name: "Apply import" }));
+    await screen.findByText("3 tracks indexed · 3 vibe assignments added");
+    await user.click(screen.getByRole("button", { name: button }));
+    await screen.findByRole("button", { name: "Apply import" });
+    expect(backend.previewCollection).toHaveBeenLastCalledWith(
+      expected,
+      [],
+      false,
+    );
+  },
+);

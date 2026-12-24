@@ -232,6 +232,9 @@ export function CollectionImportView() {
     try {
       const next = await backend.importCollection(review.revision);
       setResult(next);
+      // The saved rules now point at the vibes this import created, so the next
+      // preview has to load them instead of creating the same vibes again.
+      setSources(sources.map((source) => ({ ...source, rules: null })));
       setRefreshRequired(true);
       await Promise.all([reloadTracks(), reloadVibes()]);
     } catch (err) {
@@ -296,6 +299,16 @@ export function CollectionImportView() {
                     <Icon size={16} />
                     {option.name}
                   </strong>
+                  {searching && (
+                    <span className="dim small" role="status">
+                      <LoaderCircle
+                        className="collection-spin"
+                        size={14}
+                        aria-hidden="true"
+                      />{" "}
+                      Searching for your Serato crates…
+                    </span>
+                  )}
                   {matches && !searchFailed && (
                     <span
                       className={
@@ -342,18 +355,10 @@ export function CollectionImportView() {
                   <p className="dim small">{option.hint}</p>
                   <button
                     type="button"
-                    disabled={searching}
                     className="btn btn-small"
                     onClick={() => void pick(kind)}
                   >
-                    {searching ? (
-                      <>
-                        <LoaderCircle className="collection-spin" size={14} />{" "}
-                        Searching for your Serato crates…
-                      </>
-                    ) : (
-                      option.button
-                    )}
+                    {option.button}
                   </button>
                 </section>
               );
@@ -426,13 +431,7 @@ export function CollectionImportView() {
               <button
                 type="button"
                 className="btn"
-                onClick={() =>
-                  void refresh(
-                    sources.map((source) => ({ ...source, rules: null })),
-                    combine,
-                    true,
-                  )
-                }
+                onClick={() => void refresh(sources, combine, true)}
               >
                 Preview again
               </button>
