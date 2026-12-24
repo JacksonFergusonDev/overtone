@@ -1,4 +1,6 @@
 import type { CollectionReview } from "../bindings/CollectionReview";
+import type { CollectionPreview } from "../bindings/CollectionPreview";
+import type { CollectionSource } from "../bindings/CollectionSource";
 import type { CollectionRules } from "../bindings/CollectionRules";
 import type { FolderAction } from "../bindings/FolderAction";
 
@@ -34,11 +36,10 @@ const sources = [
   },
 ];
 
-export function mockCollectionReview(
+function mockFolderPreview(
   root: string,
-  rules: CollectionRules = { mirror: false, folders: {}, combine: [] },
-  revision = 1,
-): CollectionReview {
+  rules: CollectionRules = { mirror: true, folders: {}, combine: [] },
+): CollectionPreview {
   const actions = new Map<string, FolderAction["kind"]>();
   const destinations = new Map<string, string>();
   const folders = sources.map((folder) => {
@@ -64,6 +65,7 @@ export function mockCollectionReview(
     return {
       ...folder,
       action,
+      issue: null,
       label_matches:
         folder.relative === "DnB" &&
         !Object.hasOwn(rules.folders, folder.relative)
@@ -88,41 +90,120 @@ export function mockCollectionReview(
   });
 
   return {
+    root,
+    folders,
+    rules,
+    previously_imported: false,
+    patterns: [
+      {
+        labels: ["everything else", "my favourite"],
+        partial: [],
+        matches: [
+          ["Bass/Everything Else", "Bass/My Favourite"],
+          ["DnB/Everything Else", "DnB/My Favourite"],
+        ],
+      },
+    ],
+    skipped: folders
+      .filter((folder) => folder.action.kind === "skip")
+      .reduce((sum, folder) => sum + folder.direct, 0),
+    previously_present: [],
+    collisions: [],
+    issues: [],
+    unreadable: [],
+    blocked_paths: 0,
+  };
+}
+
+export function mockCollectionReview(
+  requested: CollectionSource[],
+  combine_folders: string[] = [],
+  revision = 1,
+): CollectionReview {
+  const folders: CollectionPreview[] = [];
+  const playlists: CollectionReview["preview"]["playlists"] = [];
+  const sources = requested.map((source) => {
+    if (source.kind === "folder") {
+      const folder = mockFolderPreview(source.path, source.rules ?? undefined);
+      folders.push(folder);
+      playlists.push(null);
+      return { ...source, rules: folder.rules };
+    }
+    const rules = source.rules ?? { groups: {} };
+    const folder = folders
+      .flatMap(({ root, folders: rows }) =>
+        rows.map((row) => ({ root, ...row })),
+      )
+      .find((row) => row.relative === "DnB" && row.destination);
+    const labels =
+      source.kind === "serato"
+        ? ["D&B", "After Hours"]
+        : ["Dance / After Hours"];
+    playlists.push({
+      issues: [],
+      notices: [],
+      earlier_exports:
+        source.kind === "rekordbox" && !source.replaces
+          ? [{ path: "/mock/november.xml", playlists: 1 }]
+          : [],
+      groups: labels.map((label) => {
+        const key =
+          source.kind === "serato"
+            ? `${label}.crate`
+            : JSON.stringify(label.split(" / "));
+        const action = rules.groups[key];
+        return {
+          key,
+          label,
+          tracks: 3,
+          exported: false,
+          shared_with: [],
+          skipped: 0,
+          can_create: true,
+          suggested_path: label.replaceAll(" / ", "/"),
+          unavailable: [],
+          removed: [],
+          suggestion:
+            folder?.destination && !action && label === "D&B"
+              ? {
+                  basis: "genre_alias",
+                  action: {
+                    kind: "folder",
+                    root: folder.root,
+                    relative: folder.relative,
+                  },
+                  destination: folder.destination,
+                  shared: 3,
+                  vibe_tracks: folder.total,
+                }
+              : null,
+          destination:
+            action?.kind === "new"
+              ? action.path
+              : action?.kind === "folder"
+                ? (folder?.destination ?? null)
+                : null,
+        };
+      }),
+    });
+    return { ...source, rules };
+  });
+  const rows = folders
+    .flatMap((preview) => preview.folders)
+    .filter((folder) => folder.action.kind !== "skip");
+  const count = (list: typeof rows) =>
+    list.reduce((sum, folder) => sum + folder.direct, 0);
+  return {
     revision,
     preview: {
-      root,
+      sources,
       folders,
-      rules,
-      previously_imported: false,
-      patterns: [
-        {
-          labels: ["everything else", "my favourite"],
-          partial: [],
-          matches: [
-            ["Bass/Everything Else", "Bass/My Favourite"],
-            ["DnB/Everything Else", "DnB/My Favourite"],
-          ],
-        },
-      ],
-      new_tracks: folders
-        .filter((folder) => folder.action.kind !== "skip")
-        .reduce((sum, folder) => sum + folder.direct, 0),
-      assignments: folders
-        .filter((folder) => folder.destination)
-        .reduce((sum, folder) => sum + folder.direct, 0),
-      index_only: folders
-        .filter(
-          (folder) => !folder.destination && folder.action.kind !== "skip",
-        )
-        .reduce((sum, folder) => sum + folder.direct, 0),
-      skipped: folders
-        .filter((folder) => folder.action.kind === "skip")
-        .reduce((sum, folder) => sum + folder.direct, 0),
-      previously_present: [],
-      collisions: [],
-      issues: [],
-      unreadable: [],
-      blocked_paths: 0,
+      playlists,
+      combine_folders,
+      folder_collisions: [],
+      new_tracks: count(rows),
+      assignments: count(rows.filter((folder) => folder.destination)),
+      index_only: count(rows.filter((folder) => !folder.destination)),
     },
   };
 }

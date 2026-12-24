@@ -46,3 +46,13 @@ OVERTONE_COLLECTION_SNAPSHOT="$PWD/local/collection-snapshot-real-labels.json" \
 ```
 
 Use the actual app preview to label which proposals you would accept, change, or skip. The count-only test checks execution and scale. It needs owner-supplied acceptance decisions to measure match quality.
+
+## Results so far
+
+| Date | Library | Setup | Result |
+| --- | --- | --- | --- |
+| December 23, 2026 | One DJ's local clone: 1,151 files in 77 folders, and 78 Serato crates with at least one of those files | Default rules, with crate paths pointed at the clone | 22 crates matched a vibe by name and tracks, 8 by tracks only, and 48 had no match. Matching against folders in the import or against the same vibes in the catalog gave the same result. |
+
+Before the last level of a name counted as evidence, 3 of those 30 matches could be approved in bulk. The other 27 needed individual decisions, although 19 had the same name and mostly the same tracks as their vibe. The 8 that remain have different names, including a genre crate that holds exactly one album's tracks. Reading both sources again took 81 ms with a warm disk cache in a debug build, and planning from the snapshot took 27 ms.
+
+These counts show how much the matcher offers, not whether the DJ agrees. Record accepted, corrected and rejected suggestions for this library, and repeat the import with at least one flat or playlist-based library and one mixed library, before tuning the 60% minimum or keeping mirroring as the default for new folders.

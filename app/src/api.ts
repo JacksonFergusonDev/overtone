@@ -17,7 +17,7 @@ import type { CheckReport } from "./bindings/CheckReport";
 import type { CommandError } from "./bindings/CommandError";
 import type { CollectionImportResult } from "./bindings/CollectionImportResult";
 import type { CollectionReview } from "./bindings/CollectionReview";
-import type { CollectionRules } from "./bindings/CollectionRules";
+import type { CollectionSource } from "./bindings/CollectionSource";
 import type { CommentChange } from "./bindings/CommentChange";
 import type { CompanionAudioQuality } from "./bindings/CompanionAudioQuality";
 import type { CompanionClientStatus } from "./bindings/CompanionClientStatus";
@@ -685,9 +685,17 @@ export const commands = {
       trackIds,
       onProgress: channel(onProgress),
     }),
-  /** Imports audio files and/or folders dropped from Finder. */
-  previewCollection: (source: string, rules: CollectionRules | null) =>
-    invoke<CollectionReview>("preview_collection", { source, rules }),
+  /** Sources already read in this review are reused unless `rescan` is set. */
+  previewCollection: (
+    sources: CollectionSource[],
+    combineFolders: string[],
+    rescan: boolean,
+  ) =>
+    invoke<CollectionReview>("preview_collection", {
+      sources,
+      combineFolders,
+      rescan,
+    }),
   importCollection: (revision: number) =>
     invoke<CollectionImportResult>("import_collection", { revision }),
   importPaths: (paths: string[]) =>

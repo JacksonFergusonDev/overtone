@@ -24,7 +24,7 @@ pub use running::{
     rekordbox_agent_running, rekordbox_running, running_state,
 };
 pub use uri::{location_from_uri, location_uri};
-pub use xml_read::parse_xml;
+pub use xml_read::{parse_playlist_xml, parse_xml};
 pub use xml_write::to_xml;
 
 /// Name shown in the `PRODUCT` element.

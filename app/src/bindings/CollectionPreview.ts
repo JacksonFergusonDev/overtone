@@ -5,4 +5,4 @@ import type { CollectionRules } from "./CollectionRules";
 import type { ScanFailure } from "./ScanFailure";
 import type { VibePath } from "./VibePath";
 
-export type CollectionPreview = { root: string, folders: Array<CollectionFolder>, patterns: Array<CollectionPattern>, rules: CollectionRules, previously_imported: boolean, new_tracks: number, assignments: number, index_only: number, skipped: number, previously_present: Array<string>, collisions: Array<VibePath>, issues: Array<string>, unreadable: Array<ScanFailure>, blocked_paths: number, };
+export type CollectionPreview = { root: string, folders: Array<CollectionFolder>, patterns: Array<CollectionPattern>, rules: CollectionRules, previously_imported: boolean, skipped: number, previously_present: Array<string>, collisions: Array<VibePath>, issues: Array<string>, unreadable: Array<ScanFailure>, blocked_paths: number, };

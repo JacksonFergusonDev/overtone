@@ -73,23 +73,24 @@ Your nine most recent vibes are listed first when the search is empty; press `�
 
 To rename, move, or delete a vibe, right-click it in the sidebar, or hover over it and click the **⋯** button. **New Vibe Inside…** in the same menu makes a vibe nested below it. You can also drag a vibe onto another one to nest it. Moving a vibe takes the vibes below it along, and every track keeps its tags. Deleting a vibe also deletes the vibes nested below it. Your tracks stay in the library.
 
-## Import folders as vibes
+## Import an existing collection
 
-If your music is already sorted into folders, **Import Collection** turns those folders into vibes. Your files stay where they are.
+If your music is already sorted into folders, Serato crates, or Rekordbox XML playlists, **Import Collection** lets you review them together and turn them into vibes. Your files stay where they are.
 
-1. Open **All Tracks**, choose **Import Collection**, then **Choose folder**.
-2. Look through the preview. It lists every subfolder with the vibe it would become. Turn **Mirror the folder tree by default** on or off to set what happens to folders you don't choose a rule for.
+1. Choose **Import Collection** at the bottom of the sidebar. Choose **Add music folders**, **Add Serato crates**, or **Add Rekordbox XML**. Serato keeps its crates in `_Serato_/Subcrates` in your Music folder or on your DJ drive. Add several sources to review them together, then select a source card.
+2. For each music folder, look through the preview. In **Tree**, drag the background to pan and use the zoom buttons to see more or less of the collection. Select a folder to open its rule beside the node inside the tree. A dashed outline and a crossed-out name mark skipped levels and branches. Switch to **List** to compare destinations side by side. Use **Hide skipped branches** to simplify either view. If the source folder contains tracks directly, open **Source folder rule** to edit their mapping. Serato crates and Rekordbox playlists also have **Tree** and **List** views. New music sources start with **Mirror the folder tree by default** checked. Uncheck it to index folders without assigning vibes by default. Overtone remembers your setting for each imported source.
 3. Change the rule for any folder that shouldn't follow the default:
-   - **Create or reuse a vibe** makes a vibe with the folder's name, or a name you type.
+   - **Create or reuse a vibe** makes a vibe with the folder’s name, or a name you type. Overtone replaces unsupported punctuation with spaces in suggested names. If two folders end up with the same vibe, choose whether to combine them or change a name.
    - **Use an existing vibe** adds the tracks to a vibe you already have.
    - **Skip this level** makes no vibe for the folder but keeps going into the folders below it.
    - **Index only** adds the tracks to your library without a vibe.
    - **Skip branch** leaves the folder and everything below it out of this import. If the folder is inside one of your library folders, a normal scan still adds its tracks.
 4. When the same layout repeats, such as `My Favourite` and `Everything Else` under every genre, set one rule for all of them under **Repeated folder layouts**.
 5. Accept or ignore the name suggestions, such as a known genre alias or a possible typo. Nothing is renamed unless you choose the suggestion.
-6. Choose **Refresh preview** after making changes, then **Apply import**.
+6. Open a Serato or Rekordbox source card to review the suggestions. **Vibe match** means the crate or playlist shares most of its tracks and a name, or a known genre alias, with a vibe. That vibe can be one you already have, one a music folder would create, or one that the same group in your other DJ app would create. Tracks below skipped levels count too. Select a node to see the destination and shared track count. Use the vibe matches together or approve them individually. Choose **Create separate vibes** to preserve additional memberships, such as a gig crate that overlaps a genre folder. Review groups containing skipped or unavailable files individually. Choosing a group that contains skipped tracks includes those tracks in the import. Unconfirmed groups stay out. So do crates and playlists that Overtone synced from your vibes, marked **Synced by Overtone**, unless you choose a mapping for one.
+7. Wait for the preview to update after edits, review the combined counts and any unavailable files, then choose **Apply import**. A track can receive multiple vibes when you approve several groups that include it.
 
-Overtone remembers your rules for the folder, so when you add music you can import it again. A repeat import only adds tracks and vibe assignments.
+Overtone matches local file paths and indexes the audio in place. Serato import reads static crates, and Rekordbox import reads exported XML playlists. Repeat imports remember your mappings and keep existing assignments, even after you rename or move a vibe. If you export from Rekordbox again under a new filename, choose **Continue from** the earlier export to keep the choices you made for it. After changing files or crates while a preview is open, choose **Refresh preview** to read them again.
 
 ## Check files without importing them
 

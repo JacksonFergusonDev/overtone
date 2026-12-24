@@ -371,16 +371,6 @@ export function LibraryView({ tableKey }: { tableKey: TableKey }) {
               </button>
             </>
           )}
-          {/* Last, so it stays put when a selection adds the others. */}
-          {tableKey === "library" && !isAndroid() && !selecting && (
-            <button
-              type="button"
-              className="btn btn-small"
-              onClick={() => goTo("collection")}
-            >
-              Import Collection
-            </button>
-          )}
         </div>
       </header>
       <FilterBar tableKey={tableKey} />

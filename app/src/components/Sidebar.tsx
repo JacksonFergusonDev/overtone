@@ -2,6 +2,7 @@ import {
   ChevronDown,
   ChevronRight,
   Headphones,
+  FolderInput,
   MoreHorizontal,
   Plus,
   Wrench,
@@ -88,10 +89,7 @@ function NavItem({
   const current = useUi((s) => {
     const shown = navView(s);
     return (
-      (shown === view &&
-        (view !== "library" ||
-          s.vibeFilter === null ||
-          s.view === "collection")) ||
+      (shown === view && (view !== "library" || s.vibeFilter === null)) ||
       (view === "tools" && isTool(shown)) ||
       shown === section
     );
@@ -798,6 +796,13 @@ export function Sidebar() {
         </>
       )}
       <div className="sidebar-bottom">
+        {!isAndroid() && (
+          <NavItem
+            view="collection"
+            icon={<FolderInput size={phone ? 24 : 16} aria-hidden="true" />}
+            label="Import Collection"
+          />
+        )}
         {!phone && !isAndroid() && (
           <NavItem
             view="sync"

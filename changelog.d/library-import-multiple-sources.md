@@ -1,0 +1,2 @@
+- **Import Collection** now reviews music folders, Serato crates and Rekordbox XML playlists together. It matches crates and playlists to the vibes you have or are about to create, and leaves out the ones Overtone synced itself. Open it from the bottom of the sidebar.
+- **Import Collection** shows each source as a tree or a list, lets you edit rules in place, and updates the preview as you work. Suggested vibe names no longer include unsupported punctuation.

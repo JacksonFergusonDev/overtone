@@ -25,6 +25,7 @@ pub mod convert;
 pub mod dj_sets;
 pub mod duplicates;
 pub mod export;
+mod genre;
 pub mod import_check;
 pub mod integrity;
 #[cfg(feature = "dj-sync")]

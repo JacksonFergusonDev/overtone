@@ -5,4 +5,4 @@ import type { FolderAction } from "./FolderAction";
 import type { VibeId } from "./VibeId";
 import type { VibePath } from "./VibePath";
 
-export type CollectionFolder = { relative: string, label: string, direct: number, total: number, action: FolderAction, destination: VibePath | null, existing: VibeId | null, also: VibeId | null, label_matches: Array<CollectionLabelMatch>, index_only_hint: CollectionFolderHint | null, };
+export type CollectionFolder = { relative: string, label: string, issue: string | null, direct: number, total: number, action: FolderAction, destination: VibePath | null, existing: VibeId | null, also: VibeId | null, label_matches: Array<CollectionLabelMatch>, index_only_hint: CollectionFolderHint | null, };

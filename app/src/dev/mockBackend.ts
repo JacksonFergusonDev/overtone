@@ -1,5 +1,5 @@
 import type { CollectionReview } from "../bindings/CollectionReview";
-import type { CollectionRules } from "../bindings/CollectionRules";
+import type { CollectionSource } from "../bindings/CollectionSource";
 import { mockCollectionReview } from "./collectionMock";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { mockKeyBpm } from "./keyBpm";
@@ -918,10 +918,10 @@ export function createMockBackend(): (
       state.vibes.push(vibe);
       return vibe;
     },
-    preview_collection: ({ source, rules }) => {
+    preview_collection: ({ sources, combineFolders }) => {
       collectionReview = mockCollectionReview(
-        String(source),
-        (rules ?? undefined) as CollectionRules | undefined,
+        sources as CollectionSource[],
+        combineFolders as string[],
         ++collectionRevision,
       );
       return collectionReview;
