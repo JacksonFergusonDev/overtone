@@ -211,16 +211,44 @@ fn decode_playlists(raw: &str) -> Result<PlaylistProfile, CoreError> {
         .map_err(|err| fail(format!("Couldn't read the saved playlist rules. {err}")))
 }
 
+/// The earlier exports that the selected ones continue from. Each saved import
+/// moves to its successor, so only one export can take it over.
+fn continued_exports(
+    library: &Library,
+    sources: &[CollectionSource],
+) -> Result<HashSet<String>, CoreError> {
+    let mut continued = HashSet::new();
+    for source in sources {
+        let CollectionSource::Rekordbox {
+            replaces: Some(path),
+            ..
+        } = source
+        else {
+            continue;
+        };
+        // An export with rules of its own no longer continues from another.
+        if library.collection_profile(&source_key(source))?.is_none()
+            && !continued.insert(format!("{REKORDBOX_PREFIX}{path}"))
+        {
+            return Err(fail(format!(
+                "Only one Rekordbox export can continue from {path}. Remove the others."
+            )));
+        }
+    }
+    Ok(continued)
+}
+
 /// Saved exports that share playlists with this one, closest first. A new
 /// export often has a new file name, which would otherwise start over.
 fn earlier_exports(
     library: &Library,
     groups: &[ScannedGroup],
     selected: &HashSet<String>,
+    continued: &HashSet<String>,
 ) -> Result<Vec<EarlierExport>, CoreError> {
     let mut found = Vec::new();
     for (key, raw) in library.collection_profiles_like(REKORDBOX_PREFIX)? {
-        if selected.contains(&key) {
+        if selected.contains(&key) || continued.contains(&key) {
             continue;
         }
         let saved = decode_playlists(&raw)?.rules.groups;
@@ -251,6 +279,7 @@ fn load_playlists<'a>(
     (groups, notices): (&'a [ScannedGroup], &[String]),
     waiting: &HashSet<String>,
     selected: &HashSet<String>,
+    continued: &HashSet<String>,
 ) -> Result<PlannedPlaylists<'a>, CoreError> {
     let key = source_key(source);
     let mut raw = library.collection_profile(&key)?;
@@ -281,7 +310,7 @@ fn load_playlists<'a>(
                 }
                 replaces = Some(old);
             } else if raw.is_none() {
-                earlier = earlier_exports(library, groups, selected)?;
+                earlier = earlier_exports(library, groups, selected, continued)?;
             }
             ("Rekordbox", rules)
         }
@@ -651,6 +680,7 @@ pub(super) fn plan_batch(
     combine_folders: Vec<VibePath>,
 ) -> Result<CollectionBatchPlan, CoreError> {
     let selected: HashSet<_> = sources.iter().map(source_key).collect();
+    let continued = continued_exports(library, &sources)?;
     let waiting = library.pending_conversion_outputs()?;
     let mut folders = Vec::new();
     let mut playlists = Vec::new();
@@ -671,6 +701,7 @@ pub(super) fn plan_batch(
                 (groups, notices),
                 &waiting,
                 &selected,
+                &continued,
             )?),
         }
     }

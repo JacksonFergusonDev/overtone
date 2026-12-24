@@ -231,6 +231,9 @@ export function CollectionImportView() {
     try {
       const next = await backend.importCollection(review.revision);
       setResult(next);
+      // The saved rules now point at the vibes this import created, so the next
+      // preview has to load them instead of creating the same vibes again.
+      setSources(sources.map((source) => ({ ...source, rules: null })));
       setRefreshRequired(true);
       await Promise.all([reloadTracks(), reloadVibes()]);
     } catch (err) {
@@ -425,13 +428,7 @@ export function CollectionImportView() {
               <button
                 type="button"
                 className="btn"
-                onClick={() =>
-                  void refresh(
-                    sources.map((source) => ({ ...source, rules: null })),
-                    combine,
-                    true,
-                  )
-                }
+                onClick={() => void refresh(sources, combine, true)}
               >
                 Preview again
               </button>
