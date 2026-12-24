@@ -265,6 +265,34 @@ def test_the_seed_follows_newer_builds_and_a_new_compiler(tmp_path: Path) -> Non
     assert not seed.exists()
 
 
+def test_a_package_folder_that_vanishes_has_no_units(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gone = Path("debug", "build", "serde")
+    monkeypatch.setattr(wt, "packages", lambda *_: [(gone, 1)])
+    assert wt.units_of(tmp_path / "target", {"serde"}) == []
+
+
+def test_another_session_can_move_an_old_seed_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main = build(tmp_path / "target", "serde/aa")
+    (tmp_path / "Cargo.lock").write_text(LOCK)
+    seed, work = tmp_path / "seed", tmp_path / "work"
+    wt.update_seed(seed, [main], "1.0", work)
+
+    rename = Path.rename
+
+    def raced(self: Path, target: Path) -> Path:
+        if self == seed:
+            shutil.rmtree(seed)
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", raced)
+    wt.update_seed(seed, [main], "2.0", work)
+    assert (seed / "toolchain").read_text() == "2.0"
+
+
 def big_build(target: Path, unit: str, hours_old: float) -> Path:
     folder = build(target, unit) / "debug" / "build" / unit
     (folder / "out.rlib").write_bytes(b"x" * 1_000_000)

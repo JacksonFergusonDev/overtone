@@ -39,6 +39,13 @@ fn parse_field(value: String) -> Result<MetadataField, LibraryError> {
     })
 }
 
+fn parse_source(value: String) -> Result<FieldSource, LibraryError> {
+    FieldSource::parse(&value).ok_or(LibraryError::Corrupt {
+        column: "source",
+        value,
+    })
+}
+
 fn resolve(field: MetadataField, tags: &TrackTags, found: Option<Override>) -> FieldValue {
     let file_value = field.file_value(tags);
     match found {
@@ -90,13 +97,9 @@ impl Library {
             )
             .optional()?
             .map(|(value, source, provider, provider_ref, set_at)| {
-                let source = FieldSource::parse(&source).ok_or(LibraryError::Corrupt {
-                    column: "source",
-                    value: source,
-                })?;
                 Ok(Override {
                     value,
-                    source,
+                    source: parse_source(source)?,
                     provider,
                     provider_ref,
                     set_at,
@@ -288,62 +291,74 @@ impl Library {
         track: Option<TrackId>,
         status: Option<SuggestionStatus>,
     ) -> Result<Vec<MetadataSuggestion>, LibraryError> {
+        // One query for everything: after a bulk lookup the list spans the
+        // whole library, so nothing here may cost a query per track.
         let mut stmt = self.conn.prepare(
-            "SELECT id, track_id, field, value, provider, provider_ref, confidence, \
-             fetched_at, status, decided_at FROM metadata_suggestions \
-             WHERE (?1 IS NULL OR track_id = ?1) AND (?2 IS NULL OR status = ?2) \
-             ORDER BY track_id, field, fetched_at DESC, id",
+            "SELECT s.id, s.track_id, s.field, s.value, s.provider, s.provider_ref, \
+             s.confidence, s.fetched_at, s.status, s.decided_at, \
+             t.title, t.artist, t.album, t.album_artist, t.remixer, t.label, t.genre, t.year, \
+             t.bpm, t.musical_key, t.comment, t.grouping, t.catalog_number, t.isrc, \
+             t.release_date, t.track_number, t.disc_number, \
+             o.source, o.value, o.provider, o.provider_ref, o.set_at \
+             FROM metadata_suggestions s JOIN tracks t ON t.id = s.track_id \
+             LEFT JOIN track_field_overrides o \
+             ON o.track_id = s.track_id AND o.field = s.field \
+             WHERE (?1 IS NULL OR s.track_id = ?1) AND (?2 IS NULL OR s.status = ?2) \
+             ORDER BY s.track_id, s.field, s.fetched_at DESC, s.id",
         )?;
-        let rows = stmt
-            .query_map(
-                params![track.map(|t| t.0), status.map(SuggestionStatus::as_str)],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, Option<String>>(5)?,
-                        row.get::<_, Option<f64>>(6)?,
-                        row.get::<_, i64>(7)?,
-                        row.get::<_, String>(8)?,
-                        row.get::<_, Option<i64>>(9)?,
-                    ))
-                },
-            )?
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut out = Vec::with_capacity(rows.len());
-        let mut tags_cache: Option<(i64, TrackTags)> = None;
-        for (id, track_id, field, value, provider, provider_ref, confidence, fetched, st, at) in
-            rows
-        {
-            let field = parse_field(field)?;
-            let status = SuggestionStatus::parse(&st).ok_or(LibraryError::Corrupt {
+        let mut rows = stmt.query(params![
+            track.map(|t| t.0),
+            status.map(SuggestionStatus::as_str)
+        ])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let field = parse_field(row.get(2)?)?;
+            let status: String = row.get(8)?;
+            let status = SuggestionStatus::parse(&status).ok_or(LibraryError::Corrupt {
                 column: "status",
-                value: st,
+                value: status,
             })?;
-            let tags = match &tags_cache {
-                Some((cached, tags)) if *cached == track_id => tags.clone(),
-                _ => {
-                    let tags = self.track_tags(TrackId(track_id))?;
-                    tags_cache = Some((track_id, tags.clone()));
-                    tags
-                }
+            let tags = TrackTags {
+                title: row.get(10)?,
+                artist: row.get(11)?,
+                album: row.get(12)?,
+                album_artist: row.get(13)?,
+                remixer: row.get(14)?,
+                label: row.get(15)?,
+                genre: row.get(16)?,
+                year: row.get(17)?,
+                bpm: row.get(18)?,
+                key: row.get(19)?,
+                comment: row.get(20)?,
+                grouping: row.get(21)?,
+                catalog_number: row.get(22)?,
+                isrc: row.get(23)?,
+                release_date: row.get(24)?,
+                track_number: row.get(25)?,
+                disc_number: row.get(26)?,
             };
-            let current = resolve(field, &tags, self.field_override(TrackId(track_id), field)?);
+            let found = match row.get::<_, Option<String>>(27)? {
+                Some(source) => Some(Override {
+                    value: row.get(28)?,
+                    source: parse_source(source)?,
+                    provider: row.get(29)?,
+                    provider_ref: row.get(30)?,
+                    set_at: row.get(31)?,
+                }),
+                None => None,
+            };
             out.push(MetadataSuggestion {
-                id: SuggestionId(id),
-                track_id: TrackId(track_id),
+                id: SuggestionId(row.get(0)?),
+                track_id: TrackId(row.get(1)?),
                 field,
-                value,
-                provider,
-                provider_ref,
-                confidence,
-                fetched_at: fetched,
+                value: row.get(3)?,
+                provider: row.get(4)?,
+                provider_ref: row.get(5)?,
+                confidence: row.get(6)?,
+                fetched_at: row.get(7)?,
                 status,
-                decided_at: at,
-                current,
+                decided_at: row.get(9)?,
+                current: resolve(field, &tags, found),
             });
         }
         Ok(out)
@@ -380,6 +395,8 @@ impl Library {
         id: SuggestionId,
         replace: bool,
     ) -> Result<FieldValue, LibraryError> {
+        // Taken before reading, so no edit lands between the checks and the write.
+        let tx = self.write_tx()?;
         let suggestion = self.suggestion(id)?;
         if suggestion.status != SuggestionStatus::Pending {
             return Err(LibraryError::SuggestionDecided {
@@ -394,7 +411,6 @@ impl Library {
             });
         }
         let now = now_millis();
-        let tx = self.write_tx()?;
         tx.execute(
             "INSERT INTO track_field_overrides \
              (track_id, field, value, source, provider, provider_ref, suggestion_id, set_at) \
@@ -747,5 +763,102 @@ mod tests {
         let title = lib.field_value(id, MetadataField::Title).expect("value");
         assert_eq!(title.value.as_deref(), Some("Mine"));
         assert_eq!(title.file_value.as_deref(), Some("New in file"));
+    }
+
+    #[test]
+    fn accepting_waits_for_an_edit_in_progress_and_then_asks() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let db = dir.path().join("library.sqlite");
+        let mut lib = Library::open(&db).expect("open");
+        let (id, _) = lib
+            .upsert_scanned(&ScannedTrack {
+                path: "/music/a.flac".into(),
+                ..ScannedTrack::default()
+            })
+            .expect("insert");
+        lib.add_suggestions(id, &[suggestion(MetadataField::Label, "Theirs")])
+            .expect("add");
+        let pending = lib.suggestions(Some(id), None).expect("list")[0].id;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let accepting = lib
+            .transaction(|lib| {
+                lib.set_user_field(id, MetadataField::Label, Some("Mine"))?;
+                let accepting = std::thread::spawn(move || {
+                    let other = Library::open(&db).expect("open again");
+                    sender.send(()).expect("ready");
+                    let result = other.accept_suggestion(pending, false);
+                    let _ = sender.send(());
+                    result
+                });
+                receiver.recv().expect("ready");
+                // It can't finish while this edit is open. Waiting gives an
+                // accept that read too early the time to do so.
+                let finished = receiver.recv_timeout(std::time::Duration::from_millis(200));
+                assert!(finished.is_err(), "accepted during another write");
+                Ok::<_, LibraryError>(accepting)
+            })
+            .expect("edit");
+        let result = accepting.join().expect("thread");
+        assert!(
+            matches!(result, Err(LibraryError::WouldReplace { .. })),
+            "{result:?}"
+        );
+        let label = lib.field_value(id, MetadataField::Label).expect("value");
+        assert_eq!(label.value.as_deref(), Some("Mine"));
+    }
+
+    #[test]
+    fn listed_suggestions_show_each_fields_current_value() {
+        let mut lib = Library::open_in_memory().expect("open");
+        let mut ids = Vec::new();
+        for name in ["a", "b"] {
+            let (id, _) = lib
+                .upsert_scanned(&ScannedTrack {
+                    path: format!("/music/{name}.flac"),
+                    tags: TrackTags {
+                        title: Some(format!("Title {name}")),
+                        artist: Some("Artist".into()),
+                        album: Some("Album".into()),
+                        album_artist: Some("Album artist".into()),
+                        remixer: Some("Remixer".into()),
+                        label: Some("Label".into()),
+                        year: Some(2001),
+                        bpm: Some(174.5),
+                        key: Some("Am".into()),
+                        catalog_number: Some("CAT1".into()),
+                        isrc: Some("ISRC1".into()),
+                        release_date: Some("2001-02-03".into()),
+                        track_number: Some("4".into()),
+                        disc_number: Some("5".into()),
+                        ..TrackTags::default()
+                    },
+                    ..ScannedTrack::default()
+                })
+                .expect("insert");
+            let all: Vec<NewSuggestion> = MetadataField::ALL
+                .into_iter()
+                .filter(|field| field.accepts_lookups())
+                .map(|field| suggestion(field, "Theirs"))
+                .collect();
+            assert_eq!(lib.add_suggestions(id, &all).expect("add"), all.len());
+            ids.push(id);
+        }
+        lib.set_user_field(ids[0], MetadataField::Label, Some("Mine"))
+            .expect("set");
+        lib.set_user_field(ids[1], MetadataField::Title, None)
+            .expect("blank");
+        let listed = lib.suggestions(None, None).expect("list");
+        assert!(
+            ids.iter()
+                .all(|id| listed.iter().any(|s| s.track_id == *id))
+        );
+        for found in listed {
+            assert_eq!(
+                found.current,
+                lib.field_value(found.track_id, found.field).expect("value"),
+                "{:?}",
+                found.field
+            );
+        }
     }
 }

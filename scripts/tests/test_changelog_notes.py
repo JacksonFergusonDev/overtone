@@ -233,18 +233,76 @@ def test_land_pushes_one_commit_and_leaves_a_clean_checkout(clone: Path) -> None
     assert git(clone, "rev-parse", "HEAD") == landed
 
 
-def test_land_undoes_the_commit_when_the_push_fails(clone: Path) -> None:
-    start = git(clone, "rev-parse", "HEAD")
+def failing_push(clone: Path, commands: str) -> None:
+    """Fails the push after `commands`, which stand in for another session."""
     hook = clone / ".git" / "hooks" / "pre-push"
     hook.parent.mkdir(exist_ok=True)
-    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.write_text(f"#!/bin/sh\nset -e\n{commands}\nexit 1\n")
     hook.chmod(0o755)
+
+
+def test_land_undoes_the_commit_when_the_push_fails(clone: Path) -> None:
+    start = git(clone, "rev-parse", "HEAD")
+    failing_push(clone, "")
 
     assert cn.main(["--root", str(clone), "land"]) == 1
 
     assert git(clone, "rev-parse", "HEAD") == start
     assert git(clone, "status", "--porcelain") == ""
     assert (clone / cn.FOLDER / "a-first.md").exists()
+
+
+def test_land_keeps_edits_made_while_the_push_was_failing(clone: Path) -> None:
+    (clone / "code.txt").write_text("one\n")
+    (clone / "staged.txt").write_text("one\n")
+    commit_all(clone, "code")
+    git(clone, "push", "-q")
+    start = git(clone, "rev-parse", "HEAD")
+    failing_push(
+        clone,
+        "echo two >> code.txt\necho two >> staged.txt\ngit add staged.txt\n"
+        f"echo '- C.' > {cn.FOLDER}/c-third.md",
+    )
+
+    assert cn.main(["--root", str(clone), "land"]) == 1
+
+    assert git(clone, "rev-parse", "HEAD") == start
+    assert (clone / "code.txt").read_text() == "one\ntwo\n"
+    assert (clone / "staged.txt").read_text() == "one\ntwo\n"
+    assert (clone / cn.CHANGELOG).read_text() == CHANGELOG
+    assert git(clone, "status", "--porcelain").splitlines() == [
+        "M code.txt",
+        "M  staged.txt",
+        f"?? {cn.FOLDER}/c-third.md",
+    ]
+
+
+def test_land_keeps_commits_made_while_the_push_was_failing(
+    clone: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    failing_push(clone, "echo x > new.txt\ngit add new.txt\ngit commit -qm other")
+
+    assert cn.main(["--root", str(clone), "land"]) == 1
+
+    log = git(clone, "log", "--format=%s", "main").splitlines()
+    assert log == ["other", cn.COMMIT_MESSAGE, "start"]
+    assert git(clone, "status", "--porcelain") == ""
+    gathering = git(clone, "rev-parse", "HEAD~1")
+    assert f"git revert {gathering}" in capsys.readouterr().err
+
+
+def test_land_keeps_changelog_edits_made_while_the_push_was_failing(
+    clone: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    start = git(clone, "rev-parse", "HEAD")
+    failing_push(clone, f"echo '- By hand.' >> {cn.CHANGELOG}")
+
+    assert cn.main(["--root", str(clone), "land"]) == 1
+
+    assert git(clone, "rev-parse", "HEAD") == start
+    assert "- By hand." in (clone / cn.CHANGELOG).read_text()
+    assert (clone / cn.FOLDER / "a-first.md").exists()
+    assert "CHANGELOG.md changed meanwhile" in capsys.readouterr().err
 
 
 def test_land_refuses_a_branch_a_dirty_checkout_or_an_unpushed_main(

@@ -59,6 +59,8 @@ On macOS, `just dev` and `just build` also build `overtone-apple`, a small Swift
 cargo run -p overtone-cli -- --help
 ```
 
+Every command accepts `--json`, which prints one JSON document on stdout. A command that works through several tracks or files (`check`, `convert`, `export`, `repair`, `tag mirror`, `tag restore`, `meta apply`, `meta restore`, `meta lookup`, and `apple map`) exits with an error only when it tried some and none succeeded. Previews, items skipped because they're already done, and partial successes exit with 0, and the report lists every failure.
+
 See the [engineering index](engineering/README.md) for architecture decisions, crate evaluations, and the implementation roadmap. The [maintainer handoff](PROGRESS.md) tracks current status and next steps.
 
 ### Python scripts

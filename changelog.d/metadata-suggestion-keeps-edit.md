@@ -1,0 +1,1 @@
+- Accepting a suggested value no longer overwrites an edit to the same field that arrives from a paired device at the same moment.

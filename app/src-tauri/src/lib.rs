@@ -273,6 +273,7 @@ pub fn run() {
             let state = AppState::open(library_path.as_deref(), cache);
             library::allow_startup_directories(app.handle(), &state);
             player::restore_output_device(&state);
+            check::clean_up_at_start(&state);
             #[cfg(target_os = "linux")]
             state.media().attach(media::background_dispatcher());
             #[cfg(target_os = "android")]
@@ -297,8 +298,15 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(context())
-        .expect("error while running Overtone");
+        .build(context())
+        .expect("error while running Overtone")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit)
+                && let Some(state) = app.try_state::<AppState>()
+            {
+                check::clean_up_at_exit(&state);
+            }
+        });
 }
 
 #[cfg(test)]

@@ -9,8 +9,8 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 
 use overtone_audio::convert::{
     FlacMetadata, assemble_flac, check_convertible, flac_metadata_for, verify_conversion,
@@ -113,6 +113,47 @@ fn encode(ffmpeg: &Ffmpeg, source: &Path, encoded: &Path) -> Result<(), FsError>
         .map_err(|e| io_error(e.to_string()))
 }
 
+/// Writes and verifies one FLAC, and returns its length in frames.
+fn convert_one(ffmpeg: &Ffmpeg, roots: &ProtectedRoots, job: &Job) -> Result<u64, String> {
+    let mut frames = 0;
+    overtone_fs::create_new_via_temp(roots, &job.output, |temp| {
+        let dir = job.output.parent().unwrap_or(Path::new("."));
+        let encoded = tempfile::Builder::new()
+            .prefix(".overtone-")
+            .suffix(".tmp")
+            .tempfile_in(dir)
+            .map_err(|e| FsError::io(dir, e))?
+            .into_temp_path();
+        encode(ffmpeg, &job.source, &encoded)?;
+        assemble_flac(&encoded, temp, &job.meta).map_err(|e| io_error(e.to_string()))?;
+        let check =
+            verify_conversion(&job.source, temp, &job.meta).map_err(|e| io_error(e.to_string()))?;
+        frames = check.frames;
+        Ok(())
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(frames)
+}
+
+/// Records a FLAC just written as waiting for relocation. If that fails, the
+/// FLAC is deleted again: nothing would keep scans from importing it.
+fn record(library: &Library, job: &Job, frames: u64) -> Result<(), String> {
+    library
+        .record_conversion(
+            job.track,
+            &job.output.display().to_string(),
+            "flac",
+            &job.meta.dropped,
+            &job.meta.serato,
+            frames,
+        )
+        .map(|_| ())
+        .map_err(|err| {
+            let _ = std::fs::remove_file(&job.output);
+            format!("couldn't record the conversion: {err}")
+        })
+}
+
 /// Previews or performs the conversion of `ids`. Tracks that aren't WAV or
 /// AIFF integer PCM, already have a waiting conversion, or whose `.flac`
 /// name is taken are skipped with a reason.
@@ -189,7 +230,6 @@ pub fn convert_tracks(
     let ffmpeg = Ffmpeg::locate()?;
     let roots = ProtectedRoots::global();
     let total = u32::try_from(jobs.len()).unwrap_or(u32::MAX);
-    let done = AtomicU32::new(0);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(if options.threads == 0 {
             DEFAULT_AUDIT_THREADS
@@ -204,62 +244,50 @@ pub fn convert_tracks(
             .as_ref()
             .is_some_and(|c| c.load(Ordering::Relaxed))
     };
-    let results: Vec<Option<(TrackId, Result<u64, String>)>> = pool.install(|| {
-        jobs.par_iter()
-            .map(|job| {
-                if cancelled() {
-                    return None;
-                }
-                let mut frames = 0;
-                let outcome = overtone_fs::create_new_via_temp(roots, &job.output, |temp| {
-                    let dir = job.output.parent().unwrap_or(Path::new("."));
-                    let encoded = tempfile::Builder::new()
-                        .prefix(".overtone-")
-                        .suffix(".tmp")
-                        .tempfile_in(dir)
-                        .map_err(|e| FsError::io(dir, e))?
-                        .into_temp_path();
-                    encode(&ffmpeg, &job.source, &encoded)?;
-                    assemble_flac(&encoded, temp, &job.meta)
-                        .map_err(|e| io_error(e.to_string()))?;
-                    let check = verify_conversion(&job.source, temp, &job.meta)
-                        .map_err(|e| io_error(e.to_string()))?;
-                    frames = check.frames;
-                    Ok(())
-                });
-                let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                on_progress(ConvertProgress {
-                    done: n,
-                    total,
-                    track_id: job.track,
-                });
-                Some((
-                    job.track,
-                    outcome.map(|()| frames).map_err(|e| e.to_string()),
-                ))
-            })
-            .collect()
-    });
-    for (job, result) in jobs.iter().zip(results) {
-        match result {
-            None => report.cancelled = true,
-            Some((track, Ok(frames))) => {
-                library.record_conversion(
-                    track,
-                    &job.output.display().to_string(),
-                    "flac",
-                    &job.meta.dropped,
-                    &job.meta.serato,
-                    frames,
-                )?;
-                report.converted.push(track);
+    let mut converted = Vec::new();
+    let mut failures = Vec::new();
+    let (sender, receiver) = mpsc::channel();
+    let mut finished = 0;
+    std::thread::scope(|scope| {
+        let (jobs, ffmpeg) = (&jobs, &ffmpeg);
+        scope.spawn(move || {
+            pool.install(|| {
+                jobs.par_iter()
+                    .enumerate()
+                    .for_each_with(sender, |sender, (index, job)| {
+                        if !cancelled() {
+                            let _ = sender.send((index, convert_one(ffmpeg, roots, job)));
+                        }
+                    });
+            });
+        });
+        // Each FLAC is recorded as it lands, not after the batch: a scan
+        // imports an unrecorded one as a duplicate track.
+        for (index, result) in receiver {
+            let job = &jobs[index];
+            match result.and_then(|frames| record(library, job, frames)) {
+                Ok(()) => converted.push(index),
+                Err(reason) => failures.push((index, reason)),
             }
-            Some((track, Err(reason))) => report.failures.push(ConversionSkip {
-                track_id: track,
-                reason,
-            }),
+            finished += 1;
+            on_progress(ConvertProgress {
+                done: finished,
+                total,
+                track_id: job.track,
+            });
         }
-    }
+    });
+    converted.sort_unstable();
+    failures.sort_unstable_by_key(|(index, _)| *index);
+    report.converted = converted.into_iter().map(|i| jobs[i].track).collect();
+    report.failures = failures
+        .into_iter()
+        .map(|(i, reason)| ConversionSkip {
+            track_id: jobs[i].track,
+            reason,
+        })
+        .collect();
+    report.cancelled = finished < total;
     Ok(report)
 }
 
@@ -386,5 +414,63 @@ mod tests {
             report.skipped[0].reason.contains("floating-point"),
             "{report:?}"
         );
+    }
+
+    #[test]
+    fn each_conversion_is_recorded_before_the_batch_ends() {
+        if Ffmpeg::locate().is_err() {
+            eprintln!("skipping: needs ffmpeg");
+            return;
+        }
+        let mut temp = TempLibrary::new();
+        let (a, _) = add_wav(&mut temp, "a", Fixture::Wav { bits: 16 });
+        let (b, _) = add_wav(&mut temp, "b", Fixture::Wav { bits: 16 });
+        let library_path = temp.library_path.clone();
+        let recorded = std::sync::Mutex::new(Vec::new());
+        convert_tracks(
+            &temp.library,
+            &[a, b],
+            &ConvertOptions {
+                write: true,
+                threads: 1,
+                ..ConvertOptions::default()
+            },
+            &|progress| {
+                // What a scan running meanwhile would see.
+                let other = Library::open(&library_path).expect("open");
+                recorded.lock().expect("lock").push((
+                    progress.done,
+                    other
+                        .pending_conversion(progress.track_id)
+                        .expect("pending")
+                        .is_some(),
+                ));
+            },
+        )
+        .expect("convert");
+        assert_eq!(
+            *recorded.lock().expect("lock"),
+            [(1, true), (2, true)],
+            "each FLAC is recorded as it lands"
+        );
+    }
+
+    #[test]
+    fn a_flac_that_cannot_be_recorded_is_removed_again() {
+        let mut temp = TempLibrary::new();
+        let (_, source) = add_wav(&mut temp, "a", Fixture::Wav { bits: 16 });
+        let layout = check_convertible(&source).expect("convertible");
+        let output = source.with_extension("flac");
+        std::fs::write(&output, b"converted").expect("write");
+        let job = Job {
+            track: TrackId(999),
+            meta: flac_metadata_for(&source, &layout).expect("metadata"),
+            output: output.clone(),
+            source: source.clone(),
+        };
+        let reason = record(&temp.library, &job, 1).expect_err("no such track");
+        assert!(reason.contains("couldn't record"), "{reason}");
+        assert!(!output.exists());
+        assert!(source.exists());
     }
 }

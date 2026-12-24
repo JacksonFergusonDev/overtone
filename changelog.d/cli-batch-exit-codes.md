@@ -1,0 +1,1 @@
+- **overtone-cli** batch commands such as `export`, `convert`, and `tag mirror` now exit with an error when every track they tried failed, so a script can stop there. If at least one succeeded, they still exit normally.

@@ -272,8 +272,9 @@ fn external_volume_plans_use_volume_relative_paths() {
 fn rejects_bad_names_and_custom_roots_work() {
     let fx = Fixture::new(&[]);
     assert!(plan_sync(&fx.serato, &fx.home, "Over%%tone", &[]).is_err());
-    let bad = want(&fx, &["a/b"], &[]);
-    assert!(plan_sync(&fx.serato, &fx.home, "Overtone", &[bad]).is_err());
+    let slash = want(&fx, &["a/b"], &[]);
+    let plan = plan_sync(&fx.serato, &fx.home, "Overtone", &[slash]).unwrap();
+    assert_eq!(plan.files[1].filename, "Overtone%%a-b.crate");
     let empty = want(&fx, &[], &[]);
     assert!(plan_sync(&fx.serato, &fx.home, "Overtone", &[empty]).is_err());
     let ok = want(&fx, &["A"], &[]);
@@ -358,4 +359,34 @@ fn a_target_outside_volumes_takes_startup_disk_tracks() {
         .find(|f| f.filename == "Overtone%%Dubs.crate")
         .expect("dubs crate");
     assert_eq!(dubs.track_count, 1);
+}
+
+#[test]
+fn a_name_serato_cant_hold_is_changed_without_stopping_the_rest() {
+    let fx = Fixture::new(&["Pop"]);
+    let long = "\u{6df1}".repeat(90);
+    let plan = make_plan(
+        &fx,
+        &[
+            want(&fx, &["100%"], &["a.flac"]),
+            want(&fx, &["100%", "%Deep"], &[]),
+            want(&fx, &["50%mix"], &[]),
+            want(&fx, &[&long], &["b.flac"]),
+            want(&fx, &["Dubs"], &["c.flac"]),
+        ],
+    );
+    let names: Vec<_> = plan.files.iter().map(|f| f.filename.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Overtone.crate",
+            "Overtone%%100-.crate",
+            "Overtone%%100-%%-Deep.crate",
+            "Overtone%%50%mix.crate",
+            "Overtone%%Dubs.crate",
+        ]
+    );
+    assert_eq!(new_tracks(&plan, "Overtone%%100-.crate").len(), 1);
+    let warnings: Vec<_> = plan.warnings.iter().filter(|w| w.contains(&long)).collect();
+    assert_eq!(warnings.len(), 1, "{:?}", plan.warnings);
 }

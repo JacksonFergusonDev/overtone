@@ -161,6 +161,18 @@ impl Library {
             .collect()
     }
 
+    /// Everything ever synced successfully to `app`, in name order.
+    pub fn synced_targets(&self, app: DjApp) -> Result<Vec<String>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT target FROM sync_runs \
+             WHERE app = ?1 AND status = 'succeeded' AND dry_run = 0 ORDER BY target",
+        )?;
+        let targets = stmt
+            .query_map([app_str(app)], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(targets)
+    }
+
     /// The last successful, non-dry-run sync to `app`, if any.
     pub fn last_successful_sync(&self, app: DjApp) -> Result<Option<UnixMillis>, LibraryError> {
         Ok(self
@@ -189,6 +201,11 @@ mod tests {
         lib.finish_sync_run(first, SyncStatus::Succeeded, None, Some("{}"))
             .expect("finish");
         assert_eq!(lib.last_successful_sync(DjApp::Serato).expect("last"), None);
+        assert!(
+            lib.synced_targets(DjApp::Serato)
+                .expect("targets")
+                .is_empty()
+        );
 
         let second = lib
             .start_sync_run(DjApp::Serato, "/tmp/_Serato_", false)
@@ -199,6 +216,16 @@ mod tests {
             lib.last_successful_sync(DjApp::Serato)
                 .expect("last")
                 .is_some()
+        );
+
+        assert_eq!(
+            lib.synced_targets(DjApp::Serato).expect("targets"),
+            ["/tmp/_Serato_"]
+        );
+        assert!(
+            lib.synced_targets(DjApp::Traktor)
+                .expect("targets")
+                .is_empty()
         );
 
         let runs = lib.sync_runs(10).expect("list");

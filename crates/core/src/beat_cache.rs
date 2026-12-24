@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use overtone_audio::analysis::beats::{analyze_beat_structure, estimate_bpm, is_model_result};
+use overtone_audio::tags::read_metadata;
 use overtone_model::BeatStructure;
 
 /// Where downloaded beat models and cached results live.
@@ -46,6 +47,7 @@ pub fn beats(
         && let Ok(raw) = fs::read_to_string(cache_path)
         && let Ok(mut cached) = serde_json::from_str::<BeatStructure>(&raw)
         && is_model_result(&cached)
+        && !covers_half_the_track(&cached, path)
     {
         // Older caches hold a tempo from the median beat interval, which
         // Beat This!'s 20 ms grid skews; the beats themselves are fine.
@@ -66,4 +68,56 @@ pub fn beats(
         }
     }
     Ok(result)
+}
+
+/// Whether `cached` came from the half-rate core of an HE-AAC file, which
+/// older versions decoded as if it were the whole signal: half the length,
+/// with every beat at half its time.
+fn covers_half_the_track(cached: &BeatStructure, path: &Path) -> bool {
+    let may_be_aac = path.extension().is_some_and(|extension| {
+        ["m4a", "mp4", "m4b", "aac"]
+            .iter()
+            .any(|aac| extension.eq_ignore_ascii_case(aac))
+    });
+    if !may_be_aac {
+        return false;
+    }
+    let Some(duration_ms) = read_metadata(path)
+        .ok()
+        .and_then(|metadata| metadata.properties.duration_ms)
+        .filter(|&ms| ms > 0)
+    else {
+        return false;
+    };
+    let ratio = f64::from(cached.duration_sec) * 1000.0 / duration_ms as f64;
+    (0.4..0.6).contains(&ratio)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn structure(duration_sec: f32) -> BeatStructure {
+        BeatStructure {
+            bpm: 128.0,
+            beats: Vec::new(),
+            downbeats: Vec::new(),
+            phrase_boundaries: Vec::new(),
+            sections: Vec::new(),
+            duration_sec,
+            model_used: String::new(),
+            grid_review: None,
+        }
+    }
+
+    #[test]
+    fn only_half_length_aac_results_are_stale() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let he_aac = fixtures.join("../ffmpeg/tests/fixtures/he-aac.m4a");
+        assert!(covers_half_the_track(&structure(0.26), &he_aac));
+        assert!(!covers_half_the_track(&structure(0.52), &he_aac));
+
+        let mp3 = fixtures.join("../audio/tests/fixtures/noise-128k.mp3");
+        assert!(!covers_half_the_track(&structure(1.3), &mp3));
+    }
 }

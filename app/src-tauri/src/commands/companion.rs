@@ -805,10 +805,16 @@ pub async fn companion_prepare_track(
 
 #[tauri::command(async)]
 pub fn companion_unpair(state: State<'_, AppState>, host_id: String) -> Result<bool, CommandError> {
-    let cache_dir = state.companion_cache_dir().join(&host_id);
-    let deleted = state.with_library(|library| Ok(library.delete_companion_host(&host_id)?))?;
-    if cache_dir.is_dir() {
-        let _ = std::fs::remove_dir_all(cache_dir);
+    unpair(&state, &host_id)
+}
+
+/// Forgets a desktop and deletes the audio kept from it. The desktop chose
+/// `host_id`, so it only names a folder if it is a plain name; an ID stored
+/// before pairing checked that is still forgotten.
+fn unpair(state: &AppState, host_id: &str) -> Result<bool, CommandError> {
+    let deleted = state.with_library(|library| Ok(library.delete_companion_host(host_id)?))?;
+    if deleted && overtone_companion::is_plain_host_id(host_id) {
+        let _ = std::fs::remove_dir_all(state.companion_cache_dir().join(host_id));
     }
     Ok(deleted)
 }
@@ -1287,6 +1293,56 @@ mod tests {
         let address = format!("localhost:{}", port(&desktop));
         let moved = set_address(path, &host_id, &address).expect("move");
         assert_eq!(moved.base_url, format!("http://{address}"));
+    }
+
+    #[test]
+    fn unpairing_deletes_only_that_desktops_downloads() {
+        let dir = TempDir::new().expect("tempdir");
+        let phone = app(&dir, "phone");
+        let elsewhere = dir.path().join("elsewhere");
+        let cache = phone.companion_cache_dir().to_path_buf();
+        let kept = [elsewhere.join("song"), cache.join("other-mac").join("song")];
+        for file in &kept {
+            std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+            std::fs::write(file, b"audio").expect("write");
+        }
+        let absolute = elsewhere.to_string_lossy().into_owned();
+        for host_id in ["..", ".", "", absolute.as_str()] {
+            phone
+                .with_library(|library| {
+                    Ok(library.upsert_companion_host(host_id, "Mac", "http://127.0.0.1:9", "t")?)
+                })
+                .expect("host");
+            assert!(unpair(&phone, host_id).expect("unpair"), "{host_id:?}");
+            assert!(phone.library_path().is_file(), "{host_id:?}");
+            assert!(kept.iter().all(|file| file.is_file()), "{host_id:?}");
+        }
+        assert!(!unpair(&phone, "other-mac").expect("not paired"));
+        assert!(kept[1].is_file());
+
+        phone
+            .with_library(|library| {
+                Ok(library.upsert_companion_host("other-mac", "Mac", "http://127.0.0.1:9", "t")?)
+            })
+            .expect("host");
+        assert!(unpair(&phone, "other-mac").expect("unpair"));
+        assert!(!cache.join("other-mac").exists());
+    }
+
+    #[test]
+    fn a_waveform_that_cannot_be_fetched_is_an_error_not_a_missing_one() {
+        let dir = TempDir::new().expect("tempdir");
+        let desktop = desktop(&dir);
+        let (phone, host_id) = paired_phone(&dir, &desktop);
+        let id = only_track(&phone).id;
+        let peaks = || crate::commands::quality::waveform_peaks(&phone, id);
+        assert!(peaks().expect("the desktop has none").is_none());
+        phone
+            .with_library(|library| {
+                Ok(library.update_companion_host_address(&host_id, "http://127.0.0.1:1")?)
+            })
+            .expect("address");
+        assert_eq!(peaks().expect_err("unreachable").code, "io");
     }
 
     #[test]

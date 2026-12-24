@@ -1,0 +1,1 @@
+- **Track maps:** a mapping pass that runs while a drive is unplugged no longer marks its tracks as having no map, or replaces maps they already have. The next pass picks them up.

@@ -214,6 +214,11 @@ describe("MirrorCard", () => {
     );
     act(() => report?.({ done: 2, total: 2, file_name: "" }));
     expect(screen.getByRole("status")).toHaveTextContent("Finishing");
+    vi.spyOn(backend, "mirrorCancel").mockRejectedValue(new Error("no reply"));
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(useToasts.getState().toasts.at(-1)?.message).toBe(
+      "Couldn't stop the mirror: no reply",
+    );
     await act(async () => finish(REPORT));
   });
 

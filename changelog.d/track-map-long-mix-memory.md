@@ -1,0 +1,1 @@
+- Track maps and beat analysis use much less memory on long mixes.

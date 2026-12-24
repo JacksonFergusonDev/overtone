@@ -138,11 +138,23 @@ impl Pair {
     }
 }
 
+/// When the file was changed, as a scan stores it, or now if a test made up
+/// its path.
+fn modified_millis(path: &Path) -> i64 {
+    let Ok(modified) = std::fs::metadata(path).and_then(|meta| meta.modified()) else {
+        return now_millis();
+    };
+    let since_epoch = modified
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970");
+    i64::try_from(since_epoch.as_millis()).expect("millis")
+}
+
 fn scanned(path: &Path, size: usize, hash: Option<&str>) -> ScannedTrack {
     ScannedTrack {
         path: path.to_string_lossy().into_owned(),
         file_size: size as u64,
-        modified_at: now_millis(),
+        modified_at: modified_millis(path),
         audio_hash: hash.map(str::to_string),
         properties: AudioProperties {
             format: Some(AudioFormat::Flac),
@@ -419,6 +431,139 @@ fn a_replaced_file_is_downloaded_again_but_a_retagged_one_is_not() {
     pair.add_file("a.flac", b"audio and tags", Some("same"));
     pair.sync();
     assert!(cached.is_file(), "a tag edit keeps the cached audio");
+}
+
+/// As a rescan by a newer metadata reader does: the same file, read better.
+#[test]
+fn a_track_the_desktop_reads_again_is_updated_without_downloading_it_again() {
+    for hash in [Some("same"), None] {
+        let mut pair = Pair::new();
+        let file = pair.dir.path().join("a.opus");
+        std::fs::write(&file, b"audio").expect("write");
+        let mut read = scanned(&file, 5, hash);
+        read.properties.format = Some(AudioFormat::Other);
+        let (track, _) = pair.desktop.upsert_scanned(&read).expect("scan");
+        pair.sync();
+        let local = pair.phone_id(track);
+        let cached = pair.download(local);
+
+        read.properties.format = Some(AudioFormat::Opus);
+        read.tags.title = Some("Read at last".to_owned());
+        pair.desktop
+            .upsert_scanned_batch_with(&[read], true)
+            .expect("rescan");
+        pair.sync();
+        let phone = pair.phone.track(local).expect("track");
+        assert_eq!(phone.tags.title.as_deref(), Some("Read at last"));
+        assert_eq!(phone.properties.format, Some(AudioFormat::Opus));
+        assert!(cached.is_file(), "the audio is the same: {hash:?}");
+        assert_eq!(pair.download(local), cached);
+    }
+}
+
+#[test]
+fn downloads_that_were_cut_off_long_ago_are_deleted() {
+    let mut pair = Pair::new();
+    let first = pair.add_file("a.flac", b"a", Some("a"));
+    let second = pair.add_file("b.flac", b"b", Some("b"));
+    pair.sync();
+    let cached = pair.download(pair.phone_id(first));
+    let folder = cached.parent().expect("folder");
+    let old = folder.join("7-original.part-0123");
+    let fresh = folder.join("8-original.part-4567");
+    for path in [&old, &fresh, &cached] {
+        std::fs::write(path, b"half").expect("write");
+    }
+    for path in [&old, &cached] {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .expect("open")
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_hours(25))
+            .expect("age");
+    }
+    pair.download(pair.phone_id(second));
+    assert!(!old.exists());
+    assert!(fresh.exists(), "it may still be downloading");
+    assert!(cached.exists());
+}
+
+/// Answers one request per item of `bodies`, running `before` first.
+fn answers(
+    bodies: Vec<&'static [u8]>,
+    before: impl Fn(usize) + Send + 'static,
+) -> (String, std::thread::JoinHandle<()>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    let served = std::thread::spawn(move || {
+        for (index, body) in bodies.into_iter().enumerate() {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = Vec::new();
+            let mut byte = [0];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).expect("read");
+                request.push(byte[0]);
+            }
+            // Closing with an unread body would reset the connection.
+            let length = String::from_utf8_lossy(&request)
+                .lines()
+                .filter_map(|line| line.split_once(": "))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .map_or(0, |(_, value)| value.parse().expect("length"));
+            stream
+                .read_exact(&mut vec![0; length])
+                .expect("request body");
+            before(index);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .expect("head");
+            stream.write_all(body).expect("body");
+        }
+    });
+    (url, served)
+}
+
+#[test]
+fn audio_replaced_while_it_downloads_is_downloaded_again() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"old", Some("old"));
+    pair.sync();
+    let local = pair.phone_id(track);
+    let database = pair.dir.path().join("phone.sqlite");
+    // What a sync that runs during the first download writes.
+    let (url, served) = answers(vec![b"old", b"new"], move |index| {
+        if index == 0 {
+            Library::open(&database)
+                .expect("phone")
+                .upsert_companion_track(local, HOST, track.0, Some("new"))
+                .expect("sync");
+        }
+    });
+    let mut host = pair.host();
+    host.base_url = url;
+    let path = ensure_track_cached(&pair.phone, &host, local, &pair.cache_dir()).expect("download");
+    assert_eq!(std::fs::read(path).expect("read"), b"new");
+    served.join().expect("served");
+}
+
+#[test]
+fn a_host_id_that_is_not_a_plain_name_is_refused() {
+    for host_id in ["", ".", "..", "../x", "a/b", "/tmp/x", "a/"] {
+        let body = serde_json::json!({
+            "host_id": host_id, "host_name": "Mac", "token": "t", "device_id": "d"
+        })
+        .to_string();
+        let (url, served) = answers(vec![body.leak().as_bytes()], |_| ());
+        let answer = CompanionClient::pair(&url, "123456", "Phone");
+        assert!(
+            matches!(answer, Err(CompanionError::BadHostId)),
+            "{host_id:?}: {answer:?}"
+        );
+        served.join().expect("served");
+    }
 }
 
 #[test]
@@ -761,7 +906,8 @@ fn hi_res_files_transcode_to_compact_aac() {
     let mut pair = Pair::new();
     let file = pair.dir.path().join("hires.wav");
     write_wav(&file, 96_000);
-    let mut track = scanned(&file, 1, Some("hires"));
+    let size = std::fs::read(&file).expect("read").len();
+    let mut track = scanned(&file, size, Some("hires"));
     track.properties.format = Some(AudioFormat::Wav);
     track.properties.sample_rate_hz = Some(96_000);
     let (track, _) = pair.desktop.upsert_scanned(&track).expect("scan");
@@ -786,7 +932,8 @@ fn hi_res_files_transcode_to_compact_opus() {
     let mut pair = Pair::new();
     let file = pair.dir.path().join("hires.wav");
     write_wav(&file, 96_000);
-    let mut track = scanned(&file, 1, Some("hires-opus"));
+    let size = std::fs::read(&file).expect("read").len();
+    let mut track = scanned(&file, size, Some("hires-opus"));
     track.properties.format = Some(AudioFormat::Wav);
     track.properties.sample_rate_hz = Some(96_000);
     let (track, _) = pair.desktop.upsert_scanned(&track).expect("scan");
@@ -805,6 +952,87 @@ fn hi_res_files_transcode_to_compact_opus() {
         audio.windows(8).any(|w| w == b"OpusHead"),
         "contains an OpusHead header"
     );
+}
+
+/// A tool rewriting a file in place leaves half of it on disk for a moment.
+#[test]
+fn a_half_written_file_is_not_transcoded_in_place_of_the_whole_one() {
+    if overtone_ffmpeg::Ffmpeg::locate().is_err() {
+        eprintln!("skipped: ffmpeg isn't installed");
+        return;
+    }
+    let mut pair = Pair::new();
+    let file = pair.dir.path().join("a.wav");
+    write_wav(&file, 48_000);
+    let whole = std::fs::read(&file).expect("read");
+    let mut track = scanned(&file, whole.len(), Some("a"));
+    track.properties.format = Some(AudioFormat::Wav);
+    let (track, _) = pair.desktop.upsert_scanned(&track).expect("scan");
+    pair.sync();
+    pair.phone
+        .update_companion_host_prefs(HOST, CompanionAudioQuality::Aac256, 4096)
+        .expect("prefs");
+    let local = pair.phone_id(track);
+    let get =
+        |pair: &Pair| ensure_track_cached(&pair.phone, &pair.host(), local, &pair.cache_dir());
+    let modified = std::fs::metadata(&file)
+        .and_then(|meta| meta.modified())
+        .expect("mtime");
+
+    std::fs::write(&file, &whole[..whole.len() / 10]).expect("truncate");
+    let refused = get(&pair);
+    assert!(
+        matches!(refused, Err(CompanionError::HttpStatus { status: 503, .. })),
+        "{refused:?}"
+    );
+
+    std::fs::write(&file, &whole).expect("restore");
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .and_then(|file| file.set_modified(modified))
+        .expect("mtime");
+    let audio = std::fs::read(get(&pair).expect("download")).expect("read");
+    assert_eq!(&audio[4..8], b"ftyp", "an MP4 file");
+}
+
+/// Files changed since the scan, long enough ago to be whole, still play.
+#[test]
+fn a_file_changed_since_the_scan_is_not_kept_under_the_scanned_hash() {
+    if overtone_ffmpeg::Ffmpeg::locate().is_err() {
+        eprintln!("skipped: ffmpeg isn't installed");
+        return;
+    }
+    let mut pair = Pair::new();
+    let file = pair.dir.path().join("a.wav");
+    write_wav(&file, 48_000);
+    let mut track = scanned(&file, 1, Some("scanned"));
+    track.properties.format = Some(AudioFormat::Wav);
+    let (track, _) = pair.desktop.upsert_scanned(&track).expect("scan");
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .and_then(|file| {
+            file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_hours(1))
+        })
+        .expect("mtime");
+    pair.sync();
+    pair.phone
+        .update_companion_host_prefs(HOST, CompanionAudioQuality::Aac256, 4096)
+        .expect("prefs");
+    pair.download(pair.phone_id(track));
+    let kept: Vec<String> = std::fs::read_dir(pair.dir.path().join("transcodes"))
+        .expect("cache")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(!kept[0].starts_with("scanned"), "{kept:?}");
 }
 
 /// One plain HTTP request, so the test sees the headers `ureq` hides: the

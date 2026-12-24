@@ -47,7 +47,7 @@ The live analysis already reacts to kick, bass, and hi-hat. What the map adds is
 
 ### Library pass
 
-`overtone_core::music_pass` runs the pass: each worker owns a helper process and takes the next track from a shared queue, and the calling thread saves each result as it arrives, so a cancelled pass keeps its work and the next one resumes. A track the framework can't read is stored as a row with no map, so it isn't retried until its audio or `DERIVE_VERSION` changes. If a helper fails mid-request, that worker starts a fresh one for its next track; if a helper won't start, the worker stops and its tracks wait for the next pass.
+`overtone_core::music_pass` runs the pass: each worker owns a helper process and takes the next track from a shared queue, and the calling thread saves each result as it arrives, so a cancelled pass keeps its work and the next one resumes. A track the framework can't read is stored as a row with no map, so it isn't retried until its audio or `DERIVE_VERSION` changes. Nothing is stored when the file couldn't be opened (an unplugged drive) or the helper process failed, so that track keeps any map it has and waits for the next pass. If a helper fails mid-request, that worker starts a fresh one for its next track; if a helper won't start, the worker stops and its tracks wait for the next pass.
 
 Concurrency, measured on the M3 (4 performance cores) with 8 tracks from `local/music`, each a fresh `overtone-cli apple analyze` process:
 

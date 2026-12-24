@@ -17,6 +17,8 @@ import { notify, notifyError } from "./toasts";
 export type CheckFilter = "all" | "flagged" | QualityVerdict;
 
 export interface CheckState {
+  /** Counts checks: item ids start at 1 again in each one. */
+  session: number;
   running: boolean;
   phase: CheckPhase | null;
   done: number;
@@ -35,6 +37,7 @@ export interface CheckState {
 }
 
 const initialState: CheckState = {
+  session: 0,
   running: false,
   phase: null,
   done: 0,
@@ -54,18 +57,33 @@ const initialState: CheckState = {
 
 export const useCheck = create<CheckState>(() => initialState);
 
-export function resetCheck(): void {
-  useCheck.setState(
-    {
-      ...initialState,
-      spectrograms: new Map(),
-      loadingSpectrograms: new Set(),
-      forensics: new Map(),
-      loadingForensics: new Set(),
-      waveforms: new Map(),
-    },
-    true,
+/** A cleared state for the next session, whose ids mean other files. */
+function nextSession(): CheckState {
+  inFlightSpectrograms.clear();
+  inFlightForensics.clear();
+  return {
+    ...initialState,
+    session: useCheck.getState().session + 1,
+    spectrograms: new Map(),
+    loadingSpectrograms: new Set(),
+    forensics: new Map(),
+    loadingForensics: new Set(),
+    waveforms: new Map(),
+  };
+}
+
+/** Updates the store unless a newer session has replaced `session`. */
+function updateSession(
+  session: number,
+  update: (state: CheckState) => Partial<CheckState>,
+): void {
+  useCheck.setState((state) =>
+    state.session === session ? update(state) : state,
   );
+}
+
+export function resetCheck(): void {
+  useCheck.setState(nextSession(), true);
 }
 
 export function checkSpectrogramKey(itemId: number, log: boolean): string {
@@ -134,21 +152,10 @@ export async function runCheck(
   }
 
   useCheck.setState({
+    ...nextSession(),
     running: true,
     phase: "discovering",
-    done: 0,
-    total: 0,
-    current: null,
-    items: [],
     failures: unread,
-    report: null,
-    filter: "all",
-    inspectedId: null,
-    spectrograms: new Map(),
-    loadingSpectrograms: new Set(),
-    forensics: new Map(),
-    loadingForensics: new Set(),
-    waveforms: new Map(),
   });
 
   try {
@@ -240,10 +247,11 @@ export async function loadCheckSpectrogram(
     return { loadingSpectrograms: next };
   });
 
+  const { session } = useCheck.getState();
   const promise = backend
     .checkRenderSpectrogram(itemId, log)
     .then((img) => {
-      useCheck.setState((state) => {
+      updateSession(session, (state) => {
         const spectrograms = new Map(state.spectrograms);
         spectrograms.set(key, img);
         const loadingSpectrograms = new Set(state.loadingSpectrograms);
@@ -253,7 +261,7 @@ export async function loadCheckSpectrogram(
       return img;
     })
     .catch((err: unknown) => {
-      useCheck.setState((state) => {
+      updateSession(session, (state) => {
         const loadingSpectrograms = new Set(state.loadingSpectrograms);
         loadingSpectrograms.delete(key);
         return { loadingSpectrograms };
@@ -261,7 +269,9 @@ export async function loadCheckSpectrogram(
       throw err;
     })
     .finally(() => {
-      inFlightSpectrograms.delete(key);
+      if (inFlightSpectrograms.get(key) === promise) {
+        inFlightSpectrograms.delete(key);
+      }
     });
 
   inFlightSpectrograms.set(key, promise);
@@ -287,10 +297,11 @@ export async function ensureCheckForensics(
     return { loadingForensics: next };
   });
 
+  const { session } = useCheck.getState();
   const promise = backend
     .checkForensics(itemId)
     .then((data) => {
-      useCheck.setState((state) => {
+      updateSession(session, (state) => {
         const forensics = new Map(state.forensics);
         forensics.set(itemId, data);
         const loadingForensics = new Set(state.loadingForensics);
@@ -300,7 +311,7 @@ export async function ensureCheckForensics(
       return data;
     })
     .catch(() => {
-      useCheck.setState((state) => {
+      updateSession(session, (state) => {
         const loadingForensics = new Set(state.loadingForensics);
         loadingForensics.delete(itemId);
         return { loadingForensics };
@@ -308,7 +319,9 @@ export async function ensureCheckForensics(
       return undefined;
     })
     .finally(() => {
-      inFlightForensics.delete(itemId);
+      if (inFlightForensics.get(itemId) === promise) {
+        inFlightForensics.delete(itemId);
+      }
     });
 
   inFlightForensics.set(itemId, promise);
@@ -320,9 +333,10 @@ export async function loadCheckWaveform(
 ): Promise<WaveformPeaks | null> {
   const existing = useCheck.getState().waveforms;
   if (existing.has(itemId)) return existing.get(itemId) ?? null;
+  const { session } = useCheck.getState();
   try {
     const peaks = await backend.checkWaveform(itemId);
-    useCheck.setState((state) => {
+    updateSession(session, (state) => {
       const waveforms = new Map(state.waveforms);
       waveforms.set(itemId, peaks);
       return { waveforms };

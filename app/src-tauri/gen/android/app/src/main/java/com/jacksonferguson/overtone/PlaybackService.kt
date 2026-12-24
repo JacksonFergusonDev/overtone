@@ -149,8 +149,10 @@ class PlaybackService : Service() {
       if (wakeLock.isHeld) wakeLock.release()
       notifications.notify(NOTIFICATION_ID, notification(state))
       // Keep the paused card available for quick resume and release the
-      // foreground slot after the grace period.
-      handler.postDelayed(demote, TRACK_TRANSITION_MS)
+      // foreground slot after the grace period. A call keeps the slot:
+      // Android 12+ wouldn't give it back in the background when the call
+      // ends, and playback couldn't resume. `expire` still ends the wait.
+      if (!focus.awaitingFocus) handler.postDelayed(demote, TRACK_TRANSITION_MS)
       handler.postDelayed(expire, PAUSED_TIMEOUT_MS)
     }
     // Android 15+ permits focus requests from the foreground service.

@@ -3,12 +3,13 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use overtone_library::CompanionAudioQuality;
 use overtone_model::{AudioFormat, UnixMillis};
 
 use crate::CompanionError;
+use crate::token::now_millis;
 
 /// Returns the MIME content type for a given [`AudioFormat`].
 pub const fn content_type_for_format(format: Option<AudioFormat>) -> &'static str {
@@ -53,7 +54,50 @@ impl AudioSource<'_> {
             |hash| hash.replace([':', '/'], "_"),
         )
     }
+
+    /// This source as its file is now. The last scan's hash doesn't describe a
+    /// file that changed since, so such a file goes without. Refuses a file
+    /// changed so recently that it may be half written.
+    pub fn on_disk(self) -> Result<Self, CompanionError> {
+        let (file_size, modified_at) = self.file_state()?;
+        if (file_size, modified_at) == (self.file_size, self.modified_at) {
+            return Ok(self);
+        }
+        let age = now_millis().saturating_sub(modified_at);
+        if (-WRONG_DATE_MS..SETTLE_MS).contains(&age) {
+            return Err(CompanionError::SourceChanging(self.track_id));
+        }
+        Ok(Self {
+            audio_hash: None,
+            file_size,
+            modified_at,
+            ..self
+        })
+    }
+
+    /// The file's size and modification time, as a scan stores them.
+    fn file_state(&self) -> Result<(u64, UnixMillis), CompanionError> {
+        let io = |source| CompanionError::Io {
+            path: self.path.to_path_buf(),
+            source,
+        };
+        let meta = std::fs::metadata(self.path).map_err(io)?;
+        let modified_at = meta
+            .modified()
+            .map_err(io)?
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|since| i64::try_from(since.as_millis()).ok())
+            .unwrap_or(0);
+        Ok((meta.len(), modified_at))
+    }
 }
+
+/// How long a changed file is left alone, as the home server's scans do.
+const SETTLE_MS: i64 = 30_000;
+
+/// A date further ahead than this is wrong, not recent.
+const WRONG_DATE_MS: i64 = 60 * 60 * 1000;
 
 /// Start of the name of a transcode that is still being written.
 const TEMP_PREFIX: &str = ".tmp-";
@@ -195,7 +239,9 @@ pub fn needs_transcode(
 /// return the original file directly. Lossless tracks requested at a compact
 /// quality are transcoded once into `cache` using `overtone-ffmpeg` (`libopus`
 /// for Opus, `aac_at` on macOS / `aac` elsewhere for AAC) and reused for
-/// subsequent requests.
+/// subsequent requests. `source` must describe the file as it is now (see
+/// [`AudioSource::on_disk`]): a transcode of a file that changed meanwhile is
+/// thrown away.
 pub fn resolve_audio_file(
     source: &AudioSource<'_>,
     quality: CompanionAudioQuality,
@@ -291,6 +337,14 @@ pub fn resolve_audio_file(
             output.status,
             stderr.trim()
         )));
+    }
+
+    if !source
+        .file_state()
+        .is_ok_and(|now| now == (source.file_size, source.modified_at))
+    {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(CompanionError::SourceChanging(source.track_id));
     }
 
     if let Err(err) = std::fs::rename(&tmp_path, &cached_path) {

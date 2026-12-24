@@ -1,0 +1,4 @@
+- **Serato sync with external drives:** a drive that isn't connected is skipped with a warning, and one drive failing no longer stops the others. When the last track on a drive leaves its vibes, the next sync removes Overtone's crates from that drive.
+- **Rekordbox playlists:** vibes whose parent was spelled in two ways now export to one folder.
+- **Traktor sync:** Overtone checks again that Traktor is closed just before it writes the collection.
+- **Traktor and Rekordbox sync:** a collection or database that is a symbolic link stays a link, and Overtone updates the file it points to.

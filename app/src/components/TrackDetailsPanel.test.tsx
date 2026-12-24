@@ -351,3 +351,48 @@ describe("Writing values into the file", () => {
     await waitFor(() => expect(backend.repairTracks).toHaveBeenCalledTimes(1));
   });
 });
+
+describe("switching tracks", () => {
+  it("drops a half-typed edit instead of carrying it to the next track", async () => {
+    backend.trackDetails.mockImplementation(async (id: number) =>
+      details(id, {
+        fields: [field({ field: "label", value: `Label ${id}` })],
+      }),
+    );
+    const { user } = await openFirstReviewTrack();
+    const queue = screen.getByRole("grid", { name: "Needs review" });
+    const row = (name: RegExp) => within(queue).getByRole("row", { name });
+    await user.click(row(/Charlie/));
+    await within(inspector()).findByText("Label 3");
+    await user.click(row(/Bravo/));
+    await within(inspector()).findByText("Label 2");
+
+    await user.click(within(inspector()).getByRole("button", { name: "Edit" }));
+    await user.type(within(inspector()).getByRole("textbox"), "Half");
+    await user.click(row(/Charlie/));
+    expect(await within(inspector()).findByText("Label 3")).toBeInTheDocument();
+    expect(within(inspector()).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(backend.setTrackField).not.toHaveBeenCalled();
+  });
+});
+
+describe("discarding a converted copy", () => {
+  it("asks first and shows why it failed", async () => {
+    backend.trackDetails.mockImplementation(async (id: number) =>
+      details(id, {
+        conversion: { output_path: "/music/Bravo.flac" },
+      } as Partial<TrackDetails>),
+    );
+    backend.discardConversion.mockRejectedValueOnce(new Error("disk is full"));
+    const { user } = await openFirstReviewTrack();
+    const discard = await within(inspector()).findByRole("button", {
+      name: "Discard the copy",
+    });
+    await user.click(discard);
+    expect(backend.discardConversion).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Discard" }));
+    expect(backend.discardConversion).toHaveBeenCalledWith(2);
+    expect(await screen.findByText(/disk is full/)).toBeInTheDocument();
+  });
+});

@@ -432,12 +432,14 @@ pub fn save(library: &mut Library, track: TrackId, fusion: &Fusion) -> Result<()
         return Ok(());
     }
     if let Some(bpm) = fusion.fused_bpm() {
+        let audio_hash = library.track(track)?.audio_hash;
         library.save_analyzed_bpms(
             BPM_ANALYZER,
             &[Analyzed {
                 track_id: track,
                 // Round in f64 so f32 widening doesn't leave noise like 128.119995.
                 value: Some((f64::from(bpm) * 100.0).round() / 100.0),
+                audio_hash,
             }],
         )?;
     }

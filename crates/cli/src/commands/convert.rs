@@ -145,5 +145,6 @@ pub fn run(library: &Library, args: &ConvertArgs, out: &Output) -> Result<(), Co
             );
         }
     });
+    out.finish_batch(report.converted.len(), report.failures.len());
     Ok(())
 }

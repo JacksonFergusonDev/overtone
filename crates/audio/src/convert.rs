@@ -143,6 +143,10 @@ pub fn check_convertible(source: &Path) -> Result<Layout, AudioError> {
         .find(|c| &c.id == format_chunk)
         .ok_or_else(|| fail(source, "it has no format chunk"))?;
     let body = raw::read_range(&mut file, chunk.data.clone()).map_err(|e| fail(source, e.0))?;
+    let needed = if container == Container::Wav { 16 } else { 8 };
+    if body.len() < needed {
+        return Err(fail(source, "its format chunk is too short"));
+    }
     if container == Container::Wav {
         let tag = u16::from_le_bytes([body[0], body[1]]);
         let bits = u16::from_le_bytes([body[14], body[15]]);
@@ -835,5 +839,32 @@ mod tests {
         assert_eq!(&block[4..8], &10u32.to_be_bytes());
         assert_eq!(&block[8..18], b"image/jpeg");
         assert!(block.ends_with(&[0, 0, 0, 3, 0xFF, 0xD8, 0xFF]));
+    }
+
+    #[test]
+    fn a_short_format_chunk_is_refused() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let chunk = |id: &[u8], size: [u8; 4], body: &[u8]| [id, &size, body].concat();
+        let wav = [
+            &chunk(b"RIFF", 24u32.to_le_bytes(), b"WAVE")[..],
+            &chunk(b"fmt ", 4u32.to_le_bytes(), &[1, 0, 2, 0]),
+            &chunk(b"data", 0u32.to_le_bytes(), &[]),
+        ]
+        .concat();
+        let aiff = [
+            &chunk(b"FORM", 32u32.to_be_bytes(), b"AIFF")[..],
+            &chunk(b"COMM", 4u32.to_be_bytes(), &[0, 2, 0, 0]),
+            &chunk(b"SSND", 8u32.to_be_bytes(), &[0; 8]),
+        ]
+        .concat();
+        for (name, bytes) in [("a.wav", wav), ("a.aiff", aiff)] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).expect("write");
+            let err = check_convertible(&path).expect_err(name);
+            assert!(
+                matches!(&err, AudioError::WriteRefused { reason, .. } if reason.contains("too short")),
+                "{name}: {err}"
+            );
+        }
     }
 }

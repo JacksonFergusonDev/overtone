@@ -14,8 +14,9 @@ analyzed: number,
  */
 mapped: number, 
 /**
- * Tracks the framework couldn't read, with why. They aren't retried
- * until the file changes.
+ * Tracks without a result, with why. One the framework couldn't read
+ * isn't retried until the file changes. One whose file was out of reach,
+ * or whose helper stopped, also counts as skipped and is.
  */
 failed: Array<MusicPassFailure>, 
 /**

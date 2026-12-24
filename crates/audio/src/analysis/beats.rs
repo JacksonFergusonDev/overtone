@@ -485,6 +485,32 @@ struct RawSection {
     slope: f32,
 }
 
+fn band_distance(a: &[f32; SPECTRAL_BANDS], b: &[f32; SPECTRAL_BANDS]) -> f32 {
+    let mut sq = 0.0_f32;
+    for (x, y) in a.iter().zip(b) {
+        let diff = x - y;
+        sq += diff * diff;
+    }
+    sq.sqrt()
+}
+
+/// The median of the full bar-to-bar distance matrix. The matrix is
+/// symmetric with a zero diagonal, so half of it gives the same answer.
+fn median_distance(bars: &[[f32; SPECTRAL_BANDS]]) -> f32 {
+    let n = bars.len();
+    let mid = n * n / 2;
+    if mid < n {
+        return 0.0;
+    }
+    let mut upper = Vec::with_capacity(n * (n - 1) / 2);
+    for (i, a) in bars.iter().enumerate() {
+        upper.extend(bars[i + 1..].iter().map(|b| band_distance(a, b)));
+    }
+    // Sorted, the matrix is n zeros and then each of these twice.
+    let (_, median, _) = upper.select_nth_unstable_by((mid - n) / 2, f32::total_cmp);
+    *median
+}
+
 /// Bar-aligned hybrid DSP structural segmentation using an edge-padded Foote
 /// checkerboard novelty curve over a bar-synchronous Self-Similarity Matrix
 /// built from 8 log-spaced spectral bands, with z-scored height-sorted peak
@@ -586,28 +612,12 @@ fn segment_structure(
         }
     }
 
-    // Pairwise Euclidean distance matrix -> exp(-d / median(d)) SSM.
-    let mut dists = vec![0.0_f32; n * n];
-    for i in 0..n {
-        for j in (i + 1)..n {
-            let mut sq = 0.0_f32;
-            for dim in 0..SPECTRAL_BANDS {
-                let diff = bar_bands[i][dim] - bar_bands[j][dim];
-                sq += diff * diff;
-            }
-            let d = sq.sqrt();
-            dists[i * n + j] = d;
-            dists[j * n + i] = d;
-        }
-    }
-    let median_dist = {
-        let mut sorted = dists.clone();
-        let mid = sorted.len() / 2;
-        let (_, med, _) = sorted.select_nth_unstable_by(mid, f32::total_cmp);
-        *med
-    };
-    let inv_scale = 1.0 / (median_dist + 1e-9);
-    let ssm: Vec<f32> = dists.iter().map(|&d| (-d * inv_scale).exp()).collect();
+    // Bar-to-bar similarity: exp(-d / median(d)) of the Euclidean distances.
+    // The novelty curve reads it only near the diagonal, so it's computed
+    // there on demand instead of as a matrix, which a long mix makes huge.
+    let inv_scale = 1.0 / (median_distance(&bar_bands) + 1e-9);
+    let similarity =
+        |r: usize, c: usize| (-band_distance(&bar_bands[r], &bar_bands[c]) * inv_scale).exp();
 
     // Edge-padded Foote checkerboard novelty along the bar sequence (half-width = 4 bars).
     let half = 4_usize;
@@ -623,8 +633,8 @@ fn segment_structure(
             for b in 0..half {
                 let c0 = clamp_idx(i, b);
                 let c1 = clamp_idx(i, half + b);
-                same += ssm[r0 * n + c0] + ssm[r1 * n + c1];
-                cross += ssm[r0 * n + c1];
+                same += similarity(r0, c0) + similarity(r1, c1);
+                cross += similarity(r0, c1);
             }
         }
         *nov = (same - 2.0 * cross) * inv_area;
@@ -918,6 +928,33 @@ mod tests {
     use super::*;
 
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn half_the_distances_give_the_full_matrix_median() {
+        let mut seed = 7_u32;
+        for n in 1..=40 {
+            let bars: Vec<[f32; SPECTRAL_BANDS]> = (0..n)
+                .map(|_| {
+                    std::array::from_fn(|_| {
+                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        // Few distinct values, so distances repeat.
+                        f32::from((seed >> 29) as u8)
+                    })
+                })
+                .collect();
+            let mut full: Vec<f32> = bars
+                .iter()
+                .flat_map(|a| bars.iter().map(|b| band_distance(a, b)))
+                .collect();
+            full.sort_by(f32::total_cmp);
+            let expected = full[full.len() / 2];
+            assert_eq!(
+                median_distance(&bars).to_bits(),
+                expected.to_bits(),
+                "{n} bars"
+            );
+        }
+    }
 
     /// A four-on-the-floor drum loop at `bpm`: a kick on every beat and a
     /// clap on beats two and four, mono at 44.1 kHz.

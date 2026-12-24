@@ -108,6 +108,10 @@ struct SharedState {
     /// with no default to fall back to. cpal reroutes to a new default on its
     /// own (like mpv's `audio-device=auto` in IINA); this is the case it can't.
     stream_lost: AtomicBool,
+    /// Set by the stream's error callback when the stream has to be opened
+    /// again but the device is still there, for example after another app
+    /// changed its sample rate.
+    stream_stale: AtomicBool,
     error: Mutex<Option<String>>,
 }
 
@@ -126,6 +130,7 @@ impl SharedState {
             flush_gen: AtomicU64::new(0),
             flush_ack: AtomicU64::new(0),
             stream_lost: AtomicBool::new(false),
+            stream_stale: AtomicBool::new(false),
             error: Mutex::new(None),
         }
     }
@@ -142,6 +147,21 @@ impl SharedState {
     fn set_error(&self, msg: Option<String>) {
         if let Ok(mut guard) = self.error.lock() {
             *guard = msg;
+        }
+    }
+
+    fn note_stream_error(&self, kind: cpal::ErrorKind) {
+        match kind {
+            // CoreAudio reports a changed sample rate this way. Elsewhere it
+            // can mean the audio server failed, where reopening at once could
+            // fail over and over.
+            cpal::ErrorKind::StreamInvalidated if cfg!(target_os = "macos") => {
+                self.stream_stale.store(true, Ordering::Release);
+            }
+            cpal::ErrorKind::StreamInvalidated | cpal::ErrorKind::DeviceNotAvailable => {
+                self.stream_lost.store(true, Ordering::Release);
+            }
+            _ => {}
         }
     }
 
@@ -267,14 +287,16 @@ impl DecodeSession {
         let spawned = thread::Builder::new()
             .name("overtone-decode".into())
             .spawn(move || {
-                decode_session(
-                    &path,
-                    start_frame,
-                    target_sr,
-                    producer,
-                    &bg_status,
-                    &bg_cancel,
-                );
+                finish_on_panic(&bg_status, || {
+                    decode_session(
+                        &path,
+                        start_frame,
+                        target_sr,
+                        producer,
+                        &bg_status,
+                        &bg_cancel,
+                    );
+                });
             });
         if let Err(err) = spawned {
             status.finish(Some(format!("couldn't start decoding: {err}")));
@@ -368,11 +390,14 @@ impl PlaybackEngine {
     ) -> PlaybackState {
         self.shared.set_error(None);
         self.shared.ended.store(false, Ordering::Relaxed);
-        if duration_hint_sec.is_finite() && duration_hint_sec > 0.0 {
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let ms = (duration_hint_sec * 1000.0).round() as u64;
-            self.shared.duration_ms.store(ms, Ordering::Relaxed);
-        }
+        // 0 means unknown, so a track without a hint never shows the last one's length.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let ms = if duration_hint_sec.is_finite() && duration_hint_sec > 0.0 {
+            (duration_hint_sec * 1000.0).round() as u64
+        } else {
+            0
+        };
+        self.shared.duration_ms.store(ms, Ordering::Relaxed);
         self.request_state(EngineCmd::Load {
             path,
             autoplay,
@@ -599,7 +624,8 @@ struct ActiveStream {
 /// Opens the chosen output device (or the default, if none is chosen or it's
 /// disconnected) with a fresh visualizer tap, handing the tap's consumer to
 /// `tap` only once the stream is running. A failure loses nothing, so the
-/// next load simply tries again.
+/// next load simply tries again. The caller moves the position to the new
+/// stream's rate with [`adopt_rate`].
 fn open_output_stream(
     shared: &Arc<SharedState>,
     tap: &Mutex<VisualizerTap>,
@@ -614,7 +640,6 @@ fn open_output_stream(
         .map_err(|err| format!("output device config error: {err}"))?;
     let channels = usize::from(default_config.channels().max(1));
     let sample_rate = default_config.sample_rate();
-    shared.sample_rate.store(sample_rate, Ordering::Release);
 
     let config = cpal::StreamConfig {
         channels: default_config.channels(),
@@ -626,6 +651,7 @@ fn open_output_stream(
     let cb_shared = Arc::clone(shared);
     let err_shared = Arc::clone(shared);
     shared.stream_lost.store(false, Ordering::Release);
+    shared.stream_stale.store(false, Ordering::Release);
     let mut tap_tx = tap_tx;
     let mut current_gain = 0.0_f32;
     let mut seen_flush_gen = cb_shared.flush_gen.load(Ordering::Acquire);
@@ -651,56 +677,15 @@ fn open_output_stream(
                 }
 
                 let playing = cb_shared.playing.load(Ordering::Relaxed);
-                let target_gain = if playing {
-                    perceptual_gain(cb_shared.volume())
-                } else {
-                    0.0
-                };
-                let frames = output.len() / channels;
-
-                if !playing && current_gain <= 1e-5 {
-                    output.fill(0.0);
-                    return;
-                }
-
-                let mut frames_consumed = 0_u64;
-                for frame_idx in 0..frames {
-                    // Smooth gain ramp to avoid clicks on play/pause/volume change.
-                    if current_gain < target_gain {
-                        current_gain = (current_gain + GAIN_RAMP_STEP).min(target_gain);
-                    } else if current_gain > target_gain {
-                        current_gain = (current_gain - GAIN_RAMP_STEP).max(target_gain);
-                    }
-
-                    let (l, r) = if playing && playback_rx.slots() >= 2 {
-                        let s_l = playback_rx.pop().unwrap_or(0.0);
-                        let s_r = playback_rx.pop().unwrap_or(0.0);
-                        frames_consumed += 1;
-                        (s_l, s_r)
-                    } else {
-                        (0.0, 0.0)
-                    };
-
-                    let out_l = l * current_gain;
-                    let out_r = r * current_gain;
-                    let base = frame_idx * channels;
-                    if channels == 1 {
-                        output[base] = f32::midpoint(out_l, out_r);
-                    } else {
-                        output[base] = out_l;
-                        output[base + 1] = out_r;
-                        for ch in 2..channels {
-                            output[base + ch] = 0.0;
-                        }
-                    }
-
-                    // Push pre-volume stereo samples into the visualizer tap so visuals
-                    // stay lively even at low listening volume (drop if full).
-                    if playing && tap_tx.slots() >= 2 {
-                        let _ = tap_tx.push(l);
-                        let _ = tap_tx.push(r);
-                    }
-                }
+                let frames_consumed = render_output(
+                    output,
+                    channels,
+                    playing,
+                    cb_shared.volume(),
+                    &mut current_gain,
+                    &mut playback_rx,
+                    &mut tap_tx,
+                );
 
                 // A seek or load during this callback reset the position, so
                 // these frames belong to the old position and aren't counted.
@@ -714,12 +699,7 @@ fn open_output_stream(
             },
             move |err: cpal::Error| {
                 log::warn!("audio output stream error: {err}");
-                if matches!(
-                    err.kind(),
-                    cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated
-                ) {
-                    err_shared.stream_lost.store(true, Ordering::Release);
-                }
+                err_shared.note_stream_error(err.kind());
             },
             None,
         )
@@ -739,6 +719,67 @@ fn open_output_stream(
         playback_tx,
         sample_rate,
     })
+}
+
+/// Fills one output buffer from the playback ring, ramping the gain so that
+/// play, pause, and volume changes don't click. Returns the stereo frames it
+/// took from the ring. Runs in the audio callback: no locks, no allocations.
+fn render_output(
+    output: &mut [f32],
+    channels: usize,
+    playing: bool,
+    volume: f32,
+    current_gain: &mut f32,
+    playback_rx: &mut Consumer<f32>,
+    tap_tx: &mut Producer<f32>,
+) -> u64 {
+    let target_gain = if playing {
+        perceptual_gain(volume)
+    } else {
+        0.0
+    };
+    if !playing && *current_gain <= 1e-5 {
+        output.fill(0.0);
+        return 0;
+    }
+
+    let mut frames_consumed = 0_u64;
+    for frame in output.chunks_mut(channels) {
+        if *current_gain < target_gain {
+            *current_gain = (*current_gain + GAIN_RAMP_STEP).min(target_gain);
+        } else if *current_gain > target_gain {
+            *current_gain = (*current_gain - GAIN_RAMP_STEP).max(target_gain);
+        }
+
+        // After a pause, the music keeps coming until the fade reaches zero.
+        let audible = playing || *current_gain > 0.0;
+        let (l, r) = if audible && playback_rx.slots() >= 2 {
+            let s_l = playback_rx.pop().unwrap_or(0.0);
+            let s_r = playback_rx.pop().unwrap_or(0.0);
+            frames_consumed += 1;
+            (s_l, s_r)
+        } else {
+            (0.0, 0.0)
+        };
+
+        let out_l = l * *current_gain;
+        let out_r = r * *current_gain;
+        frame.fill(0.0);
+        if let [left, right, ..] = frame {
+            *left = out_l;
+            *right = out_r;
+        } else {
+            frame[0] = f32::midpoint(out_l, out_r);
+        }
+
+        // Push pre-volume stereo samples into the visualizer tap so visuals
+        // stay lively even at low listening volume (drop if full).
+        if audible && tap_tx.slots() >= 2 {
+            let _ = tap_tx.push(l);
+            let _ = tap_tx.push(r);
+        }
+    }
+    frames_consumed
 }
 
 /// Gain for a volume slider position: a cubic curve, as mpv (which IINA
@@ -827,6 +868,10 @@ fn audio_control_loop(
             shared.set_error(Some("The audio output device was disconnected".into()));
             let frame = shared.played_frames.load(Ordering::Relaxed);
             restart_at(frame, shared, &mut transport);
+        }
+        if shared.stream_stale.swap(false, Ordering::AcqRel) && active_stream.is_some() {
+            active_stream = None;
+            restart_output(shared, tap, &mut active_stream, &mut transport);
         }
         let playing = shared.playing.load(Ordering::Relaxed);
         if active_stream.is_none() {
@@ -997,13 +1042,7 @@ fn handle_cmd(
                     // Close the old device's stream. A playing track moves
                     // to the new one at once; a paused one when it resumes.
                     *active_stream = None;
-                    let frame = shared.played_frames.load(Ordering::Relaxed);
-                    restart_at(frame, shared, transport);
-                    if shared.playing.load(Ordering::Relaxed)
-                        && !reopen_stream(shared, tap, active_stream, transport)
-                    {
-                        shared.playing.store(false, Ordering::Relaxed);
-                    }
+                    restart_output(shared, tap, active_stream, transport);
                 }
             }
             false
@@ -1051,7 +1090,10 @@ fn handle_cmd(
             // until it succeeds.
             if active_stream.is_none() {
                 match open_output_stream(shared, tap, transport.device.as_deref()) {
-                    Ok(stream) => *active_stream = Some(stream),
+                    Ok(stream) => {
+                        adopt_rate(shared, stream.sample_rate);
+                        *active_stream = Some(stream);
+                    }
                     Err(err) => {
                         shared.set_error(Some(err));
                         return false;
@@ -1099,7 +1141,10 @@ fn handle_cmd(
 
             if active_stream.is_none() {
                 match open_output_stream(shared, tap, transport.device.as_deref()) {
-                    Ok(stream) => *active_stream = Some(stream),
+                    Ok(stream) => {
+                        adopt_rate(shared, stream.sample_rate);
+                        *active_stream = Some(stream);
+                    }
                     Err(err) => {
                         // Still instantiate the mixer at the fallback rate so transport state,
                         // seeks, and control updates stay testable on headless runners.
@@ -1153,6 +1198,23 @@ fn handle_cmd(
     }
 }
 
+/// Continues after the output stream was closed on purpose: playing music
+/// moves to a new stream at once, paused music when it resumes.
+fn restart_output(
+    shared: &Arc<SharedState>,
+    tap: &Mutex<VisualizerTap>,
+    active_stream: &mut Option<ActiveStream>,
+    transport: &mut Transport,
+) {
+    let frame = shared.played_frames.load(Ordering::Relaxed);
+    restart_at(frame, shared, transport);
+    if shared.playing.load(Ordering::Relaxed)
+        && !reopen_stream(shared, tap, active_stream, transport)
+    {
+        shared.playing.store(false, Ordering::Relaxed);
+    }
+}
+
 /// Opens an output stream for a track that has none, carrying the position
 /// over to the new device's rate. Returns whether it opened.
 fn reopen_stream(
@@ -1161,22 +1223,27 @@ fn reopen_stream(
     active_stream: &mut Option<ActiveStream>,
     transport: &mut Transport,
 ) -> bool {
-    // Positions count output frames, so carry the position over to the new
-    // device's rate.
-    let old_sr = u128::from(shared.sample_rate.load(Ordering::Relaxed).max(1));
-    match open_output_stream(shared, tap, transport.device.as_deref()) {
-        Ok(stream) => *active_stream = Some(stream),
+    let stream = match open_output_stream(shared, tap, transport.device.as_deref()) {
+        Ok(stream) => stream,
         Err(err) => {
             shared.set_error(Some(err));
             return false;
         }
-    }
+    };
+    let frame = adopt_rate(shared, stream.sample_rate);
+    *active_stream = Some(stream);
     shared.set_error(None);
-    let new_sr = u128::from(shared.sample_rate.load(Ordering::Relaxed).max(1));
-    let frame = u128::from(shared.played_frames.load(Ordering::Relaxed));
-    let frame = u64::try_from(frame * new_sr / old_sr).unwrap_or(u64::MAX);
     restart_at(frame, shared, transport);
     true
+}
+
+/// Makes `rate` the rate positions are counted in, and returns the current
+/// position in it. Only call this once a stream at that rate is running: a
+/// failed open must leave the position and its rate as they were.
+fn adopt_rate(shared: &SharedState, rate: u32) -> u64 {
+    let old_rate = u128::from(shared.sample_rate.swap(rate, Ordering::AcqRel).max(1));
+    let frame = u128::from(shared.played_frames.load(Ordering::Relaxed));
+    u64::try_from(frame * u128::from(rate) / old_rate).unwrap_or(u64::MAX)
 }
 
 /// Moves playback to `frame`: stops the current decode session, flushes the
@@ -1220,6 +1287,15 @@ fn open_source_at(path: &Path, seconds: f64) -> Result<Source, AudioError> {
             Source::ffmpeg_from(&ffmpeg, path, start)
         }
         Err(err) => Err(err),
+    }
+}
+
+/// Runs `decode`, reporting a panic as a decode error. Symphonia can panic on
+/// damaged files, and a session that never finishes would leave playback
+/// waiting in silence.
+fn finish_on_panic(status: &DecodeStatus, decode: impl FnOnce()) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(decode)).is_err() {
+        status.finish(Some("the decoder crashed on this file".into()));
     }
 }
 
@@ -1480,6 +1556,74 @@ mod tests {
         assert!(!state.playing);
         assert_eq!(state.error, None);
         assert_eq!(engine.set_output_device(None).error, None);
+    }
+
+    #[test]
+    fn pausing_fades_the_music_out() {
+        let (mut tx, mut rx) = RingBuffer::<f32>::new(4_096);
+        let (mut tap, _tap_rx) = RingBuffer::<f32>::new(4_096);
+        for _ in 0..4_096 {
+            tx.push(1.0).expect("room");
+        }
+        let mut gain = 1.0;
+        let mut output = vec![0.0_f32; 1_024];
+        let consumed = render_output(&mut output, 2, false, 1.0, &mut gain, &mut rx, &mut tap);
+        let mut last = 1.0_f32;
+        for frame in output.as_chunks::<2>().0 {
+            assert!(
+                (last - frame[0]).abs() <= GAIN_RAMP_STEP + 1e-6,
+                "a step from {last} to {} clicks",
+                frame[0]
+            );
+            last = frame[0];
+        }
+        assert!(last.abs() < 1e-6, "still audible at {last}");
+        // Only the faded frames are used up, so resuming continues from there.
+        assert!((120..=128).contains(&consumed), "{consumed} frames");
+        assert_eq!(rx.slots() as u64, 4_096 - consumed * 2);
+    }
+
+    #[test]
+    fn a_track_of_unknown_length_does_not_keep_the_last_ones() {
+        let engine = PlaybackEngine::new();
+        let missing = || PathBuf::from("/nonexistent/track.flac");
+        let known = engine.load(missing(), false, 100.0);
+        assert!((known.duration_sec - 100.0).abs() < 1e-9, "{known:?}");
+        let unknown = engine.load(missing(), false, 0.0);
+        assert!(unknown.duration_sec.abs() < 1e-9, "{unknown:?}");
+    }
+
+    #[test]
+    fn a_crashing_decoder_ends_the_session_with_an_error() {
+        let status = DecodeStatus::default();
+        finish_on_panic(&status, || panic!("a damaged file"));
+        assert!(status.finished.load(Ordering::Acquire));
+        assert!(status.error.lock().expect("error").is_some());
+    }
+
+    #[test]
+    fn a_new_output_rate_keeps_the_position_in_seconds() {
+        let shared = SharedState::new();
+        shared.played_frames.store(300 * 48_000, Ordering::Relaxed);
+        let frame = adopt_rate(&shared, 44_100);
+        assert_eq!(frame, 300 * 44_100);
+        shared.played_frames.store(frame, Ordering::Relaxed);
+        assert!((shared.snapshot().position_sec - 300.0).abs() < 1e-9);
+        assert_eq!(adopt_rate(&shared, 44_100), frame);
+    }
+
+    #[test]
+    fn a_rate_change_is_not_a_disconnection() {
+        let shared = SharedState::new();
+        shared.note_stream_error(cpal::ErrorKind::StreamInvalidated);
+        let stale = cfg!(target_os = "macos");
+        assert_eq!(shared.stream_stale.load(Ordering::Relaxed), stale);
+        assert_eq!(shared.stream_lost.load(Ordering::Relaxed), !stale);
+
+        let shared = SharedState::new();
+        shared.note_stream_error(cpal::ErrorKind::DeviceNotAvailable);
+        assert!(shared.stream_lost.load(Ordering::Relaxed));
+        assert!(!shared.stream_stale.load(Ordering::Relaxed));
     }
 
     #[test]

@@ -202,6 +202,12 @@ pub fn map(library: &mut Library, args: &MapArgs, out: &Output) -> Result<(), Co
             );
         }
     });
+    // A track with nothing to map is still analyzed. A pass that stopped,
+    // such as when the helper didn't start, tried and failed.
+    out.finish_batch(
+        (report.succeeded + report.grids_checked) as usize,
+        report.failed.len() + report.grid_failed.len() + usize::from(report.stopped.is_some()),
+    );
     Ok(())
 }
 

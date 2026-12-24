@@ -2,6 +2,9 @@
 //!
 //! Every command supports `--json`: stdout then carries only the JSON
 //! payload (or `{"error": {...}}` on failure) and nothing decorative.
+//!
+//! A command that works through several items exits nonzero only when it
+//! tried some and none succeeded ([`Output::finish_batch`]).
 
 mod commands;
 mod output;
@@ -100,7 +103,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let out = Output::new(cli.json);
     match run(&cli, &out) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => out.exit_code(),
         Err(err) => {
             out.error(&err);
             ExitCode::FAILURE

@@ -20,7 +20,7 @@ pub mod server;
 #[cfg(feature = "server")]
 pub mod transcode;
 
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use overtone_library::{Library, LibraryError};
 use thiserror::Error;
@@ -40,6 +40,16 @@ pub fn ensure_host_id(library: &Library) -> Result<String, LibraryError> {
     let id = Uuid::new_v4().to_string();
     library.set_setting(HOST_ID_SETTING_KEY, &id)?;
     Ok(id)
+}
+
+/// Whether `host_id` is a plain name, safe to use as one folder's name. A host
+/// picks its own ID and a phone keeps its downloads in a folder named after
+/// it, so an ID such as `..` would reach outside the downloads.
+#[must_use]
+pub fn is_plain_host_id(host_id: &str) -> bool {
+    let mut parts = Path::new(host_id).components();
+    matches!(parts.next(), Some(Component::Normal(name)) if name == host_id)
+        && parts.next().is_none()
 }
 
 pub use catalog::{SyncImportStats, apply_ops, export_catalog, import_catalog};
@@ -78,6 +88,8 @@ pub enum CompanionError {
     InvalidPairingCode,
     #[error("{0} is another desktop, not the one this pairing is for")]
     OtherDesktop(String),
+    #[error("the desktop answered with an ID that can't be used")]
+    BadHostId,
     #[error("unauthorized companion token")]
     Unauthorized,
     #[error("track {0} not found")]
@@ -86,6 +98,9 @@ pub enum CompanionError {
     HostNotFound(String),
     #[error("transcode failed: {0}")]
     Transcode(String),
+    /// The file is still being written, or was changed while it was read.
+    #[error("the file for track {0} is being changed; try again in a minute")]
+    SourceChanging(i64),
     #[error("server error: {0}")]
     Server(String),
     #[error("can't use the mirror folder {path}: {reason}", path = .path.display())]

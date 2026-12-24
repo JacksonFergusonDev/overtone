@@ -166,7 +166,7 @@ function TrackInspectBody({
 
   useEffect(() => {
     void loadWaveform(track.id);
-  }, [track.id]);
+  }, [track]);
 
   useEffect(() => {
     if (mapsReady && !map && track.missing_since === null) {

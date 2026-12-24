@@ -130,7 +130,9 @@ function ChoiceDialog() {
   const request = useConfirm((s) => s.choiceRequest);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const firstRef = useRef<HTMLButtonElement | null>(null);
-  useDialogFocus(dialogRef, firstRef, request !== null);
+  useDialogFocus(dialogRef, firstRef, () => settleChoice(null), {
+    open: request !== null,
+  });
   if (!request) return null;
   return (
     <div
@@ -146,12 +148,6 @@ function ChoiceDialog() {
         aria-modal="true"
         aria-labelledby="choice-title"
         aria-describedby="choice-body"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            settleChoice(null);
-          }
-        }}
       >
         <h2 id="choice-title">{request.title}</h2>
         <p id="choice-body" className="pre-line">
@@ -188,7 +184,9 @@ export function ConfirmDialog() {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   // Enter shouldn't delete anything by reflex, so Cancel has focus for that.
   const defaultRef = useRef<HTMLButtonElement | null>(null);
-  useDialogFocus(dialogRef, defaultRef, request !== null);
+  useDialogFocus(dialogRef, defaultRef, () => settleConfirm(false), {
+    open: request !== null,
+  });
   if (choiceRequest) return <ChoiceDialog />;
   if (!request) return null;
   return (
@@ -205,12 +203,6 @@ export function ConfirmDialog() {
         aria-modal="true"
         aria-labelledby="confirm-title"
         aria-describedby="confirm-body"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            settleConfirm(false);
-          }
-        }}
       >
         <h2 id="confirm-title">{request.title}</h2>
         <p id="confirm-body" className="pre-line">
@@ -243,7 +235,7 @@ export function ShortcutsOverlay() {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   // The list has focus, so the arrow keys and Page Down scroll it.
   const listRef = useRef<HTMLDivElement | null>(null);
-  useDialogFocus(dialogRef, listRef);
+  useDialogFocus(dialogRef, listRef, closeModal, { closeKey: "?" });
   return (
     <div
       className="overlay"
@@ -257,12 +249,6 @@ export function ShortcutsOverlay() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="shortcuts-title"
-        onKeyDown={(event) => {
-          if (event.key === "Escape" || event.key === "?") {
-            event.preventDefault();
-            closeModal();
-          }
-        }}
       >
         <header className="card-header">
           <h2 id="shortcuts-title">Keyboard shortcuts</h2>

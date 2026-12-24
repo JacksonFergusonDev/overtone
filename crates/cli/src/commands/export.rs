@@ -146,6 +146,7 @@ pub fn run(library: &Library, args: &ExportArgs, out: &Output) -> Result<(), Cor
             "Copies carry tags and artwork, not Serato or Traktor cue data; analyze them in your DJ app."
         );
     });
+    out.finish_batch(report.exported.len(), report.failures.len());
     Ok(())
 }
 
@@ -249,5 +250,6 @@ fn run_for_players(
             "Copies carry tags and artwork, not cue points or beatgrids; players browse them by folder."
         );
     });
+    out.finish_batch(report.exported.len(), report.failures.len());
     Ok(())
 }

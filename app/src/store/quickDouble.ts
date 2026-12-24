@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { backend, errorMessage } from "../lib/backend";
+import { backend, errorMessage, isCommandError } from "../lib/backend";
 import {
   TRANSITION_PRESET_ORDER,
   defaultTransitionConfig,
@@ -12,6 +12,8 @@ import type {
   DoubleLiveControls,
   DoublePlan,
   DoublePlaybackState,
+  DoublePrepareRequest,
+  DoubleSessionSnapshot,
   DoubleStretchMode,
   DoubleTransitionConfig,
   DoubleTransitionPreset,
@@ -92,6 +94,10 @@ let anchorPlaying = false;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let prepareSeq = 0;
 let transportSeq = 0;
+/** Counts changes to the live controls, so a load knows if it missed one. */
+let controlSeq = 0;
+/** Whether you paused since the current load began, which stops its autoplay. */
+let pausedDuringLoad = false;
 /**
  * Whether the engine doesn't hold the double: the library player took it, or
  * was playing when the double was prepared. The engine plays one source at a
@@ -262,6 +268,56 @@ interface PrepareOverrides {
   autoplay?: boolean;
 }
 
+/** How often to prepare again after a library track change interrupted it. */
+const SUPERSEDED_RETRIES = 3;
+
+/** Prepares a pair, trying again when a library track change superseded it. */
+async function prepareDouble(
+  request: DoublePrepareRequest,
+  current: () => boolean,
+): Promise<DoubleSessionSnapshot> {
+  for (let retries = SUPERSEDED_RETRIES; ; retries -= 1) {
+    try {
+      return await backend.doublePrepare({
+        ...request,
+        autoplay: request.autoplay && !usePlayer.getState().playing,
+      });
+    } catch (error) {
+      const superseded = isCommandError(error) && error.code === "superseded";
+      if (!superseded || retries === 0 || !current()) throw error;
+    }
+  }
+}
+
+/**
+ * Shows the pair in `plan` again after another one failed to load, in the
+ * state the engine has it in.
+ */
+async function restoreDouble(plan: DoublePlan): Promise<void> {
+  useQuickDouble.setState({
+    trackAId: plan.deck_a.track_id,
+    trackBId: plan.deck_b.track_id,
+    anchorAId: plan.deck_a.selected_anchor_id,
+    anchorBId: plan.deck_b.selected_anchor_id,
+    postDropBars: plan.post_drop_bars === 48 ? 48 : 32,
+    stretchMode: plan.stretch_mode,
+    transition: plan.transition,
+    bassOwner: plan.bass_owner,
+    nudgeMs: plan.nudge_ms,
+    barOffsetB: plan.bar_offset_b,
+    loading: false,
+  });
+  const seq = ++transportSeq;
+  const native = await backend.doubleState().catch(() => null);
+  if (seq !== transportSeq) return;
+  if (native) {
+    engineLost = !native.active;
+    applyDoublePlaybackState(native);
+  } else {
+    useQuickDouble.setState({ playing: false });
+  }
+}
+
 /** Prepares and loads a Track A + Track B pair into Quick Double. */
 export async function loadDoublePair(
   trackAId: TrackId,
@@ -329,7 +385,9 @@ export async function loadDoublePair(
   if (libMusic.has(trackBId)) void ensureMusicMap(trackBId);
 
   const seq = ++prepareSeq;
-  const prepareTransportSeq = ++transportSeq;
+  const prepareControlSeq = controlSeq;
+  transportSeq += 1;
+  pausedDuringLoad = false;
   stopDoublePolling();
   useQuickDouble.setState({
     trackAId,
@@ -347,24 +405,29 @@ export async function loadDoublePair(
   });
 
   try {
-    const snapshot = await backend.doublePrepare({
-      track_a: trackAId,
-      track_b: trackBId,
-      anchor_a_id: anchorAId,
-      anchor_b_id: anchorBId,
-      pre_roll_bars: prev.preRollBars,
-      post_drop_bars: postDropBars,
-      transition,
-      bass_owner: bassOwner,
-      stretch_mode: stretchMode,
-      bar_offset_b: barOffsetB,
-      nudge_ms: nudgeMs,
-      autoplay,
-    });
+    const snapshot = await prepareDouble(
+      {
+        track_a: trackAId,
+        track_b: trackBId,
+        anchor_a_id: anchorAId,
+        anchor_b_id: anchorBId,
+        pre_roll_bars: prev.preRollBars,
+        post_drop_bars: postDropBars,
+        transition,
+        bass_owner: bassOwner,
+        stretch_mode: stretchMode,
+        bar_offset_b: barOffsetB,
+        nudge_ms: nudgeMs,
+        autoplay,
+      },
+      () => seq === prepareSeq,
+    );
     // Preparing may have fetched a paired desktop's map for either deck.
     void refreshChangedMusicMaps();
     if (seq !== prepareSeq) return;
-    const controlsChangedDuringLoad = transportSeq !== prepareTransportSeq;
+    const controlsChangedDuringLoad = controlSeq !== prepareControlSeq;
+    // Answers to transport commands sent before now are about the old pair.
+    transportSeq += 1;
     const latest = useQuickDouble.getState();
     useQuickDouble.setState({
       loading: false,
@@ -380,7 +443,10 @@ export async function loadDoublePair(
       dropSec: snapshot.plan.drop_timeline_sec,
       duration: snapshot.plan.timeline_duration_sec,
     });
-    engineLost = !snapshot.state.active || usePlayer.getState().playing;
+    const libraryStarted = usePlayer.getState().playing;
+    engineLost = !snapshot.state.active || libraryStarted;
+    // Pausing the library during the load let the double take the engine.
+    if (snapshot.state.active && !libraryStarted) void pauseForQuickDouble();
     if (engineLost) {
       setDoubleClock(
         snapshot.state.position_sec,
@@ -403,16 +469,27 @@ export async function loadDoublePair(
         bar_offset_b: latest.barOffsetB,
       });
     }
+    if (pausedDuringLoad && useQuickDouble.getState().playing) {
+      toggleDoublePlay();
+    }
   } catch (err) {
     if (seq !== prepareSeq) return;
     const msg = errorMessage(err);
-    useQuickDouble.setState({ loading: false, playing: false, error: msg });
+    const { plan } = useQuickDouble.getState();
+    if (plan) {
+      await restoreDouble(plan);
+      if (seq !== prepareSeq) return;
+      useQuickDouble.setState({ error: msg });
+    } else {
+      useQuickDouble.setState({ loading: false, playing: false, error: msg });
+    }
     notifyError(`Couldn't prepare Quick Double: ${msg}`);
   }
 }
 
 function pushLiveControls(next: DoubleLiveControls): void {
   const seq = ++transportSeq;
+  controlSeq += 1;
   useQuickDouble.setState((s) => ({
     transition: next.transition,
     bassOwner: next.bass_owner,
@@ -558,6 +635,7 @@ export function toggleDoublePlay(): void {
     return;
   }
   const seq = ++transportSeq;
+  pausedDuringLoad = s.playing;
   if (s.playing) {
     const pos = doublePlaybackClock().position;
     stopDoublePolling();

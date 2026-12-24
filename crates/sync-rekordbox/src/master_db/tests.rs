@@ -614,3 +614,32 @@ fn real_database_copy() {
         db.local_usn().expect("usn")
     );
 }
+
+#[test]
+fn several_added_tracks_follow_the_tags_own() {
+    let dir = TempDir::new().expect("tempdir");
+    let (path, tracks) = fixture_db(&dir);
+    let mut db = MasterDb::open(&path).expect("open");
+    for tags in [
+        desired(&[("Dubs", &[&tracks[0]])]),
+        desired(&[
+            ("Dubs", &[&tracks[0], &tracks[1], &tracks[2]]),
+            ("Peak", &[&tracks[1], &tracks[2]]),
+        ]),
+    ] {
+        let plan = plan(&db, &tags).expect("plan");
+        apply(&mut db, &plan).expect("apply");
+    }
+    let numbers = |tag: &str| {
+        rows(
+            &db,
+            &format!(
+                "SELECT s.TrackNo FROM djmdSongMyTag s JOIN djmdMyTag t ON t.ID = s.MyTagID \
+                 WHERE t.Name = '{tag}' ORDER BY s.TrackNo"
+            ),
+        )
+        .concat()
+    };
+    assert_eq!(numbers("Dubs"), [1, 2, 3].map(Value::Integer));
+    assert_eq!(numbers("Peak"), [1, 2].map(Value::Integer));
+}

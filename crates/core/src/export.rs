@@ -12,6 +12,7 @@
 //! copied with its audio untouched (ffmpeg stream copy, new tags only), and
 //! the rest are converted to AIFF.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,10 +22,11 @@ use overtone_audio::analysis::Decoder;
 use overtone_ffmpeg::Ffmpeg;
 use overtone_fs::{FsError, ProtectedRoots};
 use overtone_library::Library;
-use overtone_model::{AudioFormat, MetadataField, TrackId};
+use overtone_model::{AudioFormat, FieldSource, MetadataField, TrackId};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::CoreError;
 use crate::audit::DEFAULT_AUDIT_THREADS;
@@ -196,6 +198,33 @@ fn failed(path: &Path, message: impl Into<String>) -> FsError {
     FsError::io(path, std::io::Error::other(message.into()))
 }
 
+/// Every key ffmpeg may read `field` under from a source file: its own common
+/// name, the ID3 frame, and the Vorbis names the scanner reads. ffmpeg ignores
+/// case in keys.
+fn source_keys(field: MetadataField) -> &'static [&'static str] {
+    match field {
+        MetadataField::Title => &["title"],
+        MetadataField::Artist => &["artist"],
+        MetadataField::Album => &["album"],
+        MetadataField::AlbumArtist => &["album_artist", "albumartist", "album artist"],
+        MetadataField::Remixer => &["TPE4", "remixer", "mixartist"],
+        MetadataField::Label => &["publisher", "label", "organization"],
+        MetadataField::Genre => &["genre"],
+        MetadataField::Year => &["date", "year", "originaldate", "TYER", "TDOR", "TORY"],
+        MetadataField::Bpm => &["TBPM", "bpm", "tempo", "tmpo"],
+        MetadataField::Key => &["TKEY", "initialkey", "key"],
+        MetadataField::Comment => &["comment"],
+        MetadataField::Grouping => &["grouping", "TIT1", "GRP1"],
+        MetadataField::CatalogNumber => &["catalognumber"],
+        MetadataField::Isrc => &["TSRC", "isrc"],
+        MetadataField::ReleaseDate => &["TDRL", "releasedate"],
+        MetadataField::TrackNumber => &["track", "tracktotal", "totaltracks"],
+        MetadataField::DiscNumber => &["disc", "disctotal", "totaldiscs"],
+        // Only in Overtone, never in a file.
+        MetadataField::StoreGenre => &[],
+    }
+}
+
 /// The ffmpeg tag keys for the track's current values. ID3 formats also
 /// get BPM and key frames.
 fn tags_for(
@@ -206,7 +235,18 @@ fn tags_for(
     let mut tags = Vec::new();
     let id3 = uses_id3(container);
     for value in library.field_values(track)? {
-        let Some(text) = value.value else { continue };
+        let Some(text) = value.value else {
+            // Cleared in Overtone: an empty value stops ffmpeg from copying
+            // the file's own.
+            if value.source != FieldSource::File {
+                tags.extend(
+                    source_keys(value.field)
+                        .iter()
+                        .map(|key| ((*key).to_string(), String::new())),
+                );
+            }
+            continue;
+        };
         let key = match value.field {
             MetadataField::Title => "title",
             MetadataField::Artist => "artist",
@@ -232,12 +272,15 @@ fn tags_for(
 /// A destination path in `dir` named after the source, with " (2)" and so
 /// on when taken by an existing file or another export in this batch.
 /// With `portable`, the name is cleaned for FAT drives and players.
+///
+/// `taken` holds this batch's names without case and in one Unicode form,
+/// because most drives treat names that differ only in those as the same.
 fn destination(
     dir: &Path,
     source: &Path,
     extension: &str,
     portable: bool,
-    taken: &mut Vec<PathBuf>,
+    taken: &mut HashSet<String>,
 ) -> PathBuf {
     let mut stem = source
         .file_stem()
@@ -252,9 +295,9 @@ fn destination(
         } else {
             format!("{stem} ({n}).{extension}")
         };
-        let candidate = dir.join(name);
-        if !candidate.exists() && !taken.contains(&candidate) {
-            taken.push(candidate.clone());
+        let candidate = dir.join(&name);
+        let folded: String = name.to_lowercase().nfc().collect();
+        if !candidate.exists() && taken.insert(folded) {
             return candidate;
         }
         n += 1;
@@ -449,7 +492,7 @@ pub fn export_tracks(
 ) -> Result<ExportReport, CoreError> {
     let ffmpeg = Ffmpeg::locate()?;
     std::fs::create_dir_all(dir).map_err(|source| FsError::io(dir, source))?;
-    let mut taken = Vec::new();
+    let mut taken = HashSet::new();
     let mut jobs = Vec::with_capacity(ids.len());
     for &id in ids {
         jobs.push(job(
@@ -492,7 +535,7 @@ fn export_planned(
     }
     let ffmpeg = Ffmpeg::locate()?;
     std::fs::create_dir_all(dir).map_err(|source| FsError::io(dir, source))?;
-    let mut taken = Vec::new();
+    let mut taken = HashSet::new();
     let mut jobs = Vec::new();
     let mut skipped = Vec::new();
     for planned in &plan.tracks {
@@ -524,7 +567,7 @@ fn job(
     dir: &Path,
     mode: Mode,
     portable: bool,
-    taken: &mut Vec<PathBuf>,
+    taken: &mut HashSet<String>,
 ) -> Result<Job, CoreError> {
     let track = library.track(id)?;
     let source = PathBuf::from(&track.path);
@@ -1015,5 +1058,102 @@ mod tests {
                 .iter()
                 .all(|n| !n.to_string_lossy().starts_with(".overtone-"))
         );
+    }
+
+    #[test]
+    fn names_that_differ_only_in_case_or_accents_encoding_get_their_own() {
+        let dir = Path::new("/nonexistent/usb");
+        let mut taken = HashSet::new();
+        let mut name = |stem: &str| {
+            destination(
+                dir,
+                &Path::new("/music").join(format!("{stem}.wav")),
+                "aiff",
+                false,
+                &mut taken,
+            )
+            .file_name()
+            .expect("name")
+            .to_string_lossy()
+            .into_owned()
+        };
+        assert_eq!(name("Intro"), "Intro.aiff");
+        assert_eq!(name("intro"), "intro (2).aiff");
+        assert_eq!(name("Caf\u{e9}"), "Caf\u{e9}.aiff");
+        assert_eq!(name("Cafe\u{301}"), "Cafe\u{301} (2).aiff");
+    }
+
+    #[test]
+    fn fields_the_dj_cleared_are_not_copied_from_the_file() {
+        let Ok(ffmpeg) = Ffmpeg::locate() else {
+            eprintln!("skipping: needs ffmpeg");
+            return;
+        };
+        let mut temp = TempLibrary::new();
+        let id = library_with_fixture(&mut temp, 16, 44_100);
+        let bare = PathBuf::from(temp.library.track(id).expect("track").path);
+        let tagged = bare.with_file_name("tagged.flac");
+        let status = std::process::Command::new(ffmpeg.path())
+            .args(["-nostdin", "-v", "error", "-i"])
+            .arg(&bare)
+            .args(["-c", "copy", "-metadata", "GENRE=Jungle"])
+            .args([
+                "-metadata",
+                "ORGANIZATION=Old Label",
+                "-metadata",
+                "BPM=174",
+            ])
+            .args(["-metadata", "ALBUM=Kept"])
+            .arg(&tagged)
+            .status()
+            .expect("run ffmpeg");
+        assert!(status.success());
+        std::fs::rename(&tagged, &bare).expect("rename");
+        for field in [
+            MetadataField::Genre,
+            MetadataField::Label,
+            MetadataField::Bpm,
+        ] {
+            temp.library.set_user_field(id, field, None).expect("clear");
+        }
+        for format in [ExportFormat::Flac, ExportFormat::Aiff] {
+            let report = export_tracks(
+                &temp.library,
+                &[id],
+                &temp.dir.path().join("usb"),
+                &ExportSettings {
+                    format,
+                    ..ExportSettings::cdj()
+                },
+                &ExportOptions::default(),
+                &|_| {},
+            )
+            .expect("export");
+            assert!(report.failures.is_empty(), "{report:?}");
+            let bytes = std::fs::read(&report.exported[0].path).expect("read");
+            let has = |text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+            assert!(has("Kept"), "{format:?}");
+            for gone in ["Jungle", "Old Label", "174"] {
+                assert!(!has(gone), "{format:?} still has {gone}");
+            }
+        }
+
+        // A stream copy for a player goes through the same tags.
+        let report = export_for_players(
+            &temp.library,
+            &[id],
+            &temp.dir.path().join("stick"),
+            &[Player::Cdj3000],
+            &ExportOptions::default(),
+            &|_| {},
+        )
+        .expect("export");
+        let path = PathBuf::from(&report.exported[0].path);
+        assert_eq!(path.extension().expect("extension"), "flac");
+        let tags = overtone_audio::tags::read_metadata(&path)
+            .expect("tags")
+            .tags;
+        assert_eq!((tags.genre, tags.label, tags.bpm), (None, None, None));
+        assert_eq!(tags.album.as_deref(), Some("Kept"));
     }
 }

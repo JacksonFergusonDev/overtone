@@ -4,12 +4,13 @@
 //! under a top-level folder Overtone owns, so crates you made yourself are
 //! never touched. See `engineering/decisions/vibe-tags.md`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use overtone_fs::{FsError, ProtectedRoots};
 use overtone_library::{Library, SyncStatus};
-use overtone_model::{DjApp, Track};
+use overtone_model::{DjApp, Track, VibePath};
 use overtone_sync_rekordbox::{self as rekordbox, PlaylistNode, RekordboxXml, XmlTrack};
 use overtone_sync_serato as serato;
 use serde::Serialize;
@@ -43,33 +44,57 @@ pub fn desired_crates(library: &Library) -> Result<Vec<serato::DesiredCrate>, Co
         .collect())
 }
 
+/// `path`, or the file it leads to when it is a link. Replacing a file by
+/// renaming over it would otherwise turn a link into a separate copy.
+pub(crate) fn link_target(path: &Path) -> PathBuf {
+    if path.is_symlink()
+        && let Ok(target) = std::fs::canonicalize(path)
+    {
+        return target;
+    }
+    path.to_path_buf()
+}
+
 /// Plans a Serato sync without writing anything.
 ///
 /// With `serato_dir`, everything is planned into that one `_Serato_`
 /// folder (tracks on other volumes are reported as skipped). Without it,
 /// each track goes to the `_Serato_` folder of the volume it lives on:
 /// `~/Music/_Serato_` for the startup disk, `/Volumes/<Drive>/_Serato_` for
-/// external drives.
+/// external drives. A drive that isn't connected is left alone, with a
+/// warning. A drive this library synced before whose tracks have all left
+/// their vibes loses its Overtone crates.
 pub fn plan_serato(
     library: &Library,
     serato_dir: Option<&Path>,
 ) -> Result<Vec<serato::SeratoSyncPlan>, CoreError> {
     let home = overtone_fs::paths::home_dir().ok_or(CoreError::NoDataDir)?;
-    let desired = desired_crates(library)?;
     if let Some(dir) = serato_dir {
+        let desired = desired_crates(library)?;
         return Ok(vec![serato::plan_sync(dir, &home, ROOT_FOLDER, &desired)?]);
     }
+    plan_serato_volumes(library, &home, Path::new("/Volumes"))
+}
 
+/// [`plan_serato`] for every volume, with the folder drives are mounted in
+/// passed in for tests.
+fn plan_serato_volumes(
+    library: &Library,
+    home: &Path,
+    volumes: &Path,
+) -> Result<Vec<serato::SeratoSyncPlan>, CoreError> {
+    let desired = desired_crates(library)?;
     let mut dirs: BTreeMap<PathBuf, Vec<serato::DesiredCrate>> = BTreeMap::new();
     let boot_dir = home.join("Music").join(serato::SERATO_DIR_NAME);
-    dirs.entry(boot_dir).or_default();
+    dirs.entry(boot_dir.clone()).or_default();
     for desired_crate in &desired {
         for track in &desired_crate.tracks {
-            let (dir, _) = serato::serato_dir_for(track, &home);
+            let (dir, _) = serato::serato_dir_for(track, home);
             dirs.entry(dir).or_default();
         }
     }
     let mut plans = Vec::new();
+    let mut disconnected = Vec::new();
     for dir in dirs.keys() {
         let per_dir: Vec<serato::DesiredCrate> = desired
             .iter()
@@ -78,12 +103,39 @@ pub fn plan_serato(
                 tracks: c
                     .tracks
                     .iter()
-                    .filter(|t| &serato::serato_dir_for(t, &home).0 == dir)
+                    .filter(|t| &serato::serato_dir_for(t, home).0 == dir)
                     .cloned()
                     .collect(),
             })
             .collect();
-        plans.push(serato::plan_sync(dir, &home, ROOT_FOLDER, &per_dir)?);
+        let volume = dir.parent().unwrap_or(dir);
+        if *dir != boot_dir && !volume.is_dir() {
+            let tracks: HashSet<&PathBuf> = per_dir.iter().flat_map(|c| &c.tracks).collect();
+            disconnected.push(format!(
+                "{} isn't connected, so its crates were left as they are ({} track(s)). Connect it and sync again",
+                volume.display(),
+                tracks.len()
+            ));
+            continue;
+        }
+        plans.push(serato::plan_sync(dir, home, ROOT_FOLDER, &per_dir)?);
+    }
+    // Only drives from this library's own history: another DJ's drive may
+    // hold crates their Overtone wrote.
+    for target in library.synced_targets(DjApp::Serato)? {
+        let dir = PathBuf::from(target);
+        let on_volume = dir.file_name() == Some(OsStr::new(serato::SERATO_DIR_NAME))
+            && dir.parent().and_then(Path::parent) == Some(volumes);
+        if !on_volume || dirs.contains_key(&dir) || !dir.is_dir() {
+            continue;
+        }
+        let plan = serato::plan_sync(&dir, home, ROOT_FOLDER, &[])?;
+        if plan.has_changes() {
+            plans.push(plan);
+        }
+    }
+    if let Some(boot) = plans.iter_mut().find(|plan| plan.serato_dir == boot_dir) {
+        boot.warnings.extend(disconnected);
     }
     Ok(plans)
 }
@@ -103,23 +155,42 @@ pub struct SeratoFolderReport {
 }
 
 /// Applies plans from [`plan_serato`], recording each in the sync history.
-/// Refuses while Serato DJ is running. Backups go to the app data folder.
+/// A folder that fails doesn't stop the others; the first failure is returned
+/// at the end. Refuses while Serato DJ is running. Backups go to the app data folder.
 pub fn apply_serato(
     library: &Library,
     plans: &[serato::SeratoSyncPlan],
     roots: &ProtectedRoots,
 ) -> Result<SeratoSyncReport, CoreError> {
-    if serato::serato_running() {
-        return Err(serato::SeratoError::SeratoRunning.into());
-    }
     let backups = overtone_fs::paths::backups_dir()
         .ok_or(CoreError::NoDataDir)?
         .join("serato");
+    apply_serato_with(library, plans, &backups, roots, &serato::serato_running)
+}
+
+/// [`apply_serato`] with an explicit backup folder and process check.
+fn apply_serato_with(
+    library: &Library,
+    plans: &[serato::SeratoSyncPlan],
+    backups: &Path,
+    roots: &ProtectedRoots,
+    running: &dyn Fn() -> bool,
+) -> Result<SeratoSyncReport, CoreError> {
+    let ensure_closed = || {
+        if running() {
+            return Err(serato::SeratoError::SeratoRunning);
+        }
+        Ok(())
+    };
+    ensure_closed()?;
+    let mut failure = None;
     let mut folders = Vec::new();
     for plan in plans {
+        // Again for each folder, since the ones before took a while.
+        ensure_closed()?;
         let target = plan.serato_dir.display().to_string();
         let run = library.start_sync_run(DjApp::Serato, &target, false)?;
-        match serato::apply(plan, roots, &backups, serato::RunningCheck::Skip) {
+        match serato::apply(plan, roots, backups, serato::RunningCheck::Skip) {
             Ok(report) => {
                 let summary = serde_json::to_string(&report).ok();
                 let backup = report.backup_dir.as_ref().map(|p| p.display().to_string());
@@ -136,16 +207,25 @@ pub fn apply_serato(
             }
             Err(err) => {
                 library.finish_sync_run(run, SyncStatus::Failed, None, Some(&err.to_string()))?;
-                return Err(err.into());
+                failure.get_or_insert(err);
             }
         }
     }
+    if let Some(err) = failure {
+        return Err(err.into());
+    }
     Ok(SeratoSyncReport { folders })
+}
+
+/// What makes two spellings of a vibe's name the same vibe.
+fn slug(name: &str) -> String {
+    VibePath::parse(name).map_or_else(|_| name.to_string(), |path| path.slug())
 }
 
 /// One vibe in the tree under construction.
 struct VibeNode {
     name: String,
+    slug: String,
     /// Tracks assigned directly to this vibe.
     track_ids: Vec<u32>,
     children: Vec<VibeNode>,
@@ -155,17 +235,21 @@ impl VibeNode {
     fn new(name: &str) -> Self {
         Self {
             name: name.to_string(),
+            slug: slug(name),
             track_ids: Vec::new(),
             children: Vec::new(),
         }
     }
 
-    /// The node at `segments` below this one, created as needed.
+    /// The node at `segments` below this one, created as needed. A name
+    /// matches in any spelling, since older libraries hold children whose
+    /// path spells the parent differently.
     fn descend(&mut self, segments: &[String]) -> &mut VibeNode {
         let Some((first, rest)) = segments.split_first() else {
             return self;
         };
-        let existing = self.children.iter().position(|c| &c.name == first);
+        let wanted = slug(first);
+        let existing = self.children.iter().position(|c| c.slug == wanted);
         let index = existing.unwrap_or(self.children.len());
         if existing.is_none() {
             self.children.push(VibeNode::new(first));
@@ -670,5 +754,147 @@ mod tests {
             std::fs::read(serato_dir.join("Subcrates/Overtone%%Dubs%%Deep.crate")).expect("read");
         let crate_file = serato::CrateFile::parse(&bytes).expect("parse");
         assert_eq!(crate_file.track_paths().expect("paths").len(), 1);
+    }
+
+    #[test]
+    fn a_parent_spelled_differently_is_one_folder() {
+        // As stored before new vibes took their parents' spelling.
+        let mut root = VibeNode::new(ROOT_FOLDER);
+        for path in ["deep-cuts", "Deep Cuts/Late"] {
+            root.descend(path.parse::<VibePath>().expect("path").segments());
+        }
+        let names: Vec<_> = root.children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["deep-cuts"]);
+        assert_eq!(root.children[0].children[0].name, "Late");
+    }
+
+    /// A library with one track, at `path`, in `Dubs`.
+    fn library_with_track_at(path: &str) -> (Library, overtone_model::TrackId) {
+        let mut library = Library::open_in_memory().expect("open");
+        let (id, _) = library
+            .upsert_scanned(&ScannedTrack {
+                path: path.to_string(),
+                ..ScannedTrack::default()
+            })
+            .expect("track");
+        let dubs = library
+            .create_vibe(&"Dubs".parse().expect("vibe"))
+            .expect("vibe");
+        library.assign_vibe(&[id], dubs.id).expect("assign");
+        (library, id)
+    }
+
+    #[test]
+    fn a_drive_that_isnt_connected_is_left_for_later() {
+        let dir = TempDir::new().expect("tempdir");
+        let home = dir.path().join("home");
+        let (library, _) = library_with_track_at("/Volumes/Overtone Unplugged Test/a.flac");
+        let plans = plan_serato_volumes(&library, &home, Path::new("/Volumes")).expect("plan");
+        assert_eq!(plans.len(), 1);
+        assert!(plans[0].serato_dir.starts_with(&home));
+        let about_drive: Vec<_> = plans[0]
+            .warnings
+            .iter()
+            .filter(|w| w.contains("Overtone Unplugged Test"))
+            .collect();
+        assert_eq!(about_drive.len(), 1, "{:?}", plans[0].warnings);
+    }
+
+    #[test]
+    fn a_drive_synced_before_loses_crates_no_vibe_needs_there() {
+        let dir = TempDir::new().expect("tempdir");
+        let home = dir.path().join("home");
+        let volumes = dir.path().join("Volumes");
+        let library = Library::open_in_memory().expect("open");
+        library
+            .create_vibe(&"Dubs".parse().expect("vibe"))
+            .expect("vibe");
+        let mut folders = Vec::new();
+        for drive in ["Mine", "Borrowed"] {
+            let folder = volumes.join(drive).join(serato::SERATO_DIR_NAME);
+            let crates = folder.join("Subcrates");
+            std::fs::create_dir_all(&crates).expect("mkdir");
+            let mut file = serato::CrateFile::new();
+            file.set_track_paths(&["a.flac".to_string()]);
+            let bytes = file.to_bytes().expect("bytes");
+            for name in ["Overtone%%Dubs.crate", "My own.crate"] {
+                std::fs::write(crates.join(name), &bytes).expect("crate");
+            }
+            folders.push(folder);
+        }
+        let run = library
+            .start_sync_run(DjApp::Serato, &folders[0].display().to_string(), false)
+            .expect("start");
+        library
+            .finish_sync_run(run, SyncStatus::Succeeded, None, None)
+            .expect("finish");
+
+        let plans = plan_serato_volumes(&library, &home, &volumes).expect("plan");
+        let dirs: Vec<_> = plans.iter().map(|p| p.serato_dir.clone()).collect();
+        assert_eq!(
+            dirs,
+            [
+                home.join("Music").join(serato::SERATO_DIR_NAME),
+                folders[0].clone()
+            ],
+            "never a drive this library hasn't synced"
+        );
+        apply_serato_with(
+            &library,
+            &plans,
+            &dir.path().join("backups"),
+            &ProtectedRoots::none(),
+            &|| false,
+        )
+        .expect("apply");
+        let left = |folder: &Path| -> Vec<String> {
+            let mut names: Vec<_> = std::fs::read_dir(folder.join("Subcrates"))
+                .expect("list")
+                .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(left(&folders[0]), ["My own.crate"]);
+        assert_eq!(left(&folders[1]).len(), 2);
+
+        let again = plan_serato_volumes(&library, &home, &volumes).expect("plan");
+        assert_eq!(again.len(), 1, "nothing left to do on the drive");
+    }
+
+    #[test]
+    fn one_folder_failing_doesnt_stop_the_others() {
+        let dir = TempDir::new().expect("tempdir");
+        let (library, _) = library_with_track_at(&dir.path().join("a.flac").display().to_string());
+        let folders = ["one", "two"].map(|name| dir.path().join(name));
+        let plans: Vec<_> = folders
+            .iter()
+            .map(|folder| plan_serato(&library, Some(folder)).expect("plan").remove(0))
+            .collect();
+        let err = apply_serato_with(
+            &library,
+            &plans,
+            &dir.path().join("backups"),
+            &ProtectedRoots::new([folders[0].clone()]),
+            &|| false,
+        )
+        .expect_err("the first is protected");
+        assert_eq!(err.code(), "protected_path");
+        assert!(folders[1].join("Subcrates/Overtone%%Dubs.crate").exists());
+
+        let checks = std::cell::Cell::new(0);
+        let err = apply_serato_with(
+            &library,
+            &plans[..1],
+            &dir.path().join("backups"),
+            &ProtectedRoots::none(),
+            &|| {
+                checks.set(checks.get() + 1);
+                checks.get() > 1
+            },
+        )
+        .expect_err("Serato started");
+        assert_eq!(err.code(), "dj_app_running");
+        assert!(!folders[0].exists());
     }
 }

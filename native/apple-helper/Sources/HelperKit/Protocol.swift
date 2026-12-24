@@ -94,18 +94,32 @@ public struct AnyEncodable: Encodable, Sendable {
 }
 
 /// Runs `operation`, giving up after `seconds`.
+///
+/// The work runs in its own task rather than a task group, because a group
+/// waits for every child: work that ignores cancellation would hold up the
+/// timeout for as long as it runs. Such work is cancelled and left behind.
 public func withTimeout<T: Sendable>(
     seconds: Double,
     _ operation: @escaping @Sendable () async throws -> T
 ) async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { group in
-        group.addTask { try await operation() }
-        group.addTask {
-            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            throw HelperError.timedOut
+    let (results, continuation) = AsyncThrowingStream.makeStream(of: T.self)
+    let work = Task {
+        do {
+            continuation.yield(try await operation())
+            continuation.finish()
+        } catch {
+            continuation.finish(throwing: error)
         }
-        defer { group.cancelAll() }
-        guard let first = try await group.next() else { throw HelperError.timedOut }
-        return first
     }
+    let timer = Task {
+        try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+        continuation.finish(throwing: HelperError.timedOut)
+    }
+    defer {
+        work.cancel()
+        timer.cancel()
+    }
+    for try await result in results { return result }
+    // The stream ends without a result only when the caller is cancelled.
+    throw CancellationError()
 }

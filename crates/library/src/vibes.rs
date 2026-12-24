@@ -65,6 +65,7 @@ impl Library {
             )));
         }
         let tx = self.write_tx()?;
+        let new_path = &spelled_like_parents(&tx, new_path)?;
         let clash: Option<i64> = tx
             .query_row(
                 "SELECT id FROM vibes WHERE slug = ?1 AND id != ?2",
@@ -244,7 +245,25 @@ impl Library {
     }
 }
 
+/// `path` with each enclosing vibe that exists spelled as it is stored, so
+/// `Dubs/Deep` below an existing `dubs` becomes `dubs/Deep`. Exports group
+/// vibes by these names.
+fn spelled_like_parents(tx: &Connection, path: &VibePath) -> Result<VibePath, LibraryError> {
+    let mut segments = path.segments().to_vec();
+    let mut stored = tx.prepare("SELECT path FROM vibes WHERE slug = ?1")?;
+    for (segment, ancestor) in segments.iter_mut().zip(path.ancestors()) {
+        let found = stored
+            .query_row([ancestor.slug()], |row| row.get::<_, String>(0))
+            .optional()?;
+        if let Some(found) = found {
+            parse_stored(found)?.name().clone_into(segment);
+        }
+    }
+    Ok(VibePath::parse(&segments.join("/"))?)
+}
+
 fn ensure_vibe(tx: &Connection, path: &VibePath, now: i64) -> Result<VibeId, LibraryError> {
+    let path = &spelled_like_parents(tx, path)?;
     for ancestor in path.ancestors() {
         insert_if_missing(tx, &ancestor, now)?;
     }
@@ -491,5 +510,24 @@ mod tests {
         lib.create_vibe(&path("Dubtechno")).expect("dubtechno");
         let collisions = lib.hashtag_prefix_collisions().expect("collisions");
         assert_eq!(collisions, vec![(path("Dub"), path("Dubtechno"))]);
+    }
+
+    #[test]
+    fn a_nested_vibe_takes_its_parents_spelling() {
+        let lib = Library::open_in_memory().expect("open");
+        lib.create_vibe(&path("dubs/Deep Cuts")).expect("parents");
+        let late = lib.create_vibe(&path("Dubs/Deep-cuts/Late")).expect("late");
+        assert_eq!(late.path.to_string(), "dubs/Deep Cuts/Late");
+
+        let peak = lib.create_vibe(&path("Peak/Hour")).expect("peak");
+        let moved = lib
+            .rename_vibe(peak.id, &path("DUBS/Hour"))
+            .expect("rename");
+        assert_eq!(moved.path.to_string(), "dubs/Hour");
+        // A vibe can still change the spelling of its own name.
+        let respelled = lib
+            .rename_vibe(moved.id, &path("Dubs/HOUR"))
+            .expect("respell");
+        assert_eq!(respelled.path.to_string(), "dubs/HOUR");
     }
 }

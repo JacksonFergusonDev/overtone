@@ -19,6 +19,7 @@ use crate::SeratoError;
 use crate::codec::{CrateFile, Record};
 use crate::names::{
     CRATE_EXTENSION, crate_filename, crate_name, name_key, parse_crate_filename, parse_crate_name,
+    usable_segment,
 };
 use crate::neworder::NewOrder;
 use crate::paths::{path_key, serato_dir_for, subcrates_dir};
@@ -173,6 +174,8 @@ pub fn plan_sync(
 ) -> Result<SeratoSyncPlan, SeratoError> {
     crate_filename(&[root_name])?;
     let mut skipped = Vec::new();
+    // Crates left out because no file name can hold theirs.
+    let mut unnamed = Vec::new();
     let mut wanted: Vec<Wanted> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
 
@@ -182,9 +185,14 @@ pub fn plan_sync(
                 "a vibe needs at least one name segment".to_owned(),
             ));
         }
-        let mut full = vec![root_name.to_owned()];
-        full.extend(crate_spec.segments.iter().cloned());
-        let name = crate_name(&full)?;
+        let usable: Option<Vec<String>> = std::iter::once(Some(root_name.to_owned()))
+            .chain(crate_spec.segments.iter().map(|s| usable_segment(s)))
+            .collect();
+        let named = usable.and_then(|full| crate_name(&full).ok().map(|name| (full, name)));
+        let Some((full, name)) = named else {
+            unnamed.push(crate_spec.segments.join(" / "));
+            continue;
+        };
         let mut ptrks = Vec::new();
         for track in &crate_spec.tracks {
             let (dir, ptrk) = serato_dir_for(track, home);
@@ -312,6 +320,12 @@ pub fn plan_sync(
     }
 
     let mut warnings = Vec::new();
+    if !unnamed.is_empty() {
+        warnings.push(format!(
+            "Not created because the name is too long for a Serato crate file: {}. Shorten the vibe's name",
+            unnamed.join(", ")
+        ));
+    }
     if !shadowed_names.is_empty() {
         warnings.push(format!(
             "Not created because a smart crate has the same name or a parent does: {}. Rename the smart crate in Serato or change the root crate name",

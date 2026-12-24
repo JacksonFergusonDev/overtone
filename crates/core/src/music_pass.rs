@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
+use overtone_apple_helper::HelperError;
 use overtone_audio::analysis::activity::{self, ActivityModelPaths};
 use overtone_audio::analysis::beats::is_model_result;
 use overtone_library::{Library, MapVersion};
@@ -86,8 +87,14 @@ pub struct MusicPassReport {
     pub analyzed: u32,
     /// Tracks that got a map.
     pub mapped: u32,
-    /// Tracks the framework couldn't read, with why. They aren't retried
-    /// until the file changes.
+    /// Tracks analyzed without a failure, with or without a map. `analyzed`
+    /// also counts files the framework couldn't read. Not part of the JSON.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub succeeded: u32,
+    /// Tracks without a result, with why. One the framework couldn't read
+    /// isn't retried until the file changes. One whose file was out of reach,
+    /// or whose helper stopped, also counts as skipped and is.
     pub failed: Vec<MusicPassFailure>,
     /// Tracks left for the next pass.
     pub skipped: u32,
@@ -210,7 +217,22 @@ pub fn map_tracks_local(
 struct Finished {
     track: TrackId,
     audio_hash: Option<String>,
-    result: Result<Option<(MusicMap, String)>, String>,
+    result: Result<Option<(MusicMap, String)>, Failed>,
+}
+
+struct Failed {
+    message: String,
+    /// Whether the failure says nothing about the audio, so the track stays
+    /// pending and keeps any map it has.
+    retry: bool,
+}
+
+/// Whether `err` came from an unreachable file (such as one on an unplugged
+/// drive) or the helper process, not from what is in the file.
+fn is_temporary(err: &CoreError, path: &Path) -> bool {
+    let helper_failed =
+        matches!(err, CoreError::Apple(err) if !matches!(err, HelperError::Command { .. }));
+    helper_failed || !crate::scan::is_readable(path)
 }
 
 /// [`map_tracks`] with the analyzer supplied, so tests can run without the
@@ -265,6 +287,7 @@ fn run_with_version<A>(
     let total = u32::try_from(jobs.len()).unwrap_or(u32::MAX);
     let mut report = MusicPassReport {
         analyzed: 0,
+        succeeded: 0,
         mapped: 0,
         failed: Vec::new(),
         skipped: 0,
@@ -284,6 +307,7 @@ fn run_with_version<A>(
     let next = AtomicUsize::new(0);
     let (sender, receiver) = mpsc::channel::<Finished>();
     let (stop_sender, stop_receiver) = mpsc::channel::<String>();
+    let mut retry = 0;
     let sessions = options.sessions.clamp(1, jobs.len().max(1));
 
     std::thread::scope(|scope| -> Result<(), CoreError> {
@@ -318,7 +342,10 @@ fn run_with_version<A>(
                         // A failed request may leave the helper in a bad
                         // state; start a fresh one for the next track.
                         analyzer = None;
-                        err.to_string()
+                        Failed {
+                            message: err.to_string(),
+                            retry: is_temporary(&err, path),
+                        }
                     });
                     let finished = Finished {
                         track: *track,
@@ -335,16 +362,27 @@ fn run_with_version<A>(
         drop(sender);
         drop(stop_sender);
 
-        for finished in receiver {
+        for (done, finished) in (1..).zip(receiver) {
+            let progress = MusicPassProgress {
+                done,
+                total,
+                track_id: Some(finished.track),
+                stage: MusicPassStage::Mapping,
+            };
             let found = match &finished.result {
                 Ok(found) => found
                     .as_ref()
                     .map(|(map, os_build)| (map, os_build.as_str())),
-                Err(message) => {
+                Err(failed) => {
                     report.failed.push(MusicPassFailure {
                         track_id: finished.track,
-                        message: message.clone(),
+                        message: failed.message.clone(),
                     });
+                    if failed.retry {
+                        retry += 1;
+                        on_progress(progress);
+                        continue;
+                    }
                     None
                 }
             };
@@ -356,13 +394,9 @@ fn run_with_version<A>(
                 finished.audio_hash.as_deref(),
             )?;
             report.analyzed += 1;
+            report.succeeded += u32::from(finished.result.is_ok());
             report.mapped += u32::from(found.is_some());
-            on_progress(MusicPassProgress {
-                done: report.analyzed,
-                total,
-                track_id: Some(finished.track),
-                stage: MusicPassStage::Mapping,
-            });
+            on_progress(progress);
         }
         Ok(())
     })?;
@@ -379,7 +413,7 @@ fn run_with_version<A>(
             on_progress,
         )?;
     }
-    report.cancelled = cancelled() && (report.skipped > 0 || grids_left);
+    report.cancelled = cancelled() && (report.skipped > retry || grids_left);
     report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(report)
 }
@@ -425,7 +459,14 @@ fn check_grids(
         if cancelled() {
             return Ok(true);
         }
-        match beats(&path, audio_hash.as_deref()) {
+        let found = beats(&path, audio_hash.as_deref());
+        if library.track(id)?.audio_hash != audio_hash {
+            // The file was replaced and rescanned meanwhile, so this result
+            // and the map belong to the old audio. The next pass redoes both.
+            progress(done, Some(id));
+            continue;
+        }
+        match found {
             Ok(found) if is_model_result(&found) => {
                 let fusion = beat_fusion::combine(found, true, Some(&map));
                 if fusion.compared() {
@@ -456,6 +497,7 @@ fn check_grids(
 mod tests {
     use std::sync::Mutex;
 
+    use overtone_apple_helper::HelperError;
     use overtone_library::ScannedTrack;
 
     use super::*;
@@ -624,7 +666,9 @@ mod tests {
 
     #[test]
     fn maps_pending_tracks_and_remembers_failures() {
-        let (mut library, ids) = library(&["a", "b", "bad", "silent"]);
+        let (mut library, mut ids) = library(&["a", "b", "silent"]);
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        ids.insert(2, add_file(&mut library, dir.path(), "bad"));
         let seen = Mutex::new(Vec::new());
         let report = run(
             &mut library,
@@ -637,6 +681,7 @@ mod tests {
         )
         .expect("pass");
         assert_eq!((report.analyzed, report.mapped, report.skipped), (4, 2, 0));
+        assert_eq!(report.succeeded, 3);
         assert_eq!(report.failed.len(), 1);
         assert_eq!(report.failed[0].track_id, ids[2]);
         assert!(!report.cancelled);
@@ -651,6 +696,105 @@ mod tests {
 
         // Failures and tracks with no map aren't retried.
         assert!(pending_ids(&library).expect("pending").is_empty());
+    }
+
+    /// Adds a track whose file exists.
+    fn add_file(library: &mut Library, dir: &Path, name: &str) -> TrackId {
+        let path = dir.join(format!("{name}.flac"));
+        std::fs::write(&path, b"audio").expect("write");
+        library
+            .upsert_scanned(&ScannedTrack {
+                path: path.display().to_string(),
+                audio_hash: Some(format!("hash-{name}")),
+                ..ScannedTrack::default()
+            })
+            .expect("insert")
+            .0
+    }
+
+    #[test]
+    fn a_track_whose_file_is_out_of_reach_is_left_for_later() {
+        // No file is at `/m/bad.flac`, as when its drive is unplugged.
+        let (mut library, ids) = library(&["a", "bad"]);
+        let seen = Mutex::new(Vec::new());
+        let report = run(
+            &mut library,
+            None,
+            &MusicPassOptions::default(),
+            || Ok(()),
+            fake,
+            NO_BEATS,
+            &|p| seen.lock().expect("lock").push(p.done),
+        )
+        .expect("pass");
+        assert_eq!((report.analyzed, report.skipped), (1, 1));
+        assert_eq!((report.succeeded, report.failed.len()), (1, 1));
+        assert!(!report.cancelled);
+        let mut done = seen.into_inner().expect("lock");
+        done.sort_unstable();
+        assert_eq!(done, [1, 2]);
+        assert_eq!(pending_ids(&library).expect("pending"), [ids[1]]);
+
+        // Asking for it again doesn't replace the map it already has.
+        let hash = Some("hash-bad");
+        music_map::save(&mut library, ids[1], Some((&map(120.0), "26B131")), hash).expect("save");
+        pass(&mut library, Some(&ids[1..]), agreeing);
+        assert!(
+            music_map::load(&library, ids[1], hash)
+                .expect("load")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_helper_crash_leaves_the_track_for_later() {
+        let (mut library, _) = library(&[]);
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let id = add_file(&mut library, dir.path(), "crash");
+        let report = run(
+            &mut library,
+            None,
+            &MusicPassOptions::default(),
+            || Ok(()),
+            |(), _| Err(CoreError::Apple(HelperError::Exited)),
+            NO_BEATS,
+            &|_| {},
+        )
+        .expect("pass");
+        assert_eq!((report.analyzed, report.failed.len()), (0, 1));
+        assert_eq!(pending_ids(&library).expect("pending"), [id]);
+    }
+
+    #[test]
+    fn a_grid_of_audio_replaced_meanwhile_is_not_recorded() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let db = dir.path().join("library.sqlite");
+        let mut library = Library::open(&db).expect("open");
+        let id = add_file(&mut library, dir.path(), "a");
+        let replace = |_: &Path, _: Option<&str>| {
+            let mut other = Library::open(&db).expect("open again");
+            other
+                .upsert_scanned(&ScannedTrack {
+                    path: dir.path().join("a.flac").display().to_string(),
+                    file_size: 99,
+                    audio_hash: Some("replaced".into()),
+                    ..ScannedTrack::default()
+                })
+                .expect("replace");
+            fake_beats(Path::new("a"), 0.4)
+        };
+        let report = run(
+            &mut library,
+            None,
+            &MusicPassOptions::default(),
+            || Ok(()),
+            fake,
+            Some(replace),
+            &|_| {},
+        )
+        .expect("pass");
+        assert_eq!(report.grids_checked, 0);
+        assert_eq!(library.track(id).expect("track").key_bpm.bpm_review, None);
     }
 
     #[test]

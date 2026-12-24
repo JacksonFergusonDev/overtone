@@ -1,0 +1,1 @@
+- Writing or clearing a **Key** in a FLAC file no longer deletes the data Mixed In Key keeps in the same place.

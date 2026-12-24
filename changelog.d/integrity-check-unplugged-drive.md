@@ -1,0 +1,1 @@
+- **Integrity check:** files that can't be opened, such as those on an unplugged drive, are no longer recorded as damaged. The next check tries them again. To clear marks an earlier check left, run the check again on those tracks.

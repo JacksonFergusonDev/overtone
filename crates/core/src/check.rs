@@ -434,8 +434,11 @@ fn discover_input(
                 item: None,
             });
         }) {
-            Ok(entries) => {
-                if entries.is_empty() && !is_cancelled(cancel) {
+            Ok(archive::Extracted {
+                entries,
+                failures: unreadable,
+            }) => {
+                if entries.is_empty() && unreadable.is_empty() && !is_cancelled(cancel) {
                     failures.push(CheckFailure {
                         path: display_input,
                         reason: "Archive contains no supported audio files.".into(),
@@ -450,6 +453,12 @@ fn discover_input(
                             archive_entry: Some(entry.entry_name),
                             readable_path: entry.path,
                             file_size: entry.file_size,
+                        });
+                    }
+                    for (entry, reason) in unreadable {
+                        failures.push(CheckFailure {
+                            path: format!("{display_input} › {entry}"),
+                            reason,
                         });
                     }
                 }
@@ -906,5 +915,49 @@ mod tests {
                 .reason
                 .contains("RAR archives aren't supported directly")
         );
+    }
+
+    #[test]
+    fn a_corrupt_zip_entry_leaves_the_others_checked() {
+        let dir = TempDir::new().unwrap();
+        let wav_path = dir.path().join("source.wav");
+        write_test_wav(&wav_path);
+        let wav = std::fs::read(&wav_path).unwrap();
+        let path = dir.path().join("promo.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let stored =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for name in ["01.wav", "02.wav"] {
+            zip.start_file(name, stored).unwrap();
+            zip.write_all(&wav).unwrap();
+        }
+        zip.finish().unwrap();
+        // Inside the first entry's stored audio, so its CRC no longer fits.
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[1000] ^= 0xff;
+        std::fs::write(&path, bytes).unwrap();
+
+        let extract_dir = TempDir::new().unwrap();
+        let report = check_paths_with(
+            std::slice::from_ref(&path),
+            &CheckOptions {
+                extract_dir: Some(extract_dir.path().to_path_buf()),
+                ..CheckOptions::default()
+            },
+            &|_| {},
+        )
+        .unwrap()
+        .report;
+        assert_eq!(report.analyzed, 1, "{:?}", report.failures);
+        assert_eq!(report.items[0].display_path, "promo.zip › 02.wav");
+        assert_eq!(report.failures.len(), 1);
+        assert!(report.failures[0].path.ends_with("promo.zip › 01.wav"));
+        let reason = &report.failures[0].reason;
+        assert!(reason.contains("Couldn't extract 01.wav"), "{reason}");
+        let staged = walkdir::WalkDir::new(extract_dir.path())
+            .into_iter()
+            .filter(|e| e.as_ref().unwrap().file_type().is_file())
+            .count();
+        assert_eq!(staged, 1, "the partial file is removed");
     }
 }

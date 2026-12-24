@@ -279,13 +279,16 @@ pub fn plan_repair(
     state: State<'_, AppState>,
     track_ids: Option<Vec<TrackId>>,
 ) -> Result<RepairReport, CommandError> {
-    state.with_library(|library| {
-        import_check::repair_tracks(
-            library,
-            track_ids.as_deref(),
-            false,
-            ProtectedRoots::global(),
-        )
+    repair_preview(&state, track_ids.as_deref())
+}
+
+/// Reads the files, so it keeps off the shared library lock.
+fn repair_preview(
+    state: &AppState,
+    track_ids: Option<&[TrackId]>,
+) -> Result<RepairReport, CommandError> {
+    state.with_own_library(|library| {
+        import_check::repair_tracks(library, track_ids, false, ProtectedRoots::global())
     })
 }
 
@@ -309,4 +312,31 @@ pub async fn repair_tracks(
     })
     .await
     .map_err(|err| join_error(&err))?
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::commands::library::tests::scanned_state;
+
+    #[test]
+    fn a_repair_preview_does_not_wait_for_the_shared_library() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = scanned_state(&dir, 1);
+        let (done, answer) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            state
+                .with_library(|_| {
+                    scope.spawn(|| done.send(repair_preview(&state, None).is_ok()));
+                    let answer = answer.recv_timeout(Duration::from_secs(30));
+                    assert_eq!(answer, Ok(true), "answers while the lock is held");
+                    Ok(())
+                })
+                .expect("library");
+        });
+    }
 }

@@ -6,7 +6,7 @@
 //! their own table with the algorithm, version, and audio hash behind
 //! them. Rows go with their track.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use overtone_model::{GridReview, KeyBpmReading, KeyBpmSource, TrackId};
 use rusqlite::{OptionalExtension, params};
@@ -43,6 +43,9 @@ pub struct Analyzed<T> {
     pub track_id: TrackId,
     /// `None` when the analysis ran and found nothing, such as silence.
     pub value: Option<T>,
+    /// Hash of the audio that was analyzed, which a rescan may have replaced
+    /// since.
+    pub audio_hash: Option<String>,
 }
 
 /// The algorithm and version an analyzed value came from.
@@ -75,6 +78,7 @@ impl Library {
             .map(|row| Analyzed {
                 track_id: row.track_id,
                 value: row.value.filter(|b| b.is_finite() && *b > 0.0),
+                audio_hash: row.audio_hash.clone(),
             })
             .collect();
         self.save_analyzed("bpm", "bpm", analyzer, &rows)
@@ -94,7 +98,7 @@ impl Library {
             let mut upsert = tx.prepare(&format!(
                 "INSERT INTO analyzed_key_bpm (track_id, {value_column}, {prefix}_algorithm, \
                  {prefix}_version, {prefix}_audio_hash, {prefix}_analyzed_at) \
-                 SELECT id, ?2, ?3, ?4, audio_hash, ?5 FROM tracks WHERE id = ?1 \
+                 SELECT id, ?2, ?3, ?4, ?5, ?6 FROM tracks WHERE id = ?1 \
                  ON CONFLICT (track_id) DO UPDATE SET {value_column} = excluded.{value_column}, \
                  {prefix}_algorithm = excluded.{prefix}_algorithm, \
                  {prefix}_version = excluded.{prefix}_version, \
@@ -107,6 +111,7 @@ impl Library {
                     row.value,
                     analyzer.algorithm,
                     analyzer.version,
+                    row.audio_hash,
                     now
                 ])?;
             }
@@ -273,12 +278,31 @@ impl Library {
         source: KeyBpmSource,
         rows: &[DjKeyBpm],
     ) -> Result<usize, LibraryError> {
+        self.replace_dj_key_bpm_except(source, rows, &HashSet::new())
+    }
+
+    /// [`Self::replace_dj_key_bpm`], but the tracks in `keep` hold on to what
+    /// is stored for them unless `rows` has something newer. For an import
+    /// that couldn't read everything `source` covers.
+    pub fn replace_dj_key_bpm_except(
+        &mut self,
+        source: KeyBpmSource,
+        rows: &[DjKeyBpm],
+        keep: &HashSet<TrackId>,
+    ) -> Result<usize, LibraryError> {
         let now = now_millis();
         let tx = self.conn.transaction()?;
-        tx.execute(
-            "DELETE FROM dj_key_bpm WHERE source = ?1",
-            [source.as_str()],
-        )?;
+        {
+            let stored = tx
+                .prepare("SELECT track_id FROM dj_key_bpm WHERE source = ?1")?
+                .query_map([source.as_str()], |row| Ok(TrackId(row.get(0)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut delete =
+                tx.prepare("DELETE FROM dj_key_bpm WHERE track_id = ?1 AND source = ?2")?;
+            for track in stored.iter().filter(|track| !keep.contains(track)) {
+                delete.execute(params![track.0, source.as_str()])?;
+            }
+        }
         let mut stored = 0;
         {
             let mut insert = tx.prepare(
@@ -515,14 +539,17 @@ mod tests {
                     Analyzed {
                         track_id: a,
                         value: Some("Bbm".into()),
+                        audio_hash: Some("hash-/m/a.flac".into()),
                     },
                     Analyzed {
                         track_id: b,
                         value: Some("Am".into()),
+                        audio_hash: Some("hash-/m/b.flac".into()),
                     },
                     Analyzed {
                         track_id: TrackId(999),
                         value: Some("C".into()),
+                        audio_hash: None,
                     },
                 ],
             )
@@ -537,6 +564,7 @@ mod tests {
                 &[Analyzed {
                     track_id: b,
                     value: Some(128.0),
+                    audio_hash: Some("hash-/m/b.flac".into()),
                 }],
             )
             .expect("save bpm");
@@ -606,6 +634,7 @@ mod tests {
                 &[Analyzed {
                     track_id: a,
                     value: None,
+                    audio_hash: Some("hash-/m/a.flac".into()),
                 }],
             )
             .expect("save silence");
@@ -635,6 +664,34 @@ mod tests {
                 .tracks_needing_key_analysis(KEYFINDER)
                 .expect("pending"),
             [a]
+        );
+    }
+
+    #[test]
+    fn a_key_analyzed_before_the_file_was_replaced_is_stale() {
+        let mut lib = Library::open_in_memory().expect("open");
+        let analyzer = Analyzer {
+            algorithm: "test",
+            version: 1,
+        };
+        let file = |size, hash: &str| crate::ScannedTrack {
+            path: "/m/a.flac".into(),
+            file_size: size,
+            audio_hash: Some(hash.into()),
+            ..crate::ScannedTrack::default()
+        };
+        let (id, _) = lib.upsert_scanned(&file(1, "old")).expect("insert");
+        // The file is replaced and scanned while its old audio is analyzed.
+        lib.upsert_scanned(&file(2, "new")).expect("replace");
+        let row = Analyzed {
+            track_id: id,
+            value: Some("Am".to_owned()),
+            audio_hash: Some("old".to_owned()),
+        };
+        lib.save_analyzed_keys(analyzer, &[row]).expect("save");
+        assert_eq!(
+            lib.tracks_needing_key_analysis(analyzer).expect("pending"),
+            [id]
         );
     }
 }

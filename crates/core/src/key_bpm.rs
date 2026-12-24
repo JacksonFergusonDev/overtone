@@ -10,19 +10,20 @@
 //! Each app's tracks are matched to library tracks by NFC-normalized
 //! absolute path. An import replaces everything stored from that app; an
 //! app whose library isn't found, or fails to read, keeps what was stored
-//! before, so an unplugged drive or a busy file loses nothing.
+//! before, so a busy file loses nothing. Older Serato versions keep one
+//! library per drive, so only tracks on the drives read are replaced.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use overtone_fs::FsError;
 use overtone_library::{DjKeyBpm, Library};
 use overtone_model::{KeyBpmSource, MusicalKey, TrackId};
 use overtone_sync_rekordbox::master_db::{self, MasterDb};
-use overtone_sync_serato::SERATO_DIR_NAME;
 use overtone_sync_serato::library::{
     DATABASE_V2, MASTER_SQLITE_RELATIVE, SeratoKeyBpm, read_database_v2, read_master_sqlite,
 };
+use overtone_sync_serato::{SERATO_DIR_NAME, serato_dir_for};
 use overtone_sync_traktor as traktor;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -119,9 +120,18 @@ struct Found {
     key: Option<String>,
 }
 
-/// What reading one app gave: the files read and their tracks, or `None`
-/// when no library was there.
-type Read = Option<(Vec<String>, Vec<Found>)>;
+/// What reading one app gave.
+struct AppLibrary {
+    /// The files read.
+    paths: Vec<String>,
+    tracks: Vec<Found>,
+    /// The `_Serato_` folders read, when each covers only its own drive.
+    /// `None` when the library covers every drive.
+    serato_dirs: Option<HashSet<PathBuf>>,
+}
+
+/// `None` when no library was there.
+type Read = Option<AppLibrary>;
 
 type Reader = fn(&KeyBpmSources) -> Result<Read, CoreError>;
 
@@ -148,20 +158,30 @@ fn read_serato(sources: &KeyBpmSources) -> Result<Read, CoreError> {
     if let Some(master) = sources.serato_master.as_deref().filter(|p| p.is_file()) {
         let (_dir, copy) = working_copy(master)?;
         let tracks = read_master_sqlite(&copy)?;
-        return Ok(Some((vec![display(master)], from_serato(tracks))));
+        return Ok(Some(AppLibrary {
+            paths: vec![display(master)],
+            tracks: from_serato(tracks),
+            serato_dirs: None,
+        }));
     }
     let mut paths = Vec::new();
-    let mut found = Vec::new();
+    let mut tracks = Vec::new();
+    let mut read = HashSet::new();
     for dir in &sources.serato_dirs {
         let database = dir.join(DATABASE_V2);
         if !database.is_file() {
             continue;
         }
         let bytes = std::fs::read(&database).map_err(|err| FsError::io(&database, err))?;
-        found.extend(from_serato(read_database_v2(&bytes, dir, &sources.home)?));
+        tracks.extend(from_serato(read_database_v2(&bytes, dir, &sources.home)?));
         paths.push(display(&database));
+        read.insert(dir.clone());
     }
-    Ok((!paths.is_empty()).then_some((paths, found)))
+    Ok((!paths.is_empty()).then_some(AppLibrary {
+        paths,
+        tracks,
+        serato_dirs: Some(read),
+    }))
 }
 
 fn read_traktor(sources: &KeyBpmSources) -> Result<Read, CoreError> {
@@ -195,7 +215,11 @@ fn read_traktor(sources: &KeyBpmSources) -> Result<Read, CoreError> {
             }
         })
         .collect();
-    Ok(Some((vec![display(path)], tracks)))
+    Ok(Some(AppLibrary {
+        paths: vec![display(path)],
+        tracks,
+        serato_dirs: None,
+    }))
 }
 
 fn read_rekordbox(sources: &KeyBpmSources) -> Result<Read, CoreError> {
@@ -214,7 +238,11 @@ fn read_rekordbox(sources: &KeyBpmSources) -> Result<Read, CoreError> {
             key,
         })
         .collect();
-    Ok(Some((vec![display(live)], tracks)))
+    Ok(Some(AppLibrary {
+        paths: vec![display(live)],
+        tracks,
+        serato_dirs: None,
+    }))
 }
 
 /// Reads each DJ app's library and stores what it says about tracks in
@@ -223,10 +251,10 @@ pub fn import_key_bpm(
     library: &mut Library,
     sources: &KeyBpmSources,
 ) -> Result<KeyBpmImportReport, CoreError> {
-    let by_path: HashMap<String, TrackId> = library
-        .track_paths_under("")?
-        .into_iter()
-        .map(|(id, path)| (master_db::normalize_path(&path), id))
+    let all_tracks = library.track_paths_under("")?;
+    let by_path: HashMap<String, TrackId> = all_tracks
+        .iter()
+        .map(|(id, path)| (master_db::normalize_path(path), *id))
         .collect();
     let readers: [(KeyBpmSource, Reader); 3] = [
         (KeyBpmSource::Serato, read_serato),
@@ -252,9 +280,13 @@ pub fn import_key_bpm(
                 matched: 0,
                 message: Some(err.to_string()),
             },
-            Ok(Some((paths, found))) => {
-                let tracks_read = found.len();
-                let rows: Vec<DjKeyBpm> = found
+            Ok(Some(AppLibrary {
+                paths,
+                tracks,
+                serato_dirs,
+            })) => {
+                let tracks_read = tracks.len();
+                let rows: Vec<DjKeyBpm> = tracks
                     .into_iter()
                     .filter_map(|f| {
                         Some(DjKeyBpm {
@@ -264,7 +296,17 @@ pub fn import_key_bpm(
                         })
                     })
                     .collect();
-                let matched = library.replace_dj_key_bpm(source, &rows)?;
+                // Tracks on drives whose library wasn't there to read.
+                let keep: HashSet<TrackId> = serato_dirs.map_or_else(HashSet::new, |read| {
+                    all_tracks
+                        .iter()
+                        .filter(|(_, path)| {
+                            !read.contains(&serato_dir_for(Path::new(path), &sources.home).0)
+                        })
+                        .map(|(id, _)| *id)
+                        .collect()
+                });
+                let matched = library.replace_dj_key_bpm_except(source, &rows, &keep)?;
                 KeyBpmImport {
                     source,
                     status: KeyBpmImportStatus::Imported,
@@ -421,5 +463,38 @@ mod tests {
                 .iter()
                 .any(|r| r.source == KeyBpmSource::Rekordbox)
         );
+    }
+
+    #[test]
+    fn an_unplugged_drive_keeps_its_serato_values() {
+        let dir = TempDir::new().expect("dir");
+        let home = dir.path().join("home");
+        let serato = home.join("Music").join(SERATO_DIR_NAME);
+        std::fs::create_dir_all(&serato).expect("serato dir");
+        std::fs::write(serato.join(DATABASE_V2), database_v2(&[])).expect("database V2");
+        let mut library = Library::open_in_memory().expect("open");
+        let on_drive = add(
+            &mut library,
+            Path::new("/Volumes/Overtone Unplugged Test/a.mp3"),
+        );
+        let at_home = add(&mut library, &home.join("Music/b.mp3"));
+        let earlier = [on_drive, at_home].map(|track_id| DjKeyBpm {
+            track_id,
+            bpm: Some(128.0),
+            key: None,
+        });
+        library
+            .replace_dj_key_bpm(KeyBpmSource::Serato, &earlier)
+            .expect("earlier import");
+
+        let sources = KeyBpmSources {
+            home,
+            serato_dirs: vec![serato],
+            ..KeyBpmSources::default()
+        };
+        import_key_bpm(&mut library, &sources).expect("import");
+        let bpm = |id| library.track(id).expect("track").key_bpm.bpm;
+        assert_eq!(bpm(on_drive), Some(128.0));
+        assert_eq!(bpm(at_home), None, "Serato no longer lists it");
     }
 }

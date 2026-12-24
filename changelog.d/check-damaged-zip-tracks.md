@@ -1,0 +1,1 @@
+- **Check** now names the damaged tracks in a ZIP and checks the rest, instead of rejecting the whole archive.

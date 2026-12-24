@@ -11,8 +11,8 @@ use overtone_core::model::{
     QualityReport, QualityVerdict, ReviewStatus, Track, TrackForensics, TrackId,
 };
 use overtone_core::{CoreError, tags};
-use tauri::State;
 use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::join_error;
 use crate::error::CommandError;
@@ -67,7 +67,11 @@ pub fn waveform_peaks(
         return Ok(None);
     };
     let client = overtone_companion::CompanionClient::new(&host.base_url, &host.token);
-    let Ok(Some(bytes)) = client.fetch_waveform(remote_track_id) else {
+    // An error, not "no waveform": the desktop may answer next time.
+    let Some(bytes) = client
+        .fetch_waveform(remote_track_id)
+        .map_err(|err| CommandError::io(format!("couldn't fetch the waveform: {err}")))?
+    else {
         return Ok(None);
     };
     let _ = state.with_library(|library| {
@@ -214,12 +218,15 @@ pub fn set_review(
     mark_review(&state, track_id, review)
 }
 
-#[tauri::command(async)]
-pub fn track_waveform(
-    state: State<'_, AppState>,
+/// May ask a paired desktop, which can take a minute to give up on.
+#[tauri::command]
+pub async fn track_waveform<R: Runtime>(
+    app: AppHandle<R>,
     track_id: TrackId,
 ) -> Result<Option<WaveformPeaks>, CommandError> {
-    waveform_peaks(&state, track_id)
+    tauri::async_runtime::spawn_blocking(move || waveform_peaks(&app.state::<AppState>(), track_id))
+        .await
+        .map_err(|err| join_error(&err))?
 }
 
 #[tauri::command]

@@ -174,13 +174,8 @@ impl Gpu {
         if self.picture.as_ref().is_some_and(|p| p.size == size) {
             return;
         }
-        let short = size[0].min(size[1]);
-        // Whole blocks of 16 cells, half a checkerboard each.
-        let cells = size.map(|side| {
-            (side * self.quality.grid)
-                .div_ceil(short)
-                .next_multiple_of(16)
-        });
+        let most = device.limits().max_texture_dimension_2d / self.quality.detail;
+        let cells = tank_cells(size, self.quality.grid, most);
         let tank = match self.tank.take() {
             Some(tank) if tank.cells == cells => tank,
             _ => {
@@ -419,12 +414,31 @@ fn params(
     }
 }
 
+/// The tank's cells for a picture of `size`, `grid` along its short side and
+/// at most `most` along the other.
+fn tank_cells(size: [u32; 2], grid: u32, most: u32) -> [u32; 2] {
+    let short = size[0].min(size[1]);
+    // Whole blocks of 16 cells, half a checkerboard each.
+    size.map(|side| {
+        (side * grid)
+            .div_ceil(short)
+            .next_multiple_of(16)
+            .min(most / 16 * 16)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::events::MusicEvents;
     use crate::gpu::testing::{check_shader, test_device};
     use crate::levels::Levels;
+
+    #[test]
+    fn a_very_wide_view_keeps_the_tank_within_the_texture_limit() {
+        assert_eq!(tank_cells([1920, 1080], 256, 4096), [464, 256]);
+        assert_eq!(tank_cells([8000, 100], 256, 4100), [4096, 256]);
+    }
 
     #[test]
     fn every_shader_is_valid() {

@@ -257,6 +257,22 @@ function FilesSection({
     await runExport([track.id], folder, settings);
   };
 
+  const discardCopy = async () => {
+    const ok = await confirmAction({
+      title: "Discard the copy?",
+      body: "This deletes the converted FLAC. The original isn't touched.",
+      confirmLabel: "Discard",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await backend.discardConversion(track.id);
+    } catch (error) {
+      notifyError(`Couldn't discard the copy: ${errorMessage(error)}`);
+    }
+    await loadDetails(track.id);
+  };
+
   const convert = async () => {
     let plan;
     try {
@@ -321,11 +337,7 @@ function FilesSection({
           <button
             type="button"
             className="link-button"
-            onClick={() =>
-              void backend
-                .discardConversion(track.id)
-                .then(() => loadDetails(track.id))
-            }
+            onClick={() => void discardCopy()}
           >
             Discard the copy
           </button>

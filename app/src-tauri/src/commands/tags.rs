@@ -5,9 +5,9 @@ use overtone_core::fs::ProtectedRoots;
 use overtone_core::library::{COMMENT_FIELD, Library, LibraryError};
 use overtone_core::model::TrackId;
 use overtone_core::tags::{self, CommentChange, MirrorReport};
-use tauri::State;
+use tauri::{AppHandle, Manager, Runtime, State};
 
-use super::parse_vibe_core;
+use super::{join_error, parse_vibe_core};
 use crate::error::CommandError;
 use crate::state::AppState;
 
@@ -40,12 +40,15 @@ pub fn plan(state: &AppState, vibe: Option<&str>) -> Result<Vec<CommentChange>, 
     })
 }
 
-/// Re-plans so the write matches the files now, then writes.
+/// Re-plans so the write matches the files now, then writes. Claims the
+/// background job slot, because two jobs rewriting one file at once would lose
+/// the first one's change.
 pub fn apply(
     state: &AppState,
     vibe: Option<&str>,
     roots: &ProtectedRoots,
 ) -> Result<MirrorReport, CommandError> {
+    let _slot = state.start_audit()?;
     state.with_own_library(|library| {
         let ids = mirror_selection(library, vibe)?;
         let changes = tags::plan_vibe_mirroring(library, &ids)?;
@@ -53,7 +56,9 @@ pub fn apply(
     })
 }
 
+/// Puts the original Comments back, in the background job slot like [`apply`].
 pub fn restore(state: &AppState, roots: &ProtectedRoots) -> Result<MirrorReport, CommandError> {
+    let _slot = state.start_audit()?;
     state.with_own_library(|library| {
         let ids = library.tracks_with_tag_snapshot(COMMENT_FIELD)?;
         Ok(tags::restore_original_comments(library, &ids, roots))
@@ -68,17 +73,29 @@ pub fn plan_tag_mirror(
     plan(&state, vibe.as_deref())
 }
 
-#[tauri::command(async)]
-pub fn apply_tag_mirror(
-    state: State<'_, AppState>,
+#[tauri::command]
+pub async fn apply_tag_mirror<R: Runtime>(
+    app: AppHandle<R>,
     vibe: Option<String>,
 ) -> Result<MirrorReport, CommandError> {
-    apply(&state, vibe.as_deref(), ProtectedRoots::global())
+    tauri::async_runtime::spawn_blocking(move || {
+        apply(
+            &app.state::<AppState>(),
+            vibe.as_deref(),
+            ProtectedRoots::global(),
+        )
+    })
+    .await
+    .map_err(|err| join_error(&err))?
 }
 
-#[tauri::command(async)]
-pub fn restore_comments(state: State<'_, AppState>) -> Result<MirrorReport, CommandError> {
-    restore(&state, ProtectedRoots::global())
+#[tauri::command]
+pub async fn restore_comments<R: Runtime>(app: AppHandle<R>) -> Result<MirrorReport, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        restore(&app.state::<AppState>(), ProtectedRoots::global())
+    })
+    .await
+    .map_err(|err| join_error(&err))?
 }
 
 #[cfg(test)]
@@ -121,6 +138,15 @@ mod tests {
             plan(&state, Some("a%%b")).expect_err("bad").code,
             "invalid_vibe"
         );
+
+        // Another job may be rewriting the same files.
+        let file = tracks(&state).expect("tracks")[0].path.clone();
+        let before = std::fs::read(&file).expect("read");
+        let job = state.start_audit().expect("slot");
+        assert_eq!(apply(&state, None, &none).expect_err("busy").code, "busy");
+        assert_eq!(restore(&state, &none).expect_err("busy").code, "busy");
+        assert_eq!(std::fs::read(&file).expect("read"), before);
+        drop(job);
 
         let report = apply(&state, None, &none).expect("apply");
         assert_eq!(report.written, vec![ids[0]]);

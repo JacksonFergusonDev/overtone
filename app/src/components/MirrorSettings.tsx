@@ -551,7 +551,15 @@ function Mirror({
           <button
             type="button"
             className="btn"
-            onClick={() => void backend.mirrorCancel()}
+            onClick={() =>
+              void backend
+                .mirrorCancel()
+                .catch((error: unknown) =>
+                  notifyError(
+                    `Couldn't stop the mirror: ${errorMessage(error)}`,
+                  ),
+                )
+            }
           >
             <Square size={14} aria-hidden="true" />
             Stop
