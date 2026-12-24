@@ -82,7 +82,11 @@ export function CollectionImportView() {
   const playlist = sameSource ? preview?.playlists[active] : undefined;
 
   const refresh = useCallback(
-    async (requested: CollectionSource[], combineFolders: string[]) => {
+    async (
+      requested: CollectionSource[],
+      combineFolders: string[],
+      rescan = false,
+    ) => {
       if (requested.length === 0) {
         setReview(null);
         setResult(null);
@@ -94,7 +98,11 @@ export function CollectionImportView() {
       setError(null);
       setResult(null);
       try {
-        const next = await backend.previewCollection(requested, combineFolders);
+        const next = await backend.previewCollection(
+          requested,
+          combineFolders,
+          rescan,
+        );
         if (requestedVersion !== version.current) return;
         setReview(next);
         setSources(next.preview.sources);
@@ -121,7 +129,10 @@ export function CollectionImportView() {
       result
     )
       return;
-    const timer = window.setTimeout(() => void refresh(sources, combine), 350);
+    const timer = window.setTimeout(
+      () => void refresh(sources, combine, stale),
+      350,
+    );
     return () => window.clearTimeout(timer);
   }, [
     changed,
@@ -326,6 +337,7 @@ export function CollectionImportView() {
                   void refresh(
                     sources.map((source) => ({ ...source, rules: null })),
                     combine,
+                    true,
                   )
                 }
               >
@@ -348,7 +360,7 @@ export function CollectionImportView() {
                     type="button"
                     className="btn btn-small"
                     disabled={busy !== null}
-                    onClick={() => void refresh(sources, combine)}
+                    onClick={() => void refresh(sources, combine, true)}
                   >
                     Refresh preview
                   </button>
@@ -427,11 +439,25 @@ export function CollectionImportView() {
                     key={source.path}
                     kind={source.kind}
                     preview={playlist}
-                    foldersChanged={sources.some(
+                    sourcesChanged={sources.some(
                       (entry, index) =>
-                        entry.kind === "folder" &&
-                        entry !== preview?.sources[index],
+                        index !== active && entry !== preview?.sources[index],
                     )}
+                    replaces={
+                      source.kind === "rekordbox" ? source.replaces : undefined
+                    }
+                    continueFrom={(path) => {
+                      if (source.kind !== "rekordbox") return;
+                      editPreview();
+                      // Without rules, the preview loads the saved ones.
+                      setSources(
+                        sources.map((item, index) =>
+                          index === active
+                            ? { ...source, rules: null, replaces: path }
+                            : item,
+                        ),
+                      );
+                    }}
                     rules={source.rules}
                     folders={preview?.folders ?? []}
                     vibes={vibes}

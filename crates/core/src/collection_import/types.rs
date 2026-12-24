@@ -99,9 +99,6 @@ pub struct CollectionPreview {
     pub patterns: Vec<CollectionPattern>,
     pub rules: CollectionRules,
     pub previously_imported: bool,
-    pub new_tracks: usize,
-    pub assignments: usize,
-    pub index_only: usize,
     pub skipped: usize,
     pub previously_present: Vec<String>,
     pub collisions: Vec<VibePath>,
@@ -135,6 +132,11 @@ pub enum CollectionSource {
     Rekordbox {
         path: String,
         rules: Option<PlaylistRules>,
+        /// The earlier export this one takes over from. Its saved rules and
+        /// import history move here when the import is applied.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        replaces: Option<String>,
     },
 }
 
@@ -150,9 +152,20 @@ pub struct PlaylistRules {
 pub enum PlaylistAction {
     Ignore,
     IndexOnly,
-    Folder { root: String, relative: String },
-    Existing { vibe_id: VibeId },
-    New { path: String },
+    /// Whichever vibe this folder maps to, so the group follows the folder
+    /// while its rule is edited. Saved as [`Self::Existing`].
+    Folder {
+        root: String,
+        relative: String,
+    },
+    Existing {
+        vibe_id: VibeId,
+    },
+    /// A vibe this import creates. Groups that name the same path share it.
+    /// Saved as [`Self::Existing`].
+    New {
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -168,11 +181,13 @@ pub enum PlaylistMatchBasis {
 #[ts(export)]
 pub struct PlaylistMatch {
     pub basis: PlaylistMatchBasis,
-    pub root: String,
-    pub relative: String,
+    /// The choice that accepts this suggestion.
+    pub action: PlaylistAction,
     pub destination: VibePath,
     pub shared: usize,
-    pub folder_tracks: usize,
+    /// Tracks the vibe would hold without this group. Counts the whole branch
+    /// when the names match, and direct tracks otherwise.
+    pub vibe_tracks: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -181,13 +196,26 @@ pub struct PlaylistGroup {
     pub key: String,
     pub label: String,
     pub suggested_path: String,
+    /// Overtone wrote this group when it synced your vibes. It stays out
+    /// unless the DJ maps it.
+    pub exported: bool,
     pub skipped: usize,
     pub can_create: bool,
     pub tracks: usize,
     pub unavailable: Vec<ScanFailure>,
     pub destination: Option<VibePath>,
+    /// Other crates and playlists in this import that feed the same vibe.
+    pub shared_with: Vec<String>,
     pub suggestion: Option<PlaylistMatch>,
     pub removed: Vec<String>,
+}
+
+/// An export imported before from another file, with playlists in common.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct EarlierExport {
+    pub path: String,
+    pub playlists: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -196,6 +224,7 @@ pub struct PlaylistPreview {
     pub groups: Vec<PlaylistGroup>,
     pub issues: Vec<String>,
     pub notices: Vec<String>,
+    pub earlier_exports: Vec<EarlierExport>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

@@ -2,4 +2,9 @@
 import type { CollectionRules } from "./CollectionRules";
 import type { PlaylistRules } from "./PlaylistRules";
 
-export type CollectionSource = { "kind": "folder", path: string, rules: CollectionRules | null, } | { "kind": "serato", path: string, rules: PlaylistRules | null, } | { "kind": "rekordbox", path: string, rules: PlaylistRules | null, };
+export type CollectionSource = { "kind": "folder", path: string, rules: CollectionRules | null, } | { "kind": "serato", path: string, rules: PlaylistRules | null, } | { "kind": "rekordbox", path: string, rules: PlaylistRules | null, 
+/**
+ * The earlier export this one takes over from. Its saved rules and
+ * import history move here when the import is applied.
+ */
+replaces?: string, };

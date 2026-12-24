@@ -3,4 +3,13 @@ import type { PlaylistMatch } from "./PlaylistMatch";
 import type { ScanFailure } from "./ScanFailure";
 import type { VibePath } from "./VibePath";
 
-export type PlaylistGroup = { key: string, label: string, suggested_path: string, skipped: number, can_create: boolean, tracks: number, unavailable: Array<ScanFailure>, destination: VibePath | null, suggestion: PlaylistMatch | null, removed: Array<string>, };
+export type PlaylistGroup = { key: string, label: string, suggested_path: string, 
+/**
+ * Overtone wrote this group when it synced your vibes. It stays out
+ * unless the DJ maps it.
+ */
+exported: boolean, skipped: number, can_create: boolean, tracks: number, unavailable: Array<ScanFailure>, destination: VibePath | null, 
+/**
+ * Other crates and playlists in this import that feed the same vibe.
+ */
+shared_with: Array<string>, suggestion: PlaylistMatch | null, removed: Array<string>, };

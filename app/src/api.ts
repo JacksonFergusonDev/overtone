@@ -685,8 +685,17 @@ export const commands = {
       trackIds,
       onProgress: channel(onProgress),
     }),
-  previewCollection: (sources: CollectionSource[], combineFolders: string[]) =>
-    invoke<CollectionReview>("preview_collection", { sources, combineFolders }),
+  /** Sources already read in this review are reused unless `rescan` is set. */
+  previewCollection: (
+    sources: CollectionSource[],
+    combineFolders: string[],
+    rescan: boolean,
+  ) =>
+    invoke<CollectionReview>("preview_collection", {
+      sources,
+      combineFolders,
+      rescan,
+    }),
   importCollection: (revision: number) =>
     invoke<CollectionImportResult>("import_collection", { revision }),
   importPaths: (paths: string[]) =>

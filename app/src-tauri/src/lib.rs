@@ -437,7 +437,7 @@ mod tests {
             request(
                 &key,
                 "preview_collection",
-                serde_json::json!({ "sources": [{ "kind": "folder", "path": source, "rules": null }], "combineFolders": [] }),
+                serde_json::json!({ "sources": [{ "kind": "folder", "path": source, "rules": null }], "combineFolders": [], "rescan": false }),
             ),
         )
         .expect("plan collection IPC")

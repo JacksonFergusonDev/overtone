@@ -15,7 +15,7 @@ const playlistActionLabels = {
   ignore: "Ignored",
   index_only: "Index only",
   new: "Make vibe",
-  folder: "Folder vibe",
+  folder: "Use vibe",
   existing: "Use vibe",
 };
 
@@ -25,17 +25,22 @@ const reasons = {
   tracks: "Track overlap only",
 };
 
+function namedMatch(group: PlaylistGroup) {
+  return group.suggestion && group.suggestion.basis !== "tracks"
+    ? group.suggestion
+    : undefined;
+}
+
 function proposal(group: PlaylistGroup): PlaylistAction | undefined {
-  if (group.skipped || group.unavailable.length) return;
-  const match = group.suggestion;
-  if (match && match.basis !== "tracks") {
-    return { kind: "folder", root: match.root, relative: match.relative };
-  }
+  if (group.exported || group.skipped || group.unavailable.length) return;
+  const match = namedMatch(group);
+  if (match) return match.action;
   if (group.can_create) return { kind: "new", path: group.suggested_path };
 }
 
 function pendingLabel(group: PlaylistGroup, proposed?: PlaylistAction) {
-  if (proposed?.kind === "folder") return "Folder match";
+  if (group.exported) return "Synced by Overtone";
+  if (proposed && namedMatch(group)) return "Vibe match";
   if (group.skipped) return "Skipped tracks";
   if (group.unavailable.length) return "Unavailable";
   if (group.suggestion?.basis === "tracks")
@@ -49,17 +54,23 @@ export function CollectionPlaylistEditor({
   preview,
   rules,
   folders,
-  foldersChanged,
+  sourcesChanged,
   vibes,
   setRules,
+  replaces,
+  continueFrom,
 }: {
   kind: "serato" | "rekordbox";
   preview: PlaylistPreview;
   rules: PlaylistRules;
   folders: readonly CollectionPreview[];
-  foldersChanged: boolean;
+  /** Another source was edited, so the suggestions here are out of date. */
+  sourcesChanged: boolean;
   vibes: readonly Vibe[];
   setRules: (rules: PlaylistRules) => void;
+  /** The earlier export whose saved choices this one takes over. */
+  replaces?: string;
+  continueFrom: (path: string | undefined) => void;
 }) {
   const [tree, setTree] = useState(true);
   const [selectedGroup, selectGroup] = useState<string>();
@@ -72,12 +83,13 @@ export function CollectionPlaylistEditor({
     const action = Object.hasOwn(rules.groups, group.key)
       ? rules.groups[group.key]
       : undefined;
-    const proposed = action || foldersChanged ? undefined : proposal(group);
+    const proposed = action || sourcesChanged ? undefined : proposal(group);
     const status = action
       ? playlistActionLabels[action.kind]
-      : foldersChanged
+      : sourcesChanged
         ? "Updating preview"
         : pendingLabel(group, proposed);
+    const matched = Boolean(proposed && namedMatch(group));
     let parent: string | null = null;
     for (let index = 0; index < parts.length; index++) {
       const id = JSON.stringify(parts.slice(0, index + 1));
@@ -89,24 +101,30 @@ export function CollectionPlaylistEditor({
           label: parts[index],
           title: parts.slice(0, index + 1).join(" / "),
           status: leaf ? status : "Folder",
-          detail:
-            leaf && proposed?.kind === "folder"
-              ? group.suggestion?.destination
-              : undefined,
+          detail: leaf && matched ? group.suggestion?.destination : undefined,
           tone: leaf
             ? (action?.kind ??
-              (proposed?.kind === "folder" ? "match" : "pending"))
+              (matched ? "match" : group.exported ? "ignore" : "pending"))
             : undefined,
           tracks: leaf ? group.tracks : undefined,
         });
       }
       parent = id;
     }
-    return { group, action, proposed, status, id: JSON.stringify(parts) };
+    return {
+      group,
+      action,
+      proposed,
+      matched,
+      status,
+      id: JSON.stringify(parts),
+    };
   });
-  const matches = rows.filter((row) => row.proposed?.kind === "folder");
-  const separate = rows.filter((row) => row.proposed?.kind === "new");
-  const pending = rows.filter((row) => !row.action && row.group.tracks > 0);
+  const matches = rows.filter((row) => row.matched);
+  const separate = rows.filter((row) => row.proposed && !row.matched);
+  const undecided = rows.filter((row) => !row.action && row.group.tracks > 0);
+  const pending = undecided.filter((row) => !row.group.exported);
+  const exported = undecided.length - pending.length;
   const individual = pending.length - matches.length - separate.length;
   const noun = kind === "serato" ? "crate" : "playlist";
   const accept = (choices: typeof rows) => {
@@ -144,7 +162,7 @@ export function CollectionPlaylistEditor({
   };
 
   const groupEditor = (
-    { group, action, status, proposed }: (typeof rows)[number],
+    { group, action, status, proposed, matched }: (typeof rows)[number],
     inTree: boolean,
   ) => {
     const selected =
@@ -157,7 +175,7 @@ export function CollectionPlaylistEditor({
         : action?.kind === "existing"
           ? `vibe:${action.vibe_id}`
           : (action?.kind ?? "pending");
-    const suggestion = foldersChanged ? null : group.suggestion;
+    const suggestion = sourcesChanged ? null : group.suggestion;
     return (
       <section
         className={inTree ? undefined : "collection-folder"}
@@ -271,6 +289,15 @@ export function CollectionPlaylistEditor({
         </div>
         <div className="small">
           {!action && !inTree && <strong>{status}</strong>}
+          {!action && group.exported && (
+            <p>
+              Overtone made this from your vibes. It stays out unless you choose
+              a mapping.
+            </p>
+          )}
+          {action && group.shared_with.length > 0 && (
+            <p>Shares its vibe with {group.shared_with.join(", ")}</p>
+          )}
           {action?.kind === "folder" && (
             <p>
               Assign to{" "}
@@ -284,7 +311,7 @@ export function CollectionPlaylistEditor({
                 group.destination}
             </p>
           )}
-          {!action && proposed?.kind === "new" && (
+          {!action && !matched && proposed?.kind === "new" && (
             <button
               type="button"
               className="btn btn-small collection-choice"
@@ -298,19 +325,13 @@ export function CollectionPlaylistEditor({
               <p>
                 {reasons[suggestion.basis]} · {suggestion.shared} of{" "}
                 {group.tracks} tracks shared with {suggestion.destination} (
-                {suggestion.folder_tracks} in{" "}
-                {suggestion.basis === "tracks" ? "folder" : "branch"})
+                {suggestion.vibe_tracks} in{" "}
+                {suggestion.basis === "tracks" ? "vibe" : "branch"})
               </p>
               <button
                 className="btn btn-small collection-choice"
                 type="button"
-                onClick={() =>
-                  edit(group.key, {
-                    kind: "folder",
-                    root: suggestion.root,
-                    relative: suggestion.relative,
-                  })
-                }
+                onClick={() => edit(group.key, suggestion.action)}
               >
                 Use {suggestion.destination}
               </button>
@@ -336,16 +357,54 @@ export function CollectionPlaylistEditor({
           {issue}
         </p>
       ))}
-      {folders.length > 0 && folderOptions.size === 0 && (
+      {replaces ? (
+        <p className="small">
+          Continuing from {replaces}. Its saved choices move to this export when
+          you apply the import.{" "}
+          <button
+            type="button"
+            className="btn btn-small"
+            onClick={() => continueFrom(undefined)}
+          >
+            Start fresh instead
+          </button>
+        </p>
+      ) : (
+        preview.earlier_exports.length > 0 && (
+          <section
+            className="collection-proposals"
+            aria-label="Earlier Rekordbox exports"
+          >
+            <strong>Is this a newer copy of an export you imported?</strong>
+            <p className="small">
+              Continue from it to keep the choices you made for each playlist.
+            </p>
+            {preview.earlier_exports.map(({ path, playlists }) => (
+              <button
+                key={path}
+                type="button"
+                className="btn btn-small collection-choice"
+                onClick={() => continueFrom(path)}
+              >
+                Continue from {path} · {playlists}{" "}
+                {playlists === 1 ? "playlist" : "playlists"} in common
+              </button>
+            ))}
+          </section>
+        )
+      )}
+      {exported > 0 && (
         <p className="dim small">
-          Map a music folder to a vibe and refresh the preview to find matches
-          here.
+          {exported} {noun}
+          {exported === 1 ? "" : "s"} synced by Overtone{" "}
+          {exported === 1 ? "is" : "are"} left out, because{" "}
+          {exported === 1 ? "it came" : "they came"} from your vibes.
         </p>
       )}
-      {foldersChanged && (
-        <p className="dim small">Comparing the updated folder rules…</p>
+      {sourcesChanged && (
+        <p className="dim small">Comparing the updated rules…</p>
       )}
-      {pending.length > 0 && !foldersChanged && (
+      {pending.length > 0 && !sourcesChanged && (
         <section
           className="collection-proposals"
           aria-label="Suggested mappings"
@@ -355,9 +414,10 @@ export function CollectionPlaylistEditor({
             {pending.length === 1 ? "" : "s"} awaiting a decision
           </strong>
           <p className="small">
-            Folder matches share tracks and a name or genre alias. Create
-            separate vibes to keep additional memberships. Unconfirmed {noun}s
-            stay out of this import.
+            Matches share most of their tracks and a name or genre alias with a
+            vibe you have, or one this import would create. Create separate
+            vibes to keep additional memberships. Unconfirmed {noun}s stay out
+            of this import.
           </p>
           <div className="collection-toolbar">
             {matches.length > 0 && (
@@ -366,7 +426,7 @@ export function CollectionPlaylistEditor({
                 className="btn btn-small btn-primary"
                 onClick={() => accept(matches)}
               >
-                Use {matches.length} folder{" "}
+                Use {matches.length} vibe{" "}
                 {matches.length === 1 ? "match" : "matches"}
               </button>
             )}

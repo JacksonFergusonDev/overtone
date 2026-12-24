@@ -23,6 +23,22 @@ pub(super) struct Group {
 
 pub(super) type Groups = BTreeMap<String, Group>;
 
+/// Whether Overtone wrote this group itself. Syncing puts every vibe under one
+/// top-level crate or playlist folder that Overtone owns.
+pub(super) fn is_export(labels: &[String]) -> bool {
+    #[cfg(feature = "dj-sync")]
+    {
+        labels
+            .first()
+            .is_some_and(|label| label == crate::sync::ROOT_FOLDER)
+    }
+    #[cfg(not(feature = "dj-sync"))]
+    {
+        let _ = labels;
+        false
+    }
+}
+
 pub(super) fn read(source: &CollectionSource) -> Result<(Groups, Vec<String>), CoreError> {
     #[cfg(feature = "dj-sync")]
     {

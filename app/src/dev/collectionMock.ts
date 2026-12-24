@@ -104,15 +104,6 @@ function mockFolderPreview(
         ],
       },
     ],
-    new_tracks: folders
-      .filter((folder) => folder.action.kind !== "skip")
-      .reduce((sum, folder) => sum + folder.direct, 0),
-    assignments: folders
-      .filter((folder) => folder.destination)
-      .reduce((sum, folder) => sum + folder.direct, 0),
-    index_only: folders
-      .filter((folder) => !folder.destination && folder.action.kind !== "skip")
-      .reduce((sum, folder) => sum + folder.direct, 0),
     skipped: folders
       .filter((folder) => folder.action.kind === "skip")
       .reduce((sum, folder) => sum + folder.direct, 0),
@@ -151,6 +142,7 @@ export function mockCollectionReview(
     playlists.push({
       issues: [],
       notices: [],
+      earlier_exports: [],
       groups: labels.map((label) => {
         const key =
           source.kind === "serato"
@@ -161,6 +153,8 @@ export function mockCollectionReview(
           key,
           label,
           tracks: 3,
+          exported: false,
+          shared_with: [],
           skipped: 0,
           can_create: true,
           suggested_path: label.replaceAll(" / ", "/"),
@@ -170,11 +164,14 @@ export function mockCollectionReview(
             folder?.destination && !action && label === "D&B"
               ? {
                   basis: "genre_alias",
-                  root: folder.root,
-                  relative: folder.relative,
+                  action: {
+                    kind: "folder",
+                    root: folder.root,
+                    relative: folder.relative,
+                  },
                   destination: folder.destination,
                   shared: 3,
-                  folder_tracks: folder.total,
+                  vibe_tracks: folder.total,
                 }
               : null,
           destination:
@@ -188,6 +185,11 @@ export function mockCollectionReview(
     });
     return { ...source, rules };
   });
+  const rows = folders
+    .flatMap((preview) => preview.folders)
+    .filter((folder) => folder.action.kind !== "skip");
+  const count = (list: typeof rows) =>
+    list.reduce((sum, folder) => sum + folder.direct, 0);
   return {
     revision,
     preview: {
@@ -196,9 +198,9 @@ export function mockCollectionReview(
       playlists,
       combine_folders,
       folder_collisions: [],
-      new_tracks: folders.reduce((sum, folder) => sum + folder.new_tracks, 0),
-      assignments: folders.reduce((sum, folder) => sum + folder.assignments, 0),
-      index_only: folders.reduce((sum, folder) => sum + folder.index_only, 0),
+      new_tracks: count(rows),
+      assignments: count(rows.filter((folder) => folder.destination)),
+      index_only: count(rows.filter((folder) => !folder.destination)),
     },
   };
 }

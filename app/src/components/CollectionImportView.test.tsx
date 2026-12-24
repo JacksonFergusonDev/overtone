@@ -76,6 +76,7 @@ it("requires a fresh preview after a batch edit and applies the approved revisio
       }),
     ],
     [],
+    false,
   );
   await user.click(apply);
   expect(backend.importCollection).toHaveBeenCalledExactlyOnceWith(2);
@@ -116,6 +117,7 @@ it("treats alias suggestions as edits that need a reviewed preview", async () =>
       }),
     ],
     [],
+    false,
   );
   expect(await screen.findByText("Create Drum and Bass")).toBeInTheDocument();
   expect(backend.importCollection).not.toHaveBeenCalled();
@@ -135,7 +137,7 @@ it("reviews a bulk match before applying a joint folder and crate import", async
   ).toBeChecked();
   await user.click(screen.getByRole("button", { name: "Add Serato crates" }));
   expect(
-    await screen.findByRole("button", { name: "Use 1 folder match" }),
+    await screen.findByRole("button", { name: "Use 1 vibe match" }),
   ).toBeVisible();
   const sources = screen.getByRole("group", { name: "Selected sources" });
   await user.click(
@@ -145,7 +147,7 @@ it("reviews a bulk match before applying a joint folder and crate import", async
   await user.click(
     within(sources).getByRole("button", { name: /Serato crates/ }),
   );
-  expect(screen.getByTitle("D&B")).toHaveTextContent("Folder match");
+  expect(screen.getByTitle("D&B")).toHaveTextContent("Vibe match");
   expect(screen.getByTitle("After Hours")).toHaveTextContent("Separate vibe");
   await user.click(screen.getByTitle("D&B"));
   expect(
@@ -157,7 +159,7 @@ it("reviews a bulk match before applying a joint folder and crate import", async
       name: "Import action for D&B",
     }),
   ).toHaveValue("pending");
-  await user.click(screen.getByRole("button", { name: "Use 1 folder match" }));
+  await user.click(screen.getByRole("button", { name: "Use 1 vibe match" }));
   await user.click(
     screen.getByRole("button", { name: "Create 1 separate vibe" }),
   );
@@ -182,6 +184,7 @@ it("reviews a bulk match before applying a joint folder and crate import", async
       }),
     ],
     [],
+    false,
   );
   expect(await screen.findByText(/^Assign to /)).toBeVisible();
   expect(screen.getByRole("button", { name: "Apply import" })).toBeEnabled();
@@ -314,4 +317,71 @@ it("keeps edits made while an automatic preview is in flight", async () => {
   expect(batch).toHaveValue("index_only");
   expect(backend.previewCollection).toHaveBeenCalledTimes(3);
   expect(backend.importCollection).not.toHaveBeenCalled();
+});
+
+it("offers to continue from an earlier export and keeps synced playlists out", async () => {
+  const xml = "/mock/rekordbox.xml";
+  const earlier = "/mock/november.xml";
+  backend.previewCollection.mockImplementation(async (sources, combine) => {
+    const review = mockCollectionReview(sources, combine);
+    const [source] = review.preview.sources;
+    const playlists = review.preview.playlists[0]!;
+    if (source.kind === "rekordbox" && !source.replaces) {
+      playlists.earlier_exports = [{ path: earlier, playlists: 4 }];
+    }
+    playlists.groups.push({
+      ...playlists.groups[0],
+      key: JSON.stringify(["Overtone", "Dubs"]),
+      label: "Overtone / Dubs",
+      exported: true,
+      can_create: false,
+    });
+    return review;
+  });
+  const { user } = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Import Collection" }));
+  await user.click(screen.getByRole("button", { name: "Add Rekordbox XML" }));
+  expect(
+    await screen.findByText(/1 playlist synced by Overtone is left out/),
+  ).toBeVisible();
+  expect(screen.getByText("1 playlist awaiting a decision")).toBeVisible();
+  expect(screen.getByTitle("Overtone / Dubs")).toHaveTextContent(
+    "Synced by Overtone",
+  );
+  await user.click(
+    screen.getByRole("button", { name: /Continue from .*november\.xml/ }),
+  );
+  await waitFor(() =>
+    expect(backend.previewCollection).toHaveBeenLastCalledWith(
+      [{ kind: "rekordbox", path: xml, rules: null, replaces: earlier }],
+      [],
+      false,
+    ),
+  );
+  expect(await screen.findByText(/^Continuing from /)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Start fresh instead" }));
+  expect(
+    await screen.findByRole("button", { name: /Continue from/ }),
+  ).toBeVisible();
+});
+
+it("reads the sources again only when asked", async () => {
+  backend.previewCollection.mockImplementation(async (sources, combine) =>
+    mockCollectionReview(sources, combine),
+  );
+  const { user } = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Import Collection" }));
+  await user.click(screen.getByRole("button", { name: "Add music folders" }));
+  await user.selectOptions(
+    await screen.findByLabelText("Batch action for everything else"),
+    "skip",
+  );
+  await waitFor(() =>
+    expect(backend.previewCollection).toHaveBeenCalledTimes(2),
+  );
+  expect(backend.previewCollection.mock.lastCall?.[2]).toBe(false);
+  const refresh = screen.getByRole("button", { name: "Refresh preview" });
+  await waitFor(() => expect(refresh).toBeEnabled());
+  await user.click(refresh);
+  expect(backend.previewCollection.mock.lastCall?.[2]).toBe(true);
 });

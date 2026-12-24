@@ -10,22 +10,21 @@ use serde::{Deserialize, Serialize};
 use tempfile::Builder;
 
 use crate::CoreError;
-use crate::scan::{
-    CollectionFiles, FoundFile, ScanFailure, is_readable, read_file, walk_collection,
-};
+use crate::scan::{FoundFile, ScanFailure, is_readable, read_file};
 
-use super::dj_sources::{self, Groups, Reference};
-use super::playlist_matching::FolderEvidence;
+use super::snapshot::{CollectionScan, REKORDBOX_PREFIX, ScannedGroup, Snapshot, source_key};
+use super::vibe_matching::{GroupMembers, VibeTargets};
 use super::{
     CollectionBatchPreview, CollectionImportResult, CollectionPlan, CollectionSource, Destination,
-    FolderAction, PlaylistAction, PlaylistGroup, PlaylistPreview, PlaylistRules, Profile, by_id,
-    fail, needs_read, plan_from,
+    EarlierExport, FolderAction, PlaylistAction, PlaylistGroup, PlaylistMatch, PlaylistMatchBasis,
+    PlaylistPreview, PlaylistRules, Profile, by_id, fail, needs_read, plan_from,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 struct PlaylistProfile {
+    /// Mapped groups always name an existing vibe here, so they follow it when
+    /// it is renamed or moved.
     rules: PlaylistRules,
-    destinations: BTreeMap<String, VibeId>,
     members: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -38,6 +37,8 @@ enum SavedProfile {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SourceProfile {
     key: String,
+    /// The earlier source whose saved rules and history move to `key`.
+    replaces: Option<String>,
     raw: Option<String>,
     next: SavedProfile,
     destinations: BTreeMap<String, Destination>,
@@ -48,25 +49,35 @@ impl SourceProfile {
         &self,
         mut resolve: impl FnMut(&Destination) -> Option<VibeId>,
     ) -> Result<String, CoreError> {
-        let mut profile = self.next.clone();
-        let ids = match &mut profile {
-            SavedProfile::Folder(profile) => &mut profile.destinations,
-            SavedProfile::Playlist(profile) => &mut profile.destinations,
-        };
-        for (key, destination) in &self.destinations {
-            if let Some(id) = resolve(destination) {
-                ids.insert(key.clone(), id);
+        let resolved = self
+            .destinations
+            .iter()
+            .filter_map(|(key, destination)| Some((key.clone(), resolve(destination)?)));
+        match self.next.clone() {
+            SavedProfile::Folder(mut profile) => {
+                profile.destinations.extend(resolved);
+                serde_json::to_string(&profile)
             }
-        }
-        match &profile {
-            SavedProfile::Folder(profile) => serde_json::to_string(profile),
-            SavedProfile::Playlist(profile) => serde_json::to_string(profile),
+            SavedProfile::Playlist(mut profile) => {
+                let groups = &mut profile.rules.groups;
+                resolved.for_each(|(key, vibe_id)| {
+                    groups.insert(key, PlaylistAction::Existing { vibe_id });
+                });
+                // The remaining ones belong to groups that are gone.
+                groups.retain(|_, action| {
+                    !matches!(
+                        action,
+                        PlaylistAction::Folder { .. } | PlaylistAction::New { .. }
+                    )
+                });
+                serde_json::to_string(&profile)
+            }
         }
         .map_err(|err| fail(format!("Couldn't save the collection rules. {err}")))
     }
 
     fn unchanged(&self) -> Result<bool, CoreError> {
-        if self.destinations.values().any(|dest| dest.id.is_none()) {
+        if self.replaces.is_some() || self.destinations.values().any(|dest| dest.id.is_none()) {
             return Ok(false);
         }
         Ok(self.raw.as_deref() == Some(self.encode(|dest| dest.id)?.as_str()))
@@ -98,6 +109,10 @@ impl BatchFile {
         needs_read(&self.file, self.stored.as_ref())
     }
 
+    fn may_be_assigned(&self) -> bool {
+        self.stored.is_some() && !self.assignments.is_empty()
+    }
+
     fn add(&mut self, destination: &Destination, source: usize, group: &str) {
         self.assignments
             .entry(destination.path.slug())
@@ -121,107 +136,12 @@ pub struct CollectionBatchPlan {
     files: BTreeMap<String, BatchFile>,
 }
 
-enum Snapshot {
-    Folder(CollectionFiles),
-    Playlist {
-        key: String,
-        groups: Groups,
-        notices: Vec<String>,
-    },
-}
-
-fn snapshot(source: &mut CollectionSource, excluded: &[String]) -> Result<Snapshot, CoreError> {
-    let (kind, path) = match source {
-        CollectionSource::Folder { path, .. } => {
-            let snapshot = walk_collection(Path::new(path), excluded)?;
-            path.clone_from(&snapshot.root);
-            return Ok(Snapshot::Folder(snapshot));
-        }
-        CollectionSource::Serato { path, .. } => ("serato", path),
-        CollectionSource::Rekordbox { path, .. } => ("rekordbox", path),
-    };
-    let canonical = std::fs::canonicalize(&*path).map_err(|err| fail(format!("{path} · {err}")))?;
-    if kind == "serato" && !canonical.ends_with("Subcrates") {
-        return Err(fail("Choose Serato’s Subcrates folder."));
-    }
-    canonical
-        .to_str()
-        .ok_or_else(|| fail("The source path is not valid UTF-8."))?
-        .clone_into(path);
-    let key = format!("{kind}:{path}");
-    let (groups, notices) = dj_sources::read(source)?;
-    Ok(Snapshot::Playlist {
-        key,
-        groups,
-        notices,
-    })
-}
-
-struct Discovery {
-    snapshots: Vec<Snapshot>,
-    references: HashMap<Reference, Result<FoundFile, ScanFailure>>,
-}
-
-fn discover(sources: &mut [CollectionSource], excluded: &[String]) -> Result<Discovery, CoreError> {
-    if sources.is_empty() {
-        return Err(fail("Add at least one collection source."));
-    }
-    let mut keys = HashSet::new();
-    let mut references = HashMap::new();
-    let snapshots = sources
-        .iter_mut()
-        .map(|source| {
-            let found = snapshot(source, excluded)?;
-            let key = match &found {
-                Snapshot::Folder(files) => &files.root,
-                Snapshot::Playlist { key, groups, .. } => {
-                    for reference in groups.values().flat_map(|group| &group.references) {
-                        references
-                            .entry(reference.clone())
-                            .or_insert_with(|| dj_sources::resolve(reference, excluded));
-                    }
-                    key
-                }
-            };
-            if !keys.insert(key.clone()) {
-                return Err(fail(format!("The same source was selected twice · {key}")));
-            }
-            Ok(found)
-        })
-        .collect::<Result<_, _>>()?;
-    Ok(Discovery {
-        snapshots,
-        references,
-    })
-}
-
 pub fn plan_collection_batch(
     library: &Library,
-    mut sources: Vec<CollectionSource>,
+    sources: Vec<CollectionSource>,
     combine_folders: Vec<VibePath>,
 ) -> Result<CollectionBatchPlan, CoreError> {
-    let excluded = library.set_folders()?;
-    let snapshots = discover(&mut sources, &excluded)?;
-    plan_batch(library, sources, snapshots, combine_folders)
-}
-
-pub(super) fn single_folder_batch(
-    library: &Library,
-    original: &CollectionPlan,
-) -> Result<CollectionBatchPlan, CoreError> {
-    let mut sources = vec![CollectionSource::Folder {
-        path: original.preview.root.clone(),
-        rules: Some(original.preview.rules.clone()),
-    }];
-    let excluded = library.set_folders()?;
-    let snapshots = discover(&mut sources, &excluded)?;
-    let [Snapshot::Folder(files)] = snapshots.snapshots.as_slice() else {
-        unreachable!("single folder source")
-    };
-    if plan_from(library, files.clone(), Some(original.preview.rules.clone()))? != *original {
-        return Err(CoreError::CollectionChanged);
-    }
-    plan_batch(library, sources, snapshots, Vec::new())
+    CollectionScan::default().plan(library, sources, combine_folders, false)
 }
 
 fn folder_profile(plan: &CollectionPlan) -> SourceProfile {
@@ -248,6 +168,7 @@ fn folder_profile(plan: &CollectionPlan) -> SourceProfile {
         .collect();
     SourceProfile {
         key: plan.preview.root.clone(),
+        replaces: None,
         raw: plan.raw_profile.clone(),
         next: SavedProfile::Folder(Profile {
             rules: plan.preview.rules.clone(),
@@ -262,28 +183,180 @@ fn folder_profile(plan: &CollectionPlan) -> SourceProfile {
     }
 }
 
+/// A crate or playlist during planning, less any files the library is still
+/// waiting to receive.
+struct PlannedGroup<'a> {
+    scanned: &'a ScannedGroup,
+    label: String,
+    suggested: String,
+    files: Vec<&'a FoundFile>,
+    unavailable: Vec<ScanFailure>,
+    destination: Option<Destination>,
+}
+
+struct PlannedPlaylists<'a> {
+    index: usize,
+    app: &'static str,
+    key: String,
+    replaces: Option<String>,
+    raw: Option<String>,
+    prior: PlaylistProfile,
+    rules: PlaylistRules,
+    groups: Vec<PlannedGroup<'a>>,
+    preview: PlaylistPreview,
+}
+
+fn decode_playlists(raw: &str) -> Result<PlaylistProfile, CoreError> {
+    serde_json::from_str(raw)
+        .map_err(|err| fail(format!("Couldn't read the saved playlist rules. {err}")))
+}
+
+/// Saved exports that share playlists with this one, closest first. A new
+/// export often has a new file name, which would otherwise start over.
+fn earlier_exports(
+    library: &Library,
+    groups: &[ScannedGroup],
+    selected: &HashSet<String>,
+) -> Result<Vec<EarlierExport>, CoreError> {
+    let mut found = Vec::new();
+    for (key, raw) in library.collection_profiles_like(REKORDBOX_PREFIX)? {
+        if selected.contains(&key) {
+            continue;
+        }
+        let saved = decode_playlists(&raw)?.rules.groups;
+        let playlists = groups
+            .iter()
+            .filter(|group| saved.contains_key(&group.key))
+            .count();
+        if playlists > 0 {
+            found.push(EarlierExport {
+                path: key[REKORDBOX_PREFIX.len()..].to_owned(),
+                playlists,
+            });
+        }
+    }
+    found.sort_by(|a, b| {
+        b.playlists
+            .cmp(&a.playlists)
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    found.truncate(3);
+    Ok(found)
+}
+
+fn load_playlists<'a>(
+    library: &Library,
+    index: usize,
+    source: &mut CollectionSource,
+    (groups, notices): (&'a [ScannedGroup], &[String]),
+    waiting: &HashSet<String>,
+    selected: &HashSet<String>,
+) -> Result<PlannedPlaylists<'a>, CoreError> {
+    let key = source_key(source);
+    let mut raw = library.collection_profile(&key)?;
+    let mut replaces = None;
+    let mut earlier = Vec::new();
+    let (app, rules) = match source {
+        CollectionSource::Folder { .. } => unreachable!("expected a DJ source"),
+        CollectionSource::Serato { rules, .. } => ("Serato", rules),
+        CollectionSource::Rekordbox {
+            rules,
+            replaces: chosen,
+            ..
+        } => {
+            // Once this export has rules of its own, they are the newer ones.
+            if raw.is_some() {
+                *chosen = None;
+            }
+            if let Some(path) = chosen {
+                let old = format!("{REKORDBOX_PREFIX}{path}");
+                if selected.contains(&old) {
+                    return Err(fail(
+                        "Remove the earlier Rekordbox export before continuing from it.",
+                    ));
+                }
+                raw = library.collection_profile(&old)?;
+                if raw.is_none() {
+                    return Err(fail(format!("No saved import was found for {path}.")));
+                }
+                replaces = Some(old);
+            } else if raw.is_none() {
+                earlier = earlier_exports(library, groups, selected)?;
+            }
+            ("Rekordbox", rules)
+        }
+    };
+    let prior = raw
+        .as_deref()
+        .map(decode_playlists)
+        .transpose()?
+        .unwrap_or_default();
+    let rules = rules.get_or_insert_with(|| prior.rules.clone()).clone();
+    let groups = groups
+        .iter()
+        .map(|scanned| {
+            let mut unavailable = scanned.unavailable.clone();
+            let mut files = Vec::new();
+            for file in scanned.files.values() {
+                if waiting.contains(&file.path) {
+                    unavailable.push(ScanFailure::new(
+                        Path::new(&file.path),
+                        "conversion output is awaiting relocation",
+                    ));
+                } else {
+                    files.push(file);
+                }
+            }
+            PlannedGroup {
+                label: scanned.labels.join(" / "),
+                suggested: scanned
+                    .labels
+                    .iter()
+                    .map(|label| VibePath::normalize_import_label(label))
+                    .collect::<Vec<_>>()
+                    .join("/"),
+                scanned,
+                files,
+                unavailable,
+                destination: None,
+            }
+        })
+        .collect();
+    Ok(PlannedPlaylists {
+        index,
+        app,
+        key,
+        replaces,
+        raw,
+        prior,
+        rules,
+        groups,
+        preview: PlaylistPreview {
+            groups: Vec::new(),
+            issues: Vec::new(),
+            notices: notices.to_vec(),
+            earlier_exports: earlier,
+        },
+    })
+}
+
 fn playlist_destination(
     action: Option<&PlaylistAction>,
-    saved: Option<VibeId>,
     vibes: &HashMap<VibeId, Vibe>,
-    folders: &FolderEvidence<'_>,
-    reserved: &mut HashSet<String>,
+    targets: &VibeTargets<'_>,
 ) -> Result<Option<Destination>, String> {
-    if let Some(id) = saved {
-        return by_id(vibes, id).map(Some);
-    }
     match action {
         None | Some(PlaylistAction::Ignore | PlaylistAction::IndexOnly) => Ok(None),
         Some(PlaylistAction::Existing { vibe_id }) => by_id(vibes, *vibe_id).map(Some),
-        Some(PlaylistAction::Folder { root, relative }) => folders
-            .destination(root, relative)
+        Some(PlaylistAction::Folder { root, relative }) => targets
+            .folder(root, relative)
             .map(Some)
             .ok_or_else(|| "Choose a folder that maps to a vibe.".to_owned()),
         Some(PlaylistAction::New { path }) => {
             let path = VibePath::parse(path).map_err(|err| err.to_string())?;
-            if !reserved.insert(path.slug()) {
+            if targets.contains(&path) {
                 return Err(format!(
-                    "{path} is already a vibe or a proposed destination. Choose it directly or enter another name."
+                    "{path} is already a vibe or a folder's destination. Choose it directly or enter another name."
                 ));
             }
             Ok(Some(Destination { path, id: None }))
@@ -291,193 +364,321 @@ fn playlist_destination(
     }
 }
 
-struct PlaylistPlanner<'a, 'folders> {
-    folders: &'a FolderEvidence<'folders>,
-    vibes: &'a HashMap<VibeId, Vibe>,
-    waiting: &'a HashSet<String>,
-    reserved: HashSet<String>,
-    states: HashMap<String, StoredFileState>,
-    references: HashMap<Reference, Result<FoundFile, ScanFailure>>,
+/// Suggest a vibe for each group the DJ hasn't decided on yet.
+fn suggest_vibes(
+    playlists: &[PlannedPlaylists<'_>],
+    members: &[Vec<GroupMembers<'_>>],
+    targets: &VibeTargets<'_>,
+) -> HashMap<(usize, usize), PlaylistMatch> {
+    let mut suggestions = HashMap::new();
+    let mut unmatched = Vec::new();
+    for (source, playlist) in playlists.iter().enumerate() {
+        for (place, group) in playlist.groups.iter().enumerate() {
+            let scanned = group.scanned;
+            if scanned.exported
+                || group.files.is_empty()
+                || playlist.rules.groups.contains_key(&scanned.key)
+            {
+                continue;
+            }
+            let found = targets.suggest(&members[source][place]);
+            if found
+                .as_ref()
+                .is_none_or(|found| found.basis == PlaylistMatchBasis::Tracks)
+            {
+                unmatched.push((source, place));
+            }
+            if let Some(found) = found {
+                suggestions.insert((source, place), found);
+            }
+        }
+    }
+    let candidates: Vec<_> = unmatched
+        .iter()
+        .map(|&(source, place)| &members[source][place])
+        .collect();
+    for (index, found) in targets.pair(&candidates) {
+        suggestions.insert(unmatched[index], found);
+    }
+    suggestions
 }
 
-impl PlaylistPlanner<'_, '_> {
-    fn plan(
-        &mut self,
-        index: usize,
-        groups: Groups,
-        prior: &PlaylistProfile,
-        rules: PlaylistRules,
-        files: &mut BTreeMap<String, BatchFile>,
-        preview: &mut PlaylistPreview,
-    ) -> (PlaylistProfile, BTreeMap<String, Destination>) {
-        let mut next = PlaylistProfile {
-            rules,
-            ..PlaylistProfile::default()
-        };
-        let mut destinations = BTreeMap::new();
-        for (key, group) in groups {
-            let label = group.labels.join(" / ");
-            let action = next.rules.groups.get(&key);
-            let saved = prior
-                .destinations
-                .get(&key)
-                .copied()
-                .filter(|_| prior.rules.groups.get(&key) == action);
-            let destination = match playlist_destination(
-                action,
-                saved,
-                self.vibes,
-                self.folders,
-                &mut self.reserved,
-            ) {
-                Ok(dest) => dest,
-                Err(issue) => {
-                    preview.issues.push(format!("{label} · {issue}"));
-                    None
-                }
-            };
-            let mut paths = BTreeSet::new();
-            let mut unavailable = Vec::new();
-            for reference in group.references {
-                match &self.references[&reference] {
-                    Ok(found) if !self.waiting.contains(&found.path) => {
-                        if paths.insert(found.path.clone())
-                            && action.is_some_and(|action| *action != PlaylistAction::Ignore)
-                        {
-                            let file =
-                                files
-                                    .entry(found.path.clone())
-                                    .or_insert_with(|| BatchFile {
-                                        file: found.clone(),
-                                        stored: self.states.get(&found.path).cloned(),
-                                        assignments: BTreeMap::new(),
-                                    });
-                            if let Some(dest) = &destination {
-                                file.add(dest, index, &key);
-                            }
-                        }
-                    }
-                    Ok(found) => unavailable.push(ScanFailure::new(
-                        Path::new(&found.path),
-                        "conversion output is awaiting relocation",
-                    )),
-                    Err(failure) => unavailable.push(failure.clone()),
-                }
+/// Fill in each source's preview and add its approved tracks to `files`.
+fn plan_playlists(
+    mut playlists: Vec<PlannedPlaylists<'_>>,
+    folders: &[(usize, CollectionPlan)],
+    catalog: &Catalog,
+    files: &mut BTreeMap<String, BatchFile>,
+) -> Vec<(usize, PlaylistPreview, SourceProfile)> {
+    let mut targets = VibeTargets::default();
+    targets.add_vibes(
+        catalog.vibes.values(),
+        catalog
+            .states
+            .values()
+            .filter(|state| state.missing_since.is_none())
+            .flat_map(|state| {
+                let vibes = catalog.memberships.get(&state.id);
+                vibes
+                    .into_iter()
+                    .flatten()
+                    .map(|&vibe| (state.path.as_str(), vibe))
+            }),
+    );
+    for (_, folder) in folders {
+        targets.add_folders(folder);
+    }
+    for playlist in &mut playlists {
+        for group in &mut playlist.groups {
+            let action = playlist.rules.groups.get(&group.scanned.key);
+            match playlist_destination(action, &catalog.vibes, &targets) {
+                Ok(destination) => group.destination = destination,
+                Err(issue) => playlist
+                    .preview
+                    .issues
+                    .push(format!("{} · {issue}", group.label)),
             }
-            let removed = prior
+        }
+    }
+    let members: Vec<Vec<_>> = playlists
+        .iter()
+        .map(|playlist| {
+            playlist
+                .groups
+                .iter()
+                .map(|group| GroupMembers {
+                    source: playlist.index,
+                    labels: &group.scanned.labels,
+                    suggested: &group.suggested,
+                    paths: group.files.iter().map(|file| file.path.as_str()).collect(),
+                    unavailable: group.unavailable.len(),
+                })
+                .collect()
+        })
+        .collect();
+    let mut feeding = HashMap::<String, Vec<(usize, usize)>>::new();
+    // Offer one-click creation only for names no other group would take.
+    let mut names = HashMap::<String, usize>::new();
+    for (source, playlist) in playlists.iter().enumerate() {
+        for (place, group) in playlist.groups.iter().enumerate() {
+            if let Some(destination) = &group.destination {
+                targets.add_group(&members[source][place], destination);
+                feeding
+                    .entry(destination.path.slug())
+                    .or_default()
+                    .push((source, place));
+            }
+            if !group.scanned.exported
+                && let Ok(path) = VibePath::parse(&group.suggested)
+            {
+                *names.entry(path.slug()).or_default() += 1;
+            }
+        }
+    }
+    targets.finish();
+    let mut suggestions = suggest_vibes(&playlists, &members, &targets);
+    let label = |&(source, place): &(usize, usize)| {
+        let playlist: &PlannedPlaylists<'_> = &playlists[source];
+        format!("{} · {}", playlist.app, playlist.groups[place].label)
+    };
+    let mut previews = Vec::new();
+    for (source, playlist) in playlists.iter().enumerate() {
+        let mut groups = Vec::new();
+        for (place, group) in playlist.groups.iter().enumerate() {
+            let paths = &members[source][place].paths;
+            let skipped = paths.iter().filter(|path| targets.skipped(path)).count();
+            let shared_with = group
+                .destination
+                .iter()
+                .flat_map(|destination| &feeding[&destination.path.slug()])
+                .filter(|&&other| other != (source, place))
+                .map(label)
+                .collect();
+            let removed = playlist
+                .prior
                 .members
-                .get(&key)
+                .get(&group.scanned.key)
                 .into_iter()
                 .flatten()
-                .filter(|path| !paths.contains(*path))
+                .filter(|path| !paths.contains(path.as_str()))
                 .cloned()
                 .collect();
-            let suggestion = action
-                .is_none()
-                .then(|| {
-                    self.folders
-                        .suggest(&group.labels, &paths, unavailable.len())
-                })
-                .flatten();
-            let skipped = paths
-                .iter()
-                .filter(|path| self.folders.skipped(path))
-                .count();
-            let suggested_path = group
-                .labels
-                .iter()
-                .map(|label| VibePath::normalize_import_label(label))
-                .collect::<Vec<_>>()
-                .join("/");
-            preview.groups.push(PlaylistGroup {
-                key: key.clone(),
-                label,
-                suggested_path,
+            groups.push(PlaylistGroup {
+                key: group.scanned.key.clone(),
+                label: group.label.clone(),
+                suggested_path: group.suggested.clone(),
+                exported: group.scanned.exported,
                 skipped,
-                can_create: false,
-                tracks: paths.len() + unavailable.len(),
-                unavailable,
-                destination: destination.as_ref().map(|dest| dest.path.clone()),
-                suggestion,
+                can_create: !group.scanned.exported
+                    && !group.files.is_empty()
+                    && skipped == 0
+                    && group.unavailable.is_empty()
+                    && VibePath::parse(&group.suggested).is_ok_and(|path| {
+                        names.get(&path.slug()) == Some(&1) && !targets.contains(&path)
+                    }),
+                tracks: paths.len() + group.unavailable.len(),
+                unavailable: group.unavailable.clone(),
+                destination: group.destination.as_ref().map(|dest| dest.path.clone()),
+                shared_with,
+                suggestion: suggestions.remove(&(source, place)),
                 removed,
             });
-            if let Some(dest) = destination {
-                destinations.insert(key.clone(), dest);
-            }
-            if action.is_some_and(|action| *action != PlaylistAction::Ignore) {
-                next.members.insert(key, paths);
-            }
         }
-        for (key, paths) in &prior.members {
-            if !next.members.contains_key(key)
-                && !preview.groups.iter().any(|group| group.key == *key)
-                && !paths.is_empty()
-            {
-                preview.notices.push(format!(
-                    "A previously imported group is missing · {key} ({} tracks)",
-                    paths.len()
-                ));
-            }
-        }
-        for (key, &id) in &prior.destinations {
-            if !destinations.contains_key(key)
-                && next
-                    .rules
-                    .groups
-                    .get(key)
-                    .is_some_and(|action| prior.rules.groups.get(key) == Some(action))
-            {
-                next.destinations.insert(key.clone(), id);
-            }
-        }
-        (next, destinations)
+        previews.push(groups);
     }
+    drop(members);
+    playlists
+        .into_iter()
+        .zip(previews)
+        .map(|(mut playlist, groups)| {
+            playlist.preview.groups = groups;
+            finish_playlist(playlist, catalog, files)
+        })
+        .collect()
 }
 
-fn plan_batch(
+fn finish_playlist(
+    playlist: PlannedPlaylists<'_>,
+    catalog: &Catalog,
+    files: &mut BTreeMap<String, BatchFile>,
+) -> (usize, PlaylistPreview, SourceProfile) {
+    let PlannedPlaylists {
+        index,
+        key,
+        replaces,
+        raw,
+        prior,
+        rules,
+        groups,
+        mut preview,
+        ..
+    } = playlist;
+    for (key, paths) in &prior.members {
+        if !paths.is_empty() && !groups.iter().any(|group| group.scanned.key == *key) {
+            preview.notices.push(format!(
+                "A previously imported group is missing · {key} ({} tracks)",
+                paths.len()
+            ));
+        }
+    }
+    let mut destinations = BTreeMap::new();
+    let mut members = BTreeMap::new();
+    for group in groups {
+        let key = &group.scanned.key;
+        if matches!(rules.groups.get(key), None | Some(PlaylistAction::Ignore)) {
+            continue;
+        }
+        for &found in &group.files {
+            let file = files
+                .entry(found.path.clone())
+                .or_insert_with(|| BatchFile {
+                    file: found.clone(),
+                    stored: catalog.states.get(&found.path).cloned(),
+                    assignments: BTreeMap::new(),
+                });
+            if let Some(destination) = &group.destination {
+                file.add(destination, index, key);
+            }
+        }
+        members.insert(
+            key.clone(),
+            group.files.iter().map(|file| file.path.clone()).collect(),
+        );
+        if let Some(destination) = group.destination {
+            destinations.insert(key.clone(), destination);
+        }
+    }
+    let profile = SourceProfile {
+        key,
+        replaces,
+        raw,
+        next: SavedProfile::Playlist(PlaylistProfile { rules, members }),
+        destinations,
+    };
+    (index, preview, profile)
+}
+
+/// What the library already holds, read once for the whole batch.
+struct Catalog {
+    vibes: HashMap<VibeId, Vibe>,
+    states: HashMap<String, StoredFileState>,
+    memberships: HashMap<TrackId, BTreeSet<VibeId>>,
+}
+
+/// Vibes that more than one music folder source would feed, and still need the
+/// DJ's approval. Folders that already feed a vibe from an earlier import were
+/// approved then.
+fn shared_folder_destinations(folders: &[(usize, CollectionPlan)]) -> Vec<VibePath> {
+    struct Shared<'a> {
+        path: &'a VibePath,
+        source: usize,
+        several: bool,
+        settled: bool,
+    }
+    let mut targets = BTreeMap::<String, Shared<'_>>::new();
+    for (index, plan) in folders {
+        for folder in &plan.preview.folders {
+            let Some(path) = &folder.destination else {
+                continue;
+            };
+            if !matches!(
+                folder.action,
+                FolderAction::Vibe { .. } | FolderAction::Existing { .. }
+            ) {
+                continue;
+            }
+            let target = targets.entry(path.slug()).or_insert(Shared {
+                path,
+                source: *index,
+                several: false,
+                settled: true,
+            });
+            target.several |= target.source != *index;
+            target.settled &= plan.settled.contains(&folder.relative);
+        }
+    }
+    targets
+        .into_values()
+        .filter(|target| target.several && !target.settled)
+        .map(|target| target.path.clone())
+        .collect()
+}
+
+pub(super) fn plan_batch(
     library: &Library,
     mut sources: Vec<CollectionSource>,
-    discovery: Discovery,
+    scan: &CollectionScan,
     combine_folders: Vec<VibePath>,
 ) -> Result<CollectionBatchPlan, CoreError> {
+    let selected: HashSet<_> = sources.iter().map(source_key).collect();
+    let waiting = library.pending_conversion_outputs()?;
     let mut folders = Vec::new();
     let mut playlists = Vec::new();
-    for (index, (source, found)) in sources.iter_mut().zip(discovery.snapshots).enumerate() {
-        match (source, found) {
-            (CollectionSource::Folder { rules, .. }, Snapshot::Folder(found)) => {
-                let plan = plan_from(library, found, rules.take())?;
+    for (index, source) in sources.iter_mut().enumerate() {
+        match scan.get(source) {
+            Snapshot::Folder(found) => {
+                let CollectionSource::Folder { rules, .. } = source else {
+                    unreachable!("source and snapshot must agree")
+                };
+                let plan = plan_from(library, found.clone(), rules.take())?;
                 *rules = Some(plan.preview.rules.clone());
                 folders.push((index, plan));
             }
-            (
-                _,
-                Snapshot::Playlist {
-                    key,
-                    groups,
-                    notices,
-                },
-            ) => playlists.push((index, key, groups, notices)),
-            _ => unreachable!("source and snapshot must agree"),
+            Snapshot::Playlist { groups, notices } => playlists.push(load_playlists(
+                library,
+                index,
+                source,
+                (groups, notices),
+                &waiting,
+                &selected,
+            )?),
         }
     }
 
-    let mut evidence = FolderEvidence::default();
     let mut files = BTreeMap::<String, BatchFile>::new();
     let mut profiles = BTreeMap::new();
-    let mut targets = BTreeMap::<String, (VibePath, usize)>::new();
-    let mut folder_collisions = Vec::new();
     for (index, folder) in &folders {
-        evidence.add(folder);
-        let profile = folder_profile(folder);
-        for dest in profile.destinations.values() {
-            let (path, first_source) = targets
-                .entry(dest.path.slug())
-                .or_insert_with(|| (dest.path.clone(), *index));
-            if *first_source != *index && !folder_collisions.contains(path) {
-                folder_collisions.push(path.clone());
-            }
-        }
-        profiles.insert(*index, profile);
+        profiles.insert(*index, folder_profile(folder));
         for entry in &folder.files {
             let file = files
                 .entry(entry.source.path.clone())
@@ -491,108 +692,36 @@ fn plan_batch(
             }
         }
     }
+    let folder_collisions = shared_folder_destinations(&folders);
+
+    let mut memberships = HashMap::new();
     let mut playlist_previews = vec![None; sources.len()];
     if !playlists.is_empty() {
-        let vibes: HashMap<_, _> = library
-            .vibes()?
-            .into_iter()
-            .map(|vibe| (vibe.id, vibe))
-            .collect();
-        let states = library
-            .file_states_under("")?
-            .into_iter()
-            .map(|state| (state.path.clone(), state))
-            .collect();
-        let waiting = library.pending_conversion_outputs()?;
-        let reserved = vibes
-            .values()
-            .map(|vibe| vibe.path.slug())
-            .chain(targets.into_keys())
-            .collect();
-        let mut planner = PlaylistPlanner {
-            folders: &evidence,
-            vibes: &vibes,
-            waiting: &waiting,
-            reserved,
-            states,
-            references: discovery.references,
-        };
-        for (index, key, groups, notices) in playlists {
-            let raw = library.collection_profile(&key)?;
-            let prior: PlaylistProfile = raw
-                .as_deref()
-                .map(serde_json::from_str)
-                .transpose()
-                .map_err(|err| fail(format!("Couldn't read the saved playlist rules. {err}")))?
-                .unwrap_or_default();
-            let (CollectionSource::Serato {
-                rules: source_rules,
-                ..
-            }
-            | CollectionSource::Rekordbox {
-                rules: source_rules,
-                ..
-            }) = &mut sources[index]
-            else {
-                unreachable!("expected a DJ source");
-            };
-            let rules = source_rules
-                .get_or_insert_with(|| prior.rules.clone())
-                .clone();
-            let mut preview = PlaylistPreview {
-                groups: Vec::new(),
-                issues: Vec::new(),
-                notices,
-            };
-            let (next, destinations) =
-                planner.plan(index, groups, &prior, rules, &mut files, &mut preview);
-            profiles.insert(
-                index,
-                SourceProfile {
-                    key,
-                    raw,
-                    next: SavedProfile::Playlist(next),
-                    destinations,
-                },
-            );
-            playlist_previews[index] = Some(preview);
-        }
-        // Only offer one-click creation for unique, valid destinations across
-        // the whole preview, including explicit choices in later sources.
-        let mut counts = HashMap::new();
-        for group in playlist_previews.iter().flatten().flat_map(|p| &p.groups) {
-            if let Ok(path) = VibePath::parse(&group.suggested_path) {
-                *counts.entry(path.slug()).or_insert(0_usize) += 1;
-            }
-        }
-        for group in playlist_previews
-            .iter_mut()
-            .flatten()
-            .flat_map(|p| &mut p.groups)
-        {
-            group.can_create = group.tracks > 0
-                && group.skipped == 0
-                && group.unavailable.is_empty()
-                && VibePath::parse(&group.suggested_path).is_ok_and(|path| {
-                    let slug = path.slug();
-                    counts.get(&slug) == Some(&1) && !planner.reserved.contains(&slug)
-                });
-        }
-    }
-
-    let (memberships, suppressed) = if files
-        .values()
-        .any(|file| file.stored.is_some() && !file.assignments.is_empty())
-    {
-        (
-            library.collection_memberships("")?,
-            library
-                .collection_suppressed_pairs()?
+        let catalog = Catalog {
+            vibes: library
+                .vibes()?
                 .into_iter()
-                .collect::<HashSet<_>>(),
-        )
+                .map(|vibe| (vibe.id, vibe))
+                .collect(),
+            states: library
+                .file_states_under("")?
+                .into_iter()
+                .map(|state| (state.path.clone(), state))
+                .collect(),
+            memberships: library.collection_memberships("")?,
+        };
+        for (index, preview, profile) in plan_playlists(playlists, &folders, &catalog, &mut files) {
+            playlist_previews[index] = Some(preview);
+            profiles.insert(index, profile);
+        }
+        memberships = catalog.memberships;
+    } else if files.values().any(BatchFile::may_be_assigned) {
+        memberships = library.collection_memberships("")?;
+    }
+    let suppressed: HashSet<_> = if files.values().any(BatchFile::may_be_assigned) {
+        library.collection_suppressed_pairs()?.into_iter().collect()
     } else {
-        (HashMap::new(), HashSet::new())
+        HashSet::new()
     };
     let mut assignments = 0;
     for file in files.values_mut() {
@@ -661,6 +790,10 @@ fn save_profiles(
                 id
             };
             by_slug.insert(slug, id);
+        }
+        if let Some(old) = &source.replaces {
+            library.move_collection_source(old, &source.key)?;
+            profiles_changed = true;
         }
         let encoded = source.encode(|dest| by_slug.get(&dest.path.slug()).copied())?;
         if source.raw.as_deref() != Some(encoded.as_str()) {
@@ -802,7 +935,8 @@ pub fn apply_collection_batch(
     }
 
     let excluded = library.set_folders()?;
-    let snapshots = discover(&mut sources, &excluded)?;
+    let mut scan = CollectionScan::default();
+    scan.read(&mut sources, &excluded)?;
     std::fs::create_dir_all(backup_folder)
         .map_err(|err| fail(format!("Couldn't prepare a library backup. {err}")))?;
     let backup = Builder::new()
@@ -813,7 +947,7 @@ pub fn apply_collection_batch(
     library.backup_to(backup.path())?;
     library.transaction(|library| {
         if library.set_folders()? != excluded
-            || plan_batch(library, sources, snapshots, preview.combine_folders.clone())? != *plan
+            || plan_batch(library, sources, &scan, preview.combine_folders.clone())? != *plan
         {
             return Err(CoreError::CollectionChanged);
         }

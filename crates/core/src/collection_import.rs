@@ -4,21 +4,23 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use overtone_library::{Library, StoredFileState};
-use overtone_model::{TrackId, Vibe, VibeId, VibePath};
+use overtone_model::{Vibe, VibeId, VibePath};
 use serde::{Deserialize, Serialize};
 
 use crate::CoreError;
-use crate::scan::{CollectionFiles, FoundFile, walk_collection};
+use crate::scan::{CollectionFiles, FoundFile};
 
 mod batch;
 mod dj_sources;
 mod matching;
-mod playlist_matching;
+mod snapshot;
 mod types;
+mod vibe_matching;
 
 use crate::genre::comparison_label;
 pub use batch::{CollectionBatchPlan, apply_collection_batch, plan_collection_batch};
 use matching::{LabelCandidate, parent_key, suggest};
+pub use snapshot::CollectionScan;
 pub use types::*;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -49,23 +51,17 @@ struct PlannedFile {
     folder: String,
     stored: Option<StoredFileState>,
     destinations: Vec<Destination>,
-    /// Direct assignments and suppressed pairs affect the diff the DJ saw.
-    assigned: BTreeSet<VibeId>,
-    removed: BTreeSet<VibeId>,
 }
 
+/// The plan for one folder source. A batch turns these into catalog changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CollectionPlan {
-    pub preview: CollectionPreview,
+struct CollectionPlan {
+    preview: CollectionPreview,
     raw_profile: Option<String>,
     files: Vec<PlannedFile>,
-}
-
-impl PlannedFile {
-    fn needs_assignment(&self, dest: &Destination) -> bool {
-        dest.id
-            .is_none_or(|id| !self.assigned.contains(&id) && !self.removed.contains(&id))
-    }
+    /// Folders that already fed their vibe in an earlier import, so sharing it
+    /// needs no new approval.
+    settled: BTreeSet<String>,
 }
 
 fn needs_read(file: &FoundFile, stored: Option<&StoredFileState>) -> bool {
@@ -86,15 +82,6 @@ fn decode_profile(raw: Option<&str>) -> Result<Profile, CoreError> {
             .map_err(|err| fail(format!("Couldn't read the saved collection rules. {err}"))),
         None => Ok(Profile::default()),
     }
-}
-
-pub fn plan_collection(
-    library: &Library,
-    source: &Path,
-    rules: Option<CollectionRules>,
-) -> Result<CollectionPlan, CoreError> {
-    let discovery = walk_collection(source, &library.set_folders()?)?;
-    plan_from(library, discovery, rules)
 }
 
 fn folder_id(source: &Path, directory: &Path) -> Option<String> {
@@ -470,12 +457,7 @@ fn plan_from(
         .into_iter()
         .map(|state| (state.path.clone(), state))
         .collect();
-    let memberships = library.collection_memberships(&source)?;
     let album_tags = library.collection_album_tags(&source)?;
-    let removed: HashSet<_> = library
-        .collection_removed_pairs(&source)?
-        .into_iter()
-        .collect();
     let vibes: HashMap<_, _> = library
         .vibes()?
         .into_iter()
@@ -501,9 +483,6 @@ fn plan_from(
         patterns: repeated_patterns(&folders),
         rules,
         previously_imported: raw_profile.is_some(),
-        new_tracks: 0,
-        assignments: 0,
-        index_only: 0,
         skipped: 0,
         previously_present: Vec::new(),
         collisions: Vec::new(),
@@ -512,7 +491,8 @@ fn plan_from(
         blocked_paths: 0,
     };
     let mut files = Vec::<PlannedFile>::new();
-    let mut targets = BTreeMap::<String, (VibePath, usize)>::new();
+    let mut targets = BTreeMap::<String, (VibePath, usize, bool)>::new();
+    let mut settled = BTreeSet::new();
     for (relative, folder) in folders {
         let parent = folder
             .parent
@@ -576,35 +556,13 @@ fn plan_from(
             {
                 destinations.push(also);
             }
-            if destinations.is_empty() {
-                preview.index_only += count;
-            }
             for source in folder.files {
-                let stored = stored.get(&source.path).cloned();
-                preview.new_tracks += usize::from(stored.is_none());
-                let id = stored.as_ref().map(|file| file.id);
-                let assigned = id
-                    .and_then(|id| memberships.get(&id).cloned())
-                    .unwrap_or_default();
-                let deleted = destinations
-                    .iter()
-                    .filter_map(|dest| dest.id)
-                    .filter(|vibe| id.is_some_and(|id| removed.contains(&(id, *vibe))))
-                    .collect();
-                let file = PlannedFile {
+                files.push(PlannedFile {
+                    stored: stored.get(&source.path).cloned(),
                     source,
                     folder: relative.clone(),
-                    stored,
                     destinations: destinations.clone(),
-                    assigned,
-                    removed: deleted,
-                };
-                preview.assignments += file
-                    .destinations
-                    .iter()
-                    .filter(|dest| file.needs_assignment(dest))
-                    .count();
-                files.push(file);
+                });
             }
         }
         if let Some(dest) = &mapping.direct
@@ -613,10 +571,16 @@ fn plan_from(
                 FolderAction::Vibe { .. } | FolderAction::Existing { .. }
             )
         {
+            let before =
+                dest.id.is_some() && profile.destinations.get(&relative) == dest.id.as_ref();
+            if before {
+                settled.insert(relative.clone());
+            }
             let target = targets
                 .entry(dest.path.slug())
-                .or_insert_with(|| (dest.path.clone(), 0));
+                .or_insert_with(|| (dest.path.clone(), 0, true));
             target.1 += 1;
+            target.2 &= before;
         }
         preview.folders.push(CollectionFolder {
             relative: relative.clone(),
@@ -658,8 +622,8 @@ fn plan_from(
     let approved: HashSet<_> = preview.rules.combine.iter().map(VibePath::slug).collect();
     preview.collisions = targets
         .into_iter()
-        .filter_map(|(slug, (path, count))| {
-            (count > 1 && !approved.contains(&slug)).then_some(path)
+        .filter_map(|(slug, (path, count, settled))| {
+            (count > 1 && !settled && !approved.contains(&slug)).then_some(path)
         })
         .collect();
     let present: HashSet<&str> = discovery
@@ -676,18 +640,8 @@ fn plan_from(
         preview,
         raw_profile,
         files,
+        settled,
     })
-}
-
-/// Apply the exact preview of a single folder through the batch transaction.
-pub fn apply_collection(
-    library: &Library,
-    plan: &CollectionPlan,
-    backup_folder: &Path,
-    on_commit: impl FnOnce(&Library, &[Vibe], &[(TrackId, VibeId)]) -> Result<(), CoreError>,
-) -> Result<CollectionImportResult, CoreError> {
-    let batch = batch::single_folder_batch(library, plan)?;
-    apply_collection_batch(library, &batch, backup_folder, on_commit)
 }
 
 #[cfg(test)]

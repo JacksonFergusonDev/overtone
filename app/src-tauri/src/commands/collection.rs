@@ -1,12 +1,12 @@
 //! Preview a selected collection and apply the exact approved plan.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use overtone_companion::CompanionOp;
 use overtone_core::CoreError;
 use overtone_core::collection_import::{
-    CollectionBatchPlan, CollectionBatchPreview, CollectionImportResult, CollectionSource,
-    apply_collection_batch, plan_collection_batch,
+    CollectionBatchPlan, CollectionBatchPreview, CollectionImportResult, CollectionScan,
+    CollectionSource, apply_collection_batch,
 };
 use overtone_core::library::Library;
 use overtone_core::model::VibePath;
@@ -19,7 +19,12 @@ use crate::error::CommandError;
 use crate::state::AppState;
 
 #[derive(Default)]
-pub struct CollectionSession(Mutex<Pending>);
+pub struct CollectionSession {
+    pending: Mutex<Pending>,
+    /// What the sources held when they were last read, so an edit to a rule
+    /// doesn't read them again.
+    scan: Arc<Mutex<CollectionScan>>,
+}
 
 #[derive(Default)]
 struct Pending {
@@ -34,7 +39,7 @@ pub struct CollectionReview {
     pub preview: CollectionBatchPreview,
 }
 
-fn poisoned<T>(_: std::sync::PoisonError<T>) -> CommandError {
+fn poisoned<T>(_: PoisonError<T>) -> CommandError {
     CommandError::internal("collection preview lock poisoned")
 }
 
@@ -44,17 +49,21 @@ pub async fn preview_collection(
     session: State<'_, CollectionSession>,
     sources: Vec<CollectionSource>,
     combine_folders: Vec<VibePath>,
+    rescan: bool,
 ) -> Result<CollectionReview, CommandError> {
     let revision = {
-        let mut pending = session.0.lock().map_err(poisoned)?;
+        let mut pending = session.pending.lock().map_err(poisoned)?;
         pending.revision = pending.revision.wrapping_add(1);
         pending.plan = None;
         pending.revision
     };
     let library_path = state.library_path().to_path_buf();
+    let scan = Arc::clone(&session.scan);
     let plan = tauri::async_runtime::spawn_blocking(move || {
         let library = Library::open(&library_path).map_err(CoreError::from)?;
-        let plan = plan_collection_batch(&library, sources, combine_folders)?;
+        // A scan only ever holds sources that were read in full.
+        let mut scan = scan.lock().unwrap_or_else(PoisonError::into_inner);
+        let plan = scan.plan(&library, sources, combine_folders, rescan)?;
         if library_path.canonicalize().is_ok_and(|path| {
             plan.preview
                 .folders
@@ -69,7 +78,7 @@ pub async fn preview_collection(
     })
     .await
     .map_err(|err| join_error(&err))??;
-    let mut pending = session.0.lock().map_err(poisoned)?;
+    let mut pending = session.pending.lock().map_err(poisoned)?;
     if revision != pending.revision {
         return Err(CoreError::CollectionChanged.into());
     }
@@ -85,7 +94,7 @@ pub async fn import_collection(
     revision: u32,
 ) -> Result<CollectionImportResult, CommandError> {
     let approved = {
-        let mut pending = session.0.lock().map_err(poisoned)?;
+        let mut pending = session.pending.lock().map_err(poisoned)?;
         if revision != pending.revision {
             return Err(CoreError::CollectionChanged.into());
         }
