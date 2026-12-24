@@ -1,0 +1,1 @@
+- **Import Collection** suggests music folders, Serato crates and Rekordbox XML exports it finds in Music and on connected drives.
