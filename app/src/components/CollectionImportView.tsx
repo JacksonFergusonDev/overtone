@@ -298,6 +298,16 @@ export function CollectionImportView() {
                     <Icon size={16} />
                     {option.name}
                   </strong>
+                  {searching && (
+                    <span className="dim small" role="status">
+                      <LoaderCircle
+                        className="collection-spin"
+                        size={14}
+                        aria-hidden="true"
+                      />{" "}
+                      Searching for your Serato crates…
+                    </span>
+                  )}
                   {matches && !searchFailed && (
                     <span
                       className={
@@ -344,18 +354,10 @@ export function CollectionImportView() {
                   <p className="dim small">{option.hint}</p>
                   <button
                     type="button"
-                    disabled={searching}
                     className="btn btn-small"
                     onClick={() => void pick(kind)}
                   >
-                    {searching ? (
-                      <>
-                        <LoaderCircle className="collection-spin" size={14} />{" "}
-                        Searching for your Serato crates…
-                      </>
-                    ) : (
-                      option.button
-                    )}
+                    {option.button}
                   </button>
                 </section>
               );
