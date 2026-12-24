@@ -754,7 +754,7 @@ See [artwork and key tint](decisions/cover-tint.md).
 
 ## Import Collection
 
-- At both desktop window sizes, edit several rules while a preview is being built and verify the newest edits win. Check the action row, open a full-screen tree, pinch and Ctrl-scroll over a node, and exit with Escape. Open **Library stats** and compare the reported formats and bitrates with scratch files of known properties.
+- At both desktop window sizes, edit several rules while a preview is being built and verify the newest edits win. Check the action row, open a full-screen tree, pinch and Ctrl-scroll over a node, and exit with Escape.
 - With scratch copies, skip the `Everything Else` branch and skip the `My Favourite` level under `DnB`. Add Serato crates named `Drum & Bass` and `Saturday Set` that share some of those tracks. Check the destination, evidence and counts in both views. Approve the folder match and the separate set vibe, refresh, then check that a shared track has both vibes once. Confirm skipped and unavailable tracks require individual review.
 - Preview a scratch source with a folder named `Jungle:Breaks`. Check that its suggested vibe reads `Jungle Breaks` and the source path stays intact. Enter an invalid custom name, refresh, and verify that **Edit rule** opens the affected folder’s control inside the tree.
 - In a scratch account, open **Import Collection** with a test Music folder, a mounted test volume containing `_Serato_/Subcrates`, and a Rekordbox XML export. Verify the suggestions and counts, then check manual selection with missing sources or denied access. Confirm that only selected sources enter the preview.

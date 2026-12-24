@@ -31,7 +31,6 @@
     "allow-import-paths",
     "allow-discover-collection",
     "allow-preview-collection",
-    "allow-collection-stats",
     "allow-import-collection",
     "allow-audit-tracks",
     "allow-cancel-audit",

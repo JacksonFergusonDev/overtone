@@ -45,7 +45,6 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         library::import_paths,
         collection::discover_collection,
         collection::preview_collection,
-        collection::collection_stats,
         collection::import_collection,
         quality::audit_tracks,
         quality::cancel_audit,

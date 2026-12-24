@@ -16,7 +16,6 @@ const COMMANDS: &[&str] = &[
     "import_paths",
     "discover_collection",
     "preview_collection",
-    "collection_stats",
     "import_collection",
     "audit_tracks",
     "cancel_audit",

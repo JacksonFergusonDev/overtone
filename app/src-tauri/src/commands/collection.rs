@@ -6,7 +6,7 @@ use overtone_companion::CompanionOp;
 use overtone_core::CoreError;
 use overtone_core::collection_import::{
     CollectionBatchPlan, CollectionBatchPreview, CollectionImportResult, CollectionSource,
-    CollectionStats, apply_collection_batch, plan_collection_batch,
+    apply_collection_batch, plan_collection_batch,
 };
 use overtone_core::library::Library;
 use overtone_core::model::VibePath;
@@ -76,23 +76,6 @@ pub async fn preview_collection(
     let preview = plan.preview.clone();
     pending.plan = Some(Arc::new(plan));
     Ok(CollectionReview { revision, preview })
-}
-
-#[tauri::command]
-pub async fn collection_stats(
-    session: State<'_, CollectionSession>,
-    revision: u32,
-) -> Result<CollectionStats, CommandError> {
-    let plan = {
-        let pending = session.0.lock().map_err(poisoned)?;
-        if revision != pending.revision {
-            return Err(CoreError::CollectionChanged.into());
-        }
-        pending.plan.clone().ok_or(CoreError::CollectionChanged)?
-    };
-    tauri::async_runtime::spawn_blocking(move || plan.stats())
-        .await
-        .map_err(|err| join_error(&err))
 }
 
 #[tauri::command]

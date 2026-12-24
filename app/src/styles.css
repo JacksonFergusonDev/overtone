@@ -6821,22 +6821,6 @@ fieldset.companion-prefs legend {
   padding-inline: 40px;
 }
 
-.collection-stats {
-  padding: 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-}
-
-.collection-stats dl {
-  display: grid;
-  grid-template-columns: minmax(8em, max-content) 1fr;
-  gap: 6px 12px;
-}
-
-.collection-stats dd {
-  margin: 0;
-}
-
 .collection-import-actions {
   flex-wrap: nowrap;
   overflow-x: auto;

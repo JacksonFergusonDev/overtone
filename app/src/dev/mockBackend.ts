@@ -928,18 +928,6 @@ export function createMockBackend(): (
       },
       { kind: "rekordbox", path: "/mock/rekordbox.xml" },
     ],
-    collection_stats: () => ({
-      tracks: 11,
-      bytes: 240_000_000,
-      sampled: 11,
-      unreadable: 0,
-      formats: { flac: 7, mp3: 4 },
-      extensions: { flac: 7, mp3: 4 },
-      sample_rates: { 44100: 10, 48000: 1 },
-      bitrate_min_kbps: 320,
-      bitrate_average_kbps: 761,
-      bitrate_max_kbps: 1100,
-    }),
     preview_collection: ({ sources, combineFolders }) => {
       collectionReview = mockCollectionReview(
         sources as CollectionSource[],

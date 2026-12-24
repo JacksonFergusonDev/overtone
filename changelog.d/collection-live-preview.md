@@ -1,1 +1,1 @@
-- **Import Collection** refreshes as you edit, offers full-screen trees with pinch and mouse zoom, and reports track counts, disk size, formats, sample rates and bitrates in **Library stats**.
+- **Import Collection** refreshes as you edit and offers full-screen trees with pinch and mouse zoom.

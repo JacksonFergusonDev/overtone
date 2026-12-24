@@ -15,7 +15,6 @@ import type { CollectionSource } from "../bindings/CollectionSource";
 import { backend, errorMessage, isCommandError } from "../lib/backend";
 import { goTo } from "../store/actions";
 import { reloadTracks, reloadVibes, useLibrary } from "../store/library";
-import { CollectionImportStats } from "./CollectionImportStats";
 import { CollectionFolderEditor } from "./CollectionFolderEditor";
 import { CollectionPlaylistEditor } from "./CollectionPlaylistEditor";
 
@@ -536,15 +535,6 @@ export function CollectionImportView() {
                         ),
                       );
                     }}
-                  />
-                )}
-                {review && (
-                  <CollectionImportStats
-                    revision={
-                      changed || stale || refreshRequired || busy === "preview"
-                        ? null
-                        : review.revision
-                    }
                   />
                 )}
               </>

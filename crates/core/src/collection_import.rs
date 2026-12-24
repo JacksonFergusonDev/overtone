@@ -19,9 +19,7 @@ mod playlist_matching;
 mod types;
 
 use crate::genre::comparison_label;
-pub use batch::{
-    CollectionBatchPlan, CollectionStats, apply_collection_batch, plan_collection_batch,
-};
+pub use batch::{CollectionBatchPlan, apply_collection_batch, plan_collection_batch};
 use matching::{LabelCandidate, parent_key, suggest};
 pub use types::*;
 
