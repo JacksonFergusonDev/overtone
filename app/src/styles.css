@@ -6783,3 +6783,61 @@ fieldset.companion-prefs legend {
   text-overflow: ellipsis;
   color: var(--text);
 }
+
+.collection-tree-frame {
+  position: static;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  overflow: visible;
+}
+
+.collection-tree-frame[open] {
+  display: grid;
+  gap: 8px;
+}
+
+.collection-tree-frame:modal {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-height: none;
+  padding: 16px;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--bg);
+}
+
+.collection-tree-frame:modal .collection-tree {
+  height: 100%;
+}
+
+.collection-tree > .collection-branches {
+  padding-inline: 40px;
+}
+
+.collection-stats {
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.collection-stats dl {
+  display: grid;
+  grid-template-columns: minmax(8em, max-content) 1fr;
+  gap: 6px 12px;
+}
+
+.collection-stats dd {
+  margin: 0;
+}
+
+.collection-import-actions {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}

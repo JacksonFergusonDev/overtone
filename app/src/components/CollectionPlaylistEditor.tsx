@@ -76,7 +76,7 @@ export function CollectionPlaylistEditor({
     const status = action
       ? playlistActionLabels[action.kind]
       : foldersChanged
-        ? "Refresh preview"
+        ? "Updating preview"
         : pendingLabel(group, proposed);
     let parent: string | null = null;
     for (let index = 0; index < parts.length; index++) {
@@ -343,9 +343,7 @@ export function CollectionPlaylistEditor({
         </p>
       )}
       {foldersChanged && (
-        <p className="dim small">
-          Refresh the preview to compare the updated folder rules.
-        </p>
+        <p className="dim small">Comparing the updated folder rules…</p>
       )}
       {pending.length > 0 && !foldersChanged && (
         <section

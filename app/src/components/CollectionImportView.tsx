@@ -8,13 +8,14 @@ import {
 import { isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { CollectionCandidate } from "../bindings/CollectionCandidate";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import type { CollectionImportResult } from "../bindings/CollectionImportResult";
 import type { CollectionReview } from "../bindings/CollectionReview";
 import type { CollectionSource } from "../bindings/CollectionSource";
-import { backend, errorMessage } from "../lib/backend";
+import { backend, errorMessage, isCommandError } from "../lib/backend";
 import { goTo } from "../store/actions";
 import { reloadTracks, reloadVibes, useLibrary } from "../store/library";
+import { CollectionImportStats } from "./CollectionImportStats";
 import { CollectionFolderEditor } from "./CollectionFolderEditor";
 import { CollectionPlaylistEditor } from "./CollectionPlaylistEditor";
 
@@ -77,9 +78,15 @@ export function CollectionImportView() {
   const [combine, setCombine] = useState<string[]>([]);
   const [review, setReview] = useState<CollectionReview | null>(null);
   const [result, setResult] = useState<CollectionImportResult | null>(null);
-  const [busy, setBusy] = useState<"preview" | "apply" | null>(null);
+  const [busy, setBusy] = useState<"pick" | "preview" | "apply" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshRequired, setRefreshRequired] = useState(false);
+  const version = useRef(0);
+  const [stale, setStale] = useState(false);
+  const editPreview = () => {
+    version.current += 1;
+    setRefreshRequired(false);
+  };
   const preview = review?.preview;
   const changed =
     sources !== preview?.sources || combine !== preview?.combine_folders;
@@ -107,36 +114,62 @@ export function CollectionImportView() {
       : undefined;
   const playlist = sameSource ? preview?.playlists[active] : undefined;
 
-  const refresh = async (
-    requested: CollectionSource[],
-    combineFolders: string[],
-  ) => {
-    if (requested.length === 0) {
-      setReview(null);
-      setResult(null);
+  const refresh = useCallback(
+    async (requested: CollectionSource[], combineFolders: string[]) => {
+      if (requested.length === 0) {
+        setReview(null);
+        setResult(null);
+        setError(null);
+        return;
+      }
+      const requestedVersion = version.current;
+      setBusy("preview");
       setError(null);
+      setResult(null);
+      try {
+        const next = await backend.previewCollection(requested, combineFolders);
+        if (requestedVersion !== version.current) return;
+        setReview(next);
+        setSources(next.preview.sources);
+        setCombine(next.preview.combine_folders);
+        setRefreshRequired(false);
+        setStale(false);
+      } catch (err) {
+        if (requestedVersion !== version.current) return;
+        setError(errorMessage(err));
+        setRefreshRequired(true);
+      } finally {
+        setBusy(null);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (
+      (!changed && !stale) ||
+      !sources.length ||
+      busy ||
+      refreshRequired ||
+      result
+    )
       return;
-    }
-    setBusy("preview");
-    setError(null);
-    setResult(null);
-    try {
-      const next = await backend.previewCollection(requested, combineFolders);
-      setReview(next);
-      setSources(next.preview.sources);
-      setCombine(next.preview.combine_folders);
-      setRefreshRequired(false);
-    } catch (err) {
-      setError(errorMessage(err));
-      setRefreshRequired(true);
-    } finally {
-      setBusy(null);
-    }
-  };
+    const timer = window.setTimeout(() => void refresh(sources, combine), 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    changed,
+    stale,
+    sources,
+    combine,
+    busy,
+    refreshRequired,
+    result,
+    refresh,
+  ]);
 
   const pick = async (kind: CollectionSource["kind"], candidate?: string) => {
     const option = sourceOptions[kind];
-    setBusy("preview");
+    setBusy("pick");
     try {
       const selected = candidate
         ? [candidate]
@@ -181,7 +214,8 @@ export function CollectionImportView() {
   };
 
   const apply = async () => {
-    if (!review || changed || blocked || busy || refreshRequired) return;
+    if (!review || changed || stale || blocked || busy || refreshRequired)
+      return;
     setBusy("apply");
     setError(null);
     try {
@@ -190,8 +224,12 @@ export function CollectionImportView() {
       setRefreshRequired(true);
       await Promise.all([reloadTracks(), reloadVibes()]);
     } catch (err) {
-      setError(errorMessage(err));
-      setRefreshRequired(true);
+      if (isCommandError(err) && err.code === "collection_changed") {
+        setStale(true);
+      } else {
+        setError(errorMessage(err));
+        setRefreshRequired(true);
+      }
     } finally {
       setBusy(null);
     }
@@ -210,7 +248,7 @@ export function CollectionImportView() {
           <ArrowLeft size={14} aria-hidden="true" /> All Tracks
         </button>
       </header>
-      {busy && (
+      {busy && busy !== "pick" && (
         <p className="dim" role="status">
           {busy === "preview"
             ? "Planning collection import…"
@@ -313,7 +351,10 @@ export function CollectionImportView() {
         </div>
       </div>
       {sources.length > 0 && (
-        <div className="collection-workspace" inert={busy !== null}>
+        <div
+          className="collection-workspace"
+          inert={busy === "apply" || busy === "pick"}
+        >
           <div
             className="collection-sources"
             role="group"
@@ -327,6 +368,7 @@ export function CollectionImportView() {
                   type="button"
                   className="collection-source-card"
                   key={`${kind}:${path}`}
+                  disabled={busy !== null}
                   aria-pressed={active === index}
                   onClick={() => setActive(index)}
                 >
@@ -339,17 +381,16 @@ export function CollectionImportView() {
               );
             })}
           </div>
-          <div className="collection-toolbar">
-            <button
-              type="button"
-              className="btn btn-small"
-              onClick={() => void remove()}
-            >
-              Remove source
-            </button>
-          </div>
           {result ? (
             <div role="status">
+              <button
+                type="button"
+                className="btn btn-small"
+                disabled={busy !== null}
+                onClick={() => void remove()}
+              >
+                Remove source
+              </button>
               <p>
                 {result.indexed} tracks indexed · {result.assigned} vibe
                 assignments added
@@ -387,10 +428,19 @@ export function CollectionImportView() {
           ) : (
             sources.length > 0 && (
               <>
-                <div className="collection-toolbar">
+                <div className="collection-toolbar collection-import-actions">
                   <button
                     type="button"
                     className="btn btn-small"
+                    disabled={busy !== null}
+                    onClick={() => void remove()}
+                  >
+                    Remove source
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-small"
+                    disabled={busy !== null}
                     onClick={() => void refresh(sources, combine)}
                   >
                     Refresh preview
@@ -399,7 +449,11 @@ export function CollectionImportView() {
                     type="button"
                     className="btn btn-primary btn-small"
                     disabled={
-                      changed || blocked || refreshRequired || busy !== null
+                      changed ||
+                      stale ||
+                      blocked ||
+                      refreshRequired ||
+                      busy !== null
                     }
                     onClick={() => void apply()}
                   >
@@ -411,20 +465,23 @@ export function CollectionImportView() {
                     <input
                       type="checkbox"
                       checked={combine.includes(path)}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        editPreview();
                         setCombine(
                           event.currentTarget.checked
                             ? [...combine, path]
                             : combine.filter((item) => item !== path),
-                        )
-                      }
+                        );
+                      }}
                     />
                     Combine folders across sources mapped to {path}
                   </label>
                 ))}
-                {changed ? (
+                {changed || stale ? (
                   <p className="dim small" role="status">
-                    Refresh the preview to review your changes.
+                    {refreshRequired
+                      ? "Use Refresh preview to retry."
+                      : "Updating preview…"}
                   </p>
                 ) : (
                   preview && (
@@ -448,6 +505,7 @@ export function CollectionImportView() {
                     rules={source.rules}
                     vibes={vibes}
                     setRules={(rules) => {
+                      editPreview();
                       setCombine([]);
                       setSources(
                         sources.map((item, index) =>
@@ -470,12 +528,22 @@ export function CollectionImportView() {
                     rules={source.rules}
                     folders={preview?.folders ?? []}
                     vibes={vibes}
-                    setRules={(rules) =>
+                    setRules={(rules) => {
+                      editPreview();
                       setSources(
                         sources.map((item, index) =>
                           index === active ? { ...source, rules } : item,
                         ),
-                      )
+                      );
+                    }}
+                  />
+                )}
+                {review && (
+                  <CollectionImportStats
+                    revision={
+                      changed || stale || refreshRequired || busy === "preview"
+                        ? null
+                        : review.revision
                     }
                   />
                 )}

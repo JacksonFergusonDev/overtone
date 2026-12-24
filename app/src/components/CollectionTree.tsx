@@ -95,7 +95,67 @@ export function CollectionTree({
   editor: ReactNode;
 }) {
   const [zoom, setZoom] = useState(100);
+  const frame = useRef<HTMLDialogElement>(null);
+  const fullscreenButton = useRef<HTMLButtonElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  useLayoutEffect(() => {
+    const dialog = frame.current;
+    if (!dialog) return;
+    if (fullscreen) {
+      dialog.removeAttribute("open");
+      dialog.showModal();
+      fullscreenButton.current?.focus();
+    } else {
+      if (dialog.matches(":modal")) dialog.close();
+      dialog.setAttribute("open", "");
+    }
+  }, [fullscreen]);
   const viewport = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    const content = element.firstElementChild as HTMLElement;
+    let scale = 100;
+    let lastGestureScale = 1;
+    const zoomAt = (factor: number, x: number, y: number) => {
+      scale = Number.parseFloat(content.style.zoom) * 100;
+      const next = Math.min(240, Math.max(25, scale * factor));
+      const bounds = element.getBoundingClientRect();
+      const left = x - bounds.left - element.clientLeft;
+      const top = y - bounds.top - element.clientTop;
+      const ratio = next / scale;
+      const scrollX = (element.scrollLeft + left) * ratio - left;
+      const scrollY = (element.scrollTop + top) * ratio - top;
+      content.style.zoom = String(next / 100);
+      element.scrollTo(scrollX, scrollY);
+      setZoom(next);
+    };
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const pixels = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+      zoomAt(Math.exp(-pixels / 180), event.clientX, event.clientY);
+    };
+    const gestureStart = (event: Event) => {
+      event.preventDefault();
+      lastGestureScale = 1;
+    };
+    const gestureChange = (event: Event) => {
+      event.preventDefault();
+      const pinch = event as MouseEvent & { scale: number };
+      if (!(pinch.scale > 0)) return;
+      zoomAt(pinch.scale / lastGestureScale, pinch.clientX, pinch.clientY);
+      lastGestureScale = pinch.scale;
+    };
+    element.addEventListener("wheel", wheel, { passive: false });
+    element.addEventListener("gesturestart", gestureStart);
+    element.addEventListener("gesturechange", gestureChange);
+    return () => {
+      element.removeEventListener("wheel", wheel);
+      element.removeEventListener("gesturestart", gestureStart);
+      element.removeEventListener("gesturechange", gestureChange);
+    };
+  }, []);
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!viewport.current || !panel.current) return;
@@ -181,14 +241,22 @@ export function CollectionTree({
     );
   }
   return (
-    <>
+    <dialog
+      ref={frame}
+      className="collection-tree-frame"
+      aria-label="Collection tree controls"
+      onCancel={(event) => {
+        event.preventDefault();
+        setFullscreen(false);
+      }}
+    >
       <div className="collection-toolbar">
         <button
           type="button"
           className="btn btn-small"
           aria-label="Zoom out"
-          disabled={zoom <= 40}
-          onClick={() => setZoom(zoom - 20)}
+          disabled={zoom <= 25}
+          onClick={() => setZoom(Math.max(25, zoom - 20))}
         >
           −
         </button>
@@ -201,19 +269,27 @@ export function CollectionTree({
             viewport.current?.scrollTo(0, 0);
           }}
         >
-          {zoom}%
+          {Math.round(zoom)}%
         </button>
         <button
           type="button"
           className="btn btn-small"
           aria-label="Zoom in"
-          disabled={zoom >= 180}
-          onClick={() => setZoom(zoom + 20)}
+          disabled={zoom >= 240}
+          onClick={() => setZoom(Math.min(240, zoom + 20))}
         >
           +
         </button>
+        <button
+          type="button"
+          className="btn btn-small"
+          ref={fullscreenButton}
+          onClick={() => setFullscreen(!fullscreen)}
+        >
+          {fullscreen ? "Exit full screen" : "Full screen"}
+        </button>
         <span className="small dim">
-          Drag the background to pan. Select a {item} to edit its rule.
+          Drag to pan. Pinch or Ctrl/⌘ scroll to zoom. Select a {item} to edit.
         </span>
       </div>
       <div
@@ -252,6 +328,6 @@ export function CollectionTree({
           {roots.map(branch)}
         </ul>
       </div>
-    </>
+    </dialog>
   );
 }

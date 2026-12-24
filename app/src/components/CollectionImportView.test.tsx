@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { CollectionCandidate } from "../bindings/CollectionCandidate";
 import type { CollectionSource } from "../bindings/CollectionSource";
@@ -55,7 +55,9 @@ it("requires a fresh preview after a batch edit and applies the approved revisio
   expect(apply).toBeDisabled();
   expect(backend.importCollection).not.toHaveBeenCalled();
 
-  await user.click(screen.getByRole("button", { name: "Refresh preview" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Apply import" })).toBeEnabled(),
+  );
   expect(backend.previewCollection).toHaveBeenLastCalledWith(
     [
       expect.objectContaining({
@@ -97,7 +99,9 @@ it("treats alias suggestions as edits that need a reviewed preview", async () =>
   });
   await user.click(alias);
   expect(screen.getByRole("button", { name: "Apply import" })).toBeDisabled();
-  await user.click(screen.getByRole("button", { name: "Refresh preview" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Apply import" })).toBeEnabled(),
+  );
   expect(backend.previewCollection).toHaveBeenLastCalledWith(
     [
       expect.objectContaining({
@@ -159,7 +163,9 @@ it("reviews a bulk match before applying a joint folder and crate import", async
     screen.getByRole("button", { name: "Create 1 separate vibe" }),
   );
   expect(screen.getByRole("button", { name: "Apply import" })).toBeDisabled();
-  await user.click(screen.getByRole("button", { name: "Refresh preview" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Apply import" })).toBeEnabled(),
+  );
   expect(backend.previewCollection).toHaveBeenLastCalledWith(
     [
       expect.objectContaining({ kind: "folder", path: "/mock/Collection" }),
@@ -311,4 +317,35 @@ it("opens the affected folder when a preview reports a rule error", async () => 
     "vibe",
   );
   expect(within(tree).getByLabelText("Vibe name for DnB")).toBeVisible();
+});
+
+it("keeps edits made while an automatic preview is in flight", async () => {
+  const { user } = await renderApp();
+  backend.previewCollection.mockImplementation(async (sources, combine) =>
+    mockCollectionReview(sources, combine, 3),
+  );
+  await user.click(screen.getByRole("button", { name: "Import Collection" }));
+  await user.click(screen.getByRole("button", { name: "Add music folders" }));
+  const batch = await screen.findByLabelText(
+    "Batch action for everything else",
+  );
+  let finish!: () => void;
+  backend.previewCollection.mockImplementationOnce(
+    (sources, combine) =>
+      new Promise((resolve) => {
+        finish = () => resolve(mockCollectionReview(sources, combine, 2));
+      }),
+  );
+  await user.selectOptions(batch, "skip");
+  await waitFor(() =>
+    expect(backend.previewCollection).toHaveBeenCalledTimes(2),
+  );
+  await user.selectOptions(batch, "index_only");
+  finish();
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Apply import" })).toBeEnabled(),
+  );
+  expect(batch).toHaveValue("index_only");
+  expect(backend.previewCollection).toHaveBeenCalledTimes(3);
+  expect(backend.importCollection).not.toHaveBeenCalled();
 });

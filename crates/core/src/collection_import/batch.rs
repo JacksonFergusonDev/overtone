@@ -121,6 +121,74 @@ pub struct CollectionBatchPlan {
     files: BTreeMap<String, BatchFile>,
 }
 
+#[derive(Debug, Default, Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct CollectionStats {
+    pub tracks: usize,
+    pub bytes: u64,
+    pub extensions: BTreeMap<String, usize>,
+    pub sampled: usize,
+    pub unreadable: usize,
+    pub formats: BTreeMap<String, usize>,
+    pub sample_rates: BTreeMap<u32, usize>,
+    pub bitrate_min_kbps: Option<u32>,
+    pub bitrate_max_kbps: Option<u32>,
+    pub bitrate_average_kbps: Option<f64>,
+}
+
+impl CollectionBatchPlan {
+    /// Exact totals and a bounded sample spread across the sorted source paths.
+    pub fn stats(&self) -> CollectionStats {
+        const MAX_SAMPLE: usize = 64;
+        let tracks = self.files.len();
+        let sampled = tracks.min(MAX_SAMPLE);
+        let mut stats = CollectionStats {
+            tracks,
+            sampled,
+            ..CollectionStats::default()
+        };
+        let mut bitrate_sum = 0.0;
+        let mut bitrate_count = 0.0;
+        let mut sample = 0;
+        for (index, entry) in self.files.values().enumerate() {
+            stats.bytes = stats.bytes.saturating_add(entry.file.file_size);
+            let path = Path::new(&entry.file.path);
+            if let Some(extension) = path.extension().and_then(|ext| ext.to_str()) {
+                *stats
+                    .extensions
+                    .entry(extension.to_ascii_lowercase())
+                    .or_default() += 1;
+            }
+            if sample >= sampled || index != sample * tracks / sampled {
+                continue;
+            }
+            sample += 1;
+            let Ok(properties) = overtone_audio::tags::read_audio_properties(path) else {
+                stats.unreadable += 1;
+                continue;
+            };
+            if let Some(format) = properties.format {
+                *stats.formats.entry(format.as_str().to_owned()).or_default() += 1;
+            }
+            if let Some(rate) = properties.sample_rate_hz {
+                *stats.sample_rates.entry(rate).or_default() += 1;
+            }
+            if let Some(bitrate) = properties.bitrate_kbps {
+                stats.bitrate_min_kbps =
+                    Some(stats.bitrate_min_kbps.map_or(bitrate, |v| v.min(bitrate)));
+                stats.bitrate_max_kbps =
+                    Some(stats.bitrate_max_kbps.map_or(bitrate, |v| v.max(bitrate)));
+                bitrate_sum += f64::from(bitrate);
+                bitrate_count += 1.0;
+            }
+        }
+        if bitrate_count > 0.0 {
+            stats.bitrate_average_kbps = Some(bitrate_sum / bitrate_count);
+        }
+        stats
+    }
+}
+
 enum Snapshot {
     Folder(CollectionFiles),
     Playlist {

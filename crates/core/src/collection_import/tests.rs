@@ -628,6 +628,10 @@ mod multi_source {
             rules.groups.insert(item.key.clone(), action);
         }
         let plan = plan_collection_batch(&library, approved, Vec::new()).unwrap();
+        let stats = plan.stats();
+        assert_eq!((stats.tracks, stats.sampled, stats.unreadable), (3, 3, 0));
+        assert_eq!(stats.formats.get("wav"), Some(&3));
+        assert!(stats.bitrate_average_kbps.is_some());
         let result = apply_collection_batch(&library, &plan, tmp.path(), |_, _, _| Ok(())).unwrap();
         assert_eq!((result.indexed, result.assigned), (3, 8));
         let tracks = library.tracks().unwrap();
