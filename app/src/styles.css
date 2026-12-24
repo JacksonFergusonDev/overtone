@@ -6522,23 +6522,6 @@ fieldset.companion-prefs legend {
   white-space: normal;
   height: auto;
 }
-.collection-candidate {
-  display: grid;
-  gap: 6px;
-  justify-items: start;
-  max-width: 100%;
-}
-.collection-found {
-  color: var(--ok);
-}
-.collection-spin {
-  animation: collection-spin 1s linear infinite;
-}
-@keyframes collection-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 .collection-examples {
   max-height: 5em;
   overflow: auto;

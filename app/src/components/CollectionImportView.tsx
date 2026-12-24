@@ -1,13 +1,6 @@
-import {
-  ArrowLeft,
-  LoaderCircle,
-  FolderOpen,
-  ListMusic,
-  FileCode2,
-} from "lucide-react";
+import { ArrowLeft, FolderOpen, ListMusic, FileCode2 } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { CollectionCandidate } from "../bindings/CollectionCandidate";
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { CollectionImportResult } from "../bindings/CollectionImportResult";
 import type { CollectionReview } from "../bindings/CollectionReview";
@@ -22,8 +15,6 @@ const sourceOptions = {
   folder: {
     name: "Music folders",
     icon: FolderOpen,
-    found: "Possible music collection",
-    missing: "No likely collection found",
     hint: "Choose the top folder containing your tracks and subfolders.",
     button: "Add music folders",
     title: "Choose music folders",
@@ -32,8 +23,6 @@ const sourceOptions = {
   serato: {
     name: "Serato crates",
     icon: ListMusic,
-    found: "Serato crates found!",
-    missing: "No Serato crates found",
     hint: "Choose Music/_Serato_/Subcrates, or _Serato_/Subcrates on your DJ drive.",
     button: "Add Serato crates",
     title: "Choose Serato Subcrates folders",
@@ -42,8 +31,6 @@ const sourceOptions = {
   rekordbox: {
     name: "Rekordbox XML",
     icon: FileCode2,
-    found: "Possible Rekordbox export",
-    missing: "No likely XML export found",
     hint: "Export your collection as XML from Rekordbox, then choose the saved .xml file.",
     button: "Add Rekordbox XML",
     title: "Choose Rekordbox XML exports",
@@ -52,25 +39,6 @@ const sourceOptions = {
 };
 
 export function CollectionImportView() {
-  const [found, setFound] = useState<CollectionCandidate[] | null>(null);
-  const [searchFailed, setSearchFailed] = useState(false);
-  useEffect(() => {
-    let live = true;
-    void backend.discoverCollection().then(
-      (items) => {
-        if (live) setFound(items);
-      },
-      () => {
-        if (live) {
-          setSearchFailed(true);
-          setFound([]);
-        }
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
   const vibes = useLibrary((state) => state.vibes);
   const [sources, setSources] = useState<CollectionSource[]>([]);
   const [active, setActive] = useState(0);
@@ -166,23 +134,21 @@ export function CollectionImportView() {
     refresh,
   ]);
 
-  const pick = async (kind: CollectionSource["kind"], candidate?: string) => {
+  const pick = async (kind: CollectionSource["kind"]) => {
     const option = sourceOptions[kind];
     setBusy("pick");
     try {
-      const selected = candidate
-        ? [candidate]
-        : isTauri()
-          ? await open({
-              directory: kind !== "rekordbox",
-              multiple: true,
-              title: option.title,
-              filters:
-                kind === "rekordbox"
-                  ? [{ name: "Rekordbox XML", extensions: ["xml"] }]
-                  : undefined,
-            })
-          : [option.mock];
+      const selected = isTauri()
+        ? await open({
+            directory: kind !== "rekordbox",
+            multiple: true,
+            title: option.title,
+            filters:
+              kind === "rekordbox"
+                ? [{ name: "Rekordbox XML", extensions: ["xml"] }]
+                : undefined,
+          })
+        : [option.mock];
       if (selected === null) return;
       const paths = typeof selected === "string" ? [selected] : selected;
       const next = [...sources];
@@ -266,82 +232,24 @@ export function CollectionImportView() {
             nothing is imported until you choose <strong>Apply import</strong>.
           </p>
         )}
-        {searchFailed && (
-          <p role="alert">
-            Couldn’t search for sources. Choose them manually below.
-          </p>
-        )}
         <div className="collection-sources">
           {(Object.keys(sourceOptions) as CollectionSource["kind"][]).map(
             (kind) => {
               const option = sourceOptions[kind];
               const Icon = option.icon;
-              const matches = found?.filter((item) => item.kind === kind);
-              const searching = !found && kind === "serato";
               return (
                 <section key={kind} aria-label={option.name}>
                   <strong className="collection-toolbar">
                     <Icon size={16} />
                     {option.name}
                   </strong>
-                  {matches && !searchFailed && (
-                    <span
-                      className={
-                        matches.length ? "collection-found" : "dim small"
-                      }
-                      role="status"
-                    >
-                      {matches.length ? option.found : option.missing}
-                    </span>
-                  )}
-                  {matches?.map((item) => {
-                    const added = sources.some(
-                      (s) => s.path === item.path && s.kind === item.kind,
-                    );
-                    return (
-                      <div key={item.path} className="collection-candidate">
-                        <span className="collection-source small">
-                          {item.path}
-                        </span>
-                        {item.kind !== "rekordbox" && (
-                          <span className="small">
-                            {item.limited ? "At least " : ""}
-                            {item.count.toLocaleString()}{" "}
-                            {item.kind === "folder" ? "audio file" : "crate"}
-                            {item.count === 1 ? "" : "s"}
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-small btn-primary"
-                          disabled={added}
-                          onClick={() => void pick(kind, item.path)}
-                        >
-                          {added ? "Added" : "Review"}{" "}
-                          {item.kind === "folder"
-                            ? "folder"
-                            : item.kind === "serato"
-                              ? "crates"
-                              : "XML"}
-                        </button>
-                      </div>
-                    );
-                  })}
                   <p className="dim small">{option.hint}</p>
                   <button
                     type="button"
-                    disabled={searching}
                     className="btn btn-small"
                     onClick={() => void pick(kind)}
                   >
-                    {searching ? (
-                      <>
-                        <LoaderCircle className="collection-spin" size={14} />{" "}
-                        Searching for your Serato crates…
-                      </>
-                    ) : (
-                      option.button
-                    )}
+                    {option.button}
                   </button>
                 </section>
               );

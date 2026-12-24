@@ -11,9 +11,7 @@ use crate::CoreError;
 use crate::scan::{CollectionFiles, FoundFile, walk_collection};
 
 mod batch;
-mod discovery;
 mod dj_sources;
-pub use discovery::{CollectionCandidate, discover_collection};
 mod matching;
 mod playlist_matching;
 mod types;

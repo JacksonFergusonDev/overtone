@@ -29,7 +29,6 @@
     "allow-scan-library",
     "allow-import-key-bpm",
     "allow-import-paths",
-    "allow-discover-collection",
     "allow-preview-collection",
     "allow-import-collection",
     "allow-audit-tracks",

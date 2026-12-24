@@ -1,1 +1,1 @@
-- **Import Collection** suggests music folders, Serato crates and Rekordbox XML exports. Review folders in a zoomable tree or a list. Repeated layouts open expanded and show your chosen rule.
+- **Import Collection** shows folders in a zoomable tree or a list. Repeated layouts open expanded and show your chosen rule.

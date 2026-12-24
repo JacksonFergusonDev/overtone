@@ -1,6 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import type { CollectionCandidate } from "../bindings/CollectionCandidate";
 import type { CollectionSource } from "../bindings/CollectionSource";
 import { mockCollectionReview } from "../dev/collectionMock";
 import { backend, resetBackend } from "../test/backendMock";
@@ -188,45 +187,12 @@ it("reviews a bulk match before applying a joint folder and crate import", async
   expect(screen.getByRole("button", { name: "Apply import" })).toBeEnabled();
 });
 
-it("waits for discovery and previews only the selected suggestion", async () => {
-  let resolve!: (items: CollectionCandidate[]) => void;
-  backend.discoverCollection.mockReturnValue(
-    new Promise<CollectionCandidate[]>((done) => {
-      resolve = done;
-    }),
-  );
-  backend.previewCollection.mockImplementation(async (sources, combine) =>
-    mockCollectionReview(sources, combine),
-  );
-  const { user } = await renderApp();
-  await user.click(screen.getByRole("button", { name: "Import Collection" }));
-  expect(
-    screen.getByRole("button", { name: /Searching for your Serato crates/ }),
-  ).toBeDisabled();
-  const path = "/scratch/_Serato_/Subcrates";
-  resolve([
-    { kind: "serato", path, count: 25, limited: false },
-    { kind: "folder", path: "/scratch/Music", count: 1000, limited: true },
-  ]);
-  expect(await screen.findByText("Serato crates found!")).toBeVisible();
-  expect(screen.getByText("25 crates")).toBeVisible();
-  expect(screen.getByText(/At least .* audio files/)).toBeVisible();
-  expect(backend.previewCollection).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("button", { name: "Review crates" }));
-  expect(backend.previewCollection).toHaveBeenCalledWith(
-    [{ kind: "serato", path, rules: null }],
-    [],
-  );
-  expect(backend.importCollection).not.toHaveBeenCalled();
-});
-
 it("shows a mixed batch after overriding one node and retains edits in the list", async () => {
   backend.previewCollection.mockImplementation(async (sources, combine) =>
     mockCollectionReview(sources, combine),
   );
   const { user } = await renderApp();
   await user.click(screen.getByRole("button", { name: "Import Collection" }));
-  expect(await screen.findByText("No Serato crates found")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Add music folders" }));
   const batch = await screen.findByLabelText(
     "Batch action for everything else",

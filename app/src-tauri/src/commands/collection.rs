@@ -130,18 +130,3 @@ pub async fn import_collection(
     .await
     .map_err(|err| join_error(&err))?
 }
-
-#[tauri::command]
-pub async fn discover_collection()
--> Result<Vec<overtone_core::collection_import::CollectionCandidate>, CommandError> {
-    tauri::async_runtime::spawn_blocking(|| {
-        std::env::home_dir().map_or_else(Vec::new, |home| {
-            overtone_core::collection_import::discover_collection(
-                &home.join("Music"),
-                std::path::Path::new("/Volumes"),
-            )
-        })
-    })
-    .await
-    .map_err(|err| join_error(&err))
-}

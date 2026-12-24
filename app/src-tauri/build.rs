@@ -14,7 +14,6 @@ const COMMANDS: &[&str] = &[
     "scan_library",
     "import_key_bpm",
     "import_paths",
-    "discover_collection",
     "preview_collection",
     "import_collection",
     "audit_tracks",

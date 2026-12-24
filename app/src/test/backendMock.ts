@@ -41,7 +41,6 @@ function createBackend(): Mocked<Backend> {
   };
 
   return {
-    discoverCollection: vi.fn().mockResolvedValue([]),
     previewCollection: vi.fn(),
     importCollection: vi.fn(),
     appStatus: vi.fn(async () => STATUS),
