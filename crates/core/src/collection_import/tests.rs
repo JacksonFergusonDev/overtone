@@ -985,6 +985,56 @@ mod multi_source {
     }
 
     #[test]
+    fn the_last_level_is_enough_when_the_tracks_agree() {
+        let tmp = TempDir::new().expect("temp");
+        let root = tmp.path().join("Music");
+        let crates = tmp.path().join("_Serato_/Subcrates");
+        for folder in ["DnB/Favourites/Neuro", "DnB/Favourites/Dark"] {
+            std::fs::create_dir_all(root.join(folder)).expect("folder");
+        }
+        std::fs::create_dir_all(&crates).expect("folder");
+        let neuro = ["a", "b", "c"]
+            .map(|name| audio(&root.join(format!("DnB/Favourites/Neuro/{name}.wav"))));
+        let dark = ["d", "e", "f"]
+            .map(|name| audio(&root.join(format!("DnB/Favourites/Dark/{name}.wav"))));
+        crate_file(
+            &crates.join("Drum & Bass%%Best Of%%Neuro.crate"),
+            &neuro.each_ref().map(String::as_str),
+        );
+        // The same name with other tracks, and other names with the same tracks.
+        crate_file(&crates.join("Gig%%Dark.crate"), &[&dark[0], &neuro[0]]);
+        crate_file(
+            &crates.join("Gig%%Closing.crate"),
+            &dark.each_ref().map(String::as_str),
+        );
+        let library = Library::open_in_memory().expect("library");
+        let plan = plan_collection_batch(
+            &library,
+            vec![folder_source(&root), serato_source(&crates)],
+            Vec::new(),
+        )
+        .expect("preview");
+        let basis = |key: &str| {
+            groups(&plan, 1)
+                .iter()
+                .find(|group| group.key == key)
+                .expect("crate")
+                .suggestion
+                .as_ref()
+                .map(|found| (found.basis, found.destination.to_string()))
+        };
+        assert_eq!(
+            basis("Drum & Bass%%Best Of%%Neuro.crate"),
+            Some((PlaylistMatchBasis::Name, "DnB/Favourites/Neuro".to_owned()))
+        );
+        assert_eq!(basis("Gig%%Dark.crate"), None);
+        assert_eq!(
+            basis("Gig%%Closing.crate"),
+            Some((PlaylistMatchBasis::Tracks, "DnB/Favourites/Dark".to_owned()))
+        );
+    }
+
+    #[test]
     fn one_new_vibe_can_hold_the_same_group_from_two_apps() {
         let tmp = TempDir::new().expect("temp");
         let a = audio(&tmp.path().join("a.wav"));

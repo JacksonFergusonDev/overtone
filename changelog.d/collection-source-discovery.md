@@ -1,1 +1,0 @@
-- **Import Collection** shows folders in a zoomable tree or a list. Repeated layouts open expanded and show your chosen rule.

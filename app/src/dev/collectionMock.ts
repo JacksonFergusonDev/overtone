@@ -142,7 +142,10 @@ export function mockCollectionReview(
     playlists.push({
       issues: [],
       notices: [],
-      earlier_exports: [],
+      earlier_exports:
+        source.kind === "rekordbox" && !source.replaces
+          ? [{ path: "/mock/november.xml", playlists: 1 }]
+          : [],
       groups: labels.map((label) => {
         const key =
           source.kind === "serato"

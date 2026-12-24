@@ -6721,6 +6721,7 @@ fieldset.companion-prefs legend {
 
 .collection-proposals {
   display: grid;
+  justify-items: start;
   gap: 8px;
   padding: 12px 14px;
   border: 1px solid var(--line-strong);

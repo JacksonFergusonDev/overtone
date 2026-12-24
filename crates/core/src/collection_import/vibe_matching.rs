@@ -61,6 +61,16 @@ impl GroupName {
         }
         Some(basis)
     }
+
+    /// Compares only the innermost level, for groups filed under different
+    /// parents in each place.
+    fn same_leaf(&self, other: &Self) -> Option<PlaylistMatchBasis> {
+        if self.exact.last()? == other.exact.last()? {
+            return Some(PlaylistMatchBasis::Name);
+        }
+        let alias = (*self.normalized.last()?)?;
+        (*other.normalized.last()? == Some(alias)).then_some(PlaylistMatchBasis::GenreAlias)
+    }
 }
 
 /// One DJ group with its references resolved to files.
@@ -315,13 +325,17 @@ impl<'a> VibeTargets<'a> {
         let scores = direct
             .into_iter()
             .map(|(index, shared)| {
-                let union = total + self.targets[index].direct - shared;
-                (
-                    100 * shared / union,
-                    index,
-                    shared,
-                    PlaylistMatchBasis::Tracks,
-                )
+                let target = &self.targets[index];
+                let union = total + target.direct - shared;
+                // The same tracks under the same last name are one group, even
+                // when the levels above are organized differently.
+                let basis = target
+                    .names
+                    .iter()
+                    .filter_map(|other| name.same_leaf(other))
+                    .min_by_key(|basis| *basis != PlaylistMatchBasis::Name)
+                    .unwrap_or(PlaylistMatchBasis::Tracks);
+                (100 * shared / union, index, shared, basis)
             })
             .collect();
         self.best(scores)
@@ -380,6 +394,7 @@ impl<'a> VibeTargets<'a> {
                 let Some(basis) = names[first]
                     .matches(&names[other])
                     .or_else(|| names[other].matches(&names[first]))
+                    .or_else(|| names[first].same_leaf(&names[other]))
                 else {
                     continue;
                 };

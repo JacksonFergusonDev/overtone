@@ -1,1 +1,0 @@
-- **Import Collection** refreshes as you edit and offers full-screen trees with pinch and mouse zoom.

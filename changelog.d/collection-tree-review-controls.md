@@ -1,1 +1,0 @@
-- **Import Collection** now has larger trees for music folders, Serato crates and Rekordbox playlists. You can hide skipped music folders, and the selected source folder no longer takes up a row or a tree column.
