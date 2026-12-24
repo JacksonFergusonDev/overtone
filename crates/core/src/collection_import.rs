@@ -11,7 +11,9 @@ use crate::CoreError;
 use crate::scan::{CollectionFiles, FoundFile};
 
 mod batch;
+mod discovery;
 mod dj_sources;
+pub use discovery::{CollectionCandidate, discover_collection};
 mod matching;
 mod snapshot;
 mod types;

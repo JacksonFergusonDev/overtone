@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-discover-collection"
+description = "Enables the discover_collection command without any pre-configured scope."
+commands.allow = ["discover_collection"]
+
+[[permission]]
+identifier = "deny-discover-collection"
+description = "Denies the discover_collection command without any pre-configured scope."
+commands.deny = ["discover_collection"]
