@@ -119,11 +119,13 @@ fn exports(root: &Path, results: &mut Vec<CollectionCandidate>) {
                 folders.push(entry.path());
                 continue;
             }
-            let name = name.to_ascii_lowercase();
+            let path = entry.path();
             if kind.is_file()
-                && name.contains("rekordbox")
-                && name.ends_with(".xml")
-                && let Some(path) = entry.path().to_str()
+                && name.to_ascii_lowercase().contains("rekordbox")
+                && path
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("xml"))
+                && let Some(path) = path.to_str()
             {
                 results.push(CollectionCandidate::Rekordbox { path: path.into() });
             }
