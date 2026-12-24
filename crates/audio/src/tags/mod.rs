@@ -79,6 +79,11 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, AudioError> {
     read::read_tolerant(path)
 }
 
+/// Read stream properties without tags, artwork or decoding audio.
+pub fn read_audio_properties(path: &Path) -> Result<overtone_model::AudioProperties, AudioError> {
+    Ok(read::read_with(path, read::scan_options().read_tags(false))?.properties)
+}
+
 /// Checks whether `write_comment` would accept `path`, without writing:
 /// supported format, a structure the walkers fully account for, and tags
 /// the scanner can read. Returns the reason it would refuse.

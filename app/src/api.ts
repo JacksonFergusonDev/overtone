@@ -16,6 +16,7 @@ import type { CheckProgress } from "./bindings/CheckProgress";
 import type { CheckReport } from "./bindings/CheckReport";
 import type { CommandError } from "./bindings/CommandError";
 import type { CollectionImportResult } from "./bindings/CollectionImportResult";
+import type { CollectionStats } from "./bindings/CollectionStats";
 import type { CollectionReview } from "./bindings/CollectionReview";
 import type { CollectionCandidate } from "./bindings/CollectionCandidate";
 import type { CollectionSource } from "./bindings/CollectionSource";
@@ -688,6 +689,8 @@ export const commands = {
     }),
   discoverCollection: () =>
     invoke<CollectionCandidate[]>("discover_collection"),
+  collectionStats: (revision: number) =>
+    invoke<CollectionStats>("collection_stats", { revision }),
   /** Sources already read in this review are reused unless `rescan` is set. */
   previewCollection: (
     sources: CollectionSource[],

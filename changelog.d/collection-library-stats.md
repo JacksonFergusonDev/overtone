@@ -1,0 +1,1 @@
+- **Import Collection** has a **Library stats** section with track and file size totals, plus formats, sample rates and bitrates sampled from up to 64 tracks.
