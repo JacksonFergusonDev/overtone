@@ -52,7 +52,7 @@ use crate::AudioError;
 
 /// Version of the analyzer's heuristics. Bump it whenever thresholds or
 /// measurements change, so stored reports from older versions are re-run.
-pub const ANALYZER_VERSION: u32 = 6;
+pub const ANALYZER_VERSION: u32 = 7;
 
 /// Points in [`Analysis::spectrum_summary`].
 pub const SPECTRUM_SUMMARY_POINTS: usize = 512;

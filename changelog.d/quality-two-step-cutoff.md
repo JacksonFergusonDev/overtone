@@ -1,0 +1,1 @@
+- **Quality analysis** now places the cutoff line on the actual drop for wider or fainter two-step encoder shelves (up to 2.5 kHz wide), and bumps the analyzer version so pending audits re-check existing tracks.
