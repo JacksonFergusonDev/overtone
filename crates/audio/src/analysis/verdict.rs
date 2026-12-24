@@ -75,6 +75,7 @@ use super::spectrum::{FLOOR_DB, Summary};
 // | SHELF_BELOW_DB              | 12 dB      | A shelf averages at least this far under the music          |
 // | SHELF_PEAK_BELOW_DB         | 8 dB       | Nothing on the shelf rises closer than this to the music    |
 // | STEP_MIN_DB                 | 12 dB      | Fall across 500 Hz at the top of a shelf: a step, not a fade |
+// | STEP_SHARPNESS              | 0.65       | Share of that fall within 200 Hz (a straight fade has 0.4)  |
 // | SHELF_OVER_FLOOR_DB         | 6 dB       | A shelf sits at least this far over the floor               |
 // | OPUS_EDGE_HZ                | 20 kHz     | Opus's last band edge; nothing is coded above it            |
 // | OPUS_MIN/MAX_STEP_DB        | 15.5-40 dB | Step at that edge onto a flat floor of codec leakage        |
@@ -143,6 +144,10 @@ pub const SHELF_PEAK_BELOW_DB: f32 = 8.0;
 /// Fall across 500 Hz at the top of a shelf. A gentle fade into a wall
 /// falls a few dB here; an encoder step falls 20 or more.
 pub const STEP_MIN_DB: f32 = 12.0;
+/// Share of that fall that must happen within 200 Hz. Whatever its slope, a
+/// straight fade has 0.4 of it there, and up to 0.6 where the fade begins.
+/// Encoder steps in real tracks measured 0.69 to 0.86.
+pub const STEP_SHARPNESS: f32 = 0.65;
 /// A shelf sits at least this far over the floor past the wall.
 pub const SHELF_OVER_FLOOR_DB: f32 = 6.0;
 /// Opus codes nothing above its last band edge, 20 kHz, whatever the
@@ -540,34 +545,20 @@ impl Grid {
         if lo > hi {
             return None;
         }
+        // Take the lowest step, where the music ends: the shelf can have a
+        // sharper drop of its own further up. Neighboring grid points see the
+        // same step, so keep the steepest point of the first run of them.
         let mut best: Option<(f32, f32, f32, f32)> = None;
         let mut s = (lo / GRID_HZ).ceil() * GRID_HZ;
         while s <= hi {
-            let Some(upper) = self.mean(s - 350.0, s - 150.0) else {
-                s += GRID_HZ;
-                continue;
-            };
-            let lower_hi = (s + 350.0).min(end - 150.0);
-            let Some(lower) = self.mean(s + 150.0, lower_hi) else {
-                s += GRID_HZ;
-                continue;
-            };
-            let step = upper - lower;
-            if step >= STEP_MIN_DB {
-                let valid = (|| {
-                    let music = self.mean(s - 900.0, s - 200.0)?;
-                    let shelf = self.mean(s + 150.0, end - 150.0)?;
-                    let shelf_max = Self::max(self.smooth.get(self.range(s + 200.0, end - 150.0)))?;
-                    Some(
-                        music - shelf >= SHELF_BELOW_DB
-                            && music - shelf_max >= SHELF_PEAK_BELOW_DB
-                            && shelf - floor >= SHELF_OVER_FLOOR_DB,
-                    )
-                })()
-                .unwrap_or(false);
-                if valid && best.is_none_or(|(_, best_step, _, _)| step > best_step) {
-                    best = Some((s, step, upper, lower));
+            match self.shelf_step_at(s, end, floor) {
+                Some((fall, upper, lower)) => {
+                    if best.is_none_or(|(_, best_fall, _, _)| fall > best_fall) {
+                        best = Some((s, fall, upper, lower));
+                    }
                 }
+                None if best.is_some() => break,
+                None => {}
             }
             s += GRID_HZ;
         }
@@ -584,6 +575,24 @@ impl Grid {
             }
         }
         Some(cutoff)
+    }
+
+    /// Whether `s` is a sharp step from music onto a faint shelf that ends at
+    /// `end`: the fall across 200 Hz, and the levels just below and above.
+    fn shelf_step_at(&self, s: f32, end: f32, floor: f32) -> Option<(f32, f32, f32)> {
+        let upper = self.mean(s - 350.0, s - 150.0)?;
+        let lower = self.mean(s + 150.0, (s + 350.0).min(end - 150.0))?;
+        let fall = self.at(s - 100.0) - self.at(s + 100.0);
+        if upper - lower < STEP_MIN_DB || fall < STEP_SHARPNESS * (upper - lower) {
+            return None;
+        }
+        let music = self.mean(s - 900.0, s - 200.0)?;
+        let shelf = self.mean(s + 150.0, end - 150.0)?;
+        let shelf_max = Self::max(self.smooth.get(self.range(s + 200.0, end - 150.0)))?;
+        (music - shelf >= SHELF_BELOW_DB
+            && music - shelf_max >= SHELF_PEAK_BELOW_DB
+            && shelf - floor >= SHELF_OVER_FLOOR_DB)
+            .then_some((fall, upper, lower))
     }
 
     /// The Opus fingerprint: a sharp step at 20 kHz onto a floor that stays
@@ -704,9 +713,10 @@ fn container_name(format: AudioFormat) -> &'static str {
     }
 }
 
-/// The lossy source a lossless file with a wall at `cutoff` probably came from.
-fn likely_origin(cutoff: f32) -> &'static str {
-    match cutoff {
+/// The lossy source audio with this wall probably came from. An encoder's
+/// low-pass is the end of a two-step edge's shelf, not the step.
+fn likely_origin(wall: &Wall) -> &'static str {
+    match wall.shelf_end_hz {
         c if c < SUSPECT_MIN_HZ => "a low-bitrate (96 kbps or less) lossy source",
         c if c < SUSPECT_MAX_HZ => "a 128 kbps MP3 source",
         c if c < 18_300.0 => "a 160 kbps lossy source",
@@ -845,7 +855,7 @@ fn decoded_lossy(grid: &FrameGrid, features: &SpectralFeatures, container: &str)
         Some(wall) => format!(
             ", with a cutoff at {} typical of {}",
             khz(wall.cutoff_hz),
-            likely_origin(wall.cutoff_hz)
+            likely_origin(&wall)
         ),
         None => match grid.codec {
             LossyCodec::Mp3 => ", probably a V0 or 320 kbps encode, which keeps content to the \
@@ -889,9 +899,11 @@ fn judge_lossless(features: &SpectralFeatures, context: &Context) -> Outcome {
     }
     if let Some(wall) = features.wall.filter(|w| w.cutoff_hz < PASS_MIN_HZ) {
         let strength = wall_strength(&wall);
-        let c = wall.cutoff_hz;
+        // The bands below describe encoder low-passes, so judge the end of a
+        // two-step edge's shelf. The reason still names the visible step.
+        let c = wall.shelf_end_hz;
         let described = describe_wall(&wall);
-        let origin = likely_origin(c);
+        let origin = likely_origin(&wall);
         let core_band = (SUSPECT_MIN_HZ..SUSPECT_MAX_HZ).contains(&c);
         if let Some(reach) = wall.sporadic_content_to_hz
             && !(wall.kind == WallKind::Hard && core_band)
@@ -1009,7 +1021,7 @@ fn judge_hires(grid: &Grid, features: &SpectralFeatures, context: &Context) -> O
         if wall.cutoff_hz < PASS_MIN_HZ {
             reason.push_str(&format!(
                 ", and the cutoff is typical of {}",
-                likely_origin(wall.cutoff_hz)
+                likely_origin(&wall)
             ));
         }
         return Outcome::new(
@@ -1064,7 +1076,13 @@ fn judge_lossy(features: &SpectralFeatures, context: &Context) -> Outcome {
         );
     };
     if let Some(wall) = features.wall {
-        let c = wall.cutoff_hz;
+        // A step at 16 kHz and a shelf up to the low-pass this bitrate uses
+        // is an ordinary encode in one pass: only the low-pass counts then.
+        let c = if wall.shelf_end_hz >= expected {
+            wall.shelf_end_hz
+        } else {
+            wall.cutoff_hz
+        };
         let strength = wall_strength(&wall);
         let described = describe_wall(&wall);
         if let Some(reach) = wall.sporadic_content_to_hz {
@@ -1086,7 +1104,7 @@ fn judge_lossy(features: &SpectralFeatures, context: &Context) -> Outcome {
                 format!(
                     "Content reaches {} with a band edge at {}: consistent with a {label}",
                     khz(reach),
-                    khz(c)
+                    khz(wall.cutoff_hz)
                 ),
             );
         }
@@ -1098,7 +1116,7 @@ fn judge_lossy(features: &SpectralFeatures, context: &Context) -> Outcome {
                     "{described} inside a {label}, which normally reaches {}: typical of {} \
                      re-encoded at a higher bitrate",
                     khz(expected),
-                    likely_origin(c)
+                    likely_origin(&wall)
                 ),
             );
         }
@@ -1113,10 +1131,18 @@ fn judge_lossy(features: &SpectralFeatures, context: &Context) -> Outcome {
                 ),
             );
         }
+        let shelf = if c > wall.cutoff_hz {
+            format!(" with a faint shelf up to {}", khz(c))
+        } else {
+            String::new()
+        };
         return Outcome::new(
             QualityVerdict::Pass,
             0.75,
-            format!("Cutoff at {} is consistent with a {label}", khz(c)),
+            format!(
+                "Cutoff at {}{shelf} is consistent with a {label}",
+                khz(wall.cutoff_hz)
+            ),
         );
     }
     match features.content_edge_hz {
@@ -1296,6 +1322,117 @@ mod tests {
             _ => -70.0,
         });
         assert!(wall.cutoff_hz >= 16_800.0, "{wall:?}");
+    }
+
+    #[test]
+    fn steep_fade_into_a_wall_keeps_the_wall() {
+        // Steep, but no steeper at one point than the next: not a step.
+        for slope_db_per_khz in [20.0, 24.0, 26.0, 28.0, 30.0, 35.0] {
+            for wall_hz in [16_000.0, 17_000.0, 18_000.0, 19_000.0] {
+                let fade_hz = wall_hz - 2500.0;
+                let wall = wall_of(|f| match f {
+                    f if f < fade_hz => 10.0,
+                    f if f < wall_hz => 10.0 - (f - fade_hz) * slope_db_per_khz / 1000.0,
+                    _ => -110.0,
+                });
+                assert!(
+                    (wall.cutoff_hz - wall_hz).abs() <= 100.0,
+                    "{slope_db_per_khz} dB/kHz into {wall_hz} Hz: {wall:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn second_drop_inside_a_shelf_is_not_the_cutoff() {
+        // The shelf falls again on its way up, by more than the first step.
+        for (step, second, end) in [
+            (15_500.0, 16_000.0, 16_700.0),
+            (15_600.0, 16_100.0, 16_800.0),
+        ] {
+            let wall = wall_of(|f| match f {
+                f if f < step => 10.0,
+                f if f < second => -6.0,
+                f if f < end => -27.0,
+                _ => -75.0,
+            });
+            assert!((wall.cutoff_hz - step).abs() <= 100.0, "{wall:?}");
+        }
+    }
+
+    fn judged_two_step(
+        format: AudioFormat,
+        bitrate_kbps: Option<u32>,
+        [step_hz, end_hz]: [f32; 2],
+        shelf_db: f32,
+    ) -> Judgement {
+        judge(
+            &summary(|f| match f {
+                f if f < step_hz => 0.0,
+                f if f < end_hz => shelf_db,
+                _ => -70.0,
+            }),
+            &Context {
+                format,
+                sample_rate: 44_100,
+                bitrate_kbps,
+                frame_grid: FrameGridCheck::NotRun,
+            },
+        )
+    }
+
+    #[test]
+    fn mp3_whose_shelf_reaches_its_bitrates_low_pass_passes() {
+        // LAME at 160 kbps and V4: a step at 16.0 kHz, then a shelf up to the
+        // encoder's low-pass at 17.3 kHz.
+        let genuine = judged_two_step(AudioFormat::Mp3, Some(160), [16_000.0, 17_300.0], -25.0);
+        assert_eq!(genuine.verdict, QualityVerdict::Pass, "{genuine:?}");
+        assert!(
+            genuine
+                .reason
+                .contains("16.0 kHz with a faint shelf up to 17.3 kHz")
+        );
+        let cutoff = genuine.cutoff_hz.expect("a cutoff");
+        assert!((cutoff - 16_000.0).abs() <= 100.0, "{genuine:?}");
+        // A 128 kbps source's shelf ends too low for any of these bitrates.
+        let from_128 = [15_000.0, 16_600.0];
+        for kbps in [160, 192, 320] {
+            let upscaled = judged_two_step(AudioFormat::Mp3, Some(kbps), from_128, -30.0);
+            assert_eq!(upscaled.verdict, QualityVerdict::Suspect, "{upscaled:?}");
+            assert!(upscaled.reason.contains("128 kbps"), "{upscaled:?}");
+        }
+    }
+
+    #[test]
+    fn lossless_two_step_edge_is_judged_by_its_low_pass() {
+        // A step just under 15 kHz is still a 128 kbps source's edge.
+        for step in [14_900.0, 15_000.0, 15_500.0] {
+            let judged = judged_two_step(AudioFormat::Flac, None, [step, 16_600.0], -30.0);
+            assert_eq!(judged.verdict, QualityVerdict::Suspect, "{judged:?}");
+            assert!(judged.reason.contains("128 kbps MP3"), "{judged:?}");
+        }
+        // A step at 16 kHz doesn't make a higher low-pass a 128 kbps one.
+        for (end, origin) in [(17_400.0, "160 kbps"), (18_400.0, "192 kbps")] {
+            let judged = judged_two_step(AudioFormat::Wav, None, [16_000.0, end], -16.0);
+            assert!(judged.reason.contains("16.0 kHz"), "{judged:?}");
+            assert!(judged.reason.contains(origin), "{judged:?}");
+        }
+        // Nor does it make a less steep wall there Suspect.
+        let sloped = judge(
+            &summary(|f| match f {
+                f if f < 16_000.0 => 0.0,
+                f if f < 17_650.0 => -15.0,
+                f if f < 18_950.0 => -15.0 - (f - 17_650.0) * 40.0 / 1300.0,
+                _ => -57.0,
+            }),
+            &Context {
+                format: AudioFormat::Wav,
+                sample_rate: 44_100,
+                bitrate_kbps: None,
+                frame_grid: FrameGridCheck::NotRun,
+            },
+        );
+        assert_eq!(sloped.verdict, QualityVerdict::Warning, "{sloped:?}");
     }
 
     #[test]
