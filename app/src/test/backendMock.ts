@@ -42,6 +42,18 @@ function createBackend(): Mocked<Backend> {
 
   return {
     discoverCollection: vi.fn().mockResolvedValue([]),
+    collectionStats: vi.fn().mockResolvedValue({
+      tracks: 11,
+      bytes: 1000,
+      sampled: 11,
+      unreadable: 0,
+      formats: { flac: 11 },
+      extensions: { flac: 11 },
+      sample_rates: { 44100: 11 },
+      bitrate_min_kbps: 700,
+      bitrate_average_kbps: 850,
+      bitrate_max_kbps: 1000,
+    }),
     previewCollection: vi.fn(),
     importCollection: vi.fn(),
     appStatus: vi.fn(async () => STATUS),
