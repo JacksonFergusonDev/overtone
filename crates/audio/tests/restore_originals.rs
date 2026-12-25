@@ -4,12 +4,12 @@
 mod common;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use common::*;
 use overtone_audio::tags::raw::{self, Container};
 use overtone_audio::tags::{
-    FieldEdit, Original, Restored, WriteOutcome, capture_original, read_metadata,
+    FieldEdit, FieldState, Original, Restored, WriteOutcome, capture_fields, read_metadata,
     restore_originals, shown_value, write_comment, write_fields,
 };
 use overtone_fs::ProtectedRoots;
@@ -34,17 +34,14 @@ fn roots() -> ProtectedRoots {
     ProtectedRoots::none()
 }
 
-/// What the library records before a write, through its stored text.
-fn capture(path: &Path) -> Vec<Original> {
-    WRITES
+/// What the library looks at before a write.
+fn capture(path: &Path) -> Vec<FieldState> {
+    let fields: Vec<F> = WRITES
         .iter()
         .map(|(field, _)| *field)
         .chain([F::Comment])
-        .map(|field| {
-            let original = capture_original(path, field).expect("capture");
-            Original::decode(&original.encode()).expect("decode")
-        })
-        .collect()
+        .collect();
+    capture_fields(path, &fields).expect("capture")
 }
 
 fn write_over(path: &Path) {
@@ -60,8 +57,11 @@ fn write_over(path: &Path) {
     write_comment(&roots(), path, Some("new comment")).expect("comment");
 }
 
-fn restore(path: &Path, originals: &[Original]) -> Restored {
-    restore_originals(&roots(), path, originals).expect("restore")
+/// Records the writes made since `before`, then undoes them.
+fn restore(path: &Path, before: &[FieldState]) -> Restored {
+    let done = restore_originals(&roots(), path, &recorded(path, before)).expect("restore");
+    assert_eq!((&done.kept[..], &done.by_value[..]), (&[][..], &[][..]));
+    done
 }
 
 /// The first and second ID3 tags' frames, as `(id, flags, body)`.
@@ -147,7 +147,6 @@ fn mp3_originals_come_back_byte_for_byte() {
         write_over(&path);
         let done = restore(&path, &originals);
         assert!(matches!(done.outcome, WriteOutcome::Written(_)));
-        assert_eq!(done.skipped, []);
         assert_eq!(fs::read(&path).expect("read"), original, "ID3v2.{major}");
         assert_eq!(
             restore(&path, &originals).outcome,
@@ -263,26 +262,257 @@ fn fields_that_were_absent_are_removed() {
     assert_eq!(tags, overtone_model::TrackTags::default());
 }
 
+/// Overtone's record of its writes to one file, kept as the library keeps it.
+#[derive(Default)]
+struct Record(Vec<Original>);
+
+impl Record {
+    fn write(&mut self, path: &Path, edits: &[(F, Option<&str>)]) {
+        let fields: Vec<F> = edits.iter().map(|(field, _)| *field).collect();
+        let before = capture_fields(path, &fields).expect("capture");
+        let edits: Vec<FieldEdit> = edits
+            .iter()
+            .map(|(field, value)| FieldEdit {
+                field: *field,
+                value: value.map(str::to_string),
+            })
+            .collect();
+        write_fields(&roots(), path, &edits).expect("write");
+        let after = capture_fields(path, &fields).expect("capture");
+        for (before, after) in before.iter().zip(&after) {
+            let field = before.field();
+            let at = self.0.iter().position(|o| o.field() == field);
+            let mut original = at.map_or_else(|| Original::new(field), |at| self.0.remove(at));
+            original.record(before, after);
+            self.0
+                .push(Original::decode(&original.encode()).expect("decode"));
+        }
+    }
+
+    fn restore(&self, path: &Path) -> Restored {
+        restore_originals(&roots(), path, &self.0).expect("restore")
+    }
+}
+
+fn flac(dir: &Path, values: &[&str]) -> PathBuf {
+    let block = vorbis_block("vendor", values);
+    flac_with_blocks(dir, "a.flac", &[(4, block), (1, vec![0; 512])])
+}
+
+/// Another program rewriting the Vorbis comment.
+fn retag(path: &Path, change: impl FnOnce(&mut Vec<String>)) {
+    let mut values = entries(path);
+    change(&mut values);
+    let values: Vec<&str> = values.iter().map(String::as_str).collect();
+    flac(path.parent().expect("folder"), &values);
+}
+
+type Frames = Vec<(String, u16, Vec<u8>)>;
+
+/// Another program rewriting an MP3's ID3 tag as version `major`.
+fn retag_mp3(path: &Path, major: u8, change: impl FnOnce(&mut Frames)) {
+    let mut all = frames(path, Container::Mp3).remove(0);
+    change(&mut all);
+    let all: Vec<(&str, u16, Vec<u8>)> = all
+        .iter()
+        .map(|(id, flags, body)| (id.as_str(), *flags, body.clone()))
+        .collect();
+    let name = path.file_name().and_then(|n| n.to_str()).expect("name");
+    mp3(
+        path.parent().expect("folder"),
+        name,
+        &id3_tag(major, &all, 512),
+    );
+}
+
+fn set_frame(frames: &mut Frames, id: &str, body: Vec<u8>) {
+    match frames.iter_mut().find(|f| f.0 == id) {
+        Some(frame) => frame.2 = body,
+        None => frames.push((id.to_string(), 0, body)),
+    }
+}
+
+fn kept(done: &Restored) -> Vec<(F, &str)> {
+    done.kept
+        .iter()
+        .map(|(field, reason)| (*field, reason.as_str()))
+        .collect()
+}
+
+#[test]
+fn entries_overtone_never_wrote_are_left_alone() {
+    let dir = TempDir::new().expect("tempdir");
+    let path = flac(dir.path(), &["LABEL=Old", "DATE=2000", "ORIGINALDATE=1990"]);
+    let mut record = Record::default();
+    record.write(&path, &[(F::Label, Some("Mine")), (F::Year, Some("2015"))]);
+    retag(&path, |values| {
+        values.retain(|v| v != "ORIGINALDATE=1990");
+        values.extend(["ORIGINALDATE=1991".into(), "ORGANIZATION=Theirs".into()]);
+        values.push("YEAR=1992".into());
+    });
+    let done = record.restore(&path);
+    assert_eq!(kept(&done), []);
+    let mut now = entries(&path);
+    now.sort();
+    assert_eq!(
+        now,
+        [
+            "DATE=2000",
+            "LABEL=Old",
+            "ORGANIZATION=Theirs",
+            "ORIGINALDATE=1991",
+            "YEAR=1992",
+        ]
+    );
+
+    // MP3: a year written to TDRC, and another program's original date.
+    let tag = id3_tag(
+        4,
+        &[("TDRC", 0, text("2000")), ("TDOR", 0, text("1990"))],
+        512,
+    );
+    let path = mp3(dir.path(), "a.mp3", &tag);
+    let mut record = Record::default();
+    record.write(&path, &[(F::Year, Some("2015"))]);
+    retag_mp3(&path, 4, |f| set_frame(f, "TDOR", text("1991")));
+    assert_eq!(kept(&record.restore(&path)), []);
+    assert_eq!(
+        frames(&path, Container::Mp3),
+        [vec![
+            ("TDRC".to_string(), 0, text("2000")),
+            ("TDOR".to_string(), 0, text("1991")),
+        ]]
+    );
+}
+
+#[test]
+fn a_value_another_program_changed_since_is_kept() {
+    let dir = TempDir::new().expect("tempdir");
+    let path = flac(dir.path(), &["TITLE=Old", "LABEL=Old"]);
+    let mut record = Record::default();
+    record.write(&path, &[(F::Title, Some("Mine")), (F::Label, Some("Mine"))]);
+    retag(&path, |values| {
+        values.retain(|v| v != "TITLE=Mine");
+        values.push("TITLE=Theirs".into());
+    });
+    let done = record.restore(&path);
+    assert_eq!(done.kept.len(), 1);
+    assert_eq!(done.kept[0].0, F::Title);
+    assert!(done.kept[0].1.contains("changed it since"), "{done:?}");
+    let mut now = entries(&path);
+    now.sort();
+    assert_eq!(now, ["LABEL=Old", "TITLE=Theirs"]);
+
+    let tag = id3_tag(4, &[("TIT2", 0, text("Old")), ("TPE1", 0, text("A"))], 512);
+    let path = mp3(dir.path(), "a.mp3", &tag);
+    let mut record = Record::default();
+    record.write(&path, &[(F::Title, Some("Mine")), (F::Artist, Some("Me"))]);
+    retag_mp3(&path, 4, |f| {
+        set_frame(f, "TIT2", text("Theirs"));
+        f.retain(|f| f.0 != "TPE1");
+    });
+    let done = record.restore(&path);
+    assert_eq!(done.outcome, WriteOutcome::Unchanged);
+    assert_eq!(
+        done.kept.iter().map(|k| k.0).collect::<Vec<_>>(),
+        [F::Title, F::Artist]
+    );
+}
+
+#[test]
+fn a_value_another_program_re_encoded_is_still_restored() {
+    let dir = TempDir::new().expect("tempdir");
+    let tag = id3_tag(4, &[("TIT2", 0, text("Old"))], 512);
+    let path = mp3(dir.path(), "a.mp3", &tag);
+    let mut record = Record::default();
+    record.write(&path, &[(F::Title, Some("Mine"))]);
+    // The same text as UTF-16, with a terminator.
+    let mut body = vec![1, 0xFF, 0xFE];
+    body.extend("Mine\0".encode_utf16().flat_map(u16::to_le_bytes));
+    retag_mp3(&path, 4, |f| set_frame(f, "TIT2", body));
+    assert_eq!(kept(&record.restore(&path)), []);
+    assert_eq!(
+        frames(&path, Container::Mp3),
+        [vec![("TIT2".to_string(), 0, text("Old"))]]
+    );
+}
+
+#[test]
+fn several_writes_restore_to_before_the_first() {
+    let dir = TempDir::new().expect("tempdir");
+    let path = flac(dir.path(), &["LABEL=Old", "TITLE=Old"]);
+    let mut record = Record::default();
+    record.write(&path, &[(F::Label, Some("First"))]);
+    retag(&path, |values| values.push("ORGANIZATION=Theirs".into()));
+    // Clearing the label takes the other program's entry with it.
+    record.write(&path, &[(F::Label, None)]);
+    record.write(&path, &[(F::Label, Some("Last")), (F::Title, Some("New"))]);
+    assert_eq!(kept(&record.restore(&path)), []);
+    let mut now = entries(&path);
+    now.sort();
+    assert_eq!(now, ["LABEL=Old", "ORGANIZATION=Theirs", "TITLE=Old"]);
+
+    // A write over another program's change still restores the first value.
+    let mut record = Record::default();
+    record.write(&path, &[(F::Title, Some("First"))]);
+    retag(&path, |values| {
+        values.retain(|v| !v.starts_with("TITLE="));
+        values.push("TITLE=Theirs".into());
+    });
+    record.write(&path, &[(F::Title, Some("Last"))]);
+    assert_eq!(kept(&record.restore(&path)), []);
+    assert!(entries(&path).contains(&"TITLE=Old".to_string()));
+}
+
+#[test]
+fn an_unrecorded_write_is_not_undone() {
+    let dir = TempDir::new().expect("tempdir");
+    let path = flac(dir.path(), &["TITLE=Old"]);
+    let original = Original::new(F::Title);
+    assert_eq!(original.written_value(), None);
+    let done = restore_originals(&roots(), &path, &[original]).expect("restore");
+    assert!(done.kept[0].1.contains("didn't record"), "{done:?}");
+}
+
 #[test]
 fn a_tag_converted_to_another_version_is_reported() {
     let dir = TempDir::new().expect("tempdir");
     let path = mp3(dir.path(), "a.mp3", &id3_tag(4, &awkward_v24(), 2048));
-    let originals = [
-        capture_original(&path, F::Title).expect("title"),
-        capture_original(&path, F::Isrc).expect("isrc"),
-    ];
-    let converted = id3_tag(3, &[("TIT2", 0, text("New")), ("TSRC", 0, text("X"))], 64);
-    let path = mp3(dir.path(), "a.mp3", &converted);
-    let done = restore(&path, &originals);
-    // There was no ISRC, which any tag version can hold.
-    assert!(matches!(done.outcome, WriteOutcome::Written(_)));
-    let [(field, reason)] = done.skipped.as_slice() else {
-        panic!("{:?}", done.skipped);
+    let mut record = Record::default();
+    record.write(&path, &[(F::Title, Some("Mine"))]);
+    retag_mp3(&path, 3, |frames| {
+        frames.retain(|f| f.0 == "TIT2");
+        set_frame(frames, "TIT2", text("Mine"));
+    });
+    let done = record.restore(&path);
+    assert_eq!(done.outcome, WriteOutcome::Unchanged);
+    let [(field, reason)] = done.by_value.as_slice() else {
+        panic!("{done:?}");
     };
     assert_eq!(*field, F::Title);
     assert!(reason.contains("ID3v2.4 to ID3v2.3"), "{reason}");
-    let tags = read_metadata(&path).expect("read").tags;
-    assert_eq!((tags.title.as_deref(), tags.isrc), (Some("New"), None));
+}
+
+#[test]
+fn a_removed_tag_is_reported_as_removed() {
+    let dir = TempDir::new().expect("tempdir");
+    let tag = id3_tag(3, &[("TPE1", 0, text("A")), ("TCON", 0, text("Old"))], 64);
+    let path = mp3(dir.path(), "a.mp3", &tag);
+    let mut record = Record::default();
+    record.write(&path, &[(F::Artist, Some("Me")), (F::Genre, None)]);
+    mp3(dir.path(), "a.mp3", &[]);
+    let done = record.restore(&path);
+    // Overtone's artist went with the tag; the genre it cleared can return.
+    let [(field, reason)] = done.kept.as_slice() else {
+        panic!("{done:?}");
+    };
+    assert_eq!(*field, F::Artist);
+    assert!(reason.contains("removed its ID3 tag"), "{reason}");
+    let [(field, reason)] = done.by_value.as_slice() else {
+        panic!("{done:?}");
+    };
+    assert_eq!(*field, F::Genre);
+    assert!(reason.contains("removed its ID3 tag"), "{reason}");
 }
 
 #[test]

@@ -47,9 +47,11 @@ Your values stay yours after they're written, and Overtone records what each fil
 overtone-cli meta restore --write
 ```
 
-This puts each written field back as the file held it: a full date such as `2015-06-04T07:00:00Z`, extra spaces, two artists in one tag, or no tag at all. Your values stay in Overtone, so `meta apply` can write them again later. If one field can't be restored, the others still are, and the message names the one that wasn't. If another program has since converted a file's ID3 tag to another version, Overtone restores the value it read instead and tells you. A restored file can differ slightly in size from before the write, when a new value needed more room than the tag had.
+This puts each written field back as the file held it before Overtone's first write: a full date such as `2015-06-04T07:00:00Z`, extra spaces, two artists in one tag, or no tag at all. Your values stay in Overtone, so `meta apply` can write them again later.
 
-Files that an earlier version of Overtone wrote have only the value Overtone read on record. Restoring them writes that value, so a full date can come back as the year alone, and extra spaces or a second artist can be lost. Those records can't be improved after the fact.
+Only Overtone's own changes are undone. Tags it never wrote stay, including ones that share a field, such as a FLAC `ORGANIZATION` added beside the `LABEL` it wrote. If another app has changed a value since Overtone wrote it, the newer value stays, and the message names the field and what it held before. If one field can't be restored, the others still are. If another app has converted or removed a file's ID3 tag, Overtone writes back the value it read instead, as long as the field hasn't changed otherwise, and tells you. A restored file can differ slightly in size from before the write, when a new value needed more room than the tag had.
+
+Files that an earlier version of Overtone wrote have only the value Overtone read on record. Restoring them writes that value, so a full date can come back as the year alone, and extra spaces or a second artist can be lost. It's written even if another app has changed the value since. Those records can't be improved after the fact.
 
 ## Look tracks up online
 

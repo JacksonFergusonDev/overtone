@@ -222,3 +222,26 @@ pub fn flac_with_blocks(dir: &Path, name: &str, blocks: &[(u8, Vec<u8>)]) -> Pat
     std::fs::write(&path, &out).expect("write");
     path
 }
+
+/// What the library records for writes made since `before` was captured,
+/// through its stored text.
+pub fn recorded(
+    path: &Path,
+    before: &[overtone_audio::tags::FieldState],
+) -> Vec<overtone_audio::tags::Original> {
+    use overtone_audio::tags::{Original, capture_fields};
+    let fields: Vec<_> = before
+        .iter()
+        .map(overtone_audio::tags::FieldState::field)
+        .collect();
+    let after = capture_fields(path, &fields).expect("capture");
+    before
+        .iter()
+        .zip(after)
+        .map(|(before, after)| {
+            let mut original = Original::new(before.field());
+            original.record(before, &after);
+            Original::decode(&original.encode()).expect("decode")
+        })
+        .collect()
+}

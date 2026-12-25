@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::fields::{self, FieldPlan};
-use super::original::{self, Original};
+use super::original::{self, Pending};
 use super::raw::{
     CommentKey, Container, FlacLayout, Id3v2Layout, IffChunk, IffLayout, Layout, RawFrame,
     VorbisComment, block_type_name, decode_text_frame, ranges_equal,
@@ -24,7 +24,7 @@ pub(crate) struct Verifier<'a> {
     /// For a field write: the planned edits, checked instead of the Comment.
     pub fields: Option<&'a FieldPlan>,
     /// For a restore: the saved originals, checked instead of either.
-    pub restore: Option<&'a [Original]>,
+    pub restore: Option<&'a [Pending<'a>]>,
 }
 
 type Check = Result<(), (&'static str, String)>;
@@ -701,7 +701,7 @@ mod tests {
 
     use crate::tags::m4a_files::{M4a, serato_items, text_item, tmpo_item};
     use crate::tags::{FieldEdit, Original};
-    use crate::tags::{capture_original, restore_originals, write_comment, write_fields};
+    use crate::tags::{capture_fields, restore_originals, write_comment, write_fields};
     use overtone_fs::ProtectedRoots;
     use overtone_model::MetadataField;
 
@@ -739,6 +739,7 @@ mod tests {
         std::fs::write(&temp, after).expect("write");
         let a = raw::inspect(&original, container).expect("walk original");
         let b = raw::inspect(&temp, container).expect("walk temp");
+        let pending = restore.map(|originals| super::super::original::pending(&a, originals));
         let result = Verifier {
             original_path: &original,
             original: &a,
@@ -746,7 +747,7 @@ mod tests {
             temp: &b,
             expected: comment,
             fields: None,
-            restore,
+            restore: pending.as_deref(),
         }
         .run();
         match result {
@@ -803,13 +804,17 @@ mod tests {
         let dir = TempDir::new().expect("tempdir");
         let path = dir.path().join(name);
         std::fs::write(&path, bytes).expect("write");
-        let originals = vec![capture_original(&path, MetadataField::Title).expect("capture")];
+        let capture = || capture_fields(&path, &[MetadataField::Title]).expect("capture");
+        let before = capture();
         let edit = FieldEdit {
             field: MetadataField::Title,
             value: Some("Mine".into()),
         };
         write_fields(&ProtectedRoots::none(), &path, &[edit]).expect("write");
         let written = std::fs::read(&path).expect("read");
+        let mut original = Original::new(MetadataField::Title);
+        original.record(&before[0], &capture()[0]);
+        let originals = vec![original];
         restore_originals(&ProtectedRoots::none(), &path, &originals).expect("restore");
         (written, std::fs::read(&path).expect("read"), originals)
     }

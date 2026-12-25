@@ -1,11 +1,17 @@
-//! What a file held for one field before Overtone first wrote it, byte for
-//! byte, and the restore that puts it back.
+//! What Overtone's writes changed in a field, byte for byte, and the restore
+//! that undoes exactly that.
 //!
-//! An [`Original`] is the field's frames (ID3v2), entries (Vorbis comment),
-//! or items (`ilst`) as stored, with their positions. It can hold several of
-//! them, or none. Restoring doesn't read them as values, so it brings back
-//! text the scanner reads as something shorter, or as nothing at all.
+//! A field can be read from several places: frames (ID3v2), keys (Vorbis
+//! comment), or item names (`ilst`), such as `LABEL` and `ORGANIZATION`. A
+//! [`FieldState`] is what every one of them holds. An [`Original`] keeps, for
+//! each place a write changed, what it held before the first change and after
+//! the latest one. A restore puts the "before" back only where the file still
+//! says what Overtone wrote, so places Overtone never touched, and values
+//! another program has set since, stay as they are. Nothing is read as a
+//! value on the way back, so text the scanner reads as something shorter, or
+//! as nothing at all, returns unchanged.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use overtone_fs::{FileStamp, FsError, ProtectedRoots};
@@ -16,57 +22,96 @@ use super::fields;
 use super::mp4;
 use super::raw::mp4::{Item, ItemKey};
 use super::raw::{
-    self, CommentKey, Container, Id3v2Layout, Layout, RawError, RawFrame, VorbisComment,
-    id3v2::FRAME_UNSYNC,
+    self, Container, Id3v2Layout, Layout, RawError, RawFrame, VorbisComment, id3v2::FRAME_UNSYNC,
 };
 use super::read::{detect, read_as, read_with, scan_options};
 use super::splice::{self, Editor};
 use super::verify::Verifier;
-use super::write::{preflight, prepare, scanner_view, writable_container};
+use super::write::{prepare, scanner_view, writable_container};
 use super::{WriteOutcome, WriteReport, meta};
 use crate::AudioError;
 
 /// Shown in a preview for a value that is there but can't be read as text.
 pub(super) const UNREADABLE: &str = "(a value Overtone can't read)";
 
-/// One field as a file stored it.
+const CHANGED_SINCE: &str = "another program changed it since Overtone wrote it";
+const TAG_REMOVED: &str = "another program removed its ID3 tag since Overtone wrote it";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Format {
+    Id3,
+    Vorbis,
+    Mp4,
+}
+
+/// One frame, entry, or item as stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Entry {
+    /// Its position among the tag's frames, entries, or items.
+    at: usize,
+    /// The frame ID and flags; empty and zero outside ID3.
+    id: String,
+    flags: u16,
+    /// The frame body, or the whole entry or item.
+    #[serde(with = "hex")]
+    bytes: Vec<u8>,
+}
+
+/// Where entries that stand for one another are: the tag (0, or 1 for a
+/// second ID3 chunk) and the frame ID, Vorbis key, or item name.
+type Place = (usize, String);
+
+/// Everything a file holds that one field can be read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldState {
+    field: MetadataField,
+    format: Format,
+    /// The version of each ID3v2 tag.
+    majors: Vec<u8>,
+    places: BTreeMap<Place, Vec<Entry>>,
+    /// The value the scanner reads.
+    read: Option<String>,
+}
+
+impl FieldState {
+    /// The field this is the state of.
+    pub fn field(&self) -> MetadataField {
+        self.field
+    }
+
+    fn at(&self, place: &Place) -> &[Entry] {
+        self.places.get(place).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// One place Overtone's writes changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Change {
+    tag: usize,
+    place: String,
+    /// The ID3v2 version `before`'s frames are in.
+    major: u8,
+    /// What it held before Overtone first changed it.
+    before: Vec<Entry>,
+    /// What it held after Overtone's latest change.
+    after: Vec<Entry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Written {
+    format: Format,
+    /// The value the scanner read after the latest write.
+    read: Option<String>,
+    changes: Vec<Change>,
+}
+
+/// What Overtone's writes changed in one field.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Original {
     field: MetadataField,
-    stored: Stored,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "format", rename_all = "lowercase")]
-enum Stored {
-    /// One entry per ID3v2 tag the file had: none, one, or two (WAV, AIFF).
-    Id3 { tags: Vec<Frames> },
-    /// Vorbis comment entries with their positions.
-    Vorbis { entries: Vec<Placed> },
-    /// `ilst` items with their positions.
-    Mp4 { items: Vec<Placed> },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Frames {
-    major: u8,
-    frames: Vec<Frame>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Frame {
-    at: usize,
-    id: String,
-    flags: u16,
-    #[serde(with = "hex")]
-    body: Vec<u8>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Placed {
-    at: usize,
-    #[serde(with = "hex")]
-    bytes: Vec<u8>,
+    /// `None` until a write has been recorded.
+    written: Option<Written>,
 }
 
 mod hex {
@@ -101,9 +146,66 @@ mod hex {
 }
 
 impl Original {
+    /// Nothing written yet.
+    pub fn new(field: MetadataField) -> Self {
+        Self {
+            field,
+            written: None,
+        }
+    }
+
     /// The field this is the original of.
     pub fn field(&self) -> MetadataField {
         self.field
+    }
+
+    /// Adds a write that took the field from `before` to `after`. A place
+    /// keeps what it held before its first change.
+    pub fn record(&mut self, before: &FieldState, after: &FieldState) {
+        let written = self.written.get_or_insert_with(|| Written {
+            format: after.format,
+            read: None,
+            changes: Vec::new(),
+        });
+        written.read.clone_from(&after.read);
+        // A file since replaced by another format keeps the earlier record,
+        // which a restore then treats by value.
+        if written.format != after.format {
+            return;
+        }
+        let places: BTreeSet<&Place> = before.places.keys().chain(after.places.keys()).collect();
+        for place in places {
+            let (old, new) = (before.at(place), after.at(place));
+            if same_bytes(old, new) {
+                continue;
+            }
+            let (tag, name) = place;
+            let known = written
+                .changes
+                .iter_mut()
+                .find(|c| c.tag == *tag && c.place == *name);
+            match known {
+                Some(change) => change.after = new.to_vec(),
+                None => written.changes.push(Change {
+                    tag: *tag,
+                    place: name.clone(),
+                    major: before
+                        .majors
+                        .get(*tag)
+                        .or_else(|| after.majors.get(*tag))
+                        .copied()
+                        .unwrap_or(4),
+                    before: old.to_vec(),
+                    after: new.to_vec(),
+                }),
+            }
+        }
+    }
+
+    /// The value the scanner read right after the latest write; `None` if no
+    /// write was recorded.
+    pub fn written_value(&self) -> Option<Option<&str>> {
+        self.written.as_ref().map(|w| w.read.as_deref())
     }
 
     /// The text the library stores.
@@ -115,17 +217,9 @@ impl Original {
     pub fn decode(text: &str) -> Option<Self> {
         serde_json::from_str(text).ok()
     }
-
-    /// The saved frames of the file's first (`which == 0`) or second tag.
-    fn frames(&self, which: usize) -> Option<&Frames> {
-        match &self.stored {
-            Stored::Id3 { tags } => tags.get(which),
-            _ => None,
-        }
-    }
 }
 
-/// Which frames, entries, or items hold `field`.
+/// Which entries hold `field`.
 fn holds_field_entry(field: MetadataField, entry: &[u8]) -> bool {
     if field == MetadataField::Comment {
         return VorbisComment::is_comment_entry(entry);
@@ -133,54 +227,115 @@ fn holds_field_entry(field: MetadataField, entry: &[u8]) -> bool {
     fields::vorbis_keys(field).any(|key| fields::holds_key(entry, key))
 }
 
-/// The identities of the Comment frames a restore replaces in `tag`: the
-/// saved one, and the one that reads as the Comment now.
-fn comment_keys(tag: Option<&Id3v2Layout>, saved: Option<&Frames>) -> Vec<CommentKey> {
-    let mut keys: Vec<CommentKey> = saved
-        .iter()
-        .flat_map(|saved| &saved.frames)
-        .filter_map(|frame| raw_frame(frame).comment().map(|(key, _)| key))
-        .collect();
-    match tag.and_then(Id3v2Layout::target_comment) {
-        Some((_, key, _)) => keys.push(key),
-        None if keys.is_empty() => keys.push(CommentKey::default_target()),
-        None => {}
+fn id3_place(field: MetadataField, frame: &RawFrame) -> Option<String> {
+    if field == MetadataField::Comment {
+        return frame.comment().map(|(key, _)| {
+            let language = String::from_utf8_lossy(&key.language);
+            format!("COMM:{language}:{}", key.description)
+        });
     }
-    keys
+    let key = fields::frame_key(frame);
+    fields::id3_keys(field)
+        .contains(&key.as_str())
+        .then_some(key)
 }
 
-/// Whether a frame of `tag` is one `original` replaces.
-fn owns_frame<'a>(
-    original: &'a Original,
-    which: usize,
-    tag: Option<&Id3v2Layout>,
-) -> impl Fn(&RawFrame) -> bool + 'a {
-    let comments = (original.field == MetadataField::Comment)
-        .then(|| comment_keys(tag, original.frames(which)));
-    let ids = fields::id3_keys(original.field);
-    move |frame| match &comments {
-        Some(keys) => frame.comment().is_some_and(|(key, _)| keys.contains(&key)),
-        None => ids.contains(&fields::frame_key(frame).as_str()),
-    }
+fn vorbis_place(field: MetadataField, entry: &[u8]) -> Option<String> {
+    holds_field_entry(field, entry).then(|| {
+        let key = entry.split(|b| *b == b'=').next().unwrap_or_default();
+        String::from_utf8_lossy(key).to_ascii_uppercase()
+    })
 }
 
-fn raw_frame(frame: &Frame) -> RawFrame {
+fn item_place(field: MetadataField, key: &ItemKey) -> Option<String> {
+    mp4::holds_field_item(field, key).then(|| match key {
+        ItemKey::Fourcc(kind) => kind.iter().map(|&b| char::from(b)).collect(),
+        ItemKey::Freeform { mean, name } => format!(
+            "----:{}:{}",
+            String::from_utf8_lossy(mean),
+            String::from_utf8_lossy(name).to_ascii_uppercase()
+        ),
+    })
+}
+
+fn raw_frame(entry: &Entry) -> RawFrame {
     RawFrame {
-        id: frame.id.clone(),
-        flags: frame.flags,
-        body: frame.body.clone(),
+        id: entry.id.clone(),
+        flags: entry.flags,
+        body: entry.bytes.clone(),
     }
 }
 
-/// Whether an item with `key` is one `originals` replace.
-fn owns_item(originals: &[Original], key: &ItemKey) -> bool {
-    originals
-        .iter()
-        .any(|o| mp4::holds_field_item(o.field, key))
+/// The same frames, entries, or items, wherever they sit. Unsynchronisation
+/// depends on the tag, not on what a frame says.
+fn same_bytes(a: &[Entry], b: &[Entry]) -> bool {
+    let stored = |e: &Entry| (e.id.clone(), e.flags & !FRAME_UNSYNC, e.bytes.clone());
+    a.len() == b.len() && a.iter().map(stored).eq(b.iter().map(stored))
+}
+
+/// What an entry says, however it is encoded: the frame's text, the entry's
+/// value, or the item's data.
+fn meaning(format: Format, entry: &Entry) -> Vec<u8> {
+    let trimmed = |bytes: &[u8]| {
+        let end = bytes.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1);
+        bytes[..end].to_vec()
+    };
+    match format {
+        Format::Id3 => {
+            let frame = raw_frame(entry);
+            let text = if frame.id == "COMM" {
+                frame.comment().map(|(_, text)| text)
+            } else {
+                fields::frame_text(&frame)
+            };
+            text.map_or_else(|| entry.bytes.clone(), |t| trimmed(t.as_bytes()))
+        }
+        Format::Vorbis => {
+            let value = entry.bytes.splitn(2, |b| *b == b'=').nth(1);
+            trimmed(value.unwrap_or_default())
+        }
+        Format::Mp4 => {
+            // The type and value of each `data` atom inside the item.
+            let mut said = Vec::new();
+            let mut rest = entry.bytes.get(8..).unwrap_or_default();
+            while let Some(size) = rest.get(..4) {
+                let size = u32::from_be_bytes([size[0], size[1], size[2], size[3]]) as usize;
+                let Some(atom) = rest.get(..size).filter(|a| a.len() >= 8) else {
+                    break;
+                };
+                if atom[4..8] == *b"data" && atom.len() >= 16 {
+                    let (kind, value) = (&atom[8..12], &atom[16..]);
+                    said.extend_from_slice(kind);
+                    // A big-endian integer may be stored at any width; text
+                    // may or may not be terminated.
+                    if kind == 21u32.to_be_bytes() {
+                        let from = value.iter().position(|b| *b != 0);
+                        said.extend_from_slice(&value[from.unwrap_or(value.len())..]);
+                    } else {
+                        said.extend(trimmed(value));
+                    }
+                }
+                rest = &rest[size..];
+            }
+            if said.is_empty() {
+                entry.bytes.clone()
+            } else {
+                said
+            }
+        }
+    }
+}
+
+fn same_value(format: Format, a: &[Entry], b: &[Entry]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .map(|e| meaning(format, e))
+            .eq(b.iter().map(|e| meaning(format, e)))
 }
 
 /// `current` without what `owned` picks out, with `saved` put back at its
-/// old positions.
+/// old positions, in order. Positions recorded at different writes can
+/// collide.
 fn merge<T: Clone>(
     current: &[T],
     owned: impl Fn(&T) -> bool,
@@ -188,185 +343,221 @@ fn merge<T: Clone>(
 ) -> Vec<T> {
     let mut out: Vec<T> = current.iter().filter(|t| !owned(t)).cloned().collect();
     saved.sort_by_key(|(at, _)| *at);
+    let mut next = 0;
     for (at, item) in saved {
-        out.insert(at.min(out.len()), item);
+        let at = at.max(next).min(out.len());
+        out.insert(at, item);
+        next = at + 1;
     }
     out
 }
 
-fn saved_frames(originals: &[Original], which: usize) -> Vec<(usize, RawFrame)> {
-    let mut saved: Vec<(usize, RawFrame)> = originals
-        .iter()
-        .filter_map(|o| o.frames(which))
-        .flat_map(|f| &f.frames)
-        .map(|frame| (frame.at, raw_frame(frame)))
-        .collect();
-    saved.sort_by_key(|(at, _)| *at);
-    saved
-}
+type Places = (Format, Vec<u8>, BTreeMap<Place, Vec<Entry>>);
 
-fn saved_placed(originals: &[Original]) -> Vec<(usize, Vec<u8>)> {
-    let mut saved: Vec<(usize, Vec<u8>)> = originals
-        .iter()
-        .filter_map(|o| match &o.stored {
-            Stored::Vorbis { entries } => Some(entries),
-            Stored::Mp4 { items } => Some(items),
-            Stored::Id3 { .. } => None,
-        })
-        .flatten()
-        .map(|placed| (placed.at, placed.bytes.clone()))
-        .collect();
-    saved.sort_by_key(|(at, _)| *at);
-    saved
-}
-
-/// The field as `layout` holds it. `like` is the saved original a current
-/// Comment is compared with.
-fn stored(
-    layout: &Layout,
-    field: MetadataField,
-    like: Option<&Original>,
-) -> Result<Stored, RawError> {
-    let place = |(at, bytes): (usize, &Vec<u8>)| Placed {
+/// Every place `field` can be read from in `layout`, and what each holds.
+fn places(layout: &Layout, field: MetadataField) -> Result<Places, RawError> {
+    let mut places: BTreeMap<Place, Vec<Entry>> = BTreeMap::new();
+    let mut majors = Vec::new();
+    let stored = |at: usize, bytes: &[u8]| Entry {
         at,
-        bytes: bytes.clone(),
+        id: String::new(),
+        flags: 0,
+        bytes: bytes.to_vec(),
     };
-    Ok(match layout.container {
+    let format = match layout.container {
         Container::Flac => {
             let comment = match &layout.flac {
                 Some(flac) => flac.vorbis_comment()?,
                 None => None,
             };
             let entries = comment.as_ref().map_or(&[][..], |vc| &vc.entries[..]);
-            Stored::Vorbis {
-                entries: entries
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, entry)| holds_field_entry(field, entry))
-                    .map(place)
-                    .collect(),
+            for (at, entry) in entries.iter().enumerate() {
+                if let Some(name) = vorbis_place(field, entry) {
+                    places.entry((0, name)).or_default().push(stored(at, entry));
+                }
             }
+            Format::Vorbis
         }
-        Container::Mp4 => Stored::Mp4 {
-            items: layout
-                .mp4
-                .iter()
-                .flat_map(|atoms| atoms.items.iter().enumerate())
-                .filter(|(_, item)| mp4::holds_field_item(field, &item.key))
-                .map(|(at, item)| place((at, &item.bytes)))
-                .collect(),
-        },
+        Container::Mp4 => {
+            let items = layout.mp4.iter().flat_map(|atoms| atoms.items.iter());
+            for (at, item) in items.enumerate() {
+                if let Some(name) = item_place(field, &item.key) {
+                    places
+                        .entry((0, name))
+                        .or_default()
+                        .push(stored(at, &item.bytes));
+                }
+            }
+            Format::Mp4
+        }
         _ => {
-            let empty = Original {
-                field,
-                stored: Stored::Id3 { tags: Vec::new() },
-            };
-            let like = like.unwrap_or(&empty);
             let tags = [&layout.id3v2, &layout.second_id3v2];
-            Stored::Id3 {
-                tags: tags
-                    .into_iter()
-                    .flatten()
-                    .enumerate()
-                    .map(|(which, tag)| {
-                        // Capturing a Comment takes only the one that reads
-                        // as the Comment, which is all a write changes.
-                        let owned = owns_frame(like, which, Some(tag));
-                        Frames {
-                            major: tag.major,
-                            frames: tag
-                                .frames
-                                .iter()
-                                .enumerate()
-                                .filter(|(_, frame)| owned(frame))
-                                .map(|(at, frame)| Frame {
-                                    at,
-                                    id: frame.id.clone(),
-                                    flags: frame.flags,
-                                    body: frame.body.clone(),
-                                })
-                                .collect(),
-                        }
-                    })
-                    .collect(),
+            for (tag, layout) in tags.into_iter().flatten().enumerate() {
+                majors.push(layout.major);
+                for (at, frame) in layout.frames.iter().enumerate() {
+                    if let Some(name) = id3_place(field, frame) {
+                        places.entry((tag, name)).or_default().push(Entry {
+                            at,
+                            id: frame.id.clone(),
+                            flags: frame.flags,
+                            bytes: frame.body.clone(),
+                        });
+                    }
+                }
             }
+            Format::Id3
         }
+    };
+    Ok((format, majors, places))
+}
+
+/// The value the scanner read for `field`.
+fn scanned(field: MetadataField, tags: &TrackTags) -> Option<String> {
+    match field {
+        MetadataField::Comment => tags.comment.clone(),
+        _ => field.file_value(tags),
+    }
+}
+
+/// Reads what `path` holds for each of `fields`, to be compared across a
+/// write.
+pub fn capture_fields(
+    path: &Path,
+    fields: &[MetadataField],
+) -> Result<Vec<FieldState>, AudioError> {
+    let (layout, tags) = prepare(path)?;
+    fields
+        .iter()
+        .map(|&field| {
+            let (format, majors, places) =
+                places(&layout, field).map_err(|err| refused(path, err.0))?;
+            Ok(FieldState {
+                field,
+                format,
+                majors,
+                places,
+                read: scanned(field, &tags),
+            })
+        })
+        .collect()
+}
+
+/// What restoring one field takes.
+enum Plan<'a> {
+    /// It already holds what it did.
+    Nothing,
+    /// Put these places back as they were.
+    Replace(Vec<&'a Change>),
+    /// The saved bytes don't fit the file any more.
+    ByValue(String),
+    /// Leave it, for this reason.
+    Keep(String),
+}
+
+fn plan<'a>(layout: &Layout, original: &'a Original) -> Result<Plan<'a>, RawError> {
+    let Some(written) = &original.written else {
+        return Ok(Plan::Keep("Overtone didn't record what it wrote".into()));
+    };
+    let (format, majors, current) = places(layout, original.field)?;
+    if format != written.format {
+        return Ok(Plan::ByValue("the file's format changed since".into()));
+    }
+    // Frame bodies mean different things in another ID3v2 version.
+    for change in &written.changes {
+        if format == Format::Id3
+            && let Some(&major) = majors.get(change.tag)
+            && major != change.major
+        {
+            return Ok(Plan::ByValue(format!(
+                "another program changed its tag from ID3v2.{} to ID3v2.{major}",
+                change.major
+            )));
+        }
+    }
+    let tag_gone = |change: &Change| format == Format::Id3 && majors.get(change.tag).is_none();
+    let mut replace = Vec::new();
+    for change in &written.changes {
+        let now = current
+            .get(&(change.tag, change.place.clone()))
+            .map_or(&[][..], Vec::as_slice);
+        if same_bytes(now, &change.before) {
+            continue;
+        }
+        if same_value(format, now, &change.after) {
+            replace.push(change);
+        } else if !same_value(format, now, &change.before) {
+            let gone = written.changes.iter().any(tag_gone);
+            let reason = if gone { TAG_REMOVED } else { CHANGED_SINCE };
+            return Ok(Plan::Keep(reason.into()));
+        }
+    }
+    // A removed tag comes back as ID3v2.4, which older frames don't fit.
+    let unfit = |c: &&Change| tag_gone(c) && !c.before.is_empty() && (c.tag > 0 || c.major != 4);
+    Ok(if replace.is_empty() {
+        Plan::Nothing
+    } else if replace.iter().any(unfit) {
+        Plan::ByValue(TAG_REMOVED.into())
+    } else {
+        Plan::Replace(replace)
     })
 }
 
-/// Reads what `path` holds for `field`, to be recorded before a write.
-pub fn capture_original(path: &Path, field: MetadataField) -> Result<Original, AudioError> {
-    let layout = preflight(path, writable_container(path)?)?;
-    let stored = stored(&layout, field, None).map_err(|err| refused(path, err.0))?;
-    Ok(Original { field, stored })
+/// A field's places to put back.
+pub(crate) struct Pending<'a> {
+    field: MetadataField,
+    changes: Vec<&'a Change>,
 }
 
-/// The same frames, entries, or items, wherever they sit.
-fn same_content(a: &Stored, b: &Stored) -> bool {
-    let frames = |tags: &[Frames]| {
-        let mut out: Vec<Vec<RawFrame>> = tags
-            .iter()
-            .map(|t| t.frames.iter().map(raw_frame).collect())
-            .collect();
-        while out.last().is_some_and(Vec::is_empty) {
-            out.pop();
-        }
-        out
-    };
-    let bytes = |placed: &[Placed]| placed.iter().map(|p| p.bytes.clone()).collect::<Vec<_>>();
-    match (a, b) {
-        (Stored::Id3 { tags: a }, Stored::Id3 { tags: b }) => frames(a) == frames(b),
-        (Stored::Vorbis { entries: a }, Stored::Vorbis { entries: b })
-        | (Stored::Mp4 { items: a }, Stored::Mp4 { items: b }) => bytes(a) == bytes(b),
-        _ => false,
-    }
+/// What a restore of `originals` would replace in `layout`.
+#[cfg(test)]
+pub(super) fn pending<'a>(layout: &Layout, originals: &'a [Original]) -> Vec<Pending<'a>> {
+    originals
+        .iter()
+        .filter_map(|original| match plan(layout, original) {
+            Ok(Plan::Replace(changes)) => Some(Pending {
+                field: original.field,
+                changes,
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
-/// Why `original` can't go back into a file laid out like `layout`.
-fn applies(layout: &Layout, original: &Original) -> Result<(), String> {
-    let changed = || "the file's format changed since".to_string();
-    match (&original.stored, layout.container) {
-        (Stored::Vorbis { .. }, Container::Flac) | (Stored::Mp4 { .. }, Container::Mp4) => Ok(()),
-        (Stored::Id3 { tags }, Container::Mp3 | Container::Wav | Container::Aiff) => {
-            for (which, saved) in tags.iter().enumerate() {
-                if saved.frames.is_empty() {
-                    continue;
-                }
-                let tag = match which {
-                    0 => layout.id3v2.as_ref(),
-                    _ => layout.second_id3v2.as_ref(),
-                };
-                if which > 0 && tag.is_none() {
-                    return Err("the file's second ID3 tag is gone".to_string());
-                }
-                // A file without a tag gets an ID3v2.4 one.
-                let major = tag.map_or(4, |t| t.major);
-                if major != saved.major {
-                    return Err(format!(
-                        "another program changed its tag from ID3v2.{} to ID3v2.{major}",
-                        saved.major
-                    ));
-                }
-            }
-            Ok(())
-        }
-        _ => Err(changed()),
-    }
+/// The entries `pending` puts into tag `tag`.
+fn saved<'a>(pending: &'a [Pending<'a>], tag: usize) -> Vec<&'a Entry> {
+    let mut saved: Vec<&Entry> = pending
+        .iter()
+        .flat_map(|p| &p.changes)
+        .filter(|c| c.tag == tag)
+        .flat_map(|c| &c.before)
+        .collect();
+    saved.sort_by_key(|e| e.at);
+    saved
 }
 
-struct RestoreEditor<'a>(&'a [Original]);
+/// Whether `pending` replaces what `place_of` finds in tag `tag`.
+fn replaced(
+    pending: &[Pending],
+    tag: usize,
+    place_of: impl Fn(MetadataField) -> Option<String>,
+) -> bool {
+    pending.iter().any(|p| {
+        place_of(p.field)
+            .is_some_and(|place| p.changes.iter().any(|c| c.tag == tag && c.place == place))
+    })
+}
+
+struct RestoreEditor<'a>(&'a [Pending<'a>]);
 
 impl Editor for RestoreEditor<'_> {
     fn id3_frames(&self, tag: &Id3v2Layout, which: usize) -> Result<Vec<RawFrame>, RawError> {
-        let owned: Vec<_> = self
-            .0
-            .iter()
-            .map(|o| owns_frame(o, which, Some(tag)))
-            .collect();
         Ok(merge(
             &tag.frames,
-            |frame| owned.iter().any(|owns| owns(frame)),
-            saved_frames(self.0, which),
+            |frame| replaced(self.0, which, |field| id3_place(field, frame)),
+            saved(self.0, which)
+                .into_iter()
+                .map(|e| (e.at, raw_frame(e)))
+                .collect(),
         ))
     }
 
@@ -377,8 +568,11 @@ impl Editor for RestoreEditor<'_> {
         let current = existing.map_or(&[][..], |vc| &vc.entries[..]);
         let entries = merge(
             current,
-            |entry: &Vec<u8>| self.0.iter().any(|o| holds_field_entry(o.field, entry)),
-            saved_placed(self.0),
+            |entry: &Vec<u8>| replaced(self.0, 0, |field| vorbis_place(field, entry)),
+            saved(self.0, 0)
+                .into_iter()
+                .map(|e| (e.at, e.bytes.clone()))
+                .collect(),
         );
         Ok((entries != current).then_some(entries))
     }
@@ -390,10 +584,10 @@ impl Editor for RestoreEditor<'_> {
             .collect();
         let merged: Vec<Vec<u8>> = merge(
             &current,
-            |(key, _)| key.is_some_and(|key| owns_item(self.0, key)),
-            saved_placed(self.0)
+            |(key, _)| key.is_some_and(|key| replaced(self.0, 0, |field| item_place(field, key))),
+            saved(self.0, 0)
                 .into_iter()
-                .map(|(at, bytes)| (at, (None, bytes)))
+                .map(|e| (e.at, (None, e.bytes.clone())))
                 .collect(),
         )
         .into_iter()
@@ -404,39 +598,33 @@ impl Editor for RestoreEditor<'_> {
     }
 }
 
-/// The restored ID3 tag: every other frame survives, and the field's frames
-/// are the saved ones.
+/// The restored ID3 tag: every other frame survives, and the replaced places
+/// hold the saved frames.
 pub(crate) fn check_id3(
-    originals: &[Original],
+    pending: &[Pending],
     which: usize,
     before: Option<&Id3v2Layout>,
     after: Option<&Id3v2Layout>,
     report: &mut WriteReport,
 ) -> Result<(), (&'static str, String)> {
-    let owned: Vec<_> = originals
-        .iter()
-        .map(|o| owns_frame(o, which, before))
-        .collect();
     let split = |tag: Option<&Id3v2Layout>| -> (Vec<RawFrame>, Vec<RawFrame>) {
         tag.map_or_else(Vec::new, |t| t.frames.clone())
             .into_iter()
-            .partition(|frame| owned.iter().any(|owns| owns(frame)))
+            .partition(|frame| replaced(pending, which, |field| id3_place(field, frame)))
     };
     let (_, rest_before) = split(before);
     let (restored, rest_after) = split(after);
-    // Unsynchronisation depends on the tag, not on what the frame says.
-    let said = |frame: &RawFrame| {
-        (
-            frame.id.clone(),
-            frame.flags & !FRAME_UNSYNC,
-            frame.body.clone(),
-        )
-    };
-    let wanted: Vec<_> = saved_frames(originals, which)
+    let said =
+        |id: &str, flags: u16, body: &[u8]| (id.to_string(), flags & !FRAME_UNSYNC, body.to_vec());
+    let wanted: Vec<_> = saved(pending, which)
         .iter()
-        .map(|(_, f)| said(f))
+        .map(|e| said(&e.id, e.flags, &e.bytes))
         .collect();
-    if restored.iter().map(said).collect::<Vec<_>>() != wanted {
+    let restored: Vec<_> = restored
+        .iter()
+        .map(|f| said(&f.id, f.flags, &f.body))
+        .collect();
+    if restored != wanted {
         return Err((
             "field value",
             "the restored frames differ from the saved ones".into(),
@@ -456,7 +644,7 @@ pub(crate) fn check_id3(
 
 /// The restored Vorbis comment, the same way.
 pub(crate) fn check_vorbis(
-    originals: &[Original],
+    pending: &[Pending],
     before: Option<&VorbisComment>,
     after: Option<&VorbisComment>,
 ) -> Result<(), (&'static str, String)> {
@@ -470,7 +658,7 @@ pub(crate) fn check_vorbis(
     {
         return Err(("vorbis comment", "the vendor string changed".into()));
     }
-    let owned = |entry: &Vec<u8>| originals.iter().any(|o| holds_field_entry(o.field, entry));
+    let owned = |entry: &Vec<u8>| replaced(pending, 0, |field| vorbis_place(field, entry));
     let (_, rest_before): (Vec<_>, Vec<_>) = entries(before).into_iter().partition(owned);
     let (restored, rest_after): (Vec<_>, Vec<_>) = entries(after).into_iter().partition(owned);
     if rest_before != rest_after {
@@ -479,11 +667,10 @@ pub(crate) fn check_vorbis(
             "fields the restore didn't target changed".into(),
         ));
     }
-    let wanted: Vec<_> = saved_placed(originals)
-        .into_iter()
-        .map(|(_, b)| b)
-        .collect();
-    if restored != wanted {
+    if !restored
+        .iter()
+        .eq(saved(pending, 0).iter().map(|e| &e.bytes))
+    {
         return Err((
             "field value",
             "the restored entries differ from the saved ones".into(),
@@ -492,17 +679,17 @@ pub(crate) fn check_vorbis(
     Ok(())
 }
 
-/// The restored `ilst`: the items the restore doesn't target, and exactly
-/// the saved ones for those it does.
+/// The restored `ilst`: the items the restore doesn't replace, and exactly
+/// the saved ones where it does.
 pub(crate) fn check_items(
-    originals: &[Original],
+    pending: &[Pending],
     before: &[Item],
     after: &[Item],
 ) -> Result<(), (&'static str, String)> {
     let split = |items: &[Item]| -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         let (owned, rest): (Vec<&Item>, Vec<&Item>) = items
             .iter()
-            .partition(|item| owns_item(originals, &item.key));
+            .partition(|item| replaced(pending, 0, |field| item_place(field, &item.key)));
         let bytes = |v: Vec<&Item>| v.into_iter().map(|i| i.bytes.clone()).collect();
         (bytes(owned), bytes(rest))
     };
@@ -514,11 +701,10 @@ pub(crate) fn check_items(
             "items the restore didn't target changed".into(),
         ));
     }
-    let wanted: Vec<_> = saved_placed(originals)
-        .into_iter()
-        .map(|(_, b)| b)
-        .collect();
-    if restored != wanted {
+    if !restored
+        .iter()
+        .eq(saved(pending, 0).iter().map(|e| &e.bytes))
+    {
         return Err((
             "field value",
             "the restored items differ from the saved ones".into(),
@@ -563,14 +749,16 @@ fn adopt(field: MetadataField, into: &mut TrackTags, from: &TrackTags) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Restored {
     pub outcome: WriteOutcome,
-    /// Fields whose saved bytes can't go back into the file as it is now,
-    /// and why. Nothing was done for them.
-    pub skipped: Vec<(MetadataField, String)>,
+    /// Fields left as they are, and why: another program has changed them.
+    pub kept: Vec<(MetadataField, String)>,
+    /// Fields whose saved bytes don't fit the file as it is now, and why.
+    /// Nothing was done for them.
+    pub by_value: Vec<(MetadataField, String)>,
 }
 
-/// Puts saved originals back, byte for byte, with the same copy, checks, and
-/// atomic replace as a write. A field the file already holds that way isn't
-/// rewritten. The values aren't validated: they were in the file.
+/// Undoes recorded writes, byte for byte, with the same copy, checks, and
+/// atomic replace as a write. Only places that still say what was written are
+/// put back. The values aren't validated: they were in the file.
 pub fn restore_originals(
     roots: &ProtectedRoots,
     path: &Path,
@@ -579,24 +767,25 @@ pub fn restore_originals(
     roots.check(path)?;
     let read = FileStamp::of(path)?;
     let (layout, tags) = prepare(path)?;
-    let mut skipped = Vec::new();
-    let mut changed = Vec::new();
+    let mut kept = Vec::new();
+    let mut by_value = Vec::new();
+    let mut pending = Vec::new();
     for original in originals {
-        match applies(&layout, original) {
-            Ok(()) => {
-                let now = stored(&layout, original.field, Some(original))
-                    .map_err(|err| refused(path, err.0))?;
-                if !same_content(&now, &original.stored) {
-                    changed.push(original.clone());
-                }
-            }
-            Err(reason) => skipped.push((original.field, reason)),
+        match plan(&layout, original).map_err(|err| refused(path, err.0))? {
+            Plan::Nothing => {}
+            Plan::Replace(changes) => pending.push(Pending {
+                field: original.field,
+                changes,
+            }),
+            Plan::ByValue(reason) => by_value.push((original.field, reason)),
+            Plan::Keep(reason) => kept.push((original.field, reason)),
         }
     }
-    if changed.is_empty() {
+    if pending.is_empty() {
         return Ok(Restored {
             outcome: WriteOutcome::Unchanged,
-            skipped,
+            kept,
+            by_value,
         });
     }
     let properties = read_with(path, scan_options().read_tags(false))?.properties;
@@ -606,7 +795,7 @@ pub fn restore_originals(
     let mut report = None;
     let result = overtone_fs::edit_via_copy(roots, path, &read, |temp| {
         let verified = (|| {
-            splice::write_edited(path, &layout, temp, &RestoreEditor(&changed))
+            splice::write_edited(path, &layout, temp, &RestoreEditor(&pending))
                 .map_err(|err| refused(path, format!("couldn't write the copy: {}", err.0)))?;
             meta::carry_over(path, temp)?;
             let failed = |check: &'static str, detail: String| AudioError::VerificationFailed {
@@ -627,14 +816,14 @@ pub fn restore_originals(
                 temp: &temp_layout,
                 expected: None,
                 fields: None,
-                restore: Some(&changed),
+                restore: Some(&pending),
             }
             .run()?;
             let reread = scanner_view(temp, &temp_layout)
                 .map_err(|err| failed("re-read", err.to_string()))?;
             let mut expected = tags.clone();
-            for original in &changed {
-                adopt(original.field, &mut expected, &reread);
+            for restored in &pending {
+                adopt(restored.field, &mut expected, &reread);
             }
             if reread != expected {
                 return Err(failed(
@@ -670,7 +859,8 @@ pub fn restore_originals(
     match (result, failure) {
         (Ok(()), _) => Ok(Restored {
             outcome: WriteOutcome::Written(report.unwrap_or_default()),
-            skipped,
+            kept,
+            by_value,
         }),
         (Err(_), Some(err)) => Err(err),
         (Err(err), None) => Err(err.into()),
@@ -706,14 +896,20 @@ fn unread(path: &Path, field: MetadataField) -> Option<String> {
             .map(|entry| fields::vorbis_value(entry))
             .collect(),
         _ => {
-            let original = Original {
-                field,
-                stored: stored(&layout, field, None).ok()?,
+            let tag = layout.id3v2.as_ref()?;
+            let frames: Vec<&RawFrame> = if field == MetadataField::Comment {
+                // Only the frame that reads as the Comment.
+                tag.target_comment()
+                    .and_then(|(at, ..)| tag.frames.get(at))
+                    .into_iter()
+                    .collect()
+            } else {
+                tag.frames
+                    .iter()
+                    .filter(|frame| id3_place(field, frame).is_some())
+                    .collect()
             };
-            saved_frames(std::slice::from_ref(&original), 0)
-                .iter()
-                .filter_map(|(_, frame)| frame_shown(frame))
-                .collect()
+            frames.into_iter().filter_map(frame_shown).collect()
         }
     };
     let shown = texts
@@ -735,5 +931,35 @@ fn frame_shown(frame: &RawFrame) -> Option<String> {
         Some(text) => Some(text),
         // An encoding byte alone says nothing.
         None => (frame.body.len() > 1).then(|| UNREADABLE.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tempo(value: &[u8]) -> [Entry; 1] {
+        let atom = |kind: &[u8], body: &[u8]| {
+            let size = u32::try_from(body.len() + 8).expect("small");
+            [&size.to_be_bytes(), kind, body].concat()
+        };
+        let data = atom(
+            b"data",
+            &[&21u32.to_be_bytes(), &[0; 4][..], value].concat(),
+        );
+        [Entry {
+            at: 0,
+            id: String::new(),
+            flags: 0,
+            bytes: atom(b"tmpo", &data),
+        }]
+    }
+
+    #[test]
+    fn integers_compare_by_number_whatever_their_width() {
+        let same = |a: &[u8], b: &[u8]| same_value(Format::Mp4, &tempo(a), &tempo(b));
+        assert!(same(&[0, 174], &[174]));
+        assert!(!same(&[1, 0], &[1]), "256 isn't 1");
+        assert!(!same(&[0, 174], &[0, 175]));
     }
 }

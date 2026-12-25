@@ -15,7 +15,7 @@ use lofty::id3::v1::GENRES;
 use overtone_model::MetadataField;
 
 use super::fields::{Kind, accepted};
-use super::original::{Original, UNREADABLE};
+use super::original::{Pending, UNREADABLE};
 use super::parse_bpm;
 use super::raw::mp4::{
     Atom, ITUNES_MEAN, Item, ItemData, ItemKey, Mp4Layout, children, decode_text,
@@ -865,7 +865,7 @@ pub(super) enum Expected<'a> {
     /// A write: the planned edits.
     Ops(&'a [Op]),
     /// A restore: the saved items.
-    Originals(&'a [Original]),
+    Originals(&'a [Pending<'a>]),
 }
 
 fn check_items(original: &Mp4Layout, temp: &Mp4Layout, ops: &[Op]) -> Check {

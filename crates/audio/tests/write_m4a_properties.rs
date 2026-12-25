@@ -14,7 +14,7 @@ use common::m4a::{
 };
 use overtone_audio::hash::hash_payload;
 use overtone_audio::tags::{
-    FieldEdit, WRITABLE_FIELDS, capture_original, read_metadata, reads_as, restore_originals,
+    FieldEdit, WRITABLE_FIELDS, capture_fields, read_metadata, reads_as, restore_originals,
     write_comment, write_fields,
 };
 use overtone_fs::ProtectedRoots;
@@ -190,7 +190,7 @@ proptest! {
         let roots = ProtectedRoots::from_environment();
         let before = read(&original);
         let hash = hash_payload(&path).unwrap();
-        let old = capture_original(&path, F::Comment).unwrap();
+        let old = capture_fields(&path, &[F::Comment]).unwrap();
 
         write_comment(&roots, &path, Some(&comment)).unwrap();
         let written = read(&fs::read(&path).unwrap());
@@ -205,7 +205,7 @@ proptest! {
         prop_assert_eq!(rest(&written.items), rest(&before.items));
         prop_assert_eq!(&hash_payload(&path).unwrap(), &hash);
 
-        restore_originals(&roots, &path, &[old]).unwrap();
+        restore_originals(&roots, &path, &common::recorded(&path, &old)).unwrap();
         let restored = read(&fs::read(&path).unwrap());
         prop_assert_eq!(&restored.mdats, &before.mdats);
         prop_assert_eq!(&restored.chunks, &before.chunks);
@@ -222,10 +222,8 @@ proptest! {
         let roots = ProtectedRoots::from_environment();
         let before = read(&original);
         let tags = read_metadata(&path).unwrap().tags;
-        let old: Vec<_> = edits
-            .iter()
-            .map(|(field, _)| capture_original(&path, *field).unwrap())
-            .collect();
+        let fields: Vec<F> = edits.iter().map(|(field, _)| *field).collect();
+        let old = capture_fields(&path, &fields).unwrap();
 
         let wanted: Vec<FieldEdit> = edits
             .iter()
@@ -244,8 +242,9 @@ proptest! {
             prop_assert_eq!(written.items.contains(&serato), before.items.contains(&serato));
         }
 
-        let restored = restore_originals(&roots, &path, &old).unwrap();
-        prop_assert_eq!(restored.skipped, []);
+        let restored = restore_originals(&roots, &path, &common::recorded(&path, &old)).unwrap();
+        prop_assert_eq!(restored.kept, []);
+        prop_assert_eq!(restored.by_value, []);
         prop_assert_eq!(read_metadata(&path).unwrap().tags, tags);
         let restored = read(&fs::read(&path).unwrap());
         prop_assert_eq!(restored.mdats, before.mdats);

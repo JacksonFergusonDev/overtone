@@ -8,8 +8,8 @@
 //!   `engineering/decisions/tag-writing.md`.
 //! - [`write_fields`]: the same splice and checks for the other text
 //!   fields the scanner reads (title, artist, label, year, ...).
-//! - [`capture_original`] and [`restore_originals`]: what a field held
-//!   before a write, byte for byte, and putting it back.
+//! - [`capture_field`], [`Original`], and [`restore_originals`]: what a
+//!   write changed, byte for byte, and undoing it.
 
 mod embedded;
 mod fields;
@@ -36,7 +36,9 @@ pub use fields::{
     FieldEdit, WRITABLE_FIELDS, accepts_value, reads_as, restore_values, rounded_tempo,
     stored_value, write_fields,
 };
-pub use original::{Original, Restored, capture_original, restore_originals, shown_value};
+pub use original::{
+    FieldState, Original, Restored, capture_fields, restore_originals, shown_value,
+};
 pub use read::parse_bpm;
 pub use vibes::{apply_vibes_to_comment, hashtags_in};
 pub use write::write_comment;

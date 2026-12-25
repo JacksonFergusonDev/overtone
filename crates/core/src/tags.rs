@@ -13,8 +13,7 @@ use std::path::Path;
 use overtone_audio::AudioError;
 use overtone_audio::hash::hash_payload;
 use overtone_audio::tags::{
-    WriteOutcome, apply_vibes_to_comment, capture_original, read_metadata, shown_value,
-    write_comment,
+    WriteOutcome, apply_vibes_to_comment, read_metadata, shown_value, write_comment,
 };
 use overtone_fs::ProtectedRoots;
 use overtone_library::{COMMENT_FIELD, Library, ScannedTrack};
@@ -23,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
-use crate::tag_restore::restore_fields;
+use crate::tag_restore::{record_after, record_before, restore_fields};
 
 /// One file's Comment before and after mirroring, for the preview.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS, Deserialize)]
@@ -207,23 +206,23 @@ fn apply_one(
         });
     }
     let as_scanned = is_as_scanned(&track);
-    let original = capture_original(path, MetadataField::Comment).map_err(core)?;
-    let recorded = library
-        .record_tag_original(
-            track.id,
-            COMMENT_FIELD,
-            current.as_deref(),
-            &original.encode(),
-        )
-        .map_err(core)?;
+    let (before, added) = record_before(
+        library,
+        track.id,
+        path,
+        &[(MetadataField::Comment, current)],
+    )?;
     let outcome = write_comment(roots, path, change.after.as_deref());
     // Only files Overtone changed are offered for restoring.
-    if recorded && !matches!(outcome, Ok(WriteOutcome::Written(_))) {
+    if !added.is_empty() && !matches!(outcome, Ok(WriteOutcome::Written(_))) {
         library
             .clear_tag_snapshot(track.id, COMMENT_FIELD)
             .map_err(core)?;
     }
     let outcome = outcome.map_err(core)?;
+    if matches!(outcome, WriteOutcome::Written(_)) {
+        record_after(library, track.id, path, &before)?;
+    }
     refresh(library, &track, as_scanned)?;
     Ok(match outcome {
         WriteOutcome::Written(_) => Done::Written,

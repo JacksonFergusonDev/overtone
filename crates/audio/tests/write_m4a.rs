@@ -13,7 +13,7 @@ use common::m4a::{
 use overtone_audio::AudioError;
 use overtone_audio::hash::hash_payload;
 use overtone_audio::tags::{
-    FieldEdit, Original, WRITABLE_FIELDS, WriteOutcome, capture_original, read_metadata, reads_as,
+    FieldEdit, FieldState, WRITABLE_FIELDS, WriteOutcome, capture_fields, read_metadata, reads_as,
     restore_originals, shown_value, write_comment, write_fields,
 };
 use overtone_fs::ProtectedRoots;
@@ -62,20 +62,16 @@ impl File {
     }
 
     /// What the library records before a write, through its stored text.
-    fn capture(&self, fields: &[F]) -> Vec<Original> {
-        fields
-            .iter()
-            .map(|&field| {
-                let original = capture_original(&self.path, field).unwrap();
-                Original::decode(&original.encode()).unwrap()
-            })
-            .collect()
+    fn capture(&self, fields: &[F]) -> Vec<FieldState> {
+        capture_fields(&self.path, fields).unwrap()
     }
 
-    fn restore(&self, originals: &[Original]) -> WriteOutcome {
+    /// Records the writes made since `before`, then undoes them.
+    fn restore(&self, before: &[FieldState]) -> WriteOutcome {
+        let originals = common::recorded(&self.path, before);
         let done =
-            restore_originals(&ProtectedRoots::from_environment(), &self.path, originals).unwrap();
-        assert_eq!(done.skipped, []);
+            restore_originals(&ProtectedRoots::from_environment(), &self.path, &originals).unwrap();
+        assert_eq!((&done.kept[..], &done.by_value[..]), (&[][..], &[][..]));
         done.outcome
     }
 
@@ -922,6 +918,34 @@ fn unsupported_layouts_are_refused() {
         assert!(error.contains(reason), "{name}: {error}");
         assert_eq!(file.bytes(), bytes, "{name} was changed");
     }
+}
+
+#[test]
+fn a_restore_leaves_what_another_program_did_to_an_m4a() {
+    let title = |text: &str| text_item(b"\xa9nam", text);
+    let file = File::new(&M4a::with_items(vec![title("Old")]).build());
+    let before = file.capture(&[F::Label, F::Title]);
+    file.fields(&[(F::Label, Some("Mine")), (F::Title, Some("Mine"))])
+        .unwrap();
+    let originals = common::recorded(&file.path, &before);
+
+    // Another program adds a publisher and retitles.
+    let mut items = file.contents().items;
+    items.retain(|item| item_name(item) != "©nam");
+    items.push(title("Theirs"));
+    items.push(itunes_item("publisher", "Theirs"));
+    fs::write(&file.path, M4a::with_items(items).build()).unwrap();
+
+    let roots = ProtectedRoots::from_environment();
+    let done = restore_originals(&roots, &file.path, &originals).unwrap();
+    assert_eq!(
+        done.kept.iter().map(|k| k.0).collect::<Vec<_>>(),
+        [F::Title]
+    );
+    assert_eq!(
+        file.contents().items,
+        [title("Theirs"), itunes_item("publisher", "Theirs")]
+    );
 }
 
 /// The offset tables after `udta` move within `moov` as it grows.

@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use overtone_audio::tags::{
-    FieldEdit, WRITABLE_FIELDS, WriteOutcome, capture_original, read_metadata, reads_as,
-    rounded_tempo, shown_value, stored_value, write_fields,
+    FieldEdit, WRITABLE_FIELDS, WriteOutcome, read_metadata, reads_as, rounded_tempo, shown_value,
+    stored_value, write_fields,
 };
 use overtone_fs::ProtectedRoots;
 use overtone_library::Library;
@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
-use crate::tag_restore::restore_fields;
+use crate::tag_restore::{record_after, record_before, restore_fields};
 use crate::tags::{Done, Failure, MirrorReport, core, is_as_scanned, record, refresh};
 
 /// One field a write would change.
@@ -183,21 +183,12 @@ fn apply_one(
     }
     // Snapshots this write adds; dropped again if nothing gets written, so
     // only files Overtone changed are offered for restoring.
-    let mut recorded = Vec::new();
-    for change in &plan.changes {
-        let original = capture_original(path, change.field).map_err(core)?;
-        if library
-            .record_tag_original(
-                track.id,
-                change.field.as_str(),
-                change.field.file_value(&tags).as_deref(),
-                &original.encode(),
-            )
-            .map_err(core)?
-        {
-            recorded.push(change.field);
-        }
-    }
+    let values: Vec<_> = plan
+        .changes
+        .iter()
+        .map(|change| (change.field, change.field.file_value(&tags)))
+        .collect();
+    let (before, recorded) = record_before(library, track.id, path, &values)?;
     let edits: Vec<FieldEdit> = plan
         .changes
         .iter()
@@ -216,6 +207,9 @@ fn apply_one(
         }
     }
     let outcome = outcome.map_err(core)?;
+    if matches!(outcome, WriteOutcome::Written(_)) {
+        record_after(library, track.id, path, &before)?;
+    }
     refresh(library, &track, as_scanned)?;
     Ok(match outcome {
         WriteOutcome::Written(_) => Done::Written,

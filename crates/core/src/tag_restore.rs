@@ -1,25 +1,94 @@
-//! Putting recorded originals back into a file, one field's failure never
-//! holding up the others.
+//! Recording what a tag write changes, and putting it back, one field's
+//! failure never holding up the others.
 
 use std::path::Path;
 
 use overtone_audio::tags::{
-    FieldEdit, Original, WriteOutcome, read_metadata, reads_as, restore_originals, restore_values,
-    write_comment,
+    FieldEdit, FieldState, Original, WriteOutcome, capture_fields, read_metadata, reads_as,
+    restore_originals, restore_values, write_comment,
 };
 use overtone_fs::ProtectedRoots;
 use overtone_library::Library;
-use overtone_model::{MetadataField, TrackId};
+use overtone_model::{MetadataField, TrackId, TrackTags};
 
 use crate::tags::{Done, Failure, core, is_as_scanned, refresh};
+
+/// Takes a snapshot of each field before a write, unless there is one.
+/// Returns what the file holds, for [`record_after`], and the fields this
+/// added a snapshot for.
+pub(crate) fn record_before(
+    library: &Library,
+    id: TrackId,
+    path: &Path,
+    fields: &[(MetadataField, Option<String>)],
+) -> Result<(Vec<FieldState>, Vec<MetadataField>), Failure> {
+    let names: Vec<MetadataField> = fields.iter().map(|(field, _)| *field).collect();
+    let states = capture_fields(path, &names).map_err(core)?;
+    let mut added = Vec::new();
+    for (field, value) in fields {
+        let original = Original::new(*field).encode();
+        if library
+            .record_tag_original(id, field.as_str(), value.as_deref(), &original)
+            .map_err(core)?
+        {
+            added.push(*field);
+        }
+    }
+    Ok((states, added))
+}
+
+/// Records what the write that followed [`record_before`] changed. A file
+/// that can't be read back keeps its earlier records, so a restore leaves
+/// what it can't account for.
+pub(crate) fn record_after(
+    library: &Library,
+    id: TrackId,
+    path: &Path,
+    before: &[FieldState],
+) -> Result<(), Failure> {
+    let fields: Vec<MetadataField> = before.iter().map(FieldState::field).collect();
+    let Ok(after) = capture_fields(path, &fields) else {
+        return Ok(());
+    };
+    for (before, after) in before.iter().zip(&after) {
+        let field = before.field().as_str();
+        let original = library
+            .tag_original_raw(id, field)
+            .map_err(core)?
+            .and_then(|raw| Original::decode(&raw));
+        if let Some(mut original) = original {
+            original.record(before, after);
+            library
+                .update_tag_original_raw(id, field, &original.encode())
+                .map_err(core)?;
+        }
+    }
+    Ok(())
+}
+
+/// What a snapshot knows about the file's stored form.
+enum Stored {
+    /// From an earlier version of Overtone, which recorded only the value.
+    Nothing,
+    Unreadable,
+    Known(Original),
+}
 
 /// One field with a snapshot.
 struct Snapshot {
     field: MetadataField,
-    /// The value the scanner read.
+    /// The value the scanner read before the first write.
     value: Option<String>,
-    /// What the file stored, which snapshots from earlier versions lack.
-    original: Option<Original>,
+    stored: Stored,
+}
+
+impl Snapshot {
+    fn original(&self) -> Option<&Original> {
+        match &self.stored {
+            Stored::Known(original) => Some(original),
+            Stored::Nothing | Stored::Unreadable => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -30,6 +99,8 @@ struct Progress {
     /// Fields put back from the scanner's value although their stored form
     /// was recorded, and why.
     approximate: Vec<(MetadataField, String)>,
+    /// Fields left as they are, with why and what they held before.
+    kept: Vec<(MetadataField, String, Option<String>)>,
 }
 
 /// Restores whichever of `fields` have a snapshot, and forgets the snapshots
@@ -42,17 +113,18 @@ pub(crate) fn restore_fields(
 ) -> Result<Done, Failure> {
     let track = library.track(id).map_err(core)?;
     let mut snapshots = Vec::new();
-    for field in fields {
+    for &field in fields {
         if let Some(snapshot) = library.tag_snapshot(id, field.as_str()).map_err(core)? {
-            let original = library
-                .tag_original_raw(id, field.as_str())
-                .map_err(core)?
-                .and_then(|raw| Original::decode(&raw))
-                .filter(|original| original.field() == *field);
+            let stored = match library.tag_original_raw(id, field.as_str()).map_err(core)? {
+                None => Stored::Nothing,
+                Some(raw) => Original::decode(&raw)
+                    .filter(|original| original.field() == field)
+                    .map_or(Stored::Unreadable, Stored::Known),
+            };
             snapshots.push(Snapshot {
-                field: *field,
+                field,
                 value: snapshot.original_value,
-                original,
+                stored,
             });
         }
     }
@@ -63,15 +135,24 @@ pub(crate) fn restore_fields(
     let as_scanned = is_as_scanned(&track);
     let mut progress = Progress::default();
 
-    let (exact, mut by_value): (Vec<&Snapshot>, Vec<&Snapshot>) =
-        snapshots.iter().partition(|s| s.original.is_some());
-    let skipped = restore_exact(roots, path, &exact, &mut progress);
-    for (field, reason) in skipped {
-        if let Some(snapshot) = exact.iter().find(|s| s.field == field) {
-            by_value.push(snapshot);
-            progress.approximate.push((field, reason));
+    let exact: Vec<&Snapshot> = snapshots
+        .iter()
+        .filter(|s| s.original().is_some())
+        .collect();
+    let mut by_value: Vec<&Snapshot> = snapshots
+        .iter()
+        .filter(|s| s.original().is_none())
+        .collect();
+    for snapshot in &by_value {
+        if matches!(snapshot.stored, Stored::Unreadable) {
+            progress.approximate.push((
+                snapshot.field,
+                "what the file held was saved in a form Overtone can't read".into(),
+            ));
         }
     }
+    let unrestored = restore_exact(roots, path, &exact, &mut progress);
+    by_value.extend(sort_out(path, &exact, unrestored, &mut progress));
     restore_by_value(roots, path, &by_value, &mut progress);
 
     if progress.written {
@@ -85,41 +166,125 @@ pub(crate) fn restore_fields(
     report(progress)
 }
 
+/// Fields the exact restore didn't put back.
+#[derive(Default)]
+struct Unrestored {
+    /// Changed by another program, so their saved bytes stay out.
+    kept: Vec<(MetadataField, String)>,
+    /// Saved bytes that don't fit the file.
+    by_value: Vec<(MetadataField, String)>,
+}
+
 /// Writes the recorded bytes back, all at once, or one by one if that fails.
-/// Returns the fields whose bytes no longer fit the file.
 fn restore_exact(
     roots: &ProtectedRoots,
     path: &Path,
     snapshots: &[&Snapshot],
     progress: &mut Progress,
-) -> Vec<(MetadataField, String)> {
+) -> Unrestored {
     let originals: Vec<Original> = snapshots
         .iter()
-        .filter_map(|s| s.original.clone())
+        .filter_map(|s| s.original().cloned())
         .collect();
+    let mut unrestored = Unrestored::default();
     if originals.is_empty() {
-        return Vec::new();
+        return unrestored;
     }
     match restore_originals(roots, path, &originals) {
         Ok(done) => {
             progress.written |= matches!(done.outcome, WriteOutcome::Written(_));
+            unrestored.kept = done.kept;
+            unrestored.by_value = done.by_value;
+            let left = |field| {
+                unrestored
+                    .kept
+                    .iter()
+                    .chain(&unrestored.by_value)
+                    .any(|(f, _)| *f == field)
+            };
             progress.restored.extend(
                 originals
                     .iter()
                     .map(Original::field)
-                    .filter(|field| !done.skipped.iter().any(|(f, _)| f == field)),
+                    .filter(|field| !left(*field)),
             );
-            done.skipped
         }
         Err(err) if originals.len() == 1 => {
             progress.failed.push((originals[0].field(), core(err)));
-            Vec::new()
         }
-        Err(_) => snapshots
-            .iter()
-            .flat_map(|s| restore_exact(roots, path, std::slice::from_ref(s), progress))
-            .collect(),
+        Err(_) => {
+            for snapshot in snapshots {
+                let one = restore_exact(roots, path, std::slice::from_ref(snapshot), progress);
+                unrestored.kept.extend(one.kept);
+                unrestored.by_value.extend(one.by_value);
+            }
+        }
     }
+    unrestored
+}
+
+/// The value the scanner reads for `field`.
+fn scanned(field: MetadataField, tags: &TrackTags) -> Option<String> {
+    match field {
+        MetadataField::Comment => tags.comment.clone(),
+        _ => field.file_value(tags),
+    }
+}
+
+/// Decides what happens to the fields the exact restore left. One whose
+/// saved bytes don't fit, and that still reads as Overtone wrote it, is
+/// returned to be restored by value. Anything else has changed since, and
+/// stays.
+fn sort_out<'a>(
+    path: &Path,
+    snapshots: &[&'a Snapshot],
+    unrestored: Unrestored,
+    progress: &mut Progress,
+) -> Vec<&'a Snapshot> {
+    let mut by_value = Vec::new();
+    if unrestored.kept.is_empty() && unrestored.by_value.is_empty() {
+        return by_value;
+    }
+    let now = read_metadata(path).map(|metadata| metadata.tags);
+    let left = unrestored
+        .kept
+        .into_iter()
+        .map(|(field, reason)| (field, reason, false))
+        .chain(
+            unrestored
+                .by_value
+                .into_iter()
+                .map(|(field, reason)| (field, reason, true)),
+        );
+    for (field, reason, unfit) in left {
+        let Some(&snapshot) = snapshots.iter().find(|s| s.field == field) else {
+            continue;
+        };
+        let now = now.as_ref().ok().map(|tags| scanned(field, tags));
+        let written = snapshot.original().and_then(Original::written_value);
+        // Where the stored form can't be compared, reading as before is
+        // enough. Elsewhere it isn't: a date can change within its year.
+        if (unfit || written.is_none()) && now.as_ref() == Some(&snapshot.value) {
+            progress.restored.push(field);
+            continue;
+        }
+        let untouched = now
+            .as_ref()
+            .zip(written)
+            .is_some_and(|(now, written)| now.as_deref() == written);
+        if unfit && untouched {
+            progress.approximate.push((field, reason));
+            by_value.push(snapshot);
+        } else {
+            let reason = if unfit {
+                format!("{reason}, and the value differs from what Overtone wrote")
+            } else {
+                reason
+            };
+            progress.kept.push((field, reason, snapshot.value.clone()));
+        }
+    }
+    by_value
 }
 
 /// Writes the values the scanner read back, the same way. Comment goes
@@ -187,7 +352,8 @@ fn report(mut progress: Progress) -> Result<Done, Failure> {
     progress
         .approximate
         .retain(|(field, _)| progress.restored.contains(field));
-    if progress.failed.is_empty() && progress.approximate.is_empty() {
+    let untroubled = progress.approximate.is_empty() && progress.kept.is_empty();
+    if progress.failed.is_empty() && untroubled {
         return Ok(if progress.written {
             Done::Written
         } else {
@@ -197,6 +363,7 @@ fn report(mut progress: Progress) -> Result<Done, Failure> {
     // One problem with the whole file, such as a structure that can't be
     // written, is reported as it is.
     if progress.restored.is_empty()
+        && untroubled
         && let Some((_, first)) = progress.failed.first()
         && progress
             .failed
@@ -211,17 +378,32 @@ fn report(mut progress: Progress) -> Result<Done, Failure> {
         .iter()
         .map(|(field, failure)| format!("couldn't restore {}: {}", name(*field), failure.message))
         .collect();
+    parts.extend(progress.kept.iter().map(|(field, reason, value)| {
+        let before = value
+            .as_ref()
+            .map_or_else(|| "nothing".to_string(), |v| format!("\"{v}\""));
+        format!(
+            "left {} as it is: {reason} (it held {before} before Overtone's write)",
+            name(*field)
+        )
+    }));
     parts.extend(progress.approximate.iter().map(|(field, reason)| {
         format!(
             "restored {} from the value Overtone read, not byte for byte: {reason}",
             name(*field)
         )
     }));
-    if !progress.failed.is_empty() && !progress.restored.is_empty() {
+    let complete = progress.failed.is_empty() && progress.kept.is_empty();
+    if !complete && !progress.restored.is_empty() {
         parts.push("the other fields are restored".to_string());
     }
+    let code = if progress.restored.is_empty() && !progress.kept.is_empty() {
+        "changed_since"
+    } else {
+        "restore_incomplete"
+    };
     Err(Failure {
-        code: "restore_incomplete".into(),
+        code: code.into(),
         message: parts.join("; "),
     })
 }
@@ -523,5 +705,257 @@ mod tests {
         let report = restore_original_tags(&mut temp.library, &[id], &ProtectedRoots::none());
         assert_eq!(report.written, vec![id], "{:?}", report.failed);
         assert_eq!(fs::read(&path).expect("read"), original);
+    }
+
+    #[test]
+    fn a_converted_tag_that_was_also_retitled_is_left_alone() {
+        let mut temp = TempLibrary::new();
+        let dir = temp.dir.path().to_path_buf();
+        let path = mp3(&dir, "a.mp3", &id3_tag(4, &[("TIT2", 0, text("Old"))], 512));
+        let id = add(&mut temp, &path);
+        write_mine(&mut temp, id, &[(MetadataField::Title, "Mine")]);
+        mp3(
+            &dir,
+            "a.mp3",
+            &id3_tag(3, &[("TIT2", 0, text("Theirs"))], 512),
+        );
+        let theirs = fs::read(&path).expect("read");
+
+        let report = restore_original_tags(&mut temp.library, &[id], &ProtectedRoots::none());
+        assert_eq!(report.failed[0].code, "changed_since", "{report:?}");
+        assert_eq!(fs::read(&path).expect("read"), theirs);
+    }
+
+    /// A FLAC holding these Vorbis entries.
+    fn flac_holding(temp: &TempLibrary, entries: &[&str]) -> PathBuf {
+        let block = vorbis_block("vendor", entries);
+        flac_with_blocks(temp.dir.path(), "b.flac", &[(4, block), (1, vec![0; 512])])
+    }
+
+    fn entries(path: &Path) -> Vec<String> {
+        let mut entries: Vec<String> = raw::inspect(path, Container::Flac)
+            .expect("walk")
+            .flac
+            .expect("flac")
+            .vorbis_comment()
+            .expect("parse")
+            .expect("block")
+            .entries
+            .iter()
+            .map(|e| String::from_utf8_lossy(e).into_owned())
+            .collect();
+        entries.sort();
+        entries
+    }
+
+    #[test]
+    fn a_restore_undoes_only_what_overtone_wrote() {
+        let mut temp = TempLibrary::new();
+        let path = flac_holding(&temp, &["LABEL=Old", "TITLE=Old", "ARTIST=Old"]);
+        let id = add(&mut temp, &path);
+        write_mine(&mut temp, id, &[(MetadataField::Label, "First")]);
+        write_mine(
+            &mut temp,
+            id,
+            &[
+                (MetadataField::Label, "Last"),
+                (MetadataField::Title, "Mine"),
+                (MetadataField::Artist, "Mine"),
+            ],
+        );
+        // Another program retitles the file and adds an organization.
+        flac_holding(
+            &temp,
+            &[
+                "LABEL=Last",
+                "TITLE=Theirs",
+                "ARTIST=Mine",
+                "ORGANIZATION=Theirs",
+            ],
+        );
+
+        let report = restore_original_tags(&mut temp.library, &[id], &ProtectedRoots::none());
+        let [failure] = report.failed.as_slice() else {
+            panic!("{report:?}");
+        };
+        assert_eq!(failure.code, "restore_incomplete");
+        assert!(
+            failure
+                .message
+                .starts_with("left title as it is: another program changed it")
+                && failure.message.contains("\"Old\""),
+            "{}",
+            failure.message
+        );
+        assert_eq!(
+            entries(&path),
+            [
+                "ARTIST=Old",
+                "LABEL=Old",
+                "ORGANIZATION=Theirs",
+                "TITLE=Theirs"
+            ]
+        );
+        // Only the kept field is still on record.
+        assert_eq!(temp.library.tag_snapshot(id, "label").expect("get"), None);
+        assert!(
+            temp.library
+                .tag_snapshot(id, "title")
+                .expect("get")
+                .is_some()
+        );
+
+        // Nothing else to do, and it says why.
+        let report = restore_original_tags(&mut temp.library, &[id], &ProtectedRoots::none());
+        assert_eq!(report.failed[0].code, "changed_since");
+
+        // Put back by hand, it counts as restored.
+        flac_holding(&temp, &["TITLE=Old"]);
+        let report = restore_original_tags(&mut temp.library, &[id], &ProtectedRoots::none());
+        assert_eq!(report.unchanged, vec![id], "{:?}", report.failed);
+        assert!(
+            tracks_with_original_tags(&temp.library)
+                .expect("list")
+                .is_empty()
+        );
+    }
+
+    fn mirror(temp: &mut TempLibrary, id: TrackId, path: &Path, comment: &str) {
+        let before = read_metadata(path).expect("read").tags.comment;
+        let change = CommentChange {
+            track_id: id,
+            path: path.display().to_string(),
+            before,
+            after: Some(comment.into()),
+        };
+        let report = apply_vibe_mirroring(&mut temp.library, &[change], &ProtectedRoots::none());
+        assert_eq!(report.written, vec![id], "{:?}", report.failed);
+    }
+
+    #[test]
+    fn a_comment_mirrored_twice_restores_unless_changed_since() {
+        for theirs in [false, true] {
+            let mut temp = TempLibrary::new();
+            let path = flac_holding(&temp, &["COMMENT=Old"]);
+            let id = add(&mut temp, &path);
+            mirror(&mut temp, id, &path, "#one");
+            mirror(&mut temp, id, &path, "#two");
+            let extra = if theirs {
+                "COMMENT=Theirs"
+            } else {
+                "COMMENT=#two"
+            };
+            flac_holding(&temp, &[extra, "DESCRIPTION=Added"]);
+            let report =
+                restore_original_comments(&mut temp.library, &[id], &ProtectedRoots::none());
+            let kept = if theirs { "Theirs" } else { "Old" };
+            assert_eq!(
+                entries(&path),
+                [format!("COMMENT={kept}"), "DESCRIPTION=Added".into()]
+            );
+            assert_eq!(report.failed.len(), usize::from(theirs), "{report:?}");
+        }
+    }
+
+    #[test]
+    fn a_later_change_that_reads_the_same_keeps_the_record() {
+        let mut temp = TempLibrary::new();
+        let path = flac_holding(&temp, &["DATE=2015-06-04"]);
+        let id = add(&mut temp, &path);
+        write_mine(&mut temp, id, &[(MetadataField::Year, "1987")]);
+        flac_holding(&temp, &["DATE=2015-01-01"]);
+
+        let report = restore_original_tags(&mut temp.library, &[id], &ProtectedRoots::none());
+        assert_eq!(report.failed[0].code, "changed_since", "{report:?}");
+        assert_eq!(entries(&path), ["DATE=2015-01-01"]);
+        assert!(
+            temp.library
+                .tag_snapshot(id, "year")
+                .expect("get")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_snapshot_whose_write_never_happened_clears_quietly() {
+        let mut temp = TempLibrary::new();
+        let path = flac_holding(&temp, &["TITLE=Old"]);
+        let id = add(&mut temp, &path);
+        let title = [(MetadataField::Title, Some("Old".into()))];
+        assert!(record_before(&temp.library, id, &path, &title).is_ok());
+        let report = restore_original_tags(&mut temp.library, &[id], &ProtectedRoots::none());
+        assert_eq!(report.unchanged, vec![id], "{:?}", report.failed);
+        assert!(
+            tracks_with_original_tags(&temp.library)
+                .expect("list")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_saved_form_that_cannot_be_read_is_reported() {
+        let (mut temp, id, path) = m4a(vec![text_item(b"\xa9grp", "Old ")]);
+        write_mine(&mut temp, id, &[(MetadataField::Grouping, "Mine")]);
+        assert!(
+            temp.library
+                .update_tag_original_raw(id, "grouping", "{}")
+                .expect("damage")
+        );
+        let report = restore_original_tags(&mut temp.library, &[id], &ProtectedRoots::none());
+        let [failure] = report.failed.as_slice() else {
+            panic!("{report:?}");
+        };
+        assert!(
+            failure.message.contains("restored grouping from the value")
+                && failure.message.contains("can't read"),
+            "{}",
+            failure.message
+        );
+        assert_eq!(
+            read_metadata(&path).expect("read").tags.grouping.as_deref(),
+            Some("Old")
+        );
+    }
+
+    #[test]
+    fn one_field_that_fails_the_checks_does_not_hold_up_the_others() {
+        let (mut temp, id, path) = m4a(vec![
+            text_item(b"\xa9grp", "Old"),
+            text_item(b"\xa9alb", "Old"),
+        ]);
+        write_mine(
+            &mut temp,
+            id,
+            &[
+                (MetadataField::Grouping, "Mine"),
+                (MetadataField::Album, "Mine"),
+            ],
+        );
+        // An album record that would put back a broken item.
+        let raw = temp
+            .library
+            .tag_original_raw(id, "album")
+            .expect("get")
+            .expect("raw");
+        let mut raw: serde_json::Value = serde_json::from_str(&raw).expect("json");
+        raw["written"]["changes"][0]["before"][0]["bytes"] = "00".into();
+        temp.library
+            .update_tag_original_raw(id, "album", &raw.to_string())
+            .expect("damage");
+
+        let report = restore_original_tags(&mut temp.library, &[id], &ProtectedRoots::none());
+        let [failure] = report.failed.as_slice() else {
+            panic!("{report:?}");
+        };
+        assert!(
+            failure.message.starts_with("couldn't restore album: "),
+            "{}",
+            failure.message
+        );
+        let tags = read_metadata(&path).expect("read").tags;
+        assert_eq!(
+            (tags.grouping.as_deref(), tags.album.as_deref()),
+            (Some("Old"), Some("Mine"))
+        );
     }
 }
