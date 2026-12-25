@@ -740,6 +740,25 @@ fn an_mp3_decode_resampled_to_48_khz_shows_its_grid_at_44_1() {
 }
 
 #[test]
+fn an_mp3_made_at_48_khz_and_saved_at_44_1_shows_its_grid_at_48() {
+    let temp = TempLibrary::new();
+    let args = ["-q:a", "0", "-ar", "48000"];
+    let Some(path) = high_bitrate_transcode(&temp, "v0-at48", "libmp3lame", &args)
+        .and_then(|path| resampled(&temp, &path, 44_100, "v0-back"))
+    else {
+        eprintln!("skipping: needs ffmpeg with libmp3lame");
+        return;
+    };
+    let analysis = analyze(&path, &AnalysisOptions::default()).expect("analyze");
+    let grid = analysis.features.frame_grid.found().expect("frame grid");
+    assert_eq!(
+        (grid.codec, grid.resampled_to_hz),
+        (LossyCodec::Mp3, Some(48_000))
+    );
+    assert_eq!(verdict(&analysis), QualityVerdict::Suspect);
+}
+
+#[test]
 fn genuine_audio_resampled_to_48_khz_has_no_grid() {
     let temp = TempLibrary::new();
     let source = temp.add_fixture(
