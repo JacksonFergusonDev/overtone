@@ -18,10 +18,10 @@ The period and set filters at the top apply to every number on the page.
 
 ## What counts
 
-- **A play** is a track Serato marked as played that was on deck for at least 60 seconds. The same track again within 30 minutes is still the same play.
+- **A play** is a track Serato marked as played that was on deck for at least 60 seconds. If you load the same track again within 30 minutes, with no other play in between, it's still the same play.
 - **A set** is at least 5 plays with no more than 30 minutes between loads.
 
-To change these, open **Data**, then **Rules and export**. The same page lists what was left out, how plays were matched to your library, and what every number means.
+To change these, open **Data**, then **Rules and export**. The same page lists the files your history comes from, anything in them that couldn't be read, what was left out, how plays were matched to your library, and what every number means.
 
 Serato records when you loaded a track and when you next loaded that deck. It doesn't record what the crowd heard, how long you mixed, or where the pitch fader was. So **Time playing** is an estimate, and BPMs are the tracks' own.
 
@@ -29,7 +29,7 @@ When a number could be luck, the page says what luck alone would give. With only
 
 ## Label your sets
 
-Choose a set under **Explore**, **Sets**, and label it **Gig** or **Practice** to filter by it later. **Ignored** takes a set out of every number, such as a night when someone else used your computer. You can find it again with the **Ignored** button above the list.
+Choose a set under **Explore**, **Sets**, and label it **Gig** or **Practice** to filter by it later. **Ignored** takes a set out of every number, such as a night when someone else used your computer. You can find it again with the **Ignored** button above the list. A label stays with that night when you change the rules.
 
 ## Tracks that aren't in your library
 
@@ -47,5 +47,7 @@ overtone-cli history summary --since 2025-01-01
 overtone-cli history tracks --limit 20
 overtone-cli history export --table plays > plays.csv
 ```
+
+In CSV exports, text that starts with `=`, `+`, `-`, `@`, a tab, or a carriage return gets an apostrophe in front, so a spreadsheet shows a title like `=1+1` instead of running it as a formula. Numbers are left as they are.
 
 Add `--json` for output a script can read. `overtone-cli history definitions` explains every number.

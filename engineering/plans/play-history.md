@@ -173,7 +173,7 @@ Unmatched plays still count, under the title and artist Serato stored, grouped b
 - Prefer counts to scores. Rate rankings are avoided, so no hidden shrinkage is needed. If one is added, shrink it toward the library's rate and say so.
 - The set is the unit of evidence, since plays within a set aren't independent.
 - The chance baseline is computed exactly. In a set of `n` plays in random order, a given ordered pair is adjacent with probability `1/n`, so no random numbers are needed and results are repeatable.
-- Scanning 1,900 pairs will turn up some by luck. At 3 or more sets, roughly 1 in 10 is expected to be chance. At 2 it would be 1 in 4.
+- Scanning 1,900 pairs will turn up some by luck. At 3 or more sets, roughly 1 in 10 is expected to be chance. At 2 it would be 1 in 4. (The test for tracks played together changed after the build: see the [decision](../decisions/play-history.md#chance-baselines).)
 - Everything describes the past. The page doesn't recommend tracks or suggest vibes.
 
 ## As built
