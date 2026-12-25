@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use overtone_audio::tags::{
     FieldEdit, WRITABLE_FIELDS, WriteOutcome, capture_original, read_metadata, reads_as,
-    shown_value, stored_value, write_fields,
+    rounded_tempo, shown_value, stored_value, write_fields,
 };
 use overtone_fs::ProtectedRoots;
 use overtone_library::Library;
@@ -35,6 +35,17 @@ pub struct FieldWrite {
     pub before: Option<String>,
     /// What Overtone would write: your value or an accepted lookup value.
     pub after: Option<String>,
+    /// How the file will also hold `after` differently, when it will.
+    pub note: Option<String>,
+}
+
+/// An M4A holds the BPM twice when it has decimals.
+fn tempo_note(path: &Path, field: MetadataField, value: Option<&str>) -> Option<String> {
+    let value = value.filter(|_| field == MetadataField::Bpm)?;
+    let tempo = rounded_tempo(path, value)?;
+    Some(format!(
+        "tmpo, the whole-number BPM item, gets {tempo}; the exact value goes in the BPM item"
+    ))
 }
 
 /// The fields one file would get, for the preview.
@@ -100,6 +111,7 @@ pub fn plan_tag_writes(
                 field: value.field,
                 // Text the scanner can't read still shows.
                 before: shown_value(path, value.field, value.field.file_value(&tags)),
+                note: tempo_note(path, value.field, value.value.as_deref()),
                 after: value.value,
             })
             .collect();
@@ -301,11 +313,13 @@ mod tests {
                     field: MetadataField::Label,
                     before: None,
                     after: Some("Hospital".into()),
+                    note: None,
                 },
                 FieldWrite {
                     field: MetadataField::Year,
                     before: None,
                     after: Some("2015".into()),
+                    note: None,
                 },
             ]
         );
@@ -411,5 +425,31 @@ mod tests {
         let report = apply_tag_writes(lib, &plan, &ProtectedRoots::none(), None, &|_| {});
         assert_eq!(report.written, vec![id], "{:?}", report.failed);
         assert_eq!(lib.track(id).expect("track").audio_hash, Some(hash));
+    }
+
+    #[test]
+    fn an_m4a_preview_says_what_tmpo_gets_for_a_decimal_bpm() {
+        let mut temp = TempLibrary::new();
+        let path = temp.dir.path().join("tone.m4a");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../audio/tests/fixtures/noise-aac-128k.m4a");
+        std::fs::copy(fixture, &path).expect("copy");
+        let (id, _) = rescan(&mut temp.library, &path);
+        let lib = &mut temp.library;
+        for (value, rounded) in [("173.5", Some("gets 174;")), ("174", None)] {
+            lib.set_user_field(id, MetadataField::Bpm, Some(value))
+                .expect("set");
+            let plan = plan_tag_writes(lib, &[id]).expect("plan");
+            let note = plan[0].changes[0].note.as_deref();
+            assert_eq!(note.is_some(), rounded.is_some(), "{value}: {note:?}");
+            assert!(rounded.is_none_or(|r| note.is_some_and(|n| n.contains(r))));
+        }
+        // Only M4A keeps two.
+        let (temp, id, _) = setup();
+        temp.library
+            .set_user_field(id, MetadataField::Bpm, Some("173.5"))
+            .expect("set");
+        let plan = plan_tag_writes(&temp.library, &[id]).expect("plan");
+        assert_eq!(plan[0].changes[0].note, None);
     }
 }

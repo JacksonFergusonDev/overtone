@@ -692,6 +692,17 @@ pub fn stored_value(path: &Path, field: MetadataField, value: Option<&str>) -> O
     Some(value.to_string())
 }
 
+/// The whole number an M4A's `tmpo` item gets for a BPM with decimals,
+/// which is kept exactly in a second item. `None` when the file holds the BPM
+/// only as given.
+pub fn rounded_tempo(path: &Path, value: &str) -> Option<u16> {
+    let bpm = parse_bpm(value)?;
+    if bpm.fract() == 0.0 || !matches!(detect(path), Ok(FileType::Mp4)) {
+        return None;
+    }
+    mp4::tempo(bpm)
+}
+
 fn is_numbered(field: MetadataField) -> bool {
     matches!(
         field,

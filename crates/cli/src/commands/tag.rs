@@ -107,16 +107,26 @@ fn select(
 
 pub(crate) fn print_report(out: &Output, report: &MirrorReport, verb: &str) {
     out.emit(report, || {
-        println!(
-            "{verb} {} file(s); {} already matched; {} not written.",
+        // A partial restore did change the file, so it isn't "unchanged".
+        let partly = report
+            .failed
+            .iter()
+            .filter(|f| f.code == "restore_incomplete")
+            .count();
+        let untouched = report.failed.len() - partly;
+        print!(
+            "{verb} {} file(s); {} already matched; {untouched} not written",
             report.written.len(),
             report.unchanged.len(),
-            report.failed.len()
         );
+        if partly > 0 {
+            print!("; {partly} not restored exactly");
+        }
+        println!(".");
         for failure in &report.failed {
             println!("  {}: {}", failure.path, failure.message);
         }
-        if !report.failed.is_empty() {
+        if untouched > 0 {
             println!("Files that weren't written are unchanged.");
         }
     });

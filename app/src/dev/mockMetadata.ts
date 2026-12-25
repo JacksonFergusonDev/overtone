@@ -359,7 +359,15 @@ export function createMetadataMock(ctx: MockContext) {
       const found = overrides.get(track.id)?.get(field);
       const before = fileValue(track, field);
       if (!found || found.value === before) return [];
-      return [{ field, before, after: found.value }];
+      // As Overtone rounds a decimal BPM into an M4A's `tmpo`.
+      const tempo = Number(found.value);
+      const note =
+        field === "bpm" &&
+        track.path.endsWith(".m4a") &&
+        !Number.isInteger(tempo)
+          ? `tmpo, the whole-number BPM item, gets ${Math.round(tempo)}; the exact value goes in the BPM item`
+          : null;
+      return [{ field, before, after: found.value, note }];
     });
     return changes.length
       ? { track_id: track.id, path: track.path, changes }

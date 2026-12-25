@@ -12,4 +12,8 @@ before: string | null,
 /**
  * What Overtone would write: your value or an accepted lookup value.
  */
-after: string | null, };
+after: string | null, 
+/**
+ * How the file will also hold `after` differently, when it will.
+ */
+note: string | null, };

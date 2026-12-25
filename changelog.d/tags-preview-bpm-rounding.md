@@ -1,0 +1,1 @@
+- The preview of writing a decimal BPM into an M4A file now says that the file's whole-number BPM item gets the rounded value, such as 174 for 173.5.

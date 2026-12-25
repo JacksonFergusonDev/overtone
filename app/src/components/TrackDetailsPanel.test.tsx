@@ -253,7 +253,15 @@ describe("Writing values into the file", () => {
       {
         track_id: 2,
         path: "/m/b.mp3",
-        changes: [{ field: "label", before: "Old", after: "Hospital" }],
+        changes: [
+          { field: "label", before: "Old", after: "Hospital", note: null },
+          {
+            field: "bpm",
+            before: "174",
+            after: "173.5",
+            note: "tmpo, the whole-number BPM item, gets 174",
+          },
+        ],
       },
     ]);
     backend.writeTags.mockImplementation(async () => {
@@ -273,6 +281,11 @@ describe("Writing values into the file", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(
       within(dialog).getByText(/Label: Old → Hospital/),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        /BPM: 174 → 173\.5 \(tmpo, the whole-number BPM item, gets 174\)/,
+      ),
     ).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Write" }));
     await waitFor(() =>

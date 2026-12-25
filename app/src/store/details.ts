@@ -259,8 +259,19 @@ export const runConvert = (trackIds: TrackId[] | null) =>
 
 function failures(r: MirrorReport): string {
   if (!r.failed.length) return "";
-  const first = r.failed[0];
-  return `; ${r.failed.length} not written, unchanged (${first.message})`;
+  // A partial restore did change the file, so it isn't "unchanged".
+  const partly = r.failed.filter((f) => f.code === "restore_incomplete");
+  const untouched = r.failed.filter((f) => f.code !== "restore_incomplete");
+  const parts = [];
+  if (untouched.length)
+    parts.push(
+      `; ${untouched.length} not written, unchanged (${untouched[0].message})`,
+    );
+  if (partly.length)
+    parts.push(
+      `; ${partly.length} not restored exactly (${partly[0].message})`,
+    );
+  return parts.join("");
 }
 
 export const runRepair = (trackIds: TrackId[] | null) =>
@@ -342,11 +353,17 @@ export async function writeTagsWithConfirm(
     plans.length === 1
       ? changes.map(
           (c) =>
-            `${fieldName(c.field)}: ${c.before ?? "blank"} → ${c.after ?? "blank"}`,
+            `${fieldName(c.field)}: ${c.before ?? "blank"} → ${c.after ?? "blank"}${c.note ? ` (${c.note})` : ""}`,
         )
       : [
           `${plural(changes.length, "value")} in ${plural(plans.length, "file")}.`,
         ];
+  const rounded = changes.filter((c) => c.note).length;
+  if (plans.length > 1 && rounded > 0) {
+    lines.push(
+      `${plural(rounded, "M4A BPM")} with decimals will also be rounded to a whole number in the file's tmpo item.`,
+    );
+  }
   lines.push(
     "Each write is checked before it replaces the file: Serato cues, artwork, other tags, and the audio stay exactly as they are. Overtone keeps the original values so you can restore them.",
   );
