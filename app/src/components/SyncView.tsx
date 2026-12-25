@@ -1,7 +1,7 @@
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { backend, errorMessage } from "../lib/backend";
-import { fileName, formatDateTime } from "../lib/format";
+import { fileName } from "../lib/format";
 import { hasImportProblems } from "../lib/importCheck";
 import type {
   CommentChange,
@@ -16,6 +16,7 @@ import type {
   SeratoFileAction,
   SeratoSyncPlan,
   SeratoSyncReport,
+  SyncBackup,
   SyncRun,
   TraktorSyncPlan,
   TraktorSyncReport,
@@ -28,8 +29,10 @@ import {
 import { confirmAction } from "../store/confirm";
 import { reloadTracks } from "../store/library";
 import { useJobs } from "../store/jobs";
+import { recoverSyncs } from "../store/syncRecovery";
 import { notify, notifyError } from "../store/toasts";
 import { setView, updateTable, useUi } from "../store/ui";
+import { InterruptedSyncs, SyncHistory } from "./SyncHistory";
 import { UsbExportSection } from "./UsbExportSection";
 import { InfoButton } from "./InfoButton";
 import type { InfoTopic } from "../lib/explanations";
@@ -930,53 +933,6 @@ export function TraktorSection({
   );
 }
 
-function SyncHistory({ runs }: { runs: SyncRun[] | null }) {
-  return (
-    <section className="card" aria-labelledby="sync-history">
-      <h2 id="sync-history">History</h2>
-      {runs === null ? (
-        <p className="dim">Loading history…</p>
-      ) : runs.length === 0 ? (
-        <p className="dim">No syncs yet.</p>
-      ) : (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th scope="col">When</th>
-              <th scope="col">App</th>
-              <th scope="col">Target</th>
-              <th scope="col">Result</th>
-              <th scope="col">Backup</th>
-            </tr>
-          </thead>
-          <tbody>
-            {runs.map((run) => (
-              <tr key={run.id}>
-                <td className="num">{formatDateTime(run.started_at)}</td>
-                <td>{APP_NAMES[run.app]}</td>
-                <td className="mono truncate" title={run.target}>
-                  {run.target}
-                </td>
-                <td className={`status-${run.status}`}>
-                  {run.status === "succeeded"
-                    ? "Succeeded"
-                    : run.status === "failed"
-                      ? "Failed"
-                      : "Running"}
-                  {run.dry_run && " (preview)"}
-                </td>
-                <td className="mono truncate" title={run.backup_path ?? ""}>
-                  {run.backup_path ?? ""}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </section>
-  );
-}
-
 /** Warns about tracks in vibes that DJ apps may refuse to import. */
 function ImportWarning({ checks }: { checks: ImportCheck[] | null }) {
   if (!checks) return null;
@@ -1003,10 +959,13 @@ function ImportWarning({ checks }: { checks: ImportCheck[] | null }) {
   );
 }
 
+const HISTORY_LENGTH = 20;
+
 export function SyncView() {
   const visible = useUi((s) => s.view === "sync");
   const [running, setRunning] = useState<RunningApps | null>(null);
   const [runs, setRuns] = useState<SyncRun[] | null>(null);
+  const [backups, setBackups] = useState<SyncBackup[]>([]);
   const [preflight, setPreflight] = useState<ImportCheck[] | null>(null);
 
   const refresh = useCallback(() => {
@@ -1017,7 +976,17 @@ export function SyncView() {
           `Couldn't check which DJ apps are running: ${errorMessage(error)}`,
         ),
       );
-    backend.syncHistory(20).then(setRuns, () => setRuns([]));
+    // Settling a sync that a crash cut off changes its line in the history.
+    void recoverSyncs()
+      .catch((error: unknown) =>
+        notifySyncError("Couldn't check for interrupted syncs", error),
+      )
+      .then(() => {
+        backend.syncHistory(HISTORY_LENGTH).then(setRuns, () => setRuns([]));
+        backend
+          .syncBackups(HISTORY_LENGTH)
+          .then(setBackups, () => setBackups([]));
+      });
     backend.syncPreflight().then(setPreflight, () => setPreflight(null));
   }, []);
 
@@ -1035,6 +1004,7 @@ export function SyncView() {
         Preview what changes in each DJ app, then apply. Overtone backs up every
         file before it writes.
       </p>
+      <InterruptedSyncs onChanged={refresh} />
       <ImportWarning checks={preflight} />
       <SeratoSection running={running} onApplied={refresh} />
       <RekordboxSection running={running} onApplied={refresh} />
@@ -1042,7 +1012,7 @@ export function SyncView() {
       <TraktorSection running={running} onApplied={refresh} />
       <UsbExportSection />
       <TagMirrorSection onApplied={refresh} />
-      <SyncHistory runs={runs} />
+      <SyncHistory runs={runs} backups={backups} onRestored={refresh} />
     </div>
   );
 }

@@ -144,6 +144,11 @@ function createBackend(): Mocked<Backend> {
     applyTagMirror: vi.fn(),
     restoreComments: vi.fn(),
     syncHistory: vi.fn(async () => []),
+    syncBackups: vi.fn(async () => []),
+    recoverSyncs: vi.fn(async () => []),
+    keepInterruptedSync: vi.fn(async () => null),
+    planSyncRestore: vi.fn(),
+    applySyncRestore: vi.fn(),
     trackDetails: vi.fn(async (trackId: number) => ({
       track_id: trackId,
       fields: [],

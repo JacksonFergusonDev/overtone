@@ -1743,6 +1743,50 @@ div.empty p {
   text-align: right;
 }
 
+.sync-history th:nth-child(1) {
+  width: 20%;
+}
+.sync-history th:nth-child(2),
+.sync-history th:nth-child(4) {
+  width: 14%;
+}
+.sync-history th:nth-child(5) {
+  width: 25%;
+}
+
+.sync-history td {
+  vertical-align: middle;
+}
+
+.backup-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sync-history .restore-row > td {
+  padding: 12px;
+  background: var(--panel-2);
+}
+
+.backup-cell > :first-child {
+  white-space: nowrap;
+}
+
+.banner > p {
+  margin: 0;
+}
+
+.banner > .card-actions {
+  margin-top: 8px;
+}
+
+.banner ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+
 .action-badge {
   font-size: 11px;
   padding: 1px 8px;

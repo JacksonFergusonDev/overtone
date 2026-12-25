@@ -9,6 +9,7 @@ import { resetMusicMaps } from "../store/musicMaps";
 import { resetPlayer } from "../store/player";
 import { resetQueue } from "../store/queue";
 import { resetQuickDouble } from "../store/quickDouble";
+import { resetSyncRecovery } from "../store/syncRecovery";
 import { resetToasts } from "../store/toasts";
 import { useTrackDrag } from "../store/trackDrag";
 import { resetUi } from "../store/ui";
@@ -26,6 +27,7 @@ export function resetStores(): void {
   resetVisualizer();
   resetApple();
   resetMusicMaps();
+  resetSyncRecovery();
   resetToasts();
   useConfirm.setState({ request: null, resolve: null });
   closeContextMenu();

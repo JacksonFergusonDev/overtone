@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sync-backups"
+description = "Enables the sync_backups command without any pre-configured scope."
+commands.allow = ["sync_backups"]
+
+[[permission]]
+identifier = "deny-sync-backups"
+description = "Denies the sync_backups command without any pre-configured scope."
+commands.deny = ["sync_backups"]

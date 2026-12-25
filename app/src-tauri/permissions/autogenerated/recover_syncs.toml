@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recover-syncs"
+description = "Enables the recover_syncs command without any pre-configured scope."
+commands.allow = ["recover_syncs"]
+
+[[permission]]
+identifier = "deny-recover-syncs"
+description = "Denies the recover_syncs command without any pre-configured scope."
+commands.deny = ["recover_syncs"]
