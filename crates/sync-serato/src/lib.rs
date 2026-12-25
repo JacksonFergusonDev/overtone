@@ -15,6 +15,7 @@
 //! - [`restore`] plans putting a backup back.
 //! - [`smart`] reads smart crates (`.scrate`), never writes them.
 //! - [`running`] detects a running Serato DJ.
+//! - [`history`] reads Serato's play history, read-only.
 //! - [`library`] reads key and BPM from Serato's own library, read-only.
 //! - [`tags`] reads cues, loops, and beatgrids from audio files, read-only.
 
@@ -22,6 +23,7 @@ use thiserror::Error;
 
 pub mod apply;
 pub mod codec;
+pub mod history;
 pub mod library;
 pub mod names;
 pub mod neworder;

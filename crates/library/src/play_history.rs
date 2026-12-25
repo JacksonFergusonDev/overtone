@@ -1,0 +1,565 @@
+//! Play history imported from DJ apps: stored as recorded, never deleted.
+
+use std::collections::HashMap;
+
+use overtone_model::UnixMillis;
+use rusqlite::{OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{Library, LibraryError, now_millis};
+
+/// The DJ's own word for a set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, TS, Deserialize)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SetLabel {
+    Gig,
+    Practice,
+    /// Left out of every statistic, but kept in the log.
+    Ignored,
+}
+
+impl SetLabel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Gig => "gig",
+            Self::Practice => "practice",
+            Self::Ignored => "ignored",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Gig, Self::Practice, Self::Ignored]
+            .into_iter()
+            .find(|label| label.as_str() == value)
+    }
+}
+
+/// A place history was imported from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistorySource {
+    pub path: String,
+    pub fingerprint: String,
+    pub reader_version: u32,
+    pub imported_at: UnixMillis,
+}
+
+/// One session to import. Times are Unix milliseconds, UTC.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NewSession {
+    pub source_key: String,
+    pub started_at: UnixMillis,
+    pub ended_at: Option<UnixMillis>,
+    pub utc_offset: Option<i32>,
+    pub device: Option<String>,
+    pub entries: Vec<NewEntry>,
+}
+
+/// One track loaded onto a deck, as the DJ app recorded it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NewEntry {
+    pub loaded_at: UnixMillis,
+    pub released_at: Option<UnixMillis>,
+    /// 0 when the app doesn't record decks.
+    pub deck: i64,
+    pub marked_played: Option<bool>,
+    pub path: Option<String>,
+    pub file_name: Option<String>,
+    pub stream_uri: Option<String>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub genre: Option<String>,
+    pub bpm: Option<f64>,
+    pub key: Option<String>,
+    pub file_size: Option<i64>,
+    pub duration_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredSession {
+    pub id: i64,
+    pub started_at: UnixMillis,
+    pub ended_at: Option<UnixMillis>,
+    pub utc_offset: Option<i32>,
+    pub device: Option<String>,
+    pub last_seen_at: UnixMillis,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredEntry {
+    pub id: i64,
+    pub session_id: i64,
+    pub entry: NewEntry,
+}
+
+/// What an import changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HistoryChanges {
+    pub sessions_added: usize,
+    pub entries_added: usize,
+    pub entries_updated: usize,
+}
+
+const ENTRY_COLUMNS: &str = "loaded_at, released_at, deck, marked_played, path, file_name, \
+                             stream_uri, title, artist, album, genre, bpm, musical_key, \
+                             file_size, duration_ms";
+
+fn entry_from(row: &Row<'_>, at: usize) -> rusqlite::Result<NewEntry> {
+    Ok(NewEntry {
+        loaded_at: row.get(at)?,
+        released_at: row.get(at + 1)?,
+        deck: row.get(at + 2)?,
+        marked_played: row.get(at + 3)?,
+        path: row.get(at + 4)?,
+        file_name: row.get(at + 5)?,
+        stream_uri: row.get(at + 6)?,
+        title: row.get(at + 7)?,
+        artist: row.get(at + 8)?,
+        album: row.get(at + 9)?,
+        genre: row.get(at + 10)?,
+        bpm: row.get(at + 11)?,
+        key: row.get(at + 12)?,
+        file_size: row.get(at + 13)?,
+        duration_ms: row.get(at + 14)?,
+    })
+}
+
+impl Library {
+    /// Adds what `sessions` holds that isn't stored yet and updates entries
+    /// that changed, such as one that was still on a deck last time. An empty
+    /// value never replaces a stored one, so a poorer source can follow a
+    /// richer one.
+    pub fn import_play_history(
+        &self,
+        app: &str,
+        source: &HistorySource,
+        sessions: &[NewSession],
+    ) -> Result<HistoryChanges, LibraryError> {
+        self.transaction(|library| {
+            let mut changes = HistoryChanges::default();
+            for session in sessions {
+                library.import_session(app, source.imported_at, session, &mut changes)?;
+            }
+            library.conn.execute(
+                "INSERT OR REPLACE INTO play_history_sources \
+                 (app, path, fingerprint, reader_version, imported_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    app,
+                    source.path,
+                    source.fingerprint,
+                    source.reader_version,
+                    source.imported_at
+                ],
+            )?;
+            Ok(changes)
+        })
+    }
+
+    fn import_session(
+        &self,
+        app: &str,
+        now: UnixMillis,
+        session: &NewSession,
+        changes: &mut HistoryChanges,
+    ) -> Result<(), LibraryError> {
+        let id = if let Some(id) = self.stored_session(app, session)? {
+            self.conn
+                .prepare_cached(
+                    "UPDATE play_history_sessions SET \
+                     ended_at = MAX(COALESCE(ended_at, ?2), COALESCE(?2, ended_at)), \
+                     utc_offset = COALESCE(utc_offset, ?3), device = COALESCE(device, ?4), \
+                     last_seen_at = MAX(last_seen_at, ?5) WHERE id = ?1",
+                )?
+                .execute(params![
+                    id,
+                    session.ended_at,
+                    session.utc_offset,
+                    session.device,
+                    now
+                ])?;
+            id
+        } else {
+            changes.sessions_added += 1;
+            self.conn.execute(
+                "INSERT INTO play_history_sessions \
+                 (app, source_key, started_at, ended_at, utc_offset, device, last_seen_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    app,
+                    session.source_key,
+                    session.started_at,
+                    session.ended_at,
+                    session.utc_offset,
+                    session.device,
+                    now
+                ],
+            )?;
+            self.conn.last_insert_rowid()
+        };
+
+        let stored: HashMap<(i64, i64, i64), (i64, NewEntry)> = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT id, occurrence, {ENTRY_COLUMNS} FROM play_history_entries \
+                 WHERE session_id = ?1"
+            ))?
+            .query_map([id], |row| {
+                let entry = entry_from(row, 2)?;
+                Ok((
+                    (entry.loaded_at, entry.deck, row.get(1)?),
+                    (row.get(0)?, entry),
+                ))
+            })?
+            .collect::<Result<_, _>>()?;
+        let mut seen: HashMap<(i64, i64), i64> = HashMap::new();
+        for entry in &session.entries {
+            let next = seen.entry((entry.loaded_at, entry.deck)).or_default();
+            let occurrence = *next;
+            *next += 1;
+            match stored.get(&(entry.loaded_at, entry.deck, occurrence)) {
+                None => {
+                    self.write_entry(None, id, occurrence, entry)?;
+                    changes.entries_added += 1;
+                }
+                Some((entry_id, old)) => {
+                    let merged = merge(old, entry);
+                    if merged != *old {
+                        self.write_entry(Some(*entry_id), id, occurrence, &merged)?;
+                        changes.entries_updated += 1;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The stored session this is: the same key, or failing that one whose
+    /// deck was loaded at the same moment. Serato's list of sessions can be
+    /// missing or a second off, and then the key differs.
+    fn stored_session(&self, app: &str, session: &NewSession) -> Result<Option<i64>, LibraryError> {
+        let by_key = self
+            .conn
+            .prepare_cached(
+                "SELECT id FROM play_history_sessions WHERE app = ?1 AND source_key = ?2",
+            )?
+            .query_row(params![app, session.source_key], |row| row.get(0))
+            .optional()?;
+        if by_key.is_some() {
+            return Ok(by_key);
+        }
+        let Some(first) = session.entries.first() else {
+            return Ok(None);
+        };
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT s.id FROM play_history_sessions AS s \
+                 JOIN play_history_entries AS e ON e.session_id = s.id \
+                 WHERE s.app = ?1 AND s.started_at BETWEEN ?2 - 60000 AND ?2 + 60000 \
+                 AND e.loaded_at = ?2 AND e.deck = ?3 AND e.title IS ?4",
+            )?
+            .query_row(
+                params![app, first.loaded_at, first.deck, first.title],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    fn write_entry(
+        &self,
+        id: Option<i64>,
+        session: i64,
+        occurrence: i64,
+        entry: &NewEntry,
+    ) -> Result<(), LibraryError> {
+        // An upsert rather than REPLACE, which would delete the row and with
+        // it the set's label.
+        self.conn
+            .prepare_cached(&format!(
+                "INSERT INTO play_history_entries (id, session_id, occurrence, {ENTRY_COLUMNS}) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
+                 ?17, ?18) ON CONFLICT (id) DO UPDATE SET released_at = excluded.released_at, \
+                 marked_played = excluded.marked_played, path = excluded.path, \
+                 file_name = excluded.file_name, stream_uri = excluded.stream_uri, \
+                 title = excluded.title, artist = excluded.artist, album = excluded.album, \
+                 genre = excluded.genre, bpm = excluded.bpm, musical_key = excluded.musical_key, \
+                 file_size = excluded.file_size, duration_ms = excluded.duration_ms"
+            ))?
+            .execute(params![
+                id,
+                session,
+                occurrence,
+                entry.loaded_at,
+                entry.released_at,
+                entry.deck,
+                entry.marked_played,
+                entry.path,
+                entry.file_name,
+                entry.stream_uri,
+                entry.title,
+                entry.artist,
+                entry.album,
+                entry.genre,
+                entry.bpm,
+                entry.key,
+                entry.file_size,
+                entry.duration_ms,
+            ])?;
+        Ok(())
+    }
+
+    pub fn play_history_sources(&self, app: &str) -> Result<Vec<HistorySource>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT path, fingerprint, reader_version, imported_at FROM play_history_sources \
+             WHERE app = ?1 ORDER BY path",
+        )?;
+        let rows = stmt.query_map([app], |row| {
+            Ok(HistorySource {
+                path: row.get(0)?,
+                fingerprint: row.get(1)?,
+                reader_version: row.get(2)?,
+                imported_at: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Every session, oldest first.
+    pub fn play_history_sessions(&self) -> Result<Vec<StoredSession>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, started_at, ended_at, utc_offset, device, last_seen_at \
+             FROM play_history_sessions ORDER BY started_at, id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(StoredSession {
+                id: row.get(0)?,
+                started_at: row.get(1)?,
+                ended_at: row.get(2)?,
+                utc_offset: row.get(3)?,
+                device: row.get(4)?,
+                last_seen_at: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Every entry, in the order they were loaded.
+    pub fn play_history_entries(&self) -> Result<Vec<StoredEntry>, LibraryError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id, session_id, {ENTRY_COLUMNS} FROM play_history_entries \
+             ORDER BY loaded_at, session_id, id"
+        ))?;
+        let rows = stmt.query_map([], |row| {
+            Ok(StoredEntry {
+                id: row.get(0)?,
+                session_id: row.get(1)?,
+                entry: entry_from(row, 2)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn play_history_labels(&self) -> Result<HashMap<i64, SetLabel>, LibraryError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT entry_id, label FROM play_history_labels")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
+        rows.map(|row| {
+            let (entry, label) = row?;
+            let parsed = SetLabel::parse(&label).ok_or(LibraryError::Corrupt {
+                column: "label",
+                value: label,
+            })?;
+            Ok((entry, parsed))
+        })
+        .collect()
+    }
+
+    /// Labels the set made of `entries`, or clears its label. The label goes
+    /// on the first entry, and any the others carried go.
+    pub fn label_play_history_set(
+        &self,
+        entries: &[i64],
+        label: Option<SetLabel>,
+    ) -> Result<(), LibraryError> {
+        self.transaction(|library| {
+            for entry in entries {
+                library.conn.execute(
+                    "DELETE FROM play_history_labels WHERE entry_id = ?1",
+                    [entry],
+                )?;
+            }
+            if let (Some(first), Some(label)) = (entries.first(), label) {
+                library.conn.execute(
+                    "INSERT INTO play_history_labels (entry_id, label, labeled_at) \
+                     VALUES (?1, ?2, ?3)",
+                    params![first, label.as_str(), now_millis()],
+                )?;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// `new` over `old`, keeping what only `old` knows.
+fn merge(old: &NewEntry, new: &NewEntry) -> NewEntry {
+    fn pick<T: Clone>(new: Option<&T>, old: Option<&T>) -> Option<T> {
+        new.or(old).cloned()
+    }
+    NewEntry {
+        loaded_at: old.loaded_at,
+        released_at: old.released_at.max(new.released_at),
+        deck: old.deck,
+        marked_played: old.marked_played.max(new.marked_played),
+        path: pick(new.path.as_ref(), old.path.as_ref()),
+        file_name: pick(new.file_name.as_ref(), old.file_name.as_ref()),
+        stream_uri: pick(new.stream_uri.as_ref(), old.stream_uri.as_ref()),
+        title: pick(new.title.as_ref(), old.title.as_ref()),
+        artist: pick(new.artist.as_ref(), old.artist.as_ref()),
+        album: pick(new.album.as_ref(), old.album.as_ref()),
+        genre: pick(new.genre.as_ref(), old.genre.as_ref()),
+        bpm: new.bpm.or(old.bpm),
+        key: pick(new.key.as_ref(), old.key.as_ref()),
+        file_size: new.file_size.or(old.file_size),
+        duration_ms: new.duration_ms.or(old.duration_ms),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source(at: i64) -> HistorySource {
+        HistorySource {
+            path: "/s".into(),
+            fingerprint: at.to_string(),
+            reader_version: 1,
+            imported_at: at,
+        }
+    }
+
+    fn entry(at: i64, title: &str) -> NewEntry {
+        NewEntry {
+            loaded_at: at * 1000,
+            released_at: Some((at + 100) * 1000),
+            deck: 1,
+            marked_played: Some(true),
+            title: Some(title.into()),
+            ..NewEntry::default()
+        }
+    }
+
+    fn session(entries: Vec<NewEntry>) -> NewSession {
+        NewSession {
+            source_key: "1000".into(),
+            started_at: 1_000_000,
+            entries,
+            ..NewSession::default()
+        }
+    }
+
+    #[test]
+    fn importing_again_changes_nothing_and_a_grown_session_is_added_to() {
+        let lib = Library::open_in_memory().expect("open");
+        let mut open = entry(1200, "b");
+        open.released_at = None;
+        open.marked_played = Some(false);
+        let first = session(vec![entry(1000, "a"), open]);
+        let import = |at, s: &NewSession| {
+            lib.import_play_history("serato", &source(at), std::slice::from_ref(s))
+                .expect("import")
+        };
+        assert_eq!(import(1, &first).entries_added, 2);
+        let ids = |lib: &Library| -> Vec<i64> {
+            lib.play_history_entries()
+                .expect("entries")
+                .iter()
+                .map(|e| e.id)
+                .collect()
+        };
+        let before = ids(&lib);
+        lib.label_play_history_set(&before, Some(SetLabel::Gig))
+            .expect("label");
+        assert_eq!(import(2, &first), HistoryChanges::default());
+
+        let grown = session(vec![
+            entry(1000, "a renamed"),
+            entry(1200, "b"),
+            entry(1300, "c"),
+        ]);
+        assert_eq!(
+            import(3, &grown),
+            HistoryChanges {
+                sessions_added: 0,
+                entries_added: 1,
+                entries_updated: 2
+            }
+        );
+        assert_eq!(ids(&lib)[..2], before, "ids and labels survive an update");
+        assert_eq!(
+            lib.play_history_labels().expect("labels")[&before[0]],
+            SetLabel::Gig
+        );
+
+        // Serato's history was cleared, or a poorer source is read.
+        import(4, &session(vec![]));
+        assert_eq!(ids(&lib).len(), 3);
+        let mut bare = entry(1000, "x");
+        bare.title = None;
+        bare.released_at = None;
+        bare.marked_played = Some(false);
+        assert_eq!(import(5, &session(vec![bare])).entries_updated, 0);
+        assert_eq!(lib.play_history_sources("serato").expect("s"), [source(5)]);
+    }
+
+    #[test]
+    fn two_loads_in_one_second_stay_apart_and_a_missing_key_still_matches() {
+        let lib = Library::open_in_memory().expect("open");
+        let twice = session(vec![entry(1000, "a"), entry(1000, "b")]);
+        let import = |s: &NewSession| {
+            lib.import_play_history("serato", &source(1), std::slice::from_ref(s))
+                .expect("import")
+        };
+        assert_eq!(import(&twice).entries_added, 2);
+        let mut unnamed = twice.clone();
+        unnamed.source_key = "1001".into();
+        unnamed.utc_offset = Some(3600);
+        unnamed.device = Some("Controller".into());
+        assert_eq!(import(&unnamed), HistoryChanges::default());
+        let sessions = lib.play_history_sessions().expect("sessions");
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].utc_offset, Some(3600));
+        assert_eq!(sessions[0].device.as_deref(), Some("Controller"));
+        // The same moment in another app is another session.
+        lib.import_play_history("traktor", &source(1), &[twice])
+            .expect("import");
+        assert_eq!(lib.play_history_sessions().expect("sessions").len(), 2);
+    }
+
+    #[test]
+    fn a_label_moves_to_the_first_entry_and_can_be_cleared() {
+        let lib = Library::open_in_memory().expect("open");
+        lib.import_play_history(
+            "serato",
+            &source(1),
+            &[session(vec![entry(1000, "a"), entry(1200, "b")])],
+        )
+        .expect("import");
+        let ids: Vec<i64> = lib
+            .play_history_entries()
+            .expect("entries")
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        lib.label_play_history_set(&ids[1..], Some(SetLabel::Practice))
+            .expect("label");
+        lib.label_play_history_set(&ids, Some(SetLabel::Ignored))
+            .expect("label");
+        let labels = lib.play_history_labels().expect("labels");
+        assert_eq!(labels, HashMap::from([(ids[0], SetLabel::Ignored)]));
+        lib.label_play_history_set(&ids, None).expect("clear");
+        assert!(lib.play_history_labels().expect("labels").is_empty());
+    }
+}

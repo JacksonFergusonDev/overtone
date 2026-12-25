@@ -16,6 +16,7 @@ mod metadata;
 mod migrations;
 mod mirror;
 mod music_maps;
+mod play_history;
 mod quality;
 mod roots;
 mod settings;
@@ -44,6 +45,9 @@ pub use migrations::SCHEMA_VERSION;
 pub use mirror::{MirrorConfig, MirrorLink, MirrorState};
 pub use music_maps::{MapVersion, StoredMusicMap};
 pub use overtone_model as model;
+pub use play_history::{
+    HistoryChanges, HistorySource, NewEntry, NewSession, SetLabel, StoredEntry, StoredSession,
+};
 pub use roots::LibraryRoot;
 pub use snapshots::{COMMENT_FIELD, TagSnapshot};
 pub use steady_clock::{SteadyTime, on_todays_clock};
