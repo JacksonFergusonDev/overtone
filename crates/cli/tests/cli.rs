@@ -149,6 +149,75 @@ fn serato_dry_run_writes_nothing_and_sync_writes_crates() {
 }
 
 #[test]
+fn a_sync_is_listed_and_restored_from_its_backup() {
+    let dir = TempDir::new().expect("tempdir");
+    let nml = dir.path().join("collection.nml");
+    let original = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\" ?>\n<NML VERSION=\"20\"><COLLECTION ENTRIES=\"0\"></COLLECTION>\n<PLAYLISTS><NODE TYPE=\"FOLDER\" NAME=\"$ROOT\"><SUBNODES COUNT=\"0\"></SUBNODES>\n</NODE>\n</PLAYLISTS>\n</NML>\n";
+    std::fs::write(&nml, original).expect("write");
+    let nml_arg = nml.to_str().expect("utf8");
+    let (ok, _) = run_json(&dir, &["vibe", "create", "Dubs"]);
+    assert!(ok);
+    let (ok, report) = run_json(&dir, &["sync", "traktor", "--collection", nml_arg]);
+    if report["error"]["code"] == "dj_app_running" {
+        return;
+    }
+    assert!(ok, "{report}");
+    let synced = std::fs::read_to_string(&nml).expect("read");
+    assert_ne!(synced, original);
+
+    let (ok, history) = run_json(&dir, &["sync", "history"]);
+    assert!(ok, "{history}");
+    let run = &history[0];
+    assert_eq!(run["app"], "traktor");
+    assert_eq!(run["backup"]["is_restore"], false);
+    assert!(run["backup"]["size_bytes"].as_u64().expect("size") > 0);
+    let id = run["id"].to_string();
+
+    let (ok, plan) = run_json(&dir, &["sync", "restore", &id]);
+    assert!(ok, "{plan}");
+    assert_eq!(plan["changed"], true);
+    assert_eq!(plan["changes"][0]["name"], "Dubs");
+    assert_eq!(plan["changes"][0]["action"], "remove");
+    assert_eq!(std::fs::read_to_string(&nml).expect("read"), synced);
+
+    let (ok, report) = run_json(&dir, &["sync", "restore", &id, "--write"]);
+    assert!(ok, "{report}");
+    assert_eq!(std::fs::read_to_string(&nml).expect("read"), original);
+    // The restore's backup folder puts the sync back.
+    let backup = report["backup_path"].as_str().expect("backup");
+    let (ok, report) = run_json(&dir, &["sync", "restore", backup, "--write"]);
+    assert!(ok, "{report}");
+    assert_eq!(std::fs::read_to_string(&nml).expect("read"), synced);
+
+    let (ok, err) = run_json(&dir, &["sync", "restore", "999"]);
+    assert!(!ok);
+    assert_eq!(err["error"]["code"], "restore");
+}
+
+#[test]
+fn an_interrupted_write_stays_listed_until_it_is_settled_or_kept() {
+    let dir = TempDir::new().expect("tempdir");
+    let (ok, found) = run_json(&dir, &["sync", "recover"]);
+    assert!(ok);
+    assert_eq!(found, serde_json::json!([]));
+
+    let folder = dir.path().join("data/journal/1");
+    std::fs::create_dir_all(&folder).expect("mkdir");
+    std::fs::write(folder.join("journal.json"), b"{").expect("write");
+    let (ok, found) = run_json(&dir, &["sync", "recover"]);
+    assert!(ok, "{found}");
+    assert_eq!(found[0]["state"], "needs_decision");
+    let (ok, found) = run_json(&dir, &["sync", "recover", "--write"]);
+    assert!(!ok, "it can't be settled");
+    assert_eq!(found[0]["id"], "1");
+    let (ok, _) = run_json(&dir, &["sync", "recover", "--keep", "1"]);
+    assert!(ok);
+    assert!(!folder.exists());
+    let (ok, _) = run_json(&dir, &["sync", "recover", "--keep", "1"]);
+    assert!(!ok, "there is no such write anymore");
+}
+
+#[test]
 fn serato_smart_crates_are_listed_and_block_a_same_named_crate() {
     let dir = TempDir::new().expect("tempdir");
     let serato = dir.path().join("_Serato_");

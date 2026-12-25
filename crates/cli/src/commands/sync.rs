@@ -3,12 +3,15 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use overtone_core::CoreError;
 use overtone_core::fs::ProtectedRoots;
-use overtone_core::library::Library;
+use overtone_core::library::{Library, SyncRun, SyncStatus};
+use overtone_core::model::DjApp;
 use overtone_core::rekordbox_db::{self, RekordboxTagAction};
-use overtone_core::{sync, traktor};
+use overtone_core::restore::{self, BackupRef, RestoreAction, RestorePlan, SyncBackup};
+use overtone_core::{dj_write, sync, traktor};
 use overtone_sync_serato::{FileAction, SeratoSyncPlan, SmartCrateSummary};
+use serde::Serialize;
 
-use crate::output::{Output, table};
+use crate::output::{Output, or_blank, table};
 
 #[derive(Debug, Subcommand)]
 pub enum SyncCommand {
@@ -24,6 +27,63 @@ pub enum SyncCommand {
     /// Write vibes as My Tags in an "Overtone" category of Rekordbox's master.db.
     /// Rekordbox must be closed; master.db is backed up first.
     RekordboxTags(RekordboxTagsArgs),
+    /// List past syncs and the backups made before them.
+    History(HistoryArgs),
+    /// Put back the files a sync replaced, from the backup made before it.
+    /// Only shows what would change unless you add --write.
+    Restore(RestoreArgs),
+    /// List syncs and restores that stopped partway, such as when the
+    /// computer lost power, and finish or undo them with --write.
+    Recover(RecoverArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryArgs {
+    /// Show this many of the most recent syncs.
+    #[arg(long, default_value_t = 20)]
+    limit: u32,
+}
+
+#[derive(Debug, Args)]
+pub struct RestoreArgs {
+    /// The ID of a sync from `sync history`, or the path of a backup folder.
+    #[arg(value_name = "ID|PATH")]
+    backup: String,
+    /// Restore the files. Without it, only previews.
+    #[arg(long)]
+    write: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct RecoverArgs {
+    /// Finish or undo them. Without it, only lists them.
+    #[arg(long)]
+    write: bool,
+    /// Stop tracking this one and keep the files as they are now.
+    #[arg(long, value_name = "ID", conflicts_with = "write")]
+    keep: Option<String>,
+}
+
+impl SyncCommand {
+    /// Whether this writes to DJ software's files.
+    fn writes(&self) -> bool {
+        match self {
+            Self::Serato(args) => !args.dry_run,
+            Self::Rekordbox(args) => !args.dry_run,
+            Self::Traktor(args) => !args.dry_run,
+            Self::RekordboxTags(args) => !args.dry_run,
+            Self::Restore(args) => args.write,
+            Self::SeratoSmartCrates(_) | Self::History(_) | Self::Recover(_) => false,
+        }
+    }
+
+    /// Whether it sends vibes to DJ software, or previews that.
+    fn syncs(&self) -> bool {
+        matches!(
+            self,
+            Self::Serato(_) | Self::Rekordbox(_) | Self::Traktor(_) | Self::RekordboxTags(_)
+        )
+    }
 }
 
 #[derive(Debug, Args)]
@@ -74,8 +134,11 @@ pub struct SeratoSmartArgs {
 }
 
 pub fn run(library: &Library, command: &SyncCommand, out: &Output) -> Result<(), CoreError> {
-    if !out.is_json() {
+    if !out.is_json() && command.syncs() {
         warn_about_imports(library)?;
+    }
+    if command.syncs() || matches!(command, SyncCommand::Restore(_)) {
+        settle_interrupted(library, command.writes(), out)?;
     }
     match command {
         SyncCommand::Serato(args) => serato(library, args, out),
@@ -83,7 +146,225 @@ pub fn run(library: &Library, command: &SyncCommand, out: &Output) -> Result<(),
         SyncCommand::Rekordbox(args) => rekordbox(library, args, out),
         SyncCommand::Traktor(args) => traktor_sync(library, args, out),
         SyncCommand::RekordboxTags(args) => rekordbox_tags(library, args, out),
+        SyncCommand::History(args) => history(library, args, out),
+        SyncCommand::Restore(args) => restore(library, args, out),
+        SyncCommand::Recover(args) => recover(library, args, out),
     }
+}
+
+/// Before writing, finishes or undoes syncs that stopped partway, so that
+/// the plan is made from settled files. A preview only mentions them.
+fn settle_interrupted(library: &Library, write: bool, out: &Output) -> Result<(), CoreError> {
+    let found = if write {
+        dj_write::recover(library, ProtectedRoots::global())?
+    } else {
+        dj_write::interrupted_writes(library)?
+    };
+    if !out.is_json() {
+        for interrupted in &found {
+            eprintln!("Note: {}", interrupted.message);
+        }
+        if !write && !found.is_empty() {
+            eprintln!("Run `overtone-cli sync recover` to see what to do.");
+        }
+    }
+    Ok(())
+}
+
+fn app_name(app: Option<DjApp>) -> &'static str {
+    app.map_or("", DjApp::display_name)
+}
+
+fn when(millis: Option<i64>) -> String {
+    let Some(millis) = millis.and_then(|millis| u64::try_from(millis).ok()) else {
+        return String::new();
+    };
+    let name = overtone_core::fs::timestamp_folder_name(
+        std::time::UNIX_EPOCH + std::time::Duration::from_millis(millis),
+    );
+    // 2026-01-02_03-04-05.678
+    format!("{} {}", &name[..10], name[11..16].replace('-', ":"))
+}
+
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "a size shown with one decimal doesn't need every byte"
+)]
+fn size(bytes: u64) -> String {
+    match bytes {
+        0..1_000 => format!("{bytes} B"),
+        1_000..1_000_000 => format!("{:.1} KB", bytes as f64 / 1e3),
+        _ => format!("{:.1} MB", bytes as f64 / 1e6),
+    }
+}
+
+/// A sync in the history and its backup, for `--json`.
+#[derive(Serialize)]
+struct HistoryEntry {
+    #[serde(flatten)]
+    run: SyncRun,
+    /// `null` for a sync without a backup.
+    backup: Option<SyncBackup>,
+}
+
+fn history(library: &Library, args: &HistoryArgs, out: &Output) -> Result<(), CoreError> {
+    let mut backups = restore::sync_backups(library, args.limit)?;
+    let entries: Vec<HistoryEntry> = library
+        .sync_runs(args.limit)?
+        .into_iter()
+        .map(|run| HistoryEntry {
+            backup: backups
+                .iter()
+                .position(|backup| backup.run_id == run.id)
+                .map(|at| backups.swap_remove(at)),
+            run,
+        })
+        .collect();
+    out.emit(&entries, || {
+        if entries.is_empty() {
+            println!("Nothing synced yet.");
+            return;
+        }
+        let mut t = table(&["ID", "When (UTC)", "App", "Synced to", "Result", "Backup"]);
+        for HistoryEntry { run, backup } in &entries {
+            let is_restore = backup.as_ref().is_some_and(|backup| backup.is_restore);
+            let result = match run.status {
+                SyncStatus::Running => "not finished",
+                SyncStatus::Succeeded if is_restore => "restored",
+                SyncStatus::Succeeded => "synced",
+                SyncStatus::Failed => "failed",
+            };
+            t.add_row(vec![
+                run.id.to_string(),
+                when(Some(run.started_at)),
+                app_name(Some(run.app)).to_owned(),
+                run.target.clone(),
+                result.to_owned(),
+                match backup.as_ref().map(|backup| backup.size_bytes) {
+                    None => String::new(),
+                    Some(None) => "missing".to_owned(),
+                    Some(Some(bytes)) => size(bytes),
+                },
+            ]);
+        }
+        println!("{t}");
+        println!("Preview putting one back with `overtone-cli sync restore <ID>`.");
+    });
+    Ok(())
+}
+
+fn restore(library: &Library, args: &RestoreArgs, out: &Output) -> Result<(), CoreError> {
+    let backup = match args.backup.parse() {
+        Ok(id) => BackupRef::Run(id),
+        Err(_) => BackupRef::Path(PathBuf::from(&args.backup)),
+    };
+    if !args.write {
+        let plan = restore::plan_restore(library, &backup)?;
+        out.emit(&plan, || print_restore_plan(&plan));
+        return Ok(());
+    }
+    let report = restore::apply_restore(library, &backup, None, ProtectedRoots::global())?;
+    out.emit(&report, || {
+        println!("{}", report.target);
+        if !report.changed {
+            println!("  Already the same as the backup. Nothing was written.");
+            return;
+        }
+        println!("  Restored from {}", report.restored_from);
+        if let Some(backup) = &report.backup_path {
+            println!("  Backup of what it replaced: {backup}");
+            println!("  To undo, restore that folder or its ID from `overtone-cli sync history`.");
+        }
+    });
+    Ok(())
+}
+
+fn print_restore_plan(plan: &RestorePlan) {
+    println!("{}", plan.target);
+    println!(
+        "  Backup from {} UTC ({}): {}",
+        when(plan.made_at),
+        size(plan.size_bytes),
+        plan.backup_path
+    );
+    if !plan.changed {
+        println!("  Already the same as the backup.");
+        return;
+    }
+    if plan.changes.is_empty() {
+        println!("  Overtone's own crates, tags, and playlists stay the same.");
+    } else {
+        let mut t = table(&["Overtone's", "Change", "Tracks now", "Tracks after"]);
+        for change in &plan.changes {
+            t.add_row(vec![
+                change.name.clone(),
+                match change.action {
+                    RestoreAction::BringBack => "bring back",
+                    RestoreAction::Replace => "change back",
+                    RestoreAction::Remove => "remove",
+                }
+                .to_owned(),
+                or_blank(change.tracks_now),
+                or_blank(change.tracks_after),
+            ]);
+        }
+        println!("{t}");
+    }
+    if !plan.lost.is_empty() {
+        println!("  You would lose these changes made since the backup:");
+        for lost in &plan.lost {
+            println!("    {lost}");
+        }
+    }
+    for note in &plan.notes {
+        println!("  {note}");
+    }
+    if plan.app_running {
+        println!("  Quit {} before restoring.", plan.app.display_name());
+    }
+    println!("Nothing was written. Add --write to restore.");
+}
+
+fn recover(library: &Library, args: &RecoverArgs, out: &Output) -> Result<(), CoreError> {
+    if let Some(id) = &args.keep {
+        dj_write::keep_current(library, ProtectedRoots::global(), id)?;
+        out.emit(&serde_json::json!({ "kept": id }), || {
+            println!("Kept the files as they are now.");
+        });
+        return Ok(());
+    }
+    let found = if args.write {
+        dj_write::recover(library, ProtectedRoots::global())?
+    } else {
+        dj_write::interrupted_writes(library)?
+    };
+    out.emit(&found, || {
+        if found.is_empty() {
+            println!("No sync or restore stopped partway.");
+            return;
+        }
+        for interrupted in &found {
+            println!("{}: {}", app_name(interrupted.app), interrupted.message);
+            if let Some(backup) = &interrupted.backup_path {
+                println!("  Backup from before it: {backup}");
+            }
+            if !interrupted.state.is_settled() {
+                println!(
+                    "  To keep the files as they are now: overtone-cli sync recover --keep {}",
+                    interrupted.id
+                );
+            }
+        }
+        if !args.write {
+            println!("Nothing was written. Add --write to finish or undo them.");
+        }
+    });
+    if args.write {
+        let settled = found.iter().filter(|found| found.state.is_settled());
+        let settled = settled.count();
+        out.finish_batch(settled, found.len() - settled);
+    }
+    Ok(())
 }
 
 /// Warns, on stderr, about tracks in vibes that DJ apps may refuse to
