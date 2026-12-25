@@ -8,7 +8,7 @@
 //!   `engineering/decisions/tag-writing.md`.
 //! - [`write_fields`]: the same splice and checks for the other text
 //!   fields the scanner reads (title, artist, label, year, ...).
-//! - [`capture_field`], [`Original`], and [`restore_originals`]: what a
+//! - [`capture_fields`], [`Original`], and [`restore_originals`]: what a
 //!   write changed, byte for byte, and undoing it.
 
 mod embedded;
