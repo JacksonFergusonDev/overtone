@@ -36,9 +36,7 @@ pub(crate) fn writable_container(path: &Path) -> Result<Container, AudioError> {
         FileType::Flac => Ok(Container::Flac),
         FileType::Wav => Ok(Container::Wav),
         FileType::Aiff => Ok(Container::Aiff),
-        FileType::Mp4 => Err(AudioError::UnsupportedFormat(
-            "writing M4A tags is not supported yet".into(),
-        )),
+        FileType::Mp4 => Ok(Container::Mp4),
         other => Err(AudioError::UnsupportedFormat(format!(
             "writing tags to {other:?} files is not supported"
         ))),
@@ -72,12 +70,18 @@ pub(crate) fn preflight(path: &Path, container: Container) -> Result<Layout, Aud
         }
         flac.vorbis_comment().map_err(|err| refused(path, err.0))?;
     }
+    if let Some(atoms) = &layout.mp4 {
+        super::mp4::check_targets(&atoms.items, &[super::mp4::comment_op(None)])
+            .map_err(|reason| refused(path, reason))?;
+    }
     Ok(layout)
 }
 
 /// The Comment the independent walker sees.
 fn raw_comment(layout: &Layout) -> Option<String> {
-    let text = if let Some(flac) = &layout.flac {
+    let text = if let Some(atoms) = &layout.mp4 {
+        atoms.comment()
+    } else if let Some(flac) = &layout.flac {
         flac.vorbis_comment()
             .ok()
             .flatten()
@@ -127,6 +131,11 @@ pub(crate) fn scanner_view(path: &Path, layout: &Layout) -> Result<TrackTags, Au
     if layout.container == Container::Mp3 {
         return super::read::mp3_id3v2_tags(path);
     }
+    // The tolerant read reports no tags when lofty can't parse them, which
+    // would hide what a write is about to change.
+    if layout.container == Container::Mp4 {
+        return Ok(read_with(path, scan_options())?.tags);
+    }
     Ok(read_tolerant(path)?.tags)
 }
 
@@ -155,7 +164,8 @@ pub(crate) fn prepare(path: &Path) -> Result<(Layout, TrackTags), AudioError> {
 }
 
 /// Writes `new_comment` into the file's Comment field (`None` or blank
-/// removes it), for MP3, WAV, AIFF (ID3v2) and FLAC (Vorbis `COMMENT`).
+/// removes it), for MP3, WAV, AIFF (ID3v2), FLAC (Vorbis `COMMENT`), and
+/// M4A (`©cmt`).
 ///
 /// A copy is written next to the original with only the Comment frame or
 /// field rebuilt; every other byte is copied as is. Before the copy
@@ -169,6 +179,8 @@ pub fn write_comment(
     path: &Path,
     new_comment: Option<&str>,
 ) -> Result<WriteOutcome, AudioError> {
+    // A blank text asks an M4A to keep its Comment item, holding it.
+    let blank = new_comment.filter(|text| text.trim().is_empty());
     let new_comment = new_comment.filter(|text| !text.trim().is_empty());
     if new_comment.is_some_and(|text| text.contains('\0')) {
         return Err(refused(path, "the new Comment contains a NUL character"));
@@ -180,11 +192,15 @@ pub fn write_comment(
         return Ok(WriteOutcome::Unchanged);
     }
     let properties = read_with(path, scan_options().read_tags(false))?.properties;
+    let written = match new_comment {
+        None if layout.mp4.is_some() => blank,
+        other => other,
+    };
 
     let mut failure: Option<AudioError> = None;
     let mut report = None;
     let result = overtone_fs::edit_via_copy(roots, path, &read, |temp| {
-        match edit_and_verify(path, &layout, &tags, &properties, temp, new_comment) {
+        match edit_and_verify(path, &layout, &tags, &properties, temp, written) {
             Ok(r) => {
                 report = Some(r);
                 Ok(())
@@ -235,7 +251,9 @@ fn edit_and_verify(
     let reread = scanner_view(temp, &temp_layout)
         .map_err(|err| failed(original, "re-read", err.to_string()))?;
     let mut expected_tags = tags.clone();
-    expected_tags.comment = new_comment.map(str::to_string);
+    expected_tags.comment = new_comment
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_string);
     if reread != expected_tags {
         return Err(failed(
             original,

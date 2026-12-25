@@ -13,7 +13,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use overtone_audio::tags::{
-    FieldEdit, WRITABLE_FIELDS, WriteOutcome, read_metadata, reads_as, write_fields,
+    FieldEdit, WRITABLE_FIELDS, WriteOutcome, is_exact_original, original_value, read_metadata,
+    reads_as, stored_value, write_fields,
 };
 use overtone_fs::ProtectedRoots;
 use overtone_library::Library;
@@ -80,14 +81,19 @@ pub fn plan_tag_writes(
         if track.missing_since.is_some() {
             continue;
         }
-        let tags = file_tags(Path::new(&track.path), &track.tags);
+        let path = Path::new(&track.path);
+        let tags = file_tags(path, &track.tags);
         let changes: Vec<FieldWrite> = library
             .field_values(track.id)?
             .into_iter()
             .filter(|value| {
                 value.source != FieldSource::File
                     && WRITABLE_FIELDS.contains(&value.field)
-                    && !reads_as(value.field, &tags, value.value.as_deref())
+                    && !reads_as(
+                        value.field,
+                        &tags,
+                        stored_value(path, value.field, value.value.as_deref()).as_deref(),
+                    )
             })
             .map(|value| FieldWrite {
                 field: value.field,
@@ -165,8 +171,9 @@ fn apply_one(
     // only files Overtone changed are offered for restoring.
     let mut recorded = Vec::new();
     for change in &plan.changes {
+        let original = original_value(path, change.field, change.before.clone());
         if library
-            .record_tag_snapshot(track.id, change.field.as_str(), change.before.as_deref())
+            .record_tag_snapshot(track.id, change.field.as_str(), original.as_deref())
             .map_err(core)?
         {
             recorded.push(change.field);
@@ -249,10 +256,17 @@ fn restore_one(
     let path = Path::new(&track.path);
     let tags = read_metadata(path).map_err(core)?.tags;
     // Only fields that differ from their originals are rewritten, so the
-    // rest keep their exact bytes.
+    // rest keep their exact bytes. An original the scanner reads as something
+    // shorter (spaces, a full date) is always passed on.
     let changed: Vec<FieldEdit> = edits
         .iter()
-        .filter(|e| !reads_as(e.field, &tags, e.value.as_deref()))
+        .filter(|e| {
+            let exact = e
+                .value
+                .as_deref()
+                .is_some_and(|v| is_exact_original(e.field, v));
+            exact || !reads_as(e.field, &tags, e.value.as_deref())
+        })
         .cloned()
         .collect();
     let as_scanned = is_as_scanned(&track);
@@ -361,6 +375,37 @@ mod tests {
         assert_eq!(tags.year, None);
         assert!(tracks_with_original_tags(lib).expect("list").is_empty());
         assert_eq!(plan_tag_writes(lib, &[id]).expect("plan").len(), 1);
+    }
+
+    #[test]
+    fn m4a_writes_and_restores_the_original_bytes() {
+        let mut temp = TempLibrary::new();
+        let path = temp.dir.path().join("tone.m4a");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../audio/tests/fixtures/noise-aac-128k.m4a");
+        std::fs::copy(fixture, &path).expect("copy");
+        let original = std::fs::read(&path).expect("read");
+        let (id, _) = rescan(&mut temp.library, &path);
+        let lib = &mut temp.library;
+        let roots = ProtectedRoots::none();
+        lib.set_user_field(id, MetadataField::Label, Some("Hospital"))
+            .expect("set");
+        lib.set_user_field(id, MetadataField::TrackNumber, Some("03"))
+            .expect("set");
+
+        let plan = plan_tag_writes(lib, &[id]).expect("plan");
+        let report = apply_tag_writes(lib, &plan, &roots, None, &|_| {});
+        assert_eq!(report.written, vec![id], "{:?}", report.failed);
+        let tags = read_metadata(&path).expect("read").tags;
+        assert_eq!(tags.label.as_deref(), Some("Hospital"));
+        // M4A stores numbers, so "03" is written and never planned again.
+        assert_eq!(tags.track_number.as_deref(), Some("3"));
+        assert!(plan_tag_writes(lib, &[id]).expect("plan").is_empty());
+        assert_eq!(rescan(lib, &path).1, UpsertOutcome::Unchanged);
+
+        let report = restore_original_tags(lib, &[id], &roots);
+        assert_eq!(report.written, vec![id], "{:?}", report.failed);
+        assert_eq!(std::fs::read(&path).expect("read"), original);
     }
 
     #[test]

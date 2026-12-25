@@ -36,7 +36,7 @@ Rekordbox and Traktor copy track metadata into their own databases at import and
   - MP3, AIFF, WAV: ID3v2 `COMM` frame with language `eng` and an empty description. Other `COMM` frames (such as iTunes `iTunNORM`) are preserved.
   - FLAC: Vorbis `COMMENT`.
   - M4A: `©cmt`.
-  - All formats: vendor frames (`GEOB` for Serato, `PRIV` `TRAKTOR4` for Traktor) are preserved byte for byte, with tests.
+  - All formats: vendor data (`GEOB` for Serato, `PRIV` `TRAKTOR4` for Traktor, Serato's `----` items in M4A) is preserved byte for byte, with tests.
 - **Traktor consistency:** the Phase 5 `collection.nml` patcher also updates each patched entry's `INFO/@COMMENT` so Traktor matches the file.
 
 ## Consequence for duplicate detection

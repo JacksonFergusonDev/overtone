@@ -1,19 +1,19 @@
 # Writing tags safely
 
-Decided November 26, 2026; the writer was replaced by the byte-level splicer on November 27, 2026, and extended to other text fields (see [Field writes](#field-writes)) the same day. This records how Overtone reads tags and writes the Comment field that mirrors vibes (see [Vibe tags in audio files and DJ software](vibe-tags.md)), and what a spike on 1,151 real Serato-analysed files showed.
+Decided November 26, 2026; the writer was replaced by the byte-level splicer on November 27, 2026, and extended to other text fields (see [Field writes](#field-writes)) the same day. This records how Overtone reads tags and writes the Comment field that mirrors vibes (see [Vibe tags in audio files and DJ software](vibe-tags.md)), and what a spike on 1,151 real Serato-analysed files showed. M4A writing was added on December 24, 2026 (see [M4A](#m4a)).
 
 ## Decision
 
 - **Read** every format with `lofty` pinned to `=0.25.5`, through its concrete file types (`MpegFile`, `FlacFile`, `WavFile`, `AiffFile`, `Mp4File`), never the generic `Tag`. Scans skip artwork and parse in best-attempt mode, falling back to relaxed parsing, then to the MP3's ID3v2 tag alone, then to stream properties only, so one broken frame never hides a track.
-- **Write** only the Comment and the [field writes](#field-writes), only for MP3, WAV, AIFF (ID3v2) and FLAC (Vorbis comments), only through `overtone_audio::tags::write_comment` and `write_fields`. M4A returns `UnsupportedFormat("writing M4A tags is not supported yet")` until a spike proves lofty's `ilst` rewrite safe.
-- **Write by splicing, not through a tag library.** `tags::splice` copies the original into a copy made by `overtone_fs::edit_via_copy`, rebuilding only the target `COMM` frame (ID3v2) or `COMMENT` field (FLAC) and copying every other frame, chunk, block, and audio byte verbatim. lofty is no longer involved in writes, so frames it would drop, merge, or normalise survive unchanged.
+- **Write** only the Comment and the [field writes](#field-writes), only for MP3, WAV, AIFF (ID3v2), FLAC (Vorbis comments) and [M4A](#m4a) (`ilst` items), only through `overtone_audio::tags::write_comment` and `write_fields`.
+- **Write by splicing, not through a tag library.** `tags::splice` copies the original into a copy made by `overtone_fs::edit_via_copy`, rebuilding only the target `COMM` frame (ID3v2), `COMMENT` field (FLAC) or `©cmt` item (M4A) and copying every other frame, chunk, block, and audio byte verbatim. lofty is no longer involved in writes, so frames it would drop, merge, or normalise survive unchanged.
 - **Verify independently.** Before the copy may replace the original, Overtone's own byte-level walkers (`tags::raw`) must account for every byte, and any mismatch discards the copy and names the failed check. The original is never opened for writing.
 
 ## Which frame is "Comment"
 
 - ID3v2: the first `COMM` frame with language `eng` and an empty description, or failing that the first `COMM` with an empty description in any language. It is edited in place, keeping its language, description, position and (when the text fits) its encoding. A new frame is `eng`, empty description, Latin-1 for ASCII text and UTF-16 otherwise. Other `COMM` frames (`iTunNORM`, other languages) are untouched.
 - FLAC: the first `COMMENT` field (key matched case-insensitively). Its key spelling and position are kept; later `COMMENT` fields are untouched.
-- MP4 (read only): `©cmt`.
+- MP4: `©cmt`.
 - Grouping is read from ID3v2 `GRP1` when present, else `TIT1` (iTunes 12.5+ moved Grouping to `GRP1`), from Vorbis `GROUPING`, and from MP4 `©grp`. Mirroring never writes it; a field write does (below).
 - BPM keeps decimals: ID3 `TBPM` and Vorbis `BPM` are parsed from their raw text (`127,99` reads as 127.99). MP4 uses freeform `BPM`, else `tmpo`.
 
@@ -60,7 +60,7 @@ Reader version 2 (migration `0008_more_tags.sql`) reads catalog number, ISRC, re
 
 - **ID3:** catalog number is `TXXX:CATALOGNUMBER` (the description matched case-insensitively and kept as stored when replaced), ISRC `TSRC`, track `TRCK`, disc `TPOS`, release date `TDRL`, else `TXXX:RELEASEDATE`. New release dates go to `TDRL` in v2.4 and `TXXX:RELEASEDATE` in v2.3, which has no `TDRL`. The planner keys `TXXX` frames by description, so other `TXXX` frames (Serato's among them) pass the ordinary frame comparison. A release date must be `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`, the forms an ID3v2.4 timestamp holds.
 - **Vorbis:** `CATALOGNUMBER`, `ISRC`, `RELEASEDATE`, `TRACKNUMBER`, `DISCNUMBER`. lofty splits `TRACKNUMBER=3/12` into a number and `TRACKTOTAL` on read, so the reader joins the number with `TRACKTOTAL` or `TOTALTRACKS` (`DISCTOTAL` or `TOTALDISCS`), and the writer stores `3/12` as `TRACKNUMBER=3` plus `TRACKTOTAL=12`, removing the total when the new value has none. The first run, before this, wrote `TRACKNUMBER=12/12` and the re-read check refused all 40 FLACs untouched.
-- **MP4 (read only):** freeform `CATALOGNUMBER`, `ISRC`, `RELEASEDATE`, and `trkn`/`disk` as `3/12`.
+- **MP4:** freeform `CATALOGNUMBER`, `ISRC`, `RELEASEDATE`, and `trkn`/`disk` as `3/12`.
 - **Restore** rewrites only fields that no longer read as their originals. lofty reads track numbers as integers, so a restored `TRACKNUMBER=01` comes back as `1`; Overtone reads both the same.
 
 On November 27, 2026, 147 `cp -c` clones (80 MP3, 40 FLAC, 25 WAV, 2 AIFF) got all five fields (a non-Latin-1 catalog number, ISRC cleared on every sixth). 144 were written; the same 3 structural refusals as before were left untouched. The independent Python check found decoded audio identical in all 147, all 774 `GEOB` frames and 299 `SERATO_*` fields unchanged, every frame and Vorbis entry outside the five fields unchanged, and the new values in `TXXX:CATALOGNUMBER`, `TPOS`, `TDRL` (v2.4) or `TXXX:RELEASEDATE` (v2.3), and the split Vorbis keys. A rescan reported every file unchanged, and `meta restore --write` put back every original value, apart from the zero-padding noted above in 14 FLACs.
@@ -101,7 +101,7 @@ Vendor data present in the originals (files): `GEOB` "Serato Markers2" (612 MP3,
 
 The tables above are from the November 26 run with the lofty writer, which wrote 1,024 of 1,082 writable files. The splicer re-run on November 27 (same corpus, same spike) wrote and verified 1,067: all 366 FLAC, all 3 AIFF, 645 of 652 MP3 and 53 of 61 WAV, with no text frame re-encoded and no frame, chunk, or block reordered.
 
-On December 1, 2026, the same spike wrote and verified all 1,082: the 1,067 with output identical to the November 27 run (same tag sizes, nothing re-encoded or reordered), plus the 15 below. Only the 69 M4A files are still refused, because writing M4A is deferred. A separate run wrote a non-Latin-1 Comment into `cp -c` clones of the 15, and a Python walker sharing no code with Overtone found every stored non-Comment frame (including 124 `GEOB` and 9 `APIC` frames), the ID3 header bytes, every other chunk, and the audio byte-identical; ffprobe read the new Comment in each MP3 and two-chunk WAV.
+On December 1, 2026, the same spike wrote and verified all 1,082: the 1,067 with output identical to the November 27 run (same tag sizes, nothing re-encoded or reordered), plus the 15 below. The 69 M4A files were still refused then; see [M4A](#m4a). A separate run wrote a non-Latin-1 Comment into `cp -c` clones of the 15, and a Python walker sharing no code with Overtone found every stored non-Comment frame (including 124 `GEOB` and 9 `APIC` frames), the ID3 header bytes, every other chunk, and the audio byte-identical; ffprobe read the new Comment in each MP3 and two-chunk WAV.
 
 | Format | Files | Was refused for | Now |
 | --- | --- | --- | --- |
@@ -121,13 +121,102 @@ On December 1, 2026, the same spike wrote and verified all 1,082: the 1,067 with
 
 Refusals are reported to the DJ; the file is never touched. Everything the lofty writer refused for normalising data (`TSOP` in v2.3, duplicate frames, `POPM`, `TDRC` dates, UTF-16 `TXXX`, invalid languages, junk before the first MPEG frame, FLAC key case and dropped fields, the AIFF chunk sizes) is now written with those bytes untouched.
 
+## M4A
+
+M4A writes use the same pipeline as the other formats: Overtone's own walker (`tags::raw::mp4`) and splicer (`tags::mp4`), verified against the original before an atomic rename.
+
+### What real files look like
+
+An independent Python walker surveyed `cp -c` clones on December 24, 2026: the 69 `.m4a` files on `local/` and, more widely, 1,007 `.m4a` and `.mp4` files from the maintainer's library.
+
+| Layout | `local/` (69) | Library (1,007) |
+| --- | --- | --- |
+| `moov` before `mdat` / after it | 69 / 0 | 973 / 34 |
+| One `mdat` / several | 69 / 0 | 1,005 / 2 |
+| One track / several | 69 / 0 | 989 / 18 |
+| `co64` offset tables | 0 | 0 |
+| 64-bit atom sizes at the top level | 0 | 1 |
+| Padding after `moov` at the top level | 69 | 980 |
+| Padding after `ilst` in `meta` | 69 | 1,007 |
+| `meta` with version and flags | 69 | 1,007 |
+| Handler `mdir` with manufacturer `appl` / without | 69 / 0 | 991 / 15 (one `meta` has none) |
+| Fragmented (`moof`) | 0 | 1 |
+
+The `local/` files all carry ten `com.serato.dj` freeform items, one of them (`primingoffset`) with no value at all, and padding after `ilst` filled with `0x01` bytes. In the library, 940 of 941 `©grp` items are empty, two `tmpo` items are zero, two `©day` items hold a full timestamp instead of a year, and no file holds two of any item Overtone writes.
+
+### Why Overtone's own splicer
+
+`AGENTS.md` asks for existing crates first. On December 24, 2026 the maintained candidates were `lofty` (0.26.0 released, 0.25.5 pinned here), `mp4ameta` 0.13.0, and box libraries (`mp4-atom` 0.18.0, `shiguredo_mp4` 2026.5.0, `re_mp4` 0.6.0, `mp4` 0.14.0, `mp4parse` 0.17.0, the last read-only). The box libraries model atoms as typed structures, so editing through them means re-serialising every atom, which is what this design avoids. A spike wrote one Comment with each tag library into clones of real and generated files:
+
+| | `lofty` 0.25.5 `Ilst::save_to_path` | `mp4ameta` 0.13.0 |
+| --- | --- | --- |
+| Serato's `primingoffset` item (no value) | Removed | Kept |
+| Other items | `tmpo` re-encoded, empty `©wrt` and `©grp` items dropped, items reordered | Unchanged |
+| Padding | `free` atom rewritten | Not used: the file grew, the audio moved, and every chunk offset was rewritten |
+| Apple's keyed (`mdta`) metadata | Numeric keys destroyed | Added a `©cmt` item that means nothing there |
+| Fragmented file | Written | Written, leaving `mfra` offsets stale |
+
+lofty stays the reader; neither writes.
+
+### Fields
+
+The writer targets the item the scanner reads. These are the names [TagLib](https://github.com/taglib/taglib/blob/master/taglib/mp4/mp4itemfactory.cpp) uses, and all 69 `local/` files already hold their key in `initialkey`.
+
+| Field | Item |
+| --- | --- |
+| Comment, title, artist, album, album artist, genre, year, grouping | `©cmt`, `©nam`, `©ART`, `©alb`, `aART`, `©gen`, `©day`, `©grp` |
+| Track and disc number | `trkn`, `disk` (binary, so `A1` is refused and `03` is stored as 3) |
+| BPM | `tmpo`, a whole number; a decimal BPM is rounded there and kept exactly in `----:com.apple.iTunes:BPM` |
+| Key | `----:com.apple.iTunes:initialkey` |
+| Label, remixer, catalog number, ISRC, release date | `----:com.apple.iTunes:` `LABEL`, `REMIXER`, `CATALOGNUMBER`, `ISRC`, `RELEASEDATE` |
+
+Writing genre leaves an old numeric `gnre` item alone, because `©gen` overrides it; writing the genre `gnre` already names removes `©gen` instead, which is how a restore undoes the override. Clearing genre removes both, and a restore then writes `©gen`. Which of the freeform items each DJ app reads from an M4A is unverified, and is on the [checklist](../manual-verification.md#m4a-tag-writes).
+
+### Layout changes
+
+Only the targeted items, the sizes of the atoms around them, and at most one padding atom change. Every other atom is copied byte for byte and in order.
+
+- A replaced item keeps its place, its `mean` and `name`, and the value's type (UTF-8 or UTF-16) and locale. A new item goes at the end of `ilst`. A file without `udta`, `meta`, or `ilst` gets them.
+- A change of size goes into the padding after `moov`, else the padding after `ilst`, keeping at least one byte and the fill byte, so the audio doesn't move. Freed space only goes into padding at least as large as itself; otherwise `moov` shrinks, which undoes the growth of a value too large for the padding.
+- If no padding takes it, `moov` changes size and every `stco` and `co64` offset past it moves with it. A 32-bit offset that would pass 4 GiB is refused rather than converted to `co64`.
+- Removing the last item of a `meta` atom that holds nothing but the handler Overtone writes removes it, and an `udta` left empty.
+
+**Refused**, with the file untouched: fragmented files (`moof`, `mvex`, `sidx`, `mfra`); encrypted files (`enca`, `drms`, `saio`, `senc`, `pssh`); `iloc` items; compressed `moov`; metadata that isn't the iTunes kind (`mdta` keys); several `meta` or `ilst` atoms; several copies of an item being written, or one with several values; offsets outside the audio data; atoms whose sizes don't add up, including trailing bytes; and a `moov` over 256 MiB. Only `moov` is read into memory, after its size is checked against the file.
+
+### Verification
+
+The copy must pass these before it replaces the original: it walks cleanly; the top-level atoms are the same kinds in the same order, byte-identical apart from `moov` and the one resized padding atom; every atom in `moov` outside the tags is byte-identical; each chunk offset points at the same place in the same `mdat`; untargeted items are identical and in order; targeted items hold the planned values; the audio is byte-identical; and the scanner's re-read equals the original's with only the edited fields changed. The content hash covers the `mdat` bodies, so a tag write doesn't change it.
+
+### Restoring
+
+Restoring writes each field's original back. An M4A can hold text the scanner reads as something shorter (an empty `©grp`, spaces around an album, a full timestamp in `©day`), so the snapshot records the stored text for those, and a restore puts it back exactly. Where a restored file isn't byte-identical to the original:
+
+- An item that a write removed comes back at the end of `ilst`, not in its old place.
+- Padding can end up shared differently between `moov`, the top-level `free` atom, and the one after `ilst`, so the file can differ in size by the length of what was written. This happens when a value was absorbed by padding smaller than twice its length, or didn't fit and later fit on the way back.
+- A file that had a `BPM` item but no `tmpo` gains a `tmpo` (no surveyed file is like that).
+- An empty `ilst` that was already there (ffmpeg writes one with `-fflags bitexact`) is removed with its empty `meta` and `udta`.
+
+### Measurements
+
+On December 24, 2026, each file was cloned with `cp -c`, given a Comment and all 17 writable fields (with non-ASCII text, a decimal BPM on every other file, and key, grouping, genre, and album artist cleared on every fifth), and then restored. A Python checker sharing no code with Overtone compared the atoms, chunk offsets, and audio bytes; ffmpeg's decoded-audio MD5 and Apple's `afinfo` had to match; and ffprobe had to read the new values.
+
+| Files | Written and checked | Refused | Restored byte-identical |
+| --- | --- | --- | --- |
+| `local/` (69) | 69 | 0 | 55; the other 14 only in item order (the cleared fields) |
+| Generated with ffmpeg, `afconvert`, and `avconvert`, AAC and ALAC (14) | 12 | 2 (fragmented, `mdta` keys) | 11; one ffmpeg file lost its empty `ilst` |
+| Library (1,007) | 1,006 | 1 (fragmented) | 781; 200 differ only in item order (cleared fields), 9 in how padding is shared, 16 in size by at most 763 bytes |
+
+Items, atoms outside the tags, offsets, and audio matched in every written file, before and after. ffprobe reads no tags from one library file (its `meta` has no handler), before or after the write; Overtone's scanner reads it. The corpus has no ALAC, so ALAC is covered by the generated files only.
+
+`crash_mid_write_leaves_a_valid_m4a_file` kills a child process 8 times while it rewrites offsets in a 2 MB M4A; the audio, offsets, and Serato items were intact each time. Layouts and refusals are covered by `tests/write_m4a.rs`, and generated atom trees and damaged files by `tests/write_m4a_properties.rs` (run once with `PROPTEST_CASES=3000`).
+
 ## Read throughput
 
 `cargo run --release -p overtone-audio --example scan_bench -- local/music 3` on a MacBook Air M3 (`Mac15,12`, 8 threads, rayon) over 1,151 files: 4,587 to 5,047 files/s on the first pass and 28,617 to 36,205 files/s warm. The first pass was not cold: the page cache already held these files from the spike, and a truly cold read needs root to purge. One WAV failed to read at all because lofty rejects its empty `LIST` chunk; since reader version 4 the scanner reads it through a view that hides that chunk (see [Files a write refuses](#files-a-write-refuses)).
 
 ## What the DJ must verify in the DJ apps
 
-Overtone proves the bytes Serato, Traktor and Rekordbox own are unchanged, but not how each app reacts to a changed file. Before enabling mirroring on a real library, take copies of a few analysed MP3 (ID3v2.3 and ID3v2.4), FLAC, WAV and AIFF files, write a Comment with Overtone, and check:
+Overtone proves the bytes Serato, Traktor and Rekordbox own are unchanged, but not how each app reacts to a changed file. Before enabling mirroring on a real library, take copies of a few analysed MP3 (ID3v2.3 and ID3v2.4), FLAC, WAV, AIFF and M4A files, write a Comment with Overtone, and check:
 
 - **Serato DJ:** cue points, loops, beatgrid, track colour and overview are intact; the Comment shows; a smart crate "Comment contains `#vibe`" matches.
 - **Rekordbox:** after "Reload Tag", hot cues, memory cues and the beatgrid are intact, and the Comment shows. Note whether the changed size and modification time alone trigger re-analysis.

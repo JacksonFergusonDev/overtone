@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+pub mod m4a;
+
 use std::path::{Path, PathBuf};
 
 use overtone_testkit::{Fixture, Signal, write_fixture};

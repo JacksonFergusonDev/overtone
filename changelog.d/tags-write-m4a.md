@@ -1,0 +1,1 @@
+- Overtone now writes tags into M4A files (AAC and ALAC): vibe hashtags in the Comment, your metadata with `overtone-cli meta apply`, and restoring the originals. Serato data, artwork, every other tag, and the audio stay exactly as they were. Fragmented and encrypted files are left untouched ([Your metadata](../docs/metadata.md)).

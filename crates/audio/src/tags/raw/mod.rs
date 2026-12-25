@@ -13,6 +13,7 @@
 pub(crate) mod flac;
 pub(crate) mod id3v2;
 pub(crate) mod iff;
+pub mod mp4;
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -24,6 +25,7 @@ use thiserror::Error;
 pub use flac::{FlacBlock, FlacLayout, VorbisComment, block_type_name, parse_vorbis_comment};
 pub use id3v2::{CommentKey, Id3v2Layout, RawFrame, decode_text_frame};
 pub use iff::{IffChunk, IffLayout};
+pub use mp4::Mp4Layout;
 
 /// How many bytes before an ID3v2 tag the writer tolerates, on read and on write.
 pub const MAX_JUNK_BYTES: usize = 1024;
@@ -45,13 +47,15 @@ impl From<io::Error> for RawError {
     }
 }
 
-/// The container families Overtone can write a Comment into.
+/// The container families Overtone can write tags into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Container {
     Mp3,
     Flac,
     Wav,
     Aiff,
+    /// MP4 audio (`.m4a`): AAC or Apple Lossless.
+    Mp4,
 }
 
 impl Container {
@@ -61,6 +65,7 @@ impl Container {
             Self::Flac => "FLAC",
             Self::Wav => "WAV",
             Self::Aiff => "AIFF",
+            Self::Mp4 => "M4A",
         }
     }
 }
@@ -80,8 +85,10 @@ pub struct Layout {
     pub second_id3v2: Option<Id3v2Layout>,
     pub flac: Option<FlacLayout>,
     pub iff: Option<IffLayout>,
+    pub mp4: Option<Mp4Layout>,
     /// The audio bytes: MPEG frames, the FLAC frames after the metadata
-    /// blocks, or the body of the `data` / `SSND` chunk.
+    /// blocks, the body of the `data` / `SSND` chunk, or the body of an
+    /// MP4's first `mdat` atom (all of them are in [`Mp4Layout::mdat`]).
     pub payload: Range<u64>,
     /// Bytes after the audio that the writer must not touch: ID3v1 and APE
     /// tags at the end of an MP3, or trailing bytes after a RIFF/FORM chunk.
@@ -105,6 +112,7 @@ pub fn inspect(path: &Path, container: Container) -> Result<Layout, RawError> {
                 trailer: file_len..file_len,
                 flac: Some(flac),
                 iff: None,
+                mp4: None,
             })
         }
         Container::Wav | Container::Aiff => {
@@ -138,6 +146,21 @@ pub fn inspect(path: &Path, container: Container) -> Result<Layout, RawError> {
                 trailer: iff.end..file_len,
                 flac: None,
                 iff: Some(iff),
+                mp4: None,
+            })
+        }
+        Container::Mp4 => {
+            let mp4 = mp4::walk(&mut file, file_len)?;
+            Ok(Layout {
+                container,
+                file_len,
+                id3v2: None,
+                second_id3v2: None,
+                payload: mp4.mdat.first().cloned().unwrap_or_default(),
+                trailer: file_len..file_len,
+                flac: None,
+                iff: None,
+                mp4: Some(mp4),
             })
         }
     }
@@ -177,6 +200,7 @@ fn inspect_mp3(file: &mut File, file_len: u64) -> Result<Layout, RawError> {
         second_id3v2: None,
         flac: None,
         iff: None,
+        mp4: None,
         payload: payload_start..trailer_start,
         trailer: trailer_start..file_len,
     })

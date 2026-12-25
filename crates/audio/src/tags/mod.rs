@@ -3,8 +3,8 @@
 //! - [`read_metadata`]: fast scan read with lofty's concrete file types
 //!   (no artwork, best-attempt parsing).
 //! - [`vibes`]: pure hashtag logic for mirroring vibes into Comment.
-//! - [`write_comment`]: rebuilds only the Comment frame or field byte by
-//!   byte, guarded by [`raw`]'s independent walkers. See
+//! - [`write_comment`]: rebuilds only the Comment frame, field, or item
+//!   byte by byte, guarded by [`raw`]'s independent walkers. See
 //!   `engineering/decisions/tag-writing.md`.
 //! - [`write_fields`]: the same splice and checks for the other text
 //!   fields the scanner reads (title, artist, label, year, ...).
@@ -12,6 +12,7 @@
 mod embedded;
 mod fields;
 mod meta;
+mod mp4;
 pub mod raw;
 pub(crate) mod read;
 mod splice;
@@ -25,7 +26,10 @@ use overtone_model::{AudioProperties, EmbeddedKeyBpm, TrackTags};
 
 use crate::AudioError;
 
-pub use fields::{FieldEdit, WRITABLE_FIELDS, reads_as, write_fields};
+pub use fields::{
+    FieldEdit, WRITABLE_FIELDS, accepts_value, is_exact_original, original_value, reads_as,
+    stored_value, write_fields,
+};
 pub use read::parse_bpm;
 pub use vibes::{apply_vibes_to_comment, hashtags_in};
 pub use write::write_comment;

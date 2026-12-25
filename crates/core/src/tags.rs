@@ -12,10 +12,12 @@ use std::path::Path;
 
 use overtone_audio::AudioError;
 use overtone_audio::hash::hash_payload;
-use overtone_audio::tags::{WriteOutcome, apply_vibes_to_comment, read_metadata, write_comment};
+use overtone_audio::tags::{
+    WriteOutcome, apply_vibes_to_comment, original_value, read_metadata, write_comment,
+};
 use overtone_fs::ProtectedRoots;
 use overtone_library::{COMMENT_FIELD, Library, ScannedTrack};
-use overtone_model::{Track, TrackId, UnixMillis, VibeId, VibePath};
+use overtone_model::{MetadataField, Track, TrackId, UnixMillis, VibeId, VibePath};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -201,8 +203,9 @@ fn apply_one(
         });
     }
     let as_scanned = is_as_scanned(&track);
+    let original = original_value(path, MetadataField::Comment, current);
     let recorded = library
-        .record_tag_snapshot(track.id, COMMENT_FIELD, current.as_deref())
+        .record_tag_snapshot(track.id, COMMENT_FIELD, original.as_deref())
         .map_err(core)?;
     let outcome = write_comment(roots, path, change.after.as_deref());
     // Only files Overtone changed are offered for restoring.

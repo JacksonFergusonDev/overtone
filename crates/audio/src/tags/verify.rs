@@ -5,12 +5,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::WriteReport;
 use super::fields::{self, FieldPlan};
 use super::raw::{
     CommentKey, Container, FlacLayout, Id3v2Layout, IffChunk, IffLayout, Layout, RawFrame,
     VorbisComment, block_type_name, decode_text_frame, ranges_equal,
 };
+use super::{WriteReport, mp4};
 use crate::AudioError;
 
 pub(crate) struct Verifier<'a> {
@@ -53,6 +53,7 @@ impl Verifier<'_> {
                 self.check_trailer()?;
             }
             Container::Flac => self.check_flac(report)?,
+            Container::Mp4 => self.check_mp4(report)?,
         }
         verify_payload(self.original_path, self.original, self.temp_path, self.temp)
     }
@@ -185,6 +186,22 @@ impl Verifier<'_> {
         }
 
         compare_frames(&original_rest, &temp_rest, report)
+    }
+
+    fn check_mp4(&self, report: &mut WriteReport) -> Check {
+        let (Some(original), Some(temp)) = (&self.original.mp4, &self.temp.mp4) else {
+            return Err(("atoms", "missing atom layout".into()));
+        };
+        report.tag_bytes_before = original.moov.len() as u64;
+        report.tag_bytes_after = temp.moov.len() as u64;
+        let comment;
+        let ops = if let Some(plan) = self.fields {
+            &plan.mp4
+        } else {
+            comment = [mp4::comment_op(self.expected)];
+            &comment[..]
+        };
+        mp4::check(self.original_path, original, self.temp_path, temp, ops)
     }
 
     fn check_chunks(&self, report: &mut WriteReport) -> Check {

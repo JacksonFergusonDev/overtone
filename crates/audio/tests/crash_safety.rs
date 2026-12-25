@@ -60,12 +60,66 @@ fn crash_mid_write_leaves_a_valid_file() {
     let geobs = layout.id3v2.expect("tag").frames;
     let geobs: Vec<_> = geobs.into_iter().filter(|f| f.id == "GEOB").collect();
 
+    kill_mid_write(dir.path(), &path, |round| {
+        let layout = raw::inspect(&path, Container::Mp3).expect("still walks");
+        let now = std::fs::read(&path).expect("read");
+        assert_eq!(
+            &now[usize::try_from(layout.payload.start).expect("offset")..],
+            audio.as_slice(),
+            "audio intact after kill in round {round}"
+        );
+        let after: Vec<_> = layout
+            .id3v2
+            .expect("tag")
+            .frames
+            .into_iter()
+            .filter(|f| f.id == "GEOB")
+            .collect();
+        assert_eq!(
+            after, geobs,
+            "GEOB frames intact after kill in round {round}"
+        );
+    });
+}
+
+/// The same for M4A, without padding, so every write moves the audio and
+/// rewrites the chunk offsets.
+#[test]
+fn crash_mid_write_leaves_a_valid_m4a_file() {
+    let dir = TempDir::new().expect("tempdir");
+    let mut spec = m4a::M4a {
+        mdats: vec![2_000_000],
+        top_padding: None,
+        ..m4a::M4a::default()
+    };
+    spec.meta_mut().padding = None;
+    let bytes = spec.build();
+    let path = write(dir.path(), "big.m4a", &bytes);
+    let before = m4a::read(&bytes);
+
+    kill_mid_write(dir.path(), &path, |round| {
+        let now = m4a::read(&std::fs::read(&path).expect("read"));
+        assert_eq!(now.mdats, before.mdats, "audio, round {round}");
+        assert_eq!(now.chunks, before.chunks, "offsets, round {round}");
+        for serato in m4a::serato_items() {
+            assert!(now.items.contains(&serato), "Serato data, round {round}");
+        }
+    });
+}
+
+/// Kills a writing child eight times, running `check` on the file after each.
+fn kill_mid_write(dir: &Path, path: &Path, check: impl Fn(u64)) {
+    let name = path
+        .file_name()
+        .expect("name")
+        .to_string_lossy()
+        .into_owned();
     let mut writes_seen = 0;
     for round in 0..8u64 {
         let mut child = KillOnDrop(
             Command::new(std::env::current_exe().expect("exe"))
                 .args(["--exact", "crash_child", "--ignored", "--nocapture"])
-                .env(CHILD_ENV, &path)
+                .env(CHILD_ENV, path)
                 .stdout(Stdio::piped())
                 .spawn()
                 .expect("spawn"),
@@ -93,34 +147,17 @@ fn crash_mid_write_leaves_a_valid_file() {
         child.0.kill().expect("kill");
         child.0.wait().expect("wait");
 
-        let layout = raw::inspect(&path, Container::Mp3).expect("still walks");
-        let now = std::fs::read(&path).expect("read");
-        assert_eq!(
-            &now[usize::try_from(layout.payload.start).expect("offset")..],
-            audio.as_slice(),
-            "audio intact after kill in round {round}"
-        );
-        let after: Vec<_> = layout
-            .id3v2
-            .expect("tag")
-            .frames
-            .into_iter()
-            .filter(|f| f.id == "GEOB")
-            .collect();
-        assert_eq!(
-            after, geobs,
-            "GEOB frames intact after kill in round {round}"
-        );
-        let comment = read_metadata(&path).expect("still readable").tags.comment;
+        check(round);
+        let comment = read_metadata(path).expect("still readable").tags.comment;
         writes_seen += usize::from(comment.is_some_and(|c| c.starts_with("#n")));
         // A kill can leave the hidden temporary copy behind; it never
         // replaces the original and is not an audio file to the scanner.
-        for entry in std::fs::read_dir(dir.path()).expect("list") {
-            let name = entry.expect("entry").file_name();
-            let name = name.to_string_lossy();
+        for entry in std::fs::read_dir(dir).expect("list") {
+            let found = entry.expect("entry").file_name();
+            let found = found.to_string_lossy();
             assert!(
-                name == "big.mp3" || name.starts_with(".overtone-"),
-                "{name}"
+                found == name.as_str() || found.starts_with(".overtone-"),
+                "{found}"
             );
         }
     }

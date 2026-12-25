@@ -41,13 +41,28 @@ fn container_of(path: &Path) -> Option<Container> {
         "flac" => Some(Container::Flac),
         "wav" => Some(Container::Wav),
         "aif" | "aiff" => Some(Container::Aiff),
+        "m4a" => Some(Container::Mp4),
         _ => None,
     }
 }
 
 /// Descriptions of GEOB frames (Serato stores markers, beatgrid, overview,
-/// and autotags in them) and owners of PRIV frames.
+/// and autotags in them), owners of PRIV frames, and M4A freeform items.
 fn vendor_frames(layout: &raw::Layout) -> Vec<String> {
+    if let Some(mp4) = &layout.mp4 {
+        return mp4
+            .items
+            .iter()
+            .filter_map(|item| match &item.key {
+                raw::mp4::ItemKey::Freeform { mean, name } => Some(format!(
+                    "---- {}:{}",
+                    String::from_utf8_lossy(mean),
+                    String::from_utf8_lossy(name)
+                )),
+                raw::mp4::ItemKey::Fourcc(_) => None,
+            })
+            .collect();
+    }
     let Some(tag) = &layout.id3v2 else {
         return Vec::new();
     };

@@ -7,14 +7,18 @@
 //! independent walkers, payload comparison, and re-read as Comment writes.
 //! Comment itself stays with [`super::write_comment`].
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use lofty::file::FileType;
 use overtone_fs::{FileStamp, FsError, ProtectedRoots};
 use overtone_model::{AudioProperties, MetadataField, TrackTags};
 
 use super::embedded::is_mik_payload;
-use super::raw::{self, Id3v2Layout, Layout, RawFrame, VorbisComment, decode_text_frame};
+use super::mp4;
+use super::raw::{
+    self, Container, Id3v2Layout, Layout, RawFrame, VorbisComment, decode_text_frame,
+};
 use super::read::{detect, parse_year, read_as, read_with, scan_options};
 use super::splice::{self, Editor, text_body};
 use super::verify::Verifier;
@@ -50,7 +54,7 @@ pub struct FieldEdit {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Text,
     Year,
     Bpm,
@@ -153,7 +157,7 @@ fn is_date(text: &str) -> bool {
 }
 
 /// Whether the scanner would take `text` as this field's value.
-fn accepted(kind: Kind, text: &str) -> bool {
+pub(crate) fn accepted(kind: Kind, text: &str) -> bool {
     match kind {
         Kind::Text | Kind::Date => text.split('\0').any(|part| !part.trim().is_empty()),
         Kind::Year => parse_year(text).is_some(),
@@ -277,6 +281,8 @@ pub(crate) struct FieldPlan {
     /// own frames.
     pub second_id3: Option<Vec<Id3Op>>,
     pub vorbis: Option<VorbisPlan>,
+    /// The item edits for an M4A file.
+    pub mp4: Vec<mp4::Op>,
 }
 
 impl FieldPlan {
@@ -337,9 +343,11 @@ fn build_frame(major: u8, key: &str, old: Option<&RawFrame>, text: &str) -> RawF
     }
 }
 
-fn plan_id3(tag: &Id3v2Layout, edits: &[(Spec, Option<String>)]) -> Result<Vec<Id3Op>, String> {
+type Edit = (MetadataField, Spec, Option<String>);
+
+fn plan_id3(tag: &Id3v2Layout, edits: &[Edit]) -> Result<Vec<Id3Op>, String> {
     let mut ops = Vec::new();
-    for (spec, value) in edits {
+    for (_, spec, value) in edits {
         for key in spec.id3 {
             if tag.frames.iter().filter(|f| frame_key(f) == *key).count() > 1 {
                 return Err(format!("it has several {key} frames"));
@@ -431,12 +439,12 @@ fn remove_entries(entries: &mut Vec<Vec<u8>>, keys: &[&str]) {
     entries.retain(|e| !keys.iter().any(|key| holds_key(e, key)));
 }
 
-fn plan_vorbis(existing: Option<&VorbisComment>, edits: &[(Spec, Option<String>)]) -> VorbisPlan {
+fn plan_vorbis(existing: Option<&VorbisComment>, edits: &[Edit]) -> VorbisPlan {
     let original = existing.map_or_else(Vec::new, |vc| vc.entries.clone());
     let mut entries = original.clone();
     let mut edited_keys = Vec::new();
     let mut checks = Vec::new();
-    for (spec, value) in edits {
+    for (_, spec, value) in edits {
         edited_keys.extend_from_slice(spec.vorbis);
         edited_keys.extend_from_slice(spec.vorbis_totals);
         checks.push(VorbisCheck {
@@ -512,6 +520,10 @@ impl Editor for FieldsEditor<'_> {
             .as_ref()
             .filter(|plan| plan.changed)
             .map(|plan| plan.entries.clone()))
+    }
+
+    fn mp4_ops(&self) -> Vec<mp4::Op> {
+        self.0.mp4.clone()
     }
 }
 
@@ -638,8 +650,89 @@ pub(crate) fn check_vorbis(
     Ok(())
 }
 
-/// Writes `edits` into the file's tags, for MP3, WAV, AIFF (ID3v2) and FLAC
-/// (Vorbis comments). Only [`WRITABLE_FIELDS`] are accepted.
+/// `value` as `field` would read back after a write to this file: M4A holds
+/// track and disc numbers as integers, so `03` is stored as `3`. Other
+/// values, and other formats, keep their text.
+pub fn stored_value(path: &Path, field: MetadataField, value: Option<&str>) -> Option<String> {
+    let value = value?;
+    let numbered = matches!(
+        field,
+        MetadataField::TrackNumber | MetadataField::DiscNumber
+    );
+    if numbered
+        && matches!(detect(path), Ok(FileType::Mp4))
+        && let Ok((number, total)) = mp4::number_pair(value.trim())
+    {
+        return Some(mp4::pair_text(number, total));
+    }
+    Some(value.to_string())
+}
+
+/// What a restore has to write to bring `field` back, given that the
+/// scanner reads it as `value`. An M4A can hold text the scanner reads as
+/// something shorter: an empty `©grp`, spaces around an album, a full date in
+/// `©day`. For those this is the stored text, which [`write_fields`] and
+/// [`super::write_comment`] put back as it was.
+pub fn original_value(path: &Path, field: MetadataField, value: Option<String>) -> Option<String> {
+    if !matches!(detect(path), Ok(FileType::Mp4)) {
+        return value;
+    }
+    let Some(atoms) = raw::inspect(path, Container::Mp4)
+        .ok()
+        .and_then(|layout| layout.mp4)
+    else {
+        return value;
+    };
+    if let Some(stored) = mp4::stored_text(&atoms.items, field)
+        && reads_back(field, &stored, value.as_deref())
+    {
+        return Some(stored);
+    }
+    if value.is_none() && mp4::holds_blank(&atoms.items, field) {
+        return Some(String::new());
+    }
+    value
+}
+
+/// Whether the scanner reads the text `stored` for `field` as `value`.
+fn reads_back(field: MetadataField, stored: &str, value: Option<&str>) -> bool {
+    let Some(value) = value else {
+        return stored.trim().is_empty();
+    };
+    match spec(field).map(|spec| spec.kind) {
+        Some(Kind::Year) => parse_year(stored).is_some() && parse_year(stored) == parse_year(value),
+        Some(Kind::Bpm) => parse_bpm(stored).is_some() && parse_bpm(stored) == parse_bpm(value),
+        _ => stored.trim() == value.trim(),
+    }
+}
+
+/// Whether `value`, from [`original_value`], is more than [`reads_as`] can
+/// tell apart: a restore writes it even when the file already reads the same.
+pub fn is_exact_original(field: MetadataField, value: &str) -> bool {
+    spec(field).is_some_and(|spec| {
+        normalize(field, spec.kind, Some(value))
+            .is_ok_and(|stored| stored.as_deref() != Some(value))
+    })
+}
+
+fn is_numbered(field: MetadataField) -> bool {
+    matches!(
+        field,
+        MetadataField::TrackNumber | MetadataField::DiscNumber
+    )
+}
+
+/// Whether [`write_fields`] takes `value` for `field`: not blank, and a
+/// year, BPM, or date that parses where the field needs one.
+pub fn accepts_value(field: MetadataField, value: &str) -> bool {
+    spec(field).is_some_and(|spec| {
+        normalize(field, spec.kind, Some(value)).is_ok_and(|value| value.is_some())
+    })
+}
+
+/// Writes `edits` into the file's tags, for MP3, WAV, AIFF (ID3v2), FLAC
+/// (Vorbis comments), and M4A (`ilst` items). Only [`WRITABLE_FIELDS`] are
+/// accepted.
 ///
 /// Each field goes into the frame or key the scanner reads it from, or a
 /// new standard one; clearing a field removes every frame or key it could
@@ -654,6 +747,7 @@ pub fn write_fields(
     edits: &[FieldEdit],
 ) -> Result<WriteOutcome, AudioError> {
     let mut seen = HashSet::new();
+    let mut verbatim = HashMap::new();
     let mut normalized = Vec::new();
     for edit in edits {
         let spec = spec(edit.field).ok_or_else(|| {
@@ -670,29 +764,66 @@ pub fn write_fields(
         }
         let value = normalize(edit.field, spec.kind, edit.value.as_deref())
             .map_err(|reason| refused(path, reason))?;
+        // Only M4A stores a text exactly as given, to restore originals.
+        if let Some(text) = edit.value.as_deref()
+            && value.as_deref() != Some(text)
+            && (text.is_empty() || !is_numbered(edit.field))
+        {
+            verbatim.insert(edit.field, text);
+        }
         normalized.push((edit.field, spec, value));
     }
     roots.check(path)?;
     let read = FileStamp::of(path)?;
     let (layout, tags) = prepare(path)?;
+    if layout.mp4.is_some() {
+        for (field, _, value) in &mut normalized {
+            if let Some(text) = value
+                && is_numbered(*field)
+            {
+                let (number, total) =
+                    mp4::number_pair(text).map_err(|reason| refused(path, reason))?;
+                *text = mp4::pair_text(number, total);
+            }
+        }
+    }
     let values: Vec<(MetadataField, Option<String>)> = normalized
         .iter()
         .map(|(field, _, value)| (*field, value.clone()))
         .collect();
     let expected = expected_tags(&tags, &values);
-    if expected == tags {
+    // An exact original can read the same as what is in the file now.
+    if expected == tags && (layout.mp4.is_none() || verbatim.is_empty()) {
         return Ok(WriteOutcome::Unchanged);
     }
-    let specs: Vec<(Spec, Option<String>)> = normalized
-        .into_iter()
-        .map(|(_, spec, value)| (spec, value))
-        .collect();
+    let specs: Vec<(MetadataField, Spec, Option<String>)> = normalized;
     let plan = if let Some(flac) = &layout.flac {
         let existing = flac.vorbis_comment().map_err(|err| refused(path, err.0))?;
         FieldPlan {
             id3: Vec::new(),
             second_id3: None,
             vorbis: Some(plan_vorbis(existing.as_ref(), &specs)),
+            mp4: Vec::new(),
+        }
+    } else if layout.container == Container::Mp4 {
+        let atoms = layout
+            .mp4
+            .as_ref()
+            .ok_or_else(|| refused(path, "missing atom layout"))?;
+        let ops = specs
+            .iter()
+            .map(|(field, spec, value)| {
+                let exact = verbatim.get(field).copied();
+                mp4::field_op(&atoms.items, *field, spec.kind, value.as_deref(), exact)
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .and_then(|ops| mp4::check_targets(&atoms.items, &ops).map(|()| ops))
+            .map_err(|reason| refused(path, reason))?;
+        FieldPlan {
+            id3: Vec::new(),
+            second_id3: None,
+            vorbis: None,
+            mp4: ops,
         }
     } else {
         let empty = splice::empty_id3();
@@ -705,6 +836,7 @@ pub fn write_fields(
             id3: plan_id3(tag, &specs).map_err(|reason| refused(path, reason))?,
             second_id3,
             vorbis: None,
+            mp4: Vec::new(),
         }
     };
     let properties = read_with(path, scan_options().read_tags(false))?.properties;
