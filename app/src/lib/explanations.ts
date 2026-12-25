@@ -302,7 +302,7 @@ export const EXPLANATIONS = {
   "history.counts": {
     title: "What counts as a play",
     intro: [
-      "Serato marks a track as played, and notes when you loaded it and when the deck was next loaded. Overtone counts it as a play if that was at least 60 seconds. The same track again within 30 minutes is still the same play.",
+      "Serato marks a track as played, and notes when you loaded it and when the deck was next loaded. Overtone counts it as a play if that was at least 60 seconds. The same track loaded again within 30 minutes, with no other play in between, is still the same play.",
       "A set is at least 5 plays in one Serato session with no more than 30 minutes between loads.",
     ],
     list: [
@@ -318,7 +318,7 @@ export const EXPLANATIONS = {
   "history.lately": {
     title: "What Not played lately means",
     intro: [
-      "Tracks you played in at least 5 sets, but in none of your latest 15. They're here so you can remember them, not because you should play them.",
+      "Tracks in at least 5 of the sets you're looking at that you haven't played for your latest 15 sets, whatever the filters. They're here so you can remember them, not because you should play them.",
     ],
   },
   "history.keys": {
@@ -367,7 +367,7 @@ export const EXPLANATIONS = {
   "history.fresh": {
     title: "What counts as a new track",
     intro: [
-      "A track is new in the first set you played it in. Everything looks new at the start of the record, so your first 10 sets are left out.",
+      "A track is new in a set if your history doesn't have it before that. You may have played it before the history starts, so the first 10 sets, when everything looks new, are left out.",
       "A new track came back if you played it in another set within 90 days. Tracks first played less than 90 days before your last set are left out, because they haven't had the chance.",
     ],
   },
@@ -393,8 +393,8 @@ export const EXPLANATIONS = {
   "history.together": {
     title: "How tracks played together are found",
     intro: [
-      "Overtone takes every two tracks that were each in at least 3 sets, and works out how many sets they'd share by luck, given how long each set was. A pair is listed if it shares at least 3 sets and luck would do that less than once in 1,000 tries.",
-      "With thousands of pairs to test, a few pass by luck, so the number expected is shown beside the number found. Tracks you played a lot in the same few months also end up together. Read these as leads.",
+      "Overtone takes every two tracks that were each in at least 3 sets, and works out how many sets they'd share if one track's sets were drawn again at random, with long sets more likely. A pair is listed if it shares at least 3 sets and luck would do that less than once in 1,000 tries.",
+      "With thousands of pairs to test, a few can pass by luck, so the number expected is shown beside the number found. Tracks you played a lot in the same few months also end up together. Read these as leads.",
     ],
   },
 } satisfies Record<string, Explanation>;

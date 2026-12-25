@@ -1,6 +1,7 @@
-import { Search as SearchIcon } from "lucide-react";
+import { Search as SearchIcon, TriangleAlert } from "lucide-react";
 import { useEffect } from "react";
 import type { HistoryImportReport } from "../bindings/HistoryImportReport";
+import type { HistoryImportSource } from "../bindings/HistoryImportSource";
 import type { SetFilter } from "../bindings/SetFilter";
 import { plural } from "../lib/format";
 import {
@@ -19,6 +20,7 @@ import { useUi } from "../store/ui";
 import { HistoryData } from "./HistoryData";
 import { HistoryExplore } from "./HistoryExplore";
 import { HistoryOverview } from "./HistoryOverview";
+import { KeptPanels, ShownContext } from "./HistoryPanels";
 import "../history.css";
 
 const LEVELS: Record<HistoryLevel, string> = {
@@ -152,20 +154,57 @@ function Filters() {
   );
 }
 
-/** What an import found, in a sentence or two. */
+/** What was wrong with one place, or null when all of it could be read. */
+export function sourceProblem(source: HistoryImportSource): string | null {
+  const reason = source.message?.replace(/\.?$/, ".");
+  if (source.status !== "failed") return reason ?? null;
+  return `Couldn't read ${source.path}${reason ? `: ${reason}` : "."}`;
+}
+
+/** What an import added, and everything it couldn't read. */
 export function importSummary(report: HistoryImportReport): string {
-  const failed = report.sources.filter((s) => s.status === "failed");
+  const problems = report.sources.map(sourceProblem).filter((p) => p !== null);
   const found = report.sources.some((s) => s.status === "imported");
-  if (failed.length > 0) {
-    return `Couldn't read ${failed[0].path}: ${failed[0].message}`;
-  }
-  if (!found) {
-    return "Overtone didn't find any Serato play history on this computer.";
-  }
-  if (report.entries_added + report.entries_updated === 0) {
-    return "Already up to date.";
-  }
-  return `Added ${plural(report.entries_added, "track load")} from ${plural(report.sessions_added, "new session")}.`;
+  const added = !found
+    ? "Overtone didn't find any Serato play history on this computer."
+    : report.entries_added > 0
+      ? `Added ${plural(report.entries_added, "track load")} from ${plural(report.sessions_added, "new session")}.`
+      : report.entries_updated > 0
+        ? `Updated ${plural(report.entries_updated, "track load")}.`
+        : "Already up to date.";
+  const failed = report.sources.some((s) => s.status === "failed");
+  return [...(found || !failed ? [added] : []), ...problems].join(" ");
+}
+
+/** What the last look at Serato's files couldn't read. */
+function Problems() {
+  const checked = useHistory((s) => s.checked);
+  const refreshError = useHistory((s) => s.refreshError);
+  // A place that hasn't changed was reported when it was read. Its problem
+  // stays listed under Where it comes from.
+  const problems = (checked?.sources ?? [])
+    .filter((source) => source.status !== "unchanged")
+    .map(sourceProblem)
+    .filter((problem) => problem !== null);
+  if (refreshError) problems.push(refreshError);
+  if (problems.length === 0) return null;
+  return (
+    <div className="history-problems" role="status">
+      <TriangleAlert size={15} aria-hidden="true" />
+      <p>
+        {problems.join(" ")} Everything read before is still here.{" "}
+        <button
+          type="button"
+          className="link-button"
+          onClick={() =>
+            useHistory.setState({ level: "data", dataTab: "rules" })
+          }
+        >
+          See where history comes from
+        </button>
+      </p>
+    </div>
+  );
 }
 
 function FirstRun() {
@@ -230,11 +269,20 @@ export function HistoryView() {
         </p>
       )}
       {report && !started && <FirstRun />}
+      {started && <Problems />}
       {started && (
         <div className="history-level" data-stale={loading || undefined}>
-          {level === "overview" && <HistoryOverview report={report} />}
-          {level === "explore" && <HistoryExplore report={report} />}
-          {level === "data" && <HistoryData report={report} />}
+          <ShownContext value={shown}>
+            <KeptPanels
+              names={LEVELS}
+              current={level}
+              panels={{
+                overview: () => <HistoryOverview report={report} />,
+                explore: () => <HistoryExplore report={report} />,
+                data: () => <HistoryData report={report} />,
+              }}
+            />
+          </ShownContext>
         </div>
       )}
     </div>

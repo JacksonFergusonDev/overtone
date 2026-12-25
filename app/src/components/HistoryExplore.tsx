@@ -19,6 +19,7 @@ import {
   VERDICT_LABEL,
 } from "../lib/format";
 import {
+  byLuck,
   countOf,
   dayName,
   foldBpms,
@@ -41,6 +42,7 @@ import { useLibrary } from "../store/library";
 import { playTrack } from "../store/player";
 import { openTrackInspect, showVibe } from "../store/ui";
 import { Boxed, Columns, Figure, SetShape } from "./HistoryCharts";
+import { KeptPanels, useShown } from "./HistoryPanels";
 import { HistoryTable, type HistoryColumn } from "./HistoryTable";
 import { Search, Tabs } from "./HistoryView";
 import { InfoButton } from "./InfoButton";
@@ -65,11 +67,17 @@ export function HistoryExplore({ report }: { report: PlayHistoryReport }) {
         current={tab}
         onSelect={(next) => useHistory.setState({ exploreTab: next })}
       />
-      {tab === "tracks" && <Tracks report={report} />}
-      {tab === "artists" && <Artists report={report} />}
-      {tab === "sets" && <Sets report={report} />}
-      {tab === "transitions" && <TransitionsTab report={report} />}
-      {tab === "vibes" && <Vibes report={report} />}
+      <KeptPanels
+        names={TABS}
+        current={tab}
+        panels={{
+          tracks: () => <Tracks report={report} />,
+          artists: () => <Artists report={report} />,
+          sets: () => <Sets report={report} />,
+          transitions: () => <TransitionsTab report={report} />,
+          vibes: () => <Vibes report={report} />,
+        }}
+      />
     </>
   );
 }
@@ -83,25 +91,29 @@ function useOpen<T>(
   key: string | number | null,
   report: PlayHistoryReport,
 ): { found: T | null; missing: boolean; error: string | null } {
+  const shown = useShown();
   const [state, setState] = useState<{
     key: string | number | null;
+    report: PlayHistoryReport | null;
     found: T | null;
     error: string | null;
-  }>({ key: null, found: null, error: null });
+  }>({ key: null, report: null, found: null, error: null });
+  const loaded = state.key === key && state.report === report;
   useEffect(() => {
-    if (key === null) return;
+    if (key === null || !shown || loaded) return;
     let live = true;
     load().then(
-      (found) => live && setState({ key, found, error: null }),
+      (found) => live && setState({ key, report, found, error: null }),
       (error: unknown) =>
-        live && setState({ key, found: null, error: errorMessage(error) }),
+        live &&
+        setState({ key, report, found: null, error: errorMessage(error) }),
     );
     return () => {
       live = false;
     };
     // `load` only depends on the key and the report's query.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, report]);
+  }, [key, report, shown, loaded]);
   const current = state.key === key;
   return {
     found: current ? state.found : null,
@@ -293,7 +305,14 @@ function Panel({
         type="button"
         className="icon-button history-close"
         aria-label={`Close ${label.toLowerCase()}`}
-        onClick={onClose}
+        onClick={(event) => {
+          // The button is about to go, and the focus with it.
+          const list = event.currentTarget
+            .closest(".history-split")
+            ?.querySelector<HTMLElement>('[role="grid"]');
+          onClose();
+          list?.focus();
+        }}
       >
         <X size={15} aria-hidden="true" />
       </button>
@@ -562,7 +581,7 @@ const SET_COLUMNS: HistoryColumn<PlayedSet>[] = [
     title: (s) =>
       s.early
         ? "At the start of your history, every track looks new"
-        : "Tracks you had never played before",
+        : "Tracks not in your history before this set",
   },
   {
     id: "label",
@@ -689,7 +708,7 @@ function SetPanel({ id, report }: { id: number; report: PlayHistoryReport }) {
           </dd>
         </div>
         <div>
-          <dt>First plays</dt>
+          <dt>New to history</dt>
           <dd>{countOf(set.new_tracks, set.tracks)} tracks</dd>
         </div>
         {set.shared_with_previous !== null && (
@@ -871,7 +890,7 @@ function TransitionsTab({ report }: { report: PlayHistoryReport }) {
         <p className="dim">
           {pairs.length === 0
             ? "You haven't played one track straight into another in three different sets yet."
-            : `One track straight into another in at least 3 sets. A random order of your sets would give about ${Math.round(transitions.pairs_by_chance)}.`}
+            : `One track straight into another in at least 3 sets. A random order of your sets would give ${byLuck(transitions.pairs_by_chance)}.`}
         </p>
         {pairs.length > 0 && (
           <Boxed rows={pairs.length}>

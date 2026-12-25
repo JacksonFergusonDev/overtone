@@ -3,6 +3,7 @@ import type { HistoryTotals } from "../bindings/HistoryTotals";
 import { sortTracks } from "./sort";
 import { TRACKS } from "../test/fixtures";
 import {
+  byLuck,
   calendarWeeks,
   DEFAULT_RULES,
   dayName,
@@ -41,7 +42,9 @@ describe("play history wording", () => {
     expect(roughHours(0)).toBe("about 5 min");
     expect(roughHours(0.7 * hour)).toBe("about 40 min");
     expect(roughHours(hour)).toBe("about 1 hour");
-    expect(roughHours(7.4 * hour)).toBe("about 7 hours");
+    expect(roughHours(1.58 * hour)).toBe("about 1.5 hours");
+    expect(roughHours(7.4 * hour)).toBe("about 7.5 hours");
+    expect(roughHours(9.8 * hour)).toBe("about 10 hours");
     expect(roughHours(31 * hour)).toBe("about 30 hours");
     expect(roughHours(121 * hour)).toBe("about 120 hours");
     expect(percent(1, 1000)).toBe("under 1%");
@@ -61,7 +64,7 @@ describe("the query behind every number", () => {
     sets: "gig" as const,
     rules: DEFAULT_RULES,
   };
-  const now = new Date(2026, 1, 28, 12);
+  const now = new Date(2031, 5, 15, 12);
 
   it("only uses the dates of a custom period", () => {
     expect(historyQuery(filter, now)).toMatchObject({ from: null, to: null });
@@ -75,8 +78,8 @@ describe("the query behind every number", () => {
   it("counts periods back from today", () => {
     const from = (period: "year" | "quarter") =>
       historyQuery({ ...filter, period }, now).from;
-    expect(from("year")).toBe("2025-02-28");
-    expect(from("quarter")).toBe("2025-11-30");
+    expect(from("year")).toBe("2030-06-15");
+    expect(from("quarter")).toBe("2031-03-17");
   });
 });
 
@@ -103,6 +106,13 @@ it("lays days out in whole weeks from Monday", () => {
   expect(weeks[0].map((day) => day.plays)).toEqual([0, 0, 3, 0, 0, 0, 0]);
   expect(weeks[0][3].date).toBe("2024-02-29");
   expect(calendarWeeks([])).toEqual([]);
+  // A wrong date doesn't make a calendar of centuries, and the latest stays.
+  const long = calendarWeeks([
+    { date: "0999-01-01", plays: 1 },
+    { date: "2024-03-04", plays: 5 },
+  ]);
+  expect(long.length).toBeLessThanOrEqual(20 * 53);
+  expect(long.at(-1)?.[0]).toMatchObject({ date: "2024-03-04", plays: 5 });
 });
 
 it("sorts tracks by plays, with those never played as zero", () => {
@@ -118,4 +128,10 @@ it("sorts tracks by plays, with those never played as zero", () => {
   expect(
     sortTracks([a, b, c], tracks, { key: "plays", dir: "asc" }, played)[0],
   ).toBe(b);
+});
+
+it("says what luck gives without claiming a pair it doesn't expect", () => {
+  expect(byLuck(0.4)).toBe("fewer than 1");
+  expect(byLuck(1.3)).toBe("about 1");
+  expect(byLuck(9.7)).toBe("about 10");
 });

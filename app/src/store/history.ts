@@ -35,6 +35,10 @@ interface HistoryState {
   error: string | null;
   /** What the last import from the button found. */
   imported: HistoryImportReport | null;
+  /** What the last look at each place found, by the button or by itself. */
+  checked: HistoryImportReport | null;
+  /** Why the last look by itself didn't happen at all. */
+  refreshError: string | null;
   level: HistoryLevel;
   exploreTab: ExploreTab;
   dataTab: DataTab;
@@ -65,6 +69,8 @@ const initial = (): HistoryState => ({
   importing: false,
   error: null,
   imported: null,
+  checked: null,
+  refreshError: null,
   level: "overview",
   exploreTab: "tracks",
   dataTab: "habits",
@@ -152,7 +158,7 @@ export async function importHistory(): Promise<void> {
   useHistory.setState({ importing: true, imported: null });
   try {
     const imported = await backend.importPlayHistory(false);
-    useHistory.setState({ imported });
+    useHistory.setState({ imported, checked: imported, refreshError: null });
     await historyChanged();
   } catch (error) {
     notifyError(`Couldn't import play history: ${errorMessage(error)}`);
@@ -163,7 +169,7 @@ export async function importHistory(): Promise<void> {
 
 /**
  * Draws what is stored, then picks up anything new in places already imported
- * from. Quiet: a failure leaves the history as it was.
+ * from. A failure leaves the history as it was, and the page says so.
  */
 export async function openHistory(): Promise<void> {
   if (useHistory.getState().importing) return;
@@ -171,11 +177,7 @@ export async function openHistory(): Promise<void> {
   if (!useHistory.getState().report?.record.sources.length) return;
   try {
     const found = await backend.importPlayHistory(true);
-    for (const source of found.sources) {
-      if (source.status === "failed") {
-        console.warn(`Couldn't read play history: ${source.message}`);
-      }
-    }
+    useHistory.setState({ checked: found, refreshError: null });
     if (
       found.sessions_added + found.entries_added + found.entries_updated >
       0
@@ -183,7 +185,9 @@ export async function openHistory(): Promise<void> {
       await historyChanged();
     }
   } catch (error) {
-    console.warn(`Couldn't refresh play history: ${errorMessage(error)}`);
+    useHistory.setState({
+      refreshError: `Couldn't look for new sets: ${errorMessage(error)}`,
+    });
   }
 }
 

@@ -135,14 +135,19 @@ export function formatPace(seconds: number | null): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-/** Rounded, because it's an estimate: `about 40 min`, `about 120 hours`. */
+/** Rounded, because it's an estimate: `about 1.5 hours`, `about 120 hours`. */
 export function roughHours(ms: number): string {
   const minutes = ms / 60_000;
   if (minutes < 55)
     return `about ${Math.max(5, Math.round(minutes / 5) * 5)} min`;
   const hours = minutes / 60;
-  const step = hours < 10 ? 1 : hours < 50 ? 5 : 10;
+  const step = hours < 10 ? 0.5 : hours < 50 ? 5 : 10;
   return `about ${plural(Math.max(1, Math.round(hours / step) * step), "hour")}`;
+}
+
+/** How many luck alone gives: `about 3`, `fewer than 1`. */
+export function byLuck(expected: number): string {
+  return expected < 0.95 ? "fewer than 1" : `about ${Math.round(expected)}`;
 }
 
 /** `12 of 48`. */
@@ -191,6 +196,9 @@ export function binRows(bins: readonly HistoryBin[]): [string, number][] {
   return bins.map((bin) => [bin.label, bin.count]);
 }
 
+/** Past this the calendar drops its oldest weeks: one wrong date can't make it endless. */
+const MOST_WEEKS = 20 * 53;
+
 /** Every day from the first Monday to the last Sunday around the days. */
 export function calendarWeeks(
   days: readonly { date: string; plays: number }[],
@@ -199,8 +207,11 @@ export function calendarWeeks(
   const plays = new Map(days.map((day) => [day.date, day.plays]));
   // At noon, so a clock change can't skip or repeat a date.
   const cursor = new Date(`${days[0].date}T12:00:00`);
-  cursor.setDate(cursor.getDate() - ((cursor.getDay() + 6) % 7));
   const last = days[days.length - 1].date;
+  const oldest = new Date(`${last}T12:00:00`);
+  oldest.setDate(oldest.getDate() - (MOST_WEEKS - 1) * 7);
+  if (cursor < oldest) cursor.setTime(oldest.getTime());
+  cursor.setDate(cursor.getDate() - ((cursor.getDay() + 6) % 7));
   const weeks = [];
   while (isoDate(cursor) <= last) {
     const week = [];

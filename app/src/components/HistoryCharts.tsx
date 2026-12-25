@@ -560,12 +560,38 @@ export function SetShape({
   );
 }
 
+/** Scrolls to the right-hand end once, when the grid is first drawn. */
+const toEnd = (node: HTMLElement | null) => {
+  if (node) node.scrollLeft = node.scrollWidth;
+};
+
 export interface Cell {
   row: number;
   column: number;
   /** 0 to 1. 0 draws an empty cell. */
   shade: number;
   text: string;
+}
+
+/** From a fifth up, so the smallest amount is still visible. */
+const shadeColor = (shade: number) =>
+  `color-mix(in oklab, var(--accent) ${Math.round(22 + shade * 78)}%, var(--panel))`;
+
+/** What the shades of a grid mean, from none to the most. */
+export function ShadeKey({ none, most }: { none: string; most: string }) {
+  return (
+    <p className="history-key">
+      {none}
+      {[0, 0.05, 0.35, 0.65, 1].map((shade) => (
+        <span
+          key={shade}
+          aria-hidden="true"
+          style={shade > 0 ? { background: shadeColor(shade) } : undefined}
+        />
+      ))}
+      {most}
+    </p>
+  );
 }
 
 /** A grid of shaded cells: a calendar, a key matrix, sets against sets. */
@@ -590,63 +616,60 @@ export function CellGrid({
   fromEnd?: boolean;
 }) {
   const left = 52;
-  const width = left + columns * size;
+  const width = columns * size;
   const top = columnLabels ? 20 : 4;
   const height = top + rows * size;
   return (
-    <div
-      className="history-grid-scroll"
-      ref={(node) => {
-        if (fromEnd && node) node.scrollLeft = node.scrollWidth;
-      }}
-    >
-      <Marks label={label} texts={cells.map((mark) => mark.text)}>
-        {(current, enter) => (
-          <svg width={width} height={height} aria-hidden="true">
-            {Array.from({ length: rows }, (_, at) => (
-              <text
-                key={at}
-                className="history-axis"
-                x={left - 6}
-                y={top + at * size + size / 2 + 4}
-                textAnchor="end"
-              >
-                {rowLabels(at)}
-              </text>
-            ))}
-            {Array.from({ length: columnLabels ? columns : 0 }, (_, at) => (
-              <text
-                key={at}
-                className="history-axis"
-                x={left + at * size}
-                y={top - 6}
-              >
-                {columnLabels?.(at)}
-              </text>
-            ))}
-            {cells.map((cell, at) => (
-              <rect
-                key={at}
-                className={`history-cell${cell.shade === 0 ? " empty" : ""}${at === current ? " current" : ""}`}
-                style={
-                  cell.shade > 0
-                    ? // From a fifth up, so one play is still visible.
-                      {
-                        fill: `color-mix(in oklab, var(--accent) ${Math.round(22 + cell.shade * 78)}%, var(--panel))`,
-                      }
-                    : undefined
-                }
-                x={left + cell.column * size}
-                y={top + cell.row * size}
-                width={size - 2}
-                height={size - 2}
-                rx={2}
-                onPointerEnter={() => enter(at)}
-              />
-            ))}
-          </svg>
-        )}
-      </Marks>
+    <div className="history-cells">
+      {/* Outside what scrolls, so the rows keep their names. */}
+      <svg width={left} height={height} aria-hidden="true">
+        {Array.from({ length: rows }, (_, at) => (
+          <text
+            key={at}
+            className="history-axis"
+            x={left - 6}
+            y={top + at * size + size / 2 + 4}
+            textAnchor="end"
+          >
+            {rowLabels(at)}
+          </text>
+        ))}
+      </svg>
+      <div className="history-grid-scroll" ref={fromEnd ? toEnd : undefined}>
+        <Marks label={label} texts={cells.map((mark) => mark.text)}>
+          {(current, enter) => (
+            <svg width={width} height={height} aria-hidden="true">
+              {Array.from({ length: columnLabels ? columns : 0 }, (_, at) => (
+                <text
+                  key={at}
+                  className="history-axis"
+                  x={at * size}
+                  y={top - 6}
+                >
+                  {columnLabels?.(at)}
+                </text>
+              ))}
+              {cells.map((cell, at) => (
+                <rect
+                  key={at}
+                  className={`history-cell${cell.shade === 0 ? " empty" : ""}${at === current ? " current" : ""}`}
+                  style={
+                    cell.shade > 0
+                      ? { fill: shadeColor(cell.shade) }
+                      : undefined
+                  }
+                  x={cell.column * size}
+                  y={top + cell.row * size}
+                  width={size - 2}
+                  height={size - 2}
+                  rx={2}
+                  onPointerEnter={() => enter(at)}
+                />
+              ))}
+            </svg>
+          )}
+        </Marks>
+      </div>
     </div>
   );
 }

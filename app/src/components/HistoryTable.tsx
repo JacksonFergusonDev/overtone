@@ -1,6 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   useContext,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -83,8 +84,12 @@ export function HistoryTable<T>({
   });
   const template = columns.map((column) => column.width).join(" ");
   const focused = Math.min(cursor, sorted.length - 1);
+  const id = useId();
+  const items = virtualizer.getVirtualItems();
 
   const onKeyDown = (event: KeyboardEvent) => {
+    // A header or a link in a row has its own keys.
+    if (event.target !== event.currentTarget) return;
     const step = {
       ArrowDown: 1,
       ArrowUp: -1,
@@ -112,6 +117,14 @@ export function HistoryTable<T>({
       role="grid"
       aria-label={label}
       aria-rowcount={sorted.length + 1}
+      // Only a drawn row has an element to point at.
+      aria-activedescendant={
+        items.some((item) => item.index === focused)
+          ? `${id}-${focused}`
+          : undefined
+      }
+      tabIndex={0}
+      onKeyDown={onKeyDown}
     >
       <div role="rowgroup">
         <div
@@ -158,23 +171,17 @@ export function HistoryTable<T>({
           })}
         </div>
       </div>
-      <div
-        ref={scroll}
-        role="rowgroup"
-        className="history-rows"
-        tabIndex={0}
-        aria-label={`${label} rows`}
-        onKeyDown={onKeyDown}
-      >
+      <div ref={scroll} role="rowgroup" className="history-rows">
         <div
           style={{ height: virtualizer.getTotalSize(), position: "relative" }}
         >
-          {virtualizer.getVirtualItems().map((item) => {
+          {items.map((item) => {
             const row = sorted[item.index];
             const key = rowKey(row);
             return (
               <div
                 key={key}
+                id={`${id}-${item.index}`}
                 role="row"
                 aria-rowindex={item.index + 2}
                 aria-selected={onOpen ? key === current : undefined}

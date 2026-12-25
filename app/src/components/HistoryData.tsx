@@ -16,6 +16,7 @@ import { backend, errorMessage } from "../lib/backend";
 import { formatBpm, formatDateTime, plural } from "../lib/format";
 import {
   binRows,
+  byLuck,
   calendarWeeks,
   countOf,
   dayName,
@@ -48,11 +49,13 @@ import {
   DataTable,
   Figure,
   Legend,
+  ShadeKey,
   ShareCurve,
   type Cell,
 } from "./HistoryCharts";
+import { KeptPanels, useShown } from "./HistoryPanels";
 import { HistoryTable, type HistoryColumn } from "./HistoryTable";
-import { importSummary, Search, Tabs } from "./HistoryView";
+import { importSummary, Search, sourceProblem, Tabs } from "./HistoryView";
 
 const TABS: Record<DataTab, string> = {
   habits: "Habits",
@@ -74,12 +77,18 @@ export function HistoryData({ report }: { report: PlayHistoryReport }) {
         current={tab}
         onSelect={(next) => useHistory.setState({ dataTab: next })}
       />
-      {tab === "habits" && <Habits report={report} />}
-      {tab === "library" && <Library report={report} />}
-      {tab === "mixing" && <Mixing report={report} />}
-      {tab === "compare" && <Compare report={report} />}
-      {tab === "log" && <Log report={report} />}
-      {tab === "rules" && <Rules report={report} />}
+      <KeptPanels
+        names={TABS}
+        current={tab}
+        panels={{
+          habits: () => <Habits report={report} />,
+          library: () => <Library report={report} />,
+          mixing: () => <Mixing report={report} />,
+          compare: () => <Compare report={report} />,
+          log: () => <Log report={report} />,
+          rules: () => <Rules report={report} />,
+        }}
+      />
     </>
   );
 }
@@ -127,6 +136,7 @@ function Calendar({ report }: { report: PlayHistoryReport }) {
     const most = Math.max(...days.map((day) => day.plays), 1);
     return {
       weeks,
+      most,
       cells: weeks.flatMap((week, column) =>
         week.map(({ date, plays }, row): Cell => ({
           row,
@@ -164,6 +174,7 @@ function Calendar({ report }: { report: PlayHistoryReport }) {
             : "";
         }}
       />
+      <ShadeKey none="No plays" most={plural(cells.most, "play")} />
     </Figure>
   );
 }
@@ -238,12 +249,17 @@ function Overlap({ report }: { report: PlayHistoryReport }) {
             : ""
         }
       />
+      <ShadeKey
+        none="Nothing in common"
+        most={`${Math.round(most * 100)}% in common`}
+      />
     </Figure>
   );
 }
 
 function Habits({ report }: { report: PlayHistoryReport }) {
   const { concentration: lean, freshness, clock, totals } = report;
+  const early = report.sets.filter((set) => set.early).length;
   return (
     <div className="scroll-view">
       <Calendar report={report} />
@@ -302,8 +318,8 @@ function Habits({ report }: { report: PlayHistoryReport }) {
         topic="history.fresh"
         note={
           freshness.sets < MINIMUM.freshSets
-            ? `Not enough sets yet: this leaves out your first 10, when everything looks new, and needs ${MINIMUM.freshSets} more.`
-            : `${percent(freshness.new_tracks, freshness.tracks)} of tracks were first plays, over ${plural(freshness.sets, "set")}. Your first 10 sets are left out, because everything looks new at the start.`
+            ? `Not enough sets yet: ${freshness.sets} of ${MINIMUM.freshSets}, after the first 10 in your history, when everything looks new.`
+            : `${percent(freshness.new_tracks, freshness.tracks)} of tracks weren't in your history before the set, over ${plural(freshness.sets, "set")}.${early > 0 ? ` That leaves out ${plural(early, "set")} from the start of your history, when everything looks new.` : ""}`
         }
         table={{
           head: ["Set", "New", "Tracks"],
@@ -528,9 +544,12 @@ function Mixing({ report }: { report: PlayHistoryReport }) {
             bins={bpm.bins}
             unit="change"
             tick={(bin) =>
-              bin.startsWith("under")
-                ? bin.replace("under ", "<")
-                : bin.split(" ")[0]
+              // The bar beside Same leaves out no change.
+              bin.startsWith("0% to")
+                ? ">0%"
+                : bin.startsWith("under")
+                  ? bin.replace("under ", "<")
+                  : bin.split(" ")[0]
             }
           />
         )}
@@ -554,15 +573,24 @@ function Mixing({ report }: { report: PlayHistoryReport }) {
         }}
       >
         {keys.changes >= MINIMUM.matrixChanges && (
-          <CellGrid
-            label="Changes from each key into each key"
-            cells={cells}
-            rows={24}
-            columns={24}
-            size={20}
-            rowLabels={(at) => KEY_NAMES[at]}
-            columnLabels={(at) => (at % 2 === 0 ? KEY_NAMES[at] : "")}
-          />
+          <>
+            <CellGrid
+              label="Changes from each key into each key"
+              cells={cells}
+              rows={24}
+              columns={24}
+              size={20}
+              rowLabels={(at) => KEY_NAMES[at]}
+              columnLabels={(at) => (at % 2 === 0 ? KEY_NAMES[at] : "")}
+            />
+            <ShadeKey
+              none="None"
+              most={plural(
+                Math.max(...keys.matrix.map((move) => move.changes)),
+                "change",
+              )}
+            />
+          </>
         )}
       </Figure>
       <Figure
@@ -571,7 +599,7 @@ function Mixing({ report }: { report: PlayHistoryReport }) {
         note={
           together.tested === 0
             ? "This needs tracks that are each in at least 3 sets."
-            : `Tracks that share more sets than how often you play them explains. Overtone tested ${plural(together.tested, "pair")} and ${together.pairs.length === 1 ? "1 passed" : `${together.pairs.length} passed`}. Luck alone would pass about ${Math.max(1, Math.round(together.by_luck))}.`
+            : `Tracks that share more sets than how often you play them explains. Overtone tested ${plural(together.tested, "pair")} and ${together.pairs.length === 1 ? "1 passed" : `${together.pairs.length} passed`}. Luck alone would pass ${byLuck(together.by_luck)}.`
         }
       >
         {together.pairs.length > 0 && (
@@ -609,12 +637,14 @@ function sideQuery(choice: string, report: PlayHistoryReport): HistoryQuery {
 }
 
 function Compare({ report }: { report: PlayHistoryReport }) {
-  const { record, sets, query } = report;
+  const { record, sets } = report;
   const years = useMemo(() => {
     if (!record.first_date || !record.last_date) return [];
     const first = Number(record.first_date.slice(0, 4));
     const last = Number(record.last_date.slice(0, 4));
-    return Array.from({ length: last - first + 1 }, (_, at) => `${last - at}`);
+    // At most what a DJ could have, whatever the dates say.
+    const years = Math.min(last - first + 1, 50);
+    return Array.from({ length: years }, (_, at) => `${last - at}`);
   }, [record]);
   const choices = useMemo(
     () => [
@@ -631,23 +661,31 @@ function Compare({ report }: { report: PlayHistoryReport }) {
     choices[1]?.[0] ?? choices[0]?.[0] ?? "",
     choices[0]?.[0] ?? "",
   ];
+  const shown = useShown();
   const [found, setFound] = useState<HistoryComparison | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<unknown[]>([]);
+  const current = loaded[0] === a && loaded[1] === b && loaded[2] === report;
   useEffect(() => {
-    if (!a || !b) return;
+    if (!a || !b || !shown || current) return;
     let live = true;
     backend.comparePlayHistory(sideQuery(a, report), sideQuery(b, report)).then(
       (result) => {
         if (!live) return;
         setFound(result);
         setError(null);
+        setLoaded([a, b, report]);
       },
-      (err: unknown) => live && setError(errorMessage(err)),
+      (err: unknown) => {
+        if (!live) return;
+        setError(errorMessage(err));
+        setLoaded([a, b, report]);
+      },
     );
     return () => {
       live = false;
     };
-  }, [a, b, report, query]);
+  }, [a, b, report, shown, current]);
   const names = new Map(choices);
   const rows: [string, (side: HistoryComparison["a"]) => string][] = [
     ["Plays", (s) => s.totals.plays.toLocaleString()],
@@ -816,21 +854,29 @@ function Log({ report }: { report: PlayHistoryReport }) {
   const [reason, setReason] = useState<
     NotCounted | "" | "counted" | "unmatched"
   >("");
+  const shown = useShown();
+  const [loaded, setLoaded] = useState<PlayHistoryReport | null>(null);
   useEffect(() => {
+    if (!shown || loaded === report) return;
     let live = true;
     backend.playHistoryLog(report.query).then(
       (found) => {
         if (!live) return;
         setRows(found);
         setError(null);
+        setLoaded(report);
       },
-      (err: unknown) => live && setError(errorMessage(err)),
+      (err: unknown) => {
+        if (!live) return;
+        setError(errorMessage(err));
+        setLoaded(report);
+      },
     );
     return () => {
       live = false;
     };
-  }, [report]);
-  const shown = useMemo(() => {
+  }, [report, shown, loaded]);
+  const matching = useMemo(() => {
     const search = query.trim().toLowerCase();
     return (rows ?? []).filter(
       (row) =>
@@ -876,11 +922,11 @@ function Log({ report }: { report: PlayHistoryReport }) {
           ))}
           <option value="unmatched">Not found in your library</option>
         </select>
-        <span className="dim num">{plural(shown.length, "load")}</span>
+        <span className="dim num">{plural(matching.length, "load")}</span>
       </div>
       <HistoryTable
         label="Every load"
-        rows={shown}
+        rows={matching}
         columns={LOG_COLUMNS}
         rowKey={(row) => row.id}
         onOpen={(row) => {
@@ -996,6 +1042,7 @@ function Rules({ report }: { report: PlayHistoryReport }) {
   const rules = useHistory((s) => s.filter.rules);
   const importing = useHistory((s) => s.importing);
   const imported = useHistory((s) => s.imported);
+  const checked = useHistory((s) => s.checked);
   const [definitions, setDefinitions] = useState<Definition[]>([]);
   useEffect(() => {
     backend
@@ -1004,6 +1051,22 @@ function Rules({ report }: { report: PlayHistoryReport }) {
       .catch((error: unknown) => notifyError(errorMessage(error)));
   }, []);
   const { record, totals } = report;
+  // What the last look found, over what is known from an earlier one.
+  const looked = checked?.sources ?? [];
+  const failed = looked.filter((s) => s.status === "failed");
+  const sources = [
+    ...record.sources.map((source) => {
+      const now = looked.find((s) => s.path === source.path);
+      return { ...source, problem: now ? sourceProblem(now) : source.problem };
+    }),
+    ...failed
+      .filter((s) => !record.sources.some((known) => known.path === s.path))
+      .map((s) => ({
+        path: s.path,
+        imported_at: null,
+        problem: sourceProblem(s),
+      })),
+  ];
   const change = (patch: Partial<PlayRules>) =>
     setHistoryFilter({ rules: { ...rules, ...patch } });
   const changed = (Object.keys(DEFAULT_RULES) as (keyof PlayRules)[]).some(
@@ -1104,12 +1167,19 @@ function Rules({ report }: { report: PlayHistoryReport }) {
       <Export query={report.query} />
       <Figure title="Where it comes from">
         <ul className="history-lines">
-          {record.sources.map((source) => (
-            <li key={source.path}>
+          {sources.map((source) => (
+            <li key={source.path} className="history-source">
               <span className="history-path" title={source.path}>
                 {source.path}
               </span>
-              <span className="dim">{formatDateTime(source.imported_at)}</span>
+              <span className="dim">
+                {source.imported_at === null
+                  ? "Never read"
+                  : formatDateTime(source.imported_at)}
+              </span>
+              {source.problem && (
+                <span className="error-text">{source.problem}</span>
+              )}
             </li>
           ))}
         </ul>

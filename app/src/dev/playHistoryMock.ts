@@ -56,6 +56,15 @@ function count<T>(items: Iterable<T>): Map<T, number> {
   return out;
 }
 
+/** The bar for no change, between slower and faster. */
+const withSame = (all: HistoryBin[], count: number): HistoryBin[] => [
+  ...all.slice(0, all.length / 2),
+  { label: "Same", count },
+  ...all.slice(all.length / 2),
+];
+
+const HALF_MINUTES = Array.from({ length: 20 }, (_, at) => (at + 1) * 30);
+
 const median = (values: number[]) =>
   values.length
     ? [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]
@@ -431,8 +440,10 @@ export function createPlayHistoryMock(
       };
     });
     const squares = tracks.reduce((sum, t) => sum + t.plays ** 2, 0);
+    // Whether a track is gone goes by the whole record, whatever the filter.
+    const whole = sets({ ...query, sets: "all", from: null, to: null });
     const lastSet = new Map<string, number>();
-    found.forEach(([, loads], at) =>
+    whole.forEach(([, loads], at) =>
       loads.forEach((l) => lastSet.set(key(l), at)),
     );
     const artists = count(plays.map((l) => l.artist));
@@ -466,7 +477,7 @@ export function createPlayHistoryMock(
           return { method, entries: of(all), plays: of(plays) };
         }),
         on_deck: bins(
-          [5, 10, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600],
+          HALF_MINUTES,
           clock,
           all.filter((l) => l.marked).map((l) => l.seconds),
         ),
@@ -512,8 +523,8 @@ export function createPlayHistoryMock(
         .map((t) => ({
           song: t.song,
           sets: t.sets,
-          last_date: t.last_date,
-          sets_since: found.length - 1 - (lastSet.get(t.song.key) ?? 0),
+          last_date: day(whole[lastSet.get(t.song.key) ?? 0][1][0].at),
+          sets_since: whole.length - 1 - (lastSet.get(t.song.key) ?? 0),
         }))
         .filter((t) => t.sets >= 5 && t.sets_since >= 15),
       never_played: present.filter((t) => !played.has(t.id)).map((t) => t.id),
@@ -582,7 +593,14 @@ export function createPlayHistoryMock(
           same: steps.filter((s) => s === 0).length,
           within_six: steps.filter((s) => Math.abs(s) <= 6).length,
           within_six_by_chance: 0.24,
-          bins: bins([-10, -8, -6, -4, -2, 0, 2, 4, 6, 8, 10], signed, steps),
+          bins: withSame(
+            bins(
+              [-10, -8, -6, -4, -2, 0, 2, 4, 6, 8, 10],
+              signed,
+              steps.filter((s) => s !== 0),
+            ),
+            steps.filter((s) => s === 0).length,
+          ),
         },
       },
       together: {
@@ -649,7 +667,7 @@ export function createPlayHistoryMock(
         count: plays.filter((l) => l.deck === deck).length,
       })),
       pace: bins(
-        [30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330, 360, 480, 600],
+        HALF_MINUTES,
         clock,
         found.flatMap(([, l]) => gaps(l)),
       ),

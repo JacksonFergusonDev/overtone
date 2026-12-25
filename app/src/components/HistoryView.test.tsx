@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { HistoryQuery } from "../bindings/HistoryQuery";
 import { backend, resetBackend } from "../test/backendMock";
 import { TRACKS, VIBES } from "../test/fixtures";
+import { useHistory } from "../store/history";
 import { emptyHistory, historyOf } from "../test/playHistory";
 import { renderApp, resetStores } from "../test/render";
 
@@ -250,4 +251,142 @@ it("leaves the Plays column out without any history", async () => {
   await renderApp();
   await waitFor(() => expect(backend.playHistoryReport).toHaveBeenCalled());
   expect(screen.queryByRole("columnheader", { name: "Plays" })).toBeNull();
+});
+
+async function openTab(level: string, tab?: string) {
+  const { user } = await openPage();
+  await screen.findByRole("heading", { name: "Your most played" });
+  await user.click(screen.getByRole("tab", { name: level }));
+  if (tab) await user.click(screen.getByRole("tab", { name: tab }));
+  return user;
+}
+
+it("keeps searches, choices and loaded rows when switching tabs", async () => {
+  serve();
+  const user = await openTab("Explore");
+  const search = screen.getByRole("searchbox", { name: "Find a track" });
+  await user.type(search, "zz");
+  await user.click(screen.getByRole("tab", { name: "Artists" }));
+  expect(search).not.toBeVisible();
+  await user.click(screen.getByRole("tab", { name: "Data" }));
+  await user.click(screen.getByRole("tab", { name: "Compare" }));
+  const period = screen.getByRole("combobox", { name: "Compare" });
+  const options = within(period).getAllByRole<HTMLOptionElement>("option");
+  const other = options.find((o) => !o.selected) as HTMLOptionElement;
+  await user.selectOptions(period, other);
+  await user.click(screen.getByRole("tab", { name: "Log" }));
+  await screen.findByRole("grid", { name: "Every load" });
+  expect(backend.playHistoryLog).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole("tab", { name: "Compare" }));
+  expect(period).toBeVisible();
+  expect(period).toHaveValue(other.value);
+  await user.click(screen.getByRole("tab", { name: "Log" }));
+  await user.click(screen.getByRole("tab", { name: "Explore" }));
+  await user.click(screen.getByRole("tab", { name: "Tracks" }));
+  expect(search).toBeVisible();
+  expect(search).toHaveValue("zz");
+  expect(backend.playHistoryLog).toHaveBeenCalledOnce();
+});
+
+it("tells a screen reader which row the arrow keys reach", async () => {
+  serve();
+  const user = await openTab("Explore");
+  const grid = screen.getByRole("grid", { name: "Played tracks" });
+  grid.focus();
+  await user.keyboard("{ArrowDown}");
+  const active = () =>
+    document.getElementById(grid.getAttribute("aria-activedescendant") ?? "");
+  expect(active()).toBe(within(grid).getAllByRole("row")[2]);
+  await user.keyboard("{Enter}");
+  const panel = await screen.findByRole("complementary", {
+    name: "Track history",
+  });
+  await user.click(
+    within(panel).getByRole("button", { name: "Close track history" }),
+  );
+  expect(grid).toHaveFocus();
+  expect(active()).toBe(within(grid).getAllByRole("row")[2]);
+});
+
+it("shows what couldn't be read, beside what was added", async () => {
+  serve();
+  backend.importPlayHistory.mockResolvedValue({
+    sources: [
+      {
+        path: "/a/master.sqlite",
+        status: "imported",
+        sessions: 3,
+        message: "Couldn't read all of /a/master.sqlite: 1 time can't be right",
+      },
+      { path: "/b", status: "failed", sessions: 0, message: "Denied." },
+    ],
+    sessions_added: 1,
+    entries_added: 9,
+    entries_updated: 0,
+  });
+  const { user } = await openPage();
+  // The page looked by itself, and says so on every level.
+  const notice = await screen.findByText(/1 time can't be right\./);
+  expect(notice).toHaveTextContent("Couldn't read /b: Denied.");
+  await user.click(
+    within(notice).getByRole("button", {
+      name: "See where history comes from",
+    }),
+  );
+  const places = screen
+    .getByRole("heading", { name: /Where it comes from/ })
+    .closest("section") as HTMLElement;
+  expect(within(places).getByText("/b").closest("li")).toHaveTextContent(
+    /Never read.*Denied\./,
+  );
+  const partly = history.import(true).sources[0].path;
+  useHistory.setState({
+    checked: {
+      sources: [
+        {
+          path: partly,
+          status: "imported",
+          sessions: 3,
+          message: "One is off",
+        },
+      ],
+      sessions_added: 0,
+      entries_added: 0,
+      entries_updated: 0,
+    },
+  });
+  expect(await within(places).findByText("One is off.")).toBeInTheDocument();
+  await user.click(within(places).getByRole("button", { name: /Import/ }));
+  expect(
+    await within(places).findByText(
+      /^Added 9 track loads from 1 new session\. .*right\. Couldn't read \/b/,
+    ),
+  ).toBeInTheDocument();
+});
+
+it("says when it couldn't look for new sets", async () => {
+  serve();
+  backend.importPlayHistory.mockRejectedValue({
+    code: "library",
+    message: "The library is locked.",
+  });
+  await openPage();
+  expect(
+    await screen.findByText(
+      /Couldn't look for new sets: The library is locked/,
+    ),
+  ).toBeInTheDocument();
+});
+
+it("names the calendar's weekdays outside what scrolls, with a key", async () => {
+  serve();
+  await openTab("Data");
+  const calendar = screen
+    .getByRole("heading", { name: /Calendar/ })
+    .closest("section") as HTMLElement;
+  const monday = within(calendar).getByText("Mon");
+  expect(monday.closest(".history-grid-scroll")).toBeNull();
+  expect(within(calendar).getByText(/^No plays/)).toHaveTextContent(
+    /^No plays\d+ plays?$/,
+  );
 });
