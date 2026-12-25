@@ -813,3 +813,98 @@ fn a_batch_fails_only_when_nothing_succeeded() {
     let (ok, report) = run_json(&dir, &["repair", "--write"]);
     assert!(ok, "{report}");
 }
+
+/// Two sets a week apart, with one track in both.
+fn serato_history(path: &Path) {
+    use overtone_sync_serato::history::fixture::write_database;
+    use overtone_sync_serato::history::{HistoryEntry, HistorySession};
+    let sessions: Vec<HistorySession> =
+        [["hook", "a", "b", "c", "d"], ["hook", "e", "f", "g", "h"]]
+            .iter()
+            .zip([1_704_484_800, 1_704_484_800 + 7 * 86_400])
+            .map(|(names, start)| HistorySession {
+                started_at: start,
+                ended_at: Some(start + 1000),
+                entries: names
+                    .iter()
+                    .zip(0..)
+                    .map(|(name, at)| HistoryEntry {
+                        loaded_at: start + at * 200,
+                        released_at: Some(start + at * 200 + 300),
+                        deck: Some(at % 2 + 1),
+                        marked_played: true,
+                        path: Some(format!("/Old/{name}.mp3")),
+                        file_name: Some(format!("{name}.mp3")),
+                        title: Some((*name).to_owned()),
+                        ..HistoryEntry::default()
+                    })
+                    .collect(),
+                ..HistorySession::default()
+            })
+            .collect();
+    drop(write_database(path, &sessions).expect("serato database"));
+}
+
+#[test]
+fn play_history_is_imported_counted_and_exported() {
+    let dir = TempDir::new().expect("tempdir");
+    let master = dir.path().join("master.sqlite");
+    serato_history(&master);
+    let master = master.to_str().expect("utf-8");
+
+    // Nothing is read until the DJ asks.
+    let (ok, before) = run_json(&dir, &["history", "summary"]);
+    assert!(ok);
+    assert_eq!(before["record"]["entries"], 0);
+
+    let (ok, done) = run_json(&dir, &["history", "import", "--serato-master", master]);
+    assert!(ok, "{done}");
+    assert_eq!(
+        (&done["sessions_added"], &done["entries_added"]),
+        (&2.into(), &10.into())
+    );
+    let (_, again) = run_json(&dir, &["history", "import", "--serato-master", master]);
+    assert_eq!(again["entries_added"], 0);
+
+    let (_, summary) = run_json(&dir, &["history", "summary"]);
+    assert_eq!(summary["totals"]["plays"], 10);
+    assert_eq!(summary["totals"]["sets"], 2);
+    let (_, sets) = run_json(&dir, &["history", "sets"]);
+    let id = sets[0]["id"].to_string();
+
+    // Ignoring a set takes it out of every command alike.
+    let (ok, _) = run_json(&dir, &["history", "label", &id, "ignored"]);
+    assert!(ok);
+    let (_, summary) = run_json(&dir, &["history", "summary"]);
+    assert_eq!(summary["totals"]["plays"], 5);
+    let output = cli(&dir)
+        .args(["history", "export", "--table", "plays"])
+        .output()
+        .expect("run cli");
+    assert!(output.status.success(), "{output:?}");
+    let csv = String::from_utf8(output.stdout).expect("utf-8");
+    assert_eq!(csv.lines().count(), 6, "{csv}");
+
+    let (ok, error) = run_json(&dir, &["history", "tracks", "--since", "yesterday"]);
+    assert!(!ok);
+    assert_eq!(error["error"]["code"], "play_history");
+}
+
+#[test]
+fn a_damaged_history_is_reported_and_changes_nothing() {
+    let dir = TempDir::new().expect("tempdir");
+    let master = dir.path().join("master.sqlite");
+    std::fs::write(&master, b"not a database").expect("write");
+    let (_, done) = run_json(
+        &dir,
+        &[
+            "history",
+            "import",
+            "--serato-master",
+            master.to_str().expect("utf-8"),
+        ],
+    );
+    assert_eq!(done["sources"][0]["status"], "failed", "{done}");
+    assert_eq!(done["entries_added"], 0);
+    assert_eq!(std::fs::read(&master).expect("read"), b"not a database");
+}

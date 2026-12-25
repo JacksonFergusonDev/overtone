@@ -16,8 +16,8 @@ use clap::{Parser, Subcommand};
 use overtone_core::CoreError;
 
 use crate::commands::{
-    apple, audit, check, convert, duplicates, export, key_bpm, meta, repair, roots, scan, sync,
-    tag, tracks, vibes,
+    apple, audit, check, convert, duplicates, export, history, key_bpm, meta, repair, roots, scan,
+    sync, tag, tracks, vibes,
 };
 use crate::output::Output;
 
@@ -91,6 +91,9 @@ enum Command {
     /// for tracks whose files don't carry them. DJ app libraries are only
     /// read.
     KeyBpm(key_bpm::KeyBpmArgs),
+    /// Import what you've played from Serato and see what it says.
+    #[command(subcommand)]
+    History(history::HistoryCommand),
     /// Sync vibes to DJ software. Close the DJ app first.
     #[command(subcommand)]
     Sync(sync::SyncCommand),
@@ -152,6 +155,7 @@ fn run(cli: &Cli, out: &Output) -> Result<(), CoreError> {
         Command::Export(args) => export::run(&library, args, out),
         Command::Repair(args) => repair::run(&mut library, args, out),
         Command::KeyBpm(args) => key_bpm::run(&mut library, args, out),
+        Command::History(command) => history::run(&library, command, out),
         Command::Sync(command) => sync::run(&library, command, out),
         Command::Apple(apple::AppleCommand::Map(args)) => apple::map(&mut library, args, out),
         Command::Check(_) | Command::Apple(_) => {
