@@ -119,6 +119,7 @@ CODECS: dict[str, Codec] = {
         _ffmpeg("aac_at_256", "aac", "m4a", "aac_at", 256),
         _ffmpeg("aac_ff_128", "aac", "m4a", "aac", 128),
         _ffmpeg("aac_ff_256", "aac", "m4a", "aac", 256),
+        _ffmpeg("aac_ff_320", "aac", "m4a", "aac", 320),
         Codec(
             "heaac_64",
             "aac",
@@ -155,12 +156,50 @@ HONEST = (
     "mp3_v0",
     "aac_at_128",
     "aac_at_256",
+    "aac_ff_128",
+    "aac_ff_256",
+    "aac_ff_320",
     "opus_128",
     "vorbis_q5",
 )
-FAKE_SOURCES = ("mp3_96", "mp3_128", "mp3_160", "mp3_192", "aac_at_128", "opus_96")
-FAKE_TARGETS = ("mp3_320", "mp3_v0", "aac_at_256")
-TRANSCODES = tuple(name for name in CODECS if name not in ("mp3_96", "mp3_160"))
+FAKE_SOURCES = (
+    "mp3_96",
+    "mp3_128",
+    "mp3_160",
+    "mp3_192",
+    "aac_at_128",
+    "aac_ff_128",
+    "opus_96",
+)
+FAKE_TARGETS = ("mp3_320", "mp3_v0", "aac_at_256", "aac_ff_256")
+TRANSCODES = tuple(
+    name for name in CODECS if name not in ("mp3_96", "mp3_160", "aac_ff_320")
+)
+
+
+def _side(gain: float) -> str:
+    """An ffmpeg filter that scales the difference between the two channels."""
+    near, far = 0.5 + gain / 2, 0.5 - gain / 2
+    return f"pan=stereo|c0={near}*c0+{far}*c1|c1={far}*c0+{near}*c1"
+
+
+# Old-recording stand-in: a gentle band limit and a little hiss.
+_VINTAGE = (
+    "highpass=f=80,lowpass=f=10000:p=2,lowpass=f=10000:p=2,"
+    "aeval=exprs=val(ch)+0.004*(random(ch)-0.5):c=same"
+)
+# Genuine material that isn't ordinary stereo, to make honest encodes from.
+SHAPES = {
+    "dual_mono": _side(0.0),
+    "one_channel": "pan=mono|c0=0.5*c0+0.5*c1",
+    "near_mono": _side(0.003),
+    "narrow": _side(0.1),
+    "lowpassed": "lowpass=f=12000:p=2,lowpass=f=12000:p=2",
+    "vintage": _VINTAGE,
+    "vintage_mono": f"{_VINTAGE},{_side(0.0)}",
+}
+# Which of those are also made into fakes.
+FAKE_SHAPES = ("dual_mono", "one_channel")
 
 
 def _pcm(bits: int = 16, filters: str = "") -> Stage:
@@ -304,6 +343,36 @@ def variants(shape: SourceShape, tools: Mapping[str, str]) -> list[Variant]:
                     codec.kbps,
                 )
             )
+    for shape_name, filters in SHAPES.items():
+        for key in ("mp3_256", "mp3_320"):
+            out.append(
+                Variant(
+                    f"honest_{shape_name}_{key}",
+                    "honest_lossy",
+                    (_pcm(16, filters), *CODECS[key].stages),
+                    CODECS[key].family,
+                    CODECS[key].kbps,
+                )
+            )
+    for shape_name in FAKE_SHAPES:
+        shaped = _pcm(16, SHAPES[shape_name])
+        low, high = CODECS["mp3_128"], CODECS["mp3_320"]
+        out.append(
+            _transcode(
+                f"mp3_320_{shape_name}",
+                "mp3_320",
+                stages=(shaped, *_decode(high)),
+            )
+        )
+        out.append(
+            Variant(
+                f"up_{shape_name}_mp3_128_to_mp3_320",
+                "fake_bitrate",
+                (shaped, *low.stages, _pcm(16), *high.stages),
+                low.family,
+                low.kbps,
+            )
+        )
     for source in FAKE_SOURCES:
         for target in FAKE_TARGETS:
             low, high = CODECS[source], CODECS[target]

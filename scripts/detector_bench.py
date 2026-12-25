@@ -140,8 +140,18 @@ def clone(source: Path, target: Path) -> None:
             ["cp", "-c", str(source), str(target)], capture_output=True
         )
         if done.returncode == 0:
+            unlock(target)
             return
     shutil.copyfile(source, target)
+
+
+def unlock(copy: Path) -> None:
+    """Clears the file flags `cp -c` carries over, so that the clone of a file
+    locked in Finder can be deleted. Only ever called on a clone."""
+    # macOS and BSD only.
+    chflags = getattr(os, "chflags", None)
+    if chflags is not None:
+        chflags(copy, 0)
 
 
 def probe(ffprobe: str, path: Path, lossy: bool = False) -> Row | None:
@@ -334,6 +344,19 @@ def sample(sources: Sequence[Row], split: str, seed: int, count: int) -> list[Ro
         merged += [(i / len(members), name, member) for i, member in enumerate(members)]
     merged.sort(key=lambda item: (item[0], item[1], item[2]["id"]))
     return [member for _, _, member in merged[:count]]
+
+
+def unused(sources: Sequence[Row], work: Path, labels: Sequence[str]) -> list[Row]:
+    """The sources in no group that the runs `labels` made variants from, for a
+    fresh held-out sample once an earlier one has been looked at."""
+    cluster = {s["id"]: s["cluster"] for s in sources}
+    spent: set[str] = set()
+    for label in labels:
+        rows = read_jsonl(work / "results" / label / "variants.jsonl")
+        if not rows:
+            raise SystemExit(f"No variants were scored as {label}")
+        spent |= {cluster[r["source"]] for r in rows if r["source"] in cluster}
+    return [s for s in sources if s["cluster"] not in spent]
 
 
 # --- Scoring ------------------------------------------------------------------
@@ -846,15 +869,11 @@ def render(genuine: Sequence[Row], variants: Sequence[Row]) -> str:
 
 
 def render_lossy(rows: Sequence[Row]) -> str:
-    """How many of your own high-bitrate MP3 and AAC files are flagged, by
-    the spectral rules alone and with the model's bitrate check."""
+    """How many of your own high-bitrate MP3 and AAC files are flagged."""
     if not rows:
         return ""
-    alone = [
-        row | {"verdict": row["spectral_verdict"] or row["verdict"]} for row in rows
-    ]
     return "\n## Your own high-bitrate lossy files\n" + stats.genuine_table(
-        [("spectral rules", alone), ("with the bitrate check", list(rows))]
+        [("MP3 and AAC", list(rows))]
     )
 
 
@@ -967,6 +986,13 @@ def parser() -> argparse.ArgumentParser:
                 help="score the same files with another build too",
             )
             command.add_argument(
+                "--skip-used",
+                action="append",
+                default=[],
+                metavar="LABEL",
+                help="leave out every group an earlier run made variants from",
+            )
+            command.add_argument(
                 "--variants",
                 default="",
                 help="only variants whose name matches this regex",
@@ -1017,6 +1043,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args.split == "all":
         raise SystemExit("`run` needs --split dev or heldout")
     tools = find_tools(recipes.REQUIRED_TOOLS, recipes.OPTIONAL_TOOLS)
+    sources = unused(sources, work, args.skip_used)
     chosen = sample(sources, args.split, meta["seed"], args.sources)
     write_meta(
         work,

@@ -4,7 +4,9 @@ checked, and a fake stands in for them and for the Rust driver."""
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -53,7 +55,9 @@ def test_variant_names_are_unique_and_cover_the_fake_families() -> None:
         "fake_bitrate",
     }
     fake_bitrate = [v for v in made if v.family == "fake_bitrate"]
-    assert len(fake_bitrate) == len(recipes.FAKE_SOURCES) * len(recipes.FAKE_TARGETS)
+    assert len(fake_bitrate) == len(recipes.FAKE_SOURCES) * len(
+        recipes.FAKE_TARGETS
+    ) + len(recipes.FAKE_SHAPES)
     # The source of a fake bitrate file is its true quality.
     assert {v.kbps for v in fake_bitrate} <= {96, 128, 160, 192}
     assert all(v.codec for v in made if v.is_fake and v.family != "upsampled")
@@ -109,6 +113,20 @@ def test_a_resampled_variant_goes_to_the_other_rate() -> None:
 def test_padded_variants_go_through_16_bits() -> None:
     made = {v.name: v for v in recipes.variants(CD, TOOLS)}
     assert [s.bits for s in made["mp3_320_pad24"].stages if s.tool == "pcm"] == [16, 24]
+
+
+def test_honest_encodes_cover_mono_narrow_and_old_material() -> None:
+    made = {v.name: v for v in recipes.variants(CD, TOOLS)}
+    for shape in recipes.SHAPES:
+        variant = made[f"honest_{shape}_mp3_320"]
+        assert variant.family == "honest_lossy"
+        assert not variant.is_fake
+        # Shaped before the only lossy stage.
+        assert [s.tool for s in variant.stages] == ["pcm", "lame"]
+    assert made["honest_aac_ff_256"].family == "honest_lossy"
+    assert made["mp3_320_dual_mono"].is_fake
+    assert made["up_one_channel_mp3_128_to_mp3_320"].kbps == 128
+    assert made["up_aac_ff_128_to_aac_ff_256"].family == "fake_bitrate"
 
 
 def test_containers_are_stable_and_all_used() -> None:
@@ -366,6 +384,21 @@ def test_the_work_folder_may_not_be_inside_the_source(tmp_path: Path) -> None:
     assert not (tmp_path / "music").exists()
 
 
+@pytest.mark.skipif(not hasattr(os, "chflags"), reason="file flags are BSD only")
+def test_the_clone_of_a_locked_file_can_be_deleted(tmp_path: Path) -> None:
+    source, copy = tmp_path / "locked.flac", tmp_path / "copy.flac"
+    source.write_bytes(b"audio")
+    chflags = getattr(os, "chflags")  # noqa: B009 (not in Linux's `os`)
+    chflags(source, stat.UF_IMMUTABLE)
+    try:
+        bench.clone(source, copy)
+        copy.unlink()
+        # The original keeps its lock.
+        assert getattr(source.stat(), "st_flags") & stat.UF_IMMUTABLE  # noqa: B009
+    finally:
+        chflags(source, 0)
+
+
 def test_a_partial_line_is_skipped(tmp_path: Path) -> None:
     path = tmp_path / "rows.jsonl"
     path.write_text(json.dumps({"id": "a"}) + '\n{"id": "b', encoding="utf-8")
@@ -454,10 +487,20 @@ def test_report_renders_every_section() -> None:
         assert heading in text
 
 
-def test_lossy_files_are_shown_with_and_without_the_bitrate_check() -> None:
-    passed = row("pass", spectral_verdict="pass")
-    flagged_by_model = row("warning", spectral_verdict="pass")
-    text = bench.render_lossy([passed, flagged_by_model])
-    assert "| spectral rules | 2 | 0 | 0 | 2 |" in text
-    assert "| with the bitrate check | 2 | 0 | 1 | 1 |" in text
+def test_your_own_lossy_files_are_counted() -> None:
+    text = bench.render_lossy([row("pass"), row("warning")])
+    assert "| MP3 and AAC | 2 | 0 | 1 | 1 |" in text
     assert bench.render_lossy([]) == ""
+
+
+def test_a_fresh_sample_leaves_out_every_group_already_used(tmp_path: Path) -> None:
+    sources = [source(i, cluster=f"c{i // 2}") for i in range(6)]
+    results = tmp_path / "results" / "old"
+    results.mkdir(parents=True)
+    bench.write_jsonl(results / "variants.jsonl", [{"source": "s002"}])
+    left = [s["id"] for s in bench.unused(sources, tmp_path, ["old"])]
+    # s003 shares s002's group.
+    assert left == ["s000", "s001", "s004", "s005"]
+    assert len(bench.unused(sources, tmp_path, [])) == 6
+    with pytest.raises(SystemExit):
+        bench.unused(sources, tmp_path, ["typo"])
