@@ -857,6 +857,77 @@ fn rekordbox_opening_right_before_a_change_is_never_a_success() {
     }
 }
 
+/// The worst that can happen in that moment: Rekordbox writes a lot and
+/// quits, and its WAL ends up beside a database it doesn't belong to.
+#[test]
+fn a_database_damaged_in_the_window_is_called_that_and_can_be_restored() {
+    let mut damaged = 0;
+    for at in 0..Job::Sync.changes_to_rekordbox() {
+        let world = Job::Sync.world(Target::RekordboxDb);
+        // Enough for the sync and the app to use the same new pages.
+        let tracks: Vec<_> = world.library.tracks().expect("tracks");
+        let tracks: Vec<_> = tracks.iter().map(|track| track.id).collect();
+        for number in 0..50 {
+            let vibe = format!("Extra {number}").parse().expect("vibe");
+            let vibe = world.library.create_vibe(&vibe).expect("vibe");
+            world.library.assign_vibe(&tracks, vibe.id).expect("assign");
+        }
+        let session = Rc::new(RefCell::new(None));
+        let intrude = {
+            let (session, path) = (session.clone(), world.path.clone());
+            move || {
+                let mut app = AppSession::open(&path).expect("open");
+                app.add_tags(400).expect("write");
+                session.replace(Some(app));
+            }
+        };
+        let (result, _) = run_while_in_window(at, intrude, || world.sync());
+        let err = result.expect_err("never a success");
+        assert_eq!(err.code(), "sync_interrupted", "at {at}");
+        session.take().expect("it opened").leave();
+        let whole = || {
+            let dir = TempDir::new().expect("tempdir");
+            let copy = dir.path().join("master.db");
+            std::fs::copy(&world.path, &copy).expect("copy");
+            let wal = world.data.join("master.db-wal");
+            if wal.exists() {
+                std::fs::copy(wal, dir.path().join("master.db-wal")).expect("copy");
+            }
+            MasterDb::open(&copy)
+                .and_then(|db| db.check_integrity())
+                .is_ok()
+        };
+        let found = world.recover().remove(0);
+        assert_eq!(found.damaged, !whole(), "at {at}: {found:?}");
+        if !found.damaged {
+            assert!(!found.message.contains("damaged"), "{found:?}");
+            continue;
+        }
+        damaged += 1;
+        assert_eq!(found.state, InterruptedState::NeedsDecision);
+        for part in ["is damaged", "won't repair it", "Restore the backup"] {
+            assert!(found.message.contains(part), "{part}: {found:?}");
+        }
+        let blocked = world.sync().expect_err("blocked");
+        assert!(blocked.to_string().contains("is damaged"), "{blocked}");
+        let run = found.run_id.expect("it's in the history");
+        keep_current_with(
+            &world.library,
+            &world.folders,
+            &ProtectedRoots::none(),
+            None,
+            &found.id,
+        )
+        .expect("keep");
+        assert!(!whole(), "keeping it repairs nothing");
+        world.restore(&BackupRef::Run(run)).expect("restore");
+        assert_has_session(&world.path, 0, "restored");
+        world.sync().expect("and syncing works again");
+        assert!(world.is_synced());
+    }
+    assert!(damaged > 0, "no window damages it anymore");
+}
+
 #[test]
 fn an_app_that_opens_partway_stops_every_job_until_it_quits() {
     for target in [Target::Serato, Target::RekordboxDb, Target::Traktor] {

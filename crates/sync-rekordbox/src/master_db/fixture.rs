@@ -273,6 +273,12 @@ impl AppSession {
         format!("Session {number}")
     }
 
+    /// Quits while the files at the path are no longer the ones it opened.
+    /// Whatever SQLite thinks of that, the app is gone.
+    pub fn leave(self) {
+        let _ = self.conn.close();
+    }
+
     /// Quits, which folds the WAL into the database and deletes it.
     pub fn close(self) -> Result<(), RekordboxError> {
         self.conn.close().map_err(|(_, err)| err)?;

@@ -341,6 +341,20 @@ pub(crate) fn copy_writable(from: &Path, to: &Path) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Whether the database at `path`, read with the WAL beside it, is damaged.
+/// Looks at a copy.
+pub(crate) fn is_damaged(path: &Path) -> Result<bool, CoreError> {
+    if !path.is_file() {
+        return Ok(false);
+    }
+    let (_dir, copy) = working_copy(path)?;
+    match MasterDb::open(&copy).and_then(|db| db.check_integrity()) {
+        Ok(()) => Ok(false),
+        Err(err) if err.is_damage() => Ok(true),
+        Err(err) => Err(err.into()),
+    }
+}
+
 fn require_file(path: &Path) -> Result<(), CoreError> {
     if path.is_file() {
         return Ok(());

@@ -21,4 +21,14 @@ message: string,
 /**
  * The files from before it.
  */
-backup_path: string | null, };
+backup_path: string | null, 
+/**
+ * The run in this library's sync history, once Overtone has tried to
+ * settle it. Its backup can be restored after keeping the files.
+ */
+run_id: number | null, 
+/**
+ * Whether it left a database that is damaged, which keeping the current
+ * files doesn't repair.
+ */
+damaged: boolean, };

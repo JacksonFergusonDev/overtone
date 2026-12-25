@@ -168,6 +168,7 @@ If Overtone or your Mac stops during a sync, Overtone finishes or undoes the syn
 
 - **The DJ app is open, or the drive isn't connected:** quit the app or connect the drive, then choose **Try again**.
 - **The files have changed since:** Overtone leaves them alone. Choose **Keep current files…** to carry on with them. The files from before the sync stay in the backup folder.
+- **The Rekordbox database is damaged:** this can happen if Rekordbox opens at the exact moment Overtone replaces its database. Keeping the current files doesn't repair it. Choose **Restore backup…** to go back to the database from before the sync.
 
 ## Keyboard shortcuts
 

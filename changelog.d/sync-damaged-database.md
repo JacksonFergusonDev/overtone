@@ -1,0 +1,1 @@
+- If Rekordbox opens at the exact moment Overtone replaces its database and damages it, Overtone now says so and offers to restore the backup from before the sync.

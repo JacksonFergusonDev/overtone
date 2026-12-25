@@ -2,12 +2,13 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 use overtone_core::CoreError;
+use overtone_core::dj_write::{self, InterruptedWrite};
 use overtone_core::fs::{FsError, ProtectedRoots};
 use overtone_core::library::{Library, SyncRun, SyncStatus};
 use overtone_core::model::DjApp;
 use overtone_core::rekordbox_db::{self, RekordboxTagAction};
 use overtone_core::restore::{self, BackupRef, RestoreAction, RestorePlan, SyncBackup};
-use overtone_core::{dj_write, sync, traktor};
+use overtone_core::{sync, traktor};
 use overtone_sync_serato::{FileAction, SeratoSyncPlan, SmartCrateSummary};
 use serde::Serialize;
 
@@ -361,11 +362,8 @@ fn recover(library: &Library, args: &RecoverArgs, out: &Output) -> Result<(), Co
             if let Some(backup) = &interrupted.backup_path {
                 println!("  Backup from before it: {backup}");
             }
-            if !interrupted.state.is_settled() {
-                println!(
-                    "  To keep the files as they are now: overtone-cli sync recover --keep {}",
-                    interrupted.id
-                );
+            if let Some(steps) = next_steps(interrupted) {
+                println!("{steps}");
             }
         }
         if !args.write {
@@ -378,6 +376,22 @@ fn recover(library: &Library, args: &RecoverArgs, out: &Output) -> Result<(), Co
         out.finish_batch(settled, found.len() - settled);
     }
     Ok(())
+}
+
+/// The commands that settle an interrupted write that needs you.
+fn next_steps(write: &InterruptedWrite) -> Option<String> {
+    let keep = format!("overtone-cli sync recover --keep {}", write.id);
+    if write.damaged {
+        let backup = match (write.run_id, &write.backup_path) {
+            (Some(id), _) => id.to_string(),
+            (None, Some(path)) => format!("\"{path}\""),
+            (None, None) => return None,
+        };
+        return Some(format!(
+            "  To restore the backup, quit Rekordbox and run these two commands:\n    {keep}\n    overtone-cli sync restore {backup} --write"
+        ));
+    }
+    (!write.state.is_settled()).then(|| format!("  To keep the files as they are now: {keep}"))
 }
 
 /// Warns, on stderr, about tracks in vibes that DJ apps may refuse to
@@ -712,4 +726,38 @@ fn print_plans(plans: &[SeratoSyncPlan]) {
         }
     }
     println!("Dry run: nothing was written.");
+}
+
+#[cfg(test)]
+mod tests {
+    use overtone_core::dj_write::InterruptedState;
+
+    use super::*;
+
+    #[test]
+    fn a_damaged_database_comes_with_the_commands_that_restore_it() {
+        let mut write = InterruptedWrite {
+            id: "42".to_owned(),
+            app: Some(DjApp::Rekordbox),
+            target: "/rekordbox/master.db".to_owned(),
+            started_at: None,
+            restoring: false,
+            state: InterruptedState::NeedsDecision,
+            message: String::new(),
+            backup_path: Some("/my backups/1".to_owned()),
+            run_id: Some(7),
+            damaged: true,
+        };
+        let steps = next_steps(&write).expect("steps");
+        assert!(steps.contains("sync recover --keep 42\n"), "{steps}");
+        assert!(steps.contains("sync restore 7 --write"), "{steps}");
+        write.run_id = None;
+        let steps = next_steps(&write).expect("steps");
+        assert!(steps.contains("sync restore \"/my backups/1\" --write"));
+        write.damaged = false;
+        let steps = next_steps(&write).expect("steps");
+        assert!(!steps.contains("sync restore"), "{steps}");
+        write.state = InterruptedState::Undone;
+        assert_eq!(next_steps(&write), None);
+    }
 }

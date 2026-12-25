@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
-use crate::rekordbox_parked;
+use crate::{rekordbox_db, rekordbox_parked};
 
 /// Where backups and journals of interrupted writes are kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -319,12 +319,12 @@ impl<'a> Writer<'a> {
             return Ok(Some(found));
         };
         let was_done = write.is_done();
-        if was_done
-            && self
-                .library
-                .sync_run(record.run_id)?
-                .is_some_and(|run| run.target == found.target && run.status != SyncStatus::Running)
-        {
+        let run = self
+            .library
+            .sync_run(record.run_id)?
+            .filter(|run| run.target == found.target);
+        found.run_id = run.as_ref().map(|run| run.id);
+        if was_done && run.is_some_and(|run| run.status != SyncStatus::Running) {
             let _ = write.close();
             return Ok(None);
         }
@@ -394,6 +394,24 @@ impl<'a> Writer<'a> {
                 ),
             ),
         };
+        if found.state == InterruptedState::NeedsDecision && record.kind == WriteKind::RekordboxDb {
+            match rekordbox_db::is_damaged(write.target()) {
+                Ok(false) => {}
+                Ok(true) => {
+                    found.damaged = true;
+                    found.message = format!(
+                        "Overtone stopped partway through {what} to {target}, and the database is damaged, most likely because Rekordbox opened at that moment. Keeping the current files won't repair it. Restore the backup from before that instead.{backup}"
+                    );
+                }
+                Err(err) => {
+                    use std::fmt::Write as _;
+                    let _ = write!(
+                        found.message,
+                        " Overtone couldn't check whether the database is damaged: {err}."
+                    );
+                }
+            }
+        }
         if found.state.is_settled() {
             let done = found.state == InterruptedState::Finished;
             self.library.settle_sync_run(
@@ -461,6 +479,12 @@ pub struct InterruptedWrite {
     pub message: String,
     /// The files from before it.
     pub backup_path: Option<String>,
+    /// The run in this library's sync history, once Overtone has tried to
+    /// settle it. Its backup can be restored after keeping the files.
+    pub run_id: Option<i64>,
+    /// Whether it left a database that is damaged, which keeping the current
+    /// files doesn't repair.
+    pub damaged: bool,
 }
 
 impl InterruptedWrite {
@@ -488,6 +512,8 @@ fn describe(write: &OpenWrite) -> InterruptedWrite {
         state: InterruptedState::Pending,
         message: String::new(),
         backup_path: write.backup_dir().map(|dir| dir.display().to_string()),
+        run_id: None,
+        damaged: false,
     };
     found.message = format!(
         "Overtone stopped partway through {} to {}.",
@@ -528,6 +554,8 @@ fn unreadable(id: String, reason: &str) -> InterruptedWrite {
             "Overtone stopped partway through writing to a DJ app, but its record of that can't be read ({reason}). Preview a sync to see what is different now."
         ),
         backup_path: None,
+        run_id: None,
+        damaged: false,
     }
 }
 

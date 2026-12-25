@@ -186,7 +186,7 @@ interface Internal {
   roots: LibraryRoot[];
   waveforms: Map<number, WaveformPeaks>;
   history: SyncRun[];
-  /** Set with `?interrupted` in the address. */
+  /** Set with `?interrupted` or `?interrupted=damaged` in the address. */
   interrupted: InterruptedWrite[];
   /** Crate sizes as last synced to Serato, by vibe id. */
   synced: Map<number, number>;
@@ -379,21 +379,7 @@ function generate(): Internal {
     roots,
     waveforms: new Map(),
     history: [],
-    interrupted: new URLSearchParams(window.location.search).has("interrupted")
-      ? [
-          {
-            id: "mock-interrupted",
-            app: "rekordbox",
-            target: "/mock/Pioneer/rekordbox/master.db",
-            started_at: Date.now() - 3_600_000,
-            restoring: false,
-            state: "waiting_for_app",
-            message:
-              "Overtone stopped partway through a sync to /mock/Pioneer/rekordbox/master.db. Quit Rekordbox, and Overtone will finish it.",
-            backup_path: "/mock/backups/rekordbox-db/1",
-          },
-        ]
-      : [],
+    interrupted: mockInterrupted(),
     synced: new Map(),
     rekordboxExported: null,
     traktorSynced: null,
@@ -404,6 +390,30 @@ function generate(): Internal {
     nextVibeId: vibes.length + 1,
     nextRootId: 3,
   };
+}
+
+function mockInterrupted(): InterruptedWrite[] {
+  const kind = new URLSearchParams(window.location.search).get("interrupted");
+  if (kind === null) return [];
+  const damaged = kind === "damaged";
+  const target = "/mock/Pioneer/rekordbox/master.db";
+  const backup = "/mock/backups/rekordbox-db/1";
+  return [
+    {
+      id: "mock-interrupted",
+      app: "rekordbox",
+      target,
+      started_at: Date.now() - 3_600_000,
+      restoring: false,
+      state: damaged ? "needs_decision" : "waiting_for_app",
+      message: damaged
+        ? `Overtone stopped partway through a sync to ${target}, and the database is damaged, most likely because Rekordbox opened at that moment. Keeping the current files won't repair it. Restore the backup from before that instead. The files from before it are in ${backup}.`
+        : `Overtone stopped partway through a sync to ${target}. Quit Rekordbox, and Overtone will finish it.`,
+      backup_path: backup,
+      run_id: damaged ? 1 : null,
+      damaged,
+    },
+  ];
 }
 
 function waveformFor(id: number): WaveformPeaks {

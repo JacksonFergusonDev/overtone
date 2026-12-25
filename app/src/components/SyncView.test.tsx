@@ -430,6 +430,8 @@ const INTERRUPTED = {
   state: "waiting_for_app" as const,
   message: "Quit Rekordbox, and Overtone will finish it.",
   backup_path: null,
+  run_id: null,
+  damaged: false,
 };
 
 describe("Restoring a backup", () => {
@@ -568,6 +570,42 @@ describe("Interrupted syncs", () => {
     );
     await waitFor(() =>
       expect(screen.queryByText(INTERRUPTED.message)).not.toBeInTheDocument(),
+    );
+  });
+
+  it("offer the backup when they left the database damaged", async () => {
+    const damaged = {
+      ...INTERRUPTED,
+      state: "needs_decision",
+      message: "The database is damaged.",
+      run_id: 7,
+      damaged: true,
+    };
+    backend.recoverSyncs.mockResolvedValue([damaged]);
+    backend.planSyncRestore.mockResolvedValue(RESTORE);
+    const { user } = await openSync();
+    await user.click(
+      await screen.findByRole("button", { name: "Keep current files…" }),
+    );
+    let dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("this doesn't repair it");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(backend.keepInterruptedSync).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Restore backup…" }));
+    dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("You lose changes made in Rekordbox");
+    backend.recoverSyncs.mockResolvedValue([]);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Restore backup" }),
+    );
+    expect(
+      await screen.findByText("Rekordbox backup restored."),
+    ).toBeInTheDocument();
+    expect(backend.keepInterruptedSync).toHaveBeenCalledWith(damaged.id);
+    expect(backend.applySyncRestore).toHaveBeenCalledWith(7, RESTORE.token);
+    await waitFor(() =>
+      expect(screen.queryByText(damaged.message)).not.toBeInTheDocument(),
     );
   });
 

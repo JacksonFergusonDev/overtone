@@ -93,6 +93,8 @@ pub(crate) fn inspect(
             state: InterruptedState::Pending,
             message,
             backup_path: source.map(|folder| folder.display().to_string()),
+            run_id: None,
+            damaged: false,
         },
         repair,
     )))

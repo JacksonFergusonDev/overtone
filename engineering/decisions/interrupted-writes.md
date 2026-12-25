@@ -55,7 +55,11 @@ Opening a database can take a WAL out from under Overtone or put one beside a fi
 
 If the app opens before anything was replaced, the write is dropped and nothing has changed. After that, Overtone stops where it is, keeps the journal and the backup, and doesn't try to put files back under an open app. The error tells you to quit the app without making changes. Recovery finishes the write if the app left the files alone, and asks you if it didn't.
 
-**What remains:** the app can open the files in the moment between the last check and the rename, which are one system call apart. Nothing can lock Rekordbox, Serato, or Traktor out, so that can't be closed. Overtone sees it at the next check and never reports a success, but changes the app makes in such a session can be lost. The backup holds everything from before the write.
+**What remains:** the app can open the files in the moment between the last check and the rename, which are one system call apart. Nothing can lock Rekordbox, Serato, or Traktor out, so that can't be closed. Overtone sees it at the next check and never reports a success, but changes the app makes in such a session can be lost. If Rekordbox writes enough and quits, its WAL can also end up beside a `master.db` it doesn't belong to, which leaves the database damaged. When an interrupted write to `master.db` needs a decision, recovery runs `integrity_check` on a copy. If that fails, the app and the CLI say that the database is damaged and that keeping it won't repair it, and offer to restore the backup, which holds everything from before the write. A passing check doesn't prove that nothing was lost: a small leftover WAL can fit the new database well enough to pass, so recovery still asks and still names the backup.
+
+An app that opens, writes, and quits between the last check and the rename would go unnoticed: the new database is intact, but what the app wrote is lost and isn't in the backup.
+
+**Possible later step, not built:** hard-link the old file before the rename, then test the bytes SQLite uses for shared locks on that link. If they are held, the app has the old file open, and Overtone can swap it back before the app writes.
 
 ## Recovery
 

@@ -40,7 +40,11 @@ export function InterruptedSyncs({ onChanged }: { onChanged: () => void }) {
       title: "Keep the files as they are?",
       body: `Overtone stops trying to finish this and leaves every file${
         write.target ? ` in ${write.target}` : ""
-      } the way it is now. Preview a sync afterwards to see what is different.${
+      } the way it is now. ${
+        write.damaged
+          ? "The database is damaged, and this doesn't repair it."
+          : "Preview a sync afterwards to see what is different."
+      }${
         write.backup_path
           ? ` The files from before it stay in ${write.backup_path}.`
           : ""
@@ -55,6 +59,29 @@ export function InterruptedSyncs({ onChanged }: { onChanged: () => void }) {
     }
     onChanged();
   };
+  const restore = async (write: InterruptedWrite, runId: number) => {
+    const ok = await confirmAction({
+      title: "Restore the backup of this damaged database?",
+      body: `Overtone replaces ${write.target} with the backup from before ${
+        write.restoring ? "the restore" : "the sync"
+      }. You lose changes made in Rekordbox since then. Overtone backs up the damaged files first. Keep Rekordbox closed until it finishes.`,
+      confirmLabel: "Restore backup",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await backend.keepInterruptedSync(write.id);
+      const plan = await backend.planSyncRestore(runId);
+      await backend.applySyncRestore(runId, plan.token);
+      notify("Rekordbox backup restored.");
+    } catch (error) {
+      notifySyncError(
+        "Couldn't restore the backup. Try again from History",
+        error,
+      );
+    }
+    onChanged();
+  };
   return interrupted.map((write) => (
     <div key={write.id} className="banner banner-warn" role="alert">
       <p>{write.message}</p>
@@ -62,6 +89,15 @@ export function InterruptedSyncs({ onChanged }: { onChanged: () => void }) {
         <button type="button" className="btn btn-small" onClick={onChanged}>
           Try again
         </button>
+        {write.damaged && write.run_id !== null && (
+          <button
+            type="button"
+            className="btn btn-small btn-danger"
+            onClick={() => void restore(write, write.run_id!)}
+          >
+            Restore backup…
+          </button>
+        )}
         <button
           type="button"
           className="btn btn-small"
