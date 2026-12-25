@@ -144,6 +144,7 @@ impl World {
 
     /// Opens the world in `dir`, creating it the first time.
     fn at(target: Target, dir: &Path) -> Self {
+        fixture::use_fast_keys();
         let data = dir.join("data");
         let fresh = !data.exists();
         let mut library = Library::open(&dir.join("library.sqlite")).expect("library");
@@ -687,6 +688,12 @@ impl Job {
         }
     }
 
+    /// How many files it replaces or deletes, one by one.
+    fn changes_to_rekordbox(self) -> usize {
+        let world = self.world(Target::RekordboxDb);
+        run_while_in_window(usize::MAX, || {}, || self.run(&world, &open)).1
+    }
+
     /// Runs it. Recovery that isn't finished counts as an error too.
     fn run(
         self,
@@ -731,10 +738,9 @@ fn assert_has_session(path: &Path, tags: usize, what: &str) {
 
 /// Rekordbox opens the live database at every point of a job. The process
 /// check either sees it or doesn't, since the check can be wrong.
-#[test]
-fn rekordbox_opening_the_database_partway_loses_nothing() {
+fn rekordbox_opens_during(job: Job) {
     let target = Target::RekordboxDb;
-    for job in Job::ALL {
+    {
         let points = {
             let world = job.world(target);
             run_while(usize::MAX, || {}, || job.run(&world, &open)).1
@@ -796,16 +802,28 @@ fn rekordbox_opening_the_database_partway_loses_nothing() {
     }
 }
 
+#[test]
+fn rekordbox_opening_the_database_during_a_sync_loses_nothing() {
+    rekordbox_opens_during(Job::Sync);
+}
+
+#[test]
+fn rekordbox_opening_the_database_during_a_restore_loses_nothing() {
+    rekordbox_opens_during(Job::Restore);
+}
+
+#[test]
+fn rekordbox_opening_the_database_during_a_recovery_loses_nothing() {
+    rekordbox_opens_during(Job::Recovery);
+}
+
 /// The one moment nothing can guard: Rekordbox opens after the last check
 /// and before the change. That is seen right after, so it's never called a
 /// success, and the journal and the backup stay.
 #[test]
 fn rekordbox_opening_right_before_a_change_is_never_a_success() {
     for job in Job::ALL {
-        let changes = {
-            let world = job.world(Target::RekordboxDb);
-            run_while_in_window(usize::MAX, || {}, || job.run(&world, &open)).1
-        };
+        let changes = job.changes_to_rekordbox();
         assert!(changes > 2, "{job:?}: {changes}");
         for at in 0..changes {
             let world = job.world(Target::RekordboxDb);

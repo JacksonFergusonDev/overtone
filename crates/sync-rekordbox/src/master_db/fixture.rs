@@ -50,6 +50,21 @@ const USER_TAGS: &[(&str, i64, &str, &str)] = &[
     ("1003", 1, "Warmup", "3"),
 ];
 
+/// Makes this process create and open databases with a cheap key derivation,
+/// which otherwise takes most of a test that opens many. Call it before the
+/// first database is made. Such a process can't read a real `master.db`.
+///
+/// SQLCipher keeps this per process, and this module is only compiled for
+/// tests, so the app and the CLI always use Rekordbox's own setting.
+pub fn use_fast_keys() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        Connection::open_in_memory()
+            .and_then(|conn| conn.execute_batch("PRAGMA cipher_default_kdf_iter = 1000;"))
+            .expect("SQLCipher accepts its own setting");
+    });
+}
+
 fn open_new(path: &Path) -> Result<Connection, RekordboxError> {
     let conn = Connection::open(path)?;
     conn.execute_batch(&format!("PRAGMA key = '{}';", passphrase()))?;
