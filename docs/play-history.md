@@ -29,7 +29,7 @@ When a number could be luck, the page says what luck alone would give. With only
 
 ## Label your sets
 
-Choose a set under **Explore**, **Sets**, and label it **Gig** or **Practice** to filter by it later. **Ignored** takes a set out of every number, such as a night when someone else used your computer. You can find it again with the **Ignored** button above the list. A label stays with that night when you change the rules.
+Choose a set under **Explore**, **Sets**, and label it **Gig** or **Practice** to filter by it later. **Ignored** takes a set out of every number, such as a night when someone else used your computer. You can find it again with the **Ignored** button above the list. A label stays with that night when you change the rules. If you label a set while you're still playing it, tracks you play later in the same Serato session aren't part of the label and still count.
 
 ## Tracks that aren't in your library
 

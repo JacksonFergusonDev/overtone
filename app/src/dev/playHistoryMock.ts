@@ -764,7 +764,16 @@ export function createPlayHistoryMock(
   function log(query: HistoryQuery): HistoryLogRow[] {
     const counted = new Set(sets(query).flatMap(([, l]) => l.map((x) => x.id)));
     return all
-      .filter((l) => verdict(l, query) !== null || counted.has(l.id))
+      .filter((l) => {
+        if (verdict(l, query) === null) return counted.has(l.id);
+        const date = day(l.at);
+        return (
+          query.sets === "all" &&
+          query.set === null &&
+          (!query.from || date >= query.from) &&
+          (!query.to || date <= query.to)
+        );
+      })
       .map((l) => ({
         id: l.id,
         date: day(l.at),

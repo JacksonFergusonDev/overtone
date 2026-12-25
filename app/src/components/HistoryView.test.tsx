@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { HistoryQuery } from "../bindings/HistoryQuery";
 import { backend, resetBackend } from "../test/backendMock";
 import { TRACKS, VIBES } from "../test/fixtures";
+import { DEFAULT_RULES } from "../lib/playHistory";
 import { useHistory } from "../store/history";
 import { emptyHistory, historyOf } from "../test/playHistory";
 import { renderApp, resetStores } from "../test/render";
@@ -389,4 +390,22 @@ it("names the calendar's weekdays outside what scrolls, with a key", async () =>
   expect(within(calendar).getByText(/^No plays/)).toHaveTextContent(
     /^No plays\d+ plays?$/,
   );
+});
+
+it("keeps the made-up log to the period, counted or not", () => {
+  const made = historyOf(() => ({ tracks: TRACKS, vibes: VIBES }));
+  const query: HistoryQuery = {
+    rules: DEFAULT_RULES,
+    sets: "all",
+    set: null,
+    from: null,
+    to: null,
+  };
+  const skipped = made.log(query).filter((row) => row.not_counted !== null);
+  const date = skipped[Math.floor(skipped.length / 2)].date;
+  const rows = made.log({ ...query, from: date, to: date });
+  expect(rows.some((row) => row.not_counted !== null)).toBe(true);
+  expect(
+    rows.filter((row) => row.not_counted !== null && row.date !== date),
+  ).toEqual([]);
 });

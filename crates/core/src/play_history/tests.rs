@@ -952,6 +952,25 @@ fn a_label_holds_whatever_the_rules_make_of_the_night() {
 }
 
 #[test]
+fn a_track_after_an_ignored_set_is_not_its_repeat() {
+    let first = night(START, &["a", "b", "c", "d", "e"]);
+    let library = imported(std::slice::from_ref(&first));
+    let set = all(&library).sets[0].id;
+    let query = HistoryQuery::default();
+    let label = Some(SetLabel::Ignored);
+    label_set(&library, &history(&library), &query, set, label).expect("label");
+    // The same session goes on, from the track the ignored set ended with.
+    let session = night(START, &["a", "b", "c", "d", "e", "e", "f"]);
+    import(&library, &serato(&[session]).sources, NOW + 2).expect("import");
+    assert_eq!(all(&library).totals.plays, 2);
+    let log = history(&library).log(&query).expect("log");
+    assert!(
+        log.iter()
+            .all(|row| row.not_counted != Some(NotCounted::Repeat))
+    );
+}
+
+#[test]
 fn sets_with_different_labels_never_become_one() {
     // Three groups of five, 40 minutes apart.
     let mut session = night(START, &["a", "b", "c", "d", "e"]);

@@ -288,18 +288,23 @@ impl History {
         let max_gap = i64::from(rules.max_gap_minutes) * 60_000;
         let mut runs: Vec<Run> = Vec::new();
         for (session, entries) in by_session.iter().enumerate() {
-            let mut last: Option<(usize, UnixMillis)> = None;
+            let mut last: Option<(usize, UnixMillis, bool)> = None;
             let mut open = false;
             for &at in entries {
                 let entry = &self.entries[at].entry;
                 let song = self.matches[at].0;
+                let label = self.labels.get(&self.entries[at].id).copied();
+                let ignored = label == Some(SetLabel::Ignored);
                 let verdict = if entry.marked_played == Some(false) {
                     Some(NotCounted::NotMarked)
                 } else if let Some(released_at) = entry.released_at {
                     if released_at - entry.loaded_at < min_ms {
                         Some(NotCounted::TooShort)
-                    } else if last.is_some_and(|(previous, when)| {
-                        previous == song && entry.loaded_at - when <= REPEAT_WITHIN_MS
+                    } else if last.is_some_and(|(previous, when, was_ignored)| {
+                        // An ignored play can't take the place of one that counts.
+                        previous == song
+                            && was_ignored == ignored
+                            && entry.loaded_at - when <= REPEAT_WITHIN_MS
                     }) {
                         Some(NotCounted::Repeat)
                     } else {
@@ -312,8 +317,8 @@ impl History {
                 if verdict.is_some() {
                     continue;
                 }
-                let gap = last.map(|(_, when)| entry.loaded_at - when);
-                last = Some((song, entry.loaded_at));
+                let gap = last.map(|(_, when, _)| entry.loaded_at - when);
+                last = Some((song, entry.loaded_at, ignored));
                 let track = self.songs[song].track.map(|t| &self.tracks[t]);
                 let play = Play {
                     entry: at,
@@ -333,7 +338,6 @@ impl History {
                                 .and_then(|k| overtone_model::MusicalKey::parse(&k.raw))
                         }),
                 };
-                let label = self.labels.get(&self.entries[at].id).copied();
                 match runs.last_mut() {
                     Some(run)
                         if open
