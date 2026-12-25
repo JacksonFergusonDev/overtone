@@ -72,6 +72,7 @@
 - [Desktop-to-mobile companion sync plan](plans/desktop-companion-sync.md)
 - [Home server sync plan](plans/home-server-sync.md)
 - [Serverless file sync + oplog plan (deferred)](plans/syncthing-oplog-sync.md)
+- [Serato play history plan](plans/play-history.md)
 
 ## Spikes
 
