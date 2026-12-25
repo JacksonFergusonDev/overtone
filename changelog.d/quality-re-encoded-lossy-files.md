@@ -1,1 +1,1 @@
-- Quality checks now flag an MP3 or AAC file of 224 kbps or more that sounds like a much lower bitrate, such as a 128 kbps download saved again at 320 kbps, when the trained model is on.
+- Quality checks now flag an MP3 or AAC file of 224 kbps or more that sounds like a much lower bitrate, such as a 128 kbps download saved again at 320 kbps. Audits of those files take longer.

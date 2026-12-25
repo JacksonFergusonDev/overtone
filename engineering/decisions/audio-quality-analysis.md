@@ -164,7 +164,7 @@ Cost: on 42 lossless files from `local/music` (single thread, warm cache, loudne
 
 ### Limitations
 
-- Resampled, time-stretched, or otherwise processed lossy sources lose the grid, and Opus, Vorbis, and AAC short blocks or other frame sizes aren't searched. A clean search therefore only clears 19.6-20.8 kHz walls, and those 13 files are listed for a listening check.
+- Resampled, time-stretched, or otherwise processed lossy sources lose the grid (version 8 [recovers 44.1/48 kHz conversions](#analyzer-version-8-resampled-grids-and-re-encoded-lossy-files)), and Opus, Vorbis, and AAC short blocks or other frame sizes aren't searched. A clean search therefore only clears 19.6-20.8 kHz walls, and those 13 files are listed for a listening check.
 - A track that is mostly one sample-exact lossy loop could in principle show a grid. None did on `local/`.
 - Two segments are scanned per hypothesis. A transcode whose two scanned segments are both dense, loud passages can be missed; one of 24 synthetic transcodes needed the lower 16 kHz band limit to be found.
 
@@ -195,7 +195,7 @@ Measured December 23, 2026:
 
 Decided December 10, 2026, after the [lossprint benchmark](../spikes/quality-detection-survey.md#lossprint-benchmark) and the maintainer's review of the files it flagged.
 
-**Choice.** WAV, AIFF, and FLAC files are also scored by [lossprint](https://github.com/maxdjohnson/lossprint) 1.1.0 (`lossprint` crate, pinned with `=`; MIT code, MIT weights per the [model card](https://huggingface.co/maxdj/lossprint)). It is a 1.4M-parameter CRNN on log spectrograms, run in pure Rust with `tract`, model embedded in the crate and checked by SHA-256 at build time. No other usable model was found (see the survey). It reads ALAC no more than it reads lossy files, so ALAC and lossy files are left to the spectral rules and the frame grid. The training audio's source isn't stated; the weights' own license is MIT.
+**Choice.** WAV, AIFF, and FLAC files are also scored by [lossprint](https://github.com/maxdjohnson/lossprint) 1.1.0 (`lossprint` crate, pinned with `=`; MIT code, MIT weights per the [model card](https://huggingface.co/maxdj/lossprint)). It is a 1.4M-parameter CRNN on log spectrograms, run in pure Rust with `tract`, model embedded in the crate and checked by SHA-256 at build time. No other usable model was found (see the survey). It reads ALAC no more than it reads lossy files, so ALAC and lossy files are left to the spectral rules and the frame grid (since [version 8](#analyzer-version-8-resampled-grids-and-re-encoded-lossy-files), high-bitrate MP3 and AAC files are also scored, for the bitrate estimate only). The training audio's source isn't stated; the weights' own license is MIT.
 
 **Why.** On 66 synthetic transcodes it was right every time, including the MP3 V0 and AAC 256 encodes of one source our frame grid misses and MP3s made from a 19 kHz low-passed copy. On `local/` it agreed with all 10 lossless Suspects, scored 12 of the 13 steep 20 kHz Warnings at 0.000 (the 13th at 0.005), called one Warning Opus at 106 kbps, and flagged 7 Pass files. The maintainer judged at least 4 of the 7 likely fake by spectrogram: a soft low-pass near 16 kHz that loud content still crosses, a shape our 20 dB wall rule doesn't catch.
 
@@ -275,6 +275,18 @@ On `local/`, 91 files declare 24 or 32 bits. The 9 tracks of the Soul Mass Trans
 ### Results on the library
 
 `ot audit --all` at version 5 on a copy of `local/`: 1,089 pass, 33 warning, 24 suspect, 5 inconclusive, the same verdicts as version 4. No track there has the Opus edge.
+
+## Analyzer version 8: resampled grids and re-encoded lossy files
+
+Decided December 24, 2026, from the [detector benchmark](../spikes/lossless-detector-benchmark.md), which records the measurements, the rejected ideas, and the false alarm rates before and after. Both rules were chosen on its development files and checked once on its held-out files.
+
+**Frame grid after resampling.** A lossy decode converted between 44.1 and 48 kHz loses its grid at the new rate. When a 44.1 or 48 kHz lossless file shows no grid, the sampled segments are converted to the other rate (`analysis/frame_grid/resample.rs`, a windowed-sinc filter, 48 half-taps, Kaiser beta 10) and searched again. The converter lands each output sample on an instant of the original sample grid, so the encoder's frame alignment survives. Segments are now captured at 9,600 samples so that 8,192 remain after conversion; the native search still reads the first 8,192. A grid found this way is Suspect like any other, and the reason names both rates. In a resampled time stretch or pitch change there is no rate to convert back to, so those are still left to the model.
+
+**Re-encoded lossy files.** The model hears every MP3 and AAC file as lossy, so its probability says nothing about them, but its bitrate estimate does: it follows the lowest-quality generation. An MP3 or AAC file declaring 224 kbps or more (`HIGH_BITRATE_CLAIM_KBPS`) is scored, and an estimate under 180 kbps (`REENCODED_BELOW_KBPS`) raises a Pass or Inconclusive to **Warning** and a Warning to **Suspect**. A Suspect keeps its verdict and gains the note. The opinion is stored only when it flags, so the inspector shows nothing new for other lossy files.
+
+`second_opinion::weigh` is the one place an opinion enters a report: the analyzer, a spectrogram redraw that reuses a stored opinion, and the benchmark's rejudging all call it.
+
+On a clone of `local/music` (1,151 files), version 7 gives 1,082 pass, 38 warning, 26 suspect and 5 inconclusive, and version 8 gives 1,079, 36, 31 and 5: five 320 kbps MP3 Warnings become Suspect and three such Passes become Warning. Those three keep content to about 20.2 kHz and have estimates of 158 to 179 kbps, so listen to them first. Scoring the high-bitrate MP3 and AAC files makes this pass about 47% longer there, without loudness and key analysis ([cost](../spikes/lossless-detector-benchmark.md#changes-in-analyzer-version-8)).
 
 ## FLAD assessment
 
