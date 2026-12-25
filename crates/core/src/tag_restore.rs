@@ -240,7 +240,7 @@ mod tests {
     use overtone_library::ScannedTrack;
     use overtone_testkit::{Fixture, Signal, TempLibrary};
 
-    use super::files::m4a::{M4a, itunes_item, text_item};
+    use super::files::m4a::{M4a, atom, data, itunes_item, text_item};
     use super::files::{flac_with_blocks, id3_tag, mp3, text, vorbis_block};
     use super::*;
     use crate::tags::{
@@ -344,6 +344,36 @@ mod tests {
         assert_eq!(report.written, vec![id], "{:?}", report.failed);
         let report = restore_original_comments(&mut temp.library, &[id], &roots);
         assert_eq!(report.written, vec![id], "{:?}", report.failed);
+        assert_eq!(fs::read(&path).expect("read"), original);
+    }
+
+    #[test]
+    fn an_unreadable_value_shows_in_the_preview_and_comes_back() {
+        let (mut temp, id, path) = m4a(vec![
+            text_item(b"\xa9day", "June 2015"),
+            atom(b"\xa9cmt", &data(0, b"binary")),
+        ]);
+        let original = fs::read(&path).expect("read");
+        let roots = ProtectedRoots::none();
+        temp.library
+            .set_user_field(id, MetadataField::Year, Some("1987"))
+            .expect("set");
+        let plan = plan_tag_writes(&temp.library, &[id]).expect("plan");
+        assert_eq!(plan[0].changes[0].before.as_deref(), Some("June 2015"));
+        let report = apply_tag_writes(&mut temp.library, &plan, &roots, None, &|_| {});
+        assert_eq!(report.written, vec![id], "{:?}", report.failed);
+
+        let comment = CommentChange {
+            track_id: id,
+            path: path.display().to_string(),
+            before: Some("(a value Overtone can't read)".into()),
+            after: Some("#warmup".into()),
+        };
+        let report = apply_vibe_mirroring(&mut temp.library, &[comment], &roots);
+        assert_eq!(report.written, vec![id], "{:?}", report.failed);
+
+        restore_original_tags(&mut temp.library, &[id], &roots);
+        restore_original_comments(&mut temp.library, &[id], &roots);
         assert_eq!(fs::read(&path).expect("read"), original);
     }
 

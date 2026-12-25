@@ -35,7 +35,7 @@ overtone-cli meta apply
 overtone-cli meta apply --write
 ```
 
-The first command previews each file's changes; `--write` writes them. Name tracks or add `--vibe <vibe>` to write only some. Overtone writes title, artist, album, album artist, remixer, label, genre, year, BPM, key, grouping, catalog number, ISRC, release date, and track and disc numbers into MP3, M4A, WAV, AIFF, and FLAC files. Store genre stays in Overtone. A release date must be `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`.
+The first command previews each file's changes; `--write` writes them. A value the file holds but Overtone can't read, such as a date written as `June 2015`, shows as the current value, so you can see what would be replaced. Name tracks or add `--vibe <vibe>` to write only some. Overtone writes title, artist, album, album artist, remixer, label, genre, year, BPM, key, grouping, catalog number, ISRC, release date, and track and disc numbers into MP3, M4A, WAV, AIFF, and FLAC files. Store genre stays in Overtone. A release date must be `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`.
 
 M4A files store track and disc numbers as numbers only, so `3` and `3/12` work but `A1` is refused. Some M4A files can't be written safely: fragmented files (as some streaming downloads are), encrypted (copy protected) files, and files whose tags use Apple's newer keyed layout. Overtone leaves them untouched and says why.
 

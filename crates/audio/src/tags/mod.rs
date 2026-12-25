@@ -32,7 +32,7 @@ use crate::AudioError;
 pub use fields::{
     FieldEdit, WRITABLE_FIELDS, accepts_value, reads_as, restore_values, stored_value, write_fields,
 };
-pub use original::{Original, Restored, capture_original, restore_originals};
+pub use original::{Original, Restored, capture_original, restore_originals, shown_value};
 pub use read::parse_bpm;
 pub use vibes::{apply_vibes_to_comment, hashtags_in};
 pub use write::write_comment;

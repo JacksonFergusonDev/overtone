@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use overtone_audio::tags::{
     FieldEdit, WRITABLE_FIELDS, WriteOutcome, capture_original, read_metadata, reads_as,
-    stored_value, write_fields,
+    shown_value, stored_value, write_fields,
 };
 use overtone_fs::ProtectedRoots;
 use overtone_library::Library;
@@ -98,7 +98,8 @@ pub fn plan_tag_writes(
             })
             .map(|value| FieldWrite {
                 field: value.field,
-                before: value.field.file_value(&tags),
+                // Text the scanner can't read still shows.
+                before: shown_value(path, value.field, value.field.file_value(&tags)),
                 after: value.value,
             })
             .collect();
@@ -164,7 +165,7 @@ fn apply_one(
     let path = Path::new(&track.path);
     let tags = read_metadata(path).map_err(core)?.tags;
     for change in &plan.changes {
-        if change.field.file_value(&tags) != change.before {
+        if shown_value(path, change.field, change.field.file_value(&tags)) != change.before {
             return Err(stale(&plan.path, change.field.as_str()));
         }
     }

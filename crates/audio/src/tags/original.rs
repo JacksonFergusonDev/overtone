@@ -26,6 +26,9 @@ use super::write::{preflight, prepare, scanner_view, writable_container};
 use super::{WriteOutcome, WriteReport, meta};
 use crate::AudioError;
 
+/// Shown in a preview for a value that is there but can't be read as text.
+pub(super) const UNREADABLE: &str = "(a value Overtone can't read)";
+
 /// One field as a file stored it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Original {
@@ -671,5 +674,66 @@ pub fn restore_originals(
         }),
         (Err(_), Some(err)) => Err(err),
         (Err(err), None) => Err(err.into()),
+    }
+}
+
+/// `scanned`, or, when the scanner reads nothing but the file does hold a
+/// value for `field`, that value as text. A preview shows it, so nothing is
+/// overwritten unseen.
+pub fn shown_value(path: &Path, field: MetadataField, scanned: Option<String>) -> Option<String> {
+    scanned.or_else(|| unread(path, field))
+}
+
+fn unread(path: &Path, field: MetadataField) -> Option<String> {
+    let layout = raw::inspect(path, writable_container(path).ok()?).ok()?;
+    let texts: Vec<String> = match layout.container {
+        Container::Mp4 => layout
+            .mp4
+            .as_ref()?
+            .items
+            .iter()
+            .filter(|item| mp4::holds_field_item(field, &item.key))
+            .filter_map(mp4::shown_text)
+            .collect(),
+        Container::Flac => layout
+            .flac
+            .as_ref()?
+            .vorbis_comment()
+            .ok()??
+            .entries
+            .iter()
+            .filter(|entry| holds_field_entry(field, entry))
+            .map(|entry| fields::vorbis_value(entry))
+            .collect(),
+        _ => {
+            let original = Original {
+                field,
+                stored: stored(&layout, field, None).ok()?,
+            };
+            saved_frames(std::slice::from_ref(&original), 0)
+                .iter()
+                .filter_map(|(_, frame)| frame_shown(frame))
+                .collect()
+        }
+    };
+    let shown = texts
+        .iter()
+        .map(|text| text.trim_matches(|c: char| c == '\0' || c.is_whitespace()))
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("; ");
+    (!shown.is_empty()).then(|| shown.replace('\0', "; "))
+}
+
+fn frame_shown(frame: &RawFrame) -> Option<String> {
+    let text = if frame.id == "COMM" {
+        frame.comment().map(|(_, text)| text)
+    } else {
+        fields::frame_text(frame)
+    };
+    match text {
+        Some(text) => Some(text),
+        // An encoding byte alone says nothing.
+        None => (frame.body.len() > 1).then(|| UNREADABLE.to_string()),
     }
 }

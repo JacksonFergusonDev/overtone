@@ -10,7 +10,7 @@ use common::*;
 use overtone_audio::tags::raw::{self, Container};
 use overtone_audio::tags::{
     FieldEdit, Original, Restored, WriteOutcome, capture_original, read_metadata,
-    restore_originals, write_comment, write_fields,
+    restore_originals, shown_value, write_comment, write_fields,
 };
 use overtone_fs::ProtectedRoots;
 use overtone_model::MetadataField as F;
@@ -283,4 +283,28 @@ fn a_tag_converted_to_another_version_is_reported() {
     assert!(reason.contains("ID3v2.4 to ID3v2.3"), "{reason}");
     let tags = read_metadata(&path).expect("read").tags;
     assert_eq!((tags.title.as_deref(), tags.isrc), (Some("New"), None));
+}
+
+#[test]
+fn values_the_scanner_reads_nothing_from_still_show() {
+    let dir = TempDir::new().expect("tempdir");
+    let block = vorbis_block("vendor", &["DATE=June 2015", "BPM=0", "GENRE=  "]);
+    let flac = flac_with_blocks(dir.path(), "a.flac", &[(4, block)]);
+    let tag = id3_tag(
+        3,
+        &[("TYER", 0, text("June")), ("TBPM", 0, text("fast"))],
+        64,
+    );
+    let mp3 = mp3(dir.path(), "a.mp3", &tag);
+    for (path, year, bpm) in [(&flac, "June 2015", "0"), (&mp3, "June", "fast")] {
+        assert_eq!(read_metadata(path).expect("read").tags.year, None);
+        assert_eq!(shown_value(path, F::Year, None).as_deref(), Some(year));
+        assert_eq!(shown_value(path, F::Bpm, None).as_deref(), Some(bpm));
+        assert_eq!(shown_value(path, F::Genre, None), None);
+        assert_eq!(shown_value(path, F::Isrc, None), None);
+        assert_eq!(
+            shown_value(path, F::Year, Some("2000".into())).as_deref(),
+            Some("2000")
+        );
+    }
 }

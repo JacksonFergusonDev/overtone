@@ -14,7 +14,7 @@ use overtone_audio::AudioError;
 use overtone_audio::hash::hash_payload;
 use overtone_audio::tags::{
     FieldEdit, Original, WRITABLE_FIELDS, WriteOutcome, capture_original, read_metadata, reads_as,
-    restore_originals, write_comment, write_fields,
+    restore_originals, shown_value, write_comment, write_fields,
 };
 use overtone_fs::ProtectedRoots;
 use overtone_model::MetadataField as F;
@@ -77,6 +77,16 @@ impl File {
             restore_originals(&ProtectedRoots::from_environment(), &self.path, originals).unwrap();
         assert_eq!(done.skipped, []);
         done.outcome
+    }
+
+    /// What a preview shows for `field` as the file is now.
+    fn shown(&self, field: F) -> Option<String> {
+        let tags = read_metadata(&self.path).unwrap().tags;
+        let scanned = match field {
+            F::Comment => tags.comment.clone(),
+            _ => field.file_value(&tags),
+        };
+        shown_value(&self.path, field, scanned)
     }
 
     fn read_comment(&self) -> Option<String> {
@@ -613,6 +623,68 @@ fn both_label_items_come_back_after_clearing_the_label() {
     file.fields(&[(F::Label, None)]).unwrap();
     assert_eq!(read_metadata(&file.path).unwrap().tags.label, None);
     file.restore(&originals);
+    assert_eq!(file.bytes(), file.original);
+}
+
+/// Values the scanner reads nothing from still show in a preview, and come
+/// back after they're overwritten.
+#[test]
+fn unreadable_values_show_and_come_back() {
+    const UNREADABLE: &str = "(a value Overtone can't read)";
+    let typed = |kind: &[u8; 4], type_code, bytes: &[u8]| atom(kind, &data(type_code, bytes));
+    let cases = [
+        (
+            F::Year,
+            text_item(b"\xa9day", "June 2015"),
+            "1987",
+            "June 2015",
+        ),
+        (F::TrackNumber, pair_item(b"trkn", 0, 12), "3", "0/12"),
+        (
+            F::Comment,
+            typed(b"\xa9cmt", 0, b"binary"),
+            "new",
+            UNREADABLE,
+        ),
+        (
+            F::Bpm,
+            typed(b"tmpo", 21, &174u64.to_be_bytes()),
+            "128",
+            UNREADABLE,
+        ),
+    ];
+    for (field, item, value, shown) in cases {
+        let file = File::new(&M4a::with_items(vec![item]).build());
+        assert_eq!(file.shown(field).as_deref(), Some(shown), "{field:?}");
+        let originals = file.capture(&[field]);
+        match field {
+            F::Comment => file.comment(Some(value)).unwrap(),
+            _ => file.fields(&[(field, Some(value))]).unwrap(),
+        };
+        assert_eq!(file.shown(field).as_deref(), Some(value));
+        file.restore(&originals);
+        assert_eq!(file.bytes(), file.original, "{field:?}");
+    }
+    // A blank item says nothing, so it shows as nothing.
+    let file = File::new(&M4a::with_items(vec![tmpo_item(0)]).build());
+    assert_eq!(file.shown(F::Bpm), None);
+}
+
+/// Text that isn't valid UTF-8 shows in a preview, and is either refused or
+/// comes back exactly.
+#[test]
+fn invalid_utf8_is_never_lost() {
+    let item = atom(b"\xa9grp", &data(1, b"Roll\xffers"));
+    let file = File::new(&M4a::with_items(vec![item]).build());
+    assert!(file.shown(F::Grouping).is_some());
+    let originals = file.capture(&[F::Grouping]);
+    match file.fields(&[(F::Grouping, Some("g"))]) {
+        Ok(_) => {
+            file.restore(&originals);
+        }
+        Err(AudioError::WriteRefused { .. }) => {}
+        Err(other) => panic!("{other}"),
+    }
     assert_eq!(file.bytes(), file.original);
 }
 

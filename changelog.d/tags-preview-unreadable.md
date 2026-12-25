@@ -1,0 +1,1 @@
+- Previews of tag writes and vibe hashtags now show a value the file holds but Overtone can't read, such as a date written as `June 2015`, instead of showing the field as empty.

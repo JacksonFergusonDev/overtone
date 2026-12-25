@@ -13,7 +13,8 @@ use std::path::Path;
 use overtone_audio::AudioError;
 use overtone_audio::hash::hash_payload;
 use overtone_audio::tags::{
-    WriteOutcome, apply_vibes_to_comment, capture_original, read_metadata, write_comment,
+    WriteOutcome, apply_vibes_to_comment, capture_original, read_metadata, shown_value,
+    write_comment,
 };
 use overtone_fs::ProtectedRoots;
 use overtone_library::{COMMENT_FIELD, Library, ScannedTrack};
@@ -84,6 +85,8 @@ pub fn plan_vibe_mirroring(
             .map_or_else(|_| track.tags.comment.clone(), |m| m.tags.comment);
         let after = apply_vibes_to_comment(before.as_deref(), &known, &desired);
         if after != before {
+            // Text the scanner can't read still shows.
+            let before = shown_value(Path::new(&track.path), MetadataField::Comment, before);
             changes.push(CommentChange {
                 track_id: track.id,
                 path: track.path,
@@ -194,7 +197,7 @@ fn apply_one(
     }
     let path = Path::new(&track.path);
     let current = read_metadata(path).map_err(core)?.tags.comment;
-    if current != change.before {
+    if shown_value(path, MetadataField::Comment, current.clone()) != change.before {
         return Err(Failure {
             code: "stale_preview".into(),
             message: format!(

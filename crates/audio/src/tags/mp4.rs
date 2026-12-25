@@ -15,7 +15,7 @@ use lofty::id3::v1::GENRES;
 use overtone_model::MetadataField;
 
 use super::fields::{Kind, accepted};
-use super::original::Original;
+use super::original::{Original, UNREADABLE};
 use super::parse_bpm;
 use super::raw::mp4::{
     Atom, ITUNES_MEAN, Item, ItemData, ItemKey, Mp4Layout, children, decode_text,
@@ -97,6 +97,34 @@ pub(crate) fn holds_field_item(field: MetadataField, key: &ItemKey) -> bool {
         MetadataField::Comment => *key == atom_key(*b"\xa9cmt"),
         _ => keys(field).contains(key),
     }
+}
+
+/// What a preview shows for an item the scanner read nothing from; `None`
+/// when the item says nothing.
+pub(crate) fn shown_text(item: &Item) -> Option<String> {
+    if item.data.is_empty() || is_blank(item) {
+        return None;
+    }
+    let texts: Vec<String> = item
+        .data
+        .iter()
+        .map(|data| {
+            if let Some(text) = decode_text(data) {
+                return text;
+            }
+            let number = |at: usize| {
+                data.value
+                    .get(at..at + 2)
+                    .map(|b| u16::from_be_bytes([b[0], b[1]]))
+            };
+            let paired = item.key == atom_key(*b"trkn") || item.key == atom_key(*b"disk");
+            if paired && let (Some(n), Some(total)) = (number(2), number(4)) {
+                return format!("{n}/{total}");
+            }
+            UNREADABLE.to_string()
+        })
+        .collect();
+    Some(texts.join("; "))
 }
 
 /// The items the scanner reads `field` from, in the order it prefers them.
