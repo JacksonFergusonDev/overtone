@@ -79,9 +79,10 @@ pub struct AnalysisOptions {
     /// result is in [`Analysis::key`].
     pub key: bool,
     /// Also score WAV, AIFF, and FLAC files with the trained model
-    /// ([`second_opinion`]) and weigh its opinion into the verdict. Costs
-    /// about 0.3 s per track on macOS (Core ML) and about 2 s of CPU
-    /// elsewhere (tract).
+    /// ([`second_opinion`]) and weigh its opinion into the verdict, and
+    /// compare its bitrate estimate with what a high-bitrate MP3 or AAC file
+    /// declares. Costs about 0.3 s per track on macOS (Core ML) and about 2 s
+    /// of CPU elsewhere (tract).
     pub model: bool,
 }
 
@@ -127,13 +128,15 @@ const SILENCE_LEVEL: f32 = 0.001;
 /// (This relies on unwinding; a `panic = "abort"` profile defeats it.)
 pub fn analyze(path: &Path, options: &AnalysisOptions) -> Result<Analysis, AudioError> {
     let mut analysis = analyze_spectrum(path, options)?;
+    let format = analysis.stream.format;
+    let declared = analysis.features.bitrate_kbps;
     if options.model
         && analysis.report.verdict != QualityVerdict::Unchecked
-        && second_opinion::applies_to(analysis.stream.format)
+        && (second_opinion::applies_to(format) || second_opinion::checks_bitrate(format, declared))
     {
         // A panic inside the model leaves the spectral verdict standing.
         if let Ok(Some(opinion)) = catch_unwind(AssertUnwindSafe(|| second_opinion::score(path))) {
-            second_opinion::combine(&mut analysis.report, opinion, analysis.sample_rate_hz);
+            second_opinion::weigh(&mut analysis, opinion);
         }
     }
     Ok(analysis)

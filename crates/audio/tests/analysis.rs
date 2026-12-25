@@ -823,3 +823,18 @@ fn model_scores_lossless_files_beside_the_spectral_rules() {
     let mp3 = analyze(&fixture("noise-128k.mp3"), &options).expect("mp3");
     assert!(mp3.report.model.is_none());
 }
+
+#[test]
+fn the_model_corroborates_a_high_bitrate_file_re_encoded_from_128() {
+    let options = AnalysisOptions {
+        model: true,
+        ..AnalysisOptions::default()
+    };
+    let path = fixture("noise-320k-from-128k.mp3");
+    let report = analyze(&path, &options).expect("analyze").report;
+    let opinion = report.model.as_ref().expect("the estimate was recorded");
+    assert!(opinion.bitrate_kbps.is_some_and(|kbps| kbps < 180.0));
+    assert_eq!(report.verdict, QualityVerdict::Suspect);
+    let reason = report.reason.expect("reason");
+    assert!(reason.contains("likely re-encoded"), "{reason}");
+}

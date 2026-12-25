@@ -20,6 +20,7 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use lossprint::{Encoder, Scanner};
 use overtone_model::{AudioFormat, ModelOpinion, ModelWindowScore, QualityReport, QualityVerdict};
 
+use super::Analysis;
 use super::verdict::HIRES_MIN_RATE_HZ;
 
 // The Core ML backend and the front end that feeds it are macOS only; tract
@@ -352,11 +353,91 @@ fn source_phrase(opinion: &ModelOpinion) -> String {
     }
 }
 
+/// Declared bitrate from which an MP3 or AAC file claims to be high quality,
+/// so the model's estimate of its source is worth comparing with it.
+pub const HIGH_BITRATE_CLAIM_KBPS: u32 = 224;
+
+/// The model's bitrate estimate below which such a file was likely re-encoded
+/// from a lower bitrate.
+pub const REENCODED_BELOW_KBPS: f32 = 180.0;
+
+/// Whether the model's bitrate estimate is worth having for this lossy file.
+pub fn checks_bitrate(format: AudioFormat, declared_kbps: Option<u32>) -> bool {
+    matches!(format, AudioFormat::Mp3 | AudioFormat::Aac)
+        && declared_kbps.is_some_and(|kbps| kbps >= HIGH_BITRATE_CLAIM_KBPS)
+}
+
+/// Weighs a model opinion into the report of `analysis`: its bitrate estimate
+/// for a high-bitrate lossy file, its transcode probability otherwise.
+pub fn weigh(analysis: &mut Analysis, opinion: ModelOpinion) {
+    let (format, declared, sample_rate) = (
+        analysis.stream.format,
+        analysis.features.bitrate_kbps,
+        analysis.sample_rate_hz,
+    );
+    weigh_report(&mut analysis.report, opinion, format, declared, sample_rate);
+}
+
+pub(crate) fn weigh_report(
+    report: &mut QualityReport,
+    opinion: ModelOpinion,
+    format: AudioFormat,
+    declared_kbps: Option<u32>,
+    sample_rate_hz: u32,
+) {
+    match declared_kbps {
+        Some(kbps) if checks_bitrate(format, declared_kbps) => {
+            check_bitrate(report, opinion, kbps);
+        }
+        _ => combine(report, opinion, sample_rate_hz),
+    }
+}
+
+/// Weighs the model's bitrate estimate into the report of a lossy file that
+/// [`checks_bitrate`]. Every lossy file sounds lossy to the model, so only
+/// an estimate far below the declared bitrate says anything; any other
+/// leaves the report as it was, without the model's opinion.
+fn check_bitrate(report: &mut QualityReport, opinion: ModelOpinion, declared_kbps: u32) {
+    let spectral = report.verdict;
+    let Some(estimate) = opinion.bitrate_kbps else {
+        return;
+    };
+    if spectral == QualityVerdict::Unchecked
+        || !opinion.says_transcode()
+        || estimate >= REENCODED_BELOW_KBPS
+    {
+        return;
+    }
+    report.spectral_verdict = Some(spectral);
+    report.spectral_confidence = report.confidence;
+    let p = opinion.transcode_probability;
+    match spectral {
+        QualityVerdict::Pass | QualityVerdict::Inconclusive => {
+            report.verdict = QualityVerdict::Warning;
+            report.confidence = Some(p);
+        }
+        QualityVerdict::Warning => {
+            report.verdict = QualityVerdict::Suspect;
+            report.confidence = Some(report.confidence.unwrap_or(0.0).max(p));
+        }
+        QualityVerdict::Suspect | QualityVerdict::Unchecked => {}
+    }
+    let note = format!(
+        "The trained model hears audio of about {estimate:.0} kbps, but this file says \
+         {declared_kbps} kbps: likely re-encoded from a lower bitrate"
+    );
+    report.reason = Some(match report.reason.take() {
+        Some(reason) => format!("{}. {note}.", reason.trim_end_matches('.')),
+        None => format!("{note}."),
+    });
+    report.model = Some(opinion);
+}
+
 /// Weighs the model's opinion into `report`, whose verdict and confidence
 /// are the spectral rules' own, and records both. `sample_rate_hz` is the
 /// file's, since a hi-res file's Warning is about upsampling, which the
 /// model can't see. An Unchecked report is left alone.
-pub fn combine(report: &mut QualityReport, opinion: ModelOpinion, sample_rate_hz: u32) {
+fn combine(report: &mut QualityReport, opinion: ModelOpinion, sample_rate_hz: u32) {
     let spectral = report.verdict;
     if spectral == QualityVerdict::Unchecked {
         return;
@@ -568,5 +649,48 @@ mod tests {
         assert_eq!(percent(0.9997), "99.9%");
         assert_eq!(percent(0.0001), "0.1%");
         assert_eq!(percent(0.0), "0%");
+    }
+
+    fn lossy_check(verdict: QualityVerdict, estimate: f32) -> QualityReport {
+        let mut report = report(verdict, 0.7);
+        let heard = ModelOpinion {
+            bitrate_kbps: Some(estimate),
+            ..opinion(0.999)
+        };
+        check_bitrate(&mut report, heard, 320);
+        report
+    }
+
+    #[test]
+    fn a_low_estimate_under_a_high_claim_flags_a_lossy_file() {
+        let report = lossy_check(QualityVerdict::Pass, 141.0);
+        assert_eq!(report.verdict, QualityVerdict::Warning);
+        assert_eq!(report.spectral_verdict, Some(QualityVerdict::Pass));
+        assert!(report.model.is_some());
+        let reason = report.reason.expect("reason");
+        assert!(reason.contains("about 141 kbps"), "{reason}");
+        assert!(reason.contains("says 320 kbps"), "{reason}");
+        assert_eq!(
+            lossy_check(QualityVerdict::Warning, 141.0).verdict,
+            QualityVerdict::Suspect
+        );
+    }
+
+    #[test]
+    fn an_estimate_near_the_claim_leaves_a_lossy_file_alone() {
+        for verdict in [QualityVerdict::Pass, QualityVerdict::Warning] {
+            let untouched = report(verdict, 0.7);
+            assert_eq!(lossy_check(verdict, 275.0), untouched);
+        }
+    }
+
+    #[test]
+    fn only_high_bitrate_mp3_and_aac_claims_are_checked() {
+        assert!(checks_bitrate(AudioFormat::Mp3, Some(320)));
+        assert!(checks_bitrate(AudioFormat::Aac, Some(256)));
+        assert!(!checks_bitrate(AudioFormat::Mp3, Some(192)));
+        assert!(!checks_bitrate(AudioFormat::Mp3, None));
+        assert!(!checks_bitrate(AudioFormat::Opus, Some(320)));
+        assert!(!checks_bitrate(AudioFormat::Flac, Some(1_000)));
     }
 }

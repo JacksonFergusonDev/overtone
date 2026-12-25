@@ -365,6 +365,13 @@ pub fn analyze_one(
     let stored_opinion = skip_loudness
         .then(|| reusable_opinion(track.quality.as_ref(), path))
         .flatten();
+    // A current report of a lossy file with no opinion means the model had
+    // nothing to add, so it isn't run again.
+    let lossless = track
+        .properties
+        .format
+        .is_none_or(second_opinion::applies_to);
+    let model = stored_opinion.is_none() && (!skip_loudness || lossless);
     let mut analysis = analyze(
         path,
         &AnalysisOptions {
@@ -372,12 +379,11 @@ pub fn analyze_one(
             fallback: overtone_ffmpeg::Ffmpeg::locate().ok(),
             skip_loudness,
             key: false,
-            model: stored_opinion.is_none(),
+            model,
         },
     )?;
     if let Some(opinion) = stored_opinion {
-        let sample_rate_hz = analysis.sample_rate_hz;
-        second_opinion::combine(&mut analysis.report, opinion, sample_rate_hz);
+        second_opinion::weigh(&mut analysis, opinion);
     }
     library.save_analysis_batch(&[AnalysisRecord {
         track: id,
@@ -462,6 +468,35 @@ mod tests {
         // Nothing is pending once every track has a current report.
         let again = audit_pending(&mut temp.library, &|_| {}).expect("re-audit");
         assert_eq!(again.analyzed, 0);
+    }
+
+    #[test]
+    fn redrawing_a_re_encoded_mp3s_spectrogram_keeps_its_reason() {
+        let mut temp = TempLibrary::new();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../audio/tests/fixtures/noise-320k-from-128k.mp3");
+        std::fs::create_dir_all(temp.music_dir()).expect("music dir");
+        let path = temp.music_dir().join("re-encoded.mp3");
+        let size = std::fs::copy(fixture, &path).expect("copy");
+        let id = temp
+            .library
+            .upsert_scanned(&ScannedTrack {
+                path: path.display().to_string(),
+                file_size: size,
+                ..ScannedTrack::default()
+            })
+            .expect("insert")
+            .0;
+        audit_pending(&mut temp.library, &|_| {}).expect("audit");
+        let audited = temp.library.track(id).expect("track").quality;
+        let audited = audited.expect("report");
+
+        let png = SpectrogramOptions::new(temp.dir.path().join("spectrogram.png"));
+        let redrawn = analyze_one(&mut temp.library, id, Some(png)).expect("redraw");
+
+        assert!(audited.model.is_some(), "{audited:?}");
+        assert_eq!(redrawn.reason, audited.reason);
+        assert_eq!(redrawn.verdict, audited.verdict);
     }
 
     #[test]
