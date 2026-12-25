@@ -56,7 +56,7 @@ Both are TLV: `oent` or `oses` holding `adat`, whose fields are `[u32 id][u32 le
 
 A session file can repeat a block of entries: 1,143 entries appear twice, always inside one file. Keep the last copy. Counting raw records would overstate plays by 28%.
 
-`database V2`, `Metadata`, `Reports` and the logs hold no history.
+`database V2` lists one record per track, with a play count (`utpc`) and a played flag (`bply`) but no sessions or times. Judging by file names only, `Metadata` holds per-track sidecars for a few files and `Reports` holds crash reports. Neither was decoded.
 
 ### What Overtone already has
 
@@ -161,7 +161,7 @@ Unmatched plays still count, under the title and artist Serato stored, grouped b
 | Best openers and closers | The top opener opened 3 of 118 sets. Show each set's first and last track and rank nothing |
 | Peak-time tracks | For 75 tracks with 5 or more placements, the spread of average positions (0.116) is what random order gives (0.109), and 5 look significant where 4 would by chance |
 | Discovery lag | 200 of 869 tracks were played before Serato says they were added, because re-adding resets the date. Overtone's date is worse |
-| Serato's play count | It travels inside files: the highest is 1,138 for a track with no history here, and 86 tracks have a count but no plays |
+| Serato's play count | Serato writes it into the file as a `SERATO_PLAYCOUNT` tag (found in 283 of 300 sampled files), so it travels with a file from another DJ: the highest is 1,138 for a track with no history here, and 86 tracks have a count but no plays |
 | Genre breakdown as a headline | 37% blank or "Other". Offer it at the deepest level with its coverage |
 | Skipped tracks | A short load could be a preview, a mistake or a doubled deck |
 | Energy over a set | A music map's energy is relative to its own track, so it can't be compared between tracks |
