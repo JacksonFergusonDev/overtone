@@ -793,7 +793,7 @@ export function createMockBackend(): (
         run.app === "rekordbox"
           ? ["Tracks: 3 added, 1 changed", "Cue points and loops: 12 added"]
           : [],
-      lost_unknown: false,
+      lost_unknown: run.app === "serato",
       notes: [
         "Your vibes in Overtone stay as they are, so the next sync writes them again.",
       ],

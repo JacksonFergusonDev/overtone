@@ -102,7 +102,7 @@ Old backups aren't pruned. The history shows their size.
 
 - Fault injection stops each app's sync after every disk step, and stops recovery and restore after every step too. The result is always exactly the before or the after state. Another test kills a child process in the middle of a write (`crates/core/tests/dj_restore.rs`).
 - In the same file, a stand-in for Rekordbox opens the live database at every step of a sync, a restore, and a recovery, with and without writing 400 rows, and with and without the process check noticing. No step ends with a damaged database or a missing row. Opening it in the remaining window is tested too, and never ends as a success.
-- On December 24, 2026, on an M3 with debug builds, a clone of a real `master.db` (about 2 MB, closed cleanly, so with no WAL) was synced and restored. Every row matched afterwards. The sync took 0.93 s, the preview 0.93 s, and the restore 1.10 s.
+- On December 24, 2026, on an M3 with debug builds, a clone of a real `master.db` (about 2 MB, closed cleanly, so with no WAL) was synced and restored. Every row matched afterwards. The sync took 0.45 s, the preview 0.47 s, and the restore 0.55 s.
 - On a clone of a Serato library with 140 crates and 10,228 tracks, sync then restore gave byte-identical files, and undoing the restore gave the synced ones back.
 
 A real power loss, an unplugged drive, and opening restored data in the DJ apps are on the [manual checklist](../manual-verification.md#interrupted-syncs-and-restoring).
