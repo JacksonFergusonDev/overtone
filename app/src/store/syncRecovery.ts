@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { backend } from "../lib/backend";
+import { backend, isCommandError } from "../lib/backend";
 import type { InterruptedWrite } from "../lib/types";
 import { notify } from "./toasts";
 import { setView } from "./ui";
@@ -19,10 +19,17 @@ export function resetSyncRecovery(): void {
 
 /**
  * Finishes or undoes syncs that a crash cut off, says which, and keeps the
- * ones that have to wait.
+ * ones that have to wait. While a sync is running there's no telling, so
+ * what was known stays.
  */
 export async function recoverSyncs(): Promise<void> {
-  const found = await backend.recoverSyncs();
+  let found: InterruptedWrite[];
+  try {
+    found = await backend.recoverSyncs();
+  } catch (error) {
+    if (isCommandError(error) && error.code === "sync_busy") return;
+    throw error;
+  }
   const settled = (write: InterruptedWrite) =>
     write.state === "finished" || write.state === "undone";
   for (const write of found.filter(settled)) notify(write.message);

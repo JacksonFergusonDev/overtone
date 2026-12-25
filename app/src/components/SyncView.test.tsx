@@ -416,6 +416,7 @@ const RESTORE = {
     { name: "Dubs", action: "remove", tracks_now: 4, tracks_after: null },
   ],
   lost: ["Cue points and loops: 2 added"],
+  lost_unknown: false,
   notes: ["The next sync writes them again."],
   token: "a",
 };
@@ -491,6 +492,21 @@ describe("Restoring a backup", () => {
     expect(backend.applySyncRestore).not.toHaveBeenCalled();
   });
 
+  it("says when it can't tell what would be lost", async () => {
+    const { user, preview } = await openPreview({
+      ...RESTORE,
+      lost: [],
+      lost_unknown: true,
+    });
+    expect(
+      within(preview).getByText(/can't tell whether the files changed/),
+    ).toBeInTheDocument();
+    await user.click(within(preview).getByRole("button", { name: "Restore…" }));
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+      /can't tell whether the files changed/,
+    );
+  });
+
   it("doesn't restore while the app is running", async () => {
     const { user, preview } = await openPreview({
       ...RESTORE,
@@ -553,5 +569,47 @@ describe("Interrupted syncs", () => {
     await waitFor(() =>
       expect(screen.queryByText(INTERRUPTED.message)).not.toBeInTheDocument(),
     );
+  });
+
+  it("stay listed while a sync is running", async () => {
+    backend.recoverSyncs.mockResolvedValue([INTERRUPTED]);
+    const { user } = await openSync();
+    const message = await screen.findByText(INTERRUPTED.message);
+    backend.recoverSyncs.mockRejectedValue({
+      code: "sync_busy",
+      message: "another Overtone is writing",
+    });
+    const calls = backend.recoverSyncs.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(backend.recoverSyncs.mock.calls.length).toBeGreaterThan(calls),
+    );
+    await act(async () => {});
+    expect(message).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Couldn't check for interrupted syncs/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("show up as soon as a sync fails partway", async () => {
+    const { user } = await openSync();
+    const serato = card("Serato");
+    await user.click(within(serato).getByRole("button", { name: "Preview" }));
+    const apply = within(serato).getByRole("button", { name: "Apply" });
+    await waitFor(() => expect(apply).toBeEnabled());
+    backend.applySeratoSync.mockRejectedValue({
+      code: "sync_interrupted",
+      message: "Serato opened partway.",
+    });
+    backend.recoverSyncs.mockResolvedValue([INTERRUPTED]);
+    backend.syncHistory.mockResolvedValue([{ ...RUN, status: "running" }]);
+    await user.click(apply);
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Apply to Serato",
+      }),
+    );
+    expect(await screen.findByText(INTERRUPTED.message)).toBeInTheDocument();
+    expect(await screen.findByText("Not finished")).toBeInTheDocument();
   });
 });

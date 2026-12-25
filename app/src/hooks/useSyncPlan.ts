@@ -31,7 +31,8 @@ export function notifySyncError(what: string, error: unknown): void {
  */
 export function useSyncPlan<Plan, Report>(
   target: SyncTarget<Plan, Report>,
-  onWritten: () => void,
+  /** The files or the history may have changed, even when writing failed. */
+  onTried: () => void,
 ) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [report, setReport] = useState<Report | null>(null);
@@ -79,9 +80,11 @@ export function useSyncPlan<Plan, Report>(
       setBusy("write");
       setReport(await target.write());
       setPlan(null);
-      onWritten();
+      onTried();
     } catch (error) {
       notifySyncError(target.writeError, error);
+      // A sync that stopped partway shows a banner and a line in History.
+      onTried();
     } finally {
       setBusy(null);
     }
