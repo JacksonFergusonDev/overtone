@@ -23,6 +23,7 @@ mod embedded_model;
 pub mod fingerprint;
 pub mod frame_grid;
 pub mod key;
+#[cfg(feature = "bench-records")]
 #[doc(hidden)]
 pub mod record;
 pub mod second_opinion;
@@ -118,7 +119,8 @@ pub struct Analysis {
     /// inside for silence, or a sample rate too low to analyse.
     pub key: Option<Option<MusicalKey>>,
     /// The spectral summaries the verdict was drawn from, for
-    /// [`record::SpectralRecord`].
+    /// `record::SpectralRecord`.
+    #[cfg(feature = "bench-records")]
     pub(crate) summary: spectrum::Summary,
 }
 
@@ -681,6 +683,7 @@ fn analyze_source(
         key: options
             .key
             .then(|| key_analyzer.and_then(key::KeyAnalyzer::finish)),
+        #[cfg(feature = "bench-records")]
         summary,
     })
 }

@@ -4929,6 +4929,7 @@ dependencies = [
  "lofty",
  "log",
  "lossprint",
+ "overtone-audio",
  "overtone-coreml",
  "overtone-ffmpeg",
  "overtone-fs",
