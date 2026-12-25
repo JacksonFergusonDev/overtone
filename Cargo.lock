@@ -4953,6 +4953,7 @@ dependencies = [
 name = "overtone-core"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "caseless",
  "overtone-apple-helper",
  "overtone-audio",
@@ -5002,8 +5003,11 @@ dependencies = [
 name = "overtone-fs"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "dirs",
  "reflink-copy",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -5071,6 +5075,7 @@ dependencies = [
 name = "overtone-sync-rekordbox"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "overtone-fs",
  "overtone-model",
  "quick-xml 0.42.0",

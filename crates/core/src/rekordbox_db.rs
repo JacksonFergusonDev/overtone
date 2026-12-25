@@ -9,31 +9,41 @@
 //! was taken. See "Rekordbox master.db: own My Tag writer over rusqlite with
 //! SQLCipher, not rbox" in `engineering/decisions/dj-software-sync.md`.
 //!
-//! The swap, in order:
+//! A sync, in order:
 //!
-//! 1. Copy `master.db` and `master.db-wal` into a temporary folder. The copy
-//!    replays the WAL when opened, so changes Rekordbox left there are kept.
-//!    `-shm` is not copied: it is an index SQLite rebuilds from the WAL.
+//! 1. Copy `master.db` and `master.db-wal` into a temporary folder and check
+//!    the copies against the live files' hashes. The copy replays the WAL
+//!    when opened, so changes Rekordbox left there are kept. `-shm` is not
+//!    copied: it is an index SQLite rebuilds from the WAL.
 //! 2. Plan on the copy. If nothing changes, stop: nothing is written.
-//! 3. Back up `master.db`, `-wal`, `-shm`, and `masterPlaylists6.xml`.
-//! 4. Apply and verify on the copy, checkpoint its WAL into the main file
-//!    with `wal_checkpoint(TRUNCATE)`, close it, and check no `-wal` is left,
-//!    so the copy is one self-contained file. Reopen it and check again.
-//! 5. Check Rekordbox is still closed and the live files' sizes and
-//!    modification times match step 1, else abort as stale.
-//! 6. Move the live `master.db-wal` aside and delete `master.db-shm`. They
-//!    describe the old file, and SQLite would replay the WAL's pages onto
-//!    the new one. Then replace `master.db` atomically (a temporary sibling
-//!    renamed over it) and delete the moved-aside WAL. If the replacement
-//!    fails, the WAL is moved back.
+//! 3. Fold the copy's WAL into its main file with
+//!    `wal_checkpoint(TRUNCATE)` and keep that as the *folded* copy: the live
+//!    database exactly as it is, in one self-contained file.
+//! 4. Apply and verify on the copy, fold it again, reopen it, and check once
+//!    more. This is the *edited* copy.
+//! 5. Check Rekordbox is still closed, then hand the swap to
+//!    [`overtone_fs::journal`], which checks the live files' hashes, backs up
+//!    `master.db`, `-wal`, `-shm`, and `masterPlaylists6.xml`, and records
+//!    the new files before it changes anything.
 //!
-//! Anything that fails before step 6 leaves the live files untouched.
+//! [`swap`] orders the replacements so that `master.db` and the files beside
+//! it are a whole database after every one of them, even if the journal were
+//! lost:
+//!
+//! 1. Replace `master.db` with the folded copy. The WAL is still there, but
+//!    replaying it writes pages the file already has.
+//! 2. Delete `-shm`, then `-wal`. Neither holds anything `master.db` lacks.
+//! 3. Replace `master.db` with the edited copy.
+//!
+//! Anything that fails before the swap leaves the live files untouched.
+//! Versions before this moved the WAL aside first, so a crash could leave
+//! `master.db` without it; [`crate::rekordbox_parked`] repairs that.
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
-use overtone_fs::{FsError, ProtectedRoots};
-use overtone_library::{Library, SyncStatus};
+use overtone_fs::journal::{FileRole, NewContent, WriteFile, WriteSet};
+use overtone_fs::{Digest, FsError, ProtectedRoots};
+use overtone_library::Library;
 use overtone_model::DjApp;
 use overtone_sync_rekordbox::master_db::{self, DesiredTag, MasterDb, MyTagPlan};
 use overtone_sync_rekordbox::{RekordboxError, RunningState};
@@ -41,14 +51,15 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::CoreError;
-use crate::sync::link_target;
+use crate::dj_write::{ClosedCheck, SyncFolders, WriteKind, Writer, Written, ensure_app_closed};
+use crate::sync::{file_name, link_target};
 
 /// Where Rekordbox 6 and 7 keep `master.db`, relative to the home folder.
 pub const MASTER_DB_RELATIVE: &str = "Library/Pioneer/rekordbox/master.db";
 
 /// Rekordbox's playlist index beside `master.db`. Overtone doesn't change
 /// it, but backs it up with the database.
-const PLAYLISTS_XML: &str = "masterPlaylists6.xml";
+pub(crate) const PLAYLISTS_XML: &str = "masterPlaylists6.xml";
 
 /// The default `master.db`: `~/Library/Pioneer/rekordbox/master.db`.
 pub fn default_master_db_path() -> Option<PathBuf> {
@@ -179,35 +190,122 @@ fn summarize(path: &Path, plan: &MyTagPlan, running: RunningState) -> RekordboxT
 }
 
 /// `master.db` plus `suffix`, such as `master.db-wal`.
-fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(suffix);
     path.with_file_name(name)
 }
 
-/// Size and modification time of the database and its sidecars, to detect
-/// a write that happened while Overtone worked on its copy.
-#[derive(Debug, PartialEq, Eq)]
-struct Fingerprint(Vec<Option<(u64, SystemTime)>>);
+/// Hashes of the live files, to detect a write that happened while Overtone
+/// worked on its copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LiveFiles {
+    pub(crate) db: Option<Digest>,
+    pub(crate) wal: Option<Digest>,
+    pub(crate) shm: Option<Digest>,
+    pub(crate) playlists: Option<Digest>,
+}
 
-impl Fingerprint {
-    fn of(path: &Path) -> Result<Self, CoreError> {
-        let mut out = Vec::new();
-        for file in [
-            path.to_path_buf(),
-            sidecar(path, "-wal"),
-            sidecar(path, "-shm"),
-        ] {
-            out.push(match std::fs::metadata(&file) {
-                Ok(meta) => Some((
-                    meta.len(),
-                    meta.modified().map_err(|err| FsError::io(&file, err))?,
-                )),
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-                Err(err) => return Err(FsError::io(&file, err).into()),
-            });
+impl LiveFiles {
+    pub(crate) fn of(path: &Path) -> Result<Self, CoreError> {
+        Ok(Self {
+            db: Digest::of_file(path)?,
+            wal: Digest::of_file(&sidecar(path, "-wal"))?,
+            shm: Digest::of_file(&sidecar(path, "-shm"))?,
+            playlists: Digest::of_file(&path.with_file_name(PLAYLISTS_XML))?,
+        })
+    }
+
+    /// Whether the WAL holds changes that aren't in the main file yet.
+    pub(crate) fn has_wal_changes(&self) -> bool {
+        self.wal.as_ref().is_some_and(|wal| wal.len > 0)
+    }
+
+    /// Copies the live database for reading or editing, and checks the copy
+    /// is the version these hashes describe.
+    pub(crate) fn working_copy(
+        &self,
+        path: &Path,
+    ) -> Result<(tempfile::TempDir, PathBuf), CoreError> {
+        let (dir, copy) = working_copy(path)?;
+        if Digest::of_file(&copy)? != self.db
+            || Digest::of_file(&sidecar(&copy, "-wal"))? != self.wal
+        {
+            return Err(RekordboxError::Stale(path.to_path_buf()).into());
         }
-        Ok(Self(out))
+        Ok((dir, copy))
+    }
+}
+
+/// Copies that replace the live database.
+pub(crate) struct NewDb<'a> {
+    /// The live database with its WAL folded in, when it had changes there.
+    /// `None` while there are some only if the live database can't be read.
+    pub(crate) folded: Option<&'a Path>,
+    pub(crate) edited: &'a Path,
+    /// A new `masterPlaylists6.xml`, when that changes too.
+    pub(crate) playlists: Option<Vec<u8>>,
+}
+
+/// The write that replaces the live database. See the module docs for why
+/// the steps come in this order.
+pub(crate) fn swap(path: &Path, live: &LiveFiles, new: NewDb<'_>) -> WriteSet {
+    let file = |path: PathBuf, expected: &Option<Digest>, role| WriteFile {
+        backup_name: file_name(&path),
+        path,
+        expected: expected.clone(),
+        role,
+    };
+    let copy = |path: &Path| NewContent::CopyOf(path.to_path_buf());
+    let files = vec![
+        file(path.to_path_buf(), &live.db, FileRole::Tracked),
+        file(sidecar(path, "-shm"), &live.shm, FileRole::Disposable),
+        // Tracked even without one now: a new WAL means Rekordbox ran.
+        file(sidecar(path, "-wal"), &live.wal, FileRole::Tracked),
+        file(
+            path.with_file_name(PLAYLISTS_XML),
+            &live.playlists,
+            if new.playlists.is_some() {
+                FileRole::Tracked
+            } else {
+                FileRole::BackupOnly
+            },
+        ),
+    ];
+    let mut steps = Vec::new();
+    steps.extend(new.folded.map(|folded| (0, copy(folded))));
+    steps.extend(live.shm.is_some().then_some((1, NewContent::Absent)));
+    steps.extend(live.wal.is_some().then_some((2, NewContent::Absent)));
+    steps.push((0, copy(new.edited)));
+    steps.extend(new.playlists.map(|xml| (3, NewContent::Bytes(xml))));
+    WriteSet {
+        kind: WriteKind::RekordboxDb.name().to_owned(),
+        target: path.to_path_buf(),
+        details: serde_json::Value::Null,
+        files,
+        steps,
+        always_back_up: false,
+    }
+}
+
+/// Fails when SQLite would roll `master.db` back on opening it, which only a
+/// crash of Rekordbox itself leaves behind.
+pub(crate) fn refuse_rollback_journal(path: &Path) -> Result<(), CoreError> {
+    if !sidecar(path, "-journal").exists() {
+        return Ok(());
+    }
+    Err(RekordboxError::Unsupported(
+        "master.db has a rollback journal beside it; open and close Rekordbox, then try again"
+            .into(),
+    )
+    .into())
+}
+
+/// Names the database in the error for one that changed meanwhile.
+pub(crate) fn db_changed(err: CoreError) -> CoreError {
+    match err {
+        CoreError::Fs(FsError::Changed { path }) => RekordboxError::Stale(path).into(),
+        err => err,
     }
 }
 
@@ -232,7 +330,7 @@ pub(crate) fn working_copy(live: &Path) -> Result<(tempfile::TempDir, PathBuf), 
     Ok((dir, copy))
 }
 
-fn copy_writable(from: &Path, to: &Path) -> Result<(), CoreError> {
+pub(crate) fn copy_writable(from: &Path, to: &Path) -> Result<(), CoreError> {
     std::fs::copy(from, to).map_err(|err| FsError::io(from, err))?;
     let mut permissions = std::fs::metadata(to)
         .map_err(|err| FsError::io(to, err))?
@@ -285,80 +383,57 @@ pub fn apply_rekordbox_tags(
     db: Option<&Path>,
     roots: &ProtectedRoots,
 ) -> Result<RekordboxTagReport, CoreError> {
-    let backups = overtone_fs::paths::backups_dir()
-        .ok_or(CoreError::NoDataDir)?
-        .join("rekordbox-db");
-    apply_rekordbox_tags_with_backups(
+    apply_rekordbox_tags_with(
         library,
         db,
-        &backups,
+        &SyncFolders::standard()?,
         roots,
-        overtone_sync_rekordbox::running_state,
+        &ensure_app_closed,
     )
 }
 
-/// [`apply_rekordbox_tags`] with an explicit backup folder and process
-/// check, for tests.
-pub fn apply_rekordbox_tags_with_backups(
+/// [`apply_rekordbox_tags`] with explicit folders and process check.
+pub fn apply_rekordbox_tags_with(
     library: &Library,
     db: Option<&Path>,
-    backups_dir: &Path,
+    folders: &SyncFolders,
     roots: &ProtectedRoots,
-    running: impl Fn() -> RunningState,
+    closed: ClosedCheck<'_>,
 ) -> Result<RekordboxTagReport, CoreError> {
     let path = master_db_path(db)?;
+    let writer = Writer::new(library, folders, roots, closed)?;
+    writer.settle_target(&path)?;
     let run = library.start_sync_run(DjApp::Rekordbox, &path.display().to_string(), false)?;
-    match write_tags(library, &path, backups_dir, roots, &running) {
-        Ok(report) => {
-            let summary = serde_json::to_string(&report).ok();
-            let backup = report.backup_dir.as_ref().map(|p| p.display().to_string());
-            library.finish_sync_run(
-                run,
-                SyncStatus::Succeeded,
-                backup.as_deref(),
-                summary.as_deref(),
-            )?;
-            Ok(report)
-        }
-        Err(err) => {
-            library.finish_sync_run(run, SyncStatus::Failed, None, Some(&err.to_string()))?;
-            Err(err)
-        }
-    }
+    let (written, mut report) = match write_tags(&writer, &path, run) {
+        Ok(written) => written,
+        Err(err) => return Err(writer.fail(run, err)),
+    };
+    report.backup_dir = written
+        .as_ref()
+        .and_then(|written| written.backup_dir().map(Path::to_path_buf));
+    writer.succeed(run, written, report.backup_dir.as_deref(), &report)?;
+    Ok(report)
 }
 
 fn write_tags(
-    library: &Library,
+    writer: &Writer<'_>,
     path: &Path,
-    backups_dir: &Path,
-    roots: &ProtectedRoots,
-    running: &dyn Fn() -> RunningState,
-) -> Result<RekordboxTagReport, CoreError> {
-    let wal = sidecar(path, "-wal");
-    let shm = sidecar(path, "-shm");
-    for target in [path, &wal, &shm] {
-        roots.check(target)?;
+    run: i64,
+) -> Result<(Option<Written>, RekordboxTagReport), CoreError> {
+    for target in [path, &sidecar(path, "-wal"), &sidecar(path, "-shm")] {
+        writer.roots.check(target)?;
     }
-    overtone_sync_rekordbox::ensure_closed(running())?;
+    (writer.closed)(DjApp::Rekordbox)?;
     require_file(path)?;
-    if sidecar(path, "-journal").exists() {
-        return Err(RekordboxError::Unsupported(
-            "master.db has a rollback journal beside it; open and close Rekordbox, then try again"
-                .into(),
-        )
-        .into());
-    }
-    let desired = desired_tags(library)?;
+    refuse_rollback_journal(path)?;
+    let desired = desired_tags(writer.library)?;
 
-    // 1. Copy, and make sure nothing wrote while copying.
-    let fingerprint = Fingerprint::of(path)?;
-    let (_work, copy) = working_copy(path)?;
-    if Fingerprint::of(path)? != fingerprint {
-        return Err(RekordboxError::Stale(path.to_path_buf()).into());
-    }
+    // 1. Copy.
+    let live = LiveFiles::of(path)?;
+    let (work, copy) = live.working_copy(path)?;
 
     // 2. Plan on the copy.
-    let mut db = MasterDb::open(&copy)?;
+    let db = MasterDb::open(&copy)?;
     let plan = master_db::plan(&db, &desired)?;
     let mut report = RekordboxTagReport {
         db_path: path.to_path_buf(),
@@ -373,23 +448,16 @@ fn write_tags(
     };
     if plan.is_empty() {
         db.close()?;
-        return Ok(report);
+        return Ok((None, report));
     }
 
-    // 3. Back up everything the swap replaces or deletes.
-    let mut sources: Vec<PathBuf> = vec![path.to_path_buf()];
-    sources.extend(
-        [wal.clone(), shm.clone(), path.with_file_name(PLAYLISTS_XML)]
-            .into_iter()
-            .filter(|p| p.exists()),
-    );
-    let refs: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
-    let backup_dir = overtone_fs::backup_files(roots, &refs, backups_dir)?;
-    if Fingerprint::of(path)? != fingerprint {
-        return Err(RekordboxError::Stale(path.to_path_buf()).into());
-    }
+    // 3. Keep the live database in one file.
+    finish_single_file(db, &copy)?;
+    let folded = work.path().join("folded.db");
+    copy_writable(&copy, &folded)?;
 
-    // 4. Apply and verify, then fold the WAL into one self-contained file.
+    // 4. Apply and verify.
+    let mut db = MasterDb::open(&copy)?;
     let outcome = master_db::apply(&mut db, &plan)?;
     finish_single_file(db, &copy)?;
     let reopened = MasterDb::open(&copy)?;
@@ -401,29 +469,35 @@ fn write_tags(
         .into());
     }
     finish_single_file(reopened, &copy)?;
-
-    // 5. Re-check right before the swap.
-    overtone_sync_rekordbox::ensure_closed(running())?;
-    if Fingerprint::of(path)? != fingerprint {
-        return Err(RekordboxError::Stale(path.to_path_buf()).into());
-    }
-
-    // 6. Swap.
-    swap(roots, path, &copy)?;
-
     report.changed = true;
     report.created_category = outcome.created_category;
     report.created_tags = outcome.created_tags;
     report.deleted_tags = outcome.deleted_tags;
     report.added = outcome.added;
     report.removed = outcome.removed;
-    report.backup_dir = Some(backup_dir);
-    Ok(report)
+
+    // 5. Swap.
+    (writer.closed)(DjApp::Rekordbox)?;
+    let new = NewDb {
+        folded: live.has_wal_changes().then_some(folded.as_path()),
+        edited: &copy,
+        playlists: None,
+    };
+    let written = writer
+        .write(
+            WriteKind::RekordboxDb,
+            run,
+            &report,
+            false,
+            swap(path, &live, new),
+        )
+        .map_err(db_changed)?;
+    Ok((Some(written), report))
 }
 
 /// Checkpoints and closes `db`, then checks its WAL is gone (or empty), so
 /// the main file holds every change.
-fn finish_single_file(db: MasterDb, copy: &Path) -> Result<(), CoreError> {
+pub(crate) fn finish_single_file(db: MasterDb, copy: &Path) -> Result<(), CoreError> {
     let journal = db.journal_mode()?;
     if journal == "wal" {
         db.checkpoint()?;
@@ -439,47 +513,9 @@ fn finish_single_file(db: MasterDb, copy: &Path) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Replaces the live database with `copy` and removes its stale sidecars.
-fn swap(roots: &ProtectedRoots, path: &Path, copy: &Path) -> Result<(), CoreError> {
-    let wal = sidecar(path, "-wal");
-    let shm = sidecar(path, "-shm");
-    let parked = sidecar(path, "-wal.overtone-stale");
-    for target in [path, &wal, &shm, &parked] {
-        roots.check(target)?;
-    }
-    let had_wal = wal.exists();
-    if had_wal {
-        std::fs::rename(&wal, &parked).map_err(|err| FsError::io(&wal, err))?;
-    }
-    let restore = || {
-        if had_wal {
-            let _ = std::fs::rename(&parked, &wal);
-        }
-    };
-    if shm.exists()
-        && let Err(err) = std::fs::remove_file(&shm)
-    {
-        restore();
-        return Err(FsError::io(&shm, err).into());
-    }
-    let replaced = overtone_fs::replace_guarded(roots, path, |file| {
-        let mut source = std::fs::File::open(copy).map_err(|err| FsError::io(copy, err))?;
-        std::io::copy(&mut source, file).map_err(|err| FsError::io(copy, err))?;
-        Ok(())
-    });
-    if let Err(err) = replaced {
-        restore();
-        return Err(err.into());
-    }
-    if had_wal {
-        std::fs::remove_file(&parked).map_err(|err| FsError::io(&parked, err))?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
-    use overtone_library::ScannedTrack;
+    use overtone_library::{ScannedTrack, SyncStatus};
     use overtone_sync_rekordbox::master_db::fixture;
     use tempfile::TempDir;
 
@@ -533,17 +569,13 @@ mod tests {
         }
     }
 
-    fn closed() -> RunningState {
-        RunningState::default()
-    }
-
-    fn apply(setup: &Setup, backups: &Path) -> Result<RekordboxTagReport, CoreError> {
-        apply_rekordbox_tags_with_backups(
+    fn apply(setup: &Setup, folders: &SyncFolders) -> Result<RekordboxTagReport, CoreError> {
+        apply_rekordbox_tags_with(
             &setup.library,
             Some(&setup.db),
-            backups,
+            folders,
             &ProtectedRoots::none(),
-            closed,
+            &|_| Ok(()),
         )
     }
 
@@ -567,16 +599,13 @@ mod tests {
             .expect("list")
             .map(|e| e.expect("entry").file_name())
             .collect();
-        let fingerprint = Fingerprint::of(&setup.db).expect("fingerprint");
+        let fingerprint = LiveFiles::of(&setup.db).expect("fingerprint");
         let plan = plan_rekordbox_tags(&setup.library, Some(&setup.db)).expect("plan");
         assert!(plan.changed && plan.create_category);
         assert_eq!(plan.added, 1);
         assert_eq!(plan.skipped_tracks, [setup.tracks[2].clone()]);
         assert_eq!(plan.tags.len(), 2, "Dubs and Dubs/Deep");
-        assert_eq!(
-            Fingerprint::of(&setup.db).expect("fingerprint"),
-            fingerprint
-        );
+        assert_eq!(LiveFiles::of(&setup.db).expect("fingerprint"), fingerprint);
         let after: Vec<_> = std::fs::read_dir(&folder)
             .expect("list")
             .map(|e| e.expect("entry").file_name())
@@ -587,14 +616,14 @@ mod tests {
     #[test]
     fn swaps_in_the_edited_copy_and_removes_stale_sidecars() {
         let setup = setup();
-        let backups = setup.dir.path().join("backups");
+        let folders = SyncFolders::under(setup.dir.path());
         let wal = sidecar(&setup.db, "-wal");
         let shm = sidecar(&setup.db, "-shm");
         let original = std::fs::read(&setup.db).expect("read");
         let original_wal = std::fs::read(&wal).expect("wal");
         assert!(!original_wal.is_empty());
 
-        let report = apply(&setup, &backups).expect("apply");
+        let report = apply(&setup, &folders).expect("apply");
         assert!(report.changed && report.created_category);
         assert_eq!(report.created_tags, ["Dubs", "Dubs/Deep"]);
         assert_eq!(report.added, 1);
@@ -631,7 +660,7 @@ mod tests {
 
         // Backups hold all four files, byte for byte.
         let folder = report.backup_dir.expect("backup");
-        assert!(folder.starts_with(&backups));
+        assert!(folder.starts_with(&folders.backups));
         assert_eq!(
             std::fs::read(folder.join("master.db")).expect("db"),
             original
@@ -649,7 +678,7 @@ mod tests {
 
         // A second run writes nothing.
         let modified = std::fs::metadata(&setup.db).expect("stat").modified().ok();
-        let again = apply(&setup, &backups).expect("again");
+        let again = apply(&setup, &folders).expect("again");
         assert!(!again.changed && again.backup_dir.is_none());
         assert_eq!(
             std::fs::metadata(&setup.db).expect("stat").modified().ok(),
@@ -663,7 +692,7 @@ mod tests {
     #[test]
     fn refuses_while_rekordbox_or_its_agent_runs() {
         let setup = setup();
-        let backups = setup.dir.path().join("backups");
+        let folders = SyncFolders::under(setup.dir.path());
         let original = std::fs::read(&setup.db).expect("read");
         for (state, code) in [
             (
@@ -681,12 +710,12 @@ mod tests {
                 "dj_app_running",
             ),
         ] {
-            let err = apply_rekordbox_tags_with_backups(
+            let err = apply_rekordbox_tags_with(
                 &setup.library,
                 Some(&setup.db),
-                &backups,
+                &folders,
                 &ProtectedRoots::none(),
-                move || state,
+                &|_| Ok(overtone_sync_rekordbox::ensure_closed(state)?),
             )
             .expect_err("refused");
             assert_eq!(err.code(), code);
@@ -696,24 +725,24 @@ mod tests {
             );
         }
         assert_eq!(std::fs::read(&setup.db).expect("read"), original);
-        assert!(!backups.exists());
+        assert!(!folders.backups.exists());
         assert!(sidecar(&setup.db, "-wal").exists());
     }
 
     #[test]
     fn aborts_when_the_live_file_changes_before_the_swap() {
         let setup = setup();
-        let backups = setup.dir.path().join("backups");
+        let folders = SyncFolders::under(setup.dir.path());
         let db = setup.db.clone();
         let calls = std::cell::Cell::new(0);
         // The second running check happens right before the swap; touch the
         // live WAL then, as Rekordbox would if it started in between.
-        let err = apply_rekordbox_tags_with_backups(
+        let err = apply_rekordbox_tags_with(
             &setup.library,
             Some(&setup.db),
-            &backups,
+            &folders,
             &ProtectedRoots::none(),
-            || {
+            &|_| {
                 calls.set(calls.get() + 1);
                 if calls.get() == 2 {
                     let wal = sidecar(&db, "-wal");
@@ -721,7 +750,7 @@ mod tests {
                     bytes.extend_from_slice(&[0; 16]);
                     std::fs::write(&wal, bytes).expect("touch");
                 }
-                RunningState::default()
+                Ok(())
             },
         )
         .expect_err("stale");
@@ -736,18 +765,15 @@ mod tests {
     #[test]
     fn refuses_protected_targets_before_reading() {
         let setup = setup();
-        let backups = setup.dir.path().join("backups");
+        let folders = SyncFolders::under(setup.dir.path());
         let roots = ProtectedRoots::new([setup.dir.path().join("Pioneer")]);
-        let err = apply_rekordbox_tags_with_backups(
-            &setup.library,
-            Some(&setup.db),
-            &backups,
-            &roots,
-            closed,
-        )
-        .expect_err("protected");
+        let err =
+            apply_rekordbox_tags_with(&setup.library, Some(&setup.db), &folders, &roots, &|_| {
+                Ok(())
+            })
+            .expect_err("protected");
         assert_eq!(err.code(), "protected_path");
-        assert!(!backups.exists());
+        assert!(!folders.backups.exists());
     }
 
     #[test]
@@ -765,8 +791,8 @@ mod tests {
         let link = setup.dir.path().join("master.db");
         std::os::unix::fs::symlink(&real, &link).expect("link");
         setup.db = link.clone();
-        let backups = setup.dir.path().join("backups");
-        let report = apply(&setup, &backups).expect("apply");
+        let folders = SyncFolders::under(setup.dir.path());
+        let report = apply(&setup, &folders).expect("apply");
         assert!(report.changed);
         assert!(link.is_symlink());
         assert_eq!(tag_names(&real), ["Dubs", "Dubs/Deep"]);

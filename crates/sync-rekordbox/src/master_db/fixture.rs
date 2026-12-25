@@ -204,3 +204,16 @@ pub fn credential_row(path: &Path) -> Result<Option<String>, RekordboxError> {
     conn.close().map_err(|(_, err)| err)?;
     Ok(secret)
 }
+
+/// Adds a user tag under Components, as Rekordbox would, and closes the
+/// database so that no `-wal` is left.
+pub fn add_user_tag(path: &Path, name: &str) -> Result<(), RekordboxError> {
+    let conn = open_new(path)?;
+    conn.execute(
+        "INSERT INTO djmdMyTag (ID, Seq, Name, Attribute, ParentID, UUID, rb_local_usn, \
+         created_at, updated_at) VALUES ('1099', 9, ?1, 0, '2', 'uuid-1099', 160, ?2, ?2)",
+        params![name, TIMESTAMP],
+    )?;
+    conn.close().map_err(|(_, err)| err)?;
+    Ok(())
+}

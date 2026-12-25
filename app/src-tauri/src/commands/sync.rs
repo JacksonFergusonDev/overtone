@@ -330,7 +330,18 @@ mod tests {
         assert!(plan.changed && !plan.exists);
         assert!(!xml.exists(), "planning writes nothing");
 
-        let report = export_rekordbox(&state, Some(&xml), &ProtectedRoots::none()).expect("export");
+        // With its own folders, so the test never touches Overtone's real ones.
+        let folders = overtone_core::dj_write::SyncFolders::under(dir.path());
+        let report = state
+            .with_own_library(|library| {
+                sync::export_rekordbox_xml_with(
+                    library,
+                    Some(&xml),
+                    &folders,
+                    &ProtectedRoots::none(),
+                )
+            })
+            .expect("export");
         assert!(report.changed && report.backup_path.is_none());
         assert!(xml.exists());
         assert!(!plan_rekordbox(&state, Some(&xml)).expect("again").changed);

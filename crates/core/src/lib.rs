@@ -23,6 +23,8 @@ pub mod check;
 pub mod collection_import;
 pub mod convert;
 pub mod dj_sets;
+#[cfg(feature = "dj-sync")]
+pub mod dj_write;
 pub mod duplicates;
 pub mod export;
 mod genre;
@@ -37,6 +39,10 @@ pub mod players;
 pub mod quick_double;
 #[cfg(feature = "dj-sync")]
 pub mod rekordbox_db;
+#[cfg(feature = "dj-sync")]
+mod rekordbox_parked;
+#[cfg(feature = "dj-sync")]
+pub mod restore;
 pub mod scan;
 #[cfg(feature = "dj-sync")]
 pub mod sync;
@@ -87,6 +93,14 @@ pub enum CoreError {
     Sets(String),
     #[error("The collection or library changed. Refresh the preview and review it again.")]
     CollectionChanged,
+    /// An earlier write to the same DJ software data that isn't settled yet.
+    #[error("{0}")]
+    Interrupted(String),
+    /// Why a backup can't be restored.
+    #[error("{0}")]
+    Restore(String),
+    #[error("The files changed after the preview, so nothing was restored. Preview it again.")]
+    RestoreChanged,
 }
 
 impl CoreError {
@@ -102,7 +116,12 @@ impl CoreError {
             #[cfg(feature = "dj-sync")]
             Self::Serato(SeratoError::Fs(FsError::Protected { .. }))
             | Self::Rekordbox(RekordboxError::Fs(FsError::Protected { .. })) => "protected_path",
+            Self::Fs(FsError::Busy) => "sync_busy",
+            Self::Fs(FsError::Unfinished(_)) | Self::Interrupted(_) => "sync_interrupted",
+            Self::Fs(FsError::Damaged { .. }) => "backup_damaged",
             Self::Fs(_) => "io",
+            Self::Restore(_) => "restore",
+            Self::RestoreChanged => "restore_changed",
             Self::Library(LibraryError::NotFound { .. } | LibraryError::NotFoundByName { .. }) => {
                 "not_found"
             }

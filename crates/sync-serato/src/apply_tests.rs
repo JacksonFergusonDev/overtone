@@ -1,8 +1,10 @@
+use overtone_fs::{FsError, ProtectedRoots};
+
 use super::*;
 use crate::codec::CrateFile;
 use crate::neworder::NewOrder;
 use crate::plan::{DEFAULT_ROOT_CRATE, DesiredCrate, plan_sync};
-use crate::testutil::Fixture;
+use crate::testutil::{Fixture, apply};
 
 fn want(fx: &Fixture, segments: &[&str], tracks: &[&str]) -> DesiredCrate {
     DesiredCrate {
@@ -34,13 +36,7 @@ fn creates_files_and_updates_neworder() {
     let fx = Fixture::new(&["Pop"]);
     fx.write_crate("Pop.crate", &[&fx.ptrk("pop.flac")]);
     let plan = make_plan(&fx, &[want(&fx, &["Dubs", "Deep"], &["a.flac", "b.flac"])]);
-    let report = apply(
-        &plan,
-        &ProtectedRoots::none(),
-        &backups(&fx),
-        RunningCheck::Skip,
-    )
-    .unwrap();
+    let report = apply(&plan, &ProtectedRoots::none(), &backups(&fx)).unwrap();
     assert_eq!(report.created.len(), 3);
     assert!(report.neworder_written);
     assert_eq!(
@@ -52,11 +48,11 @@ fn creates_files_and_updates_neworder() {
         order(&fx),
         ["Pop", "Overtone", "Overtone%%Dubs", "Overtone%%Dubs%%Deep"]
     );
-    // Only neworder.pref existed to back up.
+    // Only neworder.pref existed to back up, beside the manifest.
     let folder = report.backup_dir.unwrap();
     assert!(folder.starts_with(backups(&fx)));
     let saved: Vec<_> = std::fs::read_dir(&folder).unwrap().collect();
-    assert_eq!(saved.len(), 1);
+    assert_eq!(saved.len(), 2);
     // No temporary files left behind.
     assert!(
         fx.list()
@@ -70,16 +66,10 @@ fn applying_twice_is_a_no_op() {
     let fx = Fixture::new(&[]);
     let desired = [want(&fx, &["A"], &["a.flac"])];
     let roots = ProtectedRoots::none();
-    apply(
-        &make_plan(&fx, &desired),
-        &roots,
-        &backups(&fx),
-        RunningCheck::Skip,
-    )
-    .unwrap();
+    apply(&make_plan(&fx, &desired), &roots, &backups(&fx)).unwrap();
     let again = make_plan(&fx, &desired);
     assert!(!again.has_changes());
-    let report = apply(&again, &roots, &backups(&fx), RunningCheck::Skip).unwrap();
+    let report = apply(&again, &roots, &backups(&fx)).unwrap();
     assert!(report.backup_dir.is_none());
     assert_eq!(report.unchanged, 2);
 }
@@ -95,13 +85,7 @@ fn backs_up_overwritten_and_deleted_files_into_one_folder() {
     let before_order = std::fs::read(fx.serato.join("neworder.pref")).unwrap();
 
     let plan = make_plan(&fx, &[want(&fx, &["A"], &["new.flac"])]);
-    let report = apply(
-        &plan,
-        &ProtectedRoots::none(),
-        &backups(&fx),
-        RunningCheck::Skip,
-    )
-    .unwrap();
+    let report = apply(&plan, &ProtectedRoots::none(), &backups(&fx)).unwrap();
 
     assert_eq!(report.updated, ["Overtone%%A.crate"]);
     assert_eq!(report.deleted, ["Overtone%%Gone.crate"]);
@@ -123,8 +107,8 @@ fn backs_up_overwritten_and_deleted_files_into_one_folder() {
         before_order
     );
     assert!(
-        !folder.join("Overtone.crate").exists(),
-        "untouched files aren't backed up"
+        folder.join("Overtone.crate").exists(),
+        "untouched crates are backed up too, so the folder is complete"
     );
     assert_eq!(std::fs::read_dir(backups(&fx)).unwrap().count(), 1);
 }
@@ -134,14 +118,14 @@ fn refuses_protected_roots_before_changing_anything() {
     let fx = Fixture::new(&[]);
     let plan = make_plan(&fx, &[want(&fx, &["A"], &["a.flac"])]);
     let roots = ProtectedRoots::new([fx.home.join("Music")]);
-    let err = apply(&plan, &roots, &backups(&fx), RunningCheck::Skip).unwrap_err();
+    let err = apply(&plan, &roots, &backups(&fx)).unwrap_err();
     assert!(matches!(err, SeratoError::Fs(FsError::Protected { .. })));
     assert!(fx.list().is_empty());
     assert!(!backups(&fx).exists());
 
     // A protected backup folder is refused too.
     let roots = ProtectedRoots::new([backups(&fx)]);
-    assert!(apply(&plan, &roots, &backups(&fx), RunningCheck::Skip).is_err());
+    assert!(apply(&plan, &roots, &backups(&fx)).is_err());
     assert!(fx.list().is_empty());
 }
 
@@ -152,14 +136,8 @@ fn refuses_stale_plans() {
     fx.write_crate("Overtone%%A.crate", &[&fx.ptrk("a.flac")]);
     let plan = make_plan(&fx, &[want(&fx, &["A"], &["b.flac"])]);
     fx.write_crate("Overtone%%A.crate", &[&fx.ptrk("changed-meanwhile.flac")]);
-    let err = apply(
-        &plan,
-        &ProtectedRoots::none(),
-        &backups(&fx),
-        RunningCheck::Skip,
-    )
-    .unwrap_err();
-    assert!(matches!(err, SeratoError::StalePlan(_)));
+    let err = apply(&plan, &ProtectedRoots::none(), &backups(&fx)).unwrap_err();
+    assert!(matches!(err, SeratoError::Fs(FsError::Changed { .. })));
     assert_eq!(
         fx.read_tracks("Overtone%%A.crate"),
         [fx.ptrk("changed-meanwhile.flac")]
@@ -170,13 +148,8 @@ fn refuses_stale_plans() {
     let plan = make_plan(&fx, &[want(&fx, &["A"], &[])]);
     fx.write_crate("Overtone.crate", &[]);
     assert!(matches!(
-        apply(
-            &plan,
-            &ProtectedRoots::none(),
-            &backups(&fx),
-            RunningCheck::Skip
-        ),
-        Err(SeratoError::StalePlan(_))
+        apply(&plan, &ProtectedRoots::none(), &backups(&fx)),
+        Err(SeratoError::Fs(FsError::Changed { .. }))
     ));
 }
 
@@ -186,12 +159,7 @@ fn plans_that_lost_their_contents_cannot_be_applied() {
     let mut plan = make_plan(&fx, &[want(&fx, &["A"], &[])]);
     plan.files[0].new_bytes = None;
     assert!(matches!(
-        apply(
-            &plan,
-            &ProtectedRoots::none(),
-            &backups(&fx),
-            RunningCheck::Skip
-        ),
+        apply(&plan, &ProtectedRoots::none(), &backups(&fx)),
         Err(SeratoError::StalePlan(_))
     ));
 }
@@ -201,13 +169,7 @@ fn creates_the_subcrates_folder_when_missing() {
     let fx = Fixture::new(&[]);
     std::fs::remove_dir_all(fx.serato.join("Subcrates")).unwrap();
     let plan = make_plan(&fx, &[want(&fx, &["A"], &["a.flac"])]);
-    apply(
-        &plan,
-        &ProtectedRoots::none(),
-        &backups(&fx),
-        RunningCheck::Skip,
-    )
-    .unwrap();
+    apply(&plan, &ProtectedRoots::none(), &backups(&fx)).unwrap();
     assert_eq!(fx.list(), ["Overtone%%A.crate", "Overtone.crate"]);
 }
 
@@ -215,13 +177,7 @@ fn creates_the_subcrates_folder_when_missing() {
 fn written_files_parse_back_to_the_planned_bytes() {
     let fx = Fixture::new(&[]);
     let plan = make_plan(&fx, &[want(&fx, &["A"], &["a.flac"])]);
-    apply(
-        &plan,
-        &ProtectedRoots::none(),
-        &backups(&fx),
-        RunningCheck::Skip,
-    )
-    .unwrap();
+    apply(&plan, &ProtectedRoots::none(), &backups(&fx)).unwrap();
     let bytes = std::fs::read(fx.crate_path("Overtone%%A.crate")).unwrap();
     assert_eq!(CrateFile::parse(&bytes).unwrap().to_bytes().unwrap(), bytes);
 }

@@ -247,13 +247,8 @@ pub fn verify(
         return fail("a My Tag row is stamped past localUpdateCount".into());
     }
 
-    let integrity: Vec<String> = {
-        let mut stmt = db.conn.prepare("PRAGMA integrity_check")?;
-        stmt.query_map([], |row| row.get(0))?
-            .collect::<Result<_, _>>()?
-    };
-    if integrity != ["ok"] {
-        return fail(format!("integrity_check: {}", integrity.join("; ")));
+    if let Err(err) = db.check_integrity() {
+        return fail(err.to_string());
     }
     let violations: i64 = {
         let mut stmt = db.conn.prepare("PRAGMA foreign_key_check")?;

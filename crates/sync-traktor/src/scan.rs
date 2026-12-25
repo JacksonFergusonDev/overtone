@@ -86,11 +86,11 @@ struct Frame {
     children: usize,
 }
 
-fn malformed(err: impl std::fmt::Display) -> TraktorError {
+pub(crate) fn malformed(err: impl std::fmt::Display) -> TraktorError {
     TraktorError::Malformed(err.to_string())
 }
 
-fn attr(e: &BytesStart<'_>, name: &[u8]) -> Result<Option<String>, TraktorError> {
+pub(crate) fn attr(e: &BytesStart<'_>, name: &[u8]) -> Result<Option<String>, TraktorError> {
     for attr in e.attributes() {
         let attr = attr.map_err(malformed)?;
         if attr.key.as_ref().as_bytes() == name {

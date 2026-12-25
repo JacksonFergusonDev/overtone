@@ -2,10 +2,10 @@
 //! crate may take their name.
 
 use super::*;
-use crate::apply::{RunningCheck, apply};
 use crate::codec::{CrateFile, Record, TAG_VERSION};
 use crate::smart::SMART_CRATE_VERSION;
 use crate::testutil::Fixture;
+use crate::testutil::apply;
 use overtone_fs::ProtectedRoots;
 
 fn want(fx: &Fixture, segments: &[&str], tracks: &[&str]) -> DesiredCrate {
@@ -52,7 +52,6 @@ fn smart_crates_are_listed_and_never_written() {
         &plan,
         &ProtectedRoots::none(),
         &fx.dir.path().join("backups"),
-        RunningCheck::Skip,
     )
     .unwrap();
     let after = std::fs::read(fx.serato.join("SmartCrates/Fast.scrate")).unwrap();

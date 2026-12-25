@@ -9,6 +9,8 @@ fn cli(dir: &TempDir) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_overtone-cli"));
     command
         .env("OVERTONE_DATA_DIR", dir.path().join("data"))
+        // So that nothing looks at the DJ software's real files.
+        .env("HOME", dir.path().join("home"))
         .env_remove("OVERTONE_LIBRARY");
     command
 }
