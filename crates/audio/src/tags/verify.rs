@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::fields::{self, FieldPlan};
+use super::original::{self, Original};
 use super::raw::{
     CommentKey, Container, FlacLayout, Id3v2Layout, IffChunk, IffLayout, Layout, RawFrame,
     VorbisComment, block_type_name, decode_text_frame, ranges_equal,
@@ -22,6 +23,8 @@ pub(crate) struct Verifier<'a> {
     pub expected: Option<&'a str>,
     /// For a field write: the planned edits, checked instead of the Comment.
     pub fields: Option<&'a FieldPlan>,
+    /// For a restore: the saved originals, checked instead of either.
+    pub restore: Option<&'a [Original]>,
 }
 
 type Check = Result<(), (&'static str, String)>;
@@ -107,9 +110,14 @@ impl Verifier<'_> {
                     }
                 }
             }
-            match self.fields {
-                Some(plan) => fields::check_id3(plan.id3_ops(which), original, temp, report)?,
-                None => self.check_id3(original, temp, report)?,
+            match (self.fields, self.restore) {
+                (_, Some(originals)) => {
+                    original::check_id3(originals, which, original, temp, report)?;
+                }
+                (Some(plan), None) => {
+                    fields::check_id3(plan.id3_ops(which), original, temp, report)?;
+                }
+                (None, None) => self.check_id3(original, temp, report)?,
             }
         }
         Ok(())
@@ -195,13 +203,21 @@ impl Verifier<'_> {
         report.tag_bytes_before = original.moov.len() as u64;
         report.tag_bytes_after = temp.moov.len() as u64;
         let comment;
-        let ops = if let Some(plan) = self.fields {
-            &plan.mp4
+        let expected = if let Some(originals) = self.restore {
+            mp4::Expected::Originals(originals)
+        } else if let Some(plan) = self.fields {
+            mp4::Expected::Ops(&plan.mp4)
         } else {
             comment = [mp4::comment_op(self.expected)];
-            &comment[..]
+            mp4::Expected::Ops(&comment)
         };
-        mp4::check(self.original_path, original, self.temp_path, temp, ops)
+        mp4::check(
+            self.original_path,
+            original,
+            self.temp_path,
+            temp,
+            &expected,
+        )
     }
 
     fn check_chunks(&self, report: &mut WriteReport) -> Check {
@@ -298,6 +314,9 @@ impl Verifier<'_> {
 
         let vc = |layout: &FlacLayout| layout.vorbis_comment().map_err(|e| ("vorbis comment", e.0));
         let (before, after) = (vc(original)?, vc(temp)?);
+        if let Some(originals) = self.restore {
+            return original::check_vorbis(originals, before.as_ref(), after.as_ref());
+        }
         if let Some(plan) = self.fields {
             let vorbis = plan
                 .vorbis
@@ -580,6 +599,7 @@ mod tests {
             temp: &b,
             expected,
             fields: None,
+            restore: None,
         }
         .run()
     }

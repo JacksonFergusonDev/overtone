@@ -37,7 +37,7 @@ Decided November 26, 2026; the writer was replaced by the byte-level splicer on 
    - **Re-read:** the scanner's read of the copy equals the original's with only the Comment changed, and stream properties are unchanged.
 7. `fsync` the copy. If the original's size or modification time is no longer what it was before step 2, another app saved the file meanwhile, so discard the copy and report the change (`FsError::Changed`) instead of overwriting it. Otherwise atomically rename the copy over the original, then `fsync` the folder. Between that check and the rename a change could still be lost, but the gap is far shorter than the write.
 
-`overtone_core::tags` builds on this: `plan_vibe_mirroring` previews `CommentChange { track_id, path, before, after }` using `tags::apply_vibes_to_comment`; `apply_vibe_mirroring` refuses a change whose file Comment no longer matches the preview (`stale_preview`), records the first original Comment in `tag_snapshots` (dropped again when that write is refused or changes nothing), writes, and refreshes the stored track through `upsert_scanned` with the new size and modification time and the unchanged audio hash, so the next scan reports it unchanged. If the file already differed from the last scan before the write, it may hold other audio, so it is hashed again; `restore_original_comments` writes snapshots back and clears them. Failures are collected per file with stable codes (`stale_preview`, `write_refused`, `verification_failed`, `unsupported_format`, `protected_path`, `io`).
+`overtone_core::tags` builds on this: `plan_vibe_mirroring` previews `CommentChange { track_id, path, before, after }` using `tags::apply_vibes_to_comment`; `apply_vibe_mirroring` refuses a change whose file Comment no longer matches the preview (`stale_preview`), records the original Comment in `tag_snapshots` (see [Originals](#originals); dropped again when that write is refused or changes nothing), writes, and refreshes the stored track through `upsert_scanned` with the new size and modification time and the unchanged audio hash, so the next scan reports it unchanged. If the file already differed from the last scan before the write, it may hold other audio, so it is hashed again; `restore_original_comments` writes snapshots back and clears them. Failures are collected per file with stable codes (`stale_preview`, `write_refused`, `verification_failed`, `unsupported_format`, `protected_path`, `io`).
 
 ## Field writes
 
@@ -48,11 +48,23 @@ Decided November 26, 2026; the writer was replaced by the byte-level splicer on 
 - **Values.** Trimmed; blank clears. A year is stored as its four digits, and a BPM must parse. A replaced frame keeps its flags and, when the text fits, its encoding; otherwise Latin-1 becomes UTF-16 (or stays UTF-8/UTF-16BE in v2.4).
 - **Refusals.** Everything `write_comment` refuses, plus more than one frame with an ID the edit touches (two `TPUB` frames, say).
 - **Verification.** ID3: frames the edits own hold exactly the planned value (or are gone), and every other frame passes the same comparison as a Comment write. Vorbis: the entries equal the planned list, entries under keys no edit touches are identical and in order, the vendor is unchanged, and a reader independent of the planner finds each new value. Then the scanner's re-read must equal the original's tags with only the edited fields changed.
-- **Undo.** `overtone_core::writeback` records each field's first original in `tag_snapshots` (field names as in `MetadataField`) and drops snapshots again when a write is refused or unchanged; `restore_original_tags` writes them back, skipping files that already hold them.
+- **Undo.** `overtone_core::writeback` records what each field held before its first write and drops the record again when a write is refused or unchanged; `restore_original_tags` puts it back. See [Originals](#originals).
 
 The raw walker's text decoder treats iTunes' `GRP1`, `MVNM`, and `MVIN` as text frames, as lofty does; before, a `GRP1` grouping looked empty to the planner, which picked `TIT1`, and the re-read check refused the write.
 
 On November 27, 2026, 223 `cp -c` clones from `local/music` (120 MP3, 60 FLAC, 40 WAV, 3 AIFF) got a new label with non-Latin-1 text, year, and grouping, plus a cleared key on every fourth and a changed title on every fifth file. `meta apply --write` wrote 217 in 11.7 s and refused 6 (5 WAVs with two ID3 chunks, 1 MP3 whose `UFID` frame lofty can't parse). A Python check sharing no code with Overtone (its own ID3 and FLAC walkers, plus an ffmpeg MD5 of the decoded audio) found decoded audio identical in all 223 files, all 1,112 `GEOB` frames and 473 `SERATO_*` fields unchanged, every other frame and Vorbis entry unchanged, the refused files untouched, and the new values where the scanner reads them. A rescan reported every file unchanged, and `meta restore --write` returned the tags of all 217 to exactly what the first scan read.
+
+### Originals
+
+A restore has to bring back what was in the file, which the value the scanner read can't: it trims, joins two artists with `; `, cuts a timestamp to a year, holds one number where M4A keeps two BPM items, and reads `June 2015` as no year at all. So before a field's first write, `tags::capture_original` records the field as stored: every ID3 frame it can be read from (ID, flags, body, position, and the tag's version, for both tags of a two-tag WAV), every Vorbis entry of its keys and totals, or every `ilst` item of its names, each with its position. An empty list means there was no tag.
+
+- **Storage.** `tag_snapshots.original_value` keeps the value the scanner read, as before, and a second row under `raw:<field>` keeps the stored form as JSON with hex bytes. No migration is needed, and an older version of Overtone still restores the value. The second row is only added together with the first, so a field recorded by an earlier version never gains the state after a write as its original.
+- **Restoring.** `tags::restore_originals` swaps the field's frames, entries, or items for the saved ones, at their old positions. The values aren't validated. It goes through the same copy, walkers, and atomic replace as a write, and verifies that the field holds exactly the saved bytes, everything else is unchanged, and every other field reads as it did. A field that already holds its saved bytes isn't rewritten.
+- **When the bytes no longer fit.** ID3 frame bodies mean different things in ID3v2.3 and ID3v2.4. If another program converted the tag, the value the scanner read is written instead, and the report says so.
+- **Earlier snapshots** hold only the value, and restore as before through `tags::restore_values`, which accepts any date text the file held. They can't be improved.
+- **One field never holds up another.** A failed batch is retried field by field, restored fields drop their snapshots, and the rest stay on record and are named in a `restore_incomplete` failure.
+
+Two cases aren't byte-identical: a file that had no ID3 tag keeps the empty one the write added, and padding can be shared differently from before.
 
 ### Release details
 
@@ -61,9 +73,8 @@ Reader version 2 (migration `0008_more_tags.sql`) reads catalog number, ISRC, re
 - **ID3:** catalog number is `TXXX:CATALOGNUMBER` (the description matched case-insensitively and kept as stored when replaced), ISRC `TSRC`, track `TRCK`, disc `TPOS`, release date `TDRL`, else `TXXX:RELEASEDATE`. New release dates go to `TDRL` in v2.4 and `TXXX:RELEASEDATE` in v2.3, which has no `TDRL`. The planner keys `TXXX` frames by description, so other `TXXX` frames (Serato's among them) pass the ordinary frame comparison. A release date must be `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`, the forms an ID3v2.4 timestamp holds.
 - **Vorbis:** `CATALOGNUMBER`, `ISRC`, `RELEASEDATE`, `TRACKNUMBER`, `DISCNUMBER`. lofty splits `TRACKNUMBER=3/12` into a number and `TRACKTOTAL` on read, so the reader joins the number with `TRACKTOTAL` or `TOTALTRACKS` (`DISCTOTAL` or `TOTALDISCS`), and the writer stores `3/12` as `TRACKNUMBER=3` plus `TRACKTOTAL=12`, removing the total when the new value has none. The first run, before this, wrote `TRACKNUMBER=12/12` and the re-read check refused all 40 FLACs untouched.
 - **MP4:** freeform `CATALOGNUMBER`, `ISRC`, `RELEASEDATE`, and `trkn`/`disk` as `3/12`.
-- **Restore** rewrites only fields that no longer read as their originals. lofty reads track numbers as integers, so a restored `TRACKNUMBER=01` comes back as `1`; Overtone reads both the same.
 
-On November 27, 2026, 147 `cp -c` clones (80 MP3, 40 FLAC, 25 WAV, 2 AIFF) got all five fields (a non-Latin-1 catalog number, ISRC cleared on every sixth). 144 were written; the same 3 structural refusals as before were left untouched. The independent Python check found decoded audio identical in all 147, all 774 `GEOB` frames and 299 `SERATO_*` fields unchanged, every frame and Vorbis entry outside the five fields unchanged, and the new values in `TXXX:CATALOGNUMBER`, `TPOS`, `TDRL` (v2.4) or `TXXX:RELEASEDATE` (v2.3), and the split Vorbis keys. A rescan reported every file unchanged, and `meta restore --write` put back every original value, apart from the zero-padding noted above in 14 FLACs.
+On November 27, 2026, 147 `cp -c` clones (80 MP3, 40 FLAC, 25 WAV, 2 AIFF) got all five fields (a non-Latin-1 catalog number, ISRC cleared on every sixth). 144 were written; the same 3 structural refusals as before were left untouched. The independent Python check found decoded audio identical in all 147, all 774 `GEOB` frames and 299 `SERATO_*` fields unchanged, every frame and Vorbis entry outside the five fields unchanged, and the new values in `TXXX:CATALOGNUMBER`, `TPOS`, `TDRL` (v2.4) or `TXXX:RELEASEDATE` (v2.3), and the split Vorbis keys. A rescan reported every file unchanged, and `meta restore --write` put back every original value, apart from zero-padded track numbers in 14 FLACs, because lofty reads them as integers and the value read was all that was recorded then. [Originals](#originals) replaced that.
 
 ## Spike results
 
@@ -189,11 +200,9 @@ The copy must pass these before it replaces the original: it walks cleanly; the 
 
 ### Restoring
 
-Restoring writes each field's original back. An M4A can hold text the scanner reads as something shorter (an empty `©grp`, spaces around an album, a full timestamp in `©day`), so the snapshot records the stored text for those, and a restore puts it back exactly. Where a restored file isn't byte-identical to the original:
+Restoring puts each field's items back as [Originals](#originals) describes, so a blank `©grp`, spaces around an album, a full timestamp in `©day`, a `tmpo` that disagrees with `BPM`, and both `LABEL` and `publisher` come back as they were. Where a restored file isn't byte-identical to the original:
 
-- An item that a write removed comes back at the end of `ilst`, not in its old place.
 - Padding can end up shared differently between `moov`, the top-level `free` atom, and the one after `ilst`, so the file can differ in size by the length of what was written. This happens when a value was absorbed by padding smaller than twice its length, or didn't fit and later fit on the way back.
-- A file that had a `BPM` item but no `tmpo` gains a `tmpo` (no surveyed file is like that).
 - An empty `ilst` that was already there (ffmpeg writes one with `-fflags bitexact`) is removed with its empty `meta` and `udta`.
 
 ### Measurements

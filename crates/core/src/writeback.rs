@@ -4,17 +4,17 @@
 //! Overtone keeps values you set or accept in its library first (see
 //! `engineering/decisions/metadata-lookup.md`). This module copies them into
 //! the files' tags through `overtone_audio::tags::write_fields`, which
-//! verifies every write the same way Comment mirroring does. The first
-//! original value of each field is recorded in `tag_snapshots` before the
-//! first write, so [`restore_original_tags`] can put the file back.
+//! verifies every write the same way Comment mirroring does. Before the
+//! first write, what each field held is recorded in `tag_snapshots`, byte for
+//! byte, so [`restore_original_tags`] can put the file back.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use overtone_audio::tags::{
-    FieldEdit, WRITABLE_FIELDS, WriteOutcome, is_exact_original, original_value, read_metadata,
-    reads_as, stored_value, write_fields,
+    FieldEdit, WRITABLE_FIELDS, WriteOutcome, capture_original, read_metadata, reads_as,
+    stored_value, write_fields,
 };
 use overtone_fs::ProtectedRoots;
 use overtone_library::Library;
@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
+use crate::tag_restore::restore_fields;
 use crate::tags::{Done, Failure, MirrorReport, core, is_as_scanned, record, refresh};
 
 /// One field a write would change.
@@ -171,9 +172,14 @@ fn apply_one(
     // only files Overtone changed are offered for restoring.
     let mut recorded = Vec::new();
     for change in &plan.changes {
-        let original = original_value(path, change.field, change.before.clone());
+        let original = capture_original(path, change.field).map_err(core)?;
         if library
-            .record_tag_snapshot(track.id, change.field.as_str(), original.as_deref())
+            .record_tag_original(
+                track.id,
+                change.field.as_str(),
+                change.field.file_value(&tags).as_deref(),
+                &original.encode(),
+            )
             .map_err(core)?
         {
             recorded.push(change.field);
@@ -216,9 +222,10 @@ pub fn tracks_with_original_tags(library: &Library) -> Result<Vec<TrackId>, Core
     Ok(ids)
 }
 
-/// Writes each track's recorded original field values back and forgets the
-/// snapshots. Your values stay in Overtone's library. Tracks without
-/// snapshots count as unchanged.
+/// Puts each track's recorded original fields back as the file stored them,
+/// and forgets the snapshots. Your values stay in Overtone's library. A field
+/// that can't be restored is reported and keeps its snapshot, without holding
+/// up the others. Tracks without snapshots count as unchanged.
 pub fn restore_original_tags(
     library: &mut Library,
     track_ids: &[TrackId],
@@ -229,62 +236,10 @@ pub fn restore_original_tags(
         let path = library
             .track(*id)
             .map_or_else(|_| String::new(), |t| t.path);
-        let result = restore_one(library, *id, roots);
+        let result = restore_fields(library, *id, &WRITABLE_FIELDS, roots);
         record(&mut report, *id, &path, result);
     }
     report
-}
-
-fn restore_one(
-    library: &mut Library,
-    id: TrackId,
-    roots: &ProtectedRoots,
-) -> Result<Done, Failure> {
-    let track = library.track(id).map_err(core)?;
-    let mut edits = Vec::new();
-    for field in WRITABLE_FIELDS {
-        if let Some(snapshot) = library.tag_snapshot(id, field.as_str()).map_err(core)? {
-            edits.push(FieldEdit {
-                field,
-                value: snapshot.original_value,
-            });
-        }
-    }
-    if edits.is_empty() {
-        return Ok(Done::Unchanged);
-    }
-    let path = Path::new(&track.path);
-    let tags = read_metadata(path).map_err(core)?.tags;
-    // Only fields that differ from their originals are rewritten, so the
-    // rest keep their exact bytes. An original the scanner reads as something
-    // shorter (spaces, a full date) is always passed on.
-    let changed: Vec<FieldEdit> = edits
-        .iter()
-        .filter(|e| {
-            let exact = e
-                .value
-                .as_deref()
-                .is_some_and(|v| is_exact_original(e.field, v));
-            exact || !reads_as(e.field, &tags, e.value.as_deref())
-        })
-        .cloned()
-        .collect();
-    let as_scanned = is_as_scanned(&track);
-    let outcome = if changed.is_empty() {
-        WriteOutcome::Unchanged
-    } else {
-        write_fields(roots, path, &changed).map_err(core)?
-    };
-    refresh(library, &track, as_scanned)?;
-    for edit in &edits {
-        library
-            .clear_tag_snapshot(id, edit.field.as_str())
-            .map_err(core)?;
-    }
-    Ok(match outcome {
-        WriteOutcome::Written(_) => Done::Written,
-        WriteOutcome::Unchanged => Done::Unchanged,
-    })
 }
 
 /// Whether `field` is one Overtone can write into files.

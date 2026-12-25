@@ -1,0 +1,1 @@
+- Restoring original tags now puts back what each file held, such as a full date, extra spaces, two artists, or no tag, instead of the shortened value Overtone reads. One field that can't be restored no longer stops the others. Files written by an earlier version still restore to the value it read, which can't be improved afterwards ([Your metadata](../docs/metadata.md)).

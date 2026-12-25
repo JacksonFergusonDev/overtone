@@ -41,13 +41,15 @@ M4A files store track and disc numbers as numbers only, so `3` and `3/12` work b
 
 Each value goes into the tag your DJ software already reads it from. For example, a FLAC whose label is in `ORGANIZATION` keeps it there, and an MP3 with an iTunes `GRP1` grouping keeps using `GRP1`. Every write is checked before it replaces the file: Serato cues and beatgrids, artwork, every other tag, and the audio itself stay exactly as they were, and anything Overtone can't check is refused and left untouched, with the reason.
 
-Your values stay yours after they're written, and Overtone remembers what each file held before its first write:
+Your values stay yours after they're written, and Overtone records what each file held before its first write:
 
 ```bash
 overtone-cli meta restore --write
 ```
 
-This puts the files' original values back. Your values stay in Overtone, so `meta apply` can write them again later.
+This puts each written field back as the file held it: a full date such as `2015-06-04T07:00:00Z`, extra spaces, two artists in one tag, or no tag at all. Your values stay in Overtone, so `meta apply` can write them again later. If one field can't be restored, the others still are, and the message names the one that wasn't. If another program has since converted a file's ID3 tag to another version, Overtone restores the value it read instead and tells you.
+
+Files that an earlier version of Overtone wrote have only the value Overtone read on record. Restoring them writes that value, so a full date can come back as the year alone, and extra spaces or a second artist can be lost. Those records can't be improved after the fact.
 
 ## Look tracks up online
 

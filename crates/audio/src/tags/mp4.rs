@@ -15,6 +15,7 @@ use lofty::id3::v1::GENRES;
 use overtone_model::MetadataField;
 
 use super::fields::{Kind, accepted};
+use super::original::Original;
 use super::parse_bpm;
 use super::raw::mp4::{
     Atom, ITUNES_MEAN, Item, ItemData, ItemKey, Mp4Layout, children, decode_text,
@@ -49,8 +50,6 @@ pub(crate) enum Value {
 pub(crate) struct Op {
     pub owned: Vec<ItemKey>,
     pub write: Vec<(ItemKey, Value)>,
-    /// Write only into an item that is already there, adding none.
-    pub only_existing: bool,
 }
 
 fn atom_key(kind: [u8; 4]) -> ItemKey {
@@ -80,53 +79,7 @@ fn is_blank(item: &Item) -> bool {
     }
 }
 
-/// Blanks the item that is there, keeping it (`text` is empty or whitespace,
-/// as it was), and removes the other items
-/// `keys` could be read from. Without an item, nothing is added. This is how
-/// a restore brings back a blank item as it was.
-fn blank_op(items: &[Item], keys: Vec<ItemKey>, text: &str) -> Op {
-    let has = |key: &ItemKey| items.iter().any(|i| i.key == *key);
-    // `tmpo` is the BPM item taggers leave blank.
-    let tmpo = atom_key(*b"tmpo");
-    let kept = if keys.contains(&tmpo) && has(&tmpo) {
-        Some(tmpo)
-    } else {
-        keys.iter().find(|key| has(key)).cloned()
-    };
-    let write = kept
-        .map(|key| {
-            let value = if key == atom_key(*b"tmpo") {
-                Value::Tempo(0)
-            } else if key == atom_key(*b"trkn") || key == atom_key(*b"disk") {
-                Value::Pair {
-                    number: 0,
-                    total: 0,
-                }
-            } else {
-                Value::Text(text.to_string())
-            };
-            (key, value)
-        })
-        .into_iter()
-        .collect();
-    Op {
-        owned: keys,
-        write,
-        only_existing: true,
-    }
-}
-
-/// Whether the file holds `field` as a blank item.
-pub(crate) fn holds_blank(items: &[Item], field: MetadataField) -> bool {
-    let keys = match field {
-        MetadataField::Comment => vec![atom_key(*b"\xa9cmt")],
-        _ => keys(field),
-    };
-    items.iter().any(|i| keys.contains(&i.key) && is_blank(i))
-}
-
-/// The Comment writer's edit. `None` removes the item; a blank text is only
-/// written into an item that is already there.
+/// The Comment writer's edit. `None` removes the item.
 pub(crate) fn comment_op(comment: Option<&str>) -> Op {
     let key = atom_key(*b"\xa9cmt");
     Op {
@@ -135,7 +88,14 @@ pub(crate) fn comment_op(comment: Option<&str>) -> Op {
             .map(|text| (key, Value::Text(text.to_string())))
             .into_iter()
             .collect(),
-        only_existing: comment.is_some_and(|text| text.trim().is_empty()),
+    }
+}
+
+/// Whether an item with `key` is one `field` is read from.
+pub(crate) fn holds_field_item(field: MetadataField, key: &ItemKey) -> bool {
+    match field {
+        MetadataField::Comment => *key == atom_key(*b"\xa9cmt"),
+        _ => keys(field).contains(key),
     }
 }
 
@@ -210,7 +170,6 @@ fn bpm_op(items: &[Item], value: Option<&str>) -> Result<Op, String> {
         return Ok(Op {
             owned,
             write: Vec::new(),
-            only_existing: false,
         });
     };
     let bpm = parse_bpm(text).ok_or_else(|| format!("{text:?} isn't a BPM"))?;
@@ -232,44 +191,17 @@ fn bpm_op(items: &[Item], value: Option<&str>) -> Result<Op, String> {
     if keep {
         write.push((precise, Value::Text(text.to_string())));
     }
-    Ok(Op {
-        owned,
-        write,
-        only_existing: false,
-    })
-}
-
-/// The text stored in the item the scanner reads `field` from.
-pub(crate) fn stored_text(items: &[Item], field: MetadataField) -> Option<String> {
-    let keys = match field {
-        MetadataField::Comment => vec![atom_key(*b"\xa9cmt")],
-        _ => keys(field),
-    };
-    let item = keys
-        .iter()
-        .find_map(|key| items.iter().find(|i| i.key == *key))?;
-    let [data] = item.data.as_slice() else {
-        return None;
-    };
-    decode_text(data)
+    Ok(Op { owned, write })
 }
 
 /// Plans one field edit against the file's items. `value` is normalised;
-/// `None` clears the field. `verbatim` is a text to store exactly as given:
-/// a restore's blank or space-padded original.
+/// `None` clears the field.
 pub(crate) fn field_op(
     items: &[Item],
     field: MetadataField,
     kind: Kind,
     value: Option<&str>,
-    verbatim: Option<&str>,
 ) -> Result<Op, String> {
-    if let Some(text) = verbatim
-        && text.trim().is_empty()
-    {
-        return Ok(blank_op(items, keys(field), text));
-    }
-    let value = verbatim.or(value);
     // Clearing a field that already reads as nothing leaves its items alone.
     if value.is_none()
         && items
@@ -280,7 +212,6 @@ pub(crate) fn field_op(
         return Ok(Op {
             owned: Vec::new(),
             write: Vec::new(),
-            only_existing: false,
         });
     }
     if field == MetadataField::Bpm {
@@ -291,7 +222,6 @@ pub(crate) fn field_op(
         return Ok(Op {
             owned: keys,
             write: Vec::new(),
-            only_existing: false,
         });
     };
     let Some(standard) = keys.first().cloned() else {
@@ -306,7 +236,6 @@ pub(crate) fn field_op(
         return Ok(Op {
             owned: vec![standard],
             write: Vec::new(),
-            only_existing: false,
         });
     }
     let (target, value) = match field {
@@ -329,7 +258,6 @@ pub(crate) fn field_op(
     Ok(Op {
         owned: vec![target.clone()],
         write: vec![(target, value)],
-        only_existing: false,
     })
 }
 
@@ -470,7 +398,7 @@ fn item_bytes(key: &ItemKey, old: Option<&Item>, value: &Value) -> Result<Vec<u8
 /// The `ilst` children after the edits: targeted items replaced in place or
 /// removed, new ones appended, and every other item's bytes as they were.
 /// `None` when nothing changes.
-fn edited_items(items: &[Item], ops: &[Op]) -> Result<Option<Vec<Vec<u8>>>, RawError> {
+pub(crate) fn edited_items(items: &[Item], ops: &[Op]) -> Result<Option<Vec<Vec<u8>>>, RawError> {
     check_targets(items, ops).map_err(RawError::new)?;
     let mut written: Vec<&ItemKey> = Vec::new();
     let mut out = Vec::with_capacity(items.len() + ops.len());
@@ -488,11 +416,7 @@ fn edited_items(items: &[Item], ops: &[Op]) -> Result<Option<Vec<Vec<u8>>>, RawE
             written.push(&item.key);
         }
     }
-    for (key, value) in ops
-        .iter()
-        .filter(|op| !op.only_existing)
-        .flat_map(|op| &op.write)
-    {
+    for (key, value) in ops.iter().flat_map(|op| &op.write) {
         if !written.contains(&key) {
             out.push(item_bytes(key, None, value)?);
         }
@@ -661,9 +585,9 @@ pub(super) fn splice(
     dst: &mut impl Write,
     file_len: u64,
     mp4: &Mp4Layout,
-    ops: &[Op],
+    items: Option<Vec<Vec<u8>>>,
 ) -> Result<(), RawError> {
-    let Some(mut region) = edited_items(&mp4.items, ops)?
+    let Some(mut region) = items
         .map(|items| region(mp4, &items))
         .transpose()?
         .flatten()
@@ -856,9 +780,11 @@ fn collect(
             b"stco" | b"co64" => {
                 let body = atom.body();
                 let start = usize::try_from(body.start).unwrap_or(usize::MAX);
-                let Some(table) = mp4.tables.iter().find(|t| t.at == start + 8) else {
+                // The walker lists the tables in file order.
+                let Ok(found) = mp4.tables.binary_search_by_key(&(start + 8), |t| t.at) else {
                     return Err(RawError::new("a chunk offset table went missing"));
                 };
+                let table = &mp4.tables[found];
                 let mut bytes = mp4.moov[start..start + 8].to_vec();
                 for offset in table.offsets(&mp4.moov) {
                     let after = mp4.mdat.partition_point(|r| r.start <= offset);
@@ -899,6 +825,14 @@ fn holds(item: &Item, value: &Value) -> bool {
     }
 }
 
+/// What the edited copy's items are checked against.
+pub(super) enum Expected<'a> {
+    /// A write: the planned edits.
+    Ops(&'a [Op]),
+    /// A restore: the saved items.
+    Originals(&'a [Original]),
+}
+
 fn check_items(original: &Mp4Layout, temp: &Mp4Layout, ops: &[Op]) -> Check {
     let rest = |mp4: &Mp4Layout| {
         mp4.items
@@ -917,10 +851,8 @@ fn check_items(original: &Mp4Layout, temp: &Mp4Layout, ops: &[Op]) -> Check {
         for key in &op.owned {
             let found: Vec<&Item> = temp.items.iter().filter(|i| i.key == *key).collect();
             let wanted = op.write.iter().find(|(k, _)| k == key).map(|(_, v)| v);
-            let absent = !original.items.iter().any(|i| i.key == *key);
             let right = match (wanted, found.as_slice()) {
                 (None, []) => true,
-                (Some(_), []) => op.only_existing && absent,
                 (Some(value), [item]) => holds(item, value),
                 _ => false,
             };
@@ -947,7 +879,7 @@ pub(super) fn check(
     original: &Mp4Layout,
     temp_path: &Path,
     temp: &Mp4Layout,
-    ops: &[Op],
+    expected: &Expected<'_>,
 ) -> Check {
     let kinds = |mp4: &Mp4Layout| mp4.top.iter().map(|a| a.kind).collect::<Vec<_>>();
     if kinds(original) != kinds(temp) {
@@ -1016,7 +948,12 @@ pub(super) fn check(
     {
         return Err(("atoms", "padding in the metadata changed".into()));
     }
-    check_items(original, temp, ops)?;
+    match expected {
+        Expected::Ops(ops) => check_items(original, temp, ops)?,
+        Expected::Originals(originals) => {
+            super::original::check_items(originals, &original.items, &temp.items)?;
+        }
+    }
 
     // The content hash's own walker, which shares no code with this one,
     // must find the same audio.

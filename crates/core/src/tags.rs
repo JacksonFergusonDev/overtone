@@ -2,7 +2,7 @@
 //!
 //! The opt-in fallback from `engineering/decisions/vibe-tags.md`: each
 //! track's vibes become `#slug` hashtags in its Comment. Overtone records
-//! the first original Comment before writing so it can be restored, and
+//! the original Comment before first writing, so it can be restored, and
 //! refreshes the stored track afterwards so the next scan sees the file as
 //! unchanged. Writes go through `overtone_audio::tags::write_comment`; see
 //! `engineering/decisions/tag-writing.md`.
@@ -13,7 +13,7 @@ use std::path::Path;
 use overtone_audio::AudioError;
 use overtone_audio::hash::hash_payload;
 use overtone_audio::tags::{
-    WriteOutcome, apply_vibes_to_comment, original_value, read_metadata, write_comment,
+    WriteOutcome, apply_vibes_to_comment, capture_original, read_metadata, write_comment,
 };
 use overtone_fs::ProtectedRoots;
 use overtone_library::{COMMENT_FIELD, Library, ScannedTrack};
@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
+use crate::tag_restore::restore_fields;
 
 /// One file's Comment before and after mirroring, for the preview.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS, Deserialize)]
@@ -122,7 +123,7 @@ pub fn restore_original_comments(
         let path = library
             .track(*id)
             .map_or_else(|_| String::new(), |t| t.path);
-        let result = restore_one(library, *id, roots);
+        let result = restore_fields(library, *id, &[MetadataField::Comment], roots);
         record(&mut report, *id, &path, result);
     }
     report
@@ -203,9 +204,14 @@ fn apply_one(
         });
     }
     let as_scanned = is_as_scanned(&track);
-    let original = original_value(path, MetadataField::Comment, current);
+    let original = capture_original(path, MetadataField::Comment).map_err(core)?;
     let recorded = library
-        .record_tag_snapshot(track.id, COMMENT_FIELD, original.as_deref())
+        .record_tag_original(
+            track.id,
+            COMMENT_FIELD,
+            current.as_deref(),
+            &original.encode(),
+        )
         .map_err(core)?;
     let outcome = write_comment(roots, path, change.after.as_deref());
     // Only files Overtone changed are offered for restoring.
@@ -216,32 +222,6 @@ fn apply_one(
     }
     let outcome = outcome.map_err(core)?;
     refresh(library, &track, as_scanned)?;
-    Ok(match outcome {
-        WriteOutcome::Written(_) => Done::Written,
-        WriteOutcome::Unchanged => Done::Unchanged,
-    })
-}
-
-fn restore_one(
-    library: &mut Library,
-    id: TrackId,
-    roots: &ProtectedRoots,
-) -> Result<Done, Failure> {
-    let track = library.track(id).map_err(core)?;
-    let Some(snapshot) = library.tag_snapshot(id, COMMENT_FIELD).map_err(core)? else {
-        return Ok(Done::Unchanged);
-    };
-    let as_scanned = is_as_scanned(&track);
-    let outcome = write_comment(
-        roots,
-        Path::new(&track.path),
-        snapshot.original_value.as_deref(),
-    )
-    .map_err(core)?;
-    refresh(library, &track, as_scanned)?;
-    library
-        .clear_tag_snapshot(id, COMMENT_FIELD)
-        .map_err(core)?;
     Ok(match outcome {
         WriteOutcome::Written(_) => Done::Written,
         WriteOutcome::Unchanged => Done::Unchanged,

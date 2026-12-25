@@ -179,8 +179,6 @@ pub fn write_comment(
     path: &Path,
     new_comment: Option<&str>,
 ) -> Result<WriteOutcome, AudioError> {
-    // A blank text asks an M4A to keep its Comment item, holding it.
-    let blank = new_comment.filter(|text| text.trim().is_empty());
     let new_comment = new_comment.filter(|text| !text.trim().is_empty());
     if new_comment.is_some_and(|text| text.contains('\0')) {
         return Err(refused(path, "the new Comment contains a NUL character"));
@@ -192,15 +190,11 @@ pub fn write_comment(
         return Ok(WriteOutcome::Unchanged);
     }
     let properties = read_with(path, scan_options().read_tags(false))?.properties;
-    let written = match new_comment {
-        None if layout.mp4.is_some() => blank,
-        other => other,
-    };
 
     let mut failure: Option<AudioError> = None;
     let mut report = None;
     let result = overtone_fs::edit_via_copy(roots, path, &read, |temp| {
-        match edit_and_verify(path, &layout, &tags, &properties, temp, written) {
+        match edit_and_verify(path, &layout, &tags, &properties, temp, new_comment) {
             Ok(r) => {
                 report = Some(r);
                 Ok(())
@@ -245,15 +239,14 @@ fn edit_and_verify(
         temp: &temp_layout,
         expected: new_comment,
         fields: None,
+        restore: None,
     }
     .run()?;
 
     let reread = scanner_view(temp, &temp_layout)
         .map_err(|err| failed(original, "re-read", err.to_string()))?;
     let mut expected_tags = tags.clone();
-    expected_tags.comment = new_comment
-        .filter(|text| !text.trim().is_empty())
-        .map(str::to_string);
+    expected_tags.comment = new_comment.map(str::to_string);
     if reread != expected_tags {
         return Err(failed(
             original,

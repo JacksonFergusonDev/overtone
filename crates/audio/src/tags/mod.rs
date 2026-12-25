@@ -8,11 +8,14 @@
 //!   `engineering/decisions/tag-writing.md`.
 //! - [`write_fields`]: the same splice and checks for the other text
 //!   fields the scanner reads (title, artist, label, year, ...).
+//! - [`capture_original`] and [`restore_originals`]: what a field held
+//!   before a write, byte for byte, and putting it back.
 
 mod embedded;
 mod fields;
 mod meta;
 mod mp4;
+mod original;
 pub mod raw;
 pub(crate) mod read;
 mod splice;
@@ -27,9 +30,9 @@ use overtone_model::{AudioProperties, EmbeddedKeyBpm, TrackTags};
 use crate::AudioError;
 
 pub use fields::{
-    FieldEdit, WRITABLE_FIELDS, accepts_value, is_exact_original, original_value, reads_as,
-    stored_value, write_fields,
+    FieldEdit, WRITABLE_FIELDS, accepts_value, reads_as, restore_values, stored_value, write_fields,
 };
+pub use original::{Original, Restored, capture_original, restore_originals};
 pub use read::parse_bpm;
 pub use vibes::{apply_vibes_to_comment, hashtags_in};
 pub use write::write_comment;

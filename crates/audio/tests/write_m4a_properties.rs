@@ -14,8 +14,8 @@ use common::m4a::{
 };
 use overtone_audio::hash::hash_payload;
 use overtone_audio::tags::{
-    FieldEdit, WRITABLE_FIELDS, original_value, read_metadata, reads_as, write_comment,
-    write_fields,
+    FieldEdit, WRITABLE_FIELDS, capture_original, read_metadata, reads_as, restore_originals,
+    write_comment, write_fields,
 };
 use overtone_fs::ProtectedRoots;
 use overtone_model::MetadataField as F;
@@ -178,11 +178,6 @@ fn edits() -> impl Strategy<Value = Vec<(F, Option<String>)>> {
     )
 }
 
-fn sorted(mut items: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
-    items.sort();
-    items
-}
-
 proptest! {
     #![proptest_config(config(96))]
 
@@ -195,7 +190,7 @@ proptest! {
         let roots = ProtectedRoots::from_environment();
         let before = read(&original);
         let hash = hash_payload(&path).unwrap();
-        let old = original_value(&path, F::Comment, read_metadata(&path).unwrap().tags.comment);
+        let old = capture_original(&path, F::Comment).unwrap();
 
         write_comment(&roots, &path, Some(&comment)).unwrap();
         let written = read(&fs::read(&path).unwrap());
@@ -210,11 +205,11 @@ proptest! {
         prop_assert_eq!(rest(&written.items), rest(&before.items));
         prop_assert_eq!(&hash_payload(&path).unwrap(), &hash);
 
-        write_comment(&roots, &path, old.as_deref()).unwrap();
+        restore_originals(&roots, &path, &[old]).unwrap();
         let restored = read(&fs::read(&path).unwrap());
         prop_assert_eq!(&restored.mdats, &before.mdats);
         prop_assert_eq!(&restored.chunks, &before.chunks);
-        prop_assert_eq!(sorted(restored.items), sorted(before.items));
+        prop_assert_eq!(restored.items, before.items);
         prop_assert_eq!(&hash_payload(&path).unwrap(), &hash);
     }
 
@@ -227,12 +222,9 @@ proptest! {
         let roots = ProtectedRoots::from_environment();
         let before = read(&original);
         let tags = read_metadata(&path).unwrap().tags;
-        let old: Vec<FieldEdit> = edits
+        let old: Vec<_> = edits
             .iter()
-            .map(|(field, _)| FieldEdit {
-                field: *field,
-                value: original_value(&path, *field, field.file_value(&tags)),
-            })
+            .map(|(field, _)| capture_original(&path, *field).unwrap())
             .collect();
 
         let wanted: Vec<FieldEdit> = edits
@@ -252,13 +244,12 @@ proptest! {
             prop_assert_eq!(written.items.contains(&serato), before.items.contains(&serato));
         }
 
-        let restore: Vec<FieldEdit> = old
-            .into_iter()
-            .filter(|edit| !reads_as(edit.field, &after, edit.value.as_deref()))
-            .collect();
-        write_fields(&roots, &path, &restore).unwrap();
+        let restored = restore_originals(&roots, &path, &old).unwrap();
+        prop_assert_eq!(restored.skipped, []);
         prop_assert_eq!(read_metadata(&path).unwrap().tags, tags);
-        prop_assert_eq!(read(&fs::read(&path).unwrap()).mdats, before.mdats);
+        let restored = read(&fs::read(&path).unwrap());
+        prop_assert_eq!(restored.mdats, before.mdats);
+        prop_assert_eq!(restored.items, before.items);
     }
 
     /// Random damage is refused without touching the file, or written; the

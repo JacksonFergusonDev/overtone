@@ -12,6 +12,7 @@ use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use super::mp4;
+use super::raw::mp4::Item;
 use super::raw::{
     self, Container, FlacLayout, Id3v2Layout, IffChunk, IffLayout, Layout, RawError, RawFrame,
     VorbisComment,
@@ -34,8 +35,9 @@ pub(crate) trait Editor {
         &self,
         existing: Option<&VorbisComment>,
     ) -> Result<Option<Vec<Vec<u8>>>, RawError>;
-    /// The MP4 items to replace, add, or remove.
-    fn mp4_ops(&self) -> Vec<mp4::Op>;
+    /// The `ilst` children after the edit, given the file's items, or `None`
+    /// to leave them as they are.
+    fn mp4_items(&self, items: &[Item]) -> Result<Option<Vec<Vec<u8>>>, RawError>;
 }
 
 /// The Comment writer's edit: replace, add, or remove the target Comment.
@@ -74,8 +76,8 @@ impl Editor for CommentEdit<'_> {
         Ok(Some(entries))
     }
 
-    fn mp4_ops(&self) -> Vec<mp4::Op> {
-        vec![mp4::comment_op(self.0)]
+    fn mp4_items(&self, items: &[Item]) -> Result<Option<Vec<Vec<u8>>>, RawError> {
+        mp4::edited_items(items, &[mp4::comment_op(self.0)])
     }
 }
 
@@ -103,7 +105,7 @@ pub(crate) fn write_edited(
                 &mut dst,
                 layout.file_len,
                 atoms,
-                &editor.mp4_ops(),
+                editor.mp4_items(&atoms.items)?,
             )?;
         }
     }

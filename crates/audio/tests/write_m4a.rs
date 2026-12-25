@@ -13,8 +13,8 @@ use common::m4a::{
 use overtone_audio::AudioError;
 use overtone_audio::hash::hash_payload;
 use overtone_audio::tags::{
-    FieldEdit, WRITABLE_FIELDS, WriteOutcome, original_value, read_metadata, reads_as,
-    write_comment, write_fields,
+    FieldEdit, Original, WRITABLE_FIELDS, WriteOutcome, capture_original, read_metadata, reads_as,
+    restore_originals, write_comment, write_fields,
 };
 use overtone_fs::ProtectedRoots;
 use overtone_model::MetadataField as F;
@@ -59,6 +59,24 @@ impl File {
             })
             .collect();
         write_fields(&ProtectedRoots::from_environment(), &self.path, &edits)
+    }
+
+    /// What the library records before a write, through its stored text.
+    fn capture(&self, fields: &[F]) -> Vec<Original> {
+        fields
+            .iter()
+            .map(|&field| {
+                let original = capture_original(&self.path, field).unwrap();
+                Original::decode(&original.encode()).unwrap()
+            })
+            .collect()
+    }
+
+    fn restore(&self, originals: &[Original]) -> WriteOutcome {
+        let done =
+            restore_originals(&ProtectedRoots::from_environment(), &self.path, originals).unwrap();
+        assert_eq!(done.skipped, []);
+        done.outcome
     }
 
     fn read_comment(&self) -> Option<String> {
@@ -410,10 +428,7 @@ fn audio_after_a_grown_moov_keeps_its_offsets() {
 fn every_field_writes_reads_back_and_restores() {
     let file = File::new(&M4a::default().build());
     let tags = read_metadata(&file.path).unwrap().tags;
-    let originals: Vec<(F, Option<String>)> = WRITABLE_FIELDS
-        .iter()
-        .map(|&f| (f, original_value(&file.path, f, f.file_value(&tags))))
-        .collect();
+    let originals = file.capture(&WRITABLE_FIELDS);
     let edits: Vec<(F, Option<&str>)> = WRITABLE_FIELDS
         .iter()
         .map(|&f| {
@@ -479,17 +494,10 @@ fn every_field_writes_reads_back_and_restores() {
     assert!(contents.items.contains(&itunes_item("initialkey", "8A")));
     assert_eq!(file.hash(), hash);
 
-    let restore: Vec<(F, Option<&str>)> = originals
-        .iter()
-        .map(|(f, v)| (*f, v.as_deref()))
-        .filter(|(f, v)| !reads_as(*f, &after, *v))
-        .collect();
-    assert!(matches!(
-        file.fields(&restore).unwrap(),
-        WriteOutcome::Written(_)
-    ));
+    assert!(matches!(file.restore(&originals), WriteOutcome::Written(_)));
     assert_eq!(read_metadata(&file.path).unwrap().tags, tags);
     assert_eq!(file.bytes(), file.original);
+    assert_eq!(file.restore(&originals), WriteOutcome::Unchanged);
 }
 
 #[test]
@@ -510,17 +518,10 @@ fn blank_items_come_back_as_they_were() {
         ),
         (None, None, None)
     );
-    let fields = [F::Grouping, F::Bpm, F::TrackNumber];
-    let originals: Vec<Option<String>> = fields
-        .iter()
-        .map(|&f| original_value(&file.path, f, f.file_value(&tags)))
-        .collect();
-    assert_eq!(originals, vec![Some(String::new()); 3]);
-    let comment = original_value(&file.path, F::Comment, None);
-    assert_eq!(comment.as_deref(), Some(""));
-
+    let fields = [F::Grouping, F::Bpm, F::TrackNumber, F::Comment];
+    let originals = file.capture(&fields);
     // Clearing what already reads as nothing changes nothing.
-    let cleared: Vec<(F, Option<&str>)> = fields.iter().map(|&f| (f, None)).collect();
+    let cleared: Vec<(F, Option<&str>)> = fields[..3].iter().map(|&f| (f, None)).collect();
     assert_eq!(file.fields(&cleared).unwrap(), WriteOutcome::Unchanged);
 
     file.fields(&[
@@ -530,13 +531,7 @@ fn blank_items_come_back_as_they_were() {
     ])
     .unwrap();
     file.comment(Some("hello")).unwrap();
-    let restore: Vec<(F, Option<&str>)> = fields
-        .iter()
-        .zip(&originals)
-        .map(|(f, v)| (*f, v.as_deref()))
-        .collect();
-    file.fields(&restore).unwrap();
-    file.comment(comment.as_deref()).unwrap();
+    file.restore(&originals);
     assert_eq!(file.bytes(), file.original);
 }
 
@@ -550,21 +545,11 @@ fn spaces_the_scanner_trims_come_back() {
     let file = File::new(&M4a::with_items(items).build());
     let tags = read_metadata(&file.path).unwrap().tags;
     assert_eq!(tags.album.as_deref(), Some("Album"));
-    let album = original_value(&file.path, F::Album, tags.album.clone());
-    let grouping = original_value(&file.path, F::Grouping, tags.grouping.clone());
-    let comment = original_value(&file.path, F::Comment, tags.comment.clone());
-    assert_eq!(album.as_deref(), Some("Album "));
-    assert_eq!(grouping.as_deref(), Some("  "));
-    assert_eq!(comment.as_deref(), Some(" "));
+    let originals = file.capture(&[F::Album, F::Grouping, F::Comment]);
     file.fields(&[(F::Album, Some("New")), (F::Grouping, Some("g"))])
         .unwrap();
     file.comment(Some("hello")).unwrap();
-    file.fields(&[
-        (F::Album, album.as_deref()),
-        (F::Grouping, grouping.as_deref()),
-    ])
-    .unwrap();
-    file.comment(comment.as_deref()).unwrap();
+    file.restore(&originals);
     assert_eq!(file.bytes(), file.original);
 }
 
@@ -572,11 +557,9 @@ fn spaces_the_scanner_trims_come_back() {
 fn a_full_date_comes_back_after_a_year_write() {
     let file =
         File::new(&M4a::with_items(vec![text_item(b"\xa9day", "2019-05-01T07:00:00Z")]).build());
-    let tags = read_metadata(&file.path).unwrap().tags;
-    let year = original_value(&file.path, F::Year, F::Year.file_value(&tags));
-    assert_eq!(year.as_deref(), Some("2019-05-01T07:00:00Z"));
+    let originals = file.capture(&[F::Year]);
     file.fields(&[(F::Year, Some("1987"))]).unwrap();
-    file.fields(&[(F::Year, year.as_deref())]).unwrap();
+    file.restore(&originals);
     assert_eq!(file.bytes(), file.original);
 }
 
@@ -587,22 +570,49 @@ fn a_numeric_genre_comes_back_without_a_text_one() {
     let file = File::new(&M4a::with_items(vec![gnre]).build());
     let tags = read_metadata(&file.path).unwrap().tags;
     assert_eq!(tags.genre.as_deref(), Some("House"));
-    let genre = original_value(&file.path, F::Genre, tags.genre.clone());
+    let originals = file.capture(&[F::Genre]);
     file.fields(&[(F::Genre, Some("Jungle"))]).unwrap();
     assert_eq!(
         read_metadata(&file.path).unwrap().tags.genre.as_deref(),
         Some("Jungle")
     );
-    file.fields(&[(F::Genre, genre.as_deref())]).unwrap();
+    file.restore(&originals);
     assert_eq!(file.bytes(), file.original);
 }
 
 #[test]
 fn clearing_a_field_that_was_not_there_leaves_no_tag() {
     let file = File::new(&M4a::default().build());
-    assert_eq!(original_value(&file.path, F::Isrc, None), None);
+    let originals = file.capture(&[F::Isrc]);
     file.fields(&[(F::Isrc, Some("GBAAA0000001"))]).unwrap();
-    file.fields(&[(F::Isrc, None)]).unwrap();
+    file.restore(&originals);
+    assert_eq!(file.bytes(), file.original);
+}
+
+#[test]
+fn both_bpm_items_come_back_when_they_disagree() {
+    for (tmpo, precise) in [(87, "174"), (174, "87.0"), (0, "174"), (120, "fast")] {
+        let items = vec![tmpo_item(tmpo), itunes_item("BPM", precise)];
+        let file = File::new(&M4a::with_items(items).build());
+        let originals = file.capture(&[F::Bpm]);
+        file.fields(&[(F::Bpm, Some("128"))]).unwrap();
+        file.restore(&originals);
+        assert_eq!(file.bytes(), file.original, "tmpo {tmpo}, BPM {precise}");
+    }
+}
+
+#[test]
+fn both_label_items_come_back_after_clearing_the_label() {
+    let items = vec![
+        itunes_item("LABEL", "Metalheadz"),
+        text_item(b"\xa9nam", "Title"),
+        itunes_item("publisher", "Metalheadz Ltd"),
+    ];
+    let file = File::new(&M4a::with_items(items).build());
+    let originals = file.capture(&[F::Label]);
+    file.fields(&[(F::Label, None)]).unwrap();
+    assert_eq!(read_metadata(&file.path).unwrap().tags.label, None);
+    file.restore(&originals);
     assert_eq!(file.bytes(), file.original);
 }
 
