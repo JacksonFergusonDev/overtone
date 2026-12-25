@@ -11,6 +11,11 @@ pub(crate) fn point() -> std::io::Result<()> {
     Ok(())
 }
 
+/// The moment between the last check of the files and changing one, where no
+/// other check can help.
+#[cfg(not(any(test, feature = "fault-injection")))]
+pub(crate) fn window() {}
+
 /// Whether to flush files to the drive. Always, outside crash tests.
 #[cfg(not(any(test, feature = "fault-injection")))]
 pub(crate) fn flushes() -> bool {
@@ -18,13 +23,13 @@ pub(crate) fn flushes() -> bool {
 }
 
 #[cfg(any(test, feature = "fault-injection"))]
-pub use injected::{Fault, Run, run};
+pub use injected::{Fault, Run, run, run_while, run_while_in_window};
 #[cfg(any(test, feature = "fault-injection"))]
-pub(crate) use injected::{flushes, point};
+pub(crate) use injected::{flushes, point, window};
 
 #[cfg(any(test, feature = "fault-injection"))]
 mod injected {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::io::Write;
     use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
@@ -36,6 +41,9 @@ mod injected {
         Crash,
         /// One I/O error. Later points succeed, so error handling can work.
         Fail,
+        /// One I/O error, and a crash this many points later, while the
+        /// error is handled.
+        FailThenCrash(usize),
         /// Every point from this one on fails, as when a drive is unplugged.
         FailFromHere,
         /// Print `held` and wait to be killed.
@@ -52,7 +60,14 @@ mod injected {
 
     struct CrashMarker;
 
+    /// What another program does at a point.
+    type Intrusion = (usize, Box<dyn FnOnce()>);
+
     thread_local! {
+        static INTRUSION: RefCell<Option<Intrusion>> = const { RefCell::new(None) };
+        /// The same, but counting windows.
+        static WINDOW_INTRUSION: RefCell<Option<Intrusion>> = const { RefCell::new(None) };
+        static WINDOWS: Cell<usize> = const { Cell::new(0) };
         static ARMED: Cell<Option<(usize, Fault)>> = const { Cell::new(None) };
         static REACHED: Cell<usize> = const { Cell::new(0) };
         /// A full flush takes milliseconds, these tests make thousands of
@@ -76,6 +91,47 @@ mod injected {
         }
     }
 
+    /// Runs `work` on this thread, and `intrude` when it reaches the point
+    /// numbered `at`, as another program would. Returns the result and how
+    /// many points there were.
+    pub fn run_while<T>(
+        at: usize,
+        intrude: impl FnOnce() + 'static,
+        work: impl FnOnce() -> T,
+    ) -> (T, usize) {
+        INTRUSION.set(Some((at, Box::new(intrude))));
+        let result = run(usize::MAX, Fault::Crash, work);
+        INTRUSION.set(None);
+        match result {
+            Run::Returned(value, points) => (value, points),
+            Run::Crashed => unreachable!("no crash was asked for"),
+        }
+    }
+
+    /// [`run_while`], but `intrude` runs in the window before the change
+    /// numbered `at`. Returns the result and how many changes there were.
+    pub fn run_while_in_window<T>(
+        at: usize,
+        intrude: impl FnOnce() + 'static,
+        work: impl FnOnce() -> T,
+    ) -> (T, usize) {
+        WINDOWS.set(0);
+        WINDOW_INTRUSION.set(Some((at, Box::new(intrude))));
+        let (value, _) = run_while(usize::MAX, || {}, work);
+        WINDOW_INTRUSION.set(None);
+        (value, WINDOWS.get())
+    }
+
+    pub(crate) fn window() {
+        let reached = WINDOWS.get();
+        WINDOWS.set(reached + 1);
+        let due = WINDOW_INTRUSION
+            .with_borrow_mut(|slot| slot.take_if(|(intrude_at, _)| *intrude_at == reached));
+        if let Some((_, intrude)) = due {
+            intrude();
+        }
+    }
+
     pub(crate) fn flushes() -> bool {
         FLUSHES.get()
     }
@@ -86,6 +142,11 @@ mod injected {
         };
         let reached = REACHED.get();
         REACHED.set(reached + 1);
+        let due = INTRUSION
+            .with_borrow_mut(|slot| slot.take_if(|(intrude_at, _)| *intrude_at == reached));
+        if let Some((_, intrude)) = due {
+            intrude();
+        }
         let failed = || Err(std::io::Error::other("injected failure"));
         match fault {
             Fault::Crash if reached == at => resume_unwind(Box::new(CrashMarker)),
@@ -96,7 +157,10 @@ mod injected {
                     std::thread::park();
                 }
             }
-            Fault::Fail if reached == at => failed(),
+            Fault::FailThenCrash(later) if reached == at + later => {
+                resume_unwind(Box::new(CrashMarker))
+            }
+            Fault::Fail | Fault::FailThenCrash(_) if reached == at => failed(),
             Fault::FailFromHere if reached >= at => failed(),
             _ => Ok(()),
         }

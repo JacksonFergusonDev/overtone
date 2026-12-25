@@ -92,7 +92,7 @@ pub fn write(
     let journal = backups_dir.with_file_name("journal");
     let lock = JournalLock::acquire(&ProtectedRoots::none(), &journal)?;
     let mut write = lock.begin(roots, backups_dir, set)?;
-    write.apply(roots)?;
+    write.apply(roots, &|| Ok(()))?;
     let folder = write.backup_dir().expect("backup").to_path_buf();
     write.close()?;
     Ok(folder)

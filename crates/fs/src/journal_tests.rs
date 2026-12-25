@@ -1,13 +1,21 @@
 use tempfile::TempDir;
 
 use super::*;
-use crate::faults::{Fault, Run, run};
+use crate::faults::{Fault, Run, run, run_while, run_while_in_window};
 
 /// Files `a` to `e`, and a write that creates, replaces, deletes, replaces
 /// twice, and drops a disposable one.
 struct Fixture {
     dir: TempDir,
     data: PathBuf,
+}
+
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "it stands in for a check that can fail"
+)]
+fn idle() -> Result<(), FsError> {
+    Ok(())
 }
 
 type State = Vec<(String, Vec<u8>)>;
@@ -72,7 +80,7 @@ impl Fixture {
     fn write(&self) -> Result<(), FsError> {
         let roots = ProtectedRoots::none();
         let mut write = self.lock().begin(&roots, &self.backups(), self.set())?;
-        write.apply(&roots)?;
+        write.apply(&roots, &idle)?;
         write.close()
     }
 
@@ -84,7 +92,9 @@ impl Fixture {
                 panic!("unreadable: {pending:?}");
             };
             assert_eq!(write.details()["run"], 7);
-            let result = write.settle(&ProtectedRoots::none()).expect("settle");
+            let result = write
+                .settle(&ProtectedRoots::none(), &idle)
+                .expect("settle");
             if matches!(result, Settled::Finished | Settled::Undone) {
                 write.close().expect("close");
             }
@@ -360,7 +370,10 @@ fn refuses_files_that_changed_since_they_were_read() {
         .begin(&roots, &fx.backups(), fx.set())
         .expect("begin");
     std::fs::write(fx.data.join("b"), "newer").expect("change");
-    assert!(matches!(write.apply(&roots), Err(FsError::Changed { .. })));
+    assert!(matches!(
+        write.apply(&roots, &idle),
+        Err(FsError::Changed { .. })
+    ));
     std::fs::write(fx.data.join("b"), "b1").expect("change back");
     assert_eq!(fx.state(), before);
     assert!(fx.recover().is_empty());
@@ -388,7 +401,7 @@ fn protected_folders_are_refused_when_writing_and_when_recovering() {
     let state = fx.state();
     let roots = ProtectedRoots::new([fx.data.clone()]);
     assert!(matches!(
-        write.settle(&roots),
+        write.settle(&roots, &idle),
         Err(FsError::Protected { .. })
     ));
     assert!(discard(&lock, &roots, &id).is_err());
@@ -405,4 +418,210 @@ fn only_one_writer_at_a_time() {
     ));
     drop(lock);
     drop(fx.lock());
+}
+
+#[test]
+fn a_crash_while_undoing_keeps_undoing() {
+    let (before, after) = before_and_after();
+    // The first failure after something was replaced.
+    let at = (0..points())
+        .find(|at| {
+            let fx = Fixture::new();
+            assert!(matches!(
+                run(*at, Fault::Crash, || fx.write()),
+                Run::Crashed
+            ));
+            fx.data.join("new/a").exists()
+        })
+        .expect("a step in the middle");
+    let mut partly_undone = 0;
+    for later in 1.. {
+        let fx = Fixture::new();
+        let stopped = run(at, Fault::FailThenCrash(later), || fx.write());
+        if matches!(stopped, Run::Returned(..)) {
+            break;
+        }
+        let state = fx.state();
+        let undoing = pending(&fx.journal()).expect("pending").iter().any(
+            |found| matches!(found, Pending::Write(write) if write.journal.goal == Goal::Undo),
+        );
+        fx.recover();
+        let settled = fx.state();
+        if undoing {
+            assert_eq!(settled, before, "{later} points after the failure");
+            partly_undone += usize::from(state != before);
+        } else {
+            assert!(settled == before || settled == after, "{later}");
+        }
+    }
+    assert!(partly_undone > 5, "only {partly_undone}");
+}
+
+/// What another program may do to the files while they're written.
+const INTRUSIONS: [(&str, &str); 5] = [
+    ("new/a", "it made this"),
+    ("b", "it saved this"),
+    ("c", "it saved this"),
+    ("d", "it saved this"),
+    // As SQLite does with `-shm` on opening a database.
+    ("e", "it is open"),
+];
+
+#[test]
+fn a_file_another_program_writes_is_noticed_at_every_point() {
+    let points = points();
+    for (name, text) in INTRUSIONS {
+        let mut noting = 0;
+        for at in 0..points {
+            let fx = Fixture::new();
+            let path = fx.data.join(name);
+            let journal = fx.journal();
+            let done = std::rc::Rc::new(std::cell::Cell::new(false));
+            let c = fx.data.join("c");
+            let intrude = {
+                let (path, done) = (path.clone(), done.clone());
+                move || {
+                    let pending = pending(&journal).expect("pending");
+                    let undecided = |found: &Pending| !matches!(found, Pending::Write(write) if write.is_done());
+                    // "c" goes near the end, so without it and without an
+                    // open journal the write is over.
+                    done.set(!c.exists() && !pending.iter().any(undecided));
+                    let _ = std::fs::create_dir(path.parent().expect("parent"));
+                    std::fs::write(&path, text).expect("intrude");
+                }
+            };
+            let set = fx.set();
+            let (result, _) = run_while(at, intrude, || {
+                let roots = ProtectedRoots::none();
+                let mut write = fx.lock().begin(&roots, &fx.backups(), set)?;
+                write.apply(&roots, &idle)?;
+                write.close()
+            });
+            let what = format!("{name} at {at}: {result:?}");
+            // Once it's done, the file is the program's to change. Noting
+            // that takes two steps after the last check.
+            assert!(result.is_ok() || !done.get(), "{what}");
+            noting += usize::from(result.is_ok() && !done.get());
+            assert_eq!(std::fs::read_to_string(&path).expect(&what), text, "{what}");
+            let settled = fx.recover();
+            assert_eq!(std::fs::read_to_string(&path).expect(&what), text, "{what}");
+            assert!(
+                settled
+                    .iter()
+                    .all(|s| *s == Settled::ChangedSince(path.clone())),
+                "{what}: {settled:?}"
+            );
+        }
+        assert_eq!(noting, 2, "{name}");
+    }
+}
+
+#[test]
+fn a_program_that_opens_partway_stops_the_write_until_it_closes() {
+    let (before, after) = before_and_after();
+    let mut partway = 0;
+    for at in 0..points() {
+        let fx = Fixture::new();
+        let open = std::rc::Rc::new(std::cell::Cell::new(false));
+        let check = || {
+            if open.get() {
+                Err(FsError::InUse("open".into()))
+            } else {
+                Ok(())
+            }
+        };
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let intrude = {
+            let (open, seen, data) = (open.clone(), seen.clone(), fx.data.clone());
+            move || {
+                open.set(true);
+                seen.replace(Some(listing(&data)));
+            }
+        };
+        let (result, _) = run_while(at, intrude, || {
+            let roots = ProtectedRoots::none();
+            let mut write = fx.lock().begin(&roots, &fx.backups(), fx.set())?;
+            write.apply(&roots, &check)?;
+            write.close()
+        });
+        let seen = seen.take().expect("it opened");
+        assert_eq!(listing(&fx.data), seen, "at {at}: nothing moved under it");
+        match result {
+            Ok(()) => assert_eq!(fx.state(), after),
+            Err(FsError::Unfinished(_)) => {
+                partway += 1;
+                open.set(false);
+                assert_eq!(fx.recover(), [Settled::Finished], "at {at}");
+                assert_eq!(fx.state(), after);
+            }
+            Err(FsError::InUse(_)) => assert_eq!(fx.state(), before),
+            Err(err) => panic!("at {at}: {err}"),
+        }
+    }
+    assert!(partway > 5, "only {partway}");
+}
+
+#[test]
+fn a_program_that_opens_between_a_check_and_a_change_is_never_a_success() {
+    let changes = {
+        let fx = Fixture::new();
+        run_while_in_window(usize::MAX, || {}, || fx.write()).1
+    };
+    assert!(changes > 4);
+    for at in 0..changes {
+        let fx = Fixture::new();
+        let open = std::rc::Rc::new(std::cell::Cell::new(false));
+        let check = || {
+            if open.get() {
+                Err(FsError::InUse("open".into()))
+            } else {
+                Ok(())
+            }
+        };
+        let intrude = {
+            let open = open.clone();
+            move || open.set(true)
+        };
+        let (result, windows) = run_while_in_window(at, intrude, || {
+            let roots = ProtectedRoots::none();
+            let mut write = fx.lock().begin(&roots, &fx.backups(), fx.set())?;
+            write.apply(&roots, &check)?;
+            write.close()
+        });
+        assert_eq!(windows, at + 1, "it stopped right there");
+        assert!(
+            matches!(result, Err(FsError::Unfinished(_))),
+            "at {at}: {result:?}"
+        );
+        assert!(!pending(&fx.journal()).expect("pending").is_empty());
+    }
+}
+
+/// The files and their contents, without temporary ones.
+fn listing(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut found = Vec::new();
+    for name in ["new/a", "b", "c", "d", "e"] {
+        let path = dir.join(name);
+        found.push((path.clone(), std::fs::read(path).ok()));
+    }
+    found
+}
+
+#[test]
+fn a_write_noted_as_done_is_never_looked_at_again() {
+    let fx = Fixture::new();
+    let roots = ProtectedRoots::none();
+    let mut write = fx
+        .lock()
+        .begin(&roots, &fx.backups(), fx.set())
+        .expect("begin");
+    assert!(!write.is_done());
+    write.apply(&roots, &idle).expect("apply");
+    // The process ends before it forgets the journal, and the program saves.
+    drop(write);
+    std::fs::write(fx.data.join("b"), "newer").expect("use");
+    let state = fx.state();
+    assert_eq!(fx.recover(), [Settled::Finished]);
+    assert_eq!(fx.state(), state);
+    assert!(fx.recover().is_empty());
 }

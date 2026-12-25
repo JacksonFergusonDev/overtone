@@ -10,8 +10,11 @@
 //! 3. Write the new contents and then `journal.json` into a folder of the
 //!    write's own, and flush them. From here the write is decided: whatever
 //!    happens, both the old and the new version of every file are on disk.
-//! 4. Replace the files one at a time, in the caller's order.
-//! 5. The caller records the result, then deletes the journal folder.
+//! 4. Replace the files one at a time, in the caller's order. Right before
+//!    each one, check that the program that owns them is still closed and
+//!    that no file changed, appeared, or disappeared.
+//! 5. Check that once more, and note in the journal that the write is done.
+//! 6. The caller records the result, then deletes the journal folder.
 //!
 //! A crash before step 3 ends leaves the files untouched. After it,
 //! [`OpenWrite::settle`] finishes the write. When a replacement fails
@@ -21,7 +24,12 @@
 //! Settling compares each file with every version the write could have left
 //! there. Any other content means another program changed the file since, and
 //! then nothing is touched. Running it twice, or being interrupted halfway,
-//! ends in the same place.
+//! ends in the same place. Once a write is noted as done, settling it
+//! touches nothing, so what the program writes afterwards is its own.
+//!
+//! A program that opens the files between the last check and the replacement
+//! (microseconds apart) isn't stopped by that check, but the next one sees
+//! it. The write then ends as [`FsError::Unfinished`], never as a success.
 
 use std::fs::{File, TryLockError};
 use std::io::Read;
@@ -30,7 +38,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::backup::{BackupEntry, BackupManifest, MANIFEST_NAME, MANIFEST_VERSION};
-use crate::faults::point;
+use crate::faults::{point, window};
 use crate::write::{
     clone_or_copy, parent_dir, sync_dir, sync_file, timestamp_folder_name, unique_path,
 };
@@ -39,6 +47,10 @@ use crate::{Digest, FileStamp, FsError, ProtectedRoots};
 const JOURNAL_FILE: &str = "journal.json";
 const JOURNAL_VERSION: u32 = 1;
 const LOCK_FILE: &str = "lock";
+
+/// Fails, usually with [`FsError::InUse`], while the program that owns the
+/// files is open.
+pub type IdleCheck<'a> = &'a dyn Fn() -> Result<(), FsError>;
 
 /// The contents a step leaves in a file.
 #[derive(Debug, Clone)]
@@ -71,7 +83,8 @@ pub enum FileRole {
     /// Only copied into the backup.
     BackupOnly,
     /// Rebuilt by its program, such as SQLite's `-shm`: it can be deleted
-    /// whatever it holds, and undoing doesn't put it back.
+    /// whatever it holds, and undoing doesn't put it back. One that appears
+    /// or changes during the write still shows that the program is open.
     Disposable,
 }
 
@@ -120,6 +133,9 @@ enum Goal {
 struct Journal {
     version: u32,
     goal: Goal,
+    /// Whether the goal is reached, so that later changes aren't its concern.
+    #[serde(default)]
+    done: bool,
     target: PathBuf,
     /// Unix milliseconds.
     started_at: i64,
@@ -236,9 +252,11 @@ impl JournalLock {
         };
         let write = OpenWrite {
             folder: name,
+            touched: false,
             journal: Journal {
                 version: JOURNAL_VERSION,
                 goal: Goal::Finish,
+                done: false,
                 target: set.target,
                 started_at,
                 anchor_created: created(&anchor),
@@ -406,7 +424,11 @@ pub fn pending(dir: &Path) -> Result<Vec<Pending>, FsError> {
                 unreadable("it was made by a newer version of Overtone".into())
             }
             Ok(journal) if !journal.is_sound() => unreadable("its steps don't add up".into()),
-            Ok(journal) => Pending::Write(OpenWrite { folder, journal }),
+            Ok(journal) => Pending::Write(OpenWrite {
+                folder,
+                touched: false,
+                journal,
+            }),
             Err(err) => unreadable(err.to_string()),
         });
     }
@@ -448,6 +470,8 @@ impl Journal {
 #[derive(Debug)]
 pub struct OpenWrite {
     folder: PathBuf,
+    /// Whether this process changed anything beside the journal.
+    touched: bool,
     journal: Journal,
 }
 
@@ -473,28 +497,42 @@ impl OpenWrite {
         self.journal.backup_dir.as_deref()
     }
 
+    /// Whether every file was already in place when this was last saved.
+    pub fn is_done(&self) -> bool {
+        self.journal.done
+    }
+
     /// Makes the replacements. If one fails, puts back the ones before it
     /// and returns the error with every file as it was. When that fails too,
     /// returns [`FsError::Unfinished`] and leaves the journal for
-    /// [`Self::settle`].
-    pub fn apply(&mut self, roots: &ProtectedRoots) -> Result<(), FsError> {
+    /// [`Self::settle`]. The same goes when the program that owns the files
+    /// opened or wrote to them partway, since putting files back under it
+    /// would do more damage.
+    pub fn apply(&mut self, roots: &ProtectedRoots, idle: IdleCheck<'_>) -> Result<(), FsError> {
         // Settling reports these before it changes anything.
-        let refusal = match self.settle(roots) {
+        let refusal = match self.settle(roots, idle) {
             Ok(Settled::Finished) => return Ok(()),
             Ok(Settled::ChangedSince(path)) => changed(&path),
             Ok(Settled::Unavailable(path) | Settled::Damaged(path)) => damaged(&path),
             Ok(Settled::Undone) => changed(&self.journal.target),
-            Err(err) => return Err(self.undo(roots, err)),
+            Err(err) if !self.touched => err,
+            Err(err @ (FsError::InUse(_) | FsError::Changed { .. })) => {
+                return Err(FsError::Unfinished(Box::new(err)));
+            }
+            Err(err) => return Err(self.undo(roots, idle, err)),
         };
-        self.delete()?;
-        Err(refusal)
+        match self.delete() {
+            Ok(()) => Err(refusal),
+            Err(_) => Err(FsError::Unfinished(Box::new(refusal))),
+        }
     }
 
     /// Puts back what a failed [`Self::apply`] had replaced, and returns the
     /// error to report.
-    fn undo(&mut self, roots: &ProtectedRoots, failure: FsError) -> FsError {
+    fn undo(&mut self, roots: &ProtectedRoots, idle: IdleCheck<'_>, failure: FsError) -> FsError {
         self.journal.goal = Goal::Undo;
-        let undone = self.save().and_then(|()| self.settle(roots));
+        self.journal.done = false;
+        let undone = self.save().and_then(|()| self.settle(roots, idle));
         if matches!(undone, Ok(Settled::Undone)) && self.delete().is_ok() {
             return failure;
         }
@@ -504,11 +542,23 @@ impl OpenWrite {
     /// Finishes the write, or undoes it if undoing had begun. Changes
     /// nothing unless every file holds one of the versions this write knows.
     /// The journal stays until [`Self::close`].
-    pub fn settle(&mut self, roots: &ProtectedRoots) -> Result<Settled, FsError> {
+    pub fn settle(
+        &mut self,
+        roots: &ProtectedRoots,
+        idle: IdleCheck<'_>,
+    ) -> Result<Settled, FsError> {
+        let reached = match self.journal.goal {
+            Goal::Finish => Settled::Finished,
+            Goal::Undo => Settled::Undone,
+        };
+        if self.journal.done {
+            return Ok(reached);
+        }
         let journal = &self.journal;
         for slot in &journal.slots {
             roots.check(&slot.path)?;
         }
+        idle()?;
         if !journal.anchor.is_dir() {
             return Ok(Settled::Unavailable(journal.anchor.clone()));
         }
@@ -517,6 +567,7 @@ impl OpenWrite {
             Err(settled) => return Ok(settled),
         };
         self.remove_temporary_files();
+        let journal = &self.journal;
 
         // The version each step leaves in its file.
         let mut counts = vec![0; journal.slots.len()];
@@ -550,22 +601,41 @@ impl OpenWrite {
             }
         }
         for (slot, version) in moves {
-            self.put(slot, version, &mut live[slot])?;
+            self.put(slot, version, &mut live, idle)?;
         }
-        if self.journal.goal == Goal::Finish {
-            return Ok(Settled::Finished);
+        // The program may have opened the files just as the last one was
+        // replaced, or in between. Then this isn't a success.
+        self.still_alone(&live, idle)?;
+        if self.journal.goal == Goal::Undo {
+            for folder in &self.journal.new_folders {
+                // Only succeeds when it's empty.
+                let _ = std::fs::remove_dir(folder);
+            }
         }
-        for folder in &self.journal.new_folders {
-            // Only succeeds when it's empty.
-            let _ = std::fs::remove_dir(folder);
+        self.journal.done = true;
+        self.save()?;
+        Ok(reached)
+    }
+
+    /// Fails when the program that owns the files is open, or when a file
+    /// isn't as Overtone last saw it.
+    fn still_alone(&self, live: &[Live], idle: IdleCheck<'_>) -> Result<(), FsError> {
+        idle()?;
+        for (slot, live) in self.journal.slots.iter().zip(live) {
+            if slot.role != FileRole::BackupOnly && stamp(&slot.path)? != live.stamp {
+                return Err(changed(&slot.path));
+            }
         }
-        Ok(Settled::Undone)
+        Ok(())
     }
 
     /// Finds which version each file holds, or why settling can't go on.
     fn read_live(&self) -> Result<Result<Vec<Live>, Settled>, FsError> {
         let journal = &self.journal;
         let mut all = Vec::new();
+        // The fewest changes each file can have had. Where a step leaves the
+        // contents it found, this is less than the version.
+        let mut least = Vec::new();
         // Whether some file proves this is the folder the write began in.
         let mut recognized = false;
         for slot in &journal.slots {
@@ -590,7 +660,16 @@ impl OpenWrite {
                 None => return Ok(Err(Settled::ChangedSince(slot.path.clone()))),
             };
             recognized |= digest.is_some();
+            least.push(slot.versions.iter().position(holds).unwrap_or(0));
             all.push(Live { version, stamp });
+        }
+        for (index, slot) in journal.slots.iter().enumerate() {
+            if slot.role == FileRole::Disposable
+                && all[index].stamp.is_some()
+                && self.is_foreign(index, &least)?
+            {
+                return Ok(Err(Settled::ChangedSince(slot.path.clone())));
+            }
         }
         if !recognized && created(&journal.anchor) != journal.anchor_created {
             return Ok(Err(Settled::ChangedSince(journal.anchor.clone())));
@@ -598,43 +677,79 @@ impl OpenWrite {
         Ok(Ok(all))
     }
 
+    /// Whether a disposable file that is there now came from the program
+    /// opening its data, rather than being the one from before the write.
+    fn is_foreign(&self, index: usize, least: &[usize]) -> Result<bool, FsError> {
+        let slot = &self.journal.slots[index];
+        let Some(before) = &slot.versions[0] else {
+            return Ok(true);
+        };
+        if Digest::of_file(&slot.path)?.as_ref() != Some(&before.digest) {
+            return Ok(true);
+        }
+        // It's deleted before the later steps, so it came back if one of
+        // those was made.
+        let mut counts = vec![0; self.journal.slots.len()];
+        let mut deleted = false;
+        for step in &self.journal.steps {
+            counts[*step] += 1;
+            if deleted && *step != index && least[*step] >= counts[*step] {
+                return Ok(true);
+            }
+            deleted |= *step == index;
+        }
+        Ok(false)
+    }
+
     /// Puts one version of a file in place.
-    fn put(&self, slot: usize, version: usize, live: &mut Live) -> Result<(), FsError> {
+    fn put(
+        &mut self,
+        slot: usize,
+        version: usize,
+        live: &mut [Live],
+        idle: IdleCheck<'_>,
+    ) -> Result<(), FsError> {
         let Slot { path, versions, .. } = &self.journal.slots[slot];
         let dir = parent_dir(path);
-        let unchanged = || -> Result<(), FsError> {
-            if stamp(path)? == live.stamp {
-                return Ok(());
-            }
-            Err(changed(path))
-        };
-        match &versions[version] {
+        let placed = match &versions[version] {
             None => {
                 step(path)?;
-                unchanged()?;
+                self.still_alone(live, idle)?;
+                self.touched = true;
+                window();
                 match std::fs::remove_file(path) {
                     Ok(()) => {}
                     Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
                     Err(err) => return Err(FsError::io(path, err)),
                 }
+                None
             }
             Some(stored) => {
                 step(path)?;
                 if !dir.is_dir() {
+                    self.touched = true;
                     std::fs::create_dir_all(dir).map_err(|err| FsError::io(dir, err))?;
                     sync_dir(parent_dir(dir));
                 }
                 let temp = self.temporary_file(path);
                 fill(&stored.copy, &temp, path)?;
+                let placed = stamp(&temp)?;
                 step(path)?;
-                unchanged()?;
+                self.still_alone(live, idle)?;
+                self.touched = true;
+                window();
                 std::fs::rename(&temp, path).map_err(|err| FsError::io(path, err))?;
+                placed
             }
-        }
+        };
         step(path)?;
         sync_dir(dir);
-        live.version = version;
-        live.stamp = stamp(path)?;
+        // What Overtone put there, not what is there now, so that the next
+        // check sees a change made right after.
+        live[slot] = Live {
+            version,
+            stamp: placed,
+        };
         Ok(())
     }
 

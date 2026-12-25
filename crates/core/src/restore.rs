@@ -89,6 +89,10 @@ pub struct RestorePlan {
     /// Changes made since the backup that would be lost, besides
     /// Overtone's own.
     pub lost: Vec<String>,
+    /// Whether the backup doesn't say how the sync left the files, so
+    /// `lost` can't tell whether they changed since. One made by an older
+    /// version doesn't.
+    pub lost_unknown: bool,
     pub notes: Vec<String>,
     /// Identifies the state this preview describes. Pass it to
     /// [`apply_restore`] to restore only if nothing has changed.
@@ -301,6 +305,7 @@ fn find_run(library: &Library, folder: &Path) -> Result<Option<SyncRun>, CoreErr
 struct Prepared {
     changes: Vec<RestoreChange>,
     lost: Vec<String>,
+    lost_unknown: bool,
     notes: Vec<String>,
     /// `None` when nothing changes.
     write: Option<WriteSet>,
@@ -345,6 +350,7 @@ pub fn plan_restore_with(
         token: token(&source, prepared.write.as_ref()),
         changes: prepared.changes,
         lost: prepared.lost,
+        lost_unknown: prepared.lost_unknown,
         notes: prepared.notes,
     })
 }
@@ -541,6 +547,7 @@ fn prepare_serato(source: &Source) -> Result<Prepared, CoreError> {
             tracks_after: restored.tracks_after,
         })
         .collect();
+    out.lost_unknown = source.manifest.is_none() && restore.write.is_some();
     out.write = restore.write;
     Ok(out)
 }
@@ -775,11 +782,14 @@ fn prepare_xml(source: &Source) -> Result<Prepared, CoreError> {
         return Ok(out);
     }
     let digest = existing.as_deref().map(Digest::of_bytes);
-    if existing.is_some()
-        && source.changed_since(&file_name(&source.target), digest.as_ref()) == Some(true)
-    {
-        out.lost
-            .push("The file changed after that export".to_owned());
+    if existing.is_some() {
+        match source.changed_since(&file_name(&source.target), digest.as_ref()) {
+            Some(true) => out
+                .lost
+                .push("The file changed after that export".to_owned()),
+            Some(false) => {}
+            None => out.lost_unknown = true,
+        }
     }
     let mut now_playlists = BTreeMap::new();
     let mut then_playlists = BTreeMap::new();

@@ -22,7 +22,7 @@ fn write(set: WriteSet, backups: &Path) -> PathBuf {
     let roots = ProtectedRoots::none();
     let lock = JournalLock::acquire(&roots, &backups.with_file_name("journal")).unwrap();
     let mut write = lock.begin(&roots, backups, set).unwrap();
-    write.apply(&roots).unwrap();
+    write.apply(&roots, &|| Ok(())).unwrap();
     let folder = write.backup_dir().unwrap().to_path_buf();
     write.close().unwrap();
     folder

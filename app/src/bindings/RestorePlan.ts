@@ -26,7 +26,13 @@ app_running: boolean, changes: Array<RestoreChange>,
  * Changes made since the backup that would be lost, besides
  * Overtone's own.
  */
-lost: Array<string>, notes: Array<string>, 
+lost: Array<string>, 
+/**
+ * Whether the backup doesn't say how the sync left the files, so
+ * `lost` can't tell whether they changed since. One made by an older
+ * version doesn't.
+ */
+lost_unknown: boolean, notes: Array<string>, 
 /**
  * Identifies the state this preview describes. Pass it to
  * [`apply_restore`] to restore only if nothing has changed.

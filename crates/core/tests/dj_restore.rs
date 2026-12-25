@@ -2,17 +2,20 @@
 //! sync, a recovery, or a restore that stops at any step ends exactly in the
 //! state before or after it.
 
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use overtone_core::CoreError;
 use overtone_core::dj_write::{
-    InterruptedState, InterruptedWrite, SyncFolders, keep_current_with, recover_with,
+    InterruptedState, InterruptedWrite, SyncFolders, interrupted_writes_with, keep_current_with,
+    recover_with,
 };
 use overtone_core::rekordbox_db::{apply_rekordbox_tags_with, plan_rekordbox_tags};
 use overtone_core::restore::{
@@ -25,10 +28,11 @@ use overtone_core::sync::{
 use overtone_core::traktor::{apply_traktor_sync_with, plan_traktor_sync};
 use overtone_fs::ProtectedRoots;
 use overtone_fs::backup::MANIFEST_NAME;
-use overtone_fs::faults::{Fault, Run, run};
+use overtone_fs::faults::{Fault, Run, run, run_while, run_while_in_window};
 use overtone_library::{Library, ScannedTrack, SyncRun, SyncStatus};
 use overtone_model::DjApp;
 use overtone_sync_rekordbox::RekordboxError;
+use overtone_sync_rekordbox::master_db::fixture::AppSession;
 use overtone_sync_rekordbox::master_db::{self, MasterDb, fixture};
 use overtone_sync_serato::{CrateFile, NewOrder, SeratoError};
 use overtone_sync_traktor as traktor;
@@ -106,6 +110,28 @@ fn crate_with(track: &str) -> Vec<u8> {
     let mut file = CrateFile::new();
     file.set_track_paths(&[track.to_owned()]);
     file.to_bytes().expect("crate")
+}
+
+/// Every file under `data` but `-shm`.
+fn files_in(data: &Path) -> Files {
+    fn walk(root: &Path, dir: &Path, out: &mut Files) {
+        for entry in std::fs::read_dir(dir).expect("list") {
+            let path = entry.expect("entry").path();
+            let name = path
+                .strip_prefix(root)
+                .expect("inside")
+                .display()
+                .to_string();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else if !name.ends_with("-shm") {
+                out.insert(name, std::fs::read(&path).expect("read"));
+            }
+        }
+    }
+    let mut out = Files::new();
+    walk(data, data, &mut out);
+    out
 }
 
 impl World {
@@ -258,24 +284,7 @@ impl World {
 
     /// Every file of the app. SQLite rebuilds `-shm`, so it doesn't count.
     fn files(&self) -> Files {
-        fn walk(root: &Path, dir: &Path, out: &mut Files) {
-            for entry in std::fs::read_dir(dir).expect("list") {
-                let path = entry.expect("entry").path();
-                let name = path
-                    .strip_prefix(root)
-                    .expect("inside")
-                    .display()
-                    .to_string();
-                if path.is_dir() {
-                    walk(root, &path, out);
-                } else if !name.ends_with("-shm") {
-                    out.insert(name, std::fs::read(&path).expect("read"));
-                }
-            }
-        }
-        let mut out = Files::new();
-        walk(&self.data, &self.data, &mut out);
-        out
+        files_in(&self.data)
     }
 
     /// Whether the app holds exactly what the vibes say, plus its own data.
@@ -566,7 +575,7 @@ fn restoring_undoes_a_sync_and_restoring_again_redoes_it() {
 
         let plan = world.preview(&BackupRef::Run(first.id));
         assert!(plan.changed && !plan.changes.is_empty(), "{plan:?}");
-        assert!(plan.lost.is_empty(), "{target:?}");
+        assert!(plan.lost.is_empty() && !plan.lost_unknown, "{target:?}");
         assert_eq!(
             world.files(),
             synced,
@@ -648,6 +657,295 @@ fn a_restore_that_crashes_at_any_step_ends_before_or_after_it() {
     }
 }
 
+/// What a write that a DJ app interferes with is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Job {
+    Sync,
+    Restore,
+    Recovery,
+}
+
+impl Job {
+    const ALL: [Self; 3] = [Self::Sync, Self::Restore, Self::Recovery];
+
+    /// A world where the job is next.
+    fn world(self, target: Target) -> World {
+        match self {
+            Self::Sync => World::new(target),
+            Self::Restore => {
+                let world = World::new(target);
+                world.sync().expect("sync");
+                if target == Target::RekordboxDb {
+                    fixture::leave_wal(&world.path).expect("wal");
+                }
+                world
+            }
+            Self::Recovery => {
+                let (_, decided) = steps_of_a_sync(target);
+                crashed_sync(target, decided).expect("a step").0
+            }
+        }
+    }
+
+    /// Runs it. Recovery that isn't finished counts as an error too.
+    fn run(
+        self,
+        world: &World,
+        closed: &dyn Fn(DjApp) -> Result<(), CoreError>,
+    ) -> Result<(), CoreError> {
+        match self {
+            Self::Sync => world.sync_with(&ProtectedRoots::none(), closed),
+            Self::Restore => apply_restore_with(
+                &world.library,
+                &BackupRef::Run(world.last_run().id),
+                None,
+                &world.folders,
+                &ProtectedRoots::none(),
+                closed,
+            )
+            .map(drop),
+            Self::Recovery => {
+                let found = world.recover_while(closed);
+                match found.iter().find(|found| !found.state.is_settled()) {
+                    Some(found) => Err(CoreError::Interrupted(found.message.clone())),
+                    None => Ok(()),
+                }
+            }
+        }
+    }
+}
+
+/// Fails when a database is damaged or misses a tag that Rekordbox added.
+fn assert_has_session(path: &Path, tags: usize, what: &str) {
+    let (_dir, db) = opened(path);
+    db.check_integrity()
+        .unwrap_or_else(|err| panic!("{what}: {err}"));
+    let older = db.my_tags_named(fixture::WAL_ONLY_TAG).expect("query");
+    assert_eq!(older.len(), 1, "{what}: older changes are gone");
+    let every = (tags / 5).max(1);
+    for number in (1..=tags).filter(|n| n % every == 0 || n + 3 > tags) {
+        let found = db.my_tags_named(&AppSession::tag(number)).expect("query");
+        assert_eq!(found.len(), 1, "{what}: tag {number} of {tags} is gone");
+    }
+}
+
+/// Rekordbox opens the live database at every point of a job. The process
+/// check either sees it or doesn't, since the check can be wrong.
+#[test]
+fn rekordbox_opening_the_database_partway_loses_nothing() {
+    let target = Target::RekordboxDb;
+    for job in Job::ALL {
+        let points = {
+            let world = job.world(target);
+            run_while(usize::MAX, || {}, || job.run(&world, &open)).1
+        };
+        assert!(points > 5, "{job:?}: {points}");
+        for (rows, noticed) in [(400, false), (0, false), (0, true)] {
+            let partway = AtomicUsize::new(0);
+            in_parallel(0..points, |at| {
+                let what = format!("{job:?} at {at}, {rows} rows, noticed: {noticed}");
+                let world = job.world(target);
+                let session = Rc::new(RefCell::new(None));
+                let is_open = Rc::new(Cell::new(false));
+                let intrude = {
+                    let (session, is_open, path) =
+                        (session.clone(), is_open.clone(), world.path.clone());
+                    move || {
+                        let mut app = AppSession::open(&path).expect("open");
+                        app.add_tags(rows).expect("write");
+                        session.replace(Some(app));
+                        is_open.set(true);
+                    }
+                };
+                let closed = |app| {
+                    if noticed && is_open.get() {
+                        return running(app);
+                    }
+                    Ok(())
+                };
+                let result = run_while(at, intrude, || job.run(&world, &closed)).0;
+                let what = format!("{what}: {result:?}");
+                if let Err(err) = &result
+                    && err.code() == "sync_interrupted"
+                {
+                    partway.fetch_add(1, Ordering::Relaxed);
+                    assert_eq!(world.journals(), 1, "{what}");
+                    assert_eq!(world.last_run().status, SyncStatus::Running, "{what}");
+                }
+
+                // It goes on working, then quits.
+                let mut app: AppSession = session.take().expect("it opened");
+                app.add_tags(3)
+                    .unwrap_or_else(|err| panic!("{what}: {err}"));
+                app.close().unwrap_or_else(|err| panic!("{what}: {err}"));
+                is_open.set(false);
+                if result.is_err() {
+                    assert_has_session(&world.path, rows + 3, &what);
+                }
+                world.recover();
+                assert_has_session(&world.path, rows + 3, &what);
+                if result.is_ok() {
+                    let (_dir, db) = opened(&world.path);
+                    let tags = db.overtone_tags().expect("tags").len();
+                    assert_eq!(tags > 0, job != Job::Restore, "{what}");
+                    assert_eq!(world.journals(), 0, "{what}");
+                }
+            });
+            assert!(partway.into_inner() > 2, "{job:?} {rows} {noticed}");
+        }
+    }
+}
+
+/// The one moment nothing can guard: Rekordbox opens after the last check
+/// and before the change. That is seen right after, so it's never called a
+/// success, and the journal and the backup stay.
+#[test]
+fn rekordbox_opening_right_before_a_change_is_never_a_success() {
+    for job in Job::ALL {
+        let changes = {
+            let world = job.world(Target::RekordboxDb);
+            run_while_in_window(usize::MAX, || {}, || job.run(&world, &open)).1
+        };
+        assert!(changes > 2, "{job:?}: {changes}");
+        for at in 0..changes {
+            let world = job.world(Target::RekordboxDb);
+            let session = Rc::new(RefCell::new(None));
+            let intrude = {
+                let (session, path) = (session.clone(), world.path.clone());
+                move || {
+                    let mut app = AppSession::open(&path).expect("open");
+                    app.add_tags(5).expect("write");
+                    session.replace(Some(app));
+                }
+            };
+            // The process check misses it, too.
+            let (result, _) = run_while_in_window(at, intrude, || job.run(&world, &open));
+            let what = format!("{job:?} at {at}: {result:?}");
+            let err = result.expect_err(&what);
+            assert_eq!(err.code(), "sync_interrupted", "{what}");
+            assert_eq!(world.journals(), 1, "{what}");
+            let listed = interrupted_writes_with(&world.library, &world.folders, None);
+            let backup = listed.expect("list")[0]
+                .backup_path
+                .clone()
+                .expect("backup");
+            if job != Job::Recovery {
+                assert!(err.to_string().contains("Quit Rekordbox now"), "{what}");
+                assert!(err.to_string().contains(&backup), "{what}");
+            }
+            assert_has_session(&Path::new(&backup).join("master.db"), 0, &what);
+            drop(session.take());
+        }
+    }
+}
+
+#[test]
+fn an_app_that_opens_partway_stops_every_job_until_it_quits() {
+    for target in [Target::Serato, Target::RekordboxDb, Target::Traktor] {
+        for job in Job::ALL {
+            let points = {
+                let world = job.world(target);
+                run_while(usize::MAX, || {}, || job.run(&world, &open)).1
+            };
+            let partway = AtomicUsize::new(0);
+            in_parallel(0..points, |at| {
+                let world = job.world(target);
+                let is_open = Rc::new(Cell::new(false));
+                let seen = Rc::new(RefCell::new(Files::new()));
+                let closed = |app| if is_open.get() { running(app) } else { Ok(()) };
+                let intrude = {
+                    let (is_open, seen, data) = (is_open.clone(), seen.clone(), world.data.clone());
+                    move || {
+                        is_open.set(true);
+                        seen.replace(files_in(&data));
+                    }
+                };
+                let result = run_while(at, intrude, || job.run(&world, &closed)).0;
+                let what = format!("{target:?} {job:?} at {at}: {result:?}");
+                let whole = |mut files: Files| {
+                    files.retain(|name, _| !name.contains(".tmp"));
+                    files
+                };
+                assert!(
+                    whole(world.files()) == whole(seen.take()),
+                    "{what}: files moved under the app"
+                );
+                is_open.set(false);
+                match &result {
+                    Ok(()) => {}
+                    Err(err) if err.code() == "sync_interrupted" => {
+                        partway.fetch_add(1, Ordering::Relaxed);
+                        let found = world.recover();
+                        assert_eq!(found[0].state, InterruptedState::Finished, "{what}");
+                    }
+                    Err(err) => assert_eq!(err.code(), "dj_app_running", "{what}"),
+                }
+                assert_eq!(world.journals(), 0, "{what}");
+                assert_eq!(world.recover(), [], "{what}");
+            });
+            assert!(partway.into_inner() > 0, "{target:?} {job:?}");
+        }
+    }
+}
+
+#[test]
+fn an_app_used_after_a_finished_sync_isnt_mistaken_for_trouble() {
+    for target in TARGETS {
+        let steps = steps_of_a_sync(target).0;
+        let mut recorded = [0, 0];
+        for at in (0..steps).rev() {
+            let (world, _) = crashed_sync(target, at).expect("a step");
+            let journal = std::fs::read_dir(&world.folders.journal)
+                .expect("list")
+                .map(|entry| entry.expect("entry").path().join("journal.json"))
+                .find(|path| path.exists());
+            let Some(journal) = journal else {
+                continue;
+            };
+            let journal = std::fs::read_to_string(journal).expect("read");
+            if !journal.contains("\"done\": true") {
+                break;
+            }
+            let in_history = world.last_run().status == SyncStatus::Succeeded;
+            recorded[usize::from(in_history)] += 1;
+            world.use_app();
+            let used = world.files();
+            let listed = interrupted_writes_with(&world.library, &world.folders, None);
+            assert_eq!(listed.expect("list"), [], "{target:?} at {at}");
+            let found = world.recover_while(&running);
+            if in_history {
+                assert_eq!(found, [], "{target:?} at {at}: it was over");
+            } else {
+                assert_eq!(found[0].state, InterruptedState::Finished);
+                assert!(found[0].message.contains("right after"), "{found:?}");
+            }
+            assert_eq!(world.files(), used, "{target:?} at {at}");
+            assert_eq!(world.last_run().status, SyncStatus::Succeeded);
+            assert_eq!(world.journals(), 0);
+            world.sync().expect("nothing blocks the next one");
+        }
+        assert!(
+            recorded.iter().all(|count| *count > 0),
+            "{target:?} {recorded:?}"
+        );
+    }
+}
+
+#[test]
+fn another_library_finishing_a_sync_doesnt_make_the_history_say_nothing_changed() {
+    let (world, before) = interrupted(Target::Traktor);
+    let other = Library::open_in_memory().expect("library");
+    let none = ProtectedRoots::none();
+    let found = recover_with(&other, &world.folders, &none, &open, None).expect("recover");
+    assert_eq!(found[0].state, InterruptedState::Finished);
+    assert_ne!(world.files(), before);
+    assert_eq!(world.recover(), []);
+    let run = world.last_run();
+    assert_eq!(run.status, SyncStatus::Failed);
+    let summary = run.summary.expect("summary");
+    assert!(!summary.contains("nothing was changed"), "{summary}");
+}
+
 /// A world whose sync crashed after it was decided, with some files replaced
 /// where it replaces several.
 fn interrupted(target: Target) -> (World, Files) {
@@ -706,7 +1004,7 @@ fn recovery_waits_for_the_app_and_the_drive() {
 #[test]
 fn changes_made_after_the_crash_are_never_overwritten() {
     for target in TARGETS {
-        let (world, _) = interrupted(target);
+        let (world, before) = interrupted(target);
         world.use_app();
         let mut used = world.files();
         let found = world.recover();
@@ -728,7 +1026,9 @@ fn changes_made_after_the_crash_are_never_overwritten() {
         // Only a half-written temporary file goes.
         used.retain(|name, _| !name.contains(".tmp"));
         assert!(world.files() == used, "{target:?}: kept");
-        assert!(world.runs().iter().all(|r| r.status == SyncStatus::Failed));
+        let kept = world.last_run();
+        assert_eq!(kept.status, SyncStatus::Failed);
+        assert_eq!(kept.backup_path, found[0].backup_path, "{target:?}");
         assert_eq!(world.recover(), []);
         world.sync().expect("syncing works again");
         let written = world.files();
@@ -738,6 +1038,15 @@ fn changes_made_after_the_crash_are_never_overwritten() {
             world.files() == written,
             "{target:?}: nothing left to write"
         );
+        // History still goes back to before the sync that was cut off.
+        world.restore(&BackupRef::Run(kept.id)).expect("restore");
+        if target == Target::RekordboxDb {
+            let (_a, now) = opened(&world.path);
+            assert!(now.overtone_tags().expect("tags").is_empty());
+            assert!(has_wal_tag(&world.path));
+        } else {
+            assert_eq!(world.files(), before, "{target:?}");
+        }
     }
 }
 
@@ -884,6 +1193,10 @@ fn backups_from_older_versions_restore_too() {
         std::fs::remove_file(world.data_of_backup().join(MANIFEST_NAME)).expect("remove");
         let plan = world.preview(&backup);
         assert!(plan.changed);
+        // The databases and collections are compared as they are, but a crate
+        // or an XML file only with what the manifest says.
+        let unknown = matches!(target, Target::Serato | Target::RekordboxXml);
+        assert_eq!(plan.lost_unknown, unknown, "{target:?}");
         if target == Target::Serato {
             assert!(plan.notes[0].contains("older version"), "{:?}", plan.notes);
             assert!(
@@ -956,6 +1269,32 @@ fn repairs_a_wal_an_older_version_moved_aside() {
         }
         assert_eq!(world.recover(), []);
         world.sync().expect("sync works");
+    }
+}
+
+#[test]
+fn rekordbox_opening_during_the_repair_of_a_parked_wal_is_noticed() {
+    // The process check is made before looking, before changing, and after.
+    for opens_at in 1..=2 {
+        let world = World::new(Target::RekordboxDb);
+        let before = world.files();
+        world.sync().expect("sync");
+        let parked = world.data.join("master.db-wal.overtone-stale");
+        std::fs::write(&parked, &before["master.db-wal"]).expect("park");
+        std::fs::write(&world.path, &before["master.db"]).expect("old");
+        let checks = Cell::new(0);
+        let closed = |app| {
+            checks.set(checks.get() + 1);
+            if checks.get() > opens_at {
+                running(app)
+            } else {
+                Ok(())
+            }
+        };
+        let found = world.recover_while(&closed);
+        assert!(!found[0].state.is_settled(), "{found:?}");
+        assert!(found[0].message.contains("Quit Rekordbox"), "{found:?}");
+        assert_eq!(parked.exists(), opens_at == 1);
     }
 }
 
@@ -1050,8 +1389,20 @@ fn killing_the_process_partway_loses_nothing() {
                     "{target:?} {at}: {seen}"
                 );
             }
-            // While it lives, nobody else recovers its write.
-            assert_eq!(world.recover(), [], "{target:?} {at}");
+            // While it lives, nobody else recovers its write, or takes it
+            // for one that stopped.
+            let none = ProtectedRoots::none();
+            let busy = recover_with(&world.library, &world.folders, &none, &open, None);
+            assert_eq!(
+                busy.expect_err("busy").code(),
+                "sync_busy",
+                "{target:?} {at}"
+            );
+            let listed = interrupted_writes_with(&world.library, &world.folders, None);
+            assert!(
+                listed.map_or_else(|err| err.code() == "sync_busy", |found| found.is_empty()),
+                "{target:?} {at}"
+            );
             assert_eq!(
                 world.sync().expect_err("busy").code(),
                 "sync_busy",

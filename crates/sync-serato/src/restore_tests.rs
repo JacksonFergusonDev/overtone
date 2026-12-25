@@ -248,7 +248,7 @@ fn recover(fx: &Fixture) -> Vec<Settled> {
         let Pending::Write(mut write) = pending else {
             panic!("unreadable");
         };
-        settled.push(write.settle(&roots).unwrap());
+        settled.push(write.settle(&roots, &|| Ok(())).unwrap());
         write.close().unwrap();
     }
     settled

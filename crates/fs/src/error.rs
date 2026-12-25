@@ -13,6 +13,9 @@ pub enum FsError {
         "another Overtone window or command is writing to your DJ software; try again when it finishes"
     )]
     Busy,
+    /// The program that owns the files is open, or opened partway.
+    #[error("{0}")]
+    InUse(String),
     /// A write that stopped partway and couldn't be put back. The journal
     /// still holds it.
     #[error(

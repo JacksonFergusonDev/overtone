@@ -108,6 +108,13 @@ function RestorePreview({
               </ul>
             </div>
           )}
+          {plan.lost_unknown && (
+            <p className="banner banner-warn" role="note">
+              Overtone can&apos;t tell whether the files changed since that
+              sync, because this backup doesn&apos;t say how it left them. Any
+              changes would be lost.
+            </p>
+          )}
           {plan.changes.length > 0 ? (
             <table className="data-table">
               <thead>
@@ -239,6 +246,10 @@ export function SyncHistory({
         }${plan.target} with the backup from ${formatDateTime(plan.made_at)}.${
           plan.lost.length > 0
             ? ` You lose changes made since then (${plan.lost.join("; ")}).`
+            : ""
+        }${
+          plan.lost_unknown
+            ? " Overtone can't tell whether the files changed since that sync. Any changes would be lost."
             : ""
         } Overtone backs up what is there now first, so you can undo this from History.${
           // Rekordbox may stay open: it only reads the exported XML.

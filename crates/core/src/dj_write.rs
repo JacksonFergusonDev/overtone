@@ -7,6 +7,7 @@
 //! starts, when its Sync view opens, and before each write. See
 //! `engineering/decisions/interrupted-writes.md`.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use overtone_fs::journal::{self, JournalLock, OpenWrite, Pending, Settled, WriteSet};
@@ -119,6 +120,37 @@ pub(crate) fn ensure_closed_for(kind: WriteKind, closed: ClosedCheck<'_>) -> Res
     closed(kind.app())
 }
 
+/// A [`ClosedCheck`] in the form the journal takes, which keeps the error so
+/// that the caller still knows which app to name.
+struct Idle<'a> {
+    kind: WriteKind,
+    closed: ClosedCheck<'a>,
+    refusal: RefCell<Option<CoreError>>,
+}
+
+impl<'a> Idle<'a> {
+    fn new(kind: WriteKind, closed: ClosedCheck<'a>) -> Self {
+        Self {
+            kind,
+            closed,
+            refusal: RefCell::new(None),
+        }
+    }
+
+    fn check(&self) -> Result<(), FsError> {
+        ensure_closed_for(self.kind, self.closed).map_err(|err| {
+            let reason = err.to_string();
+            self.refusal.replace(Some(err));
+            FsError::InUse(reason)
+        })
+    }
+
+    /// What the check said when it last failed.
+    fn refusal(self, err: FsError) -> CoreError {
+        self.refusal.into_inner().unwrap_or(CoreError::Fs(err))
+    }
+}
+
 /// What a journal remembers for the sync history.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Record {
@@ -196,8 +228,17 @@ impl<'a> Writer<'a> {
         .map_err(|err| FsError::io(&set.target, err.into()))?;
         let backups = self.folders.backups.join(kind.backup_folder());
         let mut write = self.lock.begin(self.roots, &backups, set)?;
-        write.apply(self.roots)?;
-        Ok(Written(write))
+        let idle = Idle::new(kind, self.closed);
+        match write.apply(self.roots, &|| idle.check()) {
+            Ok(()) => Ok(Written(write)),
+            Err(err @ FsError::InUse(_)) => Err(idle.refusal(err)),
+            Err(FsError::Unfinished(cause))
+                if matches!(*cause, FsError::InUse(_) | FsError::Changed { .. }) =>
+            {
+                Err(CoreError::OpenedPartway(opened_partway(&write, kind)))
+            }
+            Err(err) => Err(err.into()),
+        }
     }
 
     /// Records a run that worked and forgets its journal.
@@ -215,8 +256,8 @@ impl<'a> Writer<'a> {
             serde_json::to_string(report).ok().as_deref(),
         )?;
         if let Some(Written(write)) = written {
-            // A journal that couldn't be deleted is settled again later,
-            // which changes nothing.
+            // It's noted as done, so one that couldn't be deleted is only
+            // tidied up later.
             let _ = write.close();
         }
         Ok(())
@@ -225,7 +266,10 @@ impl<'a> Writer<'a> {
     /// Records a run that didn't work and returns its error. One that
     /// stopped partway stays open: how it ends is up to [`recover`].
     pub(crate) fn fail(&self, run_id: i64, err: CoreError) -> CoreError {
-        if matches!(err, CoreError::Fs(FsError::Unfinished(_))) {
+        if matches!(
+            err,
+            CoreError::Fs(FsError::Unfinished(_)) | CoreError::OpenedPartway(_)
+        ) {
             return err;
         }
         match self
@@ -248,8 +292,10 @@ impl<'a> Writer<'a> {
         for pending in self.lock.pending()? {
             match pending {
                 Pending::Write(write) if wanted(write.target()) => {
-                    found.push(self.settle(write)?);
+                    found.extend(self.settle(write)?);
                 }
+                // Only its tidying up is left.
+                Pending::Write(write) if write.is_done() => {}
                 Pending::Write(write) => found.push(describe(&write)),
                 Pending::Unreadable { id, reason } => found.push(unreadable(id, &reason)),
             }
@@ -265,37 +311,57 @@ impl<'a> Writer<'a> {
         Ok(found)
     }
 
-    fn settle(&self, mut write: OpenWrite) -> Result<InterruptedWrite, CoreError> {
+    /// Settles one write. `None` when it was over and in the history, so
+    /// that only its journal was left.
+    fn settle(&self, mut write: OpenWrite) -> Result<Option<InterruptedWrite>, CoreError> {
         let mut found = describe(&write);
         let Some(record) = record(&write) else {
-            return Ok(found);
+            return Ok(Some(found));
         };
+        let was_done = write.is_done();
+        if was_done
+            && self
+                .library
+                .sync_run(record.run_id)?
+                .is_some_and(|run| run.target == found.target && run.status != SyncStatus::Running)
+        {
+            let _ = write.close();
+            return Ok(None);
+        }
         let app = record.kind.app().display_name();
         let (what, target) = (found.what(), found.target.clone());
-        if let Err(err) = ensure_closed_for(record.kind, self.closed) {
-            if err.code() != "dj_app_running" {
-                return Err(err);
-            }
-            found.state = InterruptedState::WaitingForApp;
-            found.message = format!(
-                "Overtone stopped partway through {what} to {target}. Quit {app}, and Overtone will finish it. ({err}.)"
-            );
-            return Ok(found);
-        }
-        let settled = match write.settle(self.roots) {
+        let idle = Idle::new(record.kind, self.closed);
+        let settled = match write.settle(self.roots, &|| idle.check()) {
             Ok(settled) => settled,
+            Err(err @ FsError::InUse(_)) => {
+                let err = idle.refusal(err);
+                if err.code() != "dj_app_running" {
+                    return Err(err);
+                }
+                found.state = InterruptedState::WaitingForApp;
+                found.message = format!(
+                    "Overtone stopped partway through {what} to {target}. Quit {app}, and Overtone will finish it. ({err}.)"
+                );
+                return Ok(Some(found));
+            }
             Err(err) => {
                 found.state = InterruptedState::Failed;
                 found.message = format!(
                     "Overtone stopped partway through {what} to {target}, and couldn't finish it: {err}"
                 );
-                return Ok(found);
+                return Ok(Some(found));
             }
         };
         let backup = write.backup_dir().map_or_else(String::new, |dir| {
             format!(" The files from before it are in {}.", dir.display())
         });
         (found.state, found.message) = match settled {
+            Settled::Finished if was_done => (
+                InterruptedState::Finished,
+                format!(
+                    "Overtone stopped right after {what} to {target}. Every file was in place."
+                ),
+            ),
             Settled::Finished => (
                 InterruptedState::Finished,
                 format!("Overtone stopped partway through {what} to {target}. It's finished now."),
@@ -345,9 +411,10 @@ impl<'a> Writer<'a> {
                     Some(&found.message)
                 },
             )?;
-            write.close()?;
+            // As in `succeed`.
+            let _ = write.close();
         }
-        Ok(found)
+        Ok(Some(found))
     }
 }
 
@@ -430,6 +497,25 @@ fn describe(write: &OpenWrite) -> InterruptedWrite {
     found
 }
 
+/// What to say when the DJ app opened, or wrote to its files, in the middle
+/// of a write.
+fn opened_partway(write: &OpenWrite, kind: WriteKind) -> String {
+    let app = kind.app().display_name();
+    let backup = write.backup_dir().map_or_else(String::new, |dir| {
+        format!(" The files from before are in {}.", dir.display())
+    });
+    if kind == WriteKind::RekordboxXml {
+        return format!(
+            "Another program changed {} while Overtone was writing it, so Overtone stopped.{backup}",
+            write.target().display()
+        );
+    }
+    format!(
+        "{app} opened or changed its files while Overtone was writing to {}, so Overtone stopped partway. Quit {app} now, without making changes. Overtone then finishes, or asks you what to do if the files have changed.{backup}",
+        write.target().display()
+    )
+}
+
 fn unreadable(id: String, reason: &str) -> InterruptedWrite {
     InterruptedWrite {
         id,
@@ -446,7 +532,7 @@ fn unreadable(id: String, reason: &str) -> InterruptedWrite {
 }
 
 /// Finishes or undoes every interrupted write that it can, and returns them
-/// all. Returns nothing while another Overtone is writing.
+/// all. Fails with [`FsError::Busy`] while another Overtone is writing.
 pub fn recover(
     library: &Library,
     roots: &ProtectedRoots,
@@ -469,11 +555,7 @@ pub fn recover_with(
     closed: ClosedCheck<'_>,
     default_db: Option<&Path>,
 ) -> Result<Vec<InterruptedWrite>, CoreError> {
-    let writer = match Writer::new(library, folders, roots, closed) {
-        Ok(writer) => writer,
-        Err(CoreError::Fs(FsError::Busy)) => return Ok(Vec::new()),
-        Err(err) => return Err(err),
-    };
+    let writer = Writer::new(library, folders, roots, closed)?;
     let found = writer.recover(&|_| true, &db_paths(library, default_db)?)?;
     // Runs that stopped before they decided anything have no journal. Nobody
     // else is writing, so any that still say "running" are such.
@@ -488,24 +570,48 @@ pub fn recover_with(
         .collect();
     library.fail_unfinished_sync_runs(
         &open,
-        "Overtone stopped before this finished, and nothing was changed.",
+        // Usually nothing was changed. But another Overtone library may have
+        // settled its journal, and that isn't known here.
+        "Overtone stopped before it recorded how this ended. Preview a sync to see whether anything is left to do.",
     )?;
     Ok(found)
 }
 
-/// Lists interrupted writes without changing anything.
+/// Lists interrupted writes without changing any DJ software's files. Fails
+/// with [`FsError::Busy`] while another Overtone is writing, because its
+/// write looks just like an interrupted one.
 pub fn interrupted_writes(library: &Library) -> Result<Vec<InterruptedWrite>, CoreError> {
-    let folders = SyncFolders::standard()?;
-    let mut found: Vec<InterruptedWrite> = journal::pending(&folders.journal)?
-        .into_iter()
-        .map(|pending| match pending {
-            Pending::Write(write) => describe(&write),
-            Pending::Unreadable { id, reason } => unreadable(id, &reason),
-        })
-        .collect();
-    let default_db = crate::rekordbox_db::default_master_db_path();
-    for path in db_paths(library, default_db.as_deref())? {
-        found.extend(rekordbox_parked::inspect(&path, &folders)?.map(|(found, _)| found));
+    interrupted_writes_with(
+        library,
+        &SyncFolders::standard()?,
+        crate::rekordbox_db::default_master_db_path().as_deref(),
+    )
+}
+
+/// [`interrupted_writes`] with explicit folders and `master.db`.
+pub fn interrupted_writes_with(
+    library: &Library,
+    folders: &SyncFolders,
+    default_db: Option<&Path>,
+) -> Result<Vec<InterruptedWrite>, CoreError> {
+    let mut found = Vec::new();
+    // Only when there is something to list, so that a preview hardly ever
+    // makes a sync that starts at the same moment wait.
+    if !journal::pending(&folders.journal)?.is_empty() {
+        let lock = JournalLock::acquire(&ProtectedRoots::none(), &folders.journal)?;
+        found.extend(
+            journal::pending(&folders.journal)?
+                .into_iter()
+                .filter_map(|pending| match pending {
+                    Pending::Write(write) if write.is_done() => None,
+                    Pending::Write(write) => Some(describe(&write)),
+                    Pending::Unreadable { id, reason } => Some(unreadable(id, &reason)),
+                }),
+        );
+        drop(lock);
+    }
+    for path in db_paths(library, default_db)? {
+        found.extend(rekordbox_parked::inspect(&path, folders)?.map(|(found, _)| found));
     }
     Ok(found)
 }
@@ -544,7 +650,11 @@ pub fn keep_current_with(
                 record.run_id,
                 &write.target().display().to_string(),
                 SyncStatus::Failed,
-                None,
+                // Its backup is most useful now, so the history keeps it.
+                write
+                    .backup_dir()
+                    .map(|dir| dir.display().to_string())
+                    .as_deref(),
                 Some("Overtone stopped partway, and you kept the files as they were then."),
             )?;
         }

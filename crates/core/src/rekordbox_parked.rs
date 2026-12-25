@@ -148,6 +148,18 @@ pub(crate) fn recover(
     let Some((mut found, repair)) = inspect(path, folders)? else {
         return Ok(None);
     };
+    // Comparing took a while, so look again right before touching anything.
+    if let Err(err) = closed(DjApp::Rekordbox) {
+        if err.code() != "dj_app_running" {
+            return Err(err);
+        }
+        found.state = InterruptedState::WaitingForApp;
+        found.message = format!(
+            "{} Quit Rekordbox, and Overtone will repair it. ({err}.)",
+            found.message
+        );
+        return Ok(Some(found));
+    }
     let done = match repair {
         Repair::PutBack => {
             overtone_fs::rename_guarded(roots, &parked, &sidecar(path, "-wal")).map(|()| {
@@ -167,6 +179,15 @@ pub(crate) fn recover(
         }
     };
     match done {
+        // As after a sync's last replacement: it may have opened meanwhile.
+        Ok(_) if repair == Repair::PutBack && closed(DjApp::Rekordbox).is_err() => {
+            found.state = InterruptedState::Failed;
+            found.message = format!(
+                "{} Rekordbox opened while Overtone was putting them back. Quit Rekordbox now, without making changes, then check your library. The files from before that sync are in {}.",
+                found.message,
+                found.backup_path.as_deref().unwrap_or("Overtone's backups")
+            );
+        }
         Ok(what) => found.message = format!("{} {what}", found.message),
         Err(err) => {
             found.state = InterruptedState::Failed;

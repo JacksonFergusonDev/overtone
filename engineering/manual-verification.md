@@ -416,6 +416,7 @@ Use the throwaway DJ libraries from the sections above and a release build. Auto
 - [ ] Traktor: sync, let Traktor rewrite `collection.nml` by quitting it, and restore. Traktor opens the collection from before the sync.
 - [ ] Undo a restore from its own line in **History** in each app.
 - [ ] Cut the power (or hold the power button) during a sync to a throwaway library, start again, and open Overtone. It says it finished or undid the sync, and the DJ app opens normally.
+- [ ] Launch Rekordbox while `ot sync rekordbox-tags` is running, a few times at different moments. Either the sync refuses or stops with a message naming Rekordbox, or it finished before Rekordbox read the database. Rekordbox never shows a damage prompt, and after you quit it Overtone finishes the sync.
 - [ ] Unplug an external drive during a Serato sync to it. Overtone waits for the drive, still syncs the other folders, and settles the sync after you connect the drive again.
 
 ## Apple on-device features

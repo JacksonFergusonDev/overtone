@@ -217,3 +217,69 @@ pub fn add_user_tag(path: &Path, name: &str) -> Result<(), RekordboxError> {
     conn.close().map_err(|(_, err)| err)?;
     Ok(())
 }
+
+/// Stands in for Rekordbox having a database open.
+pub struct AppSession {
+    conn: Connection,
+    rows: usize,
+}
+
+impl AppSession {
+    /// Opens the database and reads it, as Rekordbox does when it starts.
+    pub fn open(path: &Path) -> Result<Self, RekordboxError> {
+        let conn = open_new(path)?;
+        conn.query_row("SELECT COUNT(*) FROM djmdMyTag", [], |row| {
+            row.get::<_, i64>(0)
+        })?;
+        Ok(Self { conn, rows: 0 })
+    }
+
+    /// Adds user tags under Components, in one transaction.
+    pub fn add_tags(&mut self, count: usize) -> Result<(), RekordboxError> {
+        let transaction = self.conn.transaction()?;
+        for _ in 0..count {
+            self.rows += 1;
+            transaction.execute(
+                "INSERT INTO djmdMyTag (ID, Seq, Name, Attribute, ParentID, UUID, rb_local_usn, \
+                 created_at, updated_at) VALUES (?1, 9, ?2, 0, '2', ?1, 160, ?3, ?3)",
+                params![
+                    format!("9{:05}", self.rows),
+                    Self::tag(self.rows),
+                    TIMESTAMP
+                ],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// The name of the `number`th tag it added, counting from 1.
+    pub fn tag(number: usize) -> String {
+        format!("Session {number}")
+    }
+
+    /// Quits, which folds the WAL into the database and deletes it.
+    pub fn close(self) -> Result<(), RekordboxError> {
+        self.conn.close().map_err(|(_, err)| err)?;
+        Ok(())
+    }
+}
+
+/// Leaves changes in a `-wal` beside a closed database, as Rekordbox does
+/// when it is killed.
+pub fn leave_wal(path: &Path) -> Result<(), RekordboxError> {
+    let conn = open_new(path)?;
+    conn.execute_batch(
+        "PRAGMA wal_autocheckpoint = 0; UPDATE djmdMyTag SET Seq = Seq + 1 WHERE ID = '1004';",
+    )?;
+    let aside = tempfile::TempDir::new()?;
+    let beside = |suffix: &str| path.with_file_name(format!("master.db{suffix}"));
+    for suffix in ["", "-wal", "-shm"] {
+        std::fs::copy(beside(suffix), aside.path().join(format!("copy{suffix}")))?;
+    }
+    conn.close().map_err(|(_, err)| err)?;
+    for suffix in ["", "-wal", "-shm"] {
+        std::fs::copy(aside.path().join(format!("copy{suffix}")), beside(suffix))?;
+    }
+    Ok(())
+}

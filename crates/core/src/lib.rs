@@ -96,6 +96,9 @@ pub enum CoreError {
     /// An earlier write to the same DJ software data that isn't settled yet.
     #[error("{0}")]
     Interrupted(String),
+    /// The DJ app opened, or wrote to its files, in the middle of a write.
+    #[error("{0}")]
+    OpenedPartway(String),
     /// Why a backup can't be restored.
     #[error("{0}")]
     Restore(String),
@@ -117,8 +120,11 @@ impl CoreError {
             Self::Serato(SeratoError::Fs(FsError::Protected { .. }))
             | Self::Rekordbox(RekordboxError::Fs(FsError::Protected { .. })) => "protected_path",
             Self::Fs(FsError::Busy) => "sync_busy",
-            Self::Fs(FsError::Unfinished(_)) | Self::Interrupted(_) => "sync_interrupted",
+            Self::Fs(FsError::Unfinished(_)) | Self::Interrupted(_) | Self::OpenedPartway(_) => {
+                "sync_interrupted"
+            }
             Self::Fs(FsError::Damaged { .. }) => "backup_damaged",
+            Self::Fs(FsError::InUse(_)) => "dj_app_running",
             Self::Fs(_) => "io",
             Self::Restore(_) => "restore",
             Self::RestoreChanged => "restore_changed",
