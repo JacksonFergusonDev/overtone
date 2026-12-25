@@ -34,8 +34,12 @@ function pathOf(id: VibeId): string | undefined {
   return useLibrary.getState().vibes.find((vibe) => vibe.id === id)?.path;
 }
 
-/** Shows the field for a new vibe's name, below `parent` if there is one. */
+/**
+ * Shows the field for a new vibe's name, below `parent` if there is one. A
+ * field that's already there keeps its text.
+ */
 export function startNewVibe(parent: VibeId | null = null): void {
+  if (parent === null && useVibeEditor.getState().creating !== null) return;
   const path = parent === null ? undefined : pathOf(parent);
   useVibeEditor.setState({ creating: path === undefined ? "" : `${path}/` });
 }

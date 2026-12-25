@@ -25,6 +25,7 @@ import {
   useDetails,
   writeTagsWithConfirm,
 } from "../store/details";
+import { dropDraft, setDraft, useDraft } from "../store/drafts";
 import { ISSUE_LABELS, IMPORT_PROBLEMS } from "../lib/importCheck";
 import { useJobs } from "../store/jobs";
 import {
@@ -89,18 +90,21 @@ function FieldRow({
   value: FieldValue;
   unwritten: boolean;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value.value ?? "");
+  const field = `track:${trackId}:${value.field}`;
+  const draft = useDraft(field);
+  // A field that comes back with its draft leaves the focus where it is.
+  const [opened, setOpened] = useState(false);
   const editable = value.field !== "comment";
   const save = async () => {
-    setEditing(false);
+    if (draft === undefined) return;
+    dropDraft(field);
     await setField(trackId, value.field, draft.trim() === "" ? null : draft);
   };
   return (
     <div className="field-row">
       <dt>{FIELD_LABEL[value.field]}</dt>
       <dd>
-        {editing ? (
+        {draft !== undefined ? (
           <form
             className="field-edit"
             onSubmit={(event) => {
@@ -111,11 +115,11 @@ function FieldRow({
             <input
               aria-label={FIELD_LABEL[value.field]}
               value={draft}
-              autoFocus
+              autoFocus={opened}
               onFocus={(event) => event.currentTarget.select()}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => setDraft(field, event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Escape") setEditing(false);
+                if (event.key === "Escape") dropDraft(field);
               }}
             />
             <button type="submit" className="btn btn-small">
@@ -142,8 +146,8 @@ function FieldRow({
                 type="button"
                 className="link-button"
                 onClick={() => {
-                  setDraft(value.value ?? "");
-                  setEditing(true);
+                  setOpened(true);
+                  setDraft(field, value.value ?? "");
                 }}
               >
                 Edit

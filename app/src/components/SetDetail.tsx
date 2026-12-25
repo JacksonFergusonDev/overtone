@@ -23,6 +23,7 @@ import {
   webUrl,
 } from "../lib/setMetadata";
 import { SetDescription, SetWebLink } from "./SetWebLink";
+import { dropDraft, setDraft, useDraft } from "../store/drafts";
 import {
   playSet,
   playbackClock,
@@ -138,7 +139,8 @@ function RecordingQuality({
 function SetGenre({ path }: { path: string }) {
   const notes = useSets((state) => state.notes);
   const current = notes.get(path)?.genre ?? "";
-  const [value, setValue] = useState(current);
+  const draft = `set:${path}:genre`;
+  const value = useDraft(draft) ?? current;
   const options = setGenreOptions(notes);
   return (
     <form
@@ -152,7 +154,7 @@ function SetGenre({ path }: { path: string }) {
               option.toLocaleLowerCase() === label.toLocaleLowerCase(),
           ) ?? label;
         updateSetNotes(path, { genre });
-        setValue(genre);
+        dropDraft(draft);
       }}
     >
       <label htmlFor="set-genre">Genre</label>
@@ -160,7 +162,7 @@ function SetGenre({ path }: { path: string }) {
         id="set-genre"
         list="set-genres"
         value={value}
-        onChange={(event) => setValue(event.target.value)}
+        onChange={(event) => setDraft(draft, event.target.value)}
       />
       <datalist id="set-genres">
         {options.map((option) => (
@@ -198,8 +200,8 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
   const [artwork, setArtwork] = useState<string | null>(null);
   const [zoom, setZoom] = useState(false);
   const visible = useUi((state) => state.view === "sets");
-  const [editing, setEditing] = useState(false);
-  const [tracklist, setTracklist] = useState("");
+  const tracklistDraft = `set:${set.path}:tracklist`;
+  const tracklist = useDraft(tracklistDraft);
   const [tracklistError, setTracklistError] = useState(false);
   const [openLookups, setOpenLookups] = useState<ReadonlySet<number>>(
     new Set(),
@@ -484,7 +486,7 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
         ) : (
           <p className="dim">This file has no embedded chapters.</p>
         )}
-        {editing ? (
+        {tracklist !== undefined ? (
           <form
             className="sets-tracklist-form"
             onSubmit={(event) => {
@@ -495,7 +497,7 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
                 return;
               }
               updateSetNotes(set.path, { tracklist: parsed });
-              setEditing(false);
+              dropDraft(tracklistDraft);
             }}
           >
             <label htmlFor="set-tracklist-input">
@@ -506,7 +508,7 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
               rows={5}
               value={tracklist}
               onChange={(event) => {
-                setTracklist(event.target.value);
+                setDraft(tracklistDraft, event.target.value);
                 setTracklistError(false);
               }}
             />
@@ -522,7 +524,7 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
               <button
                 type="button"
                 className="btn"
-                onClick={() => setEditing(false)}
+                onClick={() => dropDraft(tracklistDraft)}
               >
                 Cancel
               </button>
@@ -534,7 +536,8 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
               type="button"
               className="btn btn-small"
               onClick={() => {
-                setTracklist(
+                setDraft(
+                  tracklistDraft,
                   notes.tracklist
                     .map(
                       (entry) =>
@@ -543,7 +546,6 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
                     .join("\n"),
                 );
                 setTracklistError(false);
-                setEditing(true);
               }}
             >
               {notes.tracklist.length ? "Edit tracklist" : "Paste tracklist"}

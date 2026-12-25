@@ -10,7 +10,12 @@ import type { DjSet } from "../bindings/DjSet";
 import { resetStores, renderApp } from "../test/render";
 import { backend, resetBackend } from "../test/backendMock";
 import { type TrackTags } from "../bindings/TrackTags";
-import { changeSetsFolder, refreshSets, useSets } from "../store/sets";
+import {
+  changeSetsFolder,
+  refreshSets,
+  selectSet,
+  useSets,
+} from "../store/sets";
 
 vi.mock("../lib/backend", () => import("../test/backendMock"));
 
@@ -291,6 +296,40 @@ it("shows every set again when the filtered folder is removed", async () => {
     screen.getByRole("button", { name: /Festival recording/ }),
   ).toBeVisible();
   expect(screen.queryByText("No sets match.")).toBeNull();
+});
+
+it("keeps an unsaved tracklist and genre while another set is open", async () => {
+  const other = { ...set, path: "/sets/Other.opus", title: "Warehouse" };
+  backend.setCatalog.mockResolvedValue({
+    folders: [set.folder],
+    recordings: [set, other],
+    unavailable: [],
+  });
+  const { user } = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Sets" }));
+  await user.click(
+    await screen.findByRole("button", { name: /Festival recording/ }),
+  );
+  await user.click(screen.getByRole("button", { name: "Paste tracklist" }));
+  const tracklist = () =>
+    screen.queryByRole("textbox", { name: /One entry per line/ });
+  fireEvent.change(tracklist()!, { target: { value: "22:15 Another ID" } });
+  await user.type(screen.getByRole("combobox", { name: "Genre" }), "Dub");
+
+  // As ⌘ L does while another set plays.
+  act(() => selectSet(other.path));
+  expect(tracklist()).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Genre" })).toHaveValue("");
+  act(() => selectSet(set.path));
+  expect(tracklist()).toHaveValue("22:15 Another ID");
+  expect(screen.getByRole("combobox", { name: "Genre" })).toHaveValue("Dub");
+
+  await user.click(screen.getByRole("button", { name: "Save tracklist" }));
+  expect(tracklist()).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Edit tracklist" }));
+  expect(tracklist()).toHaveValue("22:15 Another ID");
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(tracklist()).toBeNull();
 });
 
 it("shows why a folder wasn't added while the folder list is closed", async () => {

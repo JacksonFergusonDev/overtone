@@ -2,6 +2,7 @@ import { resetApple } from "../store/apple";
 import { useConfirm } from "../store/confirm";
 import { closeContextMenu } from "../store/contextMenu";
 import { resetDetails } from "../store/details";
+import { resetDrafts } from "../store/drafts";
 import { resetDuplicates } from "../store/duplicates";
 import { resetForensics } from "../store/forensics";
 import { resetHistory } from "../store/history";
@@ -30,6 +31,7 @@ export function resetStores(): void {
   resetHistory();
   resetJobs();
   resetDetails();
+  resetDrafts();
   resetForensics();
   resetVisualizer();
   resetApple();
