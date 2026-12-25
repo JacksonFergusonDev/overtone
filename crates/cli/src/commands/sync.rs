@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 use overtone_core::CoreError;
-use overtone_core::fs::ProtectedRoots;
+use overtone_core::fs::{FsError, ProtectedRoots};
 use overtone_core::library::{Library, SyncRun, SyncStatus};
 use overtone_core::model::DjApp;
 use overtone_core::rekordbox_db::{self, RekordboxTagAction};
@@ -158,7 +158,15 @@ fn settle_interrupted(library: &Library, write: bool, out: &Output) -> Result<()
     let found = if write {
         dj_write::recover(library, ProtectedRoots::global())?
     } else {
-        dj_write::interrupted_writes(library)?
+        match dj_write::interrupted_writes(library) {
+            Err(CoreError::Fs(FsError::Busy)) => {
+                eprintln!(
+                    "Note: another Overtone is syncing right now, so this preview may be out of date soon."
+                );
+                return Ok(());
+            }
+            found => found?,
+        }
     };
     if !out.is_json() {
         for interrupted in &found {
@@ -315,6 +323,11 @@ fn print_restore_plan(plan: &RestorePlan) {
         for lost in &plan.lost {
             println!("    {lost}");
         }
+    }
+    if plan.lost_unknown {
+        println!(
+            "  Overtone can't tell whether the files changed since that sync, because this backup doesn't say how it left them. Any changes would be lost."
+        );
     }
     for note in &plan.notes {
         println!("  {note}");

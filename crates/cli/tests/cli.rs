@@ -218,6 +218,45 @@ fn an_interrupted_write_stays_listed_until_it_is_settled_or_kept() {
 }
 
 #[test]
+fn recovering_says_when_another_overtone_is_writing() {
+    let dir = TempDir::new().expect("tempdir");
+    let folder = dir.path().join("data/journal/1");
+    std::fs::create_dir_all(&folder).expect("mkdir");
+    std::fs::write(folder.join("journal.json"), b"{").expect("write");
+    let lock = std::fs::File::create(dir.path().join("data/journal/lock")).expect("lock file");
+    lock.lock().expect("lock");
+    for args in [&["sync", "recover", "--write"][..], &["sync", "recover"]] {
+        let (ok, found) = run_json(&dir, args);
+        assert!(!ok, "{args:?}: {found}");
+        assert_eq!(found["error"]["code"], "sync_busy", "{args:?}");
+    }
+    // A preview still works, and says why it may be out of date.
+    let output = cli(&dir)
+        .args(["sync", "rekordbox", "--dry-run"])
+        .output()
+        .expect("run cli");
+    assert!(output.status.success(), "{output:?}");
+    let notes = String::from_utf8_lossy(&output.stderr);
+    assert!(notes.contains("another Overtone"), "{notes}");
+    assert!(!notes.contains("stopped partway"), "{notes}");
+    assert!(folder.exists());
+}
+
+/// Every command here runs with the temporary folder as its home.
+#[test]
+fn recovery_looks_for_rekordbox_in_the_tests_own_home() {
+    let dir = TempDir::new().expect("tempdir");
+    let rekordbox = dir.path().join("home/Library/Pioneer/rekordbox");
+    std::fs::create_dir_all(&rekordbox).expect("mkdir");
+    std::fs::write(rekordbox.join("master.db-wal.overtone-stale"), b"wal").expect("write");
+    let (ok, found) = run_json(&dir, &["sync", "recover"]);
+    assert!(ok, "{found}");
+    let target = found[0]["target"].as_str().expect("one that was left");
+    assert!(target.ends_with("rekordbox/master.db"), "{target}");
+    assert_eq!(found.as_array().map(Vec::len), Some(1), "{found}");
+}
+
+#[test]
 fn serato_smart_crates_are_listed_and_block_a_same_named_crate() {
     let dir = TempDir::new().expect("tempdir");
     let serato = dir.path().join("_Serato_");
