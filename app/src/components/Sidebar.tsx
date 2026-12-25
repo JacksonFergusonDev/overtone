@@ -3,6 +3,7 @@ import {
   ChevronRight,
   Headphones,
   FolderInput,
+  History,
   MoreHorizontal,
   Plus,
   Wrench,
@@ -792,6 +793,13 @@ export function Sidebar() {
             icon={<Headphones size={16} aria-hidden="true" />}
             label="Sets"
           />
+          {!isAndroid() && (
+            <NavItem
+              view="history"
+              icon={<History size={16} aria-hidden="true" />}
+              label="History"
+            />
+          )}
           <ToolItems />
         </>
       )}

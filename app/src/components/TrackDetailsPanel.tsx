@@ -40,6 +40,9 @@ import { drumBreaks, kindName, sectionRuns } from "../lib/arrangement";
 import { SECTION_COLORS_CSS } from "../lib/visualizer/beatState";
 import { useLibrary } from "../store/library";
 import { useMusicMap, useMusicMapSource } from "../store/musicMaps";
+import { isAndroid } from "../lib/platform";
+import { monthName } from "../lib/playHistory";
+import { ensurePlayed, openTrackHistory, useHistory } from "../store/history";
 import { AnalysisLevel } from "./AnalysisLevel";
 import { InfoButton } from "./InfoButton";
 
@@ -558,6 +561,39 @@ function Arrangement({ track }: { track: Track }) {
   );
 }
 
+/** Nothing until play history has been imported. */
+function PlaysLine({ trackId }: { trackId: number }) {
+  const played = useHistory((s) => s.played);
+  useEffect(() => {
+    void ensurePlayed();
+  }, []);
+  if (!played?.size) return null;
+  const track = played.get(trackId);
+  return (
+    <section className="details-section" aria-label="Plays">
+      <h4>Plays</h4>
+      <p className="small">
+        {track ? (
+          <>
+            Played {plural(track.plays, "time")}
+            {track.sets > 0 && ` in ${plural(track.sets, "set")}`}, last in{" "}
+            {monthName(track.last_date.slice(0, 7))}.{" "}
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => openTrackHistory(trackId)}
+            >
+              Show history
+            </button>
+          </>
+        ) : (
+          <span className="dim">Not played yet.</span>
+        )}
+      </p>
+    </section>
+  );
+}
+
 export function TrackDetailsPanel({ track }: { track: Track }) {
   const details = useDetails((s) => s.details.get(track.id));
   const busy = useJobs((s) => s.background.running || s.audit.running);
@@ -650,6 +686,7 @@ export function TrackDetailsPanel({ track }: { track: Track }) {
       </section>
 
       <Arrangement track={track} />
+      {!isAndroid() && <PlaysLine trackId={track.id} />}
 
       <section className="details-section" aria-label="Metadata">
         <h4>

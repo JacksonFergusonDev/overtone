@@ -13,6 +13,7 @@ import type { QualityVerdict, TrackId, VibeId } from "../lib/types";
 export type View =
   | "vibes"
   | "sets"
+  | "history"
   | "tools"
   | "library"
   | "collection"
@@ -38,6 +39,7 @@ export function isTool(view: View): boolean {
 export const VIEW_NAMES: Record<View, string> = {
   vibes: "Vibes",
   sets: "Sets",
+  history: "History",
   tools: "Tools",
   library: "All Tracks",
   collection: "Import Collection",

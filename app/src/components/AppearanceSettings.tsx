@@ -1,3 +1,5 @@
+import { setPlaysColumn, useHistory } from "../store/history";
+import { isAndroid } from "../lib/platform";
 import { setTheme, useTheme, type Theme } from "../store/theme";
 
 const OPTIONS: { theme: Theme; label: string; description: string }[] = [
@@ -20,6 +22,7 @@ const OPTIONS: { theme: Theme; label: string; description: string }[] = [
 
 export function AppearanceCard() {
   const current = useTheme((s) => s.theme);
+  const playsColumn = useHistory((s) => s.playsColumn);
   return (
     <section className="card" aria-labelledby="settings-appearance">
       <header className="card-header">
@@ -50,6 +53,19 @@ export function AppearanceCard() {
           </label>
         ))}
       </fieldset>
+      {!isAndroid() && (
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={playsColumn}
+            onChange={(event) => setPlaysColumn(event.target.checked)}
+          />
+          <span>
+            Show a Plays column in track lists
+            <span className="dim small"> Counts come from History.</span>
+          </span>
+        </label>
+      )}
     </section>
   );
 }

@@ -58,7 +58,7 @@ To map your library, choose **Settings > Track maps > Map new tracks**, or run `
 
 On a Mac with macOS 27, the beat grid comes from two analyses: Overtone's own beat finder and Music Understanding. Mapping compares them for every track. Where they agree you get the more precise grid and BPM. Where they don't, the library highlights the BPM and the **Check grid** filter lists the track: open it in the Visualizer and listen with the beat pulses on to see whether the grid is right.
 
-For long recordings, open **Sets** and [listen to your DJ sets](dj-sets.md).
+For long recordings, open **Sets** and [listen to your DJ sets](dj-sets.md). To see what you've played in Serato, open [**History**](play-history.md).
 
 ## Tag vibes
 

@@ -67,7 +67,7 @@ fn source(state: &AppState, path: &str) -> Result<PathBuf, CommandError> {
 }
 
 /// Keep set covers separate from the transient now-playing track thumbnail.
-fn cover(cache: &Path, path: &Path) -> Option<PathBuf> {
+pub(super) fn cover(cache: &Path, path: &Path) -> Option<PathBuf> {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hash = DefaultHasher::new();
     path.hash(&mut hash);

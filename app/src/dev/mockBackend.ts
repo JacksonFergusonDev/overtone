@@ -1,8 +1,11 @@
 import type { CollectionReview } from "../bindings/CollectionReview";
+import type { HistoryQuery } from "../bindings/HistoryQuery";
+import type { SetLabel } from "../bindings/SetLabel";
 import type { CollectionSource } from "../bindings/CollectionSource";
 import { mockCollectionReview } from "./collectionMock";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { mockKeyBpm } from "./keyBpm";
+import { createPlayHistoryMock } from "./playHistoryMock";
 import { createMetadataMock } from "./mockMetadata";
 import { defaultTransitionConfig } from "../lib/quickDouble";
 import type {
@@ -858,7 +861,23 @@ export function createMockBackend(): (
     ];
   };
 
+  const history = createPlayHistoryMock(() => state, seeded(77), NOW);
   const handlers: Record<string, (args: Args) => unknown> = {
+    import_play_history: ({ refresh }) => history.import(refresh === true),
+    play_history_report: ({ query }) => history.report(query as HistoryQuery),
+    play_history_track: ({ query, key }) =>
+      history.track(query as HistoryQuery, String(key)),
+    play_history_set: ({ query, id }) =>
+      history.set(query as HistoryQuery, Number(id)),
+    play_history_log: ({ query }) => history.log(query as HistoryQuery),
+    compare_play_history: ({ a, b }) =>
+      history.compare(a as HistoryQuery, b as HistoryQuery),
+    label_play_history_set: ({ id, label }) =>
+      history.label(Number(id), label as SetLabel | null),
+    export_play_history: () => null,
+    play_history_definitions: () => history.definitions(),
+    play_history_covers: ({ trackIds }) =>
+      (trackIds as number[]).map(() => null),
     app_status: summary,
     set_catalog: () => ({ folders: [], recordings: [], unavailable: [] }),
     set_analysis: () => null,

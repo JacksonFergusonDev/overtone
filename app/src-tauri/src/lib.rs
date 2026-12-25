@@ -16,6 +16,8 @@ mod state;
 use tauri::Manager;
 
 #[cfg(desktop)]
+use commands::history;
+#[cfg(desktop)]
 use commands::mirror;
 use commands::{
     apple, check, collection, companion, double, files, library, metadata, player, quality, sets,
@@ -181,6 +183,26 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         mirror::mirror_unlink,
         #[cfg(desktop)]
         mirror::mirror_reconnect,
+        #[cfg(desktop)]
+        history::import_play_history,
+        #[cfg(desktop)]
+        history::play_history_report,
+        #[cfg(desktop)]
+        history::play_history_track,
+        #[cfg(desktop)]
+        history::play_history_set,
+        #[cfg(desktop)]
+        history::play_history_log,
+        #[cfg(desktop)]
+        history::compare_play_history,
+        #[cfg(desktop)]
+        history::label_play_history_set,
+        #[cfg(desktop)]
+        history::export_play_history,
+        #[cfg(desktop)]
+        history::play_history_definitions,
+        #[cfg(desktop)]
+        history::play_history_covers,
         update::android_update_check,
         update::android_update_download,
     ])
@@ -395,6 +417,21 @@ mod tests {
             ("audio_output_devices", serde_json::json!({})),
             ("double_state", serde_json::json!({})),
             ("double_stop", serde_json::json!({})),
+            ("play_history_report", serde_json::json!({ "query": {} })),
+            ("play_history_log", serde_json::json!({ "query": {} })),
+            (
+                "play_history_track",
+                serde_json::json!({ "query": {}, "key": "track:1" }),
+            ),
+            (
+                "play_history_set",
+                serde_json::json!({ "query": {}, "id": 1 }),
+            ),
+            (
+                "compare_play_history",
+                serde_json::json!({ "a": {}, "b": { "sets": "gig" } }),
+            ),
+            ("play_history_definitions", serde_json::json!({})),
             ("native_visualizers", serde_json::json!({})),
             ("hide_native_visualizer", serde_json::json!({})),
             ("set_native_beats", serde_json::json!({ "beats": null })),

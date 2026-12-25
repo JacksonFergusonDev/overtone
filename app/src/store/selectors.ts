@@ -1,8 +1,9 @@
 import { useMemo } from "react";
 import { filterTracks, needsReview, type TrackFilter } from "../lib/filter";
-import { sortTracks, type SortSpec } from "../lib/sort";
+import { sortTracks, type Played, type SortSpec } from "../lib/sort";
 import type { MusicSummary, Track, TrackId, Vibe, VibeId } from "../lib/types";
 import { vibeCounts, vibeWithDescendants } from "../lib/vibes";
+import { useHistory } from "./history";
 import { useLibrary, type LibraryState } from "./library";
 import { useUi, type TableKey, type UiState } from "./ui";
 
@@ -10,6 +11,7 @@ interface SortCache {
   order: readonly TrackId[];
   tracks: ReadonlyMap<TrackId, Track>;
   sort: SortSpec;
+  played: Played;
   result: TrackId[];
 }
 
@@ -67,6 +69,7 @@ export interface VisibleInputs {
   damaged: ReadonlySet<TrackId>;
   importProblems: ReadonlySet<TrackId>;
   music: ReadonlyMap<TrackId, MusicSummary>;
+  played: Played;
 }
 
 function sortedIds(
@@ -79,17 +82,24 @@ function sortedIds(
     cached &&
     cached.order === library.order &&
     cached.sort === sort &&
+    (sort.key !== "plays" || cached.played === library.played) &&
     (cached.tracks === library.tracks ||
       sameSortFields(cached.tracks, library.tracks, library.order))
   ) {
     cached.tracks = library.tracks;
     return cached.result;
   }
-  const result = sortTracks(library.order, library.tracks, sort);
+  const result = sortTracks(
+    library.order,
+    library.tracks,
+    sort,
+    library.played,
+  );
   sortCaches.set(key, {
     order: library.order,
     tracks: library.tracks,
     sort,
+    played: library.played,
     result,
   });
   return result;
@@ -197,6 +207,7 @@ function inputsFrom(
     damaged: library.damaged,
     importProblems: library.importProblems,
     music: library.music,
+    played: useHistory.getState().played,
   };
 }
 
@@ -218,6 +229,7 @@ export function useVisibleIds(key: TableKey): TrackId[] {
   const damaged = useLibrary((s) => s.damaged);
   const importProblems = useLibrary((s) => s.importProblems);
   const music = useLibrary((s) => s.music);
+  const played = useHistory((s) => s.played);
   return useMemo(
     () =>
       visibleIds(key, {
@@ -230,6 +242,7 @@ export function useVisibleIds(key: TableKey): TrackId[] {
         damaged,
         importProblems,
         music,
+        played,
       }),
     [
       key,
@@ -242,6 +255,7 @@ export function useVisibleIds(key: TableKey): TrackId[] {
       damaged,
       importProblems,
       music,
+      played,
     ],
   );
 }

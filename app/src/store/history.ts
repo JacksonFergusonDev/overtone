@@ -1,0 +1,236 @@
+import { create } from "zustand";
+import type { HistoryImportReport } from "../bindings/HistoryImportReport";
+import type { PlayedTrack } from "../bindings/PlayedTrack";
+import type { PlayHistoryReport } from "../bindings/PlayHistoryReport";
+import type { PlayRules } from "../bindings/PlayRules";
+import type { SetFilter } from "../bindings/SetFilter";
+import type { SetLabel } from "../bindings/SetLabel";
+import { backend, errorMessage } from "../lib/backend";
+import type { TrackId } from "../lib/types";
+import { DEFAULT_RULES, historyQuery, type Period } from "../lib/playHistory";
+import { notify, notifyError } from "./toasts";
+import { setView } from "./ui";
+
+export type HistoryLevel = "overview" | "explore" | "data";
+export type ExploreTab =
+  "tracks" | "artists" | "sets" | "transitions" | "vibes";
+export type DataTab =
+  "habits" | "library" | "mixing" | "compare" | "log" | "rules";
+
+export interface HistoryFilter {
+  period: Period;
+  /** Used when the period is `custom`. Empty for no limit. */
+  from: string;
+  to: string;
+  sets: SetFilter;
+  rules: PlayRules;
+}
+
+interface HistoryState {
+  filter: HistoryFilter;
+  /** The last report, kept on screen while the next one loads. */
+  report: PlayHistoryReport | null;
+  loading: boolean;
+  importing: boolean;
+  error: string | null;
+  /** What the last import from the button found. */
+  imported: HistoryImportReport | null;
+  level: HistoryLevel;
+  exploreTab: ExploreTab;
+  dataTab: DataTab;
+  /** The track or set open beside its list. */
+  track: string | null;
+  set: number | null;
+  /**
+   * What each library track has been played under the usual rules, whatever
+   * the page is filtered to. Null until something needs it.
+   */
+  played: ReadonlyMap<TrackId, PlayedTrack> | null;
+  /** Shows a Plays column in the track tables. */
+  playsColumn: boolean;
+}
+
+const PLAYS_COLUMN = "overtone.playsColumn";
+
+const initial = (): HistoryState => ({
+  filter: {
+    period: "all",
+    from: "",
+    to: "",
+    sets: "all",
+    rules: DEFAULT_RULES,
+  },
+  report: null,
+  loading: false,
+  importing: false,
+  error: null,
+  imported: null,
+  level: "overview",
+  exploreTab: "tracks",
+  dataTab: "habits",
+  track: null,
+  set: null,
+  played: null,
+  playsColumn: localStorage.getItem(PLAYS_COLUMN) === "true",
+});
+
+export const useHistory = create<HistoryState>(initial);
+
+/** Only the newest request may answer. */
+let latest = 0;
+
+export function resetHistory(): void {
+  latest++;
+  useHistory.setState(initial(), true);
+}
+
+const everything = () => historyQuery(initial().filter);
+
+function playedFrom(report: PlayHistoryReport): Map<TrackId, PlayedTrack> {
+  return new Map(
+    report.tracks.flatMap((track) =>
+      track.song.track_id === null ? [] : [[track.song.track_id, track]],
+    ),
+  );
+}
+
+let loadingPlayed: Promise<void> | null = null;
+
+/** Loads `played` once, for the Plays column and the track inspector. */
+export function ensurePlayed(): Promise<void> {
+  return useHistory.getState().played ? Promise.resolve() : loadPlayed();
+}
+
+function loadPlayed(): Promise<void> {
+  loadingPlayed ??= backend
+    .playHistoryReport(everything())
+    .then((report) => useHistory.setState({ played: playedFrom(report) }))
+    .catch((error: unknown) => {
+      console.warn(`Couldn't load play counts: ${errorMessage(error)}`);
+    })
+    .finally(() => {
+      loadingPlayed = null;
+    });
+  return loadingPlayed;
+}
+
+/** After the history itself changed: every count may be different. */
+async function historyChanged(): Promise<void> {
+  const before = useHistory.getState().played;
+  await loadHistory();
+  // The page's own report brought them if it isn't filtered.
+  if (before && useHistory.getState().played === before) await loadPlayed();
+}
+
+export async function loadHistory(): Promise<void> {
+  const request = ++latest;
+  useHistory.setState({ loading: true });
+  try {
+    const query = historyQuery(useHistory.getState().filter);
+    const report = await backend.playHistoryReport(query);
+    if (request === latest) {
+      useHistory.setState({ report, loading: false, error: null });
+      if (JSON.stringify(query) === JSON.stringify(everything())) {
+        useHistory.setState({ played: playedFrom(report) });
+      }
+    }
+  } catch (error) {
+    if (request === latest) {
+      useHistory.setState({ loading: false, error: errorMessage(error) });
+    }
+  }
+}
+
+export function setHistoryFilter(patch: Partial<HistoryFilter>): void {
+  useHistory.setState((s) => ({ filter: { ...s.filter, ...patch } }));
+  void loadHistory();
+}
+
+/** The DJ asked for it: reads every usual place. */
+export async function importHistory(): Promise<void> {
+  if (useHistory.getState().importing) return;
+  useHistory.setState({ importing: true, imported: null });
+  try {
+    const imported = await backend.importPlayHistory(false);
+    useHistory.setState({ imported });
+    await historyChanged();
+  } catch (error) {
+    notifyError(`Couldn't import play history: ${errorMessage(error)}`);
+  } finally {
+    useHistory.setState({ importing: false });
+  }
+}
+
+/**
+ * Draws what is stored, then picks up anything new in places already imported
+ * from. Quiet: a failure leaves the history as it was.
+ */
+export async function openHistory(): Promise<void> {
+  if (useHistory.getState().importing) return;
+  await loadHistory();
+  if (!useHistory.getState().report?.record.sources.length) return;
+  try {
+    const found = await backend.importPlayHistory(true);
+    for (const source of found.sources) {
+      if (source.status === "failed") {
+        console.warn(`Couldn't read play history: ${source.message}`);
+      }
+    }
+    if (
+      found.sessions_added + found.entries_added + found.entries_updated >
+      0
+    ) {
+      await historyChanged();
+    }
+  } catch (error) {
+    console.warn(`Couldn't refresh play history: ${errorMessage(error)}`);
+  }
+}
+
+export async function labelSet(
+  id: number,
+  label: SetLabel | null,
+): Promise<void> {
+  try {
+    await backend.labelPlayHistorySet(
+      historyQuery(useHistory.getState().filter),
+      id,
+      label,
+    );
+    await historyChanged();
+    if (label === "ignored") {
+      notify("Set ignored. It no longer counts anywhere.");
+    }
+  } catch (error) {
+    notifyError(`Couldn't label the set: ${errorMessage(error)}`);
+  }
+}
+
+export function showHistoryTrack(key: string | null): void {
+  useHistory.setState(
+    key === null
+      ? { track: null }
+      : { level: "explore", exploreTab: "tracks", track: key },
+  );
+}
+
+export function showHistorySet(id: number | null): void {
+  useHistory.setState(
+    id === null
+      ? { set: null }
+      : { level: "explore", exploreTab: "sets", set: id },
+  );
+}
+
+/** Opens a library track's history from elsewhere in the app. */
+export function openTrackHistory(trackId: number): void {
+  showHistoryTrack(`track:${trackId}`);
+  // The line that led here counts everything under the usual rules.
+  useHistory.setState({ filter: initial().filter });
+  setView("history");
+}
+
+export function setPlaysColumn(on: boolean): void {
+  localStorage.setItem(PLAYS_COLUMN, String(on));
+  useHistory.setState({ playsColumn: on });
+}

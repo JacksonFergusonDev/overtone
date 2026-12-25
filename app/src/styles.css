@@ -696,8 +696,13 @@ div.empty p {
   --music-cols: 44px 44px;
 }
 
+.table.with-plays {
+  --plays-cols: 52px;
+}
+
 .col-intro,
-.col-outro {
+.col-outro,
+.col-plays {
   text-align: right;
 }
 
@@ -718,7 +723,7 @@ div.empty p {
 
 .track-grid {
   display: grid;
-  grid-template-columns: var(--cols) var(--music-cols,);
+  grid-template-columns: var(--cols) var(--music-cols,) var(--plays-cols,);
   align-items: center;
   column-gap: 8px;
   padding: 0 12px 0 8px;
@@ -4898,6 +4903,14 @@ details summary {
 @media (max-width: 720px) {
   :root {
     --cols: 20px minmax(0, 1fr) 34px 100px;
+  }
+
+  .table.with-plays {
+    --plays-cols: ;
+  }
+
+  .table .col-plays {
+    display: none;
   }
 
   .app,

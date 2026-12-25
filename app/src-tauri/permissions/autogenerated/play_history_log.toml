@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-play-history-log"
+description = "Enables the play_history_log command without any pre-configured scope."
+commands.allow = ["play_history_log"]
+
+[[permission]]
+identifier = "deny-play-history-log"
+description = "Denies the play_history_log command without any pre-configured scope."
+commands.deny = ["play_history_log"]

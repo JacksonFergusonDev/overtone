@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { sortTracks } from "../lib/sort";
+import { useHistory } from "./history";
 import type { TrackId } from "../lib/types";
 import { useLibrary } from "./library";
 import { currentVisibleIds } from "./selectors";
@@ -216,7 +217,12 @@ export function sourceFor(trackId: TrackId, table?: TableKey): PlaySource {
     if (source.index >= 0) return source;
   }
   const { order, tracks } = useLibrary.getState();
-  const ids = sortTracks(order, tracks, ui.tables.library.sort);
+  const ids = sortTracks(
+    order,
+    tracks,
+    ui.tables.library.sort,
+    useHistory.getState().played,
+  );
   return { label: "All Tracks", ids, index: ids.indexOf(trackId) };
 }
 

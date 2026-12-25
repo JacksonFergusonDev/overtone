@@ -1,0 +1,2 @@
+- **History** is a new page that shows what you've played in Serato: your most played tracks, your sets, the pairs you return to, and how you move in key and BPM. It has a short overview, lists to explore, and a data level with every load, comparisons, and exports. Overtone only reads Serato's files. See [Play history](../docs/play-history.md).
+- The track inspector says how often you've played a track, and **Settings** can add a **Plays** column to the track lists.
