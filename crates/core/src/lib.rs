@@ -35,6 +35,8 @@ pub mod key_bpm;
 pub mod lookup;
 pub mod music_map;
 pub mod music_pass;
+#[cfg(feature = "dj-sync")]
+pub mod play_history;
 pub mod players;
 pub mod quick_double;
 #[cfg(feature = "dj-sync")]
@@ -91,6 +93,8 @@ pub enum CoreError {
     Collection(String),
     #[error("{0}")]
     Sets(String),
+    #[error("{0}")]
+    PlayHistory(String),
     #[error("The collection or library changed. Refresh the preview and review it again.")]
     CollectionChanged,
     /// An earlier write to the same DJ software data that isn't settled yet.
@@ -113,6 +117,7 @@ impl CoreError {
         match self {
             Self::Collection(_) => "collection_import",
             Self::Sets(_) => "sets",
+            Self::PlayHistory(_) => "play_history",
             Self::CollectionChanged => "collection_changed",
             Self::Audio(_) => "audio",
             Self::Fs(FsError::Protected { .. }) => "protected_path",

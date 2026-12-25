@@ -41,6 +41,23 @@ fn invalid(path: &Path, err: &rusqlite::Error) -> SeratoError {
     SeratoError::InvalidFormat(format!("{}: {err}", path.display()))
 }
 
+/// Whether the history tables in this copy are intact. A copy taken while
+/// Serato was writing might not be.
+pub fn history_is_intact(path: &Path) -> bool {
+    // The whole database can't be checked: other tables sort by a collation
+    // only Serato has.
+    let check = |table: &str| -> rusqlite::Result<bool> {
+        let result: String =
+            open(path)?.query_row(&format!("PRAGMA quick_check({table})"), [], |row| {
+                row.get(0)
+            })?;
+        Ok(result == "ok")
+    };
+    ["history_session", "history_entry"]
+        .into_iter()
+        .all(|table| check(table).unwrap_or(false))
+}
+
 /// Reads every session from a copy of `master.sqlite`, oldest first. Never
 /// pass the live file: SQLite can create files beside any database it opens.
 ///

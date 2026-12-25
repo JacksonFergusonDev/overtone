@@ -93,6 +93,8 @@ lofty = "=0.25.5"
 raw-window-handle = "0.6.2"
 rayon = "1.12"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+# Local time of past plays. Surveyed in engineering/decisions/play-history.md.
+jiff = "1.1"
 log = "0.4.29"
 png = "0.18.1"
 proptest = { version = "1.12", default-features = false, features = ["std"] }

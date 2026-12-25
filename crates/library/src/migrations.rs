@@ -238,6 +238,24 @@ mod tests {
     }
 
     #[test]
+    fn a_library_from_before_migration_29_keeps_its_tracks_and_starts_with_no_history() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        apply_up_to(&mut conn, 28).expect("old schema");
+        conn.execute_batch(
+            "INSERT INTO tracks (id, path, file_size, modified_at, added_at, updated_at)
+                 VALUES (1, '/m/a.flac', 1, 1, 1, 1);
+             INSERT INTO vibes (id, path, slug, created_at) VALUES (5, 'Dubs', 'dubs', 1);
+             INSERT INTO track_vibes (track_id, vibe_id, added_at) VALUES (1, 5, 111);",
+        )
+        .expect("a library in use");
+        apply(&mut conn).expect("migrate");
+        let one = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).expect("query") };
+        assert_eq!(one("SELECT added_at FROM track_vibes"), 111);
+        assert_eq!(one("SELECT COUNT(*) FROM play_history_entries"), 0);
+        assert_eq!(one("SELECT COUNT(*) FROM play_history_sources"), 0);
+    }
+
+    #[test]
     fn refuses_newer_schema() {
         let mut conn = Connection::open_in_memory().expect("open");
         conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)

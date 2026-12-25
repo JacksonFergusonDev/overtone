@@ -14,7 +14,7 @@ mod database;
 pub mod fixture;
 mod session_files;
 
-pub use database::{has_history, read_history_database};
+pub use database::{has_history, history_is_intact, read_history_database};
 pub use session_files::{HISTORY_DIR, SessionFiles, read_session_files};
 
 /// One Serato session: from opening the app to closing it.

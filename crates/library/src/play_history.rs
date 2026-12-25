@@ -134,25 +134,28 @@ impl Library {
     pub fn import_play_history(
         &self,
         app: &str,
-        source: &HistorySource,
+        sources: &[HistorySource],
+        imported_at: UnixMillis,
         sessions: &[NewSession],
     ) -> Result<HistoryChanges, LibraryError> {
         self.transaction(|library| {
             let mut changes = HistoryChanges::default();
             for session in sessions {
-                library.import_session(app, source.imported_at, session, &mut changes)?;
+                library.import_session(app, imported_at, session, &mut changes)?;
             }
-            library.conn.execute(
-                "INSERT OR REPLACE INTO play_history_sources \
-                 (app, path, fingerprint, reader_version, imported_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    app,
-                    source.path,
-                    source.fingerprint,
-                    source.reader_version,
-                    source.imported_at
-                ],
-            )?;
+            for source in sources {
+                library.conn.execute(
+                    "INSERT OR REPLACE INTO play_history_sources \
+                     (app, path, fingerprint, reader_version, imported_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        app,
+                        source.path,
+                        source.fingerprint,
+                        source.reader_version,
+                        source.imported_at
+                    ],
+                )?;
+            }
             Ok(changes)
         })
     }
@@ -468,7 +471,7 @@ mod tests {
         open.marked_played = Some(false);
         let first = session(vec![entry(1000, "a"), open]);
         let import = |at, s: &NewSession| {
-            lib.import_play_history("serato", &source(at), std::slice::from_ref(s))
+            lib.import_play_history("serato", &[source(at)], at, std::slice::from_ref(s))
                 .expect("import")
         };
         assert_eq!(import(1, &first).entries_added, 2);
@@ -519,7 +522,7 @@ mod tests {
         let lib = Library::open_in_memory().expect("open");
         let twice = session(vec![entry(1000, "a"), entry(1000, "b")]);
         let import = |s: &NewSession| {
-            lib.import_play_history("serato", &source(1), std::slice::from_ref(s))
+            lib.import_play_history("serato", &[source(1)], 1, std::slice::from_ref(s))
                 .expect("import")
         };
         assert_eq!(import(&twice).entries_added, 2);
@@ -533,7 +536,7 @@ mod tests {
         assert_eq!(sessions[0].utc_offset, Some(3600));
         assert_eq!(sessions[0].device.as_deref(), Some("Controller"));
         // The same moment in another app is another session.
-        lib.import_play_history("traktor", &source(1), &[twice])
+        lib.import_play_history("traktor", &[source(1)], 1, &[twice])
             .expect("import");
         assert_eq!(lib.play_history_sessions().expect("sessions").len(), 2);
     }
@@ -543,7 +546,8 @@ mod tests {
         let lib = Library::open_in_memory().expect("open");
         lib.import_play_history(
             "serato",
-            &source(1),
+            &[source(1)],
+            1,
             &[session(vec![entry(1000, "a"), entry(1200, "b")])],
         )
         .expect("import");

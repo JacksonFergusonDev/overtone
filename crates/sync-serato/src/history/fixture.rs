@@ -3,7 +3,8 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, params};
+pub use rusqlite::Connection;
+use rusqlite::params;
 
 use super::{HISTORY_DIR, HistorySession};
 use crate::codec::encode_utf16be;
@@ -80,7 +81,7 @@ pub fn append_sessions(conn: &mut Connection, sessions: &[HistorySession]) -> ru
                     entry.loaded_at,
                     entry.released_at.unwrap_or(-1),
                     i64::from(entry.marked_played),
-                    entry.deck.map(|d| d.to_string()).unwrap_or_default(),
+                    entry.deck.map_or_default(|d| d.to_string()),
                     session.device.as_deref().unwrap_or(""),
                 ],
             )?;

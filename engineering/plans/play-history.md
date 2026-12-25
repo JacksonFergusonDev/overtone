@@ -1,6 +1,6 @@
 # Serato play history plan
 
-Status: investigated, not built. This plan covers a read-only import of Serato's play history, the statistics it can support, a page to explore them, and a CLI command. Every number comes from a clone of one maintainer's Serato folder under `local/serato/`, read with throwaway scripts. Only aggregate counts appear here. One library is one DJ's habits: the thresholds below need a second library before anyone calls them general.
+Status: built. This is the investigation behind the feature: a read-only import of Serato's play history, the statistics it can support, a page to explore them, and a CLI command. Every number comes from a clone of one maintainer's Serato folder under `local/serato/`, read with throwaway scripts. [Play history](../decisions/play-history.md) records what was decided, what changed while building, and the measurements on the current library. Only aggregate counts appear here. One library is one DJ's habits: the thresholds below need a second library before anyone calls them general.
 
 ## What matters most
 
@@ -112,7 +112,7 @@ Between 45 and 90 seconds, totals move by about 5% and the ranking barely change
 
 ## Matching
 
-No copy of an Overtone library was available, so these rates use Serato's 6,670 local assets as a stand-in. Expect a lower rate where Overtone scans fewer folders.
+These rates came before a copy of an Overtone library was available, and use Serato's 6,670 local assets as a stand-in. On the real library [60% of plays match](../decisions/play-history.md#matching), because it holds fewer files.
 
 | Tier | Entries | Evidence |
 |---|---|---|
@@ -176,127 +176,18 @@ Unmatched plays still count, under the title and artist Serato stored, grouped b
 - Scanning 1,900 pairs will turn up some by luck. At 3 or more sets, roughly 1 in 10 is expected to be chance. At 2 it would be 1 in 4.
 - Everything describes the past. The page doesn't recommend tracks or suggest vibes.
 
-## Pipeline
+## As built
 
-1. **Copy.** Clone `master.sqlite` and its `-wal` into a temporary folder with `working_copy`, as the key and BPM import does. Never open the live file, because SQLite can create files beside it. Record size and modification time before and after, run `PRAGMA quick_check` on the copy, and retry up to three times if either says the copy is torn. This is what makes it safe while Serato runs.
-2. **Read** in `crates/sync-serato/src/history/`: one reader for the database and one for the TLV files, both giving the same plain records. A damaged session file is reported and skipped.
-3. **Reconcile and store** in one transaction. Importing twice changes nothing. An unchanged source is skipped by its size and modification time. Nothing is ever deleted because Serato no longer has it.
-4. **Match** entries to tracks and store the result with its method and matcher version. Rebuild after an import, a scan or a version change.
-5. **Derive on read** in `crates/core/src/play_history/`: real plays, sets and statistics are pure functions of entries, matches and rules. Reports carry the rules and a `derivation_version`.
-
-Timings on the clone: copying 0.03 s, `quick_check` 0.03 s, reading 4,314 entries 0.03 s, parsing 122 session files 0.09 s, and rebuilding plays and sets 1 ms, all in Python. Storing derived rows would add invalidation for no gain, so only entries and matches are stored.
-
-### Schema (migration 29)
-
-```sql
-CREATE TABLE play_history_sources (
-    id INTEGER PRIMARY KEY,
-    app TEXT NOT NULL,              -- 'serato', later 'rekordbox', 'traktor'
-    kind TEXT NOT NULL,             -- 'serato_master', 'serato_sessions'
-    path TEXT NOT NULL,
-    fingerprint TEXT NOT NULL,      -- sizes and modification times
-    imported_at INTEGER NOT NULL,
-    reader_version INTEGER NOT NULL,
-    UNIQUE (app, kind, path)
-) STRICT;
-
-CREATE TABLE play_history_sessions (
-    id INTEGER PRIMARY KEY,
-    app TEXT NOT NULL,
-    source_key TEXT NOT NULL,       -- Serato: the start second
-    started_at INTEGER NOT NULL,    -- Unix ms, UTC
-    ended_at INTEGER,
-    utc_offset_s INTEGER,           -- NULL when the source has none
-    device TEXT,
-    seen_in INTEGER NOT NULL,       -- bits: 1 database, 2 session files
-    last_seen_at INTEGER NOT NULL,
-    UNIQUE (app, source_key)
-) STRICT;
-
-CREATE TABLE play_history_entries (
-    id INTEGER PRIMARY KEY,
-    session_id INTEGER NOT NULL REFERENCES play_history_sessions (id) ON DELETE CASCADE,
-    loaded_at INTEGER NOT NULL,
-    released_at INTEGER,
-    deck INTEGER,
-    occurrence INTEGER NOT NULL DEFAULT 0,
-    marked_played INTEGER CHECK (marked_played IN (0, 1)),
-    path TEXT, file_name TEXT, stream_uri TEXT,
-    title TEXT, artist TEXT, album TEXT, genre TEXT,
-    bpm REAL, musical_key TEXT,
-    file_size INTEGER, duration_ms INTEGER,
-    seen_in INTEGER NOT NULL
-) STRICT;
-CREATE UNIQUE INDEX play_history_entries_identity
-    ON play_history_entries (session_id, loaded_at, ifnull(deck, 0), occurrence);
-
-CREATE TABLE play_history_matches (
-    entry_id INTEGER PRIMARY KEY REFERENCES play_history_entries (id) ON DELETE CASCADE,
-    track_id INTEGER NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,
-    method TEXT NOT NULL,           -- 'path', 'file_name', 'stem', 'artist_title'
-    matcher_version INTEGER NOT NULL
-) STRICT;
-CREATE INDEX play_history_matches_track ON play_history_matches (track_id);
-
--- The DJ's own label, keyed by a set's first entry so it survives a rule change.
-CREATE TABLE play_history_set_labels (
-    first_entry_id INTEGER PRIMARY KEY REFERENCES play_history_entries (id) ON DELETE CASCADE,
-    label TEXT NOT NULL CHECK (label IN ('gig', 'practice', 'ignored')),
-    labeled_at INTEGER NOT NULL
-) STRICT;
-```
-
-These tables get no companion revision triggers: history stays on the Mac and isn't synced to phones or a home server. A rule change can move a set's first entry, in which case its label applies to whichever set now contains that entry.
-
-## Page
-
-A new **History** view under Sets in the sidebar, with three levels as tabs. A period picker (all time, 12 months, 90 days) and an "all sets, gigs only, practice only" filter apply to all of them. It stays mounted, and draws the last report at once while a new one loads.
-
-**Overview**, for anyone. One sentence ("You've played 1,042 different tracks in 118 sets"), four numbers, plays by month, ten most played tracks with covers, tracks not played lately, and the latest sets. No tables, jargon or percentages without a plain sentence.
-
-**Explore**, for a DJ with a question.
-
-- **Tracks:** plays, sets, first and last played, what usually came before and after it, and its vibes. Never played and quality-flagged tracks are filters.
-- **Sets:** a list, then one set as an ordered track list with BPM and key by play order, pace, and the label control.
-- **Transitions:** pairs you return to, key moves and BPM moves, each beside its chance baseline.
-- **Vibes:** how much of each vibe has been played. Read only.
-
-**Data**, for power users. The full entry log with every stored field and why an entry wasn't counted, sortable and filterable. Distributions of time on deck, pace, BPM and key change. The two thresholds, adjustable, with the effect on the totals shown live. Match rates by tier and a list of unmatched files. A definition of every metric, with its formula, denominator, minimum and coverage. Export of entries, plays, sets, tracks and pairs as CSV, and the whole report as JSON.
-
-**Reuse:** `TrackTable`'s virtualized rows (`@tanstack/react-virtual`), `InfoButton` with new entries in `lib/explanations.ts` for the definitions, the verdict badges, the key display setting, `ContextMenu` and `TrackDetailsPanel` for a track, and the CSS variables of all three themes. There is no chart library in the app. The charts are bars, a histogram and a step line, so plain SVG components are enough. Each needs a text alternative.
-
-**First run:** an empty state that says what is read, that Serato's files are never changed, and one **Import from Serato** button. Later visits refresh by themselves when the source changed.
-
-**Elsewhere, kept modest:** a "Played 12 times in 9 sets, last in May" line in track details that opens the track in History, and an optional Plays column in the library table, off by default.
-
-## CLI
-
-```text
-overtone-cli history import [--serato-master PATH] [--serato-dir PATH]
-overtone-cli history summary [--since DATE] [--until DATE]
-overtone-cli history tracks | sets | transitions | vibes [--limit N]
-overtone-cli history show SET
-overtone-cli history export --format csv|json --table entries|plays|sets|tracks|pairs
-```
-
-All take `--json`, which prints only the payload. The rule options `--min-seconds` and `--max-gap` match the page's. Reports are the same types the app uses.
-
-## Tests
-
-All fixtures are synthetic. A builder in the test code writes a small `master.sqlite` with Serato's history columns and a matching set of `.session` files from one description of a night, so the two readers can be compared.
-
-- **Readers:** repeated blocks, missing end, negative offset, unknown fields, truncated file, odd-length UTF-16, both path spellings, a streaming entry, a missing column.
-- **Reconciliation:** each case in the table above, importing twice, either source first, a session that grew since the last import, history cleared in Serato, two loads in one second on one deck.
-- **Safety:** the source folder is byte-identical afterwards with no new files, a copy with a `-wal` is read, and a source that changes during the copy is retried.
-- **Matching:** each tier, a reused file name with different tags, two candidates, a track removed and rescanned.
-- **Rules:** values on both sides of every threshold, a deck left loaded overnight, midnight, a time zone change, single-deck listening.
-- **Statistics:** hand-computed answers on a small history, every minimum on both sides, and the exact pair baseline compared with enumerating every order of a short set. Property tests: totals equal the sum of their parts, and entry order doesn't matter.
-- **Migration** from 28, the CLI's JSON, and the page's empty, small-sample and full states.
-
-Checks for a person: import while Serato is playing, compare one set with memory, and find out when Serato marks a track played.
+- **Readers:** `crates/sync-serato/src/history/`, one for `master.sqlite` and one for the older files, both giving the same plain records. Synthetic fixtures for both come from one description of a night (the `fixture` feature).
+- **Storage:** migration 29 and `crates/library/src/play_history.rs`: sources, sessions, entries and set labels.
+- **Rules, matching, statistics and exports:** `crates/core/src/play_history/`. Everything is worked out on read.
+- **CLI:** `overtone-cli history import | summary | tracks | artists | sets | transitions | vibes | show | label | compare | export | definitions`. All but `export` take `--json`, and `export` writes only the table.
+- **Page:** `app/src/components/History*.tsx`, with the Overview, Explore and Data levels.
+- **Elsewhere:** a line in the track inspector that opens the track in History, and an optional Plays column in the track lists.
 
 ## Open questions
 
 - Serato DJ 3 without 4 was tested only through the older files that 4 left behind.
-- External drives have their own `_Serato_` folder. Whether any of them gets its own history is unknown; the reader can look and take what it finds.
-- Local time for sessions with no recorded offset needs a time zone lookup in Rust for the CLI. `time` is already in the lockfile, and `jiff` is the alternative to survey before choosing.
+- External drives have their own `_Serato_` folder. Whether any of them gets its own history is unknown. The reader looks and takes what it finds.
+- When Serato marks a track as played isn't documented. It's on the [manual checklist](../manual-verification.md#play-history).
+- Rekordbox and Traktor keep a history too. The tables have an `app` column for them, and nothing reads them yet.

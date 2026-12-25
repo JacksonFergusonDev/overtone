@@ -51,11 +51,12 @@ fn both_readers_agree_except_for_the_offset_only_files_have() {
     write_session_files(dir.path(), std::slice::from_ref(&expected)).expect("files");
     let files = read_session_files(dir.path()).expect("read");
     assert!(files.damaged.is_empty(), "{:?}", files.damaged);
-    assert_eq!(files.sessions, [expected.clone()]);
+    assert_eq!(files.sessions, std::slice::from_ref(&expected));
 
     let path = dir.path().join("master.sqlite");
     drop(write_database(&path, std::slice::from_ref(&expected)).expect("database"));
     assert!(has_history(&path).expect("history"));
+    assert!(history_is_intact(&path));
     let from_database = read_history_database(&path).expect("read");
     assert_eq!(
         from_database,
@@ -167,6 +168,9 @@ fn nothing_there_is_not_an_error() {
         .execute_batch("CREATE TABLE asset (id INTEGER)")
         .expect("table");
     assert!(!has_history(&path).expect("read"));
+    std::fs::write(&path, b"not a database at all, only some text").expect("write");
+    assert!(!history_is_intact(&path));
+    assert!(has_history(&path).is_err());
 }
 
 #[test]

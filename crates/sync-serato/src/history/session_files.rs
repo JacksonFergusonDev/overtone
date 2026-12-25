@@ -183,12 +183,13 @@ struct Adat<'a>(HashMap<u32, &'a [u8]>);
 
 impl Adat<'_> {
     fn number(&self, id: u32) -> Option<i64> {
-        Some(match self.0.get(&id)? {
-            [one] => i64::from(*one),
-            [a, b, c, d] => i64::from(u32::from_be_bytes([*a, *b, *c, *d])),
-            [a, b, c, d, e, f, g, h] => i64::from_be_bytes([*a, *b, *c, *d, *e, *f, *g, *h]),
-            _ => return None,
-        })
+        let bytes = *self.0.get(&id)?;
+        match bytes.len() {
+            1 => Some(i64::from(bytes[0])),
+            4 => Some(i64::from(u32::from_be_bytes(bytes.try_into().ok()?))),
+            8 => Some(i64::from_be_bytes(bytes.try_into().ok()?)),
+            _ => None,
+        }
     }
 
     fn signed(&self, id: u32) -> Option<i32> {
@@ -203,9 +204,12 @@ impl Adat<'_> {
     }
 }
 
+/// A record's tag and payload.
+type Record<'a> = ([u8; 4], &'a [u8]);
+
 /// `[4-byte tag][u32 length][payload]` records, with why reading stopped
 /// early if it did. A file Serato is still writing can end mid-record.
-fn records(bytes: &[u8]) -> (Vec<([u8; 4], &[u8])>, Option<String>) {
+fn records(bytes: &[u8]) -> (Vec<Record<'_>>, Option<String>) {
     let mut out = Vec::new();
     let mut rest = bytes;
     while !rest.is_empty() {

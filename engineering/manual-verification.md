@@ -232,6 +232,19 @@ Use a throwaway Rekordbox library (a spare macOS user account, or back up Rekord
 - [ ] The export succeeds while Rekordbox is running and the CLI says to re-import. Confirm the process check detects your install: `ot sync rekordbox --json` reports `"rekordbox_running": true` with Rekordbox open and `false` with it closed (the process name and bundle layout are unverified).
 - [x] Replacing an existing file leaves a copy under `~/Library/Application Support/com.jacksonferguson.overtone/backups/rekordbox/`. Checked December 10, 2026: the rename run above left the old file under `backups/rekordbox/<timestamp>/`.
 
+## Play history
+
+Built and measured on clones, never with Serato running. See [play history](decisions/play-history.md).
+
+- [ ] Open **History** in the packaged app and choose **Import from Serato**. It reads your real library, and the numbers look like your own playing. In **Data**, **Rules and export**, check how many plays were found in your library, and that the ones that weren't are tracks you don't have there.
+- [ ] Compare one set you remember with its track list under **Explore**, **Sets**: the tracks, the order, the start time and the date are right.
+- [ ] While Serato plays on two decks, open **History** a few times. Serato doesn't stutter or complain, and after you quit Serato and reopen the page the new set appears by itself.
+- [ ] Find out when Serato marks a track as played: load one and don't play it, play one for 5 seconds, and play one only in the headphones for over a minute. Then look at the three in **Data**, **Log**.
+- [ ] After playing in another time zone, check that the set shows the local start time.
+- [ ] Label a set **Ignored**: the numbers change, and it can be found again under **Ignored** in **Sets**.
+- [ ] Turn on the Plays column in **Settings**, **Appearance**, and sort by it.
+- [ ] Export a table as CSV and open it in Numbers: accents and commas in titles are right.
+
 ## Desktop app commands
 
 Run the desktop app against a copy of your library under `local/` (see AGENTS.md), not real data.
