@@ -1,11 +1,13 @@
 import { Play } from "lucide-react";
-import { useState } from "react";
 import type { DuplicateKind } from "../bindings/DuplicateKind";
-import type { DuplicateProgress } from "../bindings/DuplicateProgress";
-import type { DuplicateReport } from "../bindings/DuplicateReport";
-import { backend, errorMessage, isCommandError } from "../lib/backend";
 import { formatAudio, formatDuration, trackTitle } from "../lib/format";
 import type { TrackId } from "../lib/types";
+import {
+  cancelDuplicates,
+  findDuplicates,
+  setExactOnly,
+  useDuplicates,
+} from "../store/duplicates";
 import { useJobs } from "../store/jobs";
 import { useLibrary } from "../store/library";
 import { playTrack } from "../store/player";
@@ -51,42 +53,10 @@ function MatchTrack({ id }: { id: TrackId }) {
 }
 
 export function DuplicatesView() {
-  const [progress, setProgress] = useState<DuplicateProgress | null>(null);
-  const [report, setReport] = useState<DuplicateReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [exactOnly, setExactOnly] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
+  const { progress, report, error, exactOnly, cancelling } = useDuplicates();
   const busy = progress !== null;
   // The search shares the backend's job slot with audits and other jobs.
   const blocked = useJobs((s) => s.audit.running || s.background.running);
-
-  async function search() {
-    setProgress({ done: 0, total: 0 });
-    setReport(null);
-    setError(null);
-    setCancelling(false);
-    try {
-      setReport(await backend.findDuplicates(exactOnly, setProgress));
-    } catch (err) {
-      setError(
-        isCommandError(err) && err.code === "busy"
-          ? "Another job is running; wait for it or cancel it."
-          : errorMessage(err),
-      );
-    } finally {
-      setProgress(null);
-    }
-  }
-
-  async function cancel() {
-    setCancelling(true);
-    try {
-      await backend.cancelAudit();
-    } catch (err) {
-      setCancelling(false);
-      setError(errorMessage(err));
-    }
-  }
 
   return (
     <div className="view scroll-view">
@@ -103,7 +73,7 @@ export function DuplicatesView() {
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => void search()}
+            onClick={() => void findDuplicates()}
             disabled={busy || blocked}
           >
             {busy ? "Finding matches…" : "Find matches"}
@@ -112,7 +82,7 @@ export function DuplicatesView() {
             <button
               type="button"
               className="btn"
-              onClick={() => void cancel()}
+              onClick={() => void cancelDuplicates()}
               disabled={cancelling}
             >
               {cancelling ? "Stopping…" : "Stop"}

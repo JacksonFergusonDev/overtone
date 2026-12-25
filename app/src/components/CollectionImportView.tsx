@@ -6,7 +6,7 @@ import {
   FileCode2,
 } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open } from "../lib/fileDialog";
 import type { CollectionCandidate } from "../bindings/CollectionCandidate";
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { CollectionImportResult } from "../bindings/CollectionImportResult";

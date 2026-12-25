@@ -1,7 +1,7 @@
 import { create } from "zustand";
-import { backend, isCommandError } from "../lib/backend";
+import { backend, errorMessage, isCommandError } from "../lib/backend";
 import type { InterruptedWrite } from "../lib/types";
-import { notify } from "./toasts";
+import { notify, notifyError } from "./toasts";
 import { setView } from "./ui";
 
 interface SyncRecoveryState {
@@ -15,6 +15,15 @@ export const useSyncRecovery = create<SyncRecoveryState>(() => ({
 
 export function resetSyncRecovery(): void {
   useSyncRecovery.setState({ interrupted: [] });
+}
+
+/** Shows why a sync failed, including a job the page didn't know about. */
+export function notifySyncError(what: string, error: unknown): void {
+  notifyError(
+    isCommandError(error) && error.code === "busy"
+      ? "Another background job is using your files. Try again when it finishes."
+      : `${what}: ${errorMessage(error)}`,
+  );
 }
 
 /**

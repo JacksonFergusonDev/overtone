@@ -1,4 +1,4 @@
-import { open } from "@tauri-apps/plugin-dialog";
+import { open } from "../lib/fileDialog";
 import { useEffect, useMemo, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { fileName, plural } from "../lib/format";

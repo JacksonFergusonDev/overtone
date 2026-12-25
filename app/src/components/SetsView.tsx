@@ -1,9 +1,7 @@
-import { open } from "@tauri-apps/plugin-dialog";
 import { Play } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { DjSet } from "../bindings/DjSet";
 import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
-import { backend, errorMessage } from "../lib/backend";
 import { formatClock } from "../lib/format";
 import {
   hasAndroidSetsFolderPicker,
@@ -14,7 +12,9 @@ import {
 } from "../lib/platform";
 import { playSet, usePlayer } from "../store/player";
 import {
+  changeSetsFolder,
   chaptersOf,
+  chooseSetsFolder,
   notesFor,
   refreshSets,
   setGenreOptions,
@@ -35,42 +35,18 @@ function FolderSettings({
   unavailable: string[];
 }) {
   const [path, setPath] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const busy = useSets((s) => s.changingFolders);
+  const error = useSets((s) => s.folderError);
   const android = isAndroid();
 
-  const change = async (source: string, remove = false) => {
-    if (!source.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      if (remove) await backend.setRemoveFolder(source);
-      else await backend.setAddFolder(source.trim());
-      await refreshSets(true);
-      setPath("");
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
+  const change = async (source: string) => {
+    if (await changeSetsFolder(source)) setPath("");
   };
 
   const pick = async () => {
-    try {
-      if (android) {
-        if (hasStorageAccess()) openAndroidSetsFolder();
-        else requestStorageAccess();
-        return;
-      }
-      const folder = await open({
-        directory: true,
-        multiple: false,
-        title: "Add a DJ sets folder",
-      });
-      if (typeof folder === "string") await change(folder);
-    } catch (err) {
-      setError(errorMessage(err));
-    }
+    if (!android) await chooseSetsFolder();
+    else if (hasStorageAccess()) openAndroidSetsFolder();
+    else requestStorageAccess();
   };
 
   return (
@@ -90,7 +66,7 @@ function FolderSettings({
             type="button"
             className="btn btn-small"
             disabled={busy}
-            onClick={() => void change(folder, true)}
+            onClick={() => void changeSetsFolder(folder, true)}
           >
             Remove
           </button>
@@ -241,6 +217,7 @@ export function SetsView() {
               type="search"
               aria-label="Find sets or chapters"
               placeholder="Find sets or chapters"
+              data-find
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />

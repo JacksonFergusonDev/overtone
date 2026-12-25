@@ -1,6 +1,5 @@
-import { open } from "@tauri-apps/plugin-dialog";
 import { FolderPlus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { formatDateTime, plural } from "../lib/format";
 import {
@@ -14,19 +13,25 @@ import {
 import type { LibraryRoot, OutputDevices } from "../lib/types";
 import { VISUALIZER_CREDITS } from "../lib/visualizer/credits";
 import { goTo } from "../store/actions";
-import { chooseAction, confirmAction } from "../store/confirm";
-import { useApple } from "../store/apple";
-import { refreshCached, runMusicMap } from "../store/details";
+import { confirmAction } from "../store/confirm";
+import { refreshCached } from "../store/details";
 import {
   cancelAudit,
-  runAudit,
   runScan,
   scanFraction,
   scanLabel,
   useJobs,
 } from "../store/jobs";
 import { useLibrary } from "../store/library";
-import { notify, notifyError } from "../store/toasts";
+import {
+  addLibraryFolder,
+  addLibraryPath,
+  auditAll,
+  auditPending,
+  loadRoots,
+  useRoots,
+} from "../store/libraryTasks";
+import { notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";
 import { AndroidUpdateCard } from "./AndroidUpdateSettings";
 import { AppearanceCard } from "./AppearanceSettings";
@@ -93,93 +98,29 @@ function StorageAccessNotice() {
   );
 }
 
-/** Scans, then (for "full") audits and maps, stopping when a step is cancelled or fails. */
-async function runAfterAdd(choice: "scan" | "full"): Promise<void> {
-  if (useJobs.getState().scan.running) {
-    notify("A scan is already running. Scan again when it finishes.");
-    return;
-  }
-  await runScan(false);
-  if (choice === "scan" || useJobs.getState().scan.error) return;
-  const report = await runAudit(null);
-  if (!report || report.cancelled) return;
-  await runMusicMap(null);
-}
-
 function Folders() {
   const visible = useUi((s) => s.view === "settings");
   const android = isAndroid();
   const androidPicker = android && hasAndroidFolderPicker();
-  const [roots, setRoots] = useState<LibraryRoot[] | null>(null);
+  const roots = useRoots((s) => s.roots);
   const [androidPath, setAndroidPath] = useState(ANDROID_DEFAULT_MUSIC_DIR);
 
-  const refresh = useCallback(() => {
-    backend
-      .listRoots()
-      .then(setRoots, (error: unknown) =>
-        notifyError(`Couldn't list library folders: ${errorMessage(error)}`),
-      );
-  }, []);
-
   useEffect(() => {
-    if (visible) refresh();
-  }, [visible, refresh]);
-
-  const addPath = useCallback(
-    async (rawPath: string) => {
-      const trimmed = rawPath.trim();
-      if (!trimmed) return;
-      try {
-        await backend.addRoot(trimmed);
-        refresh();
-      } catch (error) {
-        notifyError(`Couldn't add the folder: ${errorMessage(error)}`);
-        return;
-      }
-      const choice = await chooseAction({
-        title: "Folder added",
-        body: `${trimmed}\n\nWhat should Overtone do with its tracks?`,
-        choices: [
-          { value: "scan", label: "Scan folder only", primary: true },
-          { value: "full", label: "Scan, audit & map" },
-        ],
-        dismissLabel: "Not now",
-      });
-      if (choice === "scan" || choice === "full") await runAfterAdd(choice);
-    },
-    [refresh],
-  );
+    if (visible) void loadRoots();
+  }, [visible]);
 
   useEffect(() => {
     // Picked before Android recreated the app behind the folder picker.
     try {
       const path = takeAndroidFolder();
-      if (path) void addPath(path);
+      if (path) void addLibraryPath(path);
     } catch (error) {
       notifyError(`Couldn't add the folder: ${errorMessage(error)}`);
     }
-  }, [addPath]);
+  }, []);
 
-  const add = async () => {
-    let path: string | null;
-    try {
-      if (androidPicker) {
-        path = await pickAndroidFolder();
-      } else {
-        const picked = await open({
-          directory: true,
-          multiple: false,
-          title: "Add a library folder",
-        });
-        path = typeof picked === "string" ? picked : null;
-      }
-    } catch (error) {
-      notifyError(`Couldn't use the folder picker: ${errorMessage(error)}`);
-      return;
-    }
-    if (!path) return;
-    await addPath(path);
-  };
+  const add = () =>
+    void addLibraryFolder(androidPicker ? pickAndroidFolder : undefined);
 
   const remove = async (root: LibraryRoot) => {
     const ok = await confirmAction({
@@ -191,7 +132,7 @@ function Folders() {
     if (!ok) return;
     try {
       await backend.removeRoot(root.id);
-      refresh();
+      void loadRoots();
     } catch (error) {
       notifyError(`Couldn't remove the folder: ${errorMessage(error)}`);
     }
@@ -202,7 +143,7 @@ function Folders() {
       <header className="card-header">
         <h2 id="settings-folders">Library folders</h2>
         {(!android || androidPicker) && (
-          <button type="button" className="btn" onClick={() => void add()}>
+          <button type="button" className="btn" onClick={add}>
             <FolderPlus size={14} aria-hidden="true" />{" "}
             {androidPicker ? "Choose folder" : "Add folder"}
           </button>
@@ -214,7 +155,7 @@ function Folders() {
           className="android-folder-form"
           onSubmit={(event) => {
             event.preventDefault();
-            void addPath(androidPath);
+            void addLibraryPath(androidPath);
           }}
         >
           <input
@@ -470,20 +411,6 @@ function Audit() {
   const blocked = useJobs((s) => s.background.running);
   const progress = audit.progress;
   const report = audit.report;
-  // New tracks get their maps right after the audit, where the Mac can.
-  // A cancelled or failed audit stops there: Cancel means stop.
-  const auditPending = async () => {
-    const report = await runAudit(null);
-    if (!report || report.cancelled) return;
-    const features = useApple.getState().features;
-    if (features?.music_understanding.state === "ready") {
-      await runMusicMap(null);
-    }
-  };
-  const auditAll = () => {
-    const { tracks, order } = useLibrary.getState();
-    void runAudit(order.filter((id) => tracks.get(id)?.missing_since === null));
-  };
   return (
     <section className="card" aria-labelledby="settings-audit">
       <header className="card-header">
@@ -518,7 +445,7 @@ function Audit() {
                 type="button"
                 className="btn"
                 disabled={blocked}
-                onClick={auditAll}
+                onClick={() => void auditAll()}
               >
                 Re-audit all
               </button>

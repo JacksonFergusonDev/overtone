@@ -1,36 +1,27 @@
 import { RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { backend, errorMessage } from "../lib/backend";
+import { useEffect, type ReactNode } from "react";
 import { fileName } from "../lib/format";
 import { hasImportProblems } from "../lib/importCheck";
 import type {
-  CommentChange,
   ImportCheck,
   MirrorReport,
-  RekordboxExportPlan,
-  RekordboxExportReport,
   RekordboxTagChange,
-  RekordboxTagPlan,
-  RekordboxTagReport,
   RunningApps,
   SeratoFileAction,
   SeratoSyncPlan,
   SeratoSyncReport,
-  SyncBackup,
-  SyncRun,
-  TraktorSyncPlan,
-  TraktorSyncReport,
 } from "../lib/types";
-import {
-  notifySyncError,
-  useSyncPlan,
-  type SyncTarget,
-} from "../hooks/useSyncPlan";
-import { confirmAction } from "../store/confirm";
-import { reloadTracks } from "../store/library";
 import { useJobs } from "../store/jobs";
-import { recoverSyncs } from "../store/syncRecovery";
-import { notify, notifyError } from "../store/toasts";
+import {
+  COMMENT_TAGS,
+  REKORDBOX_TAGS,
+  REKORDBOX_XML,
+  restoreCommentsWithConfirm,
+  SERATO,
+  TRAKTOR,
+  useSyncPlan,
+} from "../store/syncPlans";
+import { refreshSyncStatus, useSyncStatus } from "../store/syncStatus";
 import { setView, updateTable, useUi } from "../store/ui";
 import { InterruptedSyncs, SyncHistory } from "./SyncHistory";
 import { UsbExportSection } from "./UsbExportSection";
@@ -258,45 +249,8 @@ function SeratoReportView({ report }: { report: SeratoSyncReport }) {
   );
 }
 
-const SERATO: SyncTarget<SeratoSyncPlan[], SeratoSyncReport> = {
-  plan: () => backend.planSeratoSync(null),
-  upToDate: (plans) =>
-    plans.every(
-      (plan) =>
-        plan.files.every((file) => file.action.action === "unchanged") &&
-        plan.neworder.added.length === 0 &&
-        plan.neworder.removed.length === 0,
-    ),
-  confirm: (plans) => ({
-    title: "Write Serato crates?",
-    body: `Overtone backs up each _Serato_ folder first, then writes ${plans.length} ${
-      plans.length === 1 ? "folder" : "folders"
-    } as previewed. Keep Serato closed until it finishes.`,
-    confirmLabel: "Apply to Serato",
-  }),
-  write: async () => {
-    const report = await backend.applySeratoSync(null);
-    notify("Serato crates written.");
-    return report;
-  },
-  previewError: "Couldn't preview the Serato sync",
-  writeError: "Serato sync failed",
-};
-
-function SeratoSection({
-  running,
-  onApplied,
-}: {
-  running: RunningApps | null;
-  onApplied: () => void;
-}) {
-  const {
-    plan: plans,
-    report,
-    busy,
-    preview,
-    apply,
-  } = useSyncPlan(SERATO, onApplied);
+function SeratoSection({ running }: { running: RunningApps | null }) {
+  const { plan: plans, report, busy, preview, apply } = useSyncPlan(SERATO);
   const seratoRunning = running?.serato ?? false;
   const noChanges = plans !== null && SERATO.upToDate(plans);
 
@@ -374,63 +328,19 @@ function MirrorReportView({ report }: { report: MirrorReport }) {
   );
 }
 
-const COMMENT_TAGS: SyncTarget<CommentChange[], MirrorReport> = {
-  plan: () => backend.planTagMirror(null),
-  upToDate: (changes) => changes.length === 0,
-  confirm: (changes) => ({
-    title: "Write Comment tags?",
-    body: `This rewrites the Comment tag in ${changes.length} audio files. Overtone keeps each original Comment so you can restore it.`,
-    confirmLabel: "Write tags",
-    danger: true,
-  }),
-  write: () => backend.applyTagMirror(null),
-  previewError: "Couldn't preview Comment tags",
-  writeError: "Couldn't write Comment tags",
-};
-
-function TagMirrorSection({ onApplied }: { onApplied: () => void }) {
+function TagMirrorSection() {
   const {
     plan: changes,
-    setPlan: setChanges,
     report,
-    setReport,
     busy,
-    setBusy,
     preview,
     apply,
-  } = useSyncPlan(COMMENT_TAGS, () => {
-    onApplied();
-    void reloadTracks();
-  });
-  const [restoring, setRestoring] = useState(false);
+  } = useSyncPlan(COMMENT_TAGS);
   // The backend writes files for one job at a time.
   const jobRunning = useJobs((s) => s.background.running || s.audit.running);
   const jobNote = jobRunning
     ? "Wait for the background job to finish"
     : undefined;
-
-  const restore = async () => {
-    const ok = await confirmAction({
-      title: "Restore original Comments?",
-      body: "This writes back the Comment each file had before Overtone first changed it.",
-      confirmLabel: "Restore",
-      danger: true,
-    });
-    if (!ok) return;
-    setBusy("write");
-    setRestoring(true);
-    try {
-      setReport(await backend.restoreComments());
-      setChanges(null);
-      onApplied();
-      await reloadTracks();
-    } catch (error) {
-      notifySyncError(COMMENT_TAGS.writeError, error);
-    } finally {
-      setBusy(null);
-      setRestoring(false);
-    }
-  };
 
   return (
     <SyncTargetCard
@@ -456,16 +366,16 @@ function TagMirrorSection({ onApplied }: { onApplied: () => void }) {
             title={jobNote}
             onClick={() => void apply()}
           >
-            {busy === "write" && !restoring ? "Writing…" : "Apply"}
+            {busy === "write" ? "Writing…" : "Apply"}
           </button>
           <button
             type="button"
             className="btn"
             disabled={busy !== null || jobRunning}
             title={jobNote}
-            onClick={() => void restore()}
+            onClick={() => void restoreCommentsWithConfirm()}
           >
-            {restoring ? "Restoring…" : "Restore originals"}
+            {busy === "restore" ? "Restoring…" : "Restore originals"}
           </button>
         </>
       }
@@ -511,33 +421,9 @@ function TagMirrorSection({ onApplied }: { onApplied: () => void }) {
   );
 }
 
-const REKORDBOX_XML: SyncTarget<RekordboxExportPlan, RekordboxExportReport> = {
-  plan: () => backend.planRekordboxExport(null),
-  upToDate: (plan) => !plan.changed,
-  confirm: (plan) => ({
-    title: "Write rekordbox.xml?",
-    body: `Overtone writes ${plan.playlist_count} playlists with ${plan.track_count} tracks to\n${plan.path}${
-      plan.exists ? "\n\nThe current file is backed up first." : ""
-    }`,
-    confirmLabel: "Export",
-  }),
-  write: () => backend.exportRekordboxXml(null),
-  previewError: "Couldn't preview the Rekordbox export",
-  writeError: "Rekordbox export failed",
-};
-
 /** Writes vibes as playlists into a rekordbox.xml that Rekordbox imports. */
-export function RekordboxSection({
-  running,
-  onApplied,
-}: {
-  running: RunningApps | null;
-  onApplied: () => void;
-}) {
-  const { plan, report, busy, preview, apply } = useSyncPlan(
-    REKORDBOX_XML,
-    onApplied,
-  );
+export function RekordboxSection({ running }: { running: RunningApps | null }) {
+  const { plan, report, busy, preview, apply } = useSyncPlan(REKORDBOX_XML);
 
   return (
     <SyncTargetCard
@@ -644,31 +530,13 @@ const TAG_ACTION_LABELS: Record<RekordboxTagChange["action"], string> = {
   delete: "Remove tag",
 };
 
-const REKORDBOX_TAGS: SyncTarget<RekordboxTagPlan, RekordboxTagReport> = {
-  plan: () => backend.planRekordboxTags(null),
-  upToDate: (plan) => !plan.changed,
-  confirm: (plan) => ({
-    title: "Update Rekordbox's database?",
-    body: `Overtone writes ${plan.tags.length} My Tags into the Overtone category of\n${plan.db_path}\n\nIt backs up the database first, edits and checks a copy, then replaces the original. Your own My Tags stay as they are.`,
-    confirmLabel: "Apply",
-  }),
-  write: () => backend.applyRekordboxTags(null),
-  previewError: "Couldn't preview the My Tag sync",
-  writeError: "My Tag sync failed",
-};
-
 /** Writes vibes as My Tags in Rekordbox's own database. */
 export function RekordboxTagsSection({
   running,
-  onApplied,
 }: {
   running: RunningApps | null;
-  onApplied: () => void;
 }) {
-  const { plan, report, busy, preview, apply } = useSyncPlan(
-    REKORDBOX_TAGS,
-    onApplied,
-  );
+  const { plan, report, busy, preview, apply } = useSyncPlan(REKORDBOX_TAGS);
   const blocked =
     (running?.rekordbox ?? false) ||
     (plan !== null && (plan.rekordbox_running || plan.agent_running));
@@ -792,31 +660,9 @@ export function RekordboxTagsSection({
   );
 }
 
-const TRAKTOR: SyncTarget<TraktorSyncPlan, TraktorSyncReport> = {
-  plan: () => backend.planTraktorSync(null),
-  upToDate: (plan) => !plan.changed,
-  confirm: (plan) => ({
-    title: "Update Traktor's collection?",
-    body: `Overtone writes ${plan.playlists.length} playlists with ${plan.track_count} tracks into the Overtone folder of\n${plan.collection}\n\nNothing else in the collection changes, and the file is backed up first.`,
-    confirmLabel: "Apply",
-  }),
-  write: () => backend.applyTraktorSync(null),
-  previewError: "Couldn't preview the Traktor sync",
-  writeError: "Traktor sync failed",
-};
-
 /** Writes vibes as playlists into Traktor's collection.nml. */
-export function TraktorSection({
-  running,
-  onApplied,
-}: {
-  running: RunningApps | null;
-  onApplied: () => void;
-}) {
-  const { plan, report, busy, preview, apply } = useSyncPlan(
-    TRAKTOR,
-    onApplied,
-  );
+export function TraktorSection({ running }: { running: RunningApps | null }) {
+  const { plan, report, busy, preview, apply } = useSyncPlan(TRAKTOR);
   const traktorRunning = running?.traktor ?? false;
 
   return (
@@ -959,60 +805,37 @@ function ImportWarning({ checks }: { checks: ImportCheck[] | null }) {
   );
 }
 
-const HISTORY_LENGTH = 20;
-
 export function SyncView() {
   const visible = useUi((s) => s.view === "sync");
-  const [running, setRunning] = useState<RunningApps | null>(null);
-  const [runs, setRuns] = useState<SyncRun[] | null>(null);
-  const [backups, setBackups] = useState<SyncBackup[]>([]);
-  const [preflight, setPreflight] = useState<ImportCheck[] | null>(null);
-
-  const refresh = useCallback(() => {
-    backend
-      .djAppsRunning()
-      .then(setRunning, (error: unknown) =>
-        notifyError(
-          `Couldn't check which DJ apps are running: ${errorMessage(error)}`,
-        ),
-      );
-    // Settling a sync that a crash cut off changes its line in the history.
-    void recoverSyncs()
-      .catch((error: unknown) =>
-        notifySyncError("Couldn't check for interrupted syncs", error),
-      )
-      .then(() => {
-        backend.syncHistory(HISTORY_LENGTH).then(setRuns, () => setRuns([]));
-        backend
-          .syncBackups(HISTORY_LENGTH)
-          .then(setBackups, () => setBackups([]));
-      });
-    backend.syncPreflight().then(setPreflight, () => setPreflight(null));
-  }, []);
+  const { running, runs, backups, preflight } = useSyncStatus();
 
   useEffect(() => {
-    if (visible) refresh();
-  }, [visible, refresh]);
+    if (visible) refreshSyncStatus();
+  }, [visible]);
 
   return (
     <div className="view scroll-view">
       <header className="view-header">
         <h1 className="view-title">Sync</h1>
-        <RunningIndicators running={running} onRefresh={refresh} />
+        <RunningIndicators running={running} onRefresh={refreshSyncStatus} />
       </header>
       <p className="dim lead">
         Preview what changes in each DJ app, then apply. Overtone backs up every
         file before it writes.
       </p>
-      <InterruptedSyncs onChanged={refresh} />
+      <InterruptedSyncs onChanged={refreshSyncStatus} />
       <ImportWarning checks={preflight} />
-      <SeratoSection running={running} onApplied={refresh} />
-      <RekordboxSection running={running} onApplied={refresh} />
-      <RekordboxTagsSection running={running} onApplied={refresh} />
-      <TraktorSection running={running} onApplied={refresh} />
+      <SeratoSection running={running} />
+      <RekordboxSection running={running} />
+      <RekordboxTagsSection running={running} />
+      <TraktorSection running={running} />
       <UsbExportSection />
-      <TagMirrorSection onApplied={refresh} />
-      <SyncHistory runs={runs} backups={backups} onRestored={refresh} />
+      <TagMirrorSection />
+      <SyncHistory
+        runs={runs}
+        backups={backups}
+        onRestored={refreshSyncStatus}
+      />
     </div>
   );
 }

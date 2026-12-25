@@ -293,7 +293,7 @@ describe("Writing values into the file", () => {
     );
     expect(
       await within(metadata).findByRole("button", {
-        name: "Restore the file's original values",
+        name: "Restore the file's original values…",
       }),
     ).toBeInTheDocument();
     expect(

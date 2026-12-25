@@ -1,12 +1,15 @@
 import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
+import { open } from "../lib/fileDialog";
 import { plural } from "../lib/format";
 import type {
+  ExportFormat,
   ExportSettings,
   MetadataField,
   MetadataSuggestion,
   MirrorReport,
   Player,
+  Track,
   TrackDetails,
   TrackId,
 } from "../lib/types";
@@ -257,6 +260,129 @@ export const runConvert = (trackIds: TrackId[] | null) =>
       `Converted and verified ${plural(r.converted.length, "track")} to FLAC${r.failures.length ? `, ${r.failures.length} failed` : ""}`,
   );
 
+/** `cdj` is AIFF as every CDJ plays it. */
+export type ExportPreset = ExportFormat | "cdj";
+
+export const EXPORT_FORMATS: { format: ExportPreset; label: string }[] = [
+  { format: "cdj", label: "CDJ (AIFF 16-bit, 44.1 kHz)" },
+  { format: "aac", label: "AAC (.m4a)" },
+  { format: "mp3", label: "MP3 320" },
+  { format: "flac", label: "FLAC" },
+  { format: "aiff", label: "AIFF" },
+  { format: "wav", label: "WAV" },
+];
+
+/** Asks for a folder and writes a copy of the track there. */
+export async function exportCopy(
+  trackId: TrackId,
+  format: ExportPreset,
+): Promise<void> {
+  let folder: string | null;
+  try {
+    const picked = await open({
+      directory: true,
+      multiple: false,
+      title: "Export a copy to…",
+    });
+    folder = typeof picked === "string" ? picked : null;
+  } catch (error) {
+    notifyError(`Couldn't open the folder picker: ${errorMessage(error)}`);
+    return;
+  }
+  if (!folder) return;
+  const settings =
+    format === "cdj"
+      ? {
+          format: "aiff" as const,
+          bitrate_kbps: null,
+          sample_rate_hz: 44_100,
+          bit_depth: 16,
+        }
+      : { format, bitrate_kbps: null, sample_rate_hz: null, bit_depth: null };
+  await runExport([trackId], folder, settings);
+}
+
+/** Whether a track can become a FLAC: a WAV or AIFF whose file is there. */
+export function isConvertible(track: Track): boolean {
+  const { format } = track.properties;
+  return (
+    track.missing_since === null && (format === "wav" || format === "aiff")
+  );
+}
+
+/** Shows what a conversion writes and leaves out, then converts on confirm. */
+export async function convertWithConfirm(trackId: TrackId): Promise<void> {
+  let plan;
+  try {
+    plan = await backend.planConversion([trackId]);
+  } catch (error) {
+    notifyError(errorMessage(error));
+    return;
+  }
+  const item = plan.planned[0];
+  if (!item) {
+    notifyError(plan.skipped[0]?.reason ?? "This track can't be converted.");
+    return;
+  }
+  const lines = [
+    `Writes ${item.output.split("/").pop() ?? "a FLAC"} next to the original, checked sample for sample. The original isn't touched and stays the track your DJ software uses until relocation.`,
+  ];
+  if (item.serato.length)
+    lines.push(`Serato data carried over: ${item.serato.join(", ")}.`);
+  if (item.dropped.length)
+    lines.push(`Not carried over: ${item.dropped.join(", ")}.`);
+  const ok = await confirmAction({
+    title: "Convert to FLAC?",
+    body: lines.join("\n\n"),
+    confirmLabel: "Convert",
+  });
+  if (ok) await runConvert([trackId]);
+}
+
+/** The same for every WAV and AIFF track. */
+export async function convertAllWithConfirm(): Promise<void> {
+  let plan;
+  try {
+    plan = await backend.planConversion(null);
+  } catch (error) {
+    notifyError(errorMessage(error));
+    return;
+  }
+  if (plan.planned.length === 0) {
+    notify("No WAV or AIFF tracks to convert.");
+    return;
+  }
+  const dropped = new Set(plan.planned.flatMap((p) => p.dropped));
+  const lines = [
+    `${plural(plan.planned.length, "track")} will get a FLAC next to the original, checked sample for sample, with tags, artwork, and Serato cues carried over. Originals aren't touched and stay the tracks your DJ software uses until relocation.`,
+  ];
+  if (dropped.size) lines.push(`Not carried over: ${[...dropped].join(", ")}.`);
+  if (plan.skipped.length)
+    lines.push(`${plural(plan.skipped.length, "track")} will be skipped.`);
+  const ok = await confirmAction({
+    title: "Convert WAV and AIFF to FLAC?",
+    body: lines.join("\n\n"),
+    confirmLabel: "Convert",
+  });
+  if (ok) await runConvert(null);
+}
+
+export async function discardCopyWithConfirm(trackId: TrackId): Promise<void> {
+  const ok = await confirmAction({
+    title: "Discard the copy?",
+    body: "This deletes the converted FLAC. The original isn't touched.",
+    confirmLabel: "Discard",
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await backend.discardConversion(trackId);
+  } catch (error) {
+    notifyError(`Couldn't discard the copy: ${errorMessage(error)}`);
+  }
+  await loadDetails(trackId);
+}
+
 function failures(r: MirrorReport): string {
   if (!r.failed.length) return "";
   // A partial restore did change the file, so it isn't "unchanged".
@@ -382,6 +508,25 @@ export const runRestoreTags = (trackIds: TrackId[] | null) =>
     (r) =>
       `Restored the original values in ${plural(r.written.length, "file")}${failures(r)}`,
   );
+
+/** Asks, then puts back the values the file had before Overtone wrote to it. */
+export async function restoreTagsWithConfirm(trackId: TrackId): Promise<void> {
+  // The menu bar can ask before the inspector has loaded the track.
+  if (!useDetails.getState().details.has(trackId)) await loadDetails(trackId);
+  const details = useDetails.getState().details.get(trackId);
+  if (!details) return;
+  if (!details.restorable) {
+    notify("Overtone hasn't changed this file's metadata.");
+    return;
+  }
+  const ok = await confirmAction({
+    title: "Restore the original metadata?",
+    body: "This writes back the values the file had before Overtone first changed them. The audio stays exactly as it is.",
+    confirmLabel: "Restore",
+    danger: true,
+  });
+  if (ok) await runRestoreTags([trackId]);
+}
 
 export async function cancelBackground(): Promise<void> {
   useJobs.setState((s) => ({

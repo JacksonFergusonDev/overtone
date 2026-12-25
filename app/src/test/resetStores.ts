@@ -2,18 +2,23 @@ import { resetApple } from "../store/apple";
 import { useConfirm } from "../store/confirm";
 import { closeContextMenu } from "../store/contextMenu";
 import { resetDetails } from "../store/details";
+import { resetDuplicates } from "../store/duplicates";
 import { resetForensics } from "../store/forensics";
 import { resetHistory } from "../store/history";
 import { resetJobs } from "../store/jobs";
 import { resetLibrary } from "../store/library";
+import { resetRoots } from "../store/libraryTasks";
 import { resetMusicMaps } from "../store/musicMaps";
 import { resetPlayer } from "../store/player";
 import { resetQueue } from "../store/queue";
 import { resetQuickDouble } from "../store/quickDouble";
+import { resetSyncPlans } from "../store/syncPlans";
 import { resetSyncRecovery } from "../store/syncRecovery";
+import { resetSyncStatus } from "../store/syncStatus";
 import { resetToasts } from "../store/toasts";
 import { useTrackDrag } from "../store/trackDrag";
 import { resetUi } from "../store/ui";
+import { resetVibeEditor } from "../store/vibeEditor";
 import { resetVisualizer } from "../store/visualizer";
 
 export function resetStores(): void {
@@ -30,6 +35,11 @@ export function resetStores(): void {
   resetApple();
   resetMusicMaps();
   resetSyncRecovery();
+  resetSyncStatus();
+  resetSyncPlans();
+  resetDuplicates();
+  resetRoots();
+  resetVibeEditor();
   resetToasts();
   useConfirm.setState({ request: null, resolve: null });
   closeContextMenu();

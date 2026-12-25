@@ -1,4 +1,4 @@
-import { save } from "@tauri-apps/plugin-dialog";
+import { save } from "../lib/fileDialog";
 import { useEffect, useMemo, useState } from "react";
 import type { Definition } from "../bindings/Definition";
 import type { HistoryBin } from "../bindings/HistoryBin";

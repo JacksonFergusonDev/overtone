@@ -3,14 +3,25 @@ import { plural, REVIEW_LABEL, trackTitle } from "../lib/format";
 import { selectedInOrder } from "../lib/selection";
 import type { ReviewStatus, TrackId, VibeId } from "../lib/types";
 import { setReview, toggleVibe, useLibrary } from "./library";
-import { playTrack, unplayableReason, usePlayer } from "./player";
+import {
+  playTrack,
+  seekBy,
+  skip,
+  togglePlay,
+  unplayableReason,
+  usePlayer,
+} from "./player";
 import { enqueue, isPlayable } from "./queue";
 import {
   currentCandidatesForDeckA,
   loadDoublePair,
+  seekDoubleBy,
+  stepCandidateB,
+  toggleDoublePlay,
   useQuickDouble,
 } from "./quickDouble";
 import { currentVisibleIds } from "./selectors";
+import { selectSet } from "./sets";
 import { notify, notifyError } from "./toasts";
 import {
   activeTable,
@@ -232,6 +243,61 @@ export function inspectFocusedOrPlaying(): void {
     return;
   }
   openTrackInspect(target, key ?? undefined);
+}
+
+/** Opens the playing track in the inspector, or closes it; or opens the playing set. */
+export function toggleInspectPlaying(): void {
+  const { currentId, currentSet } = usePlayer.getState();
+  if (currentSet) {
+    selectSet(currentSet.path);
+    goTo("sets");
+    return;
+  }
+  if (currentId === null) return;
+  const { view, inspectedTrackId } = useUi.getState();
+  // On a phone the expanded player covers the page.
+  useUi.setState({ playerExpanded: false });
+  if (view === "inspect" && inspectedTrackId === currentId) closeTrackInspect();
+  else openTrackInspect(currentId);
+}
+
+/** Quick Double has its own transport, which the playback keys follow there. */
+const doubleShowing = () => useUi.getState().view === "double";
+
+export function playPause(): void {
+  if (doubleShowing()) toggleDoublePlay();
+  else togglePlay();
+}
+
+/** The next or previous track, or Deck B candidate in Quick Double. */
+export function stepPlayback(direction: 1 | -1): void {
+  if (doubleShowing()) stepCandidateB(direction);
+  else skip(direction);
+}
+
+export function seekPlaybackBy(seconds: number): void {
+  if (doubleShowing()) seekDoubleBy(seconds);
+  else seekBy(seconds);
+}
+
+/** Opens a table with the keyboard already in it, ready for the arrow keys. */
+export function openTable(key: TableKey): void {
+  goTo(key);
+  // The first visit mounts the table, so wait until it is there.
+  requestAnimationFrame(() =>
+    document
+      .querySelector<HTMLElement>(`[role=grid][data-table="${key}"]`)
+      ?.focus({ preventScroll: true }),
+  );
+}
+
+/** Puts the keyboard in the showing view's search field. */
+export function focusSearch(): void {
+  const input = document.querySelector<HTMLInputElement>(
+    ".view-slot:not([hidden]) input[data-find]",
+  );
+  input?.focus();
+  input?.select();
 }
 
 /** Moves the dedicated track inspector to the next (+1) or previous (-1) track in its source list. */
