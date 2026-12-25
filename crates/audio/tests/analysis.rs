@@ -824,17 +824,20 @@ fn model_scores_lossless_files_beside_the_spectral_rules() {
     assert!(mp3.report.model.is_none());
 }
 
+/// The model hears every lossy file as lossy and was never evaluated on one,
+/// so it has no say on MP3 or AAC, whatever bitrate the file declares.
 #[test]
-fn the_model_corroborates_a_high_bitrate_file_re_encoded_from_128() {
+fn the_model_leaves_high_bitrate_lossy_files_alone() {
     let options = AnalysisOptions {
         model: true,
         ..AnalysisOptions::default()
     };
     let path = fixture("noise-320k-from-128k.mp3");
-    let report = analyze(&path, &options).expect("analyze").report;
-    let opinion = report.model.as_ref().expect("the estimate was recorded");
-    assert!(opinion.bitrate_kbps.is_some_and(|kbps| kbps < 180.0));
-    assert_eq!(report.verdict, QualityVerdict::Suspect);
-    let reason = report.reason.expect("reason");
-    assert!(reason.contains("likely re-encoded"), "{reason}");
+    let with_model = analyze(&path, &options).expect("analyze").report;
+    let without = analyze(&path, &AnalysisOptions::default())
+        .expect("analyze")
+        .report;
+    assert!(with_model.model.is_none(), "{with_model:?}");
+    assert_eq!(with_model.verdict, without.verdict);
+    assert_eq!(with_model.reason, without.reason);
 }

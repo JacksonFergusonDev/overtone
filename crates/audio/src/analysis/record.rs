@@ -66,13 +66,7 @@ impl SpectralRecord {
             model: None,
         };
         if let Some(opinion) = self.model.clone() {
-            second_opinion::weigh_report(
-                &mut report,
-                opinion,
-                self.format,
-                self.bitrate_kbps,
-                self.summary.sample_rate,
-            );
+            second_opinion::combine(&mut report, opinion, self.summary.sample_rate);
         }
         report
     }

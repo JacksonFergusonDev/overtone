@@ -103,7 +103,7 @@ The trained model matters: without it the spectral rules pass 22% of the lossles
 
 ## Changes in analyzer version 8
 
-Both rules were chosen on development files. [Audio quality analysis](../decisions/audio-quality-analysis.md#analyzer-version-8-resampled-grids-and-re-encoded-lossy-files) records them.
+Both rules were chosen on development files. [Audio quality analysis](../decisions/audio-quality-analysis.md#analyzer-version-8-resampled-grids) records them.
 
 - **Frame grid after resampling.** A decode converted from 44.1 to 48 kHz, or back, loses its grid at the new rate. When a 44.1 or 48 kHz file shows none, the sampled passages are converted to the other rate and searched again. On the 1,113 full development files it changed one verdict (Warning to Suspect, a 48 kHz file with an MP3 grid at 44.1 kHz) and found a second grid in a file that was already Suspect.
 - **Re-encoded lossy files.** An MP3 or AAC file declaring 224 kbps or more is scored by the model, and an estimate under 180 kbps makes it Warning, or Suspect if the spectrum already said Warning. On development data (proposed threshold, then what it did):

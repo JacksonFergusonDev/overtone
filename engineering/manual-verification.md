@@ -475,13 +475,11 @@ See [Apple on-device AI](decisions/apple-on-device-ai.md).
 - [ ] Rip a few tracks you own from YouTube (or any Opus source at about 160 kbps), save them as WAV or FLAC in a scratch folder, and audit them: each should be **Suspect** with a reason saying it stops at 20.0 kHz like an Opus file. Note any that Pass, with their genre, so the 15.5 dB threshold can be revisited.
 - [ ] Open a Soul Mass Transit System track and Sammy Virji "Never Let You Go" in the inspector: the reason ends with the padding note (16-bit padded to 24 bits, or about half the audio in passages), and the verdict is unchanged. Decide whether you'd also want a Library filter for padded files.
 
-## Detector benchmark and re-encoded files (analyzer version 8)
+## Detector benchmark (analyzer version 8)
 
 See the [detector benchmark](spikes/lossless-detector-benchmark.md). The benchmark writes `suspicious-<label>-<split>.tsv` in its work folder, outside the repository, listing the files of yours it flags.
 
-- [ ] Re-audit the library and open the MP3 and AAC files whose reason ends "likely re-encoded from a lower bitrate". Listen and check the spectrogram, then mark each **Verify OK** or **Replace wanted**. Note how many were fine, so the 180 kbps threshold can be revisited. Start with any that keep content to 20 kHz or above (three on `local/`), which are the likeliest false alarms.
 - [ ] Go through the `suspicious` lists, starting with the documented sources (ripping logs, checksums, soundboard folders) that stay **Warning** for a soft shelf the trained model calls clean. If they are genuine, a clean model opinion could clear soft shelves.
-- [ ] Open one re-encoded MP3 in the inspector: **Trained model** shows a low bitrate and both rows are marked, and redrawing its spectrogram keeps the same reason.
 
 ## Relocation groundwork (before step 8b)
 
