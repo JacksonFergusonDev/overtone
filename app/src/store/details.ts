@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
 import { open } from "../lib/fileDialog";
-import { plural } from "../lib/format";
+import { fileName, plural, trackTitle } from "../lib/format";
 import type {
   ExportFormat,
   ExportSettings,
@@ -15,7 +15,7 @@ import type {
 } from "../lib/types";
 import { confirmAction } from "./confirm";
 import { useJobs } from "./jobs";
-import { reloadTracks } from "./library";
+import { reloadTracks, useLibrary } from "./library";
 import { notify, notifyError } from "./toasts";
 
 /**
@@ -310,6 +310,17 @@ export function isConvertible(track: Track): boolean {
   );
 }
 
+/**
+ * Names a track in a question about it. The selection can move on while a
+ * preview loads, so the highlighted row doesn't say which one is meant.
+ */
+function namedTrack(trackId: TrackId, path?: string): string {
+  const track = useLibrary.getState().tracks.get(trackId);
+  const file = fileName(path ?? track?.path ?? "");
+  const title = track && trackTitle(track);
+  return title && title !== file ? `“${title}” (${file})` : file;
+}
+
 /** Shows what a conversion writes and leaves out, then converts on confirm. */
 export async function convertWithConfirm(trackId: TrackId): Promise<void> {
   let plan;
@@ -325,7 +336,8 @@ export async function convertWithConfirm(trackId: TrackId): Promise<void> {
     return;
   }
   const lines = [
-    `Writes ${item.output.split("/").pop() ?? "a FLAC"} next to the original, checked sample for sample. The original isn't touched and stays the track your DJ software uses until relocation.`,
+    namedTrack(trackId, item.source),
+    `Writes ${fileName(item.output)} next to the original, checked sample for sample. The original isn't touched and stays the track your DJ software uses until relocation.`,
   ];
   if (item.serato.length)
     lines.push(`Serato data carried over: ${item.serato.join(", ")}.`);
@@ -367,10 +379,20 @@ export async function convertAllWithConfirm(): Promise<void> {
   if (ok) await runConvert(null);
 }
 
+/** Asks, then deletes the copy that a conversion or a repair made. */
 export async function discardCopyWithConfirm(trackId: TrackId): Promise<void> {
+  // The menu bar can ask before the inspector has loaded the track.
+  if (!useDetails.getState().details.has(trackId)) await loadDetails(trackId);
+  const details = useDetails.getState().details.get(trackId);
+  if (!details) return;
+  if (!details.conversion) {
+    notify(`${namedTrack(trackId)} has no copy to discard.`);
+    return;
+  }
+  const copy = fileName(details.conversion.output_path);
   const ok = await confirmAction({
     title: "Discard the copy?",
-    body: "This deletes the converted FLAC. The original isn't touched.",
+    body: `This deletes ${copy}, the copy of ${namedTrack(trackId)}. The original isn't touched.`,
     confirmLabel: "Discard",
     danger: true,
   });
@@ -426,7 +448,8 @@ export async function repairWithConfirm(
   const lines =
     plan.planned.length === 1
       ? [
-          `Writes ${plan.planned[0].output.split("/").pop() ?? "a copy"} next to the original, with the audio verified byte for byte. The original isn't touched and stays the track your DJ software uses until relocation.`,
+          namedTrack(plan.planned[0].track_id, plan.planned[0].source),
+          `Writes ${fileName(plan.planned[0].output)} next to the original, with the audio verified byte for byte. The original isn't touched and stays the track your DJ software uses until relocation.`,
         ]
       : [
           `Writes ${plan.planned.length} repaired copies next to their originals, with the audio verified byte for byte. The originals aren't touched and stay the tracks your DJ software uses until relocation.`,
@@ -477,10 +500,13 @@ export async function writeTagsWithConfirm(
   const changes = plans.flatMap((p) => p.changes);
   const lines =
     plans.length === 1
-      ? changes.map(
-          (c) =>
-            `${fieldName(c.field)}: ${c.before ?? "blank"} → ${c.after ?? "blank"}${c.note ? ` (${c.note})` : ""}`,
-        )
+      ? [
+          namedTrack(plans[0].track_id, plans[0].path),
+          ...changes.map(
+            (c) =>
+              `${fieldName(c.field)}: ${c.before ?? "blank"} → ${c.after ?? "blank"}${c.note ? ` (${c.note})` : ""}`,
+          ),
+        ]
       : [
           `${plural(changes.length, "value")} in ${plural(plans.length, "file")}.`,
         ];
@@ -516,12 +542,12 @@ export async function restoreTagsWithConfirm(trackId: TrackId): Promise<void> {
   const details = useDetails.getState().details.get(trackId);
   if (!details) return;
   if (!details.restorable) {
-    notify("Overtone hasn't changed this file's metadata.");
+    notify(`Overtone hasn't changed the metadata of ${namedTrack(trackId)}.`);
     return;
   }
   const ok = await confirmAction({
     title: "Restore the original metadata?",
-    body: "This writes back the values the file had before Overtone first changed them. The audio stays exactly as it is.",
+    body: `${namedTrack(trackId)}\n\nThis writes back the values the file had before Overtone first changed them. The audio stays exactly as it is.`,
     confirmLabel: "Restore",
     danger: true,
   });

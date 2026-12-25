@@ -2011,6 +2011,8 @@ details summary {
 
 .dialog p {
   margin: 0;
+  /* File names and paths can be one long word. */
+  overflow-wrap: anywhere;
 }
 
 .dialog-actions {
