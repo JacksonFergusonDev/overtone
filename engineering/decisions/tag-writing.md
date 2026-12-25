@@ -77,7 +77,7 @@ Measured on December 24, 2026, on clones: each file got a Comment and all 16 wri
 | WAV (61) | 61 | 12 | 46 | 3 | 0 |
 | AIFF (3) | 3 | 0 | 3 | 0 | 0 |
 
-No restore came back with different values or order. The larger files gained 2,049 to 4,434 bytes. The three refused MP3s are refused without these changes too: one has several `TKEY` frames, and in two lofty reads none of the genre or year that the file holds, so the re-read check fails. ffprobe can't open one WAV before or after (an empty `LIST` chunk).
+No restore came back with different values or order. The larger files gained 2,049 to 4,434 bytes. The three refused MP3s are refused without these changes too: one has several `TKEY` frames, and in two, lofty reads the tag only partway (it doesn't see the genre frame the file holds), so the re-read check fails. ffprobe can't open one WAV before or after (an empty `LIST` chunk).
 
 ### Release details
 
