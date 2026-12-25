@@ -24,6 +24,13 @@
       { "id": "file.addSetsFolder", "title": "Add DJ Sets Folder…" },
       { "id": "file.importCollection", "title": "Import Collection…" },
       { "id": "file.importHistory", "title": "Import Play History from Serato" },
+      {
+        "title": "Export Play History",
+        "items": [
+          { "id": "file.exportHistoryCsv", "title": "Export as CSV…" },
+          { "id": "file.exportHistoryJson", "title": "Export Everything as JSON…" }
+        ]
+      },
       { "separator": true },
       { "id": "check.files", "title": "Check Files or Archives…" },
       { "id": "check.folder", "title": "Check Folder…" },
@@ -111,7 +118,7 @@
       {
         "title": "Spectrogram",
         "items": [
-          { "id": "spectrogram.zoomIn", "title": "Zoom In", "key": "Cmd+=" },
+          { "id": "spectrogram.zoomIn", "title": "Zoom In", "key": "Cmd+Plus" },
           { "id": "spectrogram.zoomOut", "title": "Zoom Out", "key": "Cmd+-" },
           { "id": "spectrogram.reset", "title": "Reset Zoom", "key": "Cmd+0" },
           { "separator": true },
@@ -190,6 +197,7 @@
       { "id": "track.restoreTags", "title": "Restore Original Metadata…" },
       { "id": "track.repair", "title": "Repair File…" },
       { "id": "track.convert", "title": "Convert to FLAC…" },
+      { "id": "track.discardCopy", "title": "Discard the Copy…" },
       {
         "title": "Export a Copy",
         "items": [

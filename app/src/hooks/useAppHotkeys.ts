@@ -1,6 +1,8 @@
 import { useEffect } from "react";
 import { useHotkeys, useHotkeysContext } from "react-hotkeys-hook";
 import { digitFraction } from "../lib/waveform";
+import { isTauri } from "@tauri-apps/api/core";
+import { isMac } from "../lib/platform";
 import { hasMenuBar } from "../menu/bridge";
 import { canRun, runCommand } from "../menu/commands";
 import { hotkeyOf, MENU_COMMANDS } from "../menu/spec";
@@ -64,25 +66,55 @@ const COMMAND_HOTKEYS = new Map(
   ),
 );
 const TAG_COMMAND = "track.tag";
+/** Zooming goes by the character: + and - are on other keys in each layout. */
+const ZOOM_KEYS: Record<string, string> = {
+  "=": "spectrogram.zoomIn",
+  "+": "spectrogram.zoomIn",
+  "-": "spectrogram.zoomOut",
+};
+const ZOOM_COMMANDS = Object.values(ZOOM_KEYS);
+/** Every browser on a Mac has its own, more important, use for these. */
+const MAC_BROWSER_COMMANDS = ["playback.inspect", "file.addFolder"];
 const commandOf = (hotkey: string) => COMMAND_HOTKEYS.get(hotkey) ?? "";
 const hotkeysWhere = (keep: (id: string) => boolean) =>
   [...COMMAND_HOTKEYS].flatMap(([hotkey, id]) => (keep(id) ? [hotkey] : []));
 
 /**
  * The shortcuts the macOS menu bar has. There the menu runs them, and the page
- * must leave them alone so that they don't run twice. Everywhere else the page
- * runs the same commands itself.
+ * must leave them alone so that they don't run twice, apart from one key that
+ * the menu can't have. Everywhere else the page runs the same commands itself.
  */
 function useCommandHotkeys(): void {
   const enabled = !hasMenuBar();
+  const macBrowser = isMac() && !isTauri();
   useHotkeys(
-    hotkeysWhere((id) => id !== TAG_COMMAND),
+    hotkeysWhere(
+      (id) =>
+        id !== TAG_COMMAND &&
+        !ZOOM_COMMANDS.includes(id) &&
+        !(macBrowser && MAC_BROWSER_COMMANDS.includes(id)),
+    ),
     (_, { hotkey }) => runCommand(commandOf(hotkey)),
     {
       scopes: "global",
       enabled,
       // Keep the browser's own shortcut when the app has no use for the key.
       preventDefault: (_, { hotkey }) => canRun(commandOf(hotkey)),
+    },
+  );
+  // The menu's ⌘ + answers to every key that types +, but not to ⌘ = without
+  // Shift, which is the usual way to press it. The page takes that one.
+  useHotkeys(
+    enabled
+      ? ["mod|=", "mod|+", "mod|shift|=", "mod|shift|+", "mod|-"]
+      : "mod|=",
+    ({ key }) => runCommand(ZOOM_KEYS[key]),
+    {
+      scopes: "global",
+      splitKey: "|",
+      useKey: true,
+      enableOnFormTags: !enabled,
+      preventDefault: ({ key }) => canRun(ZOOM_KEYS[key]),
     },
   );
   // Tagging also works from the search field, and says when nothing is

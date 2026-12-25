@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { HistoryTable } from "../bindings/HistoryTable";
 import type { HistoryImportReport } from "../bindings/HistoryImportReport";
 import type { PlayedTrack } from "../bindings/PlayedTrack";
 import type { PlayHistoryReport } from "../bindings/PlayHistoryReport";
@@ -6,6 +7,7 @@ import type { PlayRules } from "../bindings/PlayRules";
 import type { SetFilter } from "../bindings/SetFilter";
 import type { SetLabel } from "../bindings/SetLabel";
 import { backend, errorMessage } from "../lib/backend";
+import { save } from "../lib/fileDialog";
 import type { TrackId } from "../lib/types";
 import { DEFAULT_RULES, historyQuery, type Period } from "../lib/playHistory";
 import { notify, notifyError } from "./toasts";
@@ -42,6 +44,8 @@ interface HistoryState {
   level: HistoryLevel;
   exploreTab: ExploreTab;
   dataTab: DataTab;
+  /** The table that Export as CSV writes. */
+  exportTable: HistoryTable;
   /** The track or set open beside its list. */
   track: string | null;
   set: number | null;
@@ -74,6 +78,7 @@ const initial = (): HistoryState => ({
   level: "overview",
   exploreTab: "tracks",
   dataTab: "habits",
+  exportTable: "plays",
   track: null,
   set: null,
   played: null,
@@ -191,6 +196,37 @@ export async function openHistory(): Promise<void> {
   }
 }
 
+/**
+ * Writes the history to a file you choose, as the page is filtered: one table
+ * as CSV, or everything as JSON for null.
+ */
+export async function exportHistory(table: HistoryTable | null): Promise<void> {
+  // The menu bar can ask before the page has loaded anything.
+  if (!useHistory.getState().report) await loadHistory();
+  const { report, error } = useHistory.getState();
+  if (!report) {
+    notifyError(`Couldn't export: ${error ?? "the history didn't load"}`);
+    return;
+  }
+  if (report.record.entries === 0) {
+    notify("There's no play history to export yet.");
+    return;
+  }
+  try {
+    const extension = table ? "csv" : "json";
+    const path = await save({
+      title: "Export play history",
+      defaultPath: `overtone-history-${table ?? "report"}.${extension}`,
+      filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+    });
+    if (!path) return;
+    await backend.exportPlayHistory(report.query, table, path);
+    notify("Play history exported.");
+  } catch (error) {
+    notifyError(`Couldn't export: ${errorMessage(error)}`);
+  }
+}
+
 export async function labelSet(
   id: number,
   label: SetLabel | null,
@@ -231,6 +267,12 @@ export function openTrackHistory(trackId: number): void {
   showHistoryTrack(`track:${trackId}`);
   // The line that led here counts everything under the usual rules.
   useHistory.setState({ filter: initial().filter });
+  setView("history");
+}
+
+/** Opens the page's Export card, which shows what an export holds. */
+export function openHistoryExport(): void {
+  useHistory.setState({ level: "data", dataTab: "rules" });
   setView("history");
 }
 

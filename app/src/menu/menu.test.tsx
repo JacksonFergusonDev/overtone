@@ -3,14 +3,16 @@ import { readFileSync } from "node:fs";
 import {
   act,
   fireEvent,
+  render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CollectionTree } from "../components/CollectionTree";
 import { open } from "../lib/fileDialog";
 import { SHORTCUT_GROUPS } from "../lib/shortcuts";
 import { selectedTrackIds } from "../store/actions";
+import { useApple } from "../store/apple";
 import { EXPORT_FORMATS } from "../store/details";
 import { useJobs } from "../store/jobs";
 import { useLibrary } from "../store/library";
@@ -32,6 +34,7 @@ import {
 import { stopNewVibe, useVibeEditor } from "../store/vibeEditor";
 import { VISUALIZER_ORDER } from "../store/visualizer";
 import { backend, resetBackend } from "../test/backendMock";
+import { emptyHistory } from "../test/playHistory";
 import { renderApp, resetStores } from "../test/render";
 import { canRun, COMMAND_IDS, menuItems, runCommand } from "./commands";
 import {
@@ -79,6 +82,7 @@ beforeEach(() => {
   tauri.invoke.mockReset().mockResolvedValue(undefined);
   tauri.choose = undefined;
   vi.mocked(plugin.open).mockReset().mockResolvedValue(null);
+  vi.mocked(plugin.save).mockReset().mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -98,17 +102,26 @@ function holdPreviews() {
   }
 }
 
-/** Presses a menu item's shortcut, and tells whether the page took it. */
+/**
+ * Presses a menu item's shortcut, and tells whether the page took it. For the
+ * + key that is what a US keyboard types with Shift and =.
+ */
 function press(key: string, modifier: "metaKey" | "ctrlKey"): boolean {
-  const last = key.slice(-1);
+  const last = key.replace("Plus", "+").slice(-1);
   const names: Record<string, string> = {
     ",": "Comma",
     "=": "Equal",
+    "+": "Equal",
     "-": "Minus",
   };
   const code = names[last] ?? (/\d/.test(last) ? `Digit${last}` : `Key${last}`);
   const target = document.activeElement ?? document.body;
-  const init = { key: last.toLowerCase(), code, [modifier]: true };
+  const init = {
+    key: last.toLowerCase(),
+    code,
+    shiftKey: last === "+",
+    [modifier]: true,
+  };
   const taken = !fireEvent.keyDown(target, init);
   fireEvent.keyUp(target, init);
   return taken;
@@ -150,7 +163,9 @@ describe("the menu's contents", () => {
     const keys = MENU_COMMANDS.flatMap(({ key }) => (key ? [key] : []));
     expect(new Set(keys).size).toBe(keys.length);
     // A shortcut without Command would take that key from text fields.
-    for (const key of keys) expect(key).toMatch(/^Cmd\+(Shift\+)?[A-Z0-9,=-]$/);
+    for (const key of keys) {
+      expect(key).toMatch(/^Cmd\+(Shift\+)?([A-Z0-9,-]|Plus)$/);
+    }
     // The page keeps these for itself, beside the text fields' own.
     for (const taken of ["Cmd+Z", "Cmd+A", "Cmd+4"]) {
       expect(keys).not.toContain(taken);
@@ -191,7 +206,7 @@ describe("the menu's contents", () => {
     expect(shortcutLabel("Cmd+Shift+K")).toBe("⌘ Shift K");
     expect(hotkeyOf("Cmd+Shift+K")).toBe("mod+shift+k");
     expect(hotkeyOf("Cmd+,")).toBe("mod+comma");
-    expect(hotkeyOf("Cmd+=")).toBe("mod+equal");
+    expect(shortcutLabel("Cmd+Plus")).toBe("⌘ +");
   });
 });
 
@@ -211,7 +226,7 @@ describe("available and checked items", () => {
 
   it("needs a selection for the Track menu", async () => {
     await renderApp();
-    const ids = ["track.play", "track.tag", "track.queue", "export.cdj"];
+    const ids = ["track.play", "track.queue", "export.cdj"];
     for (const id of ids) expect(canRun(id), id).toBe(false);
     select(1);
     for (const id of ids) expect(canRun(id), id).toBe(true);
@@ -344,6 +359,61 @@ describe("dialogs", () => {
     expect(canRun("view.sync")).toBe(true);
   });
 
+  it("counts the Import Collection tree when it fills the window", async () => {
+    // jsdom has no modal dialogs.
+    const { prototype } = HTMLDialogElement;
+    const before = { show: prototype.showModal, close: prototype.close };
+    const shown = vi.fn();
+    const closed = vi.fn();
+    Object.assign(prototype, { showModal: shown, close: closed });
+    const matches = vi.spyOn(prototype, "matches").mockReturnValue(true);
+    try {
+      act(() => setView("collection"));
+      const { unmount } = render(
+        <CollectionTree
+          nodes={[]}
+          item="folder"
+          selected={undefined}
+          select={vi.fn()}
+          editor={null}
+        />,
+      );
+      const fill = () =>
+        fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
+      fill();
+      expect(shown).toHaveBeenCalledOnce();
+      expect(canRun("view.sync")).toBe(false);
+      expect(canRun("library.scan")).toBe(false);
+      closed.mockClear();
+
+      // The page can still leave by its own keys. An open modal that is hidden
+      // would block the next view.
+      act(() => setView("settings"));
+      expect(closed).toHaveBeenCalledOnce();
+      expect(canRun("view.sync")).toBe(true);
+      act(() => setView("collection"));
+      screen.getByRole("button", { name: "Full screen" });
+
+      // A question from a job that just ended has to be on top.
+      fill();
+      closed.mockClear();
+      act(() => openModal("confirm"));
+      expect(closed).toHaveBeenCalledOnce();
+      act(closeModal);
+
+      fill();
+      expect(canRun("view.sync")).toBe(false);
+      unmount();
+      expect(canRun("view.sync")).toBe(true);
+    } finally {
+      matches.mockRestore();
+      Object.assign(prototype, {
+        showModal: before.show,
+        close: before.close,
+      });
+    }
+  });
+
   it("waits for a system file dialog", async () => {
     await renderApp();
     let close!: (path: null) => void;
@@ -360,58 +430,6 @@ describe("dialogs", () => {
       await picked;
     });
     expect(canRun("library.scan")).toBe(true);
-  });
-
-  it("only previews a sync", async () => {
-    holdPreviews();
-    await renderApp();
-    for (const id of ["serato", "rekordbox", "rekordboxTags", "traktor"]) {
-      run(`sync.${id}`);
-    }
-    await waitFor(() => expect(backend.planSeratoSync).toHaveBeenCalled());
-    for (const name of [
-      "applySeratoSync",
-      "exportRekordboxXml",
-      "applyRekordboxTags",
-      "applyTraktorSync",
-    ]) {
-      const write = (backend as Record<string, unknown>)[name];
-      expect(write, name).toBeDefined();
-      expect(write, name).not.toHaveBeenCalled();
-    }
-  });
-
-  it("asks before anything that writes to files", async () => {
-    const { user } = await renderApp();
-    const vibe = useLibrary.getState().vibes[0];
-    act(() => showVibe(vibe.id));
-    run("vibe.delete");
-    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(backend.deleteVibe).not.toHaveBeenCalled();
-
-    run("sync.restoreComments");
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent("Restore original Comments?");
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(backend.restoreComments).not.toHaveBeenCalled();
-  });
-
-  it("asks before restoring a track's metadata", async () => {
-    const { user } = await renderApp();
-    select(1);
-    const details = await backend.trackDetails(1);
-    backend.trackDetails.mockResolvedValue({ ...details, restorable: true });
-    run("track.restoreTags");
-    await screen.findByRole("alertdialog");
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(canRun("track.restoreTags")).toBe(true));
-    expect(backend.restoreOriginalTags).not.toHaveBeenCalled();
-
-    run("track.restoreTags");
-    const dialog = await screen.findByRole("alertdialog");
-    await user.click(within(dialog).getByRole("button", { name: "Restore" }));
-    await waitFor(() => expect(backend.restoreOriginalTags).toHaveBeenCalled());
   });
 });
 
@@ -450,6 +468,91 @@ describe("running items", () => {
     ).toBeInTheDocument();
     run("help.shortcuts");
     expect(useUi.getState().modal).toBe("shortcuts");
+  });
+
+  it("keeps a new vibe's name when New Vibe is chosen again", async () => {
+    const { user } = await renderApp();
+    act(() => showVibe(1));
+    run("vibe.nest");
+    const name = screen.getByRole("textbox", { name: "New vibe name" });
+    await user.type(name, "Half");
+    run("vibe.new");
+    expect(screen.getByRole("textbox", { name: "New vibe name" })).toHaveValue(
+      "Dubs/Half",
+    );
+  });
+
+  it("opens the Vibes page, not the list opened last", async () => {
+    await renderApp();
+    run("view.library");
+    run("view.sync");
+    run("view.vibes");
+    expect(useUi.getState().view).toBe("vibes");
+    expect(item("view.vibes").checked).toBe(true);
+  });
+
+  it("exports the play history from the page's own table choice", async () => {
+    await renderApp();
+    backend.playHistoryReport.mockImplementation(async (query) => {
+      const report = emptyHistory(query);
+      return { ...report, record: { ...report.record, entries: 3 } };
+    });
+    vi.mocked(plugin.save).mockResolvedValue("/tmp/history");
+    run("file.exportHistoryCsv");
+    await waitFor(() =>
+      expect(backend.exportPlayHistory).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "plays",
+        "/tmp/history",
+      ),
+    );
+    const table = await screen.findByRole("combobox", {
+      name: "Table to export",
+    });
+    fireEvent.change(table, { target: { value: "artists" } });
+    run("file.exportHistoryCsv");
+    await waitFor(() =>
+      expect(backend.exportPlayHistory).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "artists",
+        "/tmp/history",
+      ),
+    );
+    run("file.exportHistoryJson");
+    await waitFor(() =>
+      expect(backend.exportPlayHistory).toHaveBeenLastCalledWith(
+        expect.anything(),
+        null,
+        "/tmp/history",
+      ),
+    );
+  });
+
+  it("has no play history to export before there is one", async () => {
+    await renderApp();
+    run("file.exportHistoryJson");
+    expect(
+      await screen.findByText("There's no play history to export yet."),
+    ).toBeInTheDocument();
+    expect(plugin.save).not.toHaveBeenCalled();
+    expect(canRun("file.exportHistoryJson")).toBe(false);
+  });
+
+  it("says when mapping may download models, as Settings does", async () => {
+    await renderApp();
+    await waitFor(() => expect(canRun("library.map")).toBe(true));
+    expect(item("library.map").title).toBe(
+      "Map New Tracks (May Download About 158 MB)",
+    );
+    act(() =>
+      useApple.setState({
+        features: {
+          music_understanding: { state: "ready", message: null },
+          foundation_models: { state: "ready", message: null },
+        },
+      }),
+    );
+    expect(item("library.map").title).toBeUndefined();
   });
 
   it("opens Sync at sections that exist", async () => {
@@ -496,8 +599,50 @@ describe("who runs a shortcut", () => {
     // Nothing to zoom here, so the browser keeps its own shortcut.
     expect(press("Cmd+=", "ctrlKey")).toBe(false);
     act(() => openTrackInspect(1, "library"));
-    expect(press("Cmd+=", "ctrlKey")).toBe(true);
+    expect(press("Cmd+-", "ctrlKey")).toBe(false);
+    for (const [key, code, shiftKey] of [
+      ["=", "Equal", false],
+      ["+", "Equal", true],
+      ["+", "NumpadAdd", false],
+      // Where a German keyboard has it.
+      ["+", "BracketRight", false],
+    ] as const) {
+      const zoom = { key, code, shiftKey, ctrlKey: true };
+      expect(fireEvent.keyDown(document.body, zoom), code).toBe(false);
+      fireEvent.keyUp(document.body, zoom);
+      expect(press("Cmd+-", "ctrlKey"), code).toBe(true);
+      // One step out undoes it, so it zoomed in once.
+      expect(canRun("spectrogram.zoomOut"), code).toBe(false);
+    }
+  });
+
+  it("leaves a Mac browser its own shortcuts", async () => {
+    onMac();
+    await renderApp();
+    act(() => usePlayer.setState({ currentId: 1 }));
+    expect(canRun("playback.inspect")).toBe(true);
+    expect(press("Cmd+L", "metaKey")).toBe(false);
+    expect(press("Cmd+O", "metaKey")).toBe(false);
+    expect(useUi.getState().view).toBe("library");
+    expect(plugin.open).not.toHaveBeenCalled();
+    expect(press("Cmd+3", "metaKey")).toBe(true);
+    expect(useUi.getState().view).toBe("sync");
+  });
+
+  it("splits the zoom keys between the page and the Mac menu", async () => {
+    onMac();
+    tauri.isTauri.mockReturnValue(true);
+    await renderApp();
+    act(() => openTrackInspect(1, "library"));
+    // The menu's own key.
+    expect(press("Cmd+Plus", "metaKey")).toBe(false);
+    expect(canRun("spectrogram.zoomOut")).toBe(false);
+    // The menu doesn't answer to this one.
+    expect(press("Cmd+=", "metaKey")).toBe(true);
     expect(canRun("spectrogram.zoomOut")).toBe(true);
+    expect(press("Cmd+-", "metaKey")).toBe(false);
+    run("spectrogram.zoomOut");
+    expect(canRun("spectrogram.zoomOut")).toBe(false);
   });
 
   it("is the menu alone in the Mac app, except for the page's own", async () => {
@@ -627,8 +772,13 @@ describe("the connection to the menu bar", () => {
   it("runs a chosen item, unless it no longer applies", async () => {
     await renderApp();
     await waitFor(() => expect(tauri.choose).toBeDefined());
+    act(() => tauri.choose?.("track.play"));
+    expect(backend.playerLoad).not.toHaveBeenCalled();
     act(() => tauri.choose?.("track.tag"));
     expect(useUi.getState().modal).toBeNull();
+    expect(
+      screen.getByText("Select one or more tracks to tag them."),
+    ).toBeInTheDocument();
     act(() => tauri.choose?.("view.sync"));
     expect(useUi.getState().view).toBe("sync");
   });

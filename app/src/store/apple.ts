@@ -7,6 +7,9 @@ import { create } from "zustand";
 import { backend } from "../lib/backend";
 import type { AppleFeatures } from "../lib/types";
 
+/** What Overtone's own track map models download without Music Understanding. */
+export const MAP_MODELS_SIZE = "158 MB";
+
 export type AppleFeatureName = keyof AppleFeatures;
 
 interface AppleState {

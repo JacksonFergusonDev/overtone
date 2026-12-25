@@ -174,10 +174,11 @@ If Overtone or your Mac stops during a sync, Overtone finishes or undoes the syn
 
 ## The menu bar
 
-On a Mac, the menu bar has Overtone's views and most of its actions and settings. An item does the same as its button in the window, so anything that changes your files or a DJ app's library still shows its preview or asks first. Items turn gray when they don't apply, for example while a dialog is open or no track is selected.
+On a Mac, the menu bar has Overtone's views and most of its actions and settings. An item does the same as its button in the window, so anything that changes your files or a DJ app's library still shows its preview or asks first. Items turn gray when they don't apply, for example while a dialog is open or no track is selected. A dialog about one track names it, because you can select another while its preview loads.
 
 - **Track** acts on the tracks selected in the table, or on the one in the **Track inspector**. Most of its items need exactly one track.
 - **Vibe** acts on the vibe chosen in the sidebar.
+- **File > Export Play History** opens **History** at its **Export** card and saves what the card would: the table chosen there as CSV, or everything as JSON.
 - **Library** starts work on the whole library. **Preview Sync** only previews: check the changes in **Sync**, then choose **Apply** there.
 - **Edit > Undo** undoes typing. **Undo Last Tag or Review** undoes a vibe drop or a review, while its message shows.
 
@@ -185,7 +186,7 @@ The Linux and Android apps have no menu bar.
 
 ## Keyboard shortcuts
 
-Shortcuts without `⌘` don't fire while you're typing in a text field. On a Mac, the menu bar runs most `⌘` shortcuts, and those also work while you type. On Linux, use `Ctrl` for `⌘` and `Alt` for `⌥`; there, of these only `Ctrl K` works in a text field.
+Shortcuts without `⌘` don't fire while you're typing in a text field. On a Mac, the menu bar runs most `⌘` shortcuts, and those also work while you type. If one takes you to another page, an unsaved metadata field, set tracklist, or set genre is still there when you come back. On Linux, use `Ctrl` for `⌘` and `Alt` for `⌥`; there, of these only `Ctrl K` works in a text field. In a browser on a Mac, `⌘ L` and `⌘ O` stay the browser's own.
 
 ### Playback
 
@@ -246,7 +247,7 @@ These work while the full-page **Track inspector** is open. You can also scroll 
 
 | Keys | Action |
 | --- | --- |
-| `+` / `-` or `⌘ =` / `⌘ -` | Zoom in or out on the spectrogram |
+| `+` / `-` or `⌘ +` / `⌘ -` | Zoom in or out on the spectrogram |
 | `0` or `⌘ 0` | Reset spectrogram zoom |
 | `[` / `]` | Previous or next track in the list |
 | `Esc` | Reset zoom, or return to the previous view |

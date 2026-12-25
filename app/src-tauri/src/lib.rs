@@ -289,6 +289,11 @@ pub fn run() {
     let app_builder = app_builder
         .menu(menu::build)
         .on_menu_event(|app, event| menu::on_event(app, &event))
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Resized(_)) {
+                menu::on_resize(window);
+            }
+        })
         .on_page_load(|webview, payload| {
             // A page that is loading can't answer yet.
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {

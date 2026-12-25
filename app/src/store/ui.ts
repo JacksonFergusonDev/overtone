@@ -97,6 +97,8 @@ export interface UiState {
   /** Table whose visible order drives Prev/Next and review advance in inspect view. */
   inspectSourceTable: TableKey;
   modal: Modal;
+  /** The Import Collection tree fills the window, over everything else. */
+  treeFullscreen: boolean;
   /** Most recently toggled vibes, newest first. */
   recentVibes: readonly VibeId[];
 }
@@ -132,6 +134,7 @@ const initialState: UiState = {
   visualizerReturnView: "library",
   inspectSourceTable: "library",
   modal: null,
+  treeFullscreen: false,
   recentVibes: [],
 };
 

@@ -14,7 +14,7 @@ use tauri::menu::{
     AboutMetadata, CheckMenuItem, HELP_SUBMENU_ID, IsMenuItem, Menu, MenuEvent, MenuItem,
     PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID,
 };
-use tauri::{AppHandle, Emitter, EventTarget, Manager, Runtime, State};
+use tauri::{AppHandle, Emitter, EventTarget, Manager, Runtime, State, Window};
 use tauri_plugin_opener::OpenerExt;
 
 const SPEC: &str = include_str!("../menu.json");
@@ -146,6 +146,15 @@ impl<R: Runtime> Item for CheckMenuItem<R> {
     }
 }
 
+impl<R: Runtime> Item for PredefinedMenuItem<R> {
+    // macOS decides both for its own items.
+    fn set_enabled(&self, _enabled: bool) {}
+    fn set_checked(&self, _checked: bool) {}
+    fn set_title(&self, title: &str) {
+        let _ = self.set_text(title);
+    }
+}
+
 struct Shown {
     command: CommandSpec,
     item: Box<dyn Item>,
@@ -179,6 +188,18 @@ struct Inner {
     items: HashMap<String, Shown>,
     /// Kept when the page reports before the menu is built.
     reported: HashMap<String, ItemState>,
+    fullscreen: Option<Box<dyn Item>>,
+    is_fullscreen: bool,
+}
+
+/// The title macOS gives the full screen item in other apps. It would change
+/// it by itself, but not in Tauri's menus, which check their items themselves.
+fn fullscreen_title(is_fullscreen: bool) -> &'static str {
+    if is_fullscreen {
+        "Exit Full Screen"
+    } else {
+        "Enter Full Screen"
+    }
 }
 
 /// What choosing an item does.
@@ -231,6 +252,16 @@ impl Inner {
         }
     }
 
+    fn show_fullscreen(&mut self, is_fullscreen: bool) {
+        if self.is_fullscreen == is_fullscreen {
+            return;
+        }
+        self.is_fullscreen = is_fullscreen;
+        if let Some(item) = &self.fullscreen {
+            item.set_title(fullscreen_title(is_fullscreen));
+        }
+    }
+
     /// What to do about a chosen item, if it's one of ours.
     fn choose(&self, id: &str) -> Option<Action> {
         let shown = self.items.get(id)?;
@@ -255,6 +286,19 @@ pub fn menu_state(state: State<MenuState>, items: HashMap<String, ItemState>) {
 /// Turns the page's items off, because the page is gone or loading again.
 pub fn clear<R: Runtime>(app: &AppHandle<R>) {
     app.state::<MenuState>().lock().report(HashMap::new());
+}
+
+/// Names the full screen item after the window. Entering and leaving full
+/// screen both end in a resize.
+pub fn on_resize<R: Runtime>(window: &Window<R>) {
+    if window.label() == MAIN
+        && let Ok(is_fullscreen) = window.is_fullscreen()
+    {
+        window
+            .state::<MenuState>()
+            .lock()
+            .show_fullscreen(is_fullscreen);
+    }
 }
 
 pub fn on_event<R: Runtime>(app: &AppHandle<R>, event: &MenuEvent) {
@@ -291,6 +335,13 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 
 type Commands = Vec<(CommandSpec, Box<dyn Item>)>;
 
+/// A shortcut of `menu.json` as Tauri reads it. The number pad's key stands for
+/// every key that types a +: macOS goes by the character, and Tauri has no
+/// other name for it.
+fn accelerator(key: &str) -> String {
+    key.replace("Plus", "NumpadAdd")
+}
+
 fn submenu<R: Runtime>(
     app: &AppHandle<R>,
     spec: &MenuSpec,
@@ -306,7 +357,7 @@ fn submenu<R: Runtime>(
         let item: Box<dyn IsMenuItem<R>> = match entry {
             Entry::Menu(spec) => Box::new(submenu(app, spec, commands)?),
             Entry::Command(command) => {
-                let key = command.key.as_deref();
+                let key = command.key.as_deref().map(accelerator);
                 let enabled = command.url.is_some();
                 if command.check {
                     let item = CheckMenuItem::with_id(
@@ -325,7 +376,13 @@ fn submenu<R: Runtime>(
                     Box::new(item)
                 }
             }
-            Entry::System(spec) => Box::new(system(app, spec.system)?),
+            Entry::System(spec) => {
+                let item = system(app, spec.system)?;
+                if spec.system == System::Fullscreen {
+                    app.state::<MenuState>().lock().fullscreen = Some(Box::new(item.clone()));
+                }
+                Box::new(item)
+            }
             Entry::Separator { .. } => Box::new(PredefinedMenuItem::separator(app)?),
         };
         menu.append(item.as_ref())?;
@@ -357,7 +414,7 @@ fn system<R: Runtime>(app: &AppHandle<R>, item: System) -> tauri::Result<Predefi
         System::Copy => PredefinedMenuItem::copy(app, None),
         System::Paste => PredefinedMenuItem::paste(app, None),
         System::SelectAll => PredefinedMenuItem::select_all(app, None),
-        System::Fullscreen => PredefinedMenuItem::fullscreen(app, None),
+        System::Fullscreen => PredefinedMenuItem::fullscreen(app, Some(fullscreen_title(false))),
         System::Minimize => PredefinedMenuItem::minimize(app, None),
         System::Zoom => PredefinedMenuItem::maximize(app, None),
         System::BringAllToFront => PredefinedMenuItem::bring_all_to_front(app, None),
@@ -450,10 +507,11 @@ mod tests {
             let last = key.strip_prefix("Cmd+").expect(key);
             let last = last.strip_prefix("Shift+").unwrap_or(last);
             assert!(
-                last.len() == 1
-                    && last
-                        .chars()
-                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || ",=-".contains(c)),
+                last == "Plus"
+                    || last.len() == 1
+                        && last.chars().all(|c| {
+                            c.is_ascii_uppercase() || c.is_ascii_digit() || ",-".contains(c)
+                        }),
                 "{key} isn't a form Tauri is known to accept"
             );
             assert!(
@@ -480,6 +538,29 @@ mod tests {
             list.dedup();
             assert_eq!(list.len(), count, "used twice in {list:?}");
         }
+    }
+
+    #[test]
+    fn the_plus_key_gets_the_name_tauri_knows() {
+        assert_eq!(accelerator("Cmd+Plus"), "Cmd+NumpadAdd");
+        assert_eq!(accelerator("Cmd+Shift+K"), "Cmd+Shift+K");
+    }
+
+    #[test]
+    fn the_full_screen_item_follows_the_window() {
+        let fake = Fake::default();
+        let mut inner = Inner {
+            fullscreen: Some(Box::new(fake.clone())),
+            ..Inner::default()
+        };
+        // Dragging the window's edge resizes it many times.
+        inner.show_fullscreen(false);
+        assert!(fake.take().is_empty());
+        inner.show_fullscreen(true);
+        inner.show_fullscreen(true);
+        assert_eq!(fake.take(), ["title Exit Full Screen"]);
+        inner.show_fullscreen(false);
+        assert_eq!(fake.take(), ["title Enter Full Screen"]);
     }
 
     /// What an item was told, in order.

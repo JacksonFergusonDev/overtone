@@ -8,7 +8,7 @@ import spec from "../../src-tauri/menu.json";
 export interface MenuCommand {
   id: string;
   title: string;
-  /** A shortcut, as `Cmd+K`. */
+  /** A shortcut, as `Cmd+K`. The + key is `Plus`. */
   key?: string;
   check?: boolean;
   background?: boolean;
@@ -39,7 +39,7 @@ const byId = new Map(MENU_COMMANDS.map((command) => [command.id, command]));
 
 /** `Cmd+Shift+K` as help shows it: `⌘ Shift K`. */
 export function shortcutLabel(key: string): string {
-  return key.replace("Cmd", "⌘").replaceAll("+", " ");
+  return key.replace("Cmd", "⌘").replaceAll("+", " ").replace("Plus", "+");
 }
 
 /** A command's shortcut as help shows it. */
@@ -50,11 +50,9 @@ export function shortcutOf(id: string): string | undefined {
 
 const KEY_NAMES: Record<string, string> = {
   ",": "comma",
-  "=": "equal",
-  "-": "minus",
 };
 
-/** `Cmd+=` as react-hotkeys-hook writes it: `mod+equal`. */
+/** `Cmd+,` as react-hotkeys-hook writes it: `mod+comma`. */
 export function hotkeyOf(key: string): string {
   return key
     .split("+")

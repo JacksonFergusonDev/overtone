@@ -4,6 +4,7 @@
  * show their previews and confirmations. Elsewhere than on the Mac, the page
  * takes its ⌘ (Ctrl) shortcuts from this table too.
  */
+import type { HistoryTable } from "../bindings/HistoryTable";
 import { useFileDialog } from "../lib/fileDialog";
 import { isAndroid, isMac } from "../lib/platform";
 import { nextSort, type SortDirection, type SortKey } from "../lib/sort";
@@ -29,7 +30,7 @@ import {
   stepPlayback,
   toggleInspectPlaying,
 } from "../store/actions";
-import { useApple } from "../store/apple";
+import { MAP_MODELS_SIZE, useApple } from "../store/apple";
 import {
   cancelCheck,
   chooseCheckFiles,
@@ -44,6 +45,7 @@ import {
   cancelBackground,
   convertAllWithConfirm,
   convertWithConfirm,
+  discardCopyWithConfirm,
   exportCopy,
   isConvertible,
   repairWithConfirm,
@@ -61,7 +63,9 @@ import {
   useDuplicates,
 } from "../store/duplicates";
 import {
+  exportHistory,
   importHistory,
+  openHistoryExport,
   openTrackHistory,
   setPlaysColumn,
   useHistory,
@@ -118,6 +122,7 @@ import {
   openModal,
   openTrackInspect,
   setQueueOpen,
+  setView,
   toggleDirectOnly,
   toggleFilter,
   toggleInspector,
@@ -456,6 +461,16 @@ function previewSync(
   };
 }
 
+// ---- History ----
+
+const exportHistoryAs = (table: () => HistoryTable | null): Command => ({
+  run: () => {
+    openHistoryExport();
+    void exportHistory(table());
+  },
+  enabled: () => useHistory.getState().report?.record.entries !== 0,
+});
+
 // ---- Jobs ----
 
 /** What Cancel Job would stop, or null. */
@@ -492,6 +507,10 @@ const COMMANDS: Record<string, Command> = {
     },
     enabled: () => !useHistory.getState().importing,
   },
+  "file.exportHistoryCsv": exportHistoryAs(
+    () => useHistory.getState().exportTable,
+  ),
+  "file.exportHistoryJson": exportHistoryAs(() => null),
   "check.files": {
     run: () => {
       goTo("check");
@@ -533,7 +552,9 @@ const COMMANDS: Record<string, Command> = {
         (useSets.getState().catalog?.recordings.length ?? 0) > 0),
   },
 
-  "view.vibes": view("vibes"),
+  // The sidebar's button goes back to the list opened last. This item doesn't,
+  // because All Tracks has one of its own.
+  "view.vibes": view("vibes", () => setView("vibes")),
   "view.library": view("library", () => openTable("library")),
   "view.sets": view("sets"),
   "view.history": view("history"),
@@ -646,7 +667,8 @@ const COMMANDS: Record<string, Command> = {
     (id) => openTrackInspect(id, activeTable() ?? undefined),
     () => !showing("inspect"),
   ),
-  "track.tag": { run: openPalette, enabled: () => chosen().length > 0 },
+  // Says so when nothing is selected, like T.
+  "track.tag": { run: openPalette },
   "review.verified": review("verified_ok"),
   "review.replace": review("replace_wanted"),
   "review.clear": review("unreviewed", false),
@@ -660,7 +682,7 @@ const COMMANDS: Record<string, Command> = {
     (id) => openTrackHistory(id),
     (track) => useHistory.getState().played?.has(track.id) ?? false,
   ),
-  // These four look before they write, and ask. So they are available before
+  // These five look before they write, and ask. So they are available before
   // the inspector has loaded the track, and say so if there's nothing to do.
   "track.writeTags": onTrack((id) => void writeTagsWithConfirm([id]), fileFree),
   "track.restoreTags": onTrack(
@@ -671,6 +693,10 @@ const COMMANDS: Record<string, Command> = {
   "track.convert": onTrack(
     (id) => void convertWithConfirm(id),
     (track) => isConvertible(track) && idle() && !detailsOf(track)?.conversion,
+  ),
+  "track.discardCopy": onTrack(
+    (id) => void discardCopyWithConfirm(id),
+    (track) => idle() && detailsOf(track)?.conversion !== null,
   ),
   "export.cdj": exportAs("cdj"),
   "export.aac": exportAs("aac"),
@@ -763,6 +789,12 @@ const COMMANDS: Record<string, Command> = {
   "library.map": {
     run: () => void runMusicMap(null),
     enabled: () => idle() && useApple.getState().features !== null,
+    title: () => {
+      const { features } = useApple.getState();
+      return features && features.music_understanding.state !== "ready"
+        ? `Map New Tracks (May Download About ${MAP_MODELS_SIZE})`
+        : undefined;
+    },
   },
   "library.lookup": { run: () => void runLookup(null), enabled: idle },
   "library.integrity": { run: () => void runIntegrity(null), enabled: idle },
@@ -822,7 +854,11 @@ export const COMMAND_IDS: readonly string[] = [
 
 /** Whether a dialog waits for an answer, so that nothing else may start. */
 function dialogOpen(): boolean {
-  return ui().modal !== null || useFileDialog.getState().open > 0;
+  return (
+    ui().modal !== null ||
+    ui().treeFullscreen ||
+    useFileDialog.getState().open > 0
+  );
 }
 
 function commandOf(id: string): Command | undefined {

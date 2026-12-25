@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { CollectionFolder } from "../bindings/CollectionFolder";
 import type { CollectionRules } from "../bindings/CollectionRules";
 import type { FolderAction } from "../bindings/FolderAction";
+import { useUi } from "../store/ui";
 
 const labels = {
   skip: "Skip branch",
@@ -98,6 +99,15 @@ export function CollectionTree({
   const frame = useRef<HTMLDialogElement>(null);
   const fullscreenButton = useRef<HTMLButtonElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  // The browser lets you use nothing but this dialog while it's open. So it
+  // can't stay behind a view that hides it, or cover a dialog of the app.
+  const uncovered = useUi((s) => s.view === "collection" && s.modal === null);
+  if (fullscreen && !uncovered) setFullscreen(false);
+  useLayoutEffect(() => {
+    if (!fullscreen) return;
+    useUi.setState({ treeFullscreen: true });
+    return () => useUi.setState({ treeFullscreen: false });
+  }, [fullscreen]);
   useLayoutEffect(() => {
     const dialog = frame.current;
     if (!dialog) return;
