@@ -65,7 +65,19 @@ A restore has to bring back what was in the file, which the value the scanner re
 - **Earlier snapshots** hold only the value, and restore as before through `tags::restore_values`, which accepts any date text the file held. They can't be improved.
 - **One field never holds up another.** A failed batch is retried field by field, restored fields drop their snapshots, and the rest stay on record and are named in a `restore_incomplete` failure.
 
-Two cases aren't byte-identical: a file that had no ID3 tag keeps the empty one the write added, and padding can be shared differently from before.
+The field comes back byte for byte, but the file isn't always byte-identical. A write that needed more room than the tag had adds 2 KB of padding (ID3 and FLAC) or moves the audio (M4A), and a restore leaves the room that way. M4A padding can also end up split differently between `meta` and the atom after `moov`, and a file that had no ID3 tag keeps the empty one the write added.
+
+Measured on December 24, 2026, on clones: each file got a Comment and all 16 writable fields (more than any one write changes, so most ID3 tags outgrew their padding), then was restored. ffmpeg's decoded-audio MD5 matched before and after the write and the restore, and a Python checker sharing no code with Overtone compared everything the write shouldn't touch.
+
+| `local/` | Written and restored | Byte-identical | Larger (tag padding) | No ID3 tag before | Refused, untouched |
+| --- | --- | --- | --- | --- | --- |
+| MP3 (652) | 649 | 184 | 464 | 1 | 3 |
+| FLAC (366) | 366 | 358 | 8 | 0 | 0 |
+| M4A (69) | 69 | 69 | 0 | 0 | 0 |
+| WAV (61) | 61 | 12 | 46 | 3 | 0 |
+| AIFF (3) | 3 | 0 | 3 | 0 | 0 |
+
+No restore came back with different values or order. The larger files gained 2,049 to 4,434 bytes. The three refused MP3s are refused without these changes too: one has several `TKEY` frames, and in two lofty reads none of the genre or year that the file holds, so the re-read check fails. ffprobe can't open one WAV before or after (an empty `LIST` chunk).
 
 ### Release details
 
@@ -208,15 +220,14 @@ Restoring puts each field's items back as [Originals](#originals) describes, so 
 
 ### Measurements
 
-On December 24, 2026, each file was cloned with `cp -c`, given a Comment and all 17 writable fields (with non-ASCII text, a decimal BPM on every other file, and key, grouping, genre, and album artist cleared on every fifth), and then restored. A Python checker sharing no code with Overtone compared the atoms, chunk offsets, and audio bytes; ffmpeg's decoded-audio MD5 and Apple's `afinfo` had to match; and ffprobe had to read the new values.
+On December 24, 2026, each file was cloned with `cp -c`, given a Comment and all 16 writable fields (with non-ASCII text, a decimal BPM on every other file, and key, grouping, genre, and album artist cleared on every fifth), and then restored from its recorded originals. A Python checker sharing no code with Overtone compared the untouched items and atoms, chunk offsets, and audio bytes, ffmpeg's decoded-audio MD5 had to match, and `afinfo` and ffprobe had to open the result.
 
 | Files | Written and checked | Refused | Restored byte-identical |
 | --- | --- | --- | --- |
-| `local/` (69) | 69 | 0 | 55; the other 14 only in item order (the cleared fields) |
-| Generated with ffmpeg, `afconvert`, and `avconvert`, AAC and ALAC (14) | 12 | 2 (fragmented, `mdta` keys) | 11; one ffmpeg file lost its empty `ilst` |
-| Library (1,007) | 1,006 | 1 (fragmented) | 781; 200 differ only in item order (cleared fields), 9 in how padding is shared, 16 in size by at most 763 bytes |
+| `local/` (69) | 69 | 0 | 69 |
+| Library (1,007) | 1,006 | 1 (fragmented) | 956; the other 50 hold the same items in the same order |
 
-Items, atoms outside the tags, offsets, and audio matched in every written file, before and after. ffprobe reads no tags from one library file (its `meta` has no handler), before or after the write; Overtone's scanner reads it. The corpus has no ALAC, so ALAC is covered by the generated files only.
+Of the 50, 8 are the same size with the padding split differently between `meta` and the atom after `moov`. In 42 the write outgrew the padding and moved the audio, and the restored file is 44 to 846 bytes smaller than the original because the padding after `moov` isn't grown back. Every check passed on all 1,006 written files. The corpus has no ALAC, so ALAC is covered by generated files: an earlier run on 14 AAC and ALAC files from ffmpeg, `afconvert`, and `avconvert` wrote 12 and refused 2 (fragmented, `mdta` keys), and `ot meta apply` then `ot meta restore` returned generated ALAC and AAC files byte for byte.
 
 `crash_mid_write_leaves_a_valid_m4a_file` kills a child process 8 times while it rewrites offsets in a 2 MB M4A; the audio, offsets, and Serato items were intact each time. Layouts and refusals are covered by `tests/write_m4a.rs`, and generated atom trees and damaged files by `tests/write_m4a_properties.rs` (run once with `PROPTEST_CASES=3000`).
 
