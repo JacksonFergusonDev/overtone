@@ -108,7 +108,7 @@ Add `--flagged-only` to list only the files worth a second look.
 
 The audit flags tracks whose spectrum suggests a lossy source, such as an MP3 re-encoded as a high-bitrate file. Flags are only suggestions: listen and look at the spectrogram before you replace a file. Overtone never deletes or moves files based on a verdict.
 
-A **Pass** doesn't prove a file is good: an MP3 re-encoded from 192 kbps, or CD audio upsampled to 96 kHz, usually passes ([what the detector catches and misses](../engineering/spikes/lossless-detector-benchmark.md)).
+A **Pass** doesn't prove a file is good: an MP3 re-encoded from 192 kbps, or CD audio upsampled to 96 kHz, usually passes. The reverse happens too: an MP3 of a muffled recording, with nothing above about 12 kHz, can be flagged although nothing was re-encoded ([what the detector catches and misses](../engineering/spikes/lossless-detector-benchmark.md)).
 
 1. Open **Needs review** in the sidebar. It lists flagged tracks you haven't reviewed yet, worst first, and opens the quality inspector.
 2. The inspector shows the verdict, the reason, the estimated cutoff frequency, and a spectrogram with a dashed line at the cutoff. Press `L` to switch the spectrogram between a linear and a logarithmic frequency scale.
