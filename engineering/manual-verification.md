@@ -179,6 +179,7 @@ Do this on clones of M4A files that Serato has analyzed (so they carry cues and 
 - [ ] Music.app: the file plays, gapless playback still works (the `iTunSMPB` value is unchanged), and the title, Comment, BPM, and artwork show in Get Info.
 - [ ] A CDJ or XDJ plays a written M4A from a USB stick and shows its title and key.
 - [ ] `ot tag restore --write` and `ot meta restore --write` put the old values back in every app.
+- [ ] An M4A export copy (**Export a copy…**, AAC) shows the key, BPM, and label in the DJ apps.
 
 ## Field writes (meta apply)
 

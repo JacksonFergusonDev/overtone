@@ -7,6 +7,9 @@
 //! so a value the DJ set or accepted is in the copy. DJ software data
 //! (Serato cues and beatgrids in GEOB frames) is not carried over.
 //!
+//! ffmpeg's M4A muxer has no place for some fields (BPM, key, label, and
+//! others), so Overtone's own tag writer adds them to M4A copies.
+//!
 //! A player export ([`export_for_players`]) first checks each track against
 //! the chosen players (see [`crate::players`]): a file they already read is
 //! copied with its audio untouched (ffmpeg stream copy, new tags only), and
@@ -19,6 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use overtone_audio::analysis::Decoder;
+use overtone_audio::tags::{FieldEdit, accepts_value, write_fields};
 use overtone_ffmpeg::Ffmpeg;
 use overtone_fs::{FsError, ProtectedRoots};
 use overtone_library::Library;
@@ -172,6 +176,8 @@ struct Job {
     source_tags_on_stream: bool,
     duration_ms: Option<u64>,
     tags: Vec<(String, String)>,
+    /// Values written into an M4A copy after ffmpeg, which drops them.
+    m4a_tags: Vec<FieldEdit>,
     mode: Mode,
 }
 
@@ -267,6 +273,41 @@ fn tags_for(
         tags.push((key.to_string(), text));
     }
     Ok(tags)
+}
+
+/// The track's values that ffmpeg leaves out of an M4A.
+fn m4a_tags(
+    library: &Library,
+    track: TrackId,
+    container: AudioFormat,
+) -> Result<Vec<FieldEdit>, CoreError> {
+    if !matches!(container, AudioFormat::Aac | AudioFormat::Alac) {
+        return Ok(Vec::new());
+    }
+    Ok(library
+        .field_values(track)?
+        .into_iter()
+        .filter(|value| {
+            matches!(
+                value.field,
+                MetadataField::Remixer
+                    | MetadataField::Label
+                    | MetadataField::Bpm
+                    | MetadataField::Key
+                    | MetadataField::CatalogNumber
+                    | MetadataField::Isrc
+                    | MetadataField::ReleaseDate
+            )
+        })
+        .filter_map(|value| {
+            // A value a tag can't hold is left out, as for other formats.
+            let text = value.value.filter(|v| accepts_value(value.field, v))?;
+            Some(FieldEdit {
+                field: value.field,
+                value: Some(text),
+            })
+        })
+        .collect())
 }
 
 /// A destination path in `dir` named after the source, with " (2)" and so
@@ -591,6 +632,7 @@ fn job(
         ),
         duration_ms: track.properties.duration_ms,
         tags: tags_for(library, id, container)?,
+        m4a_tags: m4a_tags(library, id, container)?,
         mode,
     })
 }
@@ -645,6 +687,10 @@ fn run_jobs(
                         .job(&job.source, args)
                         .run(&AtomicBool::new(false), |_| {})
                         .map_err(|e| failed(&job.source, e.to_string()))?;
+                    if !job.m4a_tags.is_empty() {
+                        write_fields(roots, temp, &job.m4a_tags)
+                            .map_err(|e| failed(&job.source, e.to_string()))?;
+                    }
                     verify(job, temp).map_err(|e| failed(&job.source, e))
                 });
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
@@ -1058,6 +1104,49 @@ mod tests {
                 .iter()
                 .all(|n| !n.to_string_lossy().starts_with(".overtone-"))
         );
+    }
+
+    #[test]
+    fn m4a_exports_carry_the_fields_ffmpeg_drops() {
+        if Ffmpeg::locate().is_err() {
+            eprintln!("skipping: needs ffmpeg");
+            return;
+        }
+        let mut temp = TempLibrary::new();
+        let id = library_with_fixture(&mut temp, 16, 44_100);
+        for (field, value) in [
+            (MetadataField::Label, "The Label"),
+            (MetadataField::Key, "8A"),
+            (MetadataField::Bpm, "173.5"),
+            (MetadataField::Isrc, "GBAAA0000001"),
+        ] {
+            temp.library
+                .set_user_field(id, field, Some(value))
+                .expect("set");
+        }
+        let settings = ExportSettings {
+            format: ExportFormat::Aac,
+            bitrate_kbps: None,
+            sample_rate_hz: None,
+            bit_depth: None,
+        };
+        let report = export_tracks(
+            &temp.library,
+            &[id],
+            &temp.dir.path().join("out"),
+            &settings,
+            &ExportOptions::default(),
+            &|_| {},
+        )
+        .expect("export");
+        assert!(report.failures.is_empty(), "{report:?}");
+        let tags = overtone_audio::tags::read_metadata(Path::new(&report.exported[0].path))
+            .expect("read")
+            .tags;
+        assert_eq!(tags.label.as_deref(), Some("The Label"));
+        assert_eq!(tags.key.as_deref(), Some("8A"));
+        assert_eq!(tags.bpm, Some(173.5));
+        assert_eq!(tags.isrc.as_deref(), Some("GBAAA0000001"));
     }
 
     #[test]

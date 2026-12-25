@@ -66,7 +66,7 @@ Without `--player`, `--format` picks one format for every track:
 
 ## What the copies carry
 
-- Tags and artwork from the source, with the values you set or accepted in Overtone (see [Your metadata and where it came from](metadata.md)) in place of the file's.
+- Tags and artwork from the source, with the values you set or accepted in Overtone (see [Your metadata and where it came from](metadata.md)) in place of the file's. M4A copies also get the key, BPM, label, remixer, catalog number, ISRC, and release date that Overtone holds.
 - Not Serato, Rekordbox, or Traktor cue points, loops, or beatgrids. Analyze the copies in your DJ software, or use your DJ software's own export for a USB stick that keeps your cues.
 
 Each copy is decoded again before it's saved, to check its format, sample rate, and length, so a failed encode never leaves a broken file in the folder.
