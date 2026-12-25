@@ -267,6 +267,30 @@ fn a_damaged_time_is_reported_and_the_rest_still_counts() {
 }
 
 #[test]
+fn a_wrong_date_already_stored_does_not_fill_centuries_of_months() {
+    // The readers refuse such a time. This one is in the library already.
+    let library = imported(&[night(START, &["a"])]);
+    let year_9999 = 253_370_764_800_000;
+    let session = overtone_library::NewSession {
+        source_key: "far".to_owned(),
+        started_at: year_9999,
+        entries: vec![overtone_library::NewEntry {
+            loaded_at: year_9999,
+            released_at: Some(year_9999 + 200_000),
+            marked_played: Some(true),
+            title: Some("far".to_owned()),
+            ..overtone_library::NewEntry::default()
+        }],
+        ..overtone_library::NewSession::default()
+    };
+    library
+        .import_play_history("serato", &[], NOW, &[session])
+        .expect("import");
+    let found = all(&library);
+    assert_eq!((found.totals.plays, found.months.len()), (2, 2));
+}
+
+#[test]
 fn a_drive_from_another_computer_keeps_its_own_session() {
     // Both began in the same second and loaded the same deck.
     let mut serato = serato(&[night(START, &["a", "b"])]);
