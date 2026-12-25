@@ -93,7 +93,9 @@ export async function changeSetsFolder(
     await refreshSets(true);
     return true;
   } catch (error) {
-    useSets.setState({ folderError: errorMessage(error) });
+    useSets.setState({
+      folderError: `Couldn't ${remove ? "remove" : "add"} the folder: ${errorMessage(error)}`,
+    });
     return false;
   } finally {
     useSets.setState({ changingFolders: false });
@@ -110,7 +112,9 @@ export async function chooseSetsFolder(): Promise<void> {
     });
     if (typeof folder === "string") await changeSetsFolder(folder);
   } catch (error) {
-    useSets.setState({ folderError: errorMessage(error) });
+    useSets.setState({
+      folderError: `Couldn't open the folder picker: ${errorMessage(error)}`,
+    });
   }
 }
 

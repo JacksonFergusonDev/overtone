@@ -1,0 +1,1 @@
+- If a DJ sets folder can't be added or removed, **Sets** says why even while **Sets folders** is closed.

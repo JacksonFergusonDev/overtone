@@ -10,7 +10,7 @@ import type { DjSet } from "../bindings/DjSet";
 import { resetStores, renderApp } from "../test/render";
 import { backend, resetBackend } from "../test/backendMock";
 import { type TrackTags } from "../bindings/TrackTags";
-import { refreshSets, useSets } from "../store/sets";
+import { changeSetsFolder, refreshSets, useSets } from "../store/sets";
 
 vi.mock("../lib/backend", () => import("../test/backendMock"));
 
@@ -291,4 +291,18 @@ it("shows every set again when the filtered folder is removed", async () => {
     screen.getByRole("button", { name: /Festival recording/ }),
   ).toBeVisible();
   expect(screen.queryByText("No sets match.")).toBeNull();
+});
+
+it("shows why a folder wasn't added while the folder list is closed", async () => {
+  const { user } = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Sets" }));
+  await screen.findByRole("button", { name: /Festival recording/ });
+  backend.setAddFolder.mockRejectedValueOnce(new Error("no permission"));
+  await act(() => changeSetsFolder("/private"));
+  expect(
+    screen.getByText("Sets folders").closest("details"),
+  ).not.toHaveAttribute("open");
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent("Couldn't add the folder: no permission");
+  expect(alert).toBeVisible();
 });

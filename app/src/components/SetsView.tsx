@@ -27,6 +27,11 @@ function folderName(path: string): string {
   return path.split("/").filter(Boolean).at(-1) ?? path;
 }
 
+/** The list may be scrolled down when the menu bar adds a folder. */
+function showError(element: HTMLElement | null): void {
+  element?.scrollIntoView({ block: "nearest" });
+}
+
 function FolderSettings({
   folders,
   unavailable,
@@ -50,63 +55,70 @@ function FolderSettings({
   };
 
   return (
-    <details
-      className="card sets-folders"
-      open={folders.length === 0 || undefined}
-    >
-      <summary>Sets folders</summary>
-      <p className="dim">Choose the folder where you keep your recordings.</p>
-      {folders.map((folder) => (
-        <div className="sets-folder-row" key={folder}>
-          <span title={folder}>
-            {folder}
-            {unavailable.includes(folder) ? " (unavailable)" : ""}
-          </span>
+    <>
+      <details
+        className="card sets-folders"
+        open={folders.length === 0 || undefined}
+      >
+        <summary>Sets folders</summary>
+        <p className="dim">Choose the folder where you keep your recordings.</p>
+        {folders.map((folder) => (
+          <div className="sets-folder-row" key={folder}>
+            <span title={folder}>
+              {folder}
+              {unavailable.includes(folder) ? " (unavailable)" : ""}
+            </span>
+            <button
+              type="button"
+              className="btn btn-small"
+              disabled={busy}
+              onClick={() => void changeSetsFolder(folder, true)}
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+        {(!android || hasAndroidSetsFolderPicker()) && (
           <button
             type="button"
-            className="btn btn-small"
+            className="btn"
             disabled={busy}
-            onClick={() => void changeSetsFolder(folder, true)}
+            onClick={() => void pick()}
           >
-            Remove
+            Add folder
           </button>
-        </div>
-      ))}
-      {(!android || hasAndroidSetsFolderPicker()) && (
-        <button
-          type="button"
-          className="btn"
-          disabled={busy}
-          onClick={() => void pick()}
-        >
-          Add folder
-        </button>
-      )}
-      {android && (
-        <form
-          className="sets-folder-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void change(path);
-          }}
-        >
-          <input
-            value={path}
-            onChange={(event) => setPath(event.target.value)}
-            aria-label="Sets folder path"
-            placeholder="/storage/emulated/0/DJ Sets"
-          />
-          <button type="submit" className="btn" disabled={!path.trim() || busy}>
-            Add path
-          </button>
-        </form>
-      )}
+        )}
+        {android && (
+          <form
+            className="sets-folder-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void change(path);
+            }}
+          >
+            <input
+              value={path}
+              onChange={(event) => setPath(event.target.value)}
+              aria-label="Sets folder path"
+              placeholder="/storage/emulated/0/DJ Sets"
+            />
+            <button
+              type="submit"
+              className="btn"
+              disabled={!path.trim() || busy}
+            >
+              Add path
+            </button>
+          </form>
+        )}
+      </details>
+      {/* Not in the section, which is often closed. The menu bar adds folders too. */}
       {error && (
-        <p className="error-text" role="alert">
+        <p className="error-text" role="alert" ref={showError}>
           {error}
         </p>
       )}
-    </details>
+    </>
   );
 }
 

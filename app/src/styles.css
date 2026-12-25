@@ -6192,6 +6192,11 @@ fieldset.companion-prefs legend {
   font-size: 14px;
 }
 
+/* Folder errors name a path, which can be one long word. */
+.sets-browser > .error-text {
+  overflow-wrap: anywhere;
+}
+
 .sets-header {
   justify-content: space-between;
   padding: 0;
