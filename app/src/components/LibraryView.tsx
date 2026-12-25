@@ -1,16 +1,16 @@
 import { isAndroid } from "../lib/platform";
 import { Maximize2, Search, X } from "lucide-react";
 import { useHotkeys } from "react-hotkeys-hook";
-import { useRef } from "react";
-import {
-  LONG_INTRO_BARS,
-  type MissingFilter,
-  type MusicFilter,
-} from "../lib/filter";
+import { LONG_INTRO_BARS, type MusicFilter } from "../lib/filter";
 import { VERDICT_LABEL } from "../lib/format";
 import type { QualityVerdict } from "../lib/types";
 import { useLibrary } from "../store/library";
-import { auditionQuickDouble, goTo, openPalette } from "../store/actions";
+import {
+  auditionQuickDouble,
+  focusSearch,
+  goTo,
+  openPalette,
+} from "../store/actions";
 import {
   useGridReviewCount,
   useVibeMap,
@@ -22,6 +22,10 @@ import {
   openTrackInspect,
   setSelecting,
   showVibe,
+  toggleDirectOnly,
+  toggleFilter,
+  toggleMusicFilter,
+  toggleVerdictFilter,
   updateTable,
   useUi,
   type TableKey,
@@ -70,23 +74,12 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
   const vibeFilter = useUi((s) => s.vibeFilter);
   const directOnly = useUi((s) => s.vibeDirectOnly);
   const vibes = useVibeMap();
-  const inputRef = useRef<HTMLInputElement | null>(null);
 
-  useHotkeys(
-    ["slash", "mod+f"],
-    () => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    },
-    { scopes: "global", enabled: active, preventDefault: true },
-  );
-
-  const toggleVerdict = (verdict: QualityVerdict) => {
-    const verdicts = table.verdicts.includes(verdict)
-      ? table.verdicts.filter((v) => v !== verdict)
-      : [...table.verdicts, verdict];
-    updateTable(tableKey, { verdicts });
-  };
+  useHotkeys("slash", focusSearch, {
+    scopes: "global",
+    enabled: active,
+    preventDefault: true,
+  });
 
   const vibe =
     tableKey === "library" && vibeFilter !== null
@@ -98,7 +91,7 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
       <label className="search">
         <Search size={14} aria-hidden="true" />
         <input
-          ref={inputRef}
+          data-find
           type="search"
           aria-label="Search title, artist, album, or comment"
           placeholder="Search"
@@ -131,7 +124,7 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
                 type="button"
                 className={`chip verdict-chip verdict-${verdict}`}
                 aria-pressed={table.verdicts.includes(verdict)}
-                onClick={() => toggleVerdict(verdict)}
+                onClick={() => toggleVerdictFilter(tableKey, verdict)}
               >
                 {VERDICT_LABEL[verdict]}
               </button>
@@ -142,13 +135,7 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
           type="button"
           className="chip"
           aria-pressed={table.missing === "missing"}
-          onClick={() =>
-            updateTable(tableKey, {
-              missing: (table.missing === "missing"
-                ? "any"
-                : "missing") as MissingFilter,
-            })
-          }
+          onClick={() => toggleFilter(tableKey, "missing")}
         >
           Missing
         </button>
@@ -158,7 +145,7 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
             className="chip"
             aria-pressed={table.damaged}
             title="Tracks whose integrity check found decode errors in the music"
-            onClick={() => updateTable(tableKey, { damaged: !table.damaged })}
+            onClick={() => toggleFilter(tableKey, "damaged")}
           >
             Damaged <span className="chip-count">{damagedCount}</span>
           </button>
@@ -169,9 +156,7 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
             className="chip"
             aria-pressed={table.importProblems}
             title="Tracks DJ apps are likely to refuse to import: wrong extension, truncation, or broken tags"
-            onClick={() =>
-              updateTable(tableKey, { importProblems: !table.importProblems })
-            }
+            onClick={() => toggleFilter(tableKey, "importProblems")}
           >
             May not import <span className="chip-count">{importCount}</span>
           </button>
@@ -182,9 +167,7 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
             className="chip"
             aria-pressed={table.gridReview}
             title="Tracks where the two beat analyses disagree: check the grid by ear in the Visualizer"
-            onClick={() =>
-              updateTable(tableKey, { gridReview: !table.gridReview })
-            }
+            onClick={() => toggleFilter(tableKey, "gridReview")}
           >
             Check grid <span className="chip-count">{gridCount}</span>
           </button>
@@ -198,11 +181,7 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
                 className="chip"
                 aria-pressed={table.music === filter}
                 title={title}
-                onClick={() =>
-                  updateTable(tableKey, {
-                    music: table.music === filter ? "any" : filter,
-                  })
-                }
+                onClick={() => toggleMusicFilter(tableKey, filter)}
               >
                 {label}
               </button>
@@ -214,7 +193,7 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
             type="button"
             className="chip"
             aria-pressed={directOnly}
-            onClick={() => useUi.setState({ vibeDirectOnly: !directOnly })}
+            onClick={() => toggleDirectOnly()}
           >
             Direct tracks only
           </button>

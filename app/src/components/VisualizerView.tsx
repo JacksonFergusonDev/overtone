@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
+import { useViewCommands } from "../menu/registry";
 import {
   BlackHoleIcon,
   FractalIcon,
@@ -199,6 +200,27 @@ export function VisualizerView() {
     [director, wakeHud],
   );
 
+  const toggleShuffle = useCallback(() => {
+    setVisualizerScene(
+      useVisualizer.getState().scene === "shuffle"
+        ? director.currentScene
+        : "shuffle",
+    );
+    wakeHud();
+  }, [director, wakeHud]);
+
+  useViewCommands(active, {
+    "visualizer.next": { run: () => stepScene(1) },
+    "visualizer.previous": { run: () => stepScene(-1) },
+    "visualizer.shuffle": {
+      run: toggleShuffle,
+      checked: scene === "shuffle",
+    },
+    "visualizer.fullscreen": {
+      run: () => toggleFullscreen(),
+      checked: fullscreen,
+    },
+  });
   const hotkeys = { scopes: "global", enabled: active, preventDefault: true };
   useHotkeys("f", () => toggleFullscreen(), hotkeys, [toggleFullscreen]);
   useHotkeys(
@@ -211,19 +233,7 @@ export function VisualizerView() {
   const typed = { ...hotkeys, useKey: true };
   useHotkeys("]", () => stepScene(1), typed, [stepScene]);
   useHotkeys("[", () => stepScene(-1), typed, [stepScene]);
-  useHotkeys(
-    "s",
-    () => {
-      setVisualizerScene(
-        useVisualizer.getState().scene === "shuffle"
-          ? director.currentScene
-          : "shuffle",
-      );
-      wakeHud();
-    },
-    hotkeys,
-    [director, wakeHud],
-  );
+  useHotkeys("s", toggleShuffle, hotkeys, [toggleShuffle]);
 
   // Like a video player, keep the display on while the Visualizer plays.
   const awake = active && playing;

@@ -1,6 +1,7 @@
 import { Maximize2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
+import { useViewCommands } from "../menu/registry";
 import { errorMessage, imageSrc } from "../lib/backend";
 import {
   formatAudio,
@@ -296,7 +297,11 @@ export function Inspector() {
     scopes: "inspector",
     enabled: Boolean(analyzed),
   });
-  useHotkeys("l", () => setLog((value) => !value), { scopes: "inspector" });
+  const toggleLog = () => setLog((value) => !value);
+  useHotkeys("l", toggleLog, { scopes: "inspector" });
+  useViewCommands(track !== undefined, {
+    "spectrogram.log": { run: toggleLog, checked: log },
+  });
 
   return (
     <aside className="inspector" aria-label="Inspector">

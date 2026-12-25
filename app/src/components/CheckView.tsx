@@ -1,4 +1,3 @@
-import { open } from "@tauri-apps/plugin-dialog";
 import {
   Archive,
   ArrowLeft,
@@ -42,6 +41,8 @@ import type { CheckedFile, Track } from "../lib/types";
 import {
   cancelCheck,
   checkSpectrogramKey,
+  chooseCheckFiles,
+  chooseCheckFolders,
   clearCheck,
   closeCheckInspect,
   ensureCheckForensics,
@@ -63,6 +64,7 @@ import {
   togglePlay,
   usePlayer,
 } from "../store/player";
+import { useViewCommands } from "../menu/registry";
 import { useUi } from "../store/ui";
 import { VerdictBadge } from "./Badges";
 import { SecondOpinionFacts } from "./Inspector";
@@ -72,22 +74,6 @@ import {
 } from "./InteractiveSpectrogram";
 import { InfoButton } from "./InfoButton";
 import { CheckIcon } from "./icons";
-
-const AUDIO_AND_ARCHIVE_EXTENSIONS = [
-  "flac",
-  "wav",
-  "aiff",
-  "aif",
-  "alac",
-  "mp3",
-  "aac",
-  "m4a",
-  "ogg",
-  "opus",
-  "wma",
-  "zip",
-  "7z",
-];
 
 function formatCheckedAudio(item: CheckedFile): string {
   const parts: string[] = [];
@@ -244,6 +230,33 @@ function CheckInspectBody({
       zoomViewport(prev, { timeFactor: factor, freqFactor: factor }),
     );
   };
+
+  useViewCommands(isActive, {
+    "spectrogram.zoomIn": { run: () => zoomBy(1.5) },
+    "spectrogram.zoomOut": { run: () => zoomBy(1 / 1.5), enabled: zoomed },
+    "spectrogram.reset": {
+      run: () => setViewport(FULL_VIEWPORT),
+      enabled: zoomed,
+    },
+    "spectrogram.log": { run: () => setLogScale(!log), checked: log },
+    "spectrogram.cutoff": {
+      run: () => setShowCutoff((v) => !v),
+      enabled: item.report.cutoff_hz != null,
+      checked: showCutoff,
+    },
+    "spectrogram.evidence": {
+      run: () => setEvidenceOverride(!showEvidence),
+      checked: showEvidence,
+    },
+    "spectrogram.profile": {
+      run: () => setProfileOverride(!showProfile),
+      checked: showProfile,
+    },
+    "spectrogram.guides": {
+      run: () => setShowGuides((v) => !v),
+      checked: showGuides,
+    },
+  });
 
   useHotkeys("l", () => setLogScale(!log), {
     scopes: "inspector",
@@ -666,20 +679,7 @@ export function CheckView() {
       setPicking(openAndroidCheckPicker("files"));
       return;
     }
-    const picked = await open({
-      multiple: true,
-      directory: false,
-      title: "Check audio files or archives",
-      filters: [
-        {
-          name: "Audio & Archives",
-          extensions: AUDIO_AND_ARCHIVE_EXTENSIONS,
-        },
-      ],
-    });
-    if (!picked) return;
-    const paths = Array.isArray(picked) ? picked : [picked];
-    if (paths.length > 0) void runCheck(paths);
+    await chooseCheckFiles();
   };
 
   const pickFolders = async () => {
@@ -687,14 +687,7 @@ export function CheckView() {
       setPicking(openAndroidCheckPicker("folder"));
       return;
     }
-    const picked = await open({
-      multiple: true,
-      directory: true,
-      title: "Check folder for audio quality",
-    });
-    if (!picked) return;
-    const paths = Array.isArray(picked) ? picked : [picked];
-    if (paths.length > 0) void runCheck(paths);
+    await chooseCheckFolders();
   };
 
   const progressText =

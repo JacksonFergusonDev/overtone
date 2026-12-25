@@ -19,6 +19,7 @@
       ]
     },
     "allow-app-status",
+    "allow-menu-state",
     "allow-list-tracks",
     "allow-get-track",
     "allow-find-duplicates",

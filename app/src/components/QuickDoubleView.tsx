@@ -56,7 +56,11 @@ import { sortTracks } from "../lib/sort";
 import { useHistory } from "../store/history";
 import { comparePaths } from "../lib/vibes";
 import { canvasSize, clampTime, timeToX, xToTime } from "../lib/waveform";
-import { openTracksInQuickDouble, queueTracks } from "../store/actions";
+import {
+  focusSearch,
+  openTracksInQuickDouble,
+  queueTracks,
+} from "../store/actions";
 import { openContextMenu } from "../store/contextMenu";
 import { useLibrary } from "../store/library";
 import { useMusicMap } from "../store/musicMaps";
@@ -85,6 +89,8 @@ import {
   swapDoubleDecks,
   toggleDeckSolo,
   toggleDoublePlay,
+  toggleStretchMode,
+  toggleTune,
   toggleVocalDucking,
   useQuickDouble,
 } from "../store/quickDouble";
@@ -1038,8 +1044,7 @@ export function QuickDoubleView() {
   // On a phone the controls fold into a sheet under the candidate list.
   const phone = useMediaQuery(PHONE_LAYOUT);
 
-  const [tuneOpen, setTuneOpen] = useState(false);
-  const searchRef = useRef<HTMLInputElement | null>(null);
+  const tuneOpen = useQuickDouble((s) => s.tuneOpen);
   const customized = useMemo(
     () => isTransitionCustomized(transition),
     [transition],
@@ -1055,16 +1060,8 @@ export function QuickDoubleView() {
   useHotkeys("b", () => toggleDeckSolo("b"), scoped);
   useHotkeys("x", () => flipBassOwner(), scoped);
   useHotkeys("e", () => cycleTransitionPreset(), scoped);
-  useHotkeys("t", () => setTuneOpen((open) => !open), scoped);
-  useHotkeys(
-    "m",
-    () =>
-      setDoubleStretchMode(
-        stretchMode === "master_tempo" ? "repitch" : "master_tempo",
-      ),
-    scoped,
-    [stretchMode],
-  );
+  useHotkeys("t", toggleTune, scoped);
+  useHotkeys("m", toggleStretchMode, scoped);
   useHotkeys(
     ["r", "shift+r"],
     (event) => jumpDoublePreRoll(event.shiftKey ? 16 : 8),
@@ -1091,14 +1088,7 @@ export function QuickDoubleView() {
     (event) => shiftDeckBBars(event.shiftKey || event.key === "}" ? 4 : 1),
     { ...scoped, useKey: true, delimiter: "|" },
   );
-  useHotkeys(
-    ["slash", "mod+f"],
-    () => {
-      searchRef.current?.focus();
-      searchRef.current?.select();
-    },
-    scoped,
-  );
+  useHotkeys("slash", focusSearch, scoped);
 
   const trackA = trackAId !== null ? tracks.get(trackAId) : undefined;
   const trackB = trackBId !== null ? tracks.get(trackBId) : undefined;
@@ -1348,7 +1338,7 @@ export function QuickDoubleView() {
             aria-expanded={tuneOpen}
             aria-controls="qd-fine-tune"
             title="Toggle Fine-Tune transition parameters (T)"
-            onClick={() => setTuneOpen((open) => !open)}
+            onClick={toggleTune}
           >
             <SlidersHorizontal size={12} aria-hidden="true" />
             Tune
@@ -1697,7 +1687,7 @@ export function QuickDoubleView() {
             <label className="search qd-cand-search">
               <Search size={13} aria-hidden="true" />
               <input
-                ref={searchRef}
+                data-find
                 type="search"
                 aria-label="Search library for Deck A"
                 placeholder="Search tracks"
@@ -1793,7 +1783,7 @@ export function QuickDoubleView() {
             <label className="search qd-cand-search">
               <Search size={13} aria-hidden="true" />
               <input
-                ref={searchRef}
+                data-find
                 type="search"
                 aria-label="Filter Deck B candidates"
                 placeholder="Filter candidates"

@@ -24,6 +24,7 @@
 - [ffmpeg as a child process](decisions/ffmpeg.md)
 - [Worktree build folders](decisions/worktree-build-folders.md)
 - [Linux desktop app](decisions/linux-desktop.md)
+- [macOS menu bar](decisions/macos-menu-bar.md)
 - [Metadata lookup](decisions/metadata-lookup.md)
 - [Import check: what DJ app importers refuse](decisions/import-check.md)
 - [Lossless conversion to FLAC](decisions/lossless-conversion.md)

@@ -145,7 +145,7 @@ Each deck's anchor menu lists every detected drop alongside any Serato hot cues 
 The inspector (`I`) also shows, below the quality section, everything Overtone knows about the focused track.
 
 - **Sound:** loudness (LUFS), true peak, loudness range, clipping, and silence before the music, measured by the audit. **Check the file** decodes the whole track with ffmpeg and reports decode errors. Errors only in junk at the very start or end are called out separately, because the music itself is fine. Below that, the scan's import check lists anything DJ apps may refuse, and **Repair…** writes a fixed copy when the problem can be fixed without touching the audio.
-- **Metadata:** each field shows where its value came from: **file**, **you**, or the lookup service you accepted it from. Choose **Edit** to set your own value, which rescans never replace, and **Revert** to go back to the file's value. **Show all fields** includes empty ones. A dot marks values the audio file doesn't hold yet; **Write to file…** shows the changes and writes them after you confirm, and **Restore the file's original values** undoes that. See [Write your values into your files](metadata.md#write-your-values-into-your-files).
+- **Metadata:** each field shows where its value came from: **file**, **you**, or the lookup service you accepted it from. Choose **Edit** to set your own value, which rescans never replace, and **Revert** to go back to the file's value. **Show all fields** includes empty ones. A dot marks values the audio file doesn't hold yet; **Write to file…** shows the changes and writes them after you confirm, and **Restore the file's original values…** undoes that, after you confirm. See [Write your values into your files](metadata.md#write-your-values-into-your-files).
 - **Suggestions:** **Look this track up** searches MusicBrainz, and AcoustID and Discogs once you add keys in Settings. Each result waits here with its source and match strength. Choose **Accept** (or **Replace** when it would change a value you already have) or **Reject**. Rejected values never come back. Lookups never touch Comment, Grouping, or your Genre.
 - **Files:** pick a format and choose **Export a copy…** to write a copy into a folder you pick, with your tags and artwork ([Export copies](export.md)). For WAV and AIFF tracks, **Convert to FLAC…** shows what carries over and writes a verified FLAC beside the original ([Convert to FLAC](convert.md)). The original stays the track your DJ software uses; **Discard the copy** deletes the new file.
 
@@ -172,9 +172,20 @@ If Overtone or your Mac stops during a sync, Overtone finishes or undoes the syn
 - **The files have changed since:** Overtone leaves them alone. Choose **Keep current files…** to carry on with them. The files from before the sync stay in the backup folder.
 - **The Rekordbox database is damaged:** this can happen if Rekordbox opens at the exact moment Overtone replaces its database. Keeping the current files doesn't repair it. Choose **Restore backup…** to go back to the database from before the sync.
 
+## The menu bar
+
+On a Mac, the menu bar has Overtone's views and most of its actions and settings. An item does the same as its button in the window, so anything that changes your files or a DJ app's library still shows its preview or asks first. Items turn gray when they don't apply, for example while a dialog is open or no track is selected.
+
+- **Track** acts on the tracks selected in the table, or on the one in the **Track inspector**. Most of its items need exactly one track.
+- **Vibe** acts on the vibe chosen in the sidebar.
+- **Library** starts work on the whole library. **Preview Sync** only previews: check the changes in **Sync**, then choose **Apply** there.
+- **Edit > Undo** undoes typing. **Undo Last Tag or Review** undoes a vibe drop or a review, while its message shows.
+
+The Linux and Android apps have no menu bar.
+
 ## Keyboard shortcuts
 
-Shortcuts don't fire while you're typing in a text field.
+Shortcuts without `⌘` don't fire while you're typing in a text field. On a Mac, the menu bar runs most `⌘` shortcuts, and those also work while you type. On Linux, use `Ctrl` for `⌘` and `Alt` for `⌥`; there, of these only `Ctrl K` works in a text field.
 
 ### Playback
 
@@ -187,6 +198,7 @@ Shortcuts don't fire while you're typing in a text field.
 | `Shift Q` | Play the selected tracks next |
 | `←` / `→` | Seek back or forward 5 seconds |
 | `Shift ←` / `Shift →` | Seek back or forward 30 seconds |
+| `⌘ L` | Inspect the playing track, or open the playing set |
 | `1` to `9` | Jump to 10% to 90% of the track |
 | `⌥ ←` / `⌥ →` | Previous or next phrase (2 bars), once the track has a map |
 | `⌥ Shift ←` / `⌥ Shift →` | Previous or next section, once the track has a map |
@@ -204,7 +216,7 @@ These work when the table has focus (open it with `⌘ 1` or `⌘ 2`, click a ro
 | `Enter` | Play the focused track |
 | `⌘ A` | Select every track shown |
 | `Esc` | Clear the selection |
-| `/` or `⌘ F` | Search the table |
+| `/` or `⌘ F` | Search the table. Also works in **Quick Double**, and `⌘ F` in **Sets** |
 | `Shift F10` | Open the menu for the focused track |
 
 ### Tagging
@@ -234,8 +246,8 @@ These work while the full-page **Track inspector** is open. You can also scroll 
 
 | Keys | Action |
 | --- | --- |
-| `+` / `-` | Zoom in or out on the spectrogram |
-| `0` | Reset spectrogram zoom |
+| `+` / `-` or `⌘ =` / `⌘ -` | Zoom in or out on the spectrogram |
+| `0` or `⌘ 0` | Reset spectrogram zoom |
 | `[` / `]` | Previous or next track in the list |
 | `Esc` | Reset zoom, or return to the previous view |
 
@@ -273,6 +285,13 @@ These work while the **Visualizer** is open. You can also double-click the canva
 | `[` / `]` | Previous or next visualizer |
 | `S` | Turn **Shuffle** on or off |
 
+### Library
+
+| Keys | Action |
+| --- | --- |
+| `⌘ N` | New vibe |
+| `⌘ O` | Add a music folder |
+
 ### Views
 
 | Keys | Action |
@@ -280,7 +299,7 @@ These work while the **Visualizer** is open. You can also double-click the canva
 | `⌘ 1` | All Tracks |
 | `⌘ 2` | Needs review |
 | `⌘ 3` | Sync |
-| `⌘ 4` | Settings |
+| `⌘ ,` or `⌘ 4` | Settings |
 | `⌘ 5` | Quick Double |
 | `⌘ 6` | Sets |
 | `⌘ 7` | Check |
