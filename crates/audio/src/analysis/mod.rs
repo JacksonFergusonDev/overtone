@@ -23,6 +23,8 @@ mod embedded_model;
 pub mod fingerprint;
 pub mod frame_grid;
 pub mod key;
+#[doc(hidden)]
+pub mod record;
 pub mod second_opinion;
 pub(crate) mod source;
 mod spectrogram;
@@ -116,6 +118,9 @@ pub struct Analysis {
     /// The estimated key when [`AnalysisOptions::key`] was set: `None`
     /// inside for silence, or a sample rate too low to analyse.
     pub key: Option<Option<MusicalKey>>,
+    /// The spectral summaries the verdict was drawn from, for
+    /// [`record::SpectralRecord`].
+    pub(crate) summary: spectrum::Summary,
 }
 
 /// Samples below this magnitude (-60 dBFS) count as silence.
@@ -679,6 +684,7 @@ fn analyze_source(
         key: options
             .key
             .then(|| key_analyzer.and_then(key::KeyAnalyzer::finish)),
+        summary,
     })
 }
 
