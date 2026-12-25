@@ -5,8 +5,7 @@
 //! adds two things to [`overtone_fs::journal`]: the app must be closed, and
 //! the sync history says what happened. [`recover`] runs when the desktop app
 //! starts, when its Sync view opens, and before each write. See
-//! "Interrupted writes and restoring backups" in
-//! `engineering/decisions/dj-software-sync.md`.
+//! `engineering/decisions/interrupted-writes.md`.
 
 use std::path::{Path, PathBuf};
 

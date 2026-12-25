@@ -7,8 +7,8 @@
 //! partway is finished later. So restoring that second backup undoes it.
 //!
 //! Where files go comes from the kind of backup and its target, never from
-//! file paths stored in the backup. See "Interrupted writes and restoring
-//! backups" in `engineering/decisions/dj-software-sync.md`.
+//! file paths stored in the backup. See
+//! `engineering/decisions/interrupted-writes.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
