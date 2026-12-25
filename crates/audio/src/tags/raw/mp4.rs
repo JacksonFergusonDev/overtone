@@ -407,6 +407,7 @@ fn walk_moov(layout: &mut Mp4Layout) -> Result<(), RawError> {
             b"trak" => walk_trak(layout, atom)?,
             b"udta" => {
                 layout.udta.get_or_insert(atom);
+                refuse_nested_item_locations(&layout.moov, atom)?;
                 let (kids, _) = children(&layout.moov, atom.body(), true)?;
                 metas.extend(
                     kids.into_iter()
@@ -499,7 +500,22 @@ fn item(buf: &[u8], atom: Atom) -> Result<Item, RawError> {
     Ok(Item { key, bytes, data })
 }
 
+/// Refuses `iloc` in any `meta` atom directly under `parent`, or under a
+/// `udta` there.
+fn refuse_nested_item_locations(buf: &[u8], parent: Atom) -> Result<(), RawError> {
+    let (kids, _) = children(buf, parent.body(), true)?;
+    for kid in kids {
+        match &kid.kind {
+            b"meta" => refuse_item_locations(buf, kid)?,
+            b"udta" => refuse_nested_item_locations(buf, kid)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn walk_trak(layout: &mut Mp4Layout, trak: Atom) -> Result<(), RawError> {
+    refuse_nested_item_locations(&layout.moov, trak)?;
     let mut level = vec![trak];
     for kind in [b"mdia", b"minf", b"stbl"] {
         let mut next = Vec::new();

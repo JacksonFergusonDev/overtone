@@ -560,10 +560,6 @@ pub(crate) fn verify_payload(
 }
 
 #[cfg(test)]
-#[path = "../../tests/common/m4a.rs"]
-mod m4a_files;
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::tags::raw::id3v2::tests::{build_tag, comm};
@@ -703,7 +699,7 @@ mod tests {
     // Each fault below is put into a copy the writer or restorer made, which
     // passes as it is, so a check that stops running fails a test here.
 
-    use super::m4a_files::{M4a, serato_items, text_item, tmpo_item};
+    use crate::tags::m4a_files::{M4a, serato_items, text_item, tmpo_item};
     use crate::tags::{FieldEdit, Original};
     use crate::tags::{capture_original, restore_originals, write_comment, write_fields};
     use overtone_fs::ProtectedRoots;

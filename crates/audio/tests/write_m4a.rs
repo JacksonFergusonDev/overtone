@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use common::m4a::{
-    Contents, M4a, Meta, MetaKind, Udta, atom, data, item_name, itunes_item, pair_item, read,
+    Contents, M4a, Meta, MetaKind, Udta, atom, data, hdlr, item_name, itunes_item, pair_item, read,
     serato_items, text_item, tmpo_item,
 };
 use overtone_audio::AudioError;
@@ -758,6 +758,16 @@ fn unsupported_layouts_are_refused() {
         spec.build()
     };
     let appended = |tail: &[u8]| [base().build(), tail.to_vec()].concat();
+    // A `meta` atom with an `iloc` among the usual children.
+    let located = || {
+        let body = [
+            vec![0; 4],
+            hdlr(b"mdir"),
+            atom(b"ilst", &[]),
+            atom(b"iloc", &[0; 8]),
+        ];
+        atom(b"meta", &body.concat())
+    };
     let cases: Vec<(&str, Vec<u8>, &str)> = vec![
         ("moof", appended(&atom(b"moof", &[0; 8])), "fragmented"),
         ("mfra", appended(&atom(b"mfra", &[0; 8])), "fragmented"),
@@ -816,6 +826,34 @@ fn unsupported_layouts_are_refused() {
                 ..base()
             }),
             "",
+        ),
+        (
+            "iloc in udta",
+            spec_bytes(M4a {
+                udta: Some(Udta {
+                    meta: None,
+                    others: located(),
+                    terminator: false,
+                }),
+                ..base()
+            }),
+            "iloc",
+        ),
+        (
+            "iloc in a track",
+            spec_bytes(M4a {
+                moov_extra: atom(b"trak", &located()),
+                ..base()
+            }),
+            "iloc",
+        ),
+        (
+            "iloc under a track's udta",
+            spec_bytes(M4a {
+                moov_extra: atom(b"trak", &atom(b"udta", &located())),
+                ..base()
+            }),
+            "iloc",
         ),
         ("mdta keys", with_meta(|m| m.handler = *b"mdta"), ""),
         ("two moovs", appended(&atom(b"moov", &[])), ""),
@@ -884,6 +922,70 @@ fn unsupported_layouts_are_refused() {
         assert!(error.contains(reason), "{name}: {error}");
         assert_eq!(file.bytes(), bytes, "{name} was changed");
     }
+}
+
+/// The offset tables after `udta` move within `moov` as it grows.
+#[test]
+fn tracks_after_udta_keep_their_offsets() {
+    for co64 in [false, true] {
+        let spec = M4a {
+            udta_first: true,
+            co64,
+            traks: 2,
+            top_padding: None,
+            udta: Some(no_padding()),
+            ..M4a::default()
+        };
+        let file = File::new(&spec.build());
+        let before = file.contents();
+        let originals = file.capture(&[F::Comment]);
+        file.comment(Some(&"long ".repeat(5000))).unwrap();
+        let after = file.contents();
+        assert_eq!(before.chunks, after.chunks, "co64: {co64}");
+        assert_eq!(before.mdats, after.mdats);
+        file.restore(&originals);
+        assert_eq!(file.bytes(), file.original);
+    }
+}
+
+#[test]
+fn a_replaced_value_keeps_its_items_locale() {
+    let locale = [0x15, 0xC7, 0, 7];
+    let mut body = 1u32.to_be_bytes().to_vec();
+    body.extend(locale);
+    body.extend_from_slice(b"Old");
+    let item = atom(b"\xa9grp", &atom(b"data", &body));
+    let file = File::new(&M4a::with_items(vec![item]).build());
+    file.fields(&[(F::Grouping, Some("New"))]).unwrap();
+    let mut wanted = 1u32.to_be_bytes().to_vec();
+    wanted.extend(locale);
+    wanted.extend_from_slice(b"New");
+    assert!(
+        file.contents()
+            .items
+            .contains(&atom(b"\xa9grp", &atom(b"data", &wanted)))
+    );
+}
+
+/// The verifier looks each offset table up without searching them all,
+/// which took half a minute for half this many.
+#[test]
+fn a_great_many_offset_tables_are_checked_quickly() {
+    let table = atom(b"stco", &[0; 8]);
+    let tables = table.repeat(60_000);
+    let trak = atom(
+        b"trak",
+        &atom(b"mdia", &atom(b"minf", &atom(b"stbl", &tables))),
+    );
+    let spec = M4a {
+        moov_extra: trak.repeat(8),
+        ..M4a::default()
+    };
+    let file = File::new(&spec.build());
+    let started = std::time::Instant::now();
+    file.comment(Some("x")).unwrap();
+    // Under a second with a binary search, two minutes searching them all.
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
 }
 
 /// An offset table that points outside the audio cannot be moved safely.

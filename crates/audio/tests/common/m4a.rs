@@ -102,6 +102,8 @@ pub struct M4a {
     pub large_mdat: bool,
     /// The last `mdat` has size 0: it runs to the end of the file.
     pub mdat_to_end: bool,
+    /// Puts `udta` ahead of the tracks, so their offset tables follow it.
+    pub udta_first: bool,
     /// Atoms appended to `moov`, and to the top level before `mdat`.
     pub moov_extra: Vec<u8>,
     pub top_extra: Vec<u8>,
@@ -172,6 +174,7 @@ impl Default for M4a {
             large_moov: false,
             large_mdat: false,
             mdat_to_end: false,
+            udta_first: false,
             moov_extra: Vec::new(),
             top_extra: Vec::new(),
             stbl_extra: Vec::new(),
@@ -287,11 +290,16 @@ impl M4a {
         }
         mvhd.resize(100, 0);
         let mut body = atom(b"mvhd", &mvhd);
+        if self.udta_first {
+            body.extend(self.udta_bytes());
+        }
         for trak in 0..self.traks {
             let per = self.chunks_per_trak;
             body.extend(self.trak(&offsets[trak * per..(trak + 1) * per]));
         }
-        body.extend(self.udta_bytes());
+        if !self.udta_first {
+            body.extend(self.udta_bytes());
+        }
         body.extend_from_slice(&self.moov_extra);
         if self.large_moov {
             large(b"moov", &body)

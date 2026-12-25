@@ -13,6 +13,9 @@
 
 mod embedded;
 mod fields;
+#[cfg(test)]
+#[path = "../../tests/common/m4a.rs"]
+mod m4a_files;
 mod meta;
 mod mp4;
 mod original;

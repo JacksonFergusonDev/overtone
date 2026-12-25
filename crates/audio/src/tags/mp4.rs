@@ -190,6 +190,15 @@ fn text_of(items: &[Item], key: &ItemKey) -> Option<String> {
     item.data.iter().find_map(decode_text)
 }
 
+/// What `tmpo` holds for `bpm`: the nearest whole number, or nothing for a
+/// BPM that rounds to zero.
+pub(crate) fn tempo(bpm: f64) -> Option<u16> {
+    let rounded = bpm.round();
+    // `parse_bpm` keeps BPMs below 1000.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    (rounded >= 1.0).then_some(rounded as u16)
+}
+
 /// The BPM items: `tmpo` holds the rounded number every DJ app reads, and
 /// the freeform `BPM`, which the scanner prefers, holds decimals.
 fn bpm_op(items: &[Item], value: Option<&str>) -> Result<Op, String> {
@@ -201,20 +210,18 @@ fn bpm_op(items: &[Item], value: Option<&str>) -> Result<Op, String> {
         });
     };
     let bpm = parse_bpm(text).ok_or_else(|| format!("{text:?} isn't a BPM"))?;
-    let rounded = bpm.round();
+    let rounded = tempo(bpm);
     let fractional = |bpm: f64| bpm.fract() != 0.0;
     let mut write = Vec::new();
-    // `parse_bpm` keeps BPMs below 1000.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    if rounded >= 1.0 {
-        write.push((atom_key(*b"tmpo"), Value::Tempo(rounded as u16)));
+    if let Some(rounded) = rounded {
+        write.push((atom_key(*b"tmpo"), Value::Tempo(rounded)));
     }
     let precise = freeform("BPM");
     let existing = text_of(items, &precise);
     // A freeform BPM that only carried decimals goes when there are none; a
     // whole one the file already had is kept in step.
     let keep = fractional(bpm)
-        || rounded < 1.0
+        || rounded.is_none()
         || existing.is_some_and(|old| parse_bpm(&old).is_none_or(|old| !fractional(old)));
     if keep {
         write.push((precise, Value::Text(text.to_string())));
@@ -996,4 +1003,57 @@ pub(super) fn check(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tags::m4a_files::{M4a, Meta, Udta};
+    use crate::tags::raw::{self, Container};
+
+    /// A 32-bit chunk offset can't follow audio past 4 GiB, and must not
+    /// wrap around to the start of the file. Offsets this large need no
+    /// real file: the splice takes them from the layout.
+    #[test]
+    fn refuses_to_wrap_a_chunk_offset_past_4_gib() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let path = dir.path().join("a.m4a");
+        let spec = M4a {
+            top_padding: None,
+            udta: Some(Udta {
+                meta: Some(Meta {
+                    padding: None,
+                    ..Meta::default()
+                }),
+                ..Udta::default()
+            }),
+            ..M4a::default()
+        };
+        std::fs::write(&path, spec.build()).expect("write");
+        let mut layout = raw::inspect(&path, Container::Mp4)
+            .expect("walk")
+            .mp4
+            .expect("atoms");
+        let file_len = std::fs::metadata(&path).expect("stat").len();
+        let items = edited_items(&layout.items, &[comment_op(Some(&"x".repeat(100)))])
+            .expect("plan")
+            .expect("changed");
+        let at = layout.tables[0].at;
+        let spliced = |layout: &Mp4Layout| {
+            let mut src = File::open(&path).expect("open");
+            let mut out = Vec::new();
+            splice(&mut src, &mut out, file_len, layout, Some(items.clone())).map(|()| out)
+        };
+
+        layout.moov[at..at + 4].copy_from_slice(&(u32::MAX - 50).to_be_bytes());
+        let error = spliced(&layout).expect_err("past 4 GiB").0;
+        assert!(error.contains("4 GiB"), "{error}");
+
+        // One that still fits moves with the audio.
+        layout.moov[at..at + 4].copy_from_slice(&(u32::MAX - 1000).to_be_bytes());
+        let out = spliced(&layout).expect("fits");
+        let grown = u32::try_from(out.len() as u64 - file_len).expect("small");
+        let moved = (u32::MAX - 1000 + grown).to_be_bytes();
+        assert!(out.windows(4).any(|w| w == moved));
+    }
 }
