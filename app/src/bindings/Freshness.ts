@@ -6,7 +6,8 @@ export type Freshness = {
  */
 sets: number, 
 /**
- * Tracks in those sets, once per set, and those never played before.
+ * Tracks in those sets, once per set, and those the record
+ * doesn't have before.
  */
 tracks: number, new_tracks: number, 
 /**

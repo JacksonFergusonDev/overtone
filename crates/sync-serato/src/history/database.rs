@@ -3,9 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use rusqlite::types::Value;
 use rusqlite::{Connection, OpenFlags};
 
-use super::{HistoryEntry, HistorySession, clean, file_name_of, positive};
+use super::{HistoryEntry, HistorySession, Times, clean, file_name_of, positive};
 use crate::SeratoError;
 
 /// Without these a table isn't one this reader knows.
@@ -63,11 +64,24 @@ pub fn history_is_intact(path: &Path) -> bool {
 ///
 /// Columns this Serato version lacks read as empty. Nothing here needs
 /// Serato's own collations or functions, which only its triggers use.
-pub fn read_history_database(path: &Path) -> Result<Vec<HistorySession>, SeratoError> {
-    read(path).map_err(|err| invalid(path, &err))
+///
+/// A load whose time can't be right, going by `now` in Unix seconds, is left
+/// out. The second value says so.
+pub fn read_history_database(
+    path: &Path,
+    now: i64,
+) -> Result<(Vec<HistorySession>, Option<String>), SeratoError> {
+    let mut times = Times::until(now);
+    let sessions = read(path, &mut times).map_err(|err| invalid(path, &err))?;
+    Ok((sessions, times.damage()))
 }
 
-fn read(path: &Path) -> rusqlite::Result<Vec<HistorySession>> {
+/// A stored time. What isn't a number becomes one no time can be.
+fn time(value: Option<Value>) -> Option<i64> {
+    value.map(|value| number(value).unwrap_or(i64::MAX))
+}
+
+fn read(path: &Path, times: &mut Times) -> rusqlite::Result<Vec<HistorySession>> {
     let conn = open(path)?;
     let mut sessions: Vec<(i64, HistorySession)> = conn
         .prepare("SELECT id, start_time, end_time FROM history_session ORDER BY start_time, id")?
@@ -75,8 +89,8 @@ fn read(path: &Path) -> rusqlite::Result<Vec<HistorySession>> {
             Ok((
                 row.get(0)?,
                 HistorySession {
-                    started_at: row.get(1)?,
-                    ended_at: positive(row.get(2)?),
+                    started_at: times.check(time(row.get(1)?)).unwrap_or(0),
+                    ended_at: times.check(time(row.get(2)?)),
                     ..HistorySession::default()
                 },
             ))
@@ -128,7 +142,9 @@ fn read(path: &Path) -> rusqlite::Result<Vec<HistorySession>> {
         else {
             continue;
         };
-        let loaded_at: i64 = row.get(1)?;
+        let Some(loaded_at) = times.check(time(row.get(1)?)) else {
+            continue;
+        };
         let portable: String = row.get(3)?;
         let mount: Option<String> = row.get(4)?;
         let streamed = portable.contains("://");
@@ -144,10 +160,12 @@ fn read(path: &Path) -> rusqlite::Result<Vec<HistorySession>> {
         }
         session.entries.push(HistoryEntry {
             loaded_at,
-            released_at: positive(row.get(2)?).filter(|end| *end >= loaded_at),
+            released_at: times
+                .check(time(row.get(2)?))
+                .filter(|end| *end >= loaded_at),
             // Text in Serato's schema, but a number in every row seen.
             deck: row
-                .get::<_, Option<rusqlite::types::Value>>(5)?
+                .get::<_, Option<Value>>(5)?
                 .and_then(number)
                 .filter(|deck| *deck > 0),
             marked_played: row.get::<_, Option<i64>>(6)? == Some(1),
@@ -166,13 +184,21 @@ fn read(path: &Path) -> rusqlite::Result<Vec<HistorySession>> {
             duration_ms: positive(row.get(15)?),
         });
     }
-    Ok(sessions.into_iter().map(|(_, session)| session).collect())
+    Ok(sessions
+        .into_iter()
+        .filter_map(|(_, mut session)| {
+            if session.started_at == 0 {
+                session.started_at = session.entries.first()?.loaded_at;
+            }
+            Some(session)
+        })
+        .collect())
 }
 
-fn number(value: rusqlite::types::Value) -> Option<i64> {
+fn number(value: Value) -> Option<i64> {
     match value {
-        rusqlite::types::Value::Integer(n) => Some(n),
-        rusqlite::types::Value::Text(text) => text.trim().parse().ok(),
+        Value::Integer(n) => Some(n),
+        Value::Text(text) => text.trim().parse().ok(),
         _ => None,
     }
 }

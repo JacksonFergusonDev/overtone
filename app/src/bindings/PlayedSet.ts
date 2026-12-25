@@ -17,7 +17,7 @@ mixed: boolean, bpm_low: number | null, bpm_high: number | null,
  */
 key_changes: number, key_changes_near: number, 
 /**
- * Tracks never played before in the whole record.
+ * Tracks the record doesn't have before this set.
  */
 new_tracks: number, 
 /**

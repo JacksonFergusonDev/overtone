@@ -43,6 +43,8 @@ pub struct HistorySource {
     pub fingerprint: String,
     pub reader_version: u32,
     pub imported_at: UnixMillis,
+    /// What couldn't be read there.
+    pub problem: Option<String>,
 }
 
 /// One session to import. Times are Unix milliseconds, UTC.
@@ -146,13 +148,15 @@ impl Library {
             for source in sources {
                 library.conn.execute(
                     "INSERT OR REPLACE INTO play_history_sources \
-                     (app, path, fingerprint, reader_version, imported_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                     (app, path, fingerprint, reader_version, imported_at, problem) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     params![
                         app,
                         source.path,
                         source.fingerprint,
                         source.reader_version,
-                        source.imported_at
+                        source.imported_at,
+                        source.problem
                     ],
                 )?;
             }
@@ -191,7 +195,7 @@ impl Library {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     app,
-                    session.source_key,
+                    self.free_key(app, &session.source_key)?,
                     session.started_at,
                     session.ended_at,
                     session.utc_offset,
@@ -238,19 +242,48 @@ impl Library {
         Ok(())
     }
 
-    /// The stored session this is: the same key, or failing that one whose
-    /// deck was loaded at the same moment. Serato's list of sessions can be
-    /// missing or a second off, and then the key differs.
-    fn stored_session(&self, app: &str, session: &NewSession) -> Result<Option<i64>, LibraryError> {
-        let by_key = self
+    /// `key`, or with a number after it when another session has it.
+    fn free_key(&self, app: &str, key: &str) -> Result<String, LibraryError> {
+        let mut free = key.to_owned();
+        let mut next = 2;
+        while self
             .conn
             .prepare_cached(
-                "SELECT id FROM play_history_sessions WHERE app = ?1 AND source_key = ?2",
+                "SELECT 1 FROM play_history_sessions WHERE app = ?1 AND source_key = ?2",
             )?
-            .query_row(params![app, session.source_key], |row| row.get(0))
-            .optional()?;
-        if by_key.is_some() {
-            return Ok(by_key);
+            .exists(params![app, free])?
+        {
+            free = format!("{key}#{next}");
+            next += 1;
+        }
+        Ok(free)
+    }
+
+    /// The stored session this is: one that began in the same second and has
+    /// a load in common, or failing that one whose deck was loaded with the
+    /// same track at the same moment. Two computers can start in the same
+    /// second, so the start alone isn't enough. Serato's list of sessions can
+    /// be missing or a second off, and then the start differs.
+    fn stored_session(&self, app: &str, session: &NewSession) -> Result<Option<i64>, LibraryError> {
+        let began_then: Vec<i64> = self
+            .conn
+            .prepare_cached(
+                "SELECT id FROM play_history_sessions \
+                 WHERE app = ?1 AND (source_key = ?2 OR source_key LIKE ?2 || '#%') ORDER BY id",
+            )?
+            .query_map(params![app, session.source_key], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        for id in began_then {
+            let stored: Vec<NewEntry> = self
+                .conn
+                .prepare_cached(&format!(
+                    "SELECT {ENTRY_COLUMNS} FROM play_history_entries WHERE session_id = ?1"
+                ))?
+                .query_map([id], |row| entry_from(row, 0))?
+                .collect::<Result<_, _>>()?;
+            if same_session(&stored, &session.entries) {
+                return Ok(Some(id));
+            }
         }
         let Some(first) = session.entries.first() else {
             return Ok(None);
@@ -315,7 +348,8 @@ impl Library {
 
     pub fn play_history_sources(&self, app: &str) -> Result<Vec<HistorySource>, LibraryError> {
         let mut stmt = self.conn.prepare(
-            "SELECT path, fingerprint, reader_version, imported_at FROM play_history_sources \
+            "SELECT path, fingerprint, reader_version, imported_at, problem \
+             FROM play_history_sources \
              WHERE app = ?1 ORDER BY path",
         )?;
         let rows = stmt.query_map([app], |row| {
@@ -324,6 +358,7 @@ impl Library {
                 fingerprint: row.get(1)?,
                 reader_version: row.get(2)?,
                 imported_at: row.get(3)?,
+                problem: row.get(4)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -380,30 +415,54 @@ impl Library {
         .collect()
     }
 
-    /// Labels the set made of `entries`, or clears its label. The label goes
-    /// on the first entry, and any the others carried go.
-    pub fn label_play_history_set(
+    /// Labels `entries`, or clears their labels.
+    pub fn label_play_history_entries(
         &self,
         entries: &[i64],
         label: Option<SetLabel>,
     ) -> Result<(), LibraryError> {
         self.transaction(|library| {
+            let now = now_millis();
             for entry in entries {
-                library.conn.execute(
-                    "DELETE FROM play_history_labels WHERE entry_id = ?1",
-                    [entry],
-                )?;
-            }
-            if let (Some(first), Some(label)) = (entries.first(), label) {
-                library.conn.execute(
-                    "INSERT INTO play_history_labels (entry_id, label, labeled_at) \
-                     VALUES (?1, ?2, ?3)",
-                    params![first, label.as_str(), now_millis()],
-                )?;
+                match label {
+                    Some(label) => library
+                        .conn
+                        .prepare_cached(
+                            "INSERT OR REPLACE INTO play_history_labels \
+                             (entry_id, label, labeled_at) VALUES (?1, ?2, ?3)",
+                        )?
+                        .execute(params![entry, label.as_str(), now])?,
+                    None => library
+                        .conn
+                        .prepare_cached("DELETE FROM play_history_labels WHERE entry_id = ?1")?
+                        .execute([entry])?,
+                };
             }
             Ok(())
         })
     }
+}
+
+/// Whether two lists of loads that began in the same second are one session:
+/// some deck was loaded at the same moment with the same track in both.
+pub fn same_session(a: &[NewEntry], b: &[NewEntry]) -> bool {
+    fn same<T: PartialEq>(a: Option<&T>, b: Option<&T>) -> bool {
+        a.is_some() && a == b
+    }
+    let track = |a: &NewEntry, b: &NewEntry| {
+        let bare = |e: &NewEntry| e.title.is_none() && e.path.is_none() && e.stream_uri.is_none();
+        same(a.title.as_ref(), b.title.as_ref())
+            || same(a.path.as_ref(), b.path.as_ref())
+            || same(a.stream_uri.as_ref(), b.stream_uri.as_ref())
+            || bare(a)
+            || bare(b)
+    };
+    a.is_empty()
+        || b.is_empty()
+        || a.iter().any(|a| {
+            b.iter()
+                .any(|b| (a.loaded_at, a.deck) == (b.loaded_at, b.deck) && track(a, b))
+        })
 }
 
 /// `new` over `old`, keeping what only `old` knows.
@@ -440,6 +499,7 @@ mod tests {
             fingerprint: at.to_string(),
             reader_version: 1,
             imported_at: at,
+            problem: Some(format!("part {at}")),
         }
     }
 
@@ -483,7 +543,7 @@ mod tests {
                 .collect()
         };
         let before = ids(&lib);
-        lib.label_play_history_set(&before, Some(SetLabel::Gig))
+        lib.label_play_history_entries(&before, Some(SetLabel::Gig))
             .expect("label");
         assert_eq!(import(2, &first), HistoryChanges::default());
 
@@ -542,7 +602,31 @@ mod tests {
     }
 
     #[test]
-    fn a_label_moves_to_the_first_entry_and_can_be_cleared() {
+    fn two_computers_that_start_in_the_same_second_stay_apart() {
+        let lib = Library::open_in_memory().expect("open");
+        let import = |s: &NewSession| {
+            lib.import_play_history("serato", &[source(1)], 1, std::slice::from_ref(s))
+                .expect("import")
+        };
+        let mine = session(vec![entry(1000, "a"), entry(1200, "b")]);
+        let theirs = session(vec![entry(1000, "x"), entry(1200, "y"), entry(1400, "z")]);
+        assert_eq!(import(&mine).entries_added, 2);
+        let added = import(&theirs);
+        assert_eq!((added.sessions_added, added.entries_added), (1, 3));
+        // Each finds its own again, and the first keeps its titles.
+        assert_eq!(import(&mine), HistoryChanges::default());
+        assert_eq!(import(&theirs), HistoryChanges::default());
+        let titles: Vec<_> = lib
+            .play_history_entries()
+            .expect("entries")
+            .into_iter()
+            .filter_map(|e| e.entry.title)
+            .collect();
+        assert_eq!(titles, ["a", "x", "b", "y", "z"]);
+    }
+
+    #[test]
+    fn a_label_goes_on_every_entry_and_can_be_changed_and_cleared() {
         let lib = Library::open_in_memory().expect("open");
         lib.import_play_history(
             "serato",
@@ -557,13 +641,16 @@ mod tests {
             .iter()
             .map(|e| e.id)
             .collect();
-        lib.label_play_history_set(&ids[1..], Some(SetLabel::Practice))
+        lib.label_play_history_entries(&ids[1..], Some(SetLabel::Practice))
             .expect("label");
-        lib.label_play_history_set(&ids, Some(SetLabel::Ignored))
+        lib.label_play_history_entries(&ids, Some(SetLabel::Ignored))
             .expect("label");
         let labels = lib.play_history_labels().expect("labels");
-        assert_eq!(labels, HashMap::from([(ids[0], SetLabel::Ignored)]));
-        lib.label_play_history_set(&ids, None).expect("clear");
+        assert_eq!(
+            labels,
+            HashMap::from([(ids[0], SetLabel::Ignored), (ids[1], SetLabel::Ignored)])
+        );
+        lib.label_play_history_entries(&ids, None).expect("clear");
         assert!(lib.play_history_labels().expect("labels").is_empty());
     }
 }

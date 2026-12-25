@@ -47,6 +47,7 @@ pub use music_maps::{MapVersion, StoredMusicMap};
 pub use overtone_model as model;
 pub use play_history::{
     HistoryChanges, HistorySource, NewEntry, NewSession, SetLabel, StoredEntry, StoredSession,
+    same_session,
 };
 pub use roots::LibraryRoot;
 pub use snapshots::{COMMENT_FIELD, TagSnapshot};

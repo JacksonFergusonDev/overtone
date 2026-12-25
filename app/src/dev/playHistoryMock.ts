@@ -443,7 +443,7 @@ export function createPlayHistoryMock(
       record: {
         sources:
           imported && all.length
-            ? [{ path: PATH, imported_at: now - 3_600_000 }]
+            ? [{ path: PATH, imported_at: now - 3_600_000, problem: null }]
             : [],
         sessions: imported ? new Set(all.map((l) => l.set)).size : 0,
         entries: imported ? all.length : 0,

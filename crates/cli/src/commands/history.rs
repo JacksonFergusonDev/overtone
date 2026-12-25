@@ -429,15 +429,25 @@ fn set_table(rows: &[PlayedSet]) -> comfy_table::Table {
     table
 }
 
+/// Whole hours, or halves below ten, because it's an estimate.
+fn rough_hours(ms: i64) -> f64 {
+    let hours = ms as f64 / 3_600_000.0;
+    if hours < 10.0 {
+        (hours * 2.0).round() / 2.0
+    } else {
+        hours.round()
+    }
+}
+
 fn print_totals(totals: &HistoryTotals) {
     println!(
         "{} plays of {} tracks by {} artists",
         totals.plays, totals.tracks, totals.artists
     );
     println!(
-        "{} sets, about {:.0} hours playing",
+        "{} sets, about {} hours playing",
         totals.sets,
-        totals.playing_ms as f64 / 3_600_000.0
+        rough_hours(totals.playing_ms)
     );
 }
 
@@ -473,7 +483,7 @@ fn summary(
         let fresh = &report.freshness;
         if fresh.sets >= minimum::FRESH_SETS {
             println!(
-                "New tracks in a set: {}",
+                "Tracks not in your history before the set: {}",
                 share(fresh.new_tracks, fresh.tracks)
             );
         }
@@ -574,7 +584,7 @@ fn show(history: &History, args: &ShowArgs, out: &Output) -> Result<(), CoreErro
                 or_blank(play.bpm),
                 or_blank(play.musical_key.as_ref()),
                 or_blank(Some(play.deck).filter(|deck| *deck > 0)),
-                if play.new { "first play" } else { "" }.to_owned(),
+                if play.new { "new" } else { "" }.to_owned(),
             ]);
         }
         println!("{table}");

@@ -98,6 +98,8 @@ pub struct HistoryRecord {
 pub struct HistorySourceInfo {
     pub path: String,
     pub imported_at: UnixMillis,
+    /// What couldn't be read there last time.
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS, Deserialize)]
@@ -214,7 +216,7 @@ pub struct PlayedSet {
     /// neighboring key.
     pub key_changes: usize,
     pub key_changes_near: usize,
-    /// Tracks never played before in the whole record.
+    /// Tracks the record doesn't have before this set.
     pub new_tracks: usize,
     /// Among the first sets of the record, where every track looks new.
     pub early: bool,
@@ -224,7 +226,8 @@ pub struct PlayedSet {
     pub last_track: PlayedSong,
 }
 
-/// A track that used to be a regular.
+/// A track that used to be a regular. `sets` are those in the query; the
+/// rest goes by the whole record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS, Deserialize)]
 #[ts(export)]
 pub struct NotLately {
@@ -330,6 +333,7 @@ pub struct BpmMoves {
     /// Within 6%, about what a pitch fader's usual range covers.
     pub within_six: usize,
     pub within_six_by_chance: Option<f64>,
+    /// From slower to faster, with a bar for no change in the middle.
     pub bins: Vec<HistoryBin>,
 }
 
@@ -339,7 +343,7 @@ pub struct BpmMoves {
 pub struct Together {
     /// Pairs of tracks that were each in enough sets to test.
     pub tested: usize,
-    /// Pairs that would pass by luck alone, at most.
+    /// Pairs that would pass by luck alone, on average.
     pub by_luck: f64,
     /// Least likely first.
     pub pairs: Vec<TogetherPair>,
@@ -351,7 +355,8 @@ pub struct TogetherPair {
     pub a: PlayedSong,
     pub b: PlayedSong,
     pub sets: usize,
-    /// Sets they would share by chance, from how often each is played.
+    /// Sets they would share by chance, from how many sets each is in and how
+    /// long those are.
     pub expected: f64,
 }
 
@@ -387,7 +392,8 @@ pub struct ConcentrationPoint {
 pub struct Freshness {
     /// Sets after the start of the record.
     pub sets: usize,
-    /// Tracks in those sets, once per set, and those never played before.
+    /// Tracks in those sets, once per set, and those the record
+    /// doesn't have before.
     pub tracks: usize,
     pub new_tracks: usize,
     /// Tracks first played in a set at least 90 days before the record ends.
@@ -512,7 +518,7 @@ pub struct SetPlay {
     /// Whether the key is the same as, or next to, the one before. `None`
     /// when either is unknown.
     pub near_key: Option<bool>,
-    /// Never played before in the whole record.
+    /// The record doesn't have it before this set.
     pub new: bool,
     /// Seconds until the next load.
     pub gap_seconds: Option<i64>,
@@ -599,7 +605,7 @@ pub struct Definition {
 pub const DEFINITIONS: &[Definition] = &[
     Definition {
         name: "Play",
-        meaning: "A track Serato marked played that stayed on deck for at least 60 seconds. The same track again within 30 minutes is the same play. Serato records when the deck was next loaded, not when the music stopped, so time on deck isn't time heard.",
+        meaning: "A track Serato marked played that stayed on deck for at least 60 seconds. The same track loaded again within 30 minutes, with no other play in between, is still the same play. Serato records when the deck was next loaded, not when the music stopped, so time on deck isn't time heard.",
         minimum: "None",
     },
     Definition {
@@ -624,17 +630,17 @@ pub const DEFINITIONS: &[Definition] = &[
     },
     Definition {
         name: "Not played lately",
-        meaning: "Tracks that were in at least 5 sets and in none of the last 15.",
+        meaning: "Tracks in at least 5 of the sets you're looking at that you haven't played since, in any set or outside one, for at least 15 sets of your whole history.",
         minimum: "5 sets for the track, 15 since",
     },
     Definition {
         name: "New tracks",
-        meaning: "Tracks in a set that were never played before in the whole record, over all tracks in the set. The first 10 sets are left out of totals, because everything looks new at the start.",
-        minimum: "5 later sets",
+        meaning: "Tracks in a set that your history doesn't have before it, over all tracks in the set. You may have played them before Serato's history starts. The first 10 sets of the history are left out of totals, because everything looks new at the start.",
+        minimum: "5 sets after the first 10",
     },
     Definition {
         name: "Played again",
-        meaning: "Of tracks first played in a set at least 90 days before the record ends, those in another set within 90 days.",
+        meaning: "Of tracks that first appear in a set at least 90 days before your history ends, those in another set within 90 days.",
         minimum: "30 tracks",
     },
     Definition {
@@ -664,7 +670,7 @@ pub const DEFINITIONS: &[Definition] = &[
     },
     Definition {
         name: "Played together",
-        meaning: "Tracks that share more sets than their number of plays explains, at odds under 1 in 1,000. Thousands of pairs are tested, so some pass by luck: the page says how many.",
+        meaning: "Tracks that share more sets than luck explains, at odds under 1 in 1,000. Luck means drawing one track's sets again at random, where longer sets are more likely. Thousands of pairs are tested, so a few can pass by luck: the page says how many.",
         minimum: "3 sets for each track, 3 shared",
     },
     Definition {

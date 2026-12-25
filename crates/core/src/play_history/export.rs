@@ -61,6 +61,15 @@ impl Csv {
     }
 }
 
+/// Text from a tag or a file name. A spreadsheet runs a cell that starts like
+/// a formula, so one gets an apostrophe in front, which makes it text again.
+fn words(text: Option<String>) -> String {
+    match text {
+        Some(text) if text.starts_with(['=', '+', '-', '@', '\t', '\r']) => format!("'{text}"),
+        text => text.unwrap_or_default(),
+    }
+}
+
 fn cell<T: ToString>(value: Option<T>) -> String {
     value.map_or_default(|v| v.to_string())
 }
@@ -75,8 +84,8 @@ fn name<T: Serialize>(value: T) -> String {
 
 fn song(song: &PlayedSong) -> [String; 3] {
     [
-        song.title.clone(),
-        song.artist.clone().unwrap_or_default(),
+        words(Some(song.title.clone())),
+        words(song.artist.clone()),
         cell(song.track_id.map(|id| id.0)),
     ]
 }
@@ -122,14 +131,14 @@ impl History {
                         row.loaded_at.to_string(),
                         cell(row.on_deck_seconds),
                         cell(Some(row.deck).filter(|deck| *deck > 0)),
-                        cell(row.device),
-                        cell(row.title),
-                        cell(row.artist),
-                        cell(row.album),
-                        cell(row.genre),
+                        words(row.device),
+                        words(row.title),
+                        words(row.artist),
+                        words(row.album),
+                        words(row.genre),
                         cell(row.bpm),
-                        cell(row.musical_key),
-                        cell(row.path),
+                        words(row.musical_key),
+                        words(row.path),
                         cell(row.marked_played),
                         row.not_counted.map_or_default(name),
                         cell(row.set),
@@ -164,7 +173,7 @@ impl History {
                         set.id.to_string(),
                         set.date,
                         set.start,
-                        cell(set.device),
+                        words(set.device),
                         set.label.map_or_default(name),
                         set.plays.to_string(),
                         set.tracks.to_string(),
@@ -221,7 +230,7 @@ impl History {
                 ]);
                 for artist in self.report(library, query)?.artists {
                     csv.row([
-                        artist.artist,
+                        words(Some(artist.artist)),
                         artist.plays.to_string(),
                         artist.tracks.to_string(),
                         artist.sets.to_string(),

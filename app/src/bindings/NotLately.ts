@@ -2,6 +2,7 @@
 import type { PlayedSong } from "./PlayedSong";
 
 /**
- * A track that used to be a regular.
+ * A track that used to be a regular. `sets` are those in the query; the
+ * rest goes by the whole record.
  */
 export type NotLately = { song: PlayedSong, sets: number, last_date: string, sets_since: number, };

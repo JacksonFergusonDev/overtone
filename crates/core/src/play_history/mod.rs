@@ -47,9 +47,9 @@ pub fn label_set(
     label: Option<SetLabel>,
 ) -> Result<(), CoreError> {
     let entries = history
-        .entries_of_set(query, set)?
+        .entries_of_set(query.rules, set)
         .ok_or_else(|| CoreError::PlayHistory(format!("there is no set {set}")))?;
-    library.label_play_history_set(&entries, label)?;
+    library.label_play_history_entries(&entries, label)?;
     Ok(())
 }
 

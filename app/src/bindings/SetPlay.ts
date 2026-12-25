@@ -8,7 +8,7 @@ export type SetPlay = { song: PlayedSong, time: string, deck: number, bpm: numbe
  */
 near_key: boolean | null, 
 /**
- * Never played before in the whole record.
+ * The record doesn't have it before this set.
  */
 new: boolean, 
 /**

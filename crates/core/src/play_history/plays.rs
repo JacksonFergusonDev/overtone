@@ -16,7 +16,7 @@ use ts_rs::TS;
 use super::matching::{MatchMethod, Matcher, fold};
 use crate::CoreError;
 
-/// Two plays of one track this close together are one play.
+/// A track loaded again this soon, with no other play between, is one play.
 const REPEAT_WITHIN_MS: i64 = 30 * 60_000;
 /// Time playing counts at most this much for one track.
 const LONGEST_GAP_MS: i64 = 10 * 60_000;
@@ -88,7 +88,7 @@ pub enum NotCounted {
     NoRelease,
     /// On deck for less than the shortest play.
     TooShort,
-    /// The same track again within 30 minutes.
+    /// The same track again within 30 minutes, with no other play between.
     Repeat,
     /// In a set labeled ignored.
     Ignored,
@@ -333,15 +333,21 @@ impl History {
                                 .and_then(|k| overtone_model::MusicalKey::parse(&k.raw))
                         }),
                 };
+                let label = self.labels.get(&self.entries[at].id).copied();
                 match runs.last_mut() {
-                    Some(run) if open && gap.is_some_and(|gap| gap <= max_gap) => {
+                    Some(run)
+                        if open
+                            && gap.is_some_and(|gap| gap <= max_gap)
+                            && labels_meet(run.label, label) =>
+                    {
                         run.plays.push(play);
+                        run.label = run.label.or(label);
                     }
                     _ => runs.push(Run {
                         id: self.entries[at].id,
                         session,
                         plays: vec![play],
-                        label: None,
+                        label,
                         is_set: false,
                         playing_ms: 0,
                     }),
@@ -351,15 +357,44 @@ impl History {
         }
         for run in &mut runs {
             run.is_set = run.plays.len() >= rules.min_set_plays.max(2) as usize;
-            run.label = run
-                .plays
-                .iter()
-                .find_map(|play| self.labels.get(&self.entries[play.entry].id))
-                .copied();
             run.playing_ms = self.playing_ms(run);
         }
         runs.sort_by_key(|run| run.plays[0].loaded_at);
         (runs, verdicts)
+    }
+
+    /// The entries that a label on the set `id` goes on: every entry from its
+    /// first play to its last, counted or not, and those around it that don't
+    /// count and are no further away than the longest gap. Whatever other
+    /// rules make of that night, its plays then carry the label.
+    pub(super) fn entries_of_set(&self, rules: PlayRules, id: i64) -> Option<Vec<i64>> {
+        let (runs, _) = self.runs(rules);
+        let run = runs.iter().find(|run| run.is_set && run.id == id)?;
+        let played: HashSet<usize> = runs
+            .iter()
+            .flat_map(|run| run.plays.iter().map(|play| play.entry))
+            .collect();
+        let session: Vec<usize> = (0..self.entries.len())
+            .filter(|at| self.session_of[*at] == run.session)
+            .collect();
+        let place = |play: &Play| session.iter().position(|at| *at == play.entry);
+        let first = place(run.plays.first()?)?;
+        let last = place(run.plays.last()?)?;
+        let max_gap = i64::from(rules.max_gap_minutes) * 60_000;
+        let near = |at: usize, end: usize| {
+            let time = |at: usize| self.entries[session[at]].entry.loaded_at;
+            !played.contains(&session[at]) && (time(at) - time(end)).abs() <= max_gap
+        };
+        let before = (0..first).rev().take_while(|at| near(*at, first)).count();
+        let after = (last + 1..session.len())
+            .take_while(|at| near(*at, last))
+            .count();
+        Some(
+            session[first - before..=last + after]
+                .iter()
+                .map(|at| self.entries[*at].id)
+                .collect(),
+        )
     }
 
     fn playing_ms(&self, run: &Run) -> i64 {
@@ -434,7 +469,19 @@ impl History {
     }
 }
 
-fn parse_date(text: Option<&str>) -> Result<Option<jiff::civil::Date>, CoreError> {
+/// Whether a play with one label can join a run with another. Two labels
+/// never share a run, so each keeps its plays. A gig or practice set takes in
+/// plays without a label, such as those played after it was labeled. An
+/// ignored one doesn't: only what was ignored stays out of the statistics.
+fn labels_meet(run: Option<SetLabel>, play: Option<SetLabel>) -> bool {
+    run == play
+        || match (run, play) {
+            (None, Some(label)) | (Some(label), None) => label != SetLabel::Ignored,
+            _ => false,
+        }
+}
+
+pub(super) fn parse_date(text: Option<&str>) -> Result<Option<jiff::civil::Date>, CoreError> {
     text.map(|text| {
         text.parse()
             .map_err(|_| CoreError::PlayHistory(format!("\"{text}\" isn't a date like 2025-12-31")))

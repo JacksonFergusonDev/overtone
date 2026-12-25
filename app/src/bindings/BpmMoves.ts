@@ -9,4 +9,8 @@ export type BpmMoves = { changes: number, faster: number, slower: number, same: 
 /**
  * Within 6%, about what a pitch fader's usual range covers.
  */
-within_six: number, within_six_by_chance: number | null, bins: Array<HistoryBin>, };
+within_six: number, within_six_by_chance: number | null, 
+/**
+ * From slower to faster, with a bar for no change in the middle.
+ */
+bins: Array<HistoryBin>, };

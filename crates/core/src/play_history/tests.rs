@@ -14,6 +14,8 @@ use super::*;
 /// 2024-01-05 20:00 UTC, a Friday.
 const START: i64 = 1_704_484_800;
 const DAY: i64 = 86_400;
+/// Ten years later, in milliseconds.
+const NOW: i64 = (START + 3650 * DAY) * 1000;
 
 fn load(at: i64, seconds: i64, deck: i64, name: &str) -> HistoryEntry {
     HistoryEntry {
@@ -65,7 +67,7 @@ fn serato(sessions: &[HistorySession]) -> Serato {
 
 fn imported(sessions: &[HistorySession]) -> Library {
     let library = Library::open_in_memory().expect("open");
-    import(&library, &serato(sessions).sources, 1).expect("import");
+    import(&library, &serato(sessions).sources, NOW + 1).expect("import");
     library
 }
 
@@ -129,17 +131,17 @@ fn importing_leaves_serato_untouched_and_a_second_import_changes_nothing() {
     );
 
     let library = Library::open_in_memory().expect("open");
-    let done = import(&library, &serato.sources, 1).expect("import");
+    let done = import(&library, &serato.sources, NOW + 1).expect("import");
     assert_eq!((done.sessions_added, done.entries_added), (1, 3));
     assert_eq!(listing(serato.dir.path()), before);
 
-    let again = import(&library, &serato.sources, 2).expect("import");
+    let again = import(&library, &serato.sources, NOW + 2).expect("import");
     assert!(!again.changed());
-    let refreshed = refresh(&library, &serato.sources, 3).expect("refresh");
+    let refreshed = refresh(&library, &serato.sources, NOW + 3).expect("refresh");
     assert_eq!(refreshed.sources[0].status, HistoryImportStatus::Unchanged);
 
     append_sessions(&mut open, &[night(START + DAY, &["d"])]).expect("append");
-    let refreshed = refresh(&library, &serato.sources, 4).expect("refresh");
+    let refreshed = refresh(&library, &serato.sources, NOW + 4).expect("refresh");
     assert_eq!((refreshed.sessions_added, refreshed.entries_added), (1, 1));
 }
 
@@ -151,7 +153,7 @@ fn connect(path: &Path) -> Connection {
 fn a_refresh_never_reads_a_place_the_dj_has_not_imported_from() {
     let serato = serato(&[night(START, &["a"])]);
     let library = Library::open_in_memory().expect("open");
-    let done = refresh(&library, &serato.sources, 1).expect("refresh");
+    let done = refresh(&library, &serato.sources, NOW + 1).expect("refresh");
     assert!(done.sources.is_empty());
     assert_eq!(all(&library).record.entries, 0);
 }
@@ -186,7 +188,7 @@ fn copies_a_database_another_writer_keeps_changing() {
     let mut copies = 0;
     for at in 1..=8 {
         let library = Library::open_in_memory().expect("open");
-        let done = import(&library, &serato.sources, at).expect("import");
+        let done = import(&library, &serato.sources, NOW + at).expect("import");
         // Serato's busiest moment can still win every try. That is an error
         // to report, never half a history.
         if done.sources[0].status == HistoryImportStatus::Imported {
@@ -217,7 +219,7 @@ fn the_older_files_add_the_offset_and_a_broken_place_loses_nothing() {
     serato.sources.serato_dirs = vec![folder, serato.dir.path().join("nothing here")];
 
     let library = Library::open_in_memory().expect("open");
-    let done = import(&library, &serato.sources, 1).expect("import");
+    let done = import(&library, &serato.sources, NOW + 1).expect("import");
     assert_eq!((done.sessions_added, done.entries_added), (3, 4));
     assert_eq!(done.sources[2].status, HistoryImportStatus::NotFound);
     let log = history(&library)
@@ -236,10 +238,50 @@ fn the_older_files_add_the_offset_and_a_broken_place_loses_nothing() {
 
     let master = serato.sources.serato_master.clone().expect("master");
     std::fs::write(&master, b"nonsense").expect("write");
-    let done = import(&library, &serato.sources, 2).expect("import");
+    let done = import(&library, &serato.sources, NOW + 2).expect("import");
     assert_eq!(done.sources[0].status, HistoryImportStatus::Failed);
     assert!(done.sources[0].message.is_some());
     assert_eq!(all(&library).record.entries, 4);
+}
+
+#[test]
+fn a_damaged_time_is_reported_and_the_rest_still_counts() {
+    let mut broken = night(START, &["a", "b", "c"]);
+    // Too large for milliseconds, and the year 9999.
+    broken.entries[1].loaded_at = i64::MAX / 4;
+    broken.entries[2].loaded_at = 253_370_764_800;
+    let serato = serato(&[broken]);
+    let library = Library::open_in_memory().expect("open");
+    let done = import(&library, &serato.sources, NOW).expect("import");
+    let source = &done.sources[0];
+    assert_eq!(source.status, HistoryImportStatus::Imported);
+    let message = source.message.clone().expect("a message");
+    assert!(message.contains("master.sqlite"), "{message}");
+    let found = all(&library);
+    assert_eq!((found.totals.plays, found.months.len()), (1, 1));
+    // It's still known the next time, when nothing has changed.
+    assert_eq!(found.record.sources[0].problem.as_ref(), Some(&message));
+    let again = refresh(&library, &serato.sources, NOW).expect("refresh");
+    assert_eq!(again.sources[0].status, HistoryImportStatus::Unchanged);
+    assert_eq!(again.sources[0].message, Some(message));
+}
+
+#[test]
+fn a_drive_from_another_computer_keeps_its_own_session() {
+    // Both began in the same second and loaded the same deck.
+    let mut serato = serato(&[night(START, &["a", "b"])]);
+    let folder = serato.dir.path().join("_Serato_");
+    write_session_files(&folder, &[night(START, &["x", "y", "z"])]).expect("files");
+    serato.sources.serato_dirs = vec![folder];
+    let library = Library::open_in_memory().expect("open");
+    let done = import(&library, &serato.sources, NOW).expect("import");
+    assert_eq!((done.sessions_added, done.entries_added), (2, 5));
+    assert!(
+        !import(&library, &serato.sources, NOW)
+            .expect("import")
+            .changed()
+    );
+    assert_eq!(all(&library).totals.tracks, 5);
 }
 
 // Matching
@@ -260,6 +302,10 @@ fn matches_by_the_strongest_evidence_and_refuses_to_guess() {
         1,
     );
 
+    // The same artist and title, but another BPM and key: another version.
+    track(&mut library, "/Users/dj/New/02 mix.mp3", "version", 1);
+    let mut version = load(START - 180, 300, 2, "version");
+    version.bpm = Some(90.0);
     let mut reused = load(START, 300, 1, "reused");
     reused.bpm = Some(90.0);
     let mut sized = load(START + 180, 300, 2, "twin");
@@ -275,9 +321,9 @@ fn matches_by_the_strongest_evidence_and_refuses_to_guess() {
     let mut session = night(START + 720, &["path", "conv", "tags", "twin"]);
     session
         .entries
-        .splice(0..0, [reused, sized, streamed, half]);
+        .splice(0..0, [version, reused, sized, streamed, half]);
     session.started_at = START;
-    import(&library, &serato(&[session]).sources, 1).expect("import");
+    import(&library, &serato(&[session]).sources, NOW + 1).expect("import");
 
     let mut found: Vec<_> = history(&library)
         .log(&HistoryQuery::default())
@@ -289,6 +335,7 @@ fn matches_by_the_strongest_evidence_and_refuses_to_guess() {
     assert_eq!(
         found,
         [
+            (MatchMethod::None, None),
             (MatchMethod::None, None),
             (MatchMethod::FileName, Some(twin)),
             (MatchMethod::Streaming, None),
@@ -432,8 +479,9 @@ fn a_pair_that_only_appears_together_stands_out() {
     assert_eq!(together.pairs.len(), 1);
     let pair = &together.pairs[0];
     assert_eq!((pair.sets, pair.a.title.len()), (8, 4));
-    // 8 places each, over 40 sets of 5: 8 * 8 * (40 * 5 * 4) / 200^2.
-    assert!((pair.expected - 1.28).abs() < 1e-9, "{}", pair.expected);
+    // In 8 of 40 sets each, all of 5 tracks: about 8 * 8 / 40, and less for
+    // the place the first one takes.
+    assert!((1.3..1.6).contains(&pair.expected), "{}", pair.expected);
 }
 
 /// Twelve weekly sets with one pair that always comes back.
@@ -537,7 +585,14 @@ fn keys_and_tempos_fold_and_compare_with_a_random_order() {
         (3, 1, 2, 0)
     );
     assert_eq!(bpm.within_six, 2);
-    assert_eq!(bpm.bins.iter().map(|bin| bin.count).sum::<usize>(), 3);
+    let bins: Vec<_> = bpm
+        .bins
+        .iter()
+        .filter(|bin| bin.count > 0)
+        .map(|bin| (bin.label.as_str(), bin.count))
+        .collect();
+    assert_eq!(bins, [("Same", 1), ("+2% to +4%", 1), ("+10% or more", 1)]);
+    assert_eq!(bpm.bins[bpm.bins.len() / 2].label, "Same");
 }
 
 #[test]
@@ -563,7 +618,7 @@ fn library_facts_join_through_the_matched_track() {
     import(
         &library,
         &serato(&[night(START, &["a", "b", "c"]), night(START + DAY, &["a"])]).sources,
-        1,
+        NOW,
     )
     .expect("import");
 
@@ -809,4 +864,323 @@ fn a_track_played_again_after_another_is_a_second_play() {
     let library = imported(&[night(START, &["a", "b", "a"]), night(START + DAY, &["a"])]);
     let found = all(&library);
     assert_eq!((found.tracks[0].plays, found.totals.tracks), (3, 2));
+}
+
+#[test]
+fn a_label_holds_whatever_the_rules_make_of_the_night() {
+    let relaxed = HistoryQuery::default();
+    let with = |change: fn(&mut PlayRules)| {
+        let mut query = HistoryQuery::default();
+        change(&mut query.rules);
+        query
+    };
+    // Eight plays. The first was on deck for 70 seconds, there's a quarter of
+    // an hour in the middle, and a short load on either side.
+    let mut session = night(START, &["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]);
+    session.entries[0].released_at = Some(START + 20);
+    session.entries[1].released_at = Some(START + 180 + 70);
+    for entry in &mut session.entries[6..] {
+        entry.loaded_at += 900;
+        entry.released_at = entry.released_at.map(|at| at + 900);
+    }
+    session.entries[9].released_at = Some(session.entries[9].loaded_at + 20);
+    let other = night(START + DAY, &["k", "l", "m", "n", "o"]);
+    for label in [SetLabel::Ignored, SetLabel::Gig, SetLabel::Practice] {
+        let library = imported(&[session.clone(), other.clone()]);
+        let set = all(&library).sets[1].id;
+        label_set(&library, &history(&library), &relaxed, set, Some(label)).expect("label");
+        for (query, plays) in [
+            (relaxed.clone(), 8),
+            (with(|r| r.min_seconds = 90), 7),
+            (with(|r| r.max_gap_minutes = 10), 8),
+            (with(|r| r.min_seconds = 0), 10),
+        ] {
+            let log = history(&library).log(&query).expect("log");
+            if label == SetLabel::Ignored {
+                let found = report(&library, &query);
+                assert_eq!(found.totals.plays, 5, "{query:?}");
+                let ignored = log
+                    .iter()
+                    .filter(|row| row.not_counted == Some(NotCounted::Ignored));
+                assert_eq!(ignored.count(), plays, "{query:?}");
+            } else {
+                let sets = if label == SetLabel::Gig {
+                    SetFilter::Gig
+                } else {
+                    SetFilter::Practice
+                };
+                let filtered = HistoryQuery {
+                    sets,
+                    ..with(|r| r.min_set_plays = 2)
+                };
+                let filtered = HistoryQuery {
+                    rules: PlayRules {
+                        min_set_plays: 2,
+                        ..query.rules
+                    },
+                    ..filtered
+                };
+                let found = report(&library, &filtered);
+                assert_eq!(found.totals.plays, plays, "{query:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn sets_with_different_labels_never_become_one() {
+    // Three groups of five, 40 minutes apart.
+    let mut session = night(START, &["a", "b", "c", "d", "e"]);
+    for (at, names) in [
+        (1, ["f", "g", "h", "i", "j"]),
+        (2, ["k", "l", "m", "n", "o"]),
+    ] {
+        session
+            .entries
+            .extend(night(START + at * 52 * 60, &names).entries);
+    }
+    let library = imported(&[session]);
+    let query = HistoryQuery::default();
+    let sets: Vec<i64> = all(&library).sets.iter().rev().map(|s| s.id).collect();
+    assert_eq!(sets.len(), 3);
+    let label = |set: usize, label| {
+        label_set(&library, &history(&library), &query, sets[set], label).expect("label");
+    };
+    let wide = HistoryQuery {
+        rules: PlayRules {
+            max_gap_minutes: 60,
+            ..PlayRules::default()
+        },
+        ..HistoryQuery::default()
+    };
+    let sizes = || -> Vec<(usize, Option<SetLabel>)> {
+        let found = report(&library, &wide);
+        found
+            .sets
+            .iter()
+            .rev()
+            .map(|s| (s.plays, s.label))
+            .collect()
+    };
+    assert_eq!(sizes(), [(15, None)]);
+    // A gig takes in what follows it, up to another label.
+    label(0, Some(SetLabel::Gig));
+    assert_eq!(sizes(), [(15, Some(SetLabel::Gig))]);
+    label(2, Some(SetLabel::Practice));
+    assert_eq!(
+        sizes(),
+        [(10, Some(SetLabel::Gig)), (5, Some(SetLabel::Practice))]
+    );
+    // Only what was ignored is left out.
+    label(0, None);
+    label(2, None);
+    label(1, Some(SetLabel::Ignored));
+    assert_eq!(sizes(), [(5, None), (5, None)]);
+    assert_eq!(report(&library, &wide).ignored_sets[0].plays, 5);
+}
+
+#[test]
+fn a_filter_never_makes_a_track_look_forgotten() {
+    // "hook" is in 5 mixed sets, then 16 more pass. It was played again on
+    // one deck in the middle of them, which the filter leaves out.
+    let sets = |again: bool| -> Vec<HistorySession> {
+        (0..21)
+            .map(|day| {
+                let own = format!("x{day}");
+                let first = if day < 5 { "hook" } else { &own };
+                let mut set = night(START + day * DAY, &[first, "a", "b", "c", "d"]);
+                if day == 12 && again {
+                    set = night(START + day * DAY, &["hook", "a", "b", "c", "d"]);
+                    for entry in &mut set.entries {
+                        entry.deck = Some(1);
+                    }
+                }
+                set
+            })
+            .collect()
+    };
+    let mixed = HistoryQuery {
+        sets: SetFilter::Mixed,
+        ..HistoryQuery::default()
+    };
+    assert!(report(&imported(&sets(true)), &mixed).not_lately.is_empty());
+    let library = imported(&sets(false));
+    let found = report(&library, &mixed).not_lately;
+    assert_eq!((found[0].sets, found[0].sets_since), (5, 16));
+    // Looking only at the days it was played doesn't change what came after.
+    let days = HistoryQuery {
+        to: Some("2024-01-09".to_owned()),
+        ..HistoryQuery::default()
+    };
+    assert_eq!(report(&library, &days).not_lately, found);
+}
+
+#[test]
+fn chance_weighs_long_and_short_sets_by_their_changes() {
+    // In random order a set of n has n - 1 changes, each as likely to be any
+    // of its n * (n - 1) ordered pairs.
+    let mut near = night(START, &["a", "b", "c", "d", "e"]);
+    for (entry, bpm) in near
+        .entries
+        .iter_mut()
+        .zip([100.0, 101.0, 102.0, 103.0, 104.0])
+    {
+        entry.bpm = Some(bpm);
+    }
+    let mut far = night(
+        START + DAY,
+        &["f", "g", "h", "i", "j", "k", "l", "m", "n", "o"],
+    );
+    for (entry, at) in far.entries.iter_mut().zip(0..) {
+        let (key, bpm) = if at % 2 == 0 {
+            ("1A", 100.0)
+        } else {
+            ("7A", 135.0)
+        };
+        (entry.key, entry.bpm) = (Some(key.to_owned()), Some(bpm));
+    }
+    let moves = all(&imported(&[near, far])).transitions;
+    // All 4 changes of the first, and 4 in 9 of the second's 9.
+    let expected = (4.0 + 4.0) / 13.0;
+    assert!((moves.keys.near_by_chance.expect("known") - expected).abs() < 1e-9);
+    assert!((moves.bpm.within_six_by_chance.expect("known") - expected).abs() < 1e-9);
+}
+
+#[test]
+fn six_percent_is_the_limit_for_a_near_bpm() {
+    let within = |bpm: f64| {
+        let mut session = night(START, &["a", "b", "c", "d", "e"]);
+        for (entry, at) in session.entries.iter_mut().zip(0..) {
+            entry.bpm = Some(if at % 2 == 0 { 100.0 } else { bpm });
+        }
+        let found = all(&imported(&[session])).transitions.bpm;
+        (found.within_six, found.within_six_by_chance.expect("known"))
+    };
+    assert_eq!(within(105.9), (4, 1.0));
+    // Down from 106.2 is 5.8%, up to it is 6.2%.
+    assert_eq!(within(106.2).0, 2);
+    assert_eq!(within(106.5).0, 0);
+}
+
+#[test]
+fn half_the_changes_on_another_deck_is_mixed() {
+    let mixed = |decks: [i64; 5]| {
+        let mut session = night(START, &["a", "b", "c", "d", "e"]);
+        for (entry, deck) in session.entries.iter_mut().zip(decks) {
+            entry.deck = Some(deck);
+        }
+        all(&imported(&[session])).totals.mixed_sets
+    };
+    assert_eq!(mixed([1, 2, 1, 1, 1]), 1, "two of four");
+    assert_eq!(mixed([1, 2, 2, 2, 2]), 0, "one of four");
+}
+
+#[test]
+fn a_new_track_gets_ninety_days_to_come_back() {
+    // "back" is new on day 0 and returns on day `returns`; the record ends on
+    // day `ends`.
+    let fresh = |returns: i64, ends: i64| {
+        let mut sets = vec![night(START, &["back", "a", "b", "c", "d"])];
+        sets.push(night(START + returns * DAY, &["back", "e", "f", "g", "h"]));
+        let mut last = night(START + ends * DAY, &["i"]);
+        last.entries[0].marked_played = false;
+        sets.push(last);
+        let found = all(&imported(&sets)).freshness;
+        (found.followed, found.played_again)
+    };
+    // Followed: the 5 of day 0, and the 4 of the second set if 90 days pass.
+    assert_eq!(fresh(90, 180), (9, 1), "back on the 90th day");
+    assert_eq!(fresh(91, 180), (5, 0), "a day late, and too new to follow");
+    assert_eq!(fresh(10, 90), (5, 1));
+    assert_eq!(fresh(10, 89), (0, 0), "not enough time for anything");
+}
+
+#[test]
+fn dates_without_dashes_mean_the_same_everywhere() {
+    let library = imported(&seasons());
+    let history = history(&library);
+    let from = |text: &str| HistoryQuery {
+        from: Some(text.to_owned()),
+        to: Some(text.replace("0202", "0301").replace("02-02", "03-01")),
+        ..HistoryQuery::default()
+    };
+    let (dashed, plain) = (from("2024-02-02"), from("20240202"));
+    let rows = |query| {
+        history
+            .csv(&library, query, HistoryTable::Entries)
+            .expect("csv")
+    };
+    assert!(rows(&dashed).lines().count() > 1);
+    assert_eq!(rows(&plain), rows(&dashed));
+    let mut skipped = seasons();
+    for entry in skipped.iter_mut().flat_map(|s| &mut s.entries) {
+        entry.marked_played = false;
+    }
+    let library = imported(&skipped);
+    let history = self::history(&library);
+    let rows = |query| history.log(query).expect("log").len();
+    assert_eq!(rows(&dashed), 5 * 6);
+    assert_eq!(rows(&plain), rows(&dashed));
+}
+
+#[test]
+fn a_spreadsheet_never_runs_a_title() {
+    let mut session = night(START, &["a", "b", "c", "d", "e", "f"]);
+    let odd = ["=1+1", "+x", "-x", "@x", "\tx", "\rx"];
+    for (entry, title) in session.entries.iter_mut().zip(odd) {
+        entry.title = Some(title.to_owned());
+        entry.artist = Some("=HYPERLINK(1)".to_owned());
+        entry.file_name = Some(format!("{}.mp3", entry.loaded_at));
+    }
+    // The database reader trims what is around a title, so go around it.
+    let library = Library::open_in_memory().expect("open");
+    let entries = session
+        .entries
+        .iter()
+        .map(|entry| overtone_library::NewEntry {
+            loaded_at: entry.loaded_at * 1000,
+            released_at: entry.released_at.map(|at| at * 1000),
+            marked_played: Some(true),
+            title: entry.title.clone(),
+            artist: entry.artist.clone(),
+            file_name: entry.file_name.clone(),
+            bpm: Some(-1.0),
+            ..overtone_library::NewEntry::default()
+        })
+        .collect();
+    let session = overtone_library::NewSession {
+        source_key: "1".to_owned(),
+        started_at: START * 1000,
+        entries,
+        ..overtone_library::NewSession::default()
+    };
+    library
+        .import_play_history("serato", &[], NOW, &[session])
+        .expect("import");
+    let history = history(&library);
+    for table in [
+        HistoryTable::Entries,
+        HistoryTable::Plays,
+        HistoryTable::Sets,
+        HistoryTable::Tracks,
+        HistoryTable::Artists,
+        HistoryTable::Pairs,
+    ] {
+        let csv = history
+            .csv(&library, &HistoryQuery::default(), table)
+            .expect("csv");
+        for cell in csv.split([',', '\n']) {
+            let cell = cell.trim_start_matches('"');
+            let number = cell.trim().parse::<f64>().is_ok();
+            assert!(
+                number || !cell.starts_with(['=', '+', '-', '@', '\t']),
+                "{cell:?} in {csv}"
+            );
+        }
+        if table == HistoryTable::Plays {
+            assert!(csv.contains(",'=1+1,'=HYPERLINK(1),"), "{csv}");
+            assert!(csv.contains("\"'\rx\""), "{csv}");
+            assert!(csv.contains(",-1,"), "numbers stay numbers: {csv}");
+        }
+    }
 }

@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::{HistoryEntry, HistorySession, clean, file_name_of, positive};
+use super::{HistoryEntry, HistorySession, Times, clean, file_name_of, positive};
 use crate::SeratoError;
 use crate::codec::decode_utf16be;
 
@@ -53,8 +53,9 @@ pub struct SessionFiles {
     pub damaged: Vec<(PathBuf, String)>,
 }
 
-/// Reads `<serato_dir>/History`. Empty when there is none.
-pub fn read_session_files(serato_dir: &Path) -> Result<SessionFiles, SeratoError> {
+/// Reads `<serato_dir>/History`. Empty when there is none. A load whose time
+/// can't be right, going by `now` in Unix seconds, is left out.
+pub fn read_session_files(serato_dir: &Path, now: i64) -> Result<SessionFiles, SeratoError> {
     let history = serato_dir.join(HISTORY_DIR);
     let mut out = SessionFiles::default();
     let list_bytes;
@@ -97,15 +98,24 @@ pub fn read_session_files(serato_dir: &Path) -> Result<SessionFiles, SeratoError
             .file_stem()
             .and_then(|stem| stem.to_str())
             .and_then(|stem| stem.parse().ok());
-        out.sessions
-            .extend(session(&records, id.and_then(|id: i64| listed.get(&id))));
-        out.damaged.extend(damage.map(|reason| (path, reason)));
+        let mut times = Times::until(now);
+        out.sessions.extend(session(
+            &records,
+            id.and_then(|id: i64| listed.get(&id)),
+            &mut times,
+        ));
+        out.damaged
+            .extend(damage.or(times.damage()).map(|reason| (path, reason)));
     }
     out.sessions.sort_by_key(|session| session.started_at);
     Ok(out)
 }
 
-fn session(records: &[Adat<'_>], listed: Option<&Adat<'_>>) -> Option<HistorySession> {
+fn session(
+    records: &[Adat<'_>],
+    listed: Option<&Adat<'_>>,
+    times: &mut Times,
+) -> Option<HistorySession> {
     // Serato can write an entry again as it changes. The last copy is
     // current; it keeps the first one's place.
     let mut order: Vec<i64> = Vec::new();
@@ -121,16 +131,16 @@ fn session(records: &[Adat<'_>], listed: Option<&Adat<'_>>) -> Option<HistorySes
     }
     let mut entries: Vec<HistoryEntry> = order
         .iter()
-        .filter_map(|id| entry(latest.get(id)?))
+        .filter_map(|id| entry(latest.get(id)?, times))
         .collect();
     entries.sort_by_key(|entry| entry.loaded_at);
     let first = entries.first()?.loaded_at;
     Some(HistorySession {
         started_at: listed
-            .and_then(|l| positive(l.number(field::SESSION_START)))
+            .and_then(|l| times.check(l.number(field::SESSION_START)))
             .unwrap_or(first),
         ended_at: listed
-            .and_then(|l| positive(l.number(field::SESSION_END)))
+            .and_then(|l| times.check(l.number(field::SESSION_END)))
             .or_else(|| entries.iter().filter_map(|e| e.released_at).max()),
         utc_offset: listed
             .and_then(|l| l.signed(field::UTC_OFFSET))
@@ -142,8 +152,8 @@ fn session(records: &[Adat<'_>], listed: Option<&Adat<'_>>) -> Option<HistorySes
     })
 }
 
-fn entry(record: &Adat<'_>) -> Option<HistoryEntry> {
-    let loaded_at = positive(record.number(field::LOADED_AT))?;
+fn entry(record: &Adat<'_>, times: &mut Times) -> Option<HistoryEntry> {
+    let loaded_at = times.check(record.number(field::LOADED_AT))?;
     let stored = record.text(field::PATH);
     // A streamed track's path is a `_<id>.tdl` placeholder. Serato DJ 4
     // turned these into Tidal addresses, the only service seen in old files.
@@ -159,7 +169,9 @@ fn entry(record: &Adat<'_>) -> Option<HistoryEntry> {
     let path = stored.filter(|_| stream_uri.is_none());
     Some(HistoryEntry {
         loaded_at,
-        released_at: positive(record.number(field::RELEASED_AT)).filter(|end| *end >= loaded_at),
+        released_at: times
+            .check(record.number(field::RELEASED_AT))
+            .filter(|end| *end >= loaded_at),
         deck: positive(record.number(field::DECK)),
         marked_played: record.number(field::PLAYED) == Some(1),
         file_name: path.as_deref().and_then(file_name_of),

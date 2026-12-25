@@ -10,7 +10,7 @@ use overtone_library::Library;
 use overtone_model::{MusicalKey, QualityVerdict, ReviewStatus, Track};
 
 use super::matching::{MatchMethod, bpm_step, fold};
-use super::plays::{History, HistoryQuery, NotCounted, Play, Run, Scope, date_of};
+use super::plays::{History, HistoryQuery, NotCounted, Play, Run, Scope, date_of, parse_date};
 use super::report::{
     BpmMoves, ComparedSide, Concentration, ConcentrationPoint, Freshness, HistoryBin,
     HistoryComparison, HistoryDay, HistoryLogRow, HistoryMonth, HistoryRecord, HistorySourceInfo,
@@ -28,6 +28,9 @@ const FOLLOW_DAYS: i64 = 90;
 const GRID_SETS: usize = 40;
 /// Rows for tags with many values.
 const TOP_VALUES: usize = 15;
+/// Past this, months without a play are left out instead of filled in, so one
+/// wrong date can't make a chart of centuries.
+const MOST_MONTHS: i32 = 50 * 12;
 /// How unlikely a pair must be to count as played together.
 const TOGETHER_ODDS: f64 = 0.001;
 
@@ -78,13 +81,17 @@ fn clock(seconds: f64) -> String {
     let seconds = seconds.round();
     if seconds < 60.0 {
         format!("{seconds} s")
-    } else if seconds >= 3600.0 {
-        format!("{} h", seconds / 3600.0)
     } else if seconds % 60.0 == 0.0 {
         format!("{} min", seconds / 60.0)
     } else {
         format!("{}:{:02} min", (seconds / 60.0).floor(), seconds % 60.0)
     }
+}
+
+/// Half minutes up to ten, so every bar but the last covers the same time.
+fn times(values: impl Iterator<Item = f64>) -> Vec<HistoryBin> {
+    let edges: Vec<f64> = (1..=20).map(|i| f64::from(i) * 30.0).collect();
+    bins(&edges, labels(&edges, clock), values)
 }
 
 fn pace(run: &Run) -> impl Iterator<Item = f64> {
@@ -133,15 +140,124 @@ fn at_least(k: usize, chances: impl Iterator<Item = f64>) -> f64 {
     (1.0 - fewer.iter().sum::<f64>()).max(0.0)
 }
 
-/// The chance of at least `k` when `expected` is the average (Poisson).
-fn poisson_tail(k: usize, expected: f64) -> f64 {
-    let mut term = (-expected).exp();
-    let mut fewer = 0.0;
-    for i in 0..k {
-        fewer += term;
-        term *= expected / (i + 1) as f64;
+/// `out[k]` is the sum of the products of every `k` of `weights`, up to
+/// `most`.
+fn products(weights: impl Iterator<Item = f64>, most: usize) -> Vec<f64> {
+    let mut out = vec![0.0; most + 1];
+    out[0] = 1.0;
+    for weight in weights {
+        for k in (1..=most).rev() {
+            out[k] += out[k - 1] * weight;
+        }
     }
-    (1.0 - fewer).max(0.0)
+    out
+}
+
+/// What luck alone would give two tracks: sets keep their sizes and tracks
+/// keep their number of sets, and nothing else is kept.
+struct Luck {
+    /// How strongly each set draws a track. Longer sets draw more.
+    weights: Vec<f64>,
+    /// The same for a set that has the other track already, which takes one
+    /// of its places.
+    with_other: Vec<f64>,
+    /// The most sets any track is in.
+    most: usize,
+}
+
+/// One track's sets, split from the others.
+struct Split {
+    inside: Vec<f64>,
+    outside: Vec<f64>,
+    /// Both together, to divide by.
+    all: Vec<f64>,
+}
+
+impl Luck {
+    /// `sizes` are the tracks in each set and `counts` the sets each track is
+    /// in. In a random table with those margins, track `t` is in set `s` with
+    /// odds of about `x[s] * y[t]`. The fit makes the averages right.
+    fn new(sizes: &[usize], counts: &[usize]) -> Self {
+        let classes: Vec<(f64, f64)> = {
+            let mut classes: Vec<_> = count_by(counts.iter().copied()).into_iter().collect();
+            classes.sort_unstable();
+            classes
+                .into_iter()
+                .map(|(count, tracks)| (count as f64, tracks as f64))
+                .collect()
+        };
+        let total: f64 = sizes.iter().sum::<usize>() as f64;
+        let mut x: Vec<f64> = sizes.iter().map(|n| *n as f64 / total.sqrt()).collect();
+        let mut y: Vec<f64> = classes.iter().map(|(d, _)| d / total.sqrt()).collect();
+        for _ in 0..200 {
+            for (y, (count, _)) in y.iter_mut().zip(&classes) {
+                *y = count / x.iter().map(|x| x / (1.0 + x * *y)).sum::<f64>();
+            }
+            for (x, size) in x.iter_mut().zip(sizes) {
+                let pull = |((_, tracks), y): (&(f64, f64), &f64)| tracks * y / (1.0 + *x * y);
+                *x = *size as f64 / classes.iter().zip(&y).map(pull).sum::<f64>();
+            }
+        }
+        let most = counts.iter().copied().max().unwrap_or(0);
+        // Only the ratios matter from here on. At this scale the products stay
+        // within what a float holds, however long the history.
+        let scale = (most as f64).min(700.0) / x.iter().sum::<f64>().max(f64::MIN_POSITIVE);
+        for x in &mut x {
+            *x *= scale;
+        }
+        let with_other = x
+            .iter()
+            .zip(sizes)
+            .map(|(x, size)| x * (size.saturating_sub(1)) as f64 / (*size).max(1) as f64)
+            .collect();
+        Self {
+            weights: x,
+            with_other,
+            most,
+        }
+    }
+
+    fn split(&self, sets: &[usize]) -> Split {
+        let kept: HashSet<usize> = sets.iter().copied().collect();
+        let inside = products(sets.iter().map(|at| self.with_other[*at]), sets.len());
+        let others = self.weights.iter().enumerate();
+        let outside = products(
+            others.filter(|(at, _)| !kept.contains(at)).map(|(_, w)| *w),
+            self.most,
+        );
+        let all = (0..=self.most)
+            .map(|count| {
+                let ways = inside.iter().take(count + 1).enumerate();
+                ways.map(|(k, inside)| inside * outside[count - k]).sum()
+            })
+            .collect();
+        Split {
+            inside,
+            outside,
+            all,
+        }
+    }
+
+    /// The chance of each number of shared sets when one track keeps its sets
+    /// and the other's `count` are drawn again.
+    fn shared(kept: &Split, count: usize) -> Vec<f64> {
+        kept.inside
+            .iter()
+            .take(count + 1)
+            .enumerate()
+            .map(|(k, inside)| inside * kept.outside[count - k] / kept.all[count])
+            .collect()
+    }
+
+    /// The chance of each number of shared sets for two tracks, averaged over
+    /// which of them is drawn again, so their order doesn't matter.
+    fn pair(a: (&Split, usize), b: (&Split, usize)) -> Vec<f64> {
+        let (x, y) = (Self::shared(a.0, b.1), Self::shared(b.0, a.1));
+        x.iter()
+            .zip(&y)
+            .map(|(x, y)| f64::midpoint(*x, *y))
+            .collect()
+    }
 }
 
 /// Share of plays from the top `share` of tracks. `groups` are plays per
@@ -255,7 +371,23 @@ fn bpm_moves(sets: &[&Run]) -> BpmMoves {
         same: moves.iter().filter(|m| m.abs() <= 1e-9).count(),
         within_six: moves.iter().filter(|m| within(**m)).count(),
         within_six_by_chance: by_chance(sets, |a, b| step(a, b).map(within)),
-        bins: bins(&edges, labels(&edges, show), moves.into_iter()),
+        bins: {
+            let same = |m: &f64| m.abs() <= 1e-9;
+            let count = moves.iter().filter(|m| same(m)).count();
+            let moved = moves.iter().copied().filter(|m| !same(m));
+            let mut bins = bins(&edges, labels(&edges, show), moved);
+            // No change at all is common enough to hide the direction of the
+            // small ones, so it stands between slower and faster.
+            let middle = bins.len() / 2;
+            bins.insert(
+                middle,
+                HistoryBin {
+                    label: "Same".to_owned(),
+                    count,
+                },
+            );
+            bins
+        },
     }
 }
 
@@ -442,7 +574,9 @@ impl History {
             .next()
             .cloned()
             .zip(months.keys().last().cloned());
-        if let Some((first, last)) = ends {
+        if let Some((first, last)) =
+            ends.filter(|(first, last)| months_between(first, last) <= MOST_MONTHS)
+        {
             let mut month = first;
             while month < last {
                 months.entry(month.clone()).or_insert_with(|| blank(&month));
@@ -489,10 +623,6 @@ impl History {
         not_counted.sort_by_key(|row| row.reason);
         let entries = count_by(self.matches.iter().map(|(_, method)| *method));
         let plays = count_by(scope.plays().map(|play| self.matches[play.entry].1));
-        let edges = [
-            5.0, 10.0, 20.0, 30.0, 45.0, 60.0, 90.0, 120.0, 180.0, 240.0, 300.0, 420.0, 600.0,
-            1200.0, 3600.0,
-        ];
         let on_deck = self.entries.iter().filter_map(|stored| {
             let entry = &stored.entry;
             let released = entry
@@ -509,6 +639,7 @@ impl History {
                 .map(|source| HistorySourceInfo {
                     path: source.path,
                     imported_at: source.imported_at,
+                    problem: source.problem,
                 })
                 .collect(),
             sessions: self.sessions.len(),
@@ -525,31 +656,39 @@ impl History {
                     plays: plays.get(&method).copied().unwrap_or(0),
                 })
                 .collect(),
-            on_deck: bins(&edges, labels(&edges, clock), on_deck),
+            on_deck: times(on_deck),
         })
     }
 
+    /// Regulars of the sets in `scope` that the DJ has stopped playing. Only
+    /// who was a regular depends on the filter: a track played yesterday
+    /// outside it hasn't gone.
     fn not_lately(&self, scope: &Scope) -> Vec<NotLately> {
-        let sets: Vec<&Run> = scope.sets().collect();
-        let mut seen: HashMap<usize, (usize, usize)> = HashMap::new();
-        for (at, run) in sets.iter().enumerate() {
-            for song in run.songs() {
-                let entry = seen.entry(song).or_default();
-                entry.0 += 1;
-                entry.1 = at;
-            }
-        }
-        let mut out: Vec<NotLately> = seen
+        let regulars = count_by(scope.sets().flat_map(Run::songs));
+        let last: HashMap<usize, &Run> = scope
+            .record
+            .iter()
+            .flat_map(|run| run.plays.iter().map(move |play| (play.song, run)))
+            .collect();
+        let starts: Vec<i64> = scope
+            .record
+            .iter()
+            .filter(|run| run.is_set)
+            .map(|run| run.plays[0].loaded_at)
+            .collect();
+        let mut out: Vec<NotLately> = regulars
             .into_iter()
-            .map(|(song, (count, last))| (song, count, last, sets.len() - 1 - last))
-            .filter(|(_, count, _, since)| {
-                *count >= minimum::REGULAR_SETS && *since >= minimum::SETS_SINCE
-            })
-            .map(|(song, count, last, sets_since)| NotLately {
-                song: self.song(song),
-                sets: count,
-                last_date: sets[last].date(),
-                sets_since,
+            .filter(|(_, sets)| *sets >= minimum::REGULAR_SETS)
+            .filter_map(|(song, sets)| {
+                let last = last.get(&song)?;
+                let played = last.plays[0].loaded_at;
+                let sets_since = starts.len() - starts.partition_point(|at| *at <= played);
+                (sets_since >= minimum::SETS_SINCE).then(|| NotLately {
+                    song: self.song(song),
+                    sets,
+                    last_date: last.date(),
+                    sets_since,
+                })
             })
             .collect();
         out.sort_by(|a, b| {
@@ -610,54 +749,47 @@ impl History {
         (pairs, by_chance)
     }
 
-    /// Pairs that share more sets than expected. Two tracks in `a` and `b` of
-    /// the sets are expected to share `a * b * w`, where `w` accounts for the
-    /// sets' sizes: a long set holds more pairs.
+    /// Pairs that share more sets than luck would give them. See [`Luck`].
     fn together(&self, sets: &[&Run]) -> Together {
-        let mut set_songs: Vec<HashSet<usize>> = Vec::new();
-        let mut in_sets: HashMap<usize, Vec<usize>> = HashMap::new();
-        for (at, run) in sets.iter().enumerate() {
-            let songs = run.songs();
-            for song in &songs {
+        let set_songs: Vec<HashSet<usize>> = sets.iter().map(|run| run.songs()).collect();
+        let mut in_sets: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (at, songs) in set_songs.iter().enumerate() {
+            for song in songs {
                 in_sets.entry(*song).or_default().push(at);
             }
-            set_songs.push(songs);
         }
-        let total: f64 = set_songs.iter().map(|s| s.len() as f64).sum();
-        let weight = set_songs
-            .iter()
-            .map(|s| s.len() as f64 * (s.len() as f64 - 1.0))
-            .sum::<f64>()
-            / (total * total).max(1.0);
-        let mut regulars: Vec<(usize, usize)> = in_sets
+        let sizes: Vec<usize> = set_songs.iter().map(HashSet::len).collect();
+        let counts: Vec<usize> = in_sets.values().map(Vec::len).collect();
+        let luck = Luck::new(&sizes, &counts);
+        let regulars: BTreeMap<usize, (Split, usize)> = in_sets
             .iter()
             .filter(|(_, sets)| sets.len() >= minimum::PAIR_SETS)
-            .map(|(song, sets)| (*song, sets.len()))
+            .map(|(song, sets)| (*song, (luck.split(sets), sets.len())))
             .collect();
-        regulars.sort_unstable();
+        let pair = |a: usize, b: usize| {
+            let ((split_a, sets_a), (split_b, sets_b)) = (&regulars[&a], &regulars[&b]);
+            Luck::pair((split_a, *sets_a), (split_b, *sets_b))
+        };
+        let odds = |chances: &[f64], sets: usize| chances.iter().skip(sets).sum::<f64>();
         let mut out = Together::default();
-        // Most pairs share the same two counts, so the chance that luck
-        // alone passes one is worked out once per combination.
-        let mut luck: HashMap<usize, f64> = HashMap::new();
-        for (i, (_, a)) in regulars.iter().enumerate() {
-            for (_, b) in &regulars[i + 1..] {
+        let songs: Vec<usize> = regulars.keys().copied().collect();
+        for (i, a) in songs.iter().enumerate() {
+            for b in &songs[i + 1..] {
                 out.tested += 1;
-                out.by_luck += *luck.entry(a * b).or_insert_with(|| {
-                    let expected = (a * b) as f64 * weight;
-                    (minimum::PAIR_SETS..=sets.len())
-                        .map(|k| poisson_tail(k, expected))
-                        .find(|odds| *odds < TOGETHER_ODDS)
-                        .unwrap_or(0.0)
-                });
+                // What luck passes is the odds at the fewest sets that would.
+                let chances = pair(*a, *b);
+                out.by_luck += (minimum::PAIR_SETS..chances.len())
+                    .map(|sets| odds(&chances, sets))
+                    .find(|odds| *odds < TOGETHER_ODDS)
+                    .unwrap_or(0.0);
             }
         }
-        let regular: HashMap<usize, usize> = regulars.iter().copied().collect();
         let mut shared: HashMap<(usize, usize), usize> = HashMap::new();
         for songs in &set_songs {
             let mut songs: Vec<usize> = songs
                 .iter()
                 .copied()
-                .filter(|song| regular.contains_key(song))
+                .filter(|song| regulars.contains_key(song))
                 .collect();
             songs.sort_unstable();
             for (i, a) in songs.iter().enumerate() {
@@ -670,8 +802,9 @@ impl History {
             .into_iter()
             .filter(|(_, sets)| *sets >= minimum::PAIR_SETS)
             .filter_map(|((a, b), sets)| {
-                let expected = (regular[&a] * regular[&b]) as f64 * weight;
-                let odds = poisson_tail(sets, expected);
+                let chances = pair(a, b);
+                let odds = odds(&chances, sets);
+                let expected = chances.iter().zip(0..).map(|(p, k)| p * f64::from(k)).sum();
                 (odds < TOGETHER_ODDS).then(|| {
                     let pair = TogetherPair {
                         a: self.song(a),
@@ -951,10 +1084,6 @@ impl History {
             .into_iter()
             .collect();
         decks.sort_unstable();
-        let edges: Vec<f64> = (1..=12)
-            .map(|i| f64::from(i) * 30.0)
-            .chain([480.0, 600.0])
-            .collect();
         let flagged: Vec<&PlayedTrack> = tracks.iter().filter(|t| t.flagged.is_some()).collect();
         Ok(PlayHistoryReport {
             query: query.clone(),
@@ -1012,11 +1141,7 @@ impl History {
                     count,
                 })
                 .collect(),
-            pace: bins(
-                &edges,
-                labels(&edges, clock),
-                sets.iter().flat_map(|run| pace(run)),
-            ),
+            pace: times(sets.iter().flat_map(|run| pace(run))),
             tracks,
         })
     }
@@ -1160,44 +1285,28 @@ impl History {
         }))
     }
 
-    /// Every entry's play id, for labeling the set `id`.
-    pub(super) fn entries_of_set(
-        &self,
-        query: &HistoryQuery,
-        id: i64,
-    ) -> Result<Option<Vec<i64>>, CoreError> {
-        let scope = self.scope(&HistoryQuery {
-            set: Some(id),
-            ..query.clone()
-        })?;
-        Ok(scope.sets().next().map(|run| {
-            run.plays
-                .iter()
-                .map(|play| self.entries[play.entry].id)
-                .collect()
-        }))
-    }
-
     /// Every entry in the query's dates, newest first. With a filter on sets,
     /// only entries that count in one of them.
     pub fn log(&self, query: &HistoryQuery) -> Result<Vec<HistoryLogRow>, CoreError> {
         let scope = self.scope(query)?;
         let counted: HashSet<usize> = scope.plays().map(|play| play.entry).collect();
+        let (from, to) = (
+            parse_date(query.from.as_deref())?,
+            parse_date(query.to.as_deref())?,
+        );
         let sets_only = query.sets != super::SetFilter::All || query.set.is_some();
         let mut out = Vec::new();
         for (at, stored) in self.entries.iter().enumerate().rev() {
             let entry = &stored.entry;
             let local = self.local(entry.loaded_at, self.session_of[at]);
-            let date = date_of(&local);
+            let date = local.date();
             let verdict = scope.verdicts[at];
             // A play goes where its set goes, which may have started the day
             // before. Anything else goes by its own date.
             let shown = if verdict.is_none() {
                 counted.contains(&at)
             } else {
-                !sets_only
-                    && query.from.as_ref().is_none_or(|from| &date >= from)
-                    && query.to.as_ref().is_none_or(|to| &date <= to)
+                !sets_only && from.is_none_or(|from| date >= from) && to.is_none_or(|to| date <= to)
             };
             if !shown {
                 continue;
@@ -1205,7 +1314,7 @@ impl History {
             let (song, method) = self.matches[at];
             out.push(HistoryLogRow {
                 id: stored.id,
-                date,
+                date: date.to_string(),
                 time: local.time().strftime("%H:%M:%S").to_string(),
                 loaded_at: entry.loaded_at,
                 on_deck_seconds: entry
@@ -1329,6 +1438,16 @@ fn month_of(play: &Play) -> String {
     format!("{:04}-{:02}", play.local.year(), play.local.month())
 }
 
+fn months_between(first: &str, last: &str) -> i32 {
+    let number = |month: &str| {
+        let (year, month) = month.split_once('-')?;
+        Some(year.parse::<i32>().ok()? * 12 + month.parse::<i32>().ok()?)
+    };
+    number(last)
+        .zip(number(first))
+        .map_or(i32::MAX, |(last, first)| last - first)
+}
+
 fn next_month(month: &str) -> String {
     let (year, number) = month.split_once('-').unwrap_or((month, "12"));
     let (year, number): (i32, i32) = (year.parse().unwrap_or(9999), number.parse().unwrap_or(12));
@@ -1371,8 +1490,96 @@ mod tests {
     fn tails_match_hand_worked_values() {
         assert!((at_least(3, [0.5; 3].into_iter()) - 0.125).abs() < 1e-12);
         assert!((at_least(1, [0.1, 0.2].into_iter()) - 0.28).abs() < 1e-12);
-        assert!((poisson_tail(1, 0.5) - (1.0 - (-0.5f64).exp())).abs() < 1e-12);
-        assert!((poisson_tail(0, 2.0) - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn luck_is_exact_for_sets_of_one_size() {
+        // 20 sets of 4 places, one track in 5 of them and one in 4. The other
+        // track finds 3 places of 4 left in a set that has the first.
+        let mut counts = vec![5, 4];
+        counts.extend([1; 71]);
+        let luck = Luck::new(&[4; 20], &counts);
+        let (a, b) = (luck.split(&[0, 1, 2, 3, 4]), luck.split(&[0, 1, 2, 9]));
+        let found = Luck::pair((&a, 5), (&b, 4));
+        let choose = |n: i32, k: i32| -> f64 {
+            (0..k).fold(1.0, |ways, i| ways * f64::from(n - i) / f64::from(i + 1))
+        };
+        let chance = |kept: i32, drawn: i32, k: i32| {
+            let ways = |k: i32| choose(kept, k) * choose(20 - kept, drawn - k) * 0.75_f64.powi(k);
+            ways(k) / (0..=drawn).map(ways).sum::<f64>()
+        };
+        assert_eq!(found.len(), 5);
+        for (k, found) in (0..).zip(&found) {
+            let exact = f64::midpoint(chance(5, 4, k), chance(4, 5, k));
+            assert!((found - exact).abs() < 1e-9, "{k}: {found} {exact}");
+        }
+    }
+
+    /// Random tables with the same set sizes and plays per track, made by
+    /// swapping, which assumes nothing about the arithmetic it checks.
+    #[test]
+    fn luck_agrees_with_shuffled_sets() {
+        let mut seed = 12_345_u64;
+        let mut random = move |below: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            usize::try_from(seed >> 33).expect("fits") % below
+        };
+        // 40 sets of 5 to 60 places. A few tracks are far more common.
+        let (tracks, mut table) = (150, vec![vec![false; 150]; 40]);
+        for (at, set) in table.iter_mut().enumerate() {
+            for _ in 0..5 + (at * at) % 55 {
+                let song = random(tracks).min(random(tracks));
+                set[song] = true;
+            }
+        }
+        let sizes: Vec<usize> = table
+            .iter()
+            .map(|set| set.iter().filter(|x| **x).count())
+            .collect();
+        let counts: Vec<usize> = (0..tracks)
+            .map(|song| table.iter().filter(|set| set[song]).count())
+            .collect();
+        // A common track with each of the others.
+        let common = (0..tracks).max_by_key(|song| counts[*song]).expect("one");
+        let others: Vec<usize> = (0..tracks)
+            .filter(|song| *song != common && counts[*song] >= 4)
+            .collect();
+        let shuffles = 400;
+        let (mut expected, mut found) = ([0.0; 3], [0.0; 3]);
+        let luck = Luck::new(&sizes, &counts);
+        for _ in 0..shuffles {
+            for _ in 0..3_000 {
+                let (a, b, x, y) = (random(40), random(40), random(tracks), random(tracks));
+                if table[a][x] && table[b][y] && !table[a][y] && !table[b][x] {
+                    (table[a][x], table[b][y]) = (false, false);
+                    (table[a][y], table[b][x]) = (true, true);
+                }
+            }
+            let sets =
+                |song: usize| -> Vec<usize> { (0..40).filter(|at| table[*at][song]).collect() };
+            let kept = sets(common);
+            let kept_split = luck.split(&kept);
+            for other in &others {
+                let theirs = sets(*other);
+                let shared = theirs.iter().filter(|at| kept.contains(at)).count();
+                let split = luck.split(&theirs);
+                let chances = Luck::pair((&kept_split, kept.len()), (&split, theirs.len()));
+                for (at, least) in [2, 3, 4].into_iter().enumerate() {
+                    found[at] += f64::from(u8::from(shared >= least));
+                    expected[at] += chances.iter().skip(least).sum::<f64>();
+                }
+            }
+        }
+        for (expected, found) in expected.iter().zip(&found) {
+            let ratio = expected / found;
+            assert!((0.97..1.03).contains(&ratio), "{expected} against {found}");
+        }
+    }
+
+    #[test]
+    fn one_wrong_date_does_not_make_centuries_of_months() {
+        assert_eq!(months_between("2023-11", "2024-02"), 3);
+        assert_eq!(months_between("0001-01", "9999-12") / 12, 9998);
     }
 
     #[test]
@@ -1416,6 +1623,12 @@ mod tests {
         let counts: Vec<usize> = found.iter().map(|bin| bin.count).collect();
         assert_eq!(counts, [1, 1, 1]);
         assert_eq!(found[1].label, "10 s to 20 s");
+        // Ten minutes and more is the only bar that covers another width.
+        let found = times([29.0, 30.0, 599.0, 600.0, 9000.0].into_iter());
+        assert_eq!(found.len(), 21);
+        assert_eq!((found[0].count, found[1].count), (1, 1));
+        assert_eq!((found[19].count, found[20].count), (1, 2));
+        assert_eq!(found[20].label, "10 min or more");
     }
 
     #[test]

@@ -4,11 +4,11 @@
 //! create files beside any database it opens. That works while Serato is
 //! running: see [`copy_database`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use overtone_library::{HistorySource, Library, NewEntry, NewSession};
+use overtone_library::{HistorySource, Library, NewEntry, NewSession, same_session};
 use overtone_model::UnixMillis;
 use overtone_sync_serato::SERATO_DIR_NAME;
 use overtone_sync_serato::history::{
@@ -117,8 +117,8 @@ enum Place {
     Folder(PathBuf),
 }
 
-/// Sessions, and why some couldn't be read.
-type Found = (Vec<HistorySession>, Option<String>);
+/// Sessions, and what couldn't be read.
+type Found = (Vec<NewSession>, Option<String>);
 
 impl Place {
     fn path(&self) -> &Path {
@@ -153,31 +153,34 @@ impl Place {
         }
     }
 
-    fn read(&self) -> Result<Option<Found>, CoreError> {
-        match self {
+    fn read(&self, now: UnixMillis) -> Result<Option<Found>, CoreError> {
+        let now = now / 1000;
+        let part = |path: &Path, reason: &str| {
+            format!("Couldn't read all of {}: {reason}", path.display())
+        };
+        let (sessions, message) = match self {
             Self::Database(path) => {
                 let (_dir, copy) = copy_database(path)?;
                 if !has_history(&copy)? {
                     return Ok(None);
                 }
-                Ok(Some((read_history_database(&copy)?, None)))
+                let (sessions, damage) = read_history_database(&copy, now)?;
+                (sessions, damage.map(|reason| part(path, &reason)))
             }
             Self::Folder(dir) => {
-                let files = read_session_files(dir)?;
+                let files = read_session_files(dir, now)?;
                 let message = match files.damaged.as_slice() {
                     [] => None,
-                    [(path, reason)] => {
-                        Some(format!("couldn't read all of {}: {reason}", path.display()))
+                    [(path, reason)] => Some(part(path, reason)),
+                    [(path, reason), rest @ ..] => {
+                        Some(format!("{} (and {} more)", part(path, reason), rest.len()))
                     }
-                    [(path, reason), rest @ ..] => Some(format!(
-                        "couldn't read all of {} and {} more: {reason}",
-                        path.display(),
-                        rest.len()
-                    )),
                 };
-                Ok(Some((files.sessions, message)))
+                (files.sessions, message)
             }
-        }
+        };
+        let sessions = sessions.into_iter().filter_map(new_session).collect();
+        Ok(Some((sessions, message)))
     }
 }
 
@@ -210,15 +213,26 @@ fn fnv(text: &str) -> u64 {
 /// time. Transactions committed to the `-wal` meanwhile are either whole in
 /// the copy or fail its checksums and are ignored; the next refresh gets
 /// them. The integrity check covers a writer that isn't in WAL mode.
-fn copy_database(live: &Path) -> Result<(tempfile::TempDir, PathBuf), CoreError> {
+fn copy_database(live: &Path) -> Result<Copied, CoreError> {
+    copy_unchanged(live, RETRY_AFTER, working_copy)
+}
+
+/// A temporary folder and the copy in it.
+type Copied = (tempfile::TempDir, PathBuf);
+
+fn copy_unchanged(
+    live: &Path,
+    retry_after: Duration,
+    mut copy: impl FnMut(&Path) -> Result<Copied, CoreError>,
+) -> Result<Copied, CoreError> {
     for attempt in 1..=COPY_ATTEMPTS {
         let before = stamp(live);
-        let (dir, copy) = working_copy(live)?;
+        let (dir, copy) = copy(live)?;
         if before == stamp(live) && history_is_intact_or_absent(&copy) {
             return Ok((dir, copy));
         }
         if attempt < COPY_ATTEMPTS {
-            std::thread::sleep(RETRY_AFTER);
+            std::thread::sleep(retry_after);
         }
     }
     Err(CoreError::PlayHistory(format!(
@@ -271,7 +285,7 @@ fn import_places(
     now: UnixMillis,
     skip_unchanged: bool,
 ) -> Result<HistoryImportReport, CoreError> {
-    let known: HashMap<String, HistorySource> = library
+    let mut known: HashMap<String, HistorySource> = library
         .play_history_sources(SERATO)?
         .into_iter()
         .map(|source| (source.path.clone(), source))
@@ -290,7 +304,7 @@ fn import_places(
         .all(|(place, f)| f.as_deref().is_none_or(|f| unchanged(place, f)));
 
     let mut report = HistoryImportReport::default();
-    let mut sessions: HashMap<i64, HistorySession> = HashMap::new();
+    let mut sessions: Vec<NewSession> = Vec::new();
     let mut read = Vec::new();
     for (place, fingerprint) in places.iter().zip(fingerprints) {
         let path = place.path().to_string_lossy().into_owned();
@@ -303,13 +317,14 @@ fn import_places(
         if let Some(fingerprint) = fingerprint {
             if skip_unchanged && all_unchanged {
                 source.status = HistoryImportStatus::Unchanged;
+                source.message = known.remove(&path).and_then(|k| k.problem);
             } else {
-                match place.read() {
+                match place.read(now) {
                     Ok(None) => {}
                     Ok(Some((found, message))) => {
                         source.status = HistoryImportStatus::Imported;
                         source.sessions = found.len();
-                        source.message = message;
+                        source.message.clone_from(&message);
                         for session in found {
                             combine(&mut sessions, session);
                         }
@@ -318,6 +333,7 @@ fn import_places(
                             fingerprint,
                             reader_version: READER_VERSION,
                             imported_at: now,
+                            problem: message,
                         });
                     }
                     Err(err) => {
@@ -330,7 +346,6 @@ fn import_places(
         report.sources.push(source);
     }
     if !read.is_empty() {
-        let mut sessions: Vec<NewSession> = sessions.into_values().map(new_session).collect();
         sessions.sort_by_key(|session| session.started_at);
         let changes = library.import_play_history(SERATO, &read, now, &sessions)?;
         report.sessions_added = changes.sessions_added;
@@ -342,44 +357,46 @@ fn import_places(
 
 /// Adds a session, or what it knows beyond the one already there. The
 /// database is read first, so its values win.
-fn combine(sessions: &mut HashMap<i64, HistorySession>, session: HistorySession) {
-    match sessions.entry(session.started_at) {
-        std::collections::hash_map::Entry::Vacant(slot) => {
-            slot.insert(session);
-        }
-        std::collections::hash_map::Entry::Occupied(mut slot) => {
-            let kept = slot.get_mut();
-            kept.ended_at = kept.ended_at.max(session.ended_at);
-            kept.utc_offset = kept.utc_offset.or(session.utc_offset);
-            kept.device = kept.device.take().or(session.device);
-            let place = |e: &HistoryEntry| (e.loaded_at, e.deck);
-            let have: std::collections::HashSet<_> = kept.entries.iter().map(place).collect();
-            kept.entries.extend(
-                session
-                    .entries
-                    .into_iter()
-                    .filter(|e| !have.contains(&place(e))),
-            );
-            kept.entries.sort_by_key(|entry| entry.loaded_at);
-        }
-    }
+fn combine(sessions: &mut Vec<NewSession>, session: NewSession) {
+    let Some(kept) = sessions.iter_mut().find(|kept| {
+        kept.started_at == session.started_at && same_session(&kept.entries, &session.entries)
+    }) else {
+        sessions.push(session);
+        return;
+    };
+    kept.ended_at = kept.ended_at.max(session.ended_at);
+    kept.utc_offset = kept.utc_offset.or(session.utc_offset);
+    kept.device = kept.device.take().or(session.device);
+    let place = |e: &NewEntry| (e.loaded_at, e.deck);
+    let have: HashSet<_> = kept.entries.iter().map(place).collect();
+    kept.entries.extend(
+        session
+            .entries
+            .into_iter()
+            .filter(|e| !have.contains(&place(e))),
+    );
+    kept.entries.sort_by_key(|entry| entry.loaded_at);
 }
 
-fn new_session(session: HistorySession) -> NewSession {
-    NewSession {
+fn millis(seconds: i64) -> Option<UnixMillis> {
+    seconds.checked_mul(1000)
+}
+
+fn new_session(session: HistorySession) -> Option<NewSession> {
+    Some(NewSession {
         source_key: session.started_at.to_string(),
-        started_at: session.started_at * 1000,
-        ended_at: session.ended_at.map(|at| at * 1000),
+        started_at: millis(session.started_at)?,
+        ended_at: session.ended_at.and_then(millis),
         utc_offset: session.utc_offset,
         device: session.device,
-        entries: session.entries.into_iter().map(new_entry).collect(),
-    }
+        entries: session.entries.into_iter().filter_map(new_entry).collect(),
+    })
 }
 
-fn new_entry(entry: HistoryEntry) -> NewEntry {
-    NewEntry {
-        loaded_at: entry.loaded_at * 1000,
-        released_at: entry.released_at.map(|at| at * 1000),
+fn new_entry(entry: HistoryEntry) -> Option<NewEntry> {
+    Some(NewEntry {
+        loaded_at: millis(entry.loaded_at)?,
+        released_at: entry.released_at.and_then(millis),
         deck: entry.deck.unwrap_or(0),
         marked_played: Some(entry.marked_played),
         path: entry.path,
@@ -393,5 +410,42 @@ fn new_entry(entry: HistoryEntry) -> NewEntry {
         key: entry.key,
         file_size: entry.file_size,
         duration_ms: entry.duration_ms,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_database_that_changed_while_it_was_copied_is_copied_again() {
+        let dir = tempfile::TempDir::new().expect("dir");
+        let live = dir.path().join("master.sqlite");
+        overtone_sync_serato::history::fixture::Connection::open(&live)
+            .expect("open")
+            .execute_batch("CREATE TABLE asset (id INTEGER)")
+            .expect("table");
+        // A checkpoint during the first `changes` copies. The copies
+        // themselves are whole, so only the live file can tell.
+        let attempt = |changes: usize| {
+            let mut copies = 0;
+            let done = copy_unchanged(&live, Duration::ZERO, |path| {
+                let copied = working_copy(path)?;
+                copies += 1;
+                if copies <= changes {
+                    let grown = std::fs::OpenOptions::new()
+                        .append(true)
+                        .open(path)
+                        .expect("open");
+                    let size = grown.metadata().expect("size").len();
+                    grown.set_len(size + 4096).expect("grow");
+                }
+                Ok(copied)
+            });
+            (copies, done.is_ok())
+        };
+        assert_eq!(attempt(0), (1, true));
+        assert_eq!(attempt(1), (2, true));
+        assert_eq!(attempt(usize::MAX), (3, false));
     }
 }

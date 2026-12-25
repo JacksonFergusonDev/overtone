@@ -56,6 +56,47 @@ pub struct HistoryEntry {
     pub duration_ms: Option<i64>,
 }
 
+/// 2000-01-01, before any DJ app that keeps a history.
+const EARLIEST: i64 = 946_684_800;
+
+/// Tells real times from damaged ones. An impossible time would put a play
+/// thousands of years away, or not fit in milliseconds at all.
+struct Times {
+    /// Unix seconds.
+    latest: i64,
+    /// Values dropped so far.
+    impossible: usize,
+}
+
+impl Times {
+    /// Nothing can have been played more than a day after `now`: the day
+    /// allows for a clock set to the wrong zone.
+    fn until(now: i64) -> Self {
+        Self {
+            latest: now.saturating_add(86_400),
+            impossible: 0,
+        }
+    }
+
+    /// `None` for no time, and for one that can't be right, which counts.
+    fn check(&mut self, time: Option<i64>) -> Option<i64> {
+        // Serato writes 0 or -1 for none.
+        let time = positive(time)?;
+        let possible = (EARLIEST..=self.latest).contains(&time);
+        self.impossible += usize::from(!possible);
+        possible.then_some(time)
+    }
+
+    /// Why something is missing, if anything is.
+    fn damage(&self) -> Option<String> {
+        match self.impossible {
+            0 => None,
+            1 => Some("1 time in it can't be right".to_owned()),
+            n => Some(format!("{n} times in it can't be right")),
+        }
+    }
+}
+
 fn clean(text: Option<String>) -> Option<String> {
     text.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty())
 }

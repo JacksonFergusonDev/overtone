@@ -3,6 +3,7 @@ import type { PlayedSong } from "./PlayedSong";
 
 export type TogetherPair = { a: PlayedSong, b: PlayedSong, sets: number, 
 /**
- * Sets they would share by chance, from how often each is played.
+ * Sets they would share by chance, from how many sets each is in and how
+ * long those are.
  */
 expected: number, };

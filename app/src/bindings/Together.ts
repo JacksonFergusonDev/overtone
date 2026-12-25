@@ -10,7 +10,7 @@ export type Together = {
  */
 tested: number, 
 /**
- * Pairs that would pass by luck alone, at most.
+ * Pairs that would pass by luck alone, on average.
  */
 by_luck: number, 
 /**

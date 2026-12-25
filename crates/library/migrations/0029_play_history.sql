@@ -16,13 +16,16 @@ CREATE TABLE play_history_sources (
     fingerprint TEXT NOT NULL,
     reader_version INTEGER NOT NULL,
     imported_at INTEGER NOT NULL,
+    -- What couldn't be read there last time. NULL when everything was.
+    problem TEXT,
     PRIMARY KEY (app, path)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE play_history_sessions (
     id INTEGER PRIMARY KEY,
     app TEXT NOT NULL CHECK (app IN ('serato', 'rekordbox', 'traktor')),
-    -- Identifies the session within its app. Serato: the start in seconds.
+    -- Identifies the session within its app. Serato: the start in seconds,
+    -- with #2 and so on for another computer's that began in that second.
     source_key TEXT NOT NULL,
     started_at INTEGER NOT NULL,
     ended_at INTEGER,
@@ -60,8 +63,8 @@ CREATE TABLE play_history_entries (
     UNIQUE (session_id, loaded_at, deck, occurrence)
 ) STRICT;
 
--- The DJ's own word for a set, kept on its first entry. A set that comes to
--- start elsewhere under other rules still holds the entry, and its label.
+-- The DJ's own word for a set, kept on every entry of that night's set,
+-- counted or not. Whatever sets other rules make of them, they carry it.
 CREATE TABLE play_history_labels (
     entry_id INTEGER PRIMARY KEY REFERENCES play_history_entries (id) ON DELETE CASCADE,
     label TEXT NOT NULL CHECK (label IN ('gig', 'practice', 'ignored')),
