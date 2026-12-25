@@ -697,6 +697,68 @@ fn aac_256k_rewrapped_as_flac_shows_an_aac_frame_grid() {
     );
 }
 
+/// `path` converted to `rate` and saved as 16-bit FLAC, or `None` when
+/// ffmpeg fails.
+fn resampled(temp: &TempLibrary, path: &Path, rate: u32, name: &str) -> Option<PathBuf> {
+    let out = temp.dir.path().join(format!("{name}.flac"));
+    let status = overtone_ffmpeg::Ffmpeg::locate()
+        .ok()?
+        .command()
+        .arg("-i")
+        .arg(path)
+        .args(["-af", &format!("aresample={rate}")])
+        .args(["-sample_fmt", "s16"])
+        .arg(&out)
+        .status()
+        .ok()?;
+    status.success().then_some(out)
+}
+
+#[test]
+fn an_mp3_decode_resampled_to_48_khz_shows_its_grid_at_44_1() {
+    let temp = TempLibrary::new();
+    let Some(path) = high_bitrate_transcode(&temp, "v0-48k", "libmp3lame", &["-q:a", "0"])
+        .and_then(|path| resampled(&temp, &path, 48_000, "v0-resampled"))
+    else {
+        eprintln!("skipping: needs ffmpeg with libmp3lame");
+        return;
+    };
+    let analysis = analyze(&path, &AnalysisOptions::default()).expect("analyze");
+    let grid = analysis.features.frame_grid.found().expect("frame grid");
+    assert_eq!(
+        (grid.codec, grid.resampled_to_hz),
+        (LossyCodec::Mp3, Some(44_100))
+    );
+    assert_eq!(
+        verdict(&analysis),
+        QualityVerdict::Suspect,
+        "{:?}",
+        analysis.report
+    );
+    let reason = analysis.report.reason.expect("reason");
+    assert!(reason.contains("resampled to 48"), "{reason}");
+}
+
+#[test]
+fn genuine_audio_resampled_to_48_khz_has_no_grid() {
+    let temp = TempLibrary::new();
+    let source = temp.add_fixture(
+        "genuine-source",
+        &long_noise(22_050.0),
+        Fixture::Flac { bits: 16 },
+    );
+    let Some(path) = resampled(&temp, &source, 48_000, "genuine-resampled") else {
+        eprintln!("skipping: needs ffmpeg");
+        return;
+    };
+    let analysis = analyze(&path, &AnalysisOptions::default()).expect("analyze");
+    assert!(
+        analysis.features.frame_grid.clean(),
+        "{:?}",
+        analysis.features.frame_grid
+    );
+}
+
 #[test]
 fn genuine_full_band_flac_has_no_frame_grid() {
     let temp = TempLibrary::new();
