@@ -389,10 +389,14 @@ def find_tools(required: Sequence[str], optional: Sequence[str] = ()) -> dict[st
     return tools
 
 
-def first_line(command: Sequence[str]) -> str:
+def first_line(command: Sequence[str], containing: str = "") -> str:
     done = subprocess.run(command, capture_output=True, text=True, errors="replace")
     text = re.sub(r"\x1b\[[0-9;]*m", "", f"{done.stdout}\n{done.stderr}")
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    lines = [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip() and containing in line
+    ]
     return lines[0] if lines else "unknown"
 
 
@@ -404,7 +408,8 @@ def versions(tools: Mapping[str, str]) -> dict[str, str]:
         if name in tools
     }
     if "mpcenc" in tools:
-        found["mpcenc"] = first_line([tools["mpcenc"]])
+        # It prints a banner above its help; the version is in the banner.
+        found["mpcenc"] = first_line([tools["mpcenc"]], "Encoder")
     if "afconvert" in tools:
         found["afconvert"] = f"macOS {platform.mac_ver()[0]}"
     return found
@@ -840,20 +845,42 @@ def render(genuine: Sequence[Row], variants: Sequence[Row]) -> str:
     return "".join(out)
 
 
+def render_lossy(rows: Sequence[Row]) -> str:
+    """How many of your own high-bitrate MP3 and AAC files are flagged, by
+    the spectral rules alone and with the model's bitrate check."""
+    if not rows:
+        return ""
+    alone = [
+        row | {"verdict": row["spectral_verdict"] or row["verdict"]} for row in rows
+    ]
+    return "\n## Your own high-bitrate lossy files\n" + stats.genuine_table(
+        [("spectral rules", alone), ("with the bitrate check", list(rows))]
+    )
+
+
 def report(args: argparse.Namespace) -> None:
     work = args.work.expanduser().resolve()
     genuine, variants = load(work, args.label, args.split, args.verdicts)
-    sources = {s["id"]: s for s in read_jsonl(work / "inventory.jsonl")}
+    sources = {
+        s["id"]: s
+        for name in ("inventory.jsonl", "lossy.jsonl")
+        for s in read_jsonl(work / name)
+    }
     meta = work / "results" / args.label / "meta.json"
     header = f"# Detector benchmark: {args.label}, {args.split}\n\n"
     if meta.exists():
         header += "```json\n" + meta.read_text() + "\n```\n\n"
     used = {r["source"] for r in variants}
     header += f"{len(genuine)} genuine files scored in full, {len(used)} sources made into {len(variants)} files.\n\n"
-    sys.stdout.write(header + render(genuine, variants))
+    lossy = [
+        row
+        for row in read_jsonl(work / "results" / args.label / "lossy.jsonl")
+        if args.split in ("all", row["split"])
+    ]
+    sys.stdout.write(header + render(genuine, variants) + render_lossy(lossy))
     suspicious = [
         f"{row['verdict']}\t{row['provenance']}\t{sources.get(row['source'], {}).get('path', row['source'])}\t{row.get('reason', '')}"
-        for row in genuine
+        for row in [*genuine, *lossy]
         if stats.flagged(row)
     ]
     (work / f"suspicious-{args.label}-{args.split}.tsv").write_text(

@@ -452,3 +452,12 @@ def test_report_renders_every_section() -> None:
         "## Genre folder",
     ):
         assert heading in text
+
+
+def test_lossy_files_are_shown_with_and_without_the_bitrate_check() -> None:
+    passed = row("pass", spectral_verdict="pass")
+    flagged_by_model = row("warning", spectral_verdict="pass")
+    text = bench.render_lossy([passed, flagged_by_model])
+    assert "| spectral rules | 2 | 0 | 0 | 2 |" in text
+    assert "| with the bitrate check | 2 | 0 | 1 | 1 |" in text
+    assert bench.render_lossy([]) == ""
