@@ -1,34 +1,24 @@
 import { useEffect } from "react";
 import { useHotkeys, useHotkeysContext } from "react-hotkeys-hook";
-import { isAndroid } from "../lib/platform";
 import { digitFraction } from "../lib/waveform";
+import { isTauri } from "@tauri-apps/api/core";
+import { isMac } from "../lib/platform";
+import { hasMenuBar } from "../menu/bridge";
+import { canRun, runCommand } from "../menu/commands";
+import { hotkeyOf, MENU_COMMANDS } from "../menu/spec";
 import {
   auditionQuickDouble,
   goTo,
   inspectFocusedOrPlaying,
   openPalette,
+  playPause,
   queueSelection,
+  stepPlayback,
 } from "../store/actions";
-import {
-  jumpTo,
-  seekBy,
-  seekFraction,
-  skip,
-  togglePlay,
-} from "../store/player";
-import {
-  seekDoubleBy,
-  stepCandidateB,
-  toggleDoublePlay,
-} from "../store/quickDouble";
+import { jumpTo, seekBy, seekFraction } from "../store/player";
+import { seekDoubleBy } from "../store/quickDouble";
 import { undoLatest } from "../store/toasts";
-import {
-  openModal,
-  toggleInspector,
-  useUi,
-  type Modal,
-  type TableKey,
-} from "../store/ui";
+import { openModal, toggleInspector, useUi, type Modal } from "../store/ui";
 
 /** Scopes active when no modal is open. */
 export const BASE_SCOPES = ["global", "table", "inspector"];
@@ -69,43 +59,81 @@ function spaceBelongsToButton(): boolean {
 
 const global = { scopes: "global", preventDefault: true } as const;
 
-/** Opens a table with the keyboard already in it, ready for the arrow keys. */
-function openTable(key: TableKey): void {
-  goTo(key);
-  // The first visit mounts the table, so wait until it is there.
-  requestAnimationFrame(() =>
-    document
-      .querySelector<HTMLElement>(`[role=grid][data-table="${key}"]`)
-      ?.focus({ preventScroll: true }),
+/** The menu bar's shortcuts, with the command each one runs. */
+const COMMAND_HOTKEYS = new Map(
+  MENU_COMMANDS.flatMap(({ id, key }): [string, string][] =>
+    key ? [[hotkeyOf(key), id]] : [],
+  ),
+);
+const TAG_COMMAND = "track.tag";
+/** Zooming goes by the character: + and - are on other keys in each layout. */
+const ZOOM_KEYS: Record<string, string> = {
+  "=": "spectrogram.zoomIn",
+  "+": "spectrogram.zoomIn",
+  "-": "spectrogram.zoomOut",
+};
+const ZOOM_COMMANDS = Object.values(ZOOM_KEYS);
+/** Every browser on a Mac has its own, more important, use for these. */
+const MAC_BROWSER_COMMANDS = ["playback.inspect", "file.addFolder"];
+const commandOf = (hotkey: string) => COMMAND_HOTKEYS.get(hotkey) ?? "";
+const hotkeysWhere = (keep: (id: string) => boolean) =>
+  [...COMMAND_HOTKEYS].flatMap(([hotkey, id]) => (keep(id) ? [hotkey] : []));
+
+/**
+ * The shortcuts the macOS menu bar has. There the menu runs them, and the page
+ * must leave them alone so that they don't run twice, apart from one key that
+ * the menu can't have. Everywhere else the page runs the same commands itself.
+ */
+function useCommandHotkeys(): void {
+  const enabled = !hasMenuBar();
+  const macBrowser = isMac() && !isTauri();
+  useHotkeys(
+    hotkeysWhere(
+      (id) =>
+        id !== TAG_COMMAND &&
+        !ZOOM_COMMANDS.includes(id) &&
+        !(macBrowser && MAC_BROWSER_COMMANDS.includes(id)),
+    ),
+    (_, { hotkey }) => runCommand(commandOf(hotkey)),
+    {
+      scopes: "global",
+      enabled,
+      // Keep the browser's own shortcut when the app has no use for the key.
+      preventDefault: (_, { hotkey }) => canRun(commandOf(hotkey)),
+    },
+  );
+  // The menu's ⌘ + answers to every key that types +, but not to ⌘ = without
+  // Shift, which is the usual way to press it. The page takes that one.
+  useHotkeys(
+    enabled
+      ? ["mod|=", "mod|+", "mod|shift|=", "mod|shift|+", "mod|-"]
+      : "mod|=",
+    ({ key }) => runCommand(ZOOM_KEYS[key]),
+    {
+      scopes: "global",
+      splitKey: "|",
+      useKey: true,
+      enableOnFormTags: !enabled,
+      preventDefault: ({ key }) => canRun(ZOOM_KEYS[key]),
+    },
+  );
+  // Tagging also works from the search field, and says when nothing is
+  // selected, like T.
+  useHotkeys(
+    hotkeysWhere((id) => id === TAG_COMMAND),
+    () => openPalette(),
+    { ...global, enabled, enableOnFormTags: true },
   );
 }
 
 /** App-wide shortcuts. They never fire while you type in a field. */
 export function useGlobalHotkeys(): void {
-  useHotkeys(
-    "space",
-    () => {
-      if (useUi.getState().view === "double") toggleDoublePlay();
-      else togglePlay();
-    },
-    { ...global, ignoreEventWhen: spaceBelongsToButton },
-  );
-  useHotkeys(
-    "j",
-    () => {
-      if (useUi.getState().view === "double") stepCandidateB(1);
-      else skip(1);
-    },
-    global,
-  );
-  useHotkeys(
-    "k",
-    () => {
-      if (useUi.getState().view === "double") stepCandidateB(-1);
-      else skip(-1);
-    },
-    global,
-  );
+  useHotkeys("space", playPause, {
+    ...global,
+    ignoreEventWhen: spaceBelongsToButton,
+  });
+  useHotkeys("j", () => stepPlayback(1), global);
+  useHotkeys("k", () => stepPlayback(-1), global);
   useHotkeys(
     ["left", "shift+left"],
     (event) => {
@@ -174,26 +202,11 @@ export function useGlobalHotkeys(): void {
     },
     global,
   );
-  // Cmd+K also works from the search field.
-  useHotkeys("mod+k", () => openPalette(), {
-    ...global,
-    enableOnFormTags: true,
-  });
   useHotkeys("i", () => toggleInspector(), global);
   useHotkeys("shift+i", () => inspectFocusedOrPlaying(), global);
+  // In a text field this is the field's own Undo.
   useHotkeys("mod+z", () => undoLatest(), global);
   useHotkeys("shift+slash", () => openModal("shortcuts"), global);
-  useHotkeys("mod+1", () => openTable("library"), global);
-  useHotkeys("mod+2", () => openTable("review"), global);
-  useHotkeys("mod+3", () => goTo("sync"), {
-    ...global,
-    // DJ software sync is desktop-only.
-    enabled: !isAndroid(),
-  });
   useHotkeys("mod+4", () => goTo("settings"), global);
-  useHotkeys("mod+5", () => goTo("double"), global);
-  useHotkeys("mod+6", () => goTo("sets"), global);
-  useHotkeys("mod+7", () => goTo("check"), global);
-  useHotkeys("mod+8", () => goTo("duplicates"), global);
-  useHotkeys("mod+9", () => goTo("visualizer"), global);
+  useCommandHotkeys();
 }

@@ -1,0 +1,341 @@
+[
+  {
+    "title": "Overtone",
+    "items": [
+      { "system": "about" },
+      { "separator": true },
+      { "id": "app.settings", "title": "Settings…", "key": "Cmd+," },
+      { "separator": true },
+      { "system": "services" },
+      { "separator": true },
+      { "system": "hide" },
+      { "system": "hideOthers" },
+      { "system": "showAll" },
+      { "separator": true },
+      { "system": "quit" }
+    ]
+  },
+  {
+    "title": "File",
+    "items": [
+      { "id": "vibe.new", "title": "New Vibe…", "key": "Cmd+N" },
+      { "separator": true },
+      { "id": "file.addFolder", "title": "Add Music Folder…", "key": "Cmd+O" },
+      { "id": "file.addSetsFolder", "title": "Add DJ Sets Folder…" },
+      { "id": "file.importCollection", "title": "Import Collection…" },
+      { "id": "file.importHistory", "title": "Import Play History from Serato" },
+      {
+        "title": "Export Play History",
+        "items": [
+          { "id": "file.exportHistoryCsv", "title": "Export as CSV…" },
+          { "id": "file.exportHistoryJson", "title": "Export Everything as JSON…" }
+        ]
+      },
+      { "separator": true },
+      { "id": "check.files", "title": "Check Files or Archives…" },
+      { "id": "check.folder", "title": "Check Folder…" },
+      { "id": "check.reveal", "title": "Show Checked File in Finder", "background": true },
+      { "separator": true },
+      { "system": "closeWindow" }
+    ]
+  },
+  {
+    "title": "Edit",
+    "items": [
+      { "system": "undo" },
+      { "system": "redo" },
+      { "id": "edit.undoLatest", "title": "Undo Last Tag or Review" },
+      { "separator": true },
+      { "system": "cut" },
+      { "system": "copy" },
+      { "system": "paste" },
+      { "system": "selectAll" },
+      { "separator": true },
+      { "id": "edit.selectTracks", "title": "Select All Tracks" },
+      { "id": "edit.deselectTracks", "title": "Deselect All Tracks" },
+      { "separator": true },
+      { "id": "edit.find", "title": "Find", "key": "Cmd+F" }
+    ]
+  },
+  {
+    "title": "View",
+    "items": [
+      { "id": "view.vibes", "title": "Vibes", "check": true },
+      { "id": "view.library", "title": "All Tracks", "check": true, "key": "Cmd+1" },
+      { "id": "view.sets", "title": "Sets", "check": true, "key": "Cmd+6" },
+      { "id": "view.history", "title": "History", "check": true },
+      { "id": "view.review", "title": "Needs Review", "check": true, "key": "Cmd+2" },
+      { "id": "view.check", "title": "Check", "check": true, "key": "Cmd+7" },
+      { "id": "view.double", "title": "Quick Double", "check": true, "key": "Cmd+5" },
+      { "id": "view.duplicates", "title": "Duplicates", "check": true, "key": "Cmd+8" },
+      { "id": "view.visualizer", "title": "Visualizer", "check": true, "key": "Cmd+9" },
+      { "id": "view.sync", "title": "Sync", "check": true, "key": "Cmd+3" },
+      { "separator": true },
+      { "id": "view.inspector", "title": "Inspector", "check": true },
+      { "id": "view.queue", "title": "Queue", "check": true },
+      { "separator": true },
+      {
+        "title": "Sort By",
+        "items": [
+          { "id": "sort.title", "title": "Title", "check": true },
+          { "id": "sort.artist", "title": "Artist", "check": true },
+          { "id": "sort.bpm", "title": "BPM", "check": true },
+          { "id": "sort.key", "title": "Key", "check": true },
+          { "id": "sort.format", "title": "Format", "check": true },
+          { "id": "sort.duration", "title": "Time", "check": true },
+          { "id": "sort.quality", "title": "Quality", "check": true },
+          { "id": "sort.plays", "title": "Plays", "check": true },
+          { "separator": true },
+          { "id": "sort.asc", "title": "Ascending", "check": true },
+          { "id": "sort.desc", "title": "Descending", "check": true }
+        ]
+      },
+      {
+        "title": "Filter",
+        "items": [
+          { "id": "filter.suspect", "title": "Suspect", "check": true },
+          { "id": "filter.warning", "title": "Warning", "check": true },
+          { "id": "filter.inconclusive", "title": "Inconclusive", "check": true },
+          { "id": "filter.unchecked", "title": "Unchecked", "check": true },
+          { "id": "filter.pass", "title": "Pass", "check": true },
+          { "separator": true },
+          { "id": "filter.missing", "title": "Missing", "check": true },
+          { "id": "filter.damaged", "title": "Damaged", "check": true },
+          { "id": "filter.importProblems", "title": "May Not Import", "check": true },
+          { "id": "filter.gridReview", "title": "Check Grid", "check": true },
+          { "separator": true },
+          { "id": "filter.longIntro", "title": "Long Intro", "check": true },
+          { "id": "filter.instrumental", "title": "Instrumental", "check": true },
+          { "id": "filter.tempoMoves", "title": "Tempo Moves", "check": true },
+          { "separator": true },
+          { "id": "filter.directOnly", "title": "Direct Tracks Only", "check": true },
+          { "separator": true },
+          { "id": "filter.clear", "title": "Clear Search and Filters" }
+        ]
+      },
+      { "id": "view.playsColumn", "title": "Plays Column", "check": true },
+      { "separator": true },
+      {
+        "title": "Spectrogram",
+        "items": [
+          { "id": "spectrogram.zoomIn", "title": "Zoom In", "key": "Cmd+Plus" },
+          { "id": "spectrogram.zoomOut", "title": "Zoom Out", "key": "Cmd+-" },
+          { "id": "spectrogram.reset", "title": "Reset Zoom", "key": "Cmd+0" },
+          { "separator": true },
+          { "id": "spectrogram.log", "title": "Log Frequency Scale", "check": true },
+          { "id": "spectrogram.cutoff", "title": "Cutoff", "check": true },
+          { "id": "spectrogram.evidence", "title": "Evidence", "check": true },
+          { "id": "spectrogram.profile", "title": "Profile", "check": true },
+          { "id": "spectrogram.guides", "title": "Guides", "check": true },
+          { "separator": true },
+          { "id": "layer.sections", "title": "Sections", "check": true },
+          { "id": "layer.beats", "title": "Beat Grid", "check": true },
+          { "id": "layer.instruments", "title": "Instruments", "check": true },
+          { "id": "layer.loudness", "title": "Loudness", "check": true }
+        ]
+      },
+      {
+        "title": "Visualizer Options",
+        "items": [
+          { "id": "visualizer.particles", "title": "Particles", "check": true },
+          { "id": "visualizer.blackHole", "title": "Black Hole", "check": true },
+          { "id": "visualizer.pulsar", "title": "Pulsar", "check": true },
+          { "id": "visualizer.ink", "title": "Ink", "check": true },
+          { "id": "visualizer.fractal", "title": "Fractal", "check": true },
+          { "id": "visualizer.oscilloscope", "title": "Oscilloscope", "check": true },
+          { "separator": true },
+          { "id": "visualizer.next", "title": "Next Visualizer" },
+          { "id": "visualizer.previous", "title": "Previous Visualizer" },
+          { "separator": true },
+          { "id": "visualizer.shuffle", "title": "Shuffle", "check": true },
+          { "id": "visualizer.bars8", "title": "Change Every 8 Bars", "check": true },
+          { "id": "visualizer.bars16", "title": "Change Every 16 Bars", "check": true },
+          { "separator": true },
+          { "id": "visualizer.coverTint", "title": "Cover Tint", "check": true },
+          { "id": "visualizer.hdr", "title": "HDR", "check": true },
+          { "separator": true },
+          { "id": "visualizer.fullscreen", "title": "Fill Screen with Visualizer", "check": true }
+        ]
+      },
+      {
+        "title": "Theme",
+        "items": [
+          { "id": "theme.overtone", "title": "Overtone", "check": true, "background": true },
+          { "id": "theme.instrument", "title": "Instrument", "check": true, "background": true },
+          { "id": "theme.sleeve", "title": "Sleeve", "check": true, "background": true }
+        ]
+      },
+      { "separator": true },
+      { "system": "fullscreen" }
+    ]
+  },
+  {
+    "title": "Track",
+    "items": [
+      { "id": "track.play", "title": "Play", "background": true },
+      { "id": "track.playNext", "title": "Play Next", "background": true },
+      { "id": "track.queue", "title": "Add to Queue", "background": true },
+      { "id": "track.double", "title": "Open in Quick Double" },
+      { "id": "track.inspect", "title": "Inspect Track" },
+      { "separator": true },
+      { "id": "track.tag", "title": "Tag Vibes…", "key": "Cmd+K" },
+      {
+        "title": "Review",
+        "items": [
+          { "id": "review.verified", "title": "Verify OK", "check": true },
+          { "id": "review.replace", "title": "Replace Wanted", "check": true },
+          { "id": "review.clear", "title": "Clear Review" }
+        ]
+      },
+      { "separator": true },
+      { "id": "track.analyze", "title": "Analyze Track", "background": true },
+      { "id": "track.integrity", "title": "Check File for Damage", "background": true },
+      { "id": "track.lookup", "title": "Look Up Metadata", "background": true },
+      { "id": "track.history", "title": "Show Play History" },
+      { "separator": true },
+      { "id": "track.writeTags", "title": "Write Metadata to File…" },
+      { "id": "track.restoreTags", "title": "Restore Original Metadata…" },
+      { "id": "track.repair", "title": "Repair File…" },
+      { "id": "track.convert", "title": "Convert to FLAC…" },
+      { "id": "track.discardCopy", "title": "Discard the Copy…" },
+      {
+        "title": "Export a Copy",
+        "items": [
+          { "id": "export.cdj", "title": "CDJ (AIFF 16-bit, 44.1 kHz)…" },
+          { "id": "export.aac", "title": "AAC (.m4a)…" },
+          { "id": "export.mp3", "title": "MP3 320…" },
+          { "id": "export.flac", "title": "FLAC…" },
+          { "id": "export.aiff", "title": "AIFF…" },
+          { "id": "export.wav", "title": "WAV…" }
+        ]
+      },
+      { "separator": true },
+      { "id": "track.next", "title": "Inspect Next Track" },
+      { "id": "track.previous", "title": "Inspect Previous Track" }
+    ]
+  },
+  {
+    "title": "Vibe",
+    "items": [
+      { "id": "vibe.nest", "title": "New Vibe Inside…" },
+      { "id": "vibe.rename", "title": "Rename…" },
+      { "id": "vibe.move", "title": "Move To…" },
+      { "separator": true },
+      { "id": "vibe.delete", "title": "Delete…" }
+    ]
+  },
+  {
+    "title": "Playback",
+    "items": [
+      { "id": "playback.toggle", "title": "Play", "background": true },
+      { "id": "playback.next", "title": "Next Track", "background": true },
+      { "id": "playback.previous", "title": "Previous Track", "background": true },
+      { "separator": true },
+      { "id": "playback.forward", "title": "Skip Forward 5 Seconds", "background": true },
+      { "id": "playback.back", "title": "Skip Back 5 Seconds", "background": true },
+      { "id": "playback.nextPhrase", "title": "Next Phrase", "background": true },
+      { "id": "playback.previousPhrase", "title": "Previous Phrase", "background": true },
+      { "id": "playback.nextSection", "title": "Next Section", "background": true },
+      { "id": "playback.previousSection", "title": "Previous Section", "background": true },
+      { "separator": true },
+      { "id": "playback.volumeUp", "title": "Increase Volume", "background": true },
+      { "id": "playback.volumeDown", "title": "Decrease Volume", "background": true },
+      { "id": "playback.mute", "title": "Mute", "check": true, "background": true },
+      { "separator": true },
+      { "id": "playback.inspect", "title": "Inspect Playing Track", "key": "Cmd+L" },
+      { "id": "playback.clearQueue", "title": "Clear Queue", "background": true },
+      { "separator": true },
+      {
+        "title": "Quick Double",
+        "items": [
+          { "id": "double.solo.a", "title": "Solo Deck A", "check": true, "background": true },
+          { "id": "double.solo.b", "title": "Solo Deck B", "check": true, "background": true },
+          { "id": "double.bass", "title": "Swap Bass", "background": true },
+          { "id": "double.swap", "title": "Swap Decks", "background": true },
+          { "separator": true },
+          { "id": "double.transition", "title": "Next Transition", "background": true },
+          { "id": "double.ducking", "title": "Vocal Duck", "check": true, "background": true },
+          { "id": "double.masterTempo", "title": "Master Tempo", "check": true, "background": true },
+          { "id": "double.tune", "title": "Tune", "check": true },
+          { "separator": true },
+          { "id": "double.drop", "title": "Go to Drop", "background": true },
+          { "id": "double.before8", "title": "Go to 8 Bars Before Drop", "background": true },
+          { "id": "double.before16", "title": "Go to 16 Bars Before Drop", "background": true },
+          { "separator": true },
+          { "id": "double.barEarlier", "title": "Shift Deck B 1 Bar Earlier", "background": true },
+          { "id": "double.barLater", "title": "Shift Deck B 1 Bar Later", "background": true },
+          { "id": "double.nudgeEarlier", "title": "Nudge Deck B 5 ms Earlier", "background": true },
+          { "id": "double.nudgeLater", "title": "Nudge Deck B 5 ms Later", "background": true }
+        ]
+      }
+    ]
+  },
+  {
+    "title": "Library",
+    "items": [
+      { "id": "library.scan", "title": "Scan for Changes", "background": true },
+      { "id": "library.refresh", "title": "Scan and Refresh All Tags", "background": true },
+      { "separator": true },
+      { "id": "library.audit", "title": "Audit Pending Tracks", "background": true },
+      { "id": "library.auditAll", "title": "Re-audit All Tracks", "background": true },
+      { "id": "library.map", "title": "Map New Tracks", "background": true },
+      { "id": "library.lookup", "title": "Look Up New Tracks", "background": true },
+      { "id": "library.integrity", "title": "Check All Files for Damage", "background": true },
+      { "id": "library.duplicates", "title": "Find Duplicates" },
+      { "id": "library.refreshSets", "title": "Refresh Sets", "background": true },
+      { "separator": true },
+      { "id": "library.convert", "title": "Convert WAV and AIFF to FLAC…" },
+      { "id": "library.writeTags", "title": "Write Metadata to Files…" },
+      { "separator": true },
+      {
+        "title": "Preview Sync",
+        "items": [
+          { "id": "sync.serato", "title": "Serato" },
+          { "id": "sync.rekordbox", "title": "Rekordbox" },
+          { "id": "sync.rekordboxTags", "title": "Rekordbox My Tags" },
+          { "id": "sync.traktor", "title": "Traktor" },
+          { "id": "sync.comments", "title": "Comment Tags" }
+        ]
+      },
+      { "id": "sync.usb", "title": "Export to USB…" },
+      { "id": "sync.recover", "title": "Finish Interrupted Sync" },
+      { "id": "sync.restore", "title": "Restore a Sync Backup…" },
+      { "id": "sync.restoreComments", "title": "Restore Original Comments…" },
+      { "separator": true },
+      { "id": "library.cancel", "title": "Cancel Job", "background": true }
+    ]
+  },
+  {
+    "title": "Window",
+    "role": "window",
+    "items": [
+      { "system": "minimize" },
+      { "system": "zoom" },
+      { "separator": true },
+      { "system": "bringAllToFront" }
+    ]
+  },
+  {
+    "title": "Help",
+    "role": "help",
+    "items": [
+      {
+        "id": "help.guide",
+        "title": "Overtone Help",
+        "url": "https://github.com/JacksonFergusonDev/overtone/blob/main/docs/desktop-app.md"
+      },
+      { "id": "help.shortcuts", "title": "Keyboard Shortcuts" },
+      { "separator": true },
+      {
+        "id": "help.releases",
+        "title": "Release Notes",
+        "url": "https://github.com/JacksonFergusonDev/overtone/releases"
+      },
+      {
+        "id": "help.issue",
+        "title": "Report an Issue…",
+        "url": "https://github.com/JacksonFergusonDev/overtone/issues/new"
+      }
+    ]
+  }
+]

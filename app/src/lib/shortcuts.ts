@@ -1,3 +1,12 @@
+import { shortcutOf } from "../menu/spec";
+
+/** A menu command's shortcut, so help can't show one the menu doesn't have. */
+function menuKey(id: string): string {
+  const keys = shortcutOf(id);
+  if (!keys) throw new Error(`${id} has no shortcut in menu.json`);
+  return keys;
+}
+
 /** Every keyboard shortcut, for the `?` overlay. Keep docs/desktop-app.md in step. */
 export interface ShortcutGroup {
   title: string;
@@ -17,6 +26,10 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       {
         keys: ["Shift ←", "Shift →"],
         action: "Seek back or forward 30 seconds",
+      },
+      {
+        keys: [menuKey("playback.inspect")],
+        action: "Inspect the playing track, or open the playing set",
       },
       { keys: ["1 to 9"], action: "Jump to 10% to 90% of the track" },
       {
@@ -39,7 +52,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["Enter"], action: "Play the focused track" },
       { keys: ["⌘ A"], action: "Select every track shown" },
       { keys: ["Esc"], action: "Clear the selection" },
-      { keys: ["/", "⌘ F"], action: "Search the table" },
+      { keys: ["/", menuKey("edit.find")], action: "Search the view" },
       { keys: ["Shift F10"], action: "Open the menu for the focused track" },
     ],
   },
@@ -47,7 +60,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: "Tagging",
     shortcuts: [
       {
-        keys: ["T", "⌘ K"],
+        keys: ["T", menuKey("track.tag")],
         action: "Open the quick-tag palette for the selection",
       },
       {
@@ -75,8 +88,19 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: "Track inspector",
     shortcuts: [
-      { keys: ["+", "-"], action: "Zoom in or out on the spectrogram" },
-      { keys: ["0"], action: "Reset spectrogram zoom" },
+      {
+        keys: [
+          "+",
+          "-",
+          menuKey("spectrogram.zoomIn"),
+          menuKey("spectrogram.zoomOut"),
+        ],
+        action: "Zoom in or out on the spectrogram",
+      },
+      {
+        keys: ["0", menuKey("spectrogram.reset")],
+        action: "Reset spectrogram zoom",
+      },
       { keys: ["[", "]"], action: "Previous or next track in the list" },
       { keys: ["Esc"], action: "Reset zoom, or return to the previous view" },
     ],
@@ -122,17 +146,24 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
   {
+    title: "Library",
+    shortcuts: [
+      { keys: [menuKey("vibe.new")], action: "New vibe" },
+      { keys: [menuKey("file.addFolder")], action: "Add a music folder" },
+    ],
+  },
+  {
     title: "Views",
     shortcuts: [
-      { keys: ["⌘ 1"], action: "All Tracks" },
-      { keys: ["⌘ 2"], action: "Needs review" },
-      { keys: ["⌘ 3"], action: "Sync" },
-      { keys: ["⌘ 4"], action: "Settings" },
-      { keys: ["⌘ 5"], action: "Quick Double" },
-      { keys: ["⌘ 6"], action: "Sets" },
-      { keys: ["⌘ 7"], action: "Check" },
-      { keys: ["⌘ 8"], action: "Duplicates" },
-      { keys: ["⌘ 9"], action: "Visualizer" },
+      { keys: [menuKey("view.library")], action: "All Tracks" },
+      { keys: [menuKey("view.review")], action: "Needs review" },
+      { keys: [menuKey("view.sync")], action: "Sync" },
+      { keys: [menuKey("app.settings"), "⌘ 4"], action: "Settings" },
+      { keys: [menuKey("view.double")], action: "Quick Double" },
+      { keys: [menuKey("view.sets")], action: "Sets" },
+      { keys: [menuKey("view.check")], action: "Check" },
+      { keys: [menuKey("view.duplicates")], action: "Duplicates" },
+      { keys: [menuKey("view.visualizer")], action: "Visualizer" },
       { keys: ["?"], action: "Show this list" },
     ],
   },

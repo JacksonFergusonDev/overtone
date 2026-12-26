@@ -1,0 +1,1 @@
+- **Restore the file's original values…** in the inspector now asks before it writes to the file.

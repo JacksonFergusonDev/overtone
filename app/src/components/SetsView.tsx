@@ -1,9 +1,7 @@
-import { open } from "@tauri-apps/plugin-dialog";
 import { Play } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { DjSet } from "../bindings/DjSet";
 import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
-import { backend, errorMessage } from "../lib/backend";
 import { formatClock } from "../lib/format";
 import {
   hasAndroidSetsFolderPicker,
@@ -14,7 +12,9 @@ import {
 } from "../lib/platform";
 import { playSet, usePlayer } from "../store/player";
 import {
+  changeSetsFolder,
   chaptersOf,
+  chooseSetsFolder,
   notesFor,
   refreshSets,
   setGenreOptions,
@@ -27,6 +27,11 @@ function folderName(path: string): string {
   return path.split("/").filter(Boolean).at(-1) ?? path;
 }
 
+/** The list may be scrolled down when the menu bar adds a folder. */
+function showError(element: HTMLElement | null): void {
+  element?.scrollIntoView({ block: "nearest" });
+}
+
 function FolderSettings({
   folders,
   unavailable,
@@ -35,102 +40,85 @@ function FolderSettings({
   unavailable: string[];
 }) {
   const [path, setPath] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const busy = useSets((s) => s.changingFolders);
+  const error = useSets((s) => s.folderError);
   const android = isAndroid();
 
-  const change = async (source: string, remove = false) => {
-    if (!source.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      if (remove) await backend.setRemoveFolder(source);
-      else await backend.setAddFolder(source.trim());
-      await refreshSets(true);
-      setPath("");
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
+  const change = async (source: string) => {
+    if (await changeSetsFolder(source)) setPath("");
   };
 
   const pick = async () => {
-    try {
-      if (android) {
-        if (hasStorageAccess()) openAndroidSetsFolder();
-        else requestStorageAccess();
-        return;
-      }
-      const folder = await open({
-        directory: true,
-        multiple: false,
-        title: "Add a DJ sets folder",
-      });
-      if (typeof folder === "string") await change(folder);
-    } catch (err) {
-      setError(errorMessage(err));
-    }
+    if (!android) await chooseSetsFolder();
+    else if (hasStorageAccess()) openAndroidSetsFolder();
+    else requestStorageAccess();
   };
 
   return (
-    <details
-      className="card sets-folders"
-      open={folders.length === 0 || undefined}
-    >
-      <summary>Sets folders</summary>
-      <p className="dim">Choose the folder where you keep your recordings.</p>
-      {folders.map((folder) => (
-        <div className="sets-folder-row" key={folder}>
-          <span title={folder}>
-            {folder}
-            {unavailable.includes(folder) ? " (unavailable)" : ""}
-          </span>
+    <>
+      <details
+        className="card sets-folders"
+        open={folders.length === 0 || undefined}
+      >
+        <summary>Sets folders</summary>
+        <p className="dim">Choose the folder where you keep your recordings.</p>
+        {folders.map((folder) => (
+          <div className="sets-folder-row" key={folder}>
+            <span title={folder}>
+              {folder}
+              {unavailable.includes(folder) ? " (unavailable)" : ""}
+            </span>
+            <button
+              type="button"
+              className="btn btn-small"
+              disabled={busy}
+              onClick={() => void changeSetsFolder(folder, true)}
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+        {(!android || hasAndroidSetsFolderPicker()) && (
           <button
             type="button"
-            className="btn btn-small"
+            className="btn"
             disabled={busy}
-            onClick={() => void change(folder, true)}
+            onClick={() => void pick()}
           >
-            Remove
+            Add folder
           </button>
-        </div>
-      ))}
-      {(!android || hasAndroidSetsFolderPicker()) && (
-        <button
-          type="button"
-          className="btn"
-          disabled={busy}
-          onClick={() => void pick()}
-        >
-          Add folder
-        </button>
-      )}
-      {android && (
-        <form
-          className="sets-folder-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void change(path);
-          }}
-        >
-          <input
-            value={path}
-            onChange={(event) => setPath(event.target.value)}
-            aria-label="Sets folder path"
-            placeholder="/storage/emulated/0/DJ Sets"
-          />
-          <button type="submit" className="btn" disabled={!path.trim() || busy}>
-            Add path
-          </button>
-        </form>
-      )}
+        )}
+        {android && (
+          <form
+            className="sets-folder-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void change(path);
+            }}
+          >
+            <input
+              value={path}
+              onChange={(event) => setPath(event.target.value)}
+              aria-label="Sets folder path"
+              placeholder="/storage/emulated/0/DJ Sets"
+            />
+            <button
+              type="submit"
+              className="btn"
+              disabled={!path.trim() || busy}
+            >
+              Add path
+            </button>
+          </form>
+        )}
+      </details>
+      {/* Not in the section, which is often closed. The menu bar adds folders too. */}
       {error && (
-        <p className="error-text" role="alert">
+        <p className="error-text" role="alert" ref={showError}>
           {error}
         </p>
       )}
-    </details>
+    </>
   );
 }
 
@@ -241,6 +229,7 @@ export function SetsView() {
               type="search"
               aria-label="Find sets or chapters"
               placeholder="Find sets or chapters"
+              data-find
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />

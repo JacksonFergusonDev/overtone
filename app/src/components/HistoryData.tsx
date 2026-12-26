@@ -1,4 +1,3 @@
-import { save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useState } from "react";
 import type { Definition } from "../bindings/Definition";
 import type { HistoryBin } from "../bindings/HistoryBin";
@@ -34,6 +33,7 @@ import {
   WEEKDAYS,
 } from "../lib/playHistory";
 import {
+  exportHistory,
   importHistory,
   setHistoryFilter,
   showHistorySet,
@@ -41,7 +41,7 @@ import {
   useHistory,
   type DataTab,
 } from "../store/history";
-import { notify, notifyError } from "../store/toasts";
+import { notifyError } from "../store/toasts";
 import {
   Boxed,
   CellGrid,
@@ -994,23 +994,8 @@ const TABLES: Record<TableName, string> = {
   pairs: "Pairs you return to",
 };
 
-function Export({ query }: { query: HistoryQuery }) {
-  const [table, setTable] = useState<TableName>("plays");
-  const write = async (chosen: TableName | null) => {
-    try {
-      const extension = chosen ? "csv" : "json";
-      const path = await save({
-        title: "Export play history",
-        defaultPath: `overtone-history-${chosen ?? "report"}.${extension}`,
-        filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
-      });
-      if (!path) return;
-      await backend.exportPlayHistory(query, chosen, path);
-      notify("Play history exported.");
-    } catch (error) {
-      notifyError(`Couldn't export: ${errorMessage(error)}`);
-    }
-  };
+function Export() {
+  const table = useHistory((s) => s.exportTable);
   return (
     <Figure title="Export">
       <p className="dim">Uses the filters above and the rules on this page.</p>
@@ -1019,7 +1004,11 @@ function Export({ query }: { query: HistoryQuery }) {
           className="qd-select"
           aria-label="Table to export"
           value={table}
-          onChange={(event) => setTable(event.target.value as TableName)}
+          onChange={(event) =>
+            useHistory.setState({
+              exportTable: event.target.value as TableName,
+            })
+          }
         >
           {(Object.keys(TABLES) as TableName[]).map((id) => (
             <option key={id} value={id}>
@@ -1027,10 +1016,18 @@ function Export({ query }: { query: HistoryQuery }) {
             </option>
           ))}
         </select>
-        <button type="button" className="btn" onClick={() => void write(table)}>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => void exportHistory(table)}
+        >
           Export as CSV…
         </button>
-        <button type="button" className="btn" onClick={() => void write(null)}>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => void exportHistory(null)}
+        >
           Export everything as JSON…
         </button>
       </div>
@@ -1164,7 +1161,7 @@ function Rules({ report }: { report: PlayHistoryReport }) {
           />
         </Figure>
       </div>
-      <Export query={report.query} />
+      <Export />
       <Figure title="Where it comes from">
         <ul className="history-lines">
           {sources.map((source) => (

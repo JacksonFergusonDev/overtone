@@ -1,0 +1,2 @@
+- An unsaved metadata field, set tracklist, or set genre is still there after you open another page, track, or set. Press `Esc` in a metadata field to discard it.
+- Choosing **New Vibe…** again while you're naming one keeps the name you've typed.

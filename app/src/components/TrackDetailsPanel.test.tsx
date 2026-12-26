@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   FieldValue,
@@ -6,6 +6,7 @@ import type {
   TrackDetails,
 } from "../lib/types";
 import { backend, resetBackend } from "../test/backendMock";
+import { setView } from "../store/ui";
 import { renderApp, resetStores } from "../test/render";
 
 vi.mock("../lib/backend", () => import("../test/backendMock"));
@@ -293,7 +294,7 @@ describe("Writing values into the file", () => {
     );
     expect(
       await within(metadata).findByRole("button", {
-        name: "Restore the file's original values",
+        name: "Restore the file's original values…",
       }),
     ).toBeInTheDocument();
     expect(
@@ -385,6 +386,42 @@ describe("switching tracks", () => {
     await user.click(row(/Charlie/));
     expect(await within(inspector()).findByText("Label 3")).toBeInTheDocument();
     expect(within(inspector()).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(backend.setTrackField).not.toHaveBeenCalled();
+  });
+});
+
+describe("an unsaved field", () => {
+  const label = () => within(inspector()).queryByRole("textbox");
+
+  it("waits while another view or track is showing", async () => {
+    backend.trackDetails.mockImplementation(async (id: number) =>
+      details(id, {
+        fields: [field({ field: "label", value: `Label ${id}` })],
+      }),
+    );
+    const { user } = await openFirstReviewTrack();
+    await user.click(
+      await within(inspector()).findByRole("button", { name: "Edit" }),
+    );
+    await user.clear(label()!);
+    await user.type(label()!, "Half typed");
+
+    // As ⌘ 3 does in the middle of a word.
+    act(() => setView("sync"));
+    act(() => setView("review"));
+    expect(label()).toHaveValue("Half typed");
+    expect(label()).not.toHaveFocus();
+    await user.click(screen.getByRole("row", { name: /Charlie/ }));
+    await within(inspector()).findByText("Label 3");
+    expect(label()).toBeNull();
+    await user.click(screen.getByRole("row", { name: /Bravo/ }));
+    expect(label()).toHaveValue("Half typed");
+
+    await user.type(label()!, "{Escape}");
+    expect(label()).toBeNull();
+    act(() => setView("sync"));
+    act(() => setView("review"));
+    expect(label()).toBeNull();
     expect(backend.setTrackField).not.toHaveBeenCalled();
   });
 });

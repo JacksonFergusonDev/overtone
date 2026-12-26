@@ -1,8 +1,5 @@
-import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
-import { errorMessage } from "../lib/backend";
 import type {
-  ExportFormat,
   FieldValue,
   ImportCheck,
   MetadataField,
@@ -10,25 +7,27 @@ import type {
   Track,
   TrackDetails,
 } from "../lib/types";
-import { confirmAction } from "../store/confirm";
 import {
+  convertWithConfirm,
   decideSuggestion,
+  discardCopyWithConfirm,
+  EXPORT_FORMATS,
+  exportCopy,
+  isConvertible,
   loadDetails,
-  resetField,
-  runConvert,
-  runExport,
   repairWithConfirm,
+  resetField,
+  restoreTagsWithConfirm,
   runIntegrity,
   runLookup,
-  runRestoreTags,
   setField,
+  type ExportPreset,
   useDetails,
   writeTagsWithConfirm,
 } from "../store/details";
+import { dropDraft, setDraft, useDraft } from "../store/drafts";
 import { ISSUE_LABELS, IMPORT_PROBLEMS } from "../lib/importCheck";
 import { useJobs } from "../store/jobs";
-import { notifyError } from "../store/toasts";
-import { backend } from "../lib/backend";
 import {
   formatBpm,
   gridReviewText,
@@ -67,15 +66,6 @@ const FIELD_LABEL: Record<MetadataField, string> = {
   store_genre: "Store genre",
 };
 
-const EXPORT_FORMATS: { format: ExportFormat | "cdj"; label: string }[] = [
-  { format: "cdj", label: "CDJ (AIFF 16-bit, 44.1 kHz)" },
-  { format: "aac", label: "AAC (.m4a)" },
-  { format: "mp3", label: "MP3 320" },
-  { format: "flac", label: "FLAC" },
-  { format: "aiff", label: "AIFF" },
-  { format: "wav", label: "WAV" },
-];
-
 function sourceLabel(value: FieldValue): string {
   switch (value.source) {
     case "file":
@@ -100,18 +90,21 @@ function FieldRow({
   value: FieldValue;
   unwritten: boolean;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value.value ?? "");
+  const field = `track:${trackId}:${value.field}`;
+  const draft = useDraft(field);
+  // A field that comes back with its draft leaves the focus where it is.
+  const [opened, setOpened] = useState(false);
   const editable = value.field !== "comment";
   const save = async () => {
-    setEditing(false);
+    if (draft === undefined) return;
+    dropDraft(field);
     await setField(trackId, value.field, draft.trim() === "" ? null : draft);
   };
   return (
     <div className="field-row">
       <dt>{FIELD_LABEL[value.field]}</dt>
       <dd>
-        {editing ? (
+        {draft !== undefined ? (
           <form
             className="field-edit"
             onSubmit={(event) => {
@@ -122,11 +115,11 @@ function FieldRow({
             <input
               aria-label={FIELD_LABEL[value.field]}
               value={draft}
-              autoFocus
+              autoFocus={opened}
               onFocus={(event) => event.currentTarget.select()}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => setDraft(field, event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Escape") setEditing(false);
+                if (event.key === "Escape") dropDraft(field);
               }}
             />
             <button type="submit" className="btn btn-small">
@@ -153,8 +146,8 @@ function FieldRow({
                 type="button"
                 className="link-button"
                 onClick={() => {
-                  setDraft(value.value ?? "");
-                  setEditing(true);
+                  setOpened(true);
+                  setDraft(field, value.value ?? "");
                 }}
               >
                 Edit
@@ -227,82 +220,10 @@ function FilesSection({
   details: TrackDetails | undefined;
 }) {
   const busy = useJobs((s) => s.background.running || s.audit.running);
-  const [format, setFormat] = useState<ExportFormat | "cdj">("cdj");
+  const [format, setFormat] = useState<ExportPreset>("cdj");
   const missing = track.missing_since !== null;
-  const convertible =
-    !missing &&
-    (track.properties.format === "wav" || track.properties.format === "aiff");
+  const convertible = isConvertible(track);
   const conversion = details?.conversion ?? null;
-
-  const exportCopy = async () => {
-    let folder: string | null;
-    try {
-      const picked = await open({
-        directory: true,
-        multiple: false,
-        title: "Export a copy to…",
-      });
-      folder = typeof picked === "string" ? picked : null;
-    } catch (error) {
-      notifyError(`Couldn't open the folder picker: ${errorMessage(error)}`);
-      return;
-    }
-    if (!folder) return;
-    const settings =
-      format === "cdj"
-        ? {
-            format: "aiff" as const,
-            bitrate_kbps: null,
-            sample_rate_hz: 44_100,
-            bit_depth: 16,
-          }
-        : { format, bitrate_kbps: null, sample_rate_hz: null, bit_depth: null };
-    await runExport([track.id], folder, settings);
-  };
-
-  const discardCopy = async () => {
-    const ok = await confirmAction({
-      title: "Discard the copy?",
-      body: "This deletes the converted FLAC. The original isn't touched.",
-      confirmLabel: "Discard",
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await backend.discardConversion(track.id);
-    } catch (error) {
-      notifyError(`Couldn't discard the copy: ${errorMessage(error)}`);
-    }
-    await loadDetails(track.id);
-  };
-
-  const convert = async () => {
-    let plan;
-    try {
-      plan = await backend.planConversion([track.id]);
-    } catch (error) {
-      notifyError(errorMessage(error));
-      return;
-    }
-    const item = plan.planned[0];
-    if (!item) {
-      notifyError(plan.skipped[0]?.reason ?? "This track can't be converted.");
-      return;
-    }
-    const lines = [
-      `Writes ${item.output.split("/").pop() ?? "a FLAC"} next to the original, checked sample for sample. The original isn't touched and stays the track your DJ software uses until relocation.`,
-    ];
-    if (item.serato.length)
-      lines.push(`Serato data carried over: ${item.serato.join(", ")}.`);
-    if (item.dropped.length)
-      lines.push(`Not carried over: ${item.dropped.join(", ")}.`);
-    const ok = await confirmAction({
-      title: "Convert to FLAC?",
-      body: lines.join("\n\n"),
-      confirmLabel: "Convert",
-    });
-    if (ok) await runConvert([track.id]);
-  };
 
   return (
     <section className="details-section" aria-label="Files">
@@ -311,9 +232,7 @@ function FilesSection({
         <select
           aria-label="Export format"
           value={format}
-          onChange={(event) =>
-            setFormat(event.target.value as ExportFormat | "cdj")
-          }
+          onChange={(event) => setFormat(event.target.value as ExportPreset)}
         >
           {EXPORT_FORMATS.map((f) => (
             <option key={f.format} value={f.format}>
@@ -325,7 +244,7 @@ function FilesSection({
           type="button"
           className="btn btn-small"
           disabled={busy || missing}
-          onClick={() => void exportCopy()}
+          onClick={() => void exportCopy(track.id, format)}
         >
           Export a copy…
         </button>
@@ -340,7 +259,7 @@ function FilesSection({
           <button
             type="button"
             className="link-button"
-            onClick={() => void discardCopy()}
+            onClick={() => void discardCopyWithConfirm(track.id)}
           >
             Discard the copy
           </button>
@@ -351,7 +270,7 @@ function FilesSection({
             type="button"
             className="btn btn-small"
             disabled={busy}
-            onClick={() => void convert()}
+            onClick={() => void convertWithConfirm(track.id)}
           >
             Convert to FLAC…
           </button>
@@ -733,9 +652,9 @@ export function TrackDetailsPanel({ track }: { track: Track }) {
                 type="button"
                 className="link-button"
                 disabled={busy || track.missing_since !== null}
-                onClick={() => void runRestoreTags([track.id])}
+                onClick={() => void restoreTagsWithConfirm(track.id)}
               >
-                Restore the file's original values
+                Restore the file's original values…
               </button>
             )}
           </p>

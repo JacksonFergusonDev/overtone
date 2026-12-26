@@ -55,6 +55,8 @@ export interface QuickDoubleStore {
   filters: CandidateFilters;
   /** Whether the phone layout's controls sheet is expanded. */
   sheetOpen: boolean;
+  /** Whether Tune, with the transition's details, is showing. */
+  tuneOpen: boolean;
 }
 
 const initialState: QuickDoubleStore = {
@@ -83,6 +85,7 @@ const initialState: QuickDoubleStore = {
     query: "",
   },
   sheetOpen: false,
+  tuneOpen: false,
 };
 
 export const useQuickDouble = create<QuickDoubleStore>(() => initialState);
@@ -225,6 +228,10 @@ export function resetQuickDouble(): void {
 /** Expands or collapses the controls sheet in the phone layout. */
 export function setDoubleSheetOpen(open: boolean): void {
   useQuickDouble.setState({ sheetOpen: open });
+}
+
+export function toggleTune(): void {
+  useQuickDouble.setState((s) => ({ tuneOpen: !s.tuneOpen }));
 }
 
 export function setCandidateFilters(patch: Partial<CandidateFilters>): void {
@@ -749,6 +756,15 @@ export function setDoubleStretchMode(mode: DoubleStretchMode): void {
       autoplay: s.playing,
     });
   }
+}
+
+/** Switches between Master Tempo and Repitch. */
+export function toggleStretchMode(): void {
+  setDoubleStretchMode(
+    useQuickDouble.getState().stretchMode === "master_tempo"
+      ? "repitch"
+      : "master_tempo",
+  );
 }
 
 export function setDoublePostDropBars(bars: 32 | 48): void {

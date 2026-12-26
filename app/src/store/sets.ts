@@ -4,6 +4,7 @@ import type { SetAnalysis } from "../bindings/SetAnalysis";
 import type { SetCatalog } from "../bindings/SetCatalog";
 import type { SetChapter } from "../bindings/SetChapter";
 import { backend, errorMessage } from "../lib/backend";
+import { open } from "../lib/fileDialog";
 
 export type RecordingSource = "" | "Soundboard" | "Room mic" | "Mixed feed";
 export interface SetBookmark {
@@ -44,6 +45,9 @@ interface SetsState {
   notes: ReadonlyMap<string, SetNotes>;
   analyses: ReadonlyMap<string, SetAnalysis | "loading" | string>;
   error: string | null;
+  /** A folder is being added or removed. */
+  changingFolders: boolean;
+  folderError: string | null;
 }
 
 export const useSets = create<SetsState>(() => ({
@@ -52,6 +56,8 @@ export const useSets = create<SetsState>(() => ({
   notes: new Map(),
   analyses: new Map(),
   error: null,
+  changingFolders: false,
+  folderError: null,
 }));
 
 export function notesFor(path: string): SetNotes {
@@ -72,6 +78,44 @@ export function updateSetNotes(path: string, patch: Partial<SetNotes>): void {
 
 export function selectSet(path: string | null): void {
   useSets.setState({ selected: path });
+}
+
+/** Adds or removes a sets folder, and tells whether that worked. */
+export async function changeSetsFolder(
+  source: string,
+  remove = false,
+): Promise<boolean> {
+  if (!source.trim()) return false;
+  useSets.setState({ changingFolders: true, folderError: null });
+  try {
+    if (remove) await backend.setRemoveFolder(source);
+    else await backend.setAddFolder(source.trim());
+    await refreshSets(true);
+    return true;
+  } catch (error) {
+    useSets.setState({
+      folderError: `Couldn't ${remove ? "remove" : "add"} the folder: ${errorMessage(error)}`,
+    });
+    return false;
+  } finally {
+    useSets.setState({ changingFolders: false });
+  }
+}
+
+/** Adds the sets folder chosen in the system's dialog. */
+export async function chooseSetsFolder(): Promise<void> {
+  try {
+    const folder = await open({
+      directory: true,
+      multiple: false,
+      title: "Add a DJ sets folder",
+    });
+    if (typeof folder === "string") await changeSetsFolder(folder);
+  } catch (error) {
+    useSets.setState({
+      folderError: `Couldn't open the folder picker: ${errorMessage(error)}`,
+    });
+  }
 }
 
 let refreshJob: Promise<void> | null = null;

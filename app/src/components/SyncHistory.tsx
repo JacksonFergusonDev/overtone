@@ -1,5 +1,4 @@
 import { Fragment, useState } from "react";
-import { notifySyncError } from "../hooks/useSyncPlan";
 import { backend, isCommandError } from "../lib/backend";
 import { formatBytes, formatDateTime } from "../lib/format";
 import type {
@@ -10,7 +9,7 @@ import type {
   SyncRun,
 } from "../lib/types";
 import { confirmAction } from "../store/confirm";
-import { useSyncRecovery } from "../store/syncRecovery";
+import { notifySyncError, useSyncRecovery } from "../store/syncRecovery";
 import { notify } from "../store/toasts";
 
 const APP_NAMES: Record<SyncRun["app"], string> = {

@@ -97,6 +97,8 @@ export interface UiState {
   /** Table whose visible order drives Prev/Next and review advance in inspect view. */
   inspectSourceTable: TableKey;
   modal: Modal;
+  /** The Import Collection tree fills the window, over everything else. */
+  treeFullscreen: boolean;
   /** Most recently toggled vibes, newest first. */
   recentVibes: readonly VibeId[];
 }
@@ -132,6 +134,7 @@ const initialState: UiState = {
   visualizerReturnView: "library",
   inspectSourceTable: "library",
   modal: null,
+  treeFullscreen: false,
   recentVibes: [],
 };
 
@@ -199,6 +202,42 @@ export function updateTable(key: TableKey, patch: Partial<TableState>): void {
   useUi.setState((state) => ({
     tables: { ...state.tables, [key]: { ...state.tables[key], ...patch } },
   }));
+}
+
+/** Turns one of a table's filters on or off. */
+export function toggleFilter(
+  key: TableKey,
+  filter: "missing" | "damaged" | "importProblems" | "gridReview",
+): void {
+  const table = useUi.getState().tables[key];
+  updateTable(
+    key,
+    filter === "missing"
+      ? { missing: table.missing === "missing" ? "any" : "missing" }
+      : { [filter]: !table[filter] },
+  );
+}
+
+export function toggleVerdictFilter(
+  key: TableKey,
+  verdict: QualityVerdict,
+): void {
+  const { verdicts } = useUi.getState().tables[key];
+  updateTable(key, {
+    verdicts: verdicts.includes(verdict)
+      ? verdicts.filter((v) => v !== verdict)
+      : [...verdicts, verdict],
+  });
+}
+
+export function toggleMusicFilter(key: TableKey, music: MusicFilter): void {
+  const current = useUi.getState().tables[key].music;
+  updateTable(key, { music: current === music ? "any" : music });
+}
+
+/** Leaves out, or shows again, the tracks of the vibes inside the chosen one. */
+export function toggleDirectOnly(): void {
+  useUi.setState((state) => ({ vibeDirectOnly: !state.vibeDirectOnly }));
 }
 
 /** Shows every track again: clears a table's search and filters. */

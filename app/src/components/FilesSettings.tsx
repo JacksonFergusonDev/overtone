@@ -1,12 +1,11 @@
-import { plural, providerNames } from "../lib/format";
+import { providerNames } from "../lib/format";
 import { useCallback, useEffect, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import type { LookupSettings } from "../lib/types";
-import { confirmAction } from "../store/confirm";
 import {
   backgroundLabel,
   cancelBackground,
-  runConvert,
+  convertAllWithConfirm,
   runIntegrity,
   runLookup,
   writeTagsWithConfirm,
@@ -165,34 +164,6 @@ export function LookupCard() {
 export function FilesCard() {
   const busy = useJobs((s) => s.background.running || s.audit.running);
 
-  const convertAll = async () => {
-    let plan;
-    try {
-      plan = await backend.planConversion(null);
-    } catch (error) {
-      notifyError(errorMessage(error));
-      return;
-    }
-    if (plan.planned.length === 0) {
-      notify("No WAV or AIFF tracks to convert.");
-      return;
-    }
-    const dropped = new Set(plan.planned.flatMap((p) => p.dropped));
-    const lines = [
-      `${plural(plan.planned.length, "track")} will get a FLAC next to the original, checked sample for sample, with tags, artwork, and Serato cues carried over. Originals aren't touched and stay the tracks your DJ software uses until relocation.`,
-    ];
-    if (dropped.size)
-      lines.push(`Not carried over: ${[...dropped].join(", ")}.`);
-    if (plan.skipped.length)
-      lines.push(`${plural(plan.skipped.length, "track")} will be skipped.`);
-    const ok = await confirmAction({
-      title: "Convert WAV and AIFF to FLAC?",
-      body: lines.join("\n\n"),
-      confirmLabel: "Convert",
-    });
-    if (ok) await runConvert(null);
-  };
-
   return (
     <section className="card" aria-labelledby="settings-files">
       <header className="card-header">
@@ -217,7 +188,7 @@ export function FilesCard() {
             type="button"
             className="btn"
             disabled={busy}
-            onClick={() => void convertAll()}
+            onClick={() => void convertAllWithConfirm()}
           >
             Convert to FLAC…
           </button>

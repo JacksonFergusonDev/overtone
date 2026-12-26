@@ -20,8 +20,7 @@ import {
   useMusicMapsReady,
   useTrackMapProgress,
 } from "../store/musicMaps";
-import { selectSet } from "../store/sets";
-import { goTo } from "../store/actions";
+import { toggleInspectPlaying } from "../store/actions";
 import { useLibrary } from "../store/library";
 import {
   setVolume,
@@ -31,14 +30,7 @@ import {
   usePlayer,
 } from "../store/player";
 import { useQueue } from "../store/queue";
-import {
-  closeTrackInspect,
-  openTrackInspect,
-  setQueueOpen,
-  toggleVisualizer,
-  useUi,
-  VIEW_NAMES,
-} from "../store/ui";
+import { setQueueOpen, toggleVisualizer, useUi, VIEW_NAMES } from "../store/ui";
 import { Waveform } from "./Waveform";
 import { VisualizerIcon } from "./icons";
 
@@ -315,20 +307,7 @@ export function PlayerBar() {
           currentSet ? "Open playing set" : "Inspect playing track (Shift+I)"
         }
         disabled={currentId === null && !currentSet}
-        onClick={() => {
-          if (currentSet) {
-            selectSet(currentSet.path);
-            goTo("sets");
-            return;
-          }
-          if (currentId === null) return;
-          if (phone) collapsePlayer();
-          if (view === "inspect" && inspectedTrackId === currentId) {
-            closeTrackInspect();
-          } else {
-            openTrackInspect(currentId);
-          }
-        }}
+        onClick={toggleInspectPlaying}
       >
         <ScanSearch size={16} aria-hidden="true" />
       </button>

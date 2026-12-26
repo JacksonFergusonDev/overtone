@@ -1,6 +1,8 @@
+import type { OpenDialogOptions } from "@tauri-apps/plugin-dialog";
 import { plural } from "../lib/format";
 import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
+import { open } from "../lib/fileDialog";
 import type {
   CheckFailure,
   CheckPhase,
@@ -353,4 +355,49 @@ export async function revealCheckFile(itemId: number): Promise<void> {
   } catch (err) {
     notifyError(`Couldn't reveal file: ${errorMessage(err)}`);
   }
+}
+
+const AUDIO_AND_ARCHIVE_EXTENSIONS = [
+  "flac",
+  "wav",
+  "aiff",
+  "aif",
+  "alac",
+  "mp3",
+  "aac",
+  "m4a",
+  "ogg",
+  "opus",
+  "wma",
+  "zip",
+  "7z",
+];
+
+/** Checks the audio files or archives chosen in the system's dialog. */
+export async function chooseCheckFiles(): Promise<void> {
+  await checkChosen({
+    directory: false,
+    title: "Check audio files or archives",
+    filters: [
+      { name: "Audio & Archives", extensions: AUDIO_AND_ARCHIVE_EXTENSIONS },
+    ],
+  });
+}
+
+/** Checks everything in the folders chosen in the system's dialog. */
+export async function chooseCheckFolders(): Promise<void> {
+  await checkChosen({
+    directory: true,
+    title: "Check folder for audio quality",
+  });
+}
+
+async function checkChosen(options: OpenDialogOptions): Promise<void> {
+  const picked: string | string[] | null = await open({
+    ...options,
+    multiple: true,
+  });
+  if (!picked) return;
+  const paths = Array.isArray(picked) ? picked : [picked];
+  if (paths.length > 0) void runCheck(paths);
 }

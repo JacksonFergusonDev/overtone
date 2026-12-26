@@ -105,7 +105,7 @@ repos:
         alias: vitest
         name: vitest
         args: [pnpm, --dir, app, test]
-        files: ^(app/|CHANGELOG\.md$)
+        files: ^(app/|CHANGELOG\.md$|docs/desktop-app\.md$)
         stages: [pre-push]
       - id: check-rust-cache
       - id: check-version-pins

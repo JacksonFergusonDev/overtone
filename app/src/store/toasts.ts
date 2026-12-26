@@ -60,12 +60,17 @@ export function runToastAction(toast: Toast): void {
   toast.action?.onSelect();
 }
 
-/** Undoes the latest thing that still offers it (`⌘ Z`). */
-export function undoLatest(): void {
-  const toast = useToasts
+const undoable = (): Toast | undefined =>
+  useToasts
     .getState()
     .toasts.filter(({ action }) => action?.label === "Undo")
     .at(-1);
+
+export const canUndo = (): boolean => undoable() !== undefined;
+
+/** Undoes the latest thing that still offers it (`⌘ Z`). */
+export function undoLatest(): void {
+  const toast = undoable();
   if (toast) runToastAction(toast);
 }
 

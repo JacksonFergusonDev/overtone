@@ -32,20 +32,25 @@ import {
   goTo,
   openTracksInQuickDouble,
 } from "../store/actions";
-import { confirmAction } from "../store/confirm";
 import { openContextMenu } from "../store/contextMenu";
 import { isFlaggedVerdict, useCheck } from "../store/check";
-import {
-  createVibe,
-  deleteVibe,
-  moveVibe,
-  renameVibe,
-  useLibrary,
-} from "../store/library";
+import { createVibe, moveVibe, renameVibe, useLibrary } from "../store/library";
 import { useNeedsReviewCount, useVibeCounts } from "../store/selectors";
 import { notify, notifyError } from "../store/toasts";
 import { useTrackDrag } from "../store/trackDrag";
 import { isTool, navView, showVibe, useUi, type View } from "../store/ui";
+import {
+  deleteVibeWithConfirm,
+  startMovingVibe,
+  startNewVibe,
+  startRenamingVibe,
+  stopMovingVibe,
+  stopNewVibe,
+  stopRenamingVibe,
+  toggleVibeCollapsed,
+  useVibeEditor,
+} from "../store/vibeEditor";
+import { shortcutOf } from "../menu/spec";
 import { TRACK_DRAG_TYPE } from "./TrackTable";
 import {
   CheckIcon,
@@ -59,18 +64,11 @@ import {
   VisualizerIcon,
 } from "./icons";
 
-/** Shown when the pointer rests on a view. Keep in step with useAppHotkeys. */
-const VIEW_SHORTCUTS: Partial<Record<View, string>> = {
-  library: "⌘ 1",
-  review: "⌘ 2",
-  sync: "⌘ 3",
-  settings: "⌘ 4",
-  double: "⌘ 5",
-  sets: "⌘ 6",
-  check: "⌘ 7",
-  duplicates: "⌘ 8",
-  visualizer: "⌘ 9",
-};
+/** Shown when the pointer rests on a view. */
+function viewShortcut(view: View): string | undefined {
+  const keys = view === "settings" ? "⌘ ," : shortcutOf(`view.${view}`);
+  return keys && !isAndroid() ? keyLabel(keys) : undefined;
+}
 
 function NavItem({
   view,
@@ -95,13 +93,12 @@ function NavItem({
       shown === section
     );
   });
-  const shortcut = VIEW_SHORTCUTS[view];
   return (
     <button
       type="button"
       className="nav-item"
       aria-current={current ? "page" : undefined}
-      title={shortcut && !isAndroid() ? keyLabel(shortcut) : undefined}
+      title={viewShortcut(view)}
       onClick={() => goTo(view)}
     >
       {icon}
@@ -183,10 +180,6 @@ function VibeRow({
   hasChildren,
   collapsed,
   canDropVibe,
-  onCollapse,
-  onRename,
-  onMove,
-  onNest,
   onDragVibe,
   onDropVibe,
 }: {
@@ -197,11 +190,6 @@ function VibeRow({
   hasChildren: boolean;
   collapsed: boolean;
   canDropVibe: boolean;
-  onCollapse: () => void;
-  onRename: () => void;
-  onMove: () => void;
-  /** Starts a new vibe below this one. */
-  onNest: () => void;
   onDragVibe: (id: VibeId | null) => void;
   onDropVibe: (parentId: VibeId) => void;
 }) {
@@ -213,36 +201,17 @@ function VibeRow({
   );
   const [dropping, setDropping] = useState(false);
 
-  const remove = async () => {
-    const removed = vibeWithDescendants(useLibrary.getState().vibes, vibe.id);
-    const nested = removed.size - 1;
-    const ok = await confirmAction({
-      title: `Delete “${vibe.path}”?`,
-      body:
-        (nested > 0
-          ? `This also deletes ${nested} nested ${nested === 1 ? "vibe" : "vibes"}. `
-          : "") +
-        "Tracks stay in your library; only this grouping is removed. Crates synced from it are removed on the next sync.",
-      confirmLabel: "Delete vibe",
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await deleteVibe(vibe.id);
-      const selectedId = useUi.getState().vibeFilter;
-      if (selectedId !== null && removed.has(selectedId)) showVibe(null);
-    } catch (error) {
-      notifyError(`Couldn't delete the vibe: ${errorMessage(error)}`);
-    }
-  };
-
   const openMenu = (x: number, y: number) =>
     openContextMenu(x, y, [
-      { label: "New Vibe Inside…", onSelect: onNest },
-      { label: "Rename…", onSelect: onRename },
-      { label: "Move To…", onSelect: onMove },
+      { label: "New Vibe Inside…", onSelect: () => startNewVibe(vibe.id) },
+      { label: "Rename…", onSelect: () => startRenamingVibe(vibe.id) },
+      { label: "Move To…", onSelect: () => startMovingVibe(vibe.id) },
       { type: "separator" },
-      { label: "Delete…", danger: true, onSelect: () => void remove() },
+      {
+        label: "Delete…",
+        danger: true,
+        onSelect: () => void deleteVibeWithConfirm(vibe.id),
+      },
     ]);
 
   // Native drags report the vibe under the pointer through the store.
@@ -299,7 +268,7 @@ function VibeRow({
           className="icon-button small vibe-toggle"
           aria-expanded={!collapsed}
           aria-label={`${collapsed ? "Expand" : "Collapse"} ${vibe.path}`}
-          onClick={onCollapse}
+          onClick={() => toggleVibeCollapsed(vibe.id)}
         >
           {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
         </button>
@@ -389,7 +358,7 @@ function QuickDoubleNavItem() {
       data-drop-target="quick-double"
       aria-current={current ? "page" : undefined}
       aria-label={phone ? "Quick Double" : undefined}
-      title={isAndroid() ? undefined : keyLabel("⌘ 5")}
+      title={viewShortcut("double")}
       onClick={() => goTo("double")}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes(TRACK_DRAG_TYPE)) return;
@@ -531,12 +500,8 @@ export function VibesView({ phone = false }: { phone?: boolean }) {
   const vibes = useLibrary((s) => s.vibes);
   const counts = useVibeCounts();
   const tree = useMemo(() => vibeTree(vibes), [vibes]);
-  /** The start of the new vibe's path, or null while none is being made. */
-  const [creating, setCreating] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState<VibeId | null>(null);
-  const [moving, setMoving] = useState<VibeId | null>(null);
+  const { creating, renaming, moving, collapsed } = useVibeEditor();
   const [draggedVibe, setDraggedVibe] = useState<VibeId | null>(null);
-  const [collapsed, setCollapsed] = useState<ReadonlySet<VibeId>>(new Set());
   const movingVibe = vibes.find((vibe) => vibe.id === moving);
   const draggingVibeIds = useMemo(
     () =>
@@ -581,7 +546,7 @@ export function VibesView({ phone = false }: { phone?: boolean }) {
           className="icon-button small"
           aria-label="New vibe"
           title="New vibe"
-          onClick={() => setCreating("")}
+          onClick={() => startNewVibe()}
         >
           <Plus size={14} aria-hidden="true" />
         </button>
@@ -599,10 +564,10 @@ export function VibesView({ phone = false }: { phone?: boolean }) {
           key={creating}
           initial={creating}
           label="New vibe name"
-          onCancel={() => setCreating(null)}
+          onCancel={stopNewVibe}
           onSubmit={async (path) => {
             await createVibe(path);
-            setCreating(null);
+            stopNewVibe();
           }}
         />
       )}
@@ -617,10 +582,10 @@ export function VibesView({ phone = false }: { phone?: boolean }) {
               return target !== source && !target.startsWith(`${source}/`);
             })
             .map(({ vibe }) => vibe)}
-          onCancel={() => setMoving(null)}
+          onCancel={stopMovingVibe}
           onMove={async (parentId) => {
             await moveVibe(movingVibe.id, parentId);
-            setMoving(null);
+            stopMovingVibe();
           }}
         />
       )}
@@ -648,10 +613,10 @@ export function VibesView({ phone = false }: { phone?: boolean }) {
               <VibeNameInput
                 initial={node.vibe.path}
                 label={`New name for ${node.vibe.path}`}
-                onCancel={() => setRenaming(null)}
+                onCancel={stopRenamingVibe}
                 onSubmit={async (path) => {
                   await renameVibe(node.vibe.id, path);
-                  setRenaming(null);
+                  stopRenamingVibe();
                 }}
               />
             </li>
@@ -667,17 +632,6 @@ export function VibesView({ phone = false }: { phone?: boolean }) {
               canDropVibe={
                 draggedVibe !== null && !draggingVibeIds.has(node.vibe.id)
               }
-              onCollapse={() =>
-                setCollapsed((previous) => {
-                  const next = new Set(previous);
-                  if (next.has(node.vibe.id)) next.delete(node.vibe.id);
-                  else next.add(node.vibe.id);
-                  return next;
-                })
-              }
-              onRename={() => setRenaming(node.vibe.id)}
-              onMove={() => setMoving(node.vibe.id)}
-              onNest={() => setCreating(`${node.vibe.path}/`)}
               onDragVibe={setDraggedVibe}
               onDropVibe={dropVibe}
             />

@@ -1,0 +1,3 @@
+- The Mac app has a full menu bar: **Track**, **Vibe**, **Playback**, and **Library** menus join the standard ones, with every view and most actions and settings. Items turn gray or show a checkmark to match what you're doing ([the menu bar](../docs/desktop-app.md#the-menu-bar)).
+- **File > Export Play History** saves your play history as CSV or JSON without looking for the **Export** card first.
+- New shortcuts: `⌘ ,` opens **Settings**, `⌘ N` starts a new vibe, `⌘ O` adds a music folder, `⌘ L` inspects the playing track, and `⌘ +`, `⌘ -`, and `⌘ 0` zoom the spectrogram.

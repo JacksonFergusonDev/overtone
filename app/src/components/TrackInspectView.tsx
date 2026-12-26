@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
+import { useViewCommands } from "../menu/registry";
 import {
   formatAudio,
   formatBpm,
@@ -206,6 +207,42 @@ function TrackInspectBody({
       zoomViewport(prev, { timeFactor: factor, freqFactor: factor }),
     );
   };
+
+  const layer = (name: keyof ScrubberLayers) => ({
+    run: () => onToggleLayer(name),
+    enabled: map !== undefined,
+    checked: prefs.layers[name],
+  });
+  useViewCommands(isActive, {
+    "spectrogram.zoomIn": { run: () => zoomBy(1.5) },
+    "spectrogram.zoomOut": { run: () => zoomBy(1 / 1.5), enabled: zoomed },
+    "spectrogram.reset": {
+      run: () => setViewport(FULL_VIEWPORT),
+      enabled: zoomed,
+    },
+    "spectrogram.log": {
+      run: () => setLogScale(!prefs.log),
+      checked: prefs.log,
+    },
+    "spectrogram.cutoff": {
+      run: onToggleCutoff,
+      enabled: track.quality?.cutoff_hz != null,
+      checked: prefs.showCutoff,
+    },
+    "spectrogram.evidence": {
+      run: () => setEvidenceOverride(!showEvidence),
+      checked: showEvidence,
+    },
+    "spectrogram.profile": {
+      run: () => setProfileOverride(!showProfile),
+      checked: showProfile,
+    },
+    "spectrogram.guides": { run: onToggleGuides, checked: prefs.showGuides },
+    "layer.sections": layer("sections"),
+    "layer.beats": layer("beats"),
+    "layer.instruments": layer("instruments"),
+    "layer.loudness": layer("loudness"),
+  });
 
   useHotkeys("o", () => act("verified_ok"), {
     scopes: "inspector",

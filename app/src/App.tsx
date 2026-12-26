@@ -35,6 +35,7 @@ import {
   useGlobalHotkeys,
   useModalScopes,
 } from "./hooks/useAppHotkeys";
+import { connectMenuBar, hasMenuBar } from "./menu/bridge";
 import { loadAppleFeatures } from "./store/apple";
 import { loadLibrary, useLibrary } from "./store/library";
 import { restoreVolume, subscribeMediaCommands } from "./store/player";
@@ -110,6 +111,7 @@ function Shell() {
     };
   }, []);
   useGlobalHotkeys();
+  useEffect(() => (hasMenuBar() ? connectMenuBar() : undefined), []);
   useEffect(() => openStageAfterLaunch(), []);
   const view = useUi((s) => s.view);
   const phone = useMediaQuery(PHONE_LAYOUT);

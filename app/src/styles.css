@@ -2011,6 +2011,8 @@ details summary {
 
 .dialog p {
   margin: 0;
+  /* File names and paths can be one long word. */
+  overflow-wrap: anywhere;
 }
 
 .dialog-actions {
@@ -6190,6 +6192,11 @@ fieldset.companion-prefs legend {
 
 .sets-browser h2 {
   font-size: 14px;
+}
+
+/* Folder errors name a path, which can be one long word. */
+.sets-browser > .error-text {
+  overflow-wrap: anywhere;
 }
 
 .sets-header {

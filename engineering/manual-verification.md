@@ -846,3 +846,26 @@ The browser preview and jsdom cover the logic; these need the packaged app, wher
 - [ ] Drag tracks onto a vibe and choose **Undo**, then mark a flagged track **Verify OK** and press `⌘ Z`: the tags and the review go back, and the track returns to **Needs review** selected.
 - [ ] With VoiceOver on, open the menu for a track, a delete dialog, and the shortcut list: each is announced, and focus returns to where you were.
 - [ ] On an Android phone, tap **⋯** beside a vibe: the sheet opens, each action works, and Back closes it.
+
+### Mac menu bar
+
+An automated run of the app confirmed that the items follow the page. These need someone at the keyboard, in the packaged app.
+
+- [ ] Read through every menu: the names, order, and shortcuts look right, **Overtone > About Overtone** shows the icon, version, and copyright, **Services** fills in, **Window** lists the window, and **Help** has its search field.
+- [ ] Press each shortcut the menus show, once in the track table and once in the search field: each acts exactly once, with no beep. Hold `⌘ =`, then `⇧⌘ =`, then `⌘` with the number pad's `+` in the **Track inspector**: each keeps zooming, one step at a time.
+- [ ] In the search field, type `q j 1` and a space: all of it is typed. Then use `⌘ Z`, `⇧⌘ Z`, `⌘ X`, `⌘ C`, `⌘ V`, and `⌘ A`, from the keyboard and from **Edit**: each acts on the text.
+- [ ] Press `Space`, `J`, `K`, the arrows, and `1` to `9` in the track table: each acts once, with no beep.
+- [ ] Tag tracks by dragging, then choose **Edit > Undo Last Tag or Review**: the tags go back. With no message showing, the item is gray.
+- [ ] Hold the down arrow in a long track table with music playing: the cursor and the sound stay smooth, and the **Track** menu is right as soon as you stop.
+- [ ] Open the delete dialog of a vibe, then a folder picker: apart from the links in **Help**, all of Overtone's own items are gray. They come back after you cancel.
+- [ ] Choose the checked view, the checked theme, and **Mute** twice: each checkmark is right afterwards.
+- [ ] With the window minimized, choose **View > Sync**: the window comes back. Choose **Playback > Play** with it minimized: it stays minimized.
+- [ ] Choose **Library > Preview Sync > Serato**: **Sync** opens at Serato with the preview, and nothing is written.
+- [ ] Try `⌘ W`, `⌘ H`, `⌥⌘ H`, `⌘ M`, `⌃⌘ F`, and `⌘ Q`: each does what it did before the menu bar existed. Leave the **Visualizer**'s fullscreen with `⌃⌘ F`: the sidebar comes back.
+- [ ] With a keyboard layout that isn't US, such as German or French, check that `⌘ +`, `⌘ -`, and `⌘ ,` are on usable keys and that `⌘ +` zooms one step.
+- [ ] Select a track and choose **Track > Write Metadata to File…**, then press the down arrow at once: the dialog names the track you chose it for. Do the same with **Track > Restore Original Metadata…**.
+- [ ] Type in a metadata field in the inspector, press `⌘ 3`, then `⌘ 1`: the text is still there, unsaved.
+- [ ] In **Import Collection**, choose **Full screen** above the tree: the menu's items are gray. Press `⌘ 4`: **Settings** opens and you can click in it.
+- [ ] Open the **View** menu in and out of full screen: the last item says **Exit Full Screen**, then **Enter Full Screen**, also after you use the window's green button.
+- [ ] With VoiceOver on, go through the menu bar with `⌃⌥ M` and the arrows: it reads each title, shortcut, checkmark, and whether the item is dimmed. Choose **Track > Write Metadata to File…**: it reads the dialog that opens.
+- [ ] Close the window with **File > Close Window**, with `⌘ W`, and with the red button, once with music playing: note whether the app quits and whether that's what you want. This comes from Tauri's defaults and is the same as before the menu bar.

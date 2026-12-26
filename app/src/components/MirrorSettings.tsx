@@ -1,4 +1,4 @@
-import { open } from "@tauri-apps/plugin-dialog";
+import { open } from "../lib/fileDialog";
 import {
   FolderOpen,
   Link2Off,

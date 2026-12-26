@@ -10,6 +10,8 @@ mod commands;
 mod error;
 pub mod ipc;
 mod media;
+#[cfg(target_os = "macos")]
+mod menu;
 mod stage;
 mod state;
 
@@ -30,8 +32,12 @@ pub use state::AppState;
 /// entry in `build.rs` and a grant in `capabilities/default.json`.
 fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
     let builder = tauri::Builder::<R>::new().manage(collection::CollectionSession::default());
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(menu::MenuState::default());
     builder.invoke_handler(tauri::generate_handler![
         library::app_status,
+        #[cfg(target_os = "macos")]
+        menu::menu_state,
         apple::apple_features,
         apple::track_music_map,
         apple::music_summaries,
@@ -279,6 +285,21 @@ pub fn run() {
     let app_builder = app_builder.plugin(media::android::plugin());
     #[cfg(desktop)]
     let app_builder = app_builder.plugin(tauri_plugin_updater::Builder::new().build());
+    #[cfg(target_os = "macos")]
+    let app_builder = app_builder
+        .menu(menu::build)
+        .on_menu_event(|app, event| menu::on_event(app, &event))
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Resized(_)) {
+                menu::on_resize(window);
+            }
+        })
+        .on_page_load(|webview, payload| {
+            // A page that is loading can't answer yet.
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                menu::clear(webview.app_handle());
+            }
+        });
     app_builder
         .setup(|app| {
             log_environment(&app.package_info().version.to_string());
