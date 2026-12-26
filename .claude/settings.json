@@ -10,7 +10,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/worktree_target.py"
+            "command": "prek run --all-files --hook-stage pre-push worktree-target"
           }
         ]
       }
