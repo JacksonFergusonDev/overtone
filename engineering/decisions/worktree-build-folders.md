@@ -1,6 +1,6 @@
 # Worktree build folders
 
-Decided December 18, 2026, and extended December 21 with the seed, pruning, and the location check. This records why each Git worktree has its own Cargo `target/`, and how that stays fast and small. The code is [`scripts/worktree_target.py`](../../scripts/worktree_target.py).
+Decided December 18, 2026, and extended December 21 with the seed, pruning, and the location check. This records why each Git worktree has its own Cargo `target/`, and how that stays fast and small. The shared implementation now lives in `ci-cd-release-infrastructure` (`scripts/worktree_target.py` and the `worktree-target` hook).
 
 ## The problem
 
