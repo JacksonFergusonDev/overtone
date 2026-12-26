@@ -15,18 +15,15 @@ permissions: {}
 jobs:
   check:
     name: Check Actions caches
-    runs-on: ubuntu-26.04-arm
-    timeout-minutes: 5
     permissions:
-      # To start the workflow that rebuilds a missing cache.
       actions: write
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Check for missing caches and high usage
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/check_actions_caches.py --repair
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/cache-health.yml@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+    with:
+      targets: >-
+        [
+          {"name": "macOS arm64", "prefix": "v0-rust-aarch64-apple-darwin-native-Darwin-arm64-", "workflow": "ci.yml", "job": "Rust and desktop / macOS arm64"},
+          {"name": "macOS x64", "prefix": "v0-rust-x86_64-apple-darwin-native-Darwin-x64-", "workflow": "ci.yml", "job": "Rust and desktop / macOS x64"},
+          {"name": "Linux x64", "prefix": "v0-rust-x86_64-unknown-linux-gnu-native-Linux-x64-", "workflow": "ci.yml", "job": "Rust and desktop / Linux x64"},
+          {"name": "Linux arm64", "prefix": "v0-rust-aarch64-unknown-linux-gnu-native-Linux-arm64-", "workflow": "ci.yml", "job": "Rust and desktop / Linux arm64"},
+          {"name": "Android", "prefix": "v0-rust-aarch64-linux-android-android-Linux-x64-", "workflow": "android.yml", "job": "Android APK (aarch64 debug)", "inputs": ["publish=false"]}
+        ]

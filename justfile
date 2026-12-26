@@ -6,9 +6,10 @@ set quiet
 export PATH := if os() == "macos" { "/opt/homebrew/opt/rustup/bin:" + env_var("PATH") } else { env_var("PATH") }
 
 # Heavy commands take turns with the ones in other worktrees.
-in_turn := "python3 scripts/one_at_a_time.py"
+infra := "https://raw.githubusercontent.com/JacksonFergusonDev/ci-cd-release-infrastructure/f343ede6fbd788dc56732d08c01428561d82d012"
+in_turn := "uv run --no-project " + infra + "/scripts/one_at_a_time.py"
 script_tools := "uv run --directory scripts --locked"
-tauri_release := "https://raw.githubusercontent.com/JacksonFergusonDev/ci-cd-release-infrastructure/9191e6cfc82f70ee77878546e7600bfb52978efc/scripts/tauri_release.py"
+tauri_release := infra + "/scripts/tauri_release.py"
 
 # --- ANSI Colors ---
 
@@ -117,10 +118,15 @@ ci: fmt-check lint typecheck deny test
 alias fmt := format
 alias check := ci
 
+# Run a heavy command after waiting for the ones in other worktrees, e.g. `just in-turn cargo nextest run --locked --workspace`
+in-turn +command:
+    {{ in_turn }} {{ command }}
+
+# --all-files keeps prek from stashing unstaged edits while the hook runs.
 # Copy compiled third-party crates into an empty target/ (after `cargo clean`), and prune old builds
 [private]
 build-cache:
-    python3 scripts/worktree_target.py
+    prek run --all-files --hook-stage pre-push worktree-target
 
 # Build the Swift helper for Apple's on-device frameworks (macOS only)
 apple-helper:
