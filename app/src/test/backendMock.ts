@@ -13,6 +13,7 @@ import type {
   TrackId,
 } from "../lib/types";
 import { STATUS, TRACKS, VIBES } from "./fixtures";
+import { emptyHistory } from "./playHistory";
 
 type Mocked<T> = { [K in keyof T]: T[K] & ReturnType<typeof vi.fn> };
 
@@ -149,6 +150,21 @@ function createBackend(): Mocked<Backend> {
     keepInterruptedSync: vi.fn(async () => null),
     planSyncRestore: vi.fn(),
     applySyncRestore: vi.fn(),
+    importPlayHistory: vi.fn(async () => ({
+      sources: [],
+      sessions_added: 0,
+      entries_added: 0,
+      entries_updated: 0,
+    })),
+    playHistoryReport: vi.fn(async (query) => emptyHistory(query)),
+    playHistoryTrack: vi.fn(async () => null),
+    playHistorySet: vi.fn(async () => null),
+    playHistoryLog: vi.fn(async () => []),
+    comparePlayHistory: vi.fn(),
+    labelPlayHistorySet: vi.fn(async () => undefined),
+    exportPlayHistory: vi.fn(async () => undefined),
+    playHistoryDefinitions: vi.fn(async () => []),
+    playHistoryCovers: vi.fn(async (ids: TrackId[]) => ids.map(() => null)),
     trackDetails: vi.fn(async (trackId: number) => ({
       track_id: trackId,
       fields: [],

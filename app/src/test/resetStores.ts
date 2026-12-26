@@ -3,6 +3,7 @@ import { useConfirm } from "../store/confirm";
 import { closeContextMenu } from "../store/contextMenu";
 import { resetDetails } from "../store/details";
 import { resetForensics } from "../store/forensics";
+import { resetHistory } from "../store/history";
 import { resetJobs } from "../store/jobs";
 import { resetLibrary } from "../store/library";
 import { resetMusicMaps } from "../store/musicMaps";
@@ -21,6 +22,7 @@ export function resetStores(): void {
   resetPlayer();
   resetQueue();
   resetQuickDouble();
+  resetHistory();
   resetJobs();
   resetDetails();
   resetForensics();

@@ -6,6 +6,10 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# Writes synthetic play histories, for tests in other crates.
+fixture = []
+
 [dependencies]
 overtone-fs.workspace = true
 rusqlite.workspace = true

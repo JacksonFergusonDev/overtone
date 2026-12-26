@@ -53,6 +53,7 @@ import type {
 import { SECTION_COLORS_CSS } from "../lib/visualizer/beatState";
 import { curveLevel } from "../lib/visualizer/musicMap";
 import { sortTracks } from "../lib/sort";
+import { useHistory } from "../store/history";
 import { comparePaths } from "../lib/vibes";
 import { canvasSize, clampTime, timeToX, xToTime } from "../lib/waveform";
 import { openTracksInQuickDouble, queueTracks } from "../store/actions";
@@ -1137,11 +1138,12 @@ export function QuickDoubleView() {
 
   // In the order All Tracks is sorted, so a track is where you expect it.
   const librarySort = useUi((s) => s.tables.library.sort);
+  const played = useHistory((s) => s.played);
   const pickerTracks = useMemo(() => {
     if (trackA) return [];
     const q = pickerQuery.trim().toLowerCase();
     const result: Track[] = [];
-    for (const id of sortTracks(order, tracks, librarySort)) {
+    for (const id of sortTracks(order, tracks, librarySort, played)) {
       const t = tracks.get(id);
       if (!t || t.missing_since !== null) continue;
       if (q) {
@@ -1155,7 +1157,7 @@ export function QuickDoubleView() {
       result.push(t);
     }
     return result;
-  }, [trackA, order, tracks, librarySort, pickerQuery]);
+  }, [trackA, order, tracks, librarySort, played, pickerQuery]);
 
   const comp = plan?.compatibility;
 

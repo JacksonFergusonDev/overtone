@@ -299,6 +299,104 @@ export const EXPLANATIONS = {
       "Below it the same sound is split into four frequency bands, from sub-bass to treble, so you can see which part of the mix is moving. It never draws anything the audio doesn't contain.",
     ],
   },
+  "history.counts": {
+    title: "What counts as a play",
+    intro: [
+      "Serato marks a track as played, and notes when you loaded it and when the deck was next loaded. Overtone counts it as a play if that was at least 60 seconds. The same track loaded again within 30 minutes, with no other play in between, is still the same play.",
+      "A set is at least 5 plays in one Serato session with no more than 30 minutes between loads.",
+    ],
+    list: [
+      {
+        label: "Time playing",
+        text: "An estimate, from each play to the next, counting at most 10 minutes for one track. Serato doesn't record what the crowd heard.",
+      },
+    ],
+    outro: [
+      "You can change the 60 seconds, 30 minutes, and 5 plays under Data, Rules and export.",
+    ],
+  },
+  "history.lately": {
+    title: "What Not played lately means",
+    intro: [
+      "Tracks in at least 5 of the sets you're looking at that you haven't played for your latest 15 sets, whatever the filters. They're here so you can remember them, not because you should play them.",
+    ],
+  },
+  "history.keys": {
+    title: "How key changes are counted",
+    intro: [
+      "Overtone looks at each track and the next one you loaded in the same set. A near key is the same key, one step round the Camelot wheel, or the relative major or minor.",
+      "Some of that happens by luck, so the number beside it says how often the same tracks would land on a near key in a random order. The keys are the tracks' own: Serato doesn't record key shift or the pitch fader.",
+    ],
+  },
+  "history.bpm": {
+    title: "How BPM changes are counted",
+    intro: [
+      "The change from each track's BPM to the next one's in the same set. Half and double time count as the same tempo, so 87 into 174 is no change.",
+      "These are the tracks' own BPMs. Serato doesn't record where the pitch fader was.",
+    ],
+  },
+  "history.pairs": {
+    title: "What makes a pair",
+    intro: [
+      "One track loaded straight after another in at least 3 different sets. Sets with both counts every set that had the two of them, in any order.",
+      "To show what luck alone would do, Overtone works out how many pairs this strong you'd expect if each set had the same tracks in a random order.",
+    ],
+  },
+  "history.vibes": {
+    title: "How vibe plays are counted",
+    intro: [
+      "A track counts once for a vibe if it has that vibe or one inside it. A track with several vibes counts for each, so the plays add up to more than your total.",
+    ],
+  },
+  "history.concentration": {
+    title: "How favorites are measured",
+    intro: [
+      "The curve starts with the track you played most. The higher it rises above the dashed line, the more you return to favorites. The dashed line is what you'd get by picking every play at random from a crate just big enough that as many tracks get played. It isn't straight, because luck also plays some tracks more than others.",
+    ],
+    list: [
+      {
+        label: "Gini",
+        text: "0 when every track has the same number of plays, near 1 when one track has nearly all of them.",
+      },
+      {
+        label: "Effective tracks",
+        text: "How many tracks, all played equally often, would be as varied as your history.",
+      },
+    ],
+  },
+  "history.fresh": {
+    title: "What counts as a new track",
+    intro: [
+      "A track is new in a set if your history doesn't have it before that. You may have played it before the history starts, so the first 10 sets, when everything looks new, are left out.",
+      "A new track came back if you played it in another set within 90 days. Tracks first played less than 90 days before your last set are left out, because they haven't had the chance.",
+    ],
+  },
+  "history.overlap": {
+    title: "How sets are compared",
+    intro: [
+      "The tracks two sets share, out of all the tracks in either. Two sets with the same tracks score 100%, and two with nothing in common score 0%.",
+    ],
+  },
+  "history.clock": {
+    title: "How start times are read",
+    intro: [
+      "The hour comes from the computer's clock when you played, where Serato recorded its time zone. Otherwise Overtone uses this computer's time zone.",
+    ],
+  },
+  "history.owned": {
+    title: "How plays compare with your library",
+    intro: [
+      "One bar is the share of your plays, the other the share of the tracks in your library. If you played your library evenly the two would match. Tracks you own but added recently have had less time to be played.",
+      "A tag is compared only if at least half of your plays and half of your library have it.",
+    ],
+  },
+  "history.together": {
+    title: "How tracks played together are found",
+    intro: [
+      "Overtone takes every two tracks that were each in at least 3 sets, and works out how many sets they'd share if one track's sets were drawn again at random, with long sets more likely. A pair is listed if it shares at least 3 sets and luck would do that less than once in 1,000 tries.",
+      "With thousands of pairs to test, a few can pass by luck, so the number expected is shown beside the number found. Tracks you played a lot in the same few months also end up together. Read these as leads.",
+    ],
+  },
 } satisfies Record<string, Explanation>;
 
 export type InfoTopic = keyof typeof EXPLANATIONS;

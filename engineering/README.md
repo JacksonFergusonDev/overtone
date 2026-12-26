@@ -47,6 +47,7 @@
 - [System media integration: Now Playing, media keys, and display sleep](decisions/system-media-integration.md)
 - [GPU visualizers in Rust with wgpu](decisions/gpu-visualizers.md)
 - [Play queue and what plays next](decisions/play-queue.md)
+- [Play history: what counts, matching, and statistics](decisions/play-history.md)
 - [DJ Sets catalog and recording analysis](decisions/dj-sets.md)
 - [Playback output: resampling, downmixing, and device choice](decisions/playback-resampling.md)
 - [Open source projects to port from or study](decisions/oss-reference-projects.md)
@@ -72,6 +73,7 @@
 - [Desktop-to-mobile companion sync plan](plans/desktop-companion-sync.md)
 - [Home server sync plan](plans/home-server-sync.md)
 - [Serverless file sync + oplog plan (deferred)](plans/syncthing-oplog-sync.md)
+- [Serato play history plan](plans/play-history.md)
 
 ## Spikes
 

@@ -1,0 +1,1 @@
+- `overtone-cli history` imports your play history from Serato and lists tracks, artists, sets, transitions, and vibes. It can compare two periods or sets and export tables as CSV or everything as JSON.

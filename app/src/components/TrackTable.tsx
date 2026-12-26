@@ -29,6 +29,7 @@ import {
 } from "../hooks/useMediaQuery";
 import { isAndroid } from "../lib/platform";
 import { nextSort, type SortKey } from "../lib/sort";
+import { ensurePlayed, useHistory } from "../store/history";
 import type { MusicSummary, Track, TrackId, Vibe, VibeId } from "../lib/types";
 import {
   openPalette,
@@ -99,7 +100,13 @@ const MUSIC_COLUMNS: Column[] = [
   { id: "outro", label: "Outro", sort: null, className: "col-outro num" },
 ];
 
-const ALL_COLUMNS = [...COLUMNS, ...MUSIC_COLUMNS];
+/** From the play history. Shown when turned on in Settings. */
+const PLAYS_COLUMN: Column = {
+  id: "plays",
+  label: "Plays",
+  sort: "plays",
+  className: "col-plays num",
+};
 
 function bars(count: number): string {
   return `${count} ${count === 1 ? "bar" : "bars"}`;
@@ -137,6 +144,8 @@ interface RowProps {
   vibes: ReadonlyMap<VibeId, Vibe>;
   /** Undefined when the library shows no music columns. */
   music?: MusicSummary | null;
+  /** Undefined when the Plays column is off. */
+  plays?: number;
   /** Shows the artist under the title, where the Artist column is hidden. */
   subtitle: boolean;
 }
@@ -151,6 +160,7 @@ const TrackRow = memo(function TrackRow({
   playing,
   vibes,
   music,
+  plays,
   subtitle,
 }: RowProps) {
   const title = trackTitle(track);
@@ -255,6 +265,14 @@ const TrackRow = memo(function TrackRow({
           </span>
         </>
       )}
+      {plays !== undefined && (
+        <span
+          role="gridcell"
+          className={`cell col-plays num${plays === 0 ? " dim" : ""}`}
+        >
+          {plays}
+        </span>
+      )}
     </div>
   );
 });
@@ -276,7 +294,18 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
   const tracks = useLibrary((s) => s.tracks);
   const music = useLibrary((s) => s.music);
   const showMusic = music.size > 0;
-  const columns = showMusic ? ALL_COLUMNS : COLUMNS;
+  const playsColumn = useHistory((s) => s.playsColumn);
+  const played = useHistory((s) => s.played);
+  // Without any history the column would only be zeros.
+  const plays = playsColumn && played && played.size > 0 ? played : null;
+  const columns = [
+    ...COLUMNS,
+    ...(showMusic ? MUSIC_COLUMNS : []),
+    ...(plays ? [PLAYS_COLUMN] : []),
+  ];
+  useEffect(() => {
+    if (playsColumn) void ensurePlayed();
+  }, [playsColumn]);
   const vibes = useVibeMap();
   const sort = useUi((s) => s.tables[tableKey].sort);
   const selection = useUi((s) => s.tables[tableKey].selection);
@@ -567,7 +596,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
   return (
     <div
       ref={gridRef}
-      className={`table${showMusic ? " with-music" : ""}`}
+      className={`table${showMusic ? " with-music" : ""}${plays ? " with-plays" : ""}`}
       role="grid"
       data-table={tableKey}
       aria-label={label}
@@ -656,6 +685,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
                 playing={currentId === id}
                 vibes={vibes}
                 music={showMusic ? (music.get(id) ?? null) : undefined}
+                plays={plays ? (plays.get(id)?.plays ?? 0) : undefined}
                 subtitle={phone}
               />
             );

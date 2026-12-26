@@ -9,7 +9,8 @@ export type SortKey =
   | "format"
   | "duration"
   | "quality"
-  | "added";
+  | "added"
+  | "plays";
 
 export type SortDirection = "asc" | "desc";
 
@@ -23,7 +24,8 @@ export function nextSort(current: SortSpec, key: SortKey): SortSpec {
   if (current.key === key) {
     return { key, dir: current.dir === "asc" ? "desc" : "asc" };
   }
-  return { key, dir: key === "added" ? "desc" : "asc" };
+  const most = key === "added" || key === "plays";
+  return { key, dir: most ? "desc" : "asc" };
 }
 
 /** Worst first when ascending, so flagged tracks rise to the top. */
@@ -51,7 +53,10 @@ export function keyRank(key: string | null): number | string | null {
 
 type SortValue = number | string | null;
 
-function sortValue(track: Track, key: SortKey): SortValue {
+/** How often each track was played, from the play history. */
+export type Played = ReadonlyMap<TrackId, { plays: number }> | null;
+
+function sortValue(track: Track, key: SortKey, played: Played): SortValue {
   switch (key) {
     case "title":
       return trackTitle(track);
@@ -71,6 +76,8 @@ function sortValue(track: Track, key: SortKey): SortValue {
         : VERDICT_RANK.unchecked;
     case "added":
       return track.added_at;
+    case "plays":
+      return played?.get(track.id)?.plays ?? 0;
   }
 }
 
@@ -95,6 +102,7 @@ export function sortTracks(
   ids: readonly TrackId[],
   tracks: ReadonlyMap<TrackId, Track>,
   spec: SortSpec,
+  played: Played = null,
 ): TrackId[] {
   const sign = spec.dir === "asc" ? 1 : -1;
   const rows = ids.map((id, index) => {
@@ -102,7 +110,7 @@ export function sortTracks(
     return {
       id,
       index,
-      value: track ? sortValue(track, spec.key) : null,
+      value: track ? sortValue(track, spec.key, played) : null,
       title: track && spec.key !== "title" ? trackTitle(track) : "",
     };
   });

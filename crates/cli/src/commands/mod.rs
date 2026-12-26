@@ -4,6 +4,7 @@ pub mod check;
 pub mod convert;
 pub mod duplicates;
 pub mod export;
+pub mod history;
 pub mod key_bpm;
 pub mod meta;
 pub mod repair;

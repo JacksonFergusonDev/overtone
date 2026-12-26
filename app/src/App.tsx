@@ -6,6 +6,7 @@ import { ContextMenu } from "./components/ContextMenu";
 import { DuplicatesView } from "./components/DuplicatesView";
 import { FileDropZone } from "./components/FileDropZone";
 import { InfoPopover } from "./components/InfoButton";
+import { HistoryView } from "./components/HistoryView";
 import { HomeView } from "./components/HomeView";
 import { Inspector } from "./components/Inspector";
 import { PHONE_LAYOUT, useMediaQuery } from "./hooks/useMediaQuery";
@@ -57,6 +58,7 @@ function VibesHome() {
 const VIEWS: { view: View; content: React.ReactNode }[] = [
   { view: "vibes", content: <VibesHome /> },
   { view: "sets", content: <SetsView /> },
+  { view: "history", content: <HistoryView /> },
   { view: "tools", content: <ToolsView /> },
   { view: "library", content: <LibraryView tableKey="library" /> },
   { view: "collection", content: <CollectionImportView /> },

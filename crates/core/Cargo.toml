@@ -9,6 +9,7 @@ license.workspace = true
 [features]
 default = ["dj-sync"]
 dj-sync = [
+    "dep:jiff",
     "dep:overtone-sync-rekordbox",
     "dep:overtone-sync-serato",
     "dep:overtone-sync-traktor",
@@ -27,6 +28,7 @@ overtone-sync-serato = { workspace = true, optional = true }
 overtone-sync-traktor = { workspace = true, optional = true }
 blake3.workspace = true
 caseless.workspace = true
+jiff = { workspace = true, optional = true }
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -43,6 +45,7 @@ zip.workspace = true
 [dev-dependencies]
 overtone-fs = { workspace = true, features = ["fault-injection"] }
 overtone-sync-rekordbox = { workspace = true, features = ["fixture"] }
+overtone-sync-serato = { workspace = true, features = ["fixture"] }
 overtone-testkit.workspace = true
 sevenz-rust2 = { workspace = true, features = ["compress"] }
 

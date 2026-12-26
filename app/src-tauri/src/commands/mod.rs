@@ -17,6 +17,8 @@ pub mod collection;
 pub mod companion;
 pub mod double;
 pub mod files;
+#[cfg(desktop)]
+pub mod history;
 pub mod library;
 pub mod metadata;
 #[cfg(desktop)]
