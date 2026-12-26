@@ -2,7 +2,7 @@
 //!
 //! The opt-in fallback from `engineering/decisions/vibe-tags.md`: each
 //! track's vibes become `#slug` hashtags in its Comment. Overtone records
-//! the first original Comment before writing so it can be restored, and
+//! the original Comment before first writing, so it can be restored, and
 //! refreshes the stored track afterwards so the next scan sees the file as
 //! unchanged. Writes go through `overtone_audio::tags::write_comment`; see
 //! `engineering/decisions/tag-writing.md`.
@@ -12,14 +12,17 @@ use std::path::Path;
 
 use overtone_audio::AudioError;
 use overtone_audio::hash::hash_payload;
-use overtone_audio::tags::{WriteOutcome, apply_vibes_to_comment, read_metadata, write_comment};
+use overtone_audio::tags::{
+    WriteOutcome, apply_vibes_to_comment, read_metadata, shown_value, write_comment,
+};
 use overtone_fs::ProtectedRoots;
 use overtone_library::{COMMENT_FIELD, Library, ScannedTrack};
-use overtone_model::{Track, TrackId, UnixMillis, VibeId, VibePath};
+use overtone_model::{MetadataField, Track, TrackId, UnixMillis, VibeId, VibePath};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
+use crate::tag_restore::{record_after, record_before, restore_fields};
 
 /// One file's Comment before and after mirroring, for the preview.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS, Deserialize)]
@@ -81,6 +84,8 @@ pub fn plan_vibe_mirroring(
             .map_or_else(|_| track.tags.comment.clone(), |m| m.tags.comment);
         let after = apply_vibes_to_comment(before.as_deref(), &known, &desired);
         if after != before {
+            // Text the scanner can't read still shows.
+            let before = shown_value(Path::new(&track.path), MetadataField::Comment, before);
             changes.push(CommentChange {
                 track_id: track.id,
                 path: track.path,
@@ -120,7 +125,7 @@ pub fn restore_original_comments(
         let path = library
             .track(*id)
             .map_or_else(|_| String::new(), |t| t.path);
-        let result = restore_one(library, *id, roots);
+        let result = restore_fields(library, *id, &[MetadataField::Comment], roots);
         record(&mut report, *id, &path, result);
     }
     report
@@ -191,7 +196,7 @@ fn apply_one(
     }
     let path = Path::new(&track.path);
     let current = read_metadata(path).map_err(core)?.tags.comment;
-    if current != change.before {
+    if shown_value(path, MetadataField::Comment, current.clone()) != change.before {
         return Err(Failure {
             code: "stale_preview".into(),
             message: format!(
@@ -201,44 +206,24 @@ fn apply_one(
         });
     }
     let as_scanned = is_as_scanned(&track);
-    let recorded = library
-        .record_tag_snapshot(track.id, COMMENT_FIELD, current.as_deref())
-        .map_err(core)?;
+    let (before, added) = record_before(
+        library,
+        track.id,
+        path,
+        &[(MetadataField::Comment, current)],
+    )?;
     let outcome = write_comment(roots, path, change.after.as_deref());
     // Only files Overtone changed are offered for restoring.
-    if recorded && !matches!(outcome, Ok(WriteOutcome::Written(_))) {
+    if !added.is_empty() && !matches!(outcome, Ok(WriteOutcome::Written(_))) {
         library
             .clear_tag_snapshot(track.id, COMMENT_FIELD)
             .map_err(core)?;
     }
     let outcome = outcome.map_err(core)?;
+    if matches!(outcome, WriteOutcome::Written(_)) {
+        record_after(library, track.id, path, &before)?;
+    }
     refresh(library, &track, as_scanned)?;
-    Ok(match outcome {
-        WriteOutcome::Written(_) => Done::Written,
-        WriteOutcome::Unchanged => Done::Unchanged,
-    })
-}
-
-fn restore_one(
-    library: &mut Library,
-    id: TrackId,
-    roots: &ProtectedRoots,
-) -> Result<Done, Failure> {
-    let track = library.track(id).map_err(core)?;
-    let Some(snapshot) = library.tag_snapshot(id, COMMENT_FIELD).map_err(core)? else {
-        return Ok(Done::Unchanged);
-    };
-    let as_scanned = is_as_scanned(&track);
-    let outcome = write_comment(
-        roots,
-        Path::new(&track.path),
-        snapshot.original_value.as_deref(),
-    )
-    .map_err(core)?;
-    refresh(library, &track, as_scanned)?;
-    library
-        .clear_tag_snapshot(id, COMMENT_FIELD)
-        .map_err(core)?;
     Ok(match outcome {
         WriteOutcome::Written(_) => Done::Written,
         WriteOutcome::Unchanged => Done::Unchanged,

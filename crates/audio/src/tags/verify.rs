@@ -5,12 +5,13 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::WriteReport;
 use super::fields::{self, FieldPlan};
+use super::original::{self, Pending};
 use super::raw::{
     CommentKey, Container, FlacLayout, Id3v2Layout, IffChunk, IffLayout, Layout, RawFrame,
     VorbisComment, block_type_name, decode_text_frame, ranges_equal,
 };
+use super::{WriteReport, mp4};
 use crate::AudioError;
 
 pub(crate) struct Verifier<'a> {
@@ -22,6 +23,8 @@ pub(crate) struct Verifier<'a> {
     pub expected: Option<&'a str>,
     /// For a field write: the planned edits, checked instead of the Comment.
     pub fields: Option<&'a FieldPlan>,
+    /// For a restore: the saved originals, checked instead of either.
+    pub restore: Option<&'a [Pending<'a>]>,
 }
 
 type Check = Result<(), (&'static str, String)>;
@@ -53,6 +56,7 @@ impl Verifier<'_> {
                 self.check_trailer()?;
             }
             Container::Flac => self.check_flac(report)?,
+            Container::Mp4 => self.check_mp4(report)?,
         }
         verify_payload(self.original_path, self.original, self.temp_path, self.temp)
     }
@@ -106,9 +110,14 @@ impl Verifier<'_> {
                     }
                 }
             }
-            match self.fields {
-                Some(plan) => fields::check_id3(plan.id3_ops(which), original, temp, report)?,
-                None => self.check_id3(original, temp, report)?,
+            match (self.fields, self.restore) {
+                (_, Some(originals)) => {
+                    original::check_id3(originals, which, original, temp, report)?;
+                }
+                (Some(plan), None) => {
+                    fields::check_id3(plan.id3_ops(which), original, temp, report)?;
+                }
+                (None, None) => self.check_id3(original, temp, report)?,
             }
         }
         Ok(())
@@ -185,6 +194,30 @@ impl Verifier<'_> {
         }
 
         compare_frames(&original_rest, &temp_rest, report)
+    }
+
+    fn check_mp4(&self, report: &mut WriteReport) -> Check {
+        let (Some(original), Some(temp)) = (&self.original.mp4, &self.temp.mp4) else {
+            return Err(("atoms", "missing atom layout".into()));
+        };
+        report.tag_bytes_before = original.moov.len() as u64;
+        report.tag_bytes_after = temp.moov.len() as u64;
+        let comment;
+        let expected = if let Some(originals) = self.restore {
+            mp4::Expected::Originals(originals)
+        } else if let Some(plan) = self.fields {
+            mp4::Expected::Ops(&plan.mp4)
+        } else {
+            comment = [mp4::comment_op(self.expected)];
+            mp4::Expected::Ops(&comment)
+        };
+        mp4::check(
+            self.original_path,
+            original,
+            self.temp_path,
+            temp,
+            &expected,
+        )
     }
 
     fn check_chunks(&self, report: &mut WriteReport) -> Check {
@@ -281,6 +314,9 @@ impl Verifier<'_> {
 
         let vc = |layout: &FlacLayout| layout.vorbis_comment().map_err(|e| ("vorbis comment", e.0));
         let (before, after) = (vc(original)?, vc(temp)?);
+        if let Some(originals) = self.restore {
+            return original::check_vorbis(originals, before.as_ref(), after.as_ref());
+        }
         if let Some(plan) = self.fields {
             let vorbis = plan
                 .vorbis
@@ -563,6 +599,7 @@ mod tests {
             temp: &b,
             expected,
             fields: None,
+            restore: None,
         }
         .run()
     }
@@ -657,5 +694,192 @@ mod tests {
             "comment value"
         );
         assert!(verify(&original, &temp, Some("b")).is_ok());
+    }
+
+    // Each fault below is put into a copy the writer or restorer made, which
+    // passes as it is, so a check that stops running fails a test here.
+
+    use crate::tags::m4a_files::{M4a, serato_items, text_item, tmpo_item};
+    use crate::tags::{FieldEdit, Original};
+    use crate::tags::{capture_fields, restore_originals, write_comment, write_fields};
+    use overtone_fs::ProtectedRoots;
+    use overtone_model::MetadataField;
+
+    fn items() -> Vec<Vec<u8>> {
+        [
+            vec![text_item(b"\xa9nam", "Title")],
+            serato_items(),
+            vec![tmpo_item(174)],
+        ]
+        .concat()
+    }
+
+    /// `bytes` with the first byte of `find` changed.
+    fn damage(bytes: &[u8], find: &[u8]) -> Vec<u8> {
+        let at = bytes
+            .windows(find.len())
+            .position(|w| w == find)
+            .expect("there to damage");
+        let mut out = bytes.to_vec();
+        out[at] ^= 1;
+        out
+    }
+
+    /// Runs the verifier on `after` as the edited copy of `before`.
+    fn check(
+        container: Container,
+        before: &[u8],
+        after: &[u8],
+        comment: Option<&str>,
+        restore: Option<&[Original]>,
+    ) -> Result<(), &'static str> {
+        let dir = TempDir::new().expect("tempdir");
+        let (original, temp) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::write(&original, before).expect("write");
+        std::fs::write(&temp, after).expect("write");
+        let a = raw::inspect(&original, container).expect("walk original");
+        let b = raw::inspect(&temp, container).expect("walk temp");
+        let pending = restore.map(|originals| super::super::original::pending(&a, originals));
+        let result = Verifier {
+            original_path: &original,
+            original: &a,
+            temp_path: &temp,
+            temp: &b,
+            expected: comment,
+            fields: None,
+            restore: pending.as_deref(),
+        }
+        .run();
+        match result {
+            Ok(_) => Ok(()),
+            Err(AudioError::VerificationFailed { check, .. }) => Err(check),
+            Err(other) => panic!("{other}"),
+        }
+    }
+
+    fn commented(spec: &M4a) -> Vec<u8> {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("a.m4a");
+        std::fs::write(&path, spec.build()).expect("write");
+        write_comment(&ProtectedRoots::none(), &path, Some("hello")).expect("comment");
+        std::fs::read(&path).expect("read")
+    }
+
+    #[test]
+    fn rejects_every_kind_of_damage_to_an_edited_m4a() {
+        let spec = M4a::with_items(items());
+        let original = spec.build();
+        let written = commented(&spec);
+        let m4a = |after: &[u8]| check(Container::Mp4, &original, after, Some("hello"), None);
+        assert_eq!(m4a(&written), Ok(()));
+
+        // A Serato item changed.
+        assert_eq!(m4a(&damage(&written, b"ABCDEFGH")), Err("metadata items"));
+        // A Serato item dropped, everything else laid out to match.
+        let mut fewer = items();
+        fewer.remove(3);
+        assert_eq!(
+            m4a(&commented(&M4a::with_items(fewer))),
+            Err("metadata items")
+        );
+        // A chunk offset off by one, and a changed sample size.
+        let table = written.windows(4).position(|w| w == b"stco").expect("stco");
+        let mut wrong_offset = written.clone();
+        wrong_offset[table + 15] ^= 1;
+        assert_eq!(m4a(&wrong_offset), Err("atoms"));
+        let sizes = written.windows(4).position(|w| w == b"stsz").expect("stsz");
+        let mut wrong_size = written.clone();
+        wrong_size[sizes + 11] ^= 1;
+        assert_eq!(m4a(&wrong_size), Err("atoms"));
+        // A changed audio byte.
+        let mut wrong_audio = written.clone();
+        *wrong_audio.last_mut().expect("audio") ^= 1;
+        assert_eq!(m4a(&wrong_audio), Err("atoms"));
+        // Some other value in the Comment.
+        assert_eq!(m4a(&damage(&written, b"hello")), Err("field value"));
+    }
+
+    /// A file written over and then restored, with the saved original.
+    fn restored(name: &str, bytes: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<Original>) {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).expect("write");
+        let capture = || capture_fields(&path, &[MetadataField::Title]).expect("capture");
+        let before = capture();
+        let edit = FieldEdit {
+            field: MetadataField::Title,
+            value: Some("Mine".into()),
+        };
+        write_fields(&ProtectedRoots::none(), &path, &[edit]).expect("write");
+        let written = std::fs::read(&path).expect("read");
+        let mut original = Original::new(MetadataField::Title);
+        original.record(&before[0], &capture()[0]);
+        let originals = vec![original];
+        restore_originals(&ProtectedRoots::none(), &path, &originals).expect("restore");
+        (written, std::fs::read(&path).expect("read"), originals)
+    }
+
+    #[test]
+    fn rejects_damage_to_a_restored_file() {
+        // A file, something in it to damage, and the check that catches that.
+        type Case<'a> = (&'a str, Container, &'a [u8], &'a [u8], &'a str);
+
+        let m4a = M4a::with_items(items()).build();
+        let id3 = build_tag(
+            4,
+            &[("TIT2", 0, b"\x00Title".to_vec()), ("GEOB", 0, geob(3))],
+            200,
+        );
+        let dir = TempDir::new().expect("tempdir");
+        let mp3 = std::fs::read(mp3(dir.path(), "a.mp3", &id3, 1)).expect("read");
+        let flac = {
+            let path = dir.path().join("a.flac");
+            overtone_testkit::write_fixture(
+                &path,
+                &overtone_testkit::Signal {
+                    seconds: 0.1,
+                    ..overtone_testkit::Signal::cd(16_000.0)
+                },
+                overtone_testkit::Fixture::Flac { bits: 16 },
+            )
+            .expect("fixture");
+            for (field, value) in [
+                (MetadataField::Title, "Title"),
+                (MetadataField::Artist, "Artist"),
+            ] {
+                let edit = FieldEdit {
+                    field,
+                    value: Some(value.into()),
+                };
+                write_fields(&ProtectedRoots::none(), &path, &[edit]).expect("seed");
+            }
+            std::fs::read(&path).expect("read")
+        };
+        let cases: [Case; 3] = [
+            ("a.m4a", Container::Mp4, &m4a, b"ABCDEFGH", "metadata items"),
+            (
+                "a.mp3",
+                Container::Mp3,
+                &mp3,
+                b"Serato Markers2",
+                "id3 frames",
+            ),
+            (
+                "a.flac",
+                Container::Flac,
+                &flac,
+                b"Artist",
+                "vorbis comment",
+            ),
+        ];
+        for (name, container, bytes, other, expected) in cases {
+            let (written, back, originals) = restored(name, bytes);
+            let run = |after: &[u8]| check(container, &written, after, None, Some(&originals));
+            assert_eq!(run(&back), Ok(()), "{name}");
+            assert_eq!(run(&damage(&back, b"Title")), Err("field value"), "{name}");
+            assert_eq!(run(&damage(&back, other)), Err(expected), "{name}");
+            // Still holding what the write put there.
+            assert_eq!(run(&written), Err("field value"), "{name}");
+        }
     }
 }

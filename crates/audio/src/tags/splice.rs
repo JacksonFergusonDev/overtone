@@ -1,5 +1,6 @@
-//! Surgical tag writes: rebuild only the frames (ID3v2) or fields (FLAC)
-//! an [`Editor`] changes and copy every other byte of the file as is.
+//! Surgical tag writes: rebuild only the frames (ID3v2), fields (FLAC), or
+//! items (M4A, in [`super::mp4`]) an [`Editor`] changes and copy every other
+//! byte of the file as is.
 //!
 //! No tag library is involved, so frames lofty would normalise, merge, or
 //! drop (ID3v2.4 frames in a v2.3 tag, duplicate frames, odd dates or
@@ -10,6 +11,8 @@ use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
+use super::mp4;
+use super::raw::mp4::Item;
 use super::raw::{
     self, Container, FlacLayout, Id3v2Layout, IffChunk, IffLayout, Layout, RawError, RawFrame,
     VorbisComment,
@@ -18,8 +21,9 @@ use super::raw::{
 /// Padding added when a tag has to grow, so the next edit fits in place.
 const GROW_PADDING: usize = 2048;
 
-/// What a splice changes: the frames of the new ID3v2 tag and the entries
-/// of the new Vorbis comment. Everything else is copied byte for byte.
+/// What a splice changes: the frames of the new ID3v2 tag, the entries of
+/// the new Vorbis comment, or the MP4 metadata items. Everything else is
+/// copied byte for byte.
 pub(crate) trait Editor {
     /// The frames the new tag holds, given the old tag (an empty ID3v2.4
     /// tag when the file has none). Returning no frames for a file without
@@ -31,6 +35,9 @@ pub(crate) trait Editor {
         &self,
         existing: Option<&VorbisComment>,
     ) -> Result<Option<Vec<Vec<u8>>>, RawError>;
+    /// The `ilst` children after the edit, given the file's items, or `None`
+    /// to leave them as they are.
+    fn mp4_items(&self, items: &[Item]) -> Result<Option<Vec<Vec<u8>>>, RawError>;
 }
 
 /// The Comment writer's edit: replace, add, or remove the target Comment.
@@ -68,6 +75,10 @@ impl Editor for CommentEdit<'_> {
         }
         Ok(Some(entries))
     }
+
+    fn mp4_items(&self, items: &[Item]) -> Result<Option<Vec<Vec<u8>>>, RawError> {
+        mp4::edited_items(items, &[mp4::comment_op(self.0)])
+    }
 }
 
 /// Writes the original's bytes with `editor`'s changes into `out`, which
@@ -84,6 +95,19 @@ pub(crate) fn write_edited(
         Container::Mp3 => splice_mp3(&mut src, &mut dst, layout, editor)?,
         Container::Wav | Container::Aiff => splice_iff(&mut src, &mut dst, layout, editor)?,
         Container::Flac => splice_flac(&mut src, &mut dst, layout, editor)?,
+        Container::Mp4 => {
+            let atoms = layout
+                .mp4
+                .as_ref()
+                .ok_or_else(|| RawError::new("missing atom layout"))?;
+            mp4::splice(
+                &mut src,
+                &mut dst,
+                layout.file_len,
+                atoms,
+                editor.mp4_items(&atoms.items)?,
+            )?;
+        }
     }
     let file = dst
         .into_inner()
@@ -92,7 +116,12 @@ pub(crate) fn write_edited(
     Ok(())
 }
 
-fn copy_range(src: &mut File, dst: &mut impl Write, start: u64, end: u64) -> io::Result<()> {
+pub(super) fn copy_range(
+    src: &mut File,
+    dst: &mut impl Write,
+    start: u64,
+    end: u64,
+) -> io::Result<()> {
     src.seek(SeekFrom::Start(start))?;
     let copied = io::copy(&mut src.take(end - start), dst)?;
     if copied == end - start {

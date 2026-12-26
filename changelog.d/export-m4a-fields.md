@@ -1,0 +1,1 @@
+- M4A export copies now include the key, BPM, label, remixer, catalog number, ISRC, and release date that Overtone holds.

@@ -48,6 +48,7 @@ pub mod restore;
 pub mod scan;
 #[cfg(feature = "dj-sync")]
 pub mod sync;
+mod tag_restore;
 pub mod tags;
 #[cfg(feature = "dj-sync")]
 pub mod traktor;

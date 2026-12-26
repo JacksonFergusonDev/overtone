@@ -252,7 +252,7 @@ fn frames_a_tag_library_would_alter_survive_byte_for_byte() {
 }
 
 #[test]
-fn refuses_m4a_and_protected_paths() {
+fn refuses_a_broken_m4a_and_protected_paths() {
     let dir = TempDir::new().expect("tempdir");
     let mut mp4 = Vec::new();
     mp4.extend_from_slice(&24u32.to_be_bytes());
@@ -261,10 +261,8 @@ fn refuses_m4a_and_protected_paths() {
     mp4.extend_from_slice(b"mdat");
     let path = write(dir.path(), "a.m4a", &mp4);
     let err = write_comment(&roots(), &path, Some("#x")).expect_err("m4a");
-    assert!(
-        err.to_string()
-            .contains("writing M4A tags is not supported yet")
-    );
+    assert!(matches!(err, AudioError::WriteRefused { .. }), "{err}");
+    assert_eq!(std::fs::read(&path).expect("read"), mp4);
 
     let protected = dir.path().join("Music");
     std::fs::create_dir(&protected).expect("mkdir");

@@ -3,15 +3,22 @@
 //! - [`read_metadata`]: fast scan read with lofty's concrete file types
 //!   (no artwork, best-attempt parsing).
 //! - [`vibes`]: pure hashtag logic for mirroring vibes into Comment.
-//! - [`write_comment`]: rebuilds only the Comment frame or field byte by
-//!   byte, guarded by [`raw`]'s independent walkers. See
+//! - [`write_comment`]: rebuilds only the Comment frame, field, or item
+//!   byte by byte, guarded by [`raw`]'s independent walkers. See
 //!   `engineering/decisions/tag-writing.md`.
 //! - [`write_fields`]: the same splice and checks for the other text
 //!   fields the scanner reads (title, artist, label, year, ...).
+//! - [`capture_fields`], [`Original`], and [`restore_originals`]: what a
+//!   write changed, byte for byte, and undoing it.
 
 mod embedded;
 mod fields;
+#[cfg(test)]
+#[path = "../../tests/common/m4a.rs"]
+mod m4a_files;
 mod meta;
+mod mp4;
+mod original;
 pub mod raw;
 pub(crate) mod read;
 mod splice;
@@ -25,7 +32,13 @@ use overtone_model::{AudioProperties, EmbeddedKeyBpm, TrackTags};
 
 use crate::AudioError;
 
-pub use fields::{FieldEdit, WRITABLE_FIELDS, reads_as, write_fields};
+pub use fields::{
+    FieldEdit, WRITABLE_FIELDS, accepts_value, reads_as, restore_values, rounded_tempo,
+    stored_value, write_fields,
+};
+pub use original::{
+    FieldState, Original, Restored, capture_fields, restore_originals, shown_value,
+};
 pub use read::parse_bpm;
 pub use vibes::{apply_vibes_to_comment, hashtags_in};
 pub use write::write_comment;

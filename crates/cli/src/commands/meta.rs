@@ -139,6 +139,9 @@ fn apply_to_files(
                         or_blank(change.before.as_deref()),
                         or_blank(change.after.as_deref())
                     );
+                    if let Some(note) = &change.note {
+                        println!("    {note}");
+                    }
                 }
             }
             println!(

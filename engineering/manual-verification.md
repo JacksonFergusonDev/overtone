@@ -169,6 +169,18 @@ Do this on clones, never originals: `cp -c -R local/music /tmp/tag-test`, then `
 - [ ] The experimental-flag MP3 (`Eric Prydz - Pjanoo (High Contrast remix).mp3`): after a write, Serato keeps its cues and beatgrid and shows the Comment.
 - [ ] Files lofty couldn't read before (MP3s with a Beatport `UFID` frame such as `Cabin Fever - Hard Goin (Original Mix).mp3`, and `Tokyo Drift (Keenan Mathias Remix).wav` with an empty `LIST` chunk): after a rescan Overtone shows their title, artist, and key, and after a write Serato and Rekordbox still load them with cues intact.
 
+## M4A tag writes
+
+Do this on clones of M4A files that Serato has analyzed (so they carry cues and a beatgrid), one AAC and one ALAC, plus an M4A encoded by another tool (XLD, Music.app, or ffmpeg). Scan the copies with a scratch library, add a vibe, run `ot tag mirror --write`, then set a title, key, BPM with a decimal, label, and track number with `ot meta set` and run `ot meta apply --write`.
+
+- [ ] Serato DJ: cues, loops, beatgrid, track color, autogain, and the overview are intact after rescanning tags. The Comment shows the hashtags, and the new title, key, and BPM show. Note whether Serato reads the label and remixer from an M4A at all.
+- [ ] Rekordbox: after Reload Tag, hot cues, memory cues, and the beatgrid are intact, the Comment and new values show, and it doesn't reanalyze. Note which of key, BPM, label, remixer, and ISRC it reads from an M4A.
+- [ ] Traktor: after Import Metadata from Files, cues and the grid are intact and the new values show. Note which of BPM (`tmpo` or the decimal value), key, and label it reads.
+- [ ] Music.app: the file plays, gapless playback still works (the `iTunSMPB` value is unchanged), and the title, Comment, BPM, and artwork show in Get Info.
+- [ ] A CDJ or XDJ plays a written M4A from a USB stick and shows its title and key.
+- [ ] `ot tag restore --write` and `ot meta restore --write` put the old values back in every app.
+- [ ] An M4A export copy (**Export a copy…**, AAC) shows the key, BPM, and label in the DJ apps.
+
 ## Field writes (meta apply)
 
 Do this on clones: `cp -c` a few analysed files (an ID3v2.3 MP3, an ID3v2.4 MP3, a FLAC, a WAV, and an AIFF) into a scratch folder, scan it with a scratch library, set a label, year, grouping, and title with `ot meta set`, and run `ot meta apply --write`.
