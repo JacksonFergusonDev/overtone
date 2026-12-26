@@ -1,0 +1,1 @@
+- Quality checks now find the MP3 or AAC fingerprint in a lossless file whose audio was converted between 44.1 and 48 kHz after decoding, and mark it **Suspect** with the reason.

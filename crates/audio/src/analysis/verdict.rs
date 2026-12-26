@@ -699,6 +699,11 @@ fn khz(hz: f32) -> String {
     format!("{:.1} kHz", hz / 1000.0)
 }
 
+/// A sample rate in kHz without a trailing ".0".
+fn khz_exact(rate: u32) -> String {
+    format!("{} kHz", f64::from(rate) / 1000.0)
+}
+
 fn container_name(format: AudioFormat) -> &'static str {
     match format {
         AudioFormat::Flac => "FLAC",
@@ -845,12 +850,26 @@ fn no_wall_inconclusive(features: &SpectralFeatures) -> Outcome {
 }
 
 /// A lossless file whose audio carries a lossy encoder's frame grid.
-fn decoded_lossy(grid: &FrameGrid, features: &SpectralFeatures, container: &str) -> Outcome {
+fn decoded_lossy(
+    grid: &FrameGrid,
+    features: &SpectralFeatures,
+    sample_rate: u32,
+    container: &str,
+) -> Outcome {
     let segments = match features.frame_grid {
         FrameGridCheck::Searched { segments, .. } => segments,
         FrameGridCheck::NotRun => grid.hits,
     };
     let codec = grid.codec.name();
+    // A grid found at another rate than the file's means the decode was
+    // resampled before it was saved.
+    let (at, resampled) = match grid.resampled_to_hz {
+        Some(rate) => (
+            format!(" at {}", khz_exact(rate)),
+            format!(", resampled to {}", khz_exact(sample_rate)),
+        ),
+        None => (String::new(), String::new()),
+    };
     let detail = match features.wall.filter(|w| w.cutoff_hz < PASS_MIN_HZ) {
         Some(wall) => format!(
             ", with a cutoff at {} typical of {}",
@@ -870,8 +889,8 @@ fn decoded_lossy(grid: &FrameGrid, features: &SpectralFeatures, container: &str)
         QualityVerdict::Suspect,
         0.75 + 0.2 * clamp01(grid.hits as f32 / segments.max(1) as f32),
         format!(
-            "{codec} frame grid in {} of {segments} sampled passages: decoded from an {codec} \
-             file and saved as {container}{detail}",
+            "{codec} frame grid{at} in {} of {segments} sampled passages: decoded from an \
+             {codec} file{resampled} and saved as {container}{detail}",
             grid.hits
         ),
     )
@@ -880,7 +899,7 @@ fn decoded_lossy(grid: &FrameGrid, features: &SpectralFeatures, container: &str)
 fn judge_lossless(features: &SpectralFeatures, context: &Context) -> Outcome {
     let container = container_name(context.format);
     if let Some(grid) = features.frame_grid.found() {
-        return decoded_lossy(grid, features, container);
+        return decoded_lossy(grid, features, context.sample_rate, container);
     }
     if let Some(edge) = features.opus_edge {
         let mut outcome = Outcome::new(

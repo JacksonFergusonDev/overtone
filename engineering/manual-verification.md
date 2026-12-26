@@ -475,6 +475,12 @@ See [Apple on-device AI](decisions/apple-on-device-ai.md).
 - [ ] Rip a few tracks you own from YouTube (or any Opus source at about 160 kbps), save them as WAV or FLAC in a scratch folder, and audit them: each should be **Suspect** with a reason saying it stops at 20.0 kHz like an Opus file. Note any that Pass, with their genre, so the 15.5 dB threshold can be revisited.
 - [ ] Open a Soul Mass Transit System track and Sammy Virji "Never Let You Go" in the inspector: the reason ends with the padding note (16-bit padded to 24 bits, or about half the audio in passages), and the verdict is unchanged. Decide whether you'd also want a Library filter for padded files.
 
+## Detector benchmark (analyzer version 8)
+
+See the [detector benchmark](spikes/lossless-detector-benchmark.md). The benchmark writes `suspicious-<label>-<split>.tsv` in its work folder, outside the repository, listing the files of yours it flags.
+
+- [ ] Go through the `suspicious` lists, starting with the documented sources (ripping logs, checksums, soundboard folders) that stay **Warning** for a soft shelf the trained model calls clean. If they are genuine, a clean model opinion could clear soft shelves.
+
 ## Relocation groundwork (before step 8b)
 
 These need no Overtone code. They decide how step 8b relocates converted tracks, so do them in the manual pass. Use a throwaway library or a spare macOS user, never your real one. The checks for the relocation code itself are in the research docs ([paths](spikes/relocation/paths.md#human-checks-to-add-later), [Rekordbox](spikes/relocation/rekordbox.md#7-human-checks-for-the-manual-verification-list)) and move here when that code lands.

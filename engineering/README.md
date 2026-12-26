@@ -85,4 +85,5 @@ Measurements and research behind the decisions, kept as they were written.
 - [Crate evaluations](spikes/crate-evaluations/README.md)
 - [Music analysis alternatives](spikes/music-analysis-alternatives/research.md) and [results](spikes/music-analysis-alternatives/results.md)
 - [Quality detection survey](spikes/quality-detection-survey.md)
+- [Lossless detector benchmark](spikes/lossless-detector-benchmark.md)
 - [Relocation: paths](spikes/relocation/paths.md) and [Rekordbox](spikes/relocation/rekordbox.md)

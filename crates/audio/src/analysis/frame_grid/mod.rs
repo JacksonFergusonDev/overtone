@@ -41,6 +41,7 @@
 mod hybrid;
 mod iso_window;
 mod mdct;
+mod resample;
 
 use hybrid::{FIRST_ROW, GRANULE, Hybrid};
 use mdct::{Mdct, WindowShape};
@@ -48,6 +49,10 @@ use mdct::{Mdct, WindowShape};
 /// Samples per captured segment (0.19 s at 44.1 kHz): room for a scan at
 /// every phase plus the verification frames.
 pub const SEGMENT_LEN: usize = 8192;
+/// Samples kept per segment, so that [`SEGMENT_LEN`] remain after converting
+/// between 44.1 and 48 kHz (which needs up to 160/147 as many, an aligned
+/// start, and the resampling filter's edges).
+const CAPTURE_LEN: usize = 9_600;
 /// Most segments kept. When more arrive, every other one is dropped and the
 /// spacing doubles, so they stay spread over the whole track.
 pub const MAX_SEGMENTS: usize = 16;
@@ -114,6 +119,9 @@ pub struct FrameGrid {
     pub zero_share: f32,
     /// Mean share at the control phases in those segments.
     pub control_share: f32,
+    /// The rate the audio was converted to before the grid showed, when it
+    /// didn't at the file's own rate.
+    pub resampled_to_hz: Option<u32>,
 }
 
 /// Result of the frame-grid search.
@@ -182,12 +190,12 @@ impl GridCapture {
         while offset < mono.len() {
             let at = self.position + offset as u64;
             if let Some(segment) = self.filling.as_mut() {
-                let take = (SEGMENT_LEN - segment.samples.len()).min(mono.len() - offset);
+                let take = (CAPTURE_LEN - segment.samples.len()).min(mono.len() - offset);
                 segment
                     .samples
                     .extend_from_slice(&mono[offset..offset + take]);
                 offset += take;
-                if segment.samples.len() == SEGMENT_LEN {
+                if segment.samples.len() == CAPTURE_LEN {
                     let full = self.filling.take().expect("checked above");
                     self.done.push(full);
                     if self.done.len() > MAX_SEGMENTS {
@@ -199,7 +207,7 @@ impl GridCapture {
             } else {
                 self.filling = Some(Segment {
                     start: at,
-                    samples: Vec::with_capacity(SEGMENT_LEN),
+                    samples: Vec::with_capacity(CAPTURE_LEN),
                 });
                 self.next_start = at + self.interval;
             }
@@ -220,41 +228,78 @@ impl GridCapture {
     }
 
     /// Searches the captured segments. `sample_rate` sets the band counted.
-    pub fn finish(self, sample_rate: u32) -> FrameGridCheck {
+    pub fn finish(mut self, sample_rate: u32) -> FrameGridCheck {
+        // A last segment cut short by the end of the track still counts when
+        // it holds enough to search.
+        if let Some(last) = self.filling.take()
+            && last.samples.len() >= SEGMENT_LEN
+        {
+            self.done.push(last);
+            if self.done.len() > MAX_SEGMENTS {
+                self.thin();
+            }
+        }
         let segments: Vec<Segment> = self
             .done
             .into_iter()
             .filter(|s| {
-                let power = s
-                    .samples
+                let head = &s.samples[..SEGMENT_LEN];
+                let power = head
                     .iter()
                     .map(|&v| f64::from(v) * f64::from(v))
                     .sum::<f64>()
-                    / s.samples.len() as f64;
+                    / head.len() as f64;
                 power >= SEGMENT_MIN_POWER
             })
             .collect();
         if segments.len() < MIN_SEGMENTS as usize || sample_rate == 0 {
             return FrameGridCheck::NotRun;
         }
-        let mut searches: [Box<dyn Lattice>; 3] = [
-            Box::new(Mp3Lattice::new(sample_rate)),
-            Box::new(AacLattice::new(sample_rate, WindowShape::Sine)),
-            Box::new(AacLattice::new(sample_rate, WindowShape::Kbd)),
-        ];
-        let strongest = searches
-            .iter_mut()
-            .filter_map(|lattice| search(lattice.as_mut(), &segments, sample_rate))
-            .max_by(|a, b| {
-                a.hits
-                    .cmp(&b.hits)
-                    .then(a.zero_share.total_cmp(&b.zero_share))
-            });
-        FrameGridCheck::Searched {
-            segments: segments.len() as u32,
-            strongest,
+        let count = segments.len() as u32;
+        let mut check = FrameGridCheck::Searched {
+            segments: count,
+            strongest: strongest(&segments, sample_rate),
+        };
+        // A decode that was then converted between 44.1 and 48 kHz has its
+        // grid at the rate it was encoded at.
+        if check.found().is_none()
+            && let Some(other) = resample::other_rate(sample_rate)
+        {
+            let converted = resample::convert(&segments, sample_rate, other);
+            if converted.len() >= MIN_SEGMENTS as usize {
+                let count = converted.len() as u32;
+                let mut grid = strongest(&converted, other);
+                if let Some(grid) = grid.as_mut() {
+                    grid.resampled_to_hz = Some(other);
+                }
+                let resampled = FrameGridCheck::Searched {
+                    segments: count,
+                    strongest: grid,
+                };
+                if resampled.found().is_some() {
+                    check = resampled;
+                }
+            }
         }
+        check
     }
+}
+
+/// The best candidate of every codec's search over `segments`.
+fn strongest(segments: &[Segment], sample_rate: u32) -> Option<FrameGrid> {
+    let mut searches: [Box<dyn Lattice>; 3] = [
+        Box::new(Mp3Lattice::new(sample_rate)),
+        Box::new(AacLattice::new(sample_rate, WindowShape::Sine)),
+        Box::new(AacLattice::new(sample_rate, WindowShape::Kbd)),
+    ];
+    searches
+        .iter_mut()
+        .filter_map(|lattice| search(lattice.as_mut(), segments, sample_rate))
+        .max_by(|a, b| {
+            a.hits
+                .cmp(&b.hits)
+                .then(a.zero_share.total_cmp(&b.zero_share))
+        })
 }
 
 /// One codec's transform, scored by its share of zero coefficients.
@@ -317,6 +362,7 @@ fn search(lattice: &mut dyn Lattice, segments: &[Segment], sample_rate: u32) -> 
         hit_times_sec,
         zero_share: zero_sum / hits as f32,
         control_share: control_sum / hits as f32,
+        resampled_to_hz: None,
     })
 }
 
@@ -403,7 +449,8 @@ impl Lattice for Mp3Lattice {
         *lines = MP3_SCAN_GRANULES * (self.hi - self.lo);
         for p in 0..32 {
             let mut rows = std::mem::take(&mut self.rows);
-            self.hybrid.polyphase(&segment.samples[p..], &mut rows);
+            self.hybrid
+                .polyphase(&segment.samples[p..SEGMENT_LEN], &mut rows);
             self.rows = rows;
             for t in 0..MP3_ROW_PHASES {
                 let zeros = self.zeros(t, MP3_SCAN_GRANULES);
@@ -418,7 +465,8 @@ impl Lattice for Mp3Lattice {
         let local = (phase + GRANULE - base) % GRANULE;
         let (p, t) = (local % 32, local / 32);
         let mut rows = std::mem::take(&mut self.rows);
-        self.hybrid.polyphase(&segment.samples[p..], &mut rows);
+        self.hybrid
+            .polyphase(&segment.samples[p..SEGMENT_LEN], &mut rows);
         self.rows = rows;
         let lines = MP3_VERIFY_GRANULES * (self.hi - self.lo);
         let mut share = 0.0;
@@ -525,7 +573,7 @@ mod tests {
         }
         let starts: Vec<u64> = capture.done.iter().map(|s| s.start).collect();
         assert!(starts.len() > MAX_SEGMENTS / 2 && starts.len() <= MAX_SEGMENTS);
-        assert!(capture.done.iter().all(|s| s.samples.len() == SEGMENT_LEN));
+        assert!(capture.done.iter().all(|s| s.samples.len() == CAPTURE_LEN));
         let gaps: Vec<u64> = starts.windows(2).map(|w| w[1] - w[0]).collect();
         assert!(gaps.windows(2).all(|w| w[0] == w[1]), "{gaps:?}");
         let total = 20 * 60 * 44_100_u64;

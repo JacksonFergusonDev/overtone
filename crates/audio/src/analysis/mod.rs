@@ -23,6 +23,9 @@ mod embedded_model;
 pub mod fingerprint;
 pub mod frame_grid;
 pub mod key;
+#[cfg(feature = "bench-records")]
+#[doc(hidden)]
+pub mod record;
 pub mod second_opinion;
 pub(crate) mod source;
 mod spectrogram;
@@ -52,7 +55,7 @@ use crate::AudioError;
 
 /// Version of the analyzer's heuristics. Bump it whenever thresholds or
 /// measurements change, so stored reports from older versions are re-run.
-pub const ANALYZER_VERSION: u32 = 7;
+pub const ANALYZER_VERSION: u32 = 8;
 
 /// Points in [`Analysis::spectrum_summary`].
 pub const SPECTRUM_SUMMARY_POINTS: usize = 512;
@@ -115,6 +118,10 @@ pub struct Analysis {
     /// The estimated key when [`AnalysisOptions::key`] was set: `None`
     /// inside for silence, or a sample rate too low to analyse.
     pub key: Option<Option<MusicalKey>>,
+    /// The spectral summaries the verdict was drawn from, for
+    /// `record::SpectralRecord`.
+    #[cfg(feature = "bench-records")]
+    pub(crate) summary: spectrum::Summary,
 }
 
 /// Samples below this magnitude (-60 dBFS) count as silence.
@@ -676,6 +683,8 @@ fn analyze_source(
         key: options
             .key
             .then(|| key_analyzer.and_then(key::KeyAnalyzer::finish)),
+        #[cfg(feature = "bench-records")]
+        summary,
     })
 }
 

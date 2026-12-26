@@ -164,7 +164,7 @@ Cost: on 42 lossless files from `local/music` (single thread, warm cache, loudne
 
 ### Limitations
 
-- Resampled, time-stretched, or otherwise processed lossy sources lose the grid, and Opus, Vorbis, and AAC short blocks or other frame sizes aren't searched. A clean search therefore only clears 19.6-20.8 kHz walls, and those 13 files are listed for a listening check.
+- Resampled, time-stretched, or otherwise processed lossy sources lose the grid (version 8 [recovers 44.1/48 kHz conversions](#analyzer-version-8-resampled-grids)), and Opus, Vorbis, and AAC short blocks or other frame sizes aren't searched. A clean search therefore only clears 19.6-20.8 kHz walls, and those 13 files are listed for a listening check.
 - A track that is mostly one sample-exact lossy loop could in principle show a grid. None did on `local/`.
 - Two segments are scanned per hypothesis. A transcode whose two scanned segments are both dense, loud passages can be missed; one of 24 synthetic transcodes needed the lower 16 kHz band limit to be found.
 
@@ -275,6 +275,22 @@ On `local/`, 91 files declare 24 or 32 bits. The 9 tracks of the Soul Mass Trans
 ### Results on the library
 
 `ot audit --all` at version 5 on a copy of `local/`: 1,089 pass, 33 warning, 24 suspect, 5 inconclusive, the same verdicts as version 4. No track there has the Opus edge.
+
+## Analyzer version 8: resampled grids
+
+Decided December 24, 2026, from the [detector benchmark](../spikes/lossless-detector-benchmark.md). The rule was chosen on its development files.
+
+**Frame grid after resampling.** A lossy decode converted between 44.1 and 48 kHz loses its grid at the new rate. When a 44.1 or 48 kHz lossless file shows no grid, the sampled segments are converted to the other rate (`analysis/frame_grid/resample.rs`, a windowed-sinc filter, 48 half-taps, Kaiser beta 10) and searched again. The converter lands each output sample on an instant of the original sample grid, so the encoder's frame alignment survives. Segments are now captured at 9,600 samples so that 8,192 remain after conversion; the native search still reads the first 8,192. A grid found this way is Suspect like any other, and the reason names both rates. In a resampled time stretch or pitch change there is no rate to convert back to, so those are still left to the model. A file trimmed after it was resampled loses the alignment too: a review found none of 14 such files. On a clone of `local/music` (1,151 files) the rule changes no verdict.
+
+**Rejected: the model's bitrate estimate for lossy files.** The model hears every MP3 and AAC file as lossy, so only its bitrate estimate could say anything about one. The rule tried was: score MP3 and AAC files declaring 224 kbps or more, and flag one the model estimates under 180 kbps. It was removed before release, after review:
+
+- The model's authors evaluated it on decoded audio in lossless containers, not on lossy input, so its estimate of an MP3 has no published accuracy.
+- The estimate falls as the stereo image narrows. On 30 development sources encoded honestly at 256 and 320 kbps, the median was 257 kbps for ordinary stereo, 198 kbps with the side channel cut to 0.3%, and 156 kbps for dual mono. It flagged 48 of 60 dual-mono encodes and 44 of 60 single-channel ones. ffmpeg's own AAC encoder was also often flagged.
+- On the held-out set, it had changed 7 of 191 honest encodes, all from four sources excluded as already flagged.
+- A setting with no honest encode flagged on the 30 sources (skip files whose side is more than 30 dB under the mid, and raise the flag only under 170 kbps) left a margin of 4 kbps, chosen on the same files it was measured on, and caught 13 of the 50 MP3 128 to 192 kbps re-encodes that the spectral rules pass (of 96).
+- It cost about 310 ms per high-bitrate file on macOS (about 2 s without Core ML).
+
+A rule of this kind needs a model evaluated on lossy input.
 
 ## FLAD assessment
 
