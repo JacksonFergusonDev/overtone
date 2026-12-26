@@ -57,7 +57,7 @@ jobs:
     name: Check the tag and notes
     permissions:
       contents: read
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
     with:
       dry_run: ${{ github.event_name != 'push' }}
       # The CLI's targets; the matrix picks their runners.
@@ -146,7 +146,7 @@ jobs:
         run: sudo xcode-select -s /Applications/Xcode_27.2.app
 
       - name: Install Rust
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           toolchain: 1.100.1
           targets: ${{ matrix.target }}
@@ -283,7 +283,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           toolchain: 1.100.1
 
@@ -335,13 +335,14 @@ jobs:
 
       - name: Install the build tools
         timeout-minutes: 5
-        run: |
-          scripts/ci-apt-install.sh \
-            libasound2-dev libclang-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/apt-install@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+        with:
+          packages: >-
+            libasound2-dev libclang-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
             cmake nasm pkg-config zlib1g-dev xdg-utils file xvfb dbus
 
       - name: Install Rust
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           toolchain: 1.100.1-${{ matrix.target }}
 
@@ -430,10 +431,12 @@ jobs:
       - name: Install the sound library headers
         if: runner.os == 'Linux'
         timeout-minutes: 5
-        run: scripts/ci-apt-install.sh clang libclang-dev cmake pkg-config libasound2-dev
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/apt-install@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+        with:
+          packages: clang libclang-dev cmake pkg-config libasound2-dev
 
       - name: Build and package the CLI
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/build-rust-binary@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/build-rust-binary@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           target: ${{ matrix.target }}
           toolchain: 1.100.1
@@ -471,10 +474,12 @@ jobs:
 
       - name: Install the build tools
         timeout-minutes: 5
-        run: scripts/ci-apt-install.sh clang libclang-dev cmake pkg-config
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/apt-install@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+        with:
+          packages: clang libclang-dev cmake pkg-config
 
       - name: Build and package the server
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/build-rust-binary@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/build-rust-binary@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           target: ${{ matrix.target }}
           toolchain: 1.100.1
@@ -552,7 +557,7 @@ jobs:
           if-no-files-found: error
 
       - name: Check, attest and upload the release files to a draft
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/create-draft-release@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/create-draft-release@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           tag: ${{ env.TAG }}
           title: Overtone ${{ env.VERSION }}
@@ -582,7 +587,7 @@ jobs:
       # newest stable version.
       - name: Publish the release
         if: env.DRY_RUN != 'true'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/publish-draft-release@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/publish-draft-release@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           tag: ${{ env.TAG }}
           prerelease: ${{ env.PRERELEASE }}
@@ -594,7 +599,7 @@ jobs:
     if: needs.verify.outputs.prerelease == 'false'
     permissions:
       contents: read
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew-binary.yml@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew-binary.yml@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
     with:
       tag: v${{ needs.verify.outputs.version }}
       formula_path: Formula/overtone-cli.rb
