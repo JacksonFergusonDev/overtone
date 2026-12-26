@@ -303,13 +303,14 @@ install_hooks() {
 
 worktree_targets() {
   heading "Worktree build folders"
+  local wt_url="https://raw.githubusercontent.com/JacksonFergusonDev/ci-cd-release-infrastructure/f343ede6fbd788dc56732d08c01428561d82d012/scripts/worktree_target.py"
   if [ "$CHECK_ONLY" -eq 1 ]; then
     say "Build folders in .claude/worktrees/:"
-    (cd "$REPO_ROOT" && scripts/worktree_target.py --status) || warn "scripts/worktree_target.py --status failed"
-  elif (cd "$REPO_ROOT" && scripts/worktree_target.py); then
+    (cd "$REPO_ROOT" && uv run --no-project "$wt_url" --status --extra-target target/android:debug,aarch64-linux-android/debug) || warn "worktree_target.py --status failed"
+  elif (cd "$REPO_ROOT" && prek run --all-files --hook-stage pre-push worktree-target); then
     ok "Each worktree has its own target/, filled from compiled crates in this clone"
   else
-    warn "scripts/worktree_target.py failed; worktrees will compile every crate themselves"
+    warn "worktree-target hook failed; worktrees will compile every crate themselves"
   fi
 }
 

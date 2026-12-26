@@ -40,20 +40,6 @@ repos:
         exclude: (^|/)tsconfig.*\.json$
       - id: check-toml
 
-  # New worktrees (git worktree add) start with copies of the third-party
-  # crates already compiled elsewhere in this clone, and idle worktrees lose
-  # their target/. On push, this runs before the checks that build. See
-  # scripts/worktree_target.py.
-  - repo: local
-    hooks:
-      - id: worktree-target
-        name: fill this worktree's Cargo build folder
-        entry: scripts/worktree_target.py
-        language: system
-        stages: [post-checkout, pre-push]
-        always_run: true
-        pass_filenames: false
-
   # Rust (Cargo workspace at the repository root). Rust is Homebrew's
   # keg-only rustup, so each hook puts it on PATH.
   - repo: local
@@ -87,9 +73,44 @@ repos:
         pass_filenames: false
         stages: [pre-push]
 
-  # Project-wide checks use the same commands as CI. The heavy ones go through
-  # scripts/one_at_a_time.py, so pushes from several worktrees take turns.
-  # CI runs every check whatever changed.
+  # Shared worktree Cargo cache, turn-taking for heavy checks, and workflow
+  # policy checks from ci-cd-release-infrastructure.
+  - repo: https://github.com/JacksonFergusonDev/ci-cd-release-infrastructure
+    rev: v1.6.0
+    hooks:
+      - id: worktree-target
+        args: [--extra-target, 'target/android:debug,aarch64-linux-android/debug']
+      - id: one-at-a-time
+        alias: cargo-clippy
+        name: cargo clippy
+        args: [bash, -c, 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo clippy --locked --workspace --all-targets -- -D warnings']
+        # Skipped only when every pushed file is one that no Rust build or test
+        # reads, so a new folder counts until it is listed here. The bindings
+        # stay in: the hook below checks them after the tests rewrite them.
+        exclude: &not_rust ^(app/(?!src-tauri/|src/bindings/)|docs/|engineering/|changelog\.d/|\.github/|\.claude/|scripts/[^/]+\.py$|scripts/tests/[^/]+\.py$|[^/]+\.md$)
+        stages: [pre-push]
+      - id: one-at-a-time
+        alias: cargo-test
+        name: cargo nextest and doctests
+        args: [bash, -c, 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo nextest run --locked --workspace && PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo test --locked --workspace --doc']
+        exclude: *not_rust
+        stages: [pre-push]
+      - id: one-at-a-time
+        alias: apple-helper-test
+        name: swift test (Apple helper)
+        args: [bash, -c, 'if [[ "$(uname -s)" == Darwin ]]; then swift test --package-path native/apple-helper --scratch-path target/apple-helper; fi']
+        files: ^native/apple-helper/
+        stages: [pre-push]
+      - id: one-at-a-time
+        alias: vitest
+        name: vitest
+        args: [pnpm, --dir, app, test]
+        files: ^(app/|CHANGELOG\.md$)
+        stages: [pre-push]
+      - id: check-rust-cache
+      - id: check-version-pins
+
+  # Project-wide checks use the same commands as CI.
   - repo: local
     hooks:
       - id: app-build
@@ -100,25 +121,6 @@ repos:
         always_run: true
         stages: [pre-push]
 
-      - id: cargo-clippy
-        name: cargo clippy
-        entry: scripts/one_at_a_time.py bash -c 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo clippy --locked --workspace --all-targets -- -D warnings'
-        language: system
-        pass_filenames: false
-        # Skipped only when every pushed file is one that no Rust build or test
-        # reads, so a new folder counts until it is listed here. The bindings
-        # stay in: the hook below checks them after the tests rewrite them.
-        exclude: &not_rust ^(app/(?!src-tauri/|src/bindings/)|docs/|engineering/|changelog\.d/|\.github/|\.claude/|scripts/[^/]+\.py$|scripts/tests/[^/]+\.py$|[^/]+\.md$)
-        stages: [pre-push]
-
-      - id: cargo-test
-        name: cargo nextest and doctests
-        entry: scripts/one_at_a_time.py bash -c 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo nextest run --locked --workspace && PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo test --locked --workspace --doc'
-        language: system
-        pass_filenames: false
-        exclude: *not_rust
-        stages: [pre-push]
-
       # Licenses, bans, and sources need no network. CI also checks advisories.
       - id: cargo-deny
         name: cargo deny (licenses, bans, sources)
@@ -126,14 +128,6 @@ repos:
         language: system
         pass_filenames: false
         files: (^|/)(Cargo\.(toml|lock)|deny\.toml)$
-        stages: [pre-push]
-
-      - id: apple-helper-test
-        name: swift test (Apple helper)
-        entry: scripts/one_at_a_time.py bash -c 'if [[ "$(uname -s)" == Darwin ]]; then swift test --package-path native/apple-helper --scratch-path target/apple-helper; fi'
-        language: system
-        pass_filenames: false
-        files: ^native/apple-helper/
         stages: [pre-push]
 
       # cargo test regenerates app/src/bindings/ from Rust types (ts-rs).
@@ -151,14 +145,6 @@ repos:
         language: system
         files: ^(app/|CHANGELOG\.md$)
         exclude: ^app/src-tauri/
-        pass_filenames: false
-        stages: [pre-push]
-
-      - id: vitest
-        name: vitest
-        entry: scripts/one_at_a_time.py pnpm --dir app test
-        language: system
-        files: ^(app/|CHANGELOG\.md$)
         pass_filenames: false
         stages: [pre-push]
 
@@ -267,10 +253,3 @@ repos:
     rev: v1.7.12
     hooks:
       - id: actionlint
-
-  # Route Rust caches through the shared actions and pin actions to versions
-  - repo: https://github.com/JacksonFergusonDev/ci-cd-release-infrastructure
-    rev: v1.4.0
-    hooks:
-      - id: check-rust-cache
-      - id: check-version-pins

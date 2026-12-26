@@ -125,7 +125,7 @@ export_env() {
     fi
 
     # On a Mac, Android gets a build folder of its own, which
-    # scripts/worktree_target.py copies whole into worktrees. Elsewhere, such as
+    # the worktree-target hook copies whole into worktrees. Elsewhere, such as
     # in CI, it stays in target/.
     if [[ "$(uname -s)" == "Darwin" ]]; then
         export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/android}"
