@@ -118,10 +118,15 @@ ci: fmt-check lint typecheck deny test
 alias fmt := format
 alias check := ci
 
+# Run a heavy command after waiting for the ones in other worktrees, e.g. `just in-turn cargo nextest run --locked --workspace`
+in-turn +command:
+    {{ in_turn }} {{ command }}
+
+# --all-files keeps prek from stashing unstaged edits while the hook runs.
 # Copy compiled third-party crates into an empty target/ (after `cargo clean`), and prune old builds
 [private]
 build-cache:
-    prek run --hook-stage pre-push worktree-target
+    prek run --all-files --hook-stage pre-push worktree-target
 
 # Build the Swift helper for Apple's on-device frameworks (macOS only)
 apple-helper:

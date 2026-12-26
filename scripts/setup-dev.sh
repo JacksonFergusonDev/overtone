@@ -307,7 +307,7 @@ worktree_targets() {
   if [ "$CHECK_ONLY" -eq 1 ]; then
     say "Build folders in .claude/worktrees/:"
     (cd "$REPO_ROOT" && uv run --no-project "$wt_url" --status --extra-target target/android:debug,aarch64-linux-android/debug) || warn "worktree_target.py --status failed"
-  elif (cd "$REPO_ROOT" && prek run --hook-stage pre-push worktree-target); then
+  elif (cd "$REPO_ROOT" && prek run --all-files --hook-stage pre-push worktree-target); then
     ok "Each worktree has its own target/, filled from compiled crates in this clone"
   else
     warn "worktree-target hook failed; worktrees will compile every crate themselves"
