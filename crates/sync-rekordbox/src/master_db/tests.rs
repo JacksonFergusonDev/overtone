@@ -643,3 +643,60 @@ fn several_added_tracks_follow_the_tags_own() {
     assert_eq!(numbers("Dubs"), [1, 2, 3].map(Value::Integer));
     assert_eq!(numbers("Peak"), [1, 2].map(Value::Integer));
 }
+
+#[test]
+fn compares_rows_outside_the_overtone_category_only() {
+    let dir = TempDir::new().expect("tempdir");
+    let (path, tracks) = fixture_db(&dir);
+    let old = dir.path().join("old.db");
+    std::fs::copy(&path, &old).expect("copy");
+    let mut now = MasterDb::open(&path).expect("open");
+    let then = MasterDb::open(&old).expect("open");
+    assert!(compare(&now, &then).expect("compare").is_empty());
+
+    let plan = plan(&now, &desired(&[("Dubs", &[&tracks[0]])])).expect("plan");
+    apply(&mut now, &plan).expect("apply");
+    assert!(
+        compare(&now, &then).expect("compare").is_empty(),
+        "a sync changes nothing of Rekordbox's own"
+    );
+
+    now.conn
+        .execute_batch(
+            "UPDATE djmdContent SET Title = 'New' WHERE ID = (SELECT min(ID) FROM djmdContent);
+             DELETE FROM djmdSongMyTag WHERE ID = '2001';
+             INSERT INTO djmdMyTag (ID, Name, ParentID, created_at, updated_at)
+             VALUES ('77', 'Mine', '1', '', ''), ('78', 'Mine too', '1', '', '');
+             UPDATE agentRegistry SET int_1 = int_1 + 9;",
+        )
+        .expect("edit");
+    let diff = compare(&now, &then).expect("compare");
+    let table = |table: &str, added, changed, removed| TableDiff {
+        table: table.into(),
+        added,
+        changed,
+        removed,
+    };
+    assert_eq!(
+        diff.tables,
+        [
+            table("djmdContent", 0, 1, 0),
+            table("djmdMyTag", 2, 0, 0),
+            table("djmdSongMyTag", 0, 0, 1),
+        ]
+    );
+    assert!(!diff.schema_changed);
+
+    now.conn
+        .execute_batch(
+            "ALTER TABLE djmdKey ADD COLUMN Extra INTEGER DEFAULT 5;
+             CREATE TABLE djmdNew (a TEXT);
+             INSERT INTO djmdNew VALUES ('x'), ('x');",
+        )
+        .expect("update");
+    let diff = compare(&now, &then).expect("compare");
+    assert!(diff.schema_changed);
+    assert!(diff.tables.contains(&table("djmdNew", 2, 0, 0)));
+    assert!(!diff.tables.iter().any(|t| t.table == "djmdKey"));
+    now.check_integrity().expect("intact");
+}

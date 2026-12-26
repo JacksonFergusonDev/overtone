@@ -46,6 +46,10 @@ import type {
   TraktorSyncPlan,
   TraktorSyncReport,
   SpectrogramImage,
+  InterruptedWrite,
+  RestorePlan,
+  RestoreReport,
+  SyncBackup,
   SyncRun,
   Track,
   TrackForensics,
@@ -182,6 +186,8 @@ interface Internal {
   roots: LibraryRoot[];
   waveforms: Map<number, WaveformPeaks>;
   history: SyncRun[];
+  /** Set with `?interrupted` or `?interrupted=damaged` in the address. */
+  interrupted: InterruptedWrite[];
   /** Crate sizes as last synced to Serato, by vibe id. */
   synced: Map<number, number>;
   /** What the last mock Rekordbox export contained, or null before one. */
@@ -373,6 +379,7 @@ function generate(): Internal {
     roots,
     waveforms: new Map(),
     history: [],
+    interrupted: mockInterrupted(),
     synced: new Map(),
     rekordboxExported: null,
     traktorSynced: null,
@@ -383,6 +390,30 @@ function generate(): Internal {
     nextVibeId: vibes.length + 1,
     nextRootId: 3,
   };
+}
+
+function mockInterrupted(): InterruptedWrite[] {
+  const kind = new URLSearchParams(window.location.search).get("interrupted");
+  if (kind === null) return [];
+  const damaged = kind === "damaged";
+  const target = "/mock/Pioneer/rekordbox/master.db";
+  const backup = "/mock/backups/rekordbox-db/1";
+  return [
+    {
+      id: "mock-interrupted",
+      app: "rekordbox",
+      target,
+      started_at: Date.now() - 3_600_000,
+      restoring: false,
+      state: damaged ? "needs_decision" : "waiting_for_app",
+      message: damaged
+        ? `Overtone stopped partway through a sync to ${target}, and the database is damaged, most likely because Rekordbox opened at that moment. Keeping the current files won't repair it. Restore the backup from before that instead. The files from before it are in ${backup}.`
+        : `Overtone stopped partway through a sync to ${target}. Quit Rekordbox, and Overtone will finish it.`,
+      backup_path: backup,
+      run_id: damaged ? 1 : null,
+      damaged,
+    },
+  ];
 }
 
 function waveformFor(id: number): WaveformPeaks {
@@ -734,6 +765,50 @@ export function createMockBackend(): (
       backup_path: `/mock/backups/${app}/${Date.now()}`,
       summary: summaryText,
     });
+  };
+  const planRestore = (runId: number): RestorePlan => {
+    const run = state.history.find((r) => r.id === runId);
+    if (!run?.backup_path)
+      throw { code: "restore", message: "this sync has no backup" };
+    return {
+      run_id: run.id,
+      app: run.app,
+      target: run.target,
+      backup_path: run.backup_path,
+      made_at: run.started_at,
+      size_bytes: 2_400_000,
+      changed: true,
+      app_running: false,
+      changes: [
+        {
+          name: "Dubs / Deep",
+          action: "replace",
+          tracks_now: 14,
+          tracks_after: 11,
+        },
+        {
+          name: "Rollers",
+          action: "remove",
+          tracks_now: 9,
+          tracks_after: null,
+        },
+        {
+          name: "Old Favourites",
+          action: "bring_back",
+          tracks_now: null,
+          tracks_after: 22,
+        },
+      ],
+      lost:
+        run.app === "rekordbox"
+          ? ["Tracks: 3 added, 1 changed", "Cue points and loops: 12 added"]
+          : [],
+      lost_unknown: run.app === "serato",
+      notes: [
+        "Your vibes in Overtone stay as they are, so the next sync writes them again.",
+      ],
+      token: String(run.id),
+    };
   };
   const planSerato = (dir: unknown): SeratoSyncPlan[] => {
     const files: SeratoFilePlan[] = state.vibes.map((vibe) => {
@@ -1188,6 +1263,33 @@ export function createMockBackend(): (
       return { written, unchanged: [], failed: [] };
     },
     sync_history: ({ limit }) => state.history.slice(0, Number(limit)),
+    sync_backups: ({ limit }): SyncBackup[] =>
+      state.history
+        .slice(0, Number(limit))
+        .filter((run) => run.backup_path !== null)
+        .map((run) => ({
+          run_id: run.id,
+          size_bytes: run.app === "serato" ? 48_000 : 2_400_000,
+          is_restore: run.summary === "restore",
+        })),
+    recover_syncs: () => state.interrupted,
+    keep_interrupted_sync: ({ id }) => {
+      state.interrupted = state.interrupted.filter((write) => write.id !== id);
+      return null;
+    },
+    plan_sync_restore: ({ runId }) => planRestore(Number(runId)),
+    apply_sync_restore: ({ runId }): RestoreReport => {
+      const plan = planRestore(Number(runId));
+      recordSync(plan.app, plan.target, "restore");
+      return {
+        app: plan.app,
+        target: plan.target,
+        changed: true,
+        restored_from: plan.backup_path,
+        restored_run: plan.run_id,
+        backup_path: state.history[0]?.backup_path ?? null,
+      };
+    },
   };
 
   const scan = async (args: Args): Promise<ScanReport> => {

@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+mod compare;
 mod key;
 mod key_bpm;
 mod locate;
@@ -21,6 +22,7 @@ mod render;
 mod running;
 mod scan;
 
+pub use compare::{CollectionSummary, Counts, count_changes, summarize};
 pub use key::{
     DEFAULT_STARTUP_VOLUME, Location, NML_DIR_SEPARATOR, decode_name, encode_name, encode_nml_dir,
     location_for, nfc, path_from_key, traktor_key, volume_for,

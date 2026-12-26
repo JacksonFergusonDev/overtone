@@ -1,0 +1,1 @@
+- `overtone-cli sync restore` puts back the Serato, Rekordbox or Traktor files a sync replaced. It previews what would change, including anything you did in the DJ app since that you would lose, and restores when you add `--write`. `sync history` lists past syncs and their backups, and `sync recover` shows syncs that stopped partway.

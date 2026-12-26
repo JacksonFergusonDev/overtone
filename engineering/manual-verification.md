@@ -369,7 +369,7 @@ Use a throwaway Traktor setup: a spare macOS user account, or back up `~/Documen
 - [ ] Your own playlists, smartlists, folders (including a folder named `Overtone` inside another folder), cue points, beatgrids, and track ratings are unchanged after the sync and after Traktor quits and rewrites the file.
 - [ ] Syncing again with no vibe changes reports "Already up to date" and doesn't touch the file. Changing a vibe and syncing again updates the folder in place, and Traktor keeps it in the same spot.
 - [ ] After Traktor quits and rewrites `collection.nml`, a dry run reports "Up to date" (Traktor kept Overtone's layout and UUIDs). If it reports a change, record how Traktor rewrote the folder.
-- [ ] Each changed sync leaves a copy under `~/Library/Application Support/com.jacksonferguson.overtone/backups/traktor/`, and restoring that copy restores the old collection.
+- [ ] Each changed sync leaves a copy under `~/Library/Application Support/com.jacksonferguson.overtone/backups/traktor/`.
 
 ## Key and BPM
 
@@ -405,7 +405,19 @@ This writes Rekordbox's live database, so do it on a throwaway setup: a spare ma
 - [ ] With more than 50 vibes, sync and check that Rekordbox lists every Overtone tag and filters by the ones past the 50th. Rekordbox stops you adding a 51st tag to a category yourself.
 - [ ] If you have a SQLCipher browser (for example DB Browser for SQLite with SQLCipher, or pyrekordbox), tag a track in Rekordbox's My Tag panel, quit, and note whether the new `djmdSongMyTag.ID` is a UUID or a number. Overtone writes numbers; rbxport writes UUIDs, as Rekordbox does in its other track-list tables.
 - [ ] Export to a USB stick from Rekordbox after a sync and check that CDJs or XDJs show the Overtone My Tags (if your players support My Tag browsing).
-- [ ] Restoring works: quit Rekordbox, delete `master.db-wal` and `master.db-shm`, copy the backup's files back into `~/Library/Pioneer/rekordbox/`, and Rekordbox opens with the pre-sync state.
+- [ ] Restoring works: see [Interrupted syncs and restoring](#interrupted-syncs-and-restoring).
+
+## Interrupted syncs and restoring
+
+Use the throwaway DJ libraries from the sections above and a release build. Automated tests cover a crash after every disk step; these need the real apps or hardware. See [interrupted writes](decisions/interrupted-writes.md).
+
+- [ ] Rekordbox: sync My Tags, quit, add a cue and a playlist in Rekordbox, quit, and choose **Restore…** for that sync in **Sync** > **History**. The preview counts the cue and the playlist as lost. After restoring, Rekordbox opens without a damage prompt and shows the state before the sync.
+- [ ] Serato: sync, launch Serato DJ 4, quit, and restore. Serato shows the crates from before the sync, doesn't bring the removed ones back from `master.sqlite`, and your own crates and their order are unchanged.
+- [ ] Traktor: sync, let Traktor rewrite `collection.nml` by quitting it, and restore. Traktor opens the collection from before the sync.
+- [ ] Undo a restore from its own line in **History** in each app.
+- [ ] Cut the power (or hold the power button) during a sync to a throwaway library, start again, and open Overtone. It says it finished or undid the sync, and the DJ app opens normally.
+- [ ] Launch Rekordbox while `ot sync rekordbox-tags` is running, a few times at different moments. Either the sync refuses or stops with a message naming Rekordbox, or it finished before Rekordbox read the database. Rekordbox never shows a damage prompt, and after you quit it Overtone finishes the sync.
+- [ ] Unplug an external drive during a Serato sync to it. Overtone waits for the drive, still syncs the other folders, and settles the sync after you connect the drive again.
 
 ## Apple on-device features
 

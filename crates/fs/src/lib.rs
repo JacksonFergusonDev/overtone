@@ -3,17 +3,23 @@
 //! Every write to a user file, DJ database, or crate file goes through this
 //! crate so the safety rules in `AGENTS.md` are enforced in one place:
 //! protected roots in development builds, timestamped backups, and atomic
-//! replacement. Checking that a DJ app is closed lands with the sync crates
-//! that need it.
+//! replacement. Changes to DJ software data also go through a [`journal`], so
+//! an interrupted one can be finished or undone. Checking that a DJ app is
+//! closed lands with the sync crates that need it.
 
+pub mod backup;
+mod digest;
 mod error;
+pub mod faults;
+pub mod journal;
 pub mod paths;
 mod protect;
 mod write;
 
+pub use digest::Digest;
 pub use error::FsError;
 pub use protect::{PROTECTED_ROOTS_ENV, ProtectedRoots};
 pub use write::{
-    FileStamp, backup_file, backup_files, create_new_via_temp, edit_via_copy, replace_guarded,
-    write_atomic, write_atomic_guarded,
+    FileStamp, create_new_via_temp, edit_via_copy, move_to_backups, remove_guarded, rename_guarded,
+    replace_guarded, timestamp_folder_name, write_atomic, write_atomic_guarded,
 };

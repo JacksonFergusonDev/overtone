@@ -390,3 +390,264 @@ describe("applying after the library changed", () => {
     ).toBeInTheDocument();
   });
 });
+
+const RUN = {
+  id: 7,
+  app: "rekordbox" as const,
+  target: "/Pioneer/rekordbox/master.db",
+  dry_run: false,
+  status: "succeeded" as const,
+  started_at: 1_700_000_000_000,
+  finished_at: 1_700_000_001_000,
+  backup_path: "/backups/rekordbox-db/1",
+  summary: null,
+};
+
+const RESTORE = {
+  run_id: 7,
+  app: "rekordbox" as const,
+  target: RUN.target,
+  backup_path: RUN.backup_path,
+  made_at: RUN.started_at,
+  size_bytes: 3 * 1024 * 1024,
+  changed: true,
+  app_running: false,
+  changes: [
+    { name: "Dubs", action: "remove", tracks_now: 4, tracks_after: null },
+  ],
+  lost: ["Cue points and loops: 2 added"],
+  lost_unknown: false,
+  notes: ["The next sync writes them again."],
+  token: "a",
+};
+
+const INTERRUPTED = {
+  id: "1",
+  app: "rekordbox" as const,
+  target: RUN.target,
+  started_at: RUN.started_at,
+  restoring: false,
+  state: "waiting_for_app" as const,
+  message: "Quit Rekordbox, and Overtone will finish it.",
+  backup_path: null,
+  run_id: null,
+  damaged: false,
+};
+
+describe("Restoring a backup", () => {
+  async function openPreview(plan: object = RESTORE) {
+    backend.syncHistory.mockResolvedValue([RUN]);
+    backend.syncBackups.mockResolvedValue([
+      { run_id: 7, size_bytes: 3 * 1024 * 1024, is_restore: false },
+    ]);
+    backend.planSyncRestore.mockResolvedValue(plan);
+    const { user } = await openSync();
+    const history = card("History");
+    await user.click(
+      await within(history).findByRole("button", {
+        name: /Preview restoring the Rekordbox backup/,
+      }),
+    );
+    const preview = await screen.findByRole("region", {
+      name: "Restore preview",
+    });
+    return { user, preview };
+  }
+
+  it("shows what changes and what is lost, then restores that", async () => {
+    const { user, preview } = await openPreview();
+    expect(within(preview).getByText("Dubs")).toBeInTheDocument();
+    expect(within(preview).getByText("Removed")).toBeInTheDocument();
+    expect(
+      within(preview).getByText("Cue points and loops: 2 added"),
+    ).toBeInTheDocument();
+    await user.click(within(preview).getByRole("button", { name: "Restore…" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Restore this Rekordbox backup?",
+    });
+    expect(dialog).toHaveTextContent(/You lose .*Cue points and loops/);
+    expect(backend.applySyncRestore).not.toHaveBeenCalled();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Restore backup" }),
+    );
+    await waitFor(() =>
+      expect(backend.applySyncRestore).toHaveBeenCalledWith(7, "a"),
+    );
+    expect(
+      await screen.findByText("Rekordbox backup restored."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Restore preview" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the new preview when the files changed since", async () => {
+    const { user, preview } = await openPreview();
+    backend.planSyncRestore.mockResolvedValue({
+      ...RESTORE,
+      token: "b",
+      lost: ["Tracks: 5 added"],
+    });
+    await user.click(within(preview).getByRole("button", { name: "Restore…" }));
+    expect(await screen.findByText("Tracks: 5 added")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(backend.applySyncRestore).not.toHaveBeenCalled();
+  });
+
+  it("says when it can't tell what would be lost", async () => {
+    const { user, preview } = await openPreview({
+      ...RESTORE,
+      lost: [],
+      lost_unknown: true,
+    });
+    expect(
+      within(preview).getByText(/can't tell whether the files changed/),
+    ).toBeInTheDocument();
+    await user.click(within(preview).getByRole("button", { name: "Restore…" }));
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+      /can't tell whether the files changed/,
+    );
+  });
+
+  it("doesn't restore while the app is running", async () => {
+    const { user, preview } = await openPreview({
+      ...RESTORE,
+      app_running: true,
+    });
+    expect(
+      within(preview).getByText(/Rekordbox is running/),
+    ).toBeInTheDocument();
+    await user.click(within(preview).getByRole("button", { name: "Restore…" }));
+    expect(
+      await screen.findByText("Quit Rekordbox first, then restore."),
+    ).toBeInTheDocument();
+    expect(backend.applySyncRestore).not.toHaveBeenCalled();
+  });
+
+  it("offers nothing for a missing backup", async () => {
+    backend.syncHistory.mockResolvedValue([RUN]);
+    backend.syncBackups.mockResolvedValue([
+      { run_id: 7, size_bytes: null, is_restore: false },
+    ]);
+    await openSync();
+    const history = card("History");
+    expect(await within(history).findByText("Missing")).toBeInTheDocument();
+    expect(within(history).queryByRole("button")).not.toBeInTheDocument();
+  });
+});
+
+describe("Interrupted syncs", () => {
+  it("are finished at launch and reported", async () => {
+    backend.recoverSyncs.mockResolvedValueOnce([
+      { ...INTERRUPTED, state: "finished", message: "It's finished now." },
+    ]);
+    await renderApp();
+    expect(await screen.findByText("It's finished now.")).toBeInTheDocument();
+  });
+
+  it("stay listed until they are settled or kept", async () => {
+    backend.recoverSyncs.mockResolvedValue([INTERRUPTED]);
+    const { user } = await openSync();
+    const banner = (await screen.findByText(INTERRUPTED.message)).closest(
+      "[role=alert]",
+    ) as HTMLElement;
+    const calls = backend.recoverSyncs.mock.calls.length;
+    await user.click(within(banner).getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(backend.recoverSyncs.mock.calls.length).toBeGreaterThan(calls),
+    );
+    await user.click(
+      within(banner).getByRole("button", { name: "Keep current files…" }),
+    );
+    backend.recoverSyncs.mockResolvedValue([]);
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Keep current files",
+      }),
+    );
+    await waitFor(() =>
+      expect(backend.keepInterruptedSync).toHaveBeenCalledWith("1"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(INTERRUPTED.message)).not.toBeInTheDocument(),
+    );
+  });
+
+  it("offer the backup when they left the database damaged", async () => {
+    const damaged = {
+      ...INTERRUPTED,
+      state: "needs_decision",
+      message: "The database is damaged.",
+      run_id: 7,
+      damaged: true,
+    };
+    backend.recoverSyncs.mockResolvedValue([damaged]);
+    backend.planSyncRestore.mockResolvedValue(RESTORE);
+    const { user } = await openSync();
+    await user.click(
+      await screen.findByRole("button", { name: "Keep current files…" }),
+    );
+    let dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("this doesn't repair it");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(backend.keepInterruptedSync).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Restore backup…" }));
+    dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("You lose changes made in Rekordbox");
+    backend.recoverSyncs.mockResolvedValue([]);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Restore backup" }),
+    );
+    expect(
+      await screen.findByText("Rekordbox backup restored."),
+    ).toBeInTheDocument();
+    expect(backend.keepInterruptedSync).toHaveBeenCalledWith(damaged.id);
+    expect(backend.applySyncRestore).toHaveBeenCalledWith(7, RESTORE.token);
+    await waitFor(() =>
+      expect(screen.queryByText(damaged.message)).not.toBeInTheDocument(),
+    );
+  });
+
+  it("stay listed while a sync is running", async () => {
+    backend.recoverSyncs.mockResolvedValue([INTERRUPTED]);
+    const { user } = await openSync();
+    const message = await screen.findByText(INTERRUPTED.message);
+    backend.recoverSyncs.mockRejectedValue({
+      code: "sync_busy",
+      message: "another Overtone is writing",
+    });
+    const calls = backend.recoverSyncs.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(backend.recoverSyncs.mock.calls.length).toBeGreaterThan(calls),
+    );
+    await act(async () => {});
+    expect(message).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Couldn't check for interrupted syncs/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("show up as soon as a sync fails partway", async () => {
+    const { user } = await openSync();
+    const serato = card("Serato");
+    await user.click(within(serato).getByRole("button", { name: "Preview" }));
+    const apply = within(serato).getByRole("button", { name: "Apply" });
+    await waitFor(() => expect(apply).toBeEnabled());
+    backend.applySeratoSync.mockRejectedValue({
+      code: "sync_interrupted",
+      message: "Serato opened partway.",
+    });
+    backend.recoverSyncs.mockResolvedValue([INTERRUPTED]);
+    backend.syncHistory.mockResolvedValue([{ ...RUN, status: "running" }]);
+    await user.click(apply);
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Apply to Serato",
+      }),
+    );
+    expect(await screen.findByText(INTERRUPTED.message)).toBeInTheDocument();
+    expect(await screen.findByText("Not finished")).toBeInTheDocument();
+  });
+});

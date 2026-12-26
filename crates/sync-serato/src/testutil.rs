@@ -1,8 +1,14 @@
 //! Shared fixtures for unit tests. Everything lives in a `TempDir`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use overtone_fs::ProtectedRoots;
+use overtone_fs::journal::{JournalLock, WriteSet};
+
+use crate::SeratoError;
+use crate::apply::{ApplyReport, write_set};
 use crate::codec::{CrateFile, encode_utf16be};
+use crate::plan::SeratoSyncPlan;
 
 /// A throwaway home with `Music/_Serato_/{Subcrates,neworder.pref}`.
 pub struct Fixture {
@@ -62,4 +68,32 @@ impl Fixture {
         names.sort();
         names
     }
+}
+
+/// Applies a plan the way a sync does, without checking for Serato.
+pub fn apply(
+    plan: &SeratoSyncPlan,
+    roots: &ProtectedRoots,
+    backups_dir: &Path,
+) -> Result<ApplyReport, SeratoError> {
+    let (set, mut report) = write_set(plan)?;
+    if let Some(set) = set {
+        report.backup_dir = Some(write(set, roots, backups_dir)?);
+    }
+    Ok(report)
+}
+
+/// Makes a planned write and returns its backup folder.
+pub fn write(
+    set: WriteSet,
+    roots: &ProtectedRoots,
+    backups_dir: &Path,
+) -> Result<PathBuf, SeratoError> {
+    let journal = backups_dir.with_file_name("journal");
+    let lock = JournalLock::acquire(&ProtectedRoots::none(), &journal)?;
+    let mut write = lock.begin(roots, backups_dir, set)?;
+    write.apply(roots, &|| Ok(()))?;
+    let folder = write.backup_dir().expect("backup").to_path_buf();
+    write.close()?;
+    Ok(folder)
 }

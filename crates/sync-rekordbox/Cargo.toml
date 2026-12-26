@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 overtone-fs.workspace = true
 overtone-model.workspace = true
+blake3.workspace = true
 quick-xml.workspace = true
 rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }
 sysinfo.workspace = true

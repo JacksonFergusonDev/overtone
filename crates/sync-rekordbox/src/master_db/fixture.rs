@@ -50,6 +50,21 @@ const USER_TAGS: &[(&str, i64, &str, &str)] = &[
     ("1003", 1, "Warmup", "3"),
 ];
 
+/// Makes this process create and open databases with a cheap key derivation,
+/// which otherwise takes most of a test that opens many. Call it before the
+/// first database is made. Such a process can't read a real `master.db`.
+///
+/// SQLCipher keeps this per process, and this module is only compiled for
+/// tests, so the app and the CLI always use Rekordbox's own setting.
+pub fn use_fast_keys() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        Connection::open_in_memory()
+            .and_then(|conn| conn.execute_batch("PRAGMA cipher_default_kdf_iter = 1000;"))
+            .expect("SQLCipher accepts its own setting");
+    });
+}
+
 fn open_new(path: &Path) -> Result<Connection, RekordboxError> {
     let conn = Connection::open(path)?;
     conn.execute_batch(&format!("PRAGMA key = '{}';", passphrase()))?;
@@ -203,4 +218,89 @@ pub fn credential_row(path: &Path) -> Result<Option<String>, RekordboxError> {
     )?;
     conn.close().map_err(|(_, err)| err)?;
     Ok(secret)
+}
+
+/// Adds a user tag under Components, as Rekordbox would, and closes the
+/// database so that no `-wal` is left.
+pub fn add_user_tag(path: &Path, name: &str) -> Result<(), RekordboxError> {
+    let conn = open_new(path)?;
+    conn.execute(
+        "INSERT INTO djmdMyTag (ID, Seq, Name, Attribute, ParentID, UUID, rb_local_usn, \
+         created_at, updated_at) VALUES ('1099', 9, ?1, 0, '2', 'uuid-1099', 160, ?2, ?2)",
+        params![name, TIMESTAMP],
+    )?;
+    conn.close().map_err(|(_, err)| err)?;
+    Ok(())
+}
+
+/// Stands in for Rekordbox having a database open.
+pub struct AppSession {
+    conn: Connection,
+    rows: usize,
+}
+
+impl AppSession {
+    /// Opens the database and reads it, as Rekordbox does when it starts.
+    pub fn open(path: &Path) -> Result<Self, RekordboxError> {
+        let conn = open_new(path)?;
+        conn.query_row("SELECT COUNT(*) FROM djmdMyTag", [], |row| {
+            row.get::<_, i64>(0)
+        })?;
+        Ok(Self { conn, rows: 0 })
+    }
+
+    /// Adds user tags under Components, in one transaction.
+    pub fn add_tags(&mut self, count: usize) -> Result<(), RekordboxError> {
+        let transaction = self.conn.transaction()?;
+        for _ in 0..count {
+            self.rows += 1;
+            transaction.execute(
+                "INSERT INTO djmdMyTag (ID, Seq, Name, Attribute, ParentID, UUID, rb_local_usn, \
+                 created_at, updated_at) VALUES (?1, 9, ?2, 0, '2', ?1, 160, ?3, ?3)",
+                params![
+                    format!("9{:05}", self.rows),
+                    Self::tag(self.rows),
+                    TIMESTAMP
+                ],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// The name of the `number`th tag it added, counting from 1.
+    pub fn tag(number: usize) -> String {
+        format!("Session {number}")
+    }
+
+    /// Quits while the files at the path are no longer the ones it opened.
+    /// Whatever SQLite thinks of that, the app is gone.
+    pub fn leave(self) {
+        let _ = self.conn.close();
+    }
+
+    /// Quits, which folds the WAL into the database and deletes it.
+    pub fn close(self) -> Result<(), RekordboxError> {
+        self.conn.close().map_err(|(_, err)| err)?;
+        Ok(())
+    }
+}
+
+/// Leaves changes in a `-wal` beside a closed database, as Rekordbox does
+/// when it is killed.
+pub fn leave_wal(path: &Path) -> Result<(), RekordboxError> {
+    let conn = open_new(path)?;
+    conn.execute_batch(
+        "PRAGMA wal_autocheckpoint = 0; UPDATE djmdMyTag SET Seq = Seq + 1 WHERE ID = '1004';",
+    )?;
+    let aside = tempfile::TempDir::new()?;
+    let beside = |suffix: &str| path.with_file_name(format!("master.db{suffix}"));
+    for suffix in ["", "-wal", "-shm"] {
+        std::fs::copy(beside(suffix), aside.path().join(format!("copy{suffix}")))?;
+    }
+    conn.close().map_err(|(_, err)| err)?;
+    for suffix in ["", "-wal", "-shm"] {
+        std::fs::copy(aside.path().join(format!("copy{suffix}")), beside(suffix))?;
+    }
+    Ok(())
 }

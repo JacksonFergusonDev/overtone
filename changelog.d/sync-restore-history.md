@@ -1,0 +1,1 @@
+- **Sync** > **History** can restore the backup made before a sync, for Serato, Rekordbox and Traktor. It first shows what changes back and what you would lose, and backs up the current files so you can undo the restore.

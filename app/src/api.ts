@@ -78,6 +78,10 @@ import type { SpectrogramImage } from "./bindings/SpectrogramImage";
 import type { StageArea } from "./bindings/StageArea";
 import type { TrackForensics } from "./bindings/TrackForensics";
 import type { WallShape } from "./bindings/WallShape";
+import type { InterruptedWrite } from "./bindings/InterruptedWrite";
+import type { RestorePlan } from "./bindings/RestorePlan";
+import type { RestoreReport } from "./bindings/RestoreReport";
+import type { SyncBackup } from "./bindings/SyncBackup";
 import type { SyncRun } from "./bindings/SyncRun";
 import type { Track } from "./bindings/Track";
 import type { TraktorSyncPlan } from "./bindings/TraktorSyncPlan";
@@ -169,6 +173,10 @@ export type {
   SeratoSyncPlan,
   SeratoSyncReport,
   SpectrogramImage,
+  InterruptedWrite,
+  RestorePlan,
+  RestoreReport,
+  SyncBackup,
   SyncRun,
   Track,
   TrackForensics,
@@ -445,6 +453,19 @@ export const commands = {
     invoke<MirrorReport>("apply_tag_mirror", { vibe }),
   restoreComments: () => invoke<MirrorReport>("restore_comments"),
   syncHistory: (limit: number) => invoke<SyncRun[]>("sync_history", { limit }),
+  /** The backups of the runs `syncHistory` returns for the same limit. */
+  syncBackups: (limit: number) =>
+    invoke<SyncBackup[]>("sync_backups", { limit }),
+  /** Finishes or undoes syncs that stopped partway, and returns them all. */
+  recoverSyncs: () => invoke<InterruptedWrite[]>("recover_syncs"),
+  /** Stops tracking an interrupted sync, leaving the files as they are. */
+  keepInterruptedSync: (id: string) =>
+    invoke<null>("keep_interrupted_sync", { id }),
+  planSyncRestore: (runId: number) =>
+    invoke<RestorePlan>("plan_sync_restore", { runId }),
+  /** Restores only if the files still match the preview with this token. */
+  applySyncRestore: (runId: number, token: string) =>
+    invoke<RestoreReport>("apply_sync_restore", { runId, token }),
 
   /** Field sources, pending suggestions, loudness, integrity, conversion. */
   trackDetails: (trackId: TrackId) =>

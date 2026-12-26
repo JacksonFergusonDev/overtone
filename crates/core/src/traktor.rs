@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use overtone_fs::{FsError, ProtectedRoots};
-use overtone_library::{Library, SyncStatus};
+use overtone_library::Library;
 use overtone_model::{DjApp, TrackId};
 use overtone_sync_rekordbox::PlaylistNode as VibeTreeNode;
 use overtone_sync_traktor::{self as traktor, CollectionScan, PlaylistNode, TraktorError};
@@ -21,6 +21,8 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::CoreError;
+use crate::dj_write::{ClosedCheck, SyncFolders, WriteKind, Writer, Written, ensure_app_closed};
+use crate::sync::{backed_up_file, single_file};
 
 /// One playlist Overtone keeps in Traktor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -138,9 +140,16 @@ fn convert(
         .collect()
 }
 
-fn prepare(library: &Library, collection: Option<&Path>) -> Result<Prepared, CoreError> {
+fn collection_path(explicit: Option<&Path>) -> Result<PathBuf, CoreError> {
     let documents = overtone_fs::paths::documents_dir();
-    let path = crate::sync::link_target(&resolve_collection(collection, documents.as_deref())?);
+    Ok(crate::sync::link_target(&resolve_collection(
+        explicit,
+        documents.as_deref(),
+    )?))
+}
+
+fn prepare(library: &Library, collection: Option<&Path>) -> Result<Prepared, CoreError> {
+    let path = collection_path(collection)?;
     let bytes = std::fs::read(&path).map_err(|err| FsError::io(&path, err))?;
     let scan = traktor::scan(&bytes)?;
 
@@ -210,84 +219,59 @@ pub fn apply_traktor_sync(
     collection: Option<&Path>,
     roots: &ProtectedRoots,
 ) -> Result<TraktorSyncReport, CoreError> {
-    let backups = overtone_fs::paths::backups_dir()
-        .ok_or(CoreError::NoDataDir)?
-        .join("traktor");
-    apply_traktor_sync_with_backups(library, collection, &backups, roots)
-}
-
-/// [`apply_traktor_sync`] with an explicit backup folder.
-pub fn apply_traktor_sync_with_backups(
-    library: &Library,
-    collection: Option<&Path>,
-    backups_dir: &Path,
-    roots: &ProtectedRoots,
-) -> Result<TraktorSyncReport, CoreError> {
-    apply_checked(
+    apply_traktor_sync_with(
         library,
         collection,
-        backups_dir,
+        &SyncFolders::standard()?,
         roots,
-        &traktor::traktor_running,
+        &ensure_app_closed,
     )
 }
 
-/// Refuses to sync while Traktor runs: it rewrites `collection.nml` when it
-/// quits, which would undo the sync.
-fn ensure_closed(traktor_running: bool) -> Result<(), CoreError> {
-    if traktor_running {
-        return Err(TraktorError::AppRunning.into());
-    }
-    Ok(())
-}
-
-fn apply_checked(
+/// [`apply_traktor_sync`] with explicit folders and process check.
+pub fn apply_traktor_sync_with(
     library: &Library,
     collection: Option<&Path>,
-    backups_dir: &Path,
+    folders: &SyncFolders,
     roots: &ProtectedRoots,
-    traktor_running: &dyn Fn() -> bool,
+    closed: ClosedCheck<'_>,
 ) -> Result<TraktorSyncReport, CoreError> {
-    ensure_closed(traktor_running())?;
+    // Traktor rewrites the collection when it quits, which would undo the
+    // sync.
+    closed(DjApp::Traktor)?;
+    let writer = Writer::new(library, folders, roots, closed)?;
+    writer.settle_target(&collection_path(collection)?)?;
     let prepared = prepare(library, collection)?;
     let target = prepared.path.display().to_string();
     let run = library.start_sync_run(DjApp::Traktor, &target, false)?;
-    match write(&prepared, backups_dir, roots, traktor_running) {
-        Ok(backup_path) => {
-            let plan = &prepared.plan;
-            let report = TraktorSyncReport {
-                collection: prepared.path.clone(),
-                playlist_count: plan.playlists.len(),
-                track_count: plan.track_count,
-                skipped_tracks: plan.skipped_tracks.clone(),
-                changed: plan.changed,
-                backup_path,
-            };
-            let summary = serde_json::to_string(&report).ok();
-            let backup = report.backup_path.as_ref().map(|p| p.display().to_string());
-            library.finish_sync_run(
-                run,
-                SyncStatus::Succeeded,
-                backup.as_deref(),
-                summary.as_deref(),
-            )?;
-            Ok(report)
-        }
-        Err(err) => {
-            library.finish_sync_run(run, SyncStatus::Failed, None, Some(&err.to_string()))?;
-            Err(err)
-        }
-    }
+    let plan = &prepared.plan;
+    let mut report = TraktorSyncReport {
+        collection: prepared.path.clone(),
+        playlist_count: plan.playlists.len(),
+        track_count: plan.track_count,
+        skipped_tracks: plan.skipped_tracks.clone(),
+        changed: plan.changed,
+        backup_path: None,
+    };
+    let written = match write(&writer, &prepared, run, &report) {
+        Ok(written) => written,
+        Err(err) => return Err(writer.fail(run, err)),
+    };
+    report.backup_path = written
+        .as_ref()
+        .and_then(|written| backed_up_file(written.backup_dir()?, &report.collection));
+    writer.succeed(run, written, report.backup_path.as_deref(), &report)?;
+    Ok(report)
 }
 
 /// Patches, verifies, backs up, and replaces the collection unless it
-/// already matches. Returns the backup's path when one was made.
+/// already matches.
 fn write(
+    writer: &Writer<'_>,
     prepared: &Prepared,
-    backups_dir: &Path,
-    roots: &ProtectedRoots,
-    traktor_running: &dyn Fn() -> bool,
-) -> Result<Option<PathBuf>, CoreError> {
+    run: i64,
+    report: &TraktorSyncReport,
+) -> Result<Option<Written>, CoreError> {
     if !prepared.plan.changed {
         return Ok(None);
     }
@@ -298,17 +282,28 @@ fn write(
         prepared.scan.overtone_span.is_some(),
         prepared.plan.has_existing_folder
     );
-    roots.check(&prepared.path)?;
+    writer.roots.check(&prepared.path)?;
     // Again, since preparing a large collection takes a while: a Traktor
     // started meanwhile has read the file but not changed it yet.
-    ensure_closed(traktor_running())?;
-    let current = std::fs::read(&prepared.path).map_err(|err| FsError::io(&prepared.path, err))?;
-    if current != prepared.bytes {
-        return Err(TraktorError::ChangedDuringSync.into());
+    (writer.closed)(DjApp::Traktor)?;
+    let set = single_file(
+        WriteKind::Traktor,
+        &prepared.path,
+        Some(&prepared.bytes),
+        patched,
+    );
+    writer
+        .write(WriteKind::Traktor, run, report, false, set)
+        .map(Some)
+        .map_err(collection_changed)
+}
+
+/// Names the collection in the error for one that changed meanwhile.
+pub(crate) fn collection_changed(err: CoreError) -> CoreError {
+    match err {
+        CoreError::Fs(FsError::Changed { .. }) => TraktorError::ChangedDuringSync.into(),
+        err => err,
     }
-    let backup = overtone_fs::backup_file(roots, &prepared.path, backups_dir)?;
-    overtone_fs::write_atomic_guarded(roots, &prepared.path, &patched)?;
-    Ok(Some(backup))
 }
 
 #[cfg(test)]
@@ -434,16 +429,17 @@ mod tests {
     #[test]
     fn applies_once_then_writes_nothing() {
         let s = setup();
-        let backups = s.dir.path().join("backups");
+        let folders = SyncFolders::under(s.dir.path());
         let roots = ProtectedRoots::none();
         let original = std::fs::read(&s.nml).expect("read");
 
         let first =
-            apply_checked(&s.library, Some(&s.nml), &backups, &roots, &|| false).expect("apply");
+            apply_traktor_sync_with(&s.library, Some(&s.nml), &folders, &roots, &|_| Ok(()))
+                .expect("apply");
         assert!(first.changed);
         assert_eq!(first.playlist_count, 3);
         let backup = first.backup_path.expect("backup");
-        assert!(backup.starts_with(&backups));
+        assert!(backup.starts_with(&folders.backups));
         assert_eq!(std::fs::read(&backup).expect("backup"), original);
 
         let written = std::fs::read_to_string(&s.nml).expect("read");
@@ -455,8 +451,9 @@ mod tests {
         let scan = traktor::scan(written.as_bytes()).expect("scan");
         assert_eq!(scan.root_child_count, 2);
 
-        let second = apply_checked(&s.library, Some(&s.nml), &backups, &roots, &|| false)
-            .expect("apply again");
+        let second =
+            apply_traktor_sync_with(&s.library, Some(&s.nml), &folders, &roots, &|_| Ok(()))
+                .expect("apply again");
         assert!(!second.changed);
         assert_eq!(second.backup_path, None);
         assert_eq!(std::fs::read_to_string(&s.nml).expect("read"), written);
@@ -474,40 +471,42 @@ mod tests {
     #[test]
     fn removes_the_folder_when_no_vibes_are_left() {
         let s = setup();
-        let backups = s.dir.path().join("backups");
+        let folders = SyncFolders::under(s.dir.path());
         let roots = ProtectedRoots::none();
         let original = std::fs::read(&s.nml).expect("read");
-        apply_checked(&s.library, Some(&s.nml), &backups, &roots, &|| false).expect("apply");
+        apply_traktor_sync_with(&s.library, Some(&s.nml), &folders, &roots, &|_| Ok(()))
+            .expect("apply");
         for vibe in s.library.vibes().expect("vibes").into_iter().rev() {
             s.library.delete_vibe(vibe.id).expect("delete");
         }
         let plan = plan_traktor_sync(&s.library, Some(&s.nml)).expect("plan");
         assert!(plan.changed && plan.has_existing_folder && plan.playlists.is_empty());
-        apply_checked(&s.library, Some(&s.nml), &backups, &roots, &|| false).expect("remove");
+        apply_traktor_sync_with(&s.library, Some(&s.nml), &folders, &roots, &|_| Ok(()))
+            .expect("remove");
         assert_eq!(std::fs::read(&s.nml).expect("read"), original);
     }
 
     #[test]
     fn refuses_while_traktor_runs_and_inside_protected_roots() {
         let s = setup();
-        let backups = s.dir.path().join("backups");
+        let folders = SyncFolders::under(s.dir.path());
         let original = std::fs::read(&s.nml).expect("read");
-        let err = apply_checked(
+        let err = apply_traktor_sync_with(
             &s.library,
             Some(&s.nml),
-            &backups,
+            &folders,
             &ProtectedRoots::none(),
-            &|| true,
+            &|_| Err(TraktorError::AppRunning.into()),
         )
         .expect_err("running");
         assert_eq!(err.code(), "dj_app_running");
 
         let roots = ProtectedRoots::new([s.dir.path().join("Traktor 4.1.0")]);
-        let err = apply_checked(&s.library, Some(&s.nml), &backups, &roots, &|| false)
+        let err = apply_traktor_sync_with(&s.library, Some(&s.nml), &folders, &roots, &|_| Ok(()))
             .expect_err("protected");
         assert_eq!(err.code(), "protected_path");
         assert_eq!(std::fs::read(&s.nml).expect("read"), original);
-        assert!(!backups.exists());
+        assert!(!folders.backups.exists());
     }
 
     #[test]
@@ -539,23 +538,26 @@ mod tests {
     #[test]
     fn refuses_when_traktor_starts_during_the_sync() {
         let s = setup();
-        let backups = s.dir.path().join("backups");
+        let folders = SyncFolders::under(s.dir.path());
         let original = std::fs::read(&s.nml).expect("read");
         let checks = std::cell::Cell::new(0);
-        let err = apply_checked(
+        let err = apply_traktor_sync_with(
             &s.library,
             Some(&s.nml),
-            &backups,
+            &folders,
             &ProtectedRoots::none(),
-            &|| {
+            &|_| {
                 checks.set(checks.get() + 1);
-                checks.get() > 1
+                if checks.get() > 1 {
+                    return Err(TraktorError::AppRunning.into());
+                }
+                Ok(())
             },
         )
         .expect_err("started meanwhile");
         assert_eq!(err.code(), "dj_app_running");
         assert_eq!(std::fs::read(&s.nml).expect("read"), original);
-        assert!(!backups.exists());
+        assert!(!folders.backups.exists());
     }
 
     #[cfg(unix)]
@@ -565,12 +567,12 @@ mod tests {
         let link = s.dir.path().join("collection.nml");
         std::os::unix::fs::symlink(&s.nml, &link).expect("link");
         let original = std::fs::read(&s.nml).expect("read");
-        apply_checked(
+        apply_traktor_sync_with(
             &s.library,
             Some(&link),
-            &s.dir.path().join("backups"),
+            &SyncFolders::under(s.dir.path()),
             &ProtectedRoots::none(),
-            &|| false,
+            &|_| Ok(()),
         )
         .expect("apply");
         assert!(link.is_symlink());

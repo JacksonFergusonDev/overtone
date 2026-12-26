@@ -4,10 +4,14 @@
 use std::path::Path;
 
 #[cfg(desktop)]
+use overtone_core::dj_write::{self, InterruptedWrite};
+#[cfg(desktop)]
 use overtone_core::fs::ProtectedRoots;
 use overtone_core::library::SyncRun;
 #[cfg(desktop)]
 use overtone_core::rekordbox_db::{self, RekordboxTagPlan, RekordboxTagReport};
+#[cfg(desktop)]
+use overtone_core::restore::{self, BackupRef, RestorePlan, RestoreReport, SyncBackup};
 #[cfg(desktop)]
 use overtone_core::sync::{self, RekordboxExportPlan, RekordboxExportReport, SeratoSyncReport};
 #[cfg(desktop)]
@@ -46,7 +50,8 @@ pub fn plan_serato(
     state.with_own_library(|library| sync::plan_serato(library, serato_dir))
 }
 
-/// Re-plans so the write matches the library now, then applies.
+/// Re-plans so the write matches the library now, then applies. A sync that
+/// stopped partway is settled first, since the plan reads the files it left.
 #[cfg(desktop)]
 pub fn apply_serato(
     state: &AppState,
@@ -54,6 +59,7 @@ pub fn apply_serato(
     roots: &ProtectedRoots,
 ) -> Result<SeratoSyncReport, CommandError> {
     state.with_own_library(|library| {
+        dj_write::recover(library, roots)?;
         let plans = sync::plan_serato(library, serato_dir)?;
         sync::apply_serato(library, &plans, roots)
     })
@@ -108,6 +114,11 @@ pub fn apply_traktor(
     roots: &ProtectedRoots,
 ) -> Result<TraktorSyncReport, CommandError> {
     state.with_own_library(|library| traktor_sync::apply_traktor_sync(library, collection, roots))
+}
+
+#[cfg(desktop)]
+fn plan_backup_restore(state: &AppState, run_id: i64) -> Result<RestorePlan, CommandError> {
+    state.with_own_library(|library| restore::plan_restore(library, &BackupRef::Run(run_id)))
 }
 
 pub fn history(state: &AppState, limit: u32) -> Result<Vec<SyncRun>, CommandError> {
@@ -211,6 +222,58 @@ pub fn apply_traktor_sync(
     )
 }
 
+/// The backups of the runs `sync_history` returns for the same `limit`.
+#[cfg(desktop)]
+#[tauri::command(async)]
+pub fn sync_backups(
+    state: State<'_, AppState>,
+    limit: u32,
+) -> Result<Vec<SyncBackup>, CommandError> {
+    state.with_own_library(|library| restore::sync_backups(library, limit))
+}
+
+/// Finishes or undoes syncs and restores that stopped partway, and returns
+/// every one it found.
+#[cfg(desktop)]
+#[tauri::command(async)]
+pub fn recover_syncs(state: State<'_, AppState>) -> Result<Vec<InterruptedWrite>, CommandError> {
+    state.with_own_library(|library| dj_write::recover(library, ProtectedRoots::global()))
+}
+
+/// Stops tracking an interrupted write, leaving the files as they are.
+#[cfg(desktop)]
+#[tauri::command(async)]
+pub fn keep_interrupted_sync(state: State<'_, AppState>, id: String) -> Result<(), CommandError> {
+    state.with_own_library(|library| dj_write::keep_current(library, ProtectedRoots::global(), &id))
+}
+
+#[cfg(desktop)]
+#[tauri::command(async)]
+pub fn plan_sync_restore(
+    state: State<'_, AppState>,
+    run_id: i64,
+) -> Result<RestorePlan, CommandError> {
+    plan_backup_restore(&state, run_id)
+}
+
+/// Restores what the preview with this `token` showed.
+#[cfg(desktop)]
+#[tauri::command(async)]
+pub fn apply_sync_restore(
+    state: State<'_, AppState>,
+    run_id: i64,
+    token: String,
+) -> Result<RestoreReport, CommandError> {
+    state.with_own_library(|library| {
+        restore::apply_restore(
+            library,
+            &BackupRef::Run(run_id),
+            Some(&token),
+            ProtectedRoots::global(),
+        )
+    })
+}
+
 #[cfg(mobile)]
 fn sync_unavailable() -> CommandError {
     CommandError::unavailable("DJ software sync is only available on desktop.")
@@ -288,6 +351,40 @@ pub fn apply_traktor_sync(
     Err(sync_unavailable())
 }
 
+#[cfg(mobile)]
+#[tauri::command(async)]
+pub fn sync_backups(_state: State<'_, AppState>, _limit: u32) -> Result<(), CommandError> {
+    Err(sync_unavailable())
+}
+
+#[cfg(mobile)]
+#[tauri::command(async)]
+pub fn recover_syncs(_state: State<'_, AppState>) -> Result<(), CommandError> {
+    Err(sync_unavailable())
+}
+
+#[cfg(mobile)]
+#[tauri::command(async)]
+pub fn keep_interrupted_sync(_state: State<'_, AppState>, _id: String) -> Result<(), CommandError> {
+    Err(sync_unavailable())
+}
+
+#[cfg(mobile)]
+#[tauri::command(async)]
+pub fn plan_sync_restore(_state: State<'_, AppState>, _run_id: i64) -> Result<(), CommandError> {
+    Err(sync_unavailable())
+}
+
+#[cfg(mobile)]
+#[tauri::command(async)]
+pub fn apply_sync_restore(
+    _state: State<'_, AppState>,
+    _run_id: i64,
+    _token: String,
+) -> Result<(), CommandError> {
+    Err(sync_unavailable())
+}
+
 #[tauri::command(async)]
 pub fn sync_history(state: State<'_, AppState>, limit: u32) -> Result<Vec<SyncRun>, CommandError> {
     history(&state, limit)
@@ -330,10 +427,23 @@ mod tests {
         assert!(plan.changed && !plan.exists);
         assert!(!xml.exists(), "planning writes nothing");
 
-        let report = export_rekordbox(&state, Some(&xml), &ProtectedRoots::none()).expect("export");
+        // With its own folders, so the test never touches Overtone's real ones.
+        let folders = dj_write::SyncFolders::under(dir.path());
+        let report = state
+            .with_own_library(|library| {
+                sync::export_rekordbox_xml_with(
+                    library,
+                    Some(&xml),
+                    &folders,
+                    &ProtectedRoots::none(),
+                )
+            })
+            .expect("export");
         assert!(report.changed && report.backup_path.is_none());
         assert!(xml.exists());
         assert!(!plan_rekordbox(&state, Some(&xml)).expect("again").changed);
         assert_eq!(history(&state, 10).expect("history").len(), 1);
+        let err = plan_backup_restore(&state, 1).expect_err("it replaced nothing");
+        assert_eq!(err.code, "restore");
     }
 }

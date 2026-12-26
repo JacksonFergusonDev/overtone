@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-apply-sync-restore"
+description = "Enables the apply_sync_restore command without any pre-configured scope."
+commands.allow = ["apply_sync_restore"]
+
+[[permission]]
+identifier = "deny-apply-sync-restore"
+description = "Denies the apply_sync_restore command without any pre-configured scope."
+commands.deny = ["apply_sync_restore"]

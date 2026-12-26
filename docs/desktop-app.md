@@ -160,7 +160,15 @@ Open **Sync** in the sidebar. The top of the view shows whether Serato, Rekordbo
 - **USB stick:** choose a vibe, tick every player in the booth, and choose the folder on your stick. **Check** lists the tracks that will be converted or left out and why, and any problem with the stick, such as a format the players can't read. Nothing is written until you choose **Export**. See [Export for the players you'll play on](export.md#export-for-the-players-youll-play-on).
 - **Comment tags:** optionally mirror vibes as hashtags, such as `#dubs/deep`, into each file's Comment tag for smart crates and CDJ screens. This writes to your audio files. **Preview** shows each Comment before and after. Only Overtone's own hashtags change. **Restore originals** writes back the Comment each file had before Overtone first changed it.
 
-The **History** list shows recent syncs and where their backups are.
+The **History** list shows recent syncs and the backup Overtone made before each one.
+
+To go back to how the files were before a sync, quit the DJ app and choose **Restore…** next to that sync. Overtone shows what changes back, and warns about changes you made in the DJ app since then that you would lose. Choose **Restore…** in the preview to go ahead. Overtone backs up the current files first, so you can undo a restore from its own line in the list. Your vibes in Overtone don't change, so the next sync writes them again.
+
+If Overtone or your Mac stops during a sync, Overtone finishes or undoes the sync the next time it starts. Keep the DJ app closed until a sync finishes. If it opens partway, Overtone stops: quit the app without making changes, and Overtone finishes the sync. A message at the top of **Sync** says when it needs something from you:
+
+- **The DJ app is open, or the drive isn't connected:** quit the app or connect the drive, then choose **Try again**.
+- **The files have changed since:** Overtone leaves them alone. Choose **Keep current files…** to carry on with them. The files from before the sync stay in the backup folder.
+- **The Rekordbox database is damaged:** this can happen if Rekordbox opens at the exact moment Overtone replaces its database. Keeping the current files doesn't repair it. Choose **Restore backup…** to go back to the database from before the sync.
 
 ## Keyboard shortcuts
 

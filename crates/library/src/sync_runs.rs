@@ -105,14 +105,111 @@ impl Library {
         Ok(())
     }
 
+    /// Records how an interrupted sync ended, once it was finished or undone.
+    /// Only a run to `target` that is still marked as running changes.
+    /// Returns whether one did.
+    pub fn settle_sync_run(
+        &self,
+        id: i64,
+        target: &str,
+        status: SyncStatus,
+        backup_path: Option<&str>,
+        summary: Option<&str>,
+    ) -> Result<bool, LibraryError> {
+        let updated = self.conn.execute(
+            "UPDATE sync_runs SET status = ?3, finished_at = ?4, backup_path = ?5, summary = ?6 \
+             WHERE id = ?1 AND target = ?2 AND status = 'running'",
+            params![
+                id,
+                target,
+                status.as_str(),
+                now_millis(),
+                backup_path,
+                summary
+            ],
+        )?;
+        Ok(updated > 0)
+    }
+
+    /// Marks runs that never ended as failed, except those in `open`. Call it
+    /// only when nothing is syncing.
+    pub fn fail_unfinished_sync_runs(
+        &self,
+        open: &[i64],
+        reason: &str,
+    ) -> Result<usize, LibraryError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM sync_runs WHERE status = 'running'")?;
+        let running = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<i64>, _>>()?;
+        let mut failed = 0;
+        for id in running.into_iter().filter(|id| !open.contains(id)) {
+            self.finish_sync_run(id, SyncStatus::Failed, None, Some(reason))?;
+            failed += 1;
+        }
+        Ok(failed)
+    }
+
+    /// The run with this id, if there is one.
+    pub fn sync_run(&self, id: i64) -> Result<Option<SyncRun>, LibraryError> {
+        Ok(self
+            .query_sync_runs("WHERE id = ?1 LIMIT 1", [id])?
+            .into_iter()
+            .next())
+    }
+
+    /// Every target ever written to for `app`, whether or not it worked.
+    pub fn sync_run_targets(&self, app: DjApp) -> Result<Vec<String>, LibraryError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT DISTINCT target FROM sync_runs WHERE app = ?1 ORDER BY target")?;
+        let targets = stmt
+            .query_map([app_str(app)], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(targets)
+    }
+
+    /// Successful runs to `target` that started after the run `id`.
+    pub fn count_later_sync_runs(
+        &self,
+        app: DjApp,
+        target: &str,
+        id: i64,
+    ) -> Result<usize, LibraryError> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM sync_runs WHERE app = ?1 AND target = ?2 AND id > ?3 \
+             AND status = 'succeeded' AND dry_run = 0 AND backup_path IS NOT NULL",
+            params![app_str(app), target, id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The run whose backup is at `path`, if any.
+    pub fn sync_run_with_backup(&self, path: &str) -> Result<Option<SyncRun>, LibraryError> {
+        Ok(self
+            .query_sync_runs("WHERE backup_path = ?1 ORDER BY id DESC LIMIT 1", [path])?
+            .into_iter()
+            .next())
+    }
+
     /// The most recent sync runs, newest first.
     pub fn sync_runs(&self, limit: u32) -> Result<Vec<SyncRun>, LibraryError> {
-        let mut stmt = self.conn.prepare(
+        self.query_sync_runs("ORDER BY started_at DESC, id DESC LIMIT ?1", [limit])
+    }
+
+    fn query_sync_runs(
+        &self,
+        filter: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<Vec<SyncRun>, LibraryError> {
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT id, app, target, dry_run, status, started_at, finished_at, backup_path, \
-             summary FROM sync_runs ORDER BY started_at DESC, id DESC LIMIT ?1",
-        )?;
+             summary FROM sync_runs {filter}"
+        ))?;
         let rows = stmt
-            .query_map([limit], |row| {
+            .query_map(params, |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, String>(1)?,
@@ -236,5 +333,49 @@ mod tests {
             lib.finish_sync_run(999, SyncStatus::Failed, None, None),
             Err(LibraryError::NotFound { .. })
         ));
+    }
+
+    #[test]
+    fn interrupted_runs_are_settled_once() {
+        let lib = Library::open_in_memory().expect("open");
+        let start = |target| {
+            lib.start_sync_run(DjApp::Traktor, target, false)
+                .expect("start")
+        };
+        let (first, second, third) = (start("/a"), start("/a"), start("/b"));
+        let settle = |id, target| {
+            lib.settle_sync_run(id, target, SyncStatus::Succeeded, Some("/backup"), None)
+                .expect("settle")
+        };
+        assert!(!settle(first, "/b"), "another library's run");
+        assert!(settle(first, "/a"));
+        assert!(!settle(first, "/a"), "already settled");
+        assert_eq!(
+            lib.fail_unfinished_sync_runs(&[third], "stopped")
+                .expect("fail"),
+            1
+        );
+        let run = |id| lib.sync_run(id).expect("run").expect("exists");
+        assert_eq!(run(first).status, SyncStatus::Succeeded);
+        assert_eq!(run(second).status, SyncStatus::Failed);
+        assert_eq!(run(second).summary.as_deref(), Some("stopped"));
+        assert_eq!(run(third).status, SyncStatus::Running);
+        assert_eq!(lib.sync_run(99).expect("run"), None);
+        assert_eq!(
+            lib.sync_run_with_backup("/backup")
+                .expect("run")
+                .map(|r| r.id),
+            Some(first)
+        );
+        assert_eq!(
+            lib.sync_run_targets(DjApp::Traktor).expect("targets"),
+            ["/a", "/b"]
+        );
+        settle(third, "/b");
+        let later = |target, id| {
+            lib.count_later_sync_runs(DjApp::Traktor, target, id)
+                .expect("count")
+        };
+        assert_eq!((later("/a", first), later("/b", first)), (0, 1));
     }
 }

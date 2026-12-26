@@ -62,3 +62,17 @@ pub enum RekordboxError {
     #[error("{0} changed while Overtone was working, so nothing was written; try again")]
     Stale(std::path::PathBuf),
 }
+
+impl RekordboxError {
+    /// Whether the database itself is broken, rather than out of reach.
+    pub fn is_damage(&self) -> bool {
+        match self {
+            Self::NotMasterDb(_) => true,
+            Self::Db(err) => matches!(
+                err.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+            ),
+            _ => false,
+        }
+    }
+}

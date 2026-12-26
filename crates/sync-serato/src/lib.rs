@@ -11,7 +11,8 @@
 //! - [`names`] builds and parses `A%%B.crate` file names.
 //! - [`neworder`] reads and edits `neworder.pref`.
 //! - [`plan`] makes a dry-run [`SeratoSyncPlan`] for the crates Overtone owns.
-//! - [`apply`] backs up, then writes the plan atomically.
+//! - [`apply`] turns a plan into a journaled write.
+//! - [`restore`] plans putting a backup back.
 //! - [`smart`] reads smart crates (`.scrate`), never writes them.
 //! - [`running`] detects a running Serato DJ.
 //! - [`library`] reads key and BPM from Serato's own library, read-only.
@@ -26,13 +27,14 @@ pub mod names;
 pub mod neworder;
 pub mod paths;
 pub mod plan;
+pub mod restore;
 pub mod running;
 pub mod smart;
 pub mod tags;
 #[cfg(test)]
 mod testutil;
 
-pub use apply::{ApplyReport, RunningCheck, apply};
+pub use apply::{ApplyReport, WRITE_KIND, write_set};
 pub use codec::{
     CRATE_VERSION, Column, Content, CrateFile, DEFAULT_COLUMNS, Record, SortOrder, Tag,
 };
@@ -43,8 +45,11 @@ pub use names::{
 pub use neworder::NewOrder;
 pub use paths::{SERATO_DIR_NAME, absolute_path_for, path_key, same_path, serato_dir_for};
 pub use plan::{
-    DEFAULT_ROOT_CRATE, DesiredCrate, FileAction, NewOrderChange, SeratoFilePlan, SeratoSyncPlan,
-    SkippedTrack, plan_sync,
+    DEFAULT_ROOT_CRATE, DesiredCrate, FileAction, NEWORDER_FILE, NewOrderChange, SeratoFilePlan,
+    SeratoSyncPlan, SkippedTrack, plan_sync,
+};
+pub use restore::{
+    CrateBackup, CrateChange, RestoredCrate, SeratoRestore, SeratoRestorePlan, plan_restore,
 };
 pub use running::serato_running;
 pub use smart::{

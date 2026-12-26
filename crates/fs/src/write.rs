@@ -163,55 +163,51 @@ fn place_new(
     }
 }
 
-/// Copies `source` into a new timestamped folder under `backups_dir` and
-/// returns the backup's path. Uses an APFS clone when possible, so backups
-/// of large files are instant and take no extra space until either copy
-/// changes.
-///
-/// A clone shares storage with the original, so it protects against bad
-/// writes, not against drive failure.
-pub fn backup_file(
+/// Moves `from` to `to` in the same folder, unless something is there.
+pub fn rename_guarded(roots: &ProtectedRoots, from: &Path, to: &Path) -> Result<(), FsError> {
+    roots.check(from)?;
+    roots.check(to)?;
+    if to.exists() {
+        return Err(FsError::Changed {
+            path: to.to_path_buf(),
+        });
+    }
+    std::fs::rename(from, to).map_err(|source| FsError::io(from, source))?;
+    sync_dir(parent_dir(to));
+    Ok(())
+}
+
+/// Copies `source` into a new timestamped folder under `backups_dir`,
+/// flushes the copy, and deletes the original. Returns the copy's path.
+pub fn move_to_backups(
     roots: &ProtectedRoots,
     source: &Path,
     backups_dir: &Path,
 ) -> Result<PathBuf, FsError> {
-    let folder = backups_dir.join(timestamp_folder_name(std::time::SystemTime::now()));
+    let folder =
+        unique_path(&backups_dir.join(timestamp_folder_name(std::time::SystemTime::now())));
+    roots.check(source)?;
     roots.check(&folder)?;
     std::fs::create_dir_all(&folder).map_err(|err| FsError::io(&folder, err))?;
-    let name = source
-        .file_name()
-        .ok_or_else(|| FsError::io(source, std::io::Error::other("path has no file name")))?;
-    let dest = unique_path(&folder.join(name));
+    let dest = folder.join(source.file_name().unwrap_or_default());
     clone_or_copy(source, &dest).map_err(|err| FsError::io(source, err))?;
+    sync_file(&dest).map_err(|err| FsError::io(&dest, err))?;
+    sync_dir(&folder);
+    remove_guarded(roots, source)?;
     Ok(dest)
 }
 
-/// Copies every file in `sources` into one new timestamped folder under
-/// `backups_dir`, keeping their names, and returns the folder. For files
-/// that only make sense together, such as a SQLite database and its `-wal`.
-/// Same cloning behavior as [`backup_file`].
-pub fn backup_files(
-    roots: &ProtectedRoots,
-    sources: &[&Path],
-    backups_dir: &Path,
-) -> Result<PathBuf, FsError> {
-    let folder =
-        unique_path(&backups_dir.join(timestamp_folder_name(std::time::SystemTime::now())));
-    roots.check(&folder)?;
-    std::fs::create_dir_all(&folder).map_err(|err| FsError::io(&folder, err))?;
-    for source in sources {
-        let name = source
-            .file_name()
-            .ok_or_else(|| FsError::io(source, std::io::Error::other("path has no file name")))?;
-        let dest = unique_path(&folder.join(name));
-        clone_or_copy(source, &dest).map_err(|err| FsError::io(source, err))?;
-    }
-    Ok(folder)
+/// Deletes a file and flushes its folder.
+pub fn remove_guarded(roots: &ProtectedRoots, path: &Path) -> Result<(), FsError> {
+    roots.check(path)?;
+    std::fs::remove_file(path).map_err(|source| FsError::io(path, source))?;
+    sync_dir(parent_dir(path));
+    Ok(())
 }
 
 /// Clones `from` to the new file `to`, or copies it where cloning isn't
 /// supported. Fails if `to` exists.
-fn clone_or_copy(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn clone_or_copy(from: &Path, to: &Path) -> std::io::Result<()> {
     match reflink_copy::reflink_or_copy(from, to) {
         // Android's security policy answers the clone request itself with
         // "permission denied", which `reflink_or_copy` takes as final.
@@ -252,7 +248,7 @@ fn persist_reserving(temp: tempfile::TempPath, path: &Path) -> std::io::Result<(
     })
 }
 
-fn parent_dir(path: &Path) -> &Path {
+pub(crate) fn parent_dir(path: &Path) -> &Path {
     match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
@@ -260,7 +256,10 @@ fn parent_dir(path: &Path) -> &Path {
 }
 
 /// Flushes a file that another handle or program wrote to disk.
-fn sync_file(path: &Path) -> std::io::Result<()> {
+pub(crate) fn sync_file(path: &Path) -> std::io::Result<()> {
+    if !crate::faults::flushes() {
+        return Ok(());
+    }
     // Windows only flushes through a handle that may write, and elsewhere a
     // read-only file can only be opened for reading.
     let file = if cfg!(windows) {
@@ -273,13 +272,15 @@ fn sync_file(path: &Path) -> std::io::Result<()> {
 
 /// Flushes a directory entry change (the rename) to disk. Best effort:
 /// some filesystems don't support syncing directories.
-fn sync_dir(dir: &Path) {
-    if let Ok(handle) = File::open(dir) {
+pub(crate) fn sync_dir(dir: &Path) {
+    if crate::faults::flushes()
+        && let Ok(handle) = File::open(dir)
+    {
         let _ = handle.sync_all();
     }
 }
 
-fn unique_path(path: &Path) -> PathBuf {
+pub(crate) fn unique_path(path: &Path) -> PathBuf {
     if !path.exists() {
         return path.to_path_buf();
     }
@@ -294,7 +295,7 @@ fn unique_path(path: &Path) -> PathBuf {
 }
 
 /// `YYYY-MM-DD_HH-MM-SS.mmm` in UTC, sortable and safe in file names.
-pub(crate) fn timestamp_folder_name(time: std::time::SystemTime) -> String {
+pub fn timestamp_folder_name(time: std::time::SystemTime) -> String {
     let since_epoch = time
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
@@ -443,49 +444,28 @@ mod tests {
     }
 
     #[test]
-    fn backups_land_in_timestamped_folders_without_overwriting() {
+    fn renames_and_moves_to_backups_without_losing_a_file() {
         let dir = TempDir::new().expect("tempdir");
-        let source = dir.path().join("collection.nml");
-        std::fs::write(&source, b"v1").expect("seed");
-        let backups = dir.path().join("backups");
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::write(&a, b"a").expect("seed");
+        std::fs::write(&b, b"b").expect("seed");
         let roots = ProtectedRoots::none();
-
-        let first = backup_file(&roots, &source, &backups).expect("backup");
-        std::fs::write(&source, b"v2").expect("change");
-        let second = backup_file(&roots, &source, &backups).expect("backup");
-        assert_ne!(first, second);
-        assert_eq!(std::fs::read(&first).expect("read"), b"v1");
-        assert_eq!(std::fs::read(&second).expect("read"), b"v2");
-        assert!(first.starts_with(&backups));
-    }
-
-    #[test]
-    fn backs_up_several_files_into_one_folder() {
-        let dir = TempDir::new().expect("tempdir");
-        let db = dir.path().join("master.db");
-        let wal = dir.path().join("master.db-wal");
-        std::fs::write(&db, b"db").expect("seed");
-        std::fs::write(&wal, b"wal").expect("seed");
-        let backups = dir.path().join("backups");
-        let roots = ProtectedRoots::none();
-        let folder = backup_files(&roots, &[&db, &wal], &backups).expect("backup");
-        assert!(folder.starts_with(&backups));
-        assert_eq!(
-            std::fs::read(folder.join("master.db")).expect("read"),
-            b"db"
-        );
-        assert_eq!(
-            std::fs::read(folder.join("master.db-wal")).expect("read"),
-            b"wal"
-        );
-        let again = backup_files(&roots, &[&db], &backups).expect("backup again");
-        assert_ne!(folder, again);
-
-        let protected = ProtectedRoots::new([backups.clone()]);
         assert!(matches!(
-            backup_files(&protected, &[&db], &backups),
-            Err(FsError::Protected { .. })
+            rename_guarded(&roots, &a, &b),
+            Err(FsError::Changed { .. })
         ));
+        let backups = dir.path().join("backups");
+        let moved = move_to_backups(&roots, &b, &backups).expect("move");
+        assert!(moved.starts_with(&backups));
+        assert_eq!(std::fs::read(moved).expect("read"), b"b");
+        rename_guarded(&roots, &a, &b).expect("rename");
+        assert_eq!(std::fs::read(&b).expect("read"), b"a");
+
+        let protected = ProtectedRoots::new([dir.path().to_path_buf()]);
+        assert!(rename_guarded(&protected, &b, &a).is_err());
+        assert!(move_to_backups(&protected, &b, &backups).is_err());
+        assert!(remove_guarded(&protected, &b).is_err());
+        assert!(b.exists());
     }
 
     #[test]

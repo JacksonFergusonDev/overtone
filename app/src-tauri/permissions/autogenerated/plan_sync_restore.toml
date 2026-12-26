@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-plan-sync-restore"
+description = "Enables the plan_sync_restore command without any pre-configured scope."
+commands.allow = ["plan_sync_restore"]
+
+[[permission]]
+identifier = "deny-plan-sync-restore"
+description = "Denies the plan_sync_restore command without any pre-configured scope."
+commands.deny = ["plan_sync_restore"]

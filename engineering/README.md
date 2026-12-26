@@ -29,6 +29,7 @@
 - [Lossless conversion to FLAC](decisions/lossless-conversion.md)
 - [Player compatibility for USB exports](decisions/player-compatibility.md)
 - [DJ software sync: Serato, Rekordbox, and Traktor Rust ecosystems](decisions/dj-software-sync.md)
+- [Interrupted writes to DJ software and restoring backups](decisions/interrupted-writes.md)
 - [QR codes for pairing a phone](decisions/pairing-qr-codes.md)
 - [Home server: binary, ingest, and safety](decisions/home-server.md)
 - [Home server: pairing from the terminal](decisions/home-server-pairing.md)

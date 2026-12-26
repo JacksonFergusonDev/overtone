@@ -25,6 +25,7 @@ overtone-model.workspace = true
 overtone-sync-rekordbox = { workspace = true, optional = true }
 overtone-sync-serato = { workspace = true, optional = true }
 overtone-sync-traktor = { workspace = true, optional = true }
+blake3.workspace = true
 caseless.workspace = true
 rayon.workspace = true
 serde.workspace = true
@@ -40,6 +41,7 @@ walkdir.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+overtone-fs = { workspace = true, features = ["fault-injection"] }
 overtone-sync-rekordbox = { workspace = true, features = ["fixture"] }
 overtone-testkit.workspace = true
 sevenz-rust2 = { workspace = true, features = ["compress"] }

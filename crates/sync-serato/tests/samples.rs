@@ -7,13 +7,41 @@
 //!     cargo test -p overtone-sync-serato --test samples -- --ignored --nocapture
 //! ```
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use overtone_fs::ProtectedRoots;
+use overtone_fs::backup::BackupManifest;
+use overtone_fs::journal::{JournalLock, WriteSet};
 use overtone_sync_serato::{
-    CrateFile, DesiredCrate, FileAction, NewOrder, RunningCheck, apply, parse_crate_filename,
-    plan_sync,
+    CrateBackup, CrateFile, DesiredCrate, FileAction, NewOrder, parse_crate_filename, plan_restore,
+    plan_sync, write_set,
 };
+
+/// Makes a planned write and returns its backup folder.
+fn write(set: WriteSet, backups: &Path) -> PathBuf {
+    let roots = ProtectedRoots::none();
+    let lock = JournalLock::acquire(&roots, &backups.with_file_name("journal")).unwrap();
+    let mut write = lock.begin(&roots, backups, set).unwrap();
+    write.apply(&roots, &|| Ok(())).unwrap();
+    let folder = write.backup_dir().unwrap().to_path_buf();
+    write.close().unwrap();
+    folder
+}
+
+/// Every file under a `_Serato_` folder.
+fn contents(serato: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = Vec::new();
+    for dir in [serato.to_path_buf(), serato.join("Subcrates")] {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                files.push((path.clone(), std::fs::read(path).unwrap()));
+            }
+        }
+    }
+    files.sort();
+    files
+}
 
 fn samples_dir() -> PathBuf {
     let dir = std::env::var_os("OVERTONE_SERATO_SAMPLES")
@@ -139,13 +167,10 @@ fn end_to_end_sync_into_a_copy() {
             .iter()
             .all(|f| matches!(f.action, FileAction::Create { .. }))
     );
-    let report = apply(
-        &plan,
-        &ProtectedRoots::none(),
-        &temp.path().join("backups"),
-        RunningCheck::Skip,
-    )
-    .unwrap();
+    let backups = temp.path().join("backups");
+    let original_files = contents(&serato);
+    let (set, report) = write_set(&plan).unwrap();
+    let first_backup = write(set.unwrap(), &backups);
     println!("{report:#?}");
     assert_eq!(
         report.created.len(),
@@ -211,19 +236,26 @@ fn end_to_end_sync_into_a_copy() {
         .map(|f| f.filename.as_str())
         .collect();
     assert_eq!(deleted, ["Overtone%%Warmup.crate"]);
-    let report = apply(
-        &drop_plan,
-        &ProtectedRoots::none(),
-        &temp.path().join("backups"),
-        RunningCheck::Skip,
-    )
-    .unwrap();
-    assert!(
-        report
-            .backup_dir
-            .unwrap()
-            .join("Overtone%%Warmup.crate")
-            .exists()
-    );
+    let synced_files = contents(&serato);
+    let (set, _) = write_set(&drop_plan).unwrap();
+    let second_backup = write(set.unwrap(), &backups);
+    assert!(second_backup.join("Overtone%%Warmup.crate").exists());
     assert!(!subcrates.join("Overtone%%Warmup.crate").exists());
+
+    // Restoring each backup gives the files from before that sync, byte for
+    // byte, and the restore's own backup undoes it again.
+    let restore = |folder: &Path| {
+        let manifest = BackupManifest::read(folder).unwrap().unwrap();
+        let backup = CrateBackup::read(folder, &manifest).unwrap();
+        let restore = plan_restore(&serato, "Overtone", &backup).unwrap();
+        write(restore.write.unwrap(), &backups)
+    };
+    let dropped_files = contents(&serato);
+    restore(&second_backup);
+    assert_eq!(contents(&serato), synced_files);
+    let undo = restore(&first_backup);
+    assert_eq!(contents(&serato), original_files);
+    restore(&undo);
+    assert_eq!(contents(&serato), synced_files);
+    assert_ne!(synced_files, dropped_files);
 }

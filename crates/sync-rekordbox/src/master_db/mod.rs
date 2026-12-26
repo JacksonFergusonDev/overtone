@@ -26,6 +26,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::RekordboxError;
 
 mod apply;
+mod compare;
 #[cfg(any(test, feature = "fixture"))]
 pub mod fixture;
 mod plan;
@@ -33,6 +34,7 @@ mod plan;
 mod tests;
 
 pub use apply::{ApplyOutcome, OutsideRows, apply, verify};
+pub use compare::{DbDiff, TableDiff, compare};
 pub use plan::{
     DesiredTag, DesiredTagState, ExistingTag, MyTagPlan, SongTagRemoval, TagAssignment, plan,
 };

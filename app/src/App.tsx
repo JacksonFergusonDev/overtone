@@ -39,6 +39,7 @@ import { loadLibrary, useLibrary } from "./store/library";
 import { restoreVolume, subscribeMediaCommands } from "./store/player";
 import { refreshSets, useSets } from "./store/sets";
 import { notifyError } from "./store/toasts";
+import { recoverSyncsAtStart } from "./store/syncRecovery";
 import { setView, useUi, VIEW_NAMES, type View } from "./store/ui";
 import { useVisualizer } from "./store/visualizer";
 import { openStageAfterLaunch } from "./lib/visualizer/appStage";
@@ -175,6 +176,7 @@ export default function App() {
   useEffect(() => {
     void loadLibrary();
     void loadAppleFeatures();
+    if (!isAndroid()) void recoverSyncsAtStart();
     subscribeMediaCommands();
     restoreVolume();
   }, []);

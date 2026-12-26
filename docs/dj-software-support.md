@@ -38,6 +38,20 @@ Quit Rekordbox first, including `rekordboxAgent` (its menu bar icon), or the com
 
 Tracks must already be in your Rekordbox collection. Overtone matches them by file path and lists the ones Rekordbox doesn't have as skipped; import those in Rekordbox, then sync again.
 
-Before writing, Overtone backs up `master.db`, its `-wal` and `-shm` files, and `masterPlaylists6.xml` into `backups/rekordbox-db/` in Overtone's data folder. It edits a copy, checks the copy, and only then replaces the database. If the tags already match, it writes nothing. To undo a sync, quit Rekordbox and copy the backed-up files back into `~/Library/Pioneer/rekordbox/`, deleting any `master.db-wal` and `master.db-shm` there first.
+Before writing, Overtone backs up `master.db`, its `-wal` and `-shm` files, and `masterPlaylists6.xml` into `backups/rekordbox-db/` in Overtone's data folder. It edits a copy, checks the copy, and only then replaces the database. If the tags already match, it writes nothing. To undo a sync, see [Restore a backup](#restore-a-backup).
+
+## Restore a backup
+
+You can put back the Serato, Rekordbox, or Traktor files a sync replaced. Quit the DJ app first.
+
+1. Run `overtone-cli sync history` to find the sync's ID.
+2. Run `overtone-cli sync restore <ID>` to see what would change, including anything you changed in the DJ app since that you would lose. This writes nothing.
+3. Run `overtone-cli sync restore <ID> --write` to restore.
+
+Instead of an ID, you can give the path of a backup folder. Overtone checks the backup, then backs up the current files, so you can undo a restore the same way.
+
+For Serato, only crates under `Overtone` go back; your other crates stay as they are. For Rekordbox and Traktor, the whole database or collection goes back, including cues and playlists you changed since the sync. The preview counts those.
+
+If your computer stops during a sync, Overtone finishes or undoes that sync before the next one writes. `overtone-cli sync recover` lists such syncs, `sync recover --write` settles them now, and `sync recover --keep <ID>` keeps the files as they are when Overtone can't tell what is right.
 
 For crate evaluations, format details, and database safety rules, see [DJ software sync](../engineering/decisions/dj-software-sync.md).

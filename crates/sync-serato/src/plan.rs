@@ -141,9 +141,9 @@ struct Wanted {
     tracks: Option<Vec<String>>,
 }
 
-struct Existing {
-    filename: String,
-    segments: Vec<String>,
+pub(crate) struct Existing {
+    pub(crate) filename: String,
+    pub(crate) segments: Vec<String>,
 }
 
 /// Plans the sync of `desired` crates into `serato_dir`. Nothing is written.
@@ -352,7 +352,7 @@ pub fn plan_sync(
 }
 
 /// Crate files already in `Subcrates`, keyed by [`name_key`].
-fn list_existing(dir: &Path) -> Result<HashMap<String, Existing>, SeratoError> {
+pub(crate) fn list_existing(dir: &Path) -> Result<HashMap<String, Existing>, SeratoError> {
     let mut found = HashMap::new();
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,

@@ -8,8 +8,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use overtone_fs::{FsError, ProtectedRoots};
-use overtone_library::{Library, SyncStatus};
+use overtone_fs::journal::{FileRole, NewContent, WriteFile, WriteSet};
+use overtone_fs::{Digest, FsError, ProtectedRoots};
+use overtone_library::Library;
 use overtone_model::{DjApp, Track, VibePath};
 use overtone_sync_rekordbox::{self as rekordbox, PlaylistNode, RekordboxXml, XmlTrack};
 use overtone_sync_serato as serato;
@@ -17,6 +18,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::CoreError;
+use crate::dj_write::{ClosedCheck, SyncFolders, WriteKind, Writer, ensure_app_closed};
 
 /// Name of the top-level crate or playlist folder Overtone manages.
 pub const ROOT_FOLDER: &str = serato::DEFAULT_ROOT_CRATE;
@@ -44,15 +46,17 @@ pub fn desired_crates(library: &Library) -> Result<Vec<serato::DesiredCrate>, Co
         .collect())
 }
 
-/// `path`, or the file it leads to when it is a link. Replacing a file by
-/// renaming over it would otherwise turn a link into a separate copy.
+/// `path`, or the file it leads to when it is a link, as an absolute path.
+/// Replacing a file by renaming over it would otherwise turn a link into a
+/// separate copy, and an interrupted write is finished by a later run that
+/// may start in another folder.
 pub(crate) fn link_target(path: &Path) -> PathBuf {
     if path.is_symlink()
         && let Ok(target) = std::fs::canonicalize(path)
     {
         return target;
     }
-    path.to_path_buf()
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Plans a Serato sync without writing anything.
@@ -71,7 +75,8 @@ pub fn plan_serato(
     let home = overtone_fs::paths::home_dir().ok_or(CoreError::NoDataDir)?;
     if let Some(dir) = serato_dir {
         let desired = desired_crates(library)?;
-        return Ok(vec![serato::plan_sync(dir, &home, ROOT_FOLDER, &desired)?]);
+        let dir = std::path::absolute(dir).map_err(|err| FsError::io(dir, err))?;
+        return Ok(vec![serato::plan_sync(&dir, &home, ROOT_FOLDER, &desired)?]);
     }
     plan_serato_volumes(library, &home, Path::new("/Volumes"))
 }
@@ -162,59 +167,85 @@ pub fn apply_serato(
     plans: &[serato::SeratoSyncPlan],
     roots: &ProtectedRoots,
 ) -> Result<SeratoSyncReport, CoreError> {
-    let backups = overtone_fs::paths::backups_dir()
-        .ok_or(CoreError::NoDataDir)?
-        .join("serato");
-    apply_serato_with(library, plans, &backups, roots, &serato::serato_running)
+    apply_serato_with(
+        library,
+        plans,
+        &SyncFolders::standard()?,
+        roots,
+        &ensure_app_closed,
+    )
 }
 
-/// [`apply_serato`] with an explicit backup folder and process check.
-fn apply_serato_with(
+/// [`apply_serato`] with explicit folders and process check.
+pub fn apply_serato_with(
     library: &Library,
     plans: &[serato::SeratoSyncPlan],
-    backups: &Path,
+    folders: &SyncFolders,
     roots: &ProtectedRoots,
-    running: &dyn Fn() -> bool,
+    closed: ClosedCheck<'_>,
 ) -> Result<SeratoSyncReport, CoreError> {
-    let ensure_closed = || {
-        if running() {
-            return Err(serato::SeratoError::SeratoRunning);
-        }
-        Ok(())
-    };
-    ensure_closed()?;
+    closed(DjApp::Serato)?;
+    let writer = Writer::new(library, folders, roots, closed)?;
     let mut failure = None;
-    let mut folders = Vec::new();
+    let mut reports = Vec::new();
     for plan in plans {
         // Again for each folder, since the ones before took a while.
-        ensure_closed()?;
-        let target = plan.serato_dir.display().to_string();
-        let run = library.start_sync_run(DjApp::Serato, &target, false)?;
-        match serato::apply(plan, roots, backups, serato::RunningCheck::Skip) {
-            Ok(report) => {
-                let summary = serde_json::to_string(&report).ok();
-                let backup = report.backup_dir.as_ref().map(|p| p.display().to_string());
-                library.finish_sync_run(
-                    run,
-                    SyncStatus::Succeeded,
-                    backup.as_deref(),
-                    summary.as_deref(),
-                )?;
-                folders.push(SeratoFolderReport {
-                    serato_dir: plan.serato_dir.clone(),
-                    report,
-                });
-            }
+        closed(DjApp::Serato)?;
+        match apply_serato_folder(&writer, plan) {
+            Ok(report) => reports.push(SeratoFolderReport {
+                serato_dir: plan.serato_dir.clone(),
+                report,
+            }),
             Err(err) => {
-                library.finish_sync_run(run, SyncStatus::Failed, None, Some(&err.to_string()))?;
                 failure.get_or_insert(err);
             }
         }
     }
-    if let Some(err) = failure {
-        return Err(err.into());
+    match failure {
+        Some(err) => Err(err),
+        None => Ok(SeratoSyncReport { folders: reports }),
     }
-    Ok(SeratoSyncReport { folders })
+}
+
+fn apply_serato_folder(
+    writer: &Writer<'_>,
+    plan: &serato::SeratoSyncPlan,
+) -> Result<serato::ApplyReport, CoreError> {
+    writer.settle_target(&plan.serato_dir)?;
+    let target = plan.serato_dir.display().to_string();
+    let run = writer
+        .library
+        .start_sync_run(DjApp::Serato, &target, false)?;
+    let written = serato::write_set(plan)
+        .map_err(CoreError::from)
+        .and_then(|(set, report)| {
+            let written = set
+                .map(|set| writer.write(WriteKind::Serato, run, &report, false, set))
+                .transpose()
+                .map_err(serato_changed)?;
+            Ok((written, report))
+        });
+    let (written, mut report) = match written {
+        Ok(written) => written,
+        Err(err) => return Err(writer.fail(run, err)),
+    };
+    report.backup_dir = written
+        .as_ref()
+        .and_then(|written| written.backup_dir().map(Path::to_path_buf));
+    writer.succeed(run, written, report.backup_dir.as_deref(), &report)?;
+    Ok(report)
+}
+
+/// Says what to do about a crate that changed after the preview.
+pub(crate) fn serato_changed(err: CoreError) -> CoreError {
+    match err {
+        CoreError::Fs(FsError::Changed { path }) => serato::SeratoError::StalePlan(format!(
+            "{} changed since the plan was made; plan again before applying",
+            path.display()
+        ))
+        .into(),
+        err => err,
+    }
 }
 
 /// What makes two spellings of a vibe's name the same vibe.
@@ -431,16 +462,17 @@ fn collect_playlists(
 }
 
 fn rekordbox_path(path: Option<&Path>) -> Result<PathBuf, CoreError> {
-    match path {
-        Some(path) => Ok(path.to_path_buf()),
-        None => overtone_fs::paths::rekordbox_xml_path().ok_or(CoreError::NoDataDir),
-    }
+    let path = match path {
+        Some(path) => path.to_path_buf(),
+        None => overtone_fs::paths::rekordbox_xml_path().ok_or(CoreError::NoDataDir)?,
+    };
+    Ok(link_target(&path))
 }
 
 /// Reads the file at `path`, if any.
-fn read_existing(path: &Path) -> Result<Option<String>, CoreError> {
+pub(crate) fn read_existing(path: &Path) -> Result<Option<Vec<u8>>, CoreError> {
     match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+        Ok(bytes) => Ok(Some(bytes)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(FsError::io(path, err).into()),
     }
@@ -449,14 +481,14 @@ fn read_existing(path: &Path) -> Result<Option<String>, CoreError> {
 struct Prepared {
     path: PathBuf,
     xml: String,
-    existing: Option<String>,
+    existing: Option<Vec<u8>>,
     track_count: usize,
     playlists: Vec<RekordboxPlaylistSummary>,
 }
 
 impl Prepared {
     fn changed(&self) -> bool {
-        self.existing.as_deref() != Some(self.xml.as_str())
+        self.existing.as_deref() != Some(self.xml.as_bytes())
     }
 }
 
@@ -501,79 +533,89 @@ pub fn export_rekordbox_xml(
     path: Option<&Path>,
     roots: &ProtectedRoots,
 ) -> Result<RekordboxExportReport, CoreError> {
-    let backups = overtone_fs::paths::backups_dir()
-        .ok_or(CoreError::NoDataDir)?
-        .join("rekordbox");
-    export_rekordbox_xml_with_backups(library, path, &backups, roots)
+    export_rekordbox_xml_with(library, path, &SyncFolders::standard()?, roots)
 }
 
-/// [`export_rekordbox_xml`] with an explicit backup folder.
-pub fn export_rekordbox_xml_with_backups(
+/// [`export_rekordbox_xml`] with explicit folders.
+pub fn export_rekordbox_xml_with(
     library: &Library,
     path: Option<&Path>,
-    backups_dir: &Path,
+    folders: &SyncFolders,
     roots: &ProtectedRoots,
 ) -> Result<RekordboxExportReport, CoreError> {
+    let writer = Writer::new(library, folders, roots, &ensure_app_closed)?;
+    writer.settle_target(&rekordbox_path(path)?)?;
     let prepared = prepare_rekordbox(library, path)?;
     let target = prepared.path.display().to_string();
     let run = library.start_sync_run(DjApp::Rekordbox, &target, false)?;
-    match write_rekordbox(&prepared, backups_dir, roots) {
-        Ok(backup_path) => {
-            let report = RekordboxExportReport {
-                path: prepared.path.clone(),
-                track_count: prepared.track_count,
-                playlist_count: prepared.playlists.len(),
-                changed: prepared.changed(),
-                backup_path,
-                rekordbox_running: rekordbox::rekordbox_running(),
-            };
-            let summary = serde_json::to_string(&report).ok();
-            let backup = report.backup_path.as_ref().map(|p| p.display().to_string());
-            library.finish_sync_run(
-                run,
-                SyncStatus::Succeeded,
-                backup.as_deref(),
-                summary.as_deref(),
-            )?;
-            Ok(report)
-        }
-        Err(err) => {
-            library.finish_sync_run(run, SyncStatus::Failed, None, Some(&err.to_string()))?;
-            Err(err)
-        }
+    let mut report = RekordboxExportReport {
+        path: prepared.path.clone(),
+        track_count: prepared.track_count,
+        playlist_count: prepared.playlists.len(),
+        changed: prepared.changed(),
+        backup_path: None,
+        rekordbox_running: rekordbox::rekordbox_running(),
+    };
+    let written = match report
+        .changed
+        .then(|| {
+            let set = single_file(
+                WriteKind::RekordboxXml,
+                &prepared.path,
+                prepared.existing.as_deref(),
+                prepared.xml.into_bytes(),
+            );
+            writer.write(WriteKind::RekordboxXml, run, &report, false, set)
+        })
+        .transpose()
+    {
+        Ok(written) => written,
+        Err(err) => return Err(writer.fail(run, err)),
+    };
+    report.backup_path = written
+        .as_ref()
+        .and_then(|written| backed_up_file(written.backup_dir()?, &report.path));
+    writer.succeed(run, written, report.backup_path.as_deref(), &report)?;
+    Ok(report)
+}
+
+/// The write that replaces one file whose contents were `existing`.
+pub(crate) fn single_file(
+    kind: WriteKind,
+    path: &Path,
+    existing: Option<&[u8]>,
+    new: Vec<u8>,
+) -> WriteSet {
+    WriteSet {
+        kind: kind.name().to_owned(),
+        target: path.to_path_buf(),
+        details: serde_json::Value::Null,
+        files: vec![WriteFile {
+            path: path.to_path_buf(),
+            backup_name: file_name(path),
+            expected: existing.map(Digest::of_bytes),
+            role: FileRole::Tracked,
+        }],
+        steps: vec![(0, NewContent::Bytes(new))],
+        always_back_up: false,
     }
 }
 
-/// Backs up and replaces the file unless it already matches. Returns the
-/// backup's path when one was made.
-fn write_rekordbox(
-    prepared: &Prepared,
-    backups_dir: &Path,
-    roots: &ProtectedRoots,
-) -> Result<Option<PathBuf>, CoreError> {
-    if !prepared.changed() {
-        return Ok(None);
-    }
-    roots.check(&prepared.path)?;
-    if let Some(parent) = prepared.path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|err| FsError::io(parent, err))?;
-    }
-    let backup = if prepared.existing.is_some() {
-        Some(overtone_fs::backup_file(
-            roots,
-            &prepared.path,
-            backups_dir,
-        )?)
-    } else {
-        None
-    };
-    overtone_fs::write_atomic_guarded(roots, &prepared.path, prepared.xml.as_bytes())?;
-    Ok(backup)
+pub(crate) fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Where a backup folder holds the copy of `path`.
+pub(crate) fn backed_up_file(folder: &Path, path: &Path) -> Option<PathBuf> {
+    Some(folder.join(path.file_name()?))
 }
 
 #[cfg(test)]
 mod tests {
-    use overtone_library::ScannedTrack;
+    use overtone_library::{ScannedTrack, SyncStatus};
     use overtone_model::{AudioFormat, AudioProperties, TrackTags};
     use tempfile::TempDir;
 
@@ -662,7 +704,7 @@ mod tests {
         let dir = TempDir::new().expect("tempdir");
         let library = rekordbox_library(&dir);
         let out = dir.path().join("out/rekordbox.xml");
-        let backups = dir.path().join("backups");
+        let folders = SyncFolders::under(dir.path());
         let roots = ProtectedRoots::none();
 
         let plan = plan_rekordbox_export(&library, Some(&out)).expect("plan");
@@ -671,15 +713,15 @@ mod tests {
         assert_eq!(plan.playlists[0].path, ["Dubs", "Dubs"]);
         assert!(!out.exists(), "planning writes nothing");
 
-        let first = export_rekordbox_xml_with_backups(&library, Some(&out), &backups, &roots)
-            .expect("export");
+        let first =
+            export_rekordbox_xml_with(&library, Some(&out), &folders, &roots).expect("export");
         assert!(first.changed);
         assert_eq!(first.backup_path, None);
         let xml = std::fs::read_to_string(&out).expect("read");
         let parsed = rekordbox::parse_xml(&xml).expect("parse");
         assert_eq!(parsed, rekordbox_document(&library).expect("doc"));
 
-        let second = export_rekordbox_xml_with_backups(&library, Some(&out), &backups, &roots)
+        let second = export_rekordbox_xml_with(&library, Some(&out), &folders, &roots)
             .expect("export again");
         assert!(!second.changed);
         assert_eq!(second.backup_path, None);
@@ -693,11 +735,11 @@ mod tests {
         library
             .create_vibe(&"Peak".parse().expect("vibe"))
             .expect("vibe");
-        let third = export_rekordbox_xml_with_backups(&library, Some(&out), &backups, &roots)
+        let third = export_rekordbox_xml_with(&library, Some(&out), &folders, &roots)
             .expect("export changed");
         assert!(third.changed);
         let backup = third.backup_path.expect("backup of the old file");
-        assert!(backup.starts_with(&backups));
+        assert!(backup.starts_with(&folders.backups));
         assert_eq!(std::fs::read_to_string(backup).expect("backup"), xml);
         assert_ne!(std::fs::read_to_string(&out).expect("read"), xml);
     }
@@ -737,14 +779,15 @@ mod tests {
             "planning writes nothing"
         );
 
-        let backups = dir.path().join("backups");
-        let report = serato::apply(
-            &plans[0],
+        let report = apply_serato_with(
+            &library,
+            &plans,
+            &SyncFolders::under(dir.path()),
             &ProtectedRoots::none(),
-            &backups,
-            serato::RunningCheck::Skip,
+            &|_| Ok(()),
         )
         .expect("apply");
+        let report = &report.folders[0].report;
         assert!(
             report
                 .created
@@ -842,9 +885,9 @@ mod tests {
         apply_serato_with(
             &library,
             &plans,
-            &dir.path().join("backups"),
+            &SyncFolders::under(dir.path()),
             &ProtectedRoots::none(),
-            &|| false,
+            &|_| Ok(()),
         )
         .expect("apply");
         let left = |folder: &Path| -> Vec<String> {
@@ -874,9 +917,9 @@ mod tests {
         let err = apply_serato_with(
             &library,
             &plans,
-            &dir.path().join("backups"),
+            &SyncFolders::under(dir.path()),
             &ProtectedRoots::new([folders[0].clone()]),
-            &|| false,
+            &|_| Ok(()),
         )
         .expect_err("the first is protected");
         assert_eq!(err.code(), "protected_path");
@@ -886,11 +929,14 @@ mod tests {
         let err = apply_serato_with(
             &library,
             &plans[..1],
-            &dir.path().join("backups"),
+            &SyncFolders::under(dir.path()),
             &ProtectedRoots::none(),
-            &|| {
+            &|_| {
                 checks.set(checks.get() + 1);
-                checks.get() > 1
+                if checks.get() > 1 {
+                    return Err(serato::SeratoError::SeratoRunning.into());
+                }
+                Ok(())
             },
         )
         .expect_err("Serato started");

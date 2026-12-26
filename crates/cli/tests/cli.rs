@@ -9,6 +9,8 @@ fn cli(dir: &TempDir) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_overtone-cli"));
     command
         .env("OVERTONE_DATA_DIR", dir.path().join("data"))
+        // So that nothing looks at the DJ software's real files.
+        .env("HOME", dir.path().join("home"))
         .env_remove("OVERTONE_LIBRARY");
     command
 }
@@ -144,6 +146,114 @@ fn serato_dry_run_writes_nothing_and_sync_writes_crates() {
     assert!(ok, "{report}");
     assert!(serato.join("Subcrates/Overtone%%Dubs%%Deep.crate").exists());
     assert!(serato.join("Subcrates/Overtone.crate").exists());
+}
+
+#[test]
+fn a_sync_is_listed_and_restored_from_its_backup() {
+    let dir = TempDir::new().expect("tempdir");
+    let nml = dir.path().join("collection.nml");
+    let original = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\" ?>\n<NML VERSION=\"20\"><COLLECTION ENTRIES=\"0\"></COLLECTION>\n<PLAYLISTS><NODE TYPE=\"FOLDER\" NAME=\"$ROOT\"><SUBNODES COUNT=\"0\"></SUBNODES>\n</NODE>\n</PLAYLISTS>\n</NML>\n";
+    std::fs::write(&nml, original).expect("write");
+    let nml_arg = nml.to_str().expect("utf8");
+    let (ok, _) = run_json(&dir, &["vibe", "create", "Dubs"]);
+    assert!(ok);
+    let (ok, report) = run_json(&dir, &["sync", "traktor", "--collection", nml_arg]);
+    if report["error"]["code"] == "dj_app_running" {
+        return;
+    }
+    assert!(ok, "{report}");
+    let synced = std::fs::read_to_string(&nml).expect("read");
+    assert_ne!(synced, original);
+
+    let (ok, history) = run_json(&dir, &["sync", "history"]);
+    assert!(ok, "{history}");
+    let run = &history[0];
+    assert_eq!(run["app"], "traktor");
+    assert_eq!(run["backup"]["is_restore"], false);
+    assert!(run["backup"]["size_bytes"].as_u64().expect("size") > 0);
+    let id = run["id"].to_string();
+
+    let (ok, plan) = run_json(&dir, &["sync", "restore", &id]);
+    assert!(ok, "{plan}");
+    assert_eq!(plan["changed"], true);
+    assert_eq!(plan["changes"][0]["name"], "Dubs");
+    assert_eq!(plan["changes"][0]["action"], "remove");
+    assert_eq!(std::fs::read_to_string(&nml).expect("read"), synced);
+
+    let (ok, report) = run_json(&dir, &["sync", "restore", &id, "--write"]);
+    assert!(ok, "{report}");
+    assert_eq!(std::fs::read_to_string(&nml).expect("read"), original);
+    // The restore's backup folder puts the sync back.
+    let backup = report["backup_path"].as_str().expect("backup");
+    let (ok, report) = run_json(&dir, &["sync", "restore", backup, "--write"]);
+    assert!(ok, "{report}");
+    assert_eq!(std::fs::read_to_string(&nml).expect("read"), synced);
+
+    let (ok, err) = run_json(&dir, &["sync", "restore", "999"]);
+    assert!(!ok);
+    assert_eq!(err["error"]["code"], "restore");
+}
+
+#[test]
+fn an_interrupted_write_stays_listed_until_it_is_settled_or_kept() {
+    let dir = TempDir::new().expect("tempdir");
+    let (ok, found) = run_json(&dir, &["sync", "recover"]);
+    assert!(ok);
+    assert_eq!(found, serde_json::json!([]));
+
+    let folder = dir.path().join("data/journal/1");
+    std::fs::create_dir_all(&folder).expect("mkdir");
+    std::fs::write(folder.join("journal.json"), b"{").expect("write");
+    let (ok, found) = run_json(&dir, &["sync", "recover"]);
+    assert!(ok, "{found}");
+    assert_eq!(found[0]["state"], "needs_decision");
+    let (ok, found) = run_json(&dir, &["sync", "recover", "--write"]);
+    assert!(!ok, "it can't be settled");
+    assert_eq!(found[0]["id"], "1");
+    let (ok, _) = run_json(&dir, &["sync", "recover", "--keep", "1"]);
+    assert!(ok);
+    assert!(!folder.exists());
+    let (ok, _) = run_json(&dir, &["sync", "recover", "--keep", "1"]);
+    assert!(!ok, "there is no such write anymore");
+}
+
+#[test]
+fn recovering_says_when_another_overtone_is_writing() {
+    let dir = TempDir::new().expect("tempdir");
+    let folder = dir.path().join("data/journal/1");
+    std::fs::create_dir_all(&folder).expect("mkdir");
+    std::fs::write(folder.join("journal.json"), b"{").expect("write");
+    let lock = std::fs::File::create(dir.path().join("data/journal/lock")).expect("lock file");
+    lock.lock().expect("lock");
+    for args in [&["sync", "recover", "--write"][..], &["sync", "recover"]] {
+        let (ok, found) = run_json(&dir, args);
+        assert!(!ok, "{args:?}: {found}");
+        assert_eq!(found["error"]["code"], "sync_busy", "{args:?}");
+    }
+    // A preview still works, and says why it may be out of date.
+    let output = cli(&dir)
+        .args(["sync", "rekordbox", "--dry-run"])
+        .output()
+        .expect("run cli");
+    assert!(output.status.success(), "{output:?}");
+    let notes = String::from_utf8_lossy(&output.stderr);
+    assert!(notes.contains("another Overtone"), "{notes}");
+    assert!(!notes.contains("stopped partway"), "{notes}");
+    assert!(folder.exists());
+}
+
+/// Every command here runs with the temporary folder as its home.
+#[test]
+fn recovery_looks_for_rekordbox_in_the_tests_own_home() {
+    let dir = TempDir::new().expect("tempdir");
+    let rekordbox = dir.path().join("home/Library/Pioneer/rekordbox");
+    std::fs::create_dir_all(&rekordbox).expect("mkdir");
+    std::fs::write(rekordbox.join("master.db-wal.overtone-stale"), b"wal").expect("write");
+    let (ok, found) = run_json(&dir, &["sync", "recover"]);
+    assert!(ok, "{found}");
+    let target = found[0]["target"].as_str().expect("one that was left");
+    assert!(target.ends_with("rekordbox/master.db"), "{target}");
+    assert_eq!(found.as_array().map(Vec::len), Some(1), "{found}");
 }
 
 #[test]
