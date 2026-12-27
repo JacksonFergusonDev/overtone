@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use overtone_fs::FsError;
 use overtone_library::Library;
-use overtone_model::{Track, TrackId, VibePath};
+use overtone_model::{Track, TrackId, Vibe, VibePath};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -170,12 +170,11 @@ fn select(
     library: &Library,
     profile: &UsbProfile,
     selection: &UsbSelection,
-) -> Result<(Vec<Track>, TrackFolders, String), CoreError> {
+) -> Result<(Vec<Track>, TrackFolders, Option<Vibe>), CoreError> {
     let mut folders: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
-    let mut title = profile.name.clone();
-    if let Some(id) = selection.vibe_id {
-        let vibe = library.vibe(id)?;
-        title = vibe.path.name().to_string();
+    let vibe = selection.vibe_id.map(|id| library.vibe(id)).transpose()?;
+    if let Some(vibe) = &vibe {
+        let id = vibe.id;
         if profile.layout == UsbLayout::Flat {
             let ids = if profile.recursive {
                 library.tracks_in_vibe_branch(id)?
@@ -206,7 +205,24 @@ fn select(
         .map(|id| library.track(*id))
         .collect::<Result<Vec<_>, _>>()?;
     tracks.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-    Ok((tracks, folders, title))
+    Ok((tracks, folders, vibe))
+}
+
+/// A track and a new subfolder can want the same portable name, including
+/// the extension. Reserve the folders before allocating any file names.
+fn planned_subfolders(folders: &TrackFolders) -> BTreeMap<String, HashSet<String>> {
+    let mut subfolders = BTreeMap::<_, HashSet<_>>::new();
+    for folder in folders.values().flatten() {
+        let mut parent = PathBuf::new();
+        for segment in Path::new(folder) {
+            subfolders
+                .entry(folded(&parent.to_string_lossy()))
+                .or_default()
+                .insert(folded(&segment.to_string_lossy()));
+            parent.push(segment);
+        }
+    }
+    subfolders
 }
 
 fn input_hash(value: &impl Serialize) -> Result<String, CoreError> {
@@ -335,6 +351,7 @@ struct Planner<'a> {
     library: &'a Library,
     manifest: &'a Manifest,
     folders: BTreeMap<String, Folder>,
+    subfolders: BTreeMap<String, HashSet<String>>,
     selected: HashSet<String>,
     view: UsbPlan,
     changes: Vec<Change>,
@@ -352,6 +369,9 @@ impl Planner<'_> {
         let folder_key = folded(parent);
         if !self.folders.contains_key(&folder_key) {
             let mut folder = Folder::read(self.root, parent)?;
+            if let Some(children) = self.subfolders.get(&folder_key) {
+                folder.reserved.extend(children.iter().cloned());
+            }
             for record in self.manifest.records.values() {
                 if let Some(path) = Path::new(&record.path).parent()
                     && folded(&path.to_string_lossy()) == folder_key
@@ -490,8 +510,7 @@ impl Planner<'_> {
     fn playlist(
         &mut self,
         profile: &UsbProfile,
-        selection: &UsbSelection,
-        title: &str,
+        vibe: Option<&Vibe>,
     ) -> Result<Option<PlaylistChange>, CoreError> {
         if !profile.playlist {
             return Ok(None);
@@ -516,9 +535,10 @@ impl Planner<'_> {
         }
         let owner = input_hash(&(
             "playlist",
-            selection.vibe_id,
-            selection.vibe_id.is_none().then(|| folded(&profile.name)),
+            folded(&profile.name),
+            vibe.map(|vibe| vibe.path.slug()),
         ))?;
+        let title = vibe.map_or(profile.name.as_str(), |vibe| vibe.path.name());
         let input = blake3::hash(contents.as_bytes()).to_hex().to_string();
         let Target {
             record,
@@ -591,13 +611,14 @@ pub(super) fn prepare(
         return Err(refusal("Choose a vibe or tracks to export."));
     }
     let manifest = Manifest::read(root)?;
-    let (tracks, mut folders, title) = select(library, profile, selection)?;
+    let (tracks, mut folders, vibe) = select(library, profile, selection)?;
     let compatibility = players::plan_managed_export(library, &tracks, root, &profile.players)?;
     let mut planner = Planner {
         library,
         root,
         manifest: &manifest,
         folders: BTreeMap::new(),
+        subfolders: planned_subfolders(&folders),
         selected: HashSet::new(),
         view: UsbPlan {
             folder: compatibility.folder,
@@ -619,7 +640,7 @@ pub(super) fn prepare(
             .expect("selected track has a folder");
         planner.track(track, plan, parents)?;
     }
-    let playlist = planner.playlist(profile, selection, &title)?;
+    let playlist = planner.playlist(profile, vibe.as_ref())?;
     planner.drive_limits();
     planner.view.retained = manifest
         .records

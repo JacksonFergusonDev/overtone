@@ -204,16 +204,11 @@ export function ManagedUsbExport({
   );
   const [report, setReport] = useState<UsbReport | null>(null);
 
-  const loadProfiles = async () => {
-    try {
-      setProfiles(await backend.usbProfiles());
-    } catch (error) {
-      notifyError(`Couldn't load USB profiles: ${errorMessage(error)}`);
-    }
-  };
+  const handleLoadError = (error: unknown) =>
+    notifyError(`Couldn't load USB profiles: ${errorMessage(error)}`);
 
   useEffect(() => {
-    void loadProfiles();
+    void backend.usbProfiles().then(setProfiles, handleLoadError);
   }, []);
 
   const profile = useMemo(
@@ -264,7 +259,7 @@ export function ManagedUsbExport({
       const saved = await backend.saveUsbProfile(profile);
       setDraft(saved);
       setSelectedName(saved.name);
-      await loadProfiles();
+      await backend.usbProfiles().then(setProfiles, handleLoadError);
       notify(`Saved USB profile ${saved.name}`);
     } catch (error) {
       notifyError(`Couldn't save the USB profile: ${errorMessage(error)}`);
@@ -284,7 +279,7 @@ export function ManagedUsbExport({
     try {
       await backend.deleteUsbProfile(selectedName);
       chooseProfile("");
-      await loadProfiles();
+      await backend.usbProfiles().then(setProfiles, handleLoadError);
     } catch (error) {
       notifyError(`Couldn't remove the USB profile: ${errorMessage(error)}`);
     } finally {

@@ -238,3 +238,103 @@ fn refuses_symlink_targets_and_writes_into_the_library() {
         assert!(preview(&temp.library, &profile, &selection).is_err());
     }
 }
+
+#[test]
+fn reserves_vibe_directories_before_allocating_copy_names() {
+    let mut temp = TempLibrary::new();
+    let parent_track = fixture(&mut temp, "Collide");
+    let child_track = fixture(&mut temp, "Child");
+    let lib = &temp.library;
+    let root = lib
+        .create_vibe(&VibePath::parse("Parent").unwrap())
+        .unwrap();
+    let child = lib
+        .create_vibe(&VibePath::parse("Parent/Collide.flac").unwrap())
+        .unwrap();
+    lib.assign_vibe(&[parent_track], root.id).unwrap();
+    lib.assign_vibe(&[child_track], child.id).unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    let profile = UsbProfile {
+        recursive: true,
+        layout: UsbLayout::VibeFolders,
+        ..profile(drive.path())
+    };
+    let selection = UsbSelection {
+        vibe_id: Some(root.id),
+        track_ids: Vec::new(),
+    };
+    let plan = preview(lib, &profile, &selection).unwrap();
+    assert!(
+        plan.entries
+            .iter()
+            .any(|entry| entry.path.as_deref() == Some("Parent/Collide (2).flac"))
+    );
+    assert!(
+        plan.entries
+            .iter()
+            .any(|entry| entry.path.as_deref() == Some("Parent/Collide.flac/Child.flac"))
+    );
+}
+
+#[test]
+fn playlist_ownership_uses_profile_and_vibe_path() {
+    let first = TempLibrary::new();
+    let second = TempLibrary::new();
+    let first_vibe = first
+        .library
+        .create_vibe(&VibePath::parse("First/Dubs").unwrap())
+        .unwrap();
+    let second_vibe = second
+        .library
+        .create_vibe(&VibePath::parse("Other/Dubs").unwrap())
+        .unwrap();
+    assert_eq!(first_vibe.id, second_vibe.id);
+    let drive = tempfile::tempdir().unwrap();
+    let profile = UsbProfile {
+        playlist: true,
+        ..profile(drive.path())
+    };
+    let selection = UsbSelection {
+        vibe_id: Some(first_vibe.id),
+        track_ids: Vec::new(),
+    };
+    assert!(
+        export(
+            &first.library,
+            &profile,
+            &selection,
+            None,
+            &AtomicBool::new(false),
+            &|_| {}
+        )
+        .unwrap()
+        .playlist_written
+    );
+    let existing = preview(&first.library, &profile, &selection)
+        .unwrap()
+        .playlist
+        .unwrap();
+    assert_eq!(existing.action, UsbAction::Unchanged);
+
+    let another = UsbProfile {
+        name: "Other booth".into(),
+        ..profile.clone()
+    };
+    let separate = preview(&first.library, &another, &selection)
+        .unwrap()
+        .playlist
+        .unwrap();
+    assert_eq!(separate.action, UsbAction::Add);
+    assert_eq!(separate.path.as_deref(), Some("Dubs (2).m3u8"));
+
+    let selection = UsbSelection {
+        vibe_id: Some(second_vibe.id),
+        track_ids: Vec::new(),
+    };
+    let separate = preview(&second.library, &profile, &selection)
+        .unwrap()
+        .playlist
+        .unwrap();
+    assert_eq!(separate.action, UsbAction::Add);
+    assert_eq!(separate.path.as_deref(), Some("Dubs (2).m3u8"));
+}
