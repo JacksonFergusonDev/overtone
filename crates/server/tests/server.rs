@@ -807,7 +807,7 @@ fn downgrade(env: &Env) -> i64 {
         raw.execute_batch(&format!("DROP TRIGGER {name}"))
             .expect("drop trigger");
     }
-    raw.execute_batch("DROP TABLE organization_history; DROP TABLE library_identity;")
+    raw.execute_batch("DROP TABLE organization_history; DROP TABLE organization_delete_paths; DROP TABLE library_identity;")
         .expect("undo migration 32");
     raw.pragma_update(None, "user_version", 31).expect("older");
     31

@@ -2,7 +2,7 @@
 //! devices, remote track mappings + local audio cache state, offline vibe
 //! pins, mobile mutation outbox, and desktop op deduplication.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use overtone_model::{TrackId, UnixMillis, VibeId};
@@ -663,6 +663,51 @@ impl Library {
             .optional()?)
     }
 
+    /// Removes records absent from a complete host catalog, returning only
+    /// the cache paths whose records were deleted. The caller handles files
+    /// after its outer transaction commits.
+    pub fn forget_absent_companion_tracks(
+        &self,
+        host_id: &str,
+        present: &HashSet<i64>,
+    ) -> Result<(usize, Vec<PathBuf>), LibraryError> {
+        let tx = self.write_tx()?;
+        let prefix = format!("companion://{host_id}/");
+        let removed = {
+            let mut stmt = tx.prepare(
+                "SELECT c.track_id, c.remote_track_id, c.cache_path FROM companion_tracks c
+                 JOIN tracks t ON t.id = c.track_id
+                 WHERE c.host_id = ?1 AND substr(t.path, 1, length(?2)) = ?2",
+            )?;
+            let rows = stmt.query_map(params![host_id, prefix], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .filter(|(_, remote, _)| !present.contains(remote))
+                .collect::<Vec<_>>()
+        };
+        if !removed.is_empty() {
+            self.backup_before_bulk_edit()?;
+            let mut delete = tx.prepare("DELETE FROM tracks WHERE id = ?1")?;
+            for (track, _, _) in &removed {
+                delete.execute([track])?;
+            }
+        }
+        tx.commit()?;
+        Ok((
+            removed.len(),
+            removed
+                .into_iter()
+                .filter_map(|(_, _, path)| path.map(PathBuf::from))
+                .collect(),
+        ))
+    }
+
     /// Changes the synthetic path of a companion track after the desktop moved
     /// or renamed its file. Nothing on disk moves.
     pub fn set_companion_track_path(
@@ -824,7 +869,7 @@ impl Library {
         host_id: &str,
         pairs: &HashMap<i64, VibeId>,
     ) -> Result<(), LibraryError> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         tx.execute("DELETE FROM companion_vibes WHERE host_id = ?1", [host_id])?;
         for (remote_id, vibe) in pairs {
             tx.execute(

@@ -195,9 +195,19 @@ fn failed_recovery_rolls_back_earlier_changes_and_their_events() {
     library
         .set_user_field(TrackId(1), MetadataField::Title, Some("Original"))
         .unwrap();
+    library
+        .update_backup_policy(crate::BackupPolicy {
+            max_snapshots: 1,
+            ..Default::default()
+        })
+        .unwrap();
     let backup = library.create_backup().unwrap();
     library
-        .rename_vibe(vibe.id, &"After".parse().unwrap())
+        .conn
+        .execute(
+            "UPDATE vibes SET path = 'After', slug = 'after' WHERE id = ?1",
+            [vibe.id.0],
+        )
         .unwrap();
     library
         .set_user_field(TrackId(1), MetadataField::Title, Some("Wrong"))
@@ -217,9 +227,94 @@ fn failed_recovery_rolls_back_earlier_changes_and_their_events() {
         .map(|change| change.id)
         .collect::<Vec<_>>();
     assert!(library.recover_organization(&backup.id, &selected).is_err());
+    assert_eq!(library.backup_status().unwrap().snapshots, [backup]);
     assert_eq!(library.vibe(vibe.id).unwrap().path.to_string(), "After");
     assert_eq!(
         library.organization_history(None, 100, None).unwrap().len(),
         events
+    );
+}
+
+#[test]
+fn cascade_history_keeps_the_original_vibe_and_track_labels() {
+    let (_dir, mut library) = fixture();
+    let vibe = library.create_vibe(&"Warmup".parse().unwrap()).unwrap();
+    library.assign_vibe(&[TrackId(1)], vibe.id).unwrap();
+    library.delete_vibe(vibe.id).unwrap();
+    let events = library
+        .organization_history(None, 1, Some(OrganizationKind::Membership))
+        .unwrap();
+    assert_eq!(events[0].label, "Warmup");
+    assert_eq!(events[0].track_path.as_deref(), Some("/fixture/one.flac"));
+
+    library
+        .set_user_field(TrackId(1), MetadataField::Title, Some("Mine"))
+        .unwrap();
+    library
+        .set_review(TrackId(1), ReviewStatus::VerifiedOk)
+        .unwrap();
+    library.forget_track(TrackId(1)).unwrap();
+    for kind in [OrganizationKind::Review, OrganizationKind::Override] {
+        let events = library.organization_history(None, 1, Some(kind)).unwrap();
+        assert_eq!(events[0].track_path.as_deref(), Some("/fixture/one.flac"));
+        assert!(events[0].current.is_none());
+    }
+}
+
+#[test]
+fn linked_catalog_changes_are_unavailable_but_local_track_edits_can_be_recovered() {
+    let (_dir, library) = fixture();
+    let vibe = library.create_vibe(&"Shared".parse().unwrap()).unwrap();
+    library
+        .upsert_companion_host("host", "Server", "http://host", "fixture")
+        .unwrap();
+    library
+        .upsert_companion_track(TrackId(1), "host", 4, None)
+        .unwrap();
+    library
+        .conn
+        .execute_batch(
+            "INSERT INTO tracks (id, path, file_size, modified_at, added_at, updated_at)
+           VALUES (3, '/fixture/mirrored.flac', 15, 10, 1, 1);
+         INSERT INTO mirror_tracks (track_id, host_id, remote_track_id, state, linked_at)
+           VALUES (3, 'host', 5, 'linked', 1);",
+        )
+        .unwrap();
+    let saved = library.create_backup().unwrap();
+    library
+        .set_user_field(TrackId(1), MetadataField::Title, Some("Host track"))
+        .unwrap();
+    library
+        .set_user_field(TrackId(2), MetadataField::Title, Some("Local track"))
+        .unwrap();
+    library
+        .rename_vibe(vibe.id, &"Changed".parse().unwrap())
+        .unwrap();
+    library
+        .set_user_field(TrackId(3), MetadataField::Title, Some("Mirrored track"))
+        .unwrap();
+    let changes = library.preview_recovery(&saved.id).unwrap();
+    let blocked = changes.iter().filter(|diff| diff.unavailable.is_some());
+    assert_eq!(blocked.count(), 3);
+    let local = changes
+        .iter()
+        .find(|diff| diff.unavailable.is_none())
+        .unwrap();
+    assert_eq!(local.track_path.as_deref(), Some("/fixture/two.flac"));
+    let remote = changes
+        .iter()
+        .find(|diff| diff.track_path.as_deref() == Some("/fixture/one.flac"))
+        .unwrap();
+    assert!(
+        library
+            .recover_organization(&saved.id, &[local.id.clone(), remote.id.clone()])
+            .is_err()
+    );
+    assert_eq!(
+        library
+            .recover_organization(&saved.id, std::slice::from_ref(&local.id))
+            .unwrap()
+            .applied,
+        1
     );
 }

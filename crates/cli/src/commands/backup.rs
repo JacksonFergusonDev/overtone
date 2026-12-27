@@ -117,14 +117,14 @@ pub fn run(
                 println!(
                     "Archive restored successfully in a temporary library (schema {}).",
                     result.schema_version
-                )
+                );
             });
         }
         BackupCommand::Restore { archive } => {
             let path = overtone_core::library_path(explicit)?;
             let result = backups::restore_new(archive, &path)?;
             out.emit(&result, || {
-                println!("Restored library to {}", path.display())
+                println!("Restored library to {}", path.display());
             });
         }
         _ => {
@@ -179,7 +179,7 @@ fn run_in_library(
                     "Keep up to {} snapshots and {} MiB",
                     policy.max_snapshots,
                     policy.max_bytes / MIB
-                )
+                );
             });
         }
         BackupCommand::Verify { snapshot } => {
@@ -188,7 +188,7 @@ fn run_in_library(
                 println!(
                     "Snapshot restored successfully in a temporary library (schema {}).",
                     verification.schema_version
-                )
+                );
             });
         }
         BackupCommand::Preview { snapshot } => {
@@ -218,7 +218,7 @@ fn run_in_library(
                 println!(
                     "Recovered {} changes. Previous state: {}",
                     result.applied, result.backup.id
-                )
+                );
             });
         }
         BackupCommand::History(args) => {

@@ -99,6 +99,8 @@ struct OverrideRow {
 
 struct OrganizationState {
     tracks: BTreeMap<i64, TrackIdentity>,
+    paired_hosts: bool,
+    linked_tracks: BTreeSet<i64>,
     vibes: BTreeMap<i64, VibeRow>,
     memberships: BTreeSet<(i64, i64)>,
     reviews: BTreeMap<i64, String>,
@@ -126,6 +128,16 @@ impl OrganizationState {
                 },
             ))
         })?;
+        let paired_hosts =
+            conn.query_row("SELECT EXISTS(SELECT 1 FROM companion_hosts)", [], |row| {
+                row.get(0)
+            })?;
+        let linked_tracks = read_rows(
+            conn,
+            "SELECT track_id FROM companion_tracks
+             UNION SELECT track_id FROM mirror_tracks WHERE state <> 'superseded'",
+            |row| row.get(0),
+        )?;
         let vibes = read_rows(
             conn,
             "SELECT id, path, slug, created_at FROM vibes",
@@ -166,6 +178,8 @@ impl OrganizationState {
         )?;
         Ok(Self {
             tracks: tracks.into_iter().collect(),
+            paired_hosts,
+            linked_tracks: linked_tracks.into_iter().collect(),
             vibes: vibes.into_iter().collect(),
             memberships: memberships.into_iter().collect(),
             reviews: reviews.into_iter().collect(),
@@ -252,7 +266,11 @@ fn differences<'a>(
         let track = entity.track();
         let old_track = track.and_then(|id| past.tracks.get(&id));
         let new_track = track.and_then(|id| live.tracks.get(&id));
-        let unavailable = if track.is_some() && (old_track.is_none() || old_track != new_track) {
+        let unavailable = if track.is_some_and(|id| live.linked_tracks.contains(&id))
+            || (track.is_none() && live.paired_hosts)
+        {
+            Some("Recover synced organization data from the library that shares it")
+        } else if track.is_some() && (old_track.is_none() || old_track != new_track) {
             Some("The same track must be present in both libraries")
         } else {
             unavailable
@@ -462,7 +480,9 @@ impl Library {
                 ));
             }
             validate_vibes(&past, &live, &chosen)?;
-            let backup = library.save_managed_backup(BackupReason::BeforeRecovery)?;
+            let backup = library
+                .backup_for_transaction(BackupReason::BeforeRecovery)?
+                .info;
             library.apply_recovery(&past, &chosen)?;
             Ok(RecoveryResult {
                 applied: chosen.len(),

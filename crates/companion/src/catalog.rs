@@ -164,8 +164,22 @@ pub fn import_catalog(
         });
     }
 
-    // 1. Bring the local Vibes in line with the desktop's.
-    let mut vibe_id_by_slug = reconcile_vibes(lib, host_id, &catalog.vibes)?;
+    // Reconcile Vibes and remove obsolete tracks under one writer lock.
+    // They share one pre-edit snapshot. Remove cached files after the
+    // database changes commit, so a failure leaves audio playable.
+    let present = catalog
+        .tracks
+        .iter()
+        .map(|track| track.remote_track_id)
+        .collect();
+    let (mut vibe_id_by_slug, tracks_removed, released_cache) = lib.transaction(|lib| {
+        let vibes = reconcile_vibes(lib, host_id, &catalog.vibes)?;
+        let (count, cached) = lib.forget_absent_companion_tracks(host_id, &present)?;
+        Ok::<_, CompanionError>((vibes, count, cached))
+    })?;
+    for path in released_cache {
+        let _ = std::fs::remove_file(path);
+    }
     let vibes_synced = vibe_id_by_slug.len();
 
     // Also include any pre-existing local vibes so we can reconcile assignments.
@@ -182,8 +196,7 @@ pub fn import_catalog(
     let mut outbox_head = lib.companion_outbox_head(host_id)?;
     let mut pending = lib.companion_pending_track_ids(host_id)?;
 
-    // 2. Upsert each desktop track and reconcile its metadata/vibes/reports.
-    let mut seen_remote_ids: HashSet<i64> = HashSet::with_capacity(catalog.tracks.len());
+    // Upsert each desktop track and reconcile its metadata, Vibes and reports.
     let mut tracks_imported = 0usize;
     // Whether any track was left as the user has it because of a queued edit.
     let mut skipped_any = false;
@@ -196,7 +209,6 @@ pub fn import_catalog(
         .collect();
 
     for ct in &catalog.tracks {
-        seen_remote_ids.insert(ct.remote_track_id);
         let synthetic_path = companion_track_path(host_id, ct.remote_track_id, &ct.file_name);
         let scanned = ScannedTrack {
             path: synthetic_path,
@@ -284,23 +296,6 @@ pub fn import_catalog(
             }
         })?;
         tracks_imported += 1;
-    }
-
-    // 3. Remove companion tracks that were deleted on desktop.
-    let mut tracks_removed = 0usize;
-    let existing_tracks = lib.tracks()?;
-    let prefix = format!("companion://{host_id}/");
-    for track in existing_tracks {
-        if track.path.starts_with(&prefix)
-            && let Some(ct) = lib.companion_track_by_local_id(track.id)?
-            && !seen_remote_ids.contains(&ct.remote_track_id)
-        {
-            if let Some(cache_path) = ct.cache_path {
-                let _ = std::fs::remove_file(cache_path);
-            }
-            lib.forget_track(track.id)?;
-            tracks_removed += 1;
-        }
     }
 
     // A track that was skipped may now differ from the host in ways this

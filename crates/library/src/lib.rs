@@ -31,13 +31,18 @@ mod transaction;
 mod vibes;
 mod waveforms;
 
-use std::path::{Path, PathBuf};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+};
 
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use backups::{BackupInfo, BackupPolicy, BackupReason, BackupStatus, BackupVerification};
+pub use backups::{
+    BackupInfo, BackupPolicy, BackupReason, BackupStatus, BackupVerification, BulkBackup,
+};
 pub use companion::{
     CompanionAudioQuality, CompanionDevice, CompanionHost, CompanionOutboxEntry,
     CompanionPinnedVibe, CompanionRejectedOp, CompanionTrack,
@@ -85,6 +90,7 @@ pub struct LibrarySummary {
 pub struct Library {
     conn: Connection,
     path: Option<PathBuf>,
+    pending_backup: RefCell<Option<backups::PendingBackup>>,
 }
 
 impl Library {
@@ -141,7 +147,15 @@ impl Library {
         } else {
             migrations::apply(&mut conn)?;
         }
-        Ok((Self { conn, path }, version))
+        Ok((Self::from_connection(conn, path), version))
+    }
+
+    fn from_connection(conn: Connection, path: Option<PathBuf>) -> Self {
+        Self {
+            conn,
+            path,
+            pending_backup: RefCell::default(),
+        }
     }
 
     /// The schema version of the database at `path`, read without changing it:

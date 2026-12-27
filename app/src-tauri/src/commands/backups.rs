@@ -138,8 +138,10 @@ pub fn start_periodic_backups(path: PathBuf) {
         .name("library-backups".to_owned())
         .spawn(move || {
             loop {
-                std::thread::sleep(std::time::Duration::from_secs(60 * 60));
-                if let Err(error) = Library::open(&path) {
+                std::thread::sleep(std::time::Duration::from_hours(1));
+                if path.is_file()
+                    && let Err(error) = Library::open(&path)
+                {
                     log::warn!("Couldn't open the library for its periodic backup: {error}");
                 }
             }

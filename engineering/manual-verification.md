@@ -683,6 +683,7 @@ Needs a Linux machine: a Raspberry Pi 5 (and a Pi 4, or a mini PC, if you have t
 - [ ] With a scratch library in the packaged app, open **Settings > Library backups** at 1280 × 860 and 840 × 560. Reach the snapshot picker, compare controls, checkboxes, and confirmation by keyboard. Check that long paths and lists wrap without horizontal scrolling.
 - [ ] Create a snapshot, change a metadata override and quality review, then delete a nested Vibe containing a track. Find the edits in **Change history**. Compare with the saved snapshot and recover the selected Vibes and membership. Check that the metadata and review edits you left unselected are still in the inspector.
 - [ ] In the native save dialog, export a library archive. Verify a snapshot from Settings, then import the archive into an empty scratch Overtone profile with the audio available at the saved paths. Compare tracks, Vibes, and history and play one track. Try importing into a populated scratch profile and confirm its existing data remains.
+- [ ] Restore a scratch archive from a profile that had sharing enabled and a paired phone. Relaunch and confirm sharing is off and the phone has to pair again.
 - [ ] Reduce the backup count and storage limit from Settings. Check that the latest managed snapshot stays and that an exported archive and the backups from DJ sync stay available.
 
 ## Linux desktop app

@@ -18,6 +18,35 @@ CREATE TABLE organization_history (
 ) STRICT;
 CREATE INDEX organization_history_kind ON organization_history(kind, id);
 
+-- The parent row may be gone when its cascaded edits are recorded.
+-- Hold the original path just for the duration of the parent deletion.
+CREATE TABLE organization_delete_paths (
+    kind TEXT NOT NULL,
+    id INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    PRIMARY KEY (kind, id)
+) STRICT, WITHOUT ROWID;
+
+CREATE TRIGGER organization_history_track_delete_path BEFORE DELETE ON tracks
+BEGIN
+    INSERT INTO organization_delete_paths VALUES ('track', OLD.id, OLD.path);
+END;
+
+CREATE TRIGGER organization_history_track_clear_path AFTER DELETE ON tracks
+BEGIN
+    DELETE FROM organization_delete_paths WHERE kind = 'track' AND id = OLD.id;
+END;
+
+CREATE TRIGGER organization_history_vibe_delete_path BEFORE DELETE ON vibes
+BEGIN
+    INSERT INTO organization_delete_paths VALUES ('vibe', OLD.id, OLD.path);
+END;
+
+CREATE TRIGGER organization_history_vibe_clear_path AFTER DELETE ON vibes
+BEGIN
+    DELETE FROM organization_delete_paths WHERE kind = 'vibe' AND id = OLD.id;
+END;
+
 CREATE TRIGGER organization_history_vibe_insert AFTER INSERT ON vibes
 BEGIN
     INSERT INTO organization_history (occurred_at, kind, label, track_path, previous, current)
@@ -46,7 +75,7 @@ END;
 CREATE TRIGGER organization_history_membership_delete AFTER DELETE ON track_vibes
 BEGIN
     INSERT INTO organization_history (occurred_at, kind, label, track_path, previous, current)
-    VALUES (CAST(unixepoch('subsec') * 1000 AS INTEGER), 'membership', COALESCE((SELECT path FROM vibes WHERE id = OLD.vibe_id), 'Vibe #' || OLD.vibe_id), COALESCE((SELECT path FROM tracks WHERE id = OLD.track_id), 'Track #' || OLD.track_id), 'Assigned', NULL);
+    VALUES (CAST(unixepoch('subsec') * 1000 AS INTEGER), 'membership', COALESCE((SELECT path FROM vibes WHERE id = OLD.vibe_id), (SELECT path FROM organization_delete_paths WHERE kind = 'vibe' AND id = OLD.vibe_id), 'Vibe #' || OLD.vibe_id), COALESCE((SELECT path FROM tracks WHERE id = OLD.track_id), (SELECT path FROM organization_delete_paths WHERE kind = 'track' AND id = OLD.track_id), 'Track #' || OLD.track_id), 'Assigned', NULL);
 END;
 
 CREATE TRIGGER organization_history_review_insert AFTER INSERT ON quality_reports
@@ -67,7 +96,7 @@ CREATE TRIGGER organization_history_review_delete AFTER DELETE ON quality_report
 WHEN OLD.review != 'unreviewed'
 BEGIN
     INSERT INTO organization_history (occurred_at, kind, label, track_path, previous, current)
-    VALUES (CAST(unixepoch('subsec') * 1000 AS INTEGER), 'review', 'Quality review', COALESCE((SELECT path FROM tracks WHERE id = OLD.track_id), 'Track #' || OLD.track_id), OLD.review, NULL);
+    VALUES (CAST(unixepoch('subsec') * 1000 AS INTEGER), 'review', 'Quality review', COALESCE((SELECT path FROM tracks WHERE id = OLD.track_id), (SELECT path FROM organization_delete_paths WHERE kind = 'track' AND id = OLD.track_id), 'Track #' || OLD.track_id), OLD.review, NULL);
 END;
 
 CREATE TRIGGER organization_history_override_insert AFTER INSERT ON track_field_overrides
@@ -86,5 +115,5 @@ END;
 CREATE TRIGGER organization_history_override_delete AFTER DELETE ON track_field_overrides
 BEGIN
     INSERT INTO organization_history (occurred_at, kind, label, track_path, previous, current)
-    VALUES (CAST(unixepoch('subsec') * 1000 AS INTEGER), 'override', OLD.field, COALESCE((SELECT path FROM tracks WHERE id = OLD.track_id), 'Track #' || OLD.track_id), json_object('value', OLD.value, 'source', OLD.source, 'provider', OLD.provider), NULL);
+    VALUES (CAST(unixepoch('subsec') * 1000 AS INTEGER), 'override', OLD.field, COALESCE((SELECT path FROM tracks WHERE id = OLD.track_id), (SELECT path FROM organization_delete_paths WHERE kind = 'track' AND id = OLD.track_id), 'Track #' || OLD.track_id), json_object('value', OLD.value, 'source', OLD.source, 'provider', OLD.provider), NULL);
 END;

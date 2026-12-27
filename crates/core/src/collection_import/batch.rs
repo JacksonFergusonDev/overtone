@@ -1110,7 +1110,7 @@ pub fn apply_collection_batch(
         let backup = if changed {
             on_commit(library, &destinations.created, &assignments)?;
             let path = match (managed_backup, fallback_backup) {
-                (Some(saved), _) => library.backup_path(&saved.id)?,
+                (Some(saved), _) => saved.path,
                 (None, Some(backup)) => {
                     backup
                         .keep()
@@ -1121,6 +1121,9 @@ pub fn apply_collection_batch(
             };
             Some(path.to_string_lossy().into_owned())
         } else {
+            if let Some(backup) = managed_backup {
+                library.discard_unchanged_bulk_backup(&backup);
+            }
             None
         };
         Ok(CollectionImportResult {

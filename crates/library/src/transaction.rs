@@ -14,35 +14,42 @@ use crate::{Library, LibraryError};
 /// A write transaction, or a savepoint when one is open already. Dropping it
 /// without [`Self::commit`] undoes its writes.
 pub(crate) struct WriteTx<'a> {
-    conn: &'a Connection,
+    library: &'a Library,
     nested: bool,
+    had_backup: bool,
     open: bool,
 }
 
 impl<'a> WriteTx<'a> {
-    fn begin(conn: &'a Connection) -> Result<Self, LibraryError> {
-        let nested = !conn.is_autocommit();
+    fn begin(library: &'a Library) -> Result<Self, LibraryError> {
+        let nested = !library.conn.is_autocommit();
         // The write lock is taken at the start, so what is read inside can't
         // change before it is acted on.
-        conn.execute_batch(if nested {
+        library.conn.execute_batch(if nested {
             "SAVEPOINT overtone_write"
         } else {
             "BEGIN IMMEDIATE"
         })?;
         Ok(Self {
-            conn,
+            library,
             nested,
+            had_backup: library.pending_backup.borrow().is_some(),
             open: true,
         })
     }
 
     pub(crate) fn commit(mut self) -> Result<(), LibraryError> {
-        self.conn.execute_batch(if self.nested {
+        self.library.conn.execute_batch(if self.nested {
             "RELEASE overtone_write"
         } else {
             "COMMIT"
         })?;
         self.open = false;
+        if !self.nested
+            && let Some(backup) = self.library.pending_backup.borrow_mut().take()
+        {
+            backup.keep();
+        }
         Ok(())
     }
 }
@@ -51,25 +58,28 @@ impl Deref for WriteTx<'_> {
     type Target = Connection;
 
     fn deref(&self) -> &Connection {
-        self.conn
+        &self.library.conn
     }
 }
 
 impl Drop for WriteTx<'_> {
     fn drop(&mut self) {
         if self.open {
-            let _ = self.conn.execute_batch(if self.nested {
+            let _ = self.library.conn.execute_batch(if self.nested {
                 "ROLLBACK TO overtone_write; RELEASE overtone_write"
             } else {
                 "ROLLBACK"
             });
+            if !self.had_backup {
+                self.library.pending_backup.borrow_mut().take();
+            }
         }
     }
 }
 
 impl Library {
     pub(crate) fn write_tx(&self) -> Result<WriteTx<'_>, LibraryError> {
-        WriteTx::begin(&self.conn)
+        WriteTx::begin(self)
     }
 
     /// Runs `write` as one step: all of it happens or, if it returns an error,

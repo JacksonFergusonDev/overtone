@@ -343,7 +343,7 @@ export function LibraryBackupsCard() {
       if (
         !(await confirmAction({
           title: "Import this library archive?",
-          body: "Overtone can import a library archive into a new, empty library. Keep the music separately and make it available at its saved paths.",
+          body: "Overtone can import a library archive into a new, empty library. Keep the music separately and make it available at its saved paths. Pair your companion devices again after import.",
           confirmLabel: "Import library",
         }))
       )

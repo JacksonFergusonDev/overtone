@@ -18,15 +18,15 @@ The retention defaults keep up to 20 snapshots and 2 GiB, with the newest snapsh
 2. Check the snapshot and current values, then select the rows you want to recover.
 3. Choose **Recover selected** and confirm. Overtone saves your current library before applying the selection. If those values have changed since the preview, compare the snapshot again.
 
-Include the relevant parent and child Vibes when restoring a nested branch. Recover memberships only for tracks that still match their saved library records. Vibes created after the snapshot are kept. Recovering a review updates its human decision and leaves the current analysis in place. Recovery operates on library records, so audio, embedded tags, and external DJ databases stay as they were.
+Include the relevant parent and child Vibes when restoring a nested branch. Recover memberships only for tracks that still match their saved library records. Vibes created after the snapshot are kept. Recovering a review updates its human decision and leaves the current analysis in place. Recover organization that syncs from another library on the device that shares it. Recovery operates on library records, so audio, embedded tags, and external DJ databases stay as they were.
 
 Backups taken before the first upgrade that adds this feature support verification and archive restore. Selective recovery needs the library identity recorded in later snapshots.
 
 ## Move a library to another computer
 
-1. Choose **Export library** to save the current library or **Export snapshot** to save an older state. The archive is a single SQLite file. Keep it private, since it can contain paired-device credentials and absolute file paths.
+1. Choose **Export library** to save the current library or **Export snapshot** to save an older state. The archive is a single SQLite file. Keep it private because it contains your library data and absolute file paths. Exported archives clear companion credentials and automatic sharing.
 2. Copy the archive and your audio files to the other computer. Use the same absolute paths for your audio and library folders so the restored tracks can find them.
-3. In a new, empty copy of Overtone, choose **Import library** and select the archive. For a computer that already has a library, use the CLI to restore to a new database path. The import preserves the source library's organization and history.
+3. In a new, empty copy of Overtone, choose **Import library** and select the archive. For a computer that already has a library, use the CLI to restore to a new database path. The import preserves the source library's organization and history. If you want to share the restored library, enable sharing and pair your devices again.
 
 ## CLI
 

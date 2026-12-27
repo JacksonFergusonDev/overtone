@@ -199,3 +199,111 @@ fn failed_install_rolls_back_data_and_keeps_the_destination_readable() {
             .is_empty()
     );
 }
+
+#[test]
+fn relaunching_a_failed_migration_reuses_its_pre_upgrade_slot() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("library.sqlite");
+    let mut db = Connection::open(&path).unwrap();
+    migrations::apply_up_to(&mut db, 31).unwrap();
+    db.execute("CREATE TABLE organization_history (blocker INTEGER)", [])
+        .unwrap();
+    drop(db);
+
+    for _ in 0..3 {
+        assert!(Library::open(&path).is_err());
+        assert_eq!(Library::schema_version_on_disk(&path).unwrap(), Some(31));
+    }
+    let store = BackupStore::lock(&path).unwrap();
+    assert_eq!(store.list().unwrap().len(), 1);
+}
+
+#[test]
+fn portable_copies_and_full_restores_require_pairing_again() {
+    let dir = TempDir::new().unwrap();
+    let source = named_library(&dir, "source.sqlite");
+    source.create_vibe(&"Warmup".parse().unwrap()).unwrap();
+    source.set_setting("companion_host_enabled", &true).unwrap();
+    source
+        .set_setting(COMPANION_HOST_ID_KEY, &"previous-host")
+        .unwrap();
+    source
+        .upsert_companion_host(
+            "other-host",
+            "Mac",
+            "http://mac",
+            "fixture-archive-bearer-token",
+        )
+        .unwrap();
+    source
+        .insert_companion_device("phone", "Phone", "fixture-device-hash")
+        .unwrap();
+    source.start_companion_pairing("123456", i64::MAX).unwrap();
+    let raw = source.create_backup().unwrap();
+    assert!(source.revoke_companion_device("phone").unwrap());
+
+    let archive = dir.path().join("portable.overtone-backup");
+    source.export_backup(&raw.id, &archive).unwrap();
+    let bytes = fs::read(&archive).unwrap();
+    for secret in ["fixture-archive-bearer-token", "fixture-device-hash"] {
+        assert!(
+            !bytes
+                .windows(secret.len())
+                .any(|window| window == secret.as_bytes())
+        );
+    }
+
+    let saved = source.backup_path(&raw.id).unwrap();
+    let restored_path = dir.path().join("restored.sqlite");
+    Library::restore_archive_to(&saved, &restored_path).unwrap();
+    let restored = Library::open(&restored_path).unwrap();
+    let active = named_library(&dir, "empty.sqlite");
+    active
+        .set_setting(COMPANION_HOST_ID_KEY, &"provisioned-on-settings-open")
+        .unwrap();
+    active.import_archive(&saved).unwrap();
+    for target in [restored, active] {
+        assert_eq!(target.vibes().unwrap(), source.vibes().unwrap());
+        assert!(
+            target
+                .setting::<bool>("companion_host_enabled")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            target
+                .setting::<String>(COMPANION_HOST_ID_KEY)
+                .unwrap()
+                .is_none()
+        );
+        assert!(target.list_companion_hosts().unwrap().is_empty());
+        assert!(
+            target
+                .find_active_companion_device_by_token_hash("fixture-device-hash")
+                .unwrap()
+                .is_none()
+        );
+        assert!(!target.redeem_companion_pairing("123456", 1, 2).unwrap());
+    }
+}
+
+#[test]
+fn failed_outer_edit_preserves_the_existing_snapshot() {
+    let dir = TempDir::new().unwrap();
+    let library = named_library(&dir, "library.sqlite");
+    library
+        .update_backup_policy(BackupPolicy {
+            max_snapshots: 1,
+            ..Default::default()
+        })
+        .unwrap();
+    let vibe = library.create_vibe(&"Before".parse().unwrap()).unwrap();
+    let original = library.create_backup().unwrap();
+    let failed: Result<(), LibraryError> = library.transaction(|lib| {
+        lib.rename_vibe(vibe.id, &"After".parse().unwrap())?;
+        Err(backup_error("cancel outer transaction"))
+    });
+    assert!(failed.is_err());
+    assert_eq!(library.vibe(vibe.id).unwrap().path.to_string(), "Before");
+    assert_eq!(library.backup_status().unwrap().snapshots, [original]);
+}
