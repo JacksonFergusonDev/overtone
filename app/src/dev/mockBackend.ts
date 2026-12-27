@@ -987,6 +987,9 @@ export function createMockBackend(): (
     set_catalog: () => ({ folders: [], recordings: [], unavailable: [] }),
     set_analysis: () => null,
     set_waveform_preview: () => null,
+    open_credit: (args) => {
+      window.open(String(args?.url), "_blank", "noopener,noreferrer");
+    },
     set_open_link: (args) => {
       window.open(String(args?.url), "_blank", "noopener,noreferrer");
     },

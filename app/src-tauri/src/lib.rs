@@ -80,6 +80,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         sets::set_analysis,
         sets::set_waveform_preview,
         sets::set_open_link,
+        sets::open_credit,
         check::check_reveal_file,
         vibes::list_vibes,
         vibes::create_vibe,

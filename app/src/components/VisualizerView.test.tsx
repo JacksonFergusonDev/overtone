@@ -131,7 +131,7 @@ describe("Visualizer fullscreen and controls", () => {
     await user.click(screen.getByRole("button", { name: "Fractal" }));
     const credit = await screen.findByRole("link", { name: /by Kishimisu$/ });
     await user.click(credit);
-    expect(backend.setOpenLink).toHaveBeenCalledWith(
+    expect(backend.openCredit).toHaveBeenCalledWith(
       credit.getAttribute("href"),
     );
   });

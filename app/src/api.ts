@@ -376,6 +376,7 @@ export const commands = {
   setAddFolder: (path: string) => invoke<void>("set_add_folder", { path }),
   setRemoveFolder: (path: string) =>
     invoke<void>("set_remove_folder", { path }),
+  openCredit: (url: string) => invoke<void>("open_credit", { url }),
   setOpenLink: (url: string, preferApp = false) =>
     invoke<void>("set_open_link", { url, preferApp }),
   setArtwork: (path: string) => invoke<string | null>("set_artwork", { path }),

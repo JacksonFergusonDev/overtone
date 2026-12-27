@@ -11,7 +11,7 @@ export function VisualizerCreditLink({ credit }: { credit: VisualizerCredit }) {
       onClick={(event) => {
         // The app's own window must stay on the app.
         event.preventDefault();
-        void backend.setOpenLink(credit.url).catch(() => undefined);
+        void backend.openCredit(credit.url).catch(() => undefined);
       }}
     >
       {credit.work} by {credit.author}

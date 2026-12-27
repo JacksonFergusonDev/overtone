@@ -171,6 +171,25 @@ fn native_search_url(url: &Url) -> Option<String> {
     }
 }
 
+#[derive(Debug, serde::Deserialize)]
+pub struct Credit {
+    url: String,
+}
+
+#[tauri::command]
+pub fn open_credit<R: Runtime>(
+    app: AppHandle<R>,
+    url: String,
+    scope: tauri::ipc::CommandScope<Credit>,
+) -> Result<(), CommandError> {
+    if !scope.allows().iter().any(|entry| entry.url == url)
+        || scope.denies().iter().any(|entry| entry.url == url)
+    {
+        return Err(CommandError::io("This credit address isn't allowed."));
+    }
+    set_open_link(app, url, Some(false))
+}
+
 #[tauri::command]
 pub fn set_open_link<R: Runtime>(
     app: AppHandle<R>,
