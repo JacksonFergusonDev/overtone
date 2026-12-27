@@ -194,13 +194,13 @@ pub fn run(library: &Library, command: &UsbCommand, out: &Output) -> Result<(), 
                 },
             )?;
             out.emit(&profile, || {
-                println!("Saved USB export profile {}", profile.name)
+                println!("Saved USB export profile {}", profile.name);
             });
         }
         UsbCommand::Profile(ProfileCommand::Remove { name }) => {
             usb::delete_profile(library, name)?;
             out.emit(&serde_json::json!({ "removed": name }), || {
-                println!("Removed USB export profile {name}")
+                println!("Removed USB export profile {name}");
             });
         }
         UsbCommand::Preview(args) => {
