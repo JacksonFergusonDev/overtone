@@ -340,7 +340,7 @@ mod tests {
                         .call_method("PlayPause", &())
                         .await
                         .expect("PlayPause");
-                })
+                });
             }
         });
         assert_eq!(
