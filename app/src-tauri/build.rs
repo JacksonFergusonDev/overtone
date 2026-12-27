@@ -51,6 +51,7 @@ const COMMANDS: &[&str] = &[
     "set_analysis",
     "set_waveform_preview",
     "set_open_link",
+    "open_credit",
     "check_reveal_file",
     "create_vibe",
     "rename_vibe",

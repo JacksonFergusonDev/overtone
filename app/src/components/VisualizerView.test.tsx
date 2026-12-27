@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend, resetBackend } from "../test/backendMock";
@@ -7,9 +6,6 @@ import { renderApp, resetStores } from "../test/render";
 import { useLibrary } from "../store/library";
 import { ensureBeatStructure, useVisualizer } from "../store/visualizer";
 
-vi.mock("@tauri-apps/plugin-opener", () => ({
-  openUrl: vi.fn(async () => undefined),
-}));
 vi.mock("../lib/backend", () => import("../test/backendMock"));
 
 beforeEach(() => {
@@ -135,7 +131,9 @@ describe("Visualizer fullscreen and controls", () => {
     await user.click(screen.getByRole("button", { name: "Fractal" }));
     const credit = await screen.findByRole("link", { name: /by Kishimisu$/ });
     await user.click(credit);
-    expect(openUrl).toHaveBeenCalledWith(credit.getAttribute("href"));
+    expect(backend.openCredit).toHaveBeenCalledWith(
+      credit.getAttribute("href"),
+    );
   });
 
   it("refreshes the library track when beat analysis fuses or flags it", async () => {

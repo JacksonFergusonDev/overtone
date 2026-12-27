@@ -33,3 +33,9 @@ In an Ubuntu 24.04 arm64 container under OrbStack on a MacBook Air M2 (December 
 The container has 3.9 GB of memory, which isn't enough to link the app with the release profile's whole-program optimization (`lto = true`, one codegen unit): the linker is killed. The numbers above come from a build with `CARGO_PROFILE_RELEASE_LTO=thin` and 16 codegen units. GitHub's Linux runners have 16 GB, so the release workflow builds with the normal profile. To build a release-profile Linux app locally, give the container 8 GB or more.
 
 The app plays audio natively, not through WebKit, so GStreamer is only recommended: WebKitGTK uses it for the QR scanner's camera preview and warns at startup when `appsink` is missing.
+
+## Check D-Bus dependencies per platform
+
+Linux uses the same zbus 6.9 or later as playwire for display inhibition, revealing files and the MPRIS test. The previous Linux backends of keepawake 0.6.1 and tauri-plugin-opener 2.7.3 require zbus 5, which has no release fixing [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724). Keep those backends off Linux. For Linux web links and the folder fallback, use the same open crate as the opener plugin. The existing web link command validates the scheme and credentials before launch.
+
+Cargo keeps dependencies for other platforms in the lockfile. Checking several targets in a single cargo-deny graph joins mutually exclusive edges, such as the Mac dependency on keepawake and keepawake's Linux dependency on zbus 5. Run the full policy independently for every target listed in deny.toml. Use `cargo tree --locked --target aarch64-unknown-linux-gnu -i zbus@5.19.0` to check that the old client has no Linux consumers.

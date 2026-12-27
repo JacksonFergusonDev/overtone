@@ -112,7 +112,7 @@ jobs:
           tool: cargo-deny
 
       - name: Check dependency licenses, advisories, and sources
-        run: cargo deny --locked check
+        run: uv run --directory scripts --locked python check_dependencies.py
 
       - name: Check changelog notes
         run: uv run --directory scripts --locked python changelog_notes.py check

@@ -23,7 +23,10 @@ type Sender = Arc<dyn Fn(MediaCommand) -> bool + Send + Sync>;
 pub(super) struct Platform {
     send: Option<Sender>,
     controls: Option<MediaControls>,
+    #[cfg(target_os = "macos")]
     awake: Option<keepawake::KeepAwake>,
+    #[cfg(target_os = "linux")]
+    awake: Option<crate::linux_desktop::Inhibitor>,
 }
 
 impl Platform {
@@ -72,11 +75,18 @@ impl Platform {
             // Dropping the guard releases the assertion.
             self.awake = None;
         } else if self.awake.is_none() {
-            self.awake = keepawake::Builder::default()
-                .display(true)
-                .reason("Playing the Visualizer")
-                .create()
-                .ok();
+            #[cfg(target_os = "linux")]
+            {
+                self.awake = crate::linux_desktop::Inhibitor::new().ok();
+            }
+            #[cfg(target_os = "macos")]
+            {
+                self.awake = keepawake::Builder::default()
+                    .display(true)
+                    .reason("Playing the Visualizer")
+                    .create()
+                    .ok();
+            }
         }
     }
 }
@@ -231,18 +241,24 @@ mod tests {
             return;
         }
         let bus = with_deadline("connect to D-Bus session bus", STEP_TIMEOUT, || {
-            zbus::blocking::connection::Builder::session()
-                .expect("session bus builder")
-                .method_timeout(STEP_TIMEOUT)
-                .build()
-                .expect("session bus")
+            zbus::block_on(
+                zbus::connection::Builder::session()
+                    .method_timeout(STEP_TIMEOUT)
+                    .build(),
+            )
+            .expect("session bus")
         });
         let registered = |step: &str| {
             let bus = bus.clone();
             with_deadline(step, STEP_TIMEOUT, move || {
-                zbus::blocking::fdo::DBusProxy::new(&bus)
-                    .and_then(|dbus| Ok(dbus.name_has_owner(NAME.try_into()?)?))
-                    .expect("name query")
+                zbus::block_on(async {
+                    zbus::fdo::DBusProxy::new(&bus)
+                        .await
+                        .expect("bus proxy")
+                        .name_has_owner(NAME.try_into().expect("bus name"))
+                        .await
+                        .expect("name query")
+                })
             })
         };
 
@@ -293,14 +309,17 @@ mod tests {
         let status: String = with_deadline("query PlaybackStatus property", STEP_TIMEOUT, {
             let bus = bus.clone();
             move || {
-                let player = zbus::blocking::Proxy::new(
-                    &bus,
-                    NAME,
-                    "/org/mpris/MediaPlayer2",
-                    "org.mpris.MediaPlayer2.Player",
-                )
-                .expect("proxy");
-                player.get_property("PlaybackStatus").expect("status")
+                zbus::block_on(async {
+                    let player = zbus::Proxy::new(
+                        &bus,
+                        NAME,
+                        "/org/mpris/MediaPlayer2",
+                        "org.mpris.MediaPlayer2.Player",
+                    )
+                    .await
+                    .expect("proxy");
+                    player.get_property("PlaybackStatus").await.expect("status")
+                })
             }
         });
         assert_eq!(status, "Playing");
@@ -308,14 +327,20 @@ mod tests {
         with_deadline("call MPRIS PlayPause method", STEP_TIMEOUT, {
             let bus = bus.clone();
             move || {
-                let player = zbus::blocking::Proxy::new(
-                    &bus,
-                    NAME,
-                    "/org/mpris/MediaPlayer2",
-                    "org.mpris.MediaPlayer2.Player",
-                )
-                .expect("proxy");
-                player.call_method("PlayPause", &()).expect("PlayPause");
+                zbus::block_on(async {
+                    let player = zbus::Proxy::new(
+                        &bus,
+                        NAME,
+                        "/org/mpris/MediaPlayer2",
+                        "org.mpris.MediaPlayer2.Player",
+                    )
+                    .await
+                    .expect("proxy");
+                    player
+                        .call_method("PlayPause", &())
+                        .await
+                        .expect("PlayPause");
+                });
             }
         });
         assert_eq!(

@@ -1,4 +1,4 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { backend } from "../lib/backend";
 import { ExternalLink } from "lucide-react";
 import type { VisualizerCredit } from "../lib/visualizer/credits";
 
@@ -11,7 +11,7 @@ export function VisualizerCreditLink({ credit }: { credit: VisualizerCredit }) {
       onClick={(event) => {
         // The app's own window must stay on the app.
         event.preventDefault();
-        void openUrl(credit.url).catch(() => undefined);
+        void backend.openCredit(credit.url).catch(() => undefined);
       }}
     >
       {credit.work} by {credit.author}

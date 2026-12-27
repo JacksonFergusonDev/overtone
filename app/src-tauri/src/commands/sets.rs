@@ -6,6 +6,7 @@ use overtone_core::dj_sets::{self, SetCatalog};
 use overtone_core::library::Library;
 use overtone_core::model::{SetAnalysis, TrackId};
 use tauri::{AppHandle, Runtime, State, Url};
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_opener::OpenerExt;
 
 use super::{join_error, player::LoadedTrack};
@@ -170,6 +171,25 @@ fn native_search_url(url: &Url) -> Option<String> {
     }
 }
 
+#[derive(Debug, serde::Deserialize)]
+pub struct Credit {
+    url: String,
+}
+
+#[tauri::command]
+pub fn open_credit<R: Runtime>(
+    app: AppHandle<R>,
+    url: String,
+    scope: tauri::ipc::CommandScope<Credit>,
+) -> Result<(), CommandError> {
+    if !scope.allows().iter().any(|entry| entry.url == url)
+        || scope.denies().iter().any(|entry| entry.url == url)
+    {
+        return Err(CommandError::io("This credit address isn't allowed."));
+    }
+    set_open_link(app, url, Some(false))
+}
+
 #[tauri::command]
 pub fn set_open_link<R: Runtime>(
     app: AppHandle<R>,
@@ -177,10 +197,16 @@ pub fn set_open_link<R: Runtime>(
     prefer_app: Option<bool>,
 ) -> Result<(), CommandError> {
     let url = web_url(&url).ok_or_else(|| CommandError::io("Only web links can be opened."))?;
-    let opener = app.opener();
+    #[cfg(target_os = "linux")]
+    let launch = |target: &str, _mode: Option<&str>| {
+        let _ = &app;
+        open::that_detached(target)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let launch = |target: &str, mode: Option<&str>| app.opener().open_url(target, mode);
     if prefer_app.unwrap_or(false)
         && let Some(native) = native_search_url(&url)
-        && opener.open_url(native, None::<&str>).is_ok()
+        && launch(&native, None).is_ok()
     {
         return Ok(());
     }
@@ -191,12 +217,11 @@ pub fn set_open_link<R: Runtime>(
             (url.host_str(), url.path()),
             (Some("music.apple.com"), "/search") | (Some("soundcloud.com"), "/search/sounds")
         )
-        && opener.open_url(url.as_str(), Some("inAppBrowser")).is_ok()
+        && launch(url.as_str(), Some("inAppBrowser")).is_ok()
     {
         return Ok(());
     }
-    opener
-        .open_url(url.as_str(), None::<&str>)
+    launch(url.as_str(), None)
         .map_err(|error| CommandError::io(format!("Couldn't open the link: {error}")))
 }
 
