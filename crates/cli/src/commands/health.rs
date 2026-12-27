@@ -58,7 +58,7 @@ pub fn run(library: &Library, args: &HealthArgs, out: &Output) -> Result<(), Cor
         };
         let updated = library.review_health_findings(ids, dismissed)?;
         out.emit(&ReviewResult { updated }, || {
-            println!("Updated {updated} finding(s).")
+            println!("Updated {updated} finding(s).");
         });
         return Ok(());
     }
