@@ -201,7 +201,7 @@ fn failed_install_rolls_back_data_and_keeps_the_destination_readable() {
 }
 
 #[test]
-fn relaunching_a_failed_migration_reuses_its_pre_upgrade_slot() {
+fn failed_migration_retries_deduplicate_only_identical_contents() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("library.sqlite");
     let mut db = Connection::open(&path).unwrap();
@@ -215,7 +215,71 @@ fn relaunching_a_failed_migration_reuses_its_pre_upgrade_slot() {
         assert_eq!(Library::schema_version_on_disk(&path).unwrap(), Some(31));
     }
     let store = BackupStore::lock(&path).unwrap();
-    assert_eq!(store.list().unwrap().len(), 1);
+    let [original] = &store.list().unwrap()[..] else {
+        panic!("one backup of the same contents")
+    };
+    let original_path = store.snapshot_path(&original.id).unwrap();
+    let original_bytes = fs::read(&original_path).unwrap();
+    drop(store);
+
+    // An earlier build edited the data before the next upgrade attempt.
+    let db = Connection::open(&path).unwrap();
+    db.execute(
+        "INSERT INTO vibes (id, path, slug, created_at) VALUES (1, 'New', 'new', 1)",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    assert!(Library::open(&path).is_err());
+
+    let store = BackupStore::lock(&path).unwrap();
+    assert_eq!(store.list().unwrap().len(), 2);
+    assert_eq!(fs::read(original_path).unwrap(), original_bytes);
+}
+
+#[test]
+fn no_op_bulk_membership_edits_do_not_consume_retention() {
+    use overtone_model::TrackId;
+
+    let dir = TempDir::new().unwrap();
+    let library = named_library(&dir, "library.sqlite");
+    library
+        .update_backup_policy(BackupPolicy {
+            max_snapshots: 1,
+            ..Default::default()
+        })
+        .unwrap();
+    library
+        .conn
+        .execute_batch(
+            "WITH RECURSIVE ids(id) AS (VALUES(1) UNION ALL SELECT id + 1 FROM ids WHERE id < 10)
+         INSERT INTO tracks (id, path, file_size, modified_at, added_at, updated_at)
+         SELECT id, '/fixture/' || id || '.flac', 40, 10, 1, 1 FROM ids;",
+        )
+        .unwrap();
+    let track_ids = (1..=10).map(TrackId).collect::<Vec<_>>();
+    let vibe = library.create_vibe(&"Vibe".parse().unwrap()).unwrap();
+
+    library.assign_vibe(&track_ids, vibe.id).unwrap();
+    let original = library.create_backup().unwrap();
+    library.assign_vibe(&track_ids, vibe.id).unwrap();
+    assert_eq!(library.backup_status().unwrap().snapshots, [original]);
+
+    library.unassign_vibe(&track_ids, vibe.id).unwrap();
+    let original = library.create_backup().unwrap();
+    library.unassign_vibe(&track_ids, vibe.id).unwrap();
+    assert_eq!(library.backup_status().unwrap().snapshots, [original]);
+
+    // A no-op nested edit must also leave an earlier pending snapshot intact.
+    library
+        .transaction(|lib| -> Result<(), LibraryError> {
+            lib.assign_vibe(&track_ids, vibe.id)?;
+            lib.assign_vibe(&track_ids, vibe.id)
+        })
+        .unwrap();
+    let saved = library.backup_status().unwrap();
+    assert_eq!(saved.snapshots[0].reason, BackupReason::BeforeBulkEdit);
+    assert_eq!(library.tracks_in_vibe(vibe.id).unwrap().len(), 10);
 }
 
 #[test]

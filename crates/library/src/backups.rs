@@ -185,6 +185,15 @@ fn sync_parent(dest: &Path) -> Result<(), LibraryError> {
     Ok(())
 }
 
+fn file_digest(path: &Path) -> Result<blake3::Hash, LibraryError> {
+    let file = File::open(path).map_err(|error| io_at(path, error))?;
+    let mut hasher = blake3::Hasher::new();
+    hasher
+        .update_reader(file)
+        .map_err(|error| io_at(path, error))?;
+    Ok(hasher.finalize())
+}
+
 fn new_temp(dir: &Path) -> Result<NamedTempFile, LibraryError> {
     NamedTempFile::new_in(dir).map_err(|error| io_at(dir, error))
 }
@@ -303,49 +312,6 @@ impl BackupStore {
         reason: BackupReason,
         at: i64,
     ) -> Result<BackupInfo, LibraryError> {
-        self.save_copy(source, reason, at, None)
-    }
-
-    fn save_migration(
-        &self,
-        source: &Connection,
-        version: i64,
-    ) -> Result<BackupInfo, LibraryError> {
-        // Keep a single complete pre-upgrade image per schema even if an
-        // upgrade fails and the server repeatedly restarts. Refresh the
-        // existing copy atomically because an older app could have edited it.
-        let mut previous = None;
-        for snapshot in self
-            .list()?
-            .into_iter()
-            .filter(|item| item.reason == BackupReason::BeforeMigration)
-        {
-            let path = self.snapshot_path(&snapshot.id)?;
-            if matches!(Library::schema_version_on_disk(&path), Ok(Some(found)) if found == version)
-            {
-                previous = Some(snapshot.id);
-                break;
-            }
-        }
-        self.save_copy(
-            source,
-            BackupReason::BeforeMigration,
-            now_millis(),
-            previous,
-        )
-    }
-
-    fn save_copy(
-        &self,
-        source: &Connection,
-        reason: BackupReason,
-        at: i64,
-        replace: Option<String>,
-    ) -> Result<BackupInfo, LibraryError> {
-        let replacing = replace.is_some();
-        let id = replace
-            .unwrap_or_else(|| format!("{at:013}-{}-{}", Uuid::new_v4().simple(), reason.name()));
-        let path = self.dir.join(format!("{id}.sqlite"));
         let temp = new_temp(&self.dir)?;
         copy_database(source, temp.path())?;
         let bytes = temp
@@ -353,22 +319,48 @@ impl BackupStore {
             .metadata()
             .map_err(|error| io_at(temp.path(), error))?
             .len();
-        if replacing {
-            temp.as_file()
-                .sync_all()
-                .map_err(|error| io_at(&path, error))?;
-            temp.persist(&path)
-                .map_err(|error| io_at(&path, error.error))?;
-            sync_parent(&path)?;
-        } else {
-            publish(temp, &path)?;
+        if reason == BackupReason::BeforeMigration
+            && let Some(existing) = self.identical_migration_copy(temp.path(), bytes)?
+        {
+            return Ok(existing);
         }
+        let id = format!("{at:013}-{}-{}", Uuid::new_v4().simple(), reason.name());
+        publish(temp, &self.dir.join(format!("{id}.sqlite")))?;
         Ok(BackupInfo {
-            created_at: parse_id(&id).map_or(at, |(created_at, _)| created_at),
+            created_at: at,
             id,
             reason,
             bytes,
         })
+    }
+
+    fn identical_migration_copy(
+        &self,
+        candidate: &Path,
+        bytes: u64,
+    ) -> Result<Option<BackupInfo>, LibraryError> {
+        // A failed upgrade can be retried indefinitely. Reuse its copy
+        // only when the entire normalized SQLite file is identical.
+        let mut candidates = self
+            .list()?
+            .into_iter()
+            .filter(|snapshot| {
+                snapshot.reason == BackupReason::BeforeMigration && snapshot.bytes == bytes
+            })
+            .peekable();
+        if candidates.peek().is_none() {
+            return Ok(None);
+        }
+        let digest = file_digest(candidate)?;
+        for snapshot in candidates {
+            let path = self.snapshot_path(&snapshot.id)?;
+            if let Ok(previous) = file_digest(&path)
+                && previous == digest
+            {
+                return Ok(Some(snapshot));
+            }
+        }
+        Ok(None)
     }
 
     fn prune(&self, policy: BackupPolicy, keep: Option<&str>) -> Result<(), LibraryError> {
@@ -457,7 +449,7 @@ impl Library {
         let store = BackupStore::lock(db)?;
         let version = migrations::current_version(conn)?;
         if (1..SCHEMA_VERSION).contains(&version) {
-            let info = store.save_migration(conn, version)?;
+            let info = store.save(conn, BackupReason::BeforeMigration, now_millis())?;
             migrations::apply(conn)?;
             if let Err(error) =
                 read_policy(conn).and_then(|policy| store.prune(policy, Some(&info.id)))

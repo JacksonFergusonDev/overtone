@@ -181,16 +181,19 @@ impl Library {
         if add {
             self.vibe(vibe)?;
         }
-        if backup && tracks.len() >= BULK_TRACKS {
-            self.backup_before_bulk_edit()?;
-        }
+        let snapshot = if backup && tracks.len() >= BULK_TRACKS {
+            self.backup_before_bulk_edit()?
+        } else {
+            None
+        };
+        let mut changed = 0;
         if add {
             let mut stmt = tx.prepare(
                 "INSERT OR IGNORE INTO track_vibes (track_id, vibe_id, added_at) VALUES (?1, ?2, ?3)",
             )?;
             let now = now_millis();
             for track in tracks {
-                stmt.execute(params![track.0, vibe.0, now]).map_err(|err| {
+                changed += stmt.execute(params![track.0, vibe.0, now]).map_err(|err| {
                     if is_foreign_key_error(&err) {
                         LibraryError::NotFound {
                             kind: "track",
@@ -205,8 +208,13 @@ impl Library {
             let mut stmt =
                 tx.prepare("DELETE FROM track_vibes WHERE track_id = ?1 AND vibe_id = ?2")?;
             for track in tracks {
-                stmt.execute(params![track.0, vibe.0])?;
+                changed += stmt.execute(params![track.0, vibe.0])?;
             }
+        }
+        if changed == 0
+            && let Some(backup) = snapshot
+        {
+            self.discard_unchanged_bulk_backup(&backup);
         }
         tx.commit()?;
         Ok(())
