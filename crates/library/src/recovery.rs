@@ -287,10 +287,7 @@ fn differences<'a>(
         if before == now {
             continue;
         }
-        let label = before
-            .or(now)
-            .map(|row| row.path.clone())
-            .unwrap_or_default();
+        let label = before.or(now).map_or_default(|row| row.path.clone());
         let unavailable = if before.is_none() {
             Some("Vibes created after the snapshot are kept")
         } else if before
