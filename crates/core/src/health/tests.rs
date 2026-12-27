@@ -294,7 +294,7 @@ fn stat_access_without_read_access_is_a_file_error() {
     let (id, _) = fixture(&mut library, dir.path(), "unreadable.wav", Some("Artist"));
     let path = dir.path().join("unreadable.wav");
     let mode = |mode| {
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("chmod")
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("chmod");
     };
     mode(0o000);
     if File::open(&path).is_ok() {
