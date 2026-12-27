@@ -621,6 +621,128 @@ fn a_reimport_can_enrich_a_reviewed_load_without_losing_its_decision() {
 }
 
 #[test]
+fn an_inherited_decision_survives_corrections_to_a_later_load() {
+    let mut library = Library::open_in_memory().expect("library");
+    let target = track(&mut library, "/Library/chosen.wav", "chosen", 200);
+    let first = NewEntry {
+        loaded_at: START * 1_000,
+        released_at: Some((START + 180) * 1_000),
+        deck: 1,
+        marked_played: Some(true),
+        path: Some("/Recorded/unknown.wav".to_owned()),
+        title: Some("Recorded title".to_owned()),
+        artist: Some("Original artist".to_owned()),
+        ..NewEntry::default()
+    };
+    let session = |entry: NewEntry| NewSession {
+        source_key: entry.loaded_at.to_string(),
+        started_at: entry.loaded_at,
+        entries: vec![entry],
+        ..NewSession::default()
+    };
+    let mut second = NewEntry {
+        loaded_at: (START + DAY) * 1_000,
+        released_at: Some((START + DAY + 180) * 1_000),
+        ..first.clone()
+    };
+    library
+        .import_play_history("serato", &[], NOW, &[session(first)])
+        .expect("import");
+    let before = history(&library);
+    let id = before.log(&HistoryQuery::default()).expect("log")[0].id;
+    before
+        .set_reconciliation_decision(&library, id, target, HistoryDecision::Associate)
+        .expect("link");
+
+    library
+        .import_play_history("serato", &[], NOW + 1, &[session(second.clone())])
+        .expect("next import");
+    let inherited = history(&library)
+        .log(&HistoryQuery::default())
+        .expect("log");
+    assert_eq!(inherited[0].track_id, Some(target));
+    second.artist = Some("Corrected artist".to_owned());
+    library
+        .import_play_history("serato", &[], NOW + 2, &[session(second)])
+        .expect("corrected");
+    let corrected = history(&library)
+        .log(&HistoryQuery::default())
+        .expect("log");
+    assert_eq!(corrected[0].id, inherited[0].id);
+    assert_eq!(corrected[0].method, MatchMethod::Manual);
+    assert_eq!(corrected[0].track_id, Some(target));
+}
+
+#[test]
+fn filename_version_conflicts_stay_open_even_when_tags_and_tempo_match() {
+    let mut session = night(START, &["song"]);
+    let load = &mut session.entries[0];
+    load.path = Some("/Old/Song (Radio Edit).mp3".to_owned());
+    load.file_name = Some("Song (Radio Edit).mp3".to_owned());
+    let mut library = imported(&[session]);
+    let extended = track(
+        &mut library,
+        "/Library/Song (Extended Mix).mp3",
+        "song",
+        300,
+    );
+    let page = history(&library).reconciliation(&ReconciliationQuery::default());
+    assert_eq!(page.total, 1);
+    let row = &page.rows[0];
+    assert_eq!(row.method, MatchMethod::InsufficientEvidence);
+    assert!(row.track_id.is_none());
+    assert_eq!(row.candidates[0].track_id, extended);
+    assert!(
+        row.candidates[0]
+            .evidence
+            .contains(&super::matching::MatchEvidence::VersionConflict)
+    );
+}
+
+#[test]
+fn different_file_sizes_on_the_same_path_have_independent_decisions() {
+    let mut session = night(START, &["shared", "shared"]);
+    session.entries[0].file_size = Some(10);
+    session.entries[1].file_size = Some(20);
+    let mut library = imported(&[session]);
+    let first = track(&mut library, "/Library/A/shared.mp3", "shared", 10);
+    let second = track(&mut library, "/Library/B/shared.mp3", "shared", 20);
+    let page = history(&library).reconciliation(&ReconciliationQuery {
+        include_matched: true,
+        ..ReconciliationQuery::default()
+    });
+    assert_eq!(page.total, 2);
+    assert_eq!(
+        (page.rows[0].file_size, page.rows[0].track_id),
+        (Some(20), Some(second))
+    );
+    assert_eq!(
+        (page.rows[1].file_size, page.rows[1].track_id),
+        (Some(10), Some(first))
+    );
+
+    history(&library)
+        .set_reconciliation_decision(
+            &library,
+            page.rows[0].entry_id,
+            second,
+            HistoryDecision::Associate,
+        )
+        .expect("keep second link");
+    let rows = history(&library)
+        .log(&HistoryQuery::default())
+        .expect("log");
+    assert_eq!(
+        (rows[0].method, rows[0].track_id),
+        (MatchMethod::Manual, Some(second))
+    );
+    assert_eq!(
+        (rows[1].method, rows[1].track_id),
+        (MatchMethod::FileName, Some(first))
+    );
+}
+
+#[test]
 fn scanning_a_library_root_reconsiders_imported_entries() {
     let dir = TempDir::new().expect("directory");
     let music = dir.path().join("Music/Deep");

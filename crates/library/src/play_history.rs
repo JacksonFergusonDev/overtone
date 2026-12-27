@@ -79,6 +79,27 @@ pub struct NewEntry {
     pub duration_ms: Option<i64>,
 }
 
+impl NewEntry {
+    /// Identify repeated loads using the recorded file and version evidence.
+    /// Bare and streamed loads have no file identity to share.
+    fn decision_key(&self) -> Option<String> {
+        let path = self.path.as_deref().filter(|path| !path.is_empty())?;
+        if self.stream_uri.is_some() {
+            return None;
+        }
+        Some(
+            serde_json::json!([
+                path,
+                self.artist,
+                self.title,
+                self.file_size.filter(|size| *size > 0),
+                self.duration_ms.filter(|duration| *duration > 0),
+            ])
+            .to_string(),
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredSession {
     pub id: i64,
@@ -94,7 +115,16 @@ pub struct StoredEntry {
     pub id: i64,
     pub session_id: i64,
     pub entry: NewEntry,
-    pub decision_source: Option<String>,
+    decision_source: Option<String>,
+}
+
+impl StoredEntry {
+    pub fn decision_key(&self) -> String {
+        self.decision_source
+            .clone()
+            .or_else(|| self.entry.decision_key())
+            .unwrap_or_else(|| self.id.to_string())
+    }
 }
 
 /// Explicit associations (true) and rejections (false) by source and track.
@@ -284,13 +314,25 @@ impl Library {
             *next += 1;
             match stored.get(&(entry.loaded_at, entry.deck, occurrence)) {
                 None => {
-                    self.write_entry(None, id, occurrence, entry)?;
+                    let source = self.reviewed_source(entry)?;
+                    self.write_entry(None, id, occurrence, entry, source.as_deref())?;
                     changes.entries_added += 1;
                 }
                 Some((entry_id, old)) => {
                     let merged = merge(old, entry);
                     if merged != *old {
-                        self.write_entry(Some(*entry_id), id, occurrence, &merged)?;
+                        // Keep decisions inherited before a refresh corrected tags or added size or duration.
+                        let source = match self.reviewed_source(old)? {
+                            Some(source) => Some(source),
+                            None => self.reviewed_source(&merged)?,
+                        };
+                        self.write_entry(
+                            Some(*entry_id),
+                            id,
+                            occurrence,
+                            &merged,
+                            source.as_deref(),
+                        )?;
                         changes.entries_updated += 1;
                     }
                 }
@@ -360,20 +402,33 @@ impl Library {
             .optional()?)
     }
 
+    fn reviewed_source(&self, entry: &NewEntry) -> Result<Option<String>, LibraryError> {
+        let Some(key) = entry.decision_key() else {
+            return Ok(None);
+        };
+        let found = self
+            .conn
+            .prepare_cached("SELECT 1 FROM play_history_decisions WHERE source = ?1 LIMIT 1")?
+            .exists([&key])?;
+        Ok(found.then_some(key))
+    }
+
     fn write_entry(
         &self,
         id: Option<i64>,
         session: i64,
         occurrence: i64,
         entry: &NewEntry,
+        decision_source: Option<&str>,
     ) -> Result<(), LibraryError> {
         // An upsert rather than REPLACE, which would delete the row and with
         // it the set's label.
         self.conn
             .prepare_cached(&format!(
-                "INSERT INTO play_history_entries (id, session_id, occurrence, {ENTRY_COLUMNS}) \
+                "INSERT INTO play_history_entries (id, session_id, occurrence, {ENTRY_COLUMNS}, decision_source) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
-                 ?17, ?18) ON CONFLICT (id) DO UPDATE SET released_at = excluded.released_at, \
+                 ?17, ?18, ?19) ON CONFLICT (id) DO UPDATE SET released_at = excluded.released_at, \
+                 decision_source = COALESCE(play_history_entries.decision_source, excluded.decision_source), \
                  marked_played = excluded.marked_played, path = excluded.path, \
                  file_name = excluded.file_name, stream_uri = excluded.stream_uri, \
                  title = excluded.title, artist = excluded.artist, album = excluded.album, \
@@ -399,6 +454,7 @@ impl Library {
                 entry.key,
                 entry.file_size,
                 entry.duration_ms,
+                decision_source,
             ])?;
         Ok(())
     }

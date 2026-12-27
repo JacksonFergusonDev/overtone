@@ -7,7 +7,7 @@ use overtone_model::{Track, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::matching::{Candidate, MatchConfidence, MatchEvidence, Matcher, fold, source_key};
+use super::matching::{Candidate, MatchConfidence, MatchEvidence, Matcher, fold};
 use super::{History, MatchMethod};
 use crate::CoreError;
 
@@ -46,6 +46,8 @@ pub struct ReconciliationRow {
     pub title: Option<String>,
     pub file_name: Option<String>,
     pub path: Option<String>,
+    pub file_size: Option<i64>,
+    pub duration_ms: Option<i64>,
     pub loads: usize,
     pub method: MatchMethod,
     pub track_id: Option<TrackId>,
@@ -100,7 +102,7 @@ impl History {
             if stored.entry.stream_uri.is_some() {
                 continue;
             }
-            let group = groups.entry(source_key(stored)).or_insert((at, 0));
+            let group = groups.entry(stored.decision_key()).or_insert((at, 0));
             group.1 += 1;
             if self.matches[group.0].1.matched() && !self.matches[at].1.matched() {
                 group.0 = at;
@@ -176,6 +178,8 @@ impl History {
                 title: entry.title.clone(),
                 file_name: entry.file_name.clone(),
                 path: entry.path.clone(),
+                file_size: entry.file_size.filter(|size| *size > 0),
+                duration_ms: entry.duration_ms.filter(|duration| *duration > 0),
                 loads,
                 method,
                 track_id,
@@ -210,11 +214,11 @@ impl History {
             HistoryDecision::Reject => Some(false),
             HistoryDecision::Clear => None,
         };
-        let key = source_key(stored);
+        let key = stored.decision_key();
         let entries: Vec<_> = self
             .entries
             .iter()
-            .filter(|stored| stored.entry.stream_uri.is_none() && source_key(stored) == key)
+            .filter(|stored| stored.entry.stream_uri.is_none() && stored.decision_key() == key)
             .map(|stored| stored.id)
             .collect();
         library.set_play_history_decision(&key, &entries, track, accepted)?;

@@ -95,6 +95,7 @@ pub enum MatchEvidence {
     ArtistConflict,
     TitleConflict,
     DurationConflict,
+    VersionConflict,
 }
 
 /// Lowercase, NFC and single spaces, so spellings of one name compare equal.
@@ -164,23 +165,41 @@ fn tags(artist: Option<&str>, title: Option<&str>) -> Option<(String, String)> {
     edition(artist).zip(edition(title))
 }
 
-/// A stable key for clicks and CLI decisions. Shared paths also need the
-/// same recorded artist and title so a reused path can have two decisions.
-/// A load with no path has no reliable identity beyond its own entry.
-pub(super) fn source_key(stored: &StoredEntry) -> String {
-    if let Some(pinned) = &stored.decision_source {
-        return pinned.clone();
-    }
-    let entry = &stored.entry;
-    match &entry.path {
-        Some(path) if !path.is_empty() => serde_json::json!([
-            path_key(path),
-            entry.artist.as_deref().map(fold),
-            entry.title.as_deref().map(fold),
-        ])
-        .to_string(),
-        _ => stored.id.to_string(),
-    }
+/// A filename can carry version information absent from its tags. Keep the
+/// words after the title when possible, including a remixer's name.
+fn version_hint(stem: &str, title: Option<&str>) -> Option<String> {
+    let stem = words(stem);
+    let suffix = title
+        .map(words)
+        .filter(|title| !title.is_empty())
+        .and_then(|title| {
+            let haystack = format!(" {stem} ");
+            let needle = format!(" {title} ");
+            haystack
+                .split_once(&needle)
+                .map(|(_, suffix)| suffix.trim().to_owned())
+        });
+    let version = suffix.as_deref().unwrap_or(&stem);
+    version
+        .split_whitespace()
+        .any(|word| {
+            matches!(
+                word,
+                "edit"
+                    | "mix"
+                    | "remix"
+                    | "rework"
+                    | "version"
+                    | "extended"
+                    | "instrumental"
+                    | "acapella"
+                    | "bootleg"
+                    | "vip"
+                    | "dub"
+                    | "live"
+            )
+        })
+        .then(|| version.to_owned())
 }
 
 fn agrees_on_suffix(a: &str, b: &str) -> bool {
@@ -289,6 +308,7 @@ impl<'a> Matcher<'a> {
                                 MatchEvidence::ArtistConflict
                                     | MatchEvidence::TitleConflict
                                     | MatchEvidence::DurationConflict
+                                    | MatchEvidence::VersionConflict
                             )
                         })
                         .count(),
@@ -356,6 +376,11 @@ impl<'a> Matcher<'a> {
             && entry.artist.as_deref().map(fold) == track.tags.artist.as_deref().map(fold);
         let metadata = title_agrees && artist_agrees;
         let corroboration = duration_agrees || size || bpm || key;
+        let version_conflict = !same_stem
+            && name.as_deref().is_some_and(|name| {
+                version_hint(stem_of(name), entry.title.as_deref())
+                    != version_hint(stem_of(&target_name), track.tags.title.as_deref())
+            });
 
         let (method, strong) = if path.is_some_and(|path| path == path_key(&track.path)) {
             (MatchMethod::Path, true)
@@ -392,6 +417,7 @@ impl<'a> Matcher<'a> {
             (title_conflict, MatchEvidence::TitleConflict),
             (artist_conflict, MatchEvidence::ArtistConflict),
             (duration_conflict, MatchEvidence::DurationConflict),
+            (version_conflict, MatchEvidence::VersionConflict),
         ]
         .into_iter()
         .filter_map(|(given, evidence)| given.then_some(evidence))
@@ -399,7 +425,11 @@ impl<'a> Matcher<'a> {
         Candidate {
             at,
             method,
-            strong: strong && !duration_conflict && !artist_conflict && !title_conflict,
+            strong: strong
+                && !duration_conflict
+                && !artist_conflict
+                && !title_conflict
+                && !version_conflict,
             evidence,
         }
     }

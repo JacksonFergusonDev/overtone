@@ -420,10 +420,8 @@ it("keeps the made-up log to the period, counted or not", () => {
 it("links a reviewed candidate and refreshes the history", async () => {
   serve();
   const { user } = await openPage();
-  await user.click(
-    await screen.findByRole("tab", { name: "Data", exact: true }),
-  );
-  await user.click(screen.getByRole("tab", { name: "Matches", exact: true }));
+  await user.click(await screen.findByRole("tab", { name: /^Data$/ }));
+  await user.click(screen.getByRole("tab", { name: /^Matches$/ }));
   await user.click(
     (await screen.findAllByRole("button", { name: /Several tracks fit/ }))[0],
   );

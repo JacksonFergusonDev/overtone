@@ -13,7 +13,7 @@ use overtone_model::{Track, UnixMillis, Vibe};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::matching::{MatchMethod, Matcher, fold, source_key};
+use super::matching::{MatchMethod, Matcher, fold};
 use crate::CoreError;
 
 /// A track loaded again this soon, with no other play between, is one play.
@@ -220,7 +220,7 @@ impl History {
             let StoredEntry { id, entry, .. } = stored;
             let candidates = matcher.candidates(entry);
             let (track, method) =
-                matcher.find(stored, decisions.get(&source_key(stored)), &candidates);
+                matcher.find(stored, decisions.get(&stored.decision_key()), &candidates);
             let title = entry.title.as_deref().or(entry.file_name.as_deref());
             // An unmatched song is its stream, or its file name and title.
             let identity = match (track, &entry.stream_uri) {

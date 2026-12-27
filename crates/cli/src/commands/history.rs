@@ -305,18 +305,30 @@ pub fn run(library: &Library, command: &HistoryCommand, out: &Output) -> Result<
                     page.total
                 );
                 for row in &page.rows {
-                    let name = row
-                        .path
-                        .as_ref()
-                        .or(row.file_name.as_ref())
-                        .or(row.title.as_ref());
+                    let title = row
+                        .title
+                        .as_deref()
+                        .or(row.file_name.as_deref())
+                        .unwrap_or("Unknown title");
+                    let artist = row
+                        .artist
+                        .as_deref()
+                        .map_or_else(String::new, |artist| format!("{artist} · "));
                     println!(
-                        "{}  {}  ({} loads, {})",
+                        "{}  {artist}{title}  ({} loads, {})",
                         row.entry_id,
-                        name.map_or("Unknown file", String::as_str),
                         row.loads,
                         row.method.as_str()
                     );
+                    if let Some(path) = row.path.as_deref() {
+                        println!("     {path}");
+                    }
+                    if let Some(size) = row.file_size {
+                        println!("     {size} bytes");
+                    }
+                    if let Some(duration) = row.duration_ms {
+                        println!("     {:.1} s", duration as f64 / 1000.0);
+                    }
                     for candidate in &row.candidates {
                         println!(
                             "     {}  {}  ({:?}, {:?}, {:?}{})",

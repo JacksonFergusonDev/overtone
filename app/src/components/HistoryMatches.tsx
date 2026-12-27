@@ -27,6 +27,7 @@ const EVIDENCE_NAMES: Record<MatchEvidence, string> = {
   artist_conflict: "Different artist",
   title_conflict: "Different title",
   duration_conflict: "Different duration",
+  version_conflict: "Different version in the file name",
 };
 
 type Decide = (trackId: TrackId, decision: HistoryDecision) => void;
@@ -323,6 +324,20 @@ export function HistoryMatches({ report }: { report: PlayHistoryReport }) {
                           {row.path}
                         </span>
                       )}
+                      {(row.file_size !== null || row.duration_ms !== null) && (
+                        <span className="dim">
+                          {[
+                            row.file_size === null
+                              ? null
+                              : `${row.file_size.toLocaleString()} bytes`,
+                            row.duration_ms === null
+                              ? null
+                              : `${(row.duration_ms / 1000).toFixed(1)} s`,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      )}
                     </span>
                     <span className="dim">
                       {MATCH_NAMES[row.method]} · {plural(row.loads, "load")}
@@ -335,6 +350,13 @@ export function HistoryMatches({ report }: { report: PlayHistoryReport }) {
                   >
                     {expanded && (
                       <>
+                        <p className="dim">
+                          Your decision applies to{" "}
+                          {row.loads === 1
+                            ? "this load"
+                            : `these ${row.loads} loads`}
+                          .
+                        </p>
                         {row.candidates.length ? (
                           <ul className="history-match-candidates">
                             {row.candidates.map((candidate) => (

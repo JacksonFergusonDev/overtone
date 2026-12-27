@@ -37,7 +37,7 @@ Under **Data**, **Rules and export**, look for **Found in your library**. It sho
 
 Open **Data**, **Matches** and choose a recorded track. Overtone compares paths and folders, file names across formats, and artist and title tags. Suggested library tracks show the matching evidence and any conflicting tags or duration. **Link track** confirms a match. Use **Find another library track** if the file you want is missing from the suggestions. **Reject** records a candidate you know is wrong, and **Undo rejection** restores it for review. Turn on **Include automatic matches** to review a link Overtone made.
 
-A decision applies to repeated loads with the same recorded path, artist and title. A load without a path is reviewed individually. You can use **Clear link** to return a manual link to automatic matching. After you scan your library, Overtone checks for new matches and keeps your decisions.
+A decision applies to repeated loads with the same recorded file details. Loads with different recorded file sizes or durations are reviewed separately, as are loads without a path. You can use **Clear link** to return a manual link to automatic matching. After you scan your library, Overtone checks for new matches and keeps your decisions.
 
 ## Show plays elsewhere
 

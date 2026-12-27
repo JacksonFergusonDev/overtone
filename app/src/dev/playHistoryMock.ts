@@ -909,6 +909,8 @@ export function createPlayHistoryMock(
             title: load.title,
             file_name: path.split("/").at(-1) ?? null,
             path,
+            file_size: null,
+            duration_ms: null,
             loads: group.length,
             method: method(load),
             track_id: load.track?.id ?? null,

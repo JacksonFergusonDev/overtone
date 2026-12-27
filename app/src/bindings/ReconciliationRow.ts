@@ -3,4 +3,4 @@ import type { HistoryCandidate } from "./HistoryCandidate";
 import type { MatchMethod } from "./MatchMethod";
 import type { TrackId } from "./TrackId";
 
-export type ReconciliationRow = { entry_id: number, artist: string | null, title: string | null, file_name: string | null, path: string | null, loads: number, method: MatchMethod, track_id: TrackId | null, candidates: Array<HistoryCandidate>, };
+export type ReconciliationRow = { entry_id: number, artist: string | null, title: string | null, file_name: string | null, path: string | null, file_size: number | null, duration_ms: number | null, loads: number, method: MatchMethod, track_id: TrackId | null, candidates: Array<HistoryCandidate>, };
