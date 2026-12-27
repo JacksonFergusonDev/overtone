@@ -338,3 +338,78 @@ fn playlist_ownership_uses_profile_and_vibe_path() {
     assert_eq!(separate.action, UsbAction::Add);
     assert_eq!(separate.path.as_deref(), Some("Dubs (2).m3u8"));
 }
+
+#[test]
+fn portable_folder_collisions_refuse_to_merge_vibes() {
+    let temp = TempLibrary::new();
+    let lib = &temp.library;
+    let root = lib
+        .create_vibe(&VibePath::parse("Parent").unwrap())
+        .unwrap();
+    lib.create_vibe(&VibePath::parse("Parent/A?").unwrap())
+        .unwrap();
+    lib.create_vibe(&VibePath::parse("Parent/A*").unwrap())
+        .unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    let mut profile = UsbProfile {
+        recursive: true,
+        layout: UsbLayout::VibeFolders,
+        ..profile(drive.path())
+    };
+    let selection = UsbSelection {
+        vibe_id: Some(root.id),
+        track_ids: Vec::new(),
+    };
+    let err = preview(lib, &profile, &selection).unwrap_err();
+    assert!(err.to_string().contains("both use the portable folder"));
+    profile.layout = UsbLayout::Flat;
+    assert!(preview(lib, &profile, &selection).is_ok());
+}
+
+#[test]
+fn edited_manifest_cannot_adopt_an_unrelated_playlist() {
+    let mut temp = TempLibrary::new();
+    let track = fixture(&mut temp, "New track");
+    let drive = tempfile::tempdir().unwrap();
+    let profile = UsbProfile {
+        playlist: true,
+        ..profile(drive.path())
+    };
+    let vibe = temp
+        .library
+        .create_vibe(&VibePath::parse("Selection").unwrap())
+        .unwrap();
+    let selection = UsbSelection {
+        vibe_id: Some(vibe.id),
+        track_ids: Vec::new(),
+    };
+    assert!(
+        export(
+            &temp.library,
+            &profile,
+            &selection,
+            None,
+            &AtomicBool::new(false),
+            &|_| {}
+        )
+        .unwrap()
+        .playlist_written
+    );
+    let file = drive.path().join(".overtone-usb.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let records = manifest["records"].as_object_mut().unwrap();
+    records.values_mut().next().unwrap()["path"] = "Someone else's list.m3u8".into();
+    let unrelated = drive.path().join("Someone else's list.m3u8");
+    fs::copy(drive.path().join("Selection.m3u8"), &unrelated).unwrap();
+    fs::write(file, serde_json::to_vec(&manifest).unwrap()).unwrap();
+
+    temp.library.assign_vibe(&[track], vibe.id).unwrap();
+    let plan = preview(&temp.library, &profile, &selection).unwrap();
+    assert_eq!(plan.playlist.unwrap().action, UsbAction::Conflict);
+    assert_eq!(
+        fs::read_to_string(unrelated).unwrap(),
+        "#EXTM3U
+"
+    );
+}

@@ -112,7 +112,7 @@ function Preview({ plan }: { plan: UsbPlan }) {
         {skipped > 0 && ` · ${skipped} left out`}
       </p>
       <p className="dim small">
-        About {formatSpace(plan.estimated_bytes)} and{" "}
+        About {formatSpace(plan.estimated_bytes)} needed ·{" "}
         {formatTime(plan.estimated_seconds)} to write
         {plan.volume &&
           ` · ${formatSpace(plan.volume.available_bytes)} free on ${plan.volume.mount_point}`}

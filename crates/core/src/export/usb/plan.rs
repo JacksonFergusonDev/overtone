@@ -58,6 +58,7 @@ pub struct UsbPlan {
     pub notes: Vec<String>,
     /// Copies from earlier exports that this selection leaves on the drive.
     pub retained: usize,
+    /// Peak additional space while writing files sequentially.
     pub estimated_bytes: u64,
     pub estimated_seconds: u64,
     pub token: String,
@@ -185,10 +186,17 @@ fn select(
                 folders.entry(id).or_default().insert(String::new());
             }
         } else {
+            let mut owners = BTreeMap::new();
             for member in library.vibes()?.into_iter().filter(|member| {
                 member.id == id || (profile.recursive && vibe.path.is_ancestor_of(&member.path))
             }) {
                 let folder = track_folder(&member.path, vibe.path.depth());
+                if let Some(other) = owners.insert(folded(&folder), member.path.to_string()) {
+                    return Err(refusal(format!(
+                        "Vibes {other} and {} both use the portable folder {folder}. Rename one vibe or choose one folder.",
+                        member.path
+                    )));
+                }
                 for id in library.tracks_in_vibe(member.id)? {
                     folders.entry(id).or_default().insert(folder.clone());
                 }
@@ -258,10 +266,37 @@ fn source_digest(track: &Track, planned: &PlannedTrack) -> Result<String, (UsbAc
     digest(source).map_err(|err| (UsbAction::Skipped, err.to_string()))
 }
 
+fn matches_planned_path(path: &str, parent: &str, stem: &str, extension: &str) -> bool {
+    let path = Path::new(path);
+    if path
+        .parent()
+        .is_none_or(|found| folded(&found.to_string_lossy()) != folded(parent))
+        || path.extension().and_then(|found| found.to_str()) != Some(extension)
+    {
+        return false;
+    }
+    let Some(basename) = path.file_stem().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let basename = folded(basename);
+    let stem = folded(stem);
+    basename == stem
+        || basename
+            .strip_prefix(&stem)
+            .and_then(|suffix| suffix.strip_prefix(" ("))
+            .and_then(|suffix| suffix.strip_suffix(')'))
+            .is_some_and(|number| {
+                !number.starts_with('0')
+                    && number.bytes().all(|byte| byte.is_ascii_digit())
+                    && number.parse::<u64>().is_ok_and(|number| number >= 2)
+            })
+}
+
 struct Target {
     record: Record,
     action: UsbAction,
     expected: Option<String>,
+    previous_bytes: u64,
     message: String,
 }
 
@@ -286,6 +321,7 @@ fn target(
                 content: String::new(),
             },
             expected: None,
+            previous_bytes: 0,
             action: UsbAction::Add,
             message: if renamed {
                 "Existing names were kept. Overtone chose an unused name.".into()
@@ -301,8 +337,14 @@ fn target(
         },
         action: UsbAction::Conflict,
         expected: None,
+        previous_bytes: 0,
         message: String::new(),
     };
+    if !matches_planned_path(&previous.path, parent, stem, extension) {
+        target.message =
+            "The manifest path does not match this copy. The file will be kept.".into();
+        return Ok(target);
+    }
     match observe(root, &previous.path) {
         Ok(Some(content)) if content != previous.content => {
             target.message = "The drive copy changed outside Overtone and will be kept.".into();
@@ -339,11 +381,34 @@ fn target(
                 folder.added += 1;
                 target.message = "The drive copy is missing and will be restored.".into();
             }
+            if found.is_some() {
+                target.previous_bytes = fs::metadata(&path)
+                    .map_err(|err| FsError::io(&path, err))?
+                    .len();
+            }
             target.expected = found;
         }
         Err(err) => target.message = err.to_string(),
     }
     Ok(target)
+}
+
+#[derive(Default)]
+struct StagingSpace {
+    growth: i128,
+    peak: u64,
+}
+
+impl StagingSpace {
+    fn account(&mut self, bytes: u64, previous_bytes: u64) {
+        // Staged bytes and the old file coexist until publication. A smaller
+        // replacement releases space for the jobs that follow.
+        self.growth += i128::from(bytes);
+        self.peak = self
+            .peak
+            .max(u64::try_from(self.growth.max(0)).unwrap_or(u64::MAX));
+        self.growth -= i128::from(previous_bytes);
+    }
 }
 
 struct Planner<'a> {
@@ -354,6 +419,7 @@ struct Planner<'a> {
     subfolders: BTreeMap<String, HashSet<String>>,
     selected: HashSet<String>,
     view: UsbPlan,
+    staging_space: StagingSpace,
     changes: Vec<Change>,
 }
 
@@ -443,6 +509,7 @@ impl Planner<'_> {
                 record,
                 action,
                 expected,
+                previous_bytes,
                 message,
             } = self.target(&parent, &stem, extension, owner, input)?;
             if action.writes() {
@@ -469,7 +536,7 @@ impl Planner<'_> {
                     });
                     continue;
                 }
-                self.view.estimated_bytes = self.view.estimated_bytes.saturating_add(bytes);
+                self.staging_space.account(bytes, previous_bytes);
                 // Allow for writing and reading back at 20 MB/s each. Use a
                 // rough 30x realtime budget for converting and decoding.
                 self.view.estimated_seconds += bytes.div_ceil(10_000_000)
@@ -544,6 +611,7 @@ impl Planner<'_> {
             record,
             action,
             expected,
+            previous_bytes,
             message,
         } = self.target("", &safe_component(title), "m3u8", owner, input)?;
         self.view.playlist = Some(UsbEntry {
@@ -554,7 +622,8 @@ impl Planner<'_> {
             message,
         });
         Ok(action.writes().then(|| {
-            self.view.estimated_bytes += contents.len() as u64;
+            self.staging_space
+                .account(contents.len() as u64, previous_bytes);
             PlaylistChange {
                 record,
                 expected,
@@ -632,6 +701,7 @@ pub(super) fn prepare(
             estimated_seconds: 0,
             token: String::new(),
         },
+        staging_space: StagingSpace::default(),
         changes: Vec::new(),
     };
     for (track, plan) in tracks.iter().zip(&compatibility.tracks) {
@@ -641,6 +711,7 @@ pub(super) fn prepare(
         planner.track(track, plan, parents)?;
     }
     let playlist = planner.playlist(profile, vibe.as_ref())?;
+    planner.view.estimated_bytes = planner.staging_space.peak;
     planner.drive_limits();
     planner.view.retained = manifest
         .records
@@ -672,4 +743,51 @@ pub(super) fn prepare(
         playlist,
         manifest,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn required_space_tracks_the_peak_with_a_staged_replacement() {
+        let mut space = StagingSpace::default();
+        space.account(500, 400);
+        space.account(350, 200);
+        assert_eq!(space.peak, 500);
+        space.account(300, 0);
+        assert_eq!(space.peak, 550);
+
+        let mut space = StagingSpace::default();
+        space.account(100, 400);
+        space.account(250, 0);
+        assert_eq!(space.peak, 100);
+    }
+
+    #[test]
+    fn only_the_planned_parent_and_portable_basename_can_be_reused() {
+        for valid in [
+            "Vibe/Track.flac",
+            "Vibe/Track (2).flac",
+            "Vibe/Track (15).flac",
+        ] {
+            assert!(
+                matches_planned_path(valid, "Vibe", "Track", "flac"),
+                "{valid}"
+            );
+        }
+        for invalid in [
+            "Other/Track.flac",
+            "Vibe/Track.aiff",
+            "Vibe/Other.flac",
+            "Vibe/Track (1).flac",
+            "Vibe/Track (02).flac",
+            "Vibe/Track (2) (3).flac",
+        ] {
+            assert!(
+                !matches_planned_path(invalid, "Vibe", "Track", "flac"),
+                "{invalid}"
+            );
+        }
+    }
 }

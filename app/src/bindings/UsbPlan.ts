@@ -6,4 +6,8 @@ export type UsbPlan = { folder: string, volume: Volume | null, entries: Array<Us
 /**
  * Copies from earlier exports that this selection leaves on the drive.
  */
-retained: number, estimated_bytes: number, estimated_seconds: number, token: string, };
+retained: number, 
+/**
+ * Peak additional space while writing files sequentially.
+ */
+estimated_bytes: number, estimated_seconds: number, token: string, };

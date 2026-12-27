@@ -116,7 +116,7 @@ fn print_plan(plan: &UsbPlan) {
         count(UsbAction::Skipped),
     );
     println!(
-        "About {} MB and {} seconds for the writes",
+        "About {} MB needed and {} seconds to write",
         plan.estimated_bytes.div_ceil(1_000_000),
         plan.estimated_seconds
     );

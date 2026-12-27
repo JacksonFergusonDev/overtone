@@ -29,9 +29,8 @@ pub(super) fn destination_root(
     if !root.is_dir() || !input.is_absolute() {
         return Err(refusal("Choose an existing destination folder."));
     }
-    #[cfg(target_os = "macos")]
-    if input.starts_with("/Volumes")
-        && !crate::players::probe_volume(&root).is_some_and(|volume| volume.external)
+    if (crate::players::external_mount_path(input) || crate::players::external_mount_path(&root))
+        && !crate::players::probe_managed_volume(&root).is_some_and(|volume| volume.external)
     {
         return Err(refusal(
             "Connect the destination drive and choose its mounted folder.",

@@ -299,14 +299,24 @@ pub fn probe_volume(dir: &Path) -> Option<Volume> {
         mount_point: mount.display().to_string(),
         file_system: FileSystem::from_mac_name(&disk.file_system().to_string_lossy()),
         available_bytes: disk.available_space(),
-        external: mount.starts_with("/Volumes")
-            || (cfg!(target_os = "linux")
-                && ["/media", "/run/media", "/mnt"]
-                    .iter()
-                    .any(|prefix| mount.starts_with(prefix))),
+        external: mount.starts_with("/Volumes"),
         depth,
         existing_files,
     })
+}
+
+pub(crate) fn external_mount_path(path: &Path) -> bool {
+    (cfg!(target_os = "macos") && path.starts_with("/Volumes"))
+        || (cfg!(target_os = "linux")
+            && ["/media", "/run/media", "/mnt"]
+                .iter()
+                .any(|prefix| path.starts_with(prefix)))
+}
+
+pub(crate) fn probe_managed_volume(dir: &Path) -> Option<Volume> {
+    let mut volume = probe_volume(dir)?;
+    volume.external = external_mount_path(Path::new(&volume.mount_point));
+    Some(volume)
 }
 
 /// What happens to one track.
@@ -693,7 +703,7 @@ pub(crate) fn plan_managed_export(
         &library.tracks_with_integrity_errors()?,
         players,
         dir,
-        probe_volume(dir),
+        probe_managed_volume(dir),
         false,
     ))
 }
