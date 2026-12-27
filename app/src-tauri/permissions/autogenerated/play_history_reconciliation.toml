@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-play-history-reconciliation"
+description = "Enables the play_history_reconciliation command without any pre-configured scope."
+commands.allow = ["play_history_reconciliation"]
+
+[[permission]]
+identifier = "deny-play-history-reconciliation"
+description = "Denies the play_history_reconciliation command without any pre-configured scope."
+commands.deny = ["play_history_reconciliation"]

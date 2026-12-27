@@ -162,6 +162,8 @@ function createBackend(): Mocked<Backend> {
       entries_added: 0,
       entries_updated: 0,
     })),
+    playHistoryReconciliation: vi.fn(async () => ({ rows: [], total: 0 })),
+    decidePlayHistoryMatch: vi.fn(async () => undefined),
     playHistoryReport: vi.fn(async (query) => emptyHistory(query)),
     playHistoryTrack: vi.fn(async () => null),
     playHistorySet: vi.fn(async () => null),

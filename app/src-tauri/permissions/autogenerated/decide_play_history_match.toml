@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-decide-play-history-match"
+description = "Enables the decide_play_history_match command without any pre-configured scope."
+commands.allow = ["decide_play_history_match"]
+
+[[permission]]
+identifier = "deny-decide-play-history-match"
+description = "Denies the decide_play_history_match command without any pre-configured scope."
+commands.deny = ["decide_play_history_match"]

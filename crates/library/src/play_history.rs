@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use overtone_model::UnixMillis;
+use overtone_model::{TrackId, UnixMillis};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -94,7 +94,11 @@ pub struct StoredEntry {
     pub id: i64,
     pub session_id: i64,
     pub entry: NewEntry,
+    pub decision_source: Option<String>,
 }
+
+/// Explicit associations (true) and rejections (false) by source and track.
+pub type HistoryDecisions = HashMap<String, HashMap<TrackId, bool>>;
 
 /// What an import changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -129,6 +133,59 @@ fn entry_from(row: &Row<'_>, at: usize) -> rusqlite::Result<NewEntry> {
 }
 
 impl Library {
+    /// Explicit decisions, indexed by the imported source identity and library track.
+    pub fn play_history_decisions(&self) -> Result<HistoryDecisions, LibraryError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT source, track_id, accepted FROM play_history_decisions")?;
+        let mut decisions = HistoryDecisions::new();
+        for row in stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, TrackId(row.get(1)?), row.get(2)?))
+        })? {
+            let (source, track, accepted) = row?;
+            decisions.entry(source).or_default().insert(track, accepted);
+        }
+        Ok(decisions)
+    }
+
+    /// Accepts, rejects or forgets a decision for one source and library track.
+    pub fn set_play_history_decision(
+        &self,
+        source: &str,
+        entries: &[i64],
+        track: TrackId,
+        accepted: Option<bool>,
+    ) -> Result<(), LibraryError> {
+        self.transaction(|library| {
+            if accepted == Some(true) {
+                library.conn.execute(
+                    "DELETE FROM play_history_decisions WHERE source = ?1 AND accepted = 1",
+                    [source],
+                )?;
+            }
+            if let Some(accepted) = accepted {
+                library.conn.execute(
+                    "INSERT OR REPLACE INTO play_history_decisions (source, track_id, accepted) \
+                     VALUES (?1, ?2, ?3) \
+                     ON CONFLICT (source, track_id) DO UPDATE SET accepted = excluded.accepted",
+                    params![source, track.0, accepted],
+                )?;
+                let mut pin = library.conn.prepare_cached(
+                    "UPDATE play_history_entries SET decision_source = ?1 WHERE id = ?2",
+                )?;
+                for entry in entries {
+                    pin.execute(params![source, entry])?;
+                }
+            } else {
+                library.conn.execute(
+                    "DELETE FROM play_history_decisions WHERE source = ?1 AND track_id = ?2",
+                    params![source, track.0],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     /// Adds what `sessions` holds that isn't stored yet and updates entries
     /// that changed, such as one that was still on a deck last time. An empty
     /// value never replaces a stored one, so a poorer source can follow a
@@ -386,14 +443,15 @@ impl Library {
     /// Every entry, in the order they were loaded.
     pub fn play_history_entries(&self) -> Result<Vec<StoredEntry>, LibraryError> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT id, session_id, {ENTRY_COLUMNS} FROM play_history_entries \
+            "SELECT id, session_id, decision_source, {ENTRY_COLUMNS} FROM play_history_entries \
              ORDER BY loaded_at, session_id, id"
         ))?;
         let rows = stmt.query_map([], |row| {
             Ok(StoredEntry {
                 id: row.get(0)?,
                 session_id: row.get(1)?,
-                entry: entry_from(row, 2)?,
+                decision_source: row.get(2)?,
+                entry: entry_from(row, 3)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

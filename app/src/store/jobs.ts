@@ -8,6 +8,7 @@ import type {
   TrackId,
 } from "../lib/types";
 import { invalidateTrackForensics } from "./forensics";
+import { refreshHistoryAfterScan } from "./history";
 import { importKeyBpm, reloadTracks } from "./library";
 import { notify, notifyError } from "./toasts";
 
@@ -112,6 +113,7 @@ export async function runScan(refresh: boolean): Promise<void> {
   invalidateTrackForensics();
   await reloadTracks();
   await importKeyBpm();
+  await refreshHistoryAfterScan();
 }
 
 /** Audits the given tracks, or every pending track for null. */

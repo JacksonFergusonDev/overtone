@@ -703,3 +703,71 @@
     transition: none;
   }
 }
+
+.history-match-tools,
+.history-match-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.history-match-tools {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.history-match-files,
+.history-match-candidates {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.history-match-files > li {
+  border-bottom: 1px solid var(--line);
+}
+
+.history-match-file,
+.history-match-candidates > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding: 10px;
+}
+
+.history-match-file {
+  width: 100%;
+  border: 0;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.history-match-file:hover,
+.history-match-file[aria-expanded="true"] {
+  background: var(--raised);
+}
+
+.history-match-path {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.history-match-detail {
+  padding: 8px 10px;
+}
+
+.history-match-search > summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+
+.history-match-search .search {
+  display: inline-flex;
+  width: min(100%, 320px);
+}

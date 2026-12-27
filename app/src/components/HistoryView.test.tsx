@@ -16,6 +16,13 @@ let history: ReturnType<typeof historyOf>;
 
 function serve() {
   history = historyOf(() => ({ tracks: TRACKS, vibes: VIBES }));
+  backend.playHistoryReconciliation.mockImplementation(async (query) =>
+    history.reconciliation(query),
+  );
+  backend.decidePlayHistoryMatch.mockImplementation(
+    async (entryId, trackId, decision) =>
+      history.decide(entryId, trackId, decision),
+  );
   backend.playHistoryReport.mockImplementation(async (q: HistoryQuery) =>
     history.report(q),
   );
@@ -408,4 +415,34 @@ it("keeps the made-up log to the period, counted or not", () => {
   expect(
     rows.filter((row) => row.not_counted !== null && row.date !== date),
   ).toEqual([]);
+});
+
+it("links a reviewed candidate and refreshes the history", async () => {
+  serve();
+  const { user } = await openPage();
+  await user.click(
+    await screen.findByRole("tab", { name: "Data", exact: true }),
+  );
+  await user.click(screen.getByRole("tab", { name: "Matches", exact: true }));
+  await user.click(
+    (await screen.findAllByRole("button", { name: /Several tracks fit/ }))[0],
+  );
+  await user.click(
+    (await screen.findAllByRole("button", { name: "Link track" }))[0],
+  );
+  expect(backend.decidePlayHistoryMatch).toHaveBeenCalledWith(
+    expect.any(Number),
+    expect.any(Number),
+    "associate",
+  );
+  const linked = await screen.findByRole("button", { name: /Manually linked/ });
+  expect(linked).toHaveAttribute("aria-expanded", "true");
+  await user.click(screen.getByRole("button", { name: "Clear link" }));
+  await waitFor(() =>
+    expect(backend.decidePlayHistoryMatch).toHaveBeenLastCalledWith(
+      expect.any(Number),
+      expect.any(Number),
+      "clear",
+    ),
+  );
 });

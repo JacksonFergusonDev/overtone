@@ -1,6 +1,9 @@
 import type { LibraryHealthReport } from "./bindings/LibraryHealthReport";
 import type { Definition } from "./bindings/Definition";
 import type { HistoryComparison } from "./bindings/HistoryComparison";
+import type { HistoryDecision } from "./bindings/HistoryDecision";
+import type { ReconciliationPage } from "./bindings/ReconciliationPage";
+import type { ReconciliationQuery } from "./bindings/ReconciliationQuery";
 import type { HistoryImportReport } from "./bindings/HistoryImportReport";
 import type { HistoryLogRow } from "./bindings/HistoryLogRow";
 import type { HistoryQuery } from "./bindings/HistoryQuery";
@@ -825,6 +828,14 @@ export const commands = {
     invoke<HistoryImportReport>("import_play_history", { refresh }),
   playHistoryReport: (query: HistoryQuery) =>
     invoke<PlayHistoryReport>("play_history_report", { query }),
+  playHistoryReconciliation: (query: ReconciliationQuery) =>
+    invoke<ReconciliationPage>("play_history_reconciliation", { query }),
+  decidePlayHistoryMatch: (
+    entryId: number,
+    trackId: TrackId,
+    decision: HistoryDecision,
+  ) =>
+    invoke<void>("decide_play_history_match", { entryId, trackId, decision }),
   /** One track's plays, or null when none count in the query. */
   playHistoryTrack: (query: HistoryQuery, key: string) =>
     invoke<TrackHistory | null>("play_history_track", { query, key }),

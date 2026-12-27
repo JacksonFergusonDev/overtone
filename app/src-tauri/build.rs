@@ -146,6 +146,8 @@ const COMMANDS: &[&str] = &[
     "mirror_reconnect",
     "import_play_history",
     "play_history_report",
+    "play_history_reconciliation",
+    "decide_play_history_match",
     "play_history_track",
     "play_history_set",
     "play_history_log",

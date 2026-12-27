@@ -948,3 +948,87 @@ fn library_health_filters_reviews_and_keeps_trend_points_as_json() {
     assert!(ok, "{restored}");
     assert_eq!(restored["updated"], 1);
 }
+
+#[test]
+fn history_reconciles_and_saves_decisions_in_json_mode() {
+    use overtone_core::library::Library;
+    use overtone_sync_serato::history::fixture::write_database;
+    use overtone_sync_serato::history::{HistoryEntry, HistorySession};
+    use overtone_testkit::{Fixture, Signal, write_fixture};
+
+    let dir = TempDir::new().expect("tempdir");
+    let sources = dir.path().join("master.sqlite");
+    let music = dir.path().join("Music/Deep");
+    std::fs::create_dir_all(&music).expect("music");
+    let library_path = dir.path().join("data/library.sqlite");
+    let at = 1_704_484_800;
+    drop(
+        write_database(
+            &sources,
+            &[HistorySession {
+                started_at: at,
+                ended_at: Some(at + 180),
+                entries: vec![HistoryEntry {
+                    loaded_at: at,
+                    released_at: Some(at + 180),
+                    marked_played: true,
+                    path: Some("/Volumes/Old/Music/Deep/found.wav".to_owned()),
+                    file_name: Some("found.wav".to_owned()),
+                    title: Some("Found".to_owned()),
+                    duration_ms: Some(1_000),
+                    ..HistoryEntry::default()
+                }],
+                ..HistorySession::default()
+            }],
+        )
+        .expect("history fixture"),
+    );
+
+    let (ok, imported) = run_json(
+        &dir,
+        &[
+            "history",
+            "import",
+            "--serato-master",
+            sources.to_str().expect("path"),
+        ],
+    );
+    assert!(ok, "{imported}");
+    let (ok, unresolved) = run_json(&dir, &["history", "reconcile"]);
+    assert!(ok, "{unresolved}");
+    let row = &unresolved["rows"][0];
+    assert_eq!(row["method"], "none");
+    let entry = row["entry_id"].to_string();
+
+    write_fixture(
+        &music.join("found.wav"),
+        &Signal {
+            seconds: 1.0,
+            ..Signal::cd(18_000.0)
+        },
+        Fixture::Wav { bits: 16 },
+    )
+    .expect("audio fixture");
+    let (ok, scan) = run_json(&dir, &["scan", music.to_str().expect("path")]);
+    assert!(ok, "{scan}");
+    let library = Library::open(&library_path).expect("library");
+    let track = library.tracks().expect("tracks")[0].id.0.to_string();
+    drop(library);
+
+    let (ok, matched) = run_json(&dir, &["history", "reconcile", "--all"]);
+    assert!(ok, "{matched}");
+    assert_eq!(matched["rows"][0]["method"], "relocated");
+
+    for (command, decision, method) in [
+        ("reject", "reject", "rejected"),
+        ("associate", "associate", "manual"),
+        ("clear-decision", "clear", "relocated"),
+    ] {
+        let (ok, saved) = run_json(&dir, &["history", command, &entry, &track]);
+        assert!(ok, "{saved}");
+        assert_eq!(saved["decision"], decision);
+        let (ok, result) = run_json(&dir, &["history", "reconcile", "--all"]);
+        assert!(ok, "{result}");
+        assert_eq!(result["rows"][0]["method"], method);
+    }
+}

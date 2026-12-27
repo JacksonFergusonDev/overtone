@@ -6,9 +6,11 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand, ValueEnum};
 use overtone_core::CoreError;
 use overtone_core::library::Library;
+use overtone_core::model::TrackId;
 use overtone_core::play_history::{
-    self, DEFINITIONS, History, HistoryImportStatus, HistoryQuery, HistorySources, HistoryTable,
-    HistoryTotals, PlayRules, PlayedSet, PlayedSong, SetFilter, SetLabel, TimeZone, minimum,
+    self, DEFINITIONS, History, HistoryDecision, HistoryImportStatus, HistoryQuery, HistorySources,
+    HistoryTable, HistoryTotals, PlayRules, PlayedSet, PlayedSong, ReconciliationQuery, SetFilter,
+    SetLabel, TimeZone, minimum,
 };
 use serde_json::json;
 
@@ -21,6 +23,14 @@ pub enum HistoryCommand {
     Import(ImportArgs),
     /// Show totals and what they say.
     Summary(QueryArgs),
+    /// Review unmatched files, decisions and ranked library candidates.
+    Reconcile(ReconcileArgs),
+    /// Associate a history entry with a library track.
+    Associate(DecisionArgs),
+    /// Reject a candidate track for a history entry.
+    Reject(DecisionArgs),
+    /// Clear a manual association or rejection.
+    ClearDecision(DecisionArgs),
     /// List played tracks, most played first.
     Tracks(ListArgs),
     /// List played artists, most played first.
@@ -42,6 +52,30 @@ pub enum HistoryCommand {
     Export(ExportArgs),
     /// Say what each statistic means and when it's shown.
     Definitions,
+}
+
+#[derive(Debug, Args)]
+pub struct ReconcileArgs {
+    /// Include files that already match automatically.
+    #[arg(long)]
+    all: bool,
+    /// Find an imported artist, title or file path.
+    #[arg(long, default_value = "")]
+    search: String,
+    /// How many source files to skip.
+    #[arg(long, default_value_t = 0)]
+    offset: usize,
+    /// Maximum number of source files to show.
+    #[arg(long, default_value_t = 25)]
+    limit: usize,
+}
+
+#[derive(Debug, Args)]
+pub struct DecisionArgs {
+    /// Entry ID from "history reconcile".
+    entry: i64,
+    /// Overtone library track ID.
+    track: i64,
 }
 
 #[derive(Debug, Args)]
@@ -257,6 +291,60 @@ pub fn run(library: &Library, command: &HistoryCommand, out: &Output) -> Result<
     match command {
         HistoryCommand::Import(_) | HistoryCommand::Definitions => Ok(()),
         HistoryCommand::Summary(args) => summary(library, &history, args, out),
+        HistoryCommand::Reconcile(args) => {
+            let page = history.reconciliation(&ReconciliationQuery {
+                search: args.search.clone(),
+                include_matched: args.all,
+                offset: args.offset,
+                limit: args.limit,
+            });
+            out.emit(&page, || {
+                println!(
+                    "Showing {} of {} history files.",
+                    page.rows.len(),
+                    page.total
+                );
+                for row in &page.rows {
+                    let name = row
+                        .path
+                        .as_ref()
+                        .or(row.file_name.as_ref())
+                        .or(row.title.as_ref());
+                    println!(
+                        "{}  {}  ({} loads, {})",
+                        row.entry_id,
+                        name.map_or("Unknown file", String::as_str),
+                        row.loads,
+                        row.method.as_str()
+                    );
+                    for candidate in &row.candidates {
+                        println!(
+                            "     {}  {}  ({:?}, {:?}, {:?}{})",
+                            candidate.track_id.0,
+                            candidate.path,
+                            candidate.confidence,
+                            candidate.evidence,
+                            candidate.decision,
+                            if candidate.missing {
+                                ", file missing"
+                            } else {
+                                ""
+                            }
+                        );
+                    }
+                }
+            });
+            Ok(())
+        }
+        HistoryCommand::Associate(args) => {
+            decide(library, &history, args, HistoryDecision::Associate, out)
+        }
+        HistoryCommand::Reject(args) => {
+            decide(library, &history, args, HistoryDecision::Reject, out)
+        }
+        HistoryCommand::ClearDecision(args) => {
+            decide(library, &history, args, HistoryDecision::Clear, out)
+        }
         HistoryCommand::Tracks(args) => {
             let rows = args.cut(history.report(library, &args.query.query())?.tracks);
             out.emit(&rows, || {
@@ -374,6 +462,26 @@ pub fn run(library: &Library, command: &HistoryCommand, out: &Output) -> Result<
     }
 }
 
+fn decide(
+    library: &Library,
+    history: &History,
+    args: &DecisionArgs,
+    decision: HistoryDecision,
+    out: &Output,
+) -> Result<(), CoreError> {
+    history.set_reconciliation_decision(library, args.entry, TrackId(args.track), decision)?;
+    out.emit(
+        &json!({ "entry": args.entry, "track": args.track, "decision": decision }),
+        || {
+            println!(
+                "History entry {}, library track {}: {:?}.",
+                args.entry, args.track, decision
+            )
+        },
+    );
+    Ok(())
+}
+
 fn import(library: &Library, args: &ImportArgs, out: &Output) -> Result<(), CoreError> {
     let sources = if args.serato_master.is_none() && args.serato_dir.is_empty() {
         HistorySources::default_locations()?
@@ -480,6 +588,19 @@ fn summary(
             "Found in your library: {} of plays",
             share(report.totals.matched_plays, report.totals.plays)
         );
+        for row in report
+            .record
+            .matching
+            .iter()
+            .filter(|row| row.entries > 0 && !row.method.matched())
+        {
+            println!(
+                "  {}: {} loads, {} plays",
+                row.method.as_str(),
+                row.entries,
+                row.plays
+            );
+        }
         let fresh = &report.freshness;
         if fresh.sets >= minimum::FRESH_SETS {
             println!(

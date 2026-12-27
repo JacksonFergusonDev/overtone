@@ -201,6 +201,10 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         #[cfg(desktop)]
         history::play_history_report,
         #[cfg(desktop)]
+        history::play_history_reconciliation,
+        #[cfg(desktop)]
+        history::decide_play_history_match,
+        #[cfg(desktop)]
         history::play_history_track,
         #[cfg(desktop)]
         history::play_history_set,
@@ -463,6 +467,10 @@ mod tests {
             ("double_stop", serde_json::json!({})),
             ("play_history_report", serde_json::json!({ "query": {} })),
             ("play_history_log", serde_json::json!({ "query": {} })),
+            (
+                "play_history_reconciliation",
+                serde_json::json!({ "query": {} }),
+            ),
             (
                 "play_history_track",
                 serde_json::json!({ "query": {}, "key": "track:1" }),

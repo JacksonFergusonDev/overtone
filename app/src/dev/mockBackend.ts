@@ -1,4 +1,6 @@
 import type { CollectionReview } from "../bindings/CollectionReview";
+import type { HistoryDecision } from "../bindings/HistoryDecision";
+import type { ReconciliationQuery } from "../bindings/ReconciliationQuery";
 import type { HistoryQuery } from "../bindings/HistoryQuery";
 import type { HealthFinding } from "../bindings/HealthFinding";
 import type { LibraryHealthReport } from "../bindings/LibraryHealthReport";
@@ -949,6 +951,14 @@ export function createMockBackend(): (
   const history = createPlayHistoryMock(() => state, seeded(77), NOW);
   const handlers: Record<string, (args: Args) => unknown> = {
     import_play_history: ({ refresh }) => history.import(refresh === true),
+    play_history_reconciliation: ({ query }) =>
+      history.reconciliation(query as ReconciliationQuery),
+    decide_play_history_match: ({ entryId, trackId, decision }) =>
+      history.decide(
+        entryId as number,
+        trackId as number,
+        decision as HistoryDecision,
+      ),
     play_history_report: ({ query }) => history.report(query as HistoryQuery),
     play_history_track: ({ query, key }) =>
       history.track(query as HistoryQuery, String(key)),

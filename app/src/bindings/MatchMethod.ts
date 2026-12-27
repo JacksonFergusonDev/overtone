@@ -3,4 +3,4 @@
 /**
  * How an entry was matched to a library track, or why it wasn't.
  */
-export type MatchMethod = "path" | "file_name" | "stem" | "artist_title" | "ambiguous" | "none" | "streaming";
+export type MatchMethod = "path" | "relocated" | "file_name" | "stem" | "artist_title" | "normalized" | "manual" | "ambiguous" | "insufficient_evidence" | "rejected" | "none" | "streaming";
