@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recover-library-organization"
+description = "Enables the recover_library_organization command without any pre-configured scope."
+commands.allow = ["recover_library_organization"]
+
+[[permission]]
+identifier = "deny-recover-library-organization"
+description = "Denies the recover_library_organization command without any pre-configured scope."
+commands.deny = ["recover_library_organization"]

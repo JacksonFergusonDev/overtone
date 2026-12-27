@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-import-library-archive"
+description = "Enables the import_library_archive command without any pre-configured scope."
+commands.allow = ["import_library_archive"]
+
+[[permission]]
+identifier = "deny-import-library-archive"
+description = "Denies the import_library_archive command without any pre-configured scope."
+commands.deny = ["import_library_archive"]

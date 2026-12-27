@@ -21,6 +21,7 @@
 - [Audio quality analysis and spectral forensics](decisions/audio-quality-analysis.md)
 - [Audio-only content hashing](decisions/content-hashing.md)
 - [Library duplicate detection](decisions/duplicate-detection.md)
+- [Library snapshots and selective recovery](decisions/library-backups.md)
 - [Library health evidence and snapshots](decisions/library-health.md)
 - [ffmpeg as a child process](decisions/ffmpeg.md)
 - [Worktree build folders](decisions/worktree-build-folders.md)

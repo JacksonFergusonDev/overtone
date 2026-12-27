@@ -16,8 +16,8 @@ use clap::{Parser, Subcommand};
 use overtone_core::CoreError;
 
 use crate::commands::{
-    apple, audit, check, convert, duplicates, export, health, history, key_bpm, meta, repair,
-    roots, scan, sync, tag, tracks, usb, vibes,
+    apple, audit, backup, check, convert, duplicates, export, health, history, key_bpm, meta,
+    repair, roots, scan, sync, tag, tracks, usb, vibes,
 };
 use crate::output::Output;
 
@@ -46,6 +46,9 @@ enum Command {
     Status,
     /// Review library health findings and trend history.
     Health(health::HealthArgs),
+    /// Back up, compare, and recover library organization.
+    #[command(subcommand)]
+    Backup(backup::BackupCommand),
     /// Manage the folders Overtone indexes.
     #[command(subcommand)]
     Roots(roots::RootsCommand),
@@ -120,6 +123,9 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli, out: &Output) -> Result<(), CoreError> {
+    if let Command::Backup(command) = &cli.command {
+        return backup::run(command, cli.library.as_deref(), out);
+    }
     // Standalone commands that don't touch the library.
     if let Command::Check(args) = &cli.command {
         return check::run(args, out);
@@ -165,7 +171,7 @@ fn run(cli: &Cli, out: &Output) -> Result<(), CoreError> {
         Command::History(command) => history::run(&library, command, out),
         Command::Sync(command) => sync::run(&library, command, out),
         Command::Apple(apple::AppleCommand::Map(args)) => apple::map(&mut library, args, out),
-        Command::Check(_) | Command::Apple(_) => {
+        Command::Check(_) | Command::Apple(_) | Command::Backup(_) => {
             unreachable!("handled before opening the library")
         }
     }

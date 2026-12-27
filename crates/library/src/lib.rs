@@ -4,6 +4,7 @@
 //! sync history live here as the single source of truth shared by the
 //! desktop app and CLI.
 
+mod backups;
 mod collection_import;
 mod companion;
 mod conversions;
@@ -19,6 +20,7 @@ mod mirror;
 mod music_maps;
 mod play_history;
 mod quality;
+mod recovery;
 mod roots;
 mod settings;
 mod snapshots;
@@ -29,12 +31,13 @@ mod transaction;
 mod vibes;
 mod waveforms;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub use backups::{BackupInfo, BackupPolicy, BackupReason, BackupStatus, BackupVerification};
 pub use companion::{
     CompanionAudioQuality, CompanionDevice, CompanionHost, CompanionOutboxEntry,
     CompanionPinnedVibe, CompanionRejectedOp, CompanionTrack,
@@ -54,6 +57,7 @@ pub use play_history::{
     HistoryChanges, HistoryDecisions, HistorySource, NewEntry, NewSession, SetLabel, StoredEntry,
     StoredSession, same_session,
 };
+pub use recovery::{OrganizationEvent, OrganizationKind, RecoveryChange, RecoveryResult};
 pub use roots::LibraryRoot;
 pub use snapshots::{COMMENT_FIELD, TagSnapshot};
 pub use steady_clock::{SteadyTime, on_todays_clock};
@@ -80,12 +84,23 @@ pub struct LibrarySummary {
 /// Handle to an open Overtone SQLite library.
 pub struct Library {
     conn: Connection,
+    path: Option<PathBuf>,
 }
 
 impl Library {
     /// Opens the library at `path`, creating it and its parent folder if
     /// needed, and applies pending schema migrations.
     pub fn open(path: &Path) -> Result<Self, LibraryError> {
+        Self::open_file(path, true)
+    }
+
+    /// Inspect or manage snapshots without first creating an automatic one
+    /// that might prune the snapshot the caller needs.
+    pub fn open_for_backup_work(path: &Path) -> Result<Self, LibraryError> {
+        Self::open_file(path, false)
+    }
+
+    fn open_file(path: &Path, automatic: bool) -> Result<Self, LibraryError> {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).map_err(|source| LibraryError::Io {
                 path: parent.to_path_buf(),
@@ -93,17 +108,26 @@ impl Library {
             })?;
         }
         let conn = Connection::open(path)?;
+        let path = std::fs::canonicalize(path).map_err(|source| LibraryError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        Self::init(conn)
+        let (library, version) = Self::init(conn, Some(path))?;
+        if automatic && version == SCHEMA_VERSION {
+            library.run_automatic_backup();
+        }
+        Ok(library)
     }
 
     /// Opens an ephemeral in-memory library, for tests.
     pub fn open_in_memory() -> Result<Self, LibraryError> {
-        Self::init(Connection::open_in_memory()?)
+        Self::init(Connection::open_in_memory()?, None).map(|(library, _)| library)
     }
 
-    fn init(mut conn: Connection) -> Result<Self, LibraryError> {
+    fn init(mut conn: Connection, path: Option<PathBuf>) -> Result<(Self, i64), LibraryError> {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         // Every transaction here writes, so it takes the write lock at the
@@ -111,8 +135,13 @@ impl Library {
         // at once with "database is locked", without waiting, if another
         // connection wrote in between.
         conn.set_transaction_behavior(TransactionBehavior::Immediate);
-        migrations::apply(&mut conn)?;
-        Ok(Self { conn })
+        let version = migrations::current_version(&conn)?;
+        if let Some(db) = path.as_deref().filter(|_| version < SCHEMA_VERSION) {
+            Self::migrate_with_backup(&mut conn, db)?;
+        } else {
+            migrations::apply(&mut conn)?;
+        }
+        Ok((Self { conn, path }, version))
     }
 
     /// The schema version of the database at `path`, read without changing it:
@@ -128,13 +157,9 @@ impl Library {
     }
 
     /// Copies the database at `path` to `dest` with SQLite's online backup,
-    /// without migrating it. Nothing else may be writing to it.
+    /// without migrating it.
     pub fn backup_file(path: &Path, dest: &Path) -> Result<(), LibraryError> {
-        let source = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let mut target = Connection::open(dest)?;
-        let backup = rusqlite::backup::Backup::new(&source, &mut target)?;
-        backup.run_to_completion(256, std::time::Duration::ZERO, None)?;
-        Ok(())
+        backups::copy_database(&backups::read_only(path)?, dest)
     }
 
     pub fn summary(&self) -> Result<LibrarySummary, LibraryError> {
@@ -156,10 +181,7 @@ impl Library {
     /// Copies the whole database to `dest` using SQLite's online backup, for
     /// snapshots before bulk edits.
     pub fn backup_to(&self, dest: &Path) -> Result<(), LibraryError> {
-        let mut target = Connection::open(dest)?;
-        let backup = rusqlite::backup::Backup::new(&self.conn, &mut target)?;
-        backup.run_to_completion(256, std::time::Duration::ZERO, None)?;
-        Ok(())
+        backups::copy_database(&self.conn, dest)
     }
 }
 

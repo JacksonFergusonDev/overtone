@@ -790,42 +790,27 @@ fn restoring_an_older_backup_of_the_same_library_starts_a_new_catalog_epoch() {
     assert!(new.id > last_made, "{:?} was handed out before", new.id);
 }
 
-/// Takes the library back to the schema before migration 21, as if the
-/// previous version of the server had written it.
+/// Take the fixture back one version so server startup exercises migration.
 fn downgrade(env: &Env) -> i64 {
     let raw = rusqlite::Connection::open(env.state.join("library.sqlite")).expect("raw");
-    raw.execute_batch(
-        "DROP TABLE play_history_decisions; DROP INDEX play_history_reviewed_source;
-         ALTER TABLE play_history_entries DROP COLUMN decision_source;",
-    )
-    .expect("undo migration 31");
-    raw.execute_batch("DROP TABLE library_health_snapshots; DROP TABLE library_health_current;")
-        .expect("undo migration 30");
-    raw.execute_batch(
-        "DROP TABLE play_history_labels; DROP TABLE play_history_entries;
-         DROP TABLE play_history_sessions; DROP TABLE play_history_sources;",
-    )
-    .expect("undo migration 29");
-    raw.execute_batch("DROP TABLE collection_assignments; DROP TABLE collection_profiles;")
-        .expect("undo migration 26");
-    raw.execute_batch(
-        "DROP TRIGGER companion_rev_music_maps_insert;
-         DROP TRIGGER companion_rev_music_maps_update;
-         DROP TRIGGER companion_rev_music_maps_delete;
-         ALTER TABLE companion_tracks DROP COLUMN remote_music_map_at;
-         ALTER TABLE companion_tracks DROP COLUMN music_map_fetched_at;",
-    )
-    .expect("undo migration 25");
-    raw.execute_batch(
-        "ALTER TABLE tracks DROP COLUMN reader_version;
-         ALTER TABLE companion_outbox DROP COLUMN boot_id;
-         ALTER TABLE companion_outbox DROP COLUMN since_boot_ms;",
-    )
-    .expect("undo migration 23");
-    raw.execute_batch("DROP TABLE mirror_tracks; DROP TABLE mirror_hosts;")
-        .expect("undo migrations 21 and 22");
-    raw.pragma_update(None, "user_version", 20).expect("older");
-    20
+    let triggers = {
+        let mut query = raw
+            .prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'organization_history_*'")
+            .expect("history triggers");
+        query
+            .query_map([], |row| row.get::<_, String>(0))
+            .expect("query")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("triggers")
+    };
+    for name in triggers {
+        raw.execute_batch(&format!("DROP TRIGGER {name}"))
+            .expect("drop trigger");
+    }
+    raw.execute_batch("DROP TABLE organization_history; DROP TABLE library_identity;")
+        .expect("undo migration 32");
+    raw.pragma_update(None, "user_version", 31).expect("older");
+    31
 }
 
 #[test]
@@ -834,38 +819,35 @@ fn an_upgrade_keeps_a_copy_of_the_old_database_first() {
     three_tracks(&env);
     let config = config(&env);
     config.prepare().expect("first start");
-    assert!(
-        !env.state.join("backups").exists(),
-        "no backup when nothing is migrated"
-    );
     library(&env)
         .create_vibe(&"Dubs".parse().expect("path"))
         .expect("vibe");
     let old = downgrade(&env);
 
-    // Half a copy from an attempt that ran out of space, under the final name
-    // (as the first version left it) and under the temporary one.
-    let backups = env.state.join("backups");
-    let backup = backups.join(format!("library-before-schema-{}.sqlite", old + 1));
-    std::fs::create_dir_all(&backups).expect("mkdir");
-    std::fs::write(&backup, b"SQLite format 3\0 and then nothing").expect("half");
-    std::fs::write(backup.with_extension("partial"), b"half").expect("half");
-
     config.prepare().expect("upgrade");
+    let library = library(&env);
     assert_eq!(
-        library(&env).summary().expect("summary").schema_version,
+        library.summary().expect("summary").schema_version,
         overtone_library::SCHEMA_VERSION
     );
+    let snapshots = library.backup_status().expect("backups").snapshots;
+    let backup = snapshots
+        .iter()
+        .find(|copy| copy.reason == overtone_library::BackupReason::BeforeMigration)
+        .expect("migration backup");
     assert_eq!(
-        Library::schema_version_on_disk(&backup).expect("version"),
-        Some(old)
+        library
+            .verify_backup(&backup.id)
+            .expect("can restore")
+            .schema_version,
+        old
     );
-    let vibes: i64 = rusqlite::Connection::open(&backup)
+    let path = library.backup_path(&backup.id).expect("locate backup");
+    let vibes: i64 = rusqlite::Connection::open(&path)
         .expect("copy")
         .query_row("SELECT COUNT(*) FROM vibes", [], |row| row.get(0))
         .expect("vibes");
     assert_eq!(vibes, 1, "the copy has the data");
-    assert_eq!(std::fs::read_dir(&backups).expect("list").count(), 1);
 }
 
 #[test]
@@ -874,8 +856,12 @@ fn an_upgrade_does_not_go_ahead_without_its_copy() {
     let config = config(&env);
     config.prepare().expect("first start");
     let old = downgrade(&env);
+    let backup_folder = env.state.join("library.sqlite.backups");
+    if backup_folder.is_dir() {
+        std::fs::remove_dir_all(&backup_folder).expect("remove empty backup store");
+    }
     // The copy can't be made: a file is where its folder goes.
-    std::fs::write(env.state.join("backups"), b"").expect("in the way");
+    std::fs::write(backup_folder, b"").expect("in the way");
     config.prepare().expect_err("no copy, no upgrade");
     assert_eq!(
         Library::schema_version_on_disk(&env.state.join("library.sqlite")).expect("version"),

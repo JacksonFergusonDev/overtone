@@ -120,7 +120,9 @@ pub async fn import_collection(
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let library = Library::open(&library_path).map_err(CoreError::from)?;
-        let backup = library_path.with_extension("collection-backups");
+        let backup = library
+            .backup_directory()
+            .ok_or_else(|| CommandError::internal("library database has no backup folder"))?;
         apply_collection_batch(
             &library,
             &approved,

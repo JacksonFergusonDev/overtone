@@ -58,13 +58,13 @@ impl Library {
     /// Renames a vibe, moving its nested vibes with it. Enclosing vibes of
     /// the new path are created if needed.
     pub fn rename_vibe(&self, id: VibeId, new_path: &VibePath) -> Result<Vibe, LibraryError> {
+        let tx = self.write_tx()?;
         let old = self.vibe(id)?;
         if old.path.is_ancestor_of(new_path) {
             return Err(LibraryError::VibeExists(format!(
                 "{new_path} (can't move a vibe inside itself)"
             )));
         }
-        let tx = self.write_tx()?;
         let new_path = &spelled_like_parents(&tx, new_path)?;
         let clash: Option<i64> = tx
             .query_row(
@@ -78,6 +78,9 @@ impl Library {
         }
 
         let descendants = descendants_in(&tx, &old.path)?;
+        if old.path != *new_path {
+            self.backup_before_bulk_edit()?;
+        }
         let old_depth = old.path.depth();
         let mut renamed = vec![(id, new_path.clone())];
         for (child_id, child_path) in descendants {
@@ -136,8 +139,9 @@ impl Library {
 
     /// Deletes a vibe and every vibe nested inside it. Tracks are untouched.
     pub fn delete_vibe(&self, id: VibeId) -> Result<(), LibraryError> {
-        let vibe = self.vibe(id)?;
         let tx = self.write_tx()?;
+        let vibe = self.vibe(id)?;
+        self.backup_before_bulk_edit()?;
         for (child, _) in descendants_in(&tx, &vibe.path)? {
             tx.execute("DELETE FROM vibes WHERE id = ?1", [child.0])?;
         }
@@ -148,9 +152,39 @@ impl Library {
 
     /// Adds tracks to a vibe. Tracks already in it are left as they are.
     pub fn assign_vibe(&self, tracks: &[TrackId], vibe: VibeId) -> Result<(), LibraryError> {
-        self.vibe(vibe)?;
+        self.change_memberships(tracks, vibe, true, true)
+    }
+
+    /// Removes tracks from a vibe.
+    pub fn unassign_vibe(&self, tracks: &[TrackId], vibe: VibeId) -> Result<(), LibraryError> {
+        self.change_memberships(tracks, vibe, false, true)
+    }
+
+    /// Import saves one snapshot for the complete batch before changing any rows.
+    pub fn assign_vibe_in_import(
+        &self,
+        tracks: &[TrackId],
+        vibe: VibeId,
+    ) -> Result<(), LibraryError> {
+        self.change_memberships(tracks, vibe, true, false)
+    }
+
+    fn change_memberships(
+        &self,
+        tracks: &[TrackId],
+        vibe: VibeId,
+        add: bool,
+        backup: bool,
+    ) -> Result<(), LibraryError> {
+        const BULK_TRACKS: usize = 10;
         let tx = self.write_tx()?;
-        {
+        if add {
+            self.vibe(vibe)?;
+        }
+        if backup && tracks.len() >= BULK_TRACKS {
+            self.backup_before_bulk_edit()?;
+        }
+        if add {
             let mut stmt = tx.prepare(
                 "INSERT OR IGNORE INTO track_vibes (track_id, vibe_id, added_at) VALUES (?1, ?2, ?3)",
             )?;
@@ -167,15 +201,7 @@ impl Library {
                     }
                 })?;
             }
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Removes tracks from a vibe.
-    pub fn unassign_vibe(&self, tracks: &[TrackId], vibe: VibeId) -> Result<(), LibraryError> {
-        let tx = self.write_tx()?;
-        {
+        } else {
             let mut stmt =
                 tx.prepare("DELETE FROM track_vibes WHERE track_id = ?1 AND vibe_id = ?2")?;
             for track in tracks {

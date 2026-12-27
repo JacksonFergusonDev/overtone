@@ -38,6 +38,7 @@ import { AppearanceCard } from "./AppearanceSettings";
 import { AppleCard, MusicMapCard } from "./AppleSettings";
 import { CompanionCard } from "./CompanionSettings";
 import { MirrorCard } from "./MirrorSettings";
+import { LibraryBackupsCard } from "./LibraryBackups";
 import { FilesCard, LookupCard } from "./FilesSettings";
 import { VisualizerCreditLink } from "./VisualizerCreditLink";
 
@@ -590,6 +591,7 @@ export function SettingsView() {
         <Folders />
         <Scan />
         <ImportCheckCard />
+        {!isAndroid() && <LibraryBackupsCard />}
       </Group>
       <Group id="analysis">
         <Audit />

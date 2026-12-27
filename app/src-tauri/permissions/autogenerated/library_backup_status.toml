@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-backup-status"
+description = "Enables the library_backup_status command without any pre-configured scope."
+commands.allow = ["library_backup_status"]
+
+[[permission]]
+identifier = "deny-library-backup-status"
+description = "Denies the library_backup_status command without any pre-configured scope."
+commands.deny = ["library_backup_status"]

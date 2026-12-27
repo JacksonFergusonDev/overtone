@@ -18,6 +18,8 @@ pub enum LibraryError {
         "this library was created by a newer version of Overtone (schema {found}, this build supports {supported})"
     )]
     SchemaTooNew { found: i64, supported: i64 },
+    #[error("backup or recovery error: {0}")]
+    Backup(String),
     #[error(transparent)]
     InvalidVibe(#[from] VibePathError),
     #[error("a vibe named {0:?} already exists")]

@@ -284,15 +284,21 @@ impl Library {
 
     /// Removes a track's record (never its file). Vibes and reports cascade.
     pub fn forget_track(&mut self, id: TrackId) -> Result<(), LibraryError> {
-        let removed = self
-            .conn
-            .execute("DELETE FROM tracks WHERE id = ?1", [id.0])?;
-        if removed == 0 {
+        let tx = self.write_tx()?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tracks WHERE id = ?1)",
+            [id.0],
+            |row| row.get(0),
+        )?;
+        if !exists {
             return Err(LibraryError::NotFound {
                 kind: "track",
                 id: id.0,
             });
         }
+        self.backup_before_bulk_edit()?;
+        tx.execute("DELETE FROM tracks WHERE id = ?1", [id.0])?;
+        tx.commit()?;
         Ok(())
     }
 }

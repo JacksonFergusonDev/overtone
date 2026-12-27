@@ -1,3 +1,7 @@
+import type { BackupInfo } from "../bindings/BackupInfo";
+import type { BackupPolicy } from "../bindings/BackupPolicy";
+import type { RecoveryChange } from "../bindings/RecoveryChange";
+import type { OrganizationEvent } from "../bindings/OrganizationEvent";
 import type { CollectionReview } from "../bindings/CollectionReview";
 import type { HistoryDecision } from "../bindings/HistoryDecision";
 import type { ReconciliationQuery } from "../bindings/ReconciliationQuery";
@@ -949,6 +953,89 @@ export function createMockBackend(): (
   };
 
   const history = createPlayHistoryMock(() => state, seeded(77), NOW);
+  const backupPolicy: BackupPolicy = {
+    max_snapshots: 20,
+    max_bytes: 2147483648,
+  };
+  const backupSnapshots: BackupInfo[] = [
+    {
+      id: "example-1",
+      created_at: NOW - DAY,
+      reason: "automatic",
+      bytes: 3 * 1024 * 1024,
+    },
+    {
+      id: "example-2",
+      created_at: NOW - 2 * DAY,
+      reason: "before_bulk_edit",
+      bytes: 3 * 1024 * 1024,
+    },
+  ];
+  const backupStatus = () => ({
+    policy: backupPolicy,
+    snapshots: backupSnapshots,
+    directory: "/Overtone/library.sqlite.backups",
+  });
+  let backupChanges: RecoveryChange[] = [
+    {
+      id: "vibe-example",
+      kind: "vibe",
+      label: "Late Night/Dub",
+      track_path: null,
+      snapshot: "Late Night/Dub",
+      current: null,
+      unavailable: null,
+    },
+    {
+      id: "membership-example",
+      kind: "membership",
+      label: "Late Night/Dub",
+      track_path: "/Music/Dub Expressions.flac",
+      snapshot: "Assigned",
+      current: null,
+      unavailable: null,
+    },
+    {
+      id: "review-example",
+      kind: "review",
+      label: "Quality review",
+      track_path: "/Music/West End.flac",
+      snapshot: "verified_ok",
+      current: "unreviewed",
+      unavailable: null,
+    },
+  ];
+  const backupEvents: OrganizationEvent[] = [
+    {
+      id: 2,
+      occurred_at: NOW,
+      kind: "vibe",
+      label: "Late Night/Dub",
+      track_path: null,
+      previous: "Late Night/Dub",
+      current: null,
+    },
+    {
+      id: 1,
+      occurred_at: NOW - DAY,
+      kind: "membership",
+      label: "Late Night/Dub",
+      track_path: "/Music/Dub Expressions.flac",
+      previous: null,
+      current: "Assigned",
+    },
+  ];
+  function mockBackup(reason: BackupInfo["reason"]) {
+    const backup: BackupInfo = {
+      id: `example-${backupSnapshots.length + 1}`,
+      created_at: NOW,
+      reason,
+      bytes: 3 * 1024 * 1024,
+    };
+    backupSnapshots.unshift(backup);
+    return backup;
+  }
+
   const handlers: Record<string, (args: Args) => unknown> = {
     import_play_history: ({ refresh }) => history.import(refresh === true),
     play_history_reconciliation: ({ query }) =>
@@ -974,6 +1061,28 @@ export function createMockBackend(): (
     play_history_covers: ({ trackIds }) =>
       (trackIds as number[]).map(() => null),
     app_status: summary,
+    library_backup_status: () => backupStatus(),
+    create_library_backup: () => mockBackup("manual"),
+    set_library_backup_policy: ({ policy }) => {
+      Object.assign(backupPolicy, policy);
+      backupSnapshots.splice(backupPolicy.max_snapshots);
+      return backupStatus();
+    },
+    verify_library_backup: () => ({ schema_version: 32 }),
+    preview_library_recovery: () => backupChanges,
+    recover_library_organization: ({ selected }) => {
+      const ids = selected as string[];
+      backupChanges = backupChanges.filter((item) => !ids.includes(item.id));
+      return { applied: ids.length, backup: mockBackup("before_recovery") };
+    },
+    library_organization_history: ({ before, kind }) =>
+      backupEvents.filter(
+        (event) =>
+          (before == null || event.id < Number(before)) &&
+          (kind == null || event.kind === kind),
+      ),
+    export_library_archive: () => ({ schema_version: 32 }),
+    import_library_archive: () => ({ schema_version: 32 }),
     library_health: ({ refresh }) => {
       if (refresh) captureHealth(Date.now());
       return health;

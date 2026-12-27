@@ -5071,6 +5071,8 @@ dependencies = [
 name = "overtone-library"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "log",
  "overtone-model",
  "rusqlite",
  "rustix 1.1.6",

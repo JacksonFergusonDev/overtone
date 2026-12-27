@@ -1036,20 +1036,26 @@ pub fn apply_collection_batch(
     let excluded = library.set_folders()?;
     let mut scan = CollectionScan::default();
     scan.read(&mut sources, &excluded)?;
-    std::fs::create_dir_all(backup_folder)
-        .map_err(|err| fail(format!("Couldn't prepare a library backup. {err}")))?;
-    let backup = Builder::new()
-        .prefix("collection-")
-        .suffix(".sqlite")
-        .tempfile_in(backup_folder)
-        .map_err(|err| fail(format!("Couldn't prepare a library backup. {err}")))?;
-    library.backup_to(backup.path())?;
+    let fallback_backup = if library.backup_directory().is_none() {
+        std::fs::create_dir_all(backup_folder)
+            .map_err(|err| fail(format!("Couldn't prepare a library backup. {err}")))?;
+        let backup = Builder::new()
+            .prefix("collection-")
+            .suffix(".sqlite")
+            .tempfile_in(backup_folder)
+            .map_err(|err| fail(format!("Couldn't prepare a library backup. {err}")))?;
+        library.backup_to(backup.path())?;
+        Some(backup)
+    } else {
+        None
+    };
     library.transaction(|library| {
         if library.set_folders()? != excluded
             || plan_batch(library, sources, &scan, preview.combine_folders.clone())? != *plan
         {
             return Err(CoreError::CollectionChanged);
         }
+        let managed_backup = library.backup_before_bulk_edit()?;
         let destinations = save_profiles(library, &plan.profiles)?;
         let saved =
             library.upsert_read_batch(&ready, true, overtone_audio::tags::READER_VERSION)?;
@@ -1090,7 +1096,7 @@ pub fn apply_collection_batch(
             }
         }
         for (vibe, tracks) in groups {
-            library.assign_vibe(&tracks, vibe)?;
+            library.assign_vibe_in_import(&tracks, vibe)?;
         }
         let indexed = saved
             .iter()
@@ -1103,9 +1109,16 @@ pub fn apply_collection_batch(
             || provenance_changed;
         let backup = if changed {
             on_commit(library, &destinations.created, &assignments)?;
-            let (_, path) = backup
-                .keep()
-                .map_err(|err| fail(format!("Couldn't keep the library backup. {err}")))?;
+            let path = match (managed_backup, fallback_backup) {
+                (Some(saved), _) => library.backup_path(&saved.id)?,
+                (None, Some(backup)) => {
+                    backup
+                        .keep()
+                        .map_err(|err| fail(format!("Couldn't keep the library backup. {err}")))?
+                        .1
+                }
+                (None, None) => return Err(fail("No library backup was saved.")),
+            };
             Some(path.to_string_lossy().into_owned())
         } else {
             None

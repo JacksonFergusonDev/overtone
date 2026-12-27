@@ -1,3 +1,11 @@
+import type { RecoveryResult } from "./bindings/RecoveryResult";
+import type { RecoveryChange } from "./bindings/RecoveryChange";
+import type { OrganizationKind } from "./bindings/OrganizationKind";
+import type { OrganizationEvent } from "./bindings/OrganizationEvent";
+import type { BackupVerification } from "./bindings/BackupVerification";
+import type { BackupStatus } from "./bindings/BackupStatus";
+import type { BackupPolicy } from "./bindings/BackupPolicy";
+import type { BackupInfo } from "./bindings/BackupInfo";
 import type { LibraryHealthReport } from "./bindings/LibraryHealthReport";
 import type { Definition } from "./bindings/Definition";
 import type { HistoryComparison } from "./bindings/HistoryComparison";
@@ -354,6 +362,25 @@ function channel<T>(onMessage?: (message: T) => void): Channel<T> {
  * Every promise rejects with a `CommandError` (see `isCommandError`).
  */
 export const commands = {
+  libraryBackupStatus: () => invoke<BackupStatus>("library_backup_status"),
+  createLibraryBackup: () => invoke<BackupInfo>("create_library_backup"),
+  setLibraryBackupPolicy: (policy: BackupPolicy) =>
+    invoke<BackupStatus>("set_library_backup_policy", { policy }),
+  verifyLibraryBackup: (id: string) =>
+    invoke<BackupVerification>("verify_library_backup", { id }),
+  previewLibraryRecovery: (id: string) =>
+    invoke<RecoveryChange[]>("preview_library_recovery", { id }),
+  recoverLibraryOrganization: (id: string, selected: string[]) =>
+    invoke<RecoveryResult>("recover_library_organization", { id, selected }),
+  libraryOrganizationHistory: (before?: number, kind?: OrganizationKind) =>
+    invoke<OrganizationEvent[]>("library_organization_history", {
+      before,
+      kind,
+    }),
+  exportLibraryArchive: (archive: string, snapshot?: string) =>
+    invoke<BackupVerification>("export_library_archive", { archive, snapshot }),
+  importLibraryArchive: (archive: string) =>
+    invoke<BackupVerification>("import_library_archive", { archive }),
   libraryHealth: (refresh: boolean) =>
     invoke<LibraryHealthReport>("library_health", { refresh }),
   reviewLibraryHealth: (ids: string[], dismissed: boolean) =>
