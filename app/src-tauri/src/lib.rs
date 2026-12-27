@@ -606,7 +606,12 @@ mod tests {
             .as_array()
             .expect("permissions")
             .iter()
-            .filter_map(serde_json::Value::as_str)
+            .map(|permission| {
+                permission
+                    .as_str()
+                    .or_else(|| permission["identifier"].as_str())
+                    .expect("permission name or scoped permission")
+            })
             .collect();
         let commands: Vec<&str> = list
             .split(',')
