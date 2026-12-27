@@ -67,7 +67,7 @@ fn inspect(bytes: &[u8]) -> Vec<ArtworkIssue> {
             severity,
             title,
             detail,
-        })
+        });
     };
     if bytes.len() > LARGE_ARTWORK_BYTES {
         add(

@@ -181,7 +181,7 @@ fn track_audio(track: &Track, evidence: &HealthEvidence, findings: &mut Vec<Heal
                     .as_deref()
                     .unwrap_or("Audio analysis did not complete."),
                 Action::Analysis,
-            ))
+            ));
         }
         Some(report) => {
             if report.verdict.needs_review() && report.review != ReviewStatus::VerifiedOk {
@@ -552,10 +552,12 @@ fn effective_field<'a>(
         .overrides
         .get(&track.id)
         .and_then(|values| values.iter().find(|(key, _)| *key == field))
-        .map(|(_, value)| value.as_deref())
-        .unwrap_or_else(|| match field {
-            MetadataField::Artist => track.tags.artist.as_deref(),
-            MetadataField::Title => track.tags.title.as_deref(),
-            _ => None,
-        })
+        .map_or_else(
+            || match field {
+                MetadataField::Artist => track.tags.artist.as_deref(),
+                MetadataField::Title => track.tags.title.as_deref(),
+                _ => None,
+            },
+            |(_, value)| value.as_deref(),
+        )
 }
