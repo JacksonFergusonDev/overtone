@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicBool;
 
 use overtone_core::CoreError;
 use overtone_core::convert::{self, ConvertOptions, ConvertProgress, ConvertReport};
+use overtone_core::export::usb::{self, UsbPlan, UsbProfile, UsbReport, UsbSelection};
 use overtone_core::export::{self, ExportOptions, ExportProgress, ExportReport, ExportSettings};
 use overtone_core::fs::ProtectedRoots;
 use overtone_core::import_check::{self, RepairReport};
@@ -179,6 +180,66 @@ pub async fn export_for_players(
             &PathBuf::from(folder),
             &players,
             &options,
+            &|progress| {
+                let _ = on_progress.send(progress);
+            },
+        )?)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+#[tauri::command(async)]
+pub fn usb_profiles(state: State<'_, AppState>) -> Result<Vec<UsbProfile>, CommandError> {
+    state.with_library(|library| usb::profiles(library))
+}
+
+#[tauri::command(async)]
+pub fn save_usb_profile(
+    state: State<'_, AppState>,
+    profile: UsbProfile,
+) -> Result<UsbProfile, CommandError> {
+    state.with_library(|library| usb::save_profile(library, profile))
+}
+
+#[tauri::command(async)]
+pub fn delete_usb_profile(state: State<'_, AppState>, name: String) -> Result<(), CommandError> {
+    state.with_library(|library| usb::delete_profile(library, &name))
+}
+
+#[tauri::command]
+pub async fn preview_usb_export(
+    state: State<'_, AppState>,
+    profile: UsbProfile,
+    selection: UsbSelection,
+) -> Result<UsbPlan, CommandError> {
+    let library_path = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = Library::open(&library_path).map_err(CoreError::from)?;
+        Ok(usb::preview(&library, &profile, &selection)?)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+#[tauri::command]
+pub async fn run_usb_export(
+    state: State<'_, AppState>,
+    profile: UsbProfile,
+    selection: UsbSelection,
+    token: String,
+    on_progress: Channel<ExportProgress>,
+) -> Result<UsbReport, CommandError> {
+    let slot = state.start_audit()?;
+    let library_path = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = Library::open(&library_path).map_err(CoreError::from)?;
+        Ok(usb::export(
+            &library,
+            &profile,
+            &selection,
+            Some(&token),
+            &slot.cancel_flag(),
             &|progress| {
                 let _ = on_progress.send(progress);
             },

@@ -123,6 +123,11 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         files::player_profiles,
         files::plan_player_export,
         files::export_for_players,
+        files::usb_profiles,
+        files::save_usb_profile,
+        files::delete_usb_profile,
+        files::preview_usb_export,
+        files::run_usb_export,
         files::import_problem_tracks,
         files::sync_preflight,
         files::show_info_frame_caution,
@@ -435,6 +440,17 @@ mod tests {
             ),
             ("plan_repair", serde_json::json!({ "trackIds": [] })),
             ("player_profiles", serde_json::json!({})),
+            ("usb_profiles", serde_json::json!({})),
+            (
+                "save_usb_profile",
+                serde_json::json!({
+                    "profile": {
+                        "name": "Booth", "folder": "/tmp/overtone-usb", "players": ["cdj-3000"],
+                        "layout": "flat", "recursive": false, "playlist": false
+                    }
+                }),
+            ),
+            ("delete_usb_profile", serde_json::json!({ "name": "Booth" })),
             ("audio_output_devices", serde_json::json!({})),
             ("double_state", serde_json::json!({})),
             ("double_stop", serde_json::json!({})),

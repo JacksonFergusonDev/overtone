@@ -152,6 +152,9 @@ Use a spare stick. Format it as FAT32 (MS-DOS) in Disk Utility.
 - [ ] Format a stick as exFAT and confirm Overtone refuses it. If you have a CDJ-3000, check whether it reads exFAT sticks with current firmware.
 - [ ] On an XDJ-RX (or note if unavailable), confirm an HFS+ stick isn't read, as the manual says.
 - [ ] In the desktop app's **USB stick** card, check and export a vibe to a stick. The table lists converted tracks with reasons, and **Export** stays disabled after you change a player until you check again.
+- [ ] At 1280×860 and 840×560, open **Sync → USB stick → Use profile**, save a drive and player combination, and reopen the app. Select a parent vibe and check the layout options and preview with the keyboard. Export an initial set and confirm **Check changes** then reports the copies as unchanged.
+- [ ] On a spare FAT32 stick, export a vibe with nested folders and the M3U8 option on. Open the playlist in a player that supports M3U8 and browse the same folder tree on the target CDJ. Check that the copied and converted files load and play with the expected tags.
+- [ ] On the same stick, edit one source tag, edit a different destination copy in Finder or a tag editor, and remove another destination copy. Verify the preview distinguishes the update, external edit, and missing drive copy. Cancel or interrupt a run while writing, reconnect the stick, and verify the next run skips completed copies and restores only the missing or pending copies. Confirm that an unrelated file on the stick remains readable.
 
 ## Tag writing (Comment hashtags)
 

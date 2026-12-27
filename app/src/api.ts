@@ -50,6 +50,10 @@ import type { ExportSettings } from "./bindings/ExportSettings";
 import type { PlannedTrack } from "./bindings/PlannedTrack";
 import type { Player } from "./bindings/Player";
 import type { PlayerExportPlan } from "./bindings/PlayerExportPlan";
+import type { UsbPlan } from "./bindings/UsbPlan";
+import type { UsbProfile } from "./bindings/UsbProfile";
+import type { UsbReport } from "./bindings/UsbReport";
+import type { UsbSelection } from "./bindings/UsbSelection";
 import type { PlayerProfile } from "./bindings/PlayerProfile";
 import type { FieldValue } from "./bindings/FieldValue";
 import type { FieldWrite } from "./bindings/FieldWrite";
@@ -138,6 +142,10 @@ export type {
   Player,
   PlayerExportPlan,
   PlayerProfile,
+  UsbSelection,
+  UsbReport,
+  UsbProfile,
+  UsbPlan,
   FieldValue,
   FieldWrite,
   IntegrityProgress,
@@ -561,6 +569,25 @@ export const commands = {
       trackIds,
       folder,
       players,
+      onProgress: channel(onProgress),
+    }),
+  usbProfiles: () => invoke<UsbProfile[]>("usb_profiles"),
+  saveUsbProfile: (profile: UsbProfile) =>
+    invoke<UsbProfile>("save_usb_profile", { profile }),
+  deleteUsbProfile: (name: string) =>
+    invoke<void>("delete_usb_profile", { name }),
+  previewUsbExport: (profile: UsbProfile, selection: UsbSelection) =>
+    invoke<UsbPlan>("preview_usb_export", { profile, selection }),
+  runUsbExport: (
+    profile: UsbProfile,
+    selection: UsbSelection,
+    token: string,
+    onProgress?: (progress: ExportProgress) => void,
+  ) =>
+    invoke<UsbReport>("run_usb_export", {
+      profile,
+      selection,
+      token,
       onProgress: channel(onProgress),
     }),
   /** Tracks whose latest integrity check found errors in the music. */

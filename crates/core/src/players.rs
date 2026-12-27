@@ -229,9 +229,9 @@ pub enum FileSystem {
 impl FileSystem {
     fn from_mac_name(name: &str) -> Self {
         match name {
-            "msdos" => Self::Fat,
+            "msdos" | "vfat" => Self::Fat,
             "exfat" => Self::Exfat,
-            "hfs" => Self::HfsPlus,
+            "hfs" | "hfsplus" => Self::HfsPlus,
             "apfs" => Self::Apfs,
             "ntfs" | "ufsd_NTFS" => Self::Ntfs,
             _ => Self::Other,
@@ -299,7 +299,11 @@ pub fn probe_volume(dir: &Path) -> Option<Volume> {
         mount_point: mount.display().to_string(),
         file_system: FileSystem::from_mac_name(&disk.file_system().to_string_lossy()),
         available_bytes: disk.available_space(),
-        external: mount.starts_with("/Volumes"),
+        external: mount.starts_with("/Volumes")
+            || (cfg!(target_os = "linux")
+                && ["/media", "/run/media", "/mnt"]
+                    .iter()
+                    .any(|prefix| mount.starts_with(prefix))),
         depth,
         existing_files,
     })
@@ -542,6 +546,17 @@ fn build_plan(
     dir: &Path,
     volume: Option<Volume>,
 ) -> PlayerExportPlan {
+    build_plan_with_layout(tracks, damaged, players, dir, volume, true)
+}
+
+fn build_plan_with_layout(
+    tracks: &[Track],
+    damaged: &[TrackId],
+    players: &[Player],
+    dir: &Path,
+    volume: Option<Volume>,
+    one_off: bool,
+) -> PlayerExportPlan {
     let reads = Reads::of(players);
     let fat = volume
         .as_ref()
@@ -592,13 +607,13 @@ fn build_plan(
                     v.depth
                 ));
             }
-            if v.existing_files + exporting > MAX_FILES_PER_FOLDER {
+            if one_off && v.existing_files + exporting > MAX_FILES_PER_FOLDER {
                 problems.push(format!(
                     "Players show at most {MAX_FILES_PER_FOLDER} files in one folder, and this export would make {}. Split it across folders.",
                     v.existing_files + exporting
                 ));
             }
-            if estimated_bytes > v.available_bytes {
+            if one_off && estimated_bytes > v.available_bytes {
                 problems.push(format!(
                     "This export needs about {}, and the drive has {} free.",
                     human_bytes(estimated_bytes),
@@ -662,6 +677,24 @@ pub fn plan_player_export(
         players,
         dir,
         probe_volume(dir),
+    ))
+}
+
+/// Shares the player checks. The caller checks space and file counts for
+/// the subset being written and for each destination folder.
+pub(crate) fn plan_managed_export(
+    library: &Library,
+    tracks: &[Track],
+    dir: &Path,
+    players: &[Player],
+) -> Result<PlayerExportPlan, CoreError> {
+    Ok(build_plan_with_layout(
+        tracks,
+        &library.tracks_with_integrity_errors()?,
+        players,
+        dir,
+        probe_volume(dir),
+        false,
     ))
 }
 

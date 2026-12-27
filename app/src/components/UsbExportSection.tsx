@@ -16,6 +16,7 @@ import { runPlayerExport } from "../store/details";
 import { useJobs } from "../store/jobs";
 import { useLibrary } from "../store/library";
 import { notifyError } from "../store/toasts";
+import { ManagedUsbExport, UsbPlayerPicker } from "./ManagedUsbExport";
 import { SyncTargetCard } from "./SyncView";
 
 function formatBytes(bytes: number): string {
@@ -126,6 +127,8 @@ export function UsbExportSection() {
     plan: PlayerExportPlan;
   } | null>(null);
   const [checking, setChecking] = useState(false);
+  const [managed, setManaged] = useState(false);
+  const [managedShown, setManagedShown] = useState(false);
 
   useEffect(() => {
     backend
@@ -136,10 +139,7 @@ export function UsbExportSection() {
   }, []);
 
   const sortedVibes = useMemo(
-    () =>
-      vibes
-        .filter((v) => v.track_count > 0)
-        .sort((a, b) => comparePaths(a.path, b.path)),
+    () => [...vibes].sort((a, b) => comparePaths(a.path, b.path)),
     [vibes],
   );
 
@@ -153,11 +153,6 @@ export function UsbExportSection() {
   // A check only stands for the choices it was made with.
   const key = JSON.stringify([[...players].sort(), folder, trackIds]);
   const plan = checked?.key === key ? checked.plan : null;
-
-  const togglePlayer = (player: Player, on: boolean) =>
-    setPlayers((current) =>
-      on ? [...current, player] : current.filter((p) => p !== player),
-    );
 
   const chooseFolder = async () => {
     try {
@@ -215,77 +210,103 @@ export function UsbExportSection() {
       title="USB stick"
       description="Export a vibe for the players you'll play on. Files they read are copied with their audio untouched; the rest become AIFF."
       actions={
-        <>
-          <button
-            type="button"
-            className="btn"
-            disabled={!ready || checking || busy}
-            title={ready ? undefined : "Choose a vibe, players, and a folder"}
-            onClick={() => void check()}
-          >
-            {checking ? "Checking…" : "Check"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!exportable || busy}
-            title={plan === null ? "Check the export first" : undefined}
-            onClick={() => void exportNow()}
-          >
-            Export
-          </button>
-        </>
+        !managed && (
+          <>
+            <button
+              type="button"
+              className="btn"
+              disabled={!ready || checking || busy}
+              title={ready ? undefined : "Choose a vibe, players, and a folder"}
+              onClick={() => void check()}
+            >
+              {checking ? "Checking…" : "Check"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!exportable || busy}
+              title={plan === null ? "Check the export first" : undefined}
+              onClick={() => void exportNow()}
+            >
+              Export
+            </button>
+          </>
+        )
       }
     >
-      <div className="details-actions">
-        <select
-          aria-label="Vibe to export"
-          value={vibeId ?? ""}
-          onChange={(event) =>
-            setVibeId(event.target.value ? Number(event.target.value) : null)
-          }
-        >
-          <option value="">Choose a vibe…</option>
-          {sortedVibes.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.path} ({v.track_count})
-            </option>
-          ))}
-        </select>
+      <div
+        className="details-actions"
+        role="group"
+        aria-label="USB export mode"
+      >
         <button
           type="button"
           className="btn btn-small"
-          onClick={() => void chooseFolder()}
+          aria-pressed={!managed}
+          onClick={() => setManaged(false)}
         >
-          {folder ? "Change folder…" : "Choose folder…"}
+          One-off
         </button>
-        {folder && (
-          <span className="mono small truncate" title={folder}>
-            {folder}
-          </span>
-        )}
+        <button
+          type="button"
+          className="btn btn-small"
+          aria-pressed={managed}
+          onClick={() => {
+            setManagedShown(true);
+            setManaged(true);
+          }}
+        >
+          Use profile
+        </button>
       </div>
-      <fieldset className="player-picker">
-        <legend className="dim small">Players in the booth</legend>
-        {profiles.map((profile) => (
-          <label key={profile.id} className="checkbox">
-            <input
-              type="checkbox"
-              checked={players.includes(profile.player)}
-              onChange={(event) =>
-                togglePlayer(profile.player, event.target.checked)
-              }
-            />
-            {profile.name}
-          </label>
-        ))}
-      </fieldset>
-      {!ready && (
-        <p className="dim small">
-          To check the export, choose {listOf(needed)}.
-        </p>
+      {managedShown && (
+        <div hidden={!managed}>
+          <ManagedUsbExport players={profiles} vibes={sortedVibes} />
+        </div>
       )}
-      {plan && <PlanView plan={plan} />}
+      <div hidden={managed}>
+        <div className="details-actions">
+          <select
+            aria-label="Vibe to export"
+            value={vibeId ?? ""}
+            onChange={(event) =>
+              setVibeId(event.target.value ? Number(event.target.value) : null)
+            }
+          >
+            <option value="">Choose a vibe…</option>
+            {sortedVibes
+              .filter((v) => v.track_count > 0)
+              .map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.path} ({v.track_count})
+                </option>
+              ))}
+          </select>
+          <button
+            type="button"
+            className="btn btn-small"
+            onClick={() => void chooseFolder()}
+          >
+            {folder ? "Change folder…" : "Choose folder…"}
+          </button>
+          {folder && (
+            <span className="mono small truncate" title={folder}>
+              {folder}
+            </span>
+          )}
+        </div>
+        <UsbPlayerPicker
+          profiles={profiles}
+          players={players}
+          onChange={setPlayers}
+        />
+        {!ready && (
+          <p className="dim small">
+            To check the export, choose {listOf(needed)}.
+          </p>
+        )}
+        {plan && <PlanView plan={plan} />}
+      </div>
     </SyncTargetCard>
   );
 }

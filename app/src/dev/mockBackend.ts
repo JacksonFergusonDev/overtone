@@ -1401,6 +1401,7 @@ export function createMockBackend(): (
 
   const metadata = createMetadataMock({
     tracks: () => state.tracks,
+    vibes: () => state.vibes,
     find,
     fail,
     sleep,

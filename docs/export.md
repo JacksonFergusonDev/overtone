@@ -70,3 +70,24 @@ Without `--player`, `--format` picks one format for every track:
 - Not Serato, Rekordbox, or Traktor cue points, loops, or beatgrids. Analyze the copies in your DJ software, or use your DJ software's own export for a USB stick that keeps your cues.
 
 Each copy is decoded again before it's saved, to check its format, sample rate, and length, so a failed encode never leaves a broken file in the folder.
+
+## Update a stick with a saved profile
+
+In **Sync → USB stick**, choose **Use profile**. Name the profile, pick an existing folder on your drive, choose the players, and save. You can keep a profile for each stick or booth. Choose a vibe, use **Check changes** to see what will be written, then choose **Export changes**. Change the selection or settings and check again before exporting.
+
+Turn on **Include nested vibes** to include tracks from the whole branch. **One folder** keeps one copy of each selected track. **Vibe folders** creates a folder for the selected vibe and its included descendants, with a copy in each folder where you assigned the track. Turn on **Write M3U8 playlist** to get a UTF-8 playlist beside the exported folders and files. It uses relative paths so it still works when the drive mounts somewhere else. Open it in software that reads M3U8.
+
+From the CLI, save the profile once and reuse it:
+
+```bash
+overtone-cli usb profile save "Club stick" --to /Volumes/USB/Set \
+  --player cdj-2000nxs --recursive --layout vibe-folders --playlist
+overtone-cli usb preview "Club stick" --vibe "Dubs"
+overtone-cli usb export "Club stick" --vibe "Dubs"
+```
+
+You can also pass track IDs or paths to `usb preview` and `usb export`. Use `usb profile list` to see your saved profiles and `usb profile remove "Club stick"` to delete a profile. Saving the same name updates its settings. The app and CLI share profiles when they use the same library.
+
+The preview lists additions, updates, unchanged copies, missing sources, and files changed on the drive. The time and space estimates cover the pending writes. Overtone reads the destination back after each write and records its checksum in the hidden `.overtone-usb.json` manifest. Leave that file on the drive so Overtone can identify its copies on future runs.
+
+If a managed copy is missing from the drive, the next export can restore it. Overtone leaves externally edited copies, unrelated files, and copies from earlier selections in place. A layout or output format change can add a copy in a new location. If a write is interrupted, reconnect the drive, use the same profile and selection, and check again. The next run skips the copies that finished and retries the rest.

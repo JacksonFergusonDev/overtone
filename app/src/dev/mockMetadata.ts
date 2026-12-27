@@ -24,7 +24,12 @@ import type {
   Track,
   TrackDetails,
   TrackId,
+  UsbPlan,
+  UsbProfile,
+  UsbReport,
+  UsbSelection,
 } from "../api";
+import type { Vibe } from "../lib/types";
 
 /**
  * The mock backend's metadata, lookup, integrity, export, and conversion
@@ -114,6 +119,7 @@ export interface MockJobs {
 
 export interface MockContext {
   tracks: () => Track[];
+  vibes: () => Vibe[];
   find: (id: unknown) => Track;
   fail: (code: string, message: string) => never;
   sleep: (ms: number) => Promise<void>;
@@ -238,6 +244,104 @@ function fileValue(track: Track, field: MetadataField): string | null {
 }
 
 export function createMetadataMock(ctx: MockContext) {
+  const usbProfiles = new Map<string, UsbProfile>();
+  const usbCopies = new Map<string, string>();
+  const previewUsb = (
+    profile: UsbProfile,
+    selection: UsbSelection,
+  ): UsbPlan => {
+    const root = ctx.vibes().find((vibe) => vibe.id === selection.vibe_id);
+    const selected = ctx
+      .vibes()
+      .filter(
+        (vibe) =>
+          root &&
+          (vibe.id === root.id ||
+            (profile.recursive && vibe.path.startsWith(`${root.path}/`))),
+      );
+    const tracks = ctx
+      .tracks()
+      .filter(
+        (track) =>
+          selection.track_ids.includes(track.id) ||
+          selected.some((vibe) => track.vibes.includes(vibe.id)),
+      );
+    const compatibility = mockPlayerPlan(
+      tracks,
+      profile.players,
+      profile.folder,
+    );
+    const entries = compatibility.tracks.flatMap(
+      (entry): UsbPlan["entries"] => {
+        const track = ctx.find(entry.track_id);
+        if (track.missing_since !== null) {
+          return [
+            {
+              track_id: track.id,
+              source: track.path,
+              path: null,
+              action: "missing",
+              message: "The source file is missing.",
+            },
+          ];
+        }
+        const sourceName = track.path.split("/").pop() ?? "track";
+        const name =
+          entry.action.kind === "convert"
+            ? sourceName.replace(/\.[^.]+$/, ".aiff")
+            : sourceName;
+        const folders =
+          profile.layout === "vibe_folders" && root
+            ? selected
+                .filter((vibe) => track.vibes.includes(vibe.id))
+                .map((vibe) => vibe.path.slice(root.path.lastIndexOf("/") + 1))
+            : [""];
+        return (folders.length ? folders : [""]).map((folder) => {
+          const path = folder ? `${folder}/${name}` : name;
+          const previous = usbCopies.get(`${profile.folder}/${path}`);
+          return {
+            track_id: track.id,
+            source: track.path,
+            path,
+            action:
+              previous === undefined
+                ? "add"
+                : previous === (track.tags.title ?? "")
+                  ? "unchanged"
+                  : "update",
+            message: entry.reasons.join(" "),
+          };
+        });
+      },
+    );
+    const playlistPath = `${root?.path.split("/").pop() ?? profile.name}.m3u8`;
+    const playlist: UsbPlan["playlist"] = profile.playlist
+      ? {
+          track_id: null,
+          source: root?.path ?? profile.name,
+          path: playlistPath,
+          action: usbCopies.has(`${profile.folder}/${playlistPath}`)
+            ? "unchanged"
+            : "add",
+          message: "",
+        }
+      : null;
+    const writes = entries.filter(
+      (entry) => entry.action === "add" || entry.action === "update",
+    );
+    return {
+      folder: profile.folder,
+      volume: compatibility.volume,
+      entries,
+      playlist,
+      problems: compatibility.problems,
+      notes: compatibility.notes,
+      retained: 0,
+      estimated_bytes: writes.length * 8_000_000,
+      estimated_seconds: writes.length * 2,
+      token: JSON.stringify([profile, selection, entries, playlist]),
+    };
+  };
   const overrides = new Map<number, Map<MetadataField, Override>>();
   const suggestions: MetadataSuggestion[] = [];
   const integrity = new Map<number, IntegrityCheck>();
@@ -773,6 +877,64 @@ export function createMetadataMock(ctx: MockContext) {
         }
         report.skipped = ids.length - report.checked;
         return report;
+      }),
+    usb_profiles: async () => [...usbProfiles.values()],
+    save_usb_profile: async (args) => {
+      const profile = args.profile as UsbProfile;
+      usbProfiles.set(profile.name.toLowerCase(), profile);
+      return profile;
+    },
+    delete_usb_profile: async (args) => {
+      usbProfiles.delete(String(args.name).toLowerCase());
+    },
+    preview_usb_export: async (args) =>
+      previewUsb(args.profile as UsbProfile, args.selection as UsbSelection),
+    run_usb_export: (args) =>
+      job(async (): Promise<UsbReport> => {
+        const profile = args.profile as UsbProfile;
+        const plan = previewUsb(profile, args.selection as UsbSelection);
+        if (plan.token !== args.token)
+          ctx.fail("export_refused", "The export changed since the preview.");
+        const changes = plan.entries.filter(
+          (entry) => entry.action === "add" || entry.action === "update",
+        );
+        const tracks: ExportReport = {
+          exported: [],
+          failures: [],
+          skipped: [],
+          cancelled: false,
+        };
+        for (const entry of changes) {
+          if (ctx.jobs.cancelled()) {
+            tracks.cancelled = true;
+            break;
+          }
+          if (!entry.path || entry.track_id === null) continue;
+          await ctx.sleep(4);
+          const path = `${profile.folder}/${entry.path}`;
+          usbCopies.set(path, ctx.find(entry.track_id).tags.title ?? "");
+          tracks.exported.push({ track_id: entry.track_id, path });
+          ctx.send(args.onProgress, {
+            done: tracks.exported.length,
+            total: changes.length,
+            track_id: entry.track_id,
+          });
+        }
+        const playlist = plan.playlist;
+        const playlistWritten =
+          !tracks.cancelled &&
+          playlist?.action === "add" &&
+          playlist.path !== null;
+        if (playlistWritten)
+          usbCopies.set(`${profile.folder}/${playlist.path}`, "");
+        return {
+          tracks,
+          unchanged: plan.entries.filter(
+            (entry) => entry.action === "unchanged",
+          ).length,
+          playlist_written: playlistWritten,
+          playlist_error: null,
+        };
       }),
     player_profiles: async () => PLAYER_PROFILES,
     plan_player_export: async (args) =>
