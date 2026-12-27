@@ -16,8 +16,8 @@ use clap::{Parser, Subcommand};
 use overtone_core::CoreError;
 
 use crate::commands::{
-    apple, audit, check, convert, duplicates, export, history, key_bpm, meta, repair, roots, scan,
-    sync, tag, tracks, usb, vibes,
+    apple, audit, check, convert, duplicates, export, health, history, key_bpm, meta, repair,
+    roots, scan, sync, tag, tracks, usb, vibes,
 };
 use crate::output::Output;
 
@@ -44,6 +44,8 @@ struct Cli {
 enum Command {
     /// Show library status and version information.
     Status,
+    /// Review library health findings and trend history.
+    Health(health::HealthArgs),
     /// Manage the folders Overtone indexes.
     #[command(subcommand)]
     Roots(roots::RootsCommand),
@@ -144,6 +146,7 @@ fn run(cli: &Cli, out: &Output) -> Result<(), CoreError> {
             Ok(())
         }
         Command::Roots(command) => roots::run(&library, command, out),
+        Command::Health(args) => health::run(&library, args, out),
         Command::Scan(args) => scan::run(&mut library, args, out),
         Command::Audit(args) => audit::audit(&mut library, args, out),
         Command::Review(args) => audit::review(&library, args, out),

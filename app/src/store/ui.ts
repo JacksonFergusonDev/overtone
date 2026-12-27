@@ -21,6 +21,7 @@ export type View =
   | "check"
   | "inspect"
   | "double"
+  | "health"
   | "duplicates"
   | "visualizer"
   | "sync"
@@ -29,6 +30,7 @@ export function isTool(view: View): boolean {
   return (
     view === "review" ||
     view === "check" ||
+    view === "health" ||
     view === "duplicates" ||
     view === "visualizer" ||
     view === "sync"
@@ -47,6 +49,7 @@ export const VIEW_NAMES: Record<View, string> = {
   check: "Check",
   inspect: "Track inspector",
   double: "Quick Double",
+  health: "Library health",
   duplicates: "Duplicates",
   visualizer: "Visualizer",
   sync: "Sync",

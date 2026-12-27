@@ -6906,3 +6906,84 @@ fieldset.companion-prefs legend {
   flex-wrap: nowrap;
   overflow-x: auto;
 }
+
+.health-view > p {
+  margin: 0;
+}
+.health-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 16px;
+}
+.health-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.health-summary strong {
+  font-size: 22px;
+}
+.health-summary span {
+  color: var(--muted);
+}
+.health-findings,
+.health-history {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.health-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.health-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.health-filters label:first-child {
+  flex: 1 1 220px;
+}
+.health-filters input,
+.health-filters select {
+  min-width: 0;
+  width: 100%;
+}
+.health-list,
+.health-history ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.health-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+.health-finding {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.health-finding p {
+  margin-top: 4px;
+}
+.health-row-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.health-history li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}

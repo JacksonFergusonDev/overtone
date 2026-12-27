@@ -1,5 +1,7 @@
 import type { CollectionReview } from "../bindings/CollectionReview";
 import type { HistoryQuery } from "../bindings/HistoryQuery";
+import type { HealthFinding } from "../bindings/HealthFinding";
+import type { LibraryHealthReport } from "../bindings/LibraryHealthReport";
 import type { SetLabel } from "../bindings/SetLabel";
 import type { CollectionSource } from "../bindings/CollectionSource";
 import { mockCollectionReview } from "./collectionMock";
@@ -601,6 +603,89 @@ export function createMockBackend(): (
   args?: Args,
 ) => Promise<unknown> {
   const state = generate();
+  const healthExamples = [
+    {
+      category: "audio",
+      severity: "warning",
+      title: "Review audio quality",
+      detail:
+        "Listen and check the spectrogram around the high-frequency cutoff.",
+      action: "quality",
+    },
+    {
+      category: "metadata",
+      severity: "warning",
+      title: "BPM sources disagree",
+      detail: "174 BPM (file tags), 87 BPM (Serato).",
+      action: "metadata",
+    },
+    {
+      category: "files",
+      severity: "error",
+      title: "Missing file",
+      detail: "Check whether its drive is connected.",
+      action: "files",
+    },
+    {
+      category: "compatibility",
+      severity: "error",
+      title: "Damaged Serato data",
+      detail: "The embedded Serato beatgrid could not be read.",
+      action: "sync",
+    },
+    {
+      category: "organization",
+      severity: "notice",
+      title: "No vibe assigned",
+      detail: "Review the track and assign a vibe if it belongs in one.",
+      action: "vibes",
+    },
+    {
+      category: "artwork",
+      severity: "notice",
+      title: "Low-resolution artwork",
+      detail: "The cover is 160 × 160 pixels.",
+      action: "artwork",
+    },
+    {
+      category: "analysis",
+      severity: "notice",
+      title: "Analysis out of date",
+      detail: "Run the quality audit to update the result.",
+      action: "analysis",
+    },
+  ] satisfies Pick<
+    HealthFinding,
+    "category" | "severity" | "title" | "detail" | "action"
+  >[];
+  const health: LibraryHealthReport = {
+    captured_at: Date.UTC(2026, 10, 15, 12),
+    findings: healthExamples.map((example, index) => {
+      const track = state.tracks[index];
+      return {
+        ...example,
+        id: `example-${index}`,
+        subject: track.tags.title ?? track.path,
+        path: track.path,
+        track_id: track.id,
+        vibe_id: null,
+        dismissed: false,
+      };
+    }),
+    snapshots: [],
+  };
+  const captureHealth = (at: number) => {
+    health.captured_at = at;
+    health.snapshots.push({
+      captured_at: at,
+      counts: health.findings.map(({ category, dismissed }) => ({
+        category,
+        open: dismissed ? 0 : 1,
+        dismissed: dismissed ? 1 : 0,
+      })),
+    });
+  };
+  captureHealth(health.captured_at);
   let collectionReview: CollectionReview | null = null;
   let collectionRevision = 0;
   const find = (id: unknown): Track => {
@@ -879,6 +964,16 @@ export function createMockBackend(): (
     play_history_covers: ({ trackIds }) =>
       (trackIds as number[]).map(() => null),
     app_status: summary,
+    library_health: ({ refresh }) => {
+      if (refresh) captureHealth(Date.now());
+      return health;
+    },
+    review_library_health: ({ ids, dismissed }) => {
+      const reviewed = new Set(ids as string[]);
+      for (const finding of health.findings) {
+        if (reviewed.has(finding.id)) finding.dismissed = Boolean(dismissed);
+      }
+    },
     set_catalog: () => ({ folders: [], recordings: [], unavailable: [] }),
     set_analysis: () => null,
     set_waveform_preview: () => null,

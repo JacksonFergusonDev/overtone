@@ -1,0 +1,1 @@
+- **Library health** brings audio, metadata, missing files and duplicates, DJ compatibility, vibes, artwork, and analysis findings into one review queue. Filter and dismiss findings in the desktop app or with `overtone-cli health`, and use refresh history to track what's changed. See [Review library health](../docs/library-health.md).

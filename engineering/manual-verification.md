@@ -16,7 +16,7 @@ For a feature or fix, run the row that covers your change and the detailed cases
 
 | Setup | Start here |
 | --- | --- |
-| Desktop app on each platform you ship | Open the packaged app, scan a scratch folder, play and scrub a track, then open its inspector at the default and minimum window sizes. See [desktop interface](#desktop-app-interface), [playback quality](#playback-quality-listen), and [Linux desktop](#linux-desktop-app). |
+| Desktop app on each platform you ship | Open the packaged app, scan a scratch folder, play and scrub a track, then open its inspector at the default and minimum window sizes. See [desktop interface](#desktop-app-interface), [library health](#library-health), [playback quality](#playback-quality-listen), and [Linux desktop](#linux-desktop-app). |
 | Scratch audio files or a USB stick | Audit a known good and flagged file. If the change writes tags, converts audio, or exports to a player, run that operation on a copy and listen to or reopen the output. See [quality analysis](#quality-analysis-listen-and-look), [field writes](#field-writes-meta-apply), [conversion](#lossless-conversion), and [USB export](#usb-export-for-players). |
 | Real DJ app with a throwaway library | Export one test crate or playlist and open it in the target app. Play a track and check that its cue points and other existing DJ data survive. For database writes, verify the backup and the final result. See [Serato](#serato-crate-sync), [Rekordbox XML](#rekordbox-xml-export), [Rekordbox My Tags](#rekordbox-my-tags-masterdb), and [Traktor](#traktor-collection-sync). |
 | Android phone and scratch Mac | Play a local track, pair with the Mac, sync, and play a synced track. For an updater change, run the signed-to-signed test. See [Android APK](#android-apk), [companion sync](#desktop-to-mobile-companion-sync), and [Android updater](#android-in-app-apk-updater). |
@@ -40,6 +40,13 @@ Use the detailed cases when the change affects that behavior, a bug needs reprod
 - [ ] On Android, check that **Phone name** matches the device name in Settings. Edit it and confirm the Mac lists your chosen name after pairing.
 - [x] Scan the testing ground: `ot scan local/music`. Expect about 1,151 tracks and no tag read failures. Checked December 10, 2026: 1,151 tracks. `Tokyo Drift` now reads its tags; its empty `LIST` chunk is flagged by the import check instead ("ffmpeg refuses to open the file").
 - [ ] Run the audit: `ot audit`. Expect roughly 1,082 pass, 39 warning, 25 suspect, 5 inconclusive (analyzer version 6), taking about 4 to 5 minutes on an Apple Silicon Mac (about 12 without Core ML). Checked December 10, 2026 at version 3: 1,089 pass, 34 warning, 23 suspect, 5 inconclusive; the desktop app's audit gave the same counts. Version 4 moved one Warning to Suspect (see the analyzer version 4 measurement).
+
+## Library health
+
+- [x] Browser development build with mock findings at 1280 × 860 and 840 × 560. Verified no horizontal clipping, category filtering, dismissal and restoration, and a new history entry after refresh. Checked December 26, 2026 in Chromium on macOS.
+- [ ] In a scratch library, scan tracks that have missing tags or covers, duplicate payloads, long leading silence or clipping, and a stored import problem on a copy with Serato data. Run the quality and integrity tools, refresh health, and compare the findings with the track inspector and import check. Listen and inspect the spectrogram before accepting any audio quality finding.
+- [ ] At the default and minimum desktop window sizes, navigate the filters and review actions by keyboard. Dismiss a filtered selection, restore it, and return from each linked workflow. Confirm visible controls and finding details fit at both sizes.
+- [ ] After dismissing one finding and correcting another in a scratch library, refresh and check the category counts against the prior history point. Quit and reopen the app, then check the same library with `overtone-cli --json health --status all`. Reconnect an offline scratch folder and refresh to verify that its present files leave the missing list.
 
 ## DJ sets
 

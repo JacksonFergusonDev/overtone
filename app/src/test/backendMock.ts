@@ -58,6 +58,12 @@ function createBackend(): Mocked<Backend> {
     previewCollection: vi.fn(),
     importCollection: vi.fn(),
     appStatus: vi.fn(async () => STATUS),
+    libraryHealth: vi.fn(async () => ({
+      captured_at: Date.now(),
+      findings: [],
+      snapshots: [],
+    })),
+    reviewLibraryHealth: vi.fn(async () => undefined),
     findDuplicates: vi.fn(async () => ({
       pairs: [],
       failed: [],

@@ -7,6 +7,7 @@ import { DuplicatesView } from "./components/DuplicatesView";
 import { FileDropZone } from "./components/FileDropZone";
 import { InfoPopover } from "./components/InfoButton";
 import { HistoryView } from "./components/HistoryView";
+import { HealthView } from "./components/HealthView";
 import { HomeView } from "./components/HomeView";
 import { Inspector } from "./components/Inspector";
 import { PHONE_LAYOUT, useMediaQuery } from "./hooks/useMediaQuery";
@@ -67,6 +68,7 @@ const VIEWS: { view: View; content: React.ReactNode }[] = [
   { view: "check", content: <CheckView /> },
   { view: "inspect", content: <TrackInspectView /> },
   { view: "double", content: <QuickDoubleView /> },
+  { view: "health", content: <HealthView /> },
   { view: "duplicates", content: <DuplicatesView /> },
   { view: "visualizer", content: <VisualizerView /> },
   { view: "sync", content: <SyncView /> },

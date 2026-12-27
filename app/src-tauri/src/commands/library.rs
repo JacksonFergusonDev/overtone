@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use overtone_core::duplicates::{self, DuplicateProgress, DuplicateReport};
+use overtone_core::health::{self, LibraryHealthReport};
 #[cfg(desktop)]
 use overtone_core::key_bpm::{self, KeyBpmImportReport, KeyBpmSources};
 use overtone_core::library::{Library, LibraryRoot};
@@ -90,6 +91,32 @@ pub fn list_tracks(state: State<'_, AppState>) -> Result<Vec<Track>, CommandErro
 #[tauri::command(async)]
 pub fn get_track(state: State<'_, AppState>, track_id: TrackId) -> Result<Track, CommandError> {
     state.with_library(|library| Ok(library.track(track_id)?))
+}
+
+#[tauri::command]
+pub async fn library_health(
+    state: State<'_, AppState>,
+    refresh: bool,
+) -> Result<LibraryHealthReport, CommandError> {
+    let path = state.library_path().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = Library::open(&path)?;
+        Ok(health::report(&library, refresh)?)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+#[tauri::command(async)]
+pub fn review_library_health(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    dismissed: bool,
+) -> Result<(), CommandError> {
+    state.with_library(|library| {
+        library.review_health_findings(&ids, dismissed)?;
+        Ok(())
+    })
 }
 
 /// Runs in the background job slot (`cancel_audit` stops it).

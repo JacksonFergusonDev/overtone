@@ -7,6 +7,8 @@ const COMMANDS: &[&str] = &[
     "menu_state",
     "list_tracks",
     "get_track",
+    "library_health",
+    "review_library_health",
     "find_duplicates",
     "list_vibes",
     "list_roots",

@@ -1,3 +1,4 @@
+import type { LibraryHealthReport } from "./bindings/LibraryHealthReport";
 import type { Definition } from "./bindings/Definition";
 import type { HistoryComparison } from "./bindings/HistoryComparison";
 import type { HistoryImportReport } from "./bindings/HistoryImportReport";
@@ -350,6 +351,10 @@ function channel<T>(onMessage?: (message: T) => void): Channel<T> {
  * Every promise rejects with a `CommandError` (see `isCommandError`).
  */
 export const commands = {
+  libraryHealth: (refresh: boolean) =>
+    invoke<LibraryHealthReport>("library_health", { refresh }),
+  reviewLibraryHealth: (ids: string[], dismissed: boolean) =>
+    invoke<void>("review_library_health", { ids, dismissed }),
   appStatus: () => invoke<AppStatus>("app_status"),
 
   /** Every track in the library, including missing ones. */

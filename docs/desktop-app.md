@@ -21,6 +21,10 @@ On Linux you need glibc 2.39 or newer, as in Ubuntu 24.04 or Debian 13. If the w
 
 Scans and audits run in the background. Their progress shows in the status bar at the bottom of the window, and the track table updates when they finish.
 
+## Review library health
+
+Open **Library health** to review technical and organization findings together. Filter them, open the relevant workflow, and dismiss or restore findings in bulk. Refresh after a scan or review to capture a new trend point. See [Review library health](library-health.md).
+
 ## Choose where sound plays
 
 Under **Settings > Playback**, pick an output device, such as your controller's headphone output. Only Overtone uses it; other apps keep playing through the system output. If the device is unplugged, Overtone plays through the system default until you reconnect it and press play.

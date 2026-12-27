@@ -68,6 +68,7 @@
       { "id": "view.check", "title": "Check", "check": true, "key": "Cmd+7" },
       { "id": "view.double", "title": "Quick Double", "check": true, "key": "Cmd+5" },
       { "id": "view.duplicates", "title": "Duplicates", "check": true, "key": "Cmd+8" },
+      { "id": "view.health", "title": "Library health", "check": true },
       { "id": "view.visualizer", "title": "Visualizer", "check": true, "key": "Cmd+9" },
       { "id": "view.sync", "title": "Sync", "check": true, "key": "Cmd+3" },
       { "separator": true },
