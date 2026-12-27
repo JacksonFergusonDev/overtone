@@ -473,10 +473,15 @@ fn decide(
     out.emit(
         &json!({ "entry": args.entry, "track": args.track, "decision": decision }),
         || {
+            let action = match decision {
+                HistoryDecision::Associate => "Linked",
+                HistoryDecision::Reject => "Rejected",
+                HistoryDecision::Clear => "Cleared the decision for",
+            };
             println!(
-                "History entry {}, library track {}: {:?}.",
-                args.entry, args.track, decision
-            )
+                "{action} history entry {} and track {}.",
+                args.entry, args.track
+            );
         },
     );
     Ok(())
