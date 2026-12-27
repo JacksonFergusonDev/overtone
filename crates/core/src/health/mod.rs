@@ -8,6 +8,7 @@ mod metadata;
 mod tests;
 
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -51,7 +52,7 @@ fn collect(evidence: &HealthEvidence, hidden: &[ImportIssue]) -> Vec<HealthFindi
             continue;
         }
         let path = Path::new(&track.path);
-        let file = match std::fs::metadata(path) {
+        let metadata = match std::fs::metadata(path) {
             Ok(file) if file.is_file() => file,
             Ok(_) => {
                 findings.push(missing_finding(
@@ -68,15 +69,14 @@ fn collect(evidence: &HealthEvidence, hidden: &[ImportIssue]) -> Vec<HealthFindi
                 continue;
             }
             Err(err) => {
-                findings.push(track_finding(
-                    track,
-                    "inaccessible_file",
-                    Category::Files,
-                    Severity::Error,
-                    "File unavailable",
-                    err.to_string(),
-                    Action::Files,
-                ));
+                findings.push(unavailable_finding(track, &err));
+                continue;
+            }
+        };
+        let file = match File::open(path) {
+            Ok(file) => file,
+            Err(err) => {
+                findings.push(unavailable_finding(track, &err));
                 continue;
             }
         };
@@ -119,19 +119,19 @@ fn collect(evidence: &HealthEvidence, hidden: &[ImportIssue]) -> Vec<HealthFindi
             ));
         }
 
-        let changed = file.len() != track.file_size
-            || file
-                .modified()
-                .is_ok_and(|time| unix_millis(time) != track.modified_at);
+        let modified = metadata.modified().ok();
+        let changed = metadata.len() != track.file_size
+            || modified.is_some_and(|time| unix_millis(time) != track.modified_at);
         if changed {
-            findings.push(track_finding(track, "file_changed", Category::Analysis, Severity::Warning,
+            let code = format!("file_changed:{}:{modified:?}", metadata.len());
+            findings.push(track_finding(track, &code, Category::Analysis, Severity::Warning,
                 "File changed since scan", "Rescan before relying on its indexed tags, audio analysis or compatibility checks.", Action::Files));
         } else {
             indexed_current.push(track);
             track_audio(track, evidence, &mut findings);
             file_format(track, &mut findings);
         }
-        if artwork::collect(track, &mut findings) {
+        if artwork::collect(track, file, &mut findings) {
             oversized_artwork.insert(track.id);
         }
     }
@@ -165,6 +165,21 @@ fn collect(evidence: &HealthEvidence, hidden: &[ImportIssue]) -> Vec<HealthFindi
 }
 
 fn track_audio(track: &Track, evidence: &HealthEvidence, findings: &mut Vec<HealthFinding>) {
+    if track
+        .quality
+        .as_ref()
+        .is_some_and(|report| report.review == ReviewStatus::ReplaceWanted)
+    {
+        findings.push(track_finding(
+            track,
+            "replacement_wanted",
+            Category::Audio,
+            Severity::Warning,
+            "Replacement wanted",
+            "You marked this track for replacement.",
+            Action::Quality,
+        ));
+    }
     let current = track.quality.as_ref().filter(|report| {
         report.analyzer_version >= ANALYZER_VERSION && report.analyzed_at >= track.modified_at
     });
@@ -184,17 +199,13 @@ fn track_audio(track: &Track, evidence: &HealthEvidence, findings: &mut Vec<Heal
             ));
         }
         Some(report) => {
-            if report.verdict.needs_review() && report.review != ReviewStatus::VerifiedOk {
+            if report.verdict.needs_review() && report.review == ReviewStatus::Unreviewed {
                 findings.push(track_finding(
                     track,
                     "spectral_quality",
                     Category::Audio,
                     Severity::Warning,
-                    if report.review == ReviewStatus::ReplaceWanted {
-                        "Replacement wanted"
-                    } else {
-                        "Review audio quality"
-                    },
+                    "Review audio quality",
                     report
                         .reason
                         .as_deref()
@@ -282,9 +293,13 @@ fn track_audio(track: &Track, evidence: &HealthEvidence, findings: &mut Vec<Heal
         } else {
             (Severity::Error, "Audio decode errors")
         };
+        let code = format!(
+            "decode_errors:{}:{}",
+            check.ffmpeg_version, check.diagnostics
+        );
         findings.push(track_finding(
             track,
-            "decode_errors",
+            &code,
             Category::Audio,
             severity,
             title,
@@ -471,6 +486,18 @@ fn missing_finding(track: &Track, detail: &str) -> HealthFinding {
     )
 }
 
+fn unavailable_finding(track: &Track, error: &std::io::Error) -> HealthFinding {
+    track_finding(
+        track,
+        "inaccessible_file",
+        Category::Files,
+        Severity::Error,
+        "File unavailable",
+        error.to_string(),
+        Action::Files,
+    )
+}
+
 fn track_finding(
     track: &Track,
     code: &str,
@@ -493,6 +520,15 @@ fn track_finding(
                 .and_then(|value| value.to_str())
         })
         .unwrap_or(&track.path);
+    let file_dependent = matches!(
+        category,
+        Category::Audio | Category::Artwork | Category::Analysis | Category::Compatibility
+    ) || action == Action::Sync;
+    let version = file_dependent.then_some((
+        track.audio_hash.as_deref(),
+        track.file_size,
+        track.modified_at,
+    ));
     HealthFinding {
         id: finding_id(
             &format!("track:{}", track.id.0),
@@ -500,6 +536,7 @@ fn track_finding(
             &track.path,
             title,
             &detail,
+            version,
         ),
         category,
         severity,
@@ -523,6 +560,7 @@ fn vibe_finding(vibe: &Vibe, code: &str, title: &str, detail: &str) -> HealthFin
             &subject,
             title,
             detail,
+            None,
         ),
         category: Category::Organization,
         severity: Severity::Notice,
@@ -537,9 +575,16 @@ fn vibe_finding(vibe: &Vibe, code: &str, title: &str, detail: &str) -> HealthFin
     }
 }
 
-fn finding_id(entity: &str, code: &str, path: &str, title: &str, detail: &str) -> String {
-    let data =
-        serde_json::to_vec(&[entity, code, path, title, detail]).expect("finding text serializes");
+fn finding_id(
+    entity: &str,
+    code: &str,
+    path: &str,
+    title: &str,
+    detail: &str,
+    file_version: Option<(Option<&str>, u64, i64)>,
+) -> String {
+    let data = serde_json::to_vec(&(entity, code, path, title, detail, file_version))
+        .expect("finding evidence serializes");
     blake3::hash(&data).to_hex().to_string()
 }
 

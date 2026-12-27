@@ -26,6 +26,8 @@ mod verify;
 pub mod vibes;
 pub(crate) mod write;
 
+use std::fs::File;
+use std::io::BufReader;
 use std::path::Path;
 
 use overtone_model::{AudioProperties, EmbeddedKeyBpm, TrackTags};
@@ -109,24 +111,27 @@ pub fn check_writable(path: &Path) -> Result<(), AudioError> {
 /// be read. Only the tags are parsed, so it is cheap enough to call when a
 /// track starts playing.
 pub fn read_cover_art(path: &Path) -> Option<Vec<u8>> {
-    read_cover_art_result(path)
+    read_cover_art_from_file(File::open(path).ok()?, path)
         .ok()
         .flatten()
         .filter(|data| !data.is_empty())
 }
 
-/// Reads the preferred embedded cover, distinguishing no cover from a tag
-/// read failure and preserving empty image data for integrity checks.
-pub fn read_cover_art_result(path: &Path) -> Result<Option<Vec<u8>>, AudioError> {
-    use lofty::file::TaggedFileExt;
+/// Reads the preferred embedded cover from an already-open file at its
+/// beginning. The path supplies the extension hint and error context.
+pub fn read_cover_art_from_file(file: File, path: &Path) -> Result<Option<Vec<u8>>, AudioError> {
+    use lofty::file::{FileType, TaggedFileExt};
     use lofty::picture::PictureType;
+    use lofty::probe::Probe;
 
     let options = read::scan_options()
         .read_properties(false)
         .read_cover_art(true);
-    let tagged = lofty::probe::Probe::open(path)
-        .map_err(|err| read::tag_error(path, err))?
-        .options(options)
+    let mut probe = Probe::new(BufReader::new(file)).options(options);
+    if let Some(file_type) = FileType::from_path(path) {
+        probe = probe.set_file_type(file_type);
+    }
+    let tagged = probe
         .guess_file_type()
         .map_err(|err| AudioError::io(path, err))?
         .read()

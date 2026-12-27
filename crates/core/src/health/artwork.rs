@@ -1,9 +1,10 @@
+use std::fs::File;
 use std::io::Cursor;
 use std::path::Path;
 
 use image::{ImageReader, Limits};
 use overtone_audio::import_check::LARGE_ARTWORK_BYTES;
-use overtone_audio::tags::read_cover_art_result;
+use overtone_audio::tags::read_cover_art_from_file;
 use overtone_model::Track;
 
 use super::{Action, Category, HealthFinding, Severity, track_finding};
@@ -13,7 +14,7 @@ const MAX_SIDE: u32 = 4096;
 const MAX_DECODE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Returns whether the byte-size limit already produced an artwork finding.
-pub(super) fn collect(track: &Track, findings: &mut Vec<HealthFinding>) -> bool {
+pub(super) fn collect(track: &Track, file: File, findings: &mut Vec<HealthFinding>) -> bool {
     let mut add = |code, severity, title, detail| {
         findings.push(track_finding(
             track,
@@ -25,7 +26,7 @@ pub(super) fn collect(track: &Track, findings: &mut Vec<HealthFinding>) -> bool 
             Action::Artwork,
         ));
     };
-    let bytes = match read_cover_art_result(Path::new(&track.path)) {
+    let bytes = match read_cover_art_from_file(file, Path::new(&track.path)) {
         Ok(None) => {
             add(
                 "missing_art",

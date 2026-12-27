@@ -144,13 +144,16 @@ pub struct HealthIntegrity {
     pub clean: bool,
     pub edge_only: bool,
     pub error_count: u32,
+    pub diagnostics: String,
+    pub ffmpeg_version: String,
 }
 
 impl Library {
     pub fn health_evidence(&self, import_version: u32) -> Result<HealthEvidence, LibraryError> {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Deferred)?;
         let mut statement = tx.prepare(
-            "SELECT track_id, file_modified_at, clean, edge_only, error_count FROM integrity_checks",
+            "SELECT track_id, file_modified_at, clean, edge_only, error_count, errors, \
+             ffmpeg_version FROM integrity_checks",
         )?;
         let integrity = statement
             .query_map([], |row| {
@@ -161,6 +164,8 @@ impl Library {
                         clean: row.get(2)?,
                         edge_only: row.get(3)?,
                         error_count: row.get(4)?,
+                        diagnostics: row.get(5)?,
+                        ffmpeg_version: row.get(6)?,
                     },
                 ))
             })?

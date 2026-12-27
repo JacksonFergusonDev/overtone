@@ -258,3 +258,147 @@ fn cached_refreshes_keep_review_state_and_capture_trends() {
             .all(|finding| !finding.dismissed)
     );
 }
+
+#[test]
+fn a_new_quality_result_keeps_the_listeners_replacement_request_visible() {
+    let dir = TempDir::new().expect("tempdir");
+    let mut library = Library::open_in_memory().expect("open");
+    let (id, modified_at) = fixture(&mut library, dir.path(), "replacement.wav", Some("Artist"));
+    let mut quality = overtone_audio::analysis::unchecked_report("spectral evidence");
+    quality.analyzed_at = modified_at;
+    quality.verdict = QualityVerdict::Warning;
+    library
+        .save_quality_report(id, &quality)
+        .expect("old audit");
+    library
+        .set_review(id, ReviewStatus::ReplaceWanted)
+        .expect("listen");
+
+    let first = report(&library, true).expect("first health report");
+    let request_id = &find_by_title(&first, "Replacement wanted").id;
+    for verdict in [QualityVerdict::Pass, QualityVerdict::Inconclusive] {
+        quality.verdict = verdict;
+        library.save_quality_report(id, &quality).expect("reaudit");
+        let rerun = report(&library, true).expect("refresh");
+        assert_eq!(find_by_title(&rerun, "Replacement wanted").id, *request_id);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn stat_access_without_read_access_is_a_file_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new().expect("tempdir");
+    let mut library = Library::open_in_memory().expect("open");
+    let (id, _) = fixture(&mut library, dir.path(), "unreadable.wav", Some("Artist"));
+    let path = dir.path().join("unreadable.wav");
+    let mode = |mode| {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("chmod")
+    };
+    mode(0o000);
+    if File::open(&path).is_ok() {
+        mode(0o600);
+        return; // Root can still open a mode-000 file.
+    }
+    assert!(path.metadata().expect("stat still works").is_file());
+    let result = report(&library, true);
+    mode(0o600);
+    let result = result.expect("health findings");
+    let findings: Vec<_> = result
+        .findings
+        .iter()
+        .filter(|finding| finding.track_id == Some(id))
+        .collect();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].category, Category::Files);
+    assert_eq!(findings[0].severity, Severity::Error);
+    assert_eq!(findings[0].title, "File unavailable");
+}
+
+#[test]
+fn a_dismissed_decode_error_reopens_for_new_audio_or_diagnostics() {
+    let dir = TempDir::new().expect("tempdir");
+    let mut library = Library::open_in_memory().expect("open");
+    let (id, modified) = fixture(&mut library, dir.path(), "decode.wav", Some("Artist"));
+    let integrity = |file_modified_at, error: &str| IntegrityCheck {
+        track_id: id,
+        clean: false,
+        edge_only: false,
+        errors: vec![error.into()],
+        error_count: 1,
+        file_modified_at,
+        ffmpeg_version: "test".into(),
+        checked_at: file_modified_at,
+    };
+    library
+        .save_integrity_checks(&[integrity(modified, "bad frame")])
+        .expect("first check");
+    let first = report(&library, true).expect("first report");
+    let first_id = find_by_title(&first, "Audio decode errors").id.clone();
+    library
+        .review_health_findings(std::slice::from_ref(&first_id), true)
+        .expect("dismiss");
+    library
+        .save_integrity_checks(&[integrity(modified, "bad CRC")])
+        .expect("different diagnostics");
+    let second = report(&library, true).expect("second report");
+    let second_id = &find_by_title(&second, "Audio decode errors").id;
+    assert_ne!(*second_id, first_id);
+    library
+        .review_health_findings(std::slice::from_ref(second_id), true)
+        .expect("dismiss");
+
+    let path = dir.path().join("decode.wav");
+    let signal = Signal {
+        seconds: 0.1,
+        ..Signal::cd(16_000.0)
+    };
+    write_fixture(&path, &signal, Fixture::Wav { bits: 16 }).expect("replace scratch audio");
+    let new = path.metadata().expect("current file");
+    let modified_at = unix_millis(new.modified().expect("modified"));
+    let (updated, _) = library
+        .upsert_scanned(&ScannedTrack {
+            path: path.display().to_string(),
+            file_size: new.len(),
+            modified_at,
+            audio_hash: Some("new-audio-payload".into()),
+            ..ScannedTrack::default()
+        })
+        .expect("rescan");
+    assert_eq!(updated, id);
+    library
+        .save_integrity_checks(&[integrity(modified_at, "bad CRC")])
+        .expect("same diagnostic");
+    let third = report(&library, true).expect("third report");
+    let reopened = find_by_title(&third, "Audio decode errors");
+    assert_ne!(reopened.id, *second_id);
+    assert!(!reopened.dismissed);
+}
+
+#[test]
+fn successive_file_changes_before_a_scan_can_be_reviewed_separately() {
+    let dir = TempDir::new().expect("tempdir");
+    let mut library = Library::open_in_memory().expect("open");
+    fixture(&mut library, dir.path(), "changed.wav", Some("Artist"));
+    let path = dir.path().join("changed.wav");
+    std::fs::write(&path, b"first edit").expect("edit scratch file");
+    let first = report(&library, true).expect("first");
+    let previous = find_by_title(&first, "File changed since scan");
+    library
+        .review_health_findings(std::slice::from_ref(&previous.id), true)
+        .expect("dismiss");
+    std::fs::write(path, b"second edit is a different size").expect("edit scratch file again");
+    let second = report(&library, true).expect("second");
+    let changed = find_by_title(&second, "File changed since scan");
+    assert_ne!(changed.id, previous.id);
+    assert!(!changed.dismissed);
+}
+
+fn find_by_title<'a>(report: &'a LibraryHealthReport, title: &str) -> &'a HealthFinding {
+    report
+        .findings
+        .iter()
+        .find(|finding| finding.title == title)
+        .unwrap_or_else(|| panic!("Missing finding {title}: {:?}", report.findings))
+}
