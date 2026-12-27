@@ -629,12 +629,12 @@ fn job(
     let source = PathBuf::from(&track.path);
     let (_, extension) = mode.container_and_extension();
     let dest = destination(dir, &source, extension, portable, taken);
-    job_at(library, track, dest, mode)
+    job_at(library, &track, dest, mode)
 }
 
 fn job_at(
     library: &Library,
-    track: overtone_model::Track,
+    track: &overtone_model::Track,
     dest: PathBuf,
     mode: Mode,
 ) -> Result<Job, CoreError> {

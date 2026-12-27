@@ -89,7 +89,7 @@ pub fn preview(
     selection: &UsbSelection,
 ) -> Result<UsbPlan, CoreError> {
     let root = destination_root(library, profile)?;
-    Ok(prepare(library, profile, selection, root)?.view)
+    Ok(prepare(library, profile, selection, &root)?.view)
 }
 
 #[derive(Default)]
@@ -378,13 +378,13 @@ impl Planner<'_> {
 
     fn track(
         &mut self,
-        track: Track,
+        track: &Track,
         planned: &PlannedTrack,
         parents: BTreeSet<String>,
     ) -> Result<(), CoreError> {
         let id = track.id;
         let source = track.path.clone();
-        let source_hash = match source_digest(&track, planned) {
+        let source_hash = match source_digest(track, planned) {
             Ok(hash) => hash,
             Err((action, message)) => {
                 self.view.entries.push(UsbEntry {
@@ -411,8 +411,7 @@ impl Planner<'_> {
             if !folders_seen.insert(folded(&parent)) {
                 continue;
             }
-            let mut job =
-                export::job_at(self.library, track.clone(), PathBuf::new(), mode.clone())?;
+            let mut job = export::job_at(self.library, track, PathBuf::new(), mode.clone())?;
             let edits: Vec<_> = job
                 .m4a_tags
                 .iter()
@@ -586,17 +585,17 @@ pub(super) fn prepare(
     library: &Library,
     profile: &UsbProfile,
     selection: &UsbSelection,
-    root: PathBuf,
+    root: &Path,
 ) -> Result<Prepared, CoreError> {
     if selection.vibe_id.is_none() && selection.track_ids.is_empty() {
         return Err(refusal("Choose a vibe or tracks to export."));
     }
-    let manifest = Manifest::read(&root)?;
+    let manifest = Manifest::read(root)?;
     let (tracks, mut folders, title) = select(library, profile, selection)?;
-    let compatibility = players::plan_managed_export(library, &tracks, &root, &profile.players)?;
+    let compatibility = players::plan_managed_export(library, &tracks, root, &profile.players)?;
     let mut planner = Planner {
         library,
-        root: &root,
+        root,
         manifest: &manifest,
         folders: BTreeMap::new(),
         selected: HashSet::new(),
@@ -614,7 +613,7 @@ pub(super) fn prepare(
         },
         changes: Vec::new(),
     };
-    for (track, plan) in tracks.into_iter().zip(&compatibility.tracks) {
+    for (track, plan) in tracks.iter().zip(&compatibility.tracks) {
         let parents = folders
             .remove(&track.id)
             .expect("selected track has a folder");

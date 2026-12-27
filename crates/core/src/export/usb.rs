@@ -58,7 +58,7 @@ pub fn export(
         changes,
         playlist,
         mut manifest,
-    } = prepare(library, profile, selection, root.clone())?;
+    } = prepare(library, profile, selection, &root)?;
     if manifest.root_id != root_id {
         return Err(refusal("The destination drive changed before export."));
     }
