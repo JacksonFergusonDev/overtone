@@ -883,3 +883,8 @@ An automated run of the app confirmed that the items follow the page. These need
 - [ ] Open the **View** menu in and out of full screen: the last item says **Exit Full Screen**, then **Enter Full Screen**, also after you use the window's green button.
 - [ ] With VoiceOver on, go through the menu bar with `⌃⌥ M` and the arrows: it reads each title, shortcut, checkmark, and whether the item is dimmed. Choose **Track > Write Metadata to File…**: it reads the dialog that opens.
 - [ ] Close the window with **File > Close Window**, with `⌘ W`, and with the red button, once with music playing: note whether the app quits and whether that's what you want. This comes from Tauri's defaults and is the same as before the menu bar.
+
+### Linux desktop D-Bus client
+
+- [ ] On a Linux desktop, play the visualizer, confirm the screen stays awake, then leave it and confirm normal screen blanking resumes. Try the media keys.
+- [ ] Reveal a file from Check, open a set search and a visualizer credit, and confirm the file manager and external apps open while Overtone stays on its own page.

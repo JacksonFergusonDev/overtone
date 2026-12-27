@@ -10,14 +10,6 @@
     "dialog:allow-open",
     "dialog:allow-message",
     "dialog:allow-save",
-    {
-      "identifier": "opener:allow-open-url",
-      "allow": [
-        {
-          "url": "https://www.shadertoy.com/user/kishimisu"
-        }
-      ]
-    },
     "allow-app-status",
     "allow-menu-state",
     "allow-list-tracks",

@@ -31,7 +31,6 @@ sha2.workspace = true
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-log = "2"
-tauri-plugin-opener = "2"
 sysinfo.workspace = true
 tempfile.workspace = true
 ts-rs.workspace = true
@@ -52,8 +51,13 @@ pollster.workspace = true
 wgpu.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
-keepawake = { version = "0.6.1", default-features = false }
 playwire = "2.1.0"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tauri-plugin-opener = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keepawake = { version = "0.6.1", default-features = false }
 
 [dev-dependencies]
 overtone-testkit.workspace = true
@@ -61,8 +65,9 @@ rusqlite.workspace = true
 tempfile.workspace = true
 tauri = { version = "2", features = ["protocol-asset", "test"] }
 
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-zbus = "5"
+[target.'cfg(target_os = "linux")'.dependencies]
+open = "5.4.5"
+zbus = "6.9"
 
 [lints]
 workspace = true

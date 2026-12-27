@@ -11,9 +11,6 @@ import {
 } from "../store/player";
 import { useVisualizer } from "../store/visualizer";
 
-vi.mock("@tauri-apps/plugin-opener", () => ({
-  openUrl: vi.fn(async () => undefined),
-}));
 vi.mock("../lib/backend", () => import("../test/backendMock"));
 
 beforeEach(() => {
